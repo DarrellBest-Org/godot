@@ -74,11 +74,11 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
    bake (P1; CONA destruction benefits directly).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2).
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1).
-6. Synthesised ambience with per-room echo; footsteps and camera bob timed to real post-collision movement (P0
-   for the slice, not built).
-7. Seam test: camera 10 micrometres either side of a room threshold, compare frames both ways (P1).
-8. Bug reports carrying position and facing, and a launch argument that opens that spot (P1; CONA's F9
-   reports would gain it).
+6. Ambience with per-room echo and footsteps timed to real post-collision movement: done 2026-12-19
+   (`addons/aaa_audio`, recorded CC0 room tone rather than synthesised). Camera bob from the same movement: open (P1).
+7. Seam test: done 2026-12-19 (`aaa seams`, MCP `seam_test`, `aaa_seam` markers).
+8. Bug reports carrying position and facing, and a launch argument that opens that spot: done 2026-12-19
+   (`report` op, MCP `run_report`, `--spot`). CONA's F9 reports can adopt the same spot format.
 9. Rebake budget planning (sun or geometry change forces a rebake); separate shadow map for moving objects
    over baked light (P1).
 10. Domain agents (rooms, water, lighting, sound) after a room-by-room walkthrough (process, P1).
