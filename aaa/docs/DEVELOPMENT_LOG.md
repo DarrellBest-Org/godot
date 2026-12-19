@@ -107,6 +107,16 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   build.sh now takes the name from the editor's own `--version` (the cloud editor prints
   `4.7.2.stable.mono.custom_build.ed1daf0bf`, which gives `4.7.2.stable.mono`). An export of the pool slice with
   templates from a full cloud build is still running; its result gets its own entry.
+
+### Export proof of the template folder fix (2026-12-19)
+- Cloud build of 4.7.2-stable (ed1daf0bf0) with build.sh: editor, template_release and template_debug, packaged
+  with `templates/version.txt` = `4.7.2.stable.mono`. install.sh put them in
+  `editor_data/export_templates/4.7.2.stable.mono/`.
+- `godot --headless --export-release Linux` of the pool slice with a minimal temporary preset found the templates
+  and wrote `pool.x86_64` + `pool.pck`. The binary is byte-identical to the built `linux_release.x86_64`. It ran
+  headless and quit cleanly (exit 0; leak warnings only at exit).
+- Cloud gotcha: the session's environment resets kill background builds. Run SCons in foreground chunks of under
+  10 minutes; it resumes where it stopped.
 - Survey reference photos pass the read scope; the watchdog is timed per project, scene and quality; script
   folders are never writable (the .blend source moved to `aaa/sources/`); baselines ignore driver versions in the
   profile and report engine, driver or API changes; install.sh checks the new editor before swapping; the event
