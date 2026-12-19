@@ -21,6 +21,7 @@ class Completed:
     returncode: int
     output: str
     seconds: float
+    ready_seconds: float | None = None  # when the ready marker appeared, if one was asked for
 
     def lines_with(self, *needles: str) -> list[str]:
         return [line for line in self.output.splitlines() if any(needle in line for needle in needles)]
@@ -67,12 +68,14 @@ def run(
     )
     lines: list[str] = []
     ready = threading.Event()
+    ready_at: list[float] = []
 
     def read() -> None:
         assert process.stdout is not None
         for line in process.stdout:
             lines.append(line)
-            if ready_marker is not None and ready_marker in line:
+            if ready_marker is not None and not ready.is_set() and ready_marker in line:
+                ready_at.append(time.monotonic() - started)
                 ready.set()
 
     reader = threading.Thread(target=read, daemon=True)
@@ -105,7 +108,12 @@ def run(
     if failure is not None:
         failure.details.update(log=str(log) if log else None, tail=tail(output))
         raise failure
-    return Completed(process.returncode if process.returncode is not None else -1, output, time.monotonic() - started)
+    return Completed(
+        process.returncode if process.returncode is not None else -1,
+        output,
+        time.monotonic() - started,
+        ready_at[0] if ready_at else None,
+    )
 
 
 WINDOWS = os.name == "nt"

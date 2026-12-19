@@ -19,7 +19,7 @@ def _scoped_to_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     therefore inside the tools' scope. Scope variables from the caller's shell are cleared."""
     monkeypatch.setenv("AAA_ROOT", str(ROOT))
     monkeypatch.setenv("AAA_ARTIFACTS", str(tmp_path))
-    for variable in ("AAA_PROJECT", "AAA_ALLOW_PATHS", "AAA_SCRIPT_DIRS", "AAA_ALLOW_ANY_SCRIPT"):
+    for variable in ("AAA_PROJECT", "AAA_ALLOW_PATHS", "AAA_WRITE_PATHS", "AAA_SCRIPT_DIRS", "AAA_ALLOW_ANY_SCRIPT"):
         monkeypatch.delenv(variable, raising=False)
     from aaa_platform import mcp_server
 

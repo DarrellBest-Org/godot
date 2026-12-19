@@ -61,8 +61,8 @@ The MCP server runs with your user's rights, so it limits itself:
 
 | | Allowed by default | Widen with |
 |---|---|---|
-| Write | the platform root (`aaa/`), the project, the artifacts directory | nothing (point `AAA_ARTIFACTS` or `AAA_PROJECT` elsewhere) |
-| Read | the same places | `AAA_ALLOW_PATHS=/photos/refs:/other` (`;` on Windows) |
+| Write | the project, the artifacts directory, `aaa/blender/` (asset sources); never the platform's code or docs | `AAA_WRITE_PATHS=/art/sources:/other` |
+| Read | the platform root (`aaa/`) and the writable places | `AAA_ALLOW_PATHS=/photos/refs:/other` (`;` on Windows) |
 | Run Blender scripts | `aaa/blender/` only | `AAA_SCRIPT_DIRS=...`, or `AAA_ALLOW_ANY_SCRIPT=1` for any readable path |
 | Godot scripts | `res://` paths inside the project only | |
 

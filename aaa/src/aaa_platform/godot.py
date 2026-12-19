@@ -82,6 +82,40 @@ def git_revision(path: Path) -> str:
     return revision + ("-dirty" if dirty.stdout.strip() else "")
 
 
+class ReadyClock:
+    """How long the game took to get ready on this machine, so the readiness watchdog can be short once that is
+    known: 5x the slowest of the last runs plus 30 s, 60 to 240 s. The first run, and any run right after an
+    import (shaders and caches rebuild), gets the full 240 s. Kept in the artifacts directory."""
+
+    FIRST = 240.0
+    FLOOR = 60.0
+    KEEP = 5
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+
+    def _load(self) -> dict[str, list[float]]:
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def timeout(self, kind: str, imported: bool) -> float:
+        history = [] if imported else self._load().get(kind, [])
+        if not history:
+            return self.FIRST
+        return min(self.FIRST, max(self.FLOOR, 5 * max(history) + 30))
+
+    def record(self, kind: str, seconds: float) -> None:
+        with self._lock:
+            data = self._load()
+            data[kind] = [*data.get(kind, []), round(seconds, 2)][-self.KEEP :]
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(data))
+
+
 def spot_arg(spot: str) -> str:
     """The --aaa-spot argument for a spot "x,y,z,yaw[,pitch]" (metres, degrees), checked before Godot starts."""
     parts = [part.strip() for part in spot.split(",")]
@@ -109,6 +143,7 @@ def engine_errors(output: str) -> list[str]:
 class Godot:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.ready_clock = ReadyClock(settings.artifacts / "ready_times.json")
 
     # --- editor-side work (headless) ------------------------------------------------------------------
 
@@ -139,11 +174,15 @@ class Godot:
         if not stamp.is_file():
             return True
         imported_at = stamp.stat().st_mtime
-        for path in self.settings.project.rglob("*"):
-            if ".godot" in path.parts or path.suffix.lower() not in SOURCE_ASSETS:
-                continue
-            if path.stat().st_mtime > imported_at:
-                return True
+        # Walk only what Godot imports: skip hidden folders (.godot, .git) and folders with a .gdignore, which
+        # in big projects (CONA's sim and tests) hold most of the files.
+        for folder, subfolders, files in os.walk(self.settings.project):
+            here = Path(folder)
+            subfolders[:] = [n for n in subfolders if not n.startswith(".") and not (here / n / ".gdignore").exists()]
+            for name in files:
+                path = here / name
+                if path.suffix.lower() in SOURCE_ASSETS and path.stat().st_mtime > imported_at:
+                    return True
         return False
 
     def ensure_imported(self) -> bool:
@@ -289,7 +328,7 @@ class Godot:
         spot: str | None = None,
         run_id: str | None = None,
         timeout: float = 900,
-        ready_timeout: float = 240,
+        ready_timeout: float | None = None,
     ) -> dict[str, Any]:
         """One scripted run of the main scene: the harness steps asked for, then the result as a dict.
 
@@ -298,7 +337,10 @@ class Godot:
         visual step reports "blocked", never a pass. ``scene`` runs that res:// scene instead of the main one.
         ``spot`` ("x,y,z,yaw[,pitch]", as a bug report gives it) puts the player there before the steps run.
         """
-        self.ensure_imported()
+        imported = self.ensure_imported()
+        kind = "headless" if headless else "rendered"
+        if ready_timeout is None:
+            ready_timeout = self.ready_clock.timeout(kind, imported)
         run_id = run_id or new_run_id("playtest")
         artifacts = self.settings.artifacts / "runs" / run_id
         artifacts.mkdir(parents=True, exist_ok=True)
@@ -327,6 +369,8 @@ class Godot:
             ready_marker="HARNESS READY",
             ready_timeout=ready_timeout,
         )
+        if result.ready_seconds is not None:
+            self.ready_clock.record(kind, result.ready_seconds)
         return self._result(artifacts, result)
 
     def _game_command(self, resolution: tuple[int, int], headless: bool, scene: str | None = None) -> list[str]:
@@ -414,7 +458,7 @@ class RunManager:
         resolution: tuple[int, int] = DEFAULT_RESOLUTION,
         headless: bool = False,
         port: int | None = None,
-        ready_timeout: float = 240,
+        ready_timeout: float | None = None,
         overrides: list[str] | None = None,
         scene: str | None = None,
         spot: str | None = None,
@@ -424,7 +468,10 @@ class RunManager:
         import secrets
         import socket
 
-        self.godot.ensure_imported()
+        imported = self.godot.ensure_imported()
+        kind = "headless" if headless else "rendered"
+        if ready_timeout is None:
+            ready_timeout = self.godot.ready_clock.timeout(kind, imported)
         token = secrets.token_hex(16)
 
         if port is None:
@@ -456,7 +503,8 @@ class RunManager:
         run = LiveRun(run_id, port, artifacts, popen, token)
         with self._guard:
             self.runs[run_id] = run
-        deadline = time.monotonic() + ready_timeout
+        launched = time.monotonic()
+        deadline = launched + ready_timeout
         while time.monotonic() < deadline:
             if not run.alive:
                 with self._guard:
@@ -470,6 +518,7 @@ class RunManager:
                     tail=process.tail(self._log_text(run)),
                 )
             if f"HARNESS CONTROL port={port}" in self._log_text(run):
+                self.godot.ready_clock.record(kind, time.monotonic() - launched)
                 try:
                     status = self.request(run_id, {"op": "status"}, timeout=30)
                 except AaaError:

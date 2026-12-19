@@ -46,3 +46,34 @@ def test_a_harness_that_cannot_load_fails_fast(tmp_path: Path, monkeypatch: pyte
         platform.godot.playtest(route=None, smoke_seconds=1, headless=True, ready_timeout=30)
     assert error.value.code == "not_ready"
     assert time.monotonic() - started < 90  # the 30 s ready window, never the 900 s run timeout
+
+
+def test_the_ready_window_shrinks_once_the_load_time_is_known(tmp_path: Path) -> None:
+    from aaa_platform.godot import ReadyClock
+
+    clock = ReadyClock(tmp_path / "ready_times.json")
+    assert clock.timeout("headless", imported=False) == 240  # nothing known yet
+    clock.record("headless", 2.0)
+    assert clock.timeout("headless", imported=False) == 60  # 5 x 2 + 30 is below the floor
+    clock.record("headless", 30.0)
+    assert clock.timeout("headless", imported=False) == 180
+    assert clock.timeout("headless", imported=True) == 240  # caches rebuild after an import
+    assert clock.timeout("rendered", imported=False) == 240  # rendered runs are timed apart
+    for _ in range(5):
+        clock.record("headless", 1.0)
+    assert clock.timeout("headless", imported=False) == 60  # only the last five runs count
+
+
+@pytest.mark.godot
+def test_a_change_inside_a_gdignore_folder_needs_no_import(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _fresh_copy(tmp_path, monkeypatch)
+    platform = Platform(Settings.load())
+    platform.import_assets()
+    ignored = project / "tools_data"
+    ignored.mkdir()
+    (ignored / ".gdignore").touch()
+    time.sleep(0.05)
+    (ignored / "notes.png").write_bytes(b"not imported by Godot")
+    assert not platform.godot.needs_import()
+    (project / "materials" / "new.png").write_bytes(b"imported by Godot")
+    assert platform.godot.needs_import()

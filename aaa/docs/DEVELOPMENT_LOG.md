@@ -88,3 +88,8 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   `4.7.2.stable.mono.custom_build.ed1daf0bf`; a C# test project builds (`--build-solutions`) and runs on it;
   the platform's 64 tests pass with `AAA_GODOT` pointing at it (12.3 min). This run had no AccessKit SDK (the
   script now installs it). Windows and macOS are untested until Actions runs.
+
+### PR 1 re-check follow-ups (2026-12-19)
+- Readiness watchdog adapts per machine (`ready_times.json` in artifacts, headless and rendered apart).
+- `needs_import()` prunes hidden and `.gdignore` folders (CONA keeps sim and tests under `.gdignore`).
+- Writes narrowed: never the platform's own code or docs; `AAA_WRITE_PATHS` widens.

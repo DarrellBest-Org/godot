@@ -126,6 +126,13 @@ def test_tools_stay_in_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         platform.blender_script(str(tmp_path / "evil.py"))  # readable, but not a script directory
     assert error.value.code == "script_not_allowed"
 
+    settings = Settings.load()
+    with pytest.raises(AaaError):  # the platform's own code is readable, never writable
+        settings.writable(settings.root / "src" / "aaa_platform" / "x.py")
+    assert settings.writable(settings.root / "blender" / "kit.blend").name == "kit.blend"  # asset sources are
+    monkeypatch.setenv("AAA_WRITE_PATHS", str(outside))
+    assert Settings.load().writable(outside / "o") == (outside / "o").resolve()
+
     monkeypatch.setenv("AAA_ALLOW_PATHS", str(outside))
     assert Platform(Settings.load()).readable(str(outside / "a.png")) == (outside / "a.png").resolve()
     monkeypatch.setenv("AAA_ALLOW_ANY_SCRIPT", "1")
