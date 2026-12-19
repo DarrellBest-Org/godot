@@ -12,6 +12,7 @@ Examples::
     aaa playtest --route --perf 20 --smoke 10
     aaa playtest --scene res://slices/pool/pool.tscn --spot=-11.2,0.05,-1,-90
     aaa seams --resolution 1280x720
+    aaa survey spots.json         # game renders vs real photos, gaps ranked across all spots
     aaa baseline check            # new shots-only run vs the approved frames
     aaa baseline approve RUN_ID --note "looked at all six"
     aaa session requests.json
@@ -43,6 +44,7 @@ USAGE_CODES = {
     "no_seam",
     "bad_run",
     "no_run",
+    "bad_manifest",
     "bad_texel_scale",
     "bad_request",
     "no_display",
@@ -138,6 +140,13 @@ def build_parser() -> argparse.ArgumentParser:
     seams.add_argument("--epsilon", type=float, default=1e-5, help="metres either side of the threshold")
     seams.add_argument("--threshold", type=float, default=0.98, help="lowest passing SSIM")
 
+    survey = commands.add_parser("survey", help="render each spot of a manifest and compare with its real photo")
+    survey.add_argument("manifest", help="JSON: spots with id, reference photo and camera (survey.py)")
+    survey.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    survey.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    survey.add_argument("--quality", default="medium")
+    survey.add_argument("--out", help="folder for the report (default: artifacts/surveys/<run>)")
+
     baseline = commands.add_parser("baseline", help="approved frames: check a run against them, approve, list")
     baseline_commands = baseline.add_subparsers(dest="baseline_command", required=True)
     check = baseline_commands.add_parser("check", help="compare shots with the approved baselines")
@@ -208,6 +217,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             root_type=args.root_type,
             save_as=args.save_as,
         )
+    if args.command == "survey":
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        return platform.survey(run_id, args.manifest, args.out)
     if args.command == "baseline":
         if args.baseline_command == "check":
             return platform.baseline_check(

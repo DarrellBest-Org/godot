@@ -396,6 +396,14 @@ async def run_events(run_id: str, category: str = "", since: int = 0) -> dict[st
 
 
 @server.tool()
+async def survey(run_id: str, manifest: str, out: str | None = None) -> dict[str, Any]:
+    """Renders every spot of a manifest (id, reference photo, camera) in a rendered live run, compares each with
+    its real photo in look mode, and ranks the gaps that repeat: `map_wide` lists what half the spots or more miss
+    the same way, the work that improves the whole map. Open SUMMARY.md's side-by-sides with view_image."""
+    return await _call(lambda: platform().survey(run_id, manifest, out), _run_lock(run_id))
+
+
+@server.tool()
 async def run_report(run_id: str, note: str, name: str = "") -> dict[str, Any]:
     """Files a bug report from the live run: the note, the player's spot (position and facing), the frame they
     see, game state and error log, and the command that reopens the game at that spot. Kept under the run's

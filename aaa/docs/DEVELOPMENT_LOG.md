@@ -93,3 +93,9 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - Readiness watchdog adapts per machine (`ready_times.json` in artifacts, headless and rendered apart).
 - `needs_import()` prunes hidden and `.gdignore` folders (CONA keeps sim and tests under `.gdignore`).
 - Writes narrowed: never the platform's own code or docs; `AAA_WRITE_PATHS` widens.
+
+### Reality survey, platform side (2026-12-19)
+- `aaa survey` / MCP `survey` (`survey.py`): renders manifest spots with `capture_at`, compares with photos in
+  look mode, ranks metrics by how many spots miss them the same way (map-wide at half or more). Tested on stub
+  frames (a repeated gap is map-wide, a one-spot gap is not) and on two pool spots against grey stand-ins.
+  CONA still needs the spot picker (real coordinates to game cameras) and a licensed photo source.

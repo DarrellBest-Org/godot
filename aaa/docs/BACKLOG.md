@@ -22,6 +22,7 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
   (fixes must improve the whole map, not one corner). Needs: a geo-to-game camera mapping from CONA's
   world bake, a photo source whose licence allows it (Mapillary is already in CONA's sources list), and a
   batch command that writes one report per spot plus a summary.
+  Platform side done 2026-12-19 (`aaa survey`, MCP `survey`); CONA's spot picker and photo fetch still open.
 
 ## Milestone 1 (foundation and visual slice): state on 2026-12-19
 

@@ -283,3 +283,36 @@ def test_head_bob_follows_walking_and_settles_when_blocked(settings: Settings) -
         assert platform.runs.request(run_id, {"op": "state"})["player"]["head_bob"] == 0
     finally:
         platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_survey_renders_each_spot_and_ranks_gaps(settings: Settings, tmp_path: Path) -> None:
+    import json
+
+    from PIL import Image
+
+    platform = Platform(settings)
+    # "Photos": flat mid-grey stand-ins; the dark pool should miss brightness the same way at both spots.
+    for name in ("a", "b"):
+        Image.new("RGB", (320, 180), (150, 150, 150)).save(tmp_path / f"{name}.png")
+    manifest = tmp_path / "spots.json"
+    camera_a = {"position": [-10, 1.7, -4.6], "rotation_degrees": [-5, -120, 0], "fov": 68}
+    camera_b = {"position": [7.5, 1.7, 4.6], "rotation_degrees": [0, 60, 0]}
+    manifest.write_text(
+        json.dumps(
+            {
+                "spots": [
+                    {"id": "a", "reference": "a.png", "camera": camera_a},
+                    {"id": "b", "reference": "b.png", "camera": camera_b},
+                ]
+            }
+        )
+    )
+    run_id = platform.runs.start(resolution=(320, 180))["run_id"]
+    try:
+        summary = platform.survey(run_id, str(manifest))
+    finally:
+        platform.runs.stop(run_id)
+    assert summary["compared"] == 2 and all(Path(r["render"]).is_file() for r in summary["results"])
+    assert summary["ranking"][0]["spots_missing"] == 2 and summary["map_wide"]

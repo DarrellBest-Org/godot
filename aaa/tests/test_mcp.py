@@ -36,6 +36,7 @@ EXPECTED = {
     "run_events",
     "run_report",
     "seam_test",
+    "survey",
     "run_input",
     "run_look",
     "run_place",

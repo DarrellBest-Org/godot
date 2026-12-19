@@ -22,6 +22,7 @@ review), 2 usage error or missing tool.
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
+| `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
 | `aaa baseline list` | The approved frames and where they came from |
@@ -32,7 +33,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 28 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 29 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -50,6 +51,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
 | `playtest` | yes | `scene` runs a scene other than the main one |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
+| `survey` | service yes (tests), MCP wrapper no | |
 | `compare_images` | yes | |
 | `view_image` | yes | |
 | `run_start`, `run_stop` | yes | start takes `scene` and `spot`; stop ends within 20 s and verifies no process is left |
@@ -152,4 +154,12 @@ profile is renderer + GPU + quality + resolution, so frames from other hardware 
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
 camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes. Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
+
+## Reality survey
+
+A manifest lists spots: `{"spots": [{"id": "s01", "reference": "photos/s01.jpg", "camera": {"position": [x, y, z],
+"rotation_degrees": [pitch, yaw, 0], "fov": 60}}]}` (reference paths relative to the manifest). The game makes
+it from its own real-world mapping (CONA: OSM coordinates to game metres, street photos from its sources). Each
+spot gets a render, a side-by-side and look gaps; `map_wide` lists metrics that half the spots or more miss the
+same way, with advice: the fixes that improve the whole map.
 

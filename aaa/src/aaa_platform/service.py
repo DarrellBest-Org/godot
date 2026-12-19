@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from aaa_platform import compare as image_compare
+from aaa_platform import survey as reality
 from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
@@ -204,6 +205,27 @@ class Platform:
 
     def baseline_list(self) -> dict[str, Any]:
         return self.baselines.entries()
+
+    # --- reality survey -------------------------------------------------------------------------------------
+
+    def survey(self, run_id: str, manifest: str, out: str | None = None) -> dict[str, Any]:
+        """Renders each spot of a manifest in a live run, compares it with its reference photo in look mode, and
+        ranks the gaps that repeat across spots (survey.py)."""
+        manifest_path = self._path(manifest)
+        spots = reality.load_manifest(manifest_path)
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "surveys" / run_id
+
+        def capture(camera: dict[str, Any], name: str) -> Path:
+            request = {
+                "op": "capture_at",
+                "position": camera["position"],
+                "rotation_degrees": camera["rotation_degrees"],
+                "fov": camera.get("fov", 0.0),
+                "path": f"survey/{name}.png",
+            }
+            return Path(self.runs.request(run_id, request)["path"])
+
+        return reality.survey(spots, manifest_path.parent, capture, destination)
 
     # --- seam test ------------------------------------------------------------------------------------------
 
