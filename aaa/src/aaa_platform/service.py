@@ -59,11 +59,14 @@ class Platform:
 
     def export_kit(self, script: str, out: str, seed: int | None = None, blend: str | None = None) -> dict[str, Any]:
         return self.blender.export_kit(
-            self._path(script), self._path(out), seed=seed, blend=self._path(blend) if blend else None
+            self._script(script),
+            self._path(out, write=True),
+            seed=seed,
+            blend=self._path(blend, write=True) if blend else None,
         )
 
     def blender_script(self, script: str, args: list[str] | None = None) -> dict[str, Any]:
-        return self.blender.run_script(self._path(script), args)
+        return self.blender.run_script(self._script(script), args)
 
     def import_assets(self) -> dict[str, Any]:
         return self.godot.import_assets()
@@ -99,6 +102,7 @@ class Platform:
         overrides: list[str] | None = None,
         headless: bool = False,
         timeout: float = 900,
+        scene: str | None = None,
     ) -> dict[str, Any]:
         return self.godot.playtest(
             shots=shots,
@@ -110,6 +114,7 @@ class Platform:
             overrides=overrides,
             headless=headless,
             timeout=timeout,
+            scene=scene,
         )
 
     def session(
@@ -153,14 +158,15 @@ class Platform:
         threshold: float | None = None,
     ) -> dict[str, Any]:
         reference_path = self._path(reference)
+        candidate_path = self._path(candidate)
         destination = (
-            self._path(out)
+            self._path(out, write=True)
             if out
-            else self.settings.artifacts / "compare" / f"{reference_path.stem}-vs-{self._path(candidate).stem}"
+            else self.settings.artifacts / "compare" / f"{reference_path.stem}-vs-{candidate_path.stem}"
         )
         return image_compare.compare(
             reference_path,
-            self._path(candidate),
+            candidate_path,
             destination,
             mode=mode,
             mask=self._path(mask) if mask else None,
@@ -170,8 +176,15 @@ class Platform:
 
     # --- helpers --------------------------------------------------------------------------------------------
 
-    def _path(self, value: str) -> Path:
-        """A file path for an operation: res:// paths resolve inside the project, others as given."""
-        if value.startswith("res://"):
-            return self.settings.inside_project(value)
-        return Path(value).expanduser().resolve()
+    def readable(self, value: str) -> Path:
+        """A path an operation may read (see config.Settings scope)."""
+        return self._path(value)
+
+    def _path(self, value: str, *, write: bool = False) -> Path:
+        """A file path for an operation: res:// inside the project; anything else must be in scope."""
+        path = self.settings.inside_project(value) if value.startswith("res://") else Path(value)
+        return self.settings.writable(path) if write else self.settings.readable(path)
+
+    def _script(self, value: str) -> Path:
+        path = self.settings.inside_project(value) if value.startswith("res://") else Path(value)
+        return self.settings.runnable_script(path)

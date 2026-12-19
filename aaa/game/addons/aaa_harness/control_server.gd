@@ -18,8 +18,17 @@ var _buffer := ""
 var _busy := false
 
 
+## The run's shared secret: from the environment of the process that started the game, or made up here and
+## printed for whoever started it by hand. Requests without it are refused, so other local users and
+## processes cannot drive the game through the open port.
+var _token := OS.get_environment("AAA_CONTROL_TOKEN")
+
+
 func _init(harness: Node) -> void:
 	_harness = harness
+	if _token.is_empty():
+		_token = Crypto.new().generate_random_bytes(16).hex_encode()
+		print("HARNESS CONTROL token=%s (set AAA_CONTROL_TOKEN to choose it)" % _token)
 
 
 func listen(port: int) -> Error:
@@ -60,8 +69,11 @@ func _handle(line: String) -> void:
 	if not request is Dictionary or not (request as Dictionary).get("op") is String:
 		_reply(null, false, _error("bad_request", "expected a JSON object with an 'op' string"))
 		return
-	_busy = true
 	var id: Variant = request.get("id")
+	if str(request.get("token", "")) != _token:
+		_reply(id, false, _error("bad_token", "this run needs its control token"))
+		return
+	_busy = true
 	var result: Dictionary = await _dispatch(request)
 	_busy = false
 	if result.has("replied"):
@@ -81,7 +93,7 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			status["ops"] = Array(OPS)
 			status["can_capture"] = _harness.can_capture()
 			status["paused"] = tree.paused
-			status["quality_presets"] = Array(AaaQuality.names())
+			status["quality_presets"] = Array(_harness.Quality.names())
 			return status
 		"state":
 			return _harness.collect_state()
@@ -156,7 +168,7 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return {"error": _error("set_failed", failed)} if not failed.is_empty() else {"set": key}
 		"quality":
 			if not _harness.set_quality(str(r.get("preset", ""))):
-				return {"error": _error("unknown_preset", "presets: %s" % ", ".join(AaaQuality.names()))}
+				return {"error": _error("unknown_preset", "presets: %s" % ", ".join(_harness.Quality.names()))}
 			return {"quality": _harness.quality}
 		"log":
 			return _harness.log_snapshot()

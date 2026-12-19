@@ -12,6 +12,8 @@ from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.godot import engine_errors
 
+ROOT_BLENDER = Path(__file__).resolve().parents[1] / "blender"
+
 
 def test_paths_outside_the_project_are_refused(settings: Settings) -> None:
     assert settings.inside_project("res://slices/pool/pool.tscn").name == "pool.tscn"
@@ -34,6 +36,7 @@ def test_engine_errors_skip_machine_noise() -> None:
     assert engine_errors(log) == ["SCRIPT ERROR: Invalid call. Nonexistent function 'x' in base 'Nil'."]
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc; Windows uses taskkill /T instead")
 def test_a_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
     marker = tmp_path / "child.pid"
     script = (
@@ -60,7 +63,6 @@ def test_cli_prints_json_and_exits_2_for_a_missing_tool(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     monkeypatch.setenv("AAA_GODOT", str(tmp_path / "no-godot"))
-    monkeypatch.setenv("AAA_ARTIFACTS", str(tmp_path))
     code = cli.main(["import"])
     printed = json.loads(capsys.readouterr().out)
     assert code == 2
@@ -101,3 +103,30 @@ def test_cli_compare_exit_code_follows_the_verdict(capsys: pytest.CaptureFixture
 def test_cli_rejects_a_bad_resolution() -> None:
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["playtest", "--resolution", "wide"])
+
+
+def test_tools_stay_in_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aaa_platform.service import Platform
+
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (outside / "a.png").write_bytes(b"")
+    (outside / "evil.py").write_text("print('ran')\n")
+    platform = Platform(Settings.load())
+    for call in (
+        lambda: platform.compare(str(outside / "a.png"), str(outside / "a.png")),  # read outside
+        lambda: platform.compare(str(tmp_path / "x.png"), str(tmp_path / "x.png"), out=str(outside / "o")),  # write
+        lambda: platform.export_kit(str(ROOT_BLENDER / "pool_kit.py"), str(outside / "kit")),  # write
+        lambda: platform.readable("/etc/passwd"),
+    ):
+        with pytest.raises(AaaError) as error:
+            call()
+        assert error.value.code == "bad_path"
+    with pytest.raises(AaaError) as error:
+        platform.blender_script(str(tmp_path / "evil.py"))  # readable, but not a script directory
+    assert error.value.code == "script_not_allowed"
+
+    monkeypatch.setenv("AAA_ALLOW_PATHS", str(outside))
+    assert Platform(Settings.load()).readable(str(outside / "a.png")) == (outside / "a.png").resolve()
+    monkeypatch.setenv("AAA_ALLOW_ANY_SCRIPT", "1")
+    assert Settings.load().runnable_script(outside / "evil.py") == (outside / "evil.py").resolve()

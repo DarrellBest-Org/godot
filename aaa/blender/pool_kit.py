@@ -14,6 +14,7 @@ after the Godot material that the import script assigns (``game/materials/<slot>
 from __future__ import annotations
 
 import argparse
+import itertools
 import math
 import random
 import sys
@@ -40,9 +41,9 @@ MATERIALS: dict[str, tuple[float, float, float, float]] = {
     "wood": (0.42, 0.28, 0.16, 1.0),
 }
 
-WALL_T = 0.3          # wall thickness
-TILE_PROUD = 0.01     # how far the tiled dado stands out from the plaster above it
-DADO_H = 2.0          # height of the tiled part of a wall
+WALL_T = 0.3  # wall thickness
+TILE_PROUD = 0.01  # how far the tiled dado stands out from the plaster above it
+DADO_H = 2.0  # height of the tiled part of a wall
 BASIN_DEPTH = 1.8
 PANE_W, PANE_H = 0.66, 1.16
 
@@ -63,8 +64,15 @@ class Module:
             self.slots.append(material)
         return self.slots.index(material)
 
-    def box(self, lo: Vec3, hi: Vec3, material: str, bevel: float = 0.0, collide: bool = False,
-            transform: Matrix | None = None) -> None:
+    def box(
+        self,
+        lo: Vec3,
+        hi: Vec3,
+        material: str,
+        bevel: float = 0.0,
+        collide: bool = False,
+        transform: Matrix | None = None,
+    ) -> None:
         """An axis-aligned box from ``lo`` to ``hi``, optionally chamfered and moved by ``transform``."""
         part = bmesh.new()
         bmesh.ops.create_cube(part, size=1.0)
@@ -84,11 +92,9 @@ class Module:
         """A capped cylinder from ``a`` to ``b``."""
         part = bmesh.new()
         axis = Vector(b) - Vector(a)
-        bmesh.ops.create_cone(part, cap_ends=True, segments=segments, radius1=radius, radius2=radius,
-                              depth=axis.length)
+        bmesh.ops.create_cone(part, cap_ends=True, segments=segments, radius1=radius, radius2=radius, depth=axis.length)
         rotation = Vector((0.0, 0.0, 1.0)).rotation_difference(axis.normalized()).to_matrix().to_4x4()
-        bmesh.ops.transform(part, matrix=Matrix.Translation((Vector(a) + Vector(b)) / 2) @ rotation,
-                            verts=part.verts)
+        bmesh.ops.transform(part, matrix=Matrix.Translation((Vector(a) + Vector(b)) / 2) @ rotation, verts=part.verts)
         for face in part.faces:
             face.smooth = len(face.verts) == 4
         self._merge(part, material)
@@ -122,6 +128,7 @@ def project_uvs(bm: bmesh.types.BMesh) -> None:
 
 
 # --- modules -------------------------------------------------------------------------------------------------
+
 
 def floor(name: str, material: str) -> Module:
     m = Module(name)
@@ -335,8 +342,13 @@ def debris(tag: str, rng: random.Random) -> Module:
         place = Matrix.Translation((math.cos(angle) * spread, math.sin(angle) * spread, sz * 0.5))
         tilt = Matrix.Rotation(rng.uniform(-0.3, 0.3), 4, "X") @ Matrix.Rotation(rng.uniform(0, math.tau), 4, "Z")
         material = "tile_floor" if rng.random() < 0.25 else "concrete"
-        m.box((-sx / 2, -sy / 2, -sz / 2), (sx / 2, sy / 2, sz / 2), material, bevel=min(sx, sy, sz) * 0.2,
-              transform=place @ tilt)
+        m.box(
+            (-sx / 2, -sy / 2, -sz / 2),
+            (sx / 2, sy / 2, sz / 2),
+            material,
+            bevel=min(sx, sy, sz) * 0.2,
+            transform=place @ tilt,
+        )
     return m
 
 
@@ -353,7 +365,7 @@ def glass_pane(tag: str, rng: random.Random | None) -> Module:
         (x0, z0), (x1, z1) = rim[i], rim[(i + 1) % 4]
         cuts = sorted(rng.uniform(0.1, 0.9) for _ in range(rng.randint(1, 3)))
         points = [0.0, *cuts, 1.0]
-        for a, b in zip(points, points[1:]):
+        for a, b in itertools.pairwise(points):
             if rng.random() < 0.35:
                 continue
             mid, depth = (a + b) / 2, rng.uniform(0.12, 0.5)
@@ -396,6 +408,7 @@ def build_modules(seed: int) -> list[Module]:
 
 # --- scene and export ----------------------------------------------------------------------------------------
 
+
 def material(name: str) -> bpy.types.Material:
     mat = bpy.data.materials.get(name)
     if mat is None:
@@ -415,6 +428,7 @@ def realise(module: Module, collection: bpy.types.Collection) -> list[bpy.types.
     # Triangulate here with fixed methods: the glTF exporter's own n-gon fill is not stable between runs,
     # and exports must be byte-identical for the same seed (reviewable diffs, cacheable imports).
     bmesh.ops.triangulate(module.bm, faces=module.bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
+
     # Some bmesh ops (extrude, delete) leave element order depending on memory layout; sort so the
     # exported buffers depend only on the geometry.
     def spot(co: Vector) -> tuple[float, ...]:
@@ -467,9 +481,17 @@ def export_glb(objects: list[bpy.types.Object], path: Path) -> None:
     for obj in objects:
         obj.select_set(True)
     bpy.context.view_layer.objects.active = objects[0]
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", use_selection=True, export_yup=True,
-                              export_apply=True, export_materials="EXPORT", export_cameras=False,
-                              export_lights=False, export_animations=False)
+    bpy.ops.export_scene.gltf(
+        filepath=str(path),
+        export_format="GLB",
+        use_selection=True,
+        export_yup=True,
+        export_apply=True,
+        export_materials="EXPORT",
+        export_cameras=False,
+        export_lights=False,
+        export_animations=False,
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -503,5 +525,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    own = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    own = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
     sys.exit(main(own))

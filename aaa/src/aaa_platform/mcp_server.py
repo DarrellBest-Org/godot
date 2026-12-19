@@ -156,10 +156,12 @@ async def playtest(
     height: int = 720,
     overrides: list[str] | None = None,
     headless: bool = False,
+    scene: str | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
-    skips it, "" walks the first), frame times, a smoke soak. Returns status pass/fail, each step, the error
-    log and the artifacts directory (shots/*.png: open them with view_image)."""
+    skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
+    Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
+    with view_image)."""
     return await _call(
         lambda: platform().playtest(
             shots=shots,
@@ -170,6 +172,7 @@ async def playtest(
             resolution=(width, height),
             overrides=overrides,
             headless=headless,
+            scene=scene,
         ),
         _project_lock,
     )
@@ -200,7 +203,7 @@ async def view_image(path: str, max_width: int = 1280) -> Image:
 
         from PIL import Image as PilImage
 
-        file = Path(path).expanduser()
+        file = platform().readable(path)
         if not file.is_file():
             raise AaaError("no_image", f"No image at {file}.")
         with PilImage.open(file) as opened:
@@ -224,11 +227,13 @@ async def run_start(
     height: int = 720,
     headless: bool = False,
     overrides: list[str] | None = None,
+    scene: str | None = None,
 ) -> dict[str, Any]:
-    """Starts the game and keeps it running for run_* tools. Returns run_id. Stop it with run_stop."""
+    """Starts the game and keeps it running for run_* tools. Returns run_id. Stop it with run_stop.
+    scene: a res:// scene instead of the main one."""
     return await _call(
         lambda: platform().runs.start(
-            quality=quality, resolution=(width, height), headless=headless, overrides=overrides
+            quality=quality, resolution=(width, height), headless=headless, overrides=overrides, scene=scene
         )
     )
 
@@ -309,8 +314,9 @@ async def run_set(run_id: str, target: str, name: str, value: str, shader: bool 
 
 @server.tool()
 async def run_stop(run_id: str) -> dict[str, Any]:
-    """Quits a live run, makes sure its processes are gone, and returns its result."""
-    return await _call(lambda: platform().runs.stop(run_id), _run_lock(run_id))
+    """Quits a live run, makes sure its processes are gone, and returns its result. Never waits behind a
+    long request on the same run (it takes no run lock): that request then fails as disconnected."""
+    return await _call(lambda: platform().runs.stop(run_id))
 
 
 def main() -> None:

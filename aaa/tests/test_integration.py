@@ -25,11 +25,12 @@ def test_kit_export_is_byte_identical_for_a_seed(settings: Settings, tmp_path: P
 
 
 @pytest.mark.blender
-def test_a_failing_blender_script_is_reported(settings: Settings, tmp_path: Path) -> None:
+def test_a_failing_blender_script_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AAA_ALLOW_ANY_SCRIPT", "1")
     script = tmp_path / "broken.py"
     script.write_text("raise RuntimeError('broken on purpose')\n")
     with pytest.raises(AaaError) as error:
-        Platform(settings).blender_script(str(script))
+        Platform(Settings.load()).blender_script(str(script))
     assert error.value.code == "blender_script_failed"
 
 
@@ -128,5 +129,23 @@ def test_a_live_set_loads_a_resource_instead_of_clearing_it(settings: Settings) 
         with pytest.raises(AaaError) as error:
             platform.runs.request(run_id, {"op": "set", "node": node, "property": "material_override", "value": "7"})
         assert error.value.code == "set_failed"
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_the_control_port_refuses_requests_without_the_run_token(settings: Settings) -> None:
+    import json
+    import socket
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        port = platform.runs.runs[run_id].port
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as connection:
+            connection.sendall(b'{"id": 1, "op": "state"}\n')
+            reply = json.loads(connection.makefile().readline())
+        assert reply["ok"] is False and reply["error"]["code"] == "bad_token"
+        assert "player" in platform.runs.request(run_id, {"op": "state"})  # with the token it works
     finally:
         platform.runs.stop(run_id)

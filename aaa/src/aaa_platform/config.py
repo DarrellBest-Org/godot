@@ -11,6 +11,14 @@ Environment variables (all optional):
 - ``AAA_ARTIFACTS``: where runs write. Default: ``<root>/artifacts``.
 - ``AAA_DISPLAY``: ``native`` to use the current display, ``xvfb`` to force a virtual one. Default: native
   when ``DISPLAY`` or ``WAYLAND_DISPLAY`` is set and always on Windows and macOS, otherwise xvfb.
+
+Where tools may read, write and run (docs/SETUP.md, "Scope"):
+
+- Writes only inside the platform root, the project and the artifacts directory.
+- Reads also inside the directories in ``AAA_ALLOW_PATHS`` (``os.pathsep``-separated), e.g. a library of
+  reference photos.
+- Blender scripts only from ``<root>/blender`` and the directories in ``AAA_SCRIPT_DIRS``. ``AAA_ALLOW_ANY_SCRIPT=1``
+  lifts that (off by default: a script runs with the full rights of the user running the tools).
 """
 
 from __future__ import annotations
@@ -35,6 +43,9 @@ class Settings:
     godot: Path | None
     blender: Path | None
     display: str  # "native" or "xvfb"
+    read_paths: tuple[Path, ...] = ()
+    script_dirs: tuple[Path, ...] = ()
+    allow_any_script: bool = False
 
     @classmethod
     def load(cls) -> Settings:
@@ -54,7 +65,43 @@ class Settings:
             _find_tool("AAA_GODOT", "godot", "~/tools/godot/godot"),
             _find_tool("AAA_BLENDER", "blender", "~/tools/blender/blender"),
             display,
+            read_paths=_path_list(env.get("AAA_ALLOW_PATHS", "")),
+            script_dirs=(root / "blender", *_path_list(env.get("AAA_SCRIPT_DIRS", ""))),
+            allow_any_script=env.get("AAA_ALLOW_ANY_SCRIPT", "") == "1",
         )
+
+    # --- scope ---------------------------------------------------------------------------------------------
+
+    def writable(self, path: Path) -> Path:
+        """``path`` resolved, if tools may write there (root, project, artifacts); else a bad_path error."""
+        return self._within(path, (self.root, self.project, self.artifacts), "write to")
+
+    def readable(self, path: Path) -> Path:
+        """``path`` resolved, if tools may read it (the writable places plus AAA_ALLOW_PATHS)."""
+        return self._within(path, (self.root, self.project, self.artifacts, *self.read_paths), "read")
+
+    def runnable_script(self, path: Path) -> Path:
+        """``path`` resolved, if it is a script tools may run: in a script directory, or anywhere readable when
+        AAA_ALLOW_ANY_SCRIPT=1."""
+        if self.allow_any_script:
+            return self.readable(path)
+        try:
+            return self._within(path, self.script_dirs, "run scripts from")
+        except AaaError as error:
+            raise AaaError(
+                "script_not_allowed",
+                f"{error.message} Put the script in {self.root / 'blender'} or a directory in AAA_SCRIPT_DIRS, "
+                "or set AAA_ALLOW_ANY_SCRIPT=1 to run scripts from anywhere.",
+            ) from None
+
+    @staticmethod
+    def _within(path: Path, roots: tuple[Path, ...], verb: str) -> Path:
+        resolved = path.expanduser().resolve()
+        for root in roots:
+            if resolved.is_relative_to(root.resolve()):
+                return resolved
+        allowed = ", ".join(str(root) for root in roots)
+        raise AaaError("bad_path", f"Not allowed to {verb} {resolved}: only inside {allowed}.")
 
     def require_godot(self) -> Path:
         if self.godot is None:
@@ -91,6 +138,10 @@ class Settings:
         ):
             raise AaaError("bad_path", f"Expected a res:// path inside the project, got {res_path!r}.")
         return self.project / rest
+
+
+def _path_list(text: str) -> tuple[Path, ...]:
+    return tuple(Path(part).expanduser().resolve() for part in text.split(os.pathsep) if part.strip())
 
 
 def _find_root() -> Path:

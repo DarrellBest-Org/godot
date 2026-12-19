@@ -127,3 +127,10 @@ def test_a_different_viewpoint_is_flagged_for_alignment_review(tmp_path: Path) -
     moved = compare.compare(tmp_path / "a.png", _save(other_view, tmp_path / "c.png"), tmp_path / "o2")
     assert same["alignment_review"] is False  # a colour change is a scene defect, not a camera problem
     assert moved["alignment_review"] is True
+
+
+def test_tiny_images_are_refused_with_a_code(tmp_path: Path) -> None:
+    tiny = _save(np.zeros((5, 5, 3), dtype=np.uint8), tmp_path / "tiny.png")
+    with pytest.raises(AaaError) as error:
+        compare.compare(tiny, tiny, tmp_path / "out")
+    assert error.value.code == "image_too_small"

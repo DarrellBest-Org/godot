@@ -27,10 +27,8 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 def fresh_server(settings: Settings) -> Iterator[None]:
-    mcp_server._platform = None  # pick up this test's settings
     scratch = settings.inside_project(SCRATCH)
     yield
-    mcp_server._platform = None
     for file in sorted(scratch.glob("*")) if scratch.is_dir() else []:
         file.unlink()
     if scratch.is_dir():
@@ -88,19 +86,65 @@ async def test_an_agent_can_build_play_break_fix_and_compare(fresh_server: None,
             stopped = await call(client, "run_stop", run_id=run_id)
         assert stopped["processes_left"] is False
 
-        broken = await call(
+        # Break the game in a scene file (sun off: visual; a work lamp dead: gameplay), catch both, then fix the
+        # file and check against a separate baseline run of the untouched scene.
+        pool = "res://slices/pool/pool.tscn"
+        broken_scene = f"{SCRATCH}/pool_broken.tscn"
+        originals = await call(
             client,
-            "playtest",
-            shots=False,
-            headless=True,
-            overrides=["--aaa-set=Lighting/WorkLampWest:light_energy=0.0"],
+            "scene_edit",
+            scene=pool,
+            save=False,
+            ops=[
+                {"op": "get", "node": "Lighting/Sun", "property": "light_energy"},
+                {"op": "get", "node": "Lighting/WorkLampWest", "property": "light_energy"},
+            ],
         )
+        sun_energy, lamp_energy = (str(result["value"]) for result in originals["results"])
+        await call(
+            client,
+            "scene_edit",
+            scene=pool,
+            save_as=broken_scene,
+            ops=[
+                {"op": "set", "node": "Lighting/Sun", "property": "light_energy", "value": 0.0},
+                {"op": "set", "node": "Lighting/WorkLampWest", "property": "light_energy", "value": 0.0},
+            ],
+        )
+        view = "shots/view_2_sunlight.png"
+        baseline = await call(client, "playtest", route=None, width=640, height=360)
+        assert baseline["status"] == "pass", baseline["lines"]
+        broken = await call(client, "playtest", scene=broken_scene, width=640, height=360)
         assert broken["status"] == "fail"
-        fixed = await call(client, "playtest", shots=True, width=640, height=360)
-        assert fixed["status"] == "pass", fixed["lines"]
-
-        shot = str(Path(fixed["artifacts"]) / "shots" / "view_2_sunlight.png")
-        report = await call(
-            client, "compare_images", reference=shot, candidate=shot, threshold=0.99, out=str(tmp_path / "cmp")
+        route = next(step for step in broken["steps"] if step["step"] == "route")
+        assert "lamps_lit is 1, expected 2" in route["reason"]
+        seen = await call(
+            client,
+            "compare_images",
+            reference=str(Path(baseline["artifacts"]) / view),
+            candidate=str(Path(broken["artifacts"]) / view),
+            threshold=0.95,
+            out=str(tmp_path / "c1"),
         )
-        assert report["verdict"] == "pass"
+        assert seen["verdict"] == "fail"
+
+        await call(
+            client,
+            "scene_edit",
+            scene=broken_scene,
+            ops=[
+                {"op": "set", "node": "Lighting/Sun", "property": "light_energy", "value_text": sun_energy},
+                {"op": "set", "node": "Lighting/WorkLampWest", "property": "light_energy", "value_text": lamp_energy},
+            ],
+        )
+        fixed = await call(client, "playtest", scene=broken_scene, width=640, height=360)
+        assert fixed["status"] == "pass", fixed["lines"]
+        report = await call(
+            client,
+            "compare_images",
+            reference=str(Path(baseline["artifacts"]) / view),
+            candidate=str(Path(fixed["artifacts"]) / view),
+            threshold=0.95,
+            out=str(tmp_path / "c2"),
+        )
+        assert report["verdict"] == "pass", report

@@ -111,6 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--set-shader", action="append", default=[], metavar="RES:PARAM=VALUE")
     play.add_argument("--headless", action="store_true", help="no rendering: logic only")
     play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
+    play.add_argument("--scene", help="res:// scene to run instead of the main scene")
 
     session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
     session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
@@ -145,6 +146,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             resolution=args.resolution,
             headless=args.headless,
             timeout=args.timeout,
+            scene=args.scene,
             overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
         ),
         "session": lambda: platform.session(

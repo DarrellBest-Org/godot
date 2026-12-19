@@ -13,6 +13,7 @@ extends SceneTree
 ## "Vector3(1, 2, 3)" or "Color(1, 0, 0, 1)" and wins when both are given. Paths are relative to the scene
 ## root ("." is the root). Only res:// paths are read or written.
 
+const Values := preload("res://addons/aaa_core/values.gd")  # not the global class: see harness.gd
 const OPS: PackedStringArray = [
 	"tree", "get", "set", "add_node", "instance_scene", "delete_node", "rename_node", "reparent_node",
 	"duplicate_node", "attach_script", "connect_signal", "add_to_group", "list_properties",
@@ -126,7 +127,7 @@ func _op_set(op: Dictionary) -> Dictionary:
 		return _missing(op)
 	if not property.get_slice(":", 0) in node:
 		return {"error": "%s has no property %s" % [node.name, property]}
-	var converted := AaaValues.coerce(_value(op), node.get_indexed(property))
+	var converted := Values.coerce(_value(op), node.get_indexed(property))
 	if converted.has("error"):
 		return {"error": "%s.%s: %s" % [node.name, property, converted["error"]]}
 	node.set_indexed(property, converted["value"])

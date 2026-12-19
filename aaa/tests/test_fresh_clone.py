@@ -1,0 +1,48 @@
+"""A fresh clone has no `.godot/` import cache. The tools must import first instead of hanging, and a game
+whose harness cannot load must fail fast instead of idling to the run timeout."""
+
+from __future__ import annotations
+
+import shutil
+import time
+from pathlib import Path
+
+import pytest
+
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+GAME = Path(__file__).resolve().parents[1] / "game"
+
+
+def _fresh_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    project = tmp_path / "fresh"
+    shutil.copytree(GAME, project, ignore=shutil.ignore_patterns(".godot"))
+    monkeypatch.setenv("AAA_PROJECT", str(project))
+    return project
+
+
+@pytest.mark.godot
+def test_a_fresh_clone_imports_then_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _fresh_copy(tmp_path, monkeypatch)
+    platform = Platform(Settings.load())
+    assert platform.godot.needs_import()
+    report = platform.playtest(shots=False, route="", smoke_seconds=1, headless=True, timeout=600)
+    assert report["status"] == "pass", report["lines"]
+    assert (project / ".godot" / "aaa_import.stamp").is_file()
+    assert not platform.godot.needs_import()
+
+
+@pytest.mark.godot
+def test_a_harness_that_cannot_load_fails_fast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _fresh_copy(tmp_path, monkeypatch)
+    platform = Platform(Settings.load())
+    platform.import_assets()
+    harness = project / "addons" / "aaa_harness" / "harness.gd"
+    harness.write_text(harness.read_text() + "\nfunc broken(:\n")  # broken after the import: the game starts
+    started = time.monotonic()
+    with pytest.raises(AaaError) as error:
+        platform.godot.playtest(route=None, smoke_seconds=1, headless=True, ready_timeout=30)
+    assert error.value.code == "not_ready"
+    assert time.monotonic() - started < 90  # the 30 s ready window, never the 900 s run timeout

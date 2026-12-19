@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,8 +45,15 @@ def run(
     cwd: Path | None = None,
     log: Path | None = None,
     env: dict[str, str] | None = None,
+    ready_marker: str | None = None,
+    ready_timeout: float = 240.0,
 ) -> Completed:
-    """Runs to completion with a hard timeout. On timeout the whole process group is killed."""
+    """Runs to completion with a hard timeout. On timeout the whole process group is killed.
+
+    With ``ready_marker``, the output must contain that text within ``ready_timeout`` seconds, or the run is
+    stopped early with ``not_ready``: a game whose test harness failed to load would otherwise idle until the
+    full timeout.
+    """
     started = time.monotonic()
     process = subprocess.Popen(
         command,
@@ -57,24 +65,47 @@ def run(
         env={**os.environ, **(env or {})},
         **own_group(),
     )
-    try:
-        output, _ = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    lines: list[str] = []
+    ready = threading.Event()
+
+    def read() -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            lines.append(line)
+            if ready_marker is not None and ready_marker in line:
+                ready.set()
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    failure: AaaError | None = None
+    while process.poll() is None:
+        elapsed = time.monotonic() - started
+        if elapsed > timeout:
+            failure = AaaError(
+                "timeout", f"{Path(command[0]).name} did not finish within {timeout:.0f} s and was stopped."
+            )
+            break
+        if ready_marker is not None and not ready.is_set() and elapsed > ready_timeout:
+            failure = AaaError(
+                "not_ready",
+                f"{Path(command[0]).name} never printed {ready_marker!r} within {ready_timeout:.0f} s (did the test "
+                "harness fail to load? see the log), so it was stopped.",
+            )
+            break
+        time.sleep(0.1)
+    if failure is not None:
         kill_group(process)
-        output, _ = process.communicate()
-        if log is not None:
-            log.parent.mkdir(parents=True, exist_ok=True)
-            log.write_text(output)
-        raise AaaError(
-            "timeout",
-            f"{Path(command[0]).name} did not finish within {timeout:.0f} s and was stopped.",
-            log=str(log) if log else None,
-            tail=tail(output),
-        ) from None
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=10)
+    reader.join(timeout=10)
+    output = "".join(lines)
     if log is not None:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(output)
-    return Completed(process.returncode, output, time.monotonic() - started)
+    if failure is not None:
+        failure.details.update(log=str(log) if log else None, tail=tail(output))
+        raise failure
+    return Completed(process.returncode if process.returncode is not None else -1, output, time.monotonic() - started)
 
 
 WINDOWS = os.name == "nt"

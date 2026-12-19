@@ -29,6 +29,7 @@ from aaa_platform.errors import AaaError
 
 FloatImage = NDArray[np.float64]
 TILES = 8
+MIN_SIDE = 16  # SSIM's 7 px window and the 8 x 8 tile grid need room
 MIN_EDGE_AGREEMENT = 0.5  # below this the frames likely show different viewpoints
 MAX_ALIGN_SHIFT = 0.05  # an alignment shift above 5 % of the image means the camera itself was off
 
@@ -130,6 +131,10 @@ def compare(
         raise AaaError("bad_mode", f"Unknown mode {mode!r}: use pixel or look.")
     ref = load(reference)
     height, width = ref.shape[:2]
+    if min(height, width) < MIN_SIDE:
+        raise AaaError(
+            "image_too_small", f"{reference} is {width}x{height}; comparison needs at least {MIN_SIDE} px a side."
+        )
     cand = load(candidate, (width, height))
     out.mkdir(parents=True, exist_ok=True)
     report: dict[str, Any] = {

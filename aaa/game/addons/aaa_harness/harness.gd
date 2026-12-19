@@ -20,6 +20,10 @@ const ErrorLog := preload("res://addons/aaa_harness/error_log.gd")
 const PerfRecorder := preload("res://addons/aaa_harness/perf_recorder.gd")
 const RouteRunner := preload("res://addons/aaa_harness/route_runner.gd")
 const ControlServer := preload("res://addons/aaa_harness/control_server.gd")
+# Preloaded, not global class names: those exist only after an import has built the class cache, and an
+# autoload that fails to compile on a fresh clone leaves the game running with no harness.
+const Quality := preload("res://addons/aaa_render/quality_presets.gd")
+const Values := preload("res://addons/aaa_core/values.gd")
 
 const VERSION := "0.1.0"
 const SETTLE_FRAMES := 12
@@ -86,7 +90,7 @@ func _process(_delta: float) -> void:
 
 func _run() -> void:
 	await _wait_for_scene()
-	set_quality(_args.get("quality", AaaQuality.DEFAULT))
+	set_quality(_args.get("quality", Quality.DEFAULT))
 	for override in _overrides:
 		var applied := _apply_override(override)
 		if not applied.is_empty():
@@ -309,7 +313,7 @@ func set_quality(preset: String) -> bool:
 	var camera := get_viewport().get_camera_3d()
 	if camera != null and camera.get_world_3d() != null:
 		environment = camera.get_world_3d().environment
-	if not AaaQuality.apply(preset, get_viewport(), environment):
+	if not Quality.apply(preset, get_viewport(), environment):
 		push_error("aaa_harness: unknown quality preset '%s'" % preset)
 		return false
 	quality = preset
@@ -384,7 +388,7 @@ func set_value(kind: String, target: String, key: String, value_text: String) ->
 		return "no node at %s" % target
 	if not key.get_slice(":", 0) in node:
 		return "%s has no property %s" % [target, key]
-	var converted := AaaValues.coerce(value, node.get_indexed(key))
+	var converted := Values.coerce(value, node.get_indexed(key))
 	if converted.has("error"):
 		return "%s.%s: %s" % [target, key, converted["error"]]
 	node.set_indexed(key, converted["value"])

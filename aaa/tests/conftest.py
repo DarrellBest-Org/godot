@@ -13,11 +13,22 @@ from aaa_platform.config import Settings
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
-    """Settings for the reference project, writing artifacts into a temporary directory."""
+@pytest.fixture(autouse=True)
+def _scoped_to_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test works on the reference project with its artifacts in its own temporary directory, which is
+    therefore inside the tools' scope. Scope variables from the caller's shell are cleared."""
     monkeypatch.setenv("AAA_ROOT", str(ROOT))
-    monkeypatch.setenv("AAA_ARTIFACTS", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("AAA_ARTIFACTS", str(tmp_path))
+    for variable in ("AAA_PROJECT", "AAA_ALLOW_PATHS", "AAA_SCRIPT_DIRS", "AAA_ALLOW_ANY_SCRIPT"):
+        monkeypatch.delenv(variable, raising=False)
+    from aaa_platform import mcp_server
+
+    monkeypatch.setattr(mcp_server, "_platform", None)
+
+
+@pytest.fixture
+def settings() -> Settings:
+    """Settings for the reference project (artifacts in the test's temporary directory)."""
     return Settings.load()
 
 
