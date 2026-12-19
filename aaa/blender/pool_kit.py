@@ -410,6 +410,23 @@ def material(name: str) -> bpy.types.Material:
 def realise(module: Module, collection: bpy.types.Collection) -> list[bpy.types.Object]:
     """Turns a module into Blender objects: the mesh plus one ``-convcolonly`` box per collider."""
     bmesh.ops.remove_doubles(module.bm, verts=module.bm.verts[:], dist=1e-5)
+    # Triangulate here with fixed methods: the glTF exporter's own n-gon fill is not stable between runs,
+    # and exports must be byte-identical for the same seed (reviewable diffs, cacheable imports).
+    bmesh.ops.triangulate(module.bm, faces=module.bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
+    # Some bmesh ops (extrude, delete) leave element order depending on memory layout; sort so the
+    # exported buffers depend only on the geometry.
+    def spot(co: Vector) -> tuple[float, ...]:
+        return (round(co.x, 5), round(co.y, 5), round(co.z, 5))
+
+    def by_rank(elements: list, key) -> dict[int, int]:  # bmesh sorts by number only
+        return {element.index: rank for rank, element in enumerate(sorted(elements, key=key))}
+
+    module.bm.verts.index_update()
+    ranks = by_rank(module.bm.verts[:], lambda v: spot(v.co))
+    module.bm.verts.sort(key=lambda v: ranks[v.index])
+    module.bm.faces.index_update()
+    ranks = by_rank(module.bm.faces[:], lambda f: (f.material_index, sorted(spot(v.co) for v in f.verts)))
+    module.bm.faces.sort(key=lambda f: ranks[f.index])
     module.bm.normal_update()
     project_uvs(module.bm)
     mesh = bpy.data.meshes.new(module.name)
