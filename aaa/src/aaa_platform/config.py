@@ -44,19 +44,30 @@ class Settings:
         display = env.get("AAA_DISPLAY") or (
             "native" if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY") or os.name == "nt" else "xvfb"
         )
-        return cls(root, project, artifacts, _find_tool("AAA_GODOT", "godot", "~/tools/godot/godot"),
-                   _find_tool("AAA_BLENDER", "blender", "~/tools/blender/blender"), display)
+        return cls(
+            root,
+            project,
+            artifacts,
+            _find_tool("AAA_GODOT", "godot", "~/tools/godot/godot"),
+            _find_tool("AAA_BLENDER", "blender", "~/tools/blender/blender"),
+            display,
+        )
 
     def require_godot(self) -> Path:
         if self.godot is None:
-            raise AaaError("godot_not_found", f"No Godot executable. Install Godot {PINNED_GODOT} and set "
-                           "AAA_GODOT to it (docs/SETUP.md).")
+            raise AaaError(
+                "godot_not_found",
+                f"No Godot executable. Install Godot {PINNED_GODOT} and set AAA_GODOT to it (docs/SETUP.md).",
+            )
         return self.godot
 
     def require_blender(self) -> Path:
         if self.blender is None:
-            raise AaaError("blender_not_found", f"No Blender. Install Blender {PINNED_BLENDER} LTS, or "
-                           "`pip install bpy`, and set AAA_BLENDER to the executable or to that Python.")
+            raise AaaError(
+                "blender_not_found",
+                f"No Blender. Install Blender {PINNED_BLENDER} LTS, or "
+                "`pip install bpy`, and set AAA_BLENDER to the executable or to that Python.",
+            )
         return self.blender
 
     def require_project(self) -> Path:

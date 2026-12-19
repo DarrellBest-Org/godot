@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from aaa_platform import cli, process
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.godot import engine_errors
+
+
+def test_paths_outside_the_project_are_refused(settings: Settings) -> None:
+    assert settings.inside_project("res://slices/pool/pool.tscn").name == "pool.tscn"
+    for bad in ("res://../secret", "/etc/passwd", "user://x", "res://a/../../b"):
+        with pytest.raises(AaaError) as error:
+            settings.inside_project(bad)
+        assert error.value.code == "bad_path"
+
+
+def test_engine_errors_skip_machine_noise() -> None:
+    log = "\n".join(
+        [
+            "ERROR: All audio drivers failed, falling back to the dummy driver.",
+            "   at: ...",
+            "SCRIPT ERROR: Invalid call. Nonexistent function 'x' in base 'Nil'.",
+            "   at: res://player/player.gd:12",
+            "WARNING: something harmless",
+        ]
+    )
+    assert engine_errors(log) == ["SCRIPT ERROR: Invalid call. Nonexistent function 'x' in base 'Nil'."]
+
+
+def test_a_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
+    marker = tmp_path / "child.pid"
+    script = (
+        f"import os, subprocess, sys, time; c = subprocess.Popen([sys.executable, '-c', "
+        f"'import time; time.sleep(60)']); open({str(marker)!r}, 'w').write(str(c.pid)); time.sleep(60)"
+    )
+    started = time.monotonic()
+    with pytest.raises(AaaError) as error:
+        process.run([sys.executable, "-c", script], timeout=2)
+    assert error.value.code == "timeout"
+    assert time.monotonic() - started < 15
+    child = int(marker.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            Path(f"/proc/{child}").stat()
+        except FileNotFoundError:
+            break
+        time.sleep(0.1)
+    assert not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text().split()[2]
+
+
+def test_cli_prints_json_and_exits_2_for_a_missing_tool(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setenv("AAA_GODOT", str(tmp_path / "no-godot"))
+    monkeypatch.setenv("AAA_ARTIFACTS", str(tmp_path))
+    code = cli.main(["import"])
+    printed = json.loads(capsys.readouterr().out)
+    assert code == 2
+    assert printed["error"]["code"] == "godot_not_found"
+
+
+def test_cli_compare_exit_code_follows_the_verdict(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    from PIL import Image
+
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(tmp_path / "a.png")
+    Image.new("RGB", (64, 64), (200, 20, 30)).save(tmp_path / "b.png")
+    same = cli.main(
+        [
+            "compare",
+            str(tmp_path / "a.png"),
+            str(tmp_path / "a.png"),
+            "--out",
+            str(tmp_path / "o1"),
+            "--threshold",
+            "0.9",
+        ]
+    )
+    different = cli.main(
+        [
+            "compare",
+            str(tmp_path / "a.png"),
+            str(tmp_path / "b.png"),
+            "--out",
+            str(tmp_path / "o2"),
+            "--threshold",
+            "0.9",
+        ]
+    )
+    capsys.readouterr()
+    assert (same, different) == (0, 1)
+
+
+def test_cli_rejects_a_bad_resolution() -> None:
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["playtest", "--resolution", "wide"])

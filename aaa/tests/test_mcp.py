@@ -1,0 +1,69 @@
+"""The MCP server in-process: its tool list, and a tool error carrying the platform's JSON error."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from mcp import Client
+
+from aaa_platform import mcp_server
+
+pytestmark = pytest.mark.anyio
+
+EXPECTED = {
+    "doctor",
+    "kit_export",
+    "blender_script",
+    "import_assets",
+    "build_scene",
+    "scene_tree",
+    "scene_edit",
+    "bake",
+    "playtest",
+    "compare_images",
+    "view_image",
+    "run_start",
+    "run_list",
+    "run_request",
+    "run_state",
+    "run_capture",
+    "run_input",
+    "run_look",
+    "run_place",
+    "run_set",
+    "run_stop",
+}
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+async def test_the_server_lists_every_tool() -> None:
+    async with Client(mcp_server.server) as client:
+        tools = {tool.name for tool in (await client.list_tools()).tools}
+    assert tools == EXPECTED
+
+
+async def test_a_failure_comes_back_as_the_platform_error(tmp_path: Path) -> None:
+    async with Client(mcp_server.server) as client:
+        result = await client.call_tool(
+            "compare_images", {"reference": str(tmp_path / "missing.png"), "candidate": str(tmp_path / "missing.png")}
+        )
+    assert result.is_error
+    text = result.content[0].text  # the SDK prefixes "Error executing tool ...: "
+    error = json.loads(text[text.index("{") :])
+    assert error["error"]["code"] == "no_image"
+
+
+async def test_view_image_returns_an_image(tmp_path: Path) -> None:
+    from PIL import Image
+
+    Image.new("RGB", (2000, 100), (1, 2, 3)).save(tmp_path / "wide.png")
+    async with Client(mcp_server.server) as client:
+        result = await client.call_tool("view_image", {"path": str(tmp_path / "wide.png"), "max_width": 500})
+    assert not result.is_error
+    assert result.content[0].type == "image"

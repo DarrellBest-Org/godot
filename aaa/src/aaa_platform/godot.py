@@ -3,6 +3,7 @@ that the CLI prints as JSON and the MCP server returns as-is, and raises AaaErro
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import subprocess
@@ -19,6 +20,7 @@ from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 
 DEFAULT_RESOLUTION = (1280, 720)
+BAKE_QUALITIES = ("low", "medium", "high", "ultra")
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Lines Godot prints on every machine without sound or with leak checks: not the project's fault.
@@ -31,10 +33,20 @@ def new_run_id(kind: str) -> str:
 
 def git_revision(path: Path) -> str:
     try:
-        out = subprocess.run(["git", "-C", str(path), "rev-parse", "--short=12", "HEAD"], capture_output=True,
-                             text=True, timeout=10, check=False)
-        dirty = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "--", "."], capture_output=True,
-                               text=True, timeout=10, check=False)
+        out = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "--short=12", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        dirty = subprocess.run(
+            ["git", "-C", str(path), "status", "--porcelain", "--", "."],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
     revision = out.stdout.strip() or "unknown"
@@ -47,7 +59,7 @@ def engine_errors(output: str) -> list[str]:
     found = []
     for index, line in enumerate(lines):
         if SCRIPT_ERROR.match(line):
-            context = " ".join(lines[index:index + 2])
+            context = " ".join(lines[index : index + 2])
             if not any(benign in context for benign in BENIGN):
                 found.append(line.strip())
     return found
@@ -67,8 +79,11 @@ class Godot:
         """Imports new and changed assets. Fails if Godot reported errors while importing."""
         project = self.settings.require_project()
         log = self.settings.artifacts / "logs" / f"{new_run_id('import')}.log"
-        result = process.run([str(self.settings.require_godot()), "--headless", "--path", str(project), "--import"],
-                             timeout=timeout, log=log)
+        result = process.run(
+            [str(self.settings.require_godot()), "--headless", "--path", str(project), "--import"],
+            timeout=timeout,
+            log=log,
+        )
         errors = engine_errors(result.output)
         # A main scene that does not exist yet is fine at import time: build-scene makes it.
         errors = [e for e in errors if "Cannot open file" not in e and "Failed loading resource" not in e]
@@ -80,19 +95,39 @@ class Godot:
         """Runs a project SceneTree script headless (res:// path), e.g. a scene build script."""
         self.settings.inside_project(script)
         log = self.settings.artifacts / "logs" / f"{new_run_id('script')}.log"
-        command = [str(self.settings.require_godot()), "--headless", "--path", str(self.settings.require_project()),
-                   "--script", script]
+        command = [
+            str(self.settings.require_godot()),
+            "--headless",
+            "--path",
+            str(self.settings.require_project()),
+            "--script",
+            script,
+        ]
         if args:
             command += ["--", *args]
         result = process.run(command, timeout=timeout, log=log)
         errors = engine_errors(result.output)
         if result.returncode != 0 or errors:
-            raise AaaError("script_failed", f"{script} failed (exit {result.returncode}).", errors=errors[:20],
-                           tail=process.tail(result.output), log=str(log))
+            raise AaaError(
+                "script_failed",
+                f"{script} failed (exit {result.returncode}).",
+                errors=errors[:20],
+                tail=process.tail(result.output),
+                log=str(log),
+            )
         return {"ok": True, "script": script, "lines": result.lines_with(*HARNESS_LINES), "log": str(log)}
 
-    def edit_scene(self, scene: str, ops: list[dict[str, Any]], save: bool, *, create: bool = False,
-                   root_type: str = "Node3D", save_as: str | None = None, timeout: float = 120) -> dict[str, Any]:
+    def edit_scene(
+        self,
+        scene: str,
+        ops: list[dict[str, Any]],
+        save: bool,
+        *,
+        create: bool = False,
+        root_type: str = "Node3D",
+        save_as: str | None = None,
+        timeout: float = 120,
+    ) -> dict[str, Any]:
         """Applies scene ops through addons/aaa_bridge/scene_tool.gd: all succeed and save, or nothing saves."""
         self.settings.inside_project(scene)
         if save_as is not None:
@@ -104,39 +139,90 @@ class Godot:
             request_path = Path(scratch) / "request.json"
             response_path = Path(scratch) / "response.json"
             request_path.write_text(json.dumps(request))
-            result = process.run([str(self.settings.require_godot()), "--headless", "--path",
-                                  str(self.settings.require_project()), "--script",
-                                  "res://addons/aaa_bridge/scene_tool.gd", "--", f"--request={request_path}",
-                                  f"--response={response_path}"], timeout=timeout)
+            result = process.run(
+                [
+                    str(self.settings.require_godot()),
+                    "--headless",
+                    "--path",
+                    str(self.settings.require_project()),
+                    "--script",
+                    "res://addons/aaa_bridge/scene_tool.gd",
+                    "--",
+                    f"--request={request_path}",
+                    f"--response={response_path}",
+                ],
+                timeout=timeout,
+            )
             if not response_path.is_file():
-                raise AaaError("scene_tool_failed", "The scene tool wrote no response.", tail=process.tail(result.output))
+                raise AaaError(
+                    "scene_tool_failed", "The scene tool wrote no response.", tail=process.tail(result.output)
+                )
             response: dict[str, Any] = json.loads(response_path.read_text())
         if not response.get("ok"):
             error = response.get("error", {})
-            raise AaaError(error.get("code", "scene_edit_failed"), error.get("message", "scene edit failed"),
-                           op_index=error.get("op_index"))
+            raise AaaError(
+                error.get("code", "scene_edit_failed"),
+                error.get("message", "scene edit failed"),
+                op_index=error.get("op_index"),
+            )
         return response
 
-    def bake(self, scene: str, timeout: float = 3600) -> dict[str, Any]:
-        """Bakes the scene's LightmapGI through the editor (addons/aaa_bake). Needs a RenderingDevice."""
+    def bake(
+        self, scene: str, *, quality: str | None = None, texel_scale: float | None = None, timeout: float = 3600
+    ) -> dict[str, Any]:
+        """Bakes the scene's LightmapGI through the editor (addons/aaa_bake). Needs a RenderingDevice.
+
+        ``quality`` (low, medium, high, ultra) and ``texel_scale`` override the node's own settings for this
+        bake only: a quick preview on a slow machine, the real bake on the target hardware.
+        """
         self.settings.inside_project(scene)
+        if quality is not None and quality not in BAKE_QUALITIES:
+            raise AaaError("bad_quality", f"Bake quality must be one of {', '.join(BAKE_QUALITIES)}.")
+        if texel_scale is not None and texel_scale <= 0:
+            raise AaaError("bad_texel_scale", "texel_scale must be above 0.")
         log = self.settings.artifacts / "logs" / f"{new_run_id('bake')}.log"
-        command = [*process.display_prefix(self.settings.display), str(self.settings.require_godot()), "--editor",
-                   "--path", str(self.settings.require_project()), "--audio-driver", "Dummy", "--",
-                   f"--aaa-bake={scene}"]
+        command = [
+            *process.display_prefix(self.settings.display),
+            str(self.settings.require_godot()),
+            "--editor",
+            "--path",
+            str(self.settings.require_project()),
+            "--audio-driver",
+            "Dummy",
+            "--",
+            f"--aaa-bake={scene}",
+        ]
+        if quality is not None:
+            command.append(f"--aaa-bake-quality={quality}")
+        if texel_scale is not None:
+            command.append(f"--aaa-bake-texel-scale={texel_scale}")
         result = process.run(command, timeout=timeout, log=log)
         verdict = result.lines_with("BAKE ")
         if result.returncode != 0 or not any(line.startswith("BAKE OK") for line in verdict):
-            raise AaaError("bake_failed", verdict[-1] if verdict else "The editor exited without a bake verdict.",
-                           log=str(log), tail=process.tail(result.output))
+            raise AaaError(
+                "bake_failed",
+                verdict[-1] if verdict else "The editor exited without a bake verdict.",
+                log=str(log),
+                tail=process.tail(result.output),
+            )
         return {"ok": True, "scene": scene, "lines": verdict, "seconds": round(result.seconds, 1), "log": str(log)}
 
     # --- game runs ----------------------------------------------------------------------------------------
 
-    def playtest(self, *, shots: bool = True, route: str | None = "", perf_seconds: float | None = None,
-                 smoke_seconds: float | None = None, quality: str = "medium",
-                 resolution: tuple[int, int] = DEFAULT_RESOLUTION, overrides: list[str] | None = None,
-                 headless: bool = False, run_id: str | None = None, timeout: float = 900) -> dict[str, Any]:
+    def playtest(
+        self,
+        *,
+        shots: bool = True,
+        route: str | None = "",
+        perf_seconds: float | None = None,
+        smoke_seconds: float | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        overrides: list[str] | None = None,
+        headless: bool = False,
+        run_id: str | None = None,
+        timeout: float = 900,
+    ) -> dict[str, Any]:
         """One scripted run of the main scene: the harness steps asked for, then the result as a dict.
 
         ``route`` None skips the route, "" walks the first route. ``overrides`` are --aaa-set /
@@ -146,8 +232,12 @@ class Godot:
         run_id = run_id or new_run_id("playtest")
         artifacts = self.settings.artifacts / "runs" / run_id
         artifacts.mkdir(parents=True, exist_ok=True)
-        args = [f"--aaa-artifacts={artifacts}", f"--aaa-run-id={run_id}",
-                f"--aaa-revision={git_revision(self.settings.project)}", f"--aaa-quality={quality}"]
+        args = [
+            f"--aaa-artifacts={artifacts}",
+            f"--aaa-run-id={run_id}",
+            f"--aaa-revision={git_revision(self.settings.project)}",
+            f"--aaa-quality={quality}",
+        ]
         if shots:
             args.append("--aaa-shots")
         if route is not None:
@@ -157,7 +247,7 @@ class Godot:
         if smoke_seconds is not None:
             args.append(f"--aaa-smoke={smoke_seconds}")
         args += overrides or []
-        command = self._game_command(resolution, headless) + ["--", *args]
+        command = [*self._game_command(resolution, headless), "--", *args]
         result = process.run(command, timeout=timeout, log=artifacts / "godot.log")
         return self._result(artifacts, result)
 
@@ -167,15 +257,27 @@ class Godot:
         if headless:
             return [godot, "--headless", "--path", project, "--audio-driver", "Dummy"]
         width, height = resolution
-        return [*process.display_prefix(self.settings.display, (width, height)), godot, "--path", project,
-                "--resolution", f"{width}x{height}", "--audio-driver", "Dummy"]
+        return [
+            *process.display_prefix(self.settings.display, (width, height)),
+            godot,
+            "--path",
+            project,
+            "--resolution",
+            f"{width}x{height}",
+            "--audio-driver",
+            "Dummy",
+        ]
 
     def _result(self, artifacts: Path, result: process.Completed) -> dict[str, Any]:
         result_file = artifacts / "result.json"
         if not result_file.is_file():
-            raise AaaError("launch_failed", "The game exited without a harness result (crash, or the harness "
-                           "autoload is missing).", exit_code=result.returncode, log=str(artifacts / "godot.log"),
-                           tail=process.tail(result.output))
+            raise AaaError(
+                "launch_failed",
+                "The game exited without a harness result (crash, or the harness autoload is missing).",
+                exit_code=result.returncode,
+                log=str(artifacts / "godot.log"),
+                tail=process.tail(result.output),
+            )
         report: dict[str, Any] = json.loads(result_file.read_text())
         report["exit_code"] = result.returncode
         report["lines"] = result.lines_with(*HARNESS_LINES)
@@ -208,9 +310,16 @@ class RunManager:
         self.godot = Godot(settings)
         self.runs: dict[str, LiveRun] = {}
 
-    def start(self, *, quality: str = "medium", resolution: tuple[int, int] = DEFAULT_RESOLUTION,
-              headless: bool = False, port: int | None = None, ready_timeout: float = 240,
-              overrides: list[str] | None = None) -> dict[str, Any]:
+    def start(
+        self,
+        *,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        headless: bool = False,
+        port: int | None = None,
+        ready_timeout: float = 240,
+        overrides: list[str] | None = None,
+    ) -> dict[str, Any]:
         import socket
 
         if port is None:
@@ -220,10 +329,15 @@ class RunManager:
         run_id = new_run_id("live")
         artifacts = self.settings.artifacts / "runs" / run_id
         artifacts.mkdir(parents=True, exist_ok=True)
-        args = [f"--aaa-artifacts={artifacts}", f"--aaa-run-id={run_id}",
-                f"--aaa-revision={git_revision(self.settings.project)}", f"--aaa-quality={quality}",
-                f"--aaa-control-port={port}", *(overrides or [])]
-        command = self.godot._game_command(resolution, headless) + ["--", *args]
+        args = [
+            f"--aaa-artifacts={artifacts}",
+            f"--aaa-run-id={run_id}",
+            f"--aaa-revision={git_revision(self.settings.project)}",
+            f"--aaa-quality={quality}",
+            f"--aaa-control-port={port}",
+            *(overrides or []),
+        ]
+        command = [*self.godot._game_command(resolution, headless), "--", *args]
         log = (artifacts / "godot.log").open("w")
         popen = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, text=True, start_new_session=True)
         run = LiveRun(run_id, port, artifacts, popen)
@@ -232,15 +346,23 @@ class RunManager:
         while time.monotonic() < deadline:
             if not run.alive:
                 self.runs.pop(run_id)
-                raise AaaError("launch_failed", "The game exited before it was ready.", exit_code=popen.returncode,
-                               log=str(artifacts / "godot.log"), tail=process.tail(self._log_text(run)))
+                raise AaaError(
+                    "launch_failed",
+                    "The game exited before it was ready.",
+                    exit_code=popen.returncode,
+                    log=str(artifacts / "godot.log"),
+                    tail=process.tail(self._log_text(run)),
+                )
             if f"HARNESS CONTROL port={port}" in self._log_text(run):
                 status = self.request(run_id, {"op": "status"}, timeout=30)
                 return {"ok": True, "run_id": run_id, "port": port, "artifacts": str(artifacts), "status": status}
             time.sleep(0.5)
         self.stop(run_id)
-        raise AaaError("not_ready", f"The game did not report ready within {ready_timeout:.0f} s; stopped it.",
-                       log=str(artifacts / "godot.log"))
+        raise AaaError(
+            "not_ready",
+            f"The game did not report ready within {ready_timeout:.0f} s; stopped it.",
+            log=str(artifacts / "godot.log"),
+        )
 
     def request(self, run_id: str, payload: dict[str, Any], timeout: float = 120) -> dict[str, Any]:
         import socket
@@ -261,16 +383,31 @@ class RunManager:
         except TimeoutError:
             raise AaaError("timeout", f"{payload['op']} got no answer within {timeout:.0f} s.", run_id=run_id) from None
         except OSError as error:
-            raise AaaError("disconnected", f"Cannot reach run {run_id} on port {run.port}: {error}. "
-                           "It may have crashed; see its log.", run_id=run_id, alive=run.alive,
-                           log=str(run.artifacts / "godot.log")) from None
+            raise AaaError(
+                "disconnected",
+                f"Cannot reach run {run_id} on port {run.port}: {error}. It may have crashed; see its log.",
+                run_id=run_id,
+                alive=run.alive,
+                log=str(run.artifacts / "godot.log"),
+            ) from None
         if not buffer:
-            raise AaaError("disconnected", f"Run {run_id} closed the connection without answering.", run_id=run_id,
-                           alive=run.alive, log=str(run.artifacts / "godot.log"))
+            raise AaaError(
+                "disconnected",
+                f"Run {run_id} closed the connection without answering.",
+                run_id=run_id,
+                alive=run.alive,
+                log=str(run.artifacts / "godot.log"),
+            )
         reply: dict[str, Any] = json.loads(buffer.decode())
+        if reply.get("id") not in (payload["id"], None):
+            raise AaaError(
+                "stale_reply", f"Run {run_id} answered request {reply.get('id')}, not {payload['id']}.", run_id=run_id
+            )
         if not reply.get("ok"):
-            error = reply.get("error", {})
-            raise AaaError(error.get("code", "request_failed"), error.get("message", "request failed"), run_id=run_id)
+            failure = reply.get("error", {})
+            raise AaaError(
+                failure.get("code", "request_failed"), failure.get("message", "request failed"), run_id=run_id
+            )
         result: dict[str, Any] = reply.get("result", {})
         return result
 
@@ -279,34 +416,41 @@ class RunManager:
         run = self._get(run_id)
         result: dict[str, Any] | None = None
         if run.alive:
-            try:
+            with contextlib.suppress(AaaError):
                 self.request(run_id, {"op": "quit"}, timeout=10)
-            except AaaError:
-                pass
-            try:
+            with contextlib.suppress(subprocess.TimeoutExpired):
                 run.popen.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                pass
         pgid = run.popen.pid
         process.kill_group(run.popen)
         self.runs.pop(run_id, None)
         result_file = run.artifacts / "result.json"
         if result_file.is_file():
             result = json.loads(result_file.read_text())
-        return {"ok": True, "run_id": run_id, "exit_code": run.popen.returncode,
-                "processes_left": process.group_alive(pgid), "result": result,
-                "log": str(run.artifacts / "godot.log")}
+        return {
+            "ok": True,
+            "run_id": run_id,
+            "exit_code": run.popen.returncode,
+            "processes_left": process.group_alive(pgid),
+            "result": result,
+            "log": str(run.artifacts / "godot.log"),
+        }
 
     def stop_all(self) -> None:
         for run_id in list(self.runs):
-            try:
+            with contextlib.suppress(AaaError):
                 self.stop(run_id)
-            except AaaError:
-                pass
 
     def list(self) -> list[dict[str, Any]]:
-        return [{"run_id": r.run_id, "port": r.port, "alive": r.alive, "artifacts": str(r.artifacts),
-                 "seconds": round(time.monotonic() - r.started, 1)} for r in self.runs.values()]
+        return [
+            {
+                "run_id": r.run_id,
+                "port": r.port,
+                "alive": r.alive,
+                "artifacts": str(r.artifacts),
+                "seconds": round(time.monotonic() - r.started, 1),
+            }
+            for r in self.runs.values()
+        ]
 
     def _get(self, run_id: str) -> LiveRun:
         if run_id not in self.runs:

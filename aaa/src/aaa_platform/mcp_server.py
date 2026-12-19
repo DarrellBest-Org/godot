@@ -1,0 +1,302 @@
+"""``aaa-mcp``: the platform as an MCP server (stdio), for agents. The same operations as the CLI, plus live
+runs that stay open between calls so an agent can play, look and change the game step by step.
+
+Tools return JSON objects; failures raise a tool error whose text is the same JSON the CLI prints
+(``{"ok": false, "error": {"code", "message", ...}}``). Captures come back as images so a vision model sees
+what the game rendered. Everything runs locally; the server opens no network port (live games listen on
+127.0.0.1 only).
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, TypeVar
+
+import anyio
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+T = TypeVar("T")
+
+INSTRUCTIONS = """Tools for building and testing a Godot game with the AAA platform.
+Typical loop: doctor -> kit_export / import_assets -> build_scene or scene_edit -> playtest (shots, route,
+perf, smoke) -> look at the shots with view_image -> change materials, lights or scenes -> playtest again.
+For hands-on work start a live run (run_start), then run_capture / run_input / run_look / run_place /
+run_set / run_state, and run_stop when done. Cloud and software-rendered frame times are not real
+performance numbers; read result.run.hardware.gpu_is_software before trusting perf."""
+
+_platform: Platform | None = None
+_lock = threading.Lock()
+
+
+def platform() -> Platform:
+    global _platform
+    if _platform is None:
+        _platform = Platform()
+    return _platform
+
+
+async def _call(function: Callable[[], T]) -> T:
+    """Runs a blocking operation off the event loop, one at a time, mapping AaaError to a tool error."""
+
+    def guarded() -> T:
+        with _lock:
+            return function()
+
+    try:
+        return await anyio.to_thread.run_sync(guarded)
+    except AaaError as error:
+        raise ToolError(json.dumps(error.to_dict())) from None
+
+
+@asynccontextmanager
+async def _lifespan(_server: MCPServer) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        if _platform is not None:
+            _platform.runs.stop_all()
+
+
+server = MCPServer("aaa-platform", instructions=INSTRUCTIONS, lifespan=_lifespan)
+
+
+# --- environment, assets, scenes ---------------------------------------------------------------------------------
+
+
+@server.tool()
+async def doctor() -> dict[str, Any]:
+    """Checks Godot, Blender, the project and the display; lists what is missing and how to fix it."""
+    return await _call(lambda: platform().doctor())
+
+
+@server.tool()
+async def kit_export(script: str, out: str, seed: int | None = None, blend: str | None = None) -> dict[str, Any]:
+    """Runs a Blender kit script headless: writes one .glb per module to `out` (res:// or a path), seeded."""
+    return await _call(lambda: platform().export_kit(script, out, seed, blend))
+
+
+@server.tool()
+async def blender_script(script: str, args: list[str] | None = None) -> dict[str, Any]:
+    """Runs any Blender Python script headless with the given arguments."""
+    return await _call(lambda: platform().blender_script(script, args))
+
+
+@server.tool()
+async def import_assets() -> dict[str, Any]:
+    """Imports new and changed assets into the Godot project; fails on import errors."""
+    return await _call(lambda: platform().import_assets())
+
+
+@server.tool()
+async def build_scene(script: str, args: list[str] | None = None) -> dict[str, Any]:
+    """Runs a headless SceneTree script from the project (res:// path), e.g. a scene builder."""
+    return await _call(lambda: platform().build(script, args))
+
+
+@server.tool()
+async def scene_tree(scene: str, node: str = ".", depth: int = 3) -> dict[str, Any]:
+    """The node tree of a saved scene (res:// path), from `node` down `depth` levels."""
+    return await _call(lambda: platform().edit_scene(scene, [{"op": "tree", "node": node, "depth": depth}], save=False))
+
+
+@server.tool()
+async def scene_edit(
+    scene: str,
+    ops: list[dict[str, Any]],
+    save: bool = True,
+    create: bool = False,
+    root_type: str = "Node3D",
+    save_as: str | None = None,
+) -> dict[str, Any]:
+    """Applies ops to a scene file: tree, get, set, list_properties, add_node, instance_scene, delete_node,
+    rename_node, reparent_node, duplicate_node, attach_script, connect_signal, add_to_group. All succeed and
+    save, or nothing is saved. Values: `value` (JSON) or `value_text` (Godot literal, e.g. "Vector3(1,2,3)")."""
+    return await _call(lambda: platform().edit_scene(scene, ops, save, create, root_type, save_as))
+
+
+@server.tool()
+async def bake(scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
+    """Bakes a scene's LightmapGI in the editor. quality low|medium|high|ultra and texel_scale override the
+    node for this bake only. Slow without a GPU (use low and texel_scale 0.25 for a preview)."""
+    return await _call(lambda: platform().bake(scene, quality, texel_scale))
+
+
+# --- scripted runs ---------------------------------------------------------------------------------------------
+
+
+@server.tool()
+async def playtest(
+    shots: bool = True,
+    route: str | None = "",
+    perf_seconds: float | None = None,
+    smoke_seconds: float | None = None,
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    overrides: list[str] | None = None,
+    headless: bool = False,
+) -> dict[str, Any]:
+    """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
+    skips it, "" walks the first), frame times, a smoke soak. Returns status pass/fail, each step, the error
+    log and the artifacts directory (shots/*.png: open them with view_image)."""
+    return await _call(
+        lambda: platform().playtest(
+            shots=shots,
+            route=route,
+            perf_seconds=perf_seconds,
+            smoke_seconds=smoke_seconds,
+            quality=quality,
+            resolution=(width, height),
+            overrides=overrides,
+            headless=headless,
+        )
+    )
+
+
+@server.tool()
+async def compare_images(
+    reference: str,
+    candidate: str,
+    mode: str = "pixel",
+    mask: str | None = None,
+    align: bool = False,
+    threshold: float | None = None,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Compares a render with a reference. pixel: same viewpoint (SSIM, PSNR, worst tiles, heat map).
+    look: a photo vs a render of the same place (brightness, contrast, saturation, warmth, detail gaps,
+    ranked, with what to work on next)."""
+    return await _call(lambda: platform().compare(reference, candidate, out, mode, mask, align, threshold))
+
+
+@server.tool()
+async def view_image(path: str, max_width: int = 1280) -> Image:
+    """Returns an image file (a shot, heat map or side-by-side) so you can look at it."""
+
+    def read() -> bytes:
+        from io import BytesIO
+
+        from PIL import Image as PilImage
+
+        file = Path(path).expanduser()
+        if not file.is_file():
+            raise AaaError("no_image", f"No image at {file}.")
+        with PilImage.open(file) as opened:
+            picture = opened.convert("RGB")
+        if picture.width > max_width:
+            picture = picture.resize((max_width, round(picture.height * max_width / picture.width)))
+        buffer = BytesIO()
+        picture.save(buffer, "PNG")
+        return buffer.getvalue()
+
+    return Image(data=await _call(read), format="png")
+
+
+# --- live runs -------------------------------------------------------------------------------------------------
+
+
+@server.tool()
+async def run_start(
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    headless: bool = False,
+    overrides: list[str] | None = None,
+) -> dict[str, Any]:
+    """Starts the game and keeps it running for run_* tools. Returns run_id. Stop it with run_stop."""
+    return await _call(
+        lambda: platform().runs.start(
+            quality=quality, resolution=(width, height), headless=headless, overrides=overrides
+        )
+    )
+
+
+@server.tool()
+async def run_list() -> list[dict[str, Any]]:
+    """The live runs this server started."""
+    return await _call(lambda: platform().runs.list())
+
+
+@server.tool()
+async def run_request(run_id: str, request: dict[str, Any]) -> dict[str, Any]:
+    """Sends any control request to a live run, e.g. {"op": "views"}, {"op": "perf", "seconds": 5},
+    {"op": "tree", "node": ".", "depth": 2}, {"op": "get", "node": "Lighting/Sun", "property": "light_energy"},
+    {"op": "reset"}, {"op": "log"} (docs/COMMANDS.md lists them all)."""
+    return await _call(lambda: platform().runs.request(run_id, request))
+
+
+@server.tool()
+async def run_state(run_id: str) -> dict[str, Any]:
+    """The game's state: player position and facing, scene state from aaa_state nodes, errors so far."""
+    return await _call(lambda: platform().runs.request(run_id, {"op": "state"}))
+
+
+@server.tool()
+async def run_capture(run_id: str, view: str = "", name: str = "") -> Image:
+    """Renders and returns a frame: from the named fixed view, or (empty) from the player's camera. The PNG
+    and a JSON of the camera are kept in the run's artifacts."""
+
+    def capture() -> bytes:
+        manager = platform().runs
+        shot = manager.request(run_id, {"op": "capture", "view": view, "path": f"live/{name or 'capture'}.png"})
+        return Path(shot["path"]).read_bytes()
+
+    return Image(data=await _call(capture), format="png")
+
+
+@server.tool()
+async def run_input(run_id: str, action: str, seconds: float = 0.1) -> dict[str, Any]:
+    """Holds an input action (move_forward, interact, jump, flashlight, ...) for `seconds`, like a key press."""
+    return await _call(lambda: platform().runs.request(run_id, {"op": "input", "action": action, "seconds": seconds}))
+
+
+@server.tool()
+async def run_look(run_id: str, yaw_degrees: float = 0.0, pitch_degrees: float = 0.0) -> dict[str, Any]:
+    """Turns the player's view by the given angles (positive yaw turns left, positive pitch looks up)."""
+    return await _call(
+        lambda: platform().runs.request(
+            run_id, {"op": "look", "yaw_degrees": yaw_degrees, "pitch_degrees": pitch_degrees}
+        )
+    )
+
+
+@server.tool()
+async def run_place(run_id: str, x: float, y: float, z: float, yaw_degrees: float = 0.0) -> dict[str, Any]:
+    """Teleports the player to a position facing yaw_degrees (0 looks down -Z)."""
+    return await _call(
+        lambda: platform().runs.request(run_id, {"op": "place", "position": [x, y, z], "yaw_degrees": yaw_degrees})
+    )
+
+
+@server.tool()
+async def run_set(run_id: str, target: str, name: str, value: str, shader: bool = False) -> dict[str, Any]:
+    """Changes a value while the game runs: a node property (target = node path, name = property) or, with
+    shader=true, a ShaderMaterial parameter (target = res:// material). value is a Godot literal."""
+    request = (
+        {"op": "set_shader", "resource": target, "parameter": name, "value": value}
+        if shader
+        else {"op": "set", "node": target, "property": name, "value": value}
+    )
+    return await _call(lambda: platform().runs.request(run_id, request))
+
+
+@server.tool()
+async def run_stop(run_id: str) -> dict[str, Any]:
+    """Quits a live run, makes sure its processes are gone, and returns its result."""
+    return await _call(lambda: platform().runs.stop(run_id))
+
+
+def main() -> None:
+    server.run("stdio")
+
+
+if __name__ == "__main__":
+    main()

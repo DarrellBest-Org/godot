@@ -1,0 +1,199 @@
+"""``aaa``: the platform's command line. Every command prints one JSON object on stdout and exits 0 on
+success, 1 when the operation ran and failed (a failed test, a failed bake), 2 for bad usage or a missing tool.
+
+Examples::
+
+    aaa doctor
+    aaa kit export blender/pool_kit.py game/kit/pool --seed 7
+    aaa import
+    aaa build res://slices/pool/build_pool.gd
+    aaa scene edit res://slices/pool/pool.tscn ops.json
+    aaa bake res://slices/pool/pool.tscn --quality low --texel-scale 0.25
+    aaa playtest --route --perf 20 --smoke 10
+    aaa session requests.json
+    aaa compare before.png after.png --mode pixel --threshold 0.95
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from aaa_platform import __version__
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+USAGE_CODES = {
+    "godot_not_found",
+    "blender_not_found",
+    "project_not_found",
+    "bad_path",
+    "bad_mode",
+    "bad_quality",
+    "bad_texel_scale",
+    "bad_request",
+    "no_display",
+    "bad_json",
+}
+
+
+def _resolution(text: str) -> tuple[int, int]:
+    try:
+        width, height = (int(part) for part in text.lower().split("x"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected WIDTHxHEIGHT, got {text!r}") from None
+    if width < 16 or height < 16:
+        raise argparse.ArgumentTypeError("resolution too small")
+    return width, height
+
+
+def _json_file(text: str) -> Any:
+    try:
+        return json.loads(Path(text).read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise AaaError("bad_json", f"Cannot read JSON from {text}: {error}.") from None
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="aaa", description="Agent-driven tools for the Godot AAA platform.")
+    parser.add_argument("--version", action="version", version=f"aaa-platform {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    commands.add_parser("doctor", help="check the tools, the project and the display")
+
+    kit = commands.add_parser("kit", help="Blender asset scripts").add_subparsers(dest="kit_command", required=True)
+    export = kit.add_parser("export", help="run a kit script: modules to .glb files")
+    export.add_argument("script")
+    export.add_argument("out")
+    export.add_argument("--seed", type=int)
+    export.add_argument("--blend", help="also save the editable .blend here")
+    script = kit.add_parser("run", help="run any Blender script, with arguments after --")
+    script.add_argument("script")
+    script.add_argument("args", nargs=argparse.REMAINDER)
+
+    commands.add_parser("import", help="import new and changed assets into the Godot project")
+
+    build = commands.add_parser("build", help="run a headless SceneTree script (e.g. a scene builder)")
+    build.add_argument("script", help="res:// path")
+    build.add_argument("args", nargs=argparse.REMAINDER)
+
+    scene = commands.add_parser("scene", help="headless scene editing").add_subparsers(
+        dest="scene_command", required=True
+    )
+    edit = scene.add_parser("edit", help="apply a JSON list of ops; all succeed and save, or nothing saves")
+    edit.add_argument("scene", help="res:// path")
+    edit.add_argument("ops", help="JSON file: a list of ops (docs/COMMANDS.md)")
+    edit.add_argument("--dry-run", action="store_true", help="apply but do not save")
+    edit.add_argument("--create", action="store_true", help="start a new scene")
+    edit.add_argument("--root-type", default="Node3D")
+    edit.add_argument("--save-as")
+    tree = scene.add_parser("tree", help="print a scene's node tree")
+    tree.add_argument("scene")
+    tree.add_argument("--depth", type=int, default=3)
+
+    bake = commands.add_parser("bake", help="bake a scene's LightmapGI in the editor (needs a GPU or xvfb)")
+    bake.add_argument("scene")
+    bake.add_argument("--quality", choices=("low", "medium", "high", "ultra"))
+    bake.add_argument("--texel-scale", type=float)
+
+    play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
+    play.add_argument("--no-shots", action="store_true")
+    play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
+    play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
+    play.add_argument("--smoke", type=float, metavar="SECONDS")
+    play.add_argument("--quality", default="medium")
+    play.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    play.add_argument("--set", action="append", default=[], metavar="NODE:PROPERTY=VALUE")
+    play.add_argument("--set-shader", action="append", default=[], metavar="RES:PARAM=VALUE")
+    play.add_argument("--headless", action="store_true", help="no rendering: logic only")
+
+    session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
+    session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
+    session.add_argument("--quality", default="medium")
+    session.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    session.add_argument("--headless", action="store_true")
+    session.add_argument("--keep-going", action="store_true")
+
+    diff = commands.add_parser("compare", help="compare a render with a reference image")
+    diff.add_argument("reference")
+    diff.add_argument("candidate")
+    diff.add_argument("--out")
+    diff.add_argument("--mode", choices=("pixel", "look"), default="pixel")
+    diff.add_argument("--mask", help="white = compare (pixel mode)")
+    diff.add_argument("--align", action="store_true", help="correct a small camera shift first (pixel mode)")
+    diff.add_argument("--threshold", type=float, help="pixel: lowest passing SSIM; look: highest passing gap")
+    return parser
+
+
+def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
+    handlers: dict[str, Callable[[], dict[str, Any]]] = {
+        "doctor": platform.doctor,
+        "import": platform.import_assets,
+        "build": lambda: platform.build(args.script, _rest(args.args)),
+        "bake": lambda: platform.bake(args.scene, args.quality, args.texel_scale),
+        "playtest": lambda: platform.playtest(
+            shots=not args.no_shots,
+            route=args.route,
+            perf_seconds=args.perf,
+            smoke_seconds=args.smoke,
+            quality=args.quality,
+            resolution=args.resolution,
+            headless=args.headless,
+            overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
+        ),
+        "session": lambda: platform.session(
+            _json_file(args.requests),
+            quality=args.quality,
+            resolution=args.resolution,
+            headless=args.headless,
+            keep_going=args.keep_going,
+        ),
+        "compare": lambda: platform.compare(
+            args.reference, args.candidate, args.out, args.mode, args.mask, args.align, args.threshold
+        ),
+    }
+    if args.command == "kit":
+        if args.kit_command == "export":
+            return platform.export_kit(args.script, args.out, args.seed, args.blend)
+        return platform.blender_script(args.script, _rest(args.args))
+    if args.command == "scene":
+        if args.scene_command == "tree":
+            return platform.edit_scene(args.scene, [{"op": "tree", "depth": args.depth}], save=False)
+        return platform.edit_scene(
+            args.scene,
+            _json_file(args.ops),
+            save=not args.dry_run,
+            create=args.create,
+            root_type=args.root_type,
+            save_as=args.save_as,
+        )
+    return handlers[args.command]()
+
+
+def _rest(values: list[str]) -> list[str]:
+    return values[1:] if values and values[0] == "--" else values
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    platform = Platform()
+    try:
+        result = dispatch(platform, args)
+    except AaaError as error:
+        print(json.dumps(error.to_dict(), indent=2))
+        return 2 if error.code in USAGE_CODES else 1
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        platform.runs.stop_all()
+    print(json.dumps(result, indent=2))
+    passed = result.get("ok", True) and result.get("status", "pass") == "pass" and result.get("passed") is not False
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

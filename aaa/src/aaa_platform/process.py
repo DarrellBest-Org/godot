@@ -28,17 +28,33 @@ def display_prefix(display: str, size: tuple[int, int] = (1920, 1080)) -> list[s
     if display != "xvfb":
         return []
     if shutil.which("xvfb-run") is None:
-        raise AaaError("no_display", "No display and no xvfb-run. Install xvfb, or run on a machine with a "
-                       "screen and set AAA_DISPLAY=native.")
+        raise AaaError(
+            "no_display",
+            "No display and no xvfb-run. Install xvfb, or run on a machine with a screen and set AAA_DISPLAY=native.",
+        )
     return ["xvfb-run", "-a", "-s", f"-screen 0 {size[0]}x{size[1]}x24"]
 
 
-def run(command: list[str], *, timeout: float, cwd: Path | None = None, log: Path | None = None,
-        env: dict[str, str] | None = None) -> Completed:
+def run(
+    command: list[str],
+    *,
+    timeout: float,
+    cwd: Path | None = None,
+    log: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> Completed:
     """Runs to completion with a hard timeout. On timeout the whole process group is killed."""
     started = time.monotonic()
-    process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                               errors="replace", start_new_session=True, env={**os.environ, **(env or {})})
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        start_new_session=True,
+        env={**os.environ, **(env or {})},
+    )
     try:
         output, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -47,8 +63,12 @@ def run(command: list[str], *, timeout: float, cwd: Path | None = None, log: Pat
         if log is not None:
             log.parent.mkdir(parents=True, exist_ok=True)
             log.write_text(output)
-        raise AaaError("timeout", f"{Path(command[0]).name} did not finish within {timeout:.0f} s and was "
-                       "stopped.", log=str(log) if log else None, tail=tail(output)) from None
+        raise AaaError(
+            "timeout",
+            f"{Path(command[0]).name} did not finish within {timeout:.0f} s and was stopped.",
+            log=str(log) if log else None,
+            tail=tail(output),
+        ) from None
     if log is not None:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(output)

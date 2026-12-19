@@ -27,7 +27,8 @@ func listen(port: int) -> Error:
 
 
 func poll() -> void:
-	if _server.is_connection_available():
+	# A new client takes over only between requests, so a reply never reaches a client that did not ask.
+	if not _busy and _server.is_connection_available():
 		if _peer != null:
 			_peer.disconnect_from_host()
 		_peer = _server.take_connection()

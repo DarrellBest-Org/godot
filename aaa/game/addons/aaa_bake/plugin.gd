@@ -12,8 +12,15 @@ extends EditorPlugin
 ## It needs a real RenderingDevice (the lightmapper is GPU compute), so not `--headless`; xvfb with a
 ## software Vulkan driver works. It prints `BAKE OK <seconds>` or `BAKE FAIL <reason>` and exits 0 or 1.
 ## Without the argument the plugin does nothing.
+##
+## `--aaa-bake-quality=low|medium|high|ultra` and `--aaa-bake-texel-scale=F` override the node's settings for
+## this bake only (a quick preview bake on a slow machine); the saved scene keeps its own values.
 
 const ARGUMENT := "--aaa-bake="
+const QUALITY_ARGUMENT := "--aaa-bake-quality="
+const TEXEL_ARGUMENT := "--aaa-bake-texel-scale="
+const QUALITIES := {"low": LightmapGI.BAKE_QUALITY_LOW, "medium": LightmapGI.BAKE_QUALITY_MEDIUM,
+		"high": LightmapGI.BAKE_QUALITY_HIGH, "ultra": LightmapGI.BAKE_QUALITY_ULTRA}
 const BUTTON_TEXT := "Bake Lightmaps"
 
 
@@ -61,10 +68,27 @@ func _bake(scene_path: String) -> void:
 	if button.disabled:
 		return _done(false, "baking is disabled: this renderer has no RenderingDevice")
 
+	var saved_quality := lightmap.quality
+	var saved_texel_scale := lightmap.texel_scale
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with(QUALITY_ARGUMENT):
+			var name := argument.trim_prefix(QUALITY_ARGUMENT)
+			if not QUALITIES.has(name):
+				return _done(false, "unknown bake quality '%s' (low, medium, high, ultra)" % name)
+			lightmap.quality = QUALITIES[name]
+		elif argument.begins_with(TEXEL_ARGUMENT):
+			var scale := argument.trim_prefix(TEXEL_ARGUMENT).to_float()
+			if scale <= 0.0:
+				return _done(false, "bad texel scale: %s" % argument)
+			lightmap.texel_scale = scale
+	print("BAKE START quality=%d texel_scale=%.3f" % [lightmap.quality, lightmap.texel_scale])
+
 	var before := FileAccess.get_modified_time(data_path)
 	var started := Time.get_ticks_msec()
 	button.pressed.emit()  # blocks until the bake ends
 	await get_tree().process_frame
+	lightmap.quality = saved_quality
+	lightmap.texel_scale = saved_texel_scale
 	var data := lightmap.light_data
 	if data == null or data.get_user_count() == 0 or FileAccess.get_modified_time(data_path) < before:
 		return _done(false, "the bake wrote no lightmap: %s" % _dialog_text())

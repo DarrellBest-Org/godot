@@ -11,7 +11,7 @@ dependencies = [
     "numpy>=1.26",
     "pillow>=10.0",
     "scikit-image>=0.24",
-    "mcp>=1.9",
+    "mcp>=2.4,<3",
 ]
 
 [project.optional-dependencies]
@@ -27,7 +27,7 @@ aaa-mcp = "aaa_platform.mcp_server:main"
 packages = ["src/aaa_platform"]
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py311"
 src = ["src", "tests"]
 
@@ -46,3 +46,8 @@ markers = [
 python_version = "3.11"
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+# scikit-image and SciPy ship no type information.
+module = ["skimage.*", "scipy.*"]
+ignore_missing_imports = true
