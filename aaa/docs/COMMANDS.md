@@ -174,7 +174,7 @@ run exercises. Templates are looked up where the editor reads them: beside a sel
 (`._sc_`, as `aaa/engine/install.sh` installs it) in `editor_data/export_templates/<version>`, else the user's
 data folder. `<version>` is the editor's full config version (`4.7.2.stable.mono`), so a misnamed folder fails
 as `no_templates` before Godot starts. A project without `export_presets.cfg` gets a minimal temporary preset,
-removed afterwards; a project with its own file must name a preset and the file is never edited. Where the
+marked on its first line and removed afterwards (a marked file left by a killed export is replaced); a project with its own file must name a preset and the file is never edited. Where the
 machine can run the build, it is smoked: a debug build through the harness smoke step (`SMOKE OK`), a release
 build by running for the same time and quitting cleanly, because release builds carry no test interface.
 `smoke.status` is pass, fail, blocked (another OS's build) or skipped.

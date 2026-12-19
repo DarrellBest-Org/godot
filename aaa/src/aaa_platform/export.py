@@ -21,6 +21,9 @@ from aaa_platform.errors import AaaError
 from aaa_platform.godot import Godot, engine_errors, new_run_id
 
 PRESETS_FILE = "export_presets.cfg"
+# First line of a temporary preset. A file that starts with it was left by an export that was killed before
+# it could clean up, so the next export replaces it instead of treating it as the project's own.
+TEMPORARY_MARK = "; aaa export: temporary preset, safe to delete"
 # The editor's GODOT_VERSION_FULL_CONFIG: major.minor[.patch].status[.mono], the export template folder name.
 TEMPLATE_VERSION = re.compile(r"^(\d+\.\d+(?:\.\d+)?\.[a-z0-9_]+(?:\.mono)?)(?:\.|$)")
 
@@ -78,6 +81,8 @@ def preset_text(target: Target, export_path: Path) -> str:
     """A minimal preset: every resource, the .pck beside the binary (so the binary stays the stock
     template, which the check below relies on)."""
     lines = [
+        TEMPORARY_MARK,
+        "",
         "[preset.0]",
         f'name="{target.godot_platform}"',
         f'platform="{target.godot_platform}"',
@@ -163,6 +168,9 @@ class Exporter:
 
         presets = self.settings.writable(project / PRESETS_FILE)
         temporary = False
+        stale = presets.is_file() and presets.read_text().startswith(TEMPORARY_MARK)
+        if stale:
+            presets.unlink()
         if presets.is_file():
             names = preset_names(presets.read_text())
             if preset is None or preset not in names:
@@ -215,6 +223,7 @@ class Exporter:
             "mode": mode,
             "preset": preset_name,
             "temporary_preset": temporary,
+            "removed_stale_preset": stale,
             "out": str(out_dir),
             "files": files,
             "bytes": sum(p.stat().st_size for p in out_dir.iterdir() if p.is_file()),

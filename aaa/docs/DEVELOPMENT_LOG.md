@@ -136,6 +136,10 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - Windows failed at SCons start: the Direct3D 12 driver needs its SDK (`install_d3d12_sdk_windows.py`), which
   build.sh never installed. macOS failed: "MoltenVK SDK installation directory not found". The 4.7.2 copy of
   `install_vulkan_sdk_macos.sh` installs today's LunarG SDK without the MoltenVK component; upstream master
-  names the components. build.sh now installs D3D12 on Windows, uses a copy of master's Vulkan script on macOS
-  (`aaa/engine/install_vulkan_sdk_macos.sh`), and ANGLE on both (optional, as upstream). Needs a new tag
-  (`-2`) to prove; the cloud cannot run Windows or macOS builds.
+  names the components. build.sh now installs D3D12 on Windows and ANGLE on both (optional, as upstream).
+- Review of that fix: the copied script fetched LunarG's "latest" SDK with no pin or checksum. Replaced by
+  `aaa/engine/install_moltenvk_macos.sh`: Homebrew's molten-vk 1.4.2 bottle (arm64_sonoma), sha256 pinned from
+  homebrew-core 40bab7895f, passed to SCons as `vulkan_sdk_path`. LunarG and the bottle host cannot be reached
+  from the cloud, so the hash comes from the formula, and the first macOS run is its proof. The bottle targets
+  macOS 14+. Needs a new tag (`-2`); the cloud cannot run Windows or macOS builds.
+- `aaa export` marks its temporary preset; a file with that mark, left by a killed export, is replaced.

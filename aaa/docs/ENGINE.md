@@ -28,6 +28,9 @@ Actions is enabled. Upstream gave it an off switch: add the repository variable 
 
 The builds are unsigned. On macOS clear the quarantine flag after unzipping: `xattr -cr <folder>`. macOS export
 templates are not packaged into `macos.zip` yet (no game ships on macOS).
+The macOS editor needs macOS 14 or later: it links a pinned MoltenVK 1.4.2 built for macOS 14
+(`aaa/engine/install_moltenvk_macos.sh`, sha256-checked). Windows builds install the Direct3D 12 SDK; both
+install ANGLE when it can be fetched.
 
 ## On a machine
 

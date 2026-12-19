@@ -34,7 +34,7 @@ fi
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$engine"
 # Optional SDKs the official builds have, each as upstream CI installs it (.github/workflows/*_builds.yml): the
-# screen reader driver everywhere, Direct3D 12 on Windows, Vulkan (MoltenVK) on macOS, ANGLE on Windows and macOS.
+# screen reader driver everywhere, Direct3D 12 on Windows, ANGLE on Windows and macOS; MoltenVK (Vulkan) on macOS.
 # A missing one is left out with a warning, as upstream does, except Direct3D 12 and Vulkan, which the editor
 # needs for its default renderer on those platforms: they fail the build.
 if ! python3 misc/scripts/install_accesskit.py; then
@@ -45,8 +45,10 @@ if [ "$platform" = windows ]; then
 	python3 misc/scripts/install_d3d12_sdk_windows.py || { echo "AAA ENGINE: Direct3D 12 SDK install failed" >&2; exit 1; }
 fi
 if [ "$platform" = macos ]; then
-	# The engine's own copy of this script misses MoltenVK with current SDKs; see the copy's header.
-	sh "$here/install_vulkan_sdk_macos.sh" || { echo "AAA ENGINE: Vulkan SDK install failed" >&2; exit 1; }
+	# A pinned, checksummed MoltenVK instead of the engine's script, which installs LunarG's "latest" SDK
+	# unverified (and, in 4.7.2, without MoltenVK). See the script's header.
+	mvk=$(sh "$here/install_moltenvk_macos.sh" "$out/build_deps") || { echo "AAA ENGINE: MoltenVK install failed" >&2; exit 1; }
+	flags+=(vulkan_sdk_path="$mvk")
 fi
 if [ "$platform" = windows ] || [ "$platform" = macos ]; then
 	if ! python3 misc/scripts/install_angle.py; then

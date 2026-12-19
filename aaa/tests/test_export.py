@@ -156,3 +156,26 @@ def test_a_linux_export_runs(mode: str, kind: str) -> None:
     assert report["smoke"]["status"] == "pass" and report["smoke"]["kind"] == kind
     if kind == "harness":
         assert any(line.startswith("SMOKE OK") for line in report["smoke"]["lines"])
+
+
+def test_a_stale_temporary_preset_from_a_killed_export_is_replaced(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _fake_install(tmp_path, settings, ["linux_release.x86_64"])
+    presets = fake.project / exporting.PRESETS_FILE
+    presets.write_text(preset_text(TARGETS["windows"], tmp_path / "old.exe"))  # as a killed export leaves it
+    seen: dict[str, Any] = {}
+
+    def failing_run(command: list[str], **_: Any) -> Any:
+        seen["preset"] = presets.read_text()
+        raise AaaError("timeout", "stopped")
+
+    monkeypatch.setattr(process, "run", failing_run)
+    try:
+        with pytest.raises(AaaError) as error:
+            Exporter(fake, _FakeGodot("4.7.2.stable.mono")).export("linux")  # type: ignore[arg-type]
+        assert error.value.code == "timeout", "the stale file must not be taken for the project's own presets"
+        assert preset_names(seen["preset"]) == ["Linux"]
+        assert not presets.exists()
+    finally:
+        presets.unlink(missing_ok=True)
