@@ -157,9 +157,11 @@ async def playtest(
     overrides: list[str] | None = None,
     headless: bool = False,
     scene: str | None = None,
+    spot: str | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
     skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
+    spot: "x,y,z,yaw[,pitch]" starts the player there (the spot a bug report carries).
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
     with view_image)."""
     return await _call(
@@ -173,6 +175,7 @@ async def playtest(
             overrides=overrides,
             headless=headless,
             scene=scene,
+            spot=spot,
         ),
         _project_lock,
     )
@@ -228,12 +231,18 @@ async def run_start(
     headless: bool = False,
     overrides: list[str] | None = None,
     scene: str | None = None,
+    spot: str | None = None,
 ) -> dict[str, Any]:
     """Starts the game and keeps it running for run_* tools. Returns run_id. Stop it with run_stop.
-    scene: a res:// scene instead of the main one."""
+    scene: a res:// scene instead of the main one. spot: "x,y,z,yaw[,pitch]" starts the player there."""
     return await _call(
         lambda: platform().runs.start(
-            quality=quality, resolution=(width, height), headless=headless, overrides=overrides, scene=scene
+            quality=quality,
+            resolution=(width, height),
+            headless=headless,
+            overrides=overrides,
+            scene=scene,
+            spot=spot,
         )
     )
 
@@ -297,6 +306,59 @@ async def run_place(run_id: str, x: float, y: float, z: float, yaw_degrees: floa
     return await _call(
         lambda: platform().runs.request(run_id, {"op": "place", "position": [x, y, z], "yaw_degrees": yaw_degrees}),
         _run_lock(run_id),
+    )
+
+
+@server.tool()
+async def run_capture_at(
+    run_id: str,
+    x: float,
+    y: float,
+    z: float,
+    pitch_degrees: float = 0.0,
+    yaw_degrees: float = 0.0,
+    fov: float = 0.0,
+    name: str = "",
+) -> Image:
+    """Renders and returns a frame from any camera pose without moving the player (a temporary camera with the
+    game camera's settings; fov 0 keeps its fov). Yaw 0 looks down -Z. The PNG and camera JSON stay in the run's
+    artifacts. For chosen viewpoints, matching a reference photo's view, and seam checks."""
+
+    def capture() -> bytes:
+        shot = platform().runs.request(
+            run_id,
+            {
+                "op": "capture_at",
+                "position": [x, y, z],
+                "rotation_degrees": [pitch_degrees, yaw_degrees, 0.0],
+                "fov": fov,
+                "path": f"live/{name or 'capture_at'}.png",
+            },
+        )
+        return Path(shot["path"]).read_bytes()
+
+    return Image(data=await _call(capture, _run_lock(run_id)), format="png")
+
+
+@server.tool()
+async def seam_test(
+    run_id: str, seam: str | None = None, epsilon: float = 1e-5, threshold: float = 0.98
+) -> dict[str, Any]:
+    """Crosses each threshold the scene marks (group aaa_seam; or only `seam`) both ways in a rendered live run:
+    frames epsilon metres before and after must match (SSIM >= threshold). A failing crossing names its frames,
+    side-by-side and heat map; look at them with view_image."""
+    return await _call(
+        lambda: platform().seam_test(run_id, seam, epsilon=epsilon, threshold=threshold), _run_lock(run_id)
+    )
+
+
+@server.tool()
+async def run_report(run_id: str, note: str, name: str = "") -> dict[str, Any]:
+    """Files a bug report from the live run: the note, the player's spot (position and facing), the frame they
+    see, game state and error log, and the command that reopens the game at that spot. Kept under the run's
+    artifacts in reports/<name>/."""
+    return await _call(
+        lambda: platform().runs.request(run_id, {"op": "report", "note": note, "name": name}), _run_lock(run_id)
     )
 
 

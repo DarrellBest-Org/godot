@@ -8,7 +8,7 @@ const MAX_HOLD_SECONDS := 10.0
 const MAX_LINE := 65536
 const OPS: PackedStringArray = [
 	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
-	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit",
+	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit", "spot", "report", "capture_at", "seams",
 ]
 
 var _harness: Node
@@ -172,6 +172,25 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return {"quality": _harness.quality}
 		"log":
 			return _harness.log_snapshot()
+		"spot":
+			if r.has("spot"):
+				var placed: String = _harness.place_at_spot(str(r["spot"]))
+				if not placed.is_empty():
+					return {"error": _error("bad_spot", placed)}
+				await tree.physics_frame
+			return {"spot": _harness.describe_spot()}
+		"report":
+			return await _harness.file_report(str(r.get("note", "")), str(r.get("name", "")).validate_filename())
+		"seams":
+			return {"seams": _harness.seams()}
+		"capture_at":
+			var at: Variant = r.get("position")
+			var angles: Variant = r.get("rotation_degrees", [0, 0, 0])
+			if not at is Array or (at as Array).size() != 3 or not angles is Array or (angles as Array).size() != 3:
+				return {"error": _error("bad_request", "capture_at needs position [x,y,z] and rotation_degrees [x,y,z]")}
+			var shot: Dictionary = await _harness.capture_at(str(r.get("path", "")), Vector3(at[0], at[1], at[2]),
+					Vector3(angles[0], angles[1], angles[2]), float(r.get("fov", 0.0)))
+			return {"error": _error("capture_failed", shot["error"])} if shot.has("error") else shot
 		"quit":
 			# Answer before quitting: finish() ends the process, so nothing after it would be sent.
 			_reply(r.get("id"), true, {"quitting": true})

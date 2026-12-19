@@ -325,6 +325,10 @@ func _build_gameplay() -> void:
 	_view(views, "view_5_reflections", Vector3(-5.5, -0.75, -1.6), Vector3(6, -0.6, 2.6))
 	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
 
+	# Thresholds the seam test crosses: the camera 10 um either side must see the same frame.
+	var seams := _group("Seams")
+	_seam(seams, "seam_entrance_door", Vector3(-HALF_X - WALL_OFFSET, 1.6, -1), -90.0)
+
 	var route := Node3D.new()
 	route.name = "walkthrough"
 	_add(_root, route)
@@ -368,6 +372,15 @@ func _view(parent: Node3D, view_name: String, from: Vector3, target: Vector3) ->
 	camera.transform = Transform3D(Basis.looking_at(target - from), from)
 	_add(parent, camera)
 	camera.add_to_group(&"aaa_view", true)
+
+
+func _seam(parent: Node3D, seam_name: String, at: Vector3, yaw_degrees: float) -> void:
+	var marker := Marker3D.new()
+	marker.name = seam_name
+	marker.position = at
+	marker.rotation_degrees.y = yaw_degrees  # crossing direction is the marker's -Z
+	_add(parent, marker)
+	marker.add_to_group(&"aaa_seam", true)
 
 
 func _checkpoint(route: Node3D, checkpoint_name: String, at: Vector3) -> Marker3D:

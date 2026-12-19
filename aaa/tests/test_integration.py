@@ -149,3 +149,67 @@ def test_the_control_port_refuses_requests_without_the_run_token(settings: Setti
         assert "player" in platform.runs.request(run_id, {"op": "state"})  # with the token it works
     finally:
         platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_a_run_starts_at_a_spot_and_a_report_reopens_it(settings: Settings) -> None:
+    import json
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True, spot="0.5,0.1,-4.5,90,-10")["run_id"]
+    try:
+        spot = platform.runs.request(run_id, {"op": "spot"})["spot"]
+        x, _, z, yaw, pitch = (float(part) for part in spot.split(","))
+        assert abs(x - 0.5) < 0.1 and abs(z + 4.5) < 0.1
+        assert abs(yaw - 90) < 0.5 and abs(pitch + 10) < 0.5
+        moved = platform.runs.request(run_id, {"op": "spot", "spot": "1,0.1,-3,180"})["spot"]
+        assert moved.startswith("1.000,") and abs(abs(float(moved.split(",")[3])) - 180) < 0.5
+        with pytest.raises(AaaError) as error:
+            platform.runs.request(run_id, {"op": "spot", "spot": "1,2"})
+        assert error.value.code == "bad_spot"
+        report = platform.runs.request(run_id, {"op": "report", "note": "seam by the door", "name": "door"})
+        written = json.loads(Path(report["path"]).read_text())
+        assert written["note"] == "seam by the door"
+        # The player settles under gravity between requests, so only the height may differ.
+        spot_parts = written["spot"].split(",")
+        assert spot_parts[::2] == moved.split(",")[::2] and abs(float(spot_parts[1]) - 0.1) < 0.05
+        assert written["reproduce"] == f"aaa playtest --scene res://slices/pool/pool.tscn --spot={written['spot']}"
+        assert "frame" not in written  # headless: no frame to keep
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_capture_at_renders_a_pose_without_moving_the_player(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(320, 180))["run_id"]
+    try:
+        before = platform.runs.request(run_id, {"op": "spot"})["spot"]
+        shot = platform.runs.request(
+            run_id,
+            {"op": "capture_at", "position": [0, 1.6, 2], "rotation_degrees": [-15, 30, 0], "fov": 60, "path": "a.png"},
+        )
+        assert Path(shot["path"]).is_file() and shot["width"] == 320
+        assert [round(v, 2) for v in shot["camera"]["position"]] == [0, 1.6, 2]
+        assert abs(shot["camera"]["rotation_degrees"][1] - 30) < 0.01 and shot["camera"]["fov"] == 60
+        assert platform.runs.request(run_id, {"op": "spot"})["spot"] == before
+        report = platform.runs.request(run_id, {"op": "report", "note": "look here"})
+        assert Path(report["frame"]).is_file()
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_pool_entrance_door_has_no_seam(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(320, 180))["run_id"]
+    try:
+        seams = platform.runs.request(run_id, {"op": "seams"})["seams"]
+        assert [s["name"] for s in seams] == ["seam_entrance_door"]
+        assert seams[0]["direction"][0] == pytest.approx(1.0, abs=1e-6)
+        report = platform.seam_test(run_id)
+        assert report["status"] == "pass", report["crossings"]
+    finally:
+        platform.runs.stop(run_id)

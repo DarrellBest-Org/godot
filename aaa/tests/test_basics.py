@@ -10,7 +10,7 @@ import pytest
 from aaa_platform import cli, process
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.godot import engine_errors
+from aaa_platform.godot import engine_errors, spot_arg
 
 ROOT_BLENDER = Path(__file__).resolve().parents[1] / "blender"
 
@@ -130,3 +130,12 @@ def test_tools_stay_in_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert Platform(Settings.load()).readable(str(outside / "a.png")) == (outside / "a.png").resolve()
     monkeypatch.setenv("AAA_ALLOW_ANY_SCRIPT", "1")
     assert Settings.load().runnable_script(outside / "evil.py") == (outside / "evil.py").resolve()
+
+
+def test_a_spot_is_checked_before_godot_starts() -> None:
+    assert spot_arg(" 1, 2.5,-3,90 ") == "--aaa-spot=1,2.5,-3,90"
+    assert spot_arg("0,0,0,0,-10") == "--aaa-spot=0,0,0,0,-10"
+    for bad in ("1,2,3", "1,2,3,4,5,6", "a,b,c,d", "1,2,nan,4", "1,2,3,inf"):
+        with pytest.raises(AaaError) as error:
+            spot_arg(bad)
+        assert error.value.code == "bad_spot"

@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import json
+import math
 import os
 import re
 import subprocess
@@ -79,6 +80,18 @@ def git_revision(path: Path) -> str:
         return "unknown"
     revision = out.stdout.strip() or "unknown"
     return revision + ("-dirty" if dirty.stdout.strip() else "")
+
+
+def spot_arg(spot: str) -> str:
+    """The --aaa-spot argument for a spot "x,y,z,yaw[,pitch]" (metres, degrees), checked before Godot starts."""
+    parts = [part.strip() for part in spot.split(",")]
+    try:
+        values = [float(part) for part in parts]
+    except ValueError:
+        values = []
+    if len(parts) not in (4, 5) or len(values) != len(parts) or not all(math.isfinite(v) for v in values):
+        raise AaaError("bad_spot", f"A spot is x,y,z,yaw[,pitch] in metres and degrees, not {spot!r}.")
+    return "--aaa-spot=" + ",".join(parts)
 
 
 def engine_errors(output: str) -> list[str]:
@@ -273,6 +286,7 @@ class Godot:
         overrides: list[str] | None = None,
         headless: bool = False,
         scene: str | None = None,
+        spot: str | None = None,
         run_id: str | None = None,
         timeout: float = 900,
         ready_timeout: float = 240,
@@ -282,6 +296,7 @@ class Godot:
         ``route`` None skips the route, "" walks the first route. ``overrides`` are --aaa-set /
         --aaa-set-shader values (see harness.gd). ``headless`` runs without rendering: logic only, and any
         visual step reports "blocked", never a pass. ``scene`` runs that res:// scene instead of the main one.
+        ``spot`` ("x,y,z,yaw[,pitch]", as a bug report gives it) puts the player there before the steps run.
         """
         self.ensure_imported()
         run_id = run_id or new_run_id("playtest")
@@ -301,6 +316,8 @@ class Godot:
             args.append(f"--aaa-perf={perf_seconds}")
         if smoke_seconds is not None:
             args.append(f"--aaa-smoke={smoke_seconds}")
+        if spot is not None:
+            args.append(spot_arg(spot))
         args += overrides or []
         command = [*self._game_command(resolution, headless, scene), "--", *args]
         result = process.run(
@@ -359,7 +376,7 @@ def request_timeout(payload: dict[str, Any]) -> float:
         return 1800.0  # the runner gives each checkpoint up to 25 s of game time; slow machines run slower
     if op in ("perf", "input"):
         return duration + 120.0
-    if op in ("reset", "capture"):
+    if op in ("reset", "capture", "capture_at", "report"):
         return 300.0
     return 120.0
 
@@ -400,6 +417,7 @@ class RunManager:
         ready_timeout: float = 240,
         overrides: list[str] | None = None,
         scene: str | None = None,
+        spot: str | None = None,
     ) -> dict[str, Any]:
         """Starts the game with its control port open. The port listens on 127.0.0.1 and every request must
         carry this run's token (passed to the game in the environment, never on the command line)."""
@@ -422,6 +440,7 @@ class RunManager:
             f"--aaa-revision={git_revision(self.settings.project)}",
             f"--aaa-quality={quality}",
             f"--aaa-control-port={port}",
+            *([spot_arg(spot)] if spot is not None else []),
             *(overrides or []),
         ]
         command = [*self.godot._game_command(resolution, headless, scene), "--", *args]

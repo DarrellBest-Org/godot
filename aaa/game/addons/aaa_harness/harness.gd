@@ -95,6 +95,10 @@ func _run() -> void:
 		var applied := _apply_override(override)
 		if not applied.is_empty():
 			_steps.append({"step": "override", "ok": false, "reason": applied})
+	if _args.has("spot"):
+		var placed := place_at_spot(_args["spot"])
+		if not placed.is_empty():
+			_steps.append({"step": "spot", "ok": false, "reason": placed})
 	await wait_frames(int(_args.get("warmup", "30")))
 	_load_ms = (Time.get_ticks_usec() - _started_usec) / 1000.0
 	ready_for_commands = true
@@ -208,6 +212,98 @@ func views() -> Array[Camera3D]:
 
 func player() -> Node3D:
 	return get_tree().get_first_node_in_group(&"aaa_player") as Node3D
+
+
+## Where the player stands and looks, as the text `--aaa-spot=` takes: "x,y,z,yaw,pitch" (metres, degrees).
+## A bug report carries it so whoever reads the report can open the game at that exact place.
+func describe_spot() -> String:
+	var body := player()
+	if body == null:
+		return ""
+	var camera := get_viewport().get_camera_3d()
+	var pitch := camera.global_rotation_degrees.x if camera != null and body.is_ancestor_of(camera) else 0.0
+	var at := body.global_position
+	# Snapping then adding 0.0 turns -0.0 into 0.0, so a level look never prints as "-0.00".
+	var values := [at.x, at.y, at.z, body.global_rotation_degrees.y, pitch].map(
+			func(v: float) -> float: return snappedf(v, 0.001) + 0.0)
+	return "%.3f,%.3f,%.3f,%.2f,%.2f" % values
+
+
+## Puts the player at a spot from describe_spot(). Returns "" or the reason it could not.
+func place_at_spot(spot: String) -> String:
+	var parts := spot.split(",")
+	if parts.size() < 4 or parts.size() > 5:
+		return "bad spot '%s': expected x,y,z,yaw[,pitch]" % spot
+	for part in parts:
+		if not part.strip_edges().is_valid_float():
+			return "bad spot '%s': %s is not a number" % [spot, part]
+	var body := player()
+	if body == null:
+		return "no node in group aaa_player"
+	body.call(&"place", Vector3(parts[0].to_float(), parts[1].to_float(), parts[2].to_float()), parts[3].to_float())
+	if parts.size() == 5 and body.has_method(&"look"):
+		body.call(&"look", 0.0, deg_to_rad(parts[4].to_float()))
+	return ""
+
+
+## A bug report: where the player is and looks, the frame they see, the game state and the error log, plus
+## the command that reopens the game at that spot. Written to reports/<name>/ under the artifacts directory.
+func file_report(note: String, name: String) -> Dictionary:
+	var folder := "reports/%s" % (name if not name.is_empty() else Time.get_datetime_string_from_system(true).replace(":", "-"))
+	if safe_path(folder).is_empty():
+		return {"error": "bad report name: %s" % name}
+	var spot := describe_spot()
+	var report := {
+		"note": note, "spot": spot, "run": describe_run(), "state": collect_state(), "log": _log.snapshot(),
+		"reproduce": "aaa playtest --scene %s --spot=%s" % [describe_run()["scene"], spot],
+	}
+	if can_capture():
+		var shot: Dictionary = await capture(folder + "/frame.png")
+		report["frame"] = shot.get("path", shot.get("error", ""))
+	write_json(folder + "/report.json", report)
+	report["path"] = safe_path(folder + "/report.json")
+	return report
+
+
+## Renders a frame from an arbitrary camera pose (a temporary camera with the current camera's settings),
+## without moving the player: for agent-chosen viewpoints and the seam test.
+func capture_at(relative_path: String, at: Vector3, rotation_degrees: Vector3, fov: float = 0.0) -> Dictionary:
+	var current := get_viewport().get_camera_3d()
+	if current == null:
+		return {"error": "no active camera to copy settings from"}
+	var temporary := current.duplicate(0) as Camera3D
+	for child in temporary.get_children():
+		child.free()
+	temporary.name = "AaaCaptureCamera"
+	get_tree().current_scene.add_child(temporary)
+	temporary.global_position = at
+	temporary.global_rotation_degrees = rotation_degrees
+	if fov > 0.0:
+		temporary.fov = fov
+	temporary.add_to_group(&"aaa_view")
+	var shot := await capture(relative_path, temporary.name)
+	temporary.remove_from_group(&"aaa_view")
+	current.make_current()
+	temporary.queue_free()
+	return shot
+
+
+## Thresholds marked for the seam test (Marker3D or any Node3D in group aaa_seam): where each one is and
+## which way it is crossed (the node's -Z), as the pose a camera crossing it would have.
+func seams() -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	for node in get_tree().get_nodes_in_group(&"aaa_seam"):
+		var marker := node as Node3D
+		if marker == null:
+			continue
+		var at := marker.global_position
+		var angles := marker.global_rotation_degrees
+		var forward := -marker.global_basis.z.normalized()
+		found.append({
+			"name": String(marker.name), "position": [at.x, at.y, at.z],
+			"rotation_degrees": [angles.x, angles.y, angles.z], "direction": [forward.x, forward.y, forward.z],
+		})
+	return found
 
 
 ## Saves the rendered frame to `relative_path` under the artifacts directory, from the named fixed view or

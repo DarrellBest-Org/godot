@@ -148,3 +148,17 @@ async def test_an_agent_can_build_play_break_fix_and_compare(fresh_server: None,
             out=str(tmp_path / "c2"),
         )
         assert report["verdict"] == "pass", report
+
+
+async def test_an_agent_can_report_a_spot_capture_any_pose_and_check_seams() -> None:
+    async with Client(mcp_server.server) as client:
+        run_id = (await call(client, "run_start", width=320, height=180, spot="-11.2,0.05,-1,-90,-5"))["run_id"]
+        try:
+            report = await call(client, "run_report", run_id=run_id, note="dark corner", name="corner")
+            assert report["spot"].startswith("-11.200,") and Path(report["frame"]).is_file()
+            pose = await client.call_tool("run_capture_at", {"run_id": run_id, "x": 0, "y": 1.6, "z": 2})
+            assert not pose.is_error and pose.content[0].type == "image"
+            seams = await call(client, "seam_test", run_id=run_id)
+            assert seams["status"] == "pass", seams
+        finally:
+            await call(client, "run_stop", run_id=run_id)

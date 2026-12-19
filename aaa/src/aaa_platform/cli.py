@@ -10,6 +10,8 @@ Examples::
     aaa scene edit res://slices/pool/pool.tscn ops.json
     aaa bake res://slices/pool/pool.tscn --quality low --texel-scale 0.25
     aaa playtest --route --perf 20 --smoke 10
+    aaa playtest --scene res://slices/pool/pool.tscn --spot=-11.2,0.05,-1,-90
+    aaa seams --resolution 1280x720
     aaa session requests.json
     aaa compare before.png after.png --mode pixel --threshold 0.95
 """
@@ -34,6 +36,9 @@ USAGE_CODES = {
     "bad_path",
     "bad_mode",
     "bad_quality",
+    "bad_spot",
+    "bad_epsilon",
+    "no_seam",
     "bad_texel_scale",
     "bad_request",
     "no_display",
@@ -112,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--headless", action="store_true", help="no rendering: logic only")
     play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
 
     session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
     session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
@@ -119,6 +125,14 @@ def build_parser() -> argparse.ArgumentParser:
     session.add_argument("--resolution", type=_resolution, default=(1280, 720))
     session.add_argument("--headless", action="store_true")
     session.add_argument("--keep-going", action="store_true")
+
+    seams = commands.add_parser("seams", help="cross each aaa_seam threshold both ways; frames must match")
+    seams.add_argument("--seam", help="only this seam (marker name)")
+    seams.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    seams.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    seams.add_argument("--quality", default="medium")
+    seams.add_argument("--epsilon", type=float, default=1e-5, help="metres either side of the threshold")
+    seams.add_argument("--threshold", type=float, default=0.98, help="lowest passing SSIM")
 
     diff = commands.add_parser("compare", help="compare a render with a reference image")
     diff.add_argument("reference")
@@ -147,6 +161,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             headless=args.headless,
             timeout=args.timeout,
             scene=args.scene,
+            spot=args.spot,
             overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
         ),
         "session": lambda: platform.session(
@@ -175,6 +190,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             root_type=args.root_type,
             save_as=args.save_as,
         )
+    if args.command == "seams":
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
     return handlers[args.command]()
 
 

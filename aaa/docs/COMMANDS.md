@@ -20,7 +20,8 @@ review), 2 usage error or missing tool.
 | `aaa scene tree res://SCENE.tscn [--depth N]` | Prints a scene's node tree |
 | `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
-| `aaa playtest [--scene res://...] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
+| `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 
@@ -28,7 +29,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 21 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 24 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -47,10 +48,13 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `playtest` | yes | `scene` runs a scene other than the main one |
 | `compare_images` | yes | |
 | `view_image` | yes | |
-| `run_start`, `run_stop` | yes | start takes `scene`; stop ends within 20 s and verifies no process is left |
+| `run_start`, `run_stop` | yes | start takes `scene` and `spot`; stop ends within 20 s and verifies no process is left |
 | `run_capture` | yes | |
 | `run_place`, `run_input`, `run_state` | yes | |
-| `run_request` | yes | pause, resume, reset |
+| `run_request` | yes | pause, resume, reset, spot |
+| `run_capture_at` | yes | any camera pose without moving the player |
+| `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
+| `seam_test` | yes | CLI `aaa seams` too |
 | `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
 | `run_list` | **no** | |
 
@@ -80,6 +84,10 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `set_shader` | `resource` (res:// ShaderMaterial), `parameter`, `value` | |
 | `quality` | `preset` | |
 | `log` | | errors and warnings so far |
+| `spot` | optional `spot` "x,y,z,yaw[,pitch]" to move there | the player's spot in that form |
+| `report` | `note`, `name` (folder under `reports/`) | report.json path, spot, state, log, frame (rendered runs), `reproduce` command |
+| `capture_at` | `position` [x,y,z], `rotation_degrees` [pitch,yaw,roll], `fov` (0 keeps), `path` | shot metadata; the player does not move |
+| `seams` | | the `aaa_seam` markers: name, position, rotation, crossing direction |
 | `quit` | | writes result.json and exits |
 
 ## Scene ops (`scene_edit`)
@@ -97,7 +105,10 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
 - `aaa_view`: Camera3D fixed viewpoints (node name = file name)
 - `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
   `aaa_action`, `aaa_expect` (state paths to expected values)
-- `aaa_player`: the player, with `look(yaw, pitch)`, `place(position, yaw_degrees)`, `get_camera()`
+- `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; its camera is the
+  current viewport camera (a spot's pitch is read from it)
+- `aaa_seam`: Node3D thresholds for the seam test (doorways, streaming or portal boundaries, water surfaces
+  you want continuous); the node's -Z is the crossing direction
 - `aaa_state`: nodes with `aaa_get_state() -> Dictionary`
 
 The harness is inert without `--aaa-...` arguments and refuses to run in release exports unless the export

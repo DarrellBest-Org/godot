@@ -42,3 +42,15 @@ opt-in scripts; per-run token; stop without the run lock and with a 5 s quit ask
 the e2e test now breaks a scene file (sun and lamp off), catches both defects, edits the file back and passes
 against a separate baseline run, and a stdio test launches the real server. Kit exports unchanged by the lint
 fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
+
+### Milestone 2, cloud part: spots, reports, capture_at, seam test (2026-12-19)
+- `--aaa-spot=x,y,z,yaw[,pitch]` (CLI `--spot`, MCP `spot`) starts the player at a place; the `spot` op reads or
+  moves it. Python checks the spot before Godot starts (`bad_spot`, exit 2).
+- `report` writes reports/<name>/report.json (+ frame.png when rendered) with the note, spot, run, state, log and
+  `aaa playtest --scene ... --spot=...` to reopen the game there. The player settles under gravity between
+  requests, so a report's height can differ from the spot asked for by a few mm (the test allows 5 cm).
+- `capture_at` renders from any pose with a temporary copy of the game camera, then restores the camera.
+- Seam test (`aaa seams`, MCP `seam_test`): for each `aaa_seam` marker, frames 10 um before and after, facing
+  forward and back, compared by SSIM (pass >= 0.98). Pool entrance door: 0.9987 / 0.9986 at 320x180 and
+  640x360 on llvmpipe (the residue is TAA and fog jitter). The failure path is tested with a stub run whose
+  lamp pops past the threshold; no real seam exists in the pool to test against.

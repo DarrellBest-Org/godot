@@ -15,6 +15,9 @@ from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.godot import DEFAULT_RESOLUTION, Godot, RunManager
 
+SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
+SEAM_THRESHOLD = 0.98
+
 
 class Platform:
     def __init__(self, settings: Settings | None = None) -> None:
@@ -103,6 +106,7 @@ class Platform:
         headless: bool = False,
         timeout: float = 900,
         scene: str | None = None,
+        spot: str | None = None,
     ) -> dict[str, Any]:
         return self.godot.playtest(
             shots=shots,
@@ -115,6 +119,7 @@ class Platform:
             headless=headless,
             timeout=timeout,
             scene=scene,
+            spot=spot,
         )
 
     def session(
@@ -173,6 +178,70 @@ class Platform:
             align=align,
             threshold=threshold,
         )
+
+    # --- seam test ------------------------------------------------------------------------------------------
+
+    def seam_test(
+        self,
+        run_id: str,
+        seam: str | None = None,
+        *,
+        epsilon: float = SEAM_EPSILON,
+        threshold: float = SEAM_THRESHOLD,
+    ) -> dict[str, Any]:
+        """Crosses each threshold marked in the scene (group aaa_seam, or only ``seam``) in both directions:
+        a frame ``epsilon`` metres before it and one ``epsilon`` after, which should look the same. A popped
+        light, a culling or streaming switch, a portal or a gap in the geometry shows as a pair that differs.
+        Needs a rendered live run. Fails a pair whose SSIM is below ``threshold``."""
+        if not 0 < epsilon <= 0.01:
+            raise AaaError("bad_epsilon", "epsilon is the half-gap in metres: above 0 and at most 0.01.")
+        marked = self.runs.request(run_id, {"op": "seams"})["seams"]
+        chosen = [m for m in marked if seam is None or m["name"] == seam]
+        if not chosen:
+            raise AaaError("no_seam", f"No seam named {seam!r}." if seam else "The scene marks no aaa_seam nodes.")
+        results = []
+        for marker in chosen:
+            folder = f"seams/{Path(marker['name']).name}"
+            point, way = marker["position"], marker["direction"]
+            before = [p - epsilon * d for p, d in zip(point, way, strict=True)]
+            after = [p + epsilon * d for p, d in zip(point, way, strict=True)]
+            pitch, yaw, roll = marker["rotation_degrees"]
+            crossings = {
+                "forward": (before, after, [pitch, yaw, roll]),
+                "backward": (after, before, [-pitch, yaw + 180.0, -roll]),
+            }
+            for direction, (start, end, angles) in crossings.items():
+                frames = []
+                for side, at in (("before", start), ("after", end)):
+                    request = {"op": "capture_at", "position": at, "rotation_degrees": angles}
+                    request["path"] = f"{folder}/{direction}_{side}.png"
+                    frames.append(self.runs.request(run_id, request)["path"])
+                report = image_compare.compare(
+                    Path(frames[0]),
+                    Path(frames[1]),
+                    Path(frames[0]).parent / f"{direction}_compare",
+                    threshold=threshold,
+                )
+                results.append(
+                    {
+                        "seam": marker["name"],
+                        "direction": direction,
+                        "passed": report["passed"] is True,
+                        "ssim": report["ssim"],
+                        "changed_fraction": report["changed_fraction"],
+                        "worst_tiles": report["worst_tiles"][:3],
+                        "frames": frames,
+                        "side_by_side": report["side_by_side"],
+                        "heatmap": report["heatmap"],
+                    }
+                )
+        return {
+            "ok": True,
+            "status": "pass" if all(r["passed"] for r in results) else "fail",
+            "epsilon": epsilon,
+            "threshold": threshold,
+            "crossings": results,
+        }
 
     # --- helpers --------------------------------------------------------------------------------------------
 
