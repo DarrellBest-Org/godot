@@ -27,6 +27,7 @@ var _last_position := Vector3.ZERO
 var _busy := false
 var _report: Array[Dictionary] = []
 var _route_name := ""
+var _frame_at_send := -1
 
 
 func begin(harness: Node, route: Node, player: Node3D) -> void:
@@ -68,10 +69,16 @@ func _physics_process(delta: float) -> void:
 
 
 ## Sends one mouse-motion event towards `world_target` and returns the yaw error in degrees before it.
+## Parsed input reaches the game once per rendered frame, while this runs every physics tick: at a low
+## frame rate several ticks pass per frame. So it sends at most one turn per rendered frame, else the
+## stacked turns overshoot and the walker spins.
 func _turn_towards(world_target: Vector3) -> float:
 	var forward := -_player.global_basis.z
 	var wanted := world_target - _player.global_position
 	var error := rad_to_deg(Vector2(forward.x, forward.z).angle_to(Vector2(wanted.x, wanted.z)))
+	if Engine.get_process_frames() == _frame_at_send:
+		return error
+	_frame_at_send = Engine.get_process_frames()
 	var event := InputEventMouseMotion.new()
 	event.relative = Vector2(clampf(error * TURN_PIXELS_PER_DEGREE, -MAX_TURN_PIXELS, MAX_TURN_PIXELS), 0.0)
 	Input.parse_input_event(event)

@@ -197,6 +197,8 @@ def wall_door() -> Module:
         m.colliders.append(((x0, -WALL_T / 2, 0), (x1, WALL_T / 2, 4)))
     m.box((-0.6, -WALL_T / 2, head), (0.6, WALL_T / 2, 4), "plaster")
     m.colliders.append(((-0.6, -WALL_T / 2, head), (0.6, WALL_T / 2, 4)))
+    # The threshold: floors stop at the wall faces, so the opening needs its own walkable slab.
+    m.box((-0.6, -WALL_T / 2, -0.2), (0.6, WALL_T / 2, 0), "stone", collide=True)
     for x in (-0.6, 0.55):
         m.box((x, -WALL_T / 2 - 0.02, 0), (x + 0.05, WALL_T / 2 + 0.02, head), "metal_painted")
     m.box((-0.6, -WALL_T / 2 - 0.02, head - 0.05), (0.6, WALL_T / 2 + 0.02, head), "metal_painted")
