@@ -47,7 +47,7 @@ fi
 if [ "$platform" = macos ]; then
 	# A pinned, checksummed MoltenVK instead of the engine's script, which installs LunarG's "latest" SDK
 	# unverified (and, in 4.7.2, without MoltenVK). See the script's header.
-	mvk=$(sh "$here/install_moltenvk_macos.sh" "$out/build_deps") || { echo "AAA ENGINE: MoltenVK install failed" >&2; exit 1; }
+	mvk=$(sh "$here/install_moltenvk_macos.sh" "$engine/bin/build_deps/moltenvk") || { echo "AAA ENGINE: MoltenVK install failed" >&2; exit 1; }
 	flags+=(vulkan_sdk_path="$mvk")
 fi
 if [ "$platform" = windows ] || [ "$platform" = macos ]; then
