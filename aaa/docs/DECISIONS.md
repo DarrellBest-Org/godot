@@ -55,3 +55,9 @@ per profile and never compared across them. A baseline view's camera pose is rec
 still matches, the SSIM verdict stands even for a large change (a lamp that went out is a failure, not a
 "different viewpoint"), and when it moved the view goes to review. The generic compare's edge check is for
 reference photos, where the pose is unknown.
+
+## 2026-12-19: agents may approve baselines themselves
+The platform is meant to be driven by agents end to end, so `baseline_approve` has no human gate. The record
+says who approved and why (`note`), which run and revision the frames came from, and the engine, renderer and
+graphics API they were rendered with; `aaa baseline list` shows them all. A person can review that list, or the
+baselines folder in a pull request, and revert an approval like any other change.

@@ -2,8 +2,8 @@
 
 Runs inside Blender or with the ``bpy`` Python module, the same way:
 
-    blender -b -P blender/pool_kit.py -- --out game/kit/pool --blend blender/pool_kit.blend
-    python blender/pool_kit.py --out game/kit/pool --blend blender/pool_kit.blend
+    blender -b -P blender/pool_kit.py -- --out game/kit/pool --blend sources/pool_kit.blend
+    python blender/pool_kit.py --out game/kit/pool --blend sources/pool_kit.blend
 
 Conventions (docs/ASSET_CONVENTIONS.md): meters, Blender Z up (exported Y up), modules on a 2 m grid with the
 origin on the floor at the center of the module's footprint, UV0 at 1 UV unit per meter, material slots named

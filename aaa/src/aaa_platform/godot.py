@@ -84,8 +84,14 @@ def git_revision(path: Path) -> str:
 
 class ReadyClock:
     """How long the game took to get ready on this machine, so the readiness watchdog can be short once that is
-    known: 5x the slowest of the last runs plus 30 s, 60 to 240 s. The first run, and any run right after an
-    import (shaders and caches rebuild), gets the full 240 s. Kept in the artifacts directory."""
+    known: 5x the slowest of the last runs plus 30 s, 60 to 240 s. Timed apart per project, scene, quality and
+    headless or rendered (a quick slice must not shorten the window for a heavy city). The first run of each,
+    and any run right after an import (shaders and caches rebuild), gets the full 240 s. Kept in the artifacts
+    directory."""
+
+    @staticmethod
+    def key(project: Path, scene: str | None, quality: str, headless: bool) -> str:
+        return "|".join((str(project), scene or "main", quality, "headless" if headless else "rendered"))
 
     FIRST = 240.0
     FLOOR = 60.0
@@ -338,7 +344,7 @@ class Godot:
         ``spot`` ("x,y,z,yaw[,pitch]", as a bug report gives it) puts the player there before the steps run.
         """
         imported = self.ensure_imported()
-        kind = "headless" if headless else "rendered"
+        kind = ReadyClock.key(self.settings.project, scene, quality, headless)
         if ready_timeout is None:
             ready_timeout = self.ready_clock.timeout(kind, imported)
         run_id = run_id or new_run_id("playtest")
@@ -469,7 +475,7 @@ class RunManager:
         import socket
 
         imported = self.godot.ensure_imported()
-        kind = "headless" if headless else "rendered"
+        kind = ReadyClock.key(self.settings.project, scene, quality, headless)
         if ready_timeout is None:
             ready_timeout = self.godot.ready_clock.timeout(kind, imported)
         token = secrets.token_hex(16)

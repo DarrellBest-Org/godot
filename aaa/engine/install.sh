@@ -27,13 +27,17 @@ if [ -n "$version" ]; then
 	mv "$destination.partial/templates/"* "$destination.partial/editor_data/export_templates/$version/"
 	rmdir "$destination.partial/templates"
 fi
-# Swap in the new install only once it is complete; keep the previous one until then.
+# Check the new editor starts before touching the current install; a bad build leaves the old one in place.
+if ! "$destination.partial/$(basename "$editor")" --headless --version >/dev/null; then
+	rm -rf "$destination.partial"
+	echo "the new editor does not start; the current install is unchanged" >&2
+	exit 1
+fi
 rm -rf "$destination.old"
-[ -d "$destination" ] && mv "$destination" "$destination.old"
+if [ -d "$destination" ]; then mv "$destination" "$destination.old"; fi
 mv "$destination.partial" "$destination"
 rm -rf "$destination.old"
-[ -n "$scratch" ] && rm -rf "$scratch"
+if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
 installed="$destination/$(basename "$editor")"
-"$installed" --headless --version >/dev/null
 ln -sfn "$installed" "$target/godot"
 echo "AAA ENGINE INSTALLED $installed (templates: ${version:-none}); $target/godot points to it"

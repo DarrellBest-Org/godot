@@ -59,6 +59,10 @@ def test_the_ready_window_shrinks_once_the_load_time_is_known(tmp_path: Path) ->
     assert clock.timeout("headless", imported=False) == 180
     assert clock.timeout("headless", imported=True) == 240  # caches rebuild after an import
     assert clock.timeout("rendered", imported=False) == 240  # rendered runs are timed apart
+    pool = ReadyClock.key(Path("/game"), None, "medium", headless=True)
+    city = ReadyClock.key(Path("/cona"), "res://city.tscn", "medium", headless=True)
+    clock.record(pool, 1.0)
+    assert clock.timeout(pool, imported=False) == 60 and clock.timeout(city, imported=False) == 240
     for _ in range(5):
         clock.record("headless", 1.0)
     assert clock.timeout("headless", imported=False) == 60  # only the last five runs count

@@ -61,14 +61,14 @@ The MCP server runs with your user's rights, so it limits itself:
 
 | | Allowed by default | Widen with |
 |---|---|---|
-| Write | the project, the artifacts directory, `aaa/blender/` (asset sources); never the platform's code or docs | `AAA_WRITE_PATHS=/art/sources:/other` |
+| Write | the project, the artifacts directory, `aaa/sources/` (editable asset sources); never a script directory, the platform's code or docs | `AAA_WRITE_PATHS=/art/sources:/other` |
 | Read | the platform root (`aaa/`) and the writable places | `AAA_ALLOW_PATHS=/photos/refs:/other` (`;` on Windows) |
 | Run Blender scripts | `aaa/blender/` only | `AAA_SCRIPT_DIRS=...`, or `AAA_ALLOW_ANY_SCRIPT=1` for any readable path |
 | Godot scripts | `res://` paths inside the project only | |
 
-Anything else fails with `bad_path` or `script_not_allowed`. Note that a script directory the agent can write
-to (such as `aaa/blender/`) still lets it run code it wrote: the scope stops accidents and stray paths, it is
-not a sandbox. Run agents in a container or a separate user account for that.
+Anything else fails with `bad_path` or `script_not_allowed`. Script directories are never writable, so a tool
+cannot write a script and then run it. The scope stops accidents and stray paths; it is not a sandbox. Run agents
+in a container or a separate user account for that.
 
 Live games listen on 127.0.0.1 only, and each run has a random token (given to the game in its environment)
 that every control request must carry. A game started by hand with `--aaa-control-port` prints its token.

@@ -2,8 +2,10 @@
 later run can be checked against them.
 
 Layout: ``<project>/baselines/<scene>/<profile>/<view>.png`` plus ``<view>.json`` (who approved it, from which
-run and revision, the camera). The profile is renderer + GPU + quality + resolution: frames from different
-hardware or settings are never compared with each other. The folder carries a ``.gdignore`` so Godot does not
+run and revision, the camera). The profile is renderer + GPU model + quality + resolution: frames from different
+hardware or settings are never compared with each other. Driver and library versions are left out of the
+profile, so a driver update is compared against the same baselines (and reported), never silently reset.
+The folder carries a ``.gdignore`` so Godot does not
 import the pictures.
 """
 
@@ -24,9 +26,12 @@ DEFAULT_THRESHOLD = 0.97
 
 
 def profile(run: dict[str, Any]) -> str:
-    """The comparison profile of a run: renderer, GPU, quality and resolution, as a folder name."""
+    """The comparison profile of a run: renderer, GPU model, quality and resolution, as a folder name. Version
+    numbers and parenthesised details (driver, LLVM build) are dropped."""
     width, height = run.get("resolution", [0, 0])
-    parts = [str(run.get("renderer", "")), str(run.get("quality", "")), f"{width}x{height}"]
+    renderer = re.sub(r"\([^)]*\)", " ", str(run.get("renderer", "")))
+    renderer = re.sub(r"\b\d+(?:\.\d+)+\b", " ", renderer)
+    parts = [renderer, str(run.get("quality", "")), f"{width}x{height}"]
     slug = re.sub(r"[^a-z0-9]+", "-", " ".join(parts).lower()).strip("-")
     return slug[:120]
 
@@ -93,6 +98,8 @@ class BaselineStore:
                 "run_id": run_id,
                 "revision": run["run"].get("revision", ""),
                 "engine": run["run"].get("engine", ""),
+                "renderer": run["run"].get("renderer", ""),
+                "gpu_api": run["run"].get("hardware", {}).get("gpu_api", ""),
                 "approved_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "note": note,
                 "camera": camera,
@@ -119,6 +126,7 @@ class BaselineStore:
                 continue
             report = image_compare.compare(approved, shot, out / view, threshold=threshold)
             moved = _camera_moved(folder / f"{view}.json", shot.with_suffix(".json"))
+            changed = _environment_changes(folder / f"{view}.json", run["run"])
             # The views are fixed cameras with recorded poses, so the pose, not the edge check, says whether the
             # two frames show the same viewpoint: same pose, the score stands even if the picture changed a lot.
             verdict = "review" if moved else ("pass" if report["ssim"] >= threshold else "fail")
@@ -127,6 +135,7 @@ class BaselineStore:
                     "view": view,
                     "status": verdict,
                     "camera_moved": moved,
+                    "environment_changed": changed,
                     "ssim": report["ssim"],
                     "changed_fraction": report["changed_fraction"],
                     "worst_tiles": report["worst_tiles"][:3],
@@ -136,6 +145,7 @@ class BaselineStore:
                     "heatmap": report["heatmap"],
                 }
             )
+        changes = sorted({change for view in views for change in view.get("environment_changed", [])})
         stale = sorted(p.stem for p in folder.glob("*.png") if p.stem not in shots) if folder.is_dir() else []
         status = "pass" if all(v["status"] == "pass" for v in views) else "fail"
         if status == "fail" and not any(v["status"] == "fail" for v in views):
@@ -151,6 +161,9 @@ class BaselineStore:
             "threshold": threshold,
             "views": views,
             "baselines_without_shot": stale,
+            # Approved on another engine, driver or graphics API version: the scores still count, but a failure
+            # may come from the update rather than the game.
+            "environment_changed": changes,
             "review": str(page),
             "approve_with": f"aaa baseline approve {run_id}",
         }
@@ -171,6 +184,20 @@ class BaselineStore:
                 }
             )
         return {"ok": True, "root": str(self.root), "baselines": entries}
+
+
+def _environment_changes(approved_record: Path, run: dict[str, Any]) -> list[str]:
+    """What differs from the run a baseline was approved in: engine, renderer (driver) or graphics API version."""
+    try:
+        approved = json.loads(approved_record.read_text())
+    except (OSError, ValueError):
+        return []
+    now = {
+        "engine": run.get("engine", ""),
+        "renderer": run.get("renderer", ""),
+        "gpu_api": run.get("hardware", {}).get("gpu_api", ""),
+    }
+    return [key for key, value in now.items() if key in approved and approved[key] != value]
 
 
 def _camera_moved(approved_record: Path, shot_record: Path, tolerance: float = 1e-3) -> bool:

@@ -14,8 +14,9 @@ Environment variables (all optional):
 
 Where tools may read, write and run (docs/SETUP.md, "Scope"):
 
-- Writes only inside the project, the artifacts directory, the asset sources (``<root>/blender``) and the
-  directories in ``AAA_WRITE_PATHS``. The platform's own code and docs are never written by the tools.
+- Writes only inside the project, the artifacts directory, the editable asset sources (``<root>/sources``) and
+  the directories in ``AAA_WRITE_PATHS``; never inside a script directory (a tool that could write a script
+  could then run it) nor the platform's own code and docs.
 - Reads also inside the directories in ``AAA_ALLOW_PATHS`` (``os.pathsep``-separated), e.g. a library of
   reference photos.
 - Blender scripts only from ``<root>/blender`` and the directories in ``AAA_SCRIPT_DIRS``. ``AAA_ALLOW_ANY_SCRIPT=1``
@@ -70,14 +71,19 @@ class Settings:
             read_paths=_path_list(env.get("AAA_ALLOW_PATHS", "")),
             script_dirs=(root / "blender", *_path_list(env.get("AAA_SCRIPT_DIRS", ""))),
             allow_any_script=env.get("AAA_ALLOW_ANY_SCRIPT", "") == "1",
-            source_dirs=(root / "blender", *_path_list(env.get("AAA_WRITE_PATHS", ""))),
+            source_dirs=(root / "sources", *_path_list(env.get("AAA_WRITE_PATHS", ""))),
         )
 
     # --- scope ---------------------------------------------------------------------------------------------
 
     def writable(self, path: Path) -> Path:
-        """``path`` resolved, if tools may write there (project, artifacts, asset sources); else a bad_path error."""
-        return self._within(path, (self.project, self.artifacts, *self.source_dirs), "write to")
+        """``path`` resolved, if tools may write there (project, artifacts, asset sources) and it is not inside a
+        script directory; else a bad_path error."""
+        resolved = self._within(path, (self.project, self.artifacts, *self.source_dirs), "write to")
+        for scripts in self.script_dirs:
+            if resolved.is_relative_to(scripts.resolve()):
+                raise AaaError("bad_path", f"Not allowed to write to {resolved}: it is in a script directory.")
+        return resolved
 
     def readable(self, path: Path) -> Path:
         """``path`` resolved, if tools may read it (the root, the writable places and AAA_ALLOW_PATHS)."""

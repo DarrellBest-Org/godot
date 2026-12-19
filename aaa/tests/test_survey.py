@@ -65,3 +65,18 @@ def test_missing_photos_are_skipped_and_bad_manifests_refused(tmp_path: Path) ->
         with pytest.raises(AaaError) as error:
             survey.load_manifest(manifest)
         assert error.value.code == "bad_manifest"
+
+
+def test_platform_survey_refuses_photos_outside_the_scope(tmp_path: Path) -> None:
+    from aaa_platform.config import Settings
+    from aaa_platform.service import Platform
+
+    outside = tmp_path.parent / f"{tmp_path.name}-private"
+    photo(outside / "private.png", 0.5, 0)
+    manifest = tmp_path / "spots.json"
+    for reference in (str(outside / "private.png"), f"../{outside.name}/private.png"):
+        spot = {"id": "s0", "reference": reference, "camera": {"position": [0, 0, 0], "rotation_degrees": [0, 0, 0]}}
+        manifest.write_text(json.dumps({"spots": [spot]}))
+        with pytest.raises(AaaError) as error:
+            Platform(Settings.load()).survey("never-started", str(manifest))
+        assert error.value.code == "bad_path"

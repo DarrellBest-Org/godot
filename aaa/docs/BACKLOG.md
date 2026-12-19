@@ -64,7 +64,7 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
   import.
 - **done 2026-12-19** (skips hidden and `.gdignore` folders, as Godot does) `needs_import()` walked the whole project on every Godot call. Fine for the pool slice, too slow
   for CONA's tree: keep a per-directory mtime index or rely on Godot's own `.import` files.
-- **done 2026-12-19** (project, artifacts, `aaa/blender/`, `AAA_WRITE_PATHS`) Writes were allowed anywhere under `aaa/` (so kit exports can land in `aaa/game/` and `.blend`
+- **done 2026-12-19** (project, artifacts, `aaa/sources/`, `AAA_WRITE_PATHS`; script directories never writable) Writes were allowed anywhere under `aaa/` (so kit exports can land in `aaa/game/` and `.blend`
   sources in `aaa/blender/`). Narrow to the project, the artifacts directory and the asset source folders.
 
 ## Afterlight capabilities to add (from the post, not in the original handoff)

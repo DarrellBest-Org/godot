@@ -212,7 +212,12 @@ class Platform:
         """Renders each spot of a manifest in a live run, compares it with its reference photo in look mode, and
         ranks the gaps that repeat across spots (survey.py)."""
         manifest_path = self._path(manifest)
-        spots = reality.load_manifest(manifest_path)
+        # Every reference photo must be readable in scope: a manifest must not pull an outside image into an
+        # artifact the image viewer can open.
+        spots = [
+            {**spot, "reference": str(self.settings.readable(manifest_path.parent / spot["reference"]))}
+            for spot in reality.load_manifest(manifest_path)
+        ]
         destination = self._path(out, write=True) if out else self.settings.artifacts / "surveys" / run_id
 
         def capture(camera: dict[str, Any], name: str) -> Path:

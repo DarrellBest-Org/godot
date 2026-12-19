@@ -129,7 +129,9 @@ def test_tools_stay_in_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     settings = Settings.load()
     with pytest.raises(AaaError):  # the platform's own code is readable, never writable
         settings.writable(settings.root / "src" / "aaa_platform" / "x.py")
-    assert settings.writable(settings.root / "blender" / "kit.blend").name == "kit.blend"  # asset sources are
+    assert settings.writable(settings.root / "sources" / "kit.blend").name == "kit.blend"  # asset sources are
+    with pytest.raises(AaaError):  # a script folder never is: a tool that wrote a script could then run it
+        settings.writable(settings.root / "blender" / "new.py")
     monkeypatch.setenv("AAA_WRITE_PATHS", str(outside))
     assert Settings.load().writable(outside / "o") == (outside / "o").resolve()
 

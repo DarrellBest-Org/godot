@@ -1,7 +1,8 @@
 # Building and installing the engine
 
-The platform's own Godot: the .NET editor and export templates, built from a pinned engine ref (today
-`4.7.2-stable`, the release CONA ships on) for Linux, Windows and macOS. The steps are in `engine/build.sh`;
+The platform's own Godot: the .NET editor and export templates, built from an upstream engine ref
+(godotengine/godot, today `4.7.2-stable`, the release CONA ships on) for Linux, Windows and macOS. The fork
+carries no upstream tags, so CI checks the engine out from upstream. The steps are in `engine/build.sh`;
 GitHub Actions (`.github/workflows/aaa_engine.yml`) and a local machine run the same script.
 
 ## Why a pinned ref
@@ -16,8 +17,8 @@ Needs Actions enabled on the fork (Settings, Actions, General). Then either:
 
 - Actions tab, "AAA engine builds", Run workflow (ref, templates on or off): zips land as run artifacts for
   14 days, or
-- push a tag `aaa-engine-<something>` on a commit that has `aaa/engine/`: the same builds, published as a
-  GitHub release with SHA256 sums.
+- push a tag `aaa-engine-<engine ref>-<n>` (e.g. `aaa-engine-4.7.2-stable-1`) on a commit that has
+  `aaa/engine/`: that engine ref is built and published as a GitHub release with SHA256 sums.
 
 Upstream's own CI (the "GHA" workflow) also lives in the fork and would build every platform on every push once
 Actions is enabled. Upstream gave it an off switch: add the repository variable `DISABLE_GODOT_CI` = `true`

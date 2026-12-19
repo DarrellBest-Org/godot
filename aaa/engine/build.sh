@@ -70,7 +70,12 @@ if [ "$editor_only" = no ]; then
 			esac
 		done
 	done
-	echo "$version.mono" > "$package/templates/version.txt"
+	# The templates folder must be named exactly as the editor's GODOT_VERSION_FULL_CONFIG (core/version.h:
+	# "4.7.2.stable.mono", no patch when it is 0). The editor prints it as the start of --version, before the
+	# build name, so take it from there instead of rebuilding the rule here.
+	"$editor" --headless --version | tail -1 | sed -E 's/^(.*\.mono)\..*$/\1/' > "$package/templates/version.txt"
+	grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?\.[a-z0-9_]+\.mono$' "$package/templates/version.txt" \
+		|| { echo "unexpected template version: $(cat "$package/templates/version.txt")" >&2; exit 1; }
 fi
 cp bin/godot."$platform".editor.*.mono* "$package/"
 cp -R bin/GodotSharp "$package/"

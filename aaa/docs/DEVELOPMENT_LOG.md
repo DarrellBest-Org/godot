@@ -99,3 +99,15 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   look mode, ranks metrics by how many spots miss them the same way (map-wide at half or more). Tested on stub
   frames (a repeated gap is map-wide, a one-spot gap is not) and on two pool spots against gray stand-ins.
   CONA still needs the spot picker (real coordinates to game cameras) and a licensed photo source.
+
+### Milestone 2 quality check sent back (2026-12-19), fixes
+- Engine CI checked out `4.7.2-stable` from the fork, which has no tags (my earlier `ls-remote` showed upstream's
+  tags, not the fork's). It now checks out godotengine/godot; a tag `aaa-engine-<ref>-<n>` picks the ref.
+- Templates went into `4.7.2-stable.mono`; the editor looks in `GODOT_VERSION_FULL_CONFIG` = `4.7.2.stable.mono`.
+  build.sh now takes the name from the editor's own `--version` (the cloud editor prints
+  `4.7.2.stable.mono.custom_build.ed1daf0bf`, which gives `4.7.2.stable.mono`). An export of the pool slice with
+  templates from a full cloud build is still running; its result gets its own entry.
+- Survey reference photos pass the read scope; the watchdog is timed per project, scene and quality; script
+  folders are never writable (the .blend source moved to `aaa/sources/`); baselines ignore driver versions in the
+  profile and report engine, driver or API changes; install.sh checks the new editor before swapping; the event
+  buffer drops in chunks; actions pinned to commits; tag and refs pass through env.

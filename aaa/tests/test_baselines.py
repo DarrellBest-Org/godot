@@ -110,7 +110,16 @@ def test_runs_with_errors_or_without_shots_are_refused(settings: Settings, store
 
 
 def test_profile_names_renderer_gpu_quality_and_size() -> None:
-    assert profile(RUN) == "forward-plus-on-llvmpipe-llvm-19-1-1-256-bits-medium-160x90"
+    assert profile(RUN) == "forward-plus-on-llvmpipe-medium-160x90"
+    newer_driver = {**RUN, "renderer": "forward_plus on llvmpipe (LLVM 20.1.0, 256 bits)"}
+    assert profile(newer_driver) == profile(RUN)  # a driver update keeps its baselines
+
+
+def test_a_driver_update_is_compared_and_reported(settings: Settings, store: BaselineStore) -> None:
+    store.approve(make_run(settings, "run-a", {"hall": picture()}))
+    renderer = "forward_plus on llvmpipe (LLVM 20.1.0, 256 bits)"
+    checked = store.check(make_run(settings, "run-b", {"hall": picture()}, renderer=renderer))
+    assert checked["status"] == "pass" and checked["environment_changed"] == ["renderer"]
 
 
 def test_cli_baseline_exit_codes(settings: Settings, capsys: pytest.CaptureFixture[str]) -> None:

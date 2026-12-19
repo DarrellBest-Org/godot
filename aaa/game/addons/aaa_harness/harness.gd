@@ -419,8 +419,10 @@ func record_event(category: String, data: Dictionary) -> void:
 	event["time"] = Time.get_ticks_usec() / 1000000.0
 	_events.append(event)
 	if _events.size() > MAX_EVENTS:
-		_events.pop_front()
-		_events_dropped += 1
+		# Drop the oldest tenth at once: popping one event at a time shifts the whole array on every event.
+		var drop := MAX_EVENTS / 10
+		_events = _events.slice(drop)
+		_events_dropped += drop
 
 
 ## Events from index `since` on, optionally of one category. `next` is the index to ask from next time.
