@@ -40,7 +40,7 @@ All 21 tools are listed by `tests/test_mcp.py` and the ones marked below were ex
 | `build_scene` | CLI `aaa build` | same service call |
 | `scene_tree` | CLI `aaa scene tree` | |
 | `scene_edit` | yes | save_as into a new folder, reopen and read back |
-| `bake` | **no** | the editor plugin it drives was run directly (LOW, 870 s); the wrapper itself has not |
+| `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
 | `playtest` | yes | |
 | `compare_images` | yes | |
 | `view_image` | yes | |

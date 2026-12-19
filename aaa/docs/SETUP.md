@@ -77,7 +77,7 @@ errors, check the venv path, restart the client. Live runs end when the server s
 ```bash
 cd aaa
 .venv/bin/aaa doctor
-.venv/bin/pytest -q tests          # 37 tests; ones whose tool is missing are skipped, not failed
+.venv/bin/pytest -q tests          # 40 tests; ones whose tool is missing are skipped, not failed
 .venv/bin/aaa playtest --route --smoke 5
 ```
 

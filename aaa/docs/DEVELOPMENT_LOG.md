@@ -19,7 +19,7 @@ llvmpipe Vulkan under xvfb.
 - MCP end to end (`tests/test_mcp_e2e.py`): doctor, Blender export, scene edit saved and reopened, live run
   with capture, place, interact, pause, resume, reset, a seeded defect caught then a clean rerun, compare.
   Found and fixed: the scene tool could not save into a new folder.
-- Full suite: 37 passed in 6 min.
+- Full suite: 37 passed in 6 min; 40 after the review fixes.
 - Not done: Thor frame times and MEDIUM bake, a Codex session check, audio, reference-image review of the look.
 
 ### Code review (same day)
