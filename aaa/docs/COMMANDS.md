@@ -1,0 +1,106 @@
+# Commands and tool catalog
+
+The CLI (`aaa`) and the MCP server (`aaa-mcp`) are two faces of one service layer
+(`src/aaa_platform/service.py`), so the same operation gives the same result either way. Every operation
+returns a JSON object; failures return `{"ok": false, "error": {"code", "message", ...}}` with a log path when
+there is one.
+
+CLI exit codes: 0 pass, 1 the operation ran and failed (failed test, failed bake, compare verdict fail or
+review), 2 usage error or missing tool.
+
+## CLI
+
+| Command | Does |
+|---|---|
+| `aaa doctor` | Godot, Blender, project, display: found or missing |
+| `aaa kit export SCRIPT OUT [--seed N] [--blend FILE]` | Runs a Blender kit script headless, lists the .glb files |
+| `aaa kit run SCRIPT [-- ARGS]` | Runs any Blender script headless |
+| `aaa import` | Imports new and changed assets; fails on import errors |
+| `aaa build res://SCRIPT.gd [-- ARGS]` | Runs a headless SceneTree script (scene builders) |
+| `aaa scene tree res://SCENE.tscn [--depth N]` | Prints a scene's node tree |
+| `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
+| `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
+| `aaa playtest [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
+| `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
+| `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
+
+The one-command smoke test: `aaa playtest --route --smoke 10`.
+
+## MCP tools
+
+All 21 tools are listed by `tests/test_mcp.py` and the ones marked below were exercised end to end in
+`tests/test_mcp_e2e.py` or `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan).
+
+| Tool | Exercised | Notes |
+|---|---|---|
+| `doctor` | yes | |
+| `kit_export` | yes | |
+| `blender_script` | yes (failure path) | |
+| `import_assets` | CLI `aaa import` | same service call |
+| `build_scene` | CLI `aaa build` | same service call |
+| `scene_tree` | CLI `aaa scene tree` | |
+| `scene_edit` | yes | save_as into a new folder, reopen and read back |
+| `bake` | **no** | the editor plugin it drives was run directly (LOW, 870 s); the wrapper itself has not |
+| `playtest` | yes | |
+| `compare_images` | yes | |
+| `view_image` | yes | |
+| `run_start`, `run_stop` | yes | stop verifies no process of the run is left |
+| `run_capture` | yes | |
+| `run_place`, `run_input`, `run_state` | yes | |
+| `run_request` | yes | pause, resume, reset |
+| `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
+| `run_list` | **no** | |
+
+## Live run control requests
+
+Sent with `run_request` (MCP), `aaa session` (CLI), or as one JSON line to the game's control port.
+
+| op | Fields | Returns |
+|---|---|---|
+| `status` | | run metadata, hardware, ops, presets |
+| `state` | | merged state of `aaa_state` nodes, paused, errors, frame |
+| `views` | | names of the fixed views |
+| `capture` | `view` (empty: player camera), `path` (under artifacts) | shot metadata incl. camera |
+| `input` | `action`, `seconds` (max 10), `strength` | held, then released |
+| `look` | `yaw_degrees`, `pitch_degrees` | state |
+| `place` | `position` [x,y,z], `yaw_degrees` | state |
+| `route` | `name` | route result |
+| `perf` | `seconds`, `samples` | frame time summary |
+| `pause`, `resume` | | paused |
+| `reset` | | reloads the scene, state |
+| `tree` | `node`, `depth` | node tree |
+| `get` | `node`, `property` | value as a Godot literal |
+| `set` | `node`, `property`, `value` (Godot literal) | |
+| `set_shader` | `resource` (res:// ShaderMaterial), `parameter`, `value` | |
+| `quality` | `preset` | |
+| `log` | | errors and warnings so far |
+| `quit` | | writes result.json and exits |
+
+## Scene ops (`scene_edit`)
+
+`tree`, `get`, `set`, `list_properties`, `add_node`, `instance_scene`, `delete_node`, `rename_node`,
+`reparent_node`, `duplicate_node`, `attach_script`, `connect_signal`, `add_to_group`. Paths are relative to
+the scene root (`.` is the root). `value` is JSON; `value_text` is a Godot literal such as
+`"Vector3(1, 2, 3)"` and wins when both are given. The first failing op stops the batch and nothing is saved.
+
+## The harness contract (any game)
+
+A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`) and putting nodes in groups:
+
+- `aaa_view`: Camera3D fixed viewpoints (node name = file name)
+- `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
+  `aaa_action`, `aaa_expect` (state paths to expected values)
+- `aaa_player`: the player, with `look(yaw, pitch)`, `place(position, yaw_degrees)`, `get_camera()`
+- `aaa_state`: nodes with `aaa_get_state() -> Dictionary`
+
+The harness is inert without `--aaa-...` arguments and refuses to run in release exports unless the export
+has the `aaa_harness` feature, so shipped builds carry no test interface.
+
+## Comparison modes
+
+- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, worst 5 tiles, heat map, side by side.
+  `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
+  `review`: the camera probably differs, so the score is not a verdict.
+- **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
+  saturation, warmth, fine detail and edge density, ranked by gap, each with what to change. Built for
+  comparing CONA map spots against street-level photos.

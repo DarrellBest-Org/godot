@@ -1,0 +1,120 @@
+# Backlog
+
+The fork has GitHub issues disabled and this session cannot change repository settings, so the backlog lives
+here until issues are enabled (then each open line becomes an issue and this file shrinks to a pointer).
+
+Goal (owner, 2026-12-19): a game-agnostic Godot platform that produces truly AAA content and is driven entirely
+by agents. City of No Angels (CONA) is the first game on it; everything built here must help any later game.
+
+Status: **done** (built and exercised by a test), **partial**, **open**, **blocked** (with the cause).
+Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R research.
+
+## Owner asks added 2026-12-19
+
+- **open, P1** Build the fork's editor and export templates for Linux, Windows and macOS with GitHub
+  Actions, install the editor on Thor, and use it to work on CONA. The fork's master is 4.9-dev while CONA
+  ships on 4.7.2 .NET, so cut a pinned release branch (a 4.7.x base, or a tested 4.9 move for CONA) instead of
+  tracking master. Needs the .NET (mono) build for CONA. CONA itself still ships on Windows and Linux only;
+  macOS is for the editor and tools.
+- **open, P1** CONA reality check: pick random spots on the map, render the game camera at each spot's real
+  coordinates and heading, fetch a street-level photo of the same place, compare side by side with
+  `aaa compare --mode look`, and rank what to work on next by the gaps that repeat across many spots
+  (fixes must improve the whole map, not one corner). Needs: a geo-to-game camera mapping from CONA's
+  world bake, a photo source whose licence allows it (Mapillary is already in CONA's sources list), and a
+  batch command that writes one report per spot plus a summary.
+
+## Milestone 1 (foundation and visual slice): state on 2026-12-19
+
+| Item | Status |
+|---|---|
+| Pin Godot 4.7.2 and Blender 5.2; command-line execution | done |
+| Blender kit script, editable .blend, byte-identical GLB per seed, Godot import | done |
+| Pool slice: golden-hour sun, AgX, SSR, SSAO, SSIL, volumetric fog, reflection probes, wet tile, procedural materials | done (look not yet reviewed against a reference; the default `medium` preset turns SSR and SSIL off, so review shots at `--quality high`) |
+| LightmapGI bake from the command line | partial: LOW preview baked in the cloud; MEDIUM bake owed on Thor |
+| Six fixed views, scripted route with real input, smoke | done |
+| Frame times on reference hardware | blocked: only a software renderer here; run `aaa playtest --route --perf 30` on Thor |
+| CLI, MCP server, Blender bridge, scene tool | done (see the catalog in COMMANDS.md for what each test covers) |
+| Pixel and photo-vs-render comparison, wrong-camera flag | done |
+| Seeded visual and gameplay defects caught, fixed, rerun | done (`tests/test_acceptance.py`) |
+| Missing asset, disconnected game, failed launch, timeout | done |
+| Verify from Codex itself | open: the MCP server is tested with the MCP SDK client; no Codex session here |
+
+## Unsupported in milestone 1 (cause, follow-up)
+
+- **Live editor bridge** (select nodes, undo/redo in an open editor): scene edits work on files headless. A
+  running-editor plugin with a loopback port is the follow-up (P1).
+- **LPIPS and DINOv2 scores**: not installed (PyTorch, model weights). The `perceptual` extra is declared;
+  wire it into `compare.py` with pinned weights (P1).
+- **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
+  button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
+- **OS-level input and controllers**: tests drive engine input actions. Add an OS input adapter and pad
+  tests (P1).
+- **Screen recording of motion**: shots are stills. Add timed frame sequences and an encoded clip (P1).
+- **Camera search for an unknown reference pose**: only manual camera matching plus shift alignment (P1).
+- **Approved baselines in version control with review**: the compare works, the baseline store and review
+  step do not exist yet (P1).
+
+## Afterlight capabilities to add (from the post, not in the original handoff)
+
+1. Runtime flashlight one-bounce GI (lit patches become small lights near the beam) and a sky-only vs baked
+   A/B toggle with exposure held fixed (P1).
+2. Flat-lit albedo from image models, with gloss, grout and roughness kept in shaders (P1).
+3. Rubble generator at millions of fragments, culling hidden and tiny pieces, only large ones in shadows and
+   bake (P1; CONA destruction benefits directly).
+4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2).
+5. HDR output on capable displays, a native-resolution setting, 4K checks (P1).
+6. Synthesised ambience with per-room echo; footsteps and camera bob timed to real post-collision movement (P0
+   for the slice, not built).
+7. Seam test: camera 10 micrometres either side of a room threshold, compare frames both ways (P1).
+8. Bug reports carrying position and facing, and a launch argument that opens that spot (P1; CONA's F9
+   reports would gain it).
+9. Rebake budget planning (sun or geometry change forces a rebake); separate shadow map for moving objects
+   over baked light (P1).
+10. Domain agents (rooms, water, lighting, sound) after a room-by-room walkthrough (process, P1).
+
+Also from the post: CPU path-traced bake (768 spp, 5 bounces), light probe grid, planar puddle reflections from
+a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
+
+## Handoff backlog by area (open unless marked)
+
+1. **Rendering and lighting**: P0 quality presets (partial: low/medium/high in `aaa_render`), bake workflow
+   (partial), SDFGI and VoxelGI evaluated on the same scene, planar reflection prototype, contact shadows and
+   exposure checks. P1 SSR stability and probe fallbacks, compositor effects with GPU cost. P2 ray/path
+   tracing with fallback. R renderer changes when benchmarks justify them.
+2. **Materials**: P0 PBR templates (partial: procedural tile, masonry, metal, glass, wood, water; no texture
+   maps yet), wear, decals, edge damage, rust, stains. P1 layered and triplanar materials, texture arrays,
+   validation, grazing-angle tests. P2 terrain blend, snow, mud, skin, hair, foliage, subsurface.
+3. **Geometry**: P0 mesh LOD (on at import), visibility ranges, MultiMesh, occlusion culling. P1 HLOD, batching,
+   collision simplification, draw-call and pop-in tracking. R GPU culling, virtual geometry.
+4. **Worlds**: P0 naming, units, kit rules (partial: 2 m grid kit). P1 async loading, cells, streaming,
+   memory budgets, world tools, seeded placement, traversal and teleport tests. P2 distant terrain, origin
+   rebasing, double precision (CONA's 1:1 Los Angeles needs these).
+5. **Blender production**: P0 done for one kit. P1 UV checks, texture baking, LODs, collision, import presets,
+   preview sheets, licence and provenance tracking. P2 rigging, retargeting, batch validation.
+6. **Animation and characters**: P0 player controller (done, with collision and route tests). P1 state
+   machines, blend spaces, root motion, IK, foot sliding tests. P2 motion matching, faces, cloth, hair, crowds.
+7. **Simulation and gameplay**: P0 interaction (done: breaker), input remapping, saveable state, test harness
+   (done). P1 physics benchmarks, navigation, AI perception and debug views. P2 destruction, fluids, vehicles,
+   multiplayer as its own workstream.
+8. **Audio**: P0 spatial ambience, footsteps, room transitions, levels. P1 occlusion, reverb zones, loudness
+   checks. P2 acoustic simulation.
+9. **Cinematics and UI**: P1 camera paths, timelines, subtitles, themes, controller navigation, localisation,
+   accessibility. P2 offline high-resolution capture.
+10. **Editor tooling**: P0 scene assembly (done: builder scripts and scene ops), asset validation, lighting
+    presets, screenshots (done), performance overlay. P1 asset catalog, templates, bulk import, reviewable scene
+    diffs (note: rebuilt .tscn files churn resource ids), diagnostics for missing resources and oversize
+    textures. P2 collaborative editing.
+11. **Performance**: P0 reference hardware and packaged-build frame times, memory, load times (blocked here).
+    P1 worst-case profiling, shader stalls, resolution scaling, long sessions, automated exports. P2 upscalers,
+    consoles.
+12. **Testing and autonomy**: P0 views, route, smoke, visual checks (done). P1 frame-time distributions on
+    hardware, regression baselines, agent loop budgets (time, iterations, usage) and saved traces,
+    exploratory agent runs kept apart from regression tests.
+
+## Milestones (handoff)
+
+1. Foundation: done except the Codex check and Thor numbers.
+2. Visual slice: partial (bake quality, audio, reference review owed).
+3. Production toolkit: started (addons are game-agnostic; extract into a reusable addon pack).
+4. World expansion: open (driven by CONA).
+5. Engine research: open (first candidate: script-bound lightmap bake).

@@ -1,0 +1,24 @@
+# Lessons learned
+
+- **glTF export from Blender is not byte-stable by default.** The exporter's own n-gon fill and element order
+  after bmesh extrude/delete vary between runs. Triangulate in bmesh with fixed methods and sort verts and faces
+  by position before export; bmesh `sort()` takes only numeric keys, so sort by rank.
+- **Parsed input arrives once per rendered frame, physics ticks can be many per frame.** A route runner that
+  sends a turn every physics tick overshoots at low frame rates (3 fps on software Vulkan) and spins. Send at
+  most one turn per process frame.
+- **Floors that stop at wall faces leave a gap under doorways.** Door modules need their own threshold slab.
+  Only a walked route found this; the screenshots looked fine.
+- **The editor bakes everything under the LightmapGI's parent.** Keep the LightmapGI directly under the scene
+  root, or only that subtree gets lightmaps.
+- **A LOW lightmap bake of a 24 x 12 m hall takes about 15 minutes on llvmpipe** (4 CPUs, texel scale 0.25).
+  MEDIUM did not finish in 10 minutes. Bake for real on a GPU.
+- **In a container whose init does not reap, orphans stay zombies.** `killpg(pgid, 0)` succeeds on zombies, so
+  "processes left" checks must read `/proc/*/stat` and ignore state Z. `xvfb-run` exits before Xvfb does: kill
+  the whole group even after the leader has exited.
+- **One control request, one reply.** A `quit` that replied early and then again let two JSON lines reach the
+  client in one read; the client now reads one line and checks the reply id.
+- **`ResourceSaver.save` does not create folders.** The scene tool makes the target folder first.
+- **Rebuilt `.tscn` files churn ext_resource ids** (several hundred changed lines per rebuild) even when nothing
+  changed. Avoid committing a rebuild that changed nothing.
+- **MCP Python SDK 2.x renamed FastMCP to `MCPServer`** (`mcp.server.mcpserver`), and tool errors come back as
+  text prefixed "Error executing tool NAME: ".
