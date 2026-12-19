@@ -384,7 +384,10 @@ func set_value(kind: String, target: String, key: String, value_text: String) ->
 		return "no node at %s" % target
 	if not key.get_slice(":", 0) in node:
 		return "%s has no property %s" % [target, key]
-	node.set_indexed(key, type_convert(value, typeof(node.get_indexed(key))))
+	var converted := AaaValues.coerce(value, node.get_indexed(key))
+	if converted.has("error"):
+		return "%s.%s: %s" % [target, key, converted["error"]]
+	node.set_indexed(key, converted["value"])
 	return ""
 
 

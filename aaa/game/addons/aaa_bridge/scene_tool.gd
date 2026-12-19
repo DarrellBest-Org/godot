@@ -47,7 +47,10 @@ func _run(request_path: String) -> Dictionary:
 	if not scene_path.begins_with("res://") or scene_path.contains(".."):
 		return _fail("bad_path", "scene must be a res:// path", -1)
 	if request.get("create", false) and not ResourceLoader.exists(scene_path):
-		_root = ClassDB.instantiate(str(request.get("root_type", "Node3D")))
+		var root_type := str(request.get("root_type", "Node3D"))
+		if not ClassDB.can_instantiate(root_type) or not ClassDB.is_parent_class(root_type, &"Node"):
+			return _fail("bad_root_type", "%s is not a Node type that can be created" % root_type, -1)
+		_root = ClassDB.instantiate(root_type)
 		_root.name = scene_path.get_file().get_basename().to_pascal_case()
 	else:
 		if not ResourceLoader.exists(scene_path):
@@ -123,15 +126,10 @@ func _op_set(op: Dictionary) -> Dictionary:
 		return _missing(op)
 	if not property.get_slice(":", 0) in node:
 		return {"error": "%s has no property %s" % [node.name, property]}
-	var value: Variant = _value(op)
-	var current: Variant = node.get_indexed(property)
-	if value is String and (value as String).begins_with("res://") and typeof(current) in [TYPE_OBJECT, TYPE_NIL]:
-		if not ResourceLoader.exists(value):
-			return {"error": "no resource at %s" % value}
-		value = load(value)
-	elif typeof(current) != TYPE_NIL and typeof(current) != TYPE_OBJECT:
-		value = type_convert(value, typeof(current))
-	node.set_indexed(property, value)
+	var converted := AaaValues.coerce(_value(op), node.get_indexed(property))
+	if converted.has("error"):
+		return {"error": "%s.%s: %s" % [node.name, property, converted["error"]]}
+	node.set_indexed(property, converted["value"])
 	return {"node": str(_root.get_path_to(node)), "property": property, "value": var_to_str(node.get_indexed(property))}
 
 

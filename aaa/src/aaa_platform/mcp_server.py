@@ -33,7 +33,16 @@ run_set / run_state, and run_stop when done. Cloud and software-rendered frame t
 performance numbers; read result.run.hardware.gpu_is_software before trusting perf."""
 
 _platform: Platform | None = None
-_lock = threading.Lock()
+# Locks by resource, so a long bake does not hold up run_stop: one for operations that write the project or
+# run its Godot, one per live run. Reads (doctor, compare, view_image, run_list) take none.
+_project_lock = threading.Lock()
+_run_locks: dict[str, threading.Lock] = {}
+_run_locks_guard = threading.Lock()
+
+
+def _run_lock(run_id: str) -> threading.Lock:
+    with _run_locks_guard:
+        return _run_locks.setdefault(run_id, threading.Lock())
 
 
 def platform() -> Platform:
@@ -43,11 +52,13 @@ def platform() -> Platform:
     return _platform
 
 
-async def _call(function: Callable[[], T]) -> T:
-    """Runs a blocking operation off the event loop, one at a time, mapping AaaError to a tool error."""
+async def _call(function: Callable[[], T], lock: threading.Lock | None = None) -> T:
+    """Runs a blocking operation off the event loop under ``lock`` (if any), mapping AaaError to a tool error."""
 
     def guarded() -> T:
-        with _lock:
+        if lock is None:
+            return function()
+        with lock:
             return function()
 
     try:
@@ -80,31 +91,33 @@ async def doctor() -> dict[str, Any]:
 @server.tool()
 async def kit_export(script: str, out: str, seed: int | None = None, blend: str | None = None) -> dict[str, Any]:
     """Runs a Blender kit script headless: writes one .glb per module to `out` (res:// or a path), seeded."""
-    return await _call(lambda: platform().export_kit(script, out, seed, blend))
+    return await _call(lambda: platform().export_kit(script, out, seed, blend), _project_lock)
 
 
 @server.tool()
 async def blender_script(script: str, args: list[str] | None = None) -> dict[str, Any]:
     """Runs any Blender Python script headless with the given arguments."""
-    return await _call(lambda: platform().blender_script(script, args))
+    return await _call(lambda: platform().blender_script(script, args), _project_lock)
 
 
 @server.tool()
 async def import_assets() -> dict[str, Any]:
     """Imports new and changed assets into the Godot project; fails on import errors."""
-    return await _call(lambda: platform().import_assets())
+    return await _call(lambda: platform().import_assets(), _project_lock)
 
 
 @server.tool()
 async def build_scene(script: str, args: list[str] | None = None) -> dict[str, Any]:
     """Runs a headless SceneTree script from the project (res:// path), e.g. a scene builder."""
-    return await _call(lambda: platform().build(script, args))
+    return await _call(lambda: platform().build(script, args), _project_lock)
 
 
 @server.tool()
 async def scene_tree(scene: str, node: str = ".", depth: int = 3) -> dict[str, Any]:
     """The node tree of a saved scene (res:// path), from `node` down `depth` levels."""
-    return await _call(lambda: platform().edit_scene(scene, [{"op": "tree", "node": node, "depth": depth}], save=False))
+    return await _call(
+        lambda: platform().edit_scene(scene, [{"op": "tree", "node": node, "depth": depth}], save=False), _project_lock
+    )
 
 
 @server.tool()
@@ -119,14 +132,14 @@ async def scene_edit(
     """Applies ops to a scene file: tree, get, set, list_properties, add_node, instance_scene, delete_node,
     rename_node, reparent_node, duplicate_node, attach_script, connect_signal, add_to_group. All succeed and
     save, or nothing is saved. Values: `value` (JSON) or `value_text` (Godot literal, e.g. "Vector3(1,2,3)")."""
-    return await _call(lambda: platform().edit_scene(scene, ops, save, create, root_type, save_as))
+    return await _call(lambda: platform().edit_scene(scene, ops, save, create, root_type, save_as), _project_lock)
 
 
 @server.tool()
 async def bake(scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
     """Bakes a scene's LightmapGI in the editor. quality low|medium|high|ultra and texel_scale override the
     node for this bake only. Slow without a GPU (use low and texel_scale 0.25 for a preview)."""
-    return await _call(lambda: platform().bake(scene, quality, texel_scale))
+    return await _call(lambda: platform().bake(scene, quality, texel_scale), _project_lock)
 
 
 # --- scripted runs ---------------------------------------------------------------------------------------------
@@ -157,7 +170,8 @@ async def playtest(
             resolution=(width, height),
             overrides=overrides,
             headless=headless,
-        )
+        ),
+        _project_lock,
     )
 
 
@@ -226,17 +240,17 @@ async def run_list() -> list[dict[str, Any]]:
 
 
 @server.tool()
-async def run_request(run_id: str, request: dict[str, Any]) -> dict[str, Any]:
+async def run_request(run_id: str, request: dict[str, Any], timeout_seconds: float | None = None) -> dict[str, Any]:
     """Sends any control request to a live run, e.g. {"op": "views"}, {"op": "perf", "seconds": 5},
     {"op": "tree", "node": ".", "depth": 2}, {"op": "get", "node": "Lighting/Sun", "property": "light_energy"},
     {"op": "reset"}, {"op": "log"} (docs/COMMANDS.md lists them all)."""
-    return await _call(lambda: platform().runs.request(run_id, request))
+    return await _call(lambda: platform().runs.request(run_id, request, timeout_seconds), _run_lock(run_id))
 
 
 @server.tool()
 async def run_state(run_id: str) -> dict[str, Any]:
     """The game's state: player position and facing, scene state from aaa_state nodes, errors so far."""
-    return await _call(lambda: platform().runs.request(run_id, {"op": "state"}))
+    return await _call(lambda: platform().runs.request(run_id, {"op": "state"}), _run_lock(run_id))
 
 
 @server.tool()
@@ -249,13 +263,16 @@ async def run_capture(run_id: str, view: str = "", name: str = "") -> Image:
         shot = manager.request(run_id, {"op": "capture", "view": view, "path": f"live/{name or 'capture'}.png"})
         return Path(shot["path"]).read_bytes()
 
-    return Image(data=await _call(capture), format="png")
+    return Image(data=await _call(capture, _run_lock(run_id)), format="png")
 
 
 @server.tool()
 async def run_input(run_id: str, action: str, seconds: float = 0.1) -> dict[str, Any]:
     """Holds an input action (move_forward, interact, jump, flashlight, ...) for `seconds`, like a key press."""
-    return await _call(lambda: platform().runs.request(run_id, {"op": "input", "action": action, "seconds": seconds}))
+    return await _call(
+        lambda: platform().runs.request(run_id, {"op": "input", "action": action, "seconds": seconds}),
+        _run_lock(run_id),
+    )
 
 
 @server.tool()
@@ -264,7 +281,8 @@ async def run_look(run_id: str, yaw_degrees: float = 0.0, pitch_degrees: float =
     return await _call(
         lambda: platform().runs.request(
             run_id, {"op": "look", "yaw_degrees": yaw_degrees, "pitch_degrees": pitch_degrees}
-        )
+        ),
+        _run_lock(run_id),
     )
 
 
@@ -272,7 +290,8 @@ async def run_look(run_id: str, yaw_degrees: float = 0.0, pitch_degrees: float =
 async def run_place(run_id: str, x: float, y: float, z: float, yaw_degrees: float = 0.0) -> dict[str, Any]:
     """Teleports the player to a position facing yaw_degrees (0 looks down -Z)."""
     return await _call(
-        lambda: platform().runs.request(run_id, {"op": "place", "position": [x, y, z], "yaw_degrees": yaw_degrees})
+        lambda: platform().runs.request(run_id, {"op": "place", "position": [x, y, z], "yaw_degrees": yaw_degrees}),
+        _run_lock(run_id),
     )
 
 
@@ -285,13 +304,13 @@ async def run_set(run_id: str, target: str, name: str, value: str, shader: bool 
         if shader
         else {"op": "set", "node": target, "property": name, "value": value}
     )
-    return await _call(lambda: platform().runs.request(run_id, request))
+    return await _call(lambda: platform().runs.request(run_id, request), _run_lock(run_id))
 
 
 @server.tool()
 async def run_stop(run_id: str) -> dict[str, Any]:
     """Quits a live run, makes sure its processes are gone, and returns its result."""
-    return await _call(lambda: platform().runs.stop(run_id))
+    return await _call(lambda: platform().runs.stop(run_id), _run_lock(run_id))
 
 
 def main() -> None:

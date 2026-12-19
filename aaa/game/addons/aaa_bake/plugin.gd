@@ -83,15 +83,20 @@ func _bake(scene_path: String) -> void:
 			lightmap.texel_scale = scale
 	print("BAKE START quality=%d texel_scale=%.3f" % [lightmap.quality, lightmap.texel_scale])
 
-	var before := FileAccess.get_modified_time(data_path)
+	var started_unix := int(Time.get_unix_time_from_system())
 	var started := Time.get_ticks_msec()
 	button.pressed.emit()  # blocks until the bake ends
 	await get_tree().process_frame
 	lightmap.quality = saved_quality
 	lightmap.texel_scale = saved_texel_scale
+	# A failed bake leaves an older lightmap in place: only data written since the bake started counts, and
+	# an error dialog fails it whatever the files say.
 	var data := lightmap.light_data
-	if data == null or data.get_user_count() == 0 or FileAccess.get_modified_time(data_path) < before:
-		return _done(false, "the bake wrote no lightmap: %s" % _dialog_text())
+	var dialog := _dialog_text()
+	if not dialog.is_empty():
+		return _done(false, "the editor reported: %s" % dialog)
+	if data == null or data.get_user_count() == 0 or FileAccess.get_modified_time(data_path) < started_unix:
+		return _done(false, "the bake wrote no new lightmap")
 	var error := EditorInterface.save_scene()
 	if error != OK:
 		return _done(false, "cannot save the scene: %s" % error_string(error))
@@ -114,9 +119,10 @@ func _find_button(node: Node) -> Button:
 func _dialog_text() -> String:
 	for node in EditorInterface.get_base_control().find_children("*", "AcceptDialog", true, false):
 		var dialog := node as AcceptDialog
-		if dialog.visible and not dialog.dialog_text.is_empty():
+		var text := dialog.dialog_text.to_lower()
+		if dialog.visible and ("bake" in text or "lightmap" in text or "fail" in text or "error" in text):
 			return dialog.dialog_text.replace("\n", " ")
-	return "the editor gave no reason"
+	return ""
 
 
 func _done(ok: bool, detail: String) -> void:

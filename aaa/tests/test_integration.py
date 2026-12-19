@@ -80,3 +80,53 @@ def test_live_run_captures_and_moves(settings: Settings) -> None:
     finally:
         stopped = platform.runs.stop(run_id)
     assert stopped["processes_left"] is False
+
+
+@pytest.mark.godot
+def test_scene_tool_builds_vectors_from_arrays_and_refuses_bad_values(settings: Settings) -> None:
+    platform = Platform(settings)
+    scene = "res://slices/pool/pool.tscn"
+    moved = platform.edit_scene(
+        scene, [{"op": "set", "node": "Spawn", "property": "position", "value": [1, 2, 3]}], save=False
+    )
+    assert moved["results"][0]["value"] == "Vector3(1, 2, 3)"
+    for bad in ([1, 2], "res://no/such.tres"):
+        with pytest.raises(AaaError):
+            platform.edit_scene(
+                scene,
+                [
+                    {
+                        "op": "set",
+                        "node": "Spawn",
+                        "property": "position" if isinstance(bad, list) else "script",
+                        "value": bad,
+                    }
+                ],
+                save=False,
+            )
+
+
+@pytest.mark.godot
+def test_a_bad_root_type_fails_fast(settings: Settings) -> None:
+    with pytest.raises(AaaError) as error:
+        Platform(settings).edit_scene("res://.aaa_never/x.tscn", [], save=False, create=True, root_type="Node3d")
+    assert error.value.code == "bad_root_type"
+
+
+@pytest.mark.godot
+def test_a_live_set_loads_a_resource_instead_of_clearing_it(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        node = "Basin/Water"
+        platform.runs.request(
+            run_id,
+            {"op": "set", "node": node, "property": "material_override", "value": "res://materials/concrete.tres"},
+        )
+        value = platform.runs.request(run_id, {"op": "get", "node": node, "property": "material_override"})["value"]
+        assert "concrete" in value or "Resource(" in value
+        with pytest.raises(AaaError) as error:
+            platform.runs.request(run_id, {"op": "set", "node": node, "property": "material_override", "value": "7"})
+        assert error.value.code == "set_failed"
+    finally:
+        platform.runs.stop(run_id)

@@ -53,7 +53,9 @@ All 21 tools are listed by `tests/test_mcp.py` and the ones marked below were ex
 
 ## Live run control requests
 
-Sent with `run_request` (MCP), `aaa session` (CLI), or as one JSON line to the game's control port.
+Sent with `run_request` (MCP), `aaa session` (CLI), or as one JSON line to the game's control port. Each
+op gets a timeout fitting its length (route 30 min, perf and input their duration plus 2 min, others 2 to 5
+min); `run_request` takes `timeout_seconds` to override it. A client connecting while a request runs waits.
 
 | op | Fields | Returns |
 |---|---|---|
@@ -81,7 +83,8 @@ Sent with `run_request` (MCP), `aaa session` (CLI), or as one JSON line to the g
 `tree`, `get`, `set`, `list_properties`, `add_node`, `instance_scene`, `delete_node`, `rename_node`,
 `reparent_node`, `duplicate_node`, `attach_script`, `connect_signal`, `add_to_group`. Paths are relative to
 the scene root (`.` is the root). `value` is JSON; `value_text` is a Godot literal such as
-`"Vector3(1, 2, 3)"` and wins when both are given. The first failing op stops the batch and nothing is saved.
+`"Vector3(1, 2, 3)"` and wins when both are given. A JSON array sets a vector, colour, quaternion or rect
+from its numbers; a `res://` string loads a resource into a resource property. The first failing op stops the batch and nothing is saved.
 
 ## The harness contract (any game)
 

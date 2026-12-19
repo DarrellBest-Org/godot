@@ -15,7 +15,7 @@ from aaa_platform.godot import engine_errors
 
 def test_paths_outside_the_project_are_refused(settings: Settings) -> None:
     assert settings.inside_project("res://slices/pool/pool.tscn").name == "pool.tscn"
-    for bad in ("res://../secret", "/etc/passwd", "user://x", "res://a/../../b"):
+    for bad in ("res://../secret", "/etc/passwd", "user://x", "res://a/../../b", "res:///etc/passwd"):
         with pytest.raises(AaaError) as error:
             settings.inside_project(bad)
         assert error.value.code == "bad_path"

@@ -21,3 +21,13 @@ llvmpipe Vulkan under xvfb.
   Found and fixed: the scene tool could not save into a new folder.
 - Full suite: 37 passed in 6 min.
 - Not done: Thor frame times and MEDIUM bake, a Codex session check, audio, reference-image review of the look.
+
+### Code review (same day)
+A review of the branch found ten issues, all fixed with tests where cheap:
+`res:///abs` paths escaped the project; Windows had no process-group stop (now `CREATE_NEW_PROCESS_GROUP` +
+`taskkill /T`); macOS defaulted to xvfb; a failed re-bake could report OK from the old lightmap (now only data
+written since the bake started counts, and a bake error dialog fails it); `create` with a bad root type hung the
+scene tool; JSON arrays set vectors to zero and live `set` cleared resources (one converter, `addons/aaa_core/
+values.gd`, now serves both); control requests had one 120 s timeout (now per op, and `run_request` takes
+`timeout_seconds`); a failed first status left a run alive; one global MCP lock let a bake block `run_stop`
+(now one lock for project writers and one per live run).

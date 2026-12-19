@@ -10,13 +10,14 @@ Environment variables (all optional):
 - ``AAA_BLENDER``: a Blender executable, or a Python interpreter that has the ``bpy`` module.
 - ``AAA_ARTIFACTS``: where runs write. Default: ``<root>/artifacts``.
 - ``AAA_DISPLAY``: ``native`` to use the current display, ``xvfb`` to force a virtual one. Default: native
-  when ``DISPLAY`` or ``WAYLAND_DISPLAY`` is set, otherwise xvfb.
+  when ``DISPLAY`` or ``WAYLAND_DISPLAY`` is set and always on Windows and macOS, otherwise xvfb.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,7 +43,9 @@ class Settings:
         project = Path(env.get("AAA_PROJECT", root / "game")).resolve()
         artifacts = Path(env.get("AAA_ARTIFACTS", root / "artifacts")).resolve()
         display = env.get("AAA_DISPLAY") or (
-            "native" if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY") or os.name == "nt" else "xvfb"
+            "native"
+            if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY") or os.name == "nt" or sys.platform == "darwin"
+            else "xvfb"
         )
         return cls(
             root,
@@ -77,9 +80,17 @@ class Settings:
 
     def inside_project(self, res_path: str) -> Path:
         """The file a ``res://`` path names, refusing anything that would leave the project."""
-        if not res_path.startswith("res://") or ".." in Path(res_path[6:]).parts:
+        rest = res_path[6:] if res_path.startswith("res://") else ""
+        target = (self.project / rest).resolve()
+        if (
+            not res_path.startswith("res://")
+            or ".." in Path(rest).parts
+            or Path(rest).is_absolute()
+            or Path(rest).drive
+            or not target.is_relative_to(self.project.resolve())
+        ):
             raise AaaError("bad_path", f"Expected a res:// path inside the project, got {res_path!r}.")
-        return self.project / res_path[6:]
+        return self.project / rest
 
 
 def _find_root() -> Path:

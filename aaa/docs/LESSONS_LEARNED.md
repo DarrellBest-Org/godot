@@ -22,3 +22,7 @@
   changed. Avoid committing a rebuild that changed nothing.
 - **MCP Python SDK 2.x renamed FastMCP to `MCPServer`** (`mcp.server.mcpserver`), and tool errors come back as
   text prefixed "Error executing tool NAME: ".
+- **Godot's `type_convert` from Array to Vector3 or Color returns zero, and any string to an Object returns
+  null**, both silently. Convert arrays component by component and only accept `res://` paths for resources.
+- **`Path(project) / "/etc/x"` is `/etc/x`.** A `res://` check that only looks for `..` lets absolute paths out;
+  resolve and check `is_relative_to`.

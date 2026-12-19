@@ -285,6 +285,20 @@ class Godot:
         return report
 
 
+def request_timeout(payload: dict[str, Any]) -> float:
+    """How long a control request may take: its own duration plus a margin for slow renderers."""
+    op = payload.get("op")
+    seconds = payload.get("seconds", 0)
+    duration = float(seconds) if isinstance(seconds, int | float) else 0.0
+    if op == "route":
+        return 1800.0  # the runner gives each checkpoint up to 25 s of game time; slow machines run slower
+    if op in ("perf", "input"):
+        return duration + 120.0
+    if op in ("reset", "capture"):
+        return 300.0
+    return 120.0
+
+
 @dataclass
 class LiveRun:
     """A game left running with its control port open, driven one request at a time."""
@@ -338,14 +352,15 @@ class RunManager:
             *(overrides or []),
         ]
         command = [*self.godot._game_command(resolution, headless), "--", *args]
-        log = (artifacts / "godot.log").open("w")
-        popen = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        with (artifacts / "godot.log").open("w") as log:  # the child keeps its own handle
+            popen = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, text=True, **process.own_group())
         run = LiveRun(run_id, port, artifacts, popen)
         self.runs[run_id] = run
         deadline = time.monotonic() + ready_timeout
         while time.monotonic() < deadline:
             if not run.alive:
                 self.runs.pop(run_id)
+                process.kill_group(popen)  # a display wrapper can outlive the game
                 raise AaaError(
                     "launch_failed",
                     "The game exited before it was ready.",
@@ -354,7 +369,11 @@ class RunManager:
                     tail=process.tail(self._log_text(run)),
                 )
             if f"HARNESS CONTROL port={port}" in self._log_text(run):
-                status = self.request(run_id, {"op": "status"}, timeout=30)
+                try:
+                    status = self.request(run_id, {"op": "status"}, timeout=30)
+                except AaaError:
+                    self.stop(run_id)  # never leave a run the caller has no id for
+                    raise
                 return {"ok": True, "run_id": run_id, "port": port, "artifacts": str(artifacts), "status": status}
             time.sleep(0.5)
         self.stop(run_id)
@@ -364,10 +383,13 @@ class RunManager:
             log=str(artifacts / "godot.log"),
         )
 
-    def request(self, run_id: str, payload: dict[str, Any], timeout: float = 120) -> dict[str, Any]:
+    def request(self, run_id: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+        """Sends one control request and waits for its reply. ``timeout`` defaults to what the op can take."""
         import socket
 
         run = self._get(run_id)
+        if timeout is None:
+            timeout = request_timeout(payload)
         run._next_id += 1
         payload = {**payload, "id": run._next_id}
         try:
@@ -420,7 +442,6 @@ class RunManager:
                 self.request(run_id, {"op": "quit"}, timeout=10)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 run.popen.wait(timeout=timeout)
-        pgid = run.popen.pid
         process.kill_group(run.popen)
         self.runs.pop(run_id, None)
         result_file = run.artifacts / "result.json"
@@ -430,7 +451,7 @@ class RunManager:
             "ok": True,
             "run_id": run_id,
             "exit_code": run.popen.returncode,
-            "processes_left": process.group_alive(pgid),
+            "processes_left": process.group_alive(run.popen),
             "result": result,
             "log": str(run.artifacts / "godot.log"),
         }

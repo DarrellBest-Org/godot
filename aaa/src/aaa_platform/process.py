@@ -10,6 +10,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from aaa_platform.errors import AaaError
 
@@ -53,8 +54,8 @@ def run(
         stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
-        start_new_session=True,
         env={**os.environ, **(env or {})},
+        **own_group(),
     )
     try:
         output, _ = process.communicate(timeout=timeout)
@@ -76,9 +77,26 @@ def run(
     return Completed(process.returncode, output, time.monotonic() - started)
 
 
+WINDOWS = os.name == "nt"
+
+
+def own_group() -> dict[str, Any]:
+    """Popen arguments that put the child and everything it starts in a group of its own, so it can all be
+    stopped together: a new session on POSIX, a new process group on Windows."""
+    if WINDOWS:
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined]
+    return {"start_new_session": True}
+
+
 def kill_group(process: subprocess.Popen[str], grace: float = 3.0) -> None:
-    """Stops a process started with ``start_new_session=True`` and everything it spawned, also when the
-    leader has already exited and left children behind (xvfb-run leaves Xvfb)."""
+    """Stops a process started with ``own_group()`` and everything it spawned, also when the leader has
+    already exited and left children behind (xvfb-run leaves Xvfb)."""
+    if WINDOWS:
+        if process.poll() is None:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, check=False)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=grace)
+        return
     group = process.pid  # the leader of a new session is its own process group
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
@@ -86,16 +104,24 @@ def kill_group(process: subprocess.Popen[str], grace: float = 3.0) -> None:
         except (ProcessLookupError, PermissionError):
             break
         deadline = time.monotonic() + grace
-        while time.monotonic() < deadline and group_alive(group):
+        while time.monotonic() < deadline and _group_alive(group):
             time.sleep(0.05)
-        if not group_alive(group):
+        if not _group_alive(group):
             break
     if process.poll() is None:
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=grace)
 
 
-def group_alive(pgid: int) -> bool:
+def group_alive(process: subprocess.Popen[str]) -> bool:
+    """True while anything started in ``process``'s group still runs. On Windows only the leader is checked:
+    ``taskkill /T`` has already ended its tree."""
+    if WINDOWS:
+        return process.poll() is None
+    return _group_alive(process.pid)
+
+
+def _group_alive(pgid: int) -> bool:
     """True while a live (not zombie) process is in the group. Zombies count as gone: in a container whose
     init does not reap, an orphan can stay a zombie forever although it no longer runs."""
     proc = Path("/proc")
