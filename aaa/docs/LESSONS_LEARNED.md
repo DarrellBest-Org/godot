@@ -26,3 +26,8 @@
   null**, both silently. Convert arrays component by component and only accept `res://` paths for resources.
 - **`Path(project) / "/etc/x"` is `/etc/x`.** A `res://` check that only looks for `..` lets absolute paths out;
   resolve and check `is_relative_to`.
+- **Global `class_name`s exist only after an import has built the class cache.** An autoload that uses one
+  fails to compile on a fresh clone and the game runs on without it. Preload scripts by path in anything that
+  must work before an import (harness, scene tool), and watch for a readiness line instead of waiting for exit.
+- **Always test from a fresh clone.** The local checkout had an import cache, so 40 tests passed while a clean
+  checkout hung.

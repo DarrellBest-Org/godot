@@ -50,6 +50,29 @@ All optional, read from the environment:
 
 Check everything with `aaa doctor` (prints what is found and what is missing).
 
+A fresh clone has no `.godot/` import cache. Every command that runs Godot imports first when the cache is
+missing or a source asset (`.glb`, textures, audio, fonts) changed since the last `aaa import`, so a first
+run takes about 10 s longer. A game whose test harness never reports ready is stopped after 240 s with
+`not_ready` and its log, instead of idling until the run timeout.
+
+## Scope: what the tools may touch
+
+The MCP server runs with your user's rights, so it limits itself:
+
+| | Allowed by default | Widen with |
+|---|---|---|
+| Write | the platform root (`aaa/`), the project, the artifacts directory | nothing (point `AAA_ARTIFACTS` or `AAA_PROJECT` elsewhere) |
+| Read | the same places | `AAA_ALLOW_PATHS=/photos/refs:/other` (`;` on Windows) |
+| Run Blender scripts | `aaa/blender/` only | `AAA_SCRIPT_DIRS=...`, or `AAA_ALLOW_ANY_SCRIPT=1` for any readable path |
+| Godot scripts | `res://` paths inside the project only | |
+
+Anything else fails with `bad_path` or `script_not_allowed`. Note that a script directory the agent can write
+to (such as `aaa/blender/`) still lets it run code it wrote: the scope stops accidents and stray paths, it is
+not a sandbox. Run agents in a container or a separate user account for that.
+
+Live games listen on 127.0.0.1 only, and each run has a random token (given to the game in its environment)
+that every control request must carry. A game started by hand with `--aaa-control-port` prints its token.
+
 ## Connecting an agent (MCP)
 
 The server speaks MCP over stdio and opens no network port. Live games it starts listen on 127.0.0.1 only.
@@ -77,7 +100,7 @@ errors, check the venv path, restart the client. Live runs end when the server s
 ```bash
 cd aaa
 .venv/bin/aaa doctor
-.venv/bin/pytest -q tests          # 40 tests; ones whose tool is missing are skipped, not failed
+.venv/bin/pytest -q tests          # 46 tests; ones whose tool is missing are skipped, not failed
 .venv/bin/aaa playtest --route --smoke 5
 ```
 

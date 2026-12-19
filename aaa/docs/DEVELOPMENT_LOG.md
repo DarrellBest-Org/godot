@@ -31,3 +31,14 @@ scene tool; JSON arrays set vectors to zero and live `set` cleared resources (on
 values.gd`, now serves both); control requests had one 120 s timeout (now per op, and `run_request` takes
 `timeout_seconds`); a failed first status left a run alive; one global MCP lock let a bake block `run_stop`
 (now one lock for project writers and one per live run).
+
+### Independent quality check (same day): sent back, fixed
+A second reviewer found: a fresh clone hung for the whole run timeout (the harness used global class names
+that exist only after an import); tools could run Blender scripts and read or write files anywhere; `run_stop`
+could wait behind a 30-minute request; the e2e test's "fix" was only a rerun and it compared a shot with itself;
+`ruff check .` failed in `blender/pool_kit.py`; tiny images crashed the compare; the control port had no token.
+Fixed: preloaded scripts instead of class names, automatic import (stamped), a readiness watchdog; path scope and
+opt-in scripts; per-run token; stop without the run lock and with a 5 s quit ask; thread-safe run bookkeeping;
+the e2e test now breaks a scene file (sun and lamp off), catches both defects, edits the file back and passes
+against a separate baseline run, and a stdio test launches the real server. Kit exports unchanged by the lint
+fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).

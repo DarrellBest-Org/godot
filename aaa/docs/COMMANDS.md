@@ -20,7 +20,7 @@ review), 2 usage error or missing tool.
 | `aaa scene tree res://SCENE.tscn [--depth N]` | Prints a scene's node tree |
 | `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
-| `aaa playtest [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
+| `aaa playtest [--scene res://...] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 
@@ -28,8 +28,11 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 21 tools are listed by `tests/test_mcp.py` and the ones marked below were exercised end to end in
-`tests/test_mcp_e2e.py` or `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan).
+All 21 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
+`tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
+Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
+`run_stop` never wait (a stop ends a request in flight, which then fails as disconnected).
 
 | Tool | Exercised | Notes |
 |---|---|---|
@@ -41,10 +44,10 @@ All 21 tools are listed by `tests/test_mcp.py` and the ones marked below were ex
 | `scene_tree` | CLI `aaa scene tree` | |
 | `scene_edit` | yes | save_as into a new folder, reopen and read back |
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
-| `playtest` | yes | |
+| `playtest` | yes | `scene` runs a scene other than the main one |
 | `compare_images` | yes | |
 | `view_image` | yes | |
-| `run_start`, `run_stop` | yes | stop verifies no process of the run is left |
+| `run_start`, `run_stop` | yes | start takes `scene`; stop ends within 20 s and verifies no process is left |
 | `run_capture` | yes | |
 | `run_place`, `run_input`, `run_state` | yes | |
 | `run_request` | yes | pause, resume, reset |
@@ -53,7 +56,8 @@ All 21 tools are listed by `tests/test_mcp.py` and the ones marked below were ex
 
 ## Live run control requests
 
-Sent with `run_request` (MCP), `aaa session` (CLI), or as one JSON line to the game's control port. Each
+Sent with `run_request` (MCP), `aaa session` (CLI), or as one JSON line to the game's control port with
+the run's `token` field (the tools add it). Each
 op gets a timeout fitting its length (route 30 min, perf and input their duration plus 2 min, others 2 to 5
 min); `run_request` takes `timeout_seconds` to override it. A client connecting while a request runs waits.
 
