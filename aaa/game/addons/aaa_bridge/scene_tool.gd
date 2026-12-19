@@ -76,6 +76,8 @@ func _run(request_path: String) -> Dictionary:
 		var packed := PackedScene.new()
 		var error := packed.pack(_root)
 		if error == OK:
+			error = DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(target.get_base_dir()))
+		if error == OK:
 			error = ResourceSaver.save(packed, target)
 		if error != OK:
 			return _fail("save_failed", error_string(error), -1)

@@ -16,8 +16,15 @@ func interact(_by: Node) -> void:
 	_apply()
 
 
+## Reports what a player would see, not only the switch: a lamp counts as lit when it is visible and gives
+## light, so a broken lamp fails a test even though the breaker flipped.
 func aaa_get_state() -> Dictionary:
-	return {"breaker": {"on": on}}
+	var lit := 0
+	for path in lamps:
+		var lamp := get_node_or_null(path) as Light3D
+		if lamp != null and lamp.is_visible_in_tree() and lamp.light_energy > 0.0:
+			lit += 1
+	return {"breaker": {"on": on, "lamps": lamps.size(), "lamps_lit": lit}}
 
 
 func _apply() -> void:

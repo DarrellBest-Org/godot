@@ -110,6 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--set", action="append", default=[], metavar="NODE:PROPERTY=VALUE")
     play.add_argument("--set-shader", action="append", default=[], metavar="RES:PARAM=VALUE")
     play.add_argument("--headless", action="store_true", help="no rendering: logic only")
+    play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
 
     session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
     session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
@@ -143,6 +144,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             quality=args.quality,
             resolution=args.resolution,
             headless=args.headless,
+            timeout=args.timeout,
             overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
         ),
         "session": lambda: platform.session(
@@ -191,7 +193,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         platform.runs.stop_all()
     print(json.dumps(result, indent=2))
-    passed = result.get("ok", True) and result.get("status", "pass") == "pass" and result.get("passed") is not False
+    passed = (
+        result.get("ok", True)
+        and result.get("status", "pass") == "pass"
+        and result.get("passed") is not False
+        and result.get("verdict") != "review"
+    )
     return 0 if passed else 1
 
 

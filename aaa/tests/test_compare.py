@@ -116,3 +116,14 @@ def test_errors_are_reported_with_codes(tmp_path: Path) -> None:
     with pytest.raises(AaaError) as empty:
         compare.compare(picture, picture, tmp_path / "out", mask=black)
     assert empty.value.code == "empty_mask"
+
+
+def test_a_different_viewpoint_is_flagged_for_alignment_review(tmp_path: Path) -> None:
+    picture = _scene(seed=3)
+    recoloured = picture.copy()
+    recoloured[..., 0] = 255 - recoloured[..., 0]
+    other_view = np.ascontiguousarray(picture[::-1, ::-1])
+    same = compare.compare(_save(picture, tmp_path / "a.png"), _save(recoloured, tmp_path / "b.png"), tmp_path / "o1")
+    moved = compare.compare(tmp_path / "a.png", _save(other_view, tmp_path / "c.png"), tmp_path / "o2")
+    assert same["alignment_review"] is False  # a colour change is a scene defect, not a camera problem
+    assert moved["alignment_review"] is True

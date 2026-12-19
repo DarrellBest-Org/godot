@@ -29,6 +29,8 @@ from aaa_platform.errors import AaaError
 
 FloatImage = NDArray[np.float64]
 TILES = 8
+MIN_EDGE_AGREEMENT = 0.5  # below this the frames likely show different viewpoints
+MAX_ALIGN_SHIFT = 0.05  # an alignment shift above 5 % of the image means the camera itself was off
 
 
 @dataclass(frozen=True)
@@ -141,12 +143,23 @@ def compare(
         weights = load(mask, (width, height))[..., 0] > 0.5 if mask is not None else None
         report.update(_pixel(ref, cand, weights, align, out))
         if threshold is not None:
-            report["passed"] = report["ssim"] >= threshold
+            # A score from frames that may show different viewpoints is not a verdict: a person or agent
+            # must look at the side-by-side first.
+            report["passed"] = None if report["alignment_review"] else report["ssim"] >= threshold
     else:
         report.update(_look(ref, cand))
         if threshold is not None:
             report["passed"] = report["worst_gap"] <= threshold
     report.setdefault("passed", None)
+    report["verdict"] = (
+        "review"
+        if report.get("alignment_review")
+        else "none"
+        if report["passed"] is None
+        else "pass"
+        if report["passed"]
+        else "fail"
+    )
     report["threshold"] = threshold
     _side_by_side(ref, cand, out / "side_by_side.png")
     report["side_by_side"] = str(out / "side_by_side.png")
@@ -170,6 +183,11 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
         shift = [float(found[0]), float(found[1])]
         cand = np.clip(shift_image(cand, (shift[0], shift[1], 0.0), order=1, mode="nearest"), 0.0, 1.0)
 
+    # Do the two frames show the same structure? Edges survive material and light changes but not a camera
+    # that moved, so low agreement means the score measures the camera, not the scene: flag it for review.
+    agreement = _edge_agreement(ref, cand)
+    too_far = max(abs(shift[0]), abs(shift[1])) > MAX_ALIGN_SHIFT * min(ref.shape[:2])
+    review = agreement < MIN_EDGE_AGREEMENT or too_far
     _, ssim_map = structural_similarity(ref, cand, channel_axis=2, data_range=1.0, full=True)  # type: ignore[no-untyped-call]
     ssim_map = ssim_map.mean(axis=2)
     error = np.abs(ref - cand).mean(axis=2)
@@ -187,9 +205,22 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
         "mean_abs_error": round(float(error[mask].mean()), 5),
         "changed_fraction": round(float((error[mask] > 0.1).mean()), 5),
         "alignment_shift_px": [round(s, 2) for s in shift],
+        "edge_agreement": round(agreement, 3),
+        "alignment_review": review,
         "worst_tiles": tiles,
         "heatmap": str(heat),
     }
+
+
+def _edge_agreement(ref: FloatImage, cand: FloatImage) -> float:
+    """Correlation of the two edge maps, in [-1, 1]: about 1 for the same view, near 0 for unrelated views."""
+    edges = []
+    for image in (ref, cand):
+        gy, gx = np.gradient(_box_blur(luminance(image), 1))
+        magnitude = np.hypot(gx, gy)
+        edges.append(magnitude - magnitude.mean())
+    norm = float(np.sqrt((edges[0] ** 2).sum() * (edges[1] ** 2).sum()))
+    return float((edges[0] * edges[1]).sum() / norm) if norm > 1e-12 else 1.0
 
 
 def _worst_tiles(ssim_map: FloatImage, mask: NDArray[np.bool_], count: int = 5) -> list[dict[str, Any]]:

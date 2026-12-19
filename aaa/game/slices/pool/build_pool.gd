@@ -334,7 +334,7 @@ func _build_gameplay() -> void:
 	var at_breaker := _checkpoint(route, "c03_breaker", Vector3(-11.1, 0, -4))
 	at_breaker.set_meta(&"aaa_face", Vector3(-HALF_X, 1.4, -4))
 	at_breaker.set_meta(&"aaa_action", &"interact")
-	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true})
+	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true, "breaker.lamps_lit": 2})
 	_checkpoint(route, "c04_north_deck", Vector3(-9.6, 0, -4.4))
 	_checkpoint(route, "c05_north_east", Vector3(10.2, 0, -4.4))
 	_checkpoint(route, "c06_south_east", Vector3(10.2, 0, 4.4))

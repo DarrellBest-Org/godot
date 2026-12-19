@@ -98,6 +98,7 @@ class Platform:
         resolution: tuple[int, int] = DEFAULT_RESOLUTION,
         overrides: list[str] | None = None,
         headless: bool = False,
+        timeout: float = 900,
     ) -> dict[str, Any]:
         return self.godot.playtest(
             shots=shots,
@@ -108,6 +109,7 @@ class Platform:
             resolution=resolution,
             overrides=overrides,
             headless=headless,
+            timeout=timeout,
         )
 
     def session(
