@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import filecmp
+import itertools
 from pathlib import Path
 
 import pytest
@@ -211,5 +212,45 @@ def test_the_pool_entrance_door_has_no_seam(settings: Settings) -> None:
         assert seams[0]["direction"][0] == pytest.approx(1.0, abs=1e-6)
         report = platform.seam_test(run_id)
         assert report["status"] == "pass", report["crossings"]
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_footsteps_follow_real_movement_and_zones_follow_the_listener(settings: Settings) -> None:
+    import json
+    import math
+
+    report = Platform(settings).playtest(shots=False, route="", headless=True)
+    assert report["status"] == "pass", report["steps"]
+    events = json.loads((Path(report["artifacts"]) / "events.json").read_text())["events"]
+    steps = [e for e in events if e["category"] == "footstep"]
+    zones = [e["zone"] for e in events if e["category"] == "audio_zone"]
+    assert zones[:2] == ["Corridor", "Hall"]  # starts in the corridor, walks through the door into the hall
+    assert len(steps) > 50 and {"tile", "water"} <= {s["surface"] for s in steps}
+    water = [s for s in steps if s["surface"] == "water"]
+    assert all(s["position"][1] < -1.5 for s in water)  # only on the basin floor
+    walking = [(a, b) for a, b in itertools.pairwise(steps) if a["kind"] == b["kind"] == "walk"]
+    gaps = [math.dist(a["position"][::2], b["position"][::2]) for a, b in walking]
+    # A step every 0.8 m walked: straight-line gaps are at most the stride plus one frame's travel (less on turns).
+    assert max(gaps) <= 0.85 and sorted(gaps)[len(gaps) // 2] > 0.7
+    repeats = [b for a, b in walking if a["surface"] == b["surface"] and a["take"] == b["take"]]
+    assert not repeats  # never the same take twice in a row
+
+
+@pytest.mark.godot
+def test_no_footsteps_against_a_wall_and_a_fall_lands(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True, spot="-11.5,0.05,2,90")["run_id"]  # facing the west wall
+    try:
+        since = platform.runs.request(run_id, {"op": "events"})["next"]
+        platform.runs.request(run_id, {"op": "input", "action": "move_forward", "seconds": 2.0})
+        pushed = platform.runs.request(run_id, {"op": "events", "category": "footstep", "since": since})["events"]
+        assert len(pushed) <= 1, pushed  # at most the step that reached the wall
+        platform.runs.request(run_id, {"op": "spot", "spot": "-10,3,2,0"})
+        since = platform.runs.request(run_id, {"op": "events"})["next"]
+        platform.runs.request(run_id, {"op": "input", "action": "jump", "seconds": 1.5})  # time to fall 3 m
+        landed = platform.runs.request(run_id, {"op": "events", "category": "footstep", "since": since})["events"]
+        assert [e["kind"] for e in landed][:1] == ["land"] and landed[0]["speed"] > 6
     finally:
         platform.runs.stop(run_id)

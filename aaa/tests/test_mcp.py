@@ -30,6 +30,7 @@ EXPECTED = {
     "run_state",
     "run_capture",
     "run_capture_at",
+    "run_events",
     "run_report",
     "seam_test",
     "run_input",

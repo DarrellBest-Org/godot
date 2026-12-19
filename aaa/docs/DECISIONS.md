@@ -34,3 +34,17 @@ for review instead of scored. LPIPS/DINOv2 are deferred (PyTorch and weights).
 ## 2026-12-19: issues tracked in `docs/BACKLOG.md`
 The fork has issues disabled and repository settings cannot be changed from the agent's environment. Move to
 issues when they are enabled.
+
+## 2026-12-19: footsteps from distance actually moved
+Steps come from the body's position change after `move_and_slide`, not from input or a timer, so a body held
+against a wall is silent and a slowed one steps slower. Alternatives: animation events (no skeleton yet, and
+they still fire when the body is blocked) and input-based timers (fire against walls).
+
+## 2026-12-19: audio zones are boxes, not Area3D
+Zones are transformed boxes checked by point containment each physics frame. No physics layers to set up,
+deterministic in headless tests, and the listener (the camera) needs no collider. Cost: only boxes; a convex
+shape can be added when a level needs one.
+
+## 2026-12-19: sounds for the sample slice live in the public fork
+The pool's sounds come from the owner's own packs; every file is CC0 (sources in `game/audio/CREDITS.md`), so
+committing them to the public fork is allowed. Only the files used are copied (1.2 MB), never whole packs.

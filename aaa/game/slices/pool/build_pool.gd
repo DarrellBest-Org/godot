@@ -36,6 +36,7 @@ func _initialize() -> void:
 	_build_props()
 	_build_lighting()
 	_build_gameplay()
+	_build_audio()
 	var packed := PackedScene.new()
 	var error := packed.pack(_root)
 	if error == OK:
@@ -389,6 +390,53 @@ func _checkpoint(route: Node3D, checkpoint_name: String, at: Vector3) -> Marker3
 	marker.position = at
 	_add(route, marker)
 	return marker
+
+
+# --- audio -------------------------------------------------------------------------------------------------
+
+func _build_audio() -> void:
+	var audio := _group("Audio")
+	var director := Node.new()
+	director.name = "Director"
+	director.set_script(load("res://addons/aaa_audio/audio_director.gd"))
+	_add(audio, director)
+	# The hall rings (big, hard, half-open roof); the corridor is small and dead; the basin floor is wet.
+	_zone(audio, "Hall", Vector3(0, 3.5, 0), Vector3(2 * HALF_X + 0.3, 8, 2 * HALF_Z + 0.3), "tile",
+			"res://audio/ambience/hull_resonance_wind_loop.ogg", -16.0, [0.9, 0.25, 0.35])
+	_zone(audio, "Corridor", Vector3(-14.2, 2, -1), Vector3(4.2, 4, 2), "tile",
+			"res://audio/ambience/ventilation_shaft_loop.ogg", -20.0, [0.3, 0.7, 0.12])
+	var puddle := _zone(audio, "BasinWater", Vector3(0, -DEPTH + 0.2, 0), Vector3(2 * BASIN_X, 0.6, 2 * BASIN_Z),
+			"water", "", 0.0, [0.0, 0.0, 0.0])
+	puddle.set(&"priority", 1)
+	puddle.set(&"for_listener", false)
+
+	var steps := Node3D.new()
+	steps.name = "Footsteps"
+	steps.set_script(load("res://addons/aaa_audio/footsteps.gd"))
+	var sets: Dictionary[String, Resource] = {}
+	for key: String in ["tile", "tile/run", "tile/land", "water"]:
+		sets[key] = load("res://slices/pool/audio/steps_%s.tres" % key.replace("/", "_"))
+	steps.set(&"sets", sets)
+	steps.set(&"default_surface", "tile")
+	_add(_root.get_node(^"Player"), steps)
+
+
+func _zone(parent: Node3D, zone_name: String, at: Vector3, size: Vector3, surface: String, ambience: String,
+		ambience_db: float, reverb: Array[float]) -> Node3D:
+	var zone := Node3D.new()
+	zone.name = zone_name
+	zone.set_script(load("res://addons/aaa_audio/audio_zone.gd"))
+	zone.position = at
+	zone.set(&"size", size)
+	zone.set(&"surface", surface)
+	if not ambience.is_empty():
+		zone.set(&"ambience", load(ambience))
+		zone.set(&"ambience_db", ambience_db)
+	zone.set(&"reverb_room_size", reverb[0])
+	zone.set(&"reverb_damping", reverb[1])
+	zone.set(&"reverb_wet", reverb[2])
+	_add(parent, zone)
+	return zone
 
 
 # --- helpers -------------------------------------------------------------------------------------------

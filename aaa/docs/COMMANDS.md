@@ -29,7 +29,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 24 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 25 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -53,6 +53,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_place`, `run_input`, `run_state` | yes | |
 | `run_request` | yes | pause, resume, reset, spot |
 | `run_capture_at` | yes | any camera pose without moving the player |
+| `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
 | `seam_test` | yes | CLI `aaa seams` too |
 | `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
@@ -87,6 +88,7 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `spot` | optional `spot` "x,y,z,yaw[,pitch]" to move there | the player's spot in that form |
 | `report` | `note`, `name` (folder under `reports/`) | report.json path, spot, state, log, frame (rendered runs), `reproduce` command |
 | `capture_at` | `position` [x,y,z], `rotation_degrees` [pitch,yaw,roll], `fov` (0 keeps), `path` | shot metadata; the player does not move |
+| `events` | `category`, `since` (index) | events, `next` index, `dropped` |
 | `seams` | | the `aaa_seam` markers: name, position, rotation, crossing direction |
 | `quit` | | writes result.json and exits |
 
@@ -110,6 +112,22 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
 - `aaa_seam`: Node3D thresholds for the seam test (doorways, streaming or portal boundaries, water surfaces
   you want continuous); the node's -Z is the crossing direction
 - `aaa_state`: nodes with `aaa_get_state() -> Dictionary`
+- Events: any system may call `Harness.record_event(category, data)` (find it at `/root/Harness`; it keeps
+  nothing unless a test drives the game). Read back with the `events` op, or `events.json` after a scripted run.
+
+## Audio (`addons/aaa_audio`)
+
+- `footsteps.gd` under a CharacterBody3D: a step per stride of distance actually covered on the floor after
+  `move_and_slide` (walk 0.8 m, run 1.3 m above 3.6 m/s), a landing after a fall faster than 2.5 m/s. Sets are
+  `sound_set.gd` resources keyed `surface`, `surface/run`, `surface/land`. Surface: the floor collider's
+  `aaa_surface` metadata (or a parent's), else the audio zone at the feet, else `default_surface`.
+  Logs `footstep` events: kind, surface, speed, take, position.
+- `audio_zone.gd`: a box (`size`) with room tone (`ambience`, `ambience_db`), reverb (room size, damping, wet)
+  and a floor `surface`. Highest `priority` wins, then the smallest. `for_listener = false`: footsteps only.
+- `audio_director.gd`, one per scene: puts the current camera in a zone, crossfades room tone on the `Ambience`
+  bus, moves the `SFX` bus reverb to the zone's settings, logs `audio_zone` events, reports `audio.zone` state.
+- Buses (`default_bus_layout.tres`): Master, SFX (reverb), Ambience. Sounds in `audio/`, credits in
+  `audio/CREDITS.md` (all CC0, from the owner's packs).
 
 The harness is inert without `--aaa-...` arguments and refuses to run in release exports unless the export
 has the `aaa_harness` feature, so shipped builds carry no test interface.

@@ -353,6 +353,16 @@ async def seam_test(
 
 
 @server.tool()
+async def run_events(run_id: str, category: str = "", since: int = 0) -> dict[str, Any]:
+    """What game systems logged in a live run (footstep, audio_zone, ...) from index `since`; pass the returned
+    `next` as `since` to get only newer ones. Each event has its index, category, physics frame and time."""
+    return await _call(
+        lambda: platform().runs.request(run_id, {"op": "events", "category": category, "since": since}),
+        _run_lock(run_id),
+    )
+
+
+@server.tool()
 async def run_report(run_id: str, note: str, name: str = "") -> dict[str, Any]:
     """Files a bug report from the live run: the note, the player's spot (position and facing), the frame they
     see, game state and error log, and the command that reopens the game at that spot. Kept under the run's

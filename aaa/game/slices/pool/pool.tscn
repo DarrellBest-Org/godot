@@ -33,6 +33,15 @@
 [ext_resource type="Script" path="res://slices/pool/breaker.gd" id="31_054pd"]
 [ext_resource type="PackedScene" path="res://player/player.tscn" id="32_7yy61"]
 [ext_resource type="Script" path="res://player/player.gd" id="33_0o2d5"]
+[ext_resource type="Script" path="res://addons/aaa_audio/audio_director.gd" id="40_audio"]
+[ext_resource type="Script" path="res://addons/aaa_audio/audio_zone.gd" id="41_audio"]
+[ext_resource type="Script" path="res://addons/aaa_audio/footsteps.gd" id="42_audio"]
+[ext_resource type="AudioStream" path="res://audio/ambience/hull_resonance_wind_loop.ogg" id="43_audio"]
+[ext_resource type="AudioStream" path="res://audio/ambience/ventilation_shaft_loop.ogg" id="44_audio"]
+[ext_resource type="Resource" path="res://slices/pool/audio/steps_tile.tres" id="45_audio"]
+[ext_resource type="Resource" path="res://slices/pool/audio/steps_tile_run.tres" id="46_audio"]
+[ext_resource type="Resource" path="res://slices/pool/audio/steps_tile_land.tres" id="47_audio"]
+[ext_resource type="Resource" path="res://slices/pool/audio/steps_water.tres" id="48_audio"]
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ue1g5"]
 material = ExtResource("21_3po2m")
@@ -1382,10 +1391,58 @@ transform = Transform3D(0.7719303, -0.07170442, -0.6316503, 0, 0.99361837, -0.11
 fov = 68.0
 far = 200.0
 
+[node name="Footsteps" type="Node3D" parent="Player"]
+script = ExtResource("42_audio")
+sets = Dictionary[String, Resource]({
+"tile": ExtResource("45_audio"),
+"tile/land": ExtResource("47_audio"),
+"tile/run": ExtResource("46_audio"),
+"water": ExtResource("48_audio")
+})
+default_surface = "tile"
+
 [node name="Seams" type="Node3D" parent="." unique_id=1520331947]
 
 [node name="seam_entrance_door" type="Marker3D" parent="Seams" unique_id=873406118 groups=["aaa_seam"]]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12.15, 1.6, -1)
+
+[node name="Audio" type="Node3D" parent="."]
+
+[node name="Director" type="Node" parent="Audio"]
+script = ExtResource("40_audio")
+
+[node name="Hall" type="Node3D" parent="Audio"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5, 0)
+script = ExtResource("41_audio")
+size = Vector3(24.3, 8, 12.3)
+surface = "tile"
+ambience = ExtResource("43_audio")
+ambience_db = -16.0
+reverb_room_size = 0.9
+reverb_damping = 0.25
+reverb_wet = 0.35
+
+[node name="Corridor" type="Node3D" parent="Audio"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14.2, 2, -1)
+script = ExtResource("41_audio")
+size = Vector3(4.2, 4, 2)
+surface = "tile"
+ambience = ExtResource("44_audio")
+ambience_db = -20.0
+reverb_room_size = 0.3
+reverb_damping = 0.7
+reverb_wet = 0.12
+
+[node name="BasinWater" type="Node3D" parent="Audio"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.6, 0)
+script = ExtResource("41_audio")
+size = Vector3(16, 0.6, 6)
+priority = 1
+surface = "water"
+for_listener = false
+reverb_room_size = 0.0
+reverb_damping = 0.0
+reverb_wet = 0.0
 
 [node name="walkthrough" type="Node3D" parent="." unique_id=1766815735 groups=["aaa_route"]]
 

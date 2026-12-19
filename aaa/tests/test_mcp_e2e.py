@@ -158,6 +158,8 @@ async def test_an_agent_can_report_a_spot_capture_any_pose_and_check_seams() -> 
             assert report["spot"].startswith("-11.200,") and Path(report["frame"]).is_file()
             pose = await client.call_tool("run_capture_at", {"run_id": run_id, "x": 0, "y": 1.6, "z": 2})
             assert not pose.is_error and pose.content[0].type == "image"
+            zones = await call(client, "run_events", run_id=run_id, category="audio_zone")
+            assert zones["events"][-1]["zone"] == "Hall"  # the scene spawns in the corridor, the spot is in the hall
             seams = await call(client, "seam_test", run_id=run_id)
             assert seams["status"] == "pass", seams
         finally:

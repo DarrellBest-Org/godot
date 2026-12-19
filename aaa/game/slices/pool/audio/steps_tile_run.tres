@@ -1,0 +1,17 @@
+[gd_resource type="Resource" load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://addons/aaa_audio/sound_set.gd" id="1"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/concrete_shoe_run_01.ogg" id="2"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/concrete_shoe_run_02.ogg" id="3"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/concrete_shoe_run_03.ogg" id="4"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/concrete_shoe_run_04.ogg" id="5"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/concrete_shoe_run_05.ogg" id="6"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/concrete_shoe_run_06.ogg" id="7"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/concrete_shoe_run_07.ogg" id="8"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/concrete_shoe_run_08.ogg" id="9"]
+
+[resource]
+script = ExtResource("1")
+takes = Array[AudioStream]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("9")])
+volume_db = -2.0
+pitch_jitter = 0.06

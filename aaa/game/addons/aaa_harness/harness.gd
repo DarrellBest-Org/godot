@@ -4,7 +4,8 @@ extends Node
 ##
 ## - `aaa_view`: Camera3D nodes, the fixed viewpoints (the node name is the stable file name).
 ## - `aaa_route`: a node whose Node3D children are checkpoints (see route_runner.gd).
-## - `aaa_player`: the player body, with `look(yaw, pitch)`, `place(position, yaw_degrees)`, `get_camera()`.
+## - `aaa_player`: the player body, with `look(yaw, pitch)` and `place(position, yaw_degrees)`.
+## - `aaa_seam`: Node3D thresholds for the seam test; the node's -Z is the crossing direction.
 ## - `aaa_state`: nodes with `aaa_get_state() -> Dictionary`, merged into one state for assertions.
 ##
 ## It does nothing unless the game was started with an `--aaa-...` user argument, and only in debug builds
@@ -13,7 +14,9 @@ extends Node
 ## Arguments (after `--`): --aaa-artifacts=DIR --aaa-run-id=ID --aaa-revision=SHA --aaa-quality=NAME
 ## --aaa-warmup=FRAMES --aaa-set=NODEPATH:PROPERTY=VALUE --aaa-set-shader=RES_PATH:PARAM=VALUE
 ## --aaa-shots --aaa-route[=NAME] --aaa-perf=SECONDS --aaa-smoke=SECONDS --aaa-control-port=PORT
-## Steps run in that order; the process exits 0 if all passed, 1 otherwise. With a control port it stays
+## --aaa-spot=X,Y,Z,YAW[,PITCH]
+## Game systems log what they did with `Harness.record_event(category, data)` (no-op unless automated); a test
+## reads them back with the `events` control op or from events.json. Steps run in that order; the process exits 0 if all passed, 1 otherwise. With a control port it stays
 ## up until told to quit. Everything it writes goes under the artifacts directory.
 
 const ErrorLog := preload("res://addons/aaa_harness/error_log.gd")
@@ -27,6 +30,7 @@ const Values := preload("res://addons/aaa_core/values.gd")
 
 const VERSION := "0.1.0"
 const SETTLE_FRAMES := 12
+const MAX_EVENTS := 20000
 
 var run_id := ""
 var artifacts_dir := ""
@@ -42,6 +46,8 @@ var _steps: Array[Dictionary] = []
 var _started_usec := 0
 var _load_ms := 0.0
 var _control: ControlServer
+var _events: Array[Dictionary] = []
+var _events_dropped := 0
 
 
 ## True when a test is driving the game: the player then accepts synthetic mouse motion without capture.
@@ -133,6 +139,7 @@ func finish() -> void:
 		"log": errors,
 	}
 	write_json("result.json", result)
+	write_json("events.json", events())
 	print("HARNESS RESULT %s errors=%d steps=%d artifacts=%s" % [
 		result["status"], errors["error_count"], _steps.size(), artifacts_dir])
 	get_tree().quit(0 if passed else 1)
@@ -389,6 +396,31 @@ func release_all() -> void:
 	for action in InputMap.get_actions():
 		if not String(action).begins_with("ui_") and Input.is_action_pressed(action):
 			send_action(action, false)
+
+
+## Logs what a game system did (a footstep, a zone change, a sound) for tests to check. Each event gets its
+## index, category, the physics frame and the game time in seconds. Nothing is kept unless a test drives the game.
+func record_event(category: String, data: Dictionary) -> void:
+	if not _automated:
+		return
+	var event := data.duplicate()
+	event["index"] = _events_dropped + _events.size()
+	event["category"] = category
+	event["frame"] = Engine.get_physics_frames()
+	event["time"] = Time.get_ticks_usec() / 1000000.0
+	_events.append(event)
+	if _events.size() > MAX_EVENTS:
+		_events.pop_front()
+		_events_dropped += 1
+
+
+## Events from index `since` on, optionally of one category. `next` is the index to ask from next time.
+func events(category: String = "", since: int = 0) -> Dictionary:
+	var found: Array[Dictionary] = []
+	for event in _events:
+		if event["index"] >= since and (category.is_empty() or event["category"] == category):
+			found.append(event)
+	return {"events": found, "next": _events_dropped + _events.size(), "dropped": _events_dropped}
 
 
 func collect_state() -> Dictionary:

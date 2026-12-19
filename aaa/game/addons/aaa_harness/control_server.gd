@@ -9,6 +9,7 @@ const MAX_LINE := 65536
 const OPS: PackedStringArray = [
 	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
 	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit", "spot", "report", "capture_at", "seams",
+	"events",
 ]
 
 var _harness: Node
@@ -183,6 +184,8 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return await _harness.file_report(str(r.get("note", "")), str(r.get("name", "")).validate_filename())
 		"seams":
 			return {"seams": _harness.seams()}
+		"events":
+			return _harness.events(str(r.get("category", "")), int(r.get("since", 0)))
 		"capture_at":
 			var at: Variant = r.get("position")
 			var angles: Variant = r.get("rotation_degrees", [0, 0, 0])

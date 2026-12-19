@@ -54,3 +54,17 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   forward and back, compared by SSIM (pass >= 0.98). Pool entrance door: 0.9987 / 0.9986 at 320x180 and
   640x360 on llvmpipe (the residue is TAA and fog jitter). The failure path is tested with a stub run whose
   lamp pops past the threshold; no real seam exists in the pool to test against.
+
+### Milestone 2, cloud part: audio P0 (2026-12-19)
+- New addon `aaa_audio` (footsteps, zones, director) and a harness event log (`record_event`, `events` op,
+  events.json, MCP `run_events`).
+- Sounds: 26 footstep takes (shoe on concrete walk and run, two concrete landings, shallow water) from the
+  owner's footsteps-movement-sfx pack and two room-tone loops (hull_resonance_wind for the hall,
+  ventilation_shaft for the corridor) from deep-sea-horror-sfx, all CC0, sha256 checked against each pack's
+  MANIFEST.csv; 1.2 MB in `game/audio/`.
+- Pool route, headless: 82 tile steps and 9 water steps (only on the basin floor), steps 0.80 m apart on
+  straight walks, no take repeated twice in a row, zones Corridor then Hall. Pushing into a wall for 2 s gives
+  at most one step; a 3 m drop logs a landing at over 6 m/s.
+- First try left a 15 cm gap between the corridor and hall zones (the wall's thickness in the doorway): the
+  listener was briefly in no zone. The corridor box now reaches the wall's middle.
+- Not checked: how it sounds. The cloud has no audio device (dummy driver); listening is owed on Thor.
