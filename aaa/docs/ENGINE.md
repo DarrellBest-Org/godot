@@ -16,9 +16,11 @@ that tag; the workflow takes any ref.
 Needs Actions enabled on the fork (Settings, Actions, General). Then either:
 
 - Actions tab, "AAA engine builds", Run workflow (ref, templates on or off): zips land as run artifacts for
-  14 days, or
+  2 days, or
 - push a tag `aaa-engine-<engine ref>-<n>` (e.g. `aaa-engine-4.7.2-stable-1`) on a commit that has
-  `aaa/engine/`: that engine ref is built and published as a GitHub release with SHA256 sums.
+  `aaa/engine/`: that engine ref is built and published as a GitHub prerelease with SHA256 sums. Publishing
+  deletes every older `aaa-engine-*` release and its tag, so only the newest build is kept; workflow artifacts
+  expire after 2 days.
 
 Upstream's own CI (the "GHA" workflow) also lives in the fork and would build every platform on every push once
 Actions is enabled. Upstream gave it an off switch: add the repository variable `DISABLE_GODOT_CI` = `true`

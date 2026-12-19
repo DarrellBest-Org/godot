@@ -128,7 +128,7 @@ jobs:
           path: |
             out/*.zip
             out/SHA256SUMS-*.txt
-          retention-days: 14
+          retention-days: 2
 
   release:
     if: startsWith(github.ref, 'refs/tags/aaa-engine-')
@@ -148,6 +148,18 @@ jobs:
           ENGINE_REF: ${{ needs.ref.outputs.engine-ref }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          gh release create "$TAG" dist/* --repo "$REPOSITORY" \
+          gh release create "$TAG" dist/* --repo "$REPOSITORY" --prerelease \
             --title "Godot .NET editor $ENGINE_REF ($TAG)" \
             --notes "Godot $ENGINE_REF (upstream godotengine/godot) with .NET, built by aaa/engine/build.sh. Unsigned: on macOS run xattr -cr on the unzipped folder before starting the editor."
+      - name: Remove older engine builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          # Keep only the newest build: every other aaa-engine-* release and its tag goes.
+          gh release list --repo "$REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' |
+            { grep '^aaa-engine-' | grep -vxF "$TAG" || true; } |
+            while read -r old; do
+              gh release delete "$old" --repo "$REPOSITORY" --yes --cleanup-tag
+            done
