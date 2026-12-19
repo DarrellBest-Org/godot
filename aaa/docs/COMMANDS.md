@@ -20,6 +20,8 @@ review), 2 usage error or missing tool.
 | `aaa scene tree res://SCENE.tscn [--depth N]` | Prints a scene's node tree |
 | `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
+| `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
+| `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
@@ -33,7 +35,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 29 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 31 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -49,6 +51,8 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `scene_tree` | CLI `aaa scene tree` | |
 | `scene_edit` | yes | save_as into a new folder, reopen and read back |
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
+| `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
+| `export_templates` | CLI `aaa templates` | |
 | `playtest` | yes | `scene` runs a scene other than the main one |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `survey` | service yes (tests), MCP wrapper no | |
@@ -162,3 +166,15 @@ A manifest lists spots: `{"spots": [{"id": "s01", "reference": "photos/s01.jpg",
 it from its own real-world mapping (CONA: OSM coordinates to game meters, street photos from its sources). Each
 spot gets a render, a side-by-side and look gaps; `map_wide` lists metrics that half the spots or more miss the
 same way, with advice: the fixes that improve the whole map.
+
+## Packaged exports
+
+`export` builds what players run: compiled scripts, the `.pck` and the template binary, none of which an editor
+run exercises. Templates are looked up where the editor reads them: beside a self-contained editor
+(`._sc_`, as `aaa/engine/install.sh` installs it) in `editor_data/export_templates/<version>`, else the user's
+data folder. `<version>` is the editor's full config version (`4.7.2.stable.mono`), so a misnamed folder fails
+as `no_templates` before Godot starts. A project without `export_presets.cfg` gets a minimal temporary preset,
+removed afterwards; a project with its own file must name a preset and the file is never edited. Where the
+machine can run the build, it is smoked: a debug build through the harness smoke step (`SMOKE OK`), a release
+build by running for the same time and quitting cleanly, because release builds carry no test interface.
+`smoke.status` is pass, fail, blocked (another OS's build) or skipped.

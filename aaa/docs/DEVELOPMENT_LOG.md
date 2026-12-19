@@ -121,3 +121,13 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   folders are never writable (the .blend source moved to `aaa/sources/`); baselines ignore driver versions in the
   profile and report engine, driver or API changes; install.sh checks the new editor before swapping; the event
   buffer drops in chunks; actions pinned to commits; tag and refs pass through env.
+
+### Packaged exports as an operation (2026-12-19)
+- `export.py` (`Exporter`): `aaa export` / MCP `export` and `export_templates`. Template lookup copies the
+  editor's rule (self-contained `._sc_` vs user data folder) and its folder name (`template_version`).
+- First try: smoking a release build through the harness timed out at 120 s. The harness ignores `--aaa-*` in
+  release builds (no test interface, by design), so the game idled. Release smokes now run `--quit-after`
+  and require a clean exit; debug smokes use the harness and need `SMOKE OK`.
+- Verified with the cloud-built 4.7.2 .NET editor: Linux release (plain) and debug (harness) exports of the pool
+  slice both pass. `tests/test_export.py` (13 tests; the 2 real exports skip without Linux templates installed;
+  run with `AAA_GODOT=~/tools/godot-aaa/godot`).

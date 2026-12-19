@@ -21,6 +21,8 @@ EXPECTED = {
     "scene_tree",
     "scene_edit",
     "bake",
+    "export",
+    "export_templates",
     "playtest",
     "compare_images",
     "view_image",

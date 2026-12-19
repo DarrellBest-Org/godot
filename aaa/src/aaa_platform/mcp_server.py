@@ -142,6 +142,23 @@ async def bake(scene: str, quality: str | None = None, texel_scale: float | None
     return await _call(lambda: platform().bake(scene, quality, texel_scale), _project_lock)
 
 
+@server.tool()
+async def export(
+    target: str = "linux", mode: str = "release", preset: str | None = None, smoke_seconds: float | None = 3.0
+) -> dict[str, Any]:
+    """Exports a packaged build (target linux|windows|macos, mode release|debug) with the installed export
+    templates, into artifacts/exports/<run_id>/. Where this machine can run the build, it is smoked through its
+    own harness (smoke_seconds None skips); smoke.status is pass, fail, blocked or skipped. Without a preset the
+    project gets a temporary minimal one, unless it has its own export_presets.cfg."""
+    return await _call(lambda: platform().export(target, mode, preset, smoke_seconds), _project_lock)
+
+
+@server.tool()
+async def export_templates() -> dict[str, Any]:
+    """Where the editor reads export templates (its version's folder) and which targets and modes are installed."""
+    return await _call(lambda: platform().export_templates())
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 

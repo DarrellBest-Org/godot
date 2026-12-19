@@ -40,6 +40,7 @@ markers = [
     "godot: needs the pinned Godot binary (headless is enough)",
     "render: needs a display or xvfb and a Vulkan driver",
     "blender: needs Blender or the bpy module",
+    "templates: needs the editor's Linux export templates installed (aaa templates)",
 ]
 
 [tool.mypy]

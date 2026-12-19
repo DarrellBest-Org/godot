@@ -61,3 +61,10 @@ The platform is meant to be driven by agents end to end, so `baseline_approve` h
 says who approved and why (`note`), which run and revision the frames came from, and the engine, renderer and
 graphics API they were rendered with; `aaa baseline list` shows them all. A person can review that list, or the
 baselines folder in a pull request, and revert an approval like any other change.
+
+## 2026-12-19: release builds are smoked without the harness
+Release exports carry no test interface (harness.gd ignores `--aaa-*` unless the build is debug or has the
+`aaa_harness` feature), so `aaa export` smokes a release build by running it for the smoke time and requiring a
+clean exit with no engine errors, and a debug build through the harness smoke step. Alternative: add the
+`aaa_harness` feature to the temporary preset, which would test a build players never get. Tradeoff: the
+release smoke checks start-up, loading and shutdown but no game logic; the debug export covers that.

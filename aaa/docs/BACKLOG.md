@@ -119,7 +119,8 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
     diffs (note: rebuilt .tscn files churn resource ids), diagnostics for missing resources and oversize
     textures. P2 collaborative editing.
 11. **Performance**: P0 reference hardware and packaged-build frame times, memory, load times (blocked here).
-    P1 worst-case profiling, shader stalls, resolution scaling, long sessions, automated exports. P2 upscalers,
+    P1 worst-case profiling, shader stalls, resolution scaling, long sessions, automated exports (done 2026-12-19 for Linux: `aaa export`, smoked; Windows and macOS exports
+    need their templates, which the engine workflow builds). P2 upscalers,
     consoles.
 12. **Testing and autonomy**: P0 views, route, smoke, visual checks (done). P1 frame-time distributions on
     hardware, regression baselines, agent loop budgets (time, iterations, usage) and saved traces,

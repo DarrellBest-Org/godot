@@ -32,6 +32,19 @@ def settings() -> Settings:
     return Settings.load()
 
 
+def _linux_templates(probe: Settings) -> bool:
+    if probe.godot is None:
+        return False
+    from aaa_platform.export import Exporter
+    from aaa_platform.godot import Godot
+
+    try:
+        found = Exporter(probe, Godot(probe)).templates()
+    except Exception:  # a broken install only means the export test cannot run
+        return False
+    return bool(found["targets"]["linux"]["release"] and found["targets"]["linux"]["debug"])
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     probe = Settings.load()
     missing = {
@@ -40,6 +53,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         "render": probe.godot is None
         or (probe.display == "xvfb" and shutil.which("xvfb-run") is None)
         or os.environ.get("AAA_SKIP_RENDER") == "1",
+        "templates": not _linux_templates(probe),
     }
     for item in items:
         for marker, absent in missing.items():

@@ -16,6 +16,7 @@ from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
+from aaa_platform.export import Exporter
 from aaa_platform.godot import DEFAULT_RESOLUTION, Godot, RunManager
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -29,6 +30,7 @@ class Platform:
         self.blender = Blender(self.settings)
         self.runs = RunManager(self.settings)
         self.baselines = BaselineStore(self.settings)
+        self.exporter = Exporter(self.settings, self.godot)
 
     # --- environment ----------------------------------------------------------------------------------------
 
@@ -94,6 +96,14 @@ class Platform:
 
     def bake(self, scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
         return self.godot.bake(scene, quality=quality, texel_scale=texel_scale)
+
+    def export(
+        self, target: str = "linux", mode: str = "release", preset: str | None = None, smoke_seconds: float | None = 3.0
+    ) -> dict[str, Any]:
+        return self.exporter.export(target, mode=mode, preset=preset, smoke_seconds=smoke_seconds)
+
+    def export_templates(self) -> dict[str, Any]:
+        return self.exporter.templates()
 
     # --- runs -----------------------------------------------------------------------------------------------
 

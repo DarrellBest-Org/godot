@@ -9,6 +9,7 @@ Examples::
     aaa build res://slices/pool/build_pool.gd
     aaa scene edit res://slices/pool/pool.tscn ops.json
     aaa bake res://slices/pool/pool.tscn --quality low --texel-scale 0.25
+    aaa export linux                  # packaged build into artifacts/exports/, then smoked
     aaa playtest --route --perf 20 --smoke 10
     aaa playtest --scene res://slices/pool/pool.tscn --spot=-11.2,0.05,-1,-90
     aaa seams --resolution 1280x720
@@ -111,6 +112,13 @@ def build_parser() -> argparse.ArgumentParser:
     bake.add_argument("--quality", choices=("low", "medium", "high", "ultra"))
     bake.add_argument("--texel-scale", type=float)
 
+    export = commands.add_parser("export", help="export a packaged build and smoke it where it can run")
+    export.add_argument("target", nargs="?", default="linux", choices=("linux", "windows", "macos"))
+    export.add_argument("--mode", choices=("release", "debug"), default="release")
+    export.add_argument("--preset", help="a preset in the project's export_presets.cfg")
+    export.add_argument("--smoke", type=float, default=3.0, metavar="SECONDS", help="smoke length (0 skips)")
+    commands.add_parser("templates", help="show where the editor reads export templates and which are installed")
+
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
@@ -178,6 +186,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "import": platform.import_assets,
         "build": lambda: platform.build(args.script, _rest(args.args)),
         "bake": lambda: platform.bake(args.scene, args.quality, args.texel_scale),
+        "export": lambda: platform.export(args.target, args.mode, args.preset, args.smoke or None),
+        "templates": platform.export_templates,
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,

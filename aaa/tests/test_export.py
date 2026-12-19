@@ -1,0 +1,158 @@
+"""Packaged exports: the template folder name, where the editor looks for templates, presets, and a real
+export plus smoke when the templates are installed."""
+
+from __future__ import annotations
+
+import dataclasses
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aaa_platform import export as exporting
+from aaa_platform import process
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.export import TARGETS, Exporter, preset_names, preset_text, template_version, templates_root
+from aaa_platform.service import Platform
+
+
+@pytest.mark.parametrize(
+    ("line", "folder"),
+    [
+        ("4.7.2.stable.mono.custom_build.ed1daf0bf", "4.7.2.stable.mono"),
+        ("4.7.2.stable.official.ed1daf0bf", "4.7.2.stable"),
+        ("4.8.beta1.mono.official", "4.8.beta1.mono"),
+        ("4.7.2.stable.mono", "4.7.2.stable.mono"),
+    ],
+)
+def test_the_template_folder_is_the_editors_full_config_version(line: str, folder: str) -> None:
+    assert template_version(line) == folder
+
+
+def test_an_unreadable_version_is_refused() -> None:
+    with pytest.raises(AaaError) as error:
+        template_version("Godot Engine")
+    assert error.value.code == "bad_version"
+
+
+def test_a_self_contained_editor_reads_templates_beside_itself(tmp_path: Path) -> None:
+    install = tmp_path / "godot-4.7.2"
+    install.mkdir()
+    editor = install / "godot.linuxbsd.editor.x86_64.mono"
+    editor.touch()
+    (install / "._sc_").touch()
+    link = tmp_path / "godot"
+    link.symlink_to(editor)  # install.sh points a stable name at the newest install
+    assert templates_root(link) == install / "editor_data" / "export_templates"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the per-user folder is Linux's here")
+def test_a_normal_editor_reads_the_users_data_folder(tmp_path: Path) -> None:
+    editor = tmp_path / "godot"
+    editor.touch()
+    assert templates_root(editor, {"XDG_DATA_HOME": str(tmp_path / "data")}) == (
+        tmp_path / "data" / "godot" / "export_templates"
+    )
+
+
+def test_the_temporary_preset_names_its_platform_and_keeps_the_pck_beside_the_binary(tmp_path: Path) -> None:
+    text = preset_text(TARGETS["linux"], tmp_path / "game.x86_64")
+    assert preset_names(text) == ["Linux"]
+    assert 'platform="Linux"' in text and "embed_pck=false" in text
+    assert "bundle_identifier" in preset_text(TARGETS["macos"], tmp_path / "game.zip")
+    assert preset_names(preset_text(TARGETS["windows"], tmp_path / "game.exe")) == ["Windows Desktop"]
+
+
+class _FakeGodot:
+    def __init__(self, version: str) -> None:
+        self._version = version
+        self.imported = False
+
+    def version(self) -> str:
+        return self._version
+
+    def ensure_imported(self) -> bool:
+        self.imported = True
+        return False
+
+
+def _fake_install(tmp_path: Path, settings: Settings, templates: list[str]) -> Settings:
+    install = tmp_path / "engine"
+    install.mkdir()
+    editor = install / "godot"
+    editor.touch()
+    (install / "._sc_").touch()
+    folder = install / "editor_data" / "export_templates" / "4.7.2.stable.mono"
+    folder.mkdir(parents=True)
+    for name in templates:
+        (folder / name).touch()
+    return dataclasses.replace(settings, godot=editor)
+
+
+def test_missing_templates_fail_before_godot_runs(settings: Settings, tmp_path: Path) -> None:
+    fake = _fake_install(tmp_path, settings, ["linux_release.x86_64"])
+    exporter = Exporter(fake, _FakeGodot("4.7.2.stable.mono.custom_build.x"))  # type: ignore[arg-type]
+    found = exporter.templates()
+    assert found["targets"]["linux"] == {"release": True, "debug": False}
+    assert found["targets"]["windows"] == {"release": False, "debug": False}
+    with pytest.raises(AaaError) as error:
+        exporter.export("linux", mode="debug")
+    assert error.value.code == "no_templates"
+    with pytest.raises(AaaError) as error:
+        exporter.export("android")
+    assert error.value.code == "bad_target"
+
+
+def test_the_temporary_preset_is_removed_even_when_the_export_fails(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _fake_install(tmp_path, settings, ["linux_release.x86_64"])
+    presets = fake.project / exporting.PRESETS_FILE
+    assert not presets.exists(), "the reference project keeps no presets file in git"
+    seen: dict[str, Any] = {}
+
+    def failing_run(command: list[str], **_: Any) -> Any:
+        seen["preset"] = presets.read_text()
+        seen["command"] = command
+        raise AaaError("timeout", "stopped")
+
+    monkeypatch.setattr(process, "run", failing_run)
+    exporter = Exporter(fake, _FakeGodot("4.7.2.stable.mono"))  # type: ignore[arg-type]
+    with pytest.raises(AaaError):
+        exporter.export("linux")
+    assert not presets.exists()
+    assert preset_names(seen["preset"]) == ["Linux"]
+    assert "--export-release" in seen["command"] and "Linux" in seen["command"]
+
+
+def test_a_projects_own_presets_file_is_never_edited(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _fake_install(tmp_path, settings, ["linux_release.x86_64"])
+    presets = fake.project / exporting.PRESETS_FILE
+    original = '[preset.0]\nname="Steam Linux"\nplatform="Linux"\n'
+    presets.write_text(original)
+    try:
+        exporter = Exporter(fake, _FakeGodot("4.7.2.stable.mono"))  # type: ignore[arg-type]
+        with pytest.raises(AaaError) as error:
+            exporter.export("linux")
+        assert error.value.code == "no_preset"
+        assert error.value.details["presets"] == ["Steam Linux"]
+        assert presets.read_text() == original
+    finally:
+        presets.unlink()
+
+
+@pytest.mark.godot
+@pytest.mark.templates
+@pytest.mark.parametrize(("mode", "kind"), [("release", "plain"), ("debug", "harness")])
+def test_a_linux_export_runs(mode: str, kind: str) -> None:
+    report = Platform().export("linux", mode)
+    assert report["ok"], report
+    assert {"game.x86_64", "game.pck"} <= set(report["files"])
+    assert report["temporary_preset"] is True
+    assert report["smoke"]["status"] == "pass" and report["smoke"]["kind"] == kind
+    if kind == "harness":
+        assert any(line.startswith("SMOKE OK") for line in report["smoke"]["lines"])
