@@ -54,6 +54,16 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
 - **Approved baselines in version control with review**: the compare works, the baseline store and review
   step do not exist yet (P1).
 
+## From the PR 1 re-check (2026-12-19)
+
+- **open, P1** The readiness watchdog waits 240 s by default before calling a run `not_ready` (the tests use
+  30 s). Make it adapt: short once a machine's first-load time is known, long only for the first run after an
+  import.
+- **open, P1** `needs_import()` walks the whole project on every Godot call. Fine for the pool slice, too slow
+  for CONA's tree: keep a per-directory mtime index or rely on Godot's own `.import` files.
+- **open, P1** Writes are allowed anywhere under `aaa/` (so kit exports can land in `aaa/game/` and `.blend`
+  sources in `aaa/blender/`). Narrow to the project, the artifacts directory and the asset source folders.
+
 ## Afterlight capabilities to add (from the post, not in the original handoff)
 
 1. Runtime flashlight one-bounce GI (lit patches become small lights near the beam) and a sky-only vs baked
