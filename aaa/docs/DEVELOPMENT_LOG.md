@@ -47,7 +47,7 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - `--aaa-spot=x,y,z,yaw[,pitch]` (CLI `--spot`, MCP `spot`) starts the player at a place; the `spot` op reads or
   moves it. Python checks the spot before Godot starts (`bad_spot`, exit 2).
 - `report` writes reports/<name>/report.json (+ frame.png when rendered) with the note, spot, run, state, log and
-  `aaa playtest --scene ... --spot=...` to reopen the game there. The player settles under gravity between
+  `aaa playtest [--scene ...] --spot=...` to reopen the game there (--scene only for a scene other than the main one). The player settles under gravity between
   requests, so a report's height can differ from the spot asked for by a few mm (the test allows 5 cm).
 - `capture_at` renders from any pose with a temporary copy of the game camera, then restores the camera.
 - Seam test (`aaa seams`, MCP `seam_test`): for each `aaa_seam` marker, frames 10 um before and after, facing

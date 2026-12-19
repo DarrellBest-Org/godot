@@ -262,7 +262,7 @@ func file_report(note: String, name: String) -> Dictionary:
 	var spot := describe_spot()
 	var report := {
 		"note": note, "spot": spot, "run": describe_run(), "state": collect_state(), "log": _log.snapshot(),
-		"reproduce": "aaa playtest --scene %s --spot=%s" % [describe_run()["scene"], spot],
+		"reproduce": "aaa playtest%s --spot=%s" % [_scene_flag(), spot],
 	}
 	if can_capture():
 		var shot: Dictionary = await capture(folder + "/frame.png")
@@ -270,6 +270,15 @@ func file_report(note: String, name: String) -> Dictionary:
 	write_json(folder + "/report.json", report)
 	report["path"] = safe_path(folder + "/report.json")
 	return report
+
+
+## " --scene res://..." when the running scene is not the project's main scene, else "".
+func _scene_flag() -> String:
+	var scene := get_tree().current_scene
+	var main: String = ProjectSettings.get_setting("application/run/main_scene", "")
+	if scene == null or scene.scene_file_path.is_empty() or ResourceUID.ensure_path(main) == scene.scene_file_path:
+		return ""
+	return " --scene %s" % scene.scene_file_path
 
 
 ## Renders a frame from an arbitrary camera pose (a temporary camera with the current camera's settings),

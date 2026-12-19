@@ -174,7 +174,7 @@ def test_a_run_starts_at_a_spot_and_a_report_reopens_it(settings: Settings) -> N
         # The player settles under gravity between requests, so only the height may differ.
         spot_parts = written["spot"].split(",")
         assert spot_parts[::2] == moved.split(",")[::2] and abs(float(spot_parts[1]) - 0.1) < 0.05
-        assert written["reproduce"] == f"aaa playtest --scene res://slices/pool/pool.tscn --spot={written['spot']}"
+        assert written["reproduce"] == f"aaa playtest --spot={written['spot']}"  # the main scene needs no --scene
         assert "frame" not in written  # headless: no frame to keep
     finally:
         platform.runs.stop(run_id)
