@@ -182,6 +182,39 @@ async def playtest(
 
 
 @server.tool()
+async def baseline_check(
+    run_id: str | None = None,
+    threshold: float = 0.97,
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    scene: str | None = None,
+) -> dict[str, Any]:
+    """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
+    its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new. Look at the
+    side-by-sides with view_image before approving anything."""
+    return await _call(
+        lambda: platform().baseline_check(
+            run_id, threshold=threshold, quality=quality, resolution=(width, height), scene=scene
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def baseline_approve(run_id: str, views: list[str] | None = None, note: str = "") -> dict[str, Any]:
+    """Makes a finished run's shots (all, or `views`) the approved baselines. Only after looking at them; say
+    what was checked in `note`. Refuses a run that logged errors."""
+    return await _call(lambda: platform().baseline_approve(run_id, views, note), _project_lock)
+
+
+@server.tool()
+async def baseline_list() -> dict[str, Any]:
+    """The approved baselines: scene, profile, view, the run and revision they came from, the note."""
+    return await _call(lambda: platform().baseline_list())
+
+
+@server.tool()
 async def compare_images(
     reference: str,
     candidate: str,

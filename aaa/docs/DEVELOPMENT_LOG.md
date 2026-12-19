@@ -68,3 +68,10 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - First try left a 15 cm gap between the corridor and hall zones (the wall's thickness in the doorway): the
   listener was briefly in no zone. The corridor box now reaches the wall's middle.
 - Not checked: how it sounds. The cloud has no audio device (dummy driver); listening is owed on Thor.
+
+### Milestone 2, cloud part: approved baselines (2026-12-19)
+- `aaa baseline check/approve/list` and MCP `baseline_*`, stored in `<project>/baselines/` (with `.gdignore`).
+- First version used the compare's verdict, which sent a frame with a big new bright patch to "review" (its
+  edges no longer matched). Baseline views have recorded camera poses, so the pose now decides "same view".
+- Pool at 320x180 on llvmpipe: the first check reports all six views new, approving that run makes the next
+  run pass. No baselines committed (llvmpipe frames are useless on Thor).

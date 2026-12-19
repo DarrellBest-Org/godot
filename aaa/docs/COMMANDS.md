@@ -22,6 +22,9 @@ review), 2 usage error or missing tool.
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
+| `aaa baseline check [--run ID] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes |
+| `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
+| `aaa baseline list` | The approved frames and where they came from |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 
@@ -29,7 +32,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 25 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 28 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -46,6 +49,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `scene_edit` | yes | save_as into a new folder, reopen and read back |
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
 | `playtest` | yes | `scene` runs a scene other than the main one |
+| `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `compare_images` | yes | |
 | `view_image` | yes | |
 | `run_start`, `run_stop` | yes | start takes `scene` and `spot`; stop ends within 20 s and verifies no process is left |
@@ -140,3 +144,12 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 - **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
   saturation, warmth, fine detail and edge density, ranked by gap, each with what to change. Built for
   comparing CONA map spots against street-level photos.
+
+## Approved baselines
+
+`<project>/baselines/<scene>/<profile>/<view>.png` and `.json` (run, revision, engine, time, note, camera). The
+profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
+compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
+camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes. Look
+at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
+

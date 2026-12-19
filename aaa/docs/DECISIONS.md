@@ -48,3 +48,10 @@ shape can be added when a level needs one.
 ## 2026-12-19: sounds for the sample slice live in the public fork
 The pool's sounds come from the owner's own packs; every file is CC0 (sources in `game/audio/CREDITS.md`), so
 committing them to the public fork is allowed. Only the files used are copied (1.2 MB), never whole packs.
+
+## 2026-12-19: baselines keyed by hardware profile, judged by camera pose
+Software and GPU renderers, and each quality preset and size, draw different frames, so baselines are stored
+per profile and never compared across them. A baseline view's camera pose is recorded at approval; when it
+still matches, the SSIM verdict stands even for a large change (a lamp that went out is a failure, not a
+"different viewpoint"), and when it moved the view goes to review. The generic compare's edge check is for
+reference photos, where the pose is unknown.

@@ -12,6 +12,8 @@ Examples::
     aaa playtest --route --perf 20 --smoke 10
     aaa playtest --scene res://slices/pool/pool.tscn --spot=-11.2,0.05,-1,-90
     aaa seams --resolution 1280x720
+    aaa baseline check            # new shots-only run vs the approved frames
+    aaa baseline approve RUN_ID --note "looked at all six"
     aaa session requests.json
     aaa compare before.png after.png --mode pixel --threshold 0.95
 """
@@ -39,6 +41,8 @@ USAGE_CODES = {
     "bad_spot",
     "bad_epsilon",
     "no_seam",
+    "bad_run",
+    "no_run",
     "bad_texel_scale",
     "bad_request",
     "no_display",
@@ -134,6 +138,20 @@ def build_parser() -> argparse.ArgumentParser:
     seams.add_argument("--epsilon", type=float, default=1e-5, help="metres either side of the threshold")
     seams.add_argument("--threshold", type=float, default=0.98, help="lowest passing SSIM")
 
+    baseline = commands.add_parser("baseline", help="approved frames: check a run against them, approve, list")
+    baseline_commands = baseline.add_subparsers(dest="baseline_command", required=True)
+    check = baseline_commands.add_parser("check", help="compare shots with the approved baselines")
+    check.add_argument("--run", help="a finished run id (default: start a shots-only run)")
+    check.add_argument("--threshold", type=float, default=0.97, help="lowest passing SSIM")
+    check.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    check.add_argument("--quality", default="medium")
+    check.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    approve = baseline_commands.add_parser("approve", help="make a run's shots the baselines (after looking)")
+    approve.add_argument("run")
+    approve.add_argument("--view", action="append", help="only this view (repeatable)")
+    approve.add_argument("--note", default="", help="what was checked")
+    baseline_commands.add_parser("list", help="the approved baselines")
+
     diff = commands.add_parser("compare", help="compare a render with a reference image")
     diff.add_argument("reference")
     diff.add_argument("candidate")
@@ -190,6 +208,18 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             root_type=args.root_type,
             save_as=args.save_as,
         )
+    if args.command == "baseline":
+        if args.baseline_command == "check":
+            return platform.baseline_check(
+                args.run,
+                threshold=args.threshold,
+                quality=args.quality,
+                resolution=args.resolution,
+                scene=args.scene,
+            )
+        if args.baseline_command == "approve":
+            return platform.baseline_approve(args.run, args.view, args.note)
+        return platform.baseline_list()
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)

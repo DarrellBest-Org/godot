@@ -51,8 +51,9 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
   tests (P1).
 - **Screen recording of motion**: shots are stills. Add timed frame sequences and an encoded clip (P1).
 - **Camera search for an unknown reference pose**: only manual camera matching plus shift alignment (P1).
-- **Approved baselines in version control with review**: the compare works, the baseline store and review
-  step do not exist yet (P1).
+- **Approved baselines in version control with review**: done 2026-12-19 (`aaa baseline check/approve/list`).
+  Still owed: approve the pool's baselines on Thor's GPU at 1280x720 and commit them (cloud llvmpipe frames
+  were not committed: they only match other llvmpipe runs).
 
 ## From the PR 1 re-check (2026-12-19)
 
@@ -106,8 +107,9 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 7. **Simulation and gameplay**: P0 interaction (done: breaker), input remapping, saveable state, test harness
    (done). P1 physics benchmarks, navigation, AI perception and debug views. P2 destruction, fluids, vehicles,
    multiplayer as its own workstream.
-8. **Audio**: P0 spatial ambience, footsteps, room transitions, levels. P1 occlusion, reverb zones, loudness
-   checks. P2 acoustic simulation.
+8. **Audio**: P0 done in the cloud 2026-12-19 (`addons/aaa_audio`: footsteps from movement, box zones with room
+   tone and reverb, buses, event log); owed: listening on Thor and setting levels by ear. P1 occlusion, loudness
+   checks (LUFS of a captured mix), one-shot scatter (drips, creaks). P2 acoustic simulation.
 9. **Cinematics and UI**: P1 camera paths, timelines, subtitles, themes, controller navigation, localisation,
    accessibility. P2 offline high-resolution capture.
 10. **Editor tooling**: P0 scene assembly (done: builder scripts and scene ops), asset validation, lighting
@@ -124,7 +126,8 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 ## Milestones (handoff)
 
 1. Foundation: done except the Codex check and Thor numbers.
-2. Visual slice: partial (bake quality, audio, reference review owed).
+2. Visual slice: cloud parts done 2026-12-19 (spots and reports, seam test, audio P0, baselines). Owed on
+   Thor: MEDIUM bake, frame times, GPU baselines, listening.
 3. Production toolkit: started (addons are game-agnostic; extract into a reusable addon pack).
 4. World expansion: open (driven by CONA).
 5. Engine research: open (first candidate: script-bound lightmap bake).

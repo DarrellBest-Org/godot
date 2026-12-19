@@ -254,3 +254,15 @@ def test_no_footsteps_against_a_wall_and_a_fall_lands(settings: Settings) -> Non
         assert [e["kind"] for e in landed][:1] == ["land"] and landed[0]["speed"] > 6
     finally:
         platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_baselines_approved_from_one_run_pass_the_next(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    platform.baselines.root = tmp_path / "baselines"
+    first = platform.baseline_check(resolution=(320, 180))
+    assert first["status"] == "review" and {v["status"] for v in first["views"]} == {"new"}
+    assert len(platform.baseline_approve(first["run_id"], note="looked at all six")["approved"]) == 6
+    second = platform.baseline_check(resolution=(320, 180))
+    assert second["status"] == "pass", [(v["view"], v.get("ssim")) for v in second["views"]]

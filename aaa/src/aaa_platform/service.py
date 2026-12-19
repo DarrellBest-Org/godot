@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from aaa_platform import compare as image_compare
+from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
+from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
@@ -25,6 +27,7 @@ class Platform:
         self.godot = Godot(self.settings)
         self.blender = Blender(self.settings)
         self.runs = RunManager(self.settings)
+        self.baselines = BaselineStore(self.settings)
 
     # --- environment ----------------------------------------------------------------------------------------
 
@@ -178,6 +181,29 @@ class Platform:
             align=align,
             threshold=threshold,
         )
+
+    # --- approved baselines ---------------------------------------------------------------------------------
+
+    def baseline_check(
+        self,
+        run_id: str | None = None,
+        *,
+        threshold: float = BASELINE_THRESHOLD,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+    ) -> dict[str, Any]:
+        """Checks a finished run's shots (or a new shots-only run) against the approved baselines."""
+        if run_id is None:
+            report = self.playtest(shots=True, route=None, quality=quality, resolution=resolution, scene=scene)
+            run_id = str(report["run"]["run_id"])
+        return self.baselines.check(run_id, threshold)
+
+    def baseline_approve(self, run_id: str, views: list[str] | None = None, note: str = "") -> dict[str, Any]:
+        return self.baselines.approve(run_id, views, note)
+
+    def baseline_list(self) -> dict[str, Any]:
+        return self.baselines.entries()
 
     # --- seam test ------------------------------------------------------------------------------------------
 
