@@ -83,3 +83,8 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - `engine/build.sh` / `install.sh` and `.github/workflows/aaa_engine.yml`: the .NET editor and templates from a
   pinned ref (4.7.2-stable) for Linux, Windows, macOS. The fork's Actions are off (no check runs on any commit),
   so CI is untested until the owner enables them.
+- Cloud proof of `engine/build.sh` (Linux, editor only, no LTO, 4 cores): 2,905 compile units, about 35 min,
+  163 MB editor (production builds carry no symbols, so `strip` gains nothing). The editor reports
+  `4.7.2.stable.mono.custom_build.ed1daf0bf`; a C# test project builds (`--build-solutions`) and runs on it;
+  the platform's 64 tests pass with `AAA_GODOT` pointing at it (12.3 min). This run had no AccessKit SDK (the
+  script now installs it). Windows and macOS are untested until Actions runs.

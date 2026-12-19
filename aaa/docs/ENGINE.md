@@ -39,4 +39,4 @@ aaa/engine/install.sh ~/engine-out/godot-4.7.2-stable-linuxbsd-dotnet   # or the
 `~/tools/godot-aaa/` and points `~/tools/godot-aaa/godot` at it. Use that path as `AAA_GODOT` for the platform
 tools and as `GODOT` for CONA's scripts. A stock Godot stays untouched.
 
-Timing on the cloud container (4 cores, no LTO): see DEVELOPMENT_LOG.md.
+On the cloud container (4 cores, no LTO) the Linux editor takes about 35 minutes; templates add two more builds.
