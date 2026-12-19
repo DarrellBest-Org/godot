@@ -137,7 +137,7 @@ def build_parser() -> argparse.ArgumentParser:
     seams.add_argument("--scene", help="res:// scene to run instead of the main scene")
     seams.add_argument("--resolution", type=_resolution, default=(1280, 720))
     seams.add_argument("--quality", default="medium")
-    seams.add_argument("--epsilon", type=float, default=1e-5, help="metres either side of the threshold")
+    seams.add_argument("--epsilon", type=float, default=1e-5, help="meters either side of the threshold")
     seams.add_argument("--threshold", type=float, default=0.98, help="lowest passing SSIM")
 
     survey = commands.add_parser("survey", help="render each spot of a manifest and compare with its real photo")

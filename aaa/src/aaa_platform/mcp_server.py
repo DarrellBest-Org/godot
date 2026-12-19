@@ -378,7 +378,7 @@ async def seam_test(
     run_id: str, seam: str | None = None, epsilon: float = 1e-5, threshold: float = 0.98
 ) -> dict[str, Any]:
     """Crosses each threshold the scene marks (group aaa_seam; or only `seam`) both ways in a rendered live run:
-    frames epsilon metres before and after must match (SSIM >= threshold). A failing crossing names its frames,
+    frames epsilon meters before and after must match (SSIM >= threshold). A failing crossing names its frames,
     side-by-side and heat map; look at them with view_image."""
     return await _call(
         lambda: platform().seam_test(run_id, seam, epsilon=epsilon, threshold=threshold), _run_lock(run_id)

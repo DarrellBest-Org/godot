@@ -3,7 +3,7 @@
 Every file here is CC0 1.0 (public domain). Cut, cleaned and level-matched in the owner's sound packs
 (DarrellBest-Org/footsteps-movement-sfx and deep-sea-horror-sfx); the original recordings are listed below.
 
-| File | Pack | Source | Author | Licence |
+| File | Pack | Source | Author | License |
 |---|---|---|---|---|
 | `ambience/hull_resonance_wind_loop.ogg` | deep-sea-horror-sfx | [Wind turbine, contact #2](https://bigsoundbank.com/wind-turbine-contact-2-s3225.html) | Joseph SARDIN & Axeline T. | CC0 1.0 |
 | `ambience/ventilation_shaft_loop.ogg` | deep-sea-horror-sfx | [Ventilation #5](https://bigsoundbank.com/ventilation-5-s3598.html) | Joseph SARDIN & Axeline T. | CC0 1.0 |

@@ -221,7 +221,7 @@ func player() -> Node3D:
 	return get_tree().get_first_node_in_group(&"aaa_player") as Node3D
 
 
-## Where the player stands and looks, as the text `--aaa-spot=` takes: "x,y,z,yaw,pitch" (metres, degrees).
+## Where the player stands and looks, as the text `--aaa-spot=` takes: "x,y,z,yaw,pitch" (meters, degrees).
 ## A bug report carries it so whoever reads the report can open the game at that exact place.
 func describe_spot() -> String:
 	var body := player()

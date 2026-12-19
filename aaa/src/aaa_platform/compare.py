@@ -249,11 +249,11 @@ def _worst_tiles(ssim_map: FloatImage, mask: NDArray[np.bool_], count: int = 5) 
 
 
 def _heatmap(ref: FloatImage, error: FloatImage, path: Path) -> None:
-    """The reference in grey with the error laid over it in red: bright red is where they differ most."""
-    grey = luminance(ref)[..., None] * 0.5
+    """The reference in gray with the error laid over it in red: bright red is where they differ most."""
+    gray = luminance(ref)[..., None] * 0.5
     strength = np.clip(error / max(float(np.max(error)), 1e-6), 0.0, 1.0)[..., None]
     red = np.concatenate([np.ones_like(strength), np.zeros_like(strength), np.zeros_like(strength)], axis=2)
-    picture = np.clip(grey * (1 - strength) + red * strength, 0.0, 1.0)
+    picture = np.clip(gray * (1 - strength) + red * strength, 0.0, 1.0)
     Image.fromarray((picture * 255).astype(np.uint8)).save(path)
 
 

@@ -238,11 +238,11 @@ class Platform:
         threshold: float = SEAM_THRESHOLD,
     ) -> dict[str, Any]:
         """Crosses each threshold marked in the scene (group aaa_seam, or only ``seam``) in both directions:
-        a frame ``epsilon`` metres before it and one ``epsilon`` after, which should look the same. A popped
+        a frame ``epsilon`` meters before it and one ``epsilon`` after, which should look the same. A popped
         light, a culling or streaming switch, a portal or a gap in the geometry shows as a pair that differs.
         Needs a rendered live run. Fails a pair whose SSIM is below ``threshold``."""
         if not 0 < epsilon <= 0.01:
-            raise AaaError("bad_epsilon", "epsilon is the half-gap in metres: above 0 and at most 0.01.")
+            raise AaaError("bad_epsilon", "epsilon is the half-gap in meters: above 0 and at most 0.01.")
         marked = self.runs.request(run_id, {"op": "seams"})["seams"]
         chosen = [m for m in marked if seam is None or m["name"] == seam]
         if not chosen:

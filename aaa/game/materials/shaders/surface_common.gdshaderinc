@@ -61,7 +61,7 @@ float fbm3(vec3 p, int octaves) {
 	return sum;
 }
 
-// World position projected onto the plane the surface faces most: metres in, metres out.
+// World position projected onto the plane the surface faces most: meters in, meters out.
 vec2 box_project(vec3 world_pos, vec3 world_normal) {
 	vec3 a = abs(world_normal);
 	if (a.y >= a.x && a.y >= a.z) {
@@ -73,7 +73,7 @@ vec2 box_project(vec3 world_pos, vec3 world_normal) {
 	return world_pos.xy;
 }
 
-// Perturbs a view-space normal by the screen-space gradient of a height in metres (Mikkelsen's bump mapping).
+// Perturbs a view-space normal by the screen-space gradient of a height in meters (Mikkelsen's bump mapping).
 vec3 bump_normal(vec3 view_pos, vec3 view_normal, float height) {
 	vec3 dpdx = dFdx(view_pos);
 	vec3 dpdy = dFdy(view_pos);

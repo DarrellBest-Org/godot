@@ -20,7 +20,7 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
   coordinates and heading, fetch a street-level photo of the same place, compare side by side with
   `aaa compare --mode look`, and rank what to work on next by the gaps that repeat across many spots
   (fixes must improve the whole map, not one corner). Needs: a geo-to-game camera mapping from CONA's
-  world bake, a photo source whose licence allows it (Mapillary is already in CONA's sources list), and a
+  world bake, a photo source whose license allows it (Mapillary is already in CONA's sources list), and a
   batch command that writes one report per spot plus a summary.
   Platform side done 2026-12-19 (`aaa survey`, MCP `survey`); CONA's spot picker and photo fetch still open.
 
@@ -77,7 +77,7 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2).
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1).
 6. Ambience with per-room echo and footsteps timed to real post-collision movement: done 2026-12-19
-   (`addons/aaa_audio`, recorded CC0 room tone rather than synthesised). Camera bob from the same movement: done 2026-12-19 (`player.gd`, `bob_enabled` to turn it off).
+   (`addons/aaa_audio`, recorded CC0 room tone rather than synthesized). Camera bob from the same movement: done 2026-12-19 (`player.gd`, `bob_enabled` to turn it off).
 7. Seam test: done 2026-12-19 (`aaa seams`, MCP `seam_test`, `aaa_seam` markers).
 8. Bug reports carrying position and facing, and a launch argument that opens that spot: done 2026-12-19
    (`report` op, MCP `run_report`, `--spot`). CONA's F9 reports can adopt the same spot format.
@@ -103,7 +103,7 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
    memory budgets, world tools, seeded placement, traversal and teleport tests. P2 distant terrain, origin
    rebasing, double precision (CONA's 1:1 Los Angeles needs these).
 5. **Blender production**: P0 done for one kit. P1 UV checks, texture baking, LODs, collision, import presets,
-   preview sheets, licence and provenance tracking. P2 rigging, retargeting, batch validation.
+   preview sheets, license and provenance tracking. P2 rigging, retargeting, batch validation.
 6. **Animation and characters**: P0 player controller (done, with collision and route tests). P1 state
    machines, blend spaces, root motion, IK, foot sliding tests. P2 motion matching, faces, cloth, hair, crowds.
 7. **Simulation and gameplay**: P0 interaction (done: breaker), input remapping, saveable state, test harness
@@ -112,7 +112,7 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 8. **Audio**: P0 done in the cloud 2026-12-19 (`addons/aaa_audio`: footsteps from movement, box zones with room
    tone and reverb, buses, event log); owed: listening on Thor and setting levels by ear. P1 occlusion, loudness
    checks (LUFS of a captured mix), one-shot scatter (drips, creaks). P2 acoustic simulation.
-9. **Cinematics and UI**: P1 camera paths, timelines, subtitles, themes, controller navigation, localisation,
+9. **Cinematics and UI**: P1 camera paths, timelines, subtitles, themes, controller navigation, localization,
    accessibility. P2 offline high-resolution capture.
 10. **Editor tooling**: P0 scene assembly (done: builder scripts and scene ops), asset validation, lighting
     presets, screenshots (done), performance overlay. P1 asset catalog, templates, bulk import, reviewable scene

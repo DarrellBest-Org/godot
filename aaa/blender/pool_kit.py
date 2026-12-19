@@ -5,8 +5,8 @@ Runs inside Blender or with the ``bpy`` Python module, the same way:
     blender -b -P blender/pool_kit.py -- --out game/kit/pool --blend blender/pool_kit.blend
     python blender/pool_kit.py --out game/kit/pool --blend blender/pool_kit.blend
 
-Conventions (docs/ASSET_CONVENTIONS.md): metres, Blender Z up (exported Y up), modules on a 2 m grid with the
-origin on the floor at the centre of the module's footprint, UV0 at 1 UV unit per metre, material slots named
+Conventions (docs/ASSET_CONVENTIONS.md): meters, Blender Z up (exported Y up), modules on a 2 m grid with the
+origin on the floor at the center of the module's footprint, UV0 at 1 UV unit per meter, material slots named
 after the Godot material that the import script assigns (``game/materials/<slot>.tres``), and collision as
 ``-convcolonly`` boxes that Godot turns into static bodies. The output is a pure function of ``--seed``.
 """
@@ -27,7 +27,7 @@ from mathutils import Matrix, Vector
 
 Vec3 = tuple[float, float, float]
 
-#: Preview colours for the Blender materials. Godot replaces every slot by name at import.
+#: Preview colors for the Blender materials. Godot replaces every slot by name at import.
 MATERIALS: dict[str, tuple[float, float, float, float]] = {
     "tile_floor": (0.62, 0.66, 0.62, 1.0),
     "tile_wall": (0.70, 0.78, 0.76, 1.0),
@@ -77,11 +77,11 @@ class Module:
         part = bmesh.new()
         bmesh.ops.create_cube(part, size=1.0)
         size = Vector(hi) - Vector(lo)
-        centre = (Vector(hi) + Vector(lo)) / 2
+        center = (Vector(hi) + Vector(lo)) / 2
         bmesh.ops.scale(part, vec=size, verts=part.verts)
         if bevel > 0.0:
             bmesh.ops.bevel(part, geom=part.edges[:], offset=bevel, segments=1, affect="EDGES")
-        bmesh.ops.translate(part, vec=centre, verts=part.verts)
+        bmesh.ops.translate(part, vec=center, verts=part.verts)
         if transform is not None:
             bmesh.ops.transform(part, matrix=transform, verts=part.verts)
         self._merge(part, material)
@@ -112,7 +112,7 @@ class Module:
 
 
 def project_uvs(bm: bmesh.types.BMesh) -> None:
-    """Box-projects UV0 in metres, so tiling shaders and texel densities agree across modules."""
+    """Box-projects UV0 in meters, so tiling shaders and texel densities agree across modules."""
     layer = bm.loops.layers.uv.verify()
     for face in bm.faces:
         n = face.normal
@@ -422,7 +422,7 @@ def material(name: str) -> bpy.types.Material:
     return mat
 
 
-def realise(module: Module, collection: bpy.types.Collection) -> list[bpy.types.Object]:
+def realize(module: Module, collection: bpy.types.Collection) -> list[bpy.types.Object]:
     """Turns a module into Blender objects: the mesh plus one ``-convcolonly`` box per collider."""
     bmesh.ops.remove_doubles(module.bm, verts=module.bm.verts[:], dist=1e-5)
     # Triangulate here with fixed methods: the glTF exporter's own n-gon fill is not stable between runs,
@@ -512,7 +512,7 @@ def main(argv: list[str]) -> int:
         name = module.name
         collection = bpy.data.collections.new(name)
         scene.collection.children.link(collection)
-        objects = realise(module, collection)
+        objects = realize(module, collection)
         export_glb(objects, args.out / f"{name}.glb")
         for obj in objects:  # lay the kit out in rows in the .blend; the exports stay at the origin
             obj.location = ((index % 6) * 4.0, (index // 6) * 14.0, 0.0)

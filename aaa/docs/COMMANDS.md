@@ -159,7 +159,6 @@ at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifac
 
 A manifest lists spots: `{"spots": [{"id": "s01", "reference": "photos/s01.jpg", "camera": {"position": [x, y, z],
 "rotation_degrees": [pitch, yaw, 0], "fov": 60}}]}` (reference paths relative to the manifest). The game makes
-it from its own real-world mapping (CONA: OSM coordinates to game metres, street photos from its sources). Each
+it from its own real-world mapping (CONA: OSM coordinates to game meters, street photos from its sources). Each
 spot gets a render, a side-by-side and look gaps; `map_wide` lists metrics that half the spots or more miss the
 same way, with advice: the fixes that improve the whole map.
-

@@ -1,5 +1,5 @@
 extends RefCounted
-## Records frame times over a window and summarises them: frame interval (what the player feels), and the
+## Records frame times over a window and summarizes them: frame interval (what the player feels), and the
 ## renderer's own CPU and GPU time for the main viewport. Raw samples are kept for the report.
 
 var frame_ms: PackedFloat32Array = []

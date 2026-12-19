@@ -117,14 +117,14 @@ class ReadyClock:
 
 
 def spot_arg(spot: str) -> str:
-    """The --aaa-spot argument for a spot "x,y,z,yaw[,pitch]" (metres, degrees), checked before Godot starts."""
+    """The --aaa-spot argument for a spot "x,y,z,yaw[,pitch]" (meters, degrees), checked before Godot starts."""
     parts = [part.strip() for part in spot.split(",")]
     try:
         values = [float(part) for part in parts]
     except ValueError:
         values = []
     if len(parts) not in (4, 5) or len(values) != len(parts) or not all(math.isfinite(v) for v in values):
-        raise AaaError("bad_spot", f"A spot is x,y,z,yaw[,pitch] in metres and degrees, not {spot!r}.")
+        raise AaaError("bad_spot", f"A spot is x,y,z,yaw[,pitch] in meters and degrees, not {spot!r}.")
     return "--aaa-spot=" + ",".join(parts)
 
 
