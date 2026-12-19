@@ -375,7 +375,7 @@ class RunManager:
                 connection.settimeout(timeout)
                 connection.sendall((json.dumps(payload) + "\n").encode())
                 buffer = b""
-                while not buffer.endswith(b"\n"):
+                while b"\n" not in buffer:
                     chunk = connection.recv(65536)
                     if not chunk:
                         break
@@ -398,7 +398,7 @@ class RunManager:
                 alive=run.alive,
                 log=str(run.artifacts / "godot.log"),
             )
-        reply: dict[str, Any] = json.loads(buffer.decode())
+        reply: dict[str, Any] = json.loads(buffer.decode().split("\n", 1)[0])
         if reply.get("id") not in (payload["id"], None):
             raise AaaError(
                 "stale_reply", f"Run {run_id} answered request {reply.get('id')}, not {payload['id']}.", run_id=run_id

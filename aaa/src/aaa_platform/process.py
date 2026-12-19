@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
@@ -76,31 +77,45 @@ def run(
 
 
 def kill_group(process: subprocess.Popen[str], grace: float = 3.0) -> None:
-    """Stops a process started with ``start_new_session=True`` and everything it spawned."""
-    if process.poll() is not None:
-        return
-    try:
-        group = os.getpgid(process.pid)
-    except ProcessLookupError:
-        return
+    """Stops a process started with ``start_new_session=True`` and everything it spawned, also when the
+    leader has already exited and left children behind (xvfb-run leaves Xvfb)."""
+    group = process.pid  # the leader of a new session is its own process group
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(group, sig)
-        except ProcessLookupError:
-            return
-        try:
+        except (ProcessLookupError, PermissionError):
+            break
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline and group_alive(group):
+            time.sleep(0.05)
+        if not group_alive(group):
+            break
+    if process.poll() is None:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=grace)
-            return
-        except subprocess.TimeoutExpired:
-            continue
 
 
 def group_alive(pgid: int) -> bool:
-    try:
-        os.killpg(pgid, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
+    """True while a live (not zombie) process is in the group. Zombies count as gone: in a container whose
+    init does not reap, an orphan can stay a zombie forever although it no longer runs."""
+    proc = Path("/proc")
+    if not proc.is_dir():  # not Linux: ask the kernel, zombies and all
+        try:
+            os.killpg(pgid, 0)
+        except (ProcessLookupError, PermissionError):
+            return False
+        return True
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        state, process_group = fields[0], int(fields[2])
+        if process_group == pgid and state not in ("Z", "X"):
+            return True
+    return False
 
 
 def tail(text: str, lines: int = 25) -> str:

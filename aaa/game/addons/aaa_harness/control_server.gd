@@ -64,6 +64,8 @@ func _handle(line: String) -> void:
 	var id: Variant = request.get("id")
 	var result: Dictionary = await _dispatch(request)
 	_busy = false
+	if result.has("replied"):
+		return
 	if result.has("error"):
 		_reply(id, false, result["error"])
 	else:
@@ -159,10 +161,11 @@ func _dispatch(r: Dictionary) -> Dictionary:
 		"log":
 			return _harness.log_snapshot()
 		"quit":
+			# Answer before quitting: finish() ends the process, so nothing after it would be sent.
 			_reply(r.get("id"), true, {"quitting": true})
 			_harness.release_all()
 			_harness.finish()
-			return {"quitting": true}
+			return {"replied": true}
 	return {"error": _error("unknown_op", "ops: %s" % ", ".join(OPS))}
 
 
