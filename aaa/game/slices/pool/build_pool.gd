@@ -1,0 +1,410 @@
+extends SceneTree
+## Assembles the pool slice from the kit and saves it as `pool.tscn`:
+##
+##     godot --headless --path game --script res://slices/pool/build_pool.gd
+##
+## The room is data here, not hand-placed nodes, so a layout change is a reviewable diff and the scene can
+## always be rebuilt from the kit. The script keeps the scene's baked lightmap reference if one exists;
+## rebake after any change that moves geometry or light (tools: `aaa bake`).
+##
+## Space: X is the hall's length (24 m), Z its width (12 m, windows on +Z, the sun side), Y up. The deck is
+## Y = 0, the ceiling Y = 7, the basin 16 x 6 m and 1.8 m deep in the middle of the hall.
+
+const KIT := "res://kit/pool/pool_%s.glb"
+const OUT := "res://slices/pool/pool.tscn"
+const SEED := 7
+const HALF_X := 12.0
+const HALF_Z := 6.0
+const WALL_OFFSET := 0.15
+const BASIN_X := 8.0
+const BASIN_Z := 3.0
+const DEPTH := 1.8
+const BROKEN_CEILING: Array[Vector2i] = [Vector2i(-3, -1), Vector2i(5, 1), Vector2i(7, -5)]
+
+var _root: Node3D
+var _rng := RandomNumberGenerator.new()
+var _kit: Dictionary[String, PackedScene] = {}
+
+
+func _initialize() -> void:
+	_rng.seed = SEED
+	_root = Node3D.new()
+	_root.name = "Pool"
+	_root.set_script(load("res://slices/pool/pool.gd"))
+	_build_shell()
+	_build_basin()
+	_build_props()
+	_build_lighting()
+	_build_gameplay()
+	var packed := PackedScene.new()
+	var error := packed.pack(_root)
+	if error == OK:
+		error = ResourceSaver.save(packed, OUT)
+	print("BUILD %s %s nodes=%d" % ["OK" if error == OK else "FAIL", OUT, _count(_root)])
+	_root.free()
+	quit(0 if error == OK else 1)
+
+
+# --- geometry ------------------------------------------------------------------------------------------
+
+func _build_shell() -> void:
+	var floors := _group("Floors")
+	var ceilings := _group("Ceilings")
+	for x in range(-11, 12, 2):
+		for z in range(-5, 6, 2):
+			if absf(x) > BASIN_X or absf(z) > BASIN_Z:
+				_place(floors, "floor_2x2", Vector3(x, 0, z))
+			var broken := BROKEN_CEILING.has(Vector2i(x, z))
+			_place(ceilings, "ceiling_2x2_broken" if broken else "ceiling_2x2", Vector3(x, 7, z))
+
+	var walls := _group("Walls")
+	for x in range(-11, 12, 2):
+		var edge := absi(x) == 11
+		_place(walls, "wall_solid_2x4" if edge else "wall_window_2x4", Vector3(x, 0, HALF_Z + WALL_OFFSET))
+		_place(walls, "wall_upper_2x3" if edge else "wall_upper_window_2x3", Vector3(x, 4, HALF_Z + WALL_OFFSET))
+		_place(walls, "wall_solid_2x4", Vector3(x, 0, -HALF_Z - WALL_OFFSET))
+		var north_window := absi(x) == 5 or absi(x) == 1
+		_place(walls, "wall_upper_window_2x3" if north_window else "wall_upper_2x3", Vector3(x, 4, -HALF_Z - WALL_OFFSET))
+		if not edge:
+			_glaze(Vector3(x, 0, HALF_Z + WALL_OFFSET), 0.0, 1.0, 0.55)
+			_glaze(Vector3(x, 4, HALF_Z + WALL_OFFSET), 0.0, 0.3, 0.6)
+		if north_window:
+			_glaze(Vector3(x, 4, -HALF_Z - WALL_OFFSET), 0.0, 0.3, 0.75)
+	for z in range(-5, 6, 2):
+		_place(walls, "wall_solid_2x4", Vector3(HALF_X + WALL_OFFSET, 0, z), 90)
+		_place(walls, "wall_upper_2x3", Vector3(HALF_X + WALL_OFFSET, 4, z), 90)
+		_place(walls, "wall_door_2x4" if z == -1 else "wall_solid_2x4", Vector3(-HALF_X - WALL_OFFSET, 0, z), 90)
+		_place(walls, "wall_upper_2x3", Vector3(-HALF_X - WALL_OFFSET, 4, z), 90)
+
+	# The entrance corridor: a dark 4 x 2 m stub behind the door, so the hall is first seen from shade.
+	var corridor := _group("Corridor")
+	for x: float in [-13.3, -15.3]:
+		_place(corridor, "floor_2x2", Vector3(x, 0, -1))
+		_place(corridor, "ceiling_2x2", Vector3(x, 4, -1))
+		_place(corridor, "wall_solid_2x4", Vector3(x, 0, -2 - WALL_OFFSET))
+		_place(corridor, "wall_solid_2x4", Vector3(x, 0, WALL_OFFSET))
+	_place(corridor, "wall_solid_2x4", Vector3(-16.3 - WALL_OFFSET, 0, -1), 90)
+
+	var structure := _group("Structure")
+	for x in range(-8, 9, 4):
+		_place(structure, "beam_12", Vector3(x, 7, 0))
+		_place(structure, "column", Vector3(x, 0, HALF_Z - 0.25))
+		_place(structure, "column", Vector3(x, 0, -HALF_Z + 0.25))
+
+
+func _build_basin() -> void:
+	var basin := _group("Basin")
+	for x in range(-7, 8, 2):
+		for z in range(-2, 3, 2):
+			_place(basin, "basin_floor_2x2", Vector3(x, -DEPTH, z))
+		_edge(basin, Vector3(x, 0, -BASIN_Z), 0, x == 3)
+		_edge(basin, Vector3(x, 0, BASIN_Z), 180, x == -5)
+	for z in range(-2, 3, 2):
+		_edge(basin, Vector3(-BASIN_X, 0, z), 90, false, z != -2)
+		_edge(basin, Vector3(BASIN_X, 0, z), -90, z == 2)
+	_place(basin, "steps_2", Vector3(-BASIN_X, 0, -2), 90)
+	_place(basin, "ladder", Vector3(4, 0, -BASIN_Z))
+	_place(basin, "ladder", Vector3(-3, 0, BASIN_Z), 180)
+
+	var water := MeshInstance3D.new()
+	water.name = "Water"
+	var sheet := PlaneMesh.new()
+	sheet.size = Vector2(BASIN_X * 2.0, BASIN_Z * 2.0)
+	sheet.material = load("res://materials/water.tres")
+	water.mesh = sheet
+	water.position = Vector3(0, -DEPTH + 0.1, 0)
+	water.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_add(basin, water)
+
+
+## One 2 m run of the basin's edge: the tiled wall below and the coping stone on the deck.
+func _edge(parent: Node3D, at: Vector3, yaw: float, broken: bool, coping: bool = true) -> void:
+	_place(parent, "basin_wall_2", at, yaw)
+	if coping:
+		_place(parent, "coping_2_broken" if broken else "coping_2", at, yaw)
+
+
+func _build_props() -> void:
+	var props := _group("Props")
+	_place(props, "bench_2", Vector3(-3, 0, -5.45))
+	_place(props, "bench_2", Vector3(3, 0, -5.45), 4)
+	_place(props, "bench_2", Vector3(11.3, 0, 2.5), 96)
+	for z in range(-2, 3, 2):
+		_place(props, "starting_block", Vector3(8.75, 0, z))
+	for z in range(-5, 6, 2):
+		_place(props, "pipe_run_2", Vector3(HALF_X - 0.012, 2.6, z), -90)
+	_place(props, "debris_a", Vector3(-3, -DEPTH, -1), 20)
+	_place(props, "debris_b", Vector3(5, -DEPTH, 1), 140)
+	_place(props, "debris_c", Vector3(7, 0, -5.2), 65)
+	_place(props, "debris_a", Vector3(-11.2, 0, 5.2), 250)
+	_place(props, "debris_b", Vector3(1.5, -DEPTH, -2.4), 300)
+
+
+## Fills a window module's four openings with whole, broken or missing panes, by seeded chance.
+func _glaze(wall_at: Vector3, yaw: float, sill: float, whole_chance: float) -> void:
+	var glazing := _root.get_node_or_null("Glazing") as Node3D
+	if glazing == null:
+		glazing = _group("Glazing")
+	for column: float in [-0.35, 0.35]:
+		for row: float in [0.6, 1.8]:
+			var roll := _rng.randf()
+			if roll > whole_chance + 0.25:
+				continue  # the pane is gone
+			var kind := "glass_pane_whole"
+			if roll > whole_chance:
+				kind = "glass_pane_broken_a" if _rng.randf() < 0.5 else "glass_pane_broken_b"
+			var pane := _place(glazing, kind, wall_at + Vector3(column, sill + row, 0), yaw)
+			if kind != "glass_pane_whole" and _rng.randf() < 0.5:
+				pane.rotation_degrees.y += 180.0
+
+
+# --- light ---------------------------------------------------------------------------------------------
+
+func _build_lighting() -> void:
+	var lighting := _group("Lighting")
+
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color(0.22, 0.34, 0.58)
+	sky_material.sky_horizon_color = Color(0.98, 0.66, 0.40)
+	sky_material.sky_curve = 0.09
+	sky_material.ground_bottom_color = Color(0.10, 0.09, 0.08)
+	sky_material.ground_horizon_color = Color(0.72, 0.50, 0.34)
+	sky_material.sun_angle_max = 12.0
+	sky_material.sun_curve = 0.08
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	environment.ambient_light_energy = 1.0
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
+	environment.tonemap_exposure = 1.0
+	environment.tonemap_white = 6.0
+	environment.ssao_enabled = true
+	environment.ssao_radius = 0.6
+	environment.ssao_intensity = 1.6
+	environment.ssil_enabled = true
+	environment.ssr_enabled = true
+	environment.ssr_max_steps = 48
+	environment.ssr_fade_in = 0.15
+	environment.ssr_fade_out = 2.0
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.35
+	environment.glow_bloom = 0.04
+	environment.glow_hdr_threshold = 1.2
+	environment.volumetric_fog_enabled = true
+	environment.volumetric_fog_density = 0.018
+	environment.volumetric_fog_albedo = Color(0.95, 0.90, 0.82)
+	environment.volumetric_fog_anisotropy = 0.55
+	environment.volumetric_fog_length = 40.0
+	environment.volumetric_fog_gi_inject = 0.4
+	environment.volumetric_fog_ambient_inject = 0.15
+	var world := WorldEnvironment.new()
+	world.name = "WorldEnvironment"
+	world.environment = environment
+	_add(lighting, world)
+
+	# Golden hour: the sun 14 degrees up, shining in through the +Z windows and along the hall.
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	var elevation := deg_to_rad(14.0)
+	var azimuth := deg_to_rad(28.0)
+	var to_sun := Vector3(-sin(azimuth) * cos(elevation), sin(elevation), cos(azimuth) * cos(elevation))
+	sun.transform = Transform3D(Basis.looking_at(-to_sun), to_sun * 40.0)
+	sun.light_color = Color(1.0, 0.76, 0.52)
+	sun.light_energy = 5.0
+	sun.light_indirect_energy = 1.0
+	sun.light_volumetric_fog_energy = 1.6
+	sun.light_angular_distance = 0.8
+	sun.light_bake_mode = Light3D.BAKE_DYNAMIC
+	sun.shadow_enabled = true
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.2
+	sun.shadow_blur = 1.2
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 45.0
+	_add(lighting, sun)
+
+	var lightmap := LightmapGI.new()
+	lightmap.name = "LightmapGI"
+	lightmap.quality = LightmapGI.BAKE_QUALITY_MEDIUM
+	lightmap.bounces = 4
+	lightmap.texel_scale = 1.0
+	lightmap.max_texture_size = 4096
+	lightmap.use_denoiser = true
+	lightmap.interior = false
+	lightmap.environment_mode = LightmapGI.ENVIRONMENT_MODE_SCENE
+	lightmap.generate_probes_subdiv = LightmapGI.GENERATE_PROBES_SUBDIV_8
+	if ResourceLoader.exists(OUT.get_basename() + ".lmbake"):
+		lightmap.light_data = load(OUT.get_basename() + ".lmbake")
+	# The editor bakes everything under the LightmapGI's parent, so it must sit directly under the root.
+	_add(_root, lightmap)
+
+	_probe(lighting, "HallProbe", Vector3(0, 3.5, 0), Vector3(24, 7, 12))
+	_probe(lighting, "BasinProbe", Vector3(0, -0.85, 0), Vector3(16, 1.9, 6))
+	_probe(lighting, "CorridorProbe", Vector3(-14.3, 2, -1), Vector3(4, 4, 2))
+
+	# Two work lamps the breaker box switches: dynamic lights, off at the start and never baked.
+	for x: float in [-4.0, 4.0]:
+		var lamp := OmniLight3D.new()
+		lamp.name = "WorkLamp%s" % ("West" if x < 0 else "East")
+		lamp.position = Vector3(x, 5.6, 0)
+		lamp.light_color = Color(1.0, 0.82, 0.62)
+		lamp.light_energy = 3.0
+		lamp.omni_range = 14.0
+		lamp.shadow_enabled = true
+		lamp.light_bake_mode = Light3D.BAKE_DISABLED
+		lamp.visible = false
+		_add(lighting, lamp)
+		var bulb := MeshInstance3D.new()
+		bulb.name = "Bulb"
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.07
+		sphere.height = 0.14
+		var glow := StandardMaterial3D.new()
+		glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		glow.albedo_color = Color(4.0, 3.2, 2.2)
+		sphere.material = glow
+		bulb.mesh = sphere
+		bulb.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_add(lamp, bulb)
+
+	# Ground outside the windows, so the view out is not a void. Not part of the bake.
+	var ground := MeshInstance3D.new()
+	ground.name = "OutsideGround"
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(400, 400)
+	plane.material = load("res://materials/concrete.tres")
+	ground.mesh = plane
+	ground.position = Vector3(0, -0.25, 0)
+	ground.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	_add(lighting, ground)
+
+
+func _probe(parent: Node3D, probe_name: String, at: Vector3, size: Vector3) -> void:
+	var probe := ReflectionProbe.new()
+	probe.name = probe_name
+	probe.position = at
+	probe.size = size
+	probe.box_projection = true
+	probe.enable_shadows = true
+	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+	probe.max_distance = 40.0
+	_add(parent, probe)
+
+
+# --- gameplay and test fixtures ------------------------------------------------------------------------
+
+func _build_gameplay() -> void:
+	var breaker := _place(_root, "breaker_box", Vector3(-HALF_X + 0.012, 1.4, -4), 90)
+	breaker.name = "Breaker"
+	breaker.set_script(load("res://slices/pool/breaker.gd"))
+	breaker.set("lamps", [NodePath("../Lighting/WorkLampWest"), NodePath("../Lighting/WorkLampEast")] as Array[NodePath])
+
+	var spawn := Marker3D.new()
+	spawn.name = "Spawn"
+	spawn.position = Vector3(-15.3, 0.05, -1)
+	spawn.rotation_degrees.y = -90.0  # facing +X, into the hall
+	_add(_root, spawn)
+
+	var player: Node3D = (load("res://player/player.tscn") as PackedScene).instantiate()
+	player.position = spawn.position
+	_add(_root, player)
+
+	var views := _group("Views")
+	_view(views, "view_1_entrance", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5))
+	_view(views, "view_2_sunlight", Vector3(-10.2, 1.7, -4.6), Vector3(3, 2.6, 6))
+	_view(views, "view_3_shadows", Vector3(7.5, 1.7, 4.6), Vector3(-3, 1.6, -6))
+	_view(views, "view_4_wet_tile", Vector3(-5.0, 0.55, 4.0), Vector3(6, 0.0, 5.2))
+	_view(views, "view_5_reflections", Vector3(-5.5, -0.75, -1.6), Vector3(6, -0.6, 2.6))
+	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
+
+	var route := Node3D.new()
+	route.name = "walkthrough"
+	_add(_root, route)
+	route.add_to_group(&"aaa_route", true)
+	_checkpoint(route, "c01_corridor", Vector3(-13.2, 0, -1))
+	_checkpoint(route, "c02_doorway", Vector3(-11.2, 0, -1))
+	var at_breaker := _checkpoint(route, "c03_breaker", Vector3(-11.1, 0, -4))
+	at_breaker.set_meta(&"aaa_face", Vector3(-HALF_X, 1.4, -4))
+	at_breaker.set_meta(&"aaa_action", &"interact")
+	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true})
+	_checkpoint(route, "c04_north_deck", Vector3(-9.6, 0, -4.4))
+	_checkpoint(route, "c05_north_east", Vector3(10.2, 0, -4.4))
+	_checkpoint(route, "c06_south_east", Vector3(10.2, 0, 4.4))
+	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 4.4))
+	_checkpoint(route, "c08_steps_top", Vector3(-9.2, 0, -2))
+	_checkpoint(route, "c09_basin_west", Vector3(-4.6, -DEPTH, -2))
+	_checkpoint(route, "c10_basin_middle", Vector3(1.5, -DEPTH, 0.6))
+
+	var layer := CanvasLayer.new()
+	layer.name = "PauseScreen"
+	var dim := ColorRect.new()
+	dim.name = "Dim"
+	dim.color = Color(0, 0, 0, 0.55)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var label := Label.new()
+	label.name = "Label"
+	label.text = "PAUSED"
+	label.add_theme_font_size_override(&"font_size", 48)
+	label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_add(_root, layer)
+	_add(layer, dim)
+	_add(layer, label)
+
+
+func _view(parent: Node3D, view_name: String, from: Vector3, target: Vector3) -> void:
+	var camera := Camera3D.new()
+	camera.name = view_name
+	camera.fov = 68.0
+	camera.near = 0.05
+	camera.far = 200.0
+	camera.transform = Transform3D(Basis.looking_at(target - from), from)
+	_add(parent, camera)
+	camera.add_to_group(&"aaa_view", true)
+
+
+func _checkpoint(route: Node3D, checkpoint_name: String, at: Vector3) -> Marker3D:
+	var marker := Marker3D.new()
+	marker.name = checkpoint_name
+	marker.position = at
+	_add(route, marker)
+	return marker
+
+
+# --- helpers -------------------------------------------------------------------------------------------
+
+func _group(group_name: String) -> Node3D:
+	var node := Node3D.new()
+	node.name = group_name
+	_add(_root, node)
+	return node
+
+
+func _place(parent: Node3D, module: String, at: Vector3, yaw_degrees: float = 0.0) -> Node3D:
+	if not _kit.has(module):
+		_kit[module] = load(KIT % module)
+	var instance: Node3D = _kit[module].instantiate()
+	instance.position = at
+	instance.rotation_degrees.y = yaw_degrees
+	_add(parent, instance)
+	instance.name = "%s_%03d" % [module, parent.get_child_count()]
+	return instance
+
+
+func _add(parent: Node, node: Node) -> void:
+	parent.add_child(node)
+	node.owner = _root
+
+
+func _count(node: Node) -> int:
+	var total := 1
+	for child in node.get_children():
+		total += _count(child)
+	return total

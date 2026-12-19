@@ -1,0 +1,197 @@
+extends RefCounted
+## A loopback-only control channel for a running game: newline-delimited JSON over TCP on 127.0.0.1.
+## Request: {"id": 1, "op": "state", ...}. Reply: {"id": 1, "ok": true, "result": {...}} or
+## {"id": 1, "ok": false, "error": {"code": "...", "message": "..."}}. One request runs at a time per
+## connection, in order, so an input that takes two seconds answers after two seconds.
+
+const MAX_HOLD_SECONDS := 10.0
+const MAX_LINE := 65536
+const OPS: PackedStringArray = [
+	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
+	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit",
+]
+
+var _harness: Node
+var _server := TCPServer.new()
+var _peer: StreamPeerTCP
+var _buffer := ""
+var _busy := false
+
+
+func _init(harness: Node) -> void:
+	_harness = harness
+
+
+func listen(port: int) -> Error:
+	return _server.listen(port, "127.0.0.1")
+
+
+func poll() -> void:
+	if _server.is_connection_available():
+		if _peer != null:
+			_peer.disconnect_from_host()
+		_peer = _server.take_connection()
+		_buffer = ""
+	if _peer == null:
+		return
+	_peer.poll()
+	if _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		_peer = null
+		_harness.release_all()  # a client that vanished must not leave a key held down
+		return
+	var available := _peer.get_available_bytes()
+	if available > 0:
+		_buffer += _peer.get_utf8_string(available)
+		if _buffer.length() > MAX_LINE:
+			_buffer = ""
+			_reply(null, false, _error("too_long", "request longer than %d bytes" % MAX_LINE))
+	if _busy:
+		return
+	var newline := _buffer.find("\n")
+	if newline >= 0:
+		var line := _buffer.substr(0, newline)
+		_buffer = _buffer.substr(newline + 1)
+		_handle(line)
+
+
+func _handle(line: String) -> void:
+	var request: Variant = JSON.parse_string(line)
+	if not request is Dictionary or not (request as Dictionary).get("op") is String:
+		_reply(null, false, _error("bad_request", "expected a JSON object with an 'op' string"))
+		return
+	_busy = true
+	var id: Variant = request.get("id")
+	var result: Dictionary = await _dispatch(request)
+	_busy = false
+	if result.has("error"):
+		_reply(id, false, result["error"])
+	else:
+		_reply(id, true, result)
+
+
+func _dispatch(r: Dictionary) -> Dictionary:
+	var tree: SceneTree = _harness.get_tree()
+	match r["op"]:
+		"status":
+			var status: Dictionary = _harness.describe_run()
+			status["ready"] = _harness.ready_for_commands
+			status["ops"] = Array(OPS)
+			status["can_capture"] = _harness.can_capture()
+			status["paused"] = tree.paused
+			status["quality_presets"] = Array(AaaQuality.names())
+			return status
+		"state":
+			return _harness.collect_state()
+		"views":
+			var names: Array[String] = []
+			for view: Camera3D in _harness.views():
+				names.append(view.name)
+			return {"views": names}
+		"capture":
+			var shot: Dictionary = await _harness.capture(str(r.get("path", "")), str(r.get("view", "")))
+			return {"error": _error("capture_failed", shot["error"])} if shot.has("error") else shot
+		"input":
+			var action := StringName(str(r.get("action", "")))
+			if not InputMap.has_action(action):
+				return {"error": _error("unknown_action", "no input action '%s'" % action)}
+			var seconds := clampf(float(r.get("seconds", 0.1)), 0.02, MAX_HOLD_SECONDS)
+			await _harness.tap_action(action, seconds, clampf(float(r.get("strength", 1.0)), 0.0, 1.0))
+			return {"action": String(action), "seconds": seconds, "released": true}
+		"look":
+			var body: Node3D = _harness.player()
+			if body == null:
+				return {"error": _error("no_player", "no node in group aaa_player")}
+			body.call(&"look", deg_to_rad(float(r.get("yaw_degrees", 0.0))), deg_to_rad(float(r.get("pitch_degrees", 0.0))))
+			await tree.physics_frame
+			return _harness.collect_state()
+		"place":
+			var body: Node3D = _harness.player()
+			var at: Variant = r.get("position")
+			if body == null or not at is Array or (at as Array).size() != 3:
+				return {"error": _error("bad_request", "place needs a player and position [x, y, z]")}
+			body.call(&"place", Vector3(at[0], at[1], at[2]), float(r.get("yaw_degrees", 0.0)))
+			await tree.physics_frame
+			return _harness.collect_state()
+		"route":
+			return await _harness.run_route(str(r.get("name", "")))
+		"perf":
+			var recorder := _harness.PerfRecorder.new() as RefCounted
+			recorder.call(&"start", _harness.get_viewport())
+			var sample := Callable(recorder, &"sample")
+			tree.process_frame.connect(sample)
+			await tree.create_timer(clampf(float(r.get("seconds", 3.0)), 0.2, 120.0), true, false, true).timeout
+			tree.process_frame.disconnect(sample)
+			return recorder.call(&"summary", bool(r.get("samples", false)))
+		"pause", "resume":
+			tree.paused = r["op"] == "pause"
+			return {"paused": tree.paused}
+		"reset":
+			_harness.release_all()
+			tree.paused = false
+			var error := tree.reload_current_scene()
+			if error != OK:
+				return {"error": _error("reset_failed", error_string(error))}
+			await tree.scene_changed
+			await _harness.wait_frames(10)
+			return _harness.collect_state()
+		"tree":
+			var root := _node(str(r.get("node", ".")))
+			if root == null:
+				return {"error": _error("no_node", "no node at %s" % r.get("node"))}
+			return {"tree": _describe(root, clampi(int(r.get("depth", 2)), 0, 6))}
+		"get":
+			var node := _node(str(r.get("node", ".")))
+			var property := str(r.get("property", ""))
+			if node == null or not property.get_slice(":", 0) in node:
+				return {"error": _error("no_property", "no %s on %s" % [property, r.get("node")])}
+			return {"value": var_to_str(node.get_indexed(property))}
+		"set", "set_shader":
+			var kind := "set-shader" if r["op"] == "set_shader" else "set"
+			var target := str(r.get("resource" if kind == "set-shader" else "node", ""))
+			var key := str(r.get("parameter" if kind == "set-shader" else "property", ""))
+			var failed: String = _harness.set_value(kind, target, key, str(r.get("value", "")))
+			return {"error": _error("set_failed", failed)} if not failed.is_empty() else {"set": key}
+		"quality":
+			if not _harness.set_quality(str(r.get("preset", ""))):
+				return {"error": _error("unknown_preset", "presets: %s" % ", ".join(AaaQuality.names()))}
+			return {"quality": _harness.quality}
+		"log":
+			return _harness.log_snapshot()
+		"quit":
+			_reply(r.get("id"), true, {"quitting": true})
+			_harness.release_all()
+			_harness.finish()
+			return {"quitting": true}
+	return {"error": _error("unknown_op", "ops: %s" % ", ".join(OPS))}
+
+
+func _node(path: String) -> Node:
+	var scene: Node = _harness.get_tree().current_scene
+	return scene.get_node_or_null(path) if scene != null else null
+
+
+func _describe(node: Node, depth: int) -> Dictionary:
+	var entry := {"name": String(node.name), "type": node.get_class()}
+	if node is Node3D:
+		var at := (node as Node3D).global_position
+		entry["position"] = [snappedf(at.x, 0.001), snappedf(at.y, 0.001), snappedf(at.z, 0.001)]
+	if depth > 0 and node.get_child_count() > 0:
+		var children: Array[Dictionary] = []
+		for child in node.get_children():
+			children.append(_describe(child, depth - 1))
+		entry["children"] = children
+	elif node.get_child_count() > 0:
+		entry["child_count"] = node.get_child_count()
+	return entry
+
+
+func _reply(id: Variant, ok: bool, body: Dictionary) -> void:
+	if _peer == null or _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		return
+	var message := {"id": id, "ok": ok}
+	message["result" if ok else "error"] = body
+	_peer.put_data((JSON.stringify(message) + "\n").to_utf8_buffer())
+
+
+static func _error(code: String, message: String) -> Dictionary:
+	return {"code": code, "message": message}

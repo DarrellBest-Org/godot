@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://materials/shaders/surface_masonry.gdshader" id="1"]
+
+[resource]
+resource_name = "plaster"
+shader = ExtResource("1")
+shader_parameter/base_color = Color(0.5, 0.47, 0.42, 1)
+shader_parameter/paint_color = Color(0.76, 0.74, 0.62, 1)
+shader_parameter/paint_amount = 1.0
+shader_parameter/peel = 0.55
+shader_parameter/streaks = 0.6
+shader_parameter/grain = 0.4

@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aaa-platform"
+version = "0.1.0"
+description = "Agent-driven tooling for the Godot AAA platform: runs, playtests, asset export, scene edits and image comparison, as a CLI and an MCP server."
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "scikit-image>=0.24",
+    "mcp>=1.9",
+]
+
+[project.optional-dependencies]
+# Learned perceptual metrics. Large (PyTorch) and they download model weights on first use.
+perceptual = ["torch>=2.2", "lpips>=0.1.4"]
+dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+aaa = "aaa_platform.cli:main"
+aaa-mcp = "aaa_platform.mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aaa_platform"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "godot: needs the pinned Godot binary (headless is enough)",
+    "render: needs a display or xvfb and a Vulkan driver",
+    "blender: needs Blender or the bpy module",
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]

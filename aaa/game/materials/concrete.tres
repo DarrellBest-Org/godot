@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://materials/shaders/surface_masonry.gdshader" id="1"]
+
+[resource]
+resource_name = "concrete"
+shader = ExtResource("1")
+shader_parameter/base_color = Color(0.46, 0.45, 0.43, 1)
+shader_parameter/streaks = 0.5
+shader_parameter/grain = 0.8
+shader_parameter/wetness = 0.3
