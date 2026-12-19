@@ -31,15 +31,28 @@ if [ "$platform" = macos ]; then
 	flags+=(arch="${AAA_ENGINE_ARCH:-arm64}")
 fi
 
+here=$(cd "$(dirname "$0")" && pwd)
 cd "$engine"
-# Optional SDKs the official builds have: the screen reader driver everywhere, Vulkan (MoltenVK) on macOS.
+# Optional SDKs the official builds have, each as upstream CI installs it (.github/workflows/*_builds.yml): the
+# screen reader driver everywhere, Direct3D 12 on Windows, Vulkan (MoltenVK) on macOS, ANGLE on Windows and macOS.
+# A missing one is left out with a warning, as upstream does, except Direct3D 12 and Vulkan, which the editor
+# needs for its default renderer on those platforms: they fail the build.
 if ! python3 misc/scripts/install_accesskit.py; then
 	echo "AAA ENGINE warning: no AccessKit SDK, building without screen reader support"
 	flags+=(accesskit=no)
 fi
-if [ "$platform" = macos ] && ! sh misc/scripts/install_vulkan_sdk_macos.sh; then
-	echo "AAA ENGINE warning: no Vulkan SDK, the macOS editor will use Metal only"
-	flags+=(vulkan=no)
+if [ "$platform" = windows ]; then
+	python3 misc/scripts/install_d3d12_sdk_windows.py || { echo "AAA ENGINE: Direct3D 12 SDK install failed" >&2; exit 1; }
+fi
+if [ "$platform" = macos ]; then
+	# The engine's own copy of this script misses MoltenVK with current SDKs; see the copy's header.
+	sh "$here/install_vulkan_sdk_macos.sh" || { echo "AAA ENGINE: Vulkan SDK install failed" >&2; exit 1; }
+fi
+if [ "$platform" = windows ] || [ "$platform" = macos ]; then
+	if ! python3 misc/scripts/install_angle.py; then
+		echo "AAA ENGINE warning: no ANGLE, building without the OpenGL-over-ANGLE fallback"
+		flags+=(angle=no)
+	fi
 fi
 version=$(python3 -c 'import version; print(f"{version.major}.{version.minor}.{version.patch}-{version.status}")' 2>/dev/null \
 	|| python3 -c 'exec(open("version.py").read()); print(f"{major}.{minor}.{patch}-{status}")')

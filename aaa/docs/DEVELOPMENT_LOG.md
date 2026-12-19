@@ -131,3 +131,11 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - Verified with the cloud-built 4.7.2 .NET editor: Linux release (plain) and debug (harness) exports of the pool
   slice both pass. `tests/test_export.py` (13 tests; the 2 real exports skip without Linux templates installed;
   run with `AAA_GODOT=~/tools/godot-aaa/godot`).
+
+### First three-platform engine run (2026-12-19, tag aaa-engine-4.7.2-stable-1, run 50551415887)
+- Windows failed at SCons start: the Direct3D 12 driver needs its SDK (`install_d3d12_sdk_windows.py`), which
+  build.sh never installed. macOS failed: "MoltenVK SDK installation directory not found". The 4.7.2 copy of
+  `install_vulkan_sdk_macos.sh` installs today's LunarG SDK without the MoltenVK component; upstream master
+  names the components. build.sh now installs D3D12 on Windows, uses a copy of master's Vulkan script on macOS
+  (`aaa/engine/install_vulkan_sdk_macos.sh`), and ANGLE on both (optional, as upstream). Needs a new tag
+  (`-2`) to prove; the cloud cannot run Windows or macOS builds.
