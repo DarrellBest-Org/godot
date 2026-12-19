@@ -1,0 +1,42 @@
+# Building and installing the engine
+
+The platform's own Godot: the .NET editor and export templates, built from a pinned engine ref (today
+`4.7.2-stable`, the release CONA ships on) for Linux, Windows and macOS. The steps are in `engine/build.sh`;
+GitHub Actions (`.github/workflows/aaa_engine.yml`) and a local machine run the same script.
+
+## Why a pinned ref
+
+The fork's master is upstream's 4.9-dev. CONA ships on 4.7.2 .NET, so the editor is built from the
+`4.7.2-stable` tag until a move is tested on CONA. Engine patches (milestone 5) will go on a branch cut from
+that tag; the workflow takes any ref.
+
+## In GitHub Actions
+
+Needs Actions enabled on the fork (Settings, Actions, General). Then either:
+
+- Actions tab, "AAA engine builds", Run workflow (ref, templates on or off): zips land as run artifacts for
+  14 days, or
+- push a tag `aaa-engine-<something>` on a commit that has `aaa/engine/`: the same builds, published as a
+  GitHub release with SHA256 sums.
+
+Upstream's own CI (the "GHA" workflow) also lives in the fork and would build every platform on every push once
+Actions is enabled. Upstream gave it an off switch: add the repository variable `DISABLE_GODOT_CI` = `true`
+(Settings, Secrets and variables, Actions, Variables).
+
+The builds are unsigned. On macOS clear the quarantine flag after unzipping: `xattr -cr <folder>`. macOS export
+templates are not packaged into `macos.zip` yet (no game ships on macOS).
+
+## On a machine
+
+```bash
+python3 -m pip install scons            # plus a C++ toolchain and the .NET 8 SDK
+git -C ~/godot worktree add --detach ~/engine-4.7.2 4.7.2-stable
+aaa/engine/build.sh ~/engine-4.7.2 linuxbsd ~/engine-out            # add --editor-only to skip templates
+aaa/engine/install.sh ~/engine-out/godot-4.7.2-stable-linuxbsd-dotnet   # or the release .zip
+```
+
+`install.sh` makes a self-contained install (settings and export templates beside the editor, `._sc_`) in
+`~/tools/godot-aaa/` and points `~/tools/godot-aaa/godot` at it. Use that path as `AAA_GODOT` for the platform
+tools and as `GODOT` for CONA's scripts. A stock Godot stays untouched.
+
+Timing on the cloud container (4 cores, no LTO): see DEVELOPMENT_LOG.md.

@@ -75,7 +75,7 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2).
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1).
 6. Ambience with per-room echo and footsteps timed to real post-collision movement: done 2026-12-19
-   (`addons/aaa_audio`, recorded CC0 room tone rather than synthesised). Camera bob from the same movement: open (P1).
+   (`addons/aaa_audio`, recorded CC0 room tone rather than synthesised). Camera bob from the same movement: done 2026-12-19 (`player.gd`, `bob_enabled` to turn it off).
 7. Seam test: done 2026-12-19 (`aaa seams`, MCP `seam_test`, `aaa_seam` markers).
 8. Bug reports carrying position and facing, and a launch argument that opens that spot: done 2026-12-19
    (`report` op, MCP `run_report`, `--spot`). CONA's F9 reports can adopt the same spot format.

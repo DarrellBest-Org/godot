@@ -266,3 +266,20 @@ def test_baselines_approved_from_one_run_pass_the_next(settings: Settings, tmp_p
     assert len(platform.baseline_approve(first["run_id"], note="looked at all six")["approved"]) == 6
     second = platform.baseline_check(resolution=(320, 180))
     assert second["status"] == "pass", [(v["view"], v.get("ssim")) for v in second["views"]]
+
+
+@pytest.mark.godot
+def test_head_bob_follows_walking_and_settles_when_blocked(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True, spot="-10,0.05,2,-90")["run_id"]  # facing +X, open deck ahead
+    try:
+        samples = []
+        for _ in range(8):
+            platform.runs.request(run_id, {"op": "input", "action": "move_forward", "seconds": 0.13})
+            samples.append(platform.runs.request(run_id, {"op": "state"})["player"]["head_bob"])
+        assert min(samples) < -0.005 and all(-0.036 <= s <= 0 for s in samples)
+        platform.runs.request(run_id, {"op": "spot", "spot": "-11.5,0.05,2,90"})  # facing the west wall
+        platform.runs.request(run_id, {"op": "input", "action": "move_forward", "seconds": 1.5})
+        assert platform.runs.request(run_id, {"op": "state"})["player"]["head_bob"] == 0
+    finally:
+        platform.runs.stop(run_id)

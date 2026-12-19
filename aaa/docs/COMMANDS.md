@@ -111,8 +111,8 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
 - `aaa_view`: Camera3D fixed viewpoints (node name = file name)
 - `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
   `aaa_action`, `aaa_expect` (state paths to expected values)
-- `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; its camera is the
-  current viewport camera (a spot's pitch is read from it)
+- `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; a spot's pitch is read
+  from the current viewport camera when it belongs to the player
 - `aaa_seam`: Node3D thresholds for the seam test (doorways, streaming or portal boundaries, water surfaces
   you want continuous); the node's -Z is the crossing direction
 - `aaa_state`: nodes with `aaa_get_state() -> Dictionary`

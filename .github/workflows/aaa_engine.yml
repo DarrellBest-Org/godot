@@ -1,0 +1,113 @@
+# The AAA platform's engine builds: the .NET editor and export templates for Linux, Windows and macOS, from a
+# pinned engine ref (the 4.7.2-stable release CONA ships on, until a tested move). The steps live in
+# aaa/engine/build.sh so a machine without Actions builds the same way. Runs by hand (workflow_dispatch) or
+# when a tag named aaa-engine-* is pushed, which also publishes the packages as a GitHub release.
+name: AAA engine builds
+on:
+  workflow_dispatch:
+    inputs:
+      engine-ref:
+        description: Engine commit or tag to build
+        default: 4.7.2-stable
+        required: true
+      templates:
+        description: Build export templates too
+        type: boolean
+        default: true
+  push:
+    tags: ["aaa-engine-*"]
+
+env:
+  ENGINE_REF: ${{ inputs.engine-ref || '4.7.2-stable' }}
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linuxbsd
+            runner: ubuntu-22.04  # one LTS back, so the binaries run on older distributions
+          - platform: windows
+            runner: windows-latest
+          - platform: macos
+            runner: macos-latest
+    steps:
+      - name: Checkout the platform scripts
+        uses: actions/checkout@v4
+        with:
+          path: platform
+          sparse-checkout: aaa/engine
+
+      - name: Checkout the engine at the pinned ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ENGINE_REF }}
+          path: engine
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build tools
+        shell: bash
+        run: |
+          python -m pip install scons
+          if [ "${{ matrix.platform }}" = linuxbsd ]; then sudo apt-get update && sudo apt-get install -y libwayland-bin; fi
+          if [ "${{ matrix.platform }}" = macos ]; then brew install jq || true; fi
+
+      - name: Build
+        shell: bash
+        run: |
+          extra=()
+          if [ "${{ github.event_name }}" = workflow_dispatch ] && [ "${{ inputs.templates }}" != true ]; then extra+=(--editor-only); fi
+          bash platform/aaa/engine/build.sh engine ${{ matrix.platform }} out "${extra[@]}"
+
+      - name: Package
+        shell: bash
+        run: |
+          cd out
+          for folder in */; do
+            if [ "${{ matrix.platform }}" = windows ]; then 7z a -tzip "${folder%/}.zip" "$folder" >/dev/null; else zip -qry "${folder%/}.zip" "$folder"; fi
+          done
+          sha256sum *.zip > SHA256SUMS-${{ matrix.platform }}.txt 2>/dev/null || shasum -a 256 *.zip > SHA256SUMS-${{ matrix.platform }}.txt
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-dotnet-${{ matrix.platform }}
+          path: |
+            out/*.zip
+            out/SHA256SUMS-*.txt
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/aaa-engine-')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/* --repo "${{ github.repository }}" \
+            --title "Godot .NET editor ${{ github.ref_name }}" \
+            --notes "Built from engine ref ${ENGINE_REF} by aaa/engine/build.sh. Unsigned: on macOS run xattr -cr on the app."

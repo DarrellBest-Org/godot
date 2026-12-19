@@ -14,9 +14,18 @@ signal interacted(target: Node)
 @export var mouse_sensitivity := 0.0022
 @export var stick_look_speed := 2.6
 @export var reach := 2.2
+## Head bob from the distance actually walked, one dip per step (the footstep stride), so it stops when a
+## wall stops the body. Off for players who get motion sick.
+@export var bob_enabled := true
+@export var bob_height := 0.035
+@export var bob_stride := 0.8
 
 var _pitch := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+var _head_base := 0.0
+var _bob_from := Vector3.ZERO
+var _bob_distance := 0.0
+var _bob_offset := 0.0
 
 @onready var _head: Node3D = $Head
 @onready var _camera: Camera3D = $Head/Camera
@@ -28,6 +37,8 @@ func _ready() -> void:
 	add_to_group(&"aaa_state")
 	add_to_group(&"aaa_player")
 	_use_ray.target_position = Vector3(0.0, 0.0, -reach)
+	_head_base = _head.position.y
+	_bob_from = global_position
 	if DisplayServer.get_name() != "headless" and not Harness.is_automated():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -61,6 +72,24 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.y -= _gravity * delta
 	move_and_slide()
+	_bob(delta)
+
+
+func _bob(delta: float) -> void:
+	var moved := Vector2(global_position.x - _bob_from.x, global_position.z - _bob_from.z).length()
+	_bob_from = global_position
+	var walking := bob_enabled and is_on_floor() and moved > 0.0005 and moved < 1.0
+	if walking:
+		_bob_distance += moved
+		# Lowest at each footstep (every stride walked), level halfway between; eased in over the first stride so
+		# starting to walk does not drop the view at once.
+		var ease_in := clampf(_bob_distance / bob_stride, 0.0, 1.0)
+		_bob_offset = -bob_height * ease_in * 0.5 * (1.0 + cos(TAU * _bob_distance / bob_stride))
+	else:
+		_bob_offset = move_toward(_bob_offset, 0.0, bob_height * 4.0 * delta)
+		if _bob_offset == 0.0:
+			_bob_distance = 0.0
+	_head.position.y = _head_base + _bob_offset
 
 
 ## Turns by `yaw` and tilts by `pitch` radians, the pitch clamped just short of straight up and down.
@@ -77,6 +106,10 @@ func place(at: Vector3, yaw_degrees: float) -> void:
 	_pitch = 0.0
 	_head.rotation.x = 0.0
 	velocity = Vector3.ZERO
+	_bob_from = at
+	_bob_distance = 0.0
+	_bob_offset = 0.0
+	_head.position.y = _head_base
 
 
 func aaa_get_state() -> Dictionary:
@@ -88,6 +121,7 @@ func aaa_get_state() -> Dictionary:
 			"speed": Vector2(velocity.x, velocity.z).length(),
 			"on_floor": is_on_floor(),
 			"flashlight": _flashlight.visible,
+			"head_bob": _bob_offset,
 		}
 	}
 

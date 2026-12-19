@@ -75,3 +75,11 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   edges no longer matched). Baseline views have recorded camera poses, so the pose now decides "same view".
 - Pool at 320x180 on llvmpipe: the first check reports all six views new, approving that run makes the next
   run pass. No baselines committed (llvmpipe frames are useless on Thor).
+
+### Head bob and engine builds (2026-12-19)
+- Head bob in the reference player from distance actually walked (lowest at each 0.8 m stride, matching the
+  footsteps; eased in over the first stride; settles to level when blocked or standing). `bob_enabled` turns it
+  off. Test: walking dips it within 3.5 cm, pushing into a wall settles it to 0.
+- `engine/build.sh` / `install.sh` and `.github/workflows/aaa_engine.yml`: the .NET editor and templates from a
+  pinned ref (4.7.2-stable) for Linux, Windows, macOS. The fork's Actions are off (no check runs on any commit),
+  so CI is untested until the owner enables them.

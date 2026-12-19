@@ -14,9 +14,11 @@ aaa/
     addons/aaa_bake/      command-line lightmap bake through the editor
     addons/aaa_assets/    import hook: material slots by name
     addons/aaa_render/    quality presets
+    addons/aaa_audio/     footsteps from real movement, room tone and reverb zones
+  engine/         build.sh and install.sh: the .NET editor and templates from a pinned engine ref (docs/ENGINE.md)
   src/aaa_platform/  Python: service layer, CLI, MCP server, Godot and Blender bridges, comparison
   tests/          unit, integration and acceptance tests (pytest)
-  docs/           SETUP, COMMANDS (CLI, MCP tool catalog, control ops), BACKLOG, DECISIONS, logs
+  docs/           SETUP, ENGINE, COMMANDS (CLI, MCP tool catalog, control ops), BACKLOG, DECISIONS, logs
 ```
 
 Start with [docs/SETUP.md](docs/SETUP.md), then [docs/COMMANDS.md](docs/COMMANDS.md). Current state and next
