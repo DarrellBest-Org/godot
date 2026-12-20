@@ -225,7 +225,8 @@ loads: the elliptical pile (`footprint`, `peak_height`) is filled as a volume, e
 than its own size is dropped, and the rest is drawn with MultiMesh per `cell_size` cell and size class.
 Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Large pieces (`large_size` and up) cast
 shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
-`seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds)
-is in every run's state. `rubble_check.gd` measures a pile headless:
+`seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
+and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
+`AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
 `godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
 Fragments are visual only (no collision) and take light from the bake's probes, not the lightmap.

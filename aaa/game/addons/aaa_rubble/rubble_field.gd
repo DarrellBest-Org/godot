@@ -16,19 +16,20 @@ extends Node3D
 @export var footprint := Vector2(4.0, 3.0)
 @export var peak_height := 1.2
 @export var seed := 1
-## Fragments the volume is filled with, before the buried ones are dropped.
+## Fragments the volume is filled with, before the buried ones are dropped. The environment variable
+## AAA_RUBBLE_SCALE multiplies it (tests and slow machines use a fraction; the default is 1).
 @export_range(1, 5000000) var fragment_count := 20000
-@export var size_min := 0.03
-@export var size_max := 0.6
+@export_range(0.005, 5.0, 0.001, "or_greater") var size_min := 0.03
+@export_range(0.005, 10.0, 0.001, "or_greater") var size_max := 0.6
 ## Power-law exponent of the size distribution: higher means more small pieces (crushed concrete is ~2.5).
-@export var size_exponent := 2.5
+@export_range(0.0, 6.0, 0.05) var size_exponent := 2.5
 @export var large_size := 0.25
 @export var small_size := 0.08
 @export var medium_range := 60.0
 @export var small_range := 15.0
 ## Share of loose fragments scattered on the floor around the pile, outside the footprint.
 @export_range(0.0, 0.5) var spill := 0.08
-@export var cell_size := 4.0
+@export_range(0.5, 100.0, 0.5, "or_greater") var cell_size := 4.0
 @export var material: Material
 
 const VARIANTS := 3
@@ -51,24 +52,31 @@ func generate() -> Dictionary:
 			child.queue_free()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
+	var size_low := maxf(size_min, 0.001)
+	var size_high := maxf(size_max, size_low * 1.001)
+	var cell := maxf(cell_size, 0.1)
+	var share := float(OS.get_environment("AAA_RUBBLE_SCALE")) if OS.has_environment("AAA_RUBBLE_SCALE") else 1.0
+	var count := maxi(0, roundi(fragment_count * clampf(share, 0.0, 1.0)))
 	var meshes := _fragment_meshes(rng)
 	var fill := material if material != null else _default_material()
-	# Inverse-CDF sampling of a bounded power law: sizes between size_min and size_max.
+	# Inverse-CDF sampling of a bounded power law between the sizes; exponent 1 is the log-uniform limit.
 	var power := 1.0 - size_exponent
-	var low := pow(size_min, power)
-	var high := pow(size_max, power)
+	var log_uniform := absf(power) < 1e-6
+	var low := log(size_low) if log_uniform else pow(size_low, power)
+	var high := log(size_high) if log_uniform else pow(size_high, power)
 	var buffers: Dictionary[Vector3i, PackedFloat32Array] = {}  # (cell x, cell z, class * VARIANTS + variant)
 	var counts := {"large": 0, "medium": 0, "small": 0}
 	var hidden := 0
 	var half := footprint * 0.5
-	for i in fragment_count:
+	for i in count:
 		var loose := rng.randf() < spill
 		var angle := rng.randf() * TAU
 		# Uniform over the ellipse (sqrt for area); loose pieces land in a ring just outside it.
 		var radius := sqrt(rng.randf()) if not loose else rng.randf_range(1.0, 1.35)
 		var x := cos(angle) * radius * half.x
 		var z := sin(angle) * radius * half.y
-		var size := pow(low + rng.randf() * (high - low), 1.0 / power)
+		var pick := low + rng.randf() * (high - low)
+		var size := exp(pick) if log_uniform else pow(pick, 1.0 / power)
 		var surface := height_at(radius)
 		var y := rng.randf() * surface
 		if surface - y > size:
@@ -80,7 +88,7 @@ func generate() -> Dictionary:
 		basis = basis.scaled(Vector3(
 				size * rng.randf_range(0.7, 1.3), size * rng.randf_range(0.4, 0.9), size * rng.randf_range(0.7, 1.3)))
 		var origin := Vector3(x, y + size * 0.25, z)
-		var key := Vector3i(floori(x / cell_size), floori(z / cell_size), kind * VARIANTS + rng.randi() % VARIANTS)
+		var key := Vector3i(floori(x / cell), floori(z / cell), kind * VARIANTS + rng.randi() % VARIANTS)
 		if not buffers.has(key):
 			buffers[key] = PackedFloat32Array()
 		var shade := rng.randf_range(0.72, 1.0)
@@ -91,11 +99,16 @@ func generate() -> Dictionary:
 			shade, shade * rng.randf_range(0.96, 1.0), shade * rng.randf_range(0.9, 1.0), 1.0,
 		]))
 	var instances := 0
-	for key: Vector3i in buffers:
+	var keys := buffers.keys()
+	keys.sort()
+	var fingerprint := 0
+	for key: Vector3i in keys:
 		instances += 1
+		fingerprint = hash([fingerprint, key, hash(buffers[key])])
 		add_child(_cell(key, buffers[key], meshes[key.z % VARIANTS], fill))
 	stats = {
-		"requested": fragment_count,
+		"requested": count,
+		"fingerprint": str(fingerprint),
 		"drawn": counts["large"] + counts["medium"] + counts["small"],
 		"hidden": hidden,
 		"large": counts["large"],

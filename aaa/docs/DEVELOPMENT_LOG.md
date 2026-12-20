@@ -184,3 +184,14 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   merges one level deep.
 - First headless check printed nothing: `_ready` does not run for a node added in `_initialize`; the check
   calls `generate()` itself.
+
+## 2026-12-20: rubble review follow-ups
+
+- Pile settings are guarded: size limits and exponent ranges in the inspector, clamped at build time, and an
+  exponent of -1 takes the log-uniform branch instead of dividing by zero.
+- Stats carry a `fingerprint` (a hash over every instance buffer); the seed test now compares every stat but
+  `seconds` between two builds of one seed. The 1M build time limit went from 20 s to 120 s for slow CI.
+- Measured (not guessed) where the suite's +3.5 min went: not the rubble tests (4 s together) but drawing the
+  piles in every rendered picture on llvmpipe. With AAA_RUBBLE_SCALE=0, the posefit test went 196 s to 124 s and the
+  broken-material acceptance test 146 s to 115 s; a plain shots playtest only 99 s to 91 s. Tests now set
+  AAA_RUBBLE_SCALE=0.1 (conftest), except the rubble test, which asks for full counts.

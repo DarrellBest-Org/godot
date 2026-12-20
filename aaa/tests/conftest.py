@@ -11,6 +11,7 @@ import pytest
 from aaa_platform.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
+RUBBLE_SCALE_IN_TESTS = "0.1"
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +22,10 @@ def _scoped_to_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AAA_ARTIFACTS", str(tmp_path))
     for variable in ("AAA_PROJECT", "AAA_ALLOW_PATHS", "AAA_WRITE_PATHS", "AAA_SCRIPT_DIRS", "AAA_ALLOW_ANY_SCRIPT"):
         monkeypatch.delenv(variable, raising=False)
+    # Drawing the pool's full rubble piles on a software renderer cost about 100 s across the render-heavy tests
+    # (measured 2026-12-20). A tenth of the fragments keeps the piles in every picture; the rubble test itself
+    # asks for its own counts at full scale.
+    monkeypatch.setenv("AAA_RUBBLE_SCALE", RUBBLE_SCALE_IN_TESTS)
     from aaa_platform import mcp_server
 
     monkeypatch.setattr(mcp_server, "_platform", None)

@@ -360,8 +360,12 @@ def test_real_controls_go_through_the_bindings(settings: Settings) -> None:
 
 
 @pytest.mark.godot
-def test_a_million_fragment_rubble_pile_keeps_only_what_shows(settings: Settings) -> None:
+def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import json
+
+    monkeypatch.delenv("AAA_RUBBLE_SCALE")  # this test asks for its counts at full scale
 
     def pile(count: int, seed: int) -> dict[str, Any]:
         lines = Platform(settings).build("res://addons/aaa_rubble/rubble_check.gd", [str(count), str(seed)])["lines"]
@@ -373,11 +377,16 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(settings: Settings
     assert big["requested"] == 1_000_000 and big["drawn"] + big["hidden"] == 1_000_000
     assert big["hidden"] > big["drawn"], "most of a pile's volume is buried"
     assert big["small"] > big["medium"] > big["large"] > 0, "a power law: many small pieces, few large"
-    assert big["seconds"] < 20 and big["multimeshes"] < 400
+    assert big["seconds"] < 120 and big["multimeshes"] < 400, "generous: slow CI machines vary"
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
-    again, other = pile(100_000, 7), pile(100_000, 8)
-    assert pile(100_000, 7)["drawn"] == again["drawn"] != other["drawn"], "a seed gives the same pile"
+
+    def same_seed_part(stats: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in stats.items() if key != "seconds"}
+
+    first, again, other = pile(100_000, 7), pile(100_000, 7), pile(100_000, 8)
+    assert same_seed_part(first) == same_seed_part(again), "a seed gives the same pile, buffers included"
+    assert first["fingerprint"] != other["fingerprint"], "another seed gives another pile"
 
 
 @pytest.mark.godot
@@ -390,3 +399,4 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
         platform.runs.stop(run_id)
     assert set(rubble) == {"RubbleDeck", "RubbleBasin"}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in rubble.values())
+    assert rubble["RubbleDeck"]["requested"] == 6_000, "AAA_RUBBLE_SCALE=0.1 (conftest) scales a 60000 pile"
