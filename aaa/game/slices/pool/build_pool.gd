@@ -19,6 +19,8 @@ const WALL_OFFSET := 0.15
 const BASIN_X := 8.0
 const BASIN_Z := 3.0
 const DEPTH := 1.8
+## Visual layer of the drained basin's floor, which the puddle mirror leaves out.
+const MIRROR_LAYER := 20
 const SKY_HDRI := "res://assets/polyhaven/je_gray_02/je_gray_02_4k.hdr"
 const SKY_ENERGY := 1.0
 ## Where the photo's sun is: u across the panorama (measured on the 4k file) and degrees above the horizon.
@@ -127,7 +129,11 @@ func _build_basin() -> void:
 	var basin := _group("Basin")
 	for x in range(-7, 8, 2):
 		for z in range(-2, 3, 2):
-			_place(basin, "basin_floor_2x2", Vector3(x, -DEPTH, z))
+			var tile := _place(basin, "basin_floor_2x2", Vector3(x, -DEPTH, z))
+			# The puddle mirror below must not see the floor it reflects in (editable, so the layer is saved).
+			_root.set_editable_instance(tile, true)
+			for mesh in tile.find_children("*", "VisualInstance3D", true, false):
+				(mesh as VisualInstance3D).layers = 1 << (MIRROR_LAYER - 1)
 		_edge(basin, Vector3(x, 0, -BASIN_Z), 0, x == 3)
 		_edge(basin, Vector3(x, 0, BASIN_Z), 180, x == -5)
 	for z in range(-2, 3, 2):
@@ -137,7 +143,14 @@ func _build_basin() -> void:
 	_place(basin, "ladder", Vector3(4, 0, -BASIN_Z))
 	_place(basin, "ladder", Vector3(-3, 0, BASIN_Z), 180)
 
-	# Drained: the basin floor holds puddles (tile_pool's wetness), not a water sheet.
+	# Drained: the basin floor holds puddles (tile_pool's wetness), not a water sheet. They mirror the hall.
+	var mirror := AaaPlanarReflection.new()
+	mirror.name = "PuddleMirror"
+	mirror.position = Vector3(0.0, -DEPTH, 0.0)
+	mirror.materials = [load("res://materials/tile_pool.tres")]
+	mirror.receiver_layer = MIRROR_LAYER
+	mirror.strength = 1.5
+	_add(basin, mirror)
 
 
 ## One 2 m run of the basin's edge: the tiled wall below and the coping stone on the deck.
