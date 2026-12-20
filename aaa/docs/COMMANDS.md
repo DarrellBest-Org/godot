@@ -287,7 +287,7 @@ light's shadow cascade, is followed along its axis, not toward its position. Swa
 the model; the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
 MeshInstance3D parts only (no MultiMesh, no skinning). It reads the alpha cut-out of standard materials: a
 ShaderMaterial (wind foliage) bakes its normals and depth without the cut-out. Non-uniform scale on a copy bends
-its normals. A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
+its normals. Triplanar materials bake normals and depth from plain UVs (the baker warns). A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
 
 Check (`addons/aaa_render/impostor_check.gd`): `model` saves a test model, `compare` draws model and impostor
 from nine far views between frames (silhouette IoU and colour difference): one near the top (85 degrees) and two

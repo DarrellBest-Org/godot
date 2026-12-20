@@ -254,7 +254,7 @@ func _bench(model_path: String, impostor_path: String, side: int, out_dir: Strin
 
 
 ## Mean colour difference of BLOCK x BLOCK pixel averages (alpha-weighted) where both pictures cover at least a
-## quarter of the block: sub-pixel detail (a far tree's leaves) shimmers per pixel on the mesh and is filtered on
+## quarter of the block (-1 when there is none): sub-pixel detail (a far tree's leaves) shimmers per pixel on the mesh and is filtered on
 ## the impostor, as anti-aliasing would filter it; the per-pixel score counts that shimmer, this one does not.
 const BLOCK := 4
 
@@ -277,4 +277,4 @@ func _block_difference(a: Image, b: Image) -> float:
 			var cb := Vector3(sums[1].r, sums[1].g, sums[1].b) / sums[1].a
 			total += ((ca - cb).abs().x + (ca - cb).abs().y + (ca - cb).abs().z) / 3.0
 			counted += 1
-	return total / float(maxi(counted, 1))
+	return total / float(counted) if counted > 0 else -1.0  # -1: no block both cover, not a perfect score
