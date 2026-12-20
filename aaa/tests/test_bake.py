@@ -6,6 +6,9 @@ while those reimports ran could not import its own lightmap ("reimport_files() r
 the game went on loading the old lightmap. A tiny scene bakes in seconds, so it lands inside the reimports. The
 race only shows when an older lightmap was already imported (a fresh clone has the committed one), so the test
 bakes once, makes the textures new again, moves the sun, and bakes again.
+
+It only catches the race where the bake is fast (a GPU: the old plugin failed it 3 of 3 on an RTX 3080). On
+llvmpipe the bake outlasts the reimports, so it passes either way there; it still checks the bake end to end.
 """
 
 from __future__ import annotations

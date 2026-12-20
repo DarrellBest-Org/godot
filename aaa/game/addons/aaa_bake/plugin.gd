@@ -22,9 +22,10 @@ const TEXEL_ARGUMENT := "--aaa-bake-texel-scale="
 const QUALITIES := {"low": LightmapGI.BAKE_QUALITY_LOW, "medium": LightmapGI.BAKE_QUALITY_MEDIUM,
 		"high": LightmapGI.BAKE_QUALITY_HIGH, "ultra": LightmapGI.BAKE_QUALITY_ULTRA}
 const BUTTON_TEXT := "Bake Lightmaps"
-## Frames in a row with no scan or import before the editor counts as idle, and the longest wait for that.
+## Frames in a row with no scan or import before the editor counts as idle, and the longest wait for that: as long
+## as `aaa bake` lets a whole bake run, because a slow machine (llvmpipe) reimports a big scene's textures for minutes.
 const IDLE_FRAMES := 30
-const IDLE_TIMEOUT_SECONDS := 600.0
+const IDLE_TIMEOUT_SECONDS := 3600.0
 
 
 func _enter_tree() -> void:
@@ -136,8 +137,12 @@ func _wait_for_idle_filesystem() -> bool:
 ## (none: all good). The editor keeps the source's md5 in `.godot/imported/<file>-<md5 of the path>.md5`.
 func _import_lightmaps(data: LightmapGIData) -> PackedStringArray:
 	var paths := PackedStringArray()
-	for texture in data.lightmap_textures:
-		if texture != null and texture.resource_path.begins_with("res://"):
+	var textures: Array = data.lightmap_textures.duplicate()
+	var shadowmasks = data.get("shadowmask_textures")  # a shadowmask bake writes these too (Godot 4.4 and later)
+	if shadowmasks != null:
+		textures.append_array(shadowmasks)
+	for texture in textures:
+		if texture != null and texture.resource_path.begins_with("res://") and not paths.has(texture.resource_path):
 			paths.append(texture.resource_path)
 	if paths.is_empty():
 		return PackedStringArray(["the lightmap data names no texture files"])
@@ -147,9 +152,9 @@ func _import_lightmaps(data: LightmapGIData) -> PackedStringArray:
 	if not await _wait_for_idle_filesystem():
 		return PackedStringArray(["the editor was still importing"])
 	var stale := PackedStringArray()
+	var hidden: bool = ProjectSettings.get_setting("application/config/use_hidden_project_data_directory", true)
 	for path in paths:
 		var record := ConfigFile.new()
-		var hidden: bool = ProjectSettings.get_setting("application/config/use_hidden_project_data_directory", true)
 		var imported := "res://%s/imported/%s-%s.md5" % [
 				".godot" if hidden else "godot", path.get_file(), path.md5_text()]
 		if record.load(imported) != OK or record.get_value("", "source_md5", "") != FileAccess.get_md5(path):
