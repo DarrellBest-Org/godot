@@ -396,4 +396,5 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
 - First approved baselines: `game/baselines/slices__pool__pool/forward-plus-on-nvidia-geforce-rtx-3080-medium-1280x720`
   (7 views, 8 MB), from run `20261220-134257-playtest-98d5ca`, after looking at every view (approve note in the
   folder). A fresh run then checked against them: pass, SSIM 1.0 on all 7. Observed: view_1 (entrance corridor) is
-  nearly black; approved as the current state, it is the look gap in BACKLOG "Next" item 2.
+  nearly black; approved as the current state, it is the look gap in BACKLOG "Next" item 2. The baselines'
+  `revision` reads `353565ae6aa6-dirty`: they were approved before the lightmap was committed.
