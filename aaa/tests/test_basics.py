@@ -184,3 +184,34 @@ def test_a_spot_is_checked_before_godot_starts() -> None:
         with pytest.raises(AaaError) as error:
             spot_arg(bad)
         assert error.value.code == "bad_spot"
+
+
+@pytest.mark.parametrize(("codes", "ok"), [((0xC0000005, 0), True), ((0xC0000005,) * 3, False), ((1,), False)])
+def test_an_import_that_crashes_on_exit_is_run_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, codes: tuple[int, ...], ok: bool
+) -> None:
+    """Godot 4.7.2 on Windows sometimes crashes (access violation) as the editor quits after a clean import (1 run
+    in 5 on a fresh copy, plain Godot, 2026-12-20). The import is run again; any other failure still fails."""
+    import dataclasses
+
+    from aaa_platform.godot import Godot
+
+    project = tmp_path / "game"  # a fake Godot writes nothing, so the import cache folder is made here
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path))
+    exits = iter(codes)
+    runs: list[int] = []
+
+    def fake_run(*args: object, **kwargs: object) -> process.Completed:
+        runs.append(1)
+        return process.Completed(next(exits), "Godot Engine v4.7.2.stable.official\n", 1.0)
+
+    monkeypatch.setattr(process, "run", fake_run)
+    if ok:
+        report = godot.import_assets()
+        assert report["ok"] and len(runs) == 2 and "crashed" in report["engine_warnings"][0]
+    else:
+        with pytest.raises(AaaError) as error:
+            godot.import_assets()
+        assert error.value.code == "import_failed" and len(runs) == len(codes)

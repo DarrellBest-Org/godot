@@ -319,3 +319,11 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
   approach; `git status` output was decoded without `errors="replace"`; an NTFS stream name (`x.png:hidden`) passed
   the asset path check (it stayed inside the folder). Each has a test that fails without the fix, except the
   coordinates (needs a docked taskbar) and the docstring.
+- Fresh-clone QA found `test_a_fresh_clone_imports_then_runs` failing about 2 runs in 3 on this PC: Godot 4.7.2
+  exits with 0xC0000005 (access violation) after `--import` on a project with no `.godot`. Plain Godot without the
+  platform does it too (verified: 1 of 5 raw `--headless --import` runs on fresh copies). The crash leaves
+  `.tmp` files of the sun-shaft shaders in `.godot/imported`, so it happens while the last files are written, not
+  strictly at quit. `aaa import` now runs the import again on exactly that exit code, at most twice, and reports it
+  in `engine_warnings`; any other failure still fails. Verified: the new test fails on the old code; 6 real
+  `aaa import` runs on fresh copies all ok, one after two crashes; that copy has every imported file the others
+  have and its shots playtest passes (7 views, RTX 3080). Not reported upstream yet.

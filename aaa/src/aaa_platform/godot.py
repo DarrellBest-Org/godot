@@ -57,6 +57,9 @@ SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # fresh-clone import in about ten on 2026-12-20 ("/root: The caller thread can't call the function
 # `propagate_notification()` on this node"); the same import passed on each retry. Reported, not failed.
 IMPORT_ENGINE_BUGS = ("can't call the function `propagate_notification()`",)
+# Godot 4.7.2 on Windows sometimes crashes with an access violation as the editor quits after a clean import (1 run
+# in 5 on a fresh copy, plain Godot, 2026-12-20); the import is run again, at most this many times.
+CRASH_ON_EXIT, CRASH_RETRIES = 0xC0000005, 2
 # Lines Godot prints on every machine without sound or with leak checks: not the project's fault.
 BENIGN = ("audio_driver_alsa", "All audio drivers failed", "ALSA lib", "RIDs of type", "resources still in use")
 
@@ -179,12 +182,17 @@ class Godot:
     def import_assets(self, timeout: float = 900) -> dict[str, Any]:
         """Imports new and changed assets. Fails if Godot reported errors while importing."""
         project = self.settings.require_project()
-        log = self.settings.artifacts / "logs" / f"{new_run_id('import')}.log"
-        result = process.run(
-            [str(self.settings.require_godot()), "--headless", "--path", str(project), "--import"],
-            timeout=timeout,
-            log=log,
-        )
+        crashes = 0
+        while True:
+            log = self.settings.artifacts / "logs" / f"{new_run_id('import')}.log"
+            result = process.run(
+                [str(self.settings.require_godot()), "--headless", "--path", str(project), "--import"],
+                timeout=timeout,
+                log=log,
+            )
+            if result.returncode != CRASH_ON_EXIT or crashes == CRASH_RETRIES:
+                break
+            crashes += 1
         errors = engine_errors(result.output)
         # A main scene that does not exist yet is fine at import time: build-scene makes it.
         errors = [e for e in errors if "Cannot open file" not in e and "Failed loading resource" not in e]
@@ -194,6 +202,8 @@ class Godot:
             raise AaaError("import_failed", "Godot reported errors while importing.", errors=errors[:20], log=str(log))
         (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), encoding="utf-8")
         report: dict[str, Any] = {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
+        if crashes:
+            engine_bugs.insert(0, f"Godot crashed on exit after importing {crashes} time(s) (0xC0000005); re-run")
         if engine_bugs:
             report["engine_warnings"] = engine_bugs[:20]
         return report
