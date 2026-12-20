@@ -31,9 +31,9 @@ const GROUP := 8
 ## Largest darkening, in stops.
 @export_range(0.0, 6.0, 0.01) var max_darken := 1.5
 ## Share of the frame's (weighted) pixels at the dark end that the meter ignores.
-@export_range(0.0, 0.5, 0.01) var ignore_dark := 0.05
+@export_range(0.0, 0.45, 0.01) var ignore_dark := 0.05
 ## Share at the bright end that the meter ignores: windows, lamps and sky seen from inside.
-@export_range(0.0, 0.5, 0.01) var ignore_bright := 0.15
+@export_range(0.0, 0.45, 0.01) var ignore_bright := 0.15
 ## 0 meters the frame evenly; 1 weights the centre (a Gaussian, about half the frame wide) almost alone.
 @export_range(0.0, 1.0, 0.01) var centre_weight := 0.5
 ## How fast the exposure follows the meter: the gap closes by 1 - e^(-speed * seconds).
@@ -41,13 +41,16 @@ const GROUP := 8
 ## A camera that moves farther than this in one frame (metres) has jumped: the exposure snaps.
 @export_range(0.0, 100.0, 0.1) var snap_distance := 2.0
 ## A camera that turns more than this in one frame (degrees) has jumped.
-@export_range(0.0, 180.0, 1.0) var snap_angle := 45.0
+## (90 degrees in a frame is 5400 degrees a second at 60 fps: a cut, not a flick of the mouse.)
+@export_range(0.0, 180.0, 1.0) var snap_angle := 90.0
 
 var _rd: RenderingDevice
 var _meter_shader: RID
 var _apply_shader: RID
 var _meter_pipeline: RID
 var _apply_pipeline: RID
+## The shaders, filled by _create_pipelines on the render thread; the free on delete reads this same array there.
+var _owned: Array[RID] = []
 ## Per render target: the camera transform and time of its last frame, to find jumps and frame times.
 var _last: Dictionary[RID, Array] = {}
 
@@ -62,10 +65,12 @@ func _init() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _rd != null:
 		# Freed on the render thread, after any frame still using them. A shader frees its pipelines with it.
+		# The array, not its contents, is captured: the render thread runs _create_pipelines (queued first) before
+		# this, so the shaders are in it even when the effect is freed before its first frame.
 		var rd := _rd
-		var rids: Array[RID] = [_meter_shader, _apply_shader]
+		var owned := _owned
 		RenderingServer.call_on_render_thread(func() -> void:
-			for rid in rids:
+			for rid in owned:
 				if rid.is_valid():
 					rd.free_rid(rid))
 
@@ -73,6 +78,7 @@ func _notification(what: int) -> void:
 func _create_pipelines() -> void:
 	_meter_shader = _compile(METER_SHADER)
 	_apply_shader = _compile(APPLY_SHADER)
+	_owned.append_array([_meter_shader, _apply_shader])
 	if not (_meter_shader.is_valid() and _apply_shader.is_valid()):
 		return
 	_meter_pipeline = _rd.compute_pipeline_create(_meter_shader)
@@ -105,7 +111,7 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	if fresh:
 		var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
 		buffers.create_texture(CONTEXT, &"state", RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT, usage,
-			RenderingDevice.TEXTURE_SAMPLES_1, Vector2i(1, 1), buffers.get_view_count(), 1, true, false)
+			RenderingDevice.TEXTURE_SAMPLES_1, Vector2i(1, 1), 1, 1, true, false)
 
 	# Frame time and jumps, per render target (each viewport keeps its own exposure).
 	var target := buffers.get_render_target()
@@ -120,13 +126,19 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		snap = snap or previous.origin.distance_to(camera.origin) > snap_distance or turned > snap_angle
 	else:
 		snap = true
+	# shortcut: entries of freed render targets stay (a few bytes each), prune them if games make many viewports.
 	_last[target] = [camera, now]
 	var adapt := 1.0 - exp(-speed * seconds)
 
+	# In stereo the first eye is metered and every eye gets its exposure, so both eyes match.
+	var state := buffers.get_texture_slice(CONTEXT, &"state", 0, 0, 1, 1)
 	for view in buffers.get_view_count():
 		var color := buffers.get_color_layer(view)
-		var state := buffers.get_texture_slice(CONTEXT, &"state", view, 0, 1, 1)
 		var uniforms := [_image(0, color), _image(1, state)]
+		if view > 0:
+			_dispatch(_apply_pipeline, _apply_shader, uniforms, PackedFloat32Array([size.x, size.y, 0.0, 0.0]), size,
+				Vector2i(GROUP, GROUP))
+			continue
 		_dispatch(_meter_pipeline, _meter_shader, uniforms, PackedFloat32Array([
 			size.x, size.y, key, max_brighten,
 			max_darken, ignore_dark, ignore_bright, centre_weight,

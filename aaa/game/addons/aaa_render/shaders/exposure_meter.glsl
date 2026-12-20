@@ -76,6 +76,8 @@ void main() {
 		float count = float(histogram[b]);
 		// The part of this bin between the cut-offs.
 		float part = max(min(below + count, high) - max(below, low), 0.0);
+		// shortcut: a bin cut by a cut-off adds its whole mean, not its kept part's (bins are half a stop, so at most
+		// a quarter stop on that part); sum kept log per sample if a scene needs better.
 		float centre_log = count > 0.0 ? float(log_sum[b]) / (count * LOG_SCALE) : 0.0;
 		sum += part * centre_log;
 		kept += part;

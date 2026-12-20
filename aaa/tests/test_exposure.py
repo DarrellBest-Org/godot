@@ -39,12 +39,14 @@ def test_auto_exposure_meters_past_windows_clamps_eases_and_snaps(settings: Sett
 
     # The key's own brightness gets no correction (8-bit sRGB resolves about 0.03 stops here).
     assert abs(stops["mid"]) < 0.06, stops
+    window = np.asarray(Image.open(tmp_path / "window.png").convert("L"), np.float64)
+    assert window[40:80, 180:220].mean() > 250, "the window is in the window frame"
     # A window 50x the wall on 12 % of the frame barely moves the exposure: the meter leaves it out.
     assert abs(stops["window"] - stops["mid"]) < 0.1, stops
     # Two stops under the key: brightened, but only by the clamp's 1.5.
     assert abs(stops["dark"] - 1.5) < 0.06, stops
     # The wall back at the key without moving: one frame later the exposure is still well up (easing), and settled
-    # 2 s later (speed 3: e^-6 of the gap left).
+    # 6 s later (speed 1: e^-6 of the gap left).
     assert stops["step_1"] > 0.5 and abs(stops["step_settled"]) < 0.06, stops
     # A jump with a darker wall in the same frame: snapped to the clamp at once, not eased.
     assert abs(stops["jump"] - 1.5) < 0.06, stops

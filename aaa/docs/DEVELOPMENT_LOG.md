@@ -453,8 +453,12 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   a scratch build that read the meter back each frame (not committed: a readback stalls the GPU).
 - Pool, before and after (quality high, 1280x720): medians entrance 3.7 -> 25.3, sunlight 52.0 -> 72.3, shadows
   73.7 -> 64.3, wet tile 83.0 -> 60.3, reflections 79.7 -> 63.3, materials 41.0 -> 62.3, backlit 110.7 -> 63.3;
-  clipped pixels 0.0-0.4 % -> 0.0-0.4 %. Two runs: shots within 0.03 of 255 (grain). GPU: within noise (route
-  medians 6.21/5.48 ms without, 5.22/5.86 with).
+  clipped pixels 0.0-0.4 % -> 0.0-0.4 %. Two runs: shots within 0.03 of 255 (grain). GPU (a separate run: route, perf 30 s,
+  1920x1080): within noise (medians 6.21/5.48 ms without, 5.22/5.86 with).
+- Review (cold, separate agent): no serious bugs. Fixed: stereo meters the first eye and exposes every eye alike;
+  shaders freed even when the effect dies before its first frame; snap_angle 90 (45 a frame is a fast flick at
+  30 fps); ignore ranges capped at 0.45 each; the test checks the window was drawn and eases at speed 1 so a slow
+  frame cannot fail it. Kept, marked `shortcut:`: a bin cut by a cut-off adds its whole mean.
 - Observed, not fixed (PR 16): the lens streak from a puddle highlight runs across the whole width of view 4 as a
   thin blue line.
 - Owner to judge: the hall now looks more even. Views 3-5 are a little darker and the view into the sun has lost

@@ -9,7 +9,7 @@ extends SceneTree
 ## "window" (50x the wall, 12 % of the frame, off-centre) can be shown. The effect's key is log2(0.18): a 0.18 wall
 ## needs no correction. Stages (file names): mid (0.18 wall), window (0.18 wall + window), dark (0.045 wall: 2
 ## stops under, clamped to +1.5), step_1 (the wall back to 0.18 without moving: one frame later, part way),
-## step_settled (2 s later), jump (the wall at 0.045 and the camera moved 5 m in the same frame: snapped),
+## step_settled (6 s later), jump (the wall at 0.045 and the camera moved 5 m in the same frame: snapped),
 ## stock_mid and stock_window (Godot's own auto exposure on the same two scenes, no effect). Prints
 ## "BUILD EXPOSURE {json}" with the stages and the wall values.
 
@@ -100,7 +100,7 @@ func _render(out_dir: String) -> int:
 	effect.key = log(MID) / log(2.0)
 	effect.max_brighten = 1.5
 	effect.max_darken = 1.5
-	effect.speed = 3.0
+	effect.speed = 1.0  # slow, so one frame eases visibly even if a frame takes a second
 	var compositor := Compositor.new()
 	compositor.compositor_effects = [effect]
 	_camera.compositor = compositor
@@ -124,7 +124,7 @@ func _render(out_dir: String) -> int:
 	# Back to the mid wall without moving: the exposure eases from +1.5 toward 0.
 	_set_level(_wall, MID)
 	await _save("step_1")
-	await create_timer(2.0).timeout
+	await create_timer(6.0).timeout
 	await _save("step_settled")
 	# A jump and a darker wall in the same frame: snapped to +1.5 at once.
 	_set_level(_wall, DARK)

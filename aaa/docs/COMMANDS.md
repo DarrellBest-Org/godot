@@ -342,7 +342,7 @@ Calibrating `key`: meter the views the scene's exposure was tuned for and take t
 Check (`addons/aaa_render/exposure_check.gd`, `tests/test_exposure.py`): a wall of known linear brightness through
 an orthographic camera, stage by stage. Measured on an RTX 3080 (2026-12-20), stops applied: at the key 0.009; with a
 window 50x the wall on 12 % of the frame 0.009 (Godot's own: -2.48); two stops under 1.502 (clamp 1.5); one frame
-after a change without moving 1.482 (easing), 2 s later 0.009; a jump with a change 1.502 (snapped).
+after a change without moving 1.482 (easing, speed 3 then; the test now uses 1), 2 s later 0.009; a jump with a change 1.502 (snapped).
 In the pool (`docs/images/auto-exposure.jpg`, before left): view medians 3.7-110.7 of 255 become 25.3-72.3 (the
 entrance corridor from near black to readable, the view into the sun from 110.7 to 63.3); two runs' shots differ by
 0.00-0.03 of 255 on average (the grain). GPU cost: below the route's run-to-run noise (medians 5.22-6.21 ms with and
