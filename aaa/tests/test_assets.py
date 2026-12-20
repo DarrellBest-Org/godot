@@ -194,7 +194,12 @@ def test_the_downloads_import_settings_are_in_git() -> None:
     game = Path(__file__).resolve().parents[1] / "game"
     try:
         listed = subprocess.run(
-            ["git", "ls-files", "assets/polyhaven"], cwd=game, capture_output=True, text=True, check=True
+            ["git", "ls-files", "assets/polyhaven"],
+            cwd=game,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
         ).stdout.split()
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")

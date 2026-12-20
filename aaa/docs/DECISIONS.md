@@ -104,4 +104,7 @@ every other asset's. Godot decides a texture's 3D settings (mipmaps, VRAM compre
 filter) only when an editor sees it used, so without them a fresh clone rendered 2D imports. Writing the settings
 from the map names was rejected: Godot's rule depends on the material (30 of 32 normal maps got roughness
 filtering), and copying its own output cannot drift from it. A new download, or a new use of one, needs an
-editor session (`aaa bake`, or opening the scene) and the changed `.import` files committed.
+editor session (`aaa bake`, or opening the scene) and the changed `.import` files committed. The files are in
+Godot 4.7.2's format (the pinned editor); another version rewrites them when it opens the project. In a tree
+where the downloads were fetched and then deleted (`git clean -fdX`, by hand), the editor deletes these files
+too: run `aaa fetch` before opening it, or `git checkout -- assets/polyhaven` to get them back.

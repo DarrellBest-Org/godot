@@ -367,7 +367,7 @@ Branch `claude/polyhaven-imports`. **Verified** unless marked.
   editor opened a scene using them (a bake, for one) did it log "Texture detected as used in 3D" and reimport 97
   of them with mipmaps, VRAM compression, and for 32 normal maps `normal_map=1` (30 with roughness filtering).
   Games and playtests run from a clone that never opened the editor rendered the 2D imports.
-- Fix: `.gitignore` keeps the downloads out but lets their `.import` files in (126 files: 98 textures, 26 glTF,
+- Fix: `.gitignore` keeps the downloads out but lets their `.import` files in (125 files: 98 textures, 26 glTF,
   1 HDR), copied from a tree where the editor had done the detection. Godot uses an existing `.import` for a new
   source file; a `.import` whose source is not fetched yet is left alone (`_delete_internal_files` only runs for
   files the editor saw and then lost). The two maps no material uses (concrete_wall_003 arm, nor_gl) stay 2D.
