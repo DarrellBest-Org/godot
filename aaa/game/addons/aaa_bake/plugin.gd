@@ -100,8 +100,16 @@ func _bake(scene_path: String) -> void:
 			lightmap.texel_scale = scale
 	print("BAKE START quality=%d texel_scale=%.3f" % [lightmap.quality, lightmap.texel_scale])
 
-	# Once more right before pressing: a late tab switch would hand the editor's bake another scene's node.
-	if not await _make_current(scene_path) or not is_instance_valid(lightmap) or not button.is_visible_in_tree():
+	# Once more right before pressing: a late tab switch would hand the editor's bake another scene's node, so
+	# select this scene's LightmapGI again too.
+	if not await _make_current(scene_path) or not is_instance_valid(lightmap):
+		return _done(false, "%s was no longer the edited scene" % scene_path)
+	selection.clear()
+	selection.add_node(lightmap)
+	EditorInterface.edit_node(lightmap)
+	for _i in 5:
+		await get_tree().process_frame
+	if EditorInterface.get_edited_scene_root() != root or not button.is_visible_in_tree():
 		return _done(false, "%s was no longer the edited scene with its LightmapGI selected" % scene_path)
 	var started_unix := int(Time.get_unix_time_from_system())
 	var started := Time.get_ticks_msec()
