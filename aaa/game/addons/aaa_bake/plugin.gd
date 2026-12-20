@@ -38,9 +38,13 @@ func _bake(scene_path: String) -> void:
 	if not ResourceLoader.exists(scene_path):
 		return _done(false, "no scene at %s" % scene_path)
 	EditorInterface.open_scene_from_path(scene_path)
-	for _i in 10:
+	# A big scene, or one whose tool scripts work in _ready, can take a while to become the edited scene.
+	var root: Node = null
+	for _i in 600:
 		await get_tree().process_frame
-	var root := EditorInterface.get_edited_scene_root()
+		root = EditorInterface.get_edited_scene_root()
+		if root != null and root.scene_file_path == scene_path:
+			break
 	if root == null or root.scene_file_path != scene_path:
 		return _done(false, "the editor did not open %s" % scene_path)
 	var found := root.find_children("*", "LightmapGI", true, false)

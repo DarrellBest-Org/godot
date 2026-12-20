@@ -52,10 +52,16 @@ with a LOW lightmap bake, so they undersell what a real GPU and a MEDIUM bake gi
 
 ![Afterlight vs the pool after the third pass](docs/images/pool-progress-3.jpg)
 
+**Fourth pass** (the roof casts its shadow now, and the camera exposes for the interior the way a photographer
+would, so sun patches and windows burn out and the bounce-lit hall reads):
+
+![Afterlight vs the pool after the fourth pass](docs/images/pool-progress-4.jpg)
+
 **Measured, not eyeballed.** `aaa reference` path-traces a view in Blender Cycles with every surface the same
 grey clay and compares it with the game's own clay frame, region by region in stops. Its first run found the
 roof casting no shadow (any kit mesh containing glass had shadows and baked light switched off), which no
-screenshot had made obvious. What is left is mostly bounce light: the game's interior is still too dark next to
-the path-traced one, the next thing to close (docs/BACKLOG.md, "Beyond Afterlight").
+screenshot had made obvious. After that fix the bounce light was there but sat about four stops under the sun,
+so the pool now exposes for the interior. Next: a like-for-like clay bake and a MEDIUM bake on a real GPU
+(docs/BACKLOG.md, "Beyond Afterlight").
 
 ![Game clay frame before and after the roof fix, next to the path-traced reference](docs/images/reference-clay-v2.jpg)

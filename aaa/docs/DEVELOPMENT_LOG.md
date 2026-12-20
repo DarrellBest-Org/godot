@@ -242,3 +242,15 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   carries real (darker, warm) albedos. Next: clay bake for a like-for-like number, MEDIUM bake on Thor, and
   bounce strength until the interior matches.
 - Fresh clone at fe06e56522: 143 passed, 2 skipped (58 min beside the bake).
+
+## 2026-12-20: exposing the pool for its interior
+
+- With the roof shadowing correctly, view_2's median dropped 35x (0.045 -> 0.0013 linear). Lightmap median fell
+  0.19 -> 0.085. A +4 stop push of the frame showed the bounce light was all there, only far under the sun:
+  the scene was exposed for sunlight. tonemap_exposure 0.85 -> 4.0 (windows and sun patches burn out, as in
+  Afterlight). Frames: project files godot-aaa/pool-exposure-fix.png, pool-before-after-4.png.
+- Failed: baking a clay variant for a like-for-like gap. clay_scene.gd packs an instance of the pool, which saves
+  as a scene inheriting pool.tscn; the editor bake then wrote pool.exr and pool.lmbake (the real ones; restored
+  from git) and reported no new lightmap after 34 min. A clay bake needs a standalone copy, not an inherited one.
+- aaa_bake now waits up to 600 frames for a scene to open (a 24 MB scene took longer than 10).
+- Clay mode also turns off glow and colour grading (adjustment contrast 1.22 had been in the game's clay frame).

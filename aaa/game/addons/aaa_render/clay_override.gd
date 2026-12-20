@@ -43,12 +43,15 @@ func _apply() -> void:
 			var material := mesh_instance.get_active_material(surface)
 			if not (is_see_through(material) or (material != null and material.resource_name in keep)):
 				mesh_instance.set_surface_override_material(surface, clay)
-	# Fog, screen-space shafts and the vignette are not in the offline reference; decals are surface detail.
+	# Fog, screen-space shafts, glow, colour grading and the vignette are not in the offline reference; decals
+	# are surface detail.
 	for world: WorldEnvironment in get_parent().find_children("*", "WorldEnvironment", true, false):
 		world.compositor = null
 		if world.environment != null:
 			world.environment = world.environment.duplicate()
 			world.environment.volumetric_fog_enabled = false
+			world.environment.glow_enabled = false
+			world.environment.adjustment_enabled = false
 	for layer: CanvasLayer in get_parent().find_children("*", "CanvasLayer", true, false):
 		layer.visible = false
 	for decal: Decal in get_parent().find_children("*", "Decal", true, false):
