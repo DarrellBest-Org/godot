@@ -278,3 +278,25 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   `evidence.png` (labelled frames, edge overlay, stop heatmap, footer with the gap and the render setup).
   The overlay showed the framing already matched; only the labels and numbers were missing. Regenerated for
   view_2 from the earlier run: mean gap 1.09 stops, game 0.8 stops brighter at its own exposure.
+
+## 2026-12-20: gap numbers carry their exposure; framing is measured
+
+- PR 6 review: the log's "1.4 stops darker" and the sheet's "0.8 stops brighter" looked contradictory, and the
+  edge overlay looked misaligned. Both explained, now printed on the sheet:
+  - Same data, different exposures. The game frame was rendered at exposure 4.0 and Cycles at 0.85, a 2.24-stop
+    difference: 0.8 brighter as rendered is 1.4 darker at equal exposure. `aaa reference` now reports
+    `equal_exposure_stops` and prints both exposures.
+  - Framing measured, not eyeballed: `framing_offset` fits the edges and finds the view_2 frames aligned (shift
+    0,0 px, scale 1.000, match 0.71). The red-only and cyan-only edges are shading (shadow and sun-shaft edges
+    differ), not camera error. Verified on the v2 clay-bake frames.
+
+## 2026-12-20: clay bakes no longer overwrite the source lightmap
+
+- Cause (verified): the editor reopens the last session's scenes after it starts and makes the last current one
+  active. `.godot/editor/editor_layout.cfg` had pool.tscn current, so when that restore landed after aaa_bake
+  opened pool_clay.tscn, the Bake button baked pool.tscn and wrote pool.exr/pool.lmbake (reproduced once more at
+  texel 0.05: pool.exr rewritten, the plugin reported "the bake wrote no new lightmap").
+- Fix: aaa_bake waits until the open scenes stop changing before opening its scene, and refuses to press Bake if
+  the edited scene is no longer the one it prepared. Rerun: wrote only pool_clay.exr/.lmbake (6.5 min at texel
+  0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
+  LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).

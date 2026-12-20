@@ -4,12 +4,20 @@ extends SceneTree
 ##
 ##     godot --headless --path <project> --script clay_scene.gd -- res://slices/pool/pool.tscn
 ##
-## Prints "BUILD CLAY <res:// path of the variant>" (<name>_clay.tscn; games gitignore *_clay.tscn).
+## Prints "BUILD CLAY <json>" with the variant's res:// path (<name>_clay.tscn; games gitignore *_clay.*).
+##
+## The variant is standalone, not inherited from the source scene: an editor lightmap bake of an inherited scene
+## wrote the source's own lightmap files. Its LightmapGI starts empty, so a bake writes <name>_clay.lmbake, and the
+## clay materials are applied before saving, so the editor (where the override's script does not run) bakes clay.
 
 const CLAY := "res://addons/aaa_render/clay_override.gd"
 
 
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.is_empty() or not ResourceLoader.exists(args[0]):
 		push_error("usage: clay_scene.gd -- <res:// scene>")
@@ -21,10 +29,17 @@ func _initialize() -> void:
 		return
 	var source := args[0]
 	var instance := (load(source) as PackedScene).instantiate()
+	root.add_child(instance)
+	await process_frame  # generated dressing builds in _ready
 	var clay: Node = (load(CLAY) as GDScript).new()
 	clay.name = "ClayOverride"
 	instance.add_child(clay)
 	clay.owner = instance
+	await process_frame  # the override applies a frame after it is ready
+	await process_frame
+	instance.scene_file_path = ""
+	for lightmap: LightmapGI in instance.find_children("*", "LightmapGI", true, false):
+		lightmap.light_data = null
 	var packed := PackedScene.new()
 	var target := source.get_basename() + "_clay.tscn"
 	var error := packed.pack(instance)

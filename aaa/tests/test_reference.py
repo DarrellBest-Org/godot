@@ -54,6 +54,42 @@ def test_a_region_lit_differently_shows_in_its_cells(tmp_path: Path) -> None:
         assert image.size == (320, 90)
 
 
+def _pattern(path: Path, shift: int = 0, size: tuple[int, int] = (640, 360)) -> None:
+    """A frame with edges at irregular places (seeded), moved right by ``shift`` pixels."""
+    rng = np.random.default_rng(7)
+    pixels = np.full((size[1], size[0], 3), 60, np.uint8)
+    for _ in range(40):
+        x, y = int(rng.integers(20, size[0] - 80)), int(rng.integers(20, size[1] - 60))
+        w, h = int(rng.integers(10, 60)), int(rng.integers(10, 40))
+        pixels[y : y + h, x + shift : x + shift + w] = int(rng.integers(90, 250))
+    Image.fromarray(pixels).save(path)
+
+
+def test_matching_framing_is_reported_aligned(tmp_path: Path) -> None:
+    _pattern(tmp_path / "game.png")
+    _pattern(tmp_path / "reference.png")
+    framing = lighting_gap(tmp_path / "game.png", tmp_path / "reference.png")["framing"]
+    assert framing["aligned"] and framing["dx_px"] == 0 and framing["dy_px"] == 0 and framing["scale"] == 1.0
+
+
+def test_a_shifted_camera_is_reported_with_its_offset(tmp_path: Path) -> None:
+    _pattern(tmp_path / "game.png")
+    _pattern(tmp_path / "reference.png", shift=8)
+    framing = lighting_gap(tmp_path / "game.png", tmp_path / "reference.png")["framing"]
+    assert not framing["aligned"]
+    assert framing["dx_px"] == pytest.approx(8, abs=2) and framing["dy_px"] == pytest.approx(0, abs=2)
+
+
+def test_exposures_turn_the_overall_ratio_into_stops_at_equal_exposure(tmp_path: Path) -> None:
+    _frame(tmp_path / "game.png", 120)  # sRGB 120 vs 80: 2.35x the light, 1.23 stops brighter as rendered
+    _frame(tmp_path / "reference.png", 80)
+    report = lighting_gap(tmp_path / "game.png", tmp_path / "reference.png", exposures=(4.0, 1.0))
+    # The game frame is brighter as rendered, but it was exposed 2 stops more: its lighting is darker.
+    assert report["exposures"] == {"game": 4.0, "reference": 1.0}
+    assert report["equal_exposure_stops"] == pytest.approx(1.23 - 2.0, abs=0.03)
+    assert "equal_exposure_stops" not in lighting_gap(tmp_path / "game.png", tmp_path / "reference.png")
+
+
 def test_a_black_frame_is_refused(tmp_path: Path) -> None:
     _frame(tmp_path / "black.png", 0)
     _frame(tmp_path / "grey.png", 120)
@@ -80,7 +116,7 @@ class FakeGodot:
 
     def run_tool(self, name: str, args: list[str]) -> dict[str, Any]:
         if name == "scene_export":
-            payload = {"ok": True, "views": self.views}
+            payload = {"ok": True, "views": self.views, "exposure": 2.0}
             return {"lines": ["BUILD EXPORT " + json.dumps(payload)], "errors": []}
         assert name == "clay_scene"
         (self.project / "level_clay.tscn").write_text("[gd_scene]")
@@ -109,6 +145,7 @@ def test_the_pipeline_compares_the_clay_shot_with_the_reference_and_removes_the_
     report = runner.run("res://level.tscn", "hero", tmp_path / "out", size=(64, 36), samples=1)
     assert report["ok"] and report["view"] == "hero" and report["run_id"] == "run-1"
     assert report["size"] == [64, 36]
+    assert report["exposures"] == {"game": 2.0, "reference": 2.0}
     assert godot.clay_existed_during_playtest
     assert not (tmp_path / "level_clay.tscn").exists()
 
