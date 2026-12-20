@@ -127,6 +127,7 @@ class AssetLibrary:
                 if (
                     Path(name).anchor
                     or ".." in Path(name).parts
+                    or ":" in name  # an NTFS stream ("x.png:hidden") on Windows; never in a Poly Haven file name
                     or not (folder / name).resolve().is_relative_to(folder.resolve())
                 ):
                     raise AaaError("bad_source", f"Unsafe path {name!r} in {entry.id}.")

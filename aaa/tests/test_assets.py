@@ -148,6 +148,7 @@ ON_WINDOWS = pytest.mark.skipif(os.name != "nt", reason="a drive name is a plain
         pytest.param("C:outside.bin", marks=ON_WINDOWS),
         pytest.param("C:/outside.bin", marks=ON_WINDOWS),
         pytest.param("..\\..\\outside.bin", marks=ON_WINDOWS),
+        "texture.png:hidden",
     ],
 )
 def test_an_include_that_leaves_the_folder_is_refused(

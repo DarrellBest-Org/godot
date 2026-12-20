@@ -207,12 +207,13 @@ def keep_off_screen(process: subprocess.Popen[str]) -> threading.Thread | None:
     Godot's own ``--position`` cannot do this: it clamps a new window's corner onto a screen
     (``DisplayServerWindows::_create_window``), and ``SetWindowPlacement`` pulls a fully off-screen position
     back on too. And a move only lands once the program reads its messages, which Godot does not do while it
-    loads (seconds). So the program starts minimized (``start_minimized``), and for a minimized window two
-    requests are queued, restore without activating and then move off-screen, which the program handles
-    together when it next reads its messages. A shown window that is on a screen (the program moved it) is
-    moved back. Requests are queued (async), so this thread never waits on a busy program. Windows are matched
-    by process id, so no other program's window is ever touched. Godot draws once the window is restored (it
-    skips drawing only while minimized); captures read the viewport, not the screen.
+    loads (seconds). So the program starts minimized (``start_minimized``), and a minimized window is restored
+    without activating, by ``SetWindowPlacement``, to a rectangle whose only column on a monitor is the
+    invisible resize border. That call waits until the program reads its messages (this thread blocks while
+    the program loads; it is a daemon thread and ends with the program). A shown window that is not fully left
+    of the desktop is then moved there by a queued (async) ``SetWindowPos``. Windows are matched by process id,
+    so no other program's window is ever touched. Godot draws once the window is restored (it skips drawing
+    only while minimized); captures read the viewport, not the screen.
     """
     if not WINDOWS:
         return None
@@ -248,14 +249,20 @@ def keep_off_screen(process: subprocess.Popen[str]) -> threading.Thread | None:
         wintypes.UINT,
     ]
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
     move_flags = 0x0001 | 0x0004 | 0x0010 | 0x4000  # SWP_NOSIZE, NOZORDER, NOACTIVATE, ASYNCWINDOWPOS
     sw_shownoactivate = 4
     sm_xvirtualscreen, sm_yvirtualscreen = 76, 77
+    spi_getworkarea = 0x0030
     queued: dict[int, float] = {}  # window -> when its requests were queued, so they are not queued again
 
     def move_windows() -> None:
         desktop_left = user32.GetSystemMetrics(sm_xvirtualscreen)
         desktop_top = user32.GetSystemMetrics(sm_yvirtualscreen)
+        # A placement's rectangle is in workspace coordinates: screen coordinates less the primary monitor's
+        # work-area corner, which is not 0,0 when the taskbar is docked left or top.
+        work = wintypes.RECT()
+        user32.SystemParametersInfoW(spi_getworkarea, 0, ctypes.byref(work), 0)
 
         def visit(hwnd: int, _: int) -> bool:
             owner = wintypes.DWORD()
@@ -267,17 +274,13 @@ def keep_off_screen(process: subprocess.Popen[str]) -> threading.Thread | None:
             if user32.IsIconic(hwnd):
                 placement = Placement()
                 placement.length = ctypes.sizeof(Placement)
-                user32.GetWindowPlacement(hwnd, ctypes.byref(placement))
+                if not user32.GetWindowPlacement(hwnd, ctypes.byref(placement)):
+                    return True  # the window went away; a zero rectangle would restore it at 0x0
                 normal = placement.rcNormalPosition
                 width, height = normal.right - normal.left, normal.bottom - normal.top
                 # Restored with one pixel column on the leftmost monitor: fully off, Windows would pull it on.
-                left = desktop_left - width + 1
-                normal.left, normal.right, normal.top, normal.bottom = (
-                    left,
-                    left + width,
-                    desktop_top,
-                    desktop_top + height,
-                )
+                left, top = desktop_left - width + 1 - work.left, desktop_top - work.top
+                normal.left, normal.right, normal.top, normal.bottom = left, left + width, top, top + height
                 placement.showCmd, placement.flags = sw_shownoactivate, 0
                 user32.SetWindowPlacement(hwnd, ctypes.byref(placement))  # waits until the program takes it
                 return True

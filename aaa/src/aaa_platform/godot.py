@@ -74,6 +74,7 @@ def git_revision(path: Path) -> str:
             timeout=10,
             check=False,
             encoding="utf-8",
+            errors="replace",
         )
         dirty = subprocess.run(
             ["git", "-C", str(path), "status", "--porcelain", "--", "."],
@@ -82,6 +83,7 @@ def git_revision(path: Path) -> str:
             timeout=10,
             check=False,
             encoding="utf-8",
+            errors="replace",
         )
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
@@ -441,7 +443,8 @@ class Godot:
             if result.ready_seconds is not None:
                 self.ready_clock.record(kind, result.ready_seconds)
             report = self._result(artifacts, result)
-            rendered = report.get("run", {}).get("resolution")
+            # The window's real size, not "resolution", which is the stretch base size in a stretching project.
+            rendered = report.get("run", {}).get("window_size")
             if not headless and rendered and list(rendered) != list(resolution):
                 # A native window taller or wider than the screen is shrunk to fit (seen on Windows: 2560x1440
                 # asked, 2560x1421 drawn), so frames and frame times are for another size than asked.
@@ -579,7 +582,7 @@ class RunManager:
         ]
         command = [*self.godot._game_command(resolution, headless, scene), "--", *args]
         offscreen = self.settings.offscreen and not headless
-        with (artifacts / "godot.log").open("w") as log:  # the child keeps its own handle
+        with (artifacts / "godot.log").open("w", encoding="utf-8") as log:  # the child keeps its own handle
             popen = subprocess.Popen(
                 command,
                 stdout=log,

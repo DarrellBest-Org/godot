@@ -300,7 +300,7 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
   `SetWindowPlacement` with a fully off-screen rectangle (Windows pulls it back to 0,0); queued restore then move
   (one 3 ms sample on the monitor in 3 of 5 runs). Kept: restore by `SetWindowPlacement` to a rectangle whose only
   pixel column on a monitor is the invisible resize border, then a queued move fully off. Sampled every 3-5 ms: never
-  on a monitor (DWM frame bounds) in 6 of 6 runs; the shots of all 7 views are bit-identical to an on-screen run
+  on a monitor (DWM frame bounds) in 6 of 6 runs (taskbar at the bottom; a taskbar docked left or top is handled by the work-area offset a placement needs, guessed from the Windows docs, not tested); the shots of all 7 views are bit-identical to an on-screen run
   (SSIM 1.0, mean error 0). `tests/test_offscreen.py` launches Godot and fails without the watcher.
 - Resolution (verified): asking for 2560x1440 on a 2560x1440 monitor drew 2560x1421 (Windows shrinks a window that
   does not fit). The run record had the true size; playtest now adds `resolution_warning`.
@@ -313,3 +313,9 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
 - Observed: a MEDIUM bake (texel 1.0, 4 bounces) takes 13.5 s here and barely changes the interior's brightness
   (view medians move by 1 of 255), so the dark interior is not a bake-quality problem; PR 4's exposure change is the
   answer for that. The bake itself waits for PR 4 (backlog, "Windows").
+- Review (a second agent, cold, 2026-12-20) found and this branch fixed: the resolution warning read the stretch base
+  size, so a stretching project would be warned on every OS (the harness now records `window_size` and the warning
+  reads that); the placement rectangle was in screen, not workspace, coordinates; a docstring described a dropped
+  approach; `git status` output was decoded without `errors="replace"`; an NTFS stream name (`x.png:hidden`) passed
+  the asset path check (it stayed inside the folder). Each has a test that fails without the fix, except the
+  coordinates (needs a docked taskbar) and the docstring.

@@ -71,6 +71,7 @@ def test_utf8_output_survives_the_pipe_and_the_log(tmp_path: Path) -> None:
     assert text in log.read_text(encoding="utf-8")
 
 
+# "resolution" is the stretch base size (1280x720 here) and must not count: only the window size does.
 @pytest.mark.parametrize(("drawn", "warned"), [((2560, 1421), True), ((2560, 1440), False)])
 def test_a_run_drawn_at_another_size_says_so(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, drawn: tuple[int, int], warned: bool
@@ -83,7 +84,11 @@ def test_a_run_drawn_at_another_size_says_so(
     godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), display="native"))
     monkeypatch.setattr(godot, "ensure_imported", lambda: False)
     monkeypatch.setattr(process, "run", lambda *args, **kwargs: process.Completed(0, "", 1.0, 0.5))
-    monkeypatch.setattr(godot, "_result", lambda *args: {"status": "pass", "run": {"resolution": list(drawn)}})
+    monkeypatch.setattr(
+        godot,
+        "_result",
+        lambda *args: {"status": "pass", "run": {"resolution": [1280, 720], "window_size": list(drawn)}},
+    )
     report = godot.playtest(resolution=(2560, 1440), route=None)
     assert ("resolution_warning" in report) is warned
     if warned:
