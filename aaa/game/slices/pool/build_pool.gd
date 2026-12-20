@@ -289,15 +289,25 @@ func _build_lighting() -> void:
 	environment.glow_bloom = 0.04
 	environment.glow_hdr_threshold = 1.2
 	environment.volumetric_fog_enabled = true
-	environment.volumetric_fog_density = 0.006
+	environment.volumetric_fog_density = 0.004
 	environment.volumetric_fog_albedo = Color(0.95, 0.90, 0.82)
-	environment.volumetric_fog_anisotropy = 0.55
+	environment.volumetric_fog_anisotropy = 0.35
 	environment.volumetric_fog_length = 40.0
 	environment.volumetric_fog_gi_inject = 0.4
 	environment.volumetric_fog_ambient_inject = 0.15
 	var world := WorldEnvironment.new()
 	world.name = "WorldEnvironment"
 	world.environment = environment
+	# Screen-space shafts from the windows and roof holes: the fog's froxels alone blur them into haze.
+	var shafts := AaaSunShafts.new()
+	shafts.sun_direction = _to_sun()
+	shafts.tint = Color(1.0, 0.84, 0.62)
+	shafts.intensity = 0.7
+	shafts.luminance_threshold = 20.0
+	shafts.falloff_radius = 0.9
+	var compositor := Compositor.new()
+	compositor.compositor_effects = [shafts]
+	world.compositor = compositor
 	_add(lighting, world)
 
 	var post := CanvasLayer.new()
@@ -418,6 +428,7 @@ func _build_gameplay() -> void:
 	_view(views, "view_4_wet_tile", Vector3(-5.0, 0.55, 4.0), Vector3(6, 0.0, 5.2))
 	_view(views, "view_5_reflections", Vector3(-5.5, -0.75, -1.6), Vector3(6, -0.6, 2.6))
 	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
+	_view(views, "view_7_backlit", Vector3(6.0, 1.6, -4.8), Vector3(0.0, 3.0, 6.0))
 
 	# Thresholds the seam test crosses: the camera 10 um either side must see the same frame.
 	var seams := _group("Seams")

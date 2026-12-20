@@ -21,7 +21,7 @@ def test_kit_export_is_byte_identical_for_a_seed(settings: Settings, tmp_path: P
     platform = Platform(settings)
     first = platform.export_kit(str(ROOT / "blender/pool_kit.py"), str(tmp_path / "a"), seed=7)
     second = platform.export_kit(str(ROOT / "blender/pool_kit.py"), str(tmp_path / "b"), seed=7)
-    assert len(first["files"]) == 26 and first["files"] == second["files"]
+    assert len(first["files"]) == 34 and first["files"] == second["files"]
     _, mismatch, errors = filecmp.cmpfiles(tmp_path / "a", tmp_path / "b", first["files"], shallow=False)
     assert mismatch == [] and errors == []
 
@@ -72,7 +72,7 @@ def test_live_run_captures_and_moves(settings: Settings) -> None:
     run_id = started["run_id"]
     try:
         views = platform.runs.request(run_id, {"op": "views"})["views"]
-        assert len(views) == 6
+        assert len(views) == 7
         shot = platform.runs.request(run_id, {"op": "capture", "view": views[0], "path": "live/v.png"})
         assert Path(shot["path"]).is_file() and shot["width"] == 640
         state = platform.runs.request(run_id, {"op": "place", "position": [0.0, 0.1, -4.5], "yaw_degrees": 90})
@@ -264,7 +264,7 @@ def test_baselines_approved_from_one_run_pass_the_next(settings: Settings, tmp_p
     platform.baselines.root = tmp_path / "baselines"
     first = platform.baseline_check(resolution=(320, 180))
     assert first["status"] == "review" and {v["status"] for v in first["views"]} == {"new"}
-    assert len(platform.baseline_approve(first["run_id"], note="looked at all six")["approved"]) == 6
+    assert len(platform.baseline_approve(first["run_id"], note="looked at all seven")["approved"]) == 7
     second = platform.baseline_check(resolution=(320, 180))
     assert second["status"] == "pass", [(v["view"], v.get("ssim")) for v in second["views"]]
 

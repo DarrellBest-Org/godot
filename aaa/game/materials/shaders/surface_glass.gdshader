@@ -26,5 +26,5 @@ void fragment() {
 	ROUGHNESS = mix(0.04, 0.7, grime);
 	METALLIC = 0.0;
 	SPECULAR = 0.5;
-	ALPHA = clamp(mix(0.10, 0.72, grime) + fresnel * 0.5, 0.0, 1.0);
+	ALPHA = clamp(mix(0.06, 0.6, grime) + fresnel * 0.5, 0.0, 1.0);
 }
