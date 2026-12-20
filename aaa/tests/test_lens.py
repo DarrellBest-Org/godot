@@ -46,18 +46,21 @@ def test_lens_streaks_fringes_and_grain(settings: Settings, tmp_path: Path) -> N
     assert max(upright) <= 1.0, upright
     assert streak[row, column + 60, 2] > streak[row, column + 60, 0], "anamorphic streaks are tinted blue"
 
-    # Chromatic aberration: near the frame's edge the red image sits farther out than the blue one (k = 0.01 at
-    # 102 px from the centre: about 1 px each way); at the centre column they line up.
+    # Chromatic aberration grows outward from the centre: at the bar, 102 px right of it, red sits about 1 px
+    # farther right and blue 1 px farther left (k = 0.01); at the lamp, 51 px straight below the centre, the shift
+    # is downward and half as big.
     fringed = frames["aberration"]
     bar = slice(200, 256)
     red = _centroid(fringed[BAR_ROW, bar, 0], off[0, 0, 0])
     blue = _centroid(fringed[BAR_ROW, bar, 2], off[0, 0, 2])
     assert 1.5 <= red - blue <= 2.6, (red, blue)
-    lamp_red = _centroid(fringed[row, 100:156, 0], off[0, 0, 0])
-    lamp_blue = _centroid(fringed[row, 100:156, 2], off[0, 0, 2])
-    assert abs(lamp_red - lamp_blue) < 0.3, (lamp_red, lamp_blue)
-    unfringed = _centroid(off[BAR_ROW, bar, 0], off[0, 0, 0]) - _centroid(off[BAR_ROW, bar, 2], off[0, 0, 2])
-    assert abs(unfringed) < 0.1, "without the effect the channels line up"
+    down = slice(150, 210)
+    lamp_red = _centroid(fringed[down, column, 0], off[0, 0, 0])
+    lamp_blue = _centroid(fringed[down, column, 2], off[0, 0, 2])
+    assert 0.6 <= lamp_red - lamp_blue <= 1.4, (lamp_red, lamp_blue)
+    across_red = _centroid(fringed[row, 100:156, 0], off[0, 0, 0])
+    across_blue = _centroid(fringed[row, 100:156, 2], off[0, 0, 2])
+    assert abs(across_red - across_blue) < 0.3, "no sideways shift straight below the centre"
 
     # Grain: noise of the asked spread in stops (grain 0.1 times the triangular noise's 0.408 = 0.041), measured
     # in linear light on the flat background; brightness kept; new every frame unless held.

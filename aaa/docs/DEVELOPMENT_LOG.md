@@ -430,6 +430,10 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   sun in view 7, a one-pixel red/blue fringe on the mullions at the frame's edge in view 2, grain not visible at
   that size. Mean change per view 0.6-3.1 of 255. Kept subtle on purpose; the owner judges the strength.
 - Cost (route, perf 30 s, quality high, 1920x1080, two runs each): GPU median 5.39/5.30 ms without, 5.54/5.44 ms
-  with; frame p95 8.81/8.70 vs 8.96/8.88 ms; texture memory +35 MB (full-resolution copy plus two half-resolution
-  buffers).
+  with; frame p95 8.81/8.70 vs 8.96/8.88 ms; texture memory +35 MB measured, of which the full-resolution copy
+  and two half-resolution buffers explain 25 MB (16.6 + 2 x 4.1); the other 10 MB is not traced.
+- Review (cold, separate agent): no serious bugs. Fixed: seed cast for negative values, frame counter wrapped
+  below 2^24, RIDs freed on the render thread, two test assertions that could not fail (the lamp check now
+  measures the vertical fringe 51 px below the centre: red-blue about 1 px). Same free-on-main-thread pattern is in
+  AaaSunShafts: left for its own change.
 - Stacked on `claude/impostors` for `Platform.build(..., rendered=True)`, which the check needs.

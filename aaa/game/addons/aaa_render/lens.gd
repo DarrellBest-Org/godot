@@ -10,7 +10,8 @@ extends CompositorEffect
 ##
 ## Runs before tonemapping, on the HDR frame: streaks come from what is truly bright, not from what clipped.
 ## Passes: bright (half resolution) -> horizontal blur three times (strides 1, 8, 64: a long smooth tail from
-## 3 x 17 taps) -> copy (only with aberration, which must read the frame it writes) -> composite.
+## 3 x 17 taps) -> copy (only with aberration, which must read the frame it writes) -> composite. Both eyes in
+## stereo get the same grain pattern. Built and measured on Forward+ (an RGBA16F colour buffer); Mobile is untested.
 
 const BRIGHT_SHADER := "res://addons/aaa_render/shaders/lens_bright.glsl"
 const STREAK_SHADER := "res://addons/aaa_render/shaders/lens_streak.glsl"
@@ -25,7 +26,8 @@ const STRIDES := [1.0, 8.0, 64.0]
 @export_range(0.0, 4.0, 0.01) var streak_intensity := 0.0
 ## Linear luminance above which a pixel throws a streak.
 @export_range(0.0, 50.0, 0.01) var streak_threshold := 4.0
-## How far a streak reaches, in frame widths, before it fades to 1/e.
+## Reach of a streak, in frame widths: each blur pass's tap weight falls to 1/e at this distance (three passes in a
+## row, so the streak itself is a little shorter; raise it for longer streaks).
 @export_range(0.01, 1.0, 0.01) var streak_length := 0.25
 ## Colour of the streaks: cinema anamorphics flare blue.
 @export var streak_tint := Color(0.55, 0.7, 1.0)
@@ -39,6 +41,7 @@ const STRIDES := [1.0, 8.0, 64.0]
 ## New grain every frame (film); off holds one pattern (handy for comparing frames).
 @export var grain_animated := true
 ## Seed of the grain pattern: the same seed and frame give the same grain.
+## (Only the low 24 bits are used.)
 @export var seed := 0
 
 var _rd: RenderingDevice
@@ -63,10 +66,14 @@ func _init() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _rd != null:
-		# Freeing a shader frees its pipelines and the cached uniform sets.
-		for rid: RID in [_sampler, _bright_shader, _streak_shader, _copy_shader, _composite_shader]:
-			if rid.is_valid():
-				_rd.free_rid(rid)
+		# Freed on the render thread, after any frame still using them (and after _create_pipelines, which is
+		# queued there too). Freeing a shader frees its pipelines and the cached uniform sets.
+		var rd := _rd
+		var rids: Array[RID] = [_sampler, _bright_shader, _streak_shader, _copy_shader, _composite_shader]
+		RenderingServer.call_on_render_thread(func() -> void:
+			for rid in rids:
+				if rid.is_valid():
+					rd.free_rid(rid))
 
 
 func _create_pipelines() -> void:
@@ -116,7 +123,8 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	var half := Vector2i(maxi(size.x / 2, 1), maxi(size.y / 2, 1))
 	_ensure_textures(buffers, size, half)
 	if grain_animated:
-		_frame += 1
+		# Wrapped below 2^24: the frame travels as a float, and past that +1 would stop changing the grain.
+		_frame = (_frame + 1) & 0xFFFFFF
 	# Blur weight per half-resolution pixel: the streak falls to 1/e after streak_length frame widths.
 	var falloff := 1.0 / maxf(streak_length * half.x, 1.0)
 
@@ -145,7 +153,7 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 			PackedFloat32Array([
 				streak_tint.r, streak_tint.g, streak_tint.b, streak_intensity if streaks else 0.0,
 				size.x, size.y, aberration, grain,
-				grain_size, float(seed), float(_frame), 0.0,
+				grain_size, float(seed & 0xFFFFFF), float(_frame), 0.0,
 			]), size)
 
 

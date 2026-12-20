@@ -52,7 +52,7 @@ void main() {
 	}
 	if (params.grain > 0.0) {
 		uvec2 grain_cell = uvec2(vec2(cell) / params.grain_size);
-		uint key = pcg(grain_cell.x + pcg(grain_cell.y + pcg(uint(params.seed) + pcg(uint(params.frame)))));
+		uint key = pcg(grain_cell.x + pcg(grain_cell.y + pcg(uint(int(params.seed)) + pcg(uint(params.frame)))));
 		// Sum of two uniforms: a triangular distribution, mean 0, close enough to film grain's bell shape.
 		float n = uniform01(key) + uniform01(key ^ 0x9e3779b9u) - 1.0;
 		color.rgb *= exp2(params.grain * n);
