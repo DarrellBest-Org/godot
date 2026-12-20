@@ -30,7 +30,9 @@ from aaa_platform.errors import AaaError
 FloatImage = NDArray[np.float64]
 TILES = 8
 MIN_SIDE = 16  # SSIM's 7 px window and the 8 x 8 tile grid need room
-MIN_EDGE_AGREEMENT = 0.5  # below this the frames likely show different viewpoints
+# Below this the frames likely show different viewpoints. Measured on the pool (640x360, 2026-12-20): the same view
+# with the sun switched off 0.50 (shadow edges vanish), the view panned 25 px 0.13, another view 0.01-0.07.
+MIN_EDGE_AGREEMENT = 0.3
 MAX_ALIGN_SHIFT = 0.05  # an alignment shift above 5 % of the image means the camera itself was off
 
 
