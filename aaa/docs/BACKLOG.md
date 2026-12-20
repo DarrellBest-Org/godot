@@ -33,8 +33,12 @@ need the owner's yes before they merge.
   `claude/windows-support`): test windows kept off the desktop (`AAA_OFFSCREEN=1`), UTF-8 for every text file and
   pipe, an asset include like `/etc/passwd` no longer lands on the drive root, a warning when a window was shrunk to
   fit the screen, Windows twins of Linux-only tests.
-- **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Camera fit stops short on sharp GPU frames
-  (branch `claude/posefit-ridge`).
+- **open, handoff** [claimed: claude (walkingcorpses), 2026-12-20] Camera fit stops short on sharp GPU frames:
+  `test_the_search_finds_a_pool_view_again` fails on the RTX 3080 (yaw 34, fov 78 for 30, 70; score 0.82-0.87).
+  The ridge there runs 1:2 in yaw:fov. A local branch (`claude/posefit-ridge`, not pushed) adds equal-step pair moves
+  once the search converges: it passed alone twice but failed in a full fresh-clone run, because equal steps
+  cannot make the 1:2 move and the budget ran out. Next: moves along the direction of past progress (a
+  Rosenbrock-style rotated basis) instead of fixed pairs, judged on repeated runs, not one.
 - **handoff, waits for PR 4** [claimed: claude (walkingcorpses), 2026-12-20] Bake race: a fast GPU bake ended while
   the editor was still reimporting textures, could not import its own lightmap ("reimport_files() recursively") and
   still printed BAKE OK. A fix (wait for an idle filesystem, reimport, check the imported md5) and a MEDIUM bake

@@ -286,8 +286,8 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
     admin. The direct path is now checked first and the symlink half skips when it cannot be made.
   - `test_a_broken_ffmpeg_keeps_the_frames_and_says_why[failing]`: the fake ffmpeg was a `#!/bin/sh` script. A `.cmd`
     on Windows.
-  - `test_the_search_finds_a_pool_view_again`: camera fit stops short on GPU frames; its own branch
-    (`claude/posefit-ridge`), so this one still fails on a GPU without that branch.
+  - `test_the_search_finds_a_pool_view_again`: camera fit stops short on GPU frames. Still failing: see
+    BACKLOG (Windows); a first fix was not reliable and is not part of this branch.
 - UTF-8 (verified): Godot writes UTF-8; Python on Windows read and wrote text as cp1252, so non-ASCII in logs, result
   files or reports came out garbled (`Größe` as `GrÃ¶ÃŸe`) or raised. Every `read_text`, `write_text` and `text=True`
   pipe in `src/` and `tests/` now names UTF-8 (ffmpeg pipes also `errors="replace"`). Test
@@ -304,8 +304,8 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
   (SSIM 1.0, mean error 0). `tests/test_offscreen.py` launches Godot and fails without the watcher.
 - Resolution (verified): asking for 2560x1440 on a 2560x1440 monitor drew 2560x1421 (Windows shrinks a window that
   does not fit). The run record had the true size; playtest now adds `resolution_warning`.
-- After the fixes, same checkout: 155 passed, 0 failed, 5 skipped in 10 min 38 s (with the posefit branch's fix
-  applied). Fresh-clone numbers for this branch alone are in its PR.
+- After the fixes, same checkout: 155 passed, 0 failed, 5 skipped in 10 min 38 s (with an early posefit fix
+  applied, since found unreliable). Fresh-clone numbers for this branch alone are in its PR.
 - GPU numbers (verified, RTX 3080, LOW bake from git, quality high, the 10-checkpoint route, 30 s perf):
   1920x1080: frame median 4.71 ms, p95 6.58, p99 7.22, max 15.21, GPU median 3.99 ms, video memory 2394 MiB.
   2560x1421: frame median 7.22 ms, p95 9.26, p99 9.91, max 11.99, GPU median 6.27 ms. 683 draw calls, 1.04 M
