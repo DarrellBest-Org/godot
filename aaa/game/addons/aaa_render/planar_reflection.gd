@@ -12,17 +12,24 @@ extends Node3D
 ## be kept out of the mirror's view through visual layers: put the receiving floor on `receiver_layer` and
 ## the mirror leaves that layer out.
 
-## Receivers: materials that sample the reflection.
+## Receivers: materials that sample the reflection. Each material belongs to one mirror (the first to claim
+## it); a second mirror naming it reports an error and leaves it alone.
 @export var materials: Array[ShaderMaterial] = []
-## Strength set on the receivers (0 turns the planar reflection off).
+## Strength set on this mirror's receivers (0 turns the planar reflection off).
 @export_range(0.0, 4.0, 0.01) var strength := 1.0
 ## Mirror texture size as a share of the main viewport.
 @export_range(0.1, 1.0, 0.05) var resolution_scale := 0.5
 ## Visual layer (1-20) of the receiving surfaces, which the mirror camera does not render.
 @export_range(1, 20) var receiver_layer := 20
+## Size of the reflecting area (X, Z) around this node. The mirror renders only while it is on screen.
+@export var extent := Vector2(16.0, 6.0)
+
+## Which mirror owns each receiving material: a material can hold only one mirror's image and matrix.
+static var _owners: Dictionary[ShaderMaterial, AaaPlanarReflection] = {}
 
 var _viewport: SubViewport
 var _camera: Camera3D
+var _receivers: Array[ShaderMaterial] = []
 
 
 func _ready() -> void:
@@ -43,13 +50,23 @@ func _ready() -> void:
 	if world != null and world.environment != null:
 		_camera.environment = _mirror_environment(world.environment)
 	for material in materials:
+		if material == null:
+			continue
+		if _owners.has(material) and is_instance_valid(_owners[material]) and _owners[material] != self:
+			push_error("AaaPlanarReflection %s: material %s already belongs to mirror %s; skipped" % [
+				get_path(), material.resource_path, _owners[material].get_path()])
+			continue
+		_owners[material] = self
+		_receivers.append(material)
 		material.set_shader_parameter(&"reflection_texture", _viewport.get_texture())
 
 
 func _exit_tree() -> void:
-	for material in materials:
-		if material != null:
-			material.set_shader_parameter(&"reflection_strength", 0.0)
+	for material in _receivers:
+		material.set_shader_parameter(&"reflection_strength", 0.0)
+		if _owners.get(material) == self:
+			_owners.erase(material)
+	_receivers.clear()
 
 
 ## The scene's environment, but linear and without screen-space passes: the mirror stores scene light (HDR),
@@ -63,6 +80,8 @@ func _mirror_environment(source: Environment) -> Environment:
 	environment.ssr_enabled = false
 	environment.ssao_enabled = false
 	environment.ssil_enabled = false
+	environment.sdfgi_enabled = false
+	environment.volumetric_fog_enabled = false
 	return environment
 
 
@@ -70,7 +89,12 @@ func _process(_delta: float) -> void:
 	if _camera == null:
 		return
 	var main := get_viewport().get_camera_3d()
-	if main == null:
+	var wanted := SubViewport.UPDATE_ALWAYS
+	if main == null or _receivers.is_empty() or not seen_by(main):
+		wanted = SubViewport.UPDATE_DISABLED
+	if _viewport.render_target_update_mode != wanted:
+		_viewport.render_target_update_mode = wanted
+	if wanted == SubViewport.UPDATE_DISABLED:
 		return
 	var size := Vector2i(get_viewport().get_visible_rect().size * resolution_scale)
 	if _viewport.size != size:
@@ -82,10 +106,28 @@ func _process(_delta: float) -> void:
 	_camera.far = main.far
 	_camera.keep_aspect = main.keep_aspect
 	var view_projection := _camera.get_camera_projection() * Projection(mirrored.affine_inverse())
-	for material in materials:
+	for material in _receivers:
 		material.set_shader_parameter(&"reflection_view_projection", view_projection)
 		material.set_shader_parameter(&"reflection_plane_y", global_position.y)
 		material.set_shader_parameter(&"reflection_strength", strength)
+
+
+## Whether any part of the reflecting area is inside the camera's frustum. (A VisibleOnScreenNotifier3D would
+## count the mirror's own camera, which always sees the plane.)
+func seen_by(camera: Camera3D) -> bool:
+	var corners: Array[Vector3] = []
+	for x: float in [-0.5, 0.5]:
+		for z: float in [-0.5, 0.5]:
+			corners.append(global_transform * Vector3(x * extent.x, 0.0, z * extent.y))
+	for plane in camera.get_frustum():
+		var all_outside := true
+		for corner in corners:
+			if not plane.is_point_over(corner):
+				all_outside = false
+				break
+		if all_outside:
+			return false
+	return true
 
 
 ## The main camera reflected in the level plane y = plane_y, kept a proper rotation (the image comes out

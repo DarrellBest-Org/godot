@@ -112,7 +112,8 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	_frame += 1
 
 	for view in buffers.get_view_count():
-		var sun := _sun_on_screen(scene.get_cam_transform(), scene.get_cam_projection())
+		# Per view: in stereo each eye has its own projection (directions ignore the eye's offset).
+		var sun := _sun_on_screen(scene.get_cam_transform(), scene.get_view_projection(view))
 		if sun.z <= 0.0:
 			continue
 		var sun_uv := Vector2(sun.x, sun.y)
