@@ -203,6 +203,8 @@ func _override_normals(meshes: Array[Node], center: Vector3, radius: float) -> A
 				material.set_shader_parameter("albedo_texture", base.albedo_texture)
 				material.set_shader_parameter("uv_scale", base.uv1_scale)
 				material.set_shader_parameter("uv_offset", base.uv1_offset)
+				if base.uv1_triplanar:
+					push_warning("%s uses triplanar UVs: the normal and depth passes sample plain UVs" % base.resource_path)
 				var mapped := base.normal_enabled and base.normal_texture != null
 				material.set_shader_parameter("use_normal_map", mapped)
 				material.set_shader_parameter("normal_texture", base.normal_texture)
