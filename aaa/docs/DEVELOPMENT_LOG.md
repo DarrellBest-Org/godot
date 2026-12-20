@@ -286,8 +286,8 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
     admin. The direct path is now checked first and the symlink half skips when it cannot be made.
   - `test_a_broken_ffmpeg_keeps_the_frames_and_says_why[failing]`: the fake ffmpeg was a `#!/bin/sh` script. A `.cmd`
     on Windows.
-  - `test_the_search_finds_a_pool_view_again`: camera fit stops short on GPU frames. Still failing: see
-    BACKLOG (Windows); a first fix was not reliable and is not part of this branch.
+  - `test_the_search_finds_a_pool_view_again`: camera fit stops short on GPU frames. Fixed on master by PR 5
+    (two-parameter diagonals), which landed while this branch was in review.
 - UTF-8 (verified): Godot writes UTF-8; Python on Windows read and wrote text as cp1252, so non-ASCII in logs, result
   files or reports came out garbled (`Größe` as `GrÃ¶ÃŸe`) or raised. Every `read_text`, `write_text` and `text=True`
   pipe in `src/` and `tests/` now names UTF-8 (ffmpeg pipes also `errors="replace"`). Test

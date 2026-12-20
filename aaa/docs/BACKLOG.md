@@ -32,23 +32,16 @@ need the owner's yes before they merge.
 - **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Platform runs on Windows (branch
   `claude/windows-support`): test windows kept off the desktop (`AAA_OFFSCREEN=1`), UTF-8 for every text file and
   pipe, an asset include like `/etc/passwd` no longer lands on the drive root, a warning when a window was shrunk to
-  fit the screen, Windows twins of Linux-only tests.
-- **open, handoff** [claimed: claude (walkingcorpses), 2026-12-20] Camera fit stops short on sharp GPU frames:
-  `test_the_search_finds_a_pool_view_again` fails on the RTX 3080 (yaw 34, fov 78 for 30, 70; score 0.82-0.87).
-  The ridge there runs 1:2 in yaw:fov. A local branch (`claude/posefit-ridge`, not pushed) adds equal-step pair moves
-  once the search converges: it passed alone twice but failed in a full fresh-clone run, because equal steps
-  cannot make the 1:2 move and the budget ran out. Next: moves along the direction of past progress (a
-  Rosenbrock-style rotated basis) instead of fixed pairs, judged on repeated runs, not one.
-- **handoff, waits for PR 4** [claimed: claude (walkingcorpses), 2026-12-20] Bake race: a fast GPU bake ended while
+  fit the screen, an import that Godot crashes at the end of or hangs in is run again, Windows twins of Linux-only
+  tests.
+- **handoff** [claimed: claude (walkingcorpses), 2026-12-20] Bake race: a fast GPU bake ended while
   the editor was still reimporting textures, could not import its own lightmap ("reimport_files() recursively") and
   still printed BAKE OK. A fix (wait for an idle filesystem, reimport, check the imported md5) and a MEDIUM bake
-  (13.5 s on the RTX 3080) exist on the contributor's machine; both touch `aaa_bake/plugin.gd` and the pool, which
-  PR 4 also changes, so they wait for it.
+  (13.5 s on the RTX 3080) exist on the contributor's machine; they touch `aaa_bake/plugin.gd` and the pool, which
+  PR 4 changed, so they come as their own PR, rebuilt on top of it.
 - **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits
   with `pool.tscn` open (observed with and without a bake; no GDScript backtrace, no tool script in the project uses
   an absolute path). Harmless so far; not triaged.
-- **open** `ruff check .` / `ruff format --check .` flag `blender/pool_kit.py` with ruff 0.17.8 (E501, RUF059, format).
-  Not changed: the kit's exports must stay byte-identical; fix together with a byte-compare of the exports.
 
 ## Milestone 1 (foundation and visual slice): state on 2026-12-19
 
