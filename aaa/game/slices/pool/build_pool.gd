@@ -43,6 +43,7 @@ func _initialize() -> void:
 	_build_props()
 	_build_bunting()
 	_build_graffiti()
+	_build_ivy()
 	_build_lighting()
 	_build_gameplay()
 	_build_audio()
@@ -260,6 +261,36 @@ func _build_graffiti() -> void:
 		decal.lower_fade = 0.05
 		decal.albedo_mix = 0.92
 		_add(group, decal)
+
+
+## Ivy that got in: [foot of the wall area (centre of its base), wall normal into the room, size (w, h),
+## stems, reach, trailing down from the top, seed].
+const IVY := [
+	[Vector3(-HALF_X + 0.02, 0.0, -3.6), Vector3(1, 0, 0), Vector2(3.4, 6.5), 14, 0.8, false, 31],
+	[Vector3(-7.0, 0.0, HALF_Z - 0.02), Vector3(0, 0, -1), Vector2(4.0, 7.0), 16, 0.65, true, 32],
+	[Vector3(5.0, 0.0, HALF_Z - 0.02), Vector3(0, 0, -1), Vector2(3.0, 7.0), 12, 0.55, true, 33],
+	[Vector3(-1.5, -DEPTH, BASIN_Z - 0.02), Vector3(0, 0, -1), Vector2(4.5, DEPTH), 18, 0.95, true, 34],
+	[Vector3(HALF_X - 0.02, 0.0, 3.0), Vector3(-1, 0, 0), Vector2(2.6, 5.0), 12, 0.7, false, 35],
+]
+
+
+func _build_ivy() -> void:
+	var group := _group("Ivy")
+	var leaf: Texture2D = load("res://foliage/ivy_leaf.png")
+	for entry: Array in IVY:
+		var ivy := AaaIvy.new()
+		ivy.name = "ivy_%02d" % group.get_child_count()
+		var normal: Vector3 = entry[1]
+		ivy.transform = Transform3D(Basis(Vector3.UP.cross(normal).normalized(), Vector3.UP, normal), entry[0])
+		ivy.wall_size = entry[2]
+		ivy.stems = entry[3]
+		ivy.reach = entry[4]
+		ivy.trailing = entry[5]
+		ivy.ivy_seed = entry[6]
+		ivy.leaf_texture = leaf
+		ivy.leaf_density = 70.0
+		ivy.leaf_size = 0.15
+		_add(group, ivy)
 
 
 func _build_bunting() -> void:

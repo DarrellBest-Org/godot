@@ -47,3 +47,13 @@ def test_default_path_is_under_the_artifacts(settings: Settings) -> None:
     result = Platform(settings).graffiti("DRIFT", 2, size=(256, 128))
     assert Path(result["path"]) == settings.artifacts / "decals" / "graffiti_drift_2.png"
     assert Path(result["path"]).is_file()
+
+
+def test_a_leaf_is_deterministic_and_has_a_cut_out_shape(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    first = platform.leaf(5, str(tmp_path / "a.png"), 128)
+    platform.leaf(5, str(tmp_path / "b.png"), 128)
+    a, b = (np.asarray(Image.open(tmp_path / f"{n}.png")) for n in "ab")
+    assert a.shape == (128, 128, 4) and np.array_equal(a, b)
+    assert 0.1 < first["coverage"] < 0.6
+    assert a[2, 2, 3] == 0 and a[70, 64, 3] == 255, "transparent corner, opaque leaf centre"

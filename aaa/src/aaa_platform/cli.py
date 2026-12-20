@@ -134,6 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
     decal.add_argument("--size", type=int, nargs=2, default=(1024, 512), metavar=("W", "H"))
     decal.add_argument("--age", type=float, default=0.5, help="0 fresh .. 1 faded and patchy")
 
+    leaf = commands.add_parser("leaf", help="procedural ivy leaf texture (RGBA) for foliage cards")
+    leaf.add_argument("--seed", type=int, default=0)
+    leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
+    leaf.add_argument("--size", type=int, default=256)
+
     validate = commands.add_parser(
         "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
     )
@@ -222,6 +227,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "export": lambda: platform.export(args.target, args.mode, args.preset, args.smoke or None),
         "templates": platform.export_templates,
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
+        "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "playtest": lambda: platform.playtest(

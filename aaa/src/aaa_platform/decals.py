@@ -1,5 +1,7 @@
 """Procedural decal textures, so a scene can be dressed without stock art.
 
+``leaf`` draws an ivy leaf (five pointed lobes, veins, a little damage) for foliage cards.
+
 ``graffiti`` paints a spray-can tag: each letter of a heavy sans font tilted, sheared and jostled off the
 baseline, a thick outline in a second colour, a top-to-bottom fill fade, a highlight streak, overspray around
 the piece, paint drips under it, and patchy ageing. The result is an RGBA PNG for a Decal node's albedo (its
@@ -173,3 +175,65 @@ def _smooth_noise(rng: np.random.Generator, shape: tuple[int, int], blur: float)
     if blur > 0:
         field = field.filter(ImageFilter.GaussianBlur(blur))
     return np.asarray(field, np.float32) / 255
+
+
+def leaf(seed: int, out: Path, size: int = 256) -> dict[str, Any]:
+    """An ivy leaf as an RGBA PNG for alpha-cut foliage cards: a five-lobed outline, darker veins from the
+    stalk, a lighter margin, colour noise and a few bites out of the edge. Leaf stalk at the bottom centre."""
+    if not 32 <= size <= 2048:
+        raise AaaError("bad_request", "size must be within 32..2048.")
+    rng = random.Random(seed)
+    noise_rng = np.random.default_rng(seed)
+    scale = 4  # supersampled, then reduced: smooth edges without a vector library
+    big = size * scale
+    centre = np.array([big / 2, big * 0.6])
+    points = []
+    lobes = [(-84, 0.30), (-44, 0.40), (0, 0.46), (44, 0.40), (84, 0.30)]
+    for angle in np.linspace(-118, 118, 240):
+        weight = sum(
+            length * rng.uniform(0.98, 1.0) * np.exp(-(((angle - lobe) / 24.0) ** 2)) for lobe, length in lobes
+        )
+        radius = big * max(weight, 0.2)
+        theta = np.radians(angle - 90)
+        points.append((centre[0] + radius * np.cos(theta), centre[1] + radius * np.sin(theta)))
+    shape = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(shape).polygon(points, fill=255)
+    draw = ImageDraw.Draw(shape)
+    for _ in range(rng.randint(0, 3)):  # bites
+        angle = np.radians(rng.uniform(-200, 20))
+        reach = big * rng.uniform(0.36, 0.44)
+        x, y = centre[0] + reach * np.cos(angle), centre[1] + reach * np.sin(angle)
+        radius = big * rng.uniform(0.03, 0.07)
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=0)
+    stalk = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(stalk).line((big / 2, centre[1], big / 2, big * 0.86), fill=255, width=max(2, big // 60))
+    veins = Image.new("L", (big, big), 0)
+    vein_draw = ImageDraw.Draw(veins)
+    for lobe, length in lobes:
+        theta = np.radians(lobe - 90)
+        end = (centre[0] + big * length * 0.85 * np.cos(theta), centre[1] + big * length * 0.85 * np.sin(theta))
+        vein_draw.line((centre[0], centre[1], *end), fill=255, width=max(1, big // 120))
+    shape_a = np.asarray(shape, np.float32) / 255
+    vein_a = np.asarray(veins.filter(ImageFilter.GaussianBlur(scale)), np.float32) / 255
+    edge = shape_a - np.asarray(shape.filter(ImageFilter.MinFilter(scale * 6 + 1)), np.float32) / 255
+    base = np.array(rng.choice([(48, 92, 34), (58, 102, 40), (70, 98, 36), (92, 96, 38)]), np.float32)
+    mottling = (
+        np.asarray(
+            Image.fromarray((noise_rng.random((big // 32, big // 32)) * 255).astype(np.uint8))
+            .resize((big, big), Image.Resampling.BICUBIC)
+            .filter(ImageFilter.GaussianBlur(scale * 4)),
+            np.float32,
+        )[..., None]
+        / 255
+    )
+    rgb = base * (0.8 + 0.4 * mottling)
+    rgb = rgb * (1.0 - 0.35 * vein_a[..., None]) + np.array([140, 150, 90], np.float32) * 0.35 * vein_a[..., None]
+    rgb = rgb * (1.0 + 0.25 * edge[..., None])
+    stalk_a = np.asarray(stalk, np.float32) / 255
+    rgb = rgb * (1.0 - stalk_a[..., None]) + np.array([70, 60, 35], np.float32) * stalk_a[..., None]
+    alpha = np.maximum(shape_a, stalk_a)
+    image = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
+    image = image.resize((size, size), Image.Resampling.LANCZOS)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    image.save(out)
+    return {"ok": True, "path": str(out), "seed": seed, "size": [size, size], "coverage": round(float(alpha.mean()), 4)}

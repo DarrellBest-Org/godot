@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import filecmp
 import itertools
+import json
 from pathlib import Path
 from typing import Any
 
@@ -400,3 +401,19 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     assert set(rubble) == {"RubbleDeck", "RubbleBasin", "LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in rubble.values())
     assert rubble["RubbleDeck"]["requested"] == 6_000, "AAA_RUBBLE_SCALE=0.1 (conftest) scales a 60000 pile"
+
+
+@pytest.mark.godot
+def test_dressing_generators_are_seeded_and_stay_on_their_wall(settings: Settings) -> None:
+    lines = Platform(settings).build("res://addons/aaa_dressing/dressing_check.gd")["lines"]
+    stats = json.loads(next(line for line in lines if line.startswith("BUILD DRESSING "))[len("BUILD DRESSING ") :])
+    assert stats["bunting_pennants"] == 23 and stats["bunting_surfaces"] == 1
+    assert abs(stats["bunting_lowest"] - 3.0) < 1e-4 and abs(stats["bunting_end_y"] - 4.0) < 1e-4
+    a, b, other, trail = (stats[k] for k in ("climb_a", "climb_b", "climb_other", "trail"))
+    assert a == b, "one seed gives the same ivy"
+    assert a["leaves"] > 100 and a["leaves"] != other["leaves"] and a["surfaces"] == 2
+    leaf_margin = 0.2  # leaves overhang the stems by up to one leaf length
+    for ivy in (a, trail):
+        x0, y0, x1, y1 = ivy["aabb"]
+        assert x0 >= -1.5 - leaf_margin and x1 <= 1.5 + leaf_margin and y0 >= -leaf_margin and y1 <= 4.0 + leaf_margin
+    assert trail["aabb"][3] > 3.5 and a["aabb"][1] < 0.2, "trailing hangs from the top, climbing starts at the foot"

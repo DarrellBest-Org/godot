@@ -186,6 +186,11 @@ class Platform:
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / name
         return decals.graffiti(text, seed, destination, size=size, age=age)
 
+    def leaf(self, seed: int = 0, out: str | None = None, size: int = 256) -> dict[str, Any]:
+        """An ivy leaf as an RGBA texture for foliage cards (see decals.leaf)."""
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"leaf_{seed}.png"
+        return decals.leaf(seed, destination, size)
+
     def loudness(
         self,
         path: str,

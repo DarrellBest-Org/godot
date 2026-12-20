@@ -26,6 +26,7 @@ EXPECTED = {
     "validate_assets",
     "measure_loudness",
     "make_graffiti_decal",
+    "make_leaf_texture",
     "playtest",
     "compare_images",
     "view_image",
