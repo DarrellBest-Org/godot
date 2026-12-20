@@ -84,7 +84,7 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `views` | | names of the fixed views |
 | `capture` | `view` (empty: player camera), `path` (under artifacts) | shot metadata incl. camera |
 | `input` | `action`, `seconds` (max 10), `strength` | held, then released |
-| `device` | `device` key/pad_button/pad_axis/mouse_button, `key` ("W"), `button` ("a", "start", index), `axis` ("left_y", index), `value`, `seconds` | a real control through the bindings; returns the `actions` it triggered |
+| `device` | a control (see "Device input"), `seconds` | sent through the bindings; returns the `actions` it hit |
 | `bindings` | | every gameplay action's controls, `no_keyboard_or_mouse`, `no_controller` |
 | `look` | `yaw_degrees`, `pitch_degrees` | state |
 | `place` | `position` [x,y,z], `yaw_degrees` | state |
@@ -193,3 +193,13 @@ which an agent opens with `view_image` to judge motion without playing video. A 
 timed out keeps its frames and marks the recording `partial` (on an error it comes back in the error's details). Frames are deleted once the clip
 exists (`--keep-frames` keeps them; without ffmpeg they are always kept). Movie Maker records at the project's
 window size, not `--resolution`. Not with `--headless` (nothing is drawn) or `--perf` (frame times are fixed).
+
+## Device input
+
+`device` names one control: `{"device": "key", "key": "W"}`, `{"device": "pad_button", "button": "a"}`
+(names: a, b, x, y, back, guide, start, left_stick, right_stick, left_shoulder, right_shoulder, dpad_up,
+dpad_down, dpad_left, dpad_right, or an index), `{"device": "pad_axis", "axis": "left_y", "value": -1.0}`
+(left_x, left_y, right_x, right_y, trigger_left, trigger_right, or an index) or
+`{"device": "mouse_button", "button": "left"}` (left, right, middle, wheel_up, wheel_down, or an index 1-9).
+An unknown name fails as `unknown_control`. A control still held when the client goes away or the run resets
+is released, sticks included.

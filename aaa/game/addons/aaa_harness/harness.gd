@@ -39,6 +39,10 @@ const PAD_BUTTON_NAMES := {
 	"right_shoulder": JOY_BUTTON_RIGHT_SHOULDER, "dpad_up": JOY_BUTTON_DPAD_UP, "dpad_down": JOY_BUTTON_DPAD_DOWN,
 	"dpad_left": JOY_BUTTON_DPAD_LEFT, "dpad_right": JOY_BUTTON_DPAD_RIGHT,
 }
+const MOUSE_BUTTON_NAMES := {
+	"left": MOUSE_BUTTON_LEFT, "right": MOUSE_BUTTON_RIGHT, "middle": MOUSE_BUTTON_MIDDLE,
+	"wheel_up": MOUSE_BUTTON_WHEEL_UP, "wheel_down": MOUSE_BUTTON_WHEEL_DOWN,
+}
 const PAD_AXIS_NAMES := {
 	"left_x": JOY_AXIS_LEFT_X, "left_y": JOY_AXIS_LEFT_Y, "right_x": JOY_AXIS_RIGHT_X,
 	"right_y": JOY_AXIS_RIGHT_Y, "trigger_left": JOY_AXIS_TRIGGER_LEFT, "trigger_right": JOY_AXIS_TRIGGER_RIGHT,
@@ -55,6 +59,7 @@ var _overrides: Array[String] = []
 var _automated := false
 var _log: ErrorLog
 var _steps: Array[Dictionary] = []
+var _held_controls: Dictionary[String, Dictionary] = {}  # device requests mid-hold, by their spec
 var _started_usec := 0
 var _load_ms := 0.0
 var _control: ControlServer
@@ -424,9 +429,12 @@ func device_input(spec: Dictionary, seconds: float) -> Dictionary:
 	for action in InputMap.get_actions():
 		if not String(action).begins_with("ui_") and event.is_action_pressed(action):
 			actions.append(String(action))
+	var held := JSON.stringify(spec)
+	_held_controls[held] = spec
 	Input.parse_input_event(event)
 	await get_tree().create_timer(seconds, true, false, true).timeout
-	Input.parse_input_event(device_event(spec, false))
+	if _held_controls.erase(held):  # a reset or quit while holding has released it already
+		Input.parse_input_event(device_event(spec, false))
 	await get_tree().physics_frame
 	return {"control": describe_event(event), "seconds": seconds, "actions": actions, "released": true}
 
@@ -461,8 +469,11 @@ static func device_event(spec: Dictionary, pressed: bool) -> InputEvent:
 			motion.axis_value = clampf(float(spec.get("value", 1.0)), -1.0, 1.0) if pressed else 0.0
 			return motion
 		"mouse_button":
+			var index := _pad_index(spec.get("button", "left"), MOUSE_BUTTON_NAMES, 10)
+			if index < 1:
+				return null
 			var mouse := InputEventMouseButton.new()
-			mouse.button_index = clampi(int(spec.get("button", MOUSE_BUTTON_LEFT)), 1, 9) as MouseButton
+			mouse.button_index = index as MouseButton
 			mouse.pressed = pressed
 			return mouse
 	return null
@@ -532,6 +543,11 @@ func release_all() -> void:
 	for action in InputMap.get_actions():
 		if not String(action).begins_with("ui_") and Input.is_action_pressed(action):
 			send_action(action, false)
+	# Raw device state (Input.get_joy_axis, is_physical_key_pressed) is not an action: release each control a
+	# device request still holds, so a reset or quit mid-hold leaves no stick pushed.
+	for spec: Dictionary in _held_controls.values():
+		Input.parse_input_event(device_event(spec, false))
+	_held_controls.clear()
 
 
 ## Logs what a game system did (a footstep, a zone change, a sound) for tests to check. Each event gets its

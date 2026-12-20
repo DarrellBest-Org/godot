@@ -348,8 +348,11 @@ def test_real_controls_go_through_the_bindings(settings: Settings) -> None:
         pressed = platform.runs.request(run_id, {"op": "device", "device": "pad_button", "button": "y"})
         assert pressed["actions"] == ["flashlight"]
         assert platform.runs.request(run_id, {"op": "state"})["player"]["flashlight"] is not light
-        with pytest.raises(AaaError) as error:
-            platform.runs.request(run_id, {"op": "device", "device": "pad_button", "button": "turbo"})
-        assert error.value.code == "unknown_control"
+        clicked = platform.runs.request(run_id, {"op": "device", "device": "mouse_button", "button": "left"})
+        assert clicked["control"] == {"device": "mouse_button", "button": 1} and clicked["actions"] == []
+        for bad in ({"device": "pad_button", "button": "turbo"}, {"device": "mouse_button", "button": "lft"}):
+            with pytest.raises(AaaError) as error:
+                platform.runs.request(run_id, {"op": "device", **bad})
+            assert error.value.code == "unknown_control"
     finally:
         platform.runs.stop(run_id)

@@ -63,7 +63,7 @@ def finish(folder: Path, fps: int, *, keep_frames: bool = False, complete: bool 
         return report
     try:
         report["sheet"] = str(contact_sheet(frames, fps, folder.parent / "sheet.png"))
-    except OSError as error:  # e.g. the last frame cut short when the game crashed
+    except (OSError, ValueError) as error:  # e.g. the last frame cut short when the game crashed
         report["sheet_error"] = str(error)
     clip = folder.parent / "clip.mp4"
     encoded = encode(folder, fps, clip)

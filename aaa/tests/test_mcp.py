@@ -79,3 +79,9 @@ async def test_view_image_returns_an_image(tmp_path: Path) -> None:
         result = await client.call_tool("view_image", {"path": str(tmp_path / "wide.png"), "max_width": 500})
     assert not result.is_error
     assert result.content[0].type == "image"
+
+
+async def test_device_input_lists_the_valid_devices() -> None:
+    async with Client(mcp_server.server) as client:
+        tool = next(t for t in (await client.list_tools()).tools if t.name == "run_device_input")
+    assert tool.input_schema["properties"]["device"]["enum"] == ["key", "pad_button", "pad_axis", "mouse_button"]

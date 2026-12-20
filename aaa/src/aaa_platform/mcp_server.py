@@ -14,7 +14,7 @@ import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import anyio
 from mcp.server.mcpserver import Image, MCPServer
@@ -346,7 +346,7 @@ async def run_input(run_id: str, action: str, seconds: float = 0.1) -> dict[str,
 @server.tool()
 async def run_device_input(
     run_id: str,
-    device: str,
+    device: Literal["key", "pad_button", "pad_axis", "mouse_button"],
     key: str | None = None,
     button: str | int | None = None,
     axis: str | int | None = None,
@@ -355,7 +355,8 @@ async def run_device_input(
 ) -> dict[str, Any]:
     """Presses a real control through the game's bindings, then releases it: device "key" (key "W", "Space",
     "Shift"), "pad_button" (button "a", "start", "dpad_up", ... or an index), "pad_axis" (axis "left_y",
-    "right_x", "trigger_left", ... with value -1..1) or "mouse_button" (button 1 left, 2 right). Returns the
+    "right_x", "trigger_left", ... with value -1..1) or "mouse_button" (button "left", "right", "middle",
+    "wheel_up", "wheel_down" or an index). Returns the
     actions the control triggered: an empty list means nothing is bound to it."""
     request: dict[str, Any] = {"op": "device", "device": device, "value": value, "seconds": seconds}
     request.update({k: v for k, v in (("key", key), ("button", button), ("axis", axis)) if v is not None})

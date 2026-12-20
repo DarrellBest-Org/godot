@@ -118,3 +118,16 @@ def test_a_truncated_last_frame_still_gives_a_report(tmp_path: Path, monkeypatch
     report = recording.finish(folder, 10, complete=False)
     assert report["partial"] is True and report["frames"] == 3
     assert report["sheet"] is None and report["sheet_error"]
+
+
+def test_a_frame_pil_cannot_decode_still_gives_a_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(recording, "ffmpeg", lambda: None)
+
+    def broken(*_: object, **__: object) -> Path:
+        raise ValueError("unknown raw mode")
+
+    monkeypatch.setattr(recording, "contact_sheet", broken)
+    folder = tmp_path / "movie"
+    _frames(folder, 2)
+    report = recording.finish(folder, 10)
+    assert report["sheet"] is None and "unknown raw mode" in report["sheet_error"]
