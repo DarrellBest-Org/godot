@@ -278,3 +278,14 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   `evidence.png` (labelled frames, edge overlay, stop heatmap, footer with the gap and the render setup).
   The overlay showed the framing already matched; only the labels and numbers were missing. Regenerated for
   view_2 from the earlier run: mean gap 1.09 stops, game 0.8 stops brighter at its own exposure.
+
+## 2026-12-20: gap numbers carry their exposure; framing is measured
+
+- PR 6 review: the log's "1.4 stops darker" and the sheet's "0.8 stops brighter" looked contradictory, and the
+  edge overlay looked misaligned. Both explained, now printed on the sheet:
+  - Same data, different exposures. The game frame was rendered at exposure 4.0 and Cycles at 0.85, a 2.24-stop
+    difference: 0.8 brighter as rendered is 1.4 darker at equal exposure. `aaa reference` now reports
+    `equal_exposure_stops` and prints both exposures.
+  - Framing measured, not eyeballed: `framing_offset` fits the edges and finds the view_2 frames aligned (shift
+    0,0 px, scale 1.000, match 0.71). The red-only and cyan-only edges are shading (shadow and sun-shaft edges
+    differ), not camera error. Verified on the v2 clay-bake frames.
