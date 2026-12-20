@@ -271,6 +271,14 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - Still broken: baking a clay variant through the editor writes the real pool.exr and pool.lmbake (restored from
   git both times), even when the variant is a standalone scene with its LightmapGI emptied. Not yet traced;
   the measurement above used that accidental bake and was then reverted.
+
+## 2026-12-20: self-explanatory reference evidence
+
+- Review nit on PR 5: the clay-bake comparison image had no labels and no numbers. `aaa reference` now writes
+  `evidence.png` (labelled frames, edge overlay, stop heatmap, footer with the gap and the render setup).
+  The overlay showed the framing already matched; only the labels and numbers were missing. Regenerated for
+  view_2 from the earlier run: mean gap 1.09 stops, game 0.8 stops brighter at its own exposure.
+
 ## 2026-12-20: Windows support (contributor PC: Windows 11, RTX 3080, Godot 4.7.2, Blender 5.2.6)
 
 First run of the platform on Windows and on a real GPU. Branch `claude/windows-support`. Marked **verified** (measured
