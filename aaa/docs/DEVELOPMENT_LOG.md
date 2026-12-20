@@ -221,3 +221,8 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - `AaaBunting` dressing node; plaster darker and grimier; glass dirt halved; fog density 0.004.
 - Side by side: project files godot-aaa/pool-before-after-2.png. Plan: BACKLOG "Beyond Afterlight".
 - Cloud frames are llvmpipe at 1280x720 and LOW bake; the real look needs Thor (GPU, MEDIUM bake).
+- Later the same day: hanging lamps (Poly Haven), `aaa decal` procedural graffiti (six tags on the pool walls),
+  `aaa leaf` + `AaaIvy` procedural ivy, review fixes (fetcher tests, mirror visibility/ownership, per-view sun).
+  Failed first tries, kept for the record: a VisibleOnScreenNotifier3D for the mirror (the mirror's own camera
+  always sees the plane, so it never turned off); PIL's effect_noise for decals (unseeded, so not reproducible);
+  a SceneTree check script that built in _initialize (nodes added to root there do not get _ready yet).

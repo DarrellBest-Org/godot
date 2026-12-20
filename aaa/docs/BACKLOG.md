@@ -80,14 +80,16 @@ Done
 - Screen-space sun shafts and a depth-gated lens starburst: `AaaSunShafts` (addons/aaa_render), compute, half res.
 - Scanned CC0 materials through the asset manifest (Poly Haven), anti-tiling world projection.
 - Dressing: `AaaBunting` catenary pennants with backlit fabric; 20 scanned props; rubble and litter fields.
+- Planar reflections for puddles (`AaaPlanarReflection`); procedural graffiti decals (`aaa decal`); procedural
+  ivy (`AaaIvy`, `aaa leaf`); pendant lamps.
 
 Next (in order)
-1. Reflections: wet floor puddles that mirror windows. SSR is too short and noisy in Godot; add a planar reflection
-   node for flat water/wet floors (SubViewport mirror camera, oblique clip), and puddle masks in the tile shader.
+1. Reflections: an oblique near plane for Camera3D in the fork (C++), so a mirror can sit on a floor with
+   geometry below it (the deck); today the receiver must be on a layer the mirror skips.
 2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only); compare against a
    path-traced reference frame (Blender Cycles of the same kit) so "better than Afterlight" is measured, not guessed.
-3. Decals: graffiti, posters, water stains and cracks as Decal nodes from CC0 sources; a decal scatter tool.
-4. Vegetation: ivy on walls and frames, trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
+3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
+4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
    streaks; HDR output on displays that have it.
