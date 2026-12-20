@@ -45,6 +45,10 @@ def test_lens_streaks_fringes_and_grain(settings: Settings, tmp_path: Path) -> N
     assert min(sideways) > 5.0, sideways
     assert max(upright) <= 1.0, upright
     assert streak[row, column + 60, 2] > streak[row, column + 60, 0], "anamorphic streaks are tinted blue"
+    # A lamp 100x brighter (a sun glint) throws no more streak than the cap allows: same as the 40x lamp, whose
+    # 36 above the threshold is already over the cap of 4. Uncapped it was 100x the light (clipped white).
+    hot = frames["streak_hot"] - off
+    assert abs(hot[row, column + 60].mean() - streak[row, column + 60].mean()) < 2.0, (hot[row, column + 60], sideways)
 
     # Chromatic aberration grows outward from the centre: at the bar, 102 px right of it, red sits about 1 px
     # farther right and blue 1 px farther left (k = 0.01); at the lamp, 51 px straight below the centre, the shift

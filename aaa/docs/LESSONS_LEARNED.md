@@ -74,3 +74,5 @@
   after converting the 8-bit frame back, not in levels.
 - **A SubViewport camera without its own compositor runs the world's** (WorldEnvironment.compositor). Mirrors,
   security cameras and minimaps get every post effect too: give such cameras an empty `Compositor.new()`.
+- **A bright-pass needs a cap.** Thresholds do not stop a specular glint thousands of times brighter than the room;
+  a wide blur turns one such pixel into a line across the frame. Cap what one pixel can contribute.

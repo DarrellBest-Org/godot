@@ -71,7 +71,9 @@ def test_the_ready_window_shrinks_once_the_load_time_is_known(tmp_path: Path) ->
 
 
 @pytest.mark.godot
-def test_a_change_inside_a_gdignore_folder_needs_no_import(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_needs_import_sees_changed_sources_but_not_gdignored_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     project = _fresh_copy(tmp_path, monkeypatch)
     platform = Platform(Settings.load())
     platform.import_assets()
@@ -82,4 +84,11 @@ def test_a_change_inside_a_gdignore_folder_needs_no_import(tmp_path: Path, monke
     (ignored / "notes.png").write_bytes(b"not imported by Godot")
     assert not platform.godot.needs_import()
     (project / "materials" / "new.png").write_bytes(b"imported by Godot")
+    assert platform.godot.needs_import()
+    # Compute shaders are imported too (RDShaderFile): an edited one ran stale until a manual import (2026-12-20).
+    (project / "materials" / "new.png").unlink()  # not a real image: Godot's import would fail on it
+    platform.import_assets()
+    assert not platform.godot.needs_import()
+    time.sleep(0.05)
+    (project / "materials" / "edited.glsl").write_text("#[compute]\n#version 450\nvoid main() {}\n", encoding="utf-8")
     assert platform.godot.needs_import()

@@ -2,7 +2,7 @@
 #version 450
 // Lens, pass 1: the light that throws anamorphic streaks. Averages each 2 x 2 block of the HDR frame into half
 // resolution and keeps only what is brighter than the threshold (soft knee: the part above it, in the pixel's
-// own colour), so a lamp streaks and a lit wall does not.
+// own colour), so a lamp streaks and a lit wall does not. What passes is capped, so a glint does not streak the frame.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -13,7 +13,7 @@ layout(push_constant, std430) uniform Params {
 	vec2 size;
 	vec2 half_size;
 	float threshold;
-	float pad0;
+	float cap;
 	float pad1;
 	float pad2;
 } params;
@@ -33,7 +33,7 @@ void main() {
 	}
 	vec3 color = sum * 0.25;
 	float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
-	float above = max(luminance - params.threshold, 0.0);
+	float above = min(max(luminance - params.threshold, 0.0), params.cap);
 	vec3 result = luminance > 0.0 ? color * (above / luminance) : vec3(0.0);
 	imageStore(bright, cell, vec4(result, 1.0));
 }

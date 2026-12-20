@@ -6,7 +6,8 @@ extends SceneTree
 ## (Needs a renderer: compositor effects do not run headless.) The scene, through an orthographic camera 10 m
 ## tall at SIZE x SIZE pixels on a grey background (sRGB 0.5, linear tonemap): a small lamp (unshaded,
 ## 40x white) at (0, -2) and a white bar 0.4 m wide at (4, 2). Frames: off (no compositor), zero (the effect with
-## everything at 0), streak, aberration, grain_a and grain_b (two frames in a row, animated), still_a and still_b
+## everything at 0), streak, streak_hot (the lamp 100x brighter: the cap holds the streak),
+## aberration, grain_a and grain_b (two frames in a row, animated), still_a and still_b
 ## (the same, grain held). Prints "BUILD LENS {json}" with the file names.
 
 const SIZE := 256
@@ -15,6 +16,7 @@ const SETTINGS := [
 	["off", -1.0, 0.0, 0.0, true],
 	["zero", 0.0, 0.0, 0.0, true],
 	["streak", 1.0, 0.0, 0.0, true],
+	["streak_hot", 1.0, 0.0, 0.0, true],
 	["aberration", 0.0, 0.01, 0.0, true],
 	["grain", 0.0, 0.0, 0.1, true],
 	["still", 0.0, 0.0, 0.1, false],
@@ -64,7 +66,8 @@ func _render(out_dir: String) -> int:
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	viewport.add_child(world)
-	viewport.add_child(_glowing(Vector3(0.2, 0.2, 0.2), Color(40.0, 40.0, 40.0), Vector3(0.0, -2.0, 0.0)))
+	var lamp := _glowing(Vector3(0.2, 0.2, 0.2), Color(40.0, 40.0, 40.0), Vector3(0.0, -2.0, 0.0))
+	viewport.add_child(lamp)
 	viewport.add_child(_glowing(Vector3(0.4, 3.0, 0.2), Color(1.0, 1.0, 1.0), Vector3(4.0, 2.0, 0.0)))
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -76,6 +79,8 @@ func _render(out_dir: String) -> int:
 	var files := []
 	for setting: Array in SETTINGS:
 		var setting_name: String = setting[0]
+		var hot := 4000.0 if setting_name == "streak_hot" else 40.0
+		(lamp.material_override as ShaderMaterial).set_shader_parameter(&"tint", Vector3(hot, hot, hot))
 		if setting[1] < 0.0:
 			camera.compositor = null
 		else:

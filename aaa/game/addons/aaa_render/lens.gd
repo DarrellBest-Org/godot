@@ -26,6 +26,9 @@ const STRIDES := [1.0, 8.0, 64.0]
 @export_range(0.0, 4.0, 0.01) var streak_intensity := 0.0
 ## Linear luminance above which a pixel throws a streak.
 @export_range(0.0, 50.0, 0.01) var streak_threshold := 4.0
+## Most light (linear luminance above the threshold) one pixel can throw into the streaks: a sun glint on wet tile is
+## thousands of times brighter than the threshold and would draw a line across the whole frame.
+@export_range(0.1, 100.0, 0.1) var streak_cap := 4.0
 ## Reach of a streak, in frame widths: each blur pass's tap weight falls to 1/e at this distance (three passes in a
 ## row, so the streak itself is a little shorter; raise it for longer streaks).
 @export_range(0.01, 1.0, 0.01) var streak_length := 0.25
@@ -135,7 +138,7 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		var copy := buffers.get_texture_slice(CONTEXT, &"copy", view, 0, 1, 1)
 		if streaks:
 			_dispatch(_bright_pipeline, _bright_shader, [_image(0, color), _image(1, bright)],
-				PackedFloat32Array([size.x, size.y, half.x, half.y, streak_threshold, 0.0, 0.0, 0.0]), half)
+				PackedFloat32Array([size.x, size.y, half.x, half.y, streak_threshold, streak_cap, 0.0, 0.0]), half)
 			# Ping-pong: bright -> ping -> bright -> ping, so the streaks end in "ping".
 			var from := bright
 			var to := ping

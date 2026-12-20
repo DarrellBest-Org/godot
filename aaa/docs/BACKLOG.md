@@ -123,9 +123,8 @@ Next (in order)
    in the pool. Auto exposure built, needs review (branch `claude/auto-exposure`, on `claude/lens-effects`):
    `AaaAutoExposure`, histogram metering past windows, clamped to +-1.5 stops, snaps on camera jumps; on in the
    pool. `aaa reference` is unaffected (its clay frames drop the compositor). Open: physical light units and
-   EV-based camera settings (every light in the pool would move to lux and nits: its own item); HDR output; the
-   lens streak in view 4 draws a thin line across the whole floor (shorten `streak_length` or raise the
-   threshold, PR 16).
+   EV-based camera settings (every light in the pool would move to lux and nits: its own item); HDR output. (The
+   lens streak line across view 4 is fixed: `streak_cap`, PR 16.)
 6. Engine (fork C++): froxel fog resolution and temporal reprojection for sharper volumetric shafts; contact
    shadows; a reflection probe blend that does not leak sunlight indoors.
 
