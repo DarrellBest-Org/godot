@@ -36,6 +36,7 @@ PITCH_RANGE = (-89.0, 89.0)
 BLUR_RADII = (2, 8)  # pixels at the scoring width
 SCORE_WIDTH = 160
 DEFAULT_BUDGET = 60
+MAX_BUDGET = 500  # each render is a frame in a live run: about 2 s on llvmpipe, so 500 is a quarter hour
 IMPROVEMENT = 1e-4  # smaller score gains are noise
 
 
@@ -187,8 +188,8 @@ def fit(
     whose spot is surveyed) and fits only the view."""
     if not reference.is_file():
         raise AaaError("no_reference", f"No reference photo at {reference}.")
-    if budget < 2:
-        raise AaaError("bad_budget", "The search needs a budget of at least 2 renders.")
+    if not 2 <= budget <= MAX_BUDGET:
+        raise AaaError("bad_budget", f"The render budget must be 2 to {MAX_BUDGET}.")
     for name in ("position", "rotation_degrees"):
         value = start_camera.get(name)
         if not (isinstance(value, list) and len(value) == 3 and all(isinstance(v, int | float) for v in value)):
@@ -197,6 +198,9 @@ def fit(
     # The view first: turning and zooming explain most of a rough guess's error, and moving the camera too
     # early trades position against rotation into a wrong pose that scores almost as well. Then all at once.
     view = ("yaw", "pitch", "fov")
+    # Budget accounting: one Search counts every render. Phase one may spend up to half the budget; phase two
+    # raises the cap to the full budget, so it gets the rest (more if phase one finished early). Scores of
+    # poses already rendered are reused, never rendered twice.
     search = Search(reference, capture, out, budget=budget // 2 if move_position else budget, parameters=view)
     best, best_score, start_score = search.run(Pose.from_camera(start_camera))
     if move_position:

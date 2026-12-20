@@ -89,3 +89,12 @@ def test_the_search_finds_a_pool_view_again(settings: Settings) -> None:
     pitch, yaw, _ = report["camera"]["rotation_degrees"]
     assert abs(yaw - 30.0) <= 2.0 and abs(pitch + 5.0) <= 2.0 and abs(report["camera"]["fov"] - 70.0) <= 4.0
     assert report["score"] > report["start_score"]
+
+
+@pytest.mark.parametrize("budget", [1, posefit.MAX_BUDGET + 1, 10**6])
+def test_the_budget_is_bounded(tmp_path: Path, budget: int) -> None:
+    capture = _synthetic(tmp_path)
+    reference = capture(TRUE, "reference")
+    with pytest.raises(AaaError) as error:
+        posefit.fit(reference, TRUE, capture, tmp_path / "fit", budget=budget)
+    assert error.value.code == "bad_budget"

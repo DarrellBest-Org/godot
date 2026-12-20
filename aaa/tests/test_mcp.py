@@ -86,3 +86,19 @@ async def test_device_input_lists_the_valid_devices() -> None:
     async with Client(mcp_server.server) as client:
         tool = next(t for t in (await client.list_tools()).tools if t.name == "run_device_input")
     assert tool.input_schema["properties"]["device"]["enum"] == ["key", "pad_button", "pad_axis", "mouse_button"]
+
+
+@pytest.mark.parametrize(
+    ("reference", "budget", "code"), [("/etc/hostname", 10, "bad_path"), ("photo.png", 100000, "bad_budget")]
+)
+async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: str, budget: int, code: str) -> None:
+    from PIL import Image
+
+    Image.new("RGB", (320, 180)).save(tmp_path / "photo.png")  # artifacts are tmp_path, so this is in scope
+    path = reference if reference.startswith("/") else str(tmp_path / reference)
+    arguments = {"run_id": "no-such-run", "reference": path, "position": [0, 1, 0], "rotation_degrees": [0, 0, 0]}
+    async with Client(mcp_server.server) as client:
+        result = await client.call_tool("run_fit_camera", {**arguments, "budget": budget})
+    assert result.is_error
+    text = result.content[0].text
+    assert json.loads(text[text.index("{") :])["error"]["code"] == code

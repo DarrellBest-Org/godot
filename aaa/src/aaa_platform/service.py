@@ -262,9 +262,14 @@ class Platform:
         photo = self._path(reference)
         destination = self._path(out, write=True) if out else self.settings.artifacts / "fits" / run_id
 
+        destination.mkdir(parents=True, exist_ok=True)
+
         def capture(pose: dict[str, Any], name: str) -> Path:
-            request = {"op": "capture_at", **pose, "path": f"fits/{destination.name}/{name}.png"}
-            return Path(self.runs.request(run_id, request)["path"])
+            # The game writes inside its run folder; each render is moved next to the report, so a fit's
+            # renders, side-by-side and fit.json stay together whatever folder it was given.
+            request = {"op": "capture_at", **pose, "path": f"fits/{name}.png"}
+            rendered = Path(self.runs.request(run_id, request)["path"])
+            return Path(shutil.move(rendered, destination / rendered.name))
 
         return posefit.fit(photo, camera, capture, destination, budget=budget, move_position=move_position)
 
