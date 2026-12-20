@@ -1,0 +1,49 @@
+"""Procedural graffiti decals: deterministic, refused bad input, reachable from the CLI and MCP surface."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+
+def test_a_seed_gives_the_same_tag_and_another_seed_another(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    first = platform.graffiti("KAOS", 3, str(tmp_path / "a.png"), (512, 256))
+    again = platform.graffiti("KAOS", 3, str(tmp_path / "b.png"), (512, 256))
+    other = platform.graffiti("KAOS", 4, str(tmp_path / "c.png"), (512, 256))
+    a, b, c = (np.asarray(Image.open(tmp_path / f"{n}.png")) for n in "abc")
+    assert a.shape == (256, 512, 4) and np.array_equal(a, b) and not np.array_equal(a, c)
+    assert 0.1 < first["coverage"] < 0.8 and first["text"] == "KAOS" and again["coverage"] == first["coverage"]
+    assert other["path"].endswith("c.png")
+
+
+def test_age_fades_the_paint(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    fresh = platform.graffiti("ZEPH", 1, str(tmp_path / "fresh.png"), (512, 256), age=0.0)
+    old = platform.graffiti("ZEPH", 1, str(tmp_path / "old.png"), (512, 256), age=1.0)
+    assert old["coverage"] < fresh["coverage"]
+
+
+@pytest.mark.parametrize("text", ["", "TOO LONG TEXT", "../x", "ÅÄÖ"])
+def test_bad_text_is_refused(settings: Settings, tmp_path: Path, text: str) -> None:
+    with pytest.raises(AaaError) as error:
+        Platform(settings).graffiti(text, 0, str(tmp_path / "x.png"))
+    assert error.value.code == "bad_request"
+
+
+def test_writes_outside_the_scope_are_refused(settings: Settings) -> None:
+    with pytest.raises(AaaError):
+        Platform(settings).graffiti("KAOS", 0, "/etc/graffiti.png")
+
+
+def test_default_path_is_under_the_artifacts(settings: Settings) -> None:
+    result = Platform(settings).graffiti("DRIFT", 2, size=(256, 128))
+    assert Path(result["path"]) == settings.artifacts / "decals" / "graffiti_drift_2.png"
+    assert Path(result["path"]).is_file()

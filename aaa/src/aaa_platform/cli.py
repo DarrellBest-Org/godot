@@ -127,6 +127,13 @@ def build_parser() -> argparse.ArgumentParser:
     loud.add_argument("--tolerance", type=float, default=2.0, metavar="LU")
     loud.add_argument("--peak-ceiling", type=float, default=-1.0, metavar="DBFS")
 
+    decal = commands.add_parser("decal", help="procedural decal textures (graffiti tags)")
+    decal.add_argument("text", help="the tag, 1-12 letters or digits")
+    decal.add_argument("--seed", type=int, default=0)
+    decal.add_argument("--out", help="PNG path (default: artifacts/decals/graffiti_<text>_<seed>.png)")
+    decal.add_argument("--size", type=int, nargs=2, default=(1024, 512), metavar=("W", "H"))
+    decal.add_argument("--age", type=float, default=0.5, help="0 fresh .. 1 faded and patchy")
+
     validate = commands.add_parser(
         "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
     )
@@ -214,6 +221,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "bake": lambda: platform.bake(args.scene, args.quality, args.texel_scale),
         "export": lambda: platform.export(args.target, args.mode, args.preset, args.smoke or None),
         "templates": platform.export_templates,
+        "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "playtest": lambda: platform.playtest(

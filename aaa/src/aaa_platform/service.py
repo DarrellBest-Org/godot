@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from aaa_platform import compare as image_compare
+from aaa_platform import decals, posefit
 from aaa_platform import loudness as audio_loudness
-from aaa_platform import posefit
 from aaa_platform import survey as reality
 from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
 from aaa_platform.baselines import BaselineStore
@@ -177,6 +177,14 @@ class Platform:
         return {"ok": ok, "run_id": run_id, "replies": replies, "stopped": stopped}
 
     # --- images ---------------------------------------------------------------------------------------------
+
+    def graffiti(
+        self, text: str, seed: int = 0, out: str | None = None, size: tuple[int, int] = (1024, 512), age: float = 0.5
+    ) -> dict[str, Any]:
+        """A spray-painted tag as an RGBA decal texture (see decals.graffiti)."""
+        name = f"graffiti_{text.lower()}_{seed}.png"
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / name
+        return decals.graffiti(text, seed, destination, size=size, age=age)
 
     def loudness(
         self,

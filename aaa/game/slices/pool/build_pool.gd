@@ -42,6 +42,7 @@ func _initialize() -> void:
 	_build_basin()
 	_build_props()
 	_build_bunting()
+	_build_graffiti()
 	_build_lighting()
 	_build_gameplay()
 	_build_audio()
@@ -228,6 +229,37 @@ const BUNTING := [
 	[Vector3(-2.5, 6.3, -5.7), Vector3(11.6, 6.5, 5.7), 1.0, 12],
 	[Vector3(-11.6, 5.9, 2.5), Vector3(11.6, 6.0, -1.5), 1.4, 13],
 ]
+
+
+## Tags sprayed after the baths closed (made by `aaa decal`): [texture, centre on the wall, wall normal
+## pointing into the room, width and height in metres].
+const GRAFFITI := [
+	["kaos", Vector3(-3.6, -0.95, BASIN_Z), Vector3(0, 0, -1), Vector2(3.2, 1.6)],
+	["zeph", Vector3(2.2, -0.95, -BASIN_Z), Vector3(0, 0, 1), Vector2(3.4, 1.7)],
+	["drift", Vector3(-5.6, -1.0, -BASIN_Z), Vector3(0, 0, 1), Vector2(2.4, 1.2)],
+	["rust", Vector3(BASIN_X, -0.9, 0.6), Vector3(-1, 0, 0), Vector2(3.0, 1.5)],
+	["vexa", Vector3(-HALF_X, 1.15, 3.6), Vector3(1, 0, 0), Vector2(3.6, 1.8)],
+	["nomad", Vector3(7.0, 1.1, -HALF_Z), Vector3(0, 0, 1), Vector2(3.0, 1.5)],
+]
+
+
+func _build_graffiti() -> void:
+	var group := _group("Graffiti")
+	for entry: Array in GRAFFITI:
+		var decal := Decal.new()
+		decal.name = "graffiti_%s" % entry[0]
+		decal.texture_albedo = load("res://decals/graffiti_%s.png" % entry[0])
+		var normal: Vector3 = entry[2]
+		var along := Vector3.UP.cross(normal).normalized()
+		# A Decal projects down its local -Y: point +Y out of the wall.
+		decal.transform = Transform3D(Basis(along, normal, along.cross(normal)), entry[1])
+		var extent: Vector2 = entry[3]
+		decal.size = Vector3(extent.x, 0.5, extent.y)
+		decal.normal_fade = 0.5
+		decal.upper_fade = 0.05
+		decal.lower_fade = 0.05
+		decal.albedo_mix = 0.92
+		_add(group, decal)
 
 
 func _build_bunting() -> void:

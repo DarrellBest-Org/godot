@@ -24,6 +24,7 @@ review), 2 usage error or missing tool.
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
+| `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
@@ -58,6 +59,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
+| `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `survey` | service yes (tests), MCP wrapper no | |
@@ -259,3 +261,11 @@ and `fingerprint`, a hash of every instance buffer that two builds of one seed s
 `AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
 `godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
 Fragments are visual only (no collision) and take light from the bake's probes, not the lightmap.
+
+## Decals
+
+`aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's
+albedo: heavy-font letters tilted and sheared off the baseline, an outline, a fill fade, a highlight, overspray,
+drips, and patchy ageing (`--age`). A seed gives the same image on any machine with the same font
+(`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold, Arial Bold). The pool's six tags
+are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.

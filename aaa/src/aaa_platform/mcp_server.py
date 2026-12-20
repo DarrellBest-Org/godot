@@ -160,6 +160,16 @@ async def export_templates() -> dict[str, Any]:
 
 
 @server.tool()
+async def make_graffiti_decal(
+    text: str, seed: int = 0, out: str | None = None, width: int = 1024, height: int = 512, age: float = 0.5
+) -> dict[str, Any]:
+    """Paints a spray-can graffiti tag (1-12 letters or digits) as an RGBA PNG for a Decal node's albedo:
+    tilted letters, outline, fill fade, highlight, overspray, drips, and ageing (age 0 fresh .. 1 faded). The
+    same seed gives the same image. Default path: artifacts/decals/graffiti_<text>_<seed>.png."""
+    return await _call(lambda: platform().graffiti(text, seed, out, (width, height), age))
+
+
+@server.tool()
 async def measure_loudness(
     path: str, target: float = -24.0, tolerance: float = 2.0, peak_ceiling: float = -1.0
 ) -> dict[str, Any]:
