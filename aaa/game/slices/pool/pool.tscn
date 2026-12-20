@@ -4506,6 +4506,7 @@ count = 10
 scatter_seed = 41
 width_range = Vector2(1.2, 2.2)
 spacing = 2.5
+min_face_area = 0.72
 
 [node name="wall_cracks" type="Node3D" parent="Decals" unique_id=2075120415]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
@@ -4516,6 +4517,7 @@ target = NodePath("../../Walls")
 scatter_seed = 42
 width_range = Vector2(0.6, 1.4)
 spacing = 1.5
+min_face_area = 0.18
 upright = false
 
 [node name="floor_cracks" type="Node3D" parent="Decals" unique_id=996243553]
@@ -4528,6 +4530,7 @@ count = 10
 scatter_seed = 43
 width_range = Vector2(0.8, 1.8)
 spacing = 1.5
+min_face_area = 0.32
 upright = false
 
 [node name="Ivy" type="Node3D" parent="." unique_id=1954094113]

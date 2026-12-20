@@ -438,6 +438,14 @@ def test_dressing_generators_are_seeded_and_stay_on_their_wall(settings: Setting
         )
         >= 0.5
     ), "decals keep their spacing"
+    # Found in review: a box over part of a big floor, a dense mesh and a mirrored instance once placed nothing.
+    for case in ("patch", "dense", "mirrored"):
+        placed = stats[f"scatter_{case}"]["placed"]
+        assert len(placed) == 10, f"{case}: all ten placed"
+        for x, y, z, ny in placed:
+            assert ny > 0.99 and abs(y) < 1e-3 and abs(x) <= 2.0 and abs(z) <= 2.0, (
+                f"{case}: on the top face, in the box"
+            )
 
 
 @pytest.mark.godot

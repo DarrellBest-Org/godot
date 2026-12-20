@@ -279,15 +279,20 @@ are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.
 `aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: a damp-darkened patch, nested
 tide lines (dark where the dissolved minerals were left at the drying edge, a pale salt bloom on their dry side),
 and runs below it; leak at the top, alpha zero at every border. `aaa crack --seed 2` (MCP `make_crack_texture`)
-draws a branching crack, dark core and paler chipped margin, any rotation. Both are byte-identical per seed.
+draws a branching crack, dark core and paler chipped margin, any rotation. Both are byte-identical per seed; the
+pool's `game/decals/stain_1..4.png` are seeds 1-4 and `crack_1..3.png` seeds 1-3, at the default sizes.
 
 `AaaDecalScatter` (`addons/aaa_dressing/decal_scatter.gd`) places such decals: it reads the triangles of every
 MeshInstance3D under `target` (no physics: works headless and in the editor), keeps those facing the chosen way
-(`WALLS`, `FLOORS`, `CEILINGS`) with a corner inside its box (`region`, local, centred) and at least half the
-smallest decal's area, and picks points by area with `scatter_seed`, `spacing` metres apart. On walls `upright`
-keeps a texture's top up (a stain runs down). The decals are built at `_ready` and not saved with the scene;
-`placements()` lists them. The pool's three scatters (10 stains, 12 wall cracks, 10 floor cracks) are in
-`build_pool.gd`'s DECALS table; cost on an RTX 3080: about 50 ms load, no measurable frame time. Evidence:
+(`WALLS`, `FLOORS`, `CEILINGS`), overlap its box (`region`, local, centred) and hold at least `min_face_area`
+(default 0: dense scans work; raise it to keep decals off narrow faces such as wall ends), and picks points by
+area with `scatter_seed`, `spacing` metres apart. A face partly outside the box counts only its share inside, so a
+small box over a big floor still fills. Mirrored instances (negative scale) are handled. On walls `upright` keeps
+a texture's top up (a stain runs down). It warns when it places fewer than `count`. The decals are built at
+`_ready` and not saved with the scene, so the triangle scan runs on every load: point `target` at the group that
+holds the surfaces, not a whole level. `placements()` lists them. The pool's three scatters (10 stains, 12 wall
+cracks, 10 floor cracks) are in `build_pool.gd`'s DECALS table; cost on an RTX 3080: about 50 ms load, no
+measurable frame time. Evidence:
 `docs/images/decal-scatter.jpg`. Test: `test_dressing_generators_are_seeded_and_stay_on_their_wall`.
 
 ## Lighting reference

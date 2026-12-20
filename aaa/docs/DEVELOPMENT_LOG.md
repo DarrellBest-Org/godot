@@ -368,5 +368,14 @@ Branch `claude/decal-scatter`. **Verified** unless marked.
   2041 -> 2091 ms (the triangle scan).
 - pool.tscn was not rebuilt: rebuilding it from the unchanged build_pool.gd on this PC changed 635 hunks of mesh
   data embedded from the Poly Haven props (their glTF import differs on this machine; **guessed**: the platform).
-  The 44 lines the builder writes for the Decals nodes were taken from a temporary build and spliced in, so the
-  scene diff is only the new nodes and their resources.
+  The Decals nodes were taken from a temporary build and spliced in (ext_resource ids renamed `decals_N` by hand;
+  the next real rebuild renames them, harmless), so the scene diff is only the new nodes and their resources.
+- Review (cold, other agent) sent it back with three bugs, each reproduced by a new case in `dressing_check.gd` that
+  placed **0 of 10** before the fix and 10 of 10 after: a 4 m box over a 30 x 30 m floor (a triangle was kept only
+  with a corner in the box; now any overlap, weighted by its share in the box and sampled inside the clipped box,
+  since plain rejection on a 900 m² triangle hit 3 of 10 in the allowed tries); a 6 x 6 m floor of 0.0025 m²
+  triangles (the minimum face area was half the smallest decal; now `min_face_area`, default 0, and the pool sets
+  its old values); a mirrored floor (negative scale reverses the winding; the normal is flipped). Also: only
+  triangle surfaces of an ArrayMesh are read, and a warning when fewer than `count` are placed. Pool still places
+  all 32; the evidence picture was reshot after the fix (before = the base branch's pool.tscn). Perf numbers above
+  are from the first version (same decal count).

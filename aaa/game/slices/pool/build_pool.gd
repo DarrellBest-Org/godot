@@ -273,16 +273,17 @@ func _build_graffiti() -> void:
 
 
 ## Damage scattered by AaaDecalScatter (textures from `aaa stain` and `aaa crack`): [name, texture names, group
-## whose meshes it dresses, surfaces, box centre, box size, count, width range in metres, spacing, upright, seed].
+## whose meshes it dresses, surfaces, box centre, box size, count, width range in metres, spacing, upright, seed,
+## least face area (half the smallest decal, so wall ends at corners take none)].
 ## The box stops just past the inner wall faces (6.0 and 12.0 from the centre), so the outside stays clean.
 const DECALS := [
 	# Leaks under the windows and the roof, running down the wall.
 	["stains", ["stain_1", "stain_2", "stain_3", "stain_4"], "Walls", AaaDecalScatter.Surfaces.WALLS,
-		Vector3(0, 3.5, 0), Vector3(24.1, 2.0, 12.1), 10, Vector2(1.2, 2.2), 2.5, true, 41],
+		Vector3(0, 3.5, 0), Vector3(24.1, 2.0, 12.1), 10, Vector2(1.2, 2.2), 2.5, true, 41, 0.72],
 	["wall_cracks", ["crack_1", "crack_2", "crack_3"], "Walls", AaaDecalScatter.Surfaces.WALLS,
-		Vector3(0, 1.6, 0), Vector3(24.1, 2.6, 12.1), 12, Vector2(0.6, 1.4), 1.5, false, 42],
+		Vector3(0, 1.6, 0), Vector3(24.1, 2.6, 12.1), 12, Vector2(0.6, 1.4), 1.5, false, 42, 0.18],
 	["floor_cracks", ["crack_1", "crack_2", "crack_3"], "Floors", AaaDecalScatter.Surfaces.FLOORS,
-		Vector3(0, 0, 0), Vector3(24.1, 0.4, 12.1), 10, Vector2(0.8, 1.8), 1.5, false, 43],
+		Vector3(0, 0, 0), Vector3(24.1, 0.4, 12.1), 10, Vector2(0.8, 1.8), 1.5, false, 43, 0.32],
 ]
 
 
@@ -303,6 +304,7 @@ func _build_decals() -> void:
 		scatter.spacing = entry[8]
 		scatter.upright = entry[9]
 		scatter.scatter_seed = entry[10]
+		scatter.min_face_area = entry[11]
 		_add(group, scatter)
 		scatter.target = NodePath("../../%s" % entry[2])  # Pool/Decals/<scatter> to Pool/<group>
 
