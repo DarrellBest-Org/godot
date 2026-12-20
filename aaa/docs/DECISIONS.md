@@ -68,3 +68,9 @@ Release exports carry no test interface (harness.gd ignores `--aaa-*` unless the
 clean exit with no engine errors, and a debug build through the harness smoke step. Alternative: add the
 `aaa_harness` feature to the temporary preset, which would test a build players never get. Tradeoff: the
 release smoke checks start-up, loading and shutdown but no game logic; the debug export covers that.
+
+## 2026-12-20: recordings use Movie Maker, not real-time capture
+Capturing the viewport as the game runs records what this machine managed to draw: on llvmpipe a few frames a
+second, with the game's clock running on. Movie Maker steps the game by a fixed 1/FPS per frame and writes each
+frame and the audio, so a recording from the cloud shows the same motion as one from Thor; it only takes longer.
+Cost: no frame-time data during a recording (perf is refused with it), and the run is slower than real time.

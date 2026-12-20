@@ -22,7 +22,7 @@ review), 2 usage error or missing tool.
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S]` | One scripted run |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes |
@@ -53,7 +53,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
-| `playtest` | yes | `scene` runs a scene other than the main one |
+| `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `survey` | service yes (tests), MCP wrapper no | |
 | `compare_images` | yes | |
@@ -178,3 +178,14 @@ marked on its first line and removed afterwards (a marked file left by a killed 
 machine can run the build, it is smoked: a debug build through the harness smoke step (`SMOKE OK`), a release
 build by running for the same time and quitting cleanly, because release builds carry no test interface.
 `smoke.status` is pass, fail, blocked (another OS's build) or skipped.
+
+## Motion recordings
+
+`playtest --record FPS` runs the game under Godot's Movie Maker (`--write-movie`, `--fixed-fps`): every frame
+is rendered and the game is stepped by exactly 1/FPS per frame, so the clip shows real-time motion even on a
+software renderer that draws a few frames a second (the run just takes longer: a 36 s walk of the pool took
+4.8 minutes on llvmpipe). The run's `recording` gives `clip.mp4` (H.264 with the game's mixed audio, made by
+ffmpeg; `AAA_FFMPEG` overrides the path) and `sheet.png`, eight evenly spaced frames labeled with their time,
+which an agent opens with `view_image` to judge motion without playing video. Frames are deleted once the clip
+exists (`--keep-frames` keeps them; without ffmpeg they are always kept). Movie Maker records at the project's
+window size, not `--resolution`. Not with `--headless` (nothing is drawn) or `--perf` (frame times are fixed).

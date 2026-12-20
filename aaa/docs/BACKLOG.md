@@ -50,7 +50,8 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
 - **OS-level input and controllers**: tests drive engine input actions. Add an OS input adapter and pad
   tests (P1).
-- **Screen recording of motion**: shots are stills. Add timed frame sequences and an encoded clip (P1).
+- **Screen recording of motion**: done 2026-12-20 for scripted runs (`playtest --record FPS`: Movie Maker,
+  mp4 with audio, contact sheet). Follow-up: record a span of a live run (start and stop requests) (P1).
 - **Camera search for an unknown reference pose**: only manual camera matching plus shift alignment (P1).
 - **Approved baselines in version control with review**: done 2026-12-19 (`aaa baseline check/approve/list`).
   Still owed: approve the pool's baselines on Thor's GPU at 1280x720 and commit them (cloud llvmpipe frames

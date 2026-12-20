@@ -175,10 +175,13 @@ async def playtest(
     headless: bool = False,
     scene: str | None = None,
     spot: str | None = None,
+    record_fps: int | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
     skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
     spot: "x,y,z,yaw[,pitch]" starts the player there (the spot a bug report carries).
+    record_fps (e.g. 15): records the run at that fixed rate; result.recording has clip.mp4 (with audio) and
+    sheet.png, eight timed frames in one image to open with view_image. Not with headless or perf_seconds.
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
     with view_image)."""
     return await _call(
@@ -193,6 +196,7 @@ async def playtest(
             headless=headless,
             scene=scene,
             spot=spot,
+            record_fps=record_fps,
         ),
         _project_lock,
     )

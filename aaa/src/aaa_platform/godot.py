@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import process
+from aaa_platform import process, recording
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 
@@ -335,6 +335,8 @@ class Godot:
         run_id: str | None = None,
         timeout: float = 900,
         ready_timeout: float | None = None,
+        record_fps: int | None = None,
+        keep_frames: bool = False,
     ) -> dict[str, Any]:
         """One scripted run of the main scene: the harness steps asked for, then the result as a dict.
 
@@ -342,7 +344,16 @@ class Godot:
         --aaa-set-shader values (see harness.gd). ``headless`` runs without rendering: logic only, and any
         visual step reports "blocked", never a pass. ``scene`` runs that res:// scene instead of the main one.
         ``spot`` ("x,y,z,yaw[,pitch]", as a bug report gives it) puts the player there before the steps run.
+        ``record_fps`` records the whole run with Movie Maker at that fixed rate: ``recording`` in the result
+        has the clip (mp4 with the game's audio) and a contact sheet; frames are kept with ``keep_frames``.
+        A recording steps the game by exact frame times, so it cannot be combined with perf.
         """
+        if record_fps is not None:
+            recording.check_fps(record_fps)
+            if headless:
+                raise AaaError("bad_args", "A recording needs rendering: run without headless.")
+            if perf_seconds is not None:
+                raise AaaError("bad_args", "Perf and recording exclude each other: Movie Maker fixes frame times.")
         imported = self.ensure_imported()
         kind = ReadyClock.key(self.settings.project, scene, quality, headless)
         if ready_timeout is None:
@@ -367,7 +378,8 @@ class Godot:
         if spot is not None:
             args.append(spot_arg(spot))
         args += overrides or []
-        command = [*self._game_command(resolution, headless, scene), "--", *args]
+        movie = recording.movie_args(artifacts / "movie", record_fps) if record_fps is not None else []
+        command = [*self._game_command(resolution, headless, scene), *movie, "--", *args]
         result = process.run(
             command,
             timeout=timeout,
@@ -377,7 +389,10 @@ class Godot:
         )
         if result.ready_seconds is not None:
             self.ready_clock.record(kind, result.ready_seconds)
-        return self._result(artifacts, result)
+        report = self._result(artifacts, result)
+        if record_fps is not None:
+            report["recording"] = recording.finish(artifacts / "movie", record_fps, keep_frames=keep_frames)
+        return report
 
     def _game_command(self, resolution: tuple[int, int], headless: bool, scene: str | None = None) -> list[str]:
         godot = str(self.settings.require_godot())

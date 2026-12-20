@@ -121,6 +121,8 @@ class Platform:
         timeout: float = 900,
         scene: str | None = None,
         spot: str | None = None,
+        record_fps: int | None = None,
+        keep_frames: bool = False,
     ) -> dict[str, Any]:
         return self.godot.playtest(
             shots=shots,
@@ -134,6 +136,8 @@ class Platform:
             timeout=timeout,
             scene=scene,
             spot=spot,
+            record_fps=record_fps,
+            keep_frames=keep_frames,
         )
 
     def session(

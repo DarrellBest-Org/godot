@@ -11,6 +11,7 @@ Examples::
     aaa bake res://slices/pool/pool.tscn --quality low --texel-scale 0.25
     aaa export linux                  # packaged build into artifacts/exports/, then smoked
     aaa playtest --route --perf 20 --smoke 10
+    aaa playtest --route --no-shots --record 15   # clip.mp4 + sheet.png of the walk
     aaa playtest --scene res://slices/pool/pool.tscn --spot=-11.2,0.05,-1,-90
     aaa seams --resolution 1280x720
     aaa survey spots.json         # game renders vs real photos, gaps ranked across all spots
@@ -132,6 +133,8 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
+    play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
+    play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
 
     session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
     session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
@@ -199,6 +202,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             timeout=args.timeout,
             scene=args.scene,
             spot=args.spot,
+            record_fps=args.record,
+            keep_frames=args.keep_frames,
             overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
         ),
         "session": lambda: platform.session(

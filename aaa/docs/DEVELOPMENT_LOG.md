@@ -143,3 +143,12 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   from the cloud, so the hash comes from the formula, and the first macOS run is its proof. The bottle targets
   macOS 14+. Needs a new tag (`-2`); the cloud cannot run Windows or macOS builds.
 - `aaa export` marks its temporary preset; a file with that mark, left by a killed export, is replaced.
+
+### Motion recordings (2026-12-20)
+- `recording.py` + `playtest(record_fps=...)` / `--record FPS`. Godot's Movie Maker renders every frame at a fixed
+  step, so motion is true to time on any machine. Tried first by hand: the pool route at 15 fps under xvfb on
+  llvmpipe wrote 545 frames (36.3 s) plus `frame.wav` in 4 min 49 s; ffmpeg made a 9.9 MB H.264 clip in 6 s.
+  The PNG frames took 353 MB, hence frames are deleted once the clip exists.
+- Movie Maker ignored `--resolution 640x360` and recorded at 1280x720 (the project's window size).
+- Tests: `tests/test_recording.py` (8: clip frame count and even-size padding via ffprobe, sheet size, no-ffmpeg
+  fallback, refusals before launch, and a real 2 s recorded run).
