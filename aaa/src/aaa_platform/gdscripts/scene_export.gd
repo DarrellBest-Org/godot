@@ -102,7 +102,7 @@ func _run() -> void:
 	var report := {
 		"ok": error == OK and not sidecar["views"].is_empty(), "glb": glb, "json": json, "error": error,
 		"views": sidecar["views"].keys(), "sun": sidecar["sun"] != null, "sky": sidecar["sky"] != null,
-		"dropped": dropped,
+		"dropped": dropped, "exposure": sidecar.get("exposure", 1.0),
 	}
 	print("BUILD EXPORT " + JSON.stringify(report))
 	quit(0 if report["ok"] else 1)

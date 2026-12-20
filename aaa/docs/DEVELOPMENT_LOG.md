@@ -376,14 +376,38 @@ Branch `claude/bake-saves-its-scene`. **Verified** unless marked.
   current again after the bake's scene opened; `EditorInterface.save_scene()` saves the current scene. The same
   switch can hand the editor's LightmapGI plugin the other scene's node, which fits the earlier reports of the
   real lightmap being overwritten (**guessed**: not reproduced).
-- Fix in `addons/aaa_bake`: make the bake's scene current again (after the idle wait, before selecting the
-  node, right before pressing bake, and before saving), and fail unless the saved scene was written after the
-  bake started and lists the new `.lmbake` among its dependencies (`ResourceLoader.get_dependencies`, so binary
-  `.scn` scenes work too).
+- Fix in `addons/aaa_bake` as first written: make the bake's scene current again at each step. #11 (owner's,
+  merged 16:23) fixed the same bug first, by waiting for the editor's scene restore and refusing to bake if the
+  edited scene changed; its plugin passes this branch's test. After #11 this branch keeps only what #11 lacks:
+  the regression test, and a check after saving that the scene on disk was written after the bake started and
+  lists the new `.lmbake` among its dependencies (`ResourceLoader.get_dependencies`, so binary `.scn` scenes
+  work too). `save_scene()` saves whatever scene is current, so a switch after the pre-bake check would
+  otherwise pass unnoticed.
 - New test `test_a_bake_saves_its_own_scene_when_the_editor_reopens_another`, for a `.tscn` and a binary `.scn`
   (layout file naming another scene): old plugin fails both ("bake not saved", dependencies list no `.lmbake`),
   new plugin passes both; the race test still passes.
 - Used for real: `aaa bake res://slices/pool/pool_clay.tscn --quality medium`: BAKE OK 27.7 s; pool.exr,
   pool.lmbake and pool.tscn md5s unchanged; pool_clay.tscn uses pool_clay.lmbake.
 - Observed: that bake used the real materials, because the clay override (`clay_override.gd`) is not a tool
-  script and only runs in the game. A clay-material bake is the next step for a like-for-like `aaa reference`.
+  script and only runs in the game. #11 fixed that too (`clay_scene.gd` saves clay materials into the variant).
+## 2026-12-20: gap numbers carry their exposure; framing is measured
+
+- PR 6 review: the log's "1.4 stops darker" and the sheet's "0.8 stops brighter" looked contradictory, and the
+  edge overlay looked misaligned. Both explained, now printed on the sheet:
+  - Same data, different exposures. The game frame was rendered at exposure 4.0 and Cycles at 0.85, a 2.24-stop
+    difference: 0.8 brighter as rendered is 1.4 darker at equal exposure. `aaa reference` now reports
+    `equal_exposure_stops` and prints both exposures.
+  - Framing measured, not eyeballed: `framing_offset` fits the edges and finds the view_2 frames aligned (shift
+    0,0 px, scale 1.000, match 0.71). The red-only and cyan-only edges are shading (shadow and sun-shaft edges
+    differ), not camera error. Verified on the v2 clay-bake frames.
+
+## 2026-12-20: clay bakes no longer overwrite the source lightmap
+
+- Cause (verified): the editor reopens the last session's scenes after it starts and makes the last current one
+  active. `.godot/editor/editor_layout.cfg` had pool.tscn current, so when that restore landed after aaa_bake
+  opened pool_clay.tscn, the Bake button baked pool.tscn and wrote pool.exr/pool.lmbake (reproduced once more at
+  texel 0.05: pool.exr rewritten, the plugin reported "the bake wrote no new lightmap").
+- Fix: aaa_bake waits until the open scenes stop changing before opening its scene, and refuses to press Bake if
+  the edited scene is no longer the one it prepared. Rerun: wrote only pool_clay.exr/.lmbake (6.5 min at texel
+  0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
+  LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
