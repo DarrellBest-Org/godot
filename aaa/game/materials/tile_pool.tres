@@ -1,6 +1,7 @@
-[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+[gd_resource type="ShaderMaterial" load_steps=3 format=3]
 
 [ext_resource type="Shader" path="res://materials/shaders/surface_tile.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_003/concrete_wall_003_diff_2k.jpg" id="2"]
 
 [resource]
 resource_name = "tile_pool"
@@ -13,3 +14,7 @@ shader_parameter/missing_chance = 0.05
 shader_parameter/grime = 0.7
 shader_parameter/wetness = 0.8
 shader_parameter/waterline = -0.35
+shader_parameter/stain_map = ExtResource("2")
+shader_parameter/use_stain_map = true
+shader_parameter/stain_strength = 1.0
+shader_parameter/floor_override = true

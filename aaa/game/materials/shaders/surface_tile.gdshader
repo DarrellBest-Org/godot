@@ -8,6 +8,11 @@ uniform float tile_size = 0.15;
 uniform float grout_width = 0.006;
 uniform vec3 tile_color_a : source_color = vec3(0.72, 0.78, 0.76);
 uniform vec3 tile_color_b : source_color = vec3(0.60, 0.70, 0.70);
+// Upward faces (a basin floor under wall tile of another kind) can use their own tile size and colours.
+uniform bool floor_override = false;
+uniform float floor_tile_size = 0.25;
+uniform vec3 floor_color_a : source_color = vec3(0.82, 0.83, 0.79);
+uniform vec3 floor_color_b : source_color = vec3(0.74, 0.76, 0.72);
 uniform vec3 grout_color : source_color = vec3(0.34, 0.32, 0.29);
 uniform float color_jitter : hint_range(0.0, 1.0) = 0.35;
 uniform float glaze_roughness : hint_range(0.02, 1.0) = 0.16;
@@ -17,6 +22,13 @@ uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 // World height of the old waterline; below it the tile is scaled and stained. Far below the room = none.
 uniform float waterline = -100.0;
 uniform vec3 algae_color : source_color = vec3(0.18, 0.24, 0.12);
+// A photographed stain layer (a scan's albedo, e.g. a stained plaster wall): its colour relative to
+// stain_reference multiplies the tile, so real grime, rust bleed and mould patterns sit on the glaze.
+uniform sampler2D stain_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool use_stain_map = false;
+uniform float stain_map_size_m = 3.0;
+uniform vec3 stain_reference : source_color = vec3(0.86, 0.8, 0.7);
+uniform float stain_strength : hint_range(0.0, 1.5) = 0.8;
 // Test hook for the reference-comparison checks: adds to the final roughness. Leave at 0.
 uniform float roughness_bias = 0.0;
 
@@ -30,11 +42,13 @@ void vertex() {
 
 void fragment() {
 	vec3 wn = normalize(world_normal);
-	vec2 uv = box_project(world_pos, wn) / tile_size;
+	bool floor_face = floor_override && wn.y > 0.7;
+	float size = floor_face ? floor_tile_size : tile_size;
+	vec2 uv = box_project(world_pos, wn) / size;
 	vec2 cell = floor(uv);
 	vec2 f = fract(uv);
-	float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * tile_size;
-	float aa = max(fwidth(uv.x), fwidth(uv.y)) * tile_size;
+	float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * size;
+	float aa = max(fwidth(uv.x), fwidth(uv.y)) * size;
 	float on_tile = smoothstep(grout_width * 0.5, grout_width * 0.5 + aa + 0.0008, edge);
 
 	float rnd = hash21(cell);
@@ -44,7 +58,8 @@ void fragment() {
 	float missing = step(rnd2.x, missing_chance * (0.4 + 6.0 * patch));
 	on_tile *= 1.0 - missing;
 
-	vec3 tile = mix(tile_color_a, tile_color_b, smoothstep(0.3, 0.7, rnd));
+	vec3 tile = floor_face ? mix(floor_color_a, floor_color_b, smoothstep(0.3, 0.7, rnd))
+			: mix(tile_color_a, tile_color_b, smoothstep(0.3, 0.7, rnd));
 	tile *= 1.0 + (rnd2.y - 0.5) * color_jitter;
 	float dirt = fbm3(world_pos * 1.3, 4);
 	float fine = fbm3(world_pos * 14.0, 3);
@@ -65,6 +80,14 @@ void fragment() {
 	albedo = mix(albedo, algae_color * (0.6 + 0.8 * fine), algae * 0.7);
 	albedo = mix(albedo, vec3(0.78, 0.76, 0.70), band * 0.6);
 	rough = mix(rough, 0.85, max(algae * 0.8, band));
+
+	if (use_stain_map) {
+		ScanFrame frame = scan_frame(world_pos, wn, stain_map_size_m);
+		vec3 stain = scan_texture(stain_map, frame.uv).rgb / stain_reference;
+		float dark = clamp(1.0 - dot(stain, vec3(0.333)), 0.0, 1.0);
+		albedo *= mix(vec3(1.0), clamp(stain, 0.0, 1.3), stain_strength);
+		rough = mix(rough, 0.85, dark * stain_strength);
+	}
 
 	vec2 wet = puddles(world_pos, wn, wetness);
 	apply_wetness(wet, mix(0.9, 0.15, on_tile), albedo, rough);

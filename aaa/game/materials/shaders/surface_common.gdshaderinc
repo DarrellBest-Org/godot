@@ -101,3 +101,58 @@ void apply_wetness(vec2 wet, float porosity, inout vec3 albedo, inout float roug
 	roughness = mix(roughness, 0.18, wet.y * 0.6);
 	roughness = mix(roughness, 0.03, wet.x);
 }
+
+// --- scanned (photographed) surfaces -------------------------------------------------------------------
+// Real PBR scans (Poly Haven, CC0; `aaa assets fetch`) laid in world space on the box-projected plane, so
+// modular pieces line up across seams. Two samples, the second rotated and shifted, blend through a
+// low-frequency mask so a 2-3 m scan does not visibly repeat across a 24 m hall.
+
+struct ScanFrame {
+	vec2 uv;      // texture units (world meters / scan size)
+	vec3 tangent; // world direction of +U
+	vec3 bitangent; // world direction of +V
+};
+
+ScanFrame scan_frame(vec3 world_pos, vec3 world_normal, float scan_size_m) {
+	vec3 a = abs(world_normal);
+	ScanFrame frame;
+	if (a.y >= a.x && a.y >= a.z) {
+		frame.uv = world_pos.xz;
+		frame.tangent = vec3(1.0, 0.0, 0.0);
+		frame.bitangent = vec3(0.0, 0.0, 1.0);
+	} else if (a.x >= a.z) {
+		frame.uv = vec2(world_pos.z, -world_pos.y);
+		frame.tangent = vec3(0.0, 0.0, 1.0);
+		frame.bitangent = vec3(0.0, 1.0, 0.0);
+	} else {
+		frame.uv = vec2(world_pos.x, -world_pos.y);
+		frame.tangent = vec3(1.0, 0.0, 0.0);
+		frame.bitangent = vec3(0.0, 1.0, 0.0);
+	}
+	frame.uv /= scan_size_m;
+	return frame;
+}
+
+// Blend weight between the two samples, and the second sample's UV.
+float scan_mix(vec2 uv) {
+	return smoothstep(0.38, 0.62, value_noise2(uv * 0.9 + 3.7));
+}
+
+vec2 scan_uv2(vec2 uv) {
+	const float c = 0.8253356;  // cos 34.4 deg
+	const float s = 0.5646425;
+	return mat2(vec2(c, s), vec2(-s, c)) * uv + vec2(0.371, 0.629);
+}
+
+vec4 scan_texture(sampler2D map, vec2 uv) {
+	return mix(texture(map, uv), texture(map, scan_uv2(uv)), scan_mix(uv));
+}
+
+// A tangent-space (OpenGL convention) normal map sample turned into a world-space normal.
+vec3 scan_world_normal(sampler2D map, ScanFrame frame, vec3 world_normal, float strength) {
+	vec3 n = scan_texture(map, frame.uv).xyz * 2.0 - 1.0;
+	n.xy *= strength;
+	// V grows downward in our UVs (uv.y = -world y on walls), so flip green to keep "up" up.
+	n.y = -n.y;
+	return normalize(frame.tangent * n.x + frame.bitangent * n.y + world_normal * max(n.z, 0.05));
+}

@@ -377,6 +377,229 @@ def glass_pane(tag: str, rng: random.Random | None) -> Module:
     return m
 
 
+# --- the hall's architecture: arched window bays, a vaulted roof, steel trusses, gables -------------------
+
+HALL_H = 7.0  # wall height to the springing of the vault
+VAULT_SPAN = 6.15  # half the vault's span, wall face to wall face plus the wall's half thickness
+VAULT_RISE = 3.0
+VAULT_R = (VAULT_SPAN**2 + VAULT_RISE**2) / (2 * VAULT_RISE)
+VAULT_CZ = VAULT_RISE - VAULT_R  # the arc's centre below the springing line
+VAULT_HALF_ANGLE = math.asin(VAULT_SPAN / VAULT_R)
+SKYLIGHT_ANGLE = math.radians(9.0)  # half-width of the glazed band at the crown
+ARCH_A, ARCH_SILL, ARCH_SPRING = 0.7, 1.0, 5.3  # the window bay's half-width, sill and springing
+
+
+def _prism(m: Module, outline: list[tuple[float, float]], y0: float, y1: float, material: str) -> None:
+    """An outline in the XZ plane (counter-clockwise seen from -Y), extruded from y0 to y1."""
+    part = bmesh.new()
+    front = [part.verts.new((x, y0, z)) for x, z in outline]
+    back = [part.verts.new((x, y1, z)) for x, z in outline]
+    part.faces.new(list(reversed(front)))
+    part.faces.new(back)
+    count = len(outline)
+    for i in range(count):
+        j = (i + 1) % count
+        part.faces.new([front[i], front[j], back[j], back[i]])
+    bmesh.ops.recalc_face_normals(part, faces=part.faces[:])
+    m._merge(part, material)
+
+
+def _bar(m: Module, a: tuple[float, float], b: tuple[float, float], width: float, depth: float, material: str) -> None:
+    """A rectangular bar in the XZ plane from a to b (x, z), ``width`` across, ``depth`` along Y."""
+    ax, az = a
+    bx, bz = b
+    length = math.hypot(bx - ax, bz - az)
+    angle = math.atan2(bz - az, bx - ax)
+    transform = Matrix.Translation(((ax + bx) / 2, 0, (az + bz) / 2)) @ Matrix.Rotation(-angle, 4, "Y")
+    m.box((-length / 2, -depth / 2, -width / 2), (length / 2, depth / 2, width / 2), material, transform=transform)
+
+
+def _arc(cx: float, cz: float, r: float, a0: float, a1: float, steps: int) -> list[tuple[float, float]]:
+    return [(cx + r * math.cos(a0 + (a1 - a0) * i / steps), cz + r * math.sin(a0 + (a1 - a0) * i / steps)) for i in range(steps + 1)]
+
+
+def arch_bay(name: str, rng: random.Random) -> Module:
+    """A 2 m wide, full-height wall bay with a tall round-headed steel window: piers, tiled dado, stone sill and
+    archivolt, a mullion grid with a fan in the arch, and glass with seeded missing and broken panes."""
+    m = Module(name)
+    a, sill, spring, top = ARCH_A, ARCH_SILL, ARCH_SPRING, HALL_H
+    half = WALL_T / 2
+    for x0, x1 in ((-1.0, -a), (a, 1.0)):
+        _dado(m, x0, x1)
+        m.box((x0, -half, DADO_H), (x1, half, top), "plaster")
+        m.colliders.append(((x0, -half, 0), (x1, half, top)))
+    _dado(m, -a, a, 0.0, sill)
+    m.box((-a - 0.05, -half - 0.06, sill - 0.06), (a + 0.05, half + 0.06, sill), "stone", bevel=0.01)
+    m.colliders.append(((-a, -half, 0), (a, half, sill)))
+    # The spandrel over the arch: everything between the semicircle and the top of the bay.
+    arc = _arc(0.0, spring, a, 0.0, math.pi, 24)
+    _prism(m, [*arc, (-a, top), (a, top)][::-1], -half, half, "plaster")
+    m.colliders.append(((-a, -half, spring + a), (a, half, top)))
+    m.colliders.append(((-a, -0.03, sill), (a, 0.03, spring + a)))
+    # Archivolt: stone voussoirs standing proud of both faces, with a keystone.
+    for side in (-1, 1):
+        y0, y1 = (half, half + 0.05) if side > 0 else (-half - 0.05, -half)
+        for i in range(12):
+            t0, t1 = math.pi * i / 12, math.pi * (i + 1) / 12
+            outline = [
+                (a * math.cos(t0), spring + a * math.sin(t0)),
+                ((a + 0.22) * math.cos(t0), spring + (a + 0.22) * math.sin(t0)),
+                ((a + 0.22) * math.cos(t1), spring + (a + 0.22) * math.sin(t1)),
+                (a * math.cos(t1), spring + a * math.sin(t1)),
+            ]
+            _prism(m, outline[::-1], y0, y1, "stone")
+        m.box((-0.09, y0 - 0.01, spring + a - 0.02), (0.09, y1 + 0.01, spring + a + 0.32), "stone", bevel=0.01)
+    # Steel: jambs, mullions, transoms, the fan.
+    bar, depth = 0.035, 0.05
+    columns = (-a, -a / 2, 0.0, a / 2, a)
+    for x in columns:
+        z_top = spring + math.sqrt(max(a * a - x * x, 0.0))
+        m.box((x - bar / 2, -depth / 2, sill), (x + bar / 2, depth / 2, z_top), "metal_painted")
+    rows = [sill + (spring - sill) * i / 6 for i in range(7)]
+    for z in rows:
+        m.box((-a, -depth / 2, z - bar / 2), (a, depth / 2, z + bar / 2), "metal_painted")
+    rim = _arc(0.0, spring, a - bar / 2, 0.0, math.pi, 16)
+    for p0, p1 in itertools.pairwise(rim):
+        _bar(m, p0, p1, bar, depth, "metal_painted")
+    for i in range(1, 6):
+        t = math.pi * i / 6
+        _bar(m, (0.0, spring), (a * math.cos(t), spring + a * math.sin(t)), bar * 0.8, depth, "metal_painted")
+    # Glass: one thin pane per opening of the grid; about a quarter are gone and some are cracked out.
+    glass_t = 0.004
+    for (x0, x1), (z0, z1) in itertools.product(itertools.pairwise(columns), itertools.pairwise(rows)):
+        if rng.random() < 0.22:
+            continue
+        m.box((x0, -glass_t, z0), (x1, glass_t, z1), "glass")
+    for i in range(6):
+        if rng.random() < 0.25:
+            continue
+        t0, t1 = math.pi * i / 6, math.pi * (i + 1) / 6
+        fan = [(0.0, spring), *_arc(0.0, spring, a, t0, t1, 4)]
+        _prism(m, fan[::-1], -glass_t, glass_t, "glass")
+    return m
+
+
+def _vault_point(theta: float, r: float) -> tuple[float, float]:
+    """(y, z) on a vault arc of radius r around the vault's centre, theta from the crown."""
+    return r * math.sin(theta), VAULT_CZ + r * math.cos(theta)
+
+
+def vault(name: str, rng: random.Random) -> Module:
+    """A 4 m length (along X) of the barrel-vaulted roof, springing at Z = 0 from both walls: timber boarding
+    on purlins, and a glazed skylight band at the crown with seeded missing panes."""
+    m = Module(name)
+    steps = 28
+    thetas = [-VAULT_HALF_ANGLE + 2 * VAULT_HALF_ANGLE * i / steps for i in range(steps + 1)]
+    inner, outer = VAULT_R, VAULT_R + 0.06
+    for t0, t1 in itertools.pairwise(thetas):
+        if abs((t0 + t1) / 2) < SKYLIGHT_ANGLE:
+            continue
+        y0, z0 = _vault_point(t0, inner)
+        y1, z1 = _vault_point(t1, inner)
+        y2, z2 = _vault_point(t1, outer)
+        y3, z3 = _vault_point(t0, outer)
+        part = bmesh.new()
+        quad = []
+        for x in (-2.0, 2.0):
+            quad.append([part.verts.new((x, y, z)) for y, z in ((y0, z0), (y1, z1), (y2, z2), (y3, z3))])
+        (a0, a1, a2, a3), (b0, b1, b2, b3) = quad
+        for face in ([a0, a1, b1, b0], [a1, a2, b2, b1], [a2, a3, b3, b2], [a3, a0, b0, b3], [a3, a2, a1, a0], [b0, b1, b2, b3]):
+            part.faces.new(face)
+        bmesh.ops.recalc_face_normals(part, faces=part.faces[:])
+        m._merge(part, "wood")
+    # Purlins every few boards, under the boarding.
+    for theta in thetas[2:-2:3]:
+        if abs(theta) < SKYLIGHT_ANGLE:
+            continue
+        y, z = _vault_point(theta, inner - 0.07)
+        spin = Matrix.Translation((0, y, z)) @ Matrix.Rotation(-theta, 4, "X")
+        m.box((-2.0, -0.05, -0.07), (2.0, 0.05, 0.07), "metal_painted", transform=spin)
+    # Skylight: a steel frame along the crown, glazing bars every 0.5 m, panes missing here and there.
+    edge = [_vault_point(sign * SKYLIGHT_ANGLE, inner) for sign in (-1, 1)]
+    for y, z in edge:
+        m.box((-2.0, y - 0.06, z - 0.08), (2.0, y + 0.06, z + 0.1), "metal_painted")
+    for i in range(9):
+        x = -2.0 + 0.5 * i
+        for sign in (-1, 1):
+            t_lo, t_hi = sorted((0.0, sign * SKYLIGHT_ANGLE))
+            for t0, t1 in itertools.pairwise([t_lo + (t_hi - t_lo) * k / 3 for k in range(4)]):
+                y0, z0 = _vault_point(t0, inner + 0.02)
+                y1, z1 = _vault_point(t1, inner + 0.02)
+                mid = Matrix.Translation((x, (y0 + y1) / 2, (z0 + z1) / 2)) @ Matrix.Rotation(-(t0 + t1) / 2, 4, "X")
+                half_len = math.hypot(y1 - y0, z1 - z0) / 2
+                m.box((-0.02, -half_len, -0.03), (0.02, half_len, 0.03), "metal_painted", transform=mid)
+    for i, sign in itertools.product(range(8), (-1, 1)):
+        if rng.random() < 0.3:
+            continue
+        x0 = -2.0 + 0.5 * i
+        t_lo, t_hi = sorted((0.0, sign * SKYLIGHT_ANGLE))
+        part = bmesh.new()
+        ring = []
+        for t in (t_lo, t_hi):
+            y, z = _vault_point(t, inner + 0.04)
+            ring.append((y, z))
+        (ya, za), (yb, zb) = ring
+        verts = [part.verts.new(v) for v in ((x0, ya, za), (x0 + 0.5, ya, za), (x0 + 0.5, yb, zb), (x0, yb, zb))]
+        part.faces.new(verts)
+        m._merge(part, "glass")
+    return m
+
+
+def truss(name: str) -> Module:
+    """A steel arched truss under the vault, in the YZ plane at X = 0: inner and outer chords and a zigzag web,
+    landing on the columns at the springing (Z = 0)."""
+    m = Module(name)
+    steps = 26
+    thetas = [-VAULT_HALF_ANGLE + 2 * VAULT_HALF_ANGLE * i / steps for i in range(steps + 1)]
+    outer_r, inner_r = VAULT_R - 0.08, VAULT_R - 0.62
+
+    def member(p: tuple[float, float], q: tuple[float, float], size: float) -> None:
+        (y0, z0), (y1, z1) = p, q
+        length = math.hypot(y1 - y0, z1 - z0)
+        angle = math.atan2(z1 - z0, y1 - y0)
+        place = Matrix.Translation((0, (y0 + y1) / 2, (z0 + z1) / 2)) @ Matrix.Rotation(angle, 4, "X")
+        m.box((-0.07, -length / 2 - 0.01, -size / 2), (0.07, length / 2 + 0.01, size / 2), "metal_painted", transform=place)
+
+    outer = [_vault_point(t, outer_r) for t in thetas]
+    inner = [_vault_point(t, inner_r) for t in thetas]
+    for chord in (outer, inner):
+        for p, q in itertools.pairwise(chord):
+            member(p, q, 0.12)
+    for i in range(steps):
+        member(inner[i], outer[i + 1] if i % 2 == 0 else outer[i], 0.06)
+        member(inner[i + 1], outer[i + 1], 0.05)
+    # Bearing plates where the truss meets the column heads.
+    for sign in (-1, 1):
+        y, z = outer[0] if sign < 0 else outer[-1]
+        m.box((-0.22, y - 0.25, -0.05), (0.22, y + 0.25, 0.08), "metal_painted")
+    return m
+
+
+def gable(name: str) -> Module:
+    """The end wall above the springing: plaster filling the vault's profile, X across the hall (like a wall
+    module), with a stone band at the springing."""
+    m = Module(name)
+    half = WALL_T / 2
+    steps = 28
+    profile = [_vault_point(-VAULT_HALF_ANGLE + 2 * VAULT_HALF_ANGLE * i / steps, VAULT_R + 0.1) for i in range(steps + 1)]
+    outline = [(y, max(z, 0.0)) for y, z in profile]
+    _prism(m, outline[::-1] + [(VAULT_SPAN + 0.1, 0.0), (-VAULT_SPAN - 0.1, 0.0)][::-1], -half, half, "plaster")
+    m.box((-VAULT_SPAN - 0.1, -half - 0.04, -0.05), (VAULT_SPAN + 0.1, half + 0.04, 0.12), "stone", bevel=0.01)
+    m.colliders.append(((-VAULT_SPAN, -half, 0), (VAULT_SPAN, half, VAULT_RISE)))
+    return m
+
+
+def column_tall() -> Module:
+    """A full-height pier against the wall with a tiled base and a moulded stone capital under the truss."""
+    m = Module("pool_column_tall")
+    m.box((-0.25, -0.25, 0), (0.25, 0.25, HALL_H - 0.3), "concrete", bevel=0.03, collide=True)
+    m.box((-0.27, -0.27, 0), (0.27, 0.27, 1.2), "tile_wall")
+    m.box((-0.29, -0.29, 1.2), (0.29, 0.29, 1.25), "stone", bevel=0.008)
+    m.box((-0.3, -0.3, HALL_H - 0.3), (0.3, 0.3, HALL_H - 0.15), "stone", bevel=0.02)
+    m.box((-0.34, -0.34, HALL_H - 0.15), (0.34, 0.34, HALL_H), "stone", bevel=0.02)
+    return m
+
+
 def build_modules(seed: int) -> list[Module]:
     rng = random.Random(seed)
     return [
@@ -403,6 +626,11 @@ def build_modules(seed: int) -> list[Module]:
         *(debris(tag, random.Random(rng.random())) for tag in "abc"),
         glass_pane("whole", None),
         *(glass_pane(f"broken_{tag}", random.Random(rng.random())) for tag in "ab"),
+        *(arch_bay(f"pool_arch_bay_{tag}", random.Random(rng.random())) for tag in "abc"),
+        *(vault(f"pool_vault_4_{tag}", random.Random(rng.random())) for tag in "ab"),
+        truss("pool_truss"),
+        gable("pool_gable"),
+        column_tall(),
     ]
 
 

@@ -1,13 +1,21 @@
-[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+[gd_resource type="ShaderMaterial" load_steps=5 format=3]
 
-[ext_resource type="Shader" path="res://materials/shaders/surface_masonry.gdshader" id="1"]
+[ext_resource type="Shader" path="res://materials/shaders/surface_scan.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_003/concrete_wall_003_diff_2k.jpg" id="2"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_003/concrete_wall_003_nor_gl_2k.jpg" id="3"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_003/concrete_wall_003_arm_2k.jpg" id="4"]
 
 [resource]
 resource_name = "plaster"
 shader = ExtResource("1")
-shader_parameter/base_color = Color(0.5, 0.47, 0.42, 1)
-shader_parameter/paint_color = Color(0.76, 0.74, 0.62, 1)
-shader_parameter/paint_amount = 1.0
-shader_parameter/peel = 0.55
-shader_parameter/streaks = 0.6
-shader_parameter/grain = 0.4
+shader_parameter/albedo_map = ExtResource("2")
+shader_parameter/normal_map = ExtResource("3")
+shader_parameter/arm_map = ExtResource("4")
+shader_parameter/scan_size_m = 3.0
+shader_parameter/tint = Color(0.92, 0.88, 0.8, 1)
+shader_parameter/brightness = 0.9
+shader_parameter/stain = 0.15
+shader_parameter/streaks = 0.55
+shader_parameter/wetness = 0.0
+shader_parameter/normal_strength = 0.35
+shader_parameter/detail_min = 0.2

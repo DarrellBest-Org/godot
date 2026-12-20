@@ -31,6 +31,8 @@ extends Node3D
 @export_range(0.0, 0.5) var spill := 0.08
 @export_range(0.5, 100.0, 0.5, "or_greater") var cell_size := 4.0
 @export var material: Material
+## Base colours fragments pick from at random (each is then shaded a little). Empty: grey concrete.
+@export var palette: PackedColorArray = PackedColorArray()
 
 const VARIANTS := 3
 const CLASSES: Array[String] = ["large", "medium", "small"]
@@ -92,11 +94,12 @@ func generate() -> Dictionary:
 		if not buffers.has(key):
 			buffers[key] = PackedFloat32Array()
 		var shade := rng.randf_range(0.72, 1.0)
+		var base := Color(1, 1, 1) if palette.is_empty() else palette[rng.randi() % palette.size()]
 		buffers[key].append_array(PackedFloat32Array([
 			basis.x.x, basis.y.x, basis.z.x, origin.x,
 			basis.x.y, basis.y.y, basis.z.y, origin.y,
 			basis.x.z, basis.y.z, basis.z.z, origin.z,
-			shade, shade * rng.randf_range(0.96, 1.0), shade * rng.randf_range(0.9, 1.0), 1.0,
+			base.r * shade, base.g * shade * rng.randf_range(0.96, 1.0), base.b * shade * rng.randf_range(0.9, 1.0), 1.0,
 		]))
 	var instances := 0
 	var keys := buffers.keys()

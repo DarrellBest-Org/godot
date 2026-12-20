@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import process, recording
+from aaa_platform import assets, process, recording
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 
@@ -206,8 +206,11 @@ class Godot:
         )
 
     def ensure_imported(self) -> bool:
-        """Imports first when needed, so a fresh clone runs instead of failing on missing imports. Returns
-        whether it imported."""
+        """Fetches the project's third-party assets if any are missing (aaa_assets.json), then imports when
+        needed, so a fresh clone runs instead of failing on missing files or imports. Returns whether it
+        imported."""
+        if assets.missing(self.settings.require_project()):
+            assets.AssetLibrary(self.settings).fetch()
         if not self.needs_import():
             return False
         self.import_assets()
