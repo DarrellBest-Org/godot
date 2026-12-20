@@ -56,6 +56,5 @@
 - **A window bigger than the screen is shrunk on Windows**, so `--resolution 2560x1440` on a 1440p monitor draws
   2560x1421. Read the size from the run record, never from the request.
 - **Godot 4.7.2 on Windows sometimes crashes (0xC0000005) at the end of `--import` on a fresh project, or hangs in it
-  printing nothing.** A rerun
-  finishes the import; `aaa import` does that by itself. Judge an import by its exit code and its files, not by the
+  printing nothing.** A rerun finishes the import; `aaa import` does that by itself. Judge an import by its exit code and its files, not by the
   last line of the log (the crashing runs' logs end normally).
