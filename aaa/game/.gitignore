@@ -8,3 +8,6 @@ assets/polyhaven/**
 !assets/polyhaven/**/
 !assets/polyhaven/**/*.import
 *_clay.tscn
+*_clay.lmbake
+*_clay.exr
+*_clay.exr.import
