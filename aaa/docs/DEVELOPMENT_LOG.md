@@ -226,3 +226,19 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   Failed first tries, kept for the record: a VisibleOnScreenNotifier3D for the mirror (the mirror's own camera
   always sees the plane, so it never turned off); PIL's effect_noise for decals (unseeded, so not reproducible);
   a SceneTree check script that built in _initialize (nodes added to root there do not get _ready yet).
+
+## 2026-12-20: path-traced lighting reference (`aaa reference`)
+
+- New: `aaa reference` / MCP `render_lighting_reference` (reference.py, gdscripts/scene_export.gd and
+  clay_scene.gd, blender_scripts/reference_render.py, addons/aaa_render/clay_override.gd). Cycles clay vs the
+  game's clay frame, gap per region in stops after matching medians. ~2 min per view in the cloud.
+- Verified first: the frames line up (red/cyan overlay, edges match). Blender's sun needed strength pi x energy
+  (Godot multiplies directional energy by pi, light_storage.cpp); before that the sunny side looked 1.6 stops hot.
+- Found: kit_post_import switched shadows and baked GI off for any mesh holding a glass surface, so the timber
+  roof (skylight glass) cast no shadow and was not baked. view_2's worst cell went +3.7 -> +1.1 stops on the
+  stale bake. Fixed by splitting glass into a child node (test_glass_is_split_off...). LOW rebake: 21 min.
+- After the rebake the shadows match the reference, and the interior is now much darker than Cycles (game
+  median 0.14 x the reference): the LOW bake's bounce light is far too weak, and the clay frame's lightmap
+  carries real (darker, warm) albedos. Next: clay bake for a like-for-like number, MEDIUM bake on Thor, and
+  bounce strength until the interior matches.
+- Fresh clone at fe06e56522: 143 passed, 2 skipped (58 min beside the bake).

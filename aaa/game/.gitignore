@@ -3,3 +3,4 @@
 export_presets.cfg
 *.unwrap_cache
 assets/polyhaven/
+*_clay.tscn

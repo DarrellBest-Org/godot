@@ -31,3 +31,12 @@
   must work before an import (harness, scene tool), and watch for a readiness line instead of waiting for exit.
 - **Always test from a fresh clone.** The local checkout had an import cache, so 40 tests passed while a clean
   checkout hung.
+- **Shadow casting and baked GI are per node in Godot, not per surface.** Switching them off for a node because
+  one of its surfaces is glass took the whole timber roof out of shadows and the lightmap: the sun lit the
+  hall straight through it for a day of look work, and no screenshot made it obvious. The kit importer now
+  splits glass into its own child node. A path-traced clay reference (`aaa reference`) showed it in one run.
+- **Godot's directional light energy is multiplied by pi outside physical light units** (light_storage.cpp),
+  so energy E is an irradiance of pi * E. A Blender sun of strength E is pi times too dim next to the same
+  sky, which looks like "Godot over-lights its sunny side" until it is corrected.
+- **When two renders seem not to line up, overlay them before chasing the camera.** A side by side of two
+  differently lit frames looked like a different viewpoint; the red/cyan overlay showed the edges matched.

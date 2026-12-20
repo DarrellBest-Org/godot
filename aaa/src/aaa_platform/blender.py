@@ -14,7 +14,7 @@ from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.godot import new_run_id
 
-RESULT_LINES = ("KIT ", "ASSET ")
+RESULT_LINES = ("KIT ", "ASSET ", "REFERENCE ")
 # Messages the bpy wheel prints on every run: optional exporter codecs it does not ship. Not our errors.
 BENIGN = ("Draco is not available", "MeshOptimizer is not available")
 

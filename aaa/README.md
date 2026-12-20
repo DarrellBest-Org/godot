@@ -14,10 +14,11 @@ aaa/
     addons/aaa_bridge/    headless scene tool
     addons/aaa_bake/      command-line lightmap bake through the editor
     addons/aaa_assets/    import hook: material slots by name
-    addons/aaa_render/    quality presets
+    addons/aaa_render/    quality presets, sun shafts, planar reflections, clay mode for lighting checks
     addons/aaa_audio/     footsteps from real movement, room tone and reverb zones
   engine/         build.sh and install.sh: the .NET editor and templates from a pinned engine ref (docs/ENGINE.md)
-  src/aaa_platform/  Python: service layer, CLI, MCP server, Godot and Blender bridges, comparison
+  src/aaa_platform/  Python: service layer, CLI, MCP server, Godot and Blender bridges, comparison, the
+                     platform's own Godot (gdscripts/) and Blender (blender_scripts/) scripts
   tests/          unit, integration and acceptance tests (pytest)
   docs/           SETUP, ENGINE, COMMANDS (CLI, MCP tool catalog, control ops), BACKLOG, DECISIONS, logs
 ```
@@ -26,3 +27,35 @@ Start with [docs/SETUP.md](docs/SETUP.md), then [docs/COMMANDS.md](docs/COMMANDS
 steps: [docs/HANDOFF.md](docs/HANDOFF.md). What is left: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 Quick check: `aaa doctor && aaa playtest --route --smoke 10`.
+
+## Where the look stands
+
+The pool slice (`game/slices/pool/`) against the frames in OpenAI's
+[Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra) post, the
+target the owner set on 2026-12-20 ("more powerful than the reference images"). Afterlight frames are OpenAI's,
+shown for comparison with a link to the source. All of ours are cloud renders on a software GPU (llvmpipe)
+with a LOW lightmap bake, so they undersell what a real GPU and a MEDIUM bake give.
+
+**Starting point** (left: Afterlight; right: the pool before any look work):
+
+![Afterlight vs the pool at the start](docs/images/afterlight-vs-pool.jpg)
+
+**First pass** (scanned materials, the basin floor uncovered, real lighting balance):
+
+![Afterlight, the pool two hours earlier, the pool after the first pass](docs/images/pool-progress-1.jpg)
+
+**Second pass** (sun shafts and starburst, bunting, scanned plaster and props):
+
+![Afterlight vs the pool after the second pass](docs/images/pool-progress-2.jpg)
+
+**Third pass** (graffiti decals, procedural ivy, hanging lamps, puddle reflections):
+
+![Afterlight vs the pool after the third pass](docs/images/pool-progress-3.jpg)
+
+**Measured, not eyeballed.** `aaa reference` path-traces a view in Blender Cycles with every surface the same
+grey clay and compares it with the game's own clay frame, region by region in stops. Its first run found the
+roof casting no shadow (any kit mesh containing glass had shadows and baked light switched off), which no
+screenshot had made obvious. What is left is mostly bounce light: the game's interior is still too dark next to
+the path-traced one, the next thing to close (docs/BACKLOG.md, "Beyond Afterlight").
+
+![Game clay frame before and after the roof fix, next to the path-traced reference](docs/images/reference-clay-v2.jpg)

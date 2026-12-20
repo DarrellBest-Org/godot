@@ -82,12 +82,15 @@ Done
 - Dressing: `AaaBunting` catenary pennants with backlit fabric; 20 scanned props; rubble and litter fields.
 - Planar reflections for puddles (`AaaPlanarReflection`); procedural graffiti decals (`aaa decal`); procedural
   ivy (`AaaIvy`, `aaa leaf`); pendant lamps.
+- Measured lighting: `aaa reference` path-traces a view in clay (Cycles) and reports the game's gap per region
+  in stops. Its first run found the roof casting no shadow (kit import, fixed).
 
 Next (in order)
 1. Reflections: an oblique near plane for Camera3D in the fork (C++), so a mirror can sit on a floor with
    geometry below it (the deck); today the receiver must be on a layer the mirror skips.
-2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only); compare against a
-   path-traced reference frame (Blender Cycles of the same kit) so "better than Afterlight" is measured, not guessed.
+2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only), then `aaa reference`
+   on every view until no region is more than a stop off. The clay frame uses the game's own bake (real
+   albedos); a clay bake would make the comparison exact.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).

@@ -25,6 +25,7 @@ review), 2 usage error or missing tool.
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
+| `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
@@ -39,7 +40,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 36 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 37 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -60,6 +61,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `survey` | service yes (tests), MCP wrapper no | |
@@ -269,3 +271,24 @@ albedo: heavy-font letters tilted and sheared off the baseline, an outline, a fi
 drips, and patchy ageing (`--age`). A seed gives the same image on any machine with the same font
 (`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold, Arial Bold). The pool's six tags
 are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.
+
+## Lighting reference
+
+`aaa reference res://slices/pool/pool.tscn --view view_2_sunlight` (MCP `render_lighting_reference`) measures
+the game's lighting against ground truth:
+
+1. The platform's `gdscripts/scene_export.gd` writes the scene's geometry as glTF and a sidecar with the views
+   (cameras in `aaa_view`), the first visible sun, the panorama sky, the tonemap exposure and the see-through
+   materials. Lights, cameras, hidden nodes, MultiMesh scatter and nodes in `aaa_no_reference` are left out.
+2. `blender_scripts/reference_render.py` path-traces the view in Cycles (AgX) with every surface 0.5 grey clay,
+   see-through materials clear, the sun at Godot's irradiance (energy x pi) and the HDRI turned so its
+   brightest spot sits on the sun (as the pool turns its sky).
+3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`)
+   and a shots-only playtest renders it; the variant is deleted afterwards.
+4. `reference.lighting_gap` matches the two frames' median brightness, then reports each grid cell's
+   difference in stops (positive: the game is brighter there), the worst cells, the tint of each frame, and
+   writes `side_by_side.png`, `gap.png` (tinted cells) and `gap.json`.
+
+The game's clay frame still uses the game's own lightmap, baked with real albedos: rebake after geometry
+changes, or stale bounce light shows up as a gap. 640x360 at 64 samples takes about a minute in Cycles on 4
+CPU cores; the game run takes about 2.5 minutes on software Vulkan.

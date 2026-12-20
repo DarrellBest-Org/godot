@@ -139,6 +139,16 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    ref = commands.add_parser(
+        "reference", help="path-trace a view in clay (Blender Cycles) and measure the game's lighting gap in stops"
+    )
+    ref.add_argument("scene", help="res:// scene")
+    ref.add_argument("--view", required=True, help="a camera in the scene's aaa_view group")
+    ref.add_argument("--size", type=int, nargs=2, default=(640, 360), metavar=("W", "H"))
+    ref.add_argument("--samples", type=int, default=64)
+    ref.add_argument("--out", help="folder (default: artifacts/reference/<scene>-<view>-<id>)")
+    ref.add_argument("--grid", type=int, nargs=2, default=(6, 8), metavar=("ROWS", "COLS"))
+
     validate = commands.add_parser(
         "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
     )
@@ -228,6 +238,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "templates": platform.export_templates,
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
+        "reference": lambda: platform.reference(
+            args.scene, args.view, tuple(args.size), args.samples, args.out, tuple(args.grid)
+        ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "playtest": lambda: platform.playtest(
