@@ -48,9 +48,11 @@ def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp
         views = json.loads(next(line for line in lines if line.startswith("BUILD IMPOSTORCHECK "))[20:])["views"]
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    assert len(views) == 6
+    assert len(views) == 9 and sum(view["orthographic"] for view in views) == 2
     for view in views:
-        # Measured on an RTX 3080 (2026-12-20), far view: IoU 0.95-0.98, colour 0.011-0.037. Without the depth
+        # Measured on an RTX 3080 (2026-12-20), far views: IoU 0.95-0.98, colour 0.010-0.037. Without the depth
         # (parallax) step: IoU from 0.87. With a frame drawn upside down: IoU 0.39-0.50, colour 0.17-0.25.
+        # Orthographic, the model 20 radii off-centre (a directional shadow cascade), with the view direction taken
+        # from the camera's position as first written: IoU 0.51-0.60; along the camera's axis: 0.97.
         assert view["iou"] >= 0.92, view
         assert view["colour_difference"] <= 0.06, view

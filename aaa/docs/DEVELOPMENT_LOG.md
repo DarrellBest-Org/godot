@@ -363,10 +363,17 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   5. In a field of 400 copies the impostors read thinner (alpha-test mips). Alpha grows with mip level:
      `mip_coverage` 0, 0.15 and 0.25 measured against the meshes (non-ground pixels 0.357/0.401/0.418 vs 0.382,
      mean luminance 138.4/134.2/132.5 vs 134.1); 0.15 is the default.
-- Test (`tests/test_impostors.py`): bakes the test model, compares six far views: IoU >= 0.92, colour <= 0.06.
+- Test (`tests/test_impostors.py`): bakes the test model, compares nine far views: IoU >= 0.92, colour <= 0.06.
   It fails without the depth step (IoU 0.87) and with a flipped frame (0.39). The test model has a red box at +X
   and a blue box at -Z, so a turned or mirrored frame shows in colour.
 - Bench, 400 shrub_04 with sun shadows, 1280x720: GPU 2.34 -> 0.21 ms, 12.5 M -> 2,046 triangles.
+- Review (cold, other agent) found a bug: an orthographic camera (a directional light's shadow cascade) was
+  followed toward its position, not along its axis, so copies far from the cascade centre cast shadows from the
+  wrong frame. Reproduced with two new orthographic views, the model 20 radii off-centre: IoU 0.51-0.60, fixed
+  0.97. (A first try used `Camera3D.h_offset` to shift the picture; it moves the render transform back, so the
+  model was never off-centre and both shaders passed. A wide picture, cropped, does it.) Also from the review:
+  an 85 degree view, the mip level from screen derivatives (`textureQueryLod` is missing in GLSL ES), the model
+  root's transform reset before baking, `res://` required for the prefix.
 - Not done: trees in the pool (follow-up PR), self-shadowing, views from below, Linux run.
 - Observed: a small colour fringe where two boxes overlap between frames (third pair of the test model in
   `docs/images/impostors.jpg`).

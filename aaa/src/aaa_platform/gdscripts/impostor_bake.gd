@@ -77,6 +77,7 @@ func _run() -> void:
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	viewport.add_child(world)
+	model.transform = Transform3D.IDENTITY  # bake in the model's own space: a placed copy brings its own transform
 	viewport.add_child(model)
 	var meshes := model.find_children("*", "MeshInstance3D", true, false)
 	if model is MeshInstance3D:

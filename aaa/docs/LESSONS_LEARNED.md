@@ -62,5 +62,7 @@
   useful on models with an override until it cleared the override after reading its colour.
 - **Check far-view tools from far.** An impostor compared at a 30 degree lens from 4 radii was scored on
   perspective the method never claims; the same impostor from 20 radii (6 degrees) scored as it is used.
+- **`Camera3D.h_offset` and `v_offset` move the camera's render transform**, not the picture: a check that
+  wants a model off-centre in an orthographic camera must widen the picture and crop it.
 - **Alpha-tested foliage thins out with distance** (averaged alpha in small mips falls under the cut). Scale alpha
   by mip level and measure the coverage against the meshes, do not eyeball it.

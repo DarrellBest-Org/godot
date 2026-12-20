@@ -17,8 +17,16 @@ const SIZE := 256
 ## A narrow view from about 20 radii away: impostors stand in for far-off models, where perspective inside the
 ## model is small (the frames are orthographic). A close wide view measures perspective, not the impostor.
 const FOV := 6.0
-## [yaw, pitch] in degrees: between frames of a 12 x 12 grid, all round, one from higher up.
-const VIEWS := [[20.0, 8.0], [75.0, 15.0], [140.0, 5.0], [205.0, 20.0], [290.0, 12.0], [330.0, 50.0]]
+## Orthographic views: the model this many radii off the camera's centre, in a picture WIDE squares wide.
+const OFF_CENTRE := 20.0
+const WIDE := 21
+## [yaw, pitch, orthographic] in degrees: between frames of a 12 x 12 grid, all round, from higher up, almost from
+## the top, and two through an orthographic camera moved sideways (as a directional light's shadow camera is:
+## the model off its centre must still be seen along the camera's axis).
+const VIEWS := [
+	[20.0, 8.0, false], [75.0, 15.0, false], [140.0, 5.0, false], [205.0, 20.0, false], [290.0, 12.0, false],
+	[330.0, 50.0, false], [100.0, 85.0, false], [60.0, 10.0, true], [250.0, 30.0, true],
+]
 
 
 func _initialize() -> void:
@@ -141,6 +149,13 @@ func _compare(model_path: String, impostor_path: String, out_dir: String) -> int
 		for viewport: SubViewport in viewports:
 			var camera := viewport.get_camera_3d()
 			camera.look_at_from_position(center + direction * distance, center)
+			camera.projection = Camera3D.PROJECTION_ORTHOGONAL if view[2] else Camera3D.PROJECTION_PERSPECTIVE
+			camera.size = radius * 2.1
+			# Orthographic: a wide picture whose centre is OFF_CENTRE radii to the side, so the model sits near its
+			# left edge, as a far tree does in a directional light's shadow cascade. Its square is cropped below.
+			viewport.size = Vector2i(SIZE * WIDE, SIZE) if view[2] else Vector2i(SIZE, SIZE)
+			if view[2]:
+				camera.global_position += camera.global_basis.x * radius * OFF_CENTRE
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
@@ -148,6 +163,9 @@ func _compare(model_path: String, impostor_path: String, out_dir: String) -> int
 		for viewport: SubViewport in viewports:
 			var picture := viewport.get_texture().get_image()
 			picture.convert(Image.FORMAT_RGBA8)
+			if view[2]:
+				var model_x := int(SIZE * WIDE / 2.0 - OFF_CENTRE / 2.1 * SIZE)
+				picture = picture.get_region(Rect2i(model_x - SIZE / 2, 0, SIZE, SIZE))
 			pictures.append(picture)
 		var both := 0
 		var either := 0
@@ -166,10 +184,11 @@ func _compare(model_path: String, impostor_path: String, out_dir: String) -> int
 		var pair := Image.create_empty(SIZE * 2, SIZE, false, Image.FORMAT_RGBA8)
 		pair.blit_rect(pictures[0], Rect2i(0, 0, SIZE, SIZE), Vector2i.ZERO)
 		pair.blit_rect(pictures[1], Rect2i(0, 0, SIZE, SIZE), Vector2i(SIZE, 0))
-		pair.save_png(out_dir.path_join("view_%d_%d.png" % [int(view[0]), int(view[1])]))
+		pair.save_png(out_dir.path_join("view_%d_%d%s.png" % [int(view[0]), int(view[1]), "_ortho" if view[2] else ""]))
 		results.append({
 			"yaw": view[0],
 			"pitch": view[1],
+			"orthographic": view[2],
 			"iou": float(both) / float(maxi(either, 1)),
 			"colour_difference": difference / float(maxi(both, 1)),
 			"model_pixels": either,

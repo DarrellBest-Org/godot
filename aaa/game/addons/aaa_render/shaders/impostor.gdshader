@@ -28,6 +28,10 @@ varying flat ivec2 frame_base;
 varying vec2 frame_blend;
 varying vec3 local_position;
 varying flat vec3 camera_local;
+// Orthographic cameras (directional light shadows) look along one axis: the view ray is that axis everywhere,
+// not the line from the camera's position (which, for a shadow cascade, sits somewhere near its middle).
+varying flat vec3 view_axis;
+varying flat float orthographic;
 
 // Hemi-octahedral: a direction with y >= 0 to 0..1 grid coordinates.
 vec2 hemi_octa_encode(vec3 d) {
@@ -53,8 +57,11 @@ void quad_axes(vec3 d, out vec3 right, out vec3 up) {
 
 void vertex() {
 	// The view direction in the model's own space (rotation and position undone, scale kept out).
-	camera_local = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
-	vec3 to_camera = normalize(camera_local - center);
+	mat4 to_model = inverse(MODEL_MATRIX);
+	camera_local = (to_model * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	view_axis = normalize((to_model * vec4(INV_VIEW_MATRIX[2].xyz, 0.0)).xyz);  // toward the camera
+	orthographic = PROJECTION_MATRIX[3][3] == 1.0 ? 1.0 : 0.0;
+	vec3 to_camera = orthographic > 0.5 ? view_axis : normalize(camera_local - center);
 	vec2 grid = hemi_octa_encode(to_camera) * float(frames - 1);
 	frame_base = clamp(ivec2(floor(grid)), ivec2(0), ivec2(frames - 2));
 	frame_blend = clamp(grid - vec2(frame_base), 0.0, 1.0);
@@ -75,7 +82,7 @@ vec2 frame_uv(ivec2 frame) {
 	vec3 right;
 	vec3 up;
 	quad_axes(d, right, up);
-	vec3 ray = local_position - camera_local;
+	vec3 ray = orthographic > 0.5 ? -view_axis : local_position - camera_local;
 	float along = dot(ray, d);
 	if (abs(along) < 1e-5) {
 		along = -1e-5;
@@ -118,8 +125,10 @@ void fragment() {
 	// The baker bleeds each frame's colour into its clear pixels, so the blend does not darken the edges.
 	ALBEDO = albedo.rgb;
 	// Averaged alpha in smaller mips falls under the cut and thin parts vanish with distance; scaling it by the
-	// mip level keeps the covered area about the same (Ben Golus, "Anti-aliased alpha test", 2017).
-	float lod = textureQueryLod(albedo_atlas, (vec2(frame_base) + uv00) / float(frames)).x;
+	// mip level keeps the covered area about the same (Ben Golus, "Anti-aliased alpha test", 2017). The level
+	// comes from screen derivatives (textureQueryLod is missing in GLSL ES, the Compatibility renderer).
+	vec2 texels = (vec2(frame_base) + uv00) / float(frames) * vec2(textureSize(albedo_atlas, 0));
+	float lod = 0.5 * log2(max(max(dot(dFdx(texels), dFdx(texels)), dot(dFdy(texels), dFdy(texels))), 1e-8));
 	ALPHA = albedo.a * (1.0 + max(lod, 0.0) * mip_coverage);
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
 	vec3 world_normal = normalize(normal * 2.0 - 1.0);

@@ -47,6 +47,8 @@ def bake(
     ``<out>_normal.png`` and ``<out>.tscn``. Returns the bounding sphere, file paths and coverage per frame."""
     settings = godot.settings
     settings.inside_project(model)
+    if not out.startswith("res://"):
+        raise AaaError("bad_path", f"The impostor prefix must be a res:// path, got {out!r}.")
     target = settings.inside_project(out)
     if not 2 <= frames <= 32 or not 8 <= frame_size <= 2048:
         raise AaaError("bad_argument", "frames must be 2-32 and frame_size 8-2048 pixels.")
