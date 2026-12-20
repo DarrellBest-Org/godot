@@ -89,8 +89,9 @@ Next (in order)
 1. Reflections: an oblique near plane for Camera3D in the fork (C++), so a mirror can sit on a floor with
    geometry below it (the deck); today the receiver must be on a layer the mirror skips.
 2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only), then `aaa reference`
-   on every view until no region is more than a stop off. The clay frame uses the game's own bake (real
-   albedos); a clay bake would make the comparison exact.
+   on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
+   interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
+   MEDIUM first. Bug to fix first: the editor bake of a clay variant writes the source scene's lightmap files.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).

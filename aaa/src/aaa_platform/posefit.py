@@ -12,6 +12,7 @@ nothing does), which needs no gradients and few renders.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from collections.abc import Callable
@@ -140,6 +141,11 @@ class Search:
         while self.renders < self.budget and any(steps[n] >= MIN_STEPS[n] for n in self.parameters):
             point, score = self._explore(base, base_score, steps)
             if score <= base_score + IMPROVEMENT:
+                # One parameter at a time cannot cross a diagonal valley: a field of view a few degrees too wide
+                # is partly made up for by turning, and neither move alone then helps (a pool view stopped at
+                # yaw 34 / fov 78 against 30 / 70). Try the pairs together before shrinking the steps.
+                point, score = self._explore_pairs(base, base_score, steps)
+            if score <= base_score + IMPROVEMENT:
                 steps = {name: step / 2.0 for name, step in steps.items()}
                 continue
             while self.renders < self.budget:  # keep jumping while it pays
@@ -164,6 +170,20 @@ class Search:
                     pose, score = candidate, value
                     break
         return pose, score
+
+    def _explore_pairs(self, pose: Pose, score: float, steps: dict[str, float]) -> tuple[Pose, float]:
+        """The best of every two-parameter diagonal move at the current steps, if it beats ``score``."""
+        live = [name for name in self.parameters if steps[name] >= MIN_STEPS[name]]
+        best, best_score = pose, score
+        for first, second in itertools.combinations(live, 2):
+            for sign_a, sign_b in itertools.product((1.0, -1.0), repeat=2):
+                if self.renders >= self.budget:
+                    return best, best_score
+                candidate = pose.moved(first, sign_a * steps[first]).moved(second, sign_b * steps[second])
+                value = self.score(candidate)
+                if value > best_score + IMPROVEMENT:
+                    best, best_score = candidate, value
+        return best, best_score
 
     @staticmethod
     def _jump(base: Pose, point: Pose) -> Pose:
