@@ -41,6 +41,18 @@ func _bake(scene_path: String) -> void:
 		await get_tree().process_frame
 	if not ResourceLoader.exists(scene_path):
 		return _done(false, "no scene at %s" % scene_path)
+	# The editor reopens the last session's scenes a while after it starts and makes the last current one
+	# active. If that lands after we open ours, the bake button bakes the other scene and overwrites ITS
+	# lightmap (it baked pool.tscn when asked for pool_clay.tscn). Wait until the open scenes stop changing.
+	var open_scenes := EditorInterface.get_open_scenes()
+	var steady := 0
+	for _i in 1200:
+		await get_tree().process_frame
+		var now := EditorInterface.get_open_scenes()
+		steady = steady + 1 if now == open_scenes else 0
+		open_scenes = now
+		if steady >= 60:
+			break
 	EditorInterface.open_scene_from_path(scene_path)
 	# A big scene, or one whose tool scripts work in _ready, can take a while to become the edited scene.
 	var root: Node = null
@@ -96,6 +108,9 @@ func _bake(scene_path: String) -> void:
 		return _done(false, "the editor was still importing after %d s" % IDLE_TIMEOUT_SECONDS)
 	print("BAKE START quality=%d texel_scale=%.3f" % [lightmap.quality, lightmap.texel_scale])
 
+	# Last check before the bake starts: the scene and node we prepared are still the ones being edited.
+	if EditorInterface.get_edited_scene_root() != root or not lightmap.is_inside_tree():
+		return _done(false, "the editor switched away from %s before the bake; nothing was baked" % scene_path)
 	var started_unix := int(Time.get_unix_time_from_system())
 	var started := Time.get_ticks_msec()
 	button.pressed.emit()  # blocks until the bake ends
