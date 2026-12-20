@@ -9,7 +9,8 @@ extends CompositorEffect
 ##
 ## Three compute passes at half resolution: mask (sky + bright pixels near the sun), radial blur twice
 ## (samples^2 taps, after Mitchell, GPU Gems 3 ch. 13), composite. It skips the frame when the sun is behind
-## the camera, and fades the shafts as the sun leaves the frame.
+## the camera, and fades the shafts as the sun leaves the frame. A lens starburst marks the sun's disc when
+## the depth buffer shows open sky around it.
 
 const MASK_SHADER := "res://addons/aaa_render/shaders/sun_shafts_mask.glsl"
 const BLUR_SHADER := "res://addons/aaa_render/shaders/sun_shafts_blur.glsl"
@@ -35,6 +36,10 @@ const GROUP := 8
 @export_range(0.1, 50.0, 0.1) var sky_cap := 6.0
 ## Distance from the sun on screen (in frame heights) past which nothing casts a shaft.
 @export_range(0.1, 4.0, 0.01) var falloff_radius := 1.4
+## Strength of the lens starburst on the sun's disc (0 = none). Dimmed by whatever stands in front of the sun.
+@export_range(0.0, 20.0, 0.01) var starburst := 2.0
+## Radius (in frame heights) around the sun that is tested for open sky before the starburst is drawn.
+@export_range(0.001, 0.1, 0.001) var sun_radius := 0.012
 
 var _rd: RenderingDevice
 var _mask_shader: RID
@@ -129,8 +134,11 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 			sun_uv.x, sun_uv.y, half.x, half.y, density / float(samples), 1.0, samples, float(_frame % 89) + 0.5,
 		]), half)
 		var fade := sun.z
-		_dispatch(_composite_pipeline, _composite_shader, [_image(0, color), _sampled(1, mask)], PackedFloat32Array([
-			tint.r, tint.g, tint.b, 1.0, size.x, size.y, intensity * fade, 0.0,
+		_dispatch(_composite_pipeline, _composite_shader, [
+			_image(0, color), _sampled(1, mask), _sampled(2, depth),
+		], PackedFloat32Array([
+			tint.r, tint.g, tint.b, 1.0, size.x, size.y, intensity * fade, float(size.x) / float(size.y),
+			sun_uv.x, sun_uv.y, starburst if sun.z >= 1.0 else 0.0, sun_radius,
 		]), size)
 
 

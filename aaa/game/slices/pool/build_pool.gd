@@ -39,6 +39,7 @@ func _initialize() -> void:
 	_build_shell()
 	_build_basin()
 	_build_props()
+	_build_bunting()
 	_build_lighting()
 	_build_gameplay()
 	_build_audio()
@@ -206,6 +207,26 @@ const DRESSING := [
 	["moss_01", Vector3(-10.5, 0.0, 5.4), 0.0],
 	["moss_01", Vector3(9.5, -DEPTH, -2.6), 160.0],
 ]
+
+
+## Swimming-gala bunting left up when the baths closed: three runs across the hall under the vault.
+const BUNTING := [
+	[Vector3(-11.6, 6.4, -5.7), Vector3(3.5, 6.6, 5.7), 1.1, 11],
+	[Vector3(-2.5, 6.3, -5.7), Vector3(11.6, 6.5, 5.7), 1.0, 12],
+	[Vector3(-11.6, 5.9, 2.5), Vector3(11.6, 6.0, -1.5), 1.4, 13],
+]
+
+
+func _build_bunting() -> void:
+	var group := _group("Bunting")
+	for entry: Array in BUNTING:
+		var line := AaaBunting.new()
+		line.name = "bunting_%02d" % group.get_child_count()
+		line.start = entry[0]
+		line.end = entry[1]
+		line.sag = entry[2]
+		line.bunting_seed = entry[3]
+		_add(group, line)
 
 
 func _dress() -> void:
@@ -428,7 +449,7 @@ func _build_gameplay() -> void:
 	_view(views, "view_4_wet_tile", Vector3(-5.0, 0.55, 4.0), Vector3(6, 0.0, 5.2))
 	_view(views, "view_5_reflections", Vector3(-5.5, -0.75, -1.6), Vector3(6, -0.6, 2.6))
 	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
-	_view(views, "view_7_backlit", Vector3(6.0, 1.6, -4.8), Vector3(0.0, 3.0, 6.0))
+	_view(views, "view_7_backlit", Vector3(5.0, -0.2, -2.6), Vector3(-1.0, 2.6, 6.0))
 
 	# Thresholds the seam test crosses: the camera 10 um either side must see the same frame.
 	var seams := _group("Seams")
