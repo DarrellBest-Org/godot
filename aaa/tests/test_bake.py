@@ -121,9 +121,23 @@ def test_a_bake_during_the_editors_reimports_still_imports_its_lightmap(settings
         assert _imported_source_md5(project, lightmap.name) == on_disk, f"{lightmap.name}: the game loads an old copy"
 
 
+RESAVE = """extends SceneTree
+func _initialize() -> void:
+	quit(ResourceSaver.save(load("res://level.tscn"), "res://level.scn"))
+"""
+DEPENDENCIES = """extends SceneTree
+func _initialize() -> void:
+	print("BUILD DEPENDENCIES ", JSON.stringify(ResourceLoader.get_dependencies(OS.get_cmdline_user_args()[0])))
+	quit()
+"""
+
+
 @pytest.mark.godot
 @pytest.mark.render
-def test_a_bake_saves_its_own_scene_when_the_editor_reopens_another(settings: Settings, tmp_path: Path) -> None:
+@pytest.mark.parametrize("suffix", ["tscn", "scn"])
+def test_a_bake_saves_its_own_scene_when_the_editor_reopens_another(
+    settings: Settings, tmp_path: Path, suffix: str
+) -> None:
     """The editor reopens the scenes of its last session (.godot/editor/editor_layout.cfg) and the last current one
     becomes current again, after the bake's scene opened. Saving "the current scene" then saved that one: on the
     pool, `aaa bake` of pool_clay.tscn rewrote pool.tscn and left pool_clay.tscn pointing at the real lightmap."""
@@ -131,6 +145,10 @@ def test_a_bake_saves_its_own_scene_when_the_editor_reopens_another(settings: Se
     (project / "other.tscn").write_text(_scene(count=2), encoding="utf-8")
     godot = Godot(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
     godot.import_assets()
+    if suffix == "scn":  # a binary scene: the saved file has no text to search
+        (project / "resave.gd").write_text(RESAVE, encoding="utf-8")
+        godot.run_script("res://resave.gd")
+        (project / "level.tscn").unlink()
     layout = project / ".godot" / "editor" / "editor_layout.cfg"
     layout.parent.mkdir(parents=True, exist_ok=True)
     layout.write_text(
@@ -138,6 +156,9 @@ def test_a_bake_saves_its_own_scene_when_the_editor_reopens_another(settings: Se
         encoding="utf-8",
     )
     other = (project / "other.tscn").read_bytes()
-    assert godot.bake("res://level.tscn", quality="low")["ok"]
-    assert 'path="res://level.lmbake"' in (project / "level.tscn").read_text(encoding="utf-8"), "bake not saved"
+    assert godot.bake(f"res://level.{suffix}", quality="low")["ok"]
+    (project / "dependencies.gd").write_text(DEPENDENCIES, encoding="utf-8")  # reads .tscn and binary .scn alike
+    lines = godot.run_script("res://dependencies.gd", [f"res://level.{suffix}"])["lines"]
+    printed = next(line for line in lines if line.startswith("BUILD DEPENDENCIES "))
+    assert "res://level.lmbake" in printed, f"bake not saved: {printed}"
     assert (project / "other.tscn").read_bytes() == other, "the bake saved another scene"

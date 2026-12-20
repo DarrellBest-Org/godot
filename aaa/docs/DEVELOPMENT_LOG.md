@@ -377,9 +377,12 @@ Branch `claude/bake-saves-its-scene`. **Verified** unless marked.
   switch can hand the editor's LightmapGI plugin the other scene's node, which fits the earlier reports of the
   real lightmap being overwritten (**guessed**: not reproduced).
 - Fix in `addons/aaa_bake`: make the bake's scene current again (after the idle wait, before selecting the
-  node, and before saving), and fail unless the saved scene file references the new `.lmbake`.
-- New test `test_a_bake_saves_its_own_scene_when_the_editor_reopens_another` (layout file naming another scene):
-  old plugin fails ("bake not saved"), new plugin passes; the race test still passes.
+  node, right before pressing bake, and before saving), and fail unless the saved scene was written after the
+  bake started and lists the new `.lmbake` among its dependencies (`ResourceLoader.get_dependencies`, so binary
+  `.scn` scenes work too).
+- New test `test_a_bake_saves_its_own_scene_when_the_editor_reopens_another`, for a `.tscn` and a binary `.scn`
+  (layout file naming another scene): old plugin fails both ("bake not saved", dependencies list no `.lmbake`),
+  new plugin passes both; the race test still passes.
 - Used for real: `aaa bake res://slices/pool/pool_clay.tscn --quality medium`: BAKE OK 27.7 s; pool.exr,
   pool.lmbake and pool.tscn md5s unchanged; pool_clay.tscn uses pool_clay.lmbake.
 - Observed: that bake used the real materials, because the clay override (`clay_override.gd`) is not a tool

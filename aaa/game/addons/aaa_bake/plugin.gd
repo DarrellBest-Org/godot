@@ -100,6 +100,9 @@ func _bake(scene_path: String) -> void:
 			lightmap.texel_scale = scale
 	print("BAKE START quality=%d texel_scale=%.3f" % [lightmap.quality, lightmap.texel_scale])
 
+	# Once more right before pressing: a late tab switch would hand the editor's bake another scene's node.
+	if not await _make_current(scene_path) or not is_instance_valid(lightmap) or not button.is_visible_in_tree():
+		return _done(false, "%s was no longer the edited scene with its LightmapGI selected" % scene_path)
 	var started_unix := int(Time.get_unix_time_from_system())
 	var started := Time.get_ticks_msec()
 	button.pressed.emit()  # blocks until the bake ends
@@ -119,7 +122,11 @@ func _bake(scene_path: String) -> void:
 	var error := EditorInterface.save_scene()
 	if error != OK:
 		return _done(false, "cannot save the scene: %s" % error_string(error))
-	if not FileAccess.get_file_as_string(scene_path).contains('path="%s"' % data_path):
+	# Dependencies read the saved file in either format (.tscn or binary .scn); the time rules out an older save.
+	var uses_data := false
+	for dependency in ResourceLoader.get_dependencies(scene_path):
+		uses_data = uses_data or dependency.split("::").has(data_path)
+	if not uses_data or FileAccess.get_modified_time(scene_path) < started_unix:
 		return _done(false, "the saved %s does not use %s" % [scene_path, data_path])
 	var stale := await _import_lightmaps(data)
 	if not stale.is_empty():
