@@ -22,6 +22,9 @@ const TEXEL_ARGUMENT := "--aaa-bake-texel-scale="
 const QUALITIES := {"low": LightmapGI.BAKE_QUALITY_LOW, "medium": LightmapGI.BAKE_QUALITY_MEDIUM,
 		"high": LightmapGI.BAKE_QUALITY_HIGH, "ultra": LightmapGI.BAKE_QUALITY_ULTRA}
 const BUTTON_TEXT := "Bake Lightmaps"
+## Frames in a row with no scan or import before the editor counts as idle, and the longest wait for that.
+const IDLE_FRAMES := 30
+const IDLE_TIMEOUT_SECONDS := 600.0
 
 
 func _enter_tree() -> void:
@@ -85,6 +88,11 @@ func _bake(scene_path: String) -> void:
 			if scale <= 0.0:
 				return _done(false, "bad texel scale: %s" % argument)
 			lightmap.texel_scale = scale
+	# Opening a scene makes the editor reimport the textures it now sees used in 3D. A bake that ends during
+	# that cannot import its own lightmap ("reimport_files() recursively"), and the game would load the old one
+	# (seen on a GPU, where MEDIUM takes 13 s; the cloud's 21 min bake always ended after the imports).
+	if not await _wait_for_idle_filesystem():
+		return _done(false, "the editor was still importing after %d s" % IDLE_TIMEOUT_SECONDS)
 	print("BAKE START quality=%d texel_scale=%.3f" % [lightmap.quality, lightmap.texel_scale])
 
 	var started_unix := int(Time.get_unix_time_from_system())
@@ -104,8 +112,49 @@ func _bake(scene_path: String) -> void:
 	var error := EditorInterface.save_scene()
 	if error != OK:
 		return _done(false, "cannot save the scene: %s" % error_string(error))
+	var stale := await _import_lightmaps(data)
+	if not stale.is_empty():
+		return _done(false, "the new lightmap was not imported: %s" % ", ".join(stale))
 	print("BAKE USERS %d textures %d" % [data.get_user_count(), data.lightmap_textures.size()])
 	_done(true, "%.1f" % ((Time.get_ticks_msec() - started) / 1000.0))
+
+
+## True once the editor has had no scan or import for IDLE_FRAMES frames in a row; false after the timeout.
+func _wait_for_idle_filesystem() -> bool:
+	var filesystem := EditorInterface.get_resource_filesystem()
+	var deadline := Time.get_ticks_msec() + int(IDLE_TIMEOUT_SECONDS * 1000.0)
+	var quiet := 0
+	while quiet < IDLE_FRAMES:
+		if Time.get_ticks_msec() > deadline:
+			return false
+		await get_tree().process_frame
+		quiet = 0 if filesystem.is_scanning() or filesystem.is_importing() else quiet + 1
+	return true
+
+
+## Reimports the bake's lightmap files and returns those whose imported copy is still not of the file on disk
+## (none: all good). The editor keeps the source's md5 in `.godot/imported/<file>-<md5 of the path>.md5`.
+func _import_lightmaps(data: LightmapGIData) -> PackedStringArray:
+	var paths := PackedStringArray()
+	for texture in data.lightmap_textures:
+		if texture != null and texture.resource_path.begins_with("res://"):
+			paths.append(texture.resource_path)
+	if paths.is_empty():
+		return PackedStringArray(["the lightmap data names no texture files"])
+	if not await _wait_for_idle_filesystem():
+		return PackedStringArray(["the editor was still importing"])
+	EditorInterface.get_resource_filesystem().reimport_files(paths)
+	if not await _wait_for_idle_filesystem():
+		return PackedStringArray(["the editor was still importing"])
+	var stale := PackedStringArray()
+	for path in paths:
+		var record := ConfigFile.new()
+		var hidden: bool = ProjectSettings.get_setting("application/config/use_hidden_project_data_directory", true)
+		var imported := "res://%s/imported/%s-%s.md5" % [
+				".godot" if hidden else "godot", path.get_file(), path.md5_text()]
+		if record.load(imported) != OK or record.get_value("", "source_md5", "") != FileAccess.get_md5(path):
+			stale.append(path)
+	return stale
 
 
 func _find_button(node: Node) -> Button:

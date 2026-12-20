@@ -58,3 +58,6 @@
 - **Godot 4.7.2 on Windows sometimes crashes (0xC0000005) at the end of `--import` on a fresh project, or hangs in it
   printing nothing.** A rerun finishes the import; `aaa import` does that by itself. Judge an import by its exit
   code and its files, not by the last line of the log (the crashing runs' logs end normally).
+- **A fast bake can race the editor's own reimports.** Opening a scene makes the editor reimport textures it now
+  sees used in 3D; a bake that finishes first cannot import its lightmap. Wait for an idle filesystem and check the
+  imported copy's md5, never trust BAKE OK alone. A slow bake (llvmpipe) hides it.

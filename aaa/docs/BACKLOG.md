@@ -34,11 +34,13 @@ need the owner's yes before they merge.
   pipe, an asset include like `/etc/passwd` no longer lands on the drive root, a warning when a window was shrunk to
   fit the screen, an import that Godot crashes at the end of or hangs in is run again, Windows twins of Linux-only
   tests.
-- **handoff** [claimed: claude (walkingcorpses), 2026-12-20] Bake race: a fast GPU bake ended while
-  the editor was still reimporting textures, could not import its own lightmap ("reimport_files() recursively") and
-  still printed BAKE OK. A fix (wait for an idle filesystem, reimport, check the imported md5) and a MEDIUM bake
-  (13.5 s on the RTX 3080) exist on the contributor's machine; they touch `aaa_bake/plugin.gd` and the pool, which
-  PR 4 changed, so they come as their own PR, rebuilt on top of it.
+- **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Bake race (branch
+  `claude/bake-import-race`): a fast bake ended while the editor was still reimporting textures it had just seen
+  used in 3D, could not import its own lightmap ("reimport_files() recursively") and failed or printed BAKE OK
+  with the old lightmap still imported. The bake now waits for an idle filesystem, reimports its lightmap and
+  checks the imported md5.
+- **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Pool MEDIUM lightmap and the first GPU
+  baselines (RTX 3080, medium, 1280x720) (branch `claude/pool-medium-bake`).
 - **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits
   with `pool.tscn` open (observed with and without a bake; no GDScript backtrace, no tool script in the project uses
   an absolute path). Harmless so far; not triaged.

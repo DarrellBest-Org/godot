@@ -335,3 +335,24 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
   one project: a normal import of the pool was never silent for more than 3.4 s.
   Tests: a child that prints once and sleeps is stopped in seconds; a stalled import is rerun. Both fail without the
   change.
+
+## 2026-12-20: the bake waits for the editor's reimports (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/bake-import-race`. **Verified** unless marked.
+
+- On a GPU a bake is fast (MEDIUM pool: 13 s) and ended while the editor was still reimporting the textures that
+  opening the scene showed to be used in 3D (97 on a fresh pool). The editor then could not import the new
+  lightmap: "Attempted to call reimport_files() recursively". Seen two ways: BAKE FAIL ("wrote no new lightmap")
+  when no lightmap was imported before, and BAKE OK with the previous lightmap still imported (the game kept
+  loading the old one: pool.exr's imported copy had 12 slices for 2) when one was. The cloud's 21-minute LOW bake
+  always finished after the reimports, which is why it never showed.
+- Fix in `addons/aaa_bake`: before baking, wait until the editor has neither scanned nor imported for 30 frames
+  (at most 600 s); after saving, reimport the lightmap files, wait again, and fail unless each imported copy's
+  source md5 is the md5 of the file on disk.
+- New `tests/test_bake.py`: a tiny project of its own (the bake plugin, 30 fresh 2048 px textures, a lit scene)
+  bakes once, makes the textures new again, moves the sun, bakes again, and checks the game would load the second
+  lightmap. Old plugin: 3 of 3 runs fail (BAKE FAIL, "reimport_files() recursively" in the log). New plugin: 2 of 2
+  pass, about 44 s each. With 6 textures the reimports finished first and the old plugin passed, so the count
+  matters.
+- Used for real: `aaa bake res://slices/pool/pool.tscn --quality medium` on the current master: BAKE OK 13.0 s
+  (25 s with editor start), log free of the recursive reimport, imported md5 = file md5.
