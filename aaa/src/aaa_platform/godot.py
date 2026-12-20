@@ -60,6 +60,9 @@ IMPORT_ENGINE_BUGS = ("can't call the function `propagate_notification()`",)
 # Godot 4.7.2 on Windows sometimes crashes with an access violation at the end of --import on a fresh project (1 run
 # in 5, plain Godot, 2026-12-20); the import is run again, at most this many times. Each run gets the full timeout.
 CRASH_ON_EXIT, CRASH_RETRIES = 0xC0000005, 2
+# It also sometimes hangs mid-import, printing nothing more (silent from 316 of 396 files for 13 minutes on a fresh
+# project, 2026-12-20). Godot prints a line per file, so a long silence is a hang; one big file can take a minute.
+IMPORT_QUIET_SECONDS = 300
 # Lines Godot prints on every machine without sound or with leak checks: not the project's fault.
 BENIGN = ("audio_driver_alsa", "All audio drivers failed", "ALSA lib", "RIDs of type", "resources still in use")
 
@@ -183,14 +186,22 @@ class Godot:
         """Imports new and changed assets. Fails if Godot reported errors while importing."""
         project = self.settings.require_project()
         crashed: list[str] = []  # logs of the runs that crashed, for the upstream report
+        stalled: list[str] = []  # and of those that hung
         while True:
             log = self.settings.artifacts / "logs" / f"{new_run_id('import')}.log"
-            result = process.run(
-                [str(self.settings.require_godot()), "--headless", "--path", str(project), "--import"],
-                timeout=timeout,
-                log=log,
-            )
-            if result.returncode != CRASH_ON_EXIT or len(crashed) == CRASH_RETRIES:
+            try:
+                result = process.run(
+                    [str(self.settings.require_godot()), "--headless", "--path", str(project), "--import"],
+                    timeout=timeout,
+                    log=log,
+                    quiet_timeout=IMPORT_QUIET_SECONDS,
+                )
+            except AaaError as error:
+                if error.code != "stalled" or len(crashed) + len(stalled) == CRASH_RETRIES:
+                    raise
+                stalled.append(str(log))
+                continue
+            if result.returncode != CRASH_ON_EXIT or len(crashed) + len(stalled) == CRASH_RETRIES:
                 break
             crashed.append(str(log))
         errors = engine_errors(result.output)
@@ -201,13 +212,19 @@ class Godot:
         if result.returncode == CRASH_ON_EXIT:
             raise AaaError(
                 "import_failed",
-                f"Godot crashed (0xC0000005) at the end of --import on all {len(crashed) + 1} runs.",
-                logs=[*crashed, str(log)],
+                f"Godot crashed (0xC0000005) at the end of --import on its last run, after "
+                f"{len(crashed) + len(stalled)} re-run(s).",
+                logs=[*crashed, *stalled, str(log)],
             )
         if result.returncode != 0 or errors:
             raise AaaError("import_failed", "Godot reported errors while importing.", errors=errors[:20], log=str(log))
         (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), encoding="utf-8")
         report: dict[str, Any] = {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
+        if stalled:
+            engine_bugs.insert(
+                0,
+                f"Godot stalled during --import {len(stalled)} time(s), stopped and re-run; logs: {', '.join(stalled)}",
+            )
         if crashed:
             engine_bugs.insert(
                 0,

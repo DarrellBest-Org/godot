@@ -216,3 +216,39 @@ def test_an_import_that_crashes_on_exit_is_run_again(
             godot.import_assets()
         assert error.value.code == "import_failed" and len(runs) == len(codes)
         assert ("crashed" in error.value.message) is (codes[0] == 0xC0000005)
+
+
+def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
+    """Godot 4.7.2 on Windows sometimes hangs mid-import, printing nothing more (2026-12-20: silent from 316 of 396
+    files for 13 minutes); a quiet timeout stops it long before the full timeout."""
+    child = "import sys, time; print('working', flush=True); time.sleep(60)"
+    started = time.monotonic()
+    with pytest.raises(AaaError) as error:
+        process.run([sys.executable, "-c", child], timeout=50, quiet_timeout=2, log=tmp_path / "child.log")
+    assert error.value.code == "stalled" and time.monotonic() - started < 20
+    assert "working" in (tmp_path / "child.log").read_text(encoding="utf-8")
+
+
+def test_an_import_that_stalls_is_run_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import dataclasses
+
+    from aaa_platform.godot import Godot
+
+    project = tmp_path / "game"
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path))
+    calls: list[dict[str, object]] = []
+
+    def fake_run(*args: object, **kwargs: object) -> process.Completed:
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise AaaError("stalled", "went quiet", log=str(kwargs["log"]))
+        return process.Completed(0, "Godot Engine v4.7.2.stable.official\n", 1.0)
+
+    monkeypatch.setattr(process, "run", fake_run)
+    report = godot.import_assets()
+    assert report["ok"] and len(calls) == 2 and "stalled" in report["engine_warnings"][0]
+    assert calls[0]["quiet_timeout"], "an import must be stopped when it goes quiet"

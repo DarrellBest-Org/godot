@@ -49,12 +49,14 @@ def run(
     ready_marker: str | None = None,
     ready_timeout: float = 240.0,
     offscreen: bool = False,
+    quiet_timeout: float | None = None,
 ) -> Completed:
     """Runs to completion with a hard timeout. On timeout the whole process group is killed.
 
     With ``ready_marker``, the output must contain that text within ``ready_timeout`` seconds, or the run is
     stopped early with ``not_ready``: a game whose test harness failed to load would otherwise idle until the
-    full timeout. ``offscreen`` keeps the child's windows off the desktop (``keep_off_screen``).
+    full timeout. ``offscreen`` keeps the child's windows off the desktop (``keep_off_screen``). With
+    ``quiet_timeout``, a run that prints nothing for that long is stopped with ``stalled`` (a hung program).
     """
     started = time.monotonic()
     process = subprocess.Popen(
@@ -72,11 +74,13 @@ def run(
     lines: list[str] = []
     ready = threading.Event()
     ready_at: list[float] = []
+    last_output = [started]  # when the last line came, for quiet_timeout
 
     def read() -> None:
         assert process.stdout is not None
         for line in process.stdout:
             lines.append(line)
+            last_output[0] = time.monotonic()
             if ready_marker is not None and not ready.is_set() and ready_marker in line:
                 ready_at.append(time.monotonic() - started)
                 ready.set()
@@ -91,6 +95,11 @@ def run(
         if elapsed > timeout:
             failure = AaaError(
                 "timeout", f"{Path(command[0]).name} did not finish within {timeout:.0f} s and was stopped."
+            )
+            break
+        if quiet_timeout is not None and time.monotonic() - last_output[0] > quiet_timeout:
+            failure = AaaError(
+                "stalled", f"{Path(command[0]).name} printed nothing for {quiet_timeout:.0f} s and was stopped."
             )
             break
         if ready_marker is not None and not ready.is_set() and elapsed > ready_timeout:

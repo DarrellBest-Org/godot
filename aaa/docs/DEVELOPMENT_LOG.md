@@ -327,3 +327,9 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
   in `engine_warnings`; any other failure still fails. Verified: the new test fails on the old code; 6 real
   `aaa import` runs on fresh copies all ok, one after two crashes; that copy has every imported file the others
   have and its shots playtest passes (7 views, RTX 3080). Not reported upstream yet.
+- Final QA found the other face of it: Godot hung mid-import on a fresh clone (log ends at `pool_steps_2.glb`, 79%,
+  "Importing Scene...", then nothing for 15 minutes until the timeout; 316 of about 396 files written). `process.run`
+  now takes `quiet_timeout` (stop a run that prints nothing for that long, code `stalled`), and `aaa import` uses
+  300 s and reruns a stalled import like a crashed one (at most 2 reruns in all, both named in `engine_warnings`).
+  Tests: a child that prints once and sleeps is stopped in seconds; a stalled import is rerun. Both fail without the
+  change.
