@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from aaa_platform import compare as image_compare
-from aaa_platform import decals, posefit
+from aaa_platform import decals, impostors, posefit
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
@@ -89,8 +89,8 @@ class Platform:
     def import_assets(self) -> dict[str, Any]:
         return self.godot.import_assets()
 
-    def build(self, script: str, args: list[str] | None = None) -> dict[str, Any]:
-        return self.godot.run_script(script, args)
+    def build(self, script: str, args: list[str] | None = None, *, rendered: bool = False) -> dict[str, Any]:
+        return self.godot.run_script(script, args, rendered=rendered)
 
     def edit_scene(
         self,
@@ -191,6 +191,18 @@ class Platform:
         """An ivy leaf as an RGBA texture for foliage cards (see decals.leaf)."""
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"leaf_{seed}.png"
         return decals.leaf(seed, destination, size)
+
+    def impostor(
+        self,
+        model: str,
+        out: str | None = None,
+        frames: int = impostors.DEFAULT_FRAMES,
+        frame_size: int = impostors.DEFAULT_FRAME_SIZE,
+    ) -> dict[str, Any]:
+        """Bakes an octahedral impostor of a model (impostors.py): atlases and a scene at ``out`` (a res:// prefix,
+        default res://impostors/<model name>)."""
+        prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
+        return impostors.bake(self.godot, model, prefix, frames, frame_size)
 
     def loudness(
         self,

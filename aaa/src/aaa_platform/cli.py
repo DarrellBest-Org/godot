@@ -139,6 +139,14 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    impostor = commands.add_parser(
+        "impostor", help="bake an octahedral impostor of a model (a far-away model as one quad)"
+    )
+    impostor.add_argument("model", help="res:// scene or mesh")
+    impostor.add_argument("--out", help="res:// prefix (default res://impostors/<model name>)")
+    impostor.add_argument("--frames", type=int, default=12, help="views per side of the hemisphere grid")
+    impostor.add_argument("--frame-size", type=int, default=256, help="pixels per view")
+
     ref = commands.add_parser(
         "reference", help="path-trace a view in clay (Blender Cycles) and measure the game's lighting gap in stops"
     )
@@ -238,6 +246,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "templates": platform.export_templates,
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
+        "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "reference": lambda: platform.reference(
             args.scene, args.view, tuple(args.size), args.samples, args.out, tuple(args.grid)
         ),

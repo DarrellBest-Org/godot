@@ -13,7 +13,7 @@ All eight steps have working code and tests; what remains needs other hardware o
    (`aaa bake res://slices/pool/pool.tscn`), then commit the new `.exr`/`.lmbake`/`.tscn`.
 4. Harness: six views, 10-checkpoint route, smoke pass. **Owed: frame times on Thor**
    (`aaa playtest --route --perf 30 --quality high`); cloud numbers are software rendering.
-5. CLI, MCP server (21 tools), Blender bridge, scene tool: done. Catalog with test coverage in COMMANDS.md.
+5. CLI, MCP server (40 tools), Blender bridge, scene tool: done. Catalog with test coverage in COMMANDS.md.
 6. Comparison: pixel and look modes, wrong-camera review flag. LPIPS/DINOv2 deferred.
 7. Acceptance: seeded visual and gameplay defects caught and fixed, failure cases, MCP end to end over stdio. 46 tests, run from a fresh clone.
 8. Docs: README, SETUP, COMMANDS, BACKLOG, DECISIONS, LESSONS_LEARNED, DEVELOPMENT_LOG.

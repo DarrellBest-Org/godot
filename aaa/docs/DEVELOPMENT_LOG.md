@@ -343,3 +343,30 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
   one project: a normal import of the pool was never silent for more than 3.4 s.
   Tests: a child that prints once and sleeps is stopped in seconds; a stalled import is rerun. Both fail without the
   change.
+
+## 2026-12-20: octahedral impostors (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/impostors`, first half of backlog look item 4 (trees outside the windows need far models).
+**Verified** unless marked.
+
+- `aaa impostor` / MCP `bake_impostor` (impostors.py, gdscripts/impostor_bake.gd) and
+  `addons/aaa_render/shaders/impostor.gdshader`; details and numbers in COMMANDS.md "Impostors".
+- Built in steps, each measured with `impostor_check.gd compare`:
+  1. Albedo, normals, 4-frame blend. Test model at a 30 degree close view: IoU 0.81-0.94, ghosting at 50 degrees.
+  2. Per-frame re-projection onto each frame's plane: no change. The ghosting is parallax, not the plane.
+  3. The Poly Haven shrub scored IoU 0.34-0.52, shifted. Part was the check: a 30 degree view at 4 radii shows
+     perspective inside the model, which orthographic frames cannot have. The check now looks from about 20
+     radii with a 6 degree lens, as impostors are used. Still 0.40-0.62: parallax between frames (7.5 degrees
+     apart, the shrub 0.58 m deep) moves leaves about 15 px, and the alpha cut keeps only where frames overlap.
+  4. A depth pass in the normal atlas's alpha, and three ray steps to the stored depth per frame: shrub
+     0.72-0.80, test model 0.95-0.98 at every pitch, 50 degrees included.
+  5. In a field of 400 copies the impostors read thinner (alpha-test mips). Alpha grows with mip level:
+     `mip_coverage` 0, 0.15 and 0.25 measured against the meshes (non-ground pixels 0.357/0.401/0.418 vs 0.382,
+     mean luminance 138.4/134.2/132.5 vs 134.1); 0.15 is the default.
+- Test (`tests/test_impostors.py`): bakes the test model, compares six far views: IoU >= 0.92, colour <= 0.06.
+  It fails without the depth step (IoU 0.87) and with a flipped frame (0.39). The test model has a red box at +X
+  and a blue box at -Z, so a turned or mirrored frame shows in colour.
+- Bench, 400 shrub_04 with sun shadows, 1280x720: GPU 2.34 -> 0.21 ms, 12.5 M -> 2,046 triangles.
+- Not done: trees in the pool (follow-up PR), self-shadowing, views from below, Linux run.
+- Observed: a small colour fringe where two boxes overlap between frames (third pair of the test model in
+  `docs/images/impostors.jpg`).

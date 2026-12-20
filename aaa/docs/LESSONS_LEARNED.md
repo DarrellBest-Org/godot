@@ -58,3 +58,9 @@
 - **Godot 4.7.2 on Windows sometimes crashes (0xC0000005) at the end of `--import` on a fresh project, or hangs in it
   printing nothing.** A rerun finishes the import; `aaa import` does that by itself. Judge an import by its exit
   code and its files, not by the last line of the log (the crashing runs' logs end normally).
+- **`material_override` beats `set_surface_override_material`.** The impostor baker's normal pass drew nothing
+  useful on models with an override until it cleared the override after reading its colour.
+- **Check far-view tools from far.** An impostor compared at a 30 degree lens from 4 radii was scored on
+  perspective the method never claims; the same impostor from 20 radii (6 degrees) scored as it is used.
+- **Alpha-tested foliage thins out with distance** (averaged alpha in small mips falls under the cut). Scale alpha
+  by mip level and measure the coverage against the meshes, do not eyeball it.

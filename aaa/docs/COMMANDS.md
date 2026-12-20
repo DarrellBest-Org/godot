@@ -25,6 +25,7 @@ review), 2 usage error or missing tool.
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
+| `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
@@ -61,6 +62,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -263,6 +265,37 @@ and `fingerprint`, a hash of every instance buffer that two builds of one seed s
 `AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
 `godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
 Fragments are visual only (no collision) and take light from the bake's probes, not the lightmap.
+
+## Impostors
+
+`aaa impostor res://assets/polyhaven/shrub_04/shrub_04_1k.gltf` (MCP `bake_impostor`) turns a model into an
+octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' method, 2018). The platform's
+`impostor_bake.gd` renders the model from `--frames` x `--frames` directions over the upper hemisphere
+(hemi-octahedral layout), orthographic, into three passes: albedo with alpha (the renderer's unshaded draw),
+normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
+bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
+`<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
+and `addons/aaa_render/shaders/impostor.gdshader`, the model's bounds as its cull box. Default prefix
+`res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
+
+The shader blends the four frames around the view direction. It reads each frame where that frame's view ray
+meets the stored depth, in three steps, so parallax between frames lines up. It scales alpha with the mip level
+(`mip_coverage`) so thin parts keep their coverage far off. It lights with the baked normals, and casts and
+receives shadows (in the shadow pass the light is the camera). Swap a model for it beyond a distance with
+`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: no self-shadowing inside
+the model; the upper hemisphere only (from below, the horizon frames); flat at close range.
+
+Check (`addons/aaa_render/impostor_check.gd`): `model` saves a test model, `compare` draws model and impostor
+from six far views between frames (silhouette IoU and colour difference), and `bench` times a field of copies.
+Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
+- Test model: IoU 0.95-0.98, colour 0.011-0.037. Without the depth step, IoU 0.87-0.97. With a frame upside
+  down, IoU 0.39-0.50.
+- Poly Haven shrub_04: IoU 0.72-0.80, against 0.40-0.62 without the depth step.
+- 400 shrubs with sun shadows at 1280x720: meshes 2.34 ms GPU and 12.5 M triangles, impostors 0.21 ms and 2,046
+  triangles.
+
+Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
+(through xvfb-run where `AAA_DISPLAY=xvfb`, off the desktop with `AAA_OFFSCREEN=1`).
 
 ## Decals
 

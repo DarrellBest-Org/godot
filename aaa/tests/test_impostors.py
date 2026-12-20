@@ -1,0 +1,56 @@
+"""Octahedral impostors (`aaa impostor`, impostors.py, impostor.gdshader): the baked quad must look like the
+model it stands for, from directions between the baked frames."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from aaa_platform import impostors
+from aaa_platform.config import Settings
+from aaa_platform.service import Platform
+
+FOLDER = "res://_impostor_test"
+
+
+def test_bleed_fills_clear_pixels_from_the_nearest_covered_one() -> None:
+    rgb = np.zeros((4, 4, 3), np.uint8)
+    rgb[0, 0] = (200, 10, 10)
+    rgb[3, 3] = (10, 10, 200)
+    covered = np.zeros((4, 4), bool)
+    covered[0, 0] = covered[3, 3] = True
+    out = impostors.bleed(rgb, covered)
+    assert tuple(out[0, 1]) == (200, 10, 10) and tuple(out[3, 2]) == (10, 10, 200)
+    assert tuple(out[0, 0]) == (200, 10, 10), "covered pixels keep their colour"
+    assert not impostors.bleed(rgb, np.zeros((4, 4), bool)).any()
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    folder = settings.inside_project(FOLDER)
+    try:
+        platform.build("res://addons/aaa_render/impostor_check.gd", ["model", f"{FOLDER}/model.tscn"])
+        baked = platform.impostor(f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor", frames=12, frame_size=128)
+        assert baked["frames"] == 12 and 0.05 < baked["coverage_min"] <= baked["coverage_max"] < 0.5
+        assert (folder / "model_impostor.tscn").is_file() and (folder / "model_impostor_albedo.png.import").is_file()
+        platform.import_assets()
+        lines = platform.build(
+            "res://addons/aaa_render/impostor_check.gd",
+            ["compare", f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor.tscn", str(tmp_path / "views")],
+            rendered=True,
+        )["lines"]
+        views = json.loads(next(line for line in lines if line.startswith("BUILD IMPOSTORCHECK "))[20:])["views"]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    assert len(views) == 6
+    for view in views:
+        # Measured on an RTX 3080 (2026-12-20), far view: IoU 0.95-0.98, colour 0.011-0.037. Without the depth
+        # (parallax) step: IoU from 0.87. With a frame drawn upside down: IoU 0.39-0.50, colour 0.17-0.25.
+        assert view["iou"] >= 0.92, view
+        assert view["colour_difference"] <= 0.06, view

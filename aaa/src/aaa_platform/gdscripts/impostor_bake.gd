@@ -1,0 +1,194 @@
+extends SceneTree
+## Bakes an octahedral impostor of a model: pictures of it from frames x frames directions over the upper
+## hemisphere, as an albedo atlas (with alpha) and a normal atlas, for the aaa_render addon's impostor.gdshader.
+## Needs a renderer (not --headless):
+##
+##     godot --path <project> --script impostor_bake.gd -- <res:// model> <out prefix> <frames> <frame px>
+##
+## Writes <out prefix>_albedo.png, _normal.png and _depth.png (unprocessed: `aaa impostor` bleeds the colours,
+## packs depth into the normal atlas's alpha and writes the impostor scene) and prints "BUILD IMPOSTOR {json}" with the bounding sphere the frames were shot with.
+##
+## Albedo comes from the renderer's unshaded debug draw (the material's colour, no light); normals from an override
+## material per surface that keeps the surface's alpha cut-out (leaves) and writes the normal in the model's space.
+
+const NORMAL_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform sampler2D albedo_texture : source_color, filter_linear_mipmap;
+uniform vec4 albedo_color : source_color = vec4(1.0);
+uniform bool use_texture = false;
+uniform float alpha_scissor = 0.5;
+// 0: the normal in the model's space. 1: depth, how far toward the camera from the bounding sphere's centre.
+uniform int mode = 0;
+uniform vec3 center = vec3(0.0);
+uniform float radius = 1.0;
+void fragment() {
+	vec4 colour = albedo_color;
+	if (use_texture) {
+		colour *= texture(albedo_texture, UV);
+	}
+	if (colour.a < alpha_scissor) {
+		discard;
+	}
+	vec3 encoded;
+	if (mode == 0) {
+		vec3 normal = normalize((INV_VIEW_MATRIX * vec4(FRONT_FACING ? NORMAL : -NORMAL, 0.0)).xyz);
+		encoded = normal * 0.5 + 0.5;
+	} else {
+		vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		encoded = vec3(clamp(dot(world - center, INV_VIEW_MATRIX[2].xyz) / radius * 0.5 + 0.5, 0.0, 1.0));
+	}
+	// The viewport stores sRGB: undo that conversion so the picture holds the encoded value itself.
+	ALBEDO = mix(pow((encoded + 0.055) / 1.055, vec3(2.4)), encoded / 12.92, lessThan(encoded, vec3(0.04045)));
+}
+"""
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() < 4 or not ResourceLoader.exists(args[0]):
+		push_error("usage: impostor_bake.gd -- <res:// model> <out prefix> <frames> <frame px>")
+		quit(1)
+		return
+	var frames := int(args[2])
+	var frame_size := int(args[3])
+	if frames < 2 or frame_size < 8:
+		push_error("frames must be at least 2 and frame px at least 8")
+		quit(1)
+		return
+	var model := _instance(load(args[0]))
+	if model == null:
+		push_error("%s is neither a scene nor a mesh" % args[0])
+		quit(1)
+		return
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(frame_size, frame_size)
+	viewport.own_world_3d = true
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_CLEAR_COLOR
+	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var world := WorldEnvironment.new()
+	world.environment = environment
+	viewport.add_child(world)
+	viewport.add_child(model)
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	if model is MeshInstance3D:
+		meshes.append(model)
+	var bounds := AABB()
+	for i in meshes.size():
+		var instance := meshes[i] as MeshInstance3D
+		var box := instance.global_transform * instance.get_aabb()
+		bounds = box if i == 0 else bounds.merge(box)
+	var center := bounds.get_center()
+	var radius := maxf(bounds.size.length() / 2.0, 1e-3)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = radius * 2.0
+	camera.near = radius * 0.01
+	camera.far = radius * 4.0
+	viewport.add_child(camera)
+	camera.current = true
+
+	viewport.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
+	var albedo := await _atlas(viewport, camera, center, radius, frames, frame_size)
+	viewport.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+	var overrides := _override_normals(meshes, center, radius)
+	var normal := await _atlas(viewport, camera, center, radius, frames, frame_size)
+	for material in overrides:
+		material.set_shader_parameter("mode", 1)
+	var depth := await _atlas(viewport, camera, center, radius, frames, frame_size)
+
+	var prefix := args[1]
+	var pairs := [[albedo, prefix + "_albedo.png"], [normal, prefix + "_normal.png"], [depth, prefix + "_depth.png"]]
+	for pair: Array in pairs:
+		var path := ProjectSettings.globalize_path(pair[1])
+		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+		var error: Error = (pair[0] as Image).save_png(path)
+		if error != OK:
+			push_error("could not write %s (%s)" % [path, error_string(error)])
+			quit(1)
+			return
+	var report := {
+		"model": args[0],
+		"frames": frames,
+		"frame_size": frame_size,
+		"center": [center.x, center.y, center.z],
+		"radius": radius,
+		"aabb": [bounds.position.x, bounds.position.y, bounds.position.z, bounds.size.x, bounds.size.y, bounds.size.z],
+		"meshes": meshes.size(),
+	}
+	print("BUILD IMPOSTOR " + JSON.stringify(report))
+	viewport.queue_free()
+	await process_frame
+	quit(0)
+
+
+func _instance(resource: Resource) -> Node3D:
+	if resource is PackedScene:
+		return (resource as PackedScene).instantiate() as Node3D
+	if resource is Mesh:
+		var instance := MeshInstance3D.new()
+		instance.mesh = resource
+		return instance
+	return null
+
+
+## Hemi-octahedral: grid coordinates 0..1 to a direction with y >= 0 (impostor.gdshader's encode, inverted).
+static func _direction(uv: Vector2) -> Vector3:
+	var q := uv * 2.0 - Vector2.ONE
+	var p := Vector2(q.x + q.y, q.x - q.y) * 0.5
+	return Vector3(p.x, 1.0 - absf(p.x) - absf(p.y), p.y).normalized()
+
+
+## One picture per frame into a frames x frames atlas; frame (column, row) looks from _direction(column, row).
+func _atlas(viewport: SubViewport, camera: Camera3D, center: Vector3, radius: float, frames: int, frame_size: int) -> Image:
+	var atlas := Image.create_empty(frames * frame_size, frames * frame_size, false, Image.FORMAT_RGBA8)
+	for row in frames:
+		for column in frames:
+			var direction := _direction(Vector2(column, row) / float(frames - 1))
+			# The same axes as the shader's quad_axes().
+			var reference := Vector3(0.0, 0.0, -1.0) if absf(direction.y) > 0.999 else Vector3.UP
+			var right := reference.cross(direction).normalized()
+			var up := direction.cross(right)
+			camera.global_transform = Transform3D(Basis(right, up, direction), center + direction * radius * 2.0)
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			var picture := viewport.get_texture().get_image()
+			picture.convert(Image.FORMAT_RGBA8)
+			atlas.blit_rect(picture, Rect2i(Vector2i.ZERO, picture.get_size()), Vector2i(column, row) * frame_size)
+	return atlas
+
+
+## Every surface draws its normal (then its depth) instead of its colour, keeping its texture's alpha cut-out.
+func _override_normals(meshes: Array[Node], center: Vector3, radius: float) -> Array[ShaderMaterial]:
+	var shader := Shader.new()
+	shader.code = NORMAL_SHADER
+	var made: Array[ShaderMaterial] = []
+	for node in meshes:
+		var instance := node as MeshInstance3D
+		for surface in instance.mesh.get_surface_count():
+			var source := instance.get_active_material(surface)
+			var material := ShaderMaterial.new()
+			material.shader = shader
+			material.set_shader_parameter("center", center)
+			material.set_shader_parameter("radius", radius)
+			made.append(material)
+			if source is BaseMaterial3D:
+				var base := source as BaseMaterial3D
+				material.set_shader_parameter("albedo_color", base.albedo_color)
+				material.set_shader_parameter("use_texture", base.albedo_texture != null)
+				material.set_shader_parameter("albedo_texture", base.albedo_texture)
+				var cut := base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
+				material.set_shader_parameter("alpha_scissor", base.alpha_scissor_threshold if cut else 0.0)
+			else:
+				material.set_shader_parameter("alpha_scissor", 0.0)
+			instance.set_surface_override_material(surface, material)
+		instance.material_override = null  # it wins over surface materials; its colour was read above
+	return made
