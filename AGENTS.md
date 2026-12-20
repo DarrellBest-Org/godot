@@ -61,6 +61,11 @@ different from whoever built it. A review that sends work back is normal; fix it
 Before starting, read fresh `origin/master` and the open PRs (`gh api repos/DarrellBest-Org/godot/pulls?state=open`).
 If another PR touches your files, do not start; pick other work or leave a note on that PR.
 
+Other people work on this fork too (owner, 2026-12-20: "watch walking corpses prs so we don't duplicate work").
+Before each piece of work, also list recent branches and PRs from every author (`pulls?state=all`, `branches`)
+and any contributor forks the owner names, read what they are building, and do not duplicate it: pick other work,
+or build on theirs and say so in your PR.
+
 ## Branches, commits, PRs
 
 - One branch per change: `claude/<topic>`. Never push to `master` directly, never force-push a shared branch.
