@@ -40,3 +40,7 @@
   sky, which looks like "Godot over-lights its sunny side" until it is corrected.
 - **When two renders seem not to line up, overlay them before chasing the camera.** A side by side of two
   differently lit frames looked like a different viewpoint; the red/cyan overlay showed the edges matched.
+- **`PackedScene.pack()` of an instantiated scene saves an inherited scene.** Anything that writes next to "the
+  scene" (the lightmap bake) may then write the base scene's files. Make standalone copies for variants.
+- **Check exposure before chasing missing light.** Pushing a dark frame +4 stops showed the bounce light was
+  there; the interior was under-exposed, not unlit.
