@@ -287,7 +287,10 @@ the game's lighting against ground truth:
    and a shots-only playtest renders it; the variant is deleted afterwards.
 4. `reference.lighting_gap` matches the two frames' median brightness, then reports each grid cell's
    difference in stops (positive: the game is brighter there), the worst cells, the tint of each frame, and
-   writes `side_by_side.png`, `gap.png` (tinted cells) and `gap.json`.
+   writes `side_by_side.png` (labelled), `gap.png` (tinted cells), `gap.json` and `evidence.png`: one
+   sheet with both frames labelled, an edge overlay that proves the framing matches (game red, reference
+   cyan), the stop heatmap, and a footer with the mean gap, the overall exposure difference and what
+   rendered each side. Attach `evidence.png` to reports.
 
 The game's clay frame still uses the game's own lightmap, baked with real albedos: rebake after geometry
 changes, or stale bounce light shows up as a gap. 640x360 at 64 samples takes about a minute in Cycles on 4

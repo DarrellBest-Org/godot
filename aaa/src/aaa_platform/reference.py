@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from aaa_platform.errors import AaaError
 
@@ -39,7 +39,11 @@ def to_linear(image: Image.Image, size: tuple[int, int]) -> np.ndarray:
 
 
 def lighting_gap(
-    game: Path, reference: Path, out: Path | None = None, grid: tuple[int, int] = DEFAULT_GRID
+    game: Path,
+    reference: Path,
+    out: Path | None = None,
+    grid: tuple[int, int] = DEFAULT_GRID,
+    caption: str = "",
 ) -> dict[str, Any]:
     """Region-by-region brightness difference of the game's frame against the reference, in stops.
 
@@ -107,8 +111,25 @@ def lighting_gap(
         out.mkdir(parents=True, exist_ok=True)
         report["side_by_side"] = str(_side_by_side(game, reference, size, out / "side_by_side.png"))
         report["heatmap"] = str(_heatmap(game, size, cells, out / "gap.png"))
+        report["evidence"] = str(_evidence(game, reference, size, report, caption, out / "evidence.png"))
         (out / "gap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+LABEL_HEIGHT = 28
+
+
+def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    return ImageFont.load_default(size=size)
+
+
+def _label(canvas: Image.Image, text: str, at: tuple[int, int]) -> None:
+    draw = ImageDraw.Draw(canvas)
+    font = _font(18)
+    draw.rectangle(
+        (at[0], at[1], at[0] + int(draw.textlength(text, font=font)) + 16, at[1] + LABEL_HEIGHT), fill="black"
+    )
+    draw.text((at[0] + 8, at[1] + 4), text, fill="white", font=font)
 
 
 def _side_by_side(game: Path, reference: Path, size: tuple[int, int], target: Path) -> Path:
@@ -116,6 +137,57 @@ def _side_by_side(game: Path, reference: Path, size: tuple[int, int], target: Pa
     with Image.open(game) as left, Image.open(reference) as right:
         canvas.paste(left.convert("RGB").resize(size), (0, 0))
         canvas.paste(right.convert("RGB").resize(size), (size[0], 0))
+    _label(canvas, "Game (clay)", (0, 0))
+    _label(canvas, "Path-traced reference (Blender Cycles)", (size[0], 0))
+    canvas.save(target)
+    return target
+
+
+def _edges(path: Path, size: tuple[int, int]) -> np.ndarray:
+    with Image.open(path) as image:
+        luma = np.asarray(image.convert("L").resize(size), dtype=np.float32)
+    gy, gx = np.gradient(luma)
+    magnitude = np.hypot(gx, gy)
+    edges: np.ndarray = np.clip(magnitude / max(float(np.percentile(magnitude, 99)), 1e-6), 0.0, 1.0)
+    return edges
+
+
+def _overlay(game: Path, reference: Path, size: tuple[int, int]) -> Image.Image:
+    """Edges of the game frame in red and the reference's in cyan: where they coincide the lines turn white, so
+    matching framing (same camera) is visible at a glance."""
+    game_edges, reference_edges = _edges(game, size), _edges(reference, size)
+    rgb = np.stack([game_edges, reference_edges, reference_edges], axis=-1)
+    return Image.fromarray((rgb * 255).astype(np.uint8))
+
+
+def _evidence(
+    game: Path, reference: Path, size: tuple[int, int], report: dict[str, Any], caption: str, target: Path
+) -> Path:
+    """One sheet that reads on its own: both frames labelled, an edge overlay proving the camera matches, the gap
+    per region in stops, and the summary numbers."""
+    footer = 64
+    canvas = Image.new("RGB", (size[0] * 2, size[1] * 2 + footer), "black")
+    with Image.open(game) as left, Image.open(reference) as right:
+        canvas.paste(left.convert("RGB").resize(size), (0, 0))
+        canvas.paste(right.convert("RGB").resize(size), (size[0], 0))
+    canvas.paste(_overlay(game, reference, size), (0, size[1]))
+    with Image.open(_heatmap(game, size, report["cells"], target.with_name("gap.png"))) as heat:
+        canvas.paste(heat.convert("RGB"), (size[0], size[1]))
+    _label(canvas, "Game (clay)", (0, 0))
+    _label(canvas, "Path-traced reference (Blender Cycles)", (size[0], 0))
+    _label(canvas, "Framing: game edges red, reference cyan, white where they match", (0, size[1]))
+    _label(canvas, "Gap per region in stops (+ game brighter, - darker)", (size[0], size[1]))
+    ratio = report["exposure_ratio"]
+    overall = abs(float(np.log2(ratio)))
+    direction = "brighter" if ratio > 1 else "darker"
+    summary = (
+        f"Mean gap {report['mean_abs_stops']:.2f} stops per region after matching overall brightness. "
+        f"Overall the game frame is {overall:.1f} stops {direction} than the reference at its own exposure."
+    )
+    draw = ImageDraw.Draw(canvas)
+    draw.text((10, size[1] * 2 + 8), summary, fill="white", font=_font(18))
+    if caption:
+        draw.text((10, size[1] * 2 + 36), caption, fill=(200, 200, 200), font=_font(16))
     canvas.save(target)
     return target
 
@@ -189,7 +261,9 @@ class LightingReference:
         finally:
             clay_file.unlink(missing_ok=True)
         game_png = Path(run["artifacts"]) / "shots" / f"{view}.png"
-        gap = lighting_gap(game_png, reference_png, out, grid)
+        renderer = run.get("run", {}).get("renderer", "unknown renderer")
+        caption = f"{scene}, {view}. Game: {renderer}, the scene's own lightmap. Cycles: {samples} samples."
+        gap = lighting_gap(game_png, reference_png, out, grid, caption)
         return {
             **gap,
             "scene": scene,
