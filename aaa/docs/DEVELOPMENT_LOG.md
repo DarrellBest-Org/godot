@@ -437,3 +437,16 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   measures the vertical fringe 51 px below the centre: red-blue about 1 px). Same free-on-main-thread pattern is in
   AaaSunShafts: left for its own change.
 - Stacked on `claude/impostors` for `Platform.build(..., rendered=True)`, which the check needs.
+
+## 2026-12-20: streak cap; edited compute shaders are re-imported
+
+- In the pool's view 4 a sun glint on the wet deck drew the lens streak across the whole frame: a blue line 58.8 of
+  255 along row 667. A higher threshold (12) and a shorter streak (0.1-0.12) left it in place: the glint is far
+  above any threshold, and the third blur pass reaches the frame's width whatever the length. Fixed by
+  `streak_cap` (default 4.0, linear luminance above the threshold that one pixel may throw). Measured against cap
+  1.5: the line is gone (the brightest streak row left is 8.2); the sun's streak in view 7 drops from 5.4 to 1.1,
+  so the pool's streaks are now faint. Raising `streak_intensity` is safe now that the cap bounds each pixel. Test:
+  a 4000x lamp streaks the same as the 40x one (uncapped: the row clipped white).
+- Found on the way: an edited `.glsl` compute shader kept running its old import, because `needs_import` did not
+  count `.glsl` (Godot imports them as RDShaderFile). Added; `test_needs_import_sees_changed_sources_but_not_gdignored_ones`
+  fails without it.

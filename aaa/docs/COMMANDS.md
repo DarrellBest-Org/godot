@@ -305,7 +305,8 @@ Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., render
 ## Lens (`AaaLens`)
 
 `AaaLens` (`addons/aaa_render/lens.gd`) is a CompositorEffect for the lens character stock Godot does not draw:
-anamorphic streaks (`streak_intensity`, `streak_threshold` in linear luminance, `streak_length`: the reach of each blur pass's weights in frame widths,
+anamorphic streaks (`streak_intensity`, `streak_threshold` in linear luminance, `streak_cap`: the most one pixel
+throws, so a sun glint cannot streak the whole frame, `streak_length`: the reach of each blur pass's weights in frame widths,
 `streak_tint`), lateral chromatic aberration (`aberration`: the red image that much bigger at the frame's edge, the
 blue that much smaller) and film grain (`grain`, the noise's spread in stops; `grain_size`, `grain_animated`,
 `seed`). It runs before tonemapping, on the HDR frame, after AaaSunShafts when both are on one Compositor. Each
@@ -319,6 +320,7 @@ exponential weights) -> copy (only with aberration) -> composite. The pool uses 
 Check (`addons/aaa_render/lens_check.gd`, `tests/test_lens.py`): an orthographic test scene (grey background, a 40x
 lamp, a white bar near the edge) drawn once per setting. Measured on an RTX 3080 (2026-12-20; picture
 `docs/images/lens.jpg`): streak +69/83/108 (R/G/B of 255) 60 px along the lamp's row and 0 40 px above and below;
+a lamp 100x brighter streaks no more than the capped 40x one;
 red-blue edge shift 2.07 px at 102 px from the centre with aberration 0.01 (2.04 expected); grain 0.040 stops
 (0.041 expected); everything at 0 identical to no effect. Cost in the pool, route, quality high, 1920x1080: GPU
 median 5.39/5.30 ms without, 5.54/5.44 ms with (two runs each, about +0.15 ms), texture memory +35 MB measured
