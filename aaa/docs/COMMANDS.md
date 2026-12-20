@@ -314,6 +314,10 @@ the game's lighting against ground truth:
    sheet with both frames labelled, an edge overlay that proves the framing matches (game red, reference
    cyan), the stop heatmap, and a footer with the mean gap, the overall exposure difference and what
    rendered each side. Attach `evidence.png` to reports.
+5. Every gap number comes with its exposure: `equal_exposure_stops` is the overall difference with both frames
+   at the same exposure (the scene's `tonemap_exposure`, which both renders use). `framing` fits the game
+   frame's edges to the reference's (scale 0.97 to 1.03, shift up to 6 px at 320 wide); `aligned: false` means
+   the cameras differ and part of the gap is misalignment, so fix the camera before chasing that gap.
 
 The game's clay frame still uses the game's own lightmap, baked with real albedos: rebake after geometry
 changes, or stale bounce light shows up as a gap. 640x360 at 64 samples takes about a minute in Cycles on 4

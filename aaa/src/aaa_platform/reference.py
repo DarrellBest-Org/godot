@@ -44,12 +44,18 @@ def lighting_gap(
     out: Path | None = None,
     grid: tuple[int, int] = DEFAULT_GRID,
     caption: str = "",
+    exposures: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """Region-by-region brightness difference of the game's frame against the reference, in stops.
 
     Positive cells are brighter in the game than in the reference. Writes ``side_by_side.png`` and
     ``gap.png`` (the game frame with each cell tinted red where too bright, blue where too dark, and labelled)
     and ``gap.json`` into ``out`` when given.
+
+    ``exposures`` (game, reference), as linear multipliers, turns the overall ratio into stops at equal
+    exposure: what the lighting itself does, apart from how each frame was exposed. The report's ``framing``
+    says whether the two frames show the same view (see ``framing_offset``); a gap measured on misaligned
+    frames is partly misalignment.
     """
     for path in (game, reference):
         if not path.is_file():
@@ -106,7 +112,15 @@ def lighting_gap(
         "cells": cells,
         "worst": worst,
         "tint": {"game": tint(game_rgb), "reference": tint(reference_rgb)},
+        "framing": framing_offset(game, reference, size),
     }
+    if exposures is not None:
+        game_exposure, reference_exposure = exposures
+        report["exposures"] = {"game": game_exposure, "reference": reference_exposure}
+        # Overall stops with both frames at the same exposure: negative means the game's lighting is darker.
+        report["equal_exposure_stops"] = round(
+            float(np.log2(game_median / reference_median) - np.log2(game_exposure / reference_exposure)), 2
+        )
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
         report["side_by_side"] = str(_side_by_side(game, reference, size, out / "side_by_side.png"))
@@ -114,6 +128,62 @@ def lighting_gap(
         report["evidence"] = str(_evidence(game, reference, size, report, caption, out / "evidence.png"))
         (out / "gap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+FRAMING_WIDTH = 320
+FRAMING_SCALES = tuple(round(0.97 + 0.005 * i, 3) for i in range(13))
+FRAMING_SHIFT = 6
+
+
+def framing_offset(game: Path, reference: Path, size: tuple[int, int]) -> dict[str, Any]:
+    """How far the game frame must be scaled and shifted to line up with the reference, from their edges.
+
+    Searches scales 0.97 to 1.03 and shifts of up to 6 pixels at 320 pixels wide, and reports the best match in
+    the frames' own pixels. ``aligned`` is true when it is within one analysis pixel and 0.5 percent: then the
+    two cameras match and edges that differ are content or shading, not framing.
+    """
+    small = (FRAMING_WIDTH, max(1, round(size[1] * FRAMING_WIDTH / size[0])))
+    target = _normalised(_edges(reference, small))
+    game_edges = _edges(game, small)
+    best = (-np.inf, 1.0, 0, 0)
+    for scale in FRAMING_SCALES:
+        scaled = _scaled(game_edges, scale)
+        for dy in range(-FRAMING_SHIFT, FRAMING_SHIFT + 1):
+            for dx in range(-FRAMING_SHIFT, FRAMING_SHIFT + 1):
+                shifted = np.roll(scaled, (dy, dx), axis=(0, 1))
+                m = FRAMING_SHIFT
+                score = float((_normalised(shifted[m:-m, m:-m]) * target[m:-m, m:-m]).mean())
+                if score > best[0]:
+                    best = (score, scale, dx, dy)
+    score, scale, dx, dy = best
+    factor = size[0] / small[0]
+    return {
+        "scale": scale,
+        "dx_px": round(dx * factor, 1),
+        "dy_px": round(dy * factor, 1),
+        "match": round(score, 3),
+        "aligned": abs(dx) <= 1 and abs(dy) <= 1 and abs(scale - 1.0) <= 0.005,
+    }
+
+
+def _normalised(values: np.ndarray) -> np.ndarray:
+    normalised: np.ndarray = (values - values.mean()) / (float(values.std()) + 1e-6)
+    return normalised
+
+
+def _scaled(values: np.ndarray, scale: float) -> np.ndarray:
+    """``values`` zoomed by ``scale`` about the centre, same shape."""
+    if scale == 1.0:
+        return values
+    height, width = values.shape
+    image = Image.fromarray(values.astype(np.float32), mode="F")
+    big = image.resize((round(width * scale), round(height * scale)), Image.Resampling.BILINEAR)
+    left, top = (big.width - width) // 2, (big.height - height) // 2
+    if scale > 1.0:
+        return np.asarray(big.crop((left, top, left + width, top + height)), dtype=np.float32)
+    canvas = Image.new("F", (width, height), 0.0)
+    canvas.paste(big, (-left, -top))
+    return np.asarray(canvas, dtype=np.float32)
 
 
 LABEL_HEIGHT = 28
@@ -180,14 +250,26 @@ def _evidence(
     ratio = report["exposure_ratio"]
     overall = abs(float(np.log2(ratio)))
     direction = "brighter" if ratio > 1 else "darker"
-    summary = (
-        f"Mean gap {report['mean_abs_stops']:.2f} stops per region after matching overall brightness. "
-        f"Overall the game frame is {overall:.1f} stops {direction} than the reference at its own exposure."
+    summary = f"Mean gap {report['mean_abs_stops']:.2f} stops per region after matching overall brightness. "
+    exposures = report.get("exposures")
+    if exposures is not None:
+        equal = report["equal_exposure_stops"]
+        summary += (
+            f"At equal exposure the game is {abs(equal):.1f} stops {'brighter' if equal > 0 else 'darker'} "
+            f"(game exposure {exposures['game']:g}, reference {exposures['reference']:g})."
+        )
+    else:
+        summary += f"As rendered, the game frame is {overall:.1f} stops {direction} (exposures not given)."
+    framing = report["framing"]
+    framing_line = (
+        f"Framing: {'aligned' if framing['aligned'] else 'NOT aligned'} (best fit shift "
+        f"{framing['dx_px']:+g},{framing['dy_px']:+g} px, scale {framing['scale']:g})."
     )
     draw = ImageDraw.Draw(canvas)
     draw.text((10, size[1] * 2 + 8), summary, fill="white", font=_font(18))
-    if caption:
-        draw.text((10, size[1] * 2 + 36), caption, fill=(200, 200, 200), font=_font(16))
+    draw.text(
+        (10, size[1] * 2 + 36), framing_line + (" " + caption if caption else ""), fill=(200, 200, 200), font=_font(16)
+    )
     canvas.save(target)
     return target
 
@@ -263,7 +345,9 @@ class LightingReference:
         game_png = Path(run["artifacts"]) / "shots" / f"{view}.png"
         renderer = run.get("run", {}).get("renderer", "unknown renderer")
         caption = f"{scene}, {view}. Game: {renderer}, the scene's own lightmap. Cycles: {samples} samples."
-        gap = lighting_gap(game_png, reference_png, out, grid, caption)
+        # The clay frame and the Cycles frame both use the scene's own tonemap exposure.
+        exposure = float(export.get("exposure", 1.0))
+        gap = lighting_gap(game_png, reference_png, out, grid, caption, (exposure, exposure))
         return {
             **gap,
             "scene": scene,
