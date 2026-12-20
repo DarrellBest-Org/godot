@@ -96,3 +96,12 @@ minimized without focus and restores it left of every monitor; frames are unchan
 watching a run wants to see it, and off by default keeps the old behaviour everywhere. Alternatives: a second Windows
 desktop (`CreateDesktop`; GPU presentation there is unreliable), a hidden window (Godot stops drawing), or Godot's
 `--position` (clamped onto a screen).
+
+## 2026-12-20: keep the Poly Haven downloads' `.import` files in git
+
+The downloads stay out of git (`aaa fetch` gets them, CC0, cached), but their `.import` files are committed like
+every other asset's. Godot decides a texture's 3D settings (mipmaps, VRAM compression, normal map, roughness
+filter) only when an editor sees it used, so without them a fresh clone rendered 2D imports. Writing the settings
+from the map names was rejected: Godot's rule depends on the material (30 of 32 normal maps got roughness
+filtering), and copying its own output cannot drift from it. A new download, or a new use of one, needs an
+editor session (`aaa bake`, or opening the scene) and the changed `.import` files committed.

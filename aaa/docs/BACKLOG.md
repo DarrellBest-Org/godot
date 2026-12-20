@@ -39,6 +39,9 @@ need the owner's yes before they merge.
   used in 3D, could not import its own lightmap ("reimport_files() recursively") and failed or printed BAKE OK
   with the old lightmap still imported. The bake now waits for an idle filesystem, reimports its lightmap and
   checks the imported md5.
+- **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Fresh clones imported the Poly Haven
+  textures as 2D (no mipmaps, no VRAM compression) until an editor opened a scene, so a game run from a clone
+  looked different from the author's (branch `claude/polyhaven-imports`): their `.import` files are now in git.
 - **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Pool MEDIUM lightmap and the first GPU
   baselines (RTX 3080, medium, 1280x720) (branch `claude/pool-medium-bake`).
 - **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits

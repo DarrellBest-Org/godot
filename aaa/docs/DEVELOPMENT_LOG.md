@@ -356,3 +356,22 @@ Branch `claude/bake-import-race`. **Verified** unless marked.
   matters.
 - Used for real: `aaa bake res://slices/pool/pool.tscn --quality medium` on the current master: BAKE OK 13.0 s
   (25 s with editor start), log free of the recursive reimport, imported md5 = file md5.
+
+## 2026-12-20: the downloads' import settings are kept in git (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/polyhaven-imports`. **Verified** unless marked.
+
+- Found while checking the first GPU baselines from a fresh clone: SSIM 0.967 to 0.997 there (view_6 under the 0.97
+  threshold) against 1.0 in the tree they were approved in. Cause: `assets/polyhaven/` was ignored whole, so a
+  clone fetched the files and Godot imported every texture as 2D (`compress/mode=0`, no mipmaps). Only when an
+  editor opened a scene using them (a bake, for one) did it log "Texture detected as used in 3D" and reimport 97
+  of them with mipmaps, VRAM compression, and for 32 normal maps `normal_map=1` (30 with roughness filtering).
+  Games and playtests run from a clone that never opened the editor rendered the 2D imports.
+- Fix: `.gitignore` keeps the downloads out but lets their `.import` files in (126 files: 98 textures, 26 glTF,
+  1 HDR), copied from a tree where the editor had done the detection. Godot uses an existing `.import` for a new
+  source file; a `.import` whose source is not fetched yet is left alone (`_delete_internal_files` only runs for
+  files the editor saw and then lost). The two maps no material uses (concrete_wall_003 arm, nor_gl) stay 2D.
+- New test `test_the_downloads_import_settings_are_in_git` (offline, git-tracked files only): fails without the
+  files ("concrete_wall_003"), passes with them.
+- Observed, not changed: `aaa validate` on a clone before `aaa fetch` warns `stale_import` for these files (a
+  warning; every Godot command fetches first).

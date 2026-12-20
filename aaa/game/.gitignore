@@ -2,5 +2,9 @@
 *.translation
 export_presets.cfg
 *.unwrap_cache
-assets/polyhaven/
+# Poly Haven downloads stay out of git (aaa fetch gets them), but their .import files are kept: they hold the
+# 3D settings (mipmaps, VRAM compression, normal maps) the editor detects, which a fresh clone would lack.
+assets/polyhaven/**
+!assets/polyhaven/**/
+!assets/polyhaven/**/*.import
 *_clay.tscn
