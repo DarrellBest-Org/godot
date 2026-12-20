@@ -71,6 +71,29 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
 - **done 2026-12-19** (project, artifacts, `aaa/sources/`, `AAA_WRITE_PATHS`; script directories never writable) Writes were allowed anywhere under `aaa/` (so kit exports can land in `aaa/game/` and `.blend`
   sources in `aaa/blender/`). Narrow to the project, the artifacts directory and the asset source folders.
 
+## Beyond Afterlight (owner, 2026-12-20: "more powerful than the reference images")
+
+Matching Afterlight's frames is the floor. Where Godot 4.7 cannot reach them, the platform adds the feature (as a
+game-agnostic addon first, in the fork's C++ when it needs engine access). Ranked by what the side by sides show.
+
+Done
+- Screen-space sun shafts and a depth-gated lens starburst: `AaaSunShafts` (addons/aaa_render), compute, half res.
+- Scanned CC0 materials through the asset manifest (Poly Haven), anti-tiling world projection.
+- Dressing: `AaaBunting` catenary pennants with backlit fabric; 20 scanned props; rubble and litter fields.
+
+Next (in order)
+1. Reflections: wet floor puddles that mirror windows. SSR is too short and noisy in Godot; add a planar reflection
+   node for flat water/wet floors (SubViewport mirror camera, oblique clip), and puddle masks in the tile shader.
+2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only); compare against a
+   path-traced reference frame (Blender Cycles of the same kit) so "better than Afterlight" is measured, not guessed.
+3. Decals: graffiti, posters, water stains and cracks as Decal nodes from CC0 sources; a decal scatter tool.
+4. Vegetation: ivy on walls and frames, trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
+   or impostors first, so an impostor baker belongs to the platform).
+5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
+   streaks; HDR output on displays that have it.
+6. Engine (fork C++): froxel fog resolution and temporal reprojection for sharper volumetric shafts; contact
+   shadows; a reflection probe blend that does not leak sunlight indoors.
+
 ## Afterlight capabilities to add (from the post, not in the original handoff)
 
 1. Runtime flashlight one-bounce GI (lit patches become small lights near the beam) and a sky-only vs baked

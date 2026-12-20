@@ -207,3 +207,17 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   imports); no engine needed, so it stays fast on CONA's tree.
 - The reference project validates clean (45 files loaded by Godot, 213 scanned). A generated broken project
   reports each planted problem exactly once, and nothing from its `.gdignore` folder.
+
+## 2026-12-20: pool look against Afterlight, and going past it
+
+- Owner: the pool "looks terrible" next to OpenAI's Afterlight frames; then "good improvements but I want godot
+  engine to be more powerful than the reference images". Visual quality now leads over tooling.
+- Poly Haven CC0 scans fetched through `game/aaa_assets.json` (AssetLibrary, md5-checked, cached, gitignored).
+- The 400 m OutsideGround plane at y=-0.25 cut through the drained basin and hid its floor: every basin-floor
+  material change looked like it did nothing until it was removed (verified in the render).
+- `AaaSunShafts` (compositor effect): the render data's projection already carries the Vulkan y flip, so the
+  sun's screen v is 0.5 + ndc.y/2 (verified with a debug render: with the other sign the rays fanned out of a
+  sunlit floor patch). Bright surfaces are kept out of the mask by a high threshold (20); the open sky casts.
+- `AaaBunting` dressing node; plaster darker and grimier; glass dirt halved; fog density 0.004.
+- Side by side: project files godot-aaa/pool-before-after-2.png. Plan: BACKLOG "Beyond Afterlight".
+- Cloud frames are llvmpipe at 1280x720 and LOW bake; the real look needs Thor (GPU, MEDIUM bake).
