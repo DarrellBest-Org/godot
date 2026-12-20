@@ -9,7 +9,7 @@ All eight steps have working code and tests; what remains needs other hardware o
 
 1. Repo: done. Issues are disabled on the fork, so the backlog is `docs/BACKLOG.md`.
 2. Blender kit: done, byte-identical exports per seed, clean import.
-3. Pool slice: done; LOW preview lightmap committed (`slices/pool/pool.exr`). **Owed: MEDIUM bake on Thor**
+3. Pool slice: done (trees outside the north windows: impostors, `game/impostors/`); LOW preview lightmap committed (`slices/pool/pool.exr`). **Owed: MEDIUM bake on Thor**
    (`aaa bake res://slices/pool/pool.tscn`), then commit the new `.exr`/`.lmbake`/`.tscn`.
 4. Harness: six views, 10-checkpoint route, smoke pass. **Owed: frame times on Thor**
    (`aaa playtest --route --perf 30 --quality high`); cloud numbers are software rendering.

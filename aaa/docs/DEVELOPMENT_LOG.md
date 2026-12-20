@@ -413,3 +413,26 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   the edited scene is no longer the one it prepared. Rerun: wrote only pool_clay.exr/.lmbake (6.5 min at texel
   0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
   LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
+
+## 2026-12-20: trees outside the pool's windows (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/pool-trees`, on `claude/impostors` (#14). **Verified** unless marked.
+
+- Poly Haven `jacaranda_tree` (CC0, Rico Cilliers with Rob Tuytel; 18 m tall, 312k triangles) added to
+  `aaa_assets.json`, fetched by `aaa import` like the other Poly Haven assets (300 MB with Godot's unwrap cache,
+  gitignored). Baked with `aaa impostor` (12 x 256 px frames): far views IoU 0.81-0.94 against the mesh, block
+  colour 0.044-0.071.
+- Baking it found two baker bugs, fixed on #14: back-face normals flipped twice, normal maps ignored.
+- `build_pool.gd` places 7 trees (explicit positions, not seeded) 30-58 m north of the hall, scale 0.7-0.95, as
+  impostor instances with `gi_mode` 0; pool.tscn got the same 31 lines by hand (a rebuild churns ~635 hunks).
+  New test `test_the_pool_trees_are_impostors_outside_the_hall_and_the_lightmap` checks the scene against the
+  builder's list; it fails on the scene without trees.
+- Before / real mesh / impostor from the same camera (`capture_at`): `docs/images/pool-trees.jpg`. Outside the
+  window panes nothing changed (mean difference 0.4-0.6 of 255, temporal noise). In the tree pixels the impostor
+  is brighter than the mesh (159 vs 145 of 255) and covers more (47.5k vs 34.4k pixels in one view): no canopy
+  self-shadowing, and four blended frames fill the gaps between leaves.
+- Route perf, 20 s (MEDIUM, 1280x720 default): GPU median / p95 2.32 / 3.20 ms without trees, 2.35 / 3.27 ms with
+  impostors, 2.41 / 11.35 ms with the meshes (scratch scene, not committed). Texture memory +63 MB with impostors
+  (albedo 12.6 MB compressed, normal + depth 50 MB lossless).
+- Not done: a MEDIUM rebake (not needed: the trees are outside the bake and their shadows fall north, away from
+  the hall; **guessed** from the sun direction, the shots show no change inside); Linux run.

@@ -60,6 +60,9 @@
   code and its files, not by the last line of the log (the crashing runs' logs end normally).
 - **`material_override` beats `set_surface_override_material`.** The impostor baker's normal pass drew nothing
   useful on models with an override until it cleared the override after reading its colour.
+- **A builder that instances a scene must use `instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE)`.** A plain
+  `instantiate()` saved pool.tscn with a copy of the impostor's mesh and material (and its textures as
+  ext_resources) on every tree; with the edit state it saves only the transform and `gi_mode`.
 - **Godot already flips NORMAL on back faces** for `cull_disabled` before `fragment()` runs; a shader that also
   tests `FRONT_FACING` flips it back. Read the engine's shader source (`scene_forward_clustered.glsl`) before
   adding a step the engine might already do.
