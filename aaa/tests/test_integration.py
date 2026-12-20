@@ -397,6 +397,6 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
         rubble = platform.runs.request(run_id, {"op": "state"})["rubble"]
     finally:
         platform.runs.stop(run_id)
-    assert set(rubble) == {"RubbleDeck", "RubbleBasin"}
+    assert set(rubble) == {"RubbleDeck", "RubbleBasin", "LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in rubble.values())
     assert rubble["RubbleDeck"]["requested"] == 6_000, "AAA_RUBBLE_SCALE=0.1 (conftest) scales a 60000 pile"
