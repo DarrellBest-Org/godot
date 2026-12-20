@@ -9,7 +9,7 @@ const MAX_LINE := 65536
 const OPS: PackedStringArray = [
 	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
 	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit", "spot", "report", "capture_at", "seams",
-	"events",
+	"events", "device", "bindings",
 ]
 
 var _harness: Node
@@ -113,6 +113,12 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			var seconds := clampf(float(r.get("seconds", 0.1)), 0.02, MAX_HOLD_SECONDS)
 			await _harness.tap_action(action, seconds, clampf(float(r.get("strength", 1.0)), 0.0, 1.0))
 			return {"action": String(action), "seconds": seconds, "released": true}
+		"device":
+			var seconds := clampf(float(r.get("seconds", 0.1)), 0.02, MAX_HOLD_SECONDS)
+			var pressed: Dictionary = await _harness.device_input(r, seconds)
+			return {"error": _error("unknown_control", pressed["error"])} if pressed.has("error") else pressed
+		"bindings":
+			return _harness.bindings()
 		"look":
 			var body: Node3D = _harness.player()
 			if body == null:

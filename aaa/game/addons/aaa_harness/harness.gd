@@ -31,6 +31,18 @@ const Values := preload("res://addons/aaa_core/values.gd")
 const VERSION := "0.1.0"
 const SETTLE_FRAMES := 12
 const MAX_EVENTS := 20000
+## Names a test can use for pad controls (indices work too).
+const PAD_BUTTON_NAMES := {
+	"a": JOY_BUTTON_A, "b": JOY_BUTTON_B, "x": JOY_BUTTON_X, "y": JOY_BUTTON_Y, "back": JOY_BUTTON_BACK,
+	"guide": JOY_BUTTON_GUIDE, "start": JOY_BUTTON_START, "left_stick": JOY_BUTTON_LEFT_STICK,
+	"right_stick": JOY_BUTTON_RIGHT_STICK, "left_shoulder": JOY_BUTTON_LEFT_SHOULDER,
+	"right_shoulder": JOY_BUTTON_RIGHT_SHOULDER, "dpad_up": JOY_BUTTON_DPAD_UP, "dpad_down": JOY_BUTTON_DPAD_DOWN,
+	"dpad_left": JOY_BUTTON_DPAD_LEFT, "dpad_right": JOY_BUTTON_DPAD_RIGHT,
+}
+const PAD_AXIS_NAMES := {
+	"left_x": JOY_AXIS_LEFT_X, "left_y": JOY_AXIS_LEFT_Y, "right_x": JOY_AXIS_RIGHT_X,
+	"right_y": JOY_AXIS_RIGHT_Y, "trigger_left": JOY_AXIS_TRIGGER_LEFT, "trigger_right": JOY_AXIS_TRIGGER_RIGHT,
+}
 
 var run_id := ""
 var artifacts_dir := ""
@@ -399,6 +411,121 @@ func send_action(action: StringName, pressed: bool, strength: float = 1.0) -> vo
 	event.pressed = pressed
 	event.strength = strength if pressed else 0.0
 	Input.parse_input_event(event)
+
+
+## Presses a real device control (a key, a pad button, a stick direction or a mouse button) for `seconds`,
+## then releases it. Unlike tap_action this goes through the project's bindings, so it tests them: the result
+## names every action the event triggered. Returns {"error": ...} for a control it cannot name.
+func device_input(spec: Dictionary, seconds: float) -> Dictionary:
+	var event := device_event(spec, true)
+	if event == null:
+		return {"error": "unknown control %s (device key, pad_button, pad_axis or mouse_button)" % JSON.stringify(spec)}
+	var actions: Array[String] = []
+	for action in InputMap.get_actions():
+		if not String(action).begins_with("ui_") and event.is_action_pressed(action):
+			actions.append(String(action))
+	Input.parse_input_event(event)
+	await get_tree().create_timer(seconds, true, false, true).timeout
+	Input.parse_input_event(device_event(spec, false))
+	await get_tree().physics_frame
+	return {"control": describe_event(event), "seconds": seconds, "actions": actions, "released": true}
+
+
+## The InputEvent for a control spec, pressed or released (a stick returns to center). Null if unknown.
+static func device_event(spec: Dictionary, pressed: bool) -> InputEvent:
+	match str(spec.get("device", "")):
+		"key":
+			var keycode := OS.find_keycode_from_string(str(spec.get("key", "")))
+			if keycode == KEY_NONE:
+				return null
+			var key := InputEventKey.new()
+			key.physical_keycode = keycode
+			key.keycode = keycode
+			key.pressed = pressed
+			return key
+		"pad_button":
+			var index := _pad_index(spec.get("button"), PAD_BUTTON_NAMES, JOY_BUTTON_MAX)
+			if index < 0:
+				return null
+			var button := InputEventJoypadButton.new()
+			button.button_index = index as JoyButton
+			button.pressed = pressed
+			button.pressure = 1.0 if pressed else 0.0
+			return button
+		"pad_axis":
+			var axis := _pad_index(spec.get("axis"), PAD_AXIS_NAMES, JOY_AXIS_MAX)
+			if axis < 0:
+				return null
+			var motion := InputEventJoypadMotion.new()
+			motion.axis = axis as JoyAxis
+			motion.axis_value = clampf(float(spec.get("value", 1.0)), -1.0, 1.0) if pressed else 0.0
+			return motion
+		"mouse_button":
+			var mouse := InputEventMouseButton.new()
+			mouse.button_index = clampi(int(spec.get("button", MOUSE_BUTTON_LEFT)), 1, 9) as MouseButton
+			mouse.pressed = pressed
+			return mouse
+	return null
+
+
+static func _pad_index(value: Variant, names: Dictionary, limit: int) -> int:
+	if value is String:
+		return int(names.get(value.to_lower(), -1))
+	if value is int or value is float:
+		var index := int(value)
+		return index if index >= 0 and index < limit else -1
+	return -1
+
+
+## Every gameplay action (not ui_*) with its bindings, and which have no keyboard or mouse binding and which
+## no controller binding: what a remapping screen, a Steam Deck check or a port needs to know.
+func bindings() -> Dictionary:
+	var actions := {}
+	var no_keyboard: Array[String] = []
+	var no_pad: Array[String] = []
+	for action in InputMap.get_actions():
+		var name := String(action)
+		if name.begins_with("ui_"):
+			continue
+		var events: Array[Dictionary] = []
+		var keyboard := false
+		var pad := false
+		for event in InputMap.action_get_events(action):
+			var described := describe_event(event)
+			events.append(described)
+			keyboard = keyboard or described["device"] in ["key", "mouse_button"]
+			pad = pad or described["device"] in ["pad_button", "pad_axis"]
+		actions[name] = events
+		if not keyboard:
+			no_keyboard.append(name)
+		if not pad:
+			no_pad.append(name)
+	no_keyboard.sort()
+	no_pad.sort()
+	return {"actions": actions, "no_keyboard_or_mouse": no_keyboard, "no_controller": no_pad}
+
+
+static func describe_event(event: InputEvent) -> Dictionary:
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		var code := key.physical_keycode if key.physical_keycode != KEY_NONE else key.keycode
+		return {"device": "key", "key": OS.get_keycode_string(code)}
+	if event is InputEventJoypadButton:
+		var index := (event as InputEventJoypadButton).button_index
+		return {"device": "pad_button", "button": _pad_name(PAD_BUTTON_NAMES, index)}
+	if event is InputEventJoypadMotion:
+		var motion := event as InputEventJoypadMotion
+		return {"device": "pad_axis", "axis": _pad_name(PAD_AXIS_NAMES, motion.axis), "value": motion.axis_value}
+	if event is InputEventMouseButton:
+		return {"device": "mouse_button", "button": (event as InputEventMouseButton).button_index}
+	return {"device": event.get_class()}
+
+
+static func _pad_name(names: Dictionary, index: int) -> Variant:
+	for name: String in names:
+		if names[name] == index:
+			return name
+	return index
 
 
 func release_all() -> void:

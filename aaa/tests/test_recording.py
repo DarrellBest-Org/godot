@@ -86,6 +86,35 @@ def test_a_recorded_run_gives_a_clip_and_a_sheet() -> None:
     assert report["status"] == "pass", report
     recorded = report["recording"]
     assert recorded["frames"] >= 20, recorded  # at least the 2 s smoke at 10 fps
-    assert Path(recorded["sheet"]).is_file()
+    assert Path(recorded["sheet"]).is_file() and recorded["partial"] is False
     if shutil.which("ffmpeg"):
         assert Path(recorded["clip"]).is_file() and recorded["frames_folder"] is None
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg for the sheet-only path to matter")
+@pytest.mark.parametrize("tool", ["failing", "missing"])
+def test_a_broken_ffmpeg_keeps_the_frames_and_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    fake = tmp_path / "ffmpeg"
+    if tool == "failing":
+        fake.write_text("#!/bin/sh\necho 'encoder exploded' >&2\nexit 3\n")
+        fake.chmod(0o755)
+    monkeypatch.setenv("AAA_FFMPEG", str(fake))
+    folder = tmp_path / "movie"
+    _frames(folder, 4)
+    report = recording.finish(folder, 10)
+    assert report["clip"] is None
+    assert ("encoder exploded" if tool == "failing" else "cannot run ffmpeg") in report["reason"]
+    assert report["frames_folder"] == str(folder) and len(recording.frames_in(folder)) == 4
+
+
+def test_a_truncated_last_frame_still_gives_a_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(recording, "ffmpeg", lambda: None)
+    folder = tmp_path / "movie"
+    _frames(folder, 3)
+    last = recording.frames_in(folder)[-1]
+    last.write_bytes(last.read_bytes()[:40])  # what a crash mid-write leaves
+    report = recording.finish(folder, 10, complete=False)
+    assert report["partial"] is True and report["frames"] == 3
+    assert report["sheet"] is None and report["sheet_error"]

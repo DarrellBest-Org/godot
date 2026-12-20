@@ -35,7 +35,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 31 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 33 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -63,6 +63,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_place`, `run_input`, `run_state` | yes | |
 | `run_request` | yes | pause, resume, reset, spot |
 | `run_capture_at` | yes | any camera pose without moving the player |
+| `run_device_input`, `run_bindings` | integration (`test_real_controls_go_through_the_bindings`) | |
 | `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -83,6 +84,8 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `views` | | names of the fixed views |
 | `capture` | `view` (empty: player camera), `path` (under artifacts) | shot metadata incl. camera |
 | `input` | `action`, `seconds` (max 10), `strength` | held, then released |
+| `device` | `device` key/pad_button/pad_axis/mouse_button, `key` ("W"), `button` ("a", "start", index), `axis` ("left_y", index), `value`, `seconds` | a real control through the bindings; returns the `actions` it triggered |
+| `bindings` | | every gameplay action's controls, `no_keyboard_or_mouse`, `no_controller` |
 | `look` | `yaw_degrees`, `pitch_degrees` | state |
 | `place` | `position` [x,y,z], `yaw_degrees` | state |
 | `route` | `name` | route result |
@@ -186,6 +189,7 @@ is rendered and the game is stepped by exactly 1/FPS per frame, so the clip show
 software renderer that draws a few frames a second (the run just takes longer: a 36 s walk of the pool took
 4.8 minutes on llvmpipe). The run's `recording` gives `clip.mp4` (H.264 with the game's mixed audio, made by
 ffmpeg; `AAA_FFMPEG` overrides the path) and `sheet.png`, eight evenly spaced frames labeled with their time,
-which an agent opens with `view_image` to judge motion without playing video. Frames are deleted once the clip
+which an agent opens with `view_image` to judge motion without playing video. A run that failed, crashed or
+timed out keeps its frames and marks the recording `partial` (on an error it comes back in the error's details). Frames are deleted once the clip
 exists (`--keep-frames` keeps them; without ffmpeg they are always kept). Movie Maker records at the project's
 window size, not `--resolution`. Not with `--headless` (nothing is drawn) or `--perf` (frame times are fixed).

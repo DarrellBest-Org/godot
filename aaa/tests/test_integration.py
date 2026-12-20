@@ -316,3 +316,40 @@ def test_a_survey_renders_each_spot_and_ranks_gaps(settings: Settings, tmp_path:
         platform.runs.stop(run_id)
     assert summary["compared"] == 2 and all(Path(r["render"]).is_file() for r in summary["results"])
     assert summary["ranking"][0]["spots_missing"] == 2 and summary["map_wide"]
+
+
+@pytest.mark.godot
+def test_real_controls_go_through_the_bindings(settings: Settings) -> None:
+    import math
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True, spot="0,0.05,-4.5,0")["run_id"]
+    try:
+        bound = platform.runs.request(run_id, {"op": "bindings"})
+        # The reference project binds every action to a pad; look is pad-only because the mouse looks directly.
+        assert bound["no_controller"] == []
+        assert bound["no_keyboard_or_mouse"] == ["look_down", "look_left", "look_right", "look_up"]
+        assert {"device": "pad_button", "button": "a"} in bound["actions"]["jump"]
+
+        def moved(control: dict[str, object]) -> tuple[list[str], float]:
+            platform.runs.request(run_id, {"op": "place", "position": [0.0, 0.05, -4.5], "yaw_degrees": 0})
+            before = platform.runs.request(run_id, {"op": "state"})["player"]["position"]
+            pressed = platform.runs.request(run_id, {"op": "device", "seconds": 0.5, **control})
+            after = platform.runs.request(run_id, {"op": "state"})["player"]["position"]
+            return pressed["actions"], math.dist(before[::2], after[::2])
+
+        actions, distance = moved({"device": "key", "key": "W"})
+        assert actions == ["move_forward"] and distance > 0.5
+        actions, distance = moved({"device": "pad_axis", "axis": "left_y", "value": -1.0})
+        assert actions == ["move_forward"] and distance > 0.5
+        actions, distance = moved({"device": "key", "key": "Q"})  # bound to nothing
+        assert actions == [] and distance < 0.01
+        light = platform.runs.request(run_id, {"op": "state"})["player"]["flashlight"]
+        pressed = platform.runs.request(run_id, {"op": "device", "device": "pad_button", "button": "y"})
+        assert pressed["actions"] == ["flashlight"]
+        assert platform.runs.request(run_id, {"op": "state"})["player"]["flashlight"] is not light
+        with pytest.raises(AaaError) as error:
+            platform.runs.request(run_id, {"op": "device", "device": "pad_button", "button": "turbo"})
+        assert error.value.code == "unknown_control"
+    finally:
+        platform.runs.stop(run_id)

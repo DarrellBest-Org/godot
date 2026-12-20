@@ -378,20 +378,29 @@ class Godot:
         if spot is not None:
             args.append(spot_arg(spot))
         args += overrides or []
-        movie = recording.movie_args(artifacts / "movie", record_fps) if record_fps is not None else []
+        movie_folder = artifacts / "movie"
+        movie = recording.movie_args(movie_folder, record_fps) if record_fps is not None else []
         command = [*self._game_command(resolution, headless, scene), *movie, "--", *args]
-        result = process.run(
-            command,
-            timeout=timeout,
-            log=artifacts / "godot.log",
-            ready_marker="HARNESS READY",
-            ready_timeout=ready_timeout,
-        )
-        if result.ready_seconds is not None:
-            self.ready_clock.record(kind, result.ready_seconds)
-        report = self._result(artifacts, result)
+        try:
+            result = process.run(
+                command,
+                timeout=timeout,
+                log=artifacts / "godot.log",
+                ready_marker="HARNESS READY",
+                ready_timeout=ready_timeout,
+            )
+            if result.ready_seconds is not None:
+                self.ready_clock.record(kind, result.ready_seconds)
+            report = self._result(artifacts, result)
+        except AaaError as error:  # stopped, never ready or crashed: keep what was recorded with the error
+            if record_fps is not None:
+                error.details["recording"] = recording.finish(
+                    movie_folder, record_fps, keep_frames=True, complete=False
+                )
+            raise
         if record_fps is not None:
-            report["recording"] = recording.finish(artifacts / "movie", record_fps, keep_frames=keep_frames)
+            complete = report.get("status") == "pass" and report["exit_code"] == 0
+            report["recording"] = recording.finish(movie_folder, record_fps, keep_frames=keep_frames, complete=complete)
         return report
 
     def _game_command(self, resolution: tuple[int, int], headless: bool, scene: str | None = None) -> list[str]:
@@ -439,7 +448,7 @@ def request_timeout(payload: dict[str, Any]) -> float:
     duration = float(seconds) if isinstance(seconds, int | float) else 0.0
     if op == "route":
         return 1800.0  # the runner gives each checkpoint up to 25 s of game time; slow machines run slower
-    if op in ("perf", "input"):
+    if op in ("perf", "input", "device"):
         return duration + 120.0
     if op in ("reset", "capture", "capture_at", "report"):
         return 300.0

@@ -28,7 +28,7 @@ T = TypeVar("T")
 INSTRUCTIONS = """Tools for building and testing a Godot game with the AAA platform.
 Typical loop: doctor -> kit_export / import_assets -> build_scene or scene_edit -> playtest (shots, route,
 perf, smoke) -> look at the shots with view_image -> change materials, lights or scenes -> playtest again.
-For hands-on work start a live run (run_start), then run_capture / run_input / run_look / run_place /
+For hands-on work start a live run (run_start), then run_capture / run_input / run_device_input / run_look / run_place /
 run_set / run_state, and run_stop when done. Cloud and software-rendered frame times are not real
 performance numbers; read result.run.hardware.gpu_is_software before trusting perf."""
 
@@ -341,6 +341,32 @@ async def run_input(run_id: str, action: str, seconds: float = 0.1) -> dict[str,
         lambda: platform().runs.request(run_id, {"op": "input", "action": action, "seconds": seconds}),
         _run_lock(run_id),
     )
+
+
+@server.tool()
+async def run_device_input(
+    run_id: str,
+    device: str,
+    key: str | None = None,
+    button: str | int | None = None,
+    axis: str | int | None = None,
+    value: float = 1.0,
+    seconds: float = 0.1,
+) -> dict[str, Any]:
+    """Presses a real control through the game's bindings, then releases it: device "key" (key "W", "Space",
+    "Shift"), "pad_button" (button "a", "start", "dpad_up", ... or an index), "pad_axis" (axis "left_y",
+    "right_x", "trigger_left", ... with value -1..1) or "mouse_button" (button 1 left, 2 right). Returns the
+    actions the control triggered: an empty list means nothing is bound to it."""
+    request: dict[str, Any] = {"op": "device", "device": device, "value": value, "seconds": seconds}
+    request.update({k: v for k, v in (("key", key), ("button", button), ("axis", axis)) if v is not None})
+    return await _call(lambda: platform().runs.request(run_id, request), _run_lock(run_id))
+
+
+@server.tool()
+async def run_bindings(run_id: str) -> dict[str, Any]:
+    """Every gameplay action with its bindings, plus the actions with no keyboard/mouse binding and with no
+    controller binding (what a Steam Deck or console port needs covered)."""
+    return await _call(lambda: platform().runs.request(run_id, {"op": "bindings"}), _run_lock(run_id))
 
 
 @server.tool()

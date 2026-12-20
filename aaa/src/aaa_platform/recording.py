@@ -43,9 +43,11 @@ def ffmpeg() -> str | None:
     return os.environ.get("AAA_FFMPEG") or shutil.which("ffmpeg")
 
 
-def finish(folder: Path, fps: int, *, keep_frames: bool = False) -> dict[str, Any]:
+def finish(folder: Path, fps: int, *, keep_frames: bool = False, complete: bool = True) -> dict[str, Any]:
     """Turns a Movie Maker folder into ``clip.mp4`` (with the game's audio) and ``sheet.png`` beside it.
-    Frames are deleted afterwards unless ``keep_frames``, or unless no clip could be made."""
+    Frames are deleted afterwards unless ``keep_frames``, or unless no clip could be made. ``complete`` False
+    (the run failed, crashed or was stopped) marks the recording ``partial``. Never raises: a recording is
+    evidence about a run and must not hide the run's own result."""
     frames = frames_in(folder)
     report: dict[str, Any] = {
         "fps": fps,
@@ -54,11 +56,15 @@ def finish(folder: Path, fps: int, *, keep_frames: bool = False) -> dict[str, An
         "clip": None,
         "sheet": None,
         "frames_folder": None,
+        "partial": not complete,
     }
     if not frames:
         report["reason"] = "Movie Maker wrote no frames"
         return report
-    report["sheet"] = str(contact_sheet(frames, fps, folder.parent / "sheet.png"))
+    try:
+        report["sheet"] = str(contact_sheet(frames, fps, folder.parent / "sheet.png"))
+    except OSError as error:  # e.g. the last frame cut short when the game crashed
+        report["sheet_error"] = str(error)
     clip = folder.parent / "clip.mp4"
     encoded = encode(folder, fps, clip)
     if encoded is None:
@@ -86,7 +92,12 @@ def encode(folder: Path, fps: int, clip: Path) -> str | None:
     # Even dimensions and yuv420p: what every player and browser accepts.
     command += ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
     command += ["-pix_fmt", "yuv420p", "-movflags", "+faststart", str(clip)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
+    except subprocess.TimeoutExpired:
+        return "ffmpeg took over 30 minutes and was stopped; the frames are kept"
+    except OSError as error:  # AAA_FFMPEG names something that is not there or cannot run
+        return f"cannot run ffmpeg ({tool}): {error}; the frames are kept"
     if result.returncode != 0 or not clip.is_file():
         return f"ffmpeg failed: {result.stderr.strip()[-500:]}"
     return None

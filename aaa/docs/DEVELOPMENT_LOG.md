@@ -152,3 +152,12 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - Movie Maker ignored `--resolution 640x360` and recorded at 1280x720 (the project's window size).
 - Tests: `tests/test_recording.py` (8: clip frame count and even-size padding via ffprobe, sheet size, no-ffmpeg
   fallback, refusals before launch, and a real 2 s recorded run).
+
+### Device input and binding coverage (2026-12-20)
+- Harness `device_input` / `bindings`, control ops `device` and `bindings`, MCP `run_device_input` and
+  `run_bindings`. `input` presses actions directly; `device` sends the InputEvent a keyboard, pad or mouse sends,
+  so a broken or missing binding shows (the result lists the actions the event triggered).
+- First version matched actions with `InputMap.event_is_action`, which ignores a stick's direction: left stick
+  up matched move_forward and move_back. `event.is_action_pressed(action)` checks the direction.
+- Recording review fixes: a truncated frame no longer loses the report (sheet_error), a missing, failing or
+  hung ffmpeg keeps the frames with a reason, and a failed, crashed or timed-out run marks the recording partial.

@@ -48,8 +48,9 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
   wire it into `compare.py` with pinned weights (P1).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
-- **OS-level input and controllers**: tests drive engine input actions. Add an OS input adapter and pad
-  tests (P1).
+- **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
+  real key, pad button, stick and mouse events through the project's bindings and report binding coverage.
+  Still engine-level (Input.parse_input_event); a true OS adapter (uinput, a virtual pad) is open (P1).
 - **Screen recording of motion**: done 2026-12-20 for scripted runs (`playtest --record FPS`: Movie Maker,
   mp4 with audio, contact sheet). Follow-up: record a span of a live run (start and stop requests) (P1).
 - **Camera search for an unknown reference pose**: only manual camera matching plus shift alignment (P1).
