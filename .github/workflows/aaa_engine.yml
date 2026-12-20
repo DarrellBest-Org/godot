@@ -1,0 +1,165 @@
+# The AAA platform's engine builds: the .NET editor and export templates for Linux, Windows and macOS from an
+# upstream engine ref (the 4.7.2-stable release CONA ships on, until a tested move). The steps live in
+# aaa/engine/build.sh so a machine without Actions builds the same way.
+#
+# Run by hand (workflow_dispatch, any engine ref), or push a tag aaa-engine-<engine ref>-<n>, e.g.
+# aaa-engine-4.7.2-stable-1, which builds that ref and publishes the packages as a GitHub release.
+# Actions are pinned to commit SHAs (the tag each one was taken from is in the comment).
+name: AAA engine builds
+on:
+  workflow_dispatch:
+    inputs:
+      engine-ref:
+        description: Upstream engine tag or commit to build
+        default: 4.7.2-stable
+        required: true
+      templates:
+        description: Build export templates too
+        type: boolean
+        default: true
+  push:
+    tags: ["aaa-engine-*"]
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+permissions:
+  contents: read
+
+jobs:
+  ref:
+    name: Engine ref
+    runs-on: ubuntu-latest
+    outputs:
+      engine-ref: ${{ steps.pick.outputs.engine-ref }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.engine-ref }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            ref="$INPUT_REF"
+          else
+            # aaa-engine-4.7.2-stable-1 -> 4.7.2-stable
+            ref="${TAG#aaa-engine-}"
+            ref="${ref%-*}"
+          fi
+          if ! printf '%s' "$ref" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "::error::Not an engine ref: $ref"; exit 1
+          fi
+          echo "engine-ref=$ref" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.platform }}
+    needs: ref
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linuxbsd
+            runner: ubuntu-22.04  # one LTS back, so the binaries run on older distributions
+          - platform: windows
+            runner: windows-latest
+          - platform: macos
+            runner: macos-latest
+    steps:
+      - name: Checkout the platform scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: platform
+          sparse-checkout: aaa/engine
+          persist-credentials: false
+
+      - name: Checkout the engine (upstream godotengine/godot)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: godotengine/godot
+          ref: ${{ needs.ref.outputs.engine-ref }}
+          path: engine
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build tools
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python -m pip install scons
+          if [ "$PLATFORM" = linuxbsd ]; then sudo apt-get update && sudo apt-get install -y libwayland-bin; fi
+          if [ "$PLATFORM" = macos ]; then brew install jq || true; fi
+
+      - name: Build
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EDITOR_ONLY: ${{ github.event_name == 'workflow_dispatch' && !inputs.templates }}
+        run: |
+          extra=()
+          if [ "$EDITOR_ONLY" = true ]; then extra+=(--editor-only); fi
+          bash platform/aaa/engine/build.sh engine "$PLATFORM" out "${extra[@]}"
+
+      - name: Package
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          cd out
+          for folder in godot-*/; do  # only the engine packages, never build helpers
+            if [ "$PLATFORM" = windows ]; then 7z a -tzip "${folder%/}.zip" "$folder" >/dev/null; else zip -qry "${folder%/}.zip" "$folder"; fi
+          done
+          if command -v sha256sum >/dev/null; then sha256sum *.zip; else shasum -a 256 *.zip; fi > "SHA256SUMS-$PLATFORM.txt"
+          ls -la
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: godot-dotnet-${{ matrix.platform }}
+          path: |
+            out/*.zip
+            out/SHA256SUMS-*.txt
+          retention-days: 2
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/aaa-engine-')
+    needs: [ref, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ENGINE_REF: ${{ needs.ref.outputs.engine-ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" dist/* --repo "$REPOSITORY" --prerelease \
+            --title "Godot .NET editor $ENGINE_REF ($TAG)" \
+            --notes "Godot $ENGINE_REF (upstream godotengine/godot) with .NET, built by aaa/engine/build.sh. Unsigned: on macOS run xattr -cr on the unzipped folder before starting the editor."
+      - name: Remove older engine builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          # Keep only the newest build: every other aaa-engine-* release and its tag goes.
+          gh release list --repo "$REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' |
+            { grep '^aaa-engine-' | grep -vxF "$TAG" || true; } |
+            while read -r old; do
+              gh release delete "$old" --repo "$REPOSITORY" --yes --cleanup-tag
+            done

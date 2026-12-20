@@ -1,0 +1,721 @@
+"""Godot operations: import, scene build and edit, lightmap bake, and test runs. Every one returns a dict
+that the CLI prints as JSON and the MCP server returns as-is, and raises AaaError on failure."""
+
+from __future__ import annotations
+
+import contextlib
+import itertools
+import json
+import math
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from aaa_platform import assets, process, recording
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+
+DEFAULT_RESOLUTION = (1280, 720)
+CONTROL_TOKEN_VARIABLE = "AAA_CONTROL_TOKEN"
+IMPORT_STAMP = Path(".godot") / "aaa_import.stamp"
+# Files Godot imports: a newer one than the stamp means the import is stale.
+SOURCE_ASSETS = frozenset(
+    {
+        ".glb",
+        ".gltf",
+        ".blend",
+        ".fbx",
+        ".obj",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".exr",
+        ".hdr",
+        ".svg",
+        ".tga",
+        ".wav",
+        ".ogg",
+        ".mp3",
+        ".ttf",
+        ".otf",
+    }
+)
+BAKE_QUALITIES = ("low", "medium", "high", "ultra")
+TOOL_SCRIPTS = Path(__file__).resolve().parent / "gdscripts"
+HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
+SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
+# Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
+# fresh-clone import in about ten on 2026-12-20 ("/root: The caller thread can't call the function
+# `propagate_notification()` on this node"); the same import passed on each retry. Reported, not failed.
+IMPORT_ENGINE_BUGS = ("can't call the function `propagate_notification()`",)
+# Lines Godot prints on every machine without sound or with leak checks: not the project's fault.
+BENIGN = ("audio_driver_alsa", "All audio drivers failed", "ALSA lib", "RIDs of type", "resources still in use")
+
+
+def new_run_id(kind: str) -> str:
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}-{uuid.uuid4().hex[:6]}"
+
+
+def git_revision(path: Path) -> str:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "--short=12", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        dirty = subprocess.run(
+            ["git", "-C", str(path), "status", "--porcelain", "--", "."],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    revision = out.stdout.strip() or "unknown"
+    return revision + ("-dirty" if dirty.stdout.strip() else "")
+
+
+class ReadyClock:
+    """How long the game took to get ready on this machine, so the readiness watchdog can be short once that is
+    known: 5x the slowest of the last runs plus 30 s, 60 to 240 s. Timed apart per project, scene, quality and
+    headless or rendered (a quick slice must not shorten the window for a heavy city). The first run of each,
+    and any run right after an import (shaders and caches rebuild), gets the full 240 s. Kept in the artifacts
+    directory."""
+
+    @staticmethod
+    def key(project: Path, scene: str | None, quality: str, headless: bool) -> str:
+        return "|".join((str(project), scene or "main", quality, "headless" if headless else "rendered"))
+
+    FIRST = 240.0
+    FLOOR = 60.0
+    KEEP = 5
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+
+    def _load(self) -> dict[str, list[float]]:
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def timeout(self, kind: str, imported: bool) -> float:
+        history = [] if imported else self._load().get(kind, [])
+        if not history:
+            return self.FIRST
+        return min(self.FIRST, max(self.FLOOR, 5 * max(history) + 30))
+
+    def record(self, kind: str, seconds: float) -> None:
+        with self._lock:
+            data = self._load()
+            data[kind] = [*data.get(kind, []), round(seconds, 2)][-self.KEEP :]
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(data))
+
+
+def spot_arg(spot: str) -> str:
+    """The --aaa-spot argument for a spot "x,y,z,yaw[,pitch]" (meters, degrees), checked before Godot starts."""
+    parts = [part.strip() for part in spot.split(",")]
+    try:
+        values = [float(part) for part in parts]
+    except ValueError:
+        values = []
+    if len(parts) not in (4, 5) or len(values) != len(parts) or not all(math.isfinite(v) for v in values):
+        raise AaaError("bad_spot", f"A spot is x,y,z,yaw[,pitch] in meters and degrees, not {spot!r}.")
+    return "--aaa-spot=" + ",".join(parts)
+
+
+def engine_errors(output: str) -> list[str]:
+    """Error lines from a Godot log that are about the project, not the machine."""
+    lines = output.splitlines()
+    found = []
+    for index, line in enumerate(lines):
+        if SCRIPT_ERROR.match(line):
+            context = " ".join(lines[index : index + 2])
+            if not any(benign in context for benign in BENIGN):
+                found.append(line.strip())
+    return found
+
+
+def project_files(project: Path) -> Iterator[Path]:
+    """Every file Godot sees in a project: hidden folders (.godot, .git) and folders with a .gdignore are
+    skipped, as Godot skips them; in big projects (CONA's sim and tests) those hold most of the files."""
+    for folder, subfolders, files in os.walk(project):
+        here = Path(folder)
+        subfolders[:] = sorted(n for n in subfolders if not n.startswith(".") and not (here / n / ".gdignore").exists())
+        for name in sorted(files):
+            yield here / name
+
+
+class Godot:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.ready_clock = ReadyClock(settings.artifacts / "ready_times.json")
+
+    # --- editor-side work (headless) ------------------------------------------------------------------
+
+    def version(self) -> str:
+        result = process.run([str(self.settings.require_godot()), "--version"], timeout=30)
+        return result.output.strip().splitlines()[-1] if result.output.strip() else "unknown"
+
+    def import_assets(self, timeout: float = 900) -> dict[str, Any]:
+        """Imports new and changed assets. Fails if Godot reported errors while importing."""
+        project = self.settings.require_project()
+        log = self.settings.artifacts / "logs" / f"{new_run_id('import')}.log"
+        result = process.run(
+            [str(self.settings.require_godot()), "--headless", "--path", str(project), "--import"],
+            timeout=timeout,
+            log=log,
+        )
+        errors = engine_errors(result.output)
+        # A main scene that does not exist yet is fine at import time: build-scene makes it.
+        errors = [e for e in errors if "Cannot open file" not in e and "Failed loading resource" not in e]
+        engine_bugs = [e for e in errors if any(bug in e for bug in IMPORT_ENGINE_BUGS)]
+        errors = [e for e in errors if e not in engine_bugs]
+        if result.returncode != 0 or errors:
+            raise AaaError("import_failed", "Godot reported errors while importing.", errors=errors[:20], log=str(log))
+        (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        report: dict[str, Any] = {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
+        if engine_bugs:
+            report["engine_warnings"] = engine_bugs[:20]
+        return report
+
+    def needs_import(self) -> bool:
+        """True on a fresh clone, or when a source asset changed since the last import through this tool."""
+        stamp = self.settings.require_project() / IMPORT_STAMP
+        if not stamp.is_file():
+            return True
+        imported_at = stamp.stat().st_mtime
+        return any(
+            path.suffix.lower() in SOURCE_ASSETS and path.stat().st_mtime > imported_at
+            for path in project_files(self.settings.require_project())
+        )
+
+    def ensure_imported(self) -> bool:
+        """Fetches the project's third-party assets if any are missing (aaa_assets.json), then imports when
+        needed, so a fresh clone runs instead of failing on missing files or imports. Returns whether it
+        imported."""
+        if assets.missing(self.settings.require_project()):
+            assets.AssetLibrary(self.settings).fetch()
+        if not self.needs_import():
+            return False
+        self.import_assets()
+        return True
+
+    def run_script(self, script: str, args: list[str] | None = None, timeout: float = 300) -> dict[str, Any]:
+        """Runs a project SceneTree script headless (res:// path), e.g. a scene build script."""
+        self.settings.inside_project(script)
+        self.ensure_imported()
+        log = self.settings.artifacts / "logs" / f"{new_run_id('script')}.log"
+        command = [
+            str(self.settings.require_godot()),
+            "--headless",
+            "--path",
+            str(self.settings.require_project()),
+            "--script",
+            script,
+        ]
+        if args:
+            command += ["--", *args]
+        result = process.run(command, timeout=timeout, log=log)
+        errors = engine_errors(result.output)
+        if result.returncode != 0 or errors:
+            raise AaaError(
+                "script_failed",
+                f"{script} failed (exit {result.returncode}).",
+                errors=errors[:20],
+                tail=process.tail(result.output),
+                log=str(log),
+            )
+        return {"ok": True, "script": script, "lines": result.lines_with(*HARNESS_LINES), "log": str(log)}
+
+    def run_tool(self, name: str, args: list[str] | None = None, timeout: float = 600) -> dict[str, Any]:
+        """Runs one of the platform's own SceneTree scripts (``aaa_platform/gdscripts/<name>.gd``) on the project.
+        They ship with the platform, not the game, so they work on any project. Engine errors are returned, not
+        raised: a checker's job is to look at broken things."""
+        script = TOOL_SCRIPTS / f"{name}.gd"
+        if not script.is_file():
+            raise AaaError("unknown_tool", f"No platform script named {name!r}.")
+        self.ensure_imported()
+        log = self.settings.artifacts / "logs" / f"{new_run_id(name)}.log"
+        command = [
+            str(self.settings.require_godot()),
+            "--headless",
+            "--path",
+            str(self.settings.require_project()),
+            "--script",
+            str(script),
+        ]
+        if args:
+            command += ["--", *args]
+        result = process.run(command, timeout=timeout, log=log)
+        if result.returncode != 0:
+            raise AaaError(
+                "script_failed",
+                f"The platform's {name} script failed (exit {result.returncode}).",
+                tail=process.tail(result.output),
+                log=str(log),
+            )
+        return {"lines": result.lines_with(*HARNESS_LINES), "errors": engine_errors(result.output), "log": str(log)}
+
+    def edit_scene(
+        self,
+        scene: str,
+        ops: list[dict[str, Any]],
+        save: bool,
+        *,
+        create: bool = False,
+        root_type: str = "Node3D",
+        save_as: str | None = None,
+        timeout: float = 120,
+    ) -> dict[str, Any]:
+        """Applies scene ops through addons/aaa_bridge/scene_tool.gd: all succeed and save, or nothing saves."""
+        self.settings.inside_project(scene)
+        if save_as is not None:
+            self.settings.inside_project(save_as)
+        self.ensure_imported()
+        request: dict[str, Any] = {"scene": scene, "ops": ops, "save": save, "create": create, "root_type": root_type}
+        if save_as is not None:
+            request["save_as"] = save_as
+        with tempfile.TemporaryDirectory(prefix="aaa-scene-") as scratch:
+            request_path = Path(scratch) / "request.json"
+            response_path = Path(scratch) / "response.json"
+            request_path.write_text(json.dumps(request))
+            result = process.run(
+                [
+                    str(self.settings.require_godot()),
+                    "--headless",
+                    "--path",
+                    str(self.settings.require_project()),
+                    "--script",
+                    "res://addons/aaa_bridge/scene_tool.gd",
+                    "--",
+                    f"--request={request_path}",
+                    f"--response={response_path}",
+                ],
+                timeout=timeout,
+            )
+            if not response_path.is_file():
+                raise AaaError(
+                    "scene_tool_failed", "The scene tool wrote no response.", tail=process.tail(result.output)
+                )
+            response: dict[str, Any] = json.loads(response_path.read_text())
+        if not response.get("ok"):
+            error = response.get("error", {})
+            raise AaaError(
+                error.get("code", "scene_edit_failed"),
+                error.get("message", "scene edit failed"),
+                op_index=error.get("op_index"),
+            )
+        return response
+
+    def bake(
+        self, scene: str, *, quality: str | None = None, texel_scale: float | None = None, timeout: float = 3600
+    ) -> dict[str, Any]:
+        """Bakes the scene's LightmapGI through the editor (addons/aaa_bake). Needs a RenderingDevice.
+
+        ``quality`` (low, medium, high, ultra) and ``texel_scale`` override the node's own settings for this
+        bake only: a quick preview on a slow machine, the real bake on the target hardware.
+        """
+        self.settings.inside_project(scene)
+        if quality is not None and quality not in BAKE_QUALITIES:
+            raise AaaError("bad_quality", f"Bake quality must be one of {', '.join(BAKE_QUALITIES)}.")
+        if texel_scale is not None and texel_scale <= 0:
+            raise AaaError("bad_texel_scale", "texel_scale must be above 0.")
+        log = self.settings.artifacts / "logs" / f"{new_run_id('bake')}.log"
+        command = [
+            *process.display_prefix(self.settings.display),
+            str(self.settings.require_godot()),
+            "--editor",
+            "--path",
+            str(self.settings.require_project()),
+            "--audio-driver",
+            "Dummy",
+            "--",
+            f"--aaa-bake={scene}",
+        ]
+        if quality is not None:
+            command.append(f"--aaa-bake-quality={quality}")
+        if texel_scale is not None:
+            command.append(f"--aaa-bake-texel-scale={texel_scale}")
+        result = process.run(command, timeout=timeout, log=log)
+        verdict = result.lines_with("BAKE ")
+        if result.returncode != 0 or not any(line.startswith("BAKE OK") for line in verdict):
+            raise AaaError(
+                "bake_failed",
+                verdict[-1] if verdict else "The editor exited without a bake verdict.",
+                log=str(log),
+                tail=process.tail(result.output),
+            )
+        return {"ok": True, "scene": scene, "lines": verdict, "seconds": round(result.seconds, 1), "log": str(log)}
+
+    # --- game runs ----------------------------------------------------------------------------------------
+
+    def playtest(
+        self,
+        *,
+        shots: bool = True,
+        route: str | None = "",
+        perf_seconds: float | None = None,
+        smoke_seconds: float | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        overrides: list[str] | None = None,
+        headless: bool = False,
+        scene: str | None = None,
+        spot: str | None = None,
+        run_id: str | None = None,
+        timeout: float = 900,
+        ready_timeout: float | None = None,
+        record_fps: int | None = None,
+        keep_frames: bool = False,
+    ) -> dict[str, Any]:
+        """One scripted run of the main scene: the harness steps asked for, then the result as a dict.
+
+        ``route`` None skips the route, "" walks the first route. ``overrides`` are --aaa-set /
+        --aaa-set-shader values (see harness.gd). ``headless`` runs without rendering: logic only, and any
+        visual step reports "blocked", never a pass. ``scene`` runs that res:// scene instead of the main one.
+        ``spot`` ("x,y,z,yaw[,pitch]", as a bug report gives it) puts the player there before the steps run.
+        ``record_fps`` records the whole run with Movie Maker at that fixed rate: ``recording`` in the result
+        has the clip (mp4 with the game's audio) and a contact sheet; frames are kept with ``keep_frames``.
+        A recording steps the game by exact frame times, so it cannot be combined with perf.
+        """
+        if record_fps is not None:
+            recording.check_fps(record_fps)
+            if headless:
+                raise AaaError("bad_args", "A recording needs rendering: run without headless.")
+            if perf_seconds is not None:
+                raise AaaError("bad_args", "Perf and recording exclude each other: Movie Maker fixes frame times.")
+        imported = self.ensure_imported()
+        kind = ReadyClock.key(self.settings.project, scene, quality, headless)
+        if ready_timeout is None:
+            ready_timeout = self.ready_clock.timeout(kind, imported)
+        run_id = run_id or new_run_id("playtest")
+        artifacts = self.settings.artifacts / "runs" / run_id
+        artifacts.mkdir(parents=True, exist_ok=True)
+        args = [
+            f"--aaa-artifacts={artifacts}",
+            f"--aaa-run-id={run_id}",
+            f"--aaa-revision={git_revision(self.settings.project)}",
+            f"--aaa-quality={quality}",
+        ]
+        if shots:
+            args.append("--aaa-shots")
+        if route is not None:
+            args.append(f"--aaa-route={route}" if route else "--aaa-route")
+        if perf_seconds is not None:
+            args.append(f"--aaa-perf={perf_seconds}")
+        if smoke_seconds is not None:
+            args.append(f"--aaa-smoke={smoke_seconds}")
+        if spot is not None:
+            args.append(spot_arg(spot))
+        args += overrides or []
+        movie_folder = artifacts / "movie"
+        movie = recording.movie_args(movie_folder, record_fps) if record_fps is not None else []
+        command = [*self._game_command(resolution, headless, scene), *movie, "--", *args]
+        try:
+            result = process.run(
+                command,
+                timeout=timeout,
+                log=artifacts / "godot.log",
+                ready_marker="HARNESS READY",
+                ready_timeout=ready_timeout,
+            )
+            if result.ready_seconds is not None:
+                self.ready_clock.record(kind, result.ready_seconds)
+            report = self._result(artifacts, result)
+        except AaaError as error:  # stopped, never ready or crashed: keep what was recorded with the error
+            if record_fps is not None:
+                error.details["recording"] = recording.finish(
+                    movie_folder, record_fps, keep_frames=True, complete=False
+                )
+            raise
+        if record_fps is not None:
+            complete = report.get("status") == "pass" and report["exit_code"] == 0
+            report["recording"] = recording.finish(movie_folder, record_fps, keep_frames=keep_frames, complete=complete)
+        return report
+
+    def _game_command(self, resolution: tuple[int, int], headless: bool, scene: str | None = None) -> list[str]:
+        godot = str(self.settings.require_godot())
+        project = str(self.settings.require_project())
+        if scene is not None and not self.settings.inside_project(scene).is_file():
+            raise AaaError("no_scene", f"No scene at {scene}.")
+        tail = [scene] if scene else []
+        if headless:
+            return [godot, "--headless", "--path", project, "--audio-driver", "Dummy", *tail]
+        width, height = resolution
+        return [
+            *process.display_prefix(self.settings.display, (width, height)),
+            godot,
+            "--path",
+            project,
+            "--resolution",
+            f"{width}x{height}",
+            "--audio-driver",
+            "Dummy",
+            *tail,
+        ]
+
+    def _result(self, artifacts: Path, result: process.Completed) -> dict[str, Any]:
+        result_file = artifacts / "result.json"
+        if not result_file.is_file():
+            raise AaaError(
+                "launch_failed",
+                "The game exited without a harness result (crash, or the harness autoload is missing).",
+                exit_code=result.returncode,
+                log=str(artifacts / "godot.log"),
+                tail=process.tail(result.output),
+            )
+        report: dict[str, Any] = json.loads(result_file.read_text())
+        report["exit_code"] = result.returncode
+        report["lines"] = result.lines_with(*HARNESS_LINES)
+        report["artifacts"] = str(artifacts)
+        return report
+
+
+def request_timeout(payload: dict[str, Any]) -> float:
+    """How long a control request may take: its own duration plus a margin for slow renderers."""
+    op = payload.get("op")
+    seconds = payload.get("seconds", 0)
+    duration = float(seconds) if isinstance(seconds, int | float) else 0.0
+    if op == "route":
+        return 1800.0  # the runner gives each checkpoint up to 25 s of game time; slow machines run slower
+    if op in ("perf", "input", "device"):
+        return duration + 120.0
+    if op in ("reset", "capture", "capture_at", "report"):
+        return 300.0
+    return 120.0
+
+
+@dataclass
+class LiveRun:
+    """A game left running with its control port open, driven one request at a time."""
+
+    run_id: str
+    port: int
+    artifacts: Path
+    popen: subprocess.Popen[str]
+    token: str = ""
+    started: float = field(default_factory=time.monotonic)
+    _ids: Iterator[int] = field(default_factory=lambda: itertools.count(1))
+
+    @property
+    def alive(self) -> bool:
+        return self.popen.poll() is None
+
+
+class RunManager:
+    """Owns live runs: start, request, stop. Every run it starts it also stops (on stop, or at exit)."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.godot = Godot(settings)
+        self.runs: dict[str, LiveRun] = {}
+        self._guard = threading.Lock()  # the MCP server calls in from worker threads
+
+    def start(
+        self,
+        *,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        headless: bool = False,
+        port: int | None = None,
+        ready_timeout: float | None = None,
+        overrides: list[str] | None = None,
+        scene: str | None = None,
+        spot: str | None = None,
+    ) -> dict[str, Any]:
+        """Starts the game with its control port open. The port listens on 127.0.0.1 and every request must
+        carry this run's token (passed to the game in the environment, never on the command line)."""
+        import secrets
+        import socket
+
+        imported = self.godot.ensure_imported()
+        kind = ReadyClock.key(self.settings.project, scene, quality, headless)
+        if ready_timeout is None:
+            ready_timeout = self.godot.ready_clock.timeout(kind, imported)
+        token = secrets.token_hex(16)
+
+        if port is None:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = int(probe.getsockname()[1])
+        run_id = new_run_id("live")
+        artifacts = self.settings.artifacts / "runs" / run_id
+        artifacts.mkdir(parents=True, exist_ok=True)
+        args = [
+            f"--aaa-artifacts={artifacts}",
+            f"--aaa-run-id={run_id}",
+            f"--aaa-revision={git_revision(self.settings.project)}",
+            f"--aaa-quality={quality}",
+            f"--aaa-control-port={port}",
+            *([spot_arg(spot)] if spot is not None else []),
+            *(overrides or []),
+        ]
+        command = [*self.godot._game_command(resolution, headless, scene), "--", *args]
+        with (artifacts / "godot.log").open("w") as log:  # the child keeps its own handle
+            popen = subprocess.Popen(
+                command,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env={**os.environ, CONTROL_TOKEN_VARIABLE: token},
+                **process.own_group(),
+            )
+        run = LiveRun(run_id, port, artifacts, popen, token)
+        with self._guard:
+            self.runs[run_id] = run
+        launched = time.monotonic()
+        deadline = launched + ready_timeout
+        while time.monotonic() < deadline:
+            if not run.alive:
+                with self._guard:
+                    self.runs.pop(run_id, None)
+                process.kill_group(popen)  # a display wrapper can outlive the game
+                raise AaaError(
+                    "launch_failed",
+                    "The game exited before it was ready.",
+                    exit_code=popen.returncode,
+                    log=str(artifacts / "godot.log"),
+                    tail=process.tail(self._log_text(run)),
+                )
+            if f"HARNESS CONTROL port={port}" in self._log_text(run):
+                self.godot.ready_clock.record(kind, time.monotonic() - launched)
+                try:
+                    status = self.request(run_id, {"op": "status"}, timeout=30)
+                except AaaError:
+                    self.stop(run_id)  # never leave a run the caller has no id for
+                    raise
+                return {"ok": True, "run_id": run_id, "port": port, "artifacts": str(artifacts), "status": status}
+            time.sleep(0.5)
+        self.stop(run_id)
+        raise AaaError(
+            "not_ready",
+            f"The game did not report ready within {ready_timeout:.0f} s; stopped it.",
+            log=str(artifacts / "godot.log"),
+        )
+
+    def request(self, run_id: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+        """Sends one control request and waits for its reply. ``timeout`` defaults to what the op can take."""
+        import socket
+
+        run = self._get(run_id)
+        if timeout is None:
+            timeout = request_timeout(payload)
+        payload = {**payload, "id": next(run._ids), "token": run.token}
+        try:
+            with socket.create_connection(("127.0.0.1", run.port), timeout=10) as connection:
+                connection.settimeout(timeout)
+                connection.sendall((json.dumps(payload) + "\n").encode())
+                buffer = b""
+                while b"\n" not in buffer:
+                    chunk = connection.recv(65536)
+                    if not chunk:
+                        break
+                    buffer += chunk
+        except TimeoutError:
+            raise AaaError("timeout", f"{payload['op']} got no answer within {timeout:.0f} s.", run_id=run_id) from None
+        except OSError as error:
+            raise AaaError(
+                "disconnected",
+                f"Cannot reach run {run_id} on port {run.port}: {error}. It may have crashed; see its log.",
+                run_id=run_id,
+                alive=run.alive,
+                log=str(run.artifacts / "godot.log"),
+            ) from None
+        if not buffer:
+            raise AaaError(
+                "disconnected",
+                f"Run {run_id} closed the connection without answering.",
+                run_id=run_id,
+                alive=run.alive,
+                log=str(run.artifacts / "godot.log"),
+            )
+        reply: dict[str, Any] = json.loads(buffer.decode().split("\n", 1)[0])
+        if reply.get("id") not in (payload["id"], None):
+            raise AaaError(
+                "stale_reply", f"Run {run_id} answered request {reply.get('id')}, not {payload['id']}.", run_id=run_id
+            )
+        if not reply.get("ok"):
+            failure = reply.get("error", {})
+            raise AaaError(
+                failure.get("code", "request_failed"), failure.get("message", "request failed"), run_id=run_id
+            )
+        result: dict[str, Any] = reply.get("result", {})
+        return result
+
+    def stop(self, run_id: str, timeout: float = 15) -> dict[str, Any]:
+        """Asks the game to quit (it writes result.json), then makes sure the whole process group is gone.
+        A game busy with another request cannot answer, so the ask is short and the group is killed after
+        ``timeout`` seconds at most."""
+        run = self._get(run_id)
+        result: dict[str, Any] | None = None
+        if run.alive:
+            with contextlib.suppress(AaaError):
+                self.request(run_id, {"op": "quit"}, timeout=5)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                run.popen.wait(timeout=timeout)
+        process.kill_group(run.popen)
+        with self._guard:
+            self.runs.pop(run_id, None)
+        result_file = run.artifacts / "result.json"
+        if result_file.is_file():
+            result = json.loads(result_file.read_text())
+        return {
+            "ok": True,
+            "run_id": run_id,
+            "exit_code": run.popen.returncode,
+            "processes_left": process.group_alive(run.popen),
+            "result": result,
+            "log": str(run.artifacts / "godot.log"),
+        }
+
+    def stop_all(self) -> None:
+        with self._guard:
+            run_ids = list(self.runs)
+        for run_id in run_ids:
+            with contextlib.suppress(AaaError):
+                self.stop(run_id)
+
+    def list(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "run_id": r.run_id,
+                "port": r.port,
+                "alive": r.alive,
+                "artifacts": str(r.artifacts),
+                "seconds": round(time.monotonic() - r.started, 1),
+            }
+            for r in self._snapshot()
+        ]
+
+    def _get(self, run_id: str) -> LiveRun:
+        with self._guard:
+            run = self.runs.get(run_id)
+            live = ", ".join(self.runs) or "none"
+        if run is None:
+            raise AaaError("no_run", f"No live run {run_id}. Live runs: {live}.")
+        return run
+
+    def _snapshot(self) -> tuple[LiveRun, ...]:
+        with self._guard:
+            return tuple(self.runs.values())
+
+    @staticmethod
+    def _log_text(run: LiveRun) -> str:
+        path = run.artifacts / "godot.log"
+        return path.read_text(errors="replace") if path.is_file() else ""

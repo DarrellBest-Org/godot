@@ -1,0 +1,88 @@
+"""Asset validation finds what is broken or over budget, on the reference project and on a broken one."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from aaa_platform import cli
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+GOOD_SCENE = '[gd_scene format=3]\n\n[node name="Root" type="Node3D"]\n'
+BROKEN_SCENE = """[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://textures/gone.png" id="1"]
+
+[node name="Root" type="Sprite3D"]
+texture = ExtResource("1")
+"""
+VRAM_IMPORT = """[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+
+[params]
+
+compress/mode=2
+"""
+
+
+def _broken_project(root: Path) -> Path:
+    project = root / "broken_game"
+    (project / "textures").mkdir(parents=True)
+    (project / "ignored").mkdir()
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="broken"\n')
+    (project / "good.tscn").write_text(GOOD_SCENE)
+    (project / "broken.tscn").write_text(BROKEN_SCENE)
+    (project / "typo.gd").write_text("extends Node\n\nfunc _ready() -> void\n\tpass\n")  # missing colon
+    Image.new("RGB", (4100, 8)).save(project / "textures" / "huge.png")
+    Image.new("RGB", (6, 6)).save(project / "textures" / "odd.png")
+    (project / "textures" / "odd.png.import").write_text(VRAM_IMPORT)
+    (project / "textures" / "deleted.png.import").write_text(VRAM_IMPORT)
+    # Folders Godot ignores are not validated either.
+    (project / "ignored" / ".gdignore").write_text("")
+    (project / "ignored" / "broken.tscn").write_text(BROKEN_SCENE)
+    return project
+
+
+@pytest.mark.godot
+def test_the_reference_project_validates_clean(settings: Settings) -> None:
+    result = Platform(settings).validate()
+    assert result["ok"], result["issues"]
+    assert result["issues"] == []
+    assert result["scanned"]["loaded_by_godot"] > 20, "scenes, resources and scripts are all loaded"
+
+
+@pytest.mark.godot
+def test_a_broken_project_reports_each_problem_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AAA_PROJECT", str(_broken_project(tmp_path)))
+    result = Platform(Settings.load()).validate()
+    found = {(issue["kind"], issue["path"]) for issue in result["issues"]}
+    assert found == {
+        ("missing_dependency", "res://broken.tscn"),
+        ("load_failed", "res://typo.gd"),
+        ("texture_too_large", "res://textures/huge.png"),
+        ("texture_not_block_aligned", "res://textures/odd.png"),
+        ("stale_import", "res://textures/deleted.png.import"),
+    }
+    assert not result["ok"] and result["errors"] == 3 and result["warnings"] == 2
+    assert [issue["severity"] for issue in result["issues"]][:3] == ["error"] * 3, "errors come first"
+
+    narrowed = Platform(Settings.load()).validate(under=["res://textures"], max_texture=8192)
+    assert {issue["kind"] for issue in narrowed["issues"]} == {"texture_not_block_aligned", "stale_import"}
+
+    assert cli.main(["validate"]) == 1, "errors fail the command"
+    assert cli.main(["validate", "res://textures", "--max-texture", "8192"]) == 0, "warnings alone pass"
+
+
+def test_validation_refuses_paths_outside_the_project(settings: Settings) -> None:
+    platform = Platform(settings)
+    for bad in (["/etc"], ["res://../.."], ["res://no_such_folder"]):
+        with pytest.raises(AaaError):
+            platform.validate(under=bad)
+    with pytest.raises(AaaError):
+        platform.validate(max_texture=0)

@@ -1,0 +1,228 @@
+# Development log
+
+## 2026-12-19 (second session)
+Picked up milestone 1 from the first session (stopped for a model switch). Cloud container, 4 CPUs, no GPU,
+llvmpipe Vulkan under xvfb.
+
+- Kit export made byte-identical (verified 3 runs, 26 modules). Kit re-exported, imported cleanly.
+- First route run failed at the doorway: a 0.3 m hole under the door (fixed with a threshold), then the runner
+  spinning at 3 fps (fixed: one turn per rendered frame). Route passes all 10 checkpoints in 36 s game time.
+- Six shots checked by eye: correct, no pause overlay. Plaster blotches read as camouflage at room scale (art
+  follow-up).
+- Preview bake: `--aaa-bake-quality=low --aaa-bake-texel-scale=0.25`, 870 s, 296 lightmapped meshes, one
+  1.1 MB EXR. Baked vs unbaked shots show warm bounce from the sun patches (view_2 SSIM 0.72 against unbaked).
+- Wrote `blender.py`, `compare.py`, `service.py`, `cli.py`, `mcp_server.py` (21 tools), and tests. Ruff, ruff
+  format and strict mypy clean.
+- Acceptance: a magenta tile material fails the pixel check while two clean runs match; a dead work lamp fails
+  the route at the breaker (state now reports lamps lit, not just the switch); a bad override, a missing scene,
+  a broken launch, a timeout and a killed game all return the right error codes and leave no processes.
+- MCP end to end (`tests/test_mcp_e2e.py`): doctor, Blender export, scene edit saved and reopened, live run
+  with capture, place, interact, pause, resume, reset, a seeded defect caught then a clean rerun, compare.
+  Found and fixed: the scene tool could not save into a new folder.
+- Full suite: 37 passed in 6 min; 40 after the review fixes.
+- Not done: Thor frame times and MEDIUM bake, a Codex session check, audio, reference-image review of the look.
+
+### Code review (same day)
+A review of the branch found ten issues, all fixed with tests where cheap:
+`res:///abs` paths escaped the project; Windows had no process-group stop (now `CREATE_NEW_PROCESS_GROUP` +
+`taskkill /T`); macOS defaulted to xvfb; a failed re-bake could report OK from the old lightmap (now only data
+written since the bake started counts, and a bake error dialog fails it); `create` with a bad root type hung the
+scene tool; JSON arrays set vectors to zero and live `set` cleared resources (one converter, `addons/aaa_core/
+values.gd`, now serves both); control requests had one 120 s timeout (now per op, and `run_request` takes
+`timeout_seconds`); a failed first status left a run alive; one global MCP lock let a bake block `run_stop`
+(now one lock for project writers and one per live run).
+
+### Independent quality check (same day): sent back, fixed
+A second reviewer found: a fresh clone hung for the whole run timeout (the harness used global class names
+that exist only after an import); tools could run Blender scripts and read or write files anywhere; `run_stop`
+could wait behind a 30-minute request; the e2e test's "fix" was only a rerun and it compared a shot with itself;
+`ruff check .` failed in `blender/pool_kit.py`; tiny images crashed the compare; the control port had no token.
+Fixed: preloaded scripts instead of class names, automatic import (stamped), a readiness watchdog; path scope and
+opt-in scripts; per-run token; stop without the run lock and with a 5 s quit ask; thread-safe run bookkeeping;
+the e2e test now breaks a scene file (sun and lamp off), catches both defects, edits the file back and passes
+against a separate baseline run, and a stdio test launches the real server. Kit exports unchanged by the lint
+fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
+
+### Milestone 2, cloud part: spots, reports, capture_at, seam test (2026-12-19)
+- `--aaa-spot=x,y,z,yaw[,pitch]` (CLI `--spot`, MCP `spot`) starts the player at a place; the `spot` op reads or
+  moves it. Python checks the spot before Godot starts (`bad_spot`, exit 2).
+- `report` writes reports/<name>/report.json (+ frame.png when rendered) with the note, spot, run, state, log and
+  `aaa playtest [--scene ...] --spot=...` to reopen the game there (--scene only for a scene other than the main one). The player settles under gravity between
+  requests, so a report's height can differ from the spot asked for by a few mm (the test allows 5 cm).
+- `capture_at` renders from any pose with a temporary copy of the game camera, then restores the camera.
+- Seam test (`aaa seams`, MCP `seam_test`): for each `aaa_seam` marker, frames 10 um before and after, facing
+  forward and back, compared by SSIM (pass >= 0.98). Pool entrance door: 0.9987 / 0.9986 at 320x180 and
+  640x360 on llvmpipe (the residue is TAA and fog jitter). The failure path is tested with a stub run whose
+  lamp pops past the threshold; no real seam exists in the pool to test against.
+
+### Milestone 2, cloud part: audio P0 (2026-12-19)
+- New addon `aaa_audio` (footsteps, zones, director) and a harness event log (`record_event`, `events` op,
+  events.json, MCP `run_events`).
+- Sounds: 26 footstep takes (shoe on concrete walk and run, two concrete landings, shallow water) from the
+  owner's footsteps-movement-sfx pack and two room-tone loops (hull_resonance_wind for the hall,
+  ventilation_shaft for the corridor) from deep-sea-horror-sfx, all CC0, sha256 checked against each pack's
+  MANIFEST.csv; 1.2 MB in `game/audio/`.
+- Pool route, headless: 82 tile steps and 9 water steps (only on the basin floor), steps 0.80 m apart on
+  straight walks, no take repeated twice in a row, zones Corridor then Hall. Pushing into a wall for 2 s gives
+  at most one step; a 3 m drop logs a landing at over 6 m/s.
+- First try left a 15 cm gap between the corridor and hall zones (the wall's thickness in the doorway): the
+  listener was briefly in no zone. The corridor box now reaches the wall's middle.
+- Not checked: how it sounds. The cloud has no audio device (dummy driver); listening is owed on Thor.
+
+### Milestone 2, cloud part: approved baselines (2026-12-19)
+- `aaa baseline check/approve/list` and MCP `baseline_*`, stored in `<project>/baselines/` (with `.gdignore`).
+- First version used the compare's verdict, which sent a frame with a big new bright patch to "review" (its
+  edges no longer matched). Baseline views have recorded camera poses, so the pose now decides "same view".
+- Pool at 320x180 on llvmpipe: the first check reports all six views new, approving that run makes the next
+  run pass. No baselines committed (llvmpipe frames are useless on Thor).
+
+### Head bob and engine builds (2026-12-19)
+- Head bob in the reference player from distance actually walked (lowest at each 0.8 m stride, matching the
+  footsteps; eased in over the first stride; settles to level when blocked or standing). `bob_enabled` turns it
+  off. Test: walking dips it within 3.5 cm, pushing into a wall settles it to 0.
+- `engine/build.sh` / `install.sh` and `.github/workflows/aaa_engine.yml`: the .NET editor and templates from a
+  pinned ref (4.7.2-stable) for Linux, Windows, macOS. The fork's Actions are off (no check runs on any commit),
+  so CI is untested until the owner enables them.
+- Cloud proof of `engine/build.sh` (Linux, editor only, no LTO, 4 cores): 2,905 compile units, about 35 min,
+  163 MB editor (production builds carry no symbols, so `strip` gains nothing). The editor reports
+  `4.7.2.stable.mono.custom_build.ed1daf0bf`; a C# test project builds (`--build-solutions`) and runs on it;
+  the platform's 64 tests pass with `AAA_GODOT` pointing at it (12.3 min). This run had no AccessKit SDK (the
+  script now installs it). Windows and macOS are untested until Actions runs.
+
+### PR 1 re-check follow-ups (2026-12-19)
+- Readiness watchdog adapts per machine (`ready_times.json` in artifacts, headless and rendered apart).
+- `needs_import()` prunes hidden and `.gdignore` folders (CONA keeps sim and tests under `.gdignore`).
+- Writes narrowed: never the platform's own code or docs; `AAA_WRITE_PATHS` widens.
+
+### Reality survey, platform side (2026-12-19)
+- `aaa survey` / MCP `survey` (`survey.py`): renders manifest spots with `capture_at`, compares with photos in
+  look mode, ranks metrics by how many spots miss them the same way (map-wide at half or more). Tested on stub
+  frames (a repeated gap is map-wide, a one-spot gap is not) and on two pool spots against gray stand-ins.
+  CONA still needs the spot picker (real coordinates to game cameras) and a licensed photo source.
+
+### Milestone 2 quality check sent back (2026-12-19), fixes
+- Engine CI checked out `4.7.2-stable` from the fork, which has no tags (my earlier `ls-remote` showed upstream's
+  tags, not the fork's). It now checks out godotengine/godot; a tag `aaa-engine-<ref>-<n>` picks the ref.
+- Templates went into `4.7.2-stable.mono`; the editor looks in `GODOT_VERSION_FULL_CONFIG` = `4.7.2.stable.mono`.
+  build.sh now takes the name from the editor's own `--version` (the cloud editor prints
+  `4.7.2.stable.mono.custom_build.ed1daf0bf`, which gives `4.7.2.stable.mono`). An export of the pool slice with
+  templates from a full cloud build is still running; its result gets its own entry.
+
+### Export proof of the template folder fix (2026-12-19)
+- Cloud build of 4.7.2-stable (ed1daf0bf0) with build.sh: editor, template_release and template_debug, packaged
+  with `templates/version.txt` = `4.7.2.stable.mono`. install.sh put them in
+  `editor_data/export_templates/4.7.2.stable.mono/`.
+- `godot --headless --export-release Linux` of the pool slice with a minimal temporary preset found the templates
+  and wrote `pool.x86_64` + `pool.pck`. The binary is byte-identical to the built `linux_release.x86_64`. It ran
+  headless and quit cleanly (exit 0; leak warnings only at exit).
+- Cloud gotcha: the session's environment resets kill background builds. Run SCons in foreground chunks of under
+  10 minutes; it resumes where it stopped.
+- Survey reference photos pass the read scope; the watchdog is timed per project, scene and quality; script
+  folders are never writable (the .blend source moved to `aaa/sources/`); baselines ignore driver versions in the
+  profile and report engine, driver or API changes; install.sh checks the new editor before swapping; the event
+  buffer drops in chunks; actions pinned to commits; tag and refs pass through env.
+
+### Packaged exports as an operation (2026-12-19)
+- `export.py` (`Exporter`): `aaa export` / MCP `export` and `export_templates`. Template lookup copies the
+  editor's rule (self-contained `._sc_` vs user data folder) and its folder name (`template_version`).
+- First try: smoking a release build through the harness timed out at 120 s. The harness ignores `--aaa-*` in
+  release builds (no test interface, by design), so the game idled. Release smokes now run `--quit-after`
+  and require a clean exit; debug smokes use the harness and need `SMOKE OK`.
+- Verified with the cloud-built 4.7.2 .NET editor: Linux release (plain) and debug (harness) exports of the pool
+  slice both pass. `tests/test_export.py` (13 tests; the 2 real exports skip without Linux templates installed;
+  run with `AAA_GODOT=~/tools/godot-aaa/godot`).
+
+### First three-platform engine run (2026-12-19, tag aaa-engine-4.7.2-stable-1, run 50551415887)
+- Windows failed at SCons start: the Direct3D 12 driver needs its SDK (`install_d3d12_sdk_windows.py`), which
+  build.sh never installed. macOS failed: "MoltenVK SDK installation directory not found". The 4.7.2 copy of
+  `install_vulkan_sdk_macos.sh` installs today's LunarG SDK without the MoltenVK component; upstream master
+  names the components. build.sh now installs D3D12 on Windows and ANGLE on both (optional, as upstream).
+- Review of that fix: the copied script fetched LunarG's "latest" SDK with no pin or checksum. Replaced by
+  `aaa/engine/install_moltenvk_macos.sh`: Homebrew's molten-vk 1.4.2 bottle (arm64_sonoma), sha256 pinned from
+  homebrew-core 40bab7895f, passed to SCons as `vulkan_sdk_path`. LunarG and the bottle host cannot be reached
+  from the cloud, so the hash comes from the formula, and the first macOS run is its proof. The bottle targets
+  macOS 14+. Needs a new tag (`-2`); the cloud cannot run Windows or macOS builds.
+- `aaa export` marks its temporary preset; a file with that mark, left by a killed export, is replaced.
+
+### Motion recordings (2026-12-20)
+- `recording.py` + `playtest(record_fps=...)` / `--record FPS`. Godot's Movie Maker renders every frame at a fixed
+  step, so motion is true to time on any machine. Tried first by hand: the pool route at 15 fps under xvfb on
+  llvmpipe wrote 545 frames (36.3 s) plus `frame.wav` in 4 min 49 s; ffmpeg made a 9.9 MB H.264 clip in 6 s.
+  The PNG frames took 353 MB, hence frames are deleted once the clip exists.
+- Movie Maker ignored `--resolution 640x360` and recorded at 1280x720 (the project's window size).
+- Tests: `tests/test_recording.py` (8: clip frame count and even-size padding via ffprobe, sheet size, no-ffmpeg
+  fallback, refusals before launch, and a real 2 s recorded run).
+
+### Device input and binding coverage (2026-12-20)
+- Harness `device_input` / `bindings`, control ops `device` and `bindings`, MCP `run_device_input` and
+  `run_bindings`. `input` presses actions directly; `device` sends the InputEvent a keyboard, pad or mouse sends,
+  so a broken or missing binding shows (the result lists the actions the event triggered).
+- First version matched actions with `InputMap.event_is_action`, which ignores a stick's direction: left stick
+  up matched move_forward and move_back. `event.is_action_pressed(action)` checks the direction.
+- Recording review fixes: a truncated frame no longer loses the report (sheet_error), a missing, failing or
+  hung ffmpeg keeps the frames with a reason, and a failed, crashed or timed-out run marks the recording partial.
+
+### Camera fitting (2026-12-20)
+- `posefit.py`, `Platform.fit_camera`, MCP `run_fit_camera`, CLI `aaa fit-camera`. Score: correlation of blurred
+  edge maps (radius 2 and 8 at 160 px wide).
+- First search (each parameter up and down, halve all steps when nothing helps) stalled on the pool: yaw and
+  field of view trade off, and it crept along that ridge until the budget ran out (yaw 33 for 30, fov 76.5 for
+  70, score 0.91). Hooke-Jeeves (repeat a successful move) reached yaw 30.5, pitch -5, fov 71 (score 0.99) in 60
+  renders.
+- Position free from a guess 1.1 m off: 0.92 at a wrong pose. Fitting the view first, then everything, gave
+  0.94 but still 0.9 m off. Kept the two stages; documented that position needs more than one photo.
+- A synthetic renderer (pans and zooms a low-passed noise panorama) tests the search in under a second. Sparse
+  dots failed as a test scene: no overlap once shifted, so the score had no slope.
+
+### Rubble generator (2026-12-20)
+- `addons/aaa_rubble/rubble_field.gd`: volume-filled elliptical heap, buried fragments dropped, MultiMesh per
+  cell, size class and one of three fragment meshes (two jittered slabs, a jittered icosahedron). Measured
+  headless: 1,000,000 requested on a 12 x 8 m, 2.5 m heap: 269,510 drawn (17,596 large, 68,109 medium,
+  183,805 small), 730,490 hidden, 175 MultiMeshes, 0.77 s to generate. Two piles in the pool (60,000 and
+  40,000 requested) under broken ceiling tiles; screenshots in the project files (pool-rubble*.png).
+- The harness merged each node's state with Dictionary.merge, so a second pile replaced the first. It now
+  merges one level deep.
+- First headless check printed nothing: `_ready` does not run for a node added in `_initialize`; the check
+  calls `generate()` itself.
+
+## 2026-12-20: rubble review follow-ups
+
+- Pile settings are guarded: size limits and exponent ranges in the inspector, clamped at build time, and an
+  exponent of -1 takes the log-uniform branch instead of dividing by zero.
+- Stats carry a `fingerprint` (a hash over every instance buffer); the seed test now compares every stat but
+  `seconds` between two builds of one seed. The 1M build time limit went from 20 s to 120 s for slow CI.
+- Measured (not guessed) where the suite's +3.5 min went: not the rubble tests (4 s together) but drawing the
+  piles in every rendered picture on llvmpipe. With AAA_RUBBLE_SCALE=0, the posefit test went 196 s to 124 s and the
+  broken-material acceptance test 146 s to 115 s; a plain shots playtest only 99 s to 91 s. Tests now set
+  AAA_RUBBLE_SCALE=0.1 (conftest), except the rubble test, which asks for full counts.
+
+## 2026-12-20: asset validation (`aaa validate`, MCP `validate_assets`)
+
+- Backlog "Editor tooling" P0 asset validation and P1 diagnostics for missing resources and oversize textures.
+- Godot half finds missing dependencies (uids resolved first, path hint second) and files that fail to load.
+  Found while building it: a GDScript with a parse error still loads as a Script; `can_instantiate()` is false
+  for it, and reparsing tells it apart from an abstract class. Reparsing a script in use (an autoload) fails with
+  "Cannot reload script while instances exist", so healthy scripts are never reparsed.
+- Python half reads image headers and `.import` files (texture budget, 4x4 alignment for VRAM compression, stale
+  imports); no engine needed, so it stays fast on CONA's tree.
+- The reference project validates clean (45 files loaded by Godot, 213 scanned). A generated broken project
+  reports each planted problem exactly once, and nothing from its `.gdignore` folder.
+
+## 2026-12-20: pool look against Afterlight, and going past it
+
+- Owner: the pool "looks terrible" next to OpenAI's Afterlight frames; then "good improvements but I want godot
+  engine to be more powerful than the reference images". Visual quality now leads over tooling.
+- Poly Haven CC0 scans fetched through `game/aaa_assets.json` (AssetLibrary, md5-checked, cached, gitignored).
+- The 400 m OutsideGround plane at y=-0.25 cut through the drained basin and hid its floor: every basin-floor
+  material change looked like it did nothing until it was removed (verified in the render).
+- `AaaSunShafts` (compositor effect): the render data's projection already carries the Vulkan y flip, so the
+  sun's screen v is 0.5 + ndc.y/2 (verified with a debug render: with the other sign the rays fanned out of a
+  sunlit floor patch). Bright surfaces are kept out of the mask by a high threshold (20); the open sky casts.
+- `AaaBunting` dressing node; plaster darker and grimier; glass dirt halved; fog density 0.004.
+- Side by side: project files godot-aaa/pool-before-after-2.png. Plan: BACKLOG "Beyond Afterlight".
+- Cloud frames are llvmpipe at 1280x720 and LOW bake; the real look needs Thor (GPU, MEDIUM bake).
+- Later the same day: hanging lamps (Poly Haven), `aaa decal` procedural graffiti (six tags on the pool walls),
+  `aaa leaf` + `AaaIvy` procedural ivy, review fixes (fetcher tests, mirror visibility/ownership, per-view sun).
+  Failed first tries, kept for the record: a VisibleOnScreenNotifier3D for the mirror (the mirror's own camera
+  always sees the plane, so it never turned off); PIL's effect_noise for decals (unseeded, so not reproducible);
+  a SceneTree check script that built in _initialize (nodes added to root there do not get _ready yet).

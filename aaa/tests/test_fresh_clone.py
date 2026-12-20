@@ -1,0 +1,83 @@
+"""A fresh clone has no `.godot/` import cache. The tools must import first instead of hanging, and a game
+whose harness cannot load must fail fast instead of idling to the run timeout."""
+
+from __future__ import annotations
+
+import shutil
+import time
+from pathlib import Path
+
+import pytest
+
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+GAME = Path(__file__).resolve().parents[1] / "game"
+
+
+def _fresh_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    project = tmp_path / "fresh"
+    shutil.copytree(GAME, project, ignore=shutil.ignore_patterns(".godot"))
+    monkeypatch.setenv("AAA_PROJECT", str(project))
+    return project
+
+
+@pytest.mark.godot
+def test_a_fresh_clone_imports_then_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _fresh_copy(tmp_path, monkeypatch)
+    platform = Platform(Settings.load())
+    assert platform.godot.needs_import()
+    report = platform.playtest(shots=False, route="", smoke_seconds=1, headless=True, timeout=600)
+    assert report["status"] == "pass", report["lines"]
+    assert (project / ".godot" / "aaa_import.stamp").is_file()
+    assert not platform.godot.needs_import()
+
+
+@pytest.mark.godot
+def test_a_harness_that_cannot_load_fails_fast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _fresh_copy(tmp_path, monkeypatch)
+    platform = Platform(Settings.load())
+    platform.import_assets()
+    harness = project / "addons" / "aaa_harness" / "harness.gd"
+    harness.write_text(harness.read_text() + "\nfunc broken(:\n")  # broken after the import: the game starts
+    started = time.monotonic()
+    with pytest.raises(AaaError) as error:
+        platform.godot.playtest(route=None, smoke_seconds=1, headless=True, ready_timeout=30)
+    assert error.value.code == "not_ready"
+    assert time.monotonic() - started < 90  # the 30 s ready window, never the 900 s run timeout
+
+
+def test_the_ready_window_shrinks_once_the_load_time_is_known(tmp_path: Path) -> None:
+    from aaa_platform.godot import ReadyClock
+
+    clock = ReadyClock(tmp_path / "ready_times.json")
+    assert clock.timeout("headless", imported=False) == 240  # nothing known yet
+    clock.record("headless", 2.0)
+    assert clock.timeout("headless", imported=False) == 60  # 5 x 2 + 30 is below the floor
+    clock.record("headless", 30.0)
+    assert clock.timeout("headless", imported=False) == 180
+    assert clock.timeout("headless", imported=True) == 240  # caches rebuild after an import
+    assert clock.timeout("rendered", imported=False) == 240  # rendered runs are timed apart
+    pool = ReadyClock.key(Path("/game"), None, "medium", headless=True)
+    city = ReadyClock.key(Path("/cona"), "res://city.tscn", "medium", headless=True)
+    clock.record(pool, 1.0)
+    assert clock.timeout(pool, imported=False) == 60 and clock.timeout(city, imported=False) == 240
+    for _ in range(5):
+        clock.record("headless", 1.0)
+    assert clock.timeout("headless", imported=False) == 60  # only the last five runs count
+
+
+@pytest.mark.godot
+def test_a_change_inside_a_gdignore_folder_needs_no_import(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _fresh_copy(tmp_path, monkeypatch)
+    platform = Platform(Settings.load())
+    platform.import_assets()
+    ignored = project / "tools_data"
+    ignored.mkdir()
+    (ignored / ".gdignore").touch()
+    time.sleep(0.05)
+    (ignored / "notes.png").write_bytes(b"not imported by Godot")
+    assert not platform.godot.needs_import()
+    (project / "materials" / "new.png").write_bytes(b"imported by Godot")
+    assert platform.godot.needs_import()

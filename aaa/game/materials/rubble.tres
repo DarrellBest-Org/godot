@@ -1,0 +1,15 @@
+[gd_resource type="StandardMaterial3D" load_steps=3 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_007/concrete_wall_007_diff_2k.jpg" id="1"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_007/concrete_wall_007_nor_gl_2k.jpg" id="2"]
+
+[resource]
+resource_name = "rubble"
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1")
+roughness = 0.9
+normal_enabled = true
+normal_texture = ExtResource("2")
+uv1_scale = Vector3(1.5, 1.5, 1.5)
+uv1_triplanar = true
+uv1_world_triplanar = true

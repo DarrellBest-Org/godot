@@ -1,0 +1,108 @@
+"""The MCP server in-process: its tool list, and a tool error carrying the platform's JSON error."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from mcp import Client
+
+from aaa_platform import mcp_server
+
+pytestmark = pytest.mark.anyio
+
+EXPECTED = {
+    "doctor",
+    "kit_export",
+    "blender_script",
+    "import_assets",
+    "build_scene",
+    "scene_tree",
+    "scene_edit",
+    "bake",
+    "export",
+    "export_templates",
+    "validate_assets",
+    "measure_loudness",
+    "make_graffiti_decal",
+    "make_leaf_texture",
+    "playtest",
+    "compare_images",
+    "view_image",
+    "run_start",
+    "run_list",
+    "run_request",
+    "run_state",
+    "run_capture",
+    "baseline_check",
+    "baseline_approve",
+    "baseline_list",
+    "run_capture_at",
+    "run_events",
+    "run_report",
+    "seam_test",
+    "survey",
+    "run_fit_camera",
+    "run_input",
+    "run_device_input",
+    "run_bindings",
+    "run_look",
+    "run_place",
+    "run_set",
+    "run_stop",
+}
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+async def test_the_server_lists_every_tool() -> None:
+    async with Client(mcp_server.server) as client:
+        tools = {tool.name for tool in (await client.list_tools()).tools}
+    assert tools == EXPECTED
+
+
+async def test_a_failure_comes_back_as_the_platform_error(tmp_path: Path) -> None:
+    async with Client(mcp_server.server) as client:
+        result = await client.call_tool(
+            "compare_images", {"reference": str(tmp_path / "missing.png"), "candidate": str(tmp_path / "missing.png")}
+        )
+    assert result.is_error
+    text = result.content[0].text  # the SDK prefixes "Error executing tool ...: "
+    error = json.loads(text[text.index("{") :])
+    assert error["error"]["code"] == "no_image"
+
+
+async def test_view_image_returns_an_image(tmp_path: Path) -> None:
+    from PIL import Image
+
+    Image.new("RGB", (2000, 100), (1, 2, 3)).save(tmp_path / "wide.png")
+    async with Client(mcp_server.server) as client:
+        result = await client.call_tool("view_image", {"path": str(tmp_path / "wide.png"), "max_width": 500})
+    assert not result.is_error
+    assert result.content[0].type == "image"
+
+
+async def test_device_input_lists_the_valid_devices() -> None:
+    async with Client(mcp_server.server) as client:
+        tool = next(t for t in (await client.list_tools()).tools if t.name == "run_device_input")
+    assert tool.input_schema["properties"]["device"]["enum"] == ["key", "pad_button", "pad_axis", "mouse_button"]
+
+
+@pytest.mark.parametrize(
+    ("reference", "budget", "code"), [("/etc/hostname", 10, "bad_path"), ("photo.png", 100000, "bad_budget")]
+)
+async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: str, budget: int, code: str) -> None:
+    from PIL import Image
+
+    Image.new("RGB", (320, 180)).save(tmp_path / "photo.png")  # artifacts are tmp_path, so this is in scope
+    path = reference if reference.startswith("/") else str(tmp_path / reference)
+    arguments = {"run_id": "no-such-run", "reference": path, "position": [0, 1, 0], "rotation_degrees": [0, 0, 0]}
+    async with Client(mcp_server.server) as client:
+        result = await client.call_tool("run_fit_camera", {**arguments, "budget": budget})
+    assert result.is_error
+    text = result.content[0].text
+    assert json.loads(text[text.index("{") :])["error"]["code"] == code

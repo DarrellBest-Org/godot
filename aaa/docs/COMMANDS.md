@@ -1,0 +1,271 @@
+# Commands and tool catalog
+
+The CLI (`aaa`) and the MCP server (`aaa-mcp`) are two faces of one service layer
+(`src/aaa_platform/service.py`), so the same operation gives the same result either way. Every operation
+returns a JSON object; failures return `{"ok": false, "error": {"code", "message", ...}}` with a log path when
+there is one.
+
+CLI exit codes: 0 pass, 1 the operation ran and failed (failed test, failed bake, compare verdict fail or
+review), 2 usage error or missing tool.
+
+## CLI
+
+| Command | Does |
+|---|---|
+| `aaa doctor` | Godot, Blender, project, display: found or missing |
+| `aaa kit export SCRIPT OUT [--seed N] [--blend FILE]` | Runs a Blender kit script headless, lists the .glb files |
+| `aaa kit run SCRIPT [-- ARGS]` | Runs any Blender script headless |
+| `aaa import` | Imports new and changed assets; fails on import errors |
+| `aaa build res://SCRIPT.gd [-- ARGS]` | Runs a headless SceneTree script (scene builders) |
+| `aaa scene tree res://SCENE.tscn [--depth N]` | Prints a scene's node tree |
+| `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
+| `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
+| `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
+| `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
+| `aaa templates` | Where the editor reads export templates and which targets are installed |
+| `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
+| `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
+| `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
+| `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
+| `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
+| `aaa baseline check [--run ID] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes |
+| `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
+| `aaa baseline list` | The approved frames and where they came from |
+| `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
+| `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
+
+The one-command smoke test: `aaa playtest --route --smoke 10`.
+
+## MCP tools
+
+All 36 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
+`tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
+Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
+`run_stop` never wait (a stop ends a request in flight, which then fails as disconnected).
+
+| Tool | Exercised | Notes |
+|---|---|---|
+| `doctor` | yes | |
+| `kit_export` | yes | |
+| `blender_script` | yes (failure path) | |
+| `import_assets` | CLI `aaa import` | same service call |
+| `build_scene` | CLI `aaa build` | same service call |
+| `scene_tree` | CLI `aaa scene tree` | |
+| `scene_edit` | yes | save_as into a new folder, reopen and read back |
+| `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
+| `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
+| `export_templates` | CLI `aaa templates` | |
+| `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
+| `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
+| `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
+| `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
+| `survey` | service yes (tests), MCP wrapper no | |
+| `compare_images` | yes | |
+| `view_image` | yes | |
+| `run_start`, `run_stop` | yes | start takes `scene` and `spot`; stop ends within 20 s and verifies no process is left |
+| `run_capture` | yes | |
+| `run_place`, `run_input`, `run_state` | yes | |
+| `run_request` | yes | pause, resume, reset, spot |
+| `run_capture_at` | yes | any camera pose without moving the player |
+| `run_fit_camera` | integration (`test_the_search_finds_a_pool_view_again`) | see "Camera fitting" |
+| `run_device_input`, `run_bindings` | integration (`test_real_controls_go_through_the_bindings`) | |
+| `run_events` | yes | footstep, audio_zone and any game's own events |
+| `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
+| `seam_test` | yes | CLI `aaa seams` too |
+| `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
+| `run_list` | **no** | |
+
+## Live run control requests
+
+Sent with `run_request` (MCP), `aaa session` (CLI), or as one JSON line to the game's control port with
+the run's `token` field (the tools add it). Each
+op gets a timeout fitting its length (route 30 min, perf and input their duration plus 2 min, others 2 to 5
+min); `run_request` takes `timeout_seconds` to override it. A client connecting while a request runs waits.
+
+| op | Fields | Returns |
+|---|---|---|
+| `status` | | run metadata, hardware, ops, presets |
+| `state` | | merged state of `aaa_state` nodes, paused, errors, frame |
+| `views` | | names of the fixed views |
+| `capture` | `view` (empty: player camera), `path` (under artifacts) | shot metadata incl. camera |
+| `input` | `action`, `seconds` (max 10), `strength` | held, then released |
+| `device` | a control (see "Device input"), `seconds` | sent through the bindings; returns the `actions` it hit |
+| `bindings` | | every gameplay action's controls, `no_keyboard_or_mouse`, `no_controller` |
+| `look` | `yaw_degrees`, `pitch_degrees` | state |
+| `place` | `position` [x,y,z], `yaw_degrees` | state |
+| `route` | `name` | route result |
+| `perf` | `seconds`, `samples` | frame time summary |
+| `pause`, `resume` | | paused |
+| `reset` | | reloads the scene, state |
+| `tree` | `node`, `depth` | node tree |
+| `get` | `node`, `property` | value as a Godot literal |
+| `set` | `node`, `property`, `value` (Godot literal) | |
+| `set_shader` | `resource` (res:// ShaderMaterial), `parameter`, `value` | |
+| `quality` | `preset` | |
+| `log` | | errors and warnings so far |
+| `spot` | optional `spot` "x,y,z,yaw[,pitch]" to move there | the player's spot in that form |
+| `report` | `note`, `name` (folder under `reports/`) | report.json path, spot, state, log, frame (rendered runs), `reproduce` command |
+| `capture_at` | `position` [x,y,z], `rotation_degrees` [pitch,yaw,roll], `fov` (0 keeps), `path` | shot metadata; the player does not move |
+| `events` | `category`, `since` (index) | events, `next` index, `dropped` |
+| `seams` | | the `aaa_seam` markers: name, position, rotation, crossing direction |
+| `quit` | | writes result.json and exits |
+
+## Scene ops (`scene_edit`)
+
+`tree`, `get`, `set`, `list_properties`, `add_node`, `instance_scene`, `delete_node`, `rename_node`,
+`reparent_node`, `duplicate_node`, `attach_script`, `connect_signal`, `add_to_group`. Paths are relative to
+the scene root (`.` is the root). `value` is JSON; `value_text` is a Godot literal such as
+`"Vector3(1, 2, 3)"` and wins when both are given. A JSON array sets a vector, colour, quaternion or rect
+from its numbers; a `res://` string loads a resource into a resource property. The first failing op stops the batch and nothing is saved.
+
+## The harness contract (any game)
+
+A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`) and putting nodes in groups:
+
+- `aaa_view`: Camera3D fixed viewpoints (node name = file name)
+- `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
+  `aaa_action`, `aaa_expect` (state paths to expected values)
+- `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; a spot's pitch is read
+  from the current viewport camera when it belongs to the player
+- `aaa_seam`: Node3D thresholds for the seam test (doorways, streaming or portal boundaries, water surfaces
+  you want continuous); the node's -Z is the crossing direction
+- `aaa_state`: nodes with `aaa_get_state() -> Dictionary`
+- Events: any system may call `Harness.record_event(category, data)` (find it at `/root/Harness`; it keeps
+  nothing unless a test drives the game). Read back with the `events` op, or `events.json` after a scripted run.
+
+## Audio (`addons/aaa_audio`)
+
+- `footsteps.gd` under a CharacterBody3D: a step per stride of distance actually covered on the floor after
+  `move_and_slide` (walk 0.8 m, run 1.3 m above 3.6 m/s), a landing after a fall faster than 2.5 m/s. Sets are
+  `sound_set.gd` resources keyed `surface`, `surface/run`, `surface/land`. Surface: the floor collider's
+  `aaa_surface` metadata (or a parent's), else the audio zone at the feet, else `default_surface`.
+  Logs `footstep` events: kind, surface, speed, take, position.
+- `audio_zone.gd`: a box (`size`) with room tone (`ambience`, `ambience_db`), reverb (room size, damping, wet)
+  and a floor `surface`. Highest `priority` wins, then the smallest. `for_listener = false`: footsteps only.
+- `audio_director.gd`, one per scene: puts the current camera in a zone, crossfades room tone on the `Ambience`
+  bus, moves the `SFX` bus reverb to the zone's settings, logs `audio_zone` events, reports `audio.zone` state.
+- Buses (`default_bus_layout.tres`): Master, SFX (reverb), Ambience. Sounds in `audio/`, credits in
+  `audio/CREDITS.md` (all CC0, from the owner's packs).
+
+The harness is inert without `--aaa-...` arguments and refuses to run in release exports unless the export
+has the `aaa_harness` feature, so shipped builds carry no test interface.
+
+## Comparison modes
+
+- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, worst 5 tiles, heat map, side by side.
+  `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
+  `review`: the camera probably differs, so the score is not a verdict.
+- **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
+  saturation, warmth, fine detail and edge density, ranked by gap, each with what to change. Built for
+  comparing CONA map spots against street-level photos.
+
+## Approved baselines
+
+`<project>/baselines/<scene>/<profile>/<view>.png` and `.json` (run, revision, engine, time, note, camera). The
+profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
+compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
+camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes. Look
+at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
+
+## Reality survey
+
+A manifest lists spots: `{"spots": [{"id": "s01", "reference": "photos/s01.jpg", "camera": {"position": [x, y, z],
+"rotation_degrees": [pitch, yaw, 0], "fov": 60}}]}` (reference paths relative to the manifest). The game makes
+it from its own real-world mapping (CONA: OSM coordinates to game meters, street photos from its sources). Each
+spot gets a render, a side-by-side and look gaps; `map_wide` lists metrics that half the spots or more miss the
+same way, with advice: the fixes that improve the whole map.
+
+## Packaged exports
+
+`export` builds what players run: compiled scripts, the `.pck` and the template binary, none of which an editor
+run exercises. Templates are looked up where the editor reads them: beside a self-contained editor
+(`._sc_`, as `aaa/engine/install.sh` installs it) in `editor_data/export_templates/<version>`, else the user's
+data folder. `<version>` is the editor's full config version (`4.7.2.stable.mono`), so a misnamed folder fails
+as `no_templates` before Godot starts. A project without `export_presets.cfg` gets a minimal temporary preset,
+marked on its first line and removed afterwards (a marked file left by a killed export is replaced); a project with its own file must name a preset and the file is never edited. Where the
+machine can run the build, it is smoked: a debug build through the harness smoke step (`SMOKE OK`), a release
+build by running for the same time and quitting cleanly, because release builds carry no test interface.
+`smoke.status` is pass, fail, blocked (another OS's build) or skipped.
+
+## Motion recordings
+
+`playtest --record FPS` runs the game under Godot's Movie Maker (`--write-movie`, `--fixed-fps`): every frame
+is rendered and the game is stepped by exactly 1/FPS per frame, so the clip shows real-time motion even on a
+software renderer that draws a few frames a second (the run just takes longer: a 36 s walk of the pool took
+4.8 minutes on llvmpipe). The run's `recording` gives `clip.mp4` (H.264 with the game's mixed audio, made by
+ffmpeg; `AAA_FFMPEG` overrides the path) and `sheet.png`, eight evenly spaced frames labeled with their time,
+which an agent opens with `view_image` to judge motion without playing video. A run that failed, crashed or
+timed out keeps its frames and marks the recording `partial` (on an error it comes back in the error's details). Frames are deleted once the clip
+exists (`--keep-frames` keeps them; without ffmpeg they are always kept). Movie Maker records at the project's
+window size, not `--resolution`. Not with `--headless` (nothing is drawn) or `--perf` (frame times are fixed).
+
+## Device input
+
+`device` names one control: `{"device": "key", "key": "W"}`, `{"device": "pad_button", "button": "a"}`
+(names: a, b, x, y, back, guide, start, left_stick, right_stick, left_shoulder, right_shoulder, dpad_up,
+dpad_down, dpad_left, dpad_right, or an index), `{"device": "pad_axis", "axis": "left_y", "value": -1.0}`
+(left_x, left_y, right_x, right_y, trigger_left, trigger_right, or an index) or
+`{"device": "mouse_button", "button": "left"}` (left, right, middle, wheel_up, wheel_down, or an index 1-9).
+An unknown name fails as `unknown_control`. A control still held when the client goes away or the run resets
+is released, sticks included.
+
+## Camera fitting
+
+A survey spot's camera comes from a photo's GPS and compass, which are off by meters and degrees.
+`fit-camera` / `run_fit_camera` searches around that guess for the render whose structure matches the photo:
+the score correlates blurred edge maps at two scales, so walls, windows and rooflines count and color and
+lighting do not. The search fits yaw, pitch and field of view first, then (unless `--keep-position`) position
+too, within a render budget (default 60). Measured on the pool at 320x180 (llvmpipe): from a guess 12 degrees
+off in yaw, 5 in pitch and 8 in field of view it found the view within 0.5 degrees and 1 degree of fov (score
+0.99 from 0.55, 60 renders, 2 minutes). With the position also 1.1 m off it reached 0.94 but a wrong pose
+(0.9 m away, 2 degrees and 7 degrees of fov off): position is not reliable from one photo at short range, so
+fit the view only when the spot's position is trusted. The photo should have the render's aspect ratio.
+
+## Loudness
+
+`aaa loudness` (MCP `measure_loudness`) measures a mix with ITU-R BS.1770 (pyloudnorm): integrated LUFS, the
+loudest 3 s window, and the sample peak. Any recorded playtest (`--record`) reports the same under
+`recording.loudness`, measured from Movie Maker's `frame.wav` before the frames are removed. The defaults are
+the console and PC reference for games (-24 LUFS within 2 LU, peaks at or under -1 dBFS; IESD/ASWG-R001); mobile
+games aim near -18. `ok` is false for silence, a level outside the window, or a peak over the ceiling. The peak
+is the sample peak, not an oversampled true peak, so a true-peak meter can read slightly higher.
+
+## Asset validation
+
+`aaa validate` (MCP `validate_assets`) checks a project, or some of its folders, without changing it:
+
+| Kind | Severity | Found by |
+|---|---|---|
+| `missing_dependency` | error | Godot: a scene, resource or script refers to a file (or uid) that does not exist |
+| `load_failed` | error | Godot: a file whose references all exist still fails to load (a script parse error, a corrupt resource) |
+| `texture_too_large` | error | Python, image header: a side over `--max-texture` (default 4096) |
+| `unreadable_image` | error | Python: an image Pillow cannot open (`.hdr`/`.exr` it cannot read are skipped) |
+| `texture_not_block_aligned` | warning | Python: VRAM compressed (`compress/mode=2` in its `.import`) with a side not a multiple of 4 |
+| `stale_import` | warning | Python: a `.import` file whose source is gone |
+
+Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
+which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
+
+## Rubble (`addons/aaa_rubble`)
+
+`rubble_field.gd` on a Node3D makes a heap from `fragment_count` fragments (up to millions) when the scene
+loads: the elliptical pile (`footprint`, `peak_height`) is filled as a volume, every fragment buried deeper
+than its own size is dropped, and the rest is drawn with MultiMesh per `cell_size` cell and size class.
+Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Large pieces (`large_size` and up) cast
+shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
+`seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
+and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
+`AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
+`godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
+Fragments are visual only (no collision) and take light from the bake's probes, not the lightmap.
+
+## Decals
+
+`aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's
+albedo: heavy-font letters tilted and sheared off the baseline, an outline, a fill fade, a highlight, overspray,
+drips, and patchy ageing (`--age`). A seed gives the same image on any machine with the same font
+(`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold, Arial Bold). The pool's six tags
+are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.

@@ -1,0 +1,33 @@
+# Lessons learned
+
+- **glTF export from Blender is not byte-stable by default.** The exporter's own n-gon fill and element order
+  after bmesh extrude/delete vary between runs. Triangulate in bmesh with fixed methods and sort verts and faces
+  by position before export; bmesh `sort()` takes only numeric keys, so sort by rank.
+- **Parsed input arrives once per rendered frame, physics ticks can be many per frame.** A route runner that
+  sends a turn every physics tick overshoots at low frame rates (3 fps on software Vulkan) and spins. Send at
+  most one turn per process frame.
+- **Floors that stop at wall faces leave a gap under doorways.** Door modules need their own threshold slab.
+  Only a walked route found this; the screenshots looked fine.
+- **The editor bakes everything under the LightmapGI's parent.** Keep the LightmapGI directly under the scene
+  root, or only that subtree gets lightmaps.
+- **A LOW lightmap bake of a 24 x 12 m hall takes about 15 minutes on llvmpipe** (4 CPUs, texel scale 0.25).
+  MEDIUM did not finish in 10 minutes. Bake for real on a GPU.
+- **In a container whose init does not reap, orphans stay zombies.** `killpg(pgid, 0)` succeeds on zombies, so
+  "processes left" checks must read `/proc/*/stat` and ignore state Z. `xvfb-run` exits before Xvfb does: kill
+  the whole group even after the leader has exited.
+- **One control request, one reply.** A `quit` that replied early and then again let two JSON lines reach the
+  client in one read; the client now reads one line and checks the reply id.
+- **`ResourceSaver.save` does not create folders.** The scene tool makes the target folder first.
+- **Rebuilt `.tscn` files churn ext_resource ids** (several hundred changed lines per rebuild) even when nothing
+  changed. Avoid committing a rebuild that changed nothing.
+- **MCP Python SDK 2.x renamed FastMCP to `MCPServer`** (`mcp.server.mcpserver`), and tool errors come back as
+  text prefixed "Error executing tool NAME: ".
+- **Godot's `type_convert` from Array to Vector3 or Color returns zero, and any string to an Object returns
+  null**, both silently. Convert arrays component by component and only accept `res://` paths for resources.
+- **`Path(project) / "/etc/x"` is `/etc/x`.** A `res://` check that only looks for `..` lets absolute paths out;
+  resolve and check `is_relative_to`.
+- **Global `class_name`s exist only after an import has built the class cache.** An autoload that uses one
+  fails to compile on a fresh clone and the game runs on without it. Preload scripts by path in anything that
+  must work before an import (harness, scene tool), and watch for a readiness line instead of waiting for exit.
+- **Always test from a fresh clone.** The local checkout had an import cache, so 40 tests passed while a clean
+  checkout hung.

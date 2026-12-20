@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from aaa_platform import compare
+from aaa_platform.errors import AaaError
+
+
+def _scene(seed: int = 3, size: tuple[int, int] = (160, 120)) -> np.ndarray:
+    """A textured test picture: smooth gradients plus blocks, so SSIM and alignment have structure."""
+    rng = np.random.default_rng(seed)
+    width, height = size
+    y, x = np.mgrid[0:height, 0:width]
+    image = np.stack([x / width, y / height, 0.5 + 0.5 * np.sin(x / 7.0) * np.cos(y / 9.0)], axis=2)
+    for _ in range(12):
+        x0, y0 = rng.integers(0, width - 20), rng.integers(0, height - 20)
+        image[y0 : y0 + 18, x0 : x0 + 18] = rng.random(3)
+    return (np.clip(image, 0, 1) * 255).astype(np.uint8)
+
+
+def _save(array: np.ndarray, path: Path) -> Path:
+    Image.fromarray(array).save(path)
+    return path
+
+
+def test_identical_images_match_perfectly(tmp_path: Path) -> None:
+    picture = _save(_scene(), tmp_path / "a.png")
+    report = compare.compare(picture, picture, tmp_path / "out", threshold=0.99)
+    assert report["ssim"] == pytest.approx(1.0)
+    assert report["mean_abs_error"] == 0.0
+    assert report["passed"] is True
+    assert json.loads((tmp_path / "out" / "report.json").read_text())["ssim"] == report["ssim"]
+    assert Path(report["heatmap"]).is_file() and Path(report["side_by_side"]).is_file()
+
+
+def test_a_changed_region_fails_and_is_named_as_the_worst_tile(tmp_path: Path) -> None:
+    before = _scene()
+    after = before.copy()
+    after[0:30, 0:40] = 255 - after[0:30, 0:40]  # the top-left 2 x 2 tiles (tiles are 20 x 15 px here)
+    report = compare.compare(
+        _save(before, tmp_path / "a.png"), _save(after, tmp_path / "b.png"), tmp_path / "out", threshold=0.99
+    )
+    assert report["passed"] is False
+    x, y, _, _ = report["worst_tiles"][0]["box_xywh"]
+    assert x < 40 and y < 30
+
+
+def test_mask_ignores_the_excluded_area(tmp_path: Path) -> None:
+    before = _scene()
+    after = before.copy()
+    after[0:30, 0:40] = 0
+    mask = np.full(before.shape, 255, dtype=np.uint8)
+    mask[0:40, 0:50] = 0
+    report = compare.compare(
+        _save(before, tmp_path / "a.png"),
+        _save(after, tmp_path / "b.png"),
+        tmp_path / "out",
+        mask=_save(mask, tmp_path / "m.png"),
+    )
+    assert report["mean_abs_error"] < 0.01
+
+
+def test_alignment_recovers_a_small_camera_shift(tmp_path: Path) -> None:
+    before = _scene()
+    after = np.roll(before, (3, -4), axis=(0, 1))
+    plain = compare.compare(_save(before, tmp_path / "a.png"), _save(after, tmp_path / "b.png"), tmp_path / "o1")
+    aligned = compare.compare(tmp_path / "a.png", tmp_path / "b.png", tmp_path / "o2", align=True)
+    assert aligned["ssim"] > plain["ssim"] + 0.1
+    assert [abs(round(v)) for v in aligned["alignment_shift_px"]] == [3, 4]
+
+
+def test_look_mode_ranks_a_darker_render_and_says_what_to_do(tmp_path: Path) -> None:
+    photo = _scene()
+    render = (photo * 0.45).astype(np.uint8)
+    report = compare.compare(
+        _save(photo, tmp_path / "photo.png"),
+        _save(render, tmp_path / "render.png"),
+        tmp_path / "out",
+        mode="look",
+        threshold=1.0,
+    )
+    names = [gap["metric"] for gap in report["gaps"][:3]]
+    assert "brightness" in names or "highlights" in names
+    brightness = next(gap for gap in report["gaps"] if gap["metric"] == "brightness")
+    assert brightness["delta"] < 0 and "darker" in brightness["advice"]
+    assert report["passed"] is False
+    assert report["work_on_next"]
+
+
+def test_look_mode_of_the_same_image_has_no_gaps(tmp_path: Path) -> None:
+    picture = _save(_scene(), tmp_path / "a.png")
+    report = compare.compare(picture, picture, tmp_path / "out", mode="look")
+    assert report["worst_gap"] == 0.0 and report["work_on_next"] == []
+
+
+def test_different_sizes_are_resized_to_the_reference(tmp_path: Path) -> None:
+    big = _save(_scene(size=(320, 240)), tmp_path / "big.png")
+    small = _save(_scene(size=(160, 120)), tmp_path / "small.png")
+    assert compare.compare(small, big, tmp_path / "out")["size"] == [160, 120]
+
+
+def test_errors_are_reported_with_codes(tmp_path: Path) -> None:
+    picture = _save(_scene(), tmp_path / "a.png")
+    with pytest.raises(AaaError) as missing:
+        compare.compare(picture, tmp_path / "nope.png", tmp_path / "out")
+    assert missing.value.code == "no_image"
+    with pytest.raises(AaaError) as mode:
+        compare.compare(picture, picture, tmp_path / "out", mode="vibes")
+    assert mode.value.code == "bad_mode"
+    black = _save(np.zeros((120, 160, 3), dtype=np.uint8), tmp_path / "black.png")
+    with pytest.raises(AaaError) as empty:
+        compare.compare(picture, picture, tmp_path / "out", mask=black)
+    assert empty.value.code == "empty_mask"
+
+
+def test_a_different_viewpoint_is_flagged_for_alignment_review(tmp_path: Path) -> None:
+    picture = _scene(seed=3)
+    recoloured = picture.copy()
+    recoloured[..., 0] = 255 - recoloured[..., 0]
+    other_view = np.ascontiguousarray(picture[::-1, ::-1])
+    same = compare.compare(_save(picture, tmp_path / "a.png"), _save(recoloured, tmp_path / "b.png"), tmp_path / "o1")
+    moved = compare.compare(tmp_path / "a.png", _save(other_view, tmp_path / "c.png"), tmp_path / "o2")
+    assert same["alignment_review"] is False  # a colour change is a scene defect, not a camera problem
+    assert moved["alignment_review"] is True
+
+
+def test_tiny_images_are_refused_with_a_code(tmp_path: Path) -> None:
+    tiny = _save(np.zeros((5, 5, 3), dtype=np.uint8), tmp_path / "tiny.png")
+    with pytest.raises(AaaError) as error:
+        compare.compare(tiny, tiny, tmp_path / "out")
+    assert error.value.code == "image_too_small"
+
+
+def _shadowed(picture: np.ndarray) -> np.ndarray:
+    """The picture lit by a sun through a window: hard-edged diagonal shadow bars (mullions) across it."""
+    height, width = picture.shape[:2]
+    y, x = np.mgrid[0:height, 0:width]
+    bars = (x + y) % 42 < 9
+    return (picture * np.where(bars, 0.5, 1.0)[..., None]).astype(np.uint8)
+
+
+def test_the_edge_agreement_band_tells_light_from_camera(tmp_path: Path) -> None:
+    """The same view with its sun switched off (shadow edges gone, darker) is a scene change, judged by SSIM;
+    a small pan is a camera problem, sent to review. These pin MIN_EDGE_AGREEMENT's band from both sides."""
+    picture = _scene(seed=5, size=(320, 180))
+    sunlit = _save(_shadowed(picture), tmp_path / "sunlit.png")
+    sun_off = _save((picture * 0.55).astype(np.uint8), tmp_path / "off.png")
+    panned = _save(np.ascontiguousarray(np.roll(_shadowed(picture), 13, axis=1)), tmp_path / "pan.png")
+    light = compare.compare(sunlit, sun_off, tmp_path / "o1", threshold=0.95)
+    camera = compare.compare(sunlit, panned, tmp_path / "o2", threshold=0.95)
+    assert light["alignment_review"] is False and light["verdict"] == "fail", light["edge_agreement"]
+    assert light["edge_agreement"] >= compare.MIN_EDGE_AGREEMENT
+    assert camera["alignment_review"] is True and camera["edge_agreement"] < compare.MIN_EDGE_AGREEMENT

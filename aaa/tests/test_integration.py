@@ -1,0 +1,440 @@
+"""End-to-end checks against the real tools. Each is marked with what it needs and skipped without it."""
+
+from __future__ import annotations
+
+import filecmp
+import itertools
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.blender
+def test_kit_export_is_byte_identical_for_a_seed(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    first = platform.export_kit(str(ROOT / "blender/pool_kit.py"), str(tmp_path / "a"), seed=7)
+    second = platform.export_kit(str(ROOT / "blender/pool_kit.py"), str(tmp_path / "b"), seed=7)
+    assert len(first["files"]) == 34 and first["files"] == second["files"]
+    _, mismatch, errors = filecmp.cmpfiles(tmp_path / "a", tmp_path / "b", first["files"], shallow=False)
+    assert mismatch == [] and errors == []
+
+
+@pytest.mark.blender
+def test_a_failing_blender_script_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AAA_ALLOW_ANY_SCRIPT", "1")
+    script = tmp_path / "broken.py"
+    script.write_text("raise RuntimeError('broken on purpose')\n")
+    with pytest.raises(AaaError) as error:
+        Platform(Settings.load()).blender_script(str(script))
+    assert error.value.code == "blender_script_failed"
+
+
+@pytest.mark.godot
+def test_scene_tool_reads_and_refuses_a_bad_batch(settings: Settings) -> None:
+    platform = Platform(settings)
+    tree = platform.edit_scene("res://slices/pool/pool.tscn", [{"op": "tree", "depth": 1}], save=False)
+    names = {child["name"] for child in tree["results"][0]["tree"]["children"]}
+    assert {"Lighting", "LightmapGI", "Player", "Views", "walkthrough"} <= names
+    with pytest.raises(AaaError) as error:
+        platform.edit_scene(
+            "res://slices/pool/pool.tscn",
+            [
+                {"op": "set", "node": "Player", "property": "walk_speed", "value": 3.0},
+                {"op": "delete_node", "node": "Nope"},
+            ],
+            save=True,
+        )
+    assert error.value.details.get("op_index") == 1
+
+
+@pytest.mark.godot
+def test_headless_playtest_walks_the_route_and_blocks_shots(settings: Settings) -> None:
+    report = Platform(settings).playtest(shots=True, route="", smoke_seconds=2, headless=True)
+    steps = {step["step"]: step for step in report["steps"]}
+    assert steps["route"]["ok"], steps["route"].get("reason")
+    assert steps["smoke"]["ok"]
+    assert steps["shots"]["status"] == "blocked"  # headless can never pass a visual step
+    assert report["status"] == "fail"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_live_run_captures_and_moves(settings: Settings) -> None:
+    platform = Platform(settings)
+    started = platform.runs.start(resolution=(640, 360))
+    run_id = started["run_id"]
+    try:
+        views = platform.runs.request(run_id, {"op": "views"})["views"]
+        assert len(views) == 7
+        shot = platform.runs.request(run_id, {"op": "capture", "view": views[0], "path": "live/v.png"})
+        assert Path(shot["path"]).is_file() and shot["width"] == 640
+        state = platform.runs.request(run_id, {"op": "place", "position": [0.0, 0.1, -4.5], "yaw_degrees": 90})
+        assert abs(state["player"]["position"][0]) < 0.2
+        with pytest.raises(AaaError) as error:
+            platform.runs.request(run_id, {"op": "input", "action": "no_such_action"})
+        assert error.value.code == "unknown_action"
+    finally:
+        stopped = platform.runs.stop(run_id)
+    assert stopped["processes_left"] is False
+
+
+@pytest.mark.godot
+def test_scene_tool_builds_vectors_from_arrays_and_refuses_bad_values(settings: Settings) -> None:
+    platform = Platform(settings)
+    scene = "res://slices/pool/pool.tscn"
+    moved = platform.edit_scene(
+        scene, [{"op": "set", "node": "Spawn", "property": "position", "value": [1, 2, 3]}], save=False
+    )
+    assert moved["results"][0]["value"] == "Vector3(1, 2, 3)"
+    for bad in ([1, 2], "res://no/such.tres"):
+        with pytest.raises(AaaError):
+            platform.edit_scene(
+                scene,
+                [
+                    {
+                        "op": "set",
+                        "node": "Spawn",
+                        "property": "position" if isinstance(bad, list) else "script",
+                        "value": bad,
+                    }
+                ],
+                save=False,
+            )
+
+
+@pytest.mark.godot
+def test_a_bad_root_type_fails_fast(settings: Settings) -> None:
+    with pytest.raises(AaaError) as error:
+        Platform(settings).edit_scene("res://.aaa_never/x.tscn", [], save=False, create=True, root_type="Node3d")
+    assert error.value.code == "bad_root_type"
+
+
+@pytest.mark.godot
+def test_a_live_set_loads_a_resource_instead_of_clearing_it(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        node = "Roof/gable_012/pool_gable"
+        platform.runs.request(
+            run_id,
+            {"op": "set", "node": node, "property": "material_override", "value": "res://materials/concrete.tres"},
+        )
+        value = platform.runs.request(run_id, {"op": "get", "node": node, "property": "material_override"})["value"]
+        assert "concrete" in value or "Resource(" in value
+        with pytest.raises(AaaError) as error:
+            platform.runs.request(run_id, {"op": "set", "node": node, "property": "material_override", "value": "7"})
+        assert error.value.code == "set_failed"
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_the_control_port_refuses_requests_without_the_run_token(settings: Settings) -> None:
+    import json
+    import socket
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        port = platform.runs.runs[run_id].port
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as connection:
+            connection.sendall(b'{"id": 1, "op": "state"}\n')
+            reply = json.loads(connection.makefile().readline())
+        assert reply["ok"] is False and reply["error"]["code"] == "bad_token"
+        assert "player" in platform.runs.request(run_id, {"op": "state"})  # with the token it works
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_a_run_starts_at_a_spot_and_a_report_reopens_it(settings: Settings) -> None:
+    import json
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True, spot="0.5,0.1,-4.5,90,-10")["run_id"]
+    try:
+        spot = platform.runs.request(run_id, {"op": "spot"})["spot"]
+        x, _, z, yaw, pitch = (float(part) for part in spot.split(","))
+        assert abs(x - 0.5) < 0.1 and abs(z + 4.5) < 0.1
+        assert abs(yaw - 90) < 0.5 and abs(pitch + 10) < 0.5
+        moved = platform.runs.request(run_id, {"op": "spot", "spot": "1,0.1,-3,180"})["spot"]
+        assert moved.startswith("1.000,") and abs(abs(float(moved.split(",")[3])) - 180) < 0.5
+        with pytest.raises(AaaError) as error:
+            platform.runs.request(run_id, {"op": "spot", "spot": "1,2"})
+        assert error.value.code == "bad_spot"
+        report = platform.runs.request(run_id, {"op": "report", "note": "seam by the door", "name": "door"})
+        written = json.loads(Path(report["path"]).read_text())
+        assert written["note"] == "seam by the door"
+        # The player settles under gravity between requests, so only the height may differ.
+        spot_parts = written["spot"].split(",")
+        assert spot_parts[::2] == moved.split(",")[::2] and abs(float(spot_parts[1]) - 0.1) < 0.05
+        assert written["reproduce"] == f"aaa playtest --spot={written['spot']}"  # the main scene needs no --scene
+        assert "frame" not in written  # headless: no frame to keep
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_capture_at_renders_a_pose_without_moving_the_player(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(320, 180))["run_id"]
+    try:
+        before = platform.runs.request(run_id, {"op": "spot"})["spot"]
+        shot = platform.runs.request(
+            run_id,
+            {"op": "capture_at", "position": [0, 1.6, 2], "rotation_degrees": [-15, 30, 0], "fov": 60, "path": "a.png"},
+        )
+        assert Path(shot["path"]).is_file() and shot["width"] == 320
+        assert [round(v, 2) for v in shot["camera"]["position"]] == [0, 1.6, 2]
+        assert abs(shot["camera"]["rotation_degrees"][1] - 30) < 0.01 and shot["camera"]["fov"] == 60
+        assert platform.runs.request(run_id, {"op": "spot"})["spot"] == before
+        report = platform.runs.request(run_id, {"op": "report", "note": "look here"})
+        assert Path(report["frame"]).is_file()
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_pool_entrance_door_has_no_seam(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(320, 180))["run_id"]
+    try:
+        seams = platform.runs.request(run_id, {"op": "seams"})["seams"]
+        assert [s["name"] for s in seams] == ["seam_entrance_door"]
+        assert seams[0]["direction"][0] == pytest.approx(1.0, abs=1e-6)
+        report = platform.seam_test(run_id)
+        assert report["status"] == "pass", report["crossings"]
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_footsteps_follow_real_movement_and_zones_follow_the_listener(settings: Settings) -> None:
+    import json
+    import math
+
+    report = Platform(settings).playtest(shots=False, route="", headless=True)
+    assert report["status"] == "pass", report["steps"]
+    events = json.loads((Path(report["artifacts"]) / "events.json").read_text())["events"]
+    steps = [e for e in events if e["category"] == "footstep"]
+    zones = [e["zone"] for e in events if e["category"] == "audio_zone"]
+    assert zones[:2] == ["Corridor", "Hall"]  # starts in the corridor, walks through the door into the hall
+    assert len(steps) > 50 and {"tile", "water"} <= {s["surface"] for s in steps}
+    water = [s for s in steps if s["surface"] == "water"]
+    assert all(s["position"][1] < -1.5 for s in water)  # only on the basin floor
+    walking = [(a, b) for a, b in itertools.pairwise(steps) if a["kind"] == b["kind"] == "walk"]
+    gaps = [math.dist(a["position"][::2], b["position"][::2]) for a, b in walking]
+    # A step every 0.8 m walked: straight-line gaps are at most the stride plus one frame's travel (less on turns).
+    assert max(gaps) <= 0.85 and sorted(gaps)[len(gaps) // 2] > 0.7
+    repeats = [b for a, b in walking if a["surface"] == b["surface"] and a["take"] == b["take"]]
+    assert not repeats  # never the same take twice in a row
+
+
+@pytest.mark.godot
+def test_no_footsteps_against_a_wall_and_a_fall_lands(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True, spot="-11.5,0.05,2,90")["run_id"]  # facing the west wall
+    try:
+        since = platform.runs.request(run_id, {"op": "events"})["next"]
+        platform.runs.request(run_id, {"op": "input", "action": "move_forward", "seconds": 2.0})
+        pushed = platform.runs.request(run_id, {"op": "events", "category": "footstep", "since": since})["events"]
+        assert len(pushed) <= 1, pushed  # at most the step that reached the wall
+        platform.runs.request(run_id, {"op": "spot", "spot": "-10,3,2,0"})
+        since = platform.runs.request(run_id, {"op": "events"})["next"]
+        platform.runs.request(run_id, {"op": "input", "action": "jump", "seconds": 1.5})  # time to fall 3 m
+        landed = platform.runs.request(run_id, {"op": "events", "category": "footstep", "since": since})["events"]
+        assert [e["kind"] for e in landed][:1] == ["land"] and landed[0]["speed"] > 6
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_baselines_approved_from_one_run_pass_the_next(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    platform.baselines.root = tmp_path / "baselines"
+    first = platform.baseline_check(resolution=(320, 180))
+    assert first["status"] == "review" and {v["status"] for v in first["views"]} == {"new"}
+    assert len(platform.baseline_approve(first["run_id"], note="looked at all seven")["approved"]) == 7
+    second = platform.baseline_check(resolution=(320, 180))
+    assert second["status"] == "pass", [(v["view"], v.get("ssim")) for v in second["views"]]
+
+
+@pytest.mark.godot
+def test_head_bob_follows_walking_and_settles_when_blocked(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True, spot="-10,0.05,2,-90")["run_id"]  # facing +X, open deck ahead
+    try:
+        samples = []
+        for _ in range(8):
+            platform.runs.request(run_id, {"op": "input", "action": "move_forward", "seconds": 0.13})
+            samples.append(platform.runs.request(run_id, {"op": "state"})["player"]["head_bob"])
+        assert min(samples) < -0.005 and all(-0.036 <= s <= 0 for s in samples)
+        platform.runs.request(run_id, {"op": "spot", "spot": "-11.5,0.05,2,90"})  # facing the west wall
+        platform.runs.request(run_id, {"op": "input", "action": "move_forward", "seconds": 1.5})
+        assert platform.runs.request(run_id, {"op": "state"})["player"]["head_bob"] == 0
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_survey_renders_each_spot_and_ranks_gaps(settings: Settings, tmp_path: Path) -> None:
+    import json
+
+    from PIL import Image
+
+    platform = Platform(settings)
+    # "Photos": flat mid-grey stand-ins; the dark pool should miss brightness the same way at both spots.
+    for name in ("a", "b"):
+        Image.new("RGB", (320, 180), (150, 150, 150)).save(tmp_path / f"{name}.png")
+    manifest = tmp_path / "spots.json"
+    camera_a = {"position": [-10, 1.7, -4.6], "rotation_degrees": [-5, -120, 0], "fov": 68}
+    camera_b = {"position": [7.5, 1.7, 4.6], "rotation_degrees": [0, 60, 0]}
+    manifest.write_text(
+        json.dumps(
+            {
+                "spots": [
+                    {"id": "a", "reference": "a.png", "camera": camera_a},
+                    {"id": "b", "reference": "b.png", "camera": camera_b},
+                ]
+            }
+        )
+    )
+    run_id = platform.runs.start(resolution=(320, 180))["run_id"]
+    try:
+        summary = platform.survey(run_id, str(manifest))
+    finally:
+        platform.runs.stop(run_id)
+    assert summary["compared"] == 2 and all(Path(r["render"]).is_file() for r in summary["results"])
+    assert summary["ranking"][0]["spots_missing"] == 2 and summary["map_wide"]
+
+
+@pytest.mark.godot
+def test_real_controls_go_through_the_bindings(settings: Settings) -> None:
+    import math
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True, spot="0,0.05,-4.5,0")["run_id"]
+    try:
+        bound = platform.runs.request(run_id, {"op": "bindings"})
+        # The reference project binds every action to a pad; look is pad-only because the mouse looks directly.
+        assert bound["no_controller"] == []
+        assert bound["no_keyboard_or_mouse"] == ["look_down", "look_left", "look_right", "look_up"]
+        assert {"device": "pad_button", "button": "a"} in bound["actions"]["jump"]
+
+        def moved(control: dict[str, object]) -> tuple[list[str], float]:
+            platform.runs.request(run_id, {"op": "place", "position": [0.0, 0.05, -4.5], "yaw_degrees": 0})
+            before = platform.runs.request(run_id, {"op": "state"})["player"]["position"]
+            pressed = platform.runs.request(run_id, {"op": "device", "seconds": 0.5, **control})
+            after = platform.runs.request(run_id, {"op": "state"})["player"]["position"]
+            return pressed["actions"], math.dist(before[::2], after[::2])
+
+        actions, distance = moved({"device": "key", "key": "W"})
+        assert actions == ["move_forward"] and distance > 0.5
+        actions, distance = moved({"device": "pad_axis", "axis": "left_y", "value": -1.0})
+        assert actions == ["move_forward"] and distance > 0.5
+        actions, distance = moved({"device": "key", "key": "Q"})  # bound to nothing
+        assert actions == [] and distance < 0.01
+        light = platform.runs.request(run_id, {"op": "state"})["player"]["flashlight"]
+        pressed = platform.runs.request(run_id, {"op": "device", "device": "pad_button", "button": "y"})
+        assert pressed["actions"] == ["flashlight"]
+        assert platform.runs.request(run_id, {"op": "state"})["player"]["flashlight"] is not light
+        clicked = platform.runs.request(run_id, {"op": "device", "device": "mouse_button", "button": "left"})
+        assert clicked["control"] == {"device": "mouse_button", "button": 1} and clicked["actions"] == []
+        for bad in ({"device": "pad_button", "button": "turbo"}, {"device": "mouse_button", "button": "lft"}):
+            with pytest.raises(AaaError) as error:
+                platform.runs.request(run_id, {"op": "device", **bad})
+            assert error.value.code == "unknown_control"
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    monkeypatch.delenv("AAA_RUBBLE_SCALE")  # this test asks for its counts at full scale
+
+    def pile(count: int, seed: int) -> dict[str, Any]:
+        lines = Platform(settings).build("res://addons/aaa_rubble/rubble_check.gd", [str(count), str(seed)])["lines"]
+        line = next(line for line in lines if line.startswith("BUILD RUBBLE "))
+        stats: dict[str, Any] = json.loads(line.removeprefix("BUILD RUBBLE "))
+        return stats
+
+    big = pile(1_000_000, 7)
+    assert big["requested"] == 1_000_000 and big["drawn"] + big["hidden"] == 1_000_000
+    assert big["hidden"] > big["drawn"], "most of a pile's volume is buried"
+    assert big["small"] > big["medium"] > big["large"] > 0, "a power law: many small pieces, few large"
+    assert big["seconds"] < 120 and big["multimeshes"] < 400, "generous: slow CI machines vary"
+    assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
+    assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
+
+    def same_seed_part(stats: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in stats.items() if key != "seconds"}
+
+    first, again, other = pile(100_000, 7), pile(100_000, 7), pile(100_000, 8)
+    assert same_seed_part(first) == same_seed_part(again), "a seed gives the same pile, buffers included"
+    assert first["fingerprint"] != other["fingerprint"], "another seed gives another pile"
+
+
+@pytest.mark.godot
+def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        rubble = platform.runs.request(run_id, {"op": "state"})["rubble"]
+    finally:
+        platform.runs.stop(run_id)
+    assert set(rubble) == {"RubbleDeck", "RubbleBasin", "LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
+    piles = {name: rubble[name] for name in ("RubbleDeck", "RubbleBasin")}
+    assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
+    assert all(0 < pile["drawn"] <= pile["requested"] for pile in rubble.values())
+    assert rubble["RubbleDeck"]["requested"] == 6_000, "AAA_RUBBLE_SCALE=0.1 (conftest) scales a 60000 pile"
+
+
+@pytest.mark.godot
+def test_dressing_generators_are_seeded_and_stay_on_their_wall(settings: Settings) -> None:
+    lines = Platform(settings).build("res://addons/aaa_dressing/dressing_check.gd")["lines"]
+    stats = json.loads(next(line for line in lines if line.startswith("BUILD DRESSING "))[len("BUILD DRESSING ") :])
+    assert stats["bunting_pennants"] == 23 and stats["bunting_surfaces"] == 1
+    assert abs(stats["bunting_lowest"] - 3.0) < 1e-4 and abs(stats["bunting_end_y"] - 4.0) < 1e-4
+    a, b, other, trail = (stats[k] for k in ("climb_a", "climb_b", "climb_other", "trail"))
+    assert a == b, "one seed gives the same ivy"
+    assert a["leaves"] > 100 and a["leaves"] != other["leaves"] and a["surfaces"] == 2
+    leaf_margin = 0.2  # leaves overhang the stems by up to one leaf length
+    for ivy in (a, trail):
+        x0, y0, x1, y1 = ivy["aabb"]
+        assert x0 >= -1.5 - leaf_margin and x1 <= 1.5 + leaf_margin and y0 >= -leaf_margin and y1 <= 4.0 + leaf_margin
+    assert trail["aabb"][3] > 3.5 and a["aabb"][1] < 0.2, "trailing hangs from the top, climbing starts at the foot"
+
+
+@pytest.mark.godot
+def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: Settings) -> None:
+    # The second mirror's claim is a configuration mistake the mirror reports as an engine error, so the run
+    # counts as failed; its stats line is in the output tail.
+    with pytest.raises(AaaError) as error:
+        Platform(settings).build("res://addons/aaa_render/mirror_check.gd")
+    tail = str(error.value.details["tail"])
+    assert "already belongs to mirror" in tail
+    line = next(line for line in tail.splitlines() if line.startswith("BUILD MIRROR "))
+    stats = json.loads(line[len("BUILD MIRROR ") :])
+    assert stats == {
+        "first_added": 1,
+        "second_while_first_holds": 0,
+        "first_removed": 0,
+        "first_re_added": 1,
+        "texture_set": True,
+    }

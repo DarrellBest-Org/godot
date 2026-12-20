@@ -1,0 +1,11 @@
+[gd_resource type="Resource" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://addons/aaa_audio/sound_set.gd" id="1"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/jump_concrete_01.ogg" id="2"]
+[ext_resource type="AudioStream" path="res://audio/footsteps/jump_concrete_02.ogg" id="3"]
+
+[resource]
+script = ExtResource("1")
+takes = Array[AudioStream]([ExtResource("2"), ExtResource("3")])
+volume_db = 0.0
+pitch_jitter = 0.04

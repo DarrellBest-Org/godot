@@ -1,0 +1,332 @@
+"""``aaa``: the platform's command line. Every command prints one JSON object on stdout and exits 0 on
+success, 1 when the operation ran and failed (a failed test, a failed bake), 2 for bad usage or a missing tool.
+
+Examples::
+
+    aaa doctor
+    aaa kit export blender/pool_kit.py game/kit/pool --seed 7
+    aaa import
+    aaa build res://slices/pool/build_pool.gd
+    aaa scene edit res://slices/pool/pool.tscn ops.json
+    aaa bake res://slices/pool/pool.tscn --quality low --texel-scale 0.25
+    aaa export linux                  # packaged build into artifacts/exports/, then smoked
+    aaa playtest --route --perf 20 --smoke 10
+    aaa playtest --route --no-shots --record 15   # clip.mp4 + sheet.png of the walk
+    aaa playtest --scene res://slices/pool/pool.tscn --spot=-11.2,0.05,-1,-90
+    aaa seams --resolution 1280x720
+    aaa fit-camera photo.jpg guess.json      # the game camera that sees what the photo sees
+    aaa survey spots.json         # game renders vs real photos, gaps ranked across all spots
+    aaa baseline check            # new shots-only run vs the approved frames
+    aaa baseline approve RUN_ID --note "looked at all six"
+    aaa session requests.json
+    aaa compare before.png after.png --mode pixel --threshold 0.95
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from aaa_platform import __version__
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+USAGE_CODES = {
+    "godot_not_found",
+    "blender_not_found",
+    "project_not_found",
+    "bad_path",
+    "bad_mode",
+    "bad_quality",
+    "bad_spot",
+    "bad_epsilon",
+    "no_seam",
+    "bad_run",
+    "no_run",
+    "bad_manifest",
+    "bad_texel_scale",
+    "bad_request",
+    "no_display",
+    "bad_json",
+}
+
+
+def _resolution(text: str) -> tuple[int, int]:
+    try:
+        width, height = (int(part) for part in text.lower().split("x"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected WIDTHxHEIGHT, got {text!r}") from None
+    if width < 16 or height < 16:
+        raise argparse.ArgumentTypeError("resolution too small")
+    return width, height
+
+
+def _json_file(text: str) -> Any:
+    try:
+        return json.loads(Path(text).read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise AaaError("bad_json", f"Cannot read JSON from {text}: {error}.") from None
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="aaa", description="Agent-driven tools for the Godot AAA platform.")
+    parser.add_argument("--version", action="version", version=f"aaa-platform {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    commands.add_parser("doctor", help="check the tools, the project and the display")
+
+    kit = commands.add_parser("kit", help="Blender asset scripts").add_subparsers(dest="kit_command", required=True)
+    export = kit.add_parser("export", help="run a kit script: modules to .glb files")
+    export.add_argument("script")
+    export.add_argument("out")
+    export.add_argument("--seed", type=int)
+    export.add_argument("--blend", help="also save the editable .blend here")
+    script = kit.add_parser("run", help="run any Blender script, with arguments after --")
+    script.add_argument("script")
+    script.add_argument("args", nargs=argparse.REMAINDER)
+
+    commands.add_parser("import", help="import new and changed assets into the Godot project")
+
+    build = commands.add_parser("build", help="run a headless SceneTree script (e.g. a scene builder)")
+    build.add_argument("script", help="res:// path")
+    build.add_argument("args", nargs=argparse.REMAINDER)
+
+    scene = commands.add_parser("scene", help="headless scene editing").add_subparsers(
+        dest="scene_command", required=True
+    )
+    edit = scene.add_parser("edit", help="apply a JSON list of ops; all succeed and save, or nothing saves")
+    edit.add_argument("scene", help="res:// path")
+    edit.add_argument("ops", help="JSON file: a list of ops (docs/COMMANDS.md)")
+    edit.add_argument("--dry-run", action="store_true", help="apply but do not save")
+    edit.add_argument("--create", action="store_true", help="start a new scene")
+    edit.add_argument("--root-type", default="Node3D")
+    edit.add_argument("--save-as")
+    tree = scene.add_parser("tree", help="print a scene's node tree")
+    tree.add_argument("scene")
+    tree.add_argument("--depth", type=int, default=3)
+
+    bake = commands.add_parser("bake", help="bake a scene's LightmapGI in the editor (needs a GPU or xvfb)")
+    bake.add_argument("scene")
+    bake.add_argument("--quality", choices=("low", "medium", "high", "ultra"))
+    bake.add_argument("--texel-scale", type=float)
+
+    export = commands.add_parser("export", help="export a packaged build and smoke it where it can run")
+    export.add_argument("target", nargs="?", default="linux", choices=("linux", "windows", "macos"))
+    export.add_argument("--mode", choices=("release", "debug"), default="release")
+    export.add_argument("--preset", help="a preset in the project's export_presets.cfg")
+    export.add_argument("--smoke", type=float, default=3.0, metavar="SECONDS", help="smoke length (0 skips)")
+    commands.add_parser("templates", help="show where the editor reads export templates and which are installed")
+
+    loud = commands.add_parser("loudness", help="LUFS and peak of a WAV or a recording's clip.mp4, against a target")
+    loud.add_argument("file")
+    loud.add_argument("--target", type=float, default=-24.0, metavar="LUFS", help="default -24 (console and PC)")
+    loud.add_argument("--tolerance", type=float, default=2.0, metavar="LU")
+    loud.add_argument("--peak-ceiling", type=float, default=-1.0, metavar="DBFS")
+
+    decal = commands.add_parser("decal", help="procedural decal textures (graffiti tags)")
+    decal.add_argument("text", help="the tag, 1-12 letters or digits")
+    decal.add_argument("--seed", type=int, default=0)
+    decal.add_argument("--out", help="PNG path (default: artifacts/decals/graffiti_<text>_<seed>.png)")
+    decal.add_argument("--size", type=int, nargs=2, default=(1024, 512), metavar=("W", "H"))
+    decal.add_argument("--age", type=float, default=0.5, help="0 fresh .. 1 faded and patchy")
+
+    leaf = commands.add_parser("leaf", help="procedural ivy leaf texture (RGBA) for foliage cards")
+    leaf.add_argument("--seed", type=int, default=0)
+    leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
+    leaf.add_argument("--size", type=int, default=256)
+
+    validate = commands.add_parser(
+        "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
+    )
+    validate.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
+    validate.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
+
+    play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
+    play.add_argument("--no-shots", action="store_true")
+    play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
+    play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
+    play.add_argument("--smoke", type=float, metavar="SECONDS")
+    play.add_argument("--quality", default="medium")
+    play.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    play.add_argument("--set", action="append", default=[], metavar="NODE:PROPERTY=VALUE")
+    play.add_argument("--set-shader", action="append", default=[], metavar="RES:PARAM=VALUE")
+    play.add_argument("--headless", action="store_true", help="no rendering: logic only")
+    play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
+    play.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
+    play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
+    play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
+
+    session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
+    session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
+    session.add_argument("--quality", default="medium")
+    session.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    session.add_argument("--headless", action="store_true")
+    session.add_argument("--keep-going", action="store_true")
+
+    seams = commands.add_parser("seams", help="cross each aaa_seam threshold both ways; frames must match")
+    seams.add_argument("--seam", help="only this seam (marker name)")
+    seams.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    seams.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    seams.add_argument("--quality", default="medium")
+    seams.add_argument("--epsilon", type=float, default=1e-5, help="meters either side of the threshold")
+    seams.add_argument("--threshold", type=float, default=0.98, help="lowest passing SSIM")
+
+    survey = commands.add_parser("survey", help="render each spot of a manifest and compare with its real photo")
+    survey.add_argument("manifest", help="JSON: spots with id, reference photo and camera (survey.py)")
+    survey.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    survey.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    survey.add_argument("--quality", default="medium")
+    survey.add_argument("--out", help="folder for the report (default: artifacts/surveys/<run>)")
+
+    fit = commands.add_parser("fit-camera", help="find the game camera that matches a photo, from a rough guess")
+    fit.add_argument("reference", help="the photo")
+    fit.add_argument("camera", help='JSON file: {"position": [x,y,z], "rotation_degrees": [p,y,r], "fov": 60}')
+    fit.add_argument("--budget", type=int, default=60, help="most frames to render")
+    fit.add_argument("--keep-position", action="store_true", help="fit only yaw, pitch and fov")
+    fit.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    fit.add_argument("--resolution", type=_resolution, default=(640, 360))
+    fit.add_argument("--quality", default="medium")
+    fit.add_argument("--out")
+
+    baseline = commands.add_parser("baseline", help="approved frames: check a run against them, approve, list")
+    baseline_commands = baseline.add_subparsers(dest="baseline_command", required=True)
+    check = baseline_commands.add_parser("check", help="compare shots with the approved baselines")
+    check.add_argument("--run", help="a finished run id (default: start a shots-only run)")
+    check.add_argument("--threshold", type=float, default=0.97, help="lowest passing SSIM")
+    check.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    check.add_argument("--quality", default="medium")
+    check.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    approve = baseline_commands.add_parser("approve", help="make a run's shots the baselines (after looking)")
+    approve.add_argument("run")
+    approve.add_argument("--view", action="append", help="only this view (repeatable)")
+    approve.add_argument("--note", default="", help="what was checked")
+    baseline_commands.add_parser("list", help="the approved baselines")
+
+    diff = commands.add_parser("compare", help="compare a render with a reference image")
+    diff.add_argument("reference")
+    diff.add_argument("candidate")
+    diff.add_argument("--out")
+    diff.add_argument("--mode", choices=("pixel", "look"), default="pixel")
+    diff.add_argument("--mask", help="white = compare (pixel mode)")
+    diff.add_argument("--align", action="store_true", help="correct a small camera shift first (pixel mode)")
+    diff.add_argument("--threshold", type=float, help="pixel: lowest passing SSIM; look: highest passing gap")
+    return parser
+
+
+def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
+    handlers: dict[str, Callable[[], dict[str, Any]]] = {
+        "doctor": platform.doctor,
+        "import": platform.import_assets,
+        "build": lambda: platform.build(args.script, _rest(args.args)),
+        "bake": lambda: platform.bake(args.scene, args.quality, args.texel_scale),
+        "export": lambda: platform.export(args.target, args.mode, args.preset, args.smoke or None),
+        "templates": platform.export_templates,
+        "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
+        "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
+        "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
+        "validate": lambda: platform.validate(args.folders or None, args.max_texture),
+        "playtest": lambda: platform.playtest(
+            shots=not args.no_shots,
+            route=args.route,
+            perf_seconds=args.perf,
+            smoke_seconds=args.smoke,
+            quality=args.quality,
+            resolution=args.resolution,
+            headless=args.headless,
+            timeout=args.timeout,
+            scene=args.scene,
+            spot=args.spot,
+            record_fps=args.record,
+            keep_frames=args.keep_frames,
+            overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
+        ),
+        "session": lambda: platform.session(
+            _json_file(args.requests),
+            quality=args.quality,
+            resolution=args.resolution,
+            headless=args.headless,
+            keep_going=args.keep_going,
+        ),
+        "compare": lambda: platform.compare(
+            args.reference, args.candidate, args.out, args.mode, args.mask, args.align, args.threshold
+        ),
+    }
+    if args.command == "kit":
+        if args.kit_command == "export":
+            return platform.export_kit(args.script, args.out, args.seed, args.blend)
+        return platform.blender_script(args.script, _rest(args.args))
+    if args.command == "scene":
+        if args.scene_command == "tree":
+            return platform.edit_scene(args.scene, [{"op": "tree", "depth": args.depth}], save=False)
+        return platform.edit_scene(
+            args.scene,
+            _json_file(args.ops),
+            save=not args.dry_run,
+            create=args.create,
+            root_type=args.root_type,
+            save_as=args.save_as,
+        )
+    if args.command == "survey":
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        return platform.survey(run_id, args.manifest, args.out)
+    if args.command == "baseline":
+        if args.baseline_command == "check":
+            return platform.baseline_check(
+                args.run,
+                threshold=args.threshold,
+                quality=args.quality,
+                resolution=args.resolution,
+                scene=args.scene,
+            )
+        if args.baseline_command == "approve":
+            return platform.baseline_approve(args.run, args.view, args.note)
+        return platform.baseline_list()
+    if args.command == "fit-camera":
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        return platform.fit_camera(
+            run_id,
+            args.reference,
+            _json_file(args.camera),
+            budget=args.budget,
+            move_position=not args.keep_position,
+            out=args.out,
+        )
+    if args.command == "seams":
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
+    return handlers[args.command]()
+
+
+def _rest(values: list[str]) -> list[str]:
+    return values[1:] if values and values[0] == "--" else values
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    platform = Platform()
+    try:
+        result = dispatch(platform, args)
+    except AaaError as error:
+        print(json.dumps(error.to_dict(), indent=2))
+        return 2 if error.code in USAGE_CODES else 1
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        platform.runs.stop_all()
+    print(json.dumps(result, indent=2))
+    passed = (
+        result.get("ok", True)
+        and result.get("status", "pass") == "pass"
+        and result.get("passed") is not False
+        and result.get("verdict") != "review"
+    )
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,230 @@
+{
+  "polyhaven": [
+    {
+      "id": "concrete_wall_003",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "concrete_wall_007",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "concrete_floor_worn_001",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "painted_plaster_wall",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "je_gray_02",
+      "maps": [
+        "hdri"
+      ],
+      "resolution": "4k",
+      "format": "hdr"
+    },
+    {
+      "id": "lifebuoy",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "plastic_monobloc_chair_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "old_tyre",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "metal_trash_can",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "plastic_crate_03",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "cardboard_box_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "trashbag",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "WetFloorSign_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "rubber_duck_toy",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "plastic_bottle_gallon",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "wooden_crate_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "wooden_ladder",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "Barrel_02",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "cement_bag",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "fern_02",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "weed_plant_02",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "shrub_04",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "moss_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "painted_wooden_bench",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "rubber_boots",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "hanging_industrial_lamp",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "SchoolChair_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "dirty_football",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "compost_bag_02",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "dry_branches_medium_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "Lantern_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+"""Approved baselines on hand-made runs: approve, check (pass, fail, new), profiles, refusals."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from aaa_platform import cli
+from aaa_platform.baselines import BaselineStore, profile
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+
+CAMERA = {"position": [0, 1, 2], "rotation_degrees": [0, 90, 0], "fov": 68}
+RUN = {
+    "scene": "res://slices/pool/pool.tscn",
+    "renderer": "forward_plus on llvmpipe (LLVM 19.1.1, 256 bits)",
+    "quality": "medium",
+    "resolution": [160, 90],
+    "revision": "abc123",
+}
+
+
+def make_run(settings: Settings, run_id: str, frames: dict[str, np.ndarray], errors: int = 0, **run: Any) -> str:
+    folder = settings.artifacts / "runs" / run_id
+    folder.mkdir(parents=True, exist_ok=True)
+    shots = []
+    for view, pixels in frames.items():
+        path = folder / "shots" / f"{view}.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(pixels).save(path)
+        path.with_suffix(".json").write_text(json.dumps({"camera": CAMERA}))
+        shots.append({"view": view, "path": str(path)})
+    result = {
+        "status": "pass",
+        "run": {**RUN, "run_id": run_id, **run},
+        "steps": [{"step": "shots", "ok": True, "shots": shots}],
+        "log": {"error_count": errors},
+    }
+    (folder / "result.json").write_text(json.dumps(result))
+    return run_id
+
+
+def picture(seed: int = 1, lamp: bool = False) -> np.ndarray:
+    pixels = (np.random.default_rng(seed).random((90, 160, 3)) * 140).astype(np.uint8)
+    if lamp:
+        pixels[10:60, 30:110] = 250
+    return pixels
+
+
+@pytest.fixture
+def store(settings: Settings, tmp_path: Path) -> BaselineStore:
+    baselines = BaselineStore(settings)
+    baselines.root = tmp_path / "baselines"
+    return baselines
+
+
+def test_approved_frames_pass_and_a_changed_frame_fails(settings: Settings, store: BaselineStore) -> None:
+    first = make_run(settings, "run-a", {"hall": picture(), "door": picture(2)})
+    approved = store.approve(first, note="looked at both")
+    assert approved["approved"] == ["door", "hall"] and (store.root / ".gdignore").is_file()
+    record = json.loads((Path(approved["folder"]) / "hall.json").read_text())
+    assert record["run_id"] == "run-a" and record["note"] == "looked at both" and record["camera"]
+
+    same = store.check(make_run(settings, "run-b", {"hall": picture(), "door": picture(2)}))
+    assert same["status"] == "pass" and all(v["ssim"] == 1.0 for v in same["views"])
+
+    changed = store.check(make_run(settings, "run-c", {"hall": picture(lamp=True), "door": picture(2)}))
+    assert changed["status"] == "fail"
+    hall = next(v for v in changed["views"] if v["view"] == "hall")
+    assert hall["status"] == "fail" and Path(hall["side_by_side"]).is_file()
+    assert "hall: fail" in Path(changed["review"]).read_text()
+
+
+def test_a_new_view_needs_review_and_other_profiles_are_kept_apart(settings: Settings, store: BaselineStore) -> None:
+    store.approve(make_run(settings, "run-a", {"hall": picture()}))
+    grown = store.check(make_run(settings, "run-b", {"hall": picture(), "pool": picture(3)}))
+    assert grown["status"] == "review" and {v["view"]: v["status"] for v in grown["views"]}["pool"] == "new"
+
+    other = store.check(make_run(settings, "run-c", {"hall": picture()}, quality="high"))
+    assert other["status"] == "review" and other["profile"] != grown["profile"]  # nothing approved for "high"
+    assert len(store.entries()["baselines"]) == 1
+
+
+def test_a_moved_camera_is_sent_to_review(settings: Settings, store: BaselineStore) -> None:
+    store.approve(make_run(settings, "run-a", {"hall": picture()}))
+    run_id = make_run(settings, "run-b", {"hall": picture()})
+    shot = settings.artifacts / "runs" / run_id / "shots" / "hall.json"
+    shot.write_text(json.dumps({"camera": {**CAMERA, "fov": 75}}))
+    checked = store.check(run_id)
+    assert checked["status"] == "review" and checked["views"][0]["camera_moved"]
+
+
+def test_runs_with_errors_or_without_shots_are_refused(settings: Settings, store: BaselineStore) -> None:
+    for run_id, frames, errors, code in (
+        ("broken", {"hall": picture()}, 2, "run_has_errors"),
+        ("blind", {}, 0, "no_shots"),
+    ):
+        make_run(settings, run_id, frames, errors)
+        with pytest.raises(AaaError) as error:
+            store.approve(run_id)
+        assert error.value.code == code
+    with pytest.raises(AaaError) as error:
+        store.check("../escape")
+    assert error.value.code == "bad_run"
+
+
+def test_profile_names_renderer_gpu_quality_and_size() -> None:
+    assert profile(RUN) == "forward-plus-on-llvmpipe-medium-160x90"
+    newer_driver = {**RUN, "renderer": "forward_plus on llvmpipe (LLVM 20.1.0, 256 bits)"}
+    assert profile(newer_driver) == profile(RUN)  # a driver update keeps its baselines
+
+
+def test_a_driver_update_is_compared_and_reported(settings: Settings, store: BaselineStore) -> None:
+    store.approve(make_run(settings, "run-a", {"hall": picture()}))
+    renderer = "forward_plus on llvmpipe (LLVM 20.1.0, 256 bits)"
+    checked = store.check(make_run(settings, "run-b", {"hall": picture()}, renderer=renderer))
+    assert checked["status"] == "pass" and checked["environment_changed"] == ["renderer"]
+
+
+def test_cli_baseline_exit_codes(settings: Settings, capsys: pytest.CaptureFixture[str]) -> None:
+    make_run(settings, "run-a", {"hall": picture()})
+    # Unapproved view: the check runs but needs review, so the CLI exits 1.
+    assert cli.main(["baseline", "check", "--run", "run-a"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "review"
+    assert cli.main(["baseline", "check", "--run", "nope"]) == 2

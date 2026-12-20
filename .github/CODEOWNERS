@@ -523,3 +523,9 @@
 
 /thirdparty/                                  @godotengine/buildsystem
 /thirdparty/jolt_physics/                     @godotengine/buildsystem @godotengine/jolt-physics
+
+# AAA platform (this fork's own tools, not engine code). The upstream teams are listed only because
+# misc/scripts/validate_codeowners.py requires them on every script and test file.
+
+/.github/workflows/aaa_engine.yml             @DarrellBest
+/aaa/                                         @DarrellBest @godotengine/buildsystem @godotengine/tests

@@ -1,0 +1,90 @@
+# Decisions
+
+## 2026-12-19: stock Godot 4.7.2 for milestone 1, platform code under `aaa/`
+The fork's master is 4.9-dev and CONA ships on 4.7.2 .NET. Milestone 1 changes no engine code, so it runs on the
+official 4.7.2 build and lives in `aaa/` beside the engine tree. Engine changes come later, one at a time, each
+with a measured reason (first candidate: script-bound `LightmapGI.bake()`). Alternative: build the fork now;
+rejected because nothing yet needs it and every engine build multiplies export-template upkeep.
+
+## 2026-12-19: one service layer, two interfaces
+`service.Platform` holds every operation; `cli.py` and `mcp_server.py` only parse and print. Same results either
+way, one place to test. The MCP server owns live runs (they outlive a call); the CLI gets `aaa session` for the
+same work in one process.
+
+## 2026-12-19: our own MCP server instead of a community Godot MCP
+The handoff allowed an existing server if it passed the contract. None found offers run IDs, a gameplay harness,
+frame capture from fixed views, all-or-nothing scene batches and structured errors together, and a community
+server would be a moving dependency that executes code. Ours is small, loopback-only, and tested. Revisit if a
+maintained server covers the contract.
+
+## 2026-12-19: scene edits on files, headless
+`scene_tool.gd` opens the scene the way the editor does (instances stay instances), applies ops, saves only if
+all pass. No running editor needed, so agents and CI can use it. Cost: no live editor selection or undo; a
+live editor bridge is in the backlog.
+
+## 2026-12-19: tests drive input actions, not node positions
+The route runner turns with mouse-motion events and walks with `move_forward`, so a passing route proves the
+controls, collision and level together. It caught a real hole under the doorway.
+
+## 2026-12-19: comparison has two modes
+Pixel metrics (SSIM) only mean something for the same viewpoint. Street photos never line up with a render, so
+`look` mode compares image statistics and ranks gaps with advice. A frame pair whose edges disagree is flagged
+for review instead of scored. LPIPS/DINOv2 are deferred (PyTorch and weights).
+
+## 2026-12-19: issues tracked in `docs/BACKLOG.md`
+The fork has issues disabled and repository settings cannot be changed from the agent's environment. Move to
+issues when they are enabled.
+
+## 2026-12-19: footsteps from distance actually moved
+Steps come from the body's position change after `move_and_slide`, not from input or a timer, so a body held
+against a wall is silent and a slowed one steps slower. Alternatives: animation events (no skeleton yet, and
+they still fire when the body is blocked) and input-based timers (fire against walls).
+
+## 2026-12-19: audio zones are boxes, not Area3D
+Zones are transformed boxes checked by point containment each physics frame. No physics layers to set up,
+deterministic in headless tests, and the listener (the camera) needs no collider. Cost: only boxes; a convex
+shape can be added when a level needs one.
+
+## 2026-12-19: sounds for the sample slice live in the public fork
+The pool's sounds come from the owner's own packs; every file is CC0 (sources in `game/audio/CREDITS.md`), so
+committing them to the public fork is allowed. Only the files used are copied (1.2 MB), never whole packs.
+
+## 2026-12-19: baselines keyed by hardware profile, judged by camera pose
+Software and GPU renderers, and each quality preset and size, draw different frames, so baselines are stored
+per profile and never compared across them. A baseline view's camera pose is recorded at approval; when it
+still matches, the SSIM verdict stands even for a large change (a lamp that went out is a failure, not a
+"different viewpoint"), and when it moved the view goes to review. The generic compare's edge check is for
+reference photos, where the pose is unknown.
+
+## 2026-12-19: agents may approve baselines themselves
+The platform is meant to be driven by agents end to end, so `baseline_approve` has no human gate. The record
+says who approved and why (`note`), which run and revision the frames came from, and the engine, renderer and
+graphics API they were rendered with; `aaa baseline list` shows them all. A person can review that list, or the
+baselines folder in a pull request, and revert an approval like any other change.
+
+## 2026-12-19: release builds are smoked without the harness
+Release exports carry no test interface (harness.gd ignores `--aaa-*` unless the build is debug or has the
+`aaa_harness` feature), so `aaa export` smokes a release build by running it for the smoke time and requiring a
+clean exit with no engine errors, and a debug build through the harness smoke step. Alternative: add the
+`aaa_harness` feature to the temporary preset, which would test a build players never get. Tradeoff: the
+release smoke checks start-up, loading and shutdown but no game logic; the debug export covers that.
+
+## 2026-12-20: recordings use Movie Maker, not real-time capture
+Capturing the viewport as the game runs records what this machine managed to draw: on llvmpipe a few frames a
+second, with the game's clock running on. Movie Maker steps the game by a fixed 1/FPS per frame and writes each
+frame and the audio, so a recording from the cloud shows the same motion as one from Thor; it only takes longer.
+Cost: no frame-time data during a recording (perf is refused with it), and the run is slower than real time.
+
+## 2026-12-20: rubble is generated at load, never stored
+A heap's fragments come from its settings and seed when the scene loads (0.05 s for 40,000 requested), so the
+scene file holds one node per heap and a change is a reviewable number, not megabytes of transforms. Cost:
+the work repeats on every load, and the lightmap cannot include fragments (LightmapGI skips MultiMesh). For a
+heap that must be baked, merge its large pieces into a mesh at build time (open).
+
+## 2026-12-20: checker scripts ship with the platform, not the game
+
+`aaa validate` needs a Godot-side script. Putting it under the game's `addons/` would mean copying it into every
+game and keeping the copies in step. Godot runs a `--script` from an absolute path outside the project (checked on
+4.7.2), so the platform's own SceneTree scripts live in `src/aaa_platform/gdscripts/` and run through
+`Godot.run_tool`, which returns engine errors instead of raising, because a checker's job is to look at broken
+files. Game-side code that a running game needs (the harness, audio, rubble) stays an addon.

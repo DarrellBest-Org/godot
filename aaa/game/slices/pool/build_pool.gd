@@ -1,0 +1,718 @@
+extends SceneTree
+## Assembles the pool slice from the kit and saves it as `pool.tscn`:
+##
+##     godot --headless --path game --script res://slices/pool/build_pool.gd
+##
+## The room is data here, not hand-placed nodes, so a layout change is a reviewable diff and the scene can
+## always be rebuilt from the kit. The script keeps the scene's baked lightmap reference if one exists;
+## rebake after any change that moves geometry or light (tools: `aaa bake`).
+##
+## Space: X is the hall's length (24 m), Z its width (12 m, windows on +Z, the sun side), Y up. The deck is
+## Y = 0, the walls 7 m to a barrel vault rising 3 m more, the basin 16 x 6 m and 1.8 m deep in the middle of the hall.
+
+const KIT := "res://kit/pool/pool_%s.glb"
+const OUT := "res://slices/pool/pool.tscn"
+const SEED := 7
+const HALF_X := 12.0
+const HALF_Z := 6.0
+const WALL_OFFSET := 0.15
+const BASIN_X := 8.0
+const BASIN_Z := 3.0
+const DEPTH := 1.8
+## Visual layer of the drained basin's floor, which the puddle mirror leaves out.
+const MIRROR_LAYER := 20
+const SKY_HDRI := "res://assets/polyhaven/je_gray_02/je_gray_02_4k.hdr"
+const SKY_ENERGY := 1.0
+## Where the photo's sun is: u across the panorama (measured on the 4k file) and degrees above the horizon.
+const SKY_SUN_U := 0.5996
+const SUN_ELEVATION := 21.4
+const SUN_AZIMUTH := 28.0
+
+var _root: Node3D
+var _rng := RandomNumberGenerator.new()
+var _kit: Dictionary[String, PackedScene] = {}
+
+
+func _initialize() -> void:
+	_rng.seed = SEED
+	_root = Node3D.new()
+	_root.name = "Pool"
+	_root.set_script(load("res://slices/pool/pool.gd"))
+	_build_shell()
+	_build_basin()
+	_build_props()
+	_build_bunting()
+	_build_graffiti()
+	_build_ivy()
+	_build_lighting()
+	_build_gameplay()
+	_build_audio()
+	var packed := PackedScene.new()
+	var error := packed.pack(_root)
+	if error == OK:
+		error = ResourceSaver.save(packed, OUT)
+	print("BUILD %s %s nodes=%d" % ["OK" if error == OK else "FAIL", OUT, _count(_root)])
+	_root.free()
+	quit(0 if error == OK else 1)
+
+
+func _to_sun() -> Vector3:
+	var elevation := deg_to_rad(SUN_ELEVATION)
+	var azimuth := deg_to_rad(SUN_AZIMUTH)
+	return Vector3(-sin(azimuth) * cos(elevation), sin(elevation), cos(azimuth) * cos(elevation))
+
+
+## Godot maps panorama u to the direction atan2(x, -z) = (u - 0.5) * TAU; rotate the sky so that the photo's
+## sun lands on the Sun node's direction.
+func _sky_yaw() -> float:
+	var to_sun := _to_sun()
+	var wanted := atan2(to_sun.x, -to_sun.z)
+	var photo := (SKY_SUN_U - 0.5) * TAU
+	return wanted - photo
+
+
+# --- geometry ------------------------------------------------------------------------------------------
+
+func _build_shell() -> void:
+	var floors := _group("Floors")
+	for x in range(-11, 12, 2):
+		for z in range(-5, 6, 2):
+			if absf(x) > BASIN_X or absf(z) > BASIN_Z:
+				_place(floors, "floor_2x2", Vector3(x, 0, z))
+
+	# Long walls: tall round-headed windows on the sun side (+Z) and four on the north side; solid bays at
+	# the corners. Each bay is the full 7 m to the vault's springing.
+	var walls := _group("Walls")
+	var bays := ["arch_bay_a", "arch_bay_b", "arch_bay_c"]
+	for x in range(-11, 12, 2):
+		var edge := absi(x) == 11
+		if edge:
+			_place(walls, "wall_solid_2x4", Vector3(x, 0, HALF_Z + WALL_OFFSET))
+			_place(walls, "wall_upper_2x3", Vector3(x, 4, HALF_Z + WALL_OFFSET))
+		else:
+			_place(walls, bays[_rng.randi() % bays.size()], Vector3(x, 0, HALF_Z + WALL_OFFSET))
+		if absi(x) == 5 or absi(x) == 1:
+			_place(walls, bays[_rng.randi() % bays.size()], Vector3(x, 0, -HALF_Z - WALL_OFFSET), 180)
+		else:
+			_place(walls, "wall_solid_2x4", Vector3(x, 0, -HALF_Z - WALL_OFFSET))
+			_place(walls, "wall_upper_2x3", Vector3(x, 4, -HALF_Z - WALL_OFFSET))
+	for z in range(-5, 6, 2):
+		_place(walls, "wall_solid_2x4", Vector3(HALF_X + WALL_OFFSET, 0, z), 90)
+		_place(walls, "wall_upper_2x3", Vector3(HALF_X + WALL_OFFSET, 4, z), 90)
+		_place(walls, "wall_door_2x4" if z == -1 else "wall_solid_2x4", Vector3(-HALF_X - WALL_OFFSET, 0, z), 90)
+		_place(walls, "wall_upper_2x3", Vector3(-HALF_X - WALL_OFFSET, 4, z), 90)
+
+	# The roof: a barrel vault in 4 m lengths with a skylight along the crown, steel trusses on the piers,
+	# plaster gables closing both ends.
+	var roof := _group("Roof")
+	for x in range(-10, 11, 4):
+		_place(roof, "vault_4_a" if _rng.randf() < 0.5 else "vault_4_b", Vector3(x, 7, 0))
+	for x in range(-8, 9, 4):
+		_place(roof, "truss", Vector3(x, 7, 0))
+	_place(roof, "gable", Vector3(HALF_X + WALL_OFFSET, 7, 0), 90)
+	_place(roof, "gable", Vector3(-HALF_X - WALL_OFFSET, 7, 0), 90)
+
+	# The entrance corridor: a dark 4 x 2 m stub behind the door, so the hall is first seen from shade.
+	var corridor := _group("Corridor")
+	for x: float in [-13.3, -15.3]:
+		_place(corridor, "floor_2x2", Vector3(x, 0, -1))
+		_place(corridor, "ceiling_2x2", Vector3(x, 4, -1))
+		_place(corridor, "wall_solid_2x4", Vector3(x, 0, -2 - WALL_OFFSET))
+		_place(corridor, "wall_solid_2x4", Vector3(x, 0, WALL_OFFSET))
+	_place(corridor, "wall_solid_2x4", Vector3(-16.3 - WALL_OFFSET, 0, -1), 90)
+
+	var structure := _group("Structure")
+	for x in range(-8, 9, 4):
+		_place(structure, "column_tall", Vector3(x, 0, HALF_Z - 0.25))
+		_place(structure, "column_tall", Vector3(x, 0, -HALF_Z + 0.25))
+
+
+func _build_basin() -> void:
+	var basin := _group("Basin")
+	for x in range(-7, 8, 2):
+		for z in range(-2, 3, 2):
+			var tile := _place(basin, "basin_floor_2x2", Vector3(x, -DEPTH, z))
+			# The puddle mirror below must not see the floor it reflects in (editable, so the layer is saved).
+			_root.set_editable_instance(tile, true)
+			for mesh in tile.find_children("*", "VisualInstance3D", true, false):
+				(mesh as VisualInstance3D).layers = 1 << (MIRROR_LAYER - 1)
+		_edge(basin, Vector3(x, 0, -BASIN_Z), 0, x == 3)
+		_edge(basin, Vector3(x, 0, BASIN_Z), 180, x == -5)
+	for z in range(-2, 3, 2):
+		_edge(basin, Vector3(-BASIN_X, 0, z), 90, false, z != -2)
+		_edge(basin, Vector3(BASIN_X, 0, z), -90, z == 2)
+	_place(basin, "steps_2", Vector3(-BASIN_X, 0, -2), 90)
+	_place(basin, "ladder", Vector3(4, 0, -BASIN_Z))
+	_place(basin, "ladder", Vector3(-3, 0, BASIN_Z), 180)
+
+	# Drained: the basin floor holds puddles (tile_pool's wetness), not a water sheet. They mirror the hall.
+	var mirror := AaaPlanarReflection.new()
+	mirror.name = "PuddleMirror"
+	mirror.position = Vector3(0.0, -DEPTH, 0.0)
+	mirror.materials = [load("res://materials/tile_pool.tres")]
+	mirror.receiver_layer = MIRROR_LAYER
+	mirror.strength = 1.5
+	_add(basin, mirror)
+
+
+## One 2 m run of the basin's edge: the tiled wall below and the coping stone on the deck.
+func _edge(parent: Node3D, at: Vector3, yaw: float, broken: bool, coping: bool = true) -> void:
+	_place(parent, "basin_wall_2", at, yaw)
+	if coping:
+		_place(parent, "coping_2_broken" if broken else "coping_2", at, yaw)
+
+
+func _build_props() -> void:
+	var props := _group("Props")
+	_place(props, "bench_2", Vector3(-3, 0, -5.45))
+	_place(props, "bench_2", Vector3(3, 0, -5.45), 4)
+	_place(props, "bench_2", Vector3(11.3, 0, 2.5), 96)
+	for z in range(-2, 3, 2):
+		_place(props, "starting_block", Vector3(8.75, 0, z))
+	for z in range(-5, 6, 2):
+		_place(props, "pipe_run_2", Vector3(HALF_X - 0.012, 2.6, z), -90)
+	_place(props, "debris_a", Vector3(-3, -DEPTH, -1), 20)
+	_place(props, "debris_b", Vector3(5, -DEPTH, 1), 140)
+	_place(props, "debris_c", Vector3(7, 0, -5.2), 65)
+	_place(props, "debris_a", Vector3(-11.2, 0, 5.2), 250)
+	_place(props, "debris_b", Vector3(1.5, -DEPTH, -2.4), 300)
+	# Fallen plaster and boarding: one heap on the deck against the north wall, one on the basin floor. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
+	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.18)
+	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1), Vector2(3.0, 2.6), 0.55, 40000, 12, 0.18)
+	# Litter: a thin layer of chips, shards and grit over the basin floor and along both decks.
+	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.4, 5.6), 0.01, 9000, 21, 0.06, 0.3)
+	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.6), Vector2(22.0, 2.4), 0.008, 5000, 22, 0.05, 0.3)
+	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.6), Vector2(22.0, 2.4), 0.008, 5000, 23, 0.05, 0.3)
+	_dress()
+
+
+## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
+## collects. Each entry: model, position, yaw degrees, and an optional tip (degrees about X, then Z).
+const DRESSING := [
+	["lifebuoy", Vector3(-6.5, 0.0, 4.3), 20.0],
+	["plastic_monobloc_chair_01", Vector3(-9.6, 0.0, 4.6), 32.0],
+	["plastic_monobloc_chair_01", Vector3(2.4, 0.0, -4.3), 110.0, Vector2(0.0, 88.0)],
+	["old_tyre", Vector3(3.0, -DEPTH, 1.6), 0.0, Vector2(90.0, 0.0)],
+	["metal_trash_can", Vector3(-10.9, 0.0, -5.3), 0.0],
+	["trashbag", Vector3(-6.8, -DEPTH, -2.4), 15.0],
+	["trashbag", Vector3(-6.1, -DEPTH, -2.6), 140.0],
+	["trashbag", Vector3(-7.3, -DEPTH, -1.8), 260.0],
+	["plastic_crate_03", Vector3(9.8, 0.0, 4.8), 12.0],
+	["plastic_crate_03", Vector3(9.4, 0.0, 4.2), 71.0],
+	["wooden_crate_01", Vector3(10.6, 0.0, -4.7), 8.0],
+	["cardboard_box_01", Vector3(-1.2, -DEPTH, 2.2), 40.0, Vector2(0.0, 20.0)],
+	["cardboard_box_01", Vector3(6.1, 0.0, 4.5), 300.0],
+	["WetFloorSign_01", Vector3(-8.6, 0.0, -3.7), 200.0],
+	["rubber_duck_toy", Vector3(0.6, -DEPTH, -0.4), 75.0],
+	["plastic_bottle_gallon", Vector3(4.6, -DEPTH, -1.9), 10.0, Vector2(90.0, 0.0)],
+	["wooden_ladder", Vector3(-2.0, 0.0, -5.55), 0.0, Vector2(-14.0, 0.0)],
+	["Barrel_02", Vector3(11.0, 0.0, 4.9), 0.0],
+	["cement_bag", Vector3(5.2, 0.0, -5.3), 25.0],
+	["cement_bag", Vector3(5.6, 0.0, -4.9), 80.0],
+	["painted_wooden_bench", Vector3(-5.0, 0.0, 5.3), 180.0],
+	["rubber_boots", Vector3(8.9, 0.0, -3.5), 140.0],
+	["shrub_04", Vector3(11.1, 0.0, 5.4), 0.0],
+	["fern_02", Vector3(-9.0, 0.0, 5.6), 0.0],
+	["fern_02", Vector3(1.1, 0.0, 5.65), 120.0],
+	["fern_02", Vector3(7.3, -DEPTH, 2.75), 40.0],
+	["weed_plant_02", Vector3(-3.1, 0.0, 5.6), 0.0],
+	["weed_plant_02", Vector3(5.2, 0.0, 5.65), 200.0],
+	["weed_plant_02", Vector3(-7.6, -DEPTH, 2.8), 90.0],
+	["weed_plant_02", Vector3(2.2, -DEPTH, -2.8), 300.0],
+	["moss_01", Vector3(-10.5, 0.0, 5.4), 0.0],
+	["moss_01", Vector3(9.5, -DEPTH, -2.6), 160.0],
+	["SchoolChair_01", Vector3(-4.2, -DEPTH, 0.9), 200.0, Vector2(0.0, 82.0)],
+	["SchoolChair_01", Vector3(-9.9, 0.0, -4.4), 65.0],
+	["dirty_football", Vector3(1.9, -DEPTH, 1.3), 0.0],
+	["compost_bag_02", Vector3(-10.6, 0.0, 4.9), 30.0],
+	["compost_bag_02", Vector3(8.2, 0.0, -5.3), 300.0],
+	["dry_branches_medium_01", Vector3(-1.0, -DEPTH, -1.9), 40.0],
+	["dry_branches_medium_01", Vector3(3.6, 0.0, 5.3), 160.0],
+	["Lantern_01", Vector3(-6.3, 0.0, 4.9), 15.0],
+]
+
+
+## Swimming-gala bunting left up when the baths closed: three runs across the hall under the vault.
+const BUNTING := [
+	[Vector3(-11.6, 6.4, -5.7), Vector3(3.5, 6.6, 5.7), 1.1, 11],
+	[Vector3(-2.5, 6.3, -5.7), Vector3(11.6, 6.5, 5.7), 1.0, 12],
+	[Vector3(-11.6, 5.9, 2.5), Vector3(11.6, 6.0, -1.5), 1.4, 13],
+]
+
+
+## Tags sprayed after the baths closed (made by `aaa decal`): [texture, centre on the wall, wall normal
+## pointing into the room, width and height in metres].
+const GRAFFITI := [
+	["kaos", Vector3(-3.6, -0.95, BASIN_Z), Vector3(0, 0, -1), Vector2(3.2, 1.6)],
+	["zeph", Vector3(2.2, -0.95, -BASIN_Z), Vector3(0, 0, 1), Vector2(3.4, 1.7)],
+	["drift", Vector3(-5.6, -1.0, -BASIN_Z), Vector3(0, 0, 1), Vector2(2.4, 1.2)],
+	["rust", Vector3(BASIN_X, -0.9, 0.6), Vector3(-1, 0, 0), Vector2(3.0, 1.5)],
+	["vexa", Vector3(-HALF_X, 1.15, 3.6), Vector3(1, 0, 0), Vector2(3.6, 1.8)],
+	["nomad", Vector3(7.0, 1.1, -HALF_Z), Vector3(0, 0, 1), Vector2(3.0, 1.5)],
+]
+
+
+func _build_graffiti() -> void:
+	var group := _group("Graffiti")
+	for entry: Array in GRAFFITI:
+		var decal := Decal.new()
+		decal.name = "graffiti_%s" % entry[0]
+		decal.texture_albedo = load("res://decals/graffiti_%s.png" % entry[0])
+		var normal: Vector3 = entry[2]
+		var along := Vector3.UP.cross(normal).normalized()
+		# A Decal projects down its local -Y: point +Y out of the wall.
+		decal.transform = Transform3D(Basis(along, normal, along.cross(normal)), entry[1])
+		var extent: Vector2 = entry[3]
+		decal.size = Vector3(extent.x, 0.5, extent.y)
+		decal.normal_fade = 0.5
+		decal.upper_fade = 0.05
+		decal.lower_fade = 0.05
+		decal.albedo_mix = 0.92
+		_add(group, decal)
+
+
+## Ivy that got in: [foot of the wall area (centre of its base), wall normal into the room, size (w, h),
+## stems, reach, trailing down from the top, seed].
+const IVY := [
+	[Vector3(-HALF_X + 0.02, 0.0, -3.6), Vector3(1, 0, 0), Vector2(3.4, 6.5), 14, 0.8, false, 31],
+	[Vector3(-7.0, 0.0, HALF_Z - 0.02), Vector3(0, 0, -1), Vector2(4.0, 7.0), 16, 0.65, true, 32],
+	[Vector3(5.0, 0.0, HALF_Z - 0.02), Vector3(0, 0, -1), Vector2(3.0, 7.0), 12, 0.55, true, 33],
+	[Vector3(-1.5, -DEPTH, BASIN_Z - 0.02), Vector3(0, 0, -1), Vector2(4.5, DEPTH), 18, 0.95, true, 34],
+	[Vector3(HALF_X - 0.02, 0.0, 3.0), Vector3(-1, 0, 0), Vector2(2.6, 5.0), 12, 0.7, false, 35],
+]
+
+
+func _build_ivy() -> void:
+	var group := _group("Ivy")
+	var leaf: Texture2D = load("res://foliage/ivy_leaf.png")
+	for entry: Array in IVY:
+		var ivy := AaaIvy.new()
+		ivy.name = "ivy_%02d" % group.get_child_count()
+		var normal: Vector3 = entry[1]
+		ivy.transform = Transform3D(Basis(Vector3.UP.cross(normal).normalized(), Vector3.UP, normal), entry[0])
+		ivy.wall_size = entry[2]
+		ivy.stems = entry[3]
+		ivy.reach = entry[4]
+		ivy.trailing = entry[5]
+		ivy.ivy_seed = entry[6]
+		ivy.leaf_texture = leaf
+		ivy.leaf_density = 70.0
+		ivy.leaf_size = 0.15
+		_add(group, ivy)
+
+
+func _build_bunting() -> void:
+	var group := _group("Bunting")
+	for entry: Array in BUNTING:
+		var line := AaaBunting.new()
+		line.name = "bunting_%02d" % group.get_child_count()
+		line.start = entry[0]
+		line.end = entry[1]
+		line.sag = entry[2]
+		line.bunting_seed = entry[3]
+		_add(group, line)
+
+
+## Pendant lamps between the trusses, on long cords from the vault's crown (dead: the power is off).
+const LAMPS := [Vector3(-6.0, 7.2, 0.4), Vector3(-2.0, 7.0, -0.3), Vector3(2.0, 7.3, 0.2), Vector3(6.0, 6.9, -0.4)]
+const LAMP_MODEL := "res://assets/polyhaven/hanging_industrial_lamp/hanging_industrial_lamp_1k.gltf"
+const VAULT_CROWN := 9.9
+
+
+func _hang_lamps(parent: Node3D) -> void:
+	if not ResourceLoader.exists(LAMP_MODEL):
+		push_warning("missing model %s (run: aaa assets fetch)" % LAMP_MODEL)
+		return
+	var cord_material := StandardMaterial3D.new()
+	cord_material.albedo_color = Color(0.05, 0.05, 0.05)
+	cord_material.roughness = 0.6
+	for at: Vector3 in LAMPS:
+		var lamp: Node3D = (load(LAMP_MODEL) as PackedScene).instantiate()
+		lamp.name = "lamp_%02d" % parent.get_child_count()
+		lamp.position = at
+		lamp.rotation_degrees.y = 37.0 * parent.get_child_count()
+		_add(parent, lamp)
+		_root.set_editable_instance(lamp, true)
+		for mesh in lamp.find_children("*", "GeometryInstance3D", true, false):
+			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		var cord := MeshInstance3D.new()
+		cord.name = "cord_%02d" % parent.get_child_count()
+		var cylinder := CylinderMesh.new()
+		cylinder.top_radius = 0.007
+		cylinder.bottom_radius = 0.007
+		cylinder.height = VAULT_CROWN - at.y
+		cylinder.radial_segments = 6
+		cylinder.rings = 1
+		cylinder.material = cord_material
+		cord.mesh = cylinder
+		cord.position = Vector3(at.x, (VAULT_CROWN + at.y) * 0.5, at.z)
+		cord.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		_add(parent, cord)
+
+
+func _dress() -> void:
+	var dressing := _group("Dressing")
+	_hang_lamps(dressing)
+	for entry: Array in DRESSING:
+		var model := String(entry[0])
+		var path := "res://assets/polyhaven/%s/%s_1k.gltf" % [model, model]
+		if not ResourceLoader.exists(path):
+			push_warning("missing model %s (run: aaa assets fetch)" % path)
+			continue
+		var instance: Node3D = (load(path) as PackedScene).instantiate()
+		instance.name = "%s_%02d" % [model, dressing.get_child_count()]
+		instance.position = entry[1]
+		var tip: Vector2 = entry[3] if entry.size() > 3 else Vector2.ZERO
+		instance.rotation_degrees = Vector3(tip.x, float(entry[2]), tip.y)
+		_add(dressing, instance)
+		# Editable, so the GI override below is saved with the slice.
+		_root.set_editable_instance(instance, true)
+		# Props take light from the bake's probes and the sun; they move, so they are not in the lightmap.
+		for mesh in instance.find_children("*", "GeometryInstance3D", true, false):
+			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+
+
+func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2, peak: float, count: int,
+		pile_seed: int, size_max: float = 0.3, thickness: float = 0.4) -> void:
+	var field: Node3D = load("res://addons/aaa_rubble/rubble_field.gd").new()
+	field.name = node_name
+	field.position = at
+	field.set(&"footprint", footprint)
+	field.set(&"peak_height", peak)
+	field.set(&"fragment_count", count)
+	field.set(&"seed", pile_seed)
+	field.set(&"size_max", size_max)
+	field.set(&"size_min", minf(0.02, size_max * 0.5))
+	field.set(&"thickness", thickness)
+	# Fallen plaster (cream), concrete (grey), brick from behind the plaster (red) and glazed tile (green).
+	field.set(&"palette", PackedColorArray([
+		Color(1.05, 1.0, 0.92), Color(1.0, 0.97, 0.9), Color(0.85, 0.85, 0.85), Color(0.72, 0.72, 0.74),
+		Color(0.92, 0.62, 0.52), Color(0.72, 0.9, 0.82)]))
+	field.set(&"material", load("res://materials/rubble.tres"))
+	_add(parent, field)
+
+
+# --- light ---------------------------------------------------------------------------------------------
+
+func _build_lighting() -> void:
+	var lighting := _group("Lighting")
+
+	# A photographed sky (Poly Haven je_gray_02, CC0: low sun through a stand of trees), so the windows show a
+	# real exterior and the ambient light has its colours. Rotated so its sun sits where the Sun node shines from.
+	var sky_material := PanoramaSkyMaterial.new()
+	sky_material.panorama = load(SKY_HDRI)
+	sky_material.energy_multiplier = SKY_ENERGY
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
+
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
+	environment.sky_rotation = Vector3(0.0, _sky_yaw(), 0.0)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	environment.ambient_light_energy = 1.0
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
+	environment.tonemap_exposure = 0.85
+	environment.tonemap_white = 8.0
+	environment.adjustment_enabled = true
+	environment.adjustment_contrast = 1.22
+	environment.adjustment_saturation = 1.12
+	environment.ssao_enabled = true
+	environment.ssao_radius = 0.6
+	environment.ssao_intensity = 1.6
+	environment.ssil_enabled = true
+	environment.ssr_enabled = true
+	environment.ssr_max_steps = 48
+	environment.ssr_fade_in = 0.15
+	environment.ssr_fade_out = 2.0
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.35
+	environment.glow_bloom = 0.04
+	environment.glow_hdr_threshold = 1.2
+	environment.volumetric_fog_enabled = true
+	environment.volumetric_fog_density = 0.004
+	environment.volumetric_fog_albedo = Color(0.95, 0.90, 0.82)
+	environment.volumetric_fog_anisotropy = 0.35
+	environment.volumetric_fog_length = 40.0
+	environment.volumetric_fog_gi_inject = 0.4
+	environment.volumetric_fog_ambient_inject = 0.15
+	var world := WorldEnvironment.new()
+	world.name = "WorldEnvironment"
+	world.environment = environment
+	# Screen-space shafts from the windows and roof holes: the fog's froxels alone blur them into haze.
+	var shafts := AaaSunShafts.new()
+	shafts.sun_direction = _to_sun()
+	shafts.tint = Color(1.0, 0.84, 0.62)
+	shafts.intensity = 0.7
+	shafts.luminance_threshold = 20.0
+	shafts.falloff_radius = 0.9
+	var compositor := Compositor.new()
+	compositor.compositor_effects = [shafts]
+	world.compositor = compositor
+	_add(lighting, world)
+
+	var post := CanvasLayer.new()
+	post.name = "Post"
+	var vignette := ColorRect.new()
+	vignette.name = "Vignette"
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var vignette_material := ShaderMaterial.new()
+	vignette_material.shader = load("res://materials/shaders/vignette.gdshader")
+	vignette.material = vignette_material
+	_add(lighting, post)
+	_add(post, vignette)
+
+	# Late afternoon: the sun 21 degrees up (as in the sky photo), shining in through the +Z windows and along the hall.
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	var to_sun := _to_sun()
+	sun.transform = Transform3D(Basis.looking_at(-to_sun), to_sun * 40.0)
+	sun.light_color = Color(1.0, 0.84, 0.66)
+	sun.light_energy = 8.0
+	sun.light_indirect_energy = 1.0
+	sun.light_volumetric_fog_energy = 1.0
+	sun.light_angular_distance = 0.8
+	sun.light_bake_mode = Light3D.BAKE_DYNAMIC
+	sun.shadow_enabled = true
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.2
+	sun.shadow_blur = 1.2
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 45.0
+	_add(lighting, sun)
+
+	var lightmap := LightmapGI.new()
+	lightmap.name = "LightmapGI"
+	lightmap.quality = LightmapGI.BAKE_QUALITY_MEDIUM
+	lightmap.bounces = 4
+	lightmap.texel_scale = 1.0
+	lightmap.max_texture_size = 4096
+	lightmap.use_denoiser = true
+	lightmap.interior = false
+	lightmap.environment_mode = LightmapGI.ENVIRONMENT_MODE_SCENE
+	lightmap.generate_probes_subdiv = LightmapGI.GENERATE_PROBES_SUBDIV_8
+	if ResourceLoader.exists(OUT.get_basename() + ".lmbake"):
+		lightmap.light_data = load(OUT.get_basename() + ".lmbake")
+	# The editor bakes everything under the LightmapGI's parent, so it must sit directly under the root.
+	_add(_root, lightmap)
+
+	_probe(lighting, "HallProbe", Vector3(0, 3.5, 0), Vector3(24, 7, 12))
+	_probe(lighting, "BasinProbe", Vector3(0, -0.85, 0), Vector3(16, 1.9, 6))
+	_probe(lighting, "CorridorProbe", Vector3(-14.3, 2, -1), Vector3(4, 4, 2))
+
+	# Two work lamps the breaker box switches: dynamic lights, off at the start and never baked.
+	for x: float in [-4.0, 4.0]:
+		var lamp := OmniLight3D.new()
+		lamp.name = "WorkLamp%s" % ("West" if x < 0 else "East")
+		lamp.position = Vector3(x, 5.6, 0)
+		lamp.light_color = Color(1.0, 0.82, 0.62)
+		lamp.light_energy = 3.0
+		lamp.omni_range = 14.0
+		lamp.shadow_enabled = true
+		lamp.light_bake_mode = Light3D.BAKE_DISABLED
+		lamp.visible = false
+		_add(lighting, lamp)
+		var bulb := MeshInstance3D.new()
+		bulb.name = "Bulb"
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.07
+		sphere.height = 0.14
+		var glow := StandardMaterial3D.new()
+		glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		glow.albedo_color = Color(4.0, 3.2, 2.2)
+		sphere.material = glow
+		bulb.mesh = sphere
+		bulb.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_add(lamp, bulb)
+
+	# No ground plane outside: the sky photo has its own ground (a plane at deck level also cut through the
+	# drained basin).
+
+
+func _probe(parent: Node3D, probe_name: String, at: Vector3, size: Vector3) -> void:
+	var probe := ReflectionProbe.new()
+	probe.name = probe_name
+	probe.position = at
+	probe.size = size
+	probe.box_projection = true
+	probe.enable_shadows = true
+	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+	probe.max_distance = 40.0
+	_add(parent, probe)
+
+
+# --- gameplay and test fixtures ------------------------------------------------------------------------
+
+func _build_gameplay() -> void:
+	var breaker := _place(_root, "breaker_box", Vector3(-HALF_X + 0.012, 1.4, -4), 90)
+	breaker.name = "Breaker"
+	breaker.set_script(load("res://slices/pool/breaker.gd"))
+	breaker.set("lamps", [NodePath("../Lighting/WorkLampWest"), NodePath("../Lighting/WorkLampEast")] as Array[NodePath])
+
+	var spawn := Marker3D.new()
+	spawn.name = "Spawn"
+	spawn.position = Vector3(-15.3, 0.05, -1)
+	spawn.rotation_degrees.y = -90.0  # facing +X, into the hall
+	_add(_root, spawn)
+
+	var player: Node3D = (load("res://player/player.tscn") as PackedScene).instantiate()
+	player.position = spawn.position
+	_add(_root, player)
+
+	var views := _group("Views")
+	_view(views, "view_1_entrance", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5))
+	_view(views, "view_2_sunlight", Vector3(-10.2, 1.7, -4.6), Vector3(3, 2.6, 6))
+	_view(views, "view_3_shadows", Vector3(7.5, 1.7, 4.6), Vector3(-3, 1.6, -6))
+	_view(views, "view_4_wet_tile", Vector3(-5.0, 0.55, 4.0), Vector3(6, 0.0, 5.2))
+	_view(views, "view_5_reflections", Vector3(-5.5, -0.75, -1.6), Vector3(6, -0.6, 2.6))
+	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
+	_view(views, "view_7_backlit", Vector3(5.0, -0.2, -2.6), Vector3(-1.0, 2.6, 6.0))
+
+	# Thresholds the seam test crosses: the camera 10 um either side must see the same frame.
+	var seams := _group("Seams")
+	_seam(seams, "seam_entrance_door", Vector3(-HALF_X - WALL_OFFSET, 1.6, -1), -90.0)
+
+	var route := Node3D.new()
+	route.name = "walkthrough"
+	_add(_root, route)
+	route.add_to_group(&"aaa_route", true)
+	_checkpoint(route, "c01_corridor", Vector3(-13.2, 0, -1))
+	_checkpoint(route, "c02_doorway", Vector3(-11.2, 0, -1))
+	var at_breaker := _checkpoint(route, "c03_breaker", Vector3(-11.1, 0, -4))
+	at_breaker.set_meta(&"aaa_face", Vector3(-HALF_X, 1.4, -4))
+	at_breaker.set_meta(&"aaa_action", &"interact")
+	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true, "breaker.lamps_lit": 2})
+	_checkpoint(route, "c04_north_deck", Vector3(-9.6, 0, -4.4))
+	_checkpoint(route, "c05_north_east", Vector3(10.2, 0, -4.4))
+	_checkpoint(route, "c06_south_east", Vector3(10.2, 0, 4.4))
+	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 4.4))
+	_checkpoint(route, "c08_steps_top", Vector3(-9.2, 0, -2))
+	_checkpoint(route, "c09_basin_west", Vector3(-4.6, -DEPTH, -2))
+	_checkpoint(route, "c10_basin_middle", Vector3(1.5, -DEPTH, 0.6))
+
+	var layer := CanvasLayer.new()
+	layer.name = "PauseScreen"
+	var dim := ColorRect.new()
+	dim.name = "Dim"
+	dim.color = Color(0, 0, 0, 0.55)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var label := Label.new()
+	label.name = "Label"
+	label.text = "PAUSED"
+	label.add_theme_font_size_override(&"font_size", 48)
+	label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_add(_root, layer)
+	_add(layer, dim)
+	_add(layer, label)
+
+
+func _view(parent: Node3D, view_name: String, from: Vector3, target: Vector3) -> void:
+	var camera := Camera3D.new()
+	camera.name = view_name
+	camera.fov = 68.0
+	camera.near = 0.05
+	camera.far = 200.0
+	camera.transform = Transform3D(Basis.looking_at(target - from), from)
+	_add(parent, camera)
+	camera.add_to_group(&"aaa_view", true)
+
+
+func _seam(parent: Node3D, seam_name: String, at: Vector3, yaw_degrees: float) -> void:
+	var marker := Marker3D.new()
+	marker.name = seam_name
+	marker.position = at
+	marker.rotation_degrees.y = yaw_degrees  # crossing direction is the marker's -Z
+	_add(parent, marker)
+	marker.add_to_group(&"aaa_seam", true)
+
+
+func _checkpoint(route: Node3D, checkpoint_name: String, at: Vector3) -> Marker3D:
+	var marker := Marker3D.new()
+	marker.name = checkpoint_name
+	marker.position = at
+	_add(route, marker)
+	return marker
+
+
+# --- audio -------------------------------------------------------------------------------------------------
+
+func _build_audio() -> void:
+	var audio := _group("Audio")
+	var director := Node.new()
+	director.name = "Director"
+	director.set_script(load("res://addons/aaa_audio/audio_director.gd"))
+	_add(audio, director)
+	# The hall rings (big, hard, half-open roof); the corridor is small and dead; the basin floor is wet.
+	_zone(audio, "Hall", Vector3(0, 3.5, 0), Vector3(2 * HALF_X + 0.3, 8, 2 * HALF_Z + 0.3), "tile",
+			"res://audio/ambience/hull_resonance_wind_loop.ogg", -16.0, [0.9, 0.25, 0.35])
+	_zone(audio, "Corridor", Vector3(-14.2, 2, -1), Vector3(4.2, 4, 2), "tile",
+			"res://audio/ambience/ventilation_shaft_loop.ogg", -20.0, [0.3, 0.7, 0.12])
+	var puddle := _zone(audio, "BasinWater", Vector3(0, -DEPTH + 0.2, 0), Vector3(2 * BASIN_X, 0.6, 2 * BASIN_Z),
+			"water", "", 0.0, [0.0, 0.0, 0.0])
+	puddle.set(&"priority", 1)
+	puddle.set(&"for_listener", false)
+
+	var steps := Node3D.new()
+	steps.name = "Footsteps"
+	steps.set_script(load("res://addons/aaa_audio/footsteps.gd"))
+	var sets: Dictionary[String, Resource] = {}
+	for key: String in ["tile", "tile/run", "tile/land", "water"]:
+		sets[key] = load("res://slices/pool/audio/steps_%s.tres" % key.replace("/", "_"))
+	steps.set(&"sets", sets)
+	steps.set(&"default_surface", "tile")
+	_add(_root.get_node(^"Player"), steps)
+
+
+func _zone(parent: Node3D, zone_name: String, at: Vector3, size: Vector3, surface: String, ambience: String,
+		ambience_db: float, reverb: Array[float]) -> Node3D:
+	var zone := Node3D.new()
+	zone.name = zone_name
+	zone.set_script(load("res://addons/aaa_audio/audio_zone.gd"))
+	zone.position = at
+	zone.set(&"size", size)
+	zone.set(&"surface", surface)
+	if not ambience.is_empty():
+		zone.set(&"ambience", load(ambience))
+		zone.set(&"ambience_db", ambience_db)
+	zone.set(&"reverb_room_size", reverb[0])
+	zone.set(&"reverb_damping", reverb[1])
+	zone.set(&"reverb_wet", reverb[2])
+	_add(parent, zone)
+	return zone
+
+
+# --- helpers -------------------------------------------------------------------------------------------
+
+func _group(group_name: String) -> Node3D:
+	var node := Node3D.new()
+	node.name = group_name
+	_add(_root, node)
+	return node
+
+
+func _place(parent: Node3D, module: String, at: Vector3, yaw_degrees: float = 0.0) -> Node3D:
+	if not _kit.has(module):
+		_kit[module] = load(KIT % module)
+	var instance: Node3D = _kit[module].instantiate()
+	instance.position = at
+	instance.rotation_degrees.y = yaw_degrees
+	_add(parent, instance)
+	instance.name = "%s_%03d" % [module, parent.get_child_count()]
+	return instance
+
+
+func _add(parent: Node, node: Node) -> void:
+	parent.add_child(node)
+	node.owner = _root
+
+
+func _count(node: Node) -> int:
+	var total := 1
+	for child in node.get_children():
+		total += _count(child)
+	return total

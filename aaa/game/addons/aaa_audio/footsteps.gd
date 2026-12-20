@@ -1,0 +1,116 @@
+extends Node3D
+## Footsteps from how the body really moved. Put it under a CharacterBody3D: each physics frame, after the
+## body's move_and_slide, it adds the distance actually covered on the floor and plays a step every stride, so
+## steps stop when a wall stops the body and quicken when it runs. A fall ends in a landing sound.
+##
+## Sounds are AaaSoundSet resources keyed by surface: "tile" (walk), "tile/run", "tile/land". The surface
+## under the feet comes from the floor collider's `aaa_surface` metadata (on it or a parent), else from the
+## audio zone around the feet, else `default_surface`. Each step is logged as a harness event "footstep".
+
+const AudioZone := preload("res://addons/aaa_audio/audio_zone.gd")
+const TELEPORT_METRES := 1.0  # more than this in one physics frame is a placement, not a step
+
+@export var sets: Dictionary[String, Resource] = {}
+@export var default_surface := "default"
+@export var walk_stride := 0.8
+@export var run_stride := 1.3
+@export var run_speed := 3.6
+@export var min_landing_speed := 2.5
+@export var bus := &"SFX"
+@export var rng_seed := 1
+
+var _body: CharacterBody3D
+var _last_position := Vector3.ZERO
+var _travelled := 0.0
+var _was_on_floor := true
+var _fall_speed := 0.0
+var _rng := RandomNumberGenerator.new()
+var _voices: Array[AudioStreamPlayer3D] = []
+var _next_voice := 0
+
+
+func _ready() -> void:
+	_body = get_parent() as CharacterBody3D
+	if _body == null:
+		push_error("Footsteps must be a child of a CharacterBody3D (got %s)." % get_parent())
+		set_physics_process(false)
+		return
+	process_physics_priority = 100  # after the body's own move_and_slide
+	_rng.seed = rng_seed
+	for i in 3:  # a step can still ring while the next starts
+		var voice := AudioStreamPlayer3D.new()
+		voice.name = "Voice%d" % i
+		voice.bus = bus
+		voice.unit_size = 4.0
+		add_child(voice)
+		_voices.append(voice)
+	_last_position = _body.global_position
+
+
+func _physics_process(delta: float) -> void:
+	var now := _body.global_position
+	var moved := now - _last_position
+	_last_position = now
+	var on_floor := _body.is_on_floor()
+	if not on_floor:
+		_fall_speed = maxf(_fall_speed, -_body.velocity.y)
+		_was_on_floor = false
+		return
+	if not _was_on_floor:
+		if _fall_speed >= min_landing_speed:
+			_step("land", _fall_speed)
+		_fall_speed = 0.0
+		_was_on_floor = true
+		_travelled = 0.0
+		return
+	var distance := Vector2(moved.x, moved.z).length()
+	if distance > TELEPORT_METRES:
+		_travelled = 0.0
+		return
+	var speed := distance / delta
+	var running := speed >= run_speed
+	var stride := run_stride if running else walk_stride
+	_travelled += distance
+	if _travelled >= stride:
+		_travelled = fmod(_travelled, stride)
+		_step("run" if running else "walk", speed)
+
+
+## The surface under the body: collider metadata first, then the audio zone at the feet, then the default.
+func surface() -> String:
+	for i in _body.get_slide_collision_count():
+		var hit := _body.get_slide_collision(i)
+		if hit.get_normal().y < 0.7:
+			continue
+		var node := hit.get_collider() as Node
+		for _depth in 6:
+			if node == null:
+				break
+			if node.has_meta(&"aaa_surface"):
+				return String(node.get_meta(&"aaa_surface"))
+			node = node.get_parent()
+	var zone := AudioZone.best(get_tree(), _body.global_position, true)
+	return String(zone.get(&"surface")) if zone != null else default_surface
+
+
+func _step(kind: String, speed: float) -> void:
+	var under := surface()
+	var key := under if kind == "walk" else "%s/%s" % [under, kind]
+	var chosen: Resource = null
+	for candidate in [key, under, default_surface if kind == "walk" else "%s/%s" % [default_surface, kind], default_surface]:
+		if sets.has(candidate):
+			chosen = sets[candidate]
+			break
+	var take := -1
+	if chosen != null:
+		var voice := _voices[_next_voice]
+		_next_voice = (_next_voice + 1) % _voices.size()
+		voice.global_position = _body.global_position
+		take = chosen.call(&"play_on", voice, _rng)
+	var at := _body.global_position
+	var harness := get_node_or_null(^"/root/Harness")
+	if harness != null:
+		harness.call(&"record_event", "footstep", {
+			"kind": kind, "surface": under, "speed": snappedf(speed, 0.01), "take": take,
+			"position": [snappedf(at.x, 0.001), snappedf(at.y, 0.001), snappedf(at.z, 0.001)],
+		})

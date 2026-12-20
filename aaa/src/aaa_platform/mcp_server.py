@@ -1,0 +1,547 @@
+"""``aaa-mcp``: the platform as an MCP server (stdio), for agents. The same operations as the CLI, plus live
+runs that stay open between calls so an agent can play, look and change the game step by step.
+
+Tools return JSON objects; failures raise a tool error whose text is the same JSON the CLI prints
+(``{"ok": false, "error": {"code", "message", ...}}``). Captures come back as images so a vision model sees
+what the game rendered. Everything runs locally; the server opens no network port (live games listen on
+127.0.0.1 only).
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Literal, TypeVar
+
+import anyio
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+T = TypeVar("T")
+
+INSTRUCTIONS = """Tools for building and testing a Godot game with the AAA platform.
+Typical loop: doctor -> kit_export / import_assets -> build_scene or scene_edit -> playtest (shots, route,
+perf, smoke) -> look at the shots with view_image -> change materials, lights or scenes -> playtest again.
+For hands-on work start a live run (run_start), then run_capture / run_input / run_device_input / run_look / run_place /
+run_set / run_state, and run_stop when done. Cloud and software-rendered frame times are not real
+performance numbers; read result.run.hardware.gpu_is_software before trusting perf."""
+
+_platform: Platform | None = None
+# Locks by resource, so a long bake does not hold up run_stop: one for operations that write the project or
+# run its Godot, one per live run. Reads (doctor, compare, view_image, run_list) take none.
+_project_lock = threading.Lock()
+_run_locks: dict[str, threading.Lock] = {}
+_run_locks_guard = threading.Lock()
+
+
+def _run_lock(run_id: str) -> threading.Lock:
+    with _run_locks_guard:
+        return _run_locks.setdefault(run_id, threading.Lock())
+
+
+def platform() -> Platform:
+    global _platform
+    if _platform is None:
+        _platform = Platform()
+    return _platform
+
+
+async def _call(function: Callable[[], T], lock: threading.Lock | None = None) -> T:
+    """Runs a blocking operation off the event loop under ``lock`` (if any), mapping AaaError to a tool error."""
+
+    def guarded() -> T:
+        if lock is None:
+            return function()
+        with lock:
+            return function()
+
+    try:
+        return await anyio.to_thread.run_sync(guarded)
+    except AaaError as error:
+        raise ToolError(json.dumps(error.to_dict())) from None
+
+
+@asynccontextmanager
+async def _lifespan(_server: MCPServer) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        if _platform is not None:
+            _platform.runs.stop_all()
+
+
+server = MCPServer("aaa-platform", instructions=INSTRUCTIONS, lifespan=_lifespan)
+
+
+# --- environment, assets, scenes ---------------------------------------------------------------------------------
+
+
+@server.tool()
+async def doctor() -> dict[str, Any]:
+    """Checks Godot, Blender, the project and the display; lists what is missing and how to fix it."""
+    return await _call(lambda: platform().doctor())
+
+
+@server.tool()
+async def kit_export(script: str, out: str, seed: int | None = None, blend: str | None = None) -> dict[str, Any]:
+    """Runs a Blender kit script headless: writes one .glb per module to `out` (res:// or a path), seeded."""
+    return await _call(lambda: platform().export_kit(script, out, seed, blend), _project_lock)
+
+
+@server.tool()
+async def blender_script(script: str, args: list[str] | None = None) -> dict[str, Any]:
+    """Runs any Blender Python script headless with the given arguments."""
+    return await _call(lambda: platform().blender_script(script, args), _project_lock)
+
+
+@server.tool()
+async def import_assets() -> dict[str, Any]:
+    """Imports new and changed assets into the Godot project; fails on import errors."""
+    return await _call(lambda: platform().import_assets(), _project_lock)
+
+
+@server.tool()
+async def build_scene(script: str, args: list[str] | None = None) -> dict[str, Any]:
+    """Runs a headless SceneTree script from the project (res:// path), e.g. a scene builder."""
+    return await _call(lambda: platform().build(script, args), _project_lock)
+
+
+@server.tool()
+async def scene_tree(scene: str, node: str = ".", depth: int = 3) -> dict[str, Any]:
+    """The node tree of a saved scene (res:// path), from `node` down `depth` levels."""
+    return await _call(
+        lambda: platform().edit_scene(scene, [{"op": "tree", "node": node, "depth": depth}], save=False), _project_lock
+    )
+
+
+@server.tool()
+async def scene_edit(
+    scene: str,
+    ops: list[dict[str, Any]],
+    save: bool = True,
+    create: bool = False,
+    root_type: str = "Node3D",
+    save_as: str | None = None,
+) -> dict[str, Any]:
+    """Applies ops to a scene file: tree, get, set, list_properties, add_node, instance_scene, delete_node,
+    rename_node, reparent_node, duplicate_node, attach_script, connect_signal, add_to_group. All succeed and
+    save, or nothing is saved. Values: `value` (JSON) or `value_text` (Godot literal, e.g. "Vector3(1,2,3)")."""
+    return await _call(lambda: platform().edit_scene(scene, ops, save, create, root_type, save_as), _project_lock)
+
+
+@server.tool()
+async def bake(scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
+    """Bakes a scene's LightmapGI in the editor. quality low|medium|high|ultra and texel_scale override the
+    node for this bake only. Slow without a GPU (use low and texel_scale 0.25 for a preview)."""
+    return await _call(lambda: platform().bake(scene, quality, texel_scale), _project_lock)
+
+
+@server.tool()
+async def export(
+    target: str = "linux", mode: str = "release", preset: str | None = None, smoke_seconds: float | None = 3.0
+) -> dict[str, Any]:
+    """Exports a packaged build (target linux|windows|macos, mode release|debug) with the installed export
+    templates, into artifacts/exports/<run_id>/. Where this machine can run the build, it is smoked through its
+    own harness (smoke_seconds None skips); smoke.status is pass, fail, blocked or skipped. Without a preset the
+    project gets a temporary minimal one, unless it has its own export_presets.cfg."""
+    return await _call(lambda: platform().export(target, mode, preset, smoke_seconds), _project_lock)
+
+
+@server.tool()
+async def export_templates() -> dict[str, Any]:
+    """Where the editor reads export templates (its version's folder) and which targets and modes are installed."""
+    return await _call(lambda: platform().export_templates())
+
+
+@server.tool()
+async def make_graffiti_decal(
+    text: str, seed: int = 0, out: str | None = None, width: int = 1024, height: int = 512, age: float = 0.5
+) -> dict[str, Any]:
+    """Paints a spray-can graffiti tag (1-12 letters or digits) as an RGBA PNG for a Decal node's albedo:
+    tilted letters, outline, fill fade, highlight, overspray, drips, and ageing (age 0 fresh .. 1 faded). The
+    same seed gives the same image. Default path: artifacts/decals/graffiti_<text>_<seed>.png."""
+    return await _call(lambda: platform().graffiti(text, seed, out, (width, height), age))
+
+
+@server.tool()
+async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 256) -> dict[str, Any]:
+    """Draws an ivy leaf (five lobes, veins, mottling, a few bites) as an RGBA PNG for alpha-cut foliage cards
+    such as AaaIvy's leaves; the stalk is at the bottom centre. Default path: artifacts/decals/leaf_<seed>.png."""
+    return await _call(lambda: platform().leaf(seed, out, size))
+
+
+@server.tool()
+async def measure_loudness(
+    path: str, target: float = -24.0, tolerance: float = 2.0, peak_ceiling: float = -1.0
+) -> dict[str, Any]:
+    """Loudness of a mix (ITU-R BS.1770): integrated LUFS, the loudest 3 s window and the sample peak of a WAV
+    or any file ffmpeg decodes, such as a recording's clip.mp4. ok is false when the mix is silent, outside
+    target +- tolerance LUFS, or peaks over peak_ceiling dBFS. Defaults are the console/PC game reference
+    (-24 LUFS +- 2, peaks at or under -1 dBFS); mobile games use about -18. Recorded playtests report this
+    already under recording.loudness."""
+    return await _call(lambda: platform().loudness(path, target, tolerance, peak_ceiling))
+
+
+@server.tool()
+async def validate_assets(folders: list[str] | None = None, max_texture: int = 4096) -> dict[str, Any]:
+    """Checks the project (or the given res:// folders) for references to files that do not exist, scenes,
+    resources and scripts that fail to load (parse errors included), textures with a side over max_texture,
+    VRAM-compressed textures whose sides are not multiples of 4, and .import files whose source is gone. ok is
+    false when any issue has severity error; warnings are reported but pass. Read-only."""
+    return await _call(lambda: platform().validate(folders, max_texture), _project_lock)
+
+
+# --- scripted runs ---------------------------------------------------------------------------------------------
+
+
+@server.tool()
+async def playtest(
+    shots: bool = True,
+    route: str | None = "",
+    perf_seconds: float | None = None,
+    smoke_seconds: float | None = None,
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    overrides: list[str] | None = None,
+    headless: bool = False,
+    scene: str | None = None,
+    spot: str | None = None,
+    record_fps: int | None = None,
+) -> dict[str, Any]:
+    """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
+    skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
+    spot: "x,y,z,yaw[,pitch]" starts the player there (the spot a bug report carries).
+    record_fps (e.g. 15): records the run at that fixed rate; result.recording has clip.mp4 (with audio) and
+    sheet.png, eight timed frames in one image to open with view_image. Not with headless or perf_seconds.
+    Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
+    with view_image)."""
+    return await _call(
+        lambda: platform().playtest(
+            shots=shots,
+            route=route,
+            perf_seconds=perf_seconds,
+            smoke_seconds=smoke_seconds,
+            quality=quality,
+            resolution=(width, height),
+            overrides=overrides,
+            headless=headless,
+            scene=scene,
+            spot=spot,
+            record_fps=record_fps,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def baseline_check(
+    run_id: str | None = None,
+    threshold: float = 0.97,
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    scene: str | None = None,
+) -> dict[str, Any]:
+    """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
+    its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new. Look at the
+    side-by-sides with view_image before approving anything."""
+    return await _call(
+        lambda: platform().baseline_check(
+            run_id, threshold=threshold, quality=quality, resolution=(width, height), scene=scene
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def baseline_approve(run_id: str, views: list[str] | None = None, note: str = "") -> dict[str, Any]:
+    """Makes a finished run's shots (all, or `views`) the approved baselines. Only after looking at them; say
+    what was checked in `note`. Refuses a run that logged errors."""
+    return await _call(lambda: platform().baseline_approve(run_id, views, note), _project_lock)
+
+
+@server.tool()
+async def baseline_list() -> dict[str, Any]:
+    """The approved baselines: scene, profile, view, the run and revision they came from, the note."""
+    return await _call(lambda: platform().baseline_list())
+
+
+@server.tool()
+async def compare_images(
+    reference: str,
+    candidate: str,
+    mode: str = "pixel",
+    mask: str | None = None,
+    align: bool = False,
+    threshold: float | None = None,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Compares a render with a reference. pixel: same viewpoint (SSIM, PSNR, worst tiles, heat map).
+    look: a photo vs a render of the same place (brightness, contrast, saturation, warmth, detail gaps,
+    ranked, with what to work on next)."""
+    return await _call(lambda: platform().compare(reference, candidate, out, mode, mask, align, threshold))
+
+
+@server.tool()
+async def view_image(path: str, max_width: int = 1280) -> Image:
+    """Returns an image file (a shot, heat map or side-by-side) so you can look at it."""
+
+    def read() -> bytes:
+        from io import BytesIO
+
+        from PIL import Image as PilImage
+
+        file = platform().readable(path)
+        if not file.is_file():
+            raise AaaError("no_image", f"No image at {file}.")
+        with PilImage.open(file) as opened:
+            picture = opened.convert("RGB")
+        if picture.width > max_width:
+            picture = picture.resize((max_width, round(picture.height * max_width / picture.width)))
+        buffer = BytesIO()
+        picture.save(buffer, "PNG")
+        return buffer.getvalue()
+
+    return Image(data=await _call(read), format="png")
+
+
+# --- live runs -------------------------------------------------------------------------------------------------
+
+
+@server.tool()
+async def run_start(
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    headless: bool = False,
+    overrides: list[str] | None = None,
+    scene: str | None = None,
+    spot: str | None = None,
+) -> dict[str, Any]:
+    """Starts the game and keeps it running for run_* tools. Returns run_id. Stop it with run_stop.
+    scene: a res:// scene instead of the main one. spot: "x,y,z,yaw[,pitch]" starts the player there."""
+    return await _call(
+        lambda: platform().runs.start(
+            quality=quality,
+            resolution=(width, height),
+            headless=headless,
+            overrides=overrides,
+            scene=scene,
+            spot=spot,
+        )
+    )
+
+
+@server.tool()
+async def run_list() -> list[dict[str, Any]]:
+    """The live runs this server started."""
+    return await _call(lambda: platform().runs.list())
+
+
+@server.tool()
+async def run_request(run_id: str, request: dict[str, Any], timeout_seconds: float | None = None) -> dict[str, Any]:
+    """Sends any control request to a live run, e.g. {"op": "views"}, {"op": "perf", "seconds": 5},
+    {"op": "tree", "node": ".", "depth": 2}, {"op": "get", "node": "Lighting/Sun", "property": "light_energy"},
+    {"op": "reset"}, {"op": "log"} (docs/COMMANDS.md lists them all)."""
+    return await _call(lambda: platform().runs.request(run_id, request, timeout_seconds), _run_lock(run_id))
+
+
+@server.tool()
+async def run_state(run_id: str) -> dict[str, Any]:
+    """The game's state: player position and facing, scene state from aaa_state nodes, errors so far."""
+    return await _call(lambda: platform().runs.request(run_id, {"op": "state"}), _run_lock(run_id))
+
+
+@server.tool()
+async def run_capture(run_id: str, view: str = "", name: str = "") -> Image:
+    """Renders and returns a frame: from the named fixed view, or (empty) from the player's camera. The PNG
+    and a JSON of the camera are kept in the run's artifacts."""
+
+    def capture() -> bytes:
+        manager = platform().runs
+        shot = manager.request(run_id, {"op": "capture", "view": view, "path": f"live/{name or 'capture'}.png"})
+        return Path(shot["path"]).read_bytes()
+
+    return Image(data=await _call(capture, _run_lock(run_id)), format="png")
+
+
+@server.tool()
+async def run_input(run_id: str, action: str, seconds: float = 0.1) -> dict[str, Any]:
+    """Holds an input action (move_forward, interact, jump, flashlight, ...) for `seconds`, like a key press."""
+    return await _call(
+        lambda: platform().runs.request(run_id, {"op": "input", "action": action, "seconds": seconds}),
+        _run_lock(run_id),
+    )
+
+
+@server.tool()
+async def run_device_input(
+    run_id: str,
+    device: Literal["key", "pad_button", "pad_axis", "mouse_button"],
+    key: str | None = None,
+    button: str | int | None = None,
+    axis: str | int | None = None,
+    value: float = 1.0,
+    seconds: float = 0.1,
+) -> dict[str, Any]:
+    """Presses a real control through the game's bindings, then releases it: device "key" (key "W", "Space",
+    "Shift"), "pad_button" (button "a", "start", "dpad_up", ... or an index), "pad_axis" (axis "left_y",
+    "right_x", "trigger_left", ... with value -1..1) or "mouse_button" (button "left", "right", "middle",
+    "wheel_up", "wheel_down" or an index). Returns the
+    actions the control triggered: an empty list means nothing is bound to it."""
+    request: dict[str, Any] = {"op": "device", "device": device, "value": value, "seconds": seconds}
+    request.update({k: v for k, v in (("key", key), ("button", button), ("axis", axis)) if v is not None})
+    return await _call(lambda: platform().runs.request(run_id, request), _run_lock(run_id))
+
+
+@server.tool()
+async def run_bindings(run_id: str) -> dict[str, Any]:
+    """Every gameplay action with its bindings, plus the actions with no keyboard/mouse binding and with no
+    controller binding (what a Steam Deck or console port needs covered)."""
+    return await _call(lambda: platform().runs.request(run_id, {"op": "bindings"}), _run_lock(run_id))
+
+
+@server.tool()
+async def run_look(run_id: str, yaw_degrees: float = 0.0, pitch_degrees: float = 0.0) -> dict[str, Any]:
+    """Turns the player's view by the given angles (positive yaw turns left, positive pitch looks up)."""
+    return await _call(
+        lambda: platform().runs.request(
+            run_id, {"op": "look", "yaw_degrees": yaw_degrees, "pitch_degrees": pitch_degrees}
+        ),
+        _run_lock(run_id),
+    )
+
+
+@server.tool()
+async def run_place(run_id: str, x: float, y: float, z: float, yaw_degrees: float = 0.0) -> dict[str, Any]:
+    """Teleports the player to a position facing yaw_degrees (0 looks down -Z)."""
+    return await _call(
+        lambda: platform().runs.request(run_id, {"op": "place", "position": [x, y, z], "yaw_degrees": yaw_degrees}),
+        _run_lock(run_id),
+    )
+
+
+@server.tool()
+async def run_capture_at(
+    run_id: str,
+    x: float,
+    y: float,
+    z: float,
+    pitch_degrees: float = 0.0,
+    yaw_degrees: float = 0.0,
+    fov: float = 0.0,
+    name: str = "",
+) -> Image:
+    """Renders and returns a frame from any camera pose without moving the player (a temporary camera with the
+    game camera's settings; fov 0 keeps its fov). Yaw 0 looks down -Z. The PNG and camera JSON stay in the run's
+    artifacts. For chosen viewpoints, matching a reference photo's view, and seam checks."""
+
+    def capture() -> bytes:
+        shot = platform().runs.request(
+            run_id,
+            {
+                "op": "capture_at",
+                "position": [x, y, z],
+                "rotation_degrees": [pitch_degrees, yaw_degrees, 0.0],
+                "fov": fov,
+                "path": f"live/{name or 'capture_at'}.png",
+            },
+        )
+        return Path(shot["path"]).read_bytes()
+
+    return Image(data=await _call(capture, _run_lock(run_id)), format="png")
+
+
+@server.tool()
+async def seam_test(
+    run_id: str, seam: str | None = None, epsilon: float = 1e-5, threshold: float = 0.98
+) -> dict[str, Any]:
+    """Crosses each threshold the scene marks (group aaa_seam; or only `seam`) both ways in a rendered live run:
+    frames epsilon meters before and after must match (SSIM >= threshold). A failing crossing names its frames,
+    side-by-side and heat map; look at them with view_image."""
+    return await _call(
+        lambda: platform().seam_test(run_id, seam, epsilon=epsilon, threshold=threshold), _run_lock(run_id)
+    )
+
+
+@server.tool()
+async def run_events(run_id: str, category: str = "", since: int = 0) -> dict[str, Any]:
+    """What game systems logged in a live run (footstep, audio_zone, ...) from index `since`; pass the returned
+    `next` as `since` to get only newer ones. Each event has its index, category, physics frame and time."""
+    return await _call(
+        lambda: platform().runs.request(run_id, {"op": "events", "category": category, "since": since}),
+        _run_lock(run_id),
+    )
+
+
+@server.tool()
+async def run_fit_camera(
+    run_id: str,
+    reference: str,
+    position: list[float],
+    rotation_degrees: list[float],
+    fov: float = 75.0,
+    budget: int = 60,
+    move_position: bool = True,
+) -> dict[str, Any]:
+    """Finds the camera that sees what a reference photo sees, starting from a rough guess (a photo's GPS and
+    compass): searches yaw, pitch, fov and, unless move_position is false, position, rendering at most `budget`
+    frames in the live run. Scores structure (edges), not color or lighting. Returns the best camera (use it
+    in a survey manifest), its score and the start's (1 = same structure), and a side_by_side to view."""
+    camera = {"position": position, "rotation_degrees": rotation_degrees, "fov": fov}
+    return await _call(
+        lambda: platform().fit_camera(run_id, reference, camera, budget=budget, move_position=move_position),
+        _run_lock(run_id),
+    )
+
+
+@server.tool()
+async def survey(run_id: str, manifest: str, out: str | None = None) -> dict[str, Any]:
+    """Renders every spot of a manifest (id, reference photo, camera) in a rendered live run, compares each with
+    its real photo in look mode, and ranks the gaps that repeat: `map_wide` lists what half the spots or more miss
+    the same way, the work that improves the whole map. Open SUMMARY.md's side-by-sides with view_image."""
+    return await _call(lambda: platform().survey(run_id, manifest, out), _run_lock(run_id))
+
+
+@server.tool()
+async def run_report(run_id: str, note: str, name: str = "") -> dict[str, Any]:
+    """Files a bug report from the live run: the note, the player's spot (position and facing), the frame they
+    see, game state and error log, and the command that reopens the game at that spot. Kept under the run's
+    artifacts in reports/<name>/."""
+    return await _call(
+        lambda: platform().runs.request(run_id, {"op": "report", "note": note, "name": name}), _run_lock(run_id)
+    )
+
+
+@server.tool()
+async def run_set(run_id: str, target: str, name: str, value: str, shader: bool = False) -> dict[str, Any]:
+    """Changes a value while the game runs: a node property (target = node path, name = property) or, with
+    shader=true, a ShaderMaterial parameter (target = res:// material). value is a Godot literal."""
+    request = (
+        {"op": "set_shader", "resource": target, "parameter": name, "value": value}
+        if shader
+        else {"op": "set", "node": target, "property": name, "value": value}
+    )
+    return await _call(lambda: platform().runs.request(run_id, request), _run_lock(run_id))
+
+
+@server.tool()
+async def run_stop(run_id: str) -> dict[str, Any]:
+    """Quits a live run, makes sure its processes are gone, and returns its result. Never waits behind a
+    long request on the same run (it takes no run lock): that request then fails as disconnected."""
+    return await _call(lambda: platform().runs.stop(run_id))
+
+
+def main() -> None:
+    server.run("stdio")
+
+
+if __name__ == "__main__":
+    main()

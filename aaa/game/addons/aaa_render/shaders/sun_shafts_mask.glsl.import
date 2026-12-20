@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cihp18l77btae"
+path="res://.godot/imported/sun_shafts_mask.glsl-18251109247cf9c7251f656cdfb87264.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/sun_shafts_mask.glsl"
+dest_files=["res://.godot/imported/sun_shafts_mask.glsl-18251109247cf9c7251f656cdfb87264.res"]
+
+[params]
+

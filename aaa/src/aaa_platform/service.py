@@ -1,0 +1,383 @@
+"""The platform's operations, in one place. The CLI and the MCP server are thin layers over this class, so an
+operation behaves the same whichever way an agent or a person calls it. Every method returns a JSON-ready dict
+and raises AaaError on failure.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from aaa_platform import compare as image_compare
+from aaa_platform import decals, posefit
+from aaa_platform import loudness as audio_loudness
+from aaa_platform import survey as reality
+from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
+from aaa_platform.baselines import BaselineStore
+from aaa_platform.blender import Blender
+from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.export import Exporter
+from aaa_platform.godot import DEFAULT_RESOLUTION, Godot, RunManager
+from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
+
+SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
+SEAM_THRESHOLD = 0.98
+
+
+class Platform:
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or Settings.load()
+        self.godot = Godot(self.settings)
+        self.blender = Blender(self.settings)
+        self.runs = RunManager(self.settings)
+        self.baselines = BaselineStore(self.settings)
+        self.exporter = Exporter(self.settings, self.godot)
+        self.validator = AssetValidator(self.settings, self.godot)
+
+    # --- environment ----------------------------------------------------------------------------------------
+
+    def doctor(self) -> dict[str, Any]:
+        """What is installed and found, and what is missing, without failing on the first gap."""
+        checks: dict[str, Any] = {}
+
+        def check(name: str, probe: Any) -> None:
+            try:
+                checks[name] = {"ok": True, "value": probe()}
+            except AaaError as error:
+                checks[name] = {"ok": False, "code": error.code, "message": error.message}
+
+        check("godot", self.godot.version)
+        check("blender", self.blender.version)
+        check("project", lambda: str(self.settings.require_project()))
+        checks["display"] = {
+            "ok": self.settings.display == "native" or shutil.which("xvfb-run") is not None,
+            "value": self.settings.display,
+        }
+        godot_version = checks["godot"].get("value", "")
+        if checks["godot"]["ok"] and not str(godot_version).startswith(PINNED_GODOT):
+            checks["godot"]["warning"] = f"pinned version is {PINNED_GODOT}"
+        blender_version = checks["blender"].get("value", "")
+        if checks["blender"]["ok"] and not str(blender_version).removeprefix("Blender ").startswith(PINNED_BLENDER):
+            checks["blender"]["warning"] = f"pinned version is {PINNED_BLENDER}"
+        return {
+            "ok": all(c["ok"] for c in checks.values()),
+            "checks": checks,
+            "root": str(self.settings.root),
+            "artifacts": str(self.settings.artifacts),
+        }
+
+    # --- assets and scenes ----------------------------------------------------------------------------------
+
+    def export_kit(self, script: str, out: str, seed: int | None = None, blend: str | None = None) -> dict[str, Any]:
+        return self.blender.export_kit(
+            self._script(script),
+            self._path(out, write=True),
+            seed=seed,
+            blend=self._path(blend, write=True) if blend else None,
+        )
+
+    def blender_script(self, script: str, args: list[str] | None = None) -> dict[str, Any]:
+        return self.blender.run_script(self._script(script), args)
+
+    def validate(self, under: list[str] | None = None, max_texture: int = DEFAULT_MAX_TEXTURE) -> dict[str, Any]:
+        """Broken references, files that fail to load, textures over budget, stale imports."""
+        return self.validator.validate(under, max_texture)
+
+    def import_assets(self) -> dict[str, Any]:
+        return self.godot.import_assets()
+
+    def build(self, script: str, args: list[str] | None = None) -> dict[str, Any]:
+        return self.godot.run_script(script, args)
+
+    def edit_scene(
+        self,
+        scene: str,
+        ops: list[dict[str, Any]],
+        save: bool = True,
+        create: bool = False,
+        root_type: str = "Node3D",
+        save_as: str | None = None,
+    ) -> dict[str, Any]:
+        return self.godot.edit_scene(scene, ops, save, create=create, root_type=root_type, save_as=save_as)
+
+    def bake(self, scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
+        return self.godot.bake(scene, quality=quality, texel_scale=texel_scale)
+
+    def export(
+        self, target: str = "linux", mode: str = "release", preset: str | None = None, smoke_seconds: float | None = 3.0
+    ) -> dict[str, Any]:
+        return self.exporter.export(target, mode=mode, preset=preset, smoke_seconds=smoke_seconds)
+
+    def export_templates(self) -> dict[str, Any]:
+        return self.exporter.templates()
+
+    # --- runs -----------------------------------------------------------------------------------------------
+
+    def playtest(
+        self,
+        *,
+        shots: bool = True,
+        route: str | None = "",
+        perf_seconds: float | None = None,
+        smoke_seconds: float | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        overrides: list[str] | None = None,
+        headless: bool = False,
+        timeout: float = 900,
+        scene: str | None = None,
+        spot: str | None = None,
+        record_fps: int | None = None,
+        keep_frames: bool = False,
+    ) -> dict[str, Any]:
+        return self.godot.playtest(
+            shots=shots,
+            route=route,
+            perf_seconds=perf_seconds,
+            smoke_seconds=smoke_seconds,
+            quality=quality,
+            resolution=resolution,
+            overrides=overrides,
+            headless=headless,
+            timeout=timeout,
+            scene=scene,
+            spot=spot,
+            record_fps=record_fps,
+            keep_frames=keep_frames,
+        )
+
+    def session(
+        self,
+        requests: list[dict[str, Any]],
+        *,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        headless: bool = False,
+        keep_going: bool = False,
+    ) -> dict[str, Any]:
+        """Starts a live run, sends ``requests`` in order, stops it. Stops at the first failure unless
+        ``keep_going``. For callers that cannot hold a run open between calls (the CLI)."""
+        started = self.runs.start(quality=quality, resolution=resolution, headless=headless)
+        run_id = started["run_id"]
+        replies: list[dict[str, Any]] = []
+        ok = True
+        try:
+            for request in requests:
+                try:
+                    replies.append({"op": request.get("op"), "ok": True, "result": self.runs.request(run_id, request)})
+                except AaaError as error:
+                    ok = False
+                    replies.append({"op": request.get("op"), **error.to_dict()})
+                    if not keep_going:
+                        break
+        finally:
+            stopped = self.runs.stop(run_id)
+        return {"ok": ok, "run_id": run_id, "replies": replies, "stopped": stopped}
+
+    # --- images ---------------------------------------------------------------------------------------------
+
+    def graffiti(
+        self, text: str, seed: int = 0, out: str | None = None, size: tuple[int, int] = (1024, 512), age: float = 0.5
+    ) -> dict[str, Any]:
+        """A spray-painted tag as an RGBA decal texture (see decals.graffiti)."""
+        name = f"graffiti_{text.lower()}_{seed}.png"
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / name
+        return decals.graffiti(text, seed, destination, size=size, age=age)
+
+    def leaf(self, seed: int = 0, out: str | None = None, size: int = 256) -> dict[str, Any]:
+        """An ivy leaf as an RGBA texture for foliage cards (see decals.leaf)."""
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"leaf_{seed}.png"
+        return decals.leaf(seed, destination, size)
+
+    def loudness(
+        self,
+        path: str,
+        target: float = audio_loudness.DEFAULT_TARGET,
+        tolerance: float = audio_loudness.DEFAULT_TOLERANCE,
+        peak_ceiling: float = audio_loudness.DEFAULT_PEAK_CEILING,
+    ) -> dict[str, Any]:
+        """Integrated loudness, loudest moment and peak of a WAV or a recording's clip, against a target."""
+        return audio_loudness.measure(self._path(path), target=target, tolerance=tolerance, peak_ceiling=peak_ceiling)
+
+    def compare(
+        self,
+        reference: str,
+        candidate: str,
+        out: str | None = None,
+        mode: str = "pixel",
+        mask: str | None = None,
+        align: bool = False,
+        threshold: float | None = None,
+    ) -> dict[str, Any]:
+        reference_path = self._path(reference)
+        candidate_path = self._path(candidate)
+        destination = (
+            self._path(out, write=True)
+            if out
+            else self.settings.artifacts / "compare" / f"{reference_path.stem}-vs-{candidate_path.stem}"
+        )
+        return image_compare.compare(
+            reference_path,
+            candidate_path,
+            destination,
+            mode=mode,
+            mask=self._path(mask) if mask else None,
+            align=align,
+            threshold=threshold,
+        )
+
+    # --- approved baselines ---------------------------------------------------------------------------------
+
+    def baseline_check(
+        self,
+        run_id: str | None = None,
+        *,
+        threshold: float = BASELINE_THRESHOLD,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+    ) -> dict[str, Any]:
+        """Checks a finished run's shots (or a new shots-only run) against the approved baselines."""
+        if run_id is None:
+            report = self.playtest(shots=True, route=None, quality=quality, resolution=resolution, scene=scene)
+            run_id = str(report["run"]["run_id"])
+        return self.baselines.check(run_id, threshold)
+
+    def baseline_approve(self, run_id: str, views: list[str] | None = None, note: str = "") -> dict[str, Any]:
+        return self.baselines.approve(run_id, views, note)
+
+    def baseline_list(self) -> dict[str, Any]:
+        return self.baselines.entries()
+
+    # --- reality survey -------------------------------------------------------------------------------------
+
+    def survey(self, run_id: str, manifest: str, out: str | None = None) -> dict[str, Any]:
+        """Renders each spot of a manifest in a live run, compares it with its reference photo in look mode, and
+        ranks the gaps that repeat across spots (survey.py)."""
+        manifest_path = self._path(manifest)
+        # Every reference photo must be readable in scope: a manifest must not pull an outside image into an
+        # artifact the image viewer can open.
+        spots = [
+            {**spot, "reference": str(self.settings.readable(manifest_path.parent / spot["reference"]))}
+            for spot in reality.load_manifest(manifest_path)
+        ]
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "surveys" / run_id
+
+        def capture(camera: dict[str, Any], name: str) -> Path:
+            request = {
+                "op": "capture_at",
+                "position": camera["position"],
+                "rotation_degrees": camera["rotation_degrees"],
+                "fov": camera.get("fov", 0.0),
+                "path": f"survey/{name}.png",
+            }
+            return Path(self.runs.request(run_id, request)["path"])
+
+        return reality.survey(spots, manifest_path.parent, capture, destination)
+
+    def fit_camera(
+        self,
+        run_id: str,
+        reference: str,
+        camera: dict[str, Any],
+        *,
+        budget: int = posefit.DEFAULT_BUDGET,
+        move_position: bool = True,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """Searches around ``camera`` for the game view that matches a reference photo's structure (posefit.py),
+        rendering in a live run. Give the result's camera to a survey manifest."""
+        photo = self._path(reference)
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "fits" / run_id
+
+        destination.mkdir(parents=True, exist_ok=True)
+
+        def capture(pose: dict[str, Any], name: str) -> Path:
+            # The game writes inside its run folder; each render is moved next to the report, so a fit's
+            # renders, side-by-side and fit.json stay together whatever folder it was given.
+            request = {"op": "capture_at", **pose, "path": f"fits/{name}.png"}
+            rendered = Path(self.runs.request(run_id, request)["path"])
+            return Path(shutil.move(rendered, destination / rendered.name))
+
+        return posefit.fit(photo, camera, capture, destination, budget=budget, move_position=move_position)
+
+    # --- seam test ------------------------------------------------------------------------------------------
+
+    def seam_test(
+        self,
+        run_id: str,
+        seam: str | None = None,
+        *,
+        epsilon: float = SEAM_EPSILON,
+        threshold: float = SEAM_THRESHOLD,
+    ) -> dict[str, Any]:
+        """Crosses each threshold marked in the scene (group aaa_seam, or only ``seam``) in both directions:
+        a frame ``epsilon`` meters before it and one ``epsilon`` after, which should look the same. A popped
+        light, a culling or streaming switch, a portal or a gap in the geometry shows as a pair that differs.
+        Needs a rendered live run. Fails a pair whose SSIM is below ``threshold``."""
+        if not 0 < epsilon <= 0.01:
+            raise AaaError("bad_epsilon", "epsilon is the half-gap in meters: above 0 and at most 0.01.")
+        marked = self.runs.request(run_id, {"op": "seams"})["seams"]
+        chosen = [m for m in marked if seam is None or m["name"] == seam]
+        if not chosen:
+            raise AaaError("no_seam", f"No seam named {seam!r}." if seam else "The scene marks no aaa_seam nodes.")
+        results = []
+        for marker in chosen:
+            folder = f"seams/{Path(marker['name']).name}"
+            point, way = marker["position"], marker["direction"]
+            before = [p - epsilon * d for p, d in zip(point, way, strict=True)]
+            after = [p + epsilon * d for p, d in zip(point, way, strict=True)]
+            pitch, yaw, roll = marker["rotation_degrees"]
+            crossings = {
+                "forward": (before, after, [pitch, yaw, roll]),
+                "backward": (after, before, [-pitch, yaw + 180.0, -roll]),
+            }
+            for direction, (start, end, angles) in crossings.items():
+                frames = []
+                for side, at in (("before", start), ("after", end)):
+                    request = {"op": "capture_at", "position": at, "rotation_degrees": angles}
+                    request["path"] = f"{folder}/{direction}_{side}.png"
+                    frames.append(self.runs.request(run_id, request)["path"])
+                report = image_compare.compare(
+                    Path(frames[0]),
+                    Path(frames[1]),
+                    Path(frames[0]).parent / f"{direction}_compare",
+                    threshold=threshold,
+                )
+                results.append(
+                    {
+                        "seam": marker["name"],
+                        "direction": direction,
+                        "passed": report["passed"] is True,
+                        "ssim": report["ssim"],
+                        "changed_fraction": report["changed_fraction"],
+                        "worst_tiles": report["worst_tiles"][:3],
+                        "frames": frames,
+                        "side_by_side": report["side_by_side"],
+                        "heatmap": report["heatmap"],
+                    }
+                )
+        return {
+            "ok": True,
+            "status": "pass" if all(r["passed"] for r in results) else "fail",
+            "epsilon": epsilon,
+            "threshold": threshold,
+            "crossings": results,
+        }
+
+    # --- helpers --------------------------------------------------------------------------------------------
+
+    def readable(self, value: str) -> Path:
+        """A path an operation may read (see config.Settings scope)."""
+        return self._path(value)
+
+    def _path(self, value: str, *, write: bool = False) -> Path:
+        """A file path for an operation: res:// inside the project; anything else must be in scope."""
+        path = self.settings.inside_project(value) if value.startswith("res://") else Path(value)
+        return self.settings.writable(path) if write else self.settings.readable(path)
+
+    def _script(self, value: str) -> Path:
+        path = self.settings.inside_project(value) if value.startswith("res://") else Path(value)
+        return self.settings.runnable_script(path)

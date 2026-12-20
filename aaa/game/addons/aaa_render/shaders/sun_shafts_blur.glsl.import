@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dclidimti5upc"
+path="res://.godot/imported/sun_shafts_blur.glsl-4450d8fe26121719d3c8ff5a9e3bc376.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/sun_shafts_blur.glsl"
+dest_files=["res://.godot/imported/sun_shafts_blur.glsl-4450d8fe26121719d3c8ff5a9e3bc376.res"]
+
+[params]
+
