@@ -120,9 +120,12 @@ Next (in order)
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
    streaks; HDR output on displays that have it. Lens part built, needs review [claimed: claude (walkingcorpses),
    2026-12-20] (branch `claude/lens-effects`, on `claude/impostors`): `AaaLens` (streaks, aberration, grain), on
-   in the pool. Open: physical exposure and auto exposure (they change what `aaa reference` measures: the clay
-   frame and the game frame must share one exposure, so auto exposure needs a fixed value for reference runs);
-   HDR output.
+   in the pool. Auto exposure built, needs review (branch `claude/auto-exposure`, on `claude/lens-effects`):
+   `AaaAutoExposure`, histogram metering past windows, clamped to +-1.5 stops, snaps on camera jumps; on in the
+   pool. `aaa reference` is unaffected (its clay frames drop the compositor). Open: physical light units and
+   EV-based camera settings (every light in the pool would move to lux and nits: its own item); HDR output; the
+   lens streak in view 4 draws a thin line across the whole floor (shorten `streak_length` or raise the
+   threshold, PR 16).
 6. Engine (fork C++): froxel fog resolution and temporal reprojection for sharper volumetric shafts; contact
    shadows; a reflection probe blend that does not leak sunlight indoors.
 

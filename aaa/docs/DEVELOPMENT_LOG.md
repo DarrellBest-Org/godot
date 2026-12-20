@@ -437,3 +437,25 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   measures the vertical fringe 51 px below the centre: red-blue about 1 px). Same free-on-main-thread pattern is in
   AaaSunShafts: left for its own change.
 - Stacked on `claude/impostors` for `Platform.build(..., rendered=True)`, which the check needs.
+
+## 2026-12-20: auto exposure for interiors (contributor PC: RTX 3080)
+
+- Godot's own auto exposure (read in `luminance_reduce.glsl`): the linear mean of max(R, G, B) over the frame, eased,
+  never snapped. Measured in the check scene, a window 50x the wall on 12 % of the frame darkens the wall by 2.48
+  stops. Built `AaaAutoExposure` instead (histogram of log luminance, bright and dark tails left out, centre
+  weighted, clamped around the authored exposure, snaps on camera jumps).
+- Verified (`tests/test_exposure.py`): window shift 0.000 stops; clamp 1.502 of 1.5; easing 1.482 one frame after a
+  change, 0.009 after 2 s; jump snapped 1.502. Without auto_exposure.gd the test fails.
+- Found while calibrating: the meter saw two views alternating. The planar reflection's camera ran the world's
+  compositor, so the puddle mirror got sun shafts and grain of its own before the main frame added them again.
+  Fixed by an empty compositor on the mirror camera (the engine prefers the camera's).
+- Pool key -5.3: the mean of the five hall views (-5.73 to -4.80), which exposure 4.0 was tuned for. Calibrated with
+  a scratch build that read the meter back each frame (not committed: a readback stalls the GPU).
+- Pool, before and after (quality high, 1280x720): medians entrance 3.7 -> 25.3, sunlight 52.0 -> 72.3, shadows
+  73.7 -> 64.3, wet tile 83.0 -> 60.3, reflections 79.7 -> 63.3, materials 41.0 -> 62.3, backlit 110.7 -> 63.3;
+  clipped pixels 0.0-0.4 % -> 0.0-0.4 %. Two runs: shots within 0.03 of 255 (grain). GPU: within noise (route
+  medians 6.21/5.48 ms without, 5.22/5.86 with).
+- Observed, not fixed (PR 16): the lens streak from a puddle highlight runs across the whole width of view 4 as a
+  thin blue line.
+- Owner to judge: the hall now looks more even. Views 3-5 are a little darker and the view into the sun has lost
+  some glare. The sun shafts and the windows' detail read better.
