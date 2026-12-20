@@ -221,6 +221,14 @@ const DRESSING := [
 	["weed_plant_02", Vector3(2.2, -DEPTH, -2.8), 300.0],
 	["moss_01", Vector3(-10.5, 0.0, 5.4), 0.0],
 	["moss_01", Vector3(9.5, -DEPTH, -2.6), 160.0],
+	["SchoolChair_01", Vector3(-4.2, -DEPTH, 0.9), 200.0, Vector2(0.0, 82.0)],
+	["SchoolChair_01", Vector3(-9.9, 0.0, -4.4), 65.0],
+	["dirty_football", Vector3(1.9, -DEPTH, 1.3), 0.0],
+	["compost_bag_02", Vector3(-10.6, 0.0, 4.9), 30.0],
+	["compost_bag_02", Vector3(8.2, 0.0, -5.3), 300.0],
+	["dry_branches_medium_01", Vector3(-1.0, -DEPTH, -1.9), 40.0],
+	["dry_branches_medium_01", Vector3(3.6, 0.0, 5.3), 160.0],
+	["Lantern_01", Vector3(-6.3, 0.0, 4.9), 15.0],
 ]
 
 

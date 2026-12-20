@@ -190,6 +190,41 @@
         "gltf"
       ],
       "resolution": "1k"
+    },
+    {
+      "id": "SchoolChair_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "dirty_football",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "compost_bag_02",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "dry_branches_medium_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "Lantern_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
     }
   ]
 }

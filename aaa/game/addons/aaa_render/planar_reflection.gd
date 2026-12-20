@@ -32,25 +32,37 @@ var _camera: Camera3D
 var _receivers: Array[ShaderMaterial] = []
 
 
-func _ready() -> void:
+## Built on first entering the tree, and the receivers claimed on every entry, so a mirror that is moved or
+## re-added keeps working (_exit_tree releases them; _ready would not run again).
+func _enter_tree() -> void:
 	if Engine.is_editor_hint():
 		return
-	_viewport = SubViewport.new()
-	_viewport.name = "Mirror"
-	_viewport.use_hdr_2d = true
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_viewport.msaa_3d = Viewport.MSAA_DISABLED
-	_viewport.positional_shadow_atlas_size = 0
-	_camera = Camera3D.new()
+	if _viewport == null:
+		_viewport = SubViewport.new()
+		_viewport.name = "Mirror"
+		_viewport.use_hdr_2d = true
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		_viewport.msaa_3d = Viewport.MSAA_DISABLED
+		_viewport.positional_shadow_atlas_size = 0
+		_camera = Camera3D.new()
+		_viewport.add_child(_camera)
+		add_child(_viewport, false, Node.INTERNAL_MODE_FRONT)
+		_camera.current = true
 	_camera.cull_mask = 0xFFFFF & ~(1 << (receiver_layer - 1))
-	_viewport.add_child(_camera)
-	add_child(_viewport, false, Node.INTERNAL_MODE_FRONT)
-	_camera.current = true
 	var world := get_viewport().find_world_3d()
 	if world != null and world.environment != null:
 		_camera.environment = _mirror_environment(world.environment)
+	_claim()
+
+
+## How many receiving materials this mirror holds now.
+func receiver_count() -> int:
+	return _receivers.size()
+
+
+func _claim() -> void:
 	for material in materials:
-		if material == null:
+		if material == null or material in _receivers:
 			continue
 		if _owners.has(material) and is_instance_valid(_owners[material]) and _owners[material] != self:
 			push_error("AaaPlanarReflection %s: material %s already belongs to mirror %s; skipped" % [

@@ -134,3 +134,25 @@ def test_tiny_images_are_refused_with_a_code(tmp_path: Path) -> None:
     with pytest.raises(AaaError) as error:
         compare.compare(tiny, tiny, tmp_path / "out")
     assert error.value.code == "image_too_small"
+
+
+def _shadowed(picture: np.ndarray) -> np.ndarray:
+    """The picture lit by a sun through a window: hard-edged diagonal shadow bars (mullions) across it."""
+    height, width = picture.shape[:2]
+    y, x = np.mgrid[0:height, 0:width]
+    bars = (x + y) % 42 < 9
+    return (picture * np.where(bars, 0.5, 1.0)[..., None]).astype(np.uint8)
+
+
+def test_the_edge_agreement_band_tells_light_from_camera(tmp_path: Path) -> None:
+    """The same view with its sun switched off (shadow edges gone, darker) is a scene change, judged by SSIM;
+    a small pan is a camera problem, sent to review. These pin MIN_EDGE_AGREEMENT's band from both sides."""
+    picture = _scene(seed=5, size=(320, 180))
+    sunlit = _save(_shadowed(picture), tmp_path / "sunlit.png")
+    sun_off = _save((picture * 0.55).astype(np.uint8), tmp_path / "off.png")
+    panned = _save(np.ascontiguousarray(np.roll(_shadowed(picture), 13, axis=1)), tmp_path / "pan.png")
+    light = compare.compare(sunlit, sun_off, tmp_path / "o1", threshold=0.95)
+    camera = compare.compare(sunlit, panned, tmp_path / "o2", threshold=0.95)
+    assert light["alignment_review"] is False and light["verdict"] == "fail", light["edge_agreement"]
+    assert light["edge_agreement"] >= compare.MIN_EDGE_AGREEMENT
+    assert camera["alignment_review"] is True and camera["edge_agreement"] < compare.MIN_EDGE_AGREEMENT

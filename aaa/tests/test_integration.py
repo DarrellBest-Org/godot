@@ -419,3 +419,22 @@ def test_dressing_generators_are_seeded_and_stay_on_their_wall(settings: Setting
         x0, y0, x1, y1 = ivy["aabb"]
         assert x0 >= -1.5 - leaf_margin and x1 <= 1.5 + leaf_margin and y0 >= -leaf_margin and y1 <= 4.0 + leaf_margin
     assert trail["aabb"][3] > 3.5 and a["aabb"][1] < 0.2, "trailing hangs from the top, climbing starts at the foot"
+
+
+@pytest.mark.godot
+def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: Settings) -> None:
+    # The second mirror's claim is a configuration mistake the mirror reports as an engine error, so the run
+    # counts as failed; its stats line is in the output tail.
+    with pytest.raises(AaaError) as error:
+        Platform(settings).build("res://addons/aaa_render/mirror_check.gd")
+    tail = str(error.value.details["tail"])
+    assert "already belongs to mirror" in tail
+    line = next(line for line in tail.splitlines() if line.startswith("BUILD MIRROR "))
+    stats = json.loads(line[len("BUILD MIRROR ") :])
+    assert stats == {
+        "first_added": 1,
+        "second_while_first_holds": 0,
+        "first_removed": 0,
+        "first_re_added": 1,
+        "texture_set": True,
+    }
