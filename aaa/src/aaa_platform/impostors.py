@@ -25,7 +25,10 @@ from aaa_platform.godot import Godot
 SHADER = "res://addons/aaa_render/shaders/impostor.gdshader"
 DEFAULT_FRAMES = 12
 DEFAULT_FRAME_SIZE = 256
-# Lossless, with mipmaps: the atlases are read at a distance, and VRAM compression smears the normals.
+# With mipmaps: the atlases are read at a distance. The albedo is VRAM-compressed (S3TC/BC3, 1 byte a pixel: a
+# 12-frame 256 px atlas is 12.6 MB on the GPU, not 50); the jacaranda tree measured the same either way (IoU
+# 0.808-0.940, block colour 0.044-0.071 lossless, 0.044-0.072 compressed). The normal atlas stays lossless: its
+# alpha is the parallax depth, and compressing it too put block colour up to 0.080.
 IMPORT = """[remap]
 
 importer="texture"
@@ -33,7 +36,8 @@ type="CompressedTexture2D"
 
 [params]
 
-compress/mode=0
+compress/mode={mode}
+compress/high_quality=false
 mipmaps/generate=true
 process/fix_alpha_border=false
 detect_3d/compress_to=0
@@ -70,8 +74,8 @@ def bake(
     Image.fromarray(np.dstack([bleed(albedo[..., :3], covered), albedo[..., 3]])).save(albedo_path)
     # Depth rides in the normal atlas's alpha (the shader's parallax step reads it with the normal).
     Image.fromarray(np.dstack([bleed(normal[..., :3], covered), bleed(depth[..., :1], covered)])).save(normal_path)
-    for path in (albedo_path, normal_path):
-        path.with_name(path.name + ".import").write_text(IMPORT, encoding="utf-8")
+    for path, mode in ((albedo_path, 2), (normal_path, 0)):  # 2: VRAM compressed, 0: lossless
+        path.with_name(path.name + ".import").write_text(IMPORT.format(mode=mode), encoding="utf-8")
     scene_path = target.with_name(target.name + ".tscn")
     scene_path.write_text(scene(out, report), encoding="utf-8")
     per_frame: np.ndarray = covered.reshape(frames, frame_size, frames, frame_size).mean(axis=(1, 3))

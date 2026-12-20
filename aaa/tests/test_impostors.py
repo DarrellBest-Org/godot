@@ -39,6 +39,9 @@ def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp
         baked = platform.impostor(f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor", frames=12, frame_size=128)
         assert baked["frames"] == 12 and 0.05 < baked["coverage_min"] <= baked["coverage_max"] < 0.5
         assert (folder / "model_impostor.tscn").is_file() and (folder / "model_impostor_albedo.png.import").is_file()
+        # Albedo VRAM-compressed, normal + depth lossless (impostors.IMPORT).
+        assert "compress/mode=2" in (folder / "model_impostor_albedo.png.import").read_text(encoding="utf-8")
+        assert "compress/mode=0" in (folder / "model_impostor_normal.png.import").read_text(encoding="utf-8")
         platform.import_assets()
         lines = platform.build(
             "res://addons/aaa_render/impostor_check.gd",
