@@ -119,10 +119,11 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
    checks (LUFS of a captured mix), one-shot scatter (drips, creaks). P2 acoustic simulation.
 9. **Cinematics and UI**: P1 camera paths, timelines, subtitles, themes, controller navigation, localization,
    accessibility. P2 offline high-resolution capture.
-10. **Editor tooling**: P0 scene assembly (done: builder scripts and scene ops), asset validation, lighting
+10. **Editor tooling**: P0 scene assembly (done: builder scripts and scene ops), asset validation (done
+    2026-12-20: `aaa validate`), lighting
     presets, screenshots (done), performance overlay. P1 asset catalog, templates, bulk import, reviewable scene
     diffs (note: rebuilt .tscn files churn resource ids), diagnostics for missing resources and oversize
-    textures. P2 collaborative editing.
+    textures (done 2026-12-20, same command; open: unused files, meshes without LODs, audio formats). P2 collaborative editing.
 11. **Performance**: P0 reference hardware and packaged-build frame times, memory, load times (blocked here).
     P1 worst-case profiling, shader stalls, resolution scaling, long sessions, automated exports (done 2026-12-19 for Linux: `aaa export`, smoked; Windows and macOS exports
     need their templates, which the engine workflow builds). P2 upscalers,

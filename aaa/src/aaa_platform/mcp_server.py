@@ -159,6 +159,15 @@ async def export_templates() -> dict[str, Any]:
     return await _call(lambda: platform().export_templates())
 
 
+@server.tool()
+async def validate_assets(folders: list[str] | None = None, max_texture: int = 4096) -> dict[str, Any]:
+    """Checks the project (or the given res:// folders) for references to files that do not exist, scenes,
+    resources and scripts that fail to load (parse errors included), textures with a side over max_texture,
+    VRAM-compressed textures whose sides are not multiples of 4, and .import files whose source is gone. ok is
+    false when any issue has severity error; warnings are reported but pass. Read-only."""
+    return await _call(lambda: platform().validate(folders, max_texture), _project_lock)
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 

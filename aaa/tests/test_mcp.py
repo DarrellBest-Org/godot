@@ -23,6 +23,7 @@ EXPECTED = {
     "bake",
     "export",
     "export_templates",
+    "validate_assets",
     "playtest",
     "compare_images",
     "view_image",

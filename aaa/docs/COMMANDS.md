@@ -23,6 +23,7 @@ review), 2 usage error or missing tool.
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
+| `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
@@ -36,7 +37,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 34 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 35 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -54,6 +55,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
+| `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `survey` | service yes (tests), MCP wrapper no | |
@@ -217,6 +219,22 @@ off in yaw, 5 in pitch and 8 in field of view it found the view within 0.5 degre
 0.99 from 0.55, 60 renders, 2 minutes). With the position also 1.1 m off it reached 0.94 but a wrong pose
 (0.9 m away, 2 degrees and 7 degrees of fov off): position is not reliable from one photo at short range, so
 fit the view only when the spot's position is trusted. The photo should have the render's aspect ratio.
+
+## Asset validation
+
+`aaa validate` (MCP `validate_assets`) checks a project, or some of its folders, without changing it:
+
+| Kind | Severity | Found by |
+|---|---|---|
+| `missing_dependency` | error | Godot: a scene, resource or script refers to a file (or uid) that does not exist |
+| `load_failed` | error | Godot: a file whose references all exist still fails to load (a script parse error, a corrupt resource) |
+| `texture_too_large` | error | Python, image header: a side over `--max-texture` (default 4096) |
+| `unreadable_image` | error | Python: an image Pillow cannot open (`.hdr`/`.exr` it cannot read are skipped) |
+| `texture_not_block_aligned` | warning | Python: VRAM compressed (`compress/mode=2` in its `.import`) with a side not a multiple of 4 |
+| `stale_import` | warning | Python: a `.import` file whose source is gone |
+
+Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
+which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
 
 ## Rubble (`addons/aaa_rubble`)
 

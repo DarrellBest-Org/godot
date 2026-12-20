@@ -121,6 +121,12 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--smoke", type=float, default=3.0, metavar="SECONDS", help="smoke length (0 skips)")
     commands.add_parser("templates", help="show where the editor reads export templates and which are installed")
 
+    validate = commands.add_parser(
+        "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
+    )
+    validate.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
+    validate.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
+
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
@@ -202,6 +208,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "bake": lambda: platform.bake(args.scene, args.quality, args.texel_scale),
         "export": lambda: platform.export(args.target, args.mode, args.preset, args.smoke or None),
         "templates": platform.export_templates,
+        "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,

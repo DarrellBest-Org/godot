@@ -80,3 +80,11 @@ A heap's fragments come from its settings and seed when the scene loads (0.05 s 
 scene file holds one node per heap and a change is a reviewable number, not megabytes of transforms. Cost:
 the work repeats on every load, and the lightmap cannot include fragments (LightmapGI skips MultiMesh). For a
 heap that must be baked, merge its large pieces into a mesh at build time (open).
+
+## 2026-12-20: checker scripts ship with the platform, not the game
+
+`aaa validate` needs a Godot-side script. Putting it under the game's `addons/` would mean copying it into every
+game and keeping the copies in step. Godot runs a `--script` from an absolute path outside the project (checked on
+4.7.2), so the platform's own SceneTree scripts live in `src/aaa_platform/gdscripts/` and run through
+`Godot.run_tool`, which returns engine errors instead of raising, because a checker's job is to look at broken
+files. Game-side code that a running game needs (the harness, audio, rubble) stays an addon.

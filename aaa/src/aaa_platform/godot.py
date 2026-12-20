@@ -50,6 +50,7 @@ SOURCE_ASSETS = frozenset(
     }
 )
 BAKE_QUALITIES = ("low", "medium", "high", "ultra")
+TOOL_SCRIPTS = Path(__file__).resolve().parent / "gdscripts"
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Lines Godot prints on every machine without sound or with leak checks: not the project's fault.
@@ -146,6 +147,16 @@ def engine_errors(output: str) -> list[str]:
     return found
 
 
+def project_files(project: Path) -> Iterator[Path]:
+    """Every file Godot sees in a project: hidden folders (.godot, .git) and folders with a .gdignore are
+    skipped, as Godot skips them; in big projects (CONA's sim and tests) those hold most of the files."""
+    for folder, subfolders, files in os.walk(project):
+        here = Path(folder)
+        subfolders[:] = sorted(n for n in subfolders if not n.startswith(".") and not (here / n / ".gdignore").exists())
+        for name in sorted(files):
+            yield here / name
+
+
 class Godot:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -180,16 +191,10 @@ class Godot:
         if not stamp.is_file():
             return True
         imported_at = stamp.stat().st_mtime
-        # Walk only what Godot imports: skip hidden folders (.godot, .git) and folders with a .gdignore, which
-        # in big projects (CONA's sim and tests) hold most of the files.
-        for folder, subfolders, files in os.walk(self.settings.project):
-            here = Path(folder)
-            subfolders[:] = [n for n in subfolders if not n.startswith(".") and not (here / n / ".gdignore").exists()]
-            for name in files:
-                path = here / name
-                if path.suffix.lower() in SOURCE_ASSETS and path.stat().st_mtime > imported_at:
-                    return True
-        return False
+        return any(
+            path.suffix.lower() in SOURCE_ASSETS and path.stat().st_mtime > imported_at
+            for path in project_files(self.settings.require_project())
+        )
 
     def ensure_imported(self) -> bool:
         """Imports first when needed, so a fresh clone runs instead of failing on missing imports. Returns
@@ -225,6 +230,35 @@ class Godot:
                 log=str(log),
             )
         return {"ok": True, "script": script, "lines": result.lines_with(*HARNESS_LINES), "log": str(log)}
+
+    def run_tool(self, name: str, args: list[str] | None = None, timeout: float = 600) -> dict[str, Any]:
+        """Runs one of the platform's own SceneTree scripts (``aaa_platform/gdscripts/<name>.gd``) on the project.
+        They ship with the platform, not the game, so they work on any project. Engine errors are returned, not
+        raised: a checker's job is to look at broken things."""
+        script = TOOL_SCRIPTS / f"{name}.gd"
+        if not script.is_file():
+            raise AaaError("unknown_tool", f"No platform script named {name!r}.")
+        self.ensure_imported()
+        log = self.settings.artifacts / "logs" / f"{new_run_id(name)}.log"
+        command = [
+            str(self.settings.require_godot()),
+            "--headless",
+            "--path",
+            str(self.settings.require_project()),
+            "--script",
+            str(script),
+        ]
+        if args:
+            command += ["--", *args]
+        result = process.run(command, timeout=timeout, log=log)
+        if result.returncode != 0:
+            raise AaaError(
+                "script_failed",
+                f"The platform's {name} script failed (exit {result.returncode}).",
+                tail=process.tail(result.output),
+                log=str(log),
+            )
+        return {"lines": result.lines_with(*HARNESS_LINES), "errors": engine_errors(result.output), "log": str(log)}
 
     def edit_scene(
         self,

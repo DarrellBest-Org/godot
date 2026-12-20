@@ -1,0 +1,134 @@
+"""Asset validation: what in a project is broken or over budget, before an agent builds on it or ships it.
+
+Two halves. Godot (the packaged ``dependency_check.gd``) finds references to files that do not exist and files
+that fail to load. Python reads image headers and ``.import`` files directly, which needs no engine and stays
+fast on a big project: textures over the size budget, block-compressed textures whose sides are not multiples
+of four, and ``.import`` files left behind by a deleted source.
+
+Each finding is an issue with a severity: ``error`` fails validation, ``warning`` is reported but passes.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.godot import Godot, project_files
+
+DEFAULT_MAX_TEXTURE = 4096
+IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".tga", ".bmp", ".exr", ".hdr"})
+VRAM_COMPRESSED = 2  # compress/mode in a texture's .import: 0 lossless, 1 lossy, 2 VRAM compressed, ...
+COMPRESS_MODE = re.compile(r"^compress/mode=(\d+)", re.MULTILINE)
+MARKER = "BUILD DEPENDENCIES "
+
+
+@dataclass(frozen=True)
+class Issue:
+    severity: str  # "error" or "warning"
+    kind: str
+    path: str  # res:// path of the file the issue is in
+    detail: str
+
+
+class AssetValidator:
+    def __init__(self, settings: Settings, godot: Godot) -> None:
+        self.settings = settings
+        self.godot = godot
+
+    def validate(self, under: list[str] | None = None, max_texture: int = DEFAULT_MAX_TEXTURE) -> dict[str, Any]:
+        if max_texture < 1:
+            raise AaaError("bad_argument", "max_texture must be at least 1 pixel.")
+        project = self.settings.require_project()
+        roots = [self._folder(project, prefix) for prefix in under or ["res://"]]
+        files = [path for root in roots for path in project_files(root)]
+
+        issues = self._file_issues(project, files, max_texture)
+        dependencies = self._dependency_issues(roots)
+        issues += dependencies["issues"]
+        issues.sort(key=lambda issue: (issue.severity != "error", issue.path, issue.kind))
+        errors = sum(issue.severity == "error" for issue in issues)
+        return {
+            "ok": errors == 0,
+            "errors": errors,
+            "warnings": len(issues) - errors,
+            "issues": [asdict(issue) for issue in issues],
+            "scanned": {"files": len(files), "loaded_by_godot": dependencies["scanned"]},
+            "max_texture": max_texture,
+            "log": dependencies["log"],
+        }
+
+    def _folder(self, project: Path, prefix: str) -> Path:
+        if not prefix.startswith("res://"):
+            raise AaaError("bad_argument", f"Folders to validate are res:// paths, not {prefix!r}.")
+        folder = (project / prefix.removeprefix("res://")).resolve()
+        if not folder.is_relative_to(project.resolve()) or not folder.is_dir():
+            raise AaaError("not_found", f"{prefix} is not a folder in the project.")
+        return folder
+
+    def _file_issues(self, project: Path, files: list[Path], max_texture: int) -> list[Issue]:
+        issues: list[Issue] = []
+        present = set(files)
+        for path in files:
+            res = "res://" + path.relative_to(project).as_posix()
+            if path.suffix == ".import" and path.with_suffix("") not in present and not path.with_suffix("").exists():
+                issues.append(Issue("warning", "stale_import", res, "its source file is gone; delete the .import"))
+            elif path.suffix.lower() in IMAGE_SUFFIXES:
+                issues += self._texture_issues(path, res, max_texture)
+        return issues
+
+    @staticmethod
+    def _texture_issues(path: Path, res: str, max_texture: int) -> list[Issue]:
+        try:
+            with Image.open(path) as image:  # reads the header only
+                width, height = image.size
+        except (OSError, ValueError) as error:  # .hdr and some .exr files are not readable by Pillow
+            if path.suffix.lower() in {".hdr", ".exr"}:
+                return []
+            return [Issue("error", "unreadable_image", res, str(error))]
+        issues = []
+        if max(width, height) > max_texture:
+            issues.append(
+                Issue("error", "texture_too_large", res, f"{width}x{height} is over the {max_texture} px budget")
+            )
+        settings = path.with_name(path.name + ".import")
+        mode = COMPRESS_MODE.search(settings.read_text(errors="replace")) if settings.is_file() else None
+        if mode and int(mode.group(1)) == VRAM_COMPRESSED and (width % 4 or height % 4):
+            issues.append(
+                Issue(
+                    "warning",
+                    "texture_not_block_aligned",
+                    res,
+                    f"{width}x{height} is VRAM compressed, which works in 4x4 blocks; make both sides multiples of 4",
+                )
+            )
+        return issues
+
+    def _dependency_issues(self, roots: list[Path]) -> dict[str, Any]:
+        project = self.settings.require_project().resolve()
+        args = ["res://" + root.relative_to(project).as_posix().removeprefix(".") for root in roots]
+        result = self.godot.run_tool("dependency_check", args)
+        line = next((line for line in result["lines"] if line.startswith(MARKER)), None)
+        if line is None:
+            raise AaaError(
+                "script_failed",
+                "The dependency check printed no report.",
+                errors=result["errors"][:20],
+                log=result["log"],
+            )
+        report = json.loads(line.removeprefix(MARKER))
+        issues = [
+            Issue("error", "missing_dependency", entry["file"], f"needs {entry['dependency']}, which does not exist")
+            for entry in report["missing"]
+        ]
+        issues += [
+            Issue("error", "load_failed", file, "Godot could not load it; see the log for the engine's reason")
+            for file in report["load_failed"]
+        ]
+        return {"issues": issues, "scanned": report["scanned"], "log": result["log"]}

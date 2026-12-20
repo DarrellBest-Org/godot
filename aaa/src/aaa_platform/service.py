@@ -19,6 +19,7 @@ from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.export import Exporter
 from aaa_platform.godot import DEFAULT_RESOLUTION, Godot, RunManager
+from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
 SEAM_THRESHOLD = 0.98
@@ -32,6 +33,7 @@ class Platform:
         self.runs = RunManager(self.settings)
         self.baselines = BaselineStore(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
+        self.validator = AssetValidator(self.settings, self.godot)
 
     # --- environment ----------------------------------------------------------------------------------------
 
@@ -77,6 +79,10 @@ class Platform:
 
     def blender_script(self, script: str, args: list[str] | None = None) -> dict[str, Any]:
         return self.blender.run_script(self._script(script), args)
+
+    def validate(self, under: list[str] | None = None, max_texture: int = DEFAULT_MAX_TEXTURE) -> dict[str, Any]:
+        """Broken references, files that fail to load, textures over budget, stale imports."""
+        return self.validator.validate(under, max_texture)
 
     def import_assets(self) -> dict[str, Any]:
         return self.godot.import_assets()

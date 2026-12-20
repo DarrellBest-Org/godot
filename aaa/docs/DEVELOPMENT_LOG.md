@@ -195,3 +195,15 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   piles in every rendered picture on llvmpipe. With AAA_RUBBLE_SCALE=0, the posefit test went 196 s to 124 s and the
   broken-material acceptance test 146 s to 115 s; a plain shots playtest only 99 s to 91 s. Tests now set
   AAA_RUBBLE_SCALE=0.1 (conftest), except the rubble test, which asks for full counts.
+
+## 2026-12-20: asset validation (`aaa validate`, MCP `validate_assets`)
+
+- Backlog "Editor tooling" P0 asset validation and P1 diagnostics for missing resources and oversize textures.
+- Godot half finds missing dependencies (uids resolved first, path hint second) and files that fail to load.
+  Found while building it: a GDScript with a parse error still loads as a Script; `can_instantiate()` is false
+  for it, and reparsing tells it apart from an abstract class. Reparsing a script in use (an autoload) fails with
+  "Cannot reload script while instances exist", so healthy scripts are never reparsed.
+- Python half reads image headers and `.import` files (texture budget, 4x4 alignment for VRAM compression, stale
+  imports); no engine needed, so it stays fast on CONA's tree.
+- The reference project validates clean (45 files loaded by Godot, 213 scanned). A generated broken project
+  reports each planted problem exactly once, and nothing from its `.gdignore` folder.
