@@ -34,9 +34,42 @@ func _run() -> void:
 			"aabb": [box.position.x, box.position.y, box.end.x, box.end.y],
 			"surfaces": _mesh(ivy).get_surface_count(),
 		}
+	for name: String in ["walls_a", "walls_b", "walls_other", "floors"]:
+		stats["scatter_" + name] = await _scatter(name)
 	print("BUILD DRESSING " + JSON.stringify(stats))
 	quit(0)
 
 
 func _mesh(node: Node) -> Mesh:
 	return (node.get_child(0, true) as MeshInstance3D).mesh
+
+
+## A wall slab (6 x 3 m, 0.2 thick, faces toward +Z and -Z) standing on a floor slab, scattered over.
+func _scatter(name: String) -> Dictionary:
+	var room := Node3D.new()
+	root.add_child(room)
+	for size: Vector3 in [Vector3(6.0, 3.0, 0.2), Vector3(6.0, 0.2, 6.0)]:
+		var slab := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = size
+		slab.mesh = box
+		slab.position = Vector3(0.0, 1.5 if size.y > 1.0 else -0.1, 0.0)
+		room.add_child(slab)
+	var scatter := AaaDecalScatter.new()
+	var texture := ImageTexture.create_from_image(Image.create(64, 96, false, Image.FORMAT_RGBA8))
+	scatter.textures = [texture]
+	scatter.region = Vector3(8.0, 4.0, 8.0)
+	scatter.position = Vector3(0.0, 1.5, 0.0)
+	scatter.count = 10
+	scatter.spacing = 0.5
+	scatter.scatter_seed = 7 if name != "walls_other" else 8
+	scatter.surfaces = AaaDecalScatter.Surfaces.FLOORS if name == "floors" else AaaDecalScatter.Surfaces.WALLS
+	room.add_child(scatter)
+	await process_frame  # it builds a frame after _ready
+	var placed := []
+	for entry: Array in scatter.placements():
+		var at: Vector3 = entry[0]
+		var normal: Vector3 = entry[1]
+		placed.append([snappedf(at.x, 0.0001), snappedf(at.y, 0.0001), snappedf(at.z, 0.0001), snappedf(normal.x, 0.001), snappedf(normal.y, 0.001), snappedf(normal.z, 0.001), snappedf(entry[2], 0.0001)])
+	room.queue_free()
+	return {"placed": placed}

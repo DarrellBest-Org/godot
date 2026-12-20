@@ -58,3 +58,7 @@
 - **Godot 4.7.2 on Windows sometimes crashes (0xC0000005) at the end of `--import` on a fresh project, or hangs in it
   printing nothing.** A rerun finishes the import; `aaa import` does that by itself. Judge an import by its exit
   code and its files, not by the last line of the log (the crashing runs' logs end normally).
+- **A rebuilt pool.tscn is not byte-stable across machines.** It embeds imported prop meshes; a rebuild on another
+  PC changed 635 hunks with no source change. To add nodes, build to a temporary file and splice the new nodes in.
+- **Look at a decal from 2-3 m in the game before judging it.** On a contact sheet over grey the stains looked
+  fine; on the pool's brown plaster they vanished.

@@ -343,3 +343,30 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
   one project: a normal import of the pool was never silent for more than 3.4 s.
   Tests: a child that prints once and sleeps is stopped in seconds; a stalled import is rerun. Both fail without the
   change.
+
+## 2026-12-20: water stains, cracks and a decal scatter (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/decal-scatter`. **Verified** unless marked.
+
+- `aaa stain` and `aaa crack` (MCP `make_stain_texture`, `make_crack_texture`; decals.py). Stain look from how
+  water stains form: minerals are left where the drying edge stops (the "coffee ring"), one line per wet-dry
+  cycle; on plaster the salts dry pale (efflorescence) on the dry side of the line. First version read as smooth
+  parabolas with parallel rings (blurred white noise is too flat); fractal noise from upscaled coarse grids made
+  the outline, each tide line and the mottling irregular. The first in-game shots showed the stains barely
+  visible on the pool's brown plaster: darker damp patch, pale salt bloom and a soft top edge (the straight top
+  read as a box) fixed it. Cracks needed a thicker core to read at 2.5 m.
+- `AaaDecalScatter` (addons/aaa_dressing): reads mesh triangles under a target (no physics), filters by facing,
+  box and face size (wall end caps at corners took decals until faces under half the smallest decal's area were
+  dropped), area-weighted seeded picks with a spacing. Test (`dressing_check.gd`): a wall slab and a floor slab;
+  same seed same 10 placements, another seed different, wall normals horizontal, floor decals on the top face,
+  spacing kept. The test fails without the node (the check script cannot build it).
+- Pool: three scatters in build_pool.gd's DECALS table (10 stains on the upper walls, 12 wall cracks, 10 floor
+  cracks), 7 decal textures (1.0 MB). All 32 placed (probe). Close-ups before/after from the same cameras:
+  `docs/images/decal-scatter.jpg`. In the seven review views the change is small (under 1,300 pixels moved by more
+  than 8 levels per view): decay at a distance, not a new look.
+- Cost, 1080p `--quality high` route perf, back to back: frame median 5.06 -> 5.05 ms, GPU 4.27 -> 4.25 ms, load
+  2041 -> 2091 ms (the triangle scan).
+- pool.tscn was not rebuilt: rebuilding it from the unchanged build_pool.gd on this PC changed 635 hunks of mesh
+  data embedded from the Poly Haven props (their glTF import differs on this machine; **guessed**: the platform).
+  The 44 lines the builder writes for the Decals nodes were taken from a temporary build and spliced in, so the
+  scene diff is only the new nodes and their resources.

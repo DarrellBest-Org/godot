@@ -111,7 +111,9 @@ Next (in order)
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
    MEDIUM first. Bug to fix first: the editor bake of a clay variant writes the source scene's lightmap files.
-3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
+3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review
+   [claimed: claude (walkingcorpses), 2026-12-20] (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
+   `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
