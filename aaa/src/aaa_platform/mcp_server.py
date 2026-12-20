@@ -177,6 +177,28 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 
 @server.tool()
+async def render_lighting_reference(
+    scene: str,
+    view: str,
+    width: int = 640,
+    height: int = 360,
+    samples: int = 64,
+    out: str | None = None,
+    rows: int = 6,
+    cols: int = 8,
+) -> dict[str, Any]:
+    """Measures the game's lighting against ground truth for one view. Exports the scene's geometry, sun and sky,
+    path-traces it in Blender Cycles with every surface the same grey clay, renders the game's own clay frame of
+    the same view (the aaa_render addon's clay override) and compares them cell by cell in stops after matching
+    their median brightness: positive cells are too bright in the game, negative too dark. worst lists the
+    largest gaps; side_by_side and heatmap are PNGs to look at. Needs Blender and a display; takes a few
+    minutes (most of it the game run). The game's lightmap is its own bake, so rebake first if it is stale."""
+    return await _call(
+        lambda: platform().reference(scene, view, (width, height), samples, out, (rows, cols)), _project_lock
+    )
+
+
+@server.tool()
 async def measure_loudness(
     path: str, target: float = -24.0, tolerance: float = 2.0, peak_ceiling: float = -1.0
 ) -> dict[str, Any]:

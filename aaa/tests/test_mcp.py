@@ -25,6 +25,7 @@ EXPECTED = {
     "export_templates",
     "validate_assets",
     "measure_loudness",
+    "render_lighting_reference",
     "make_graffiti_decal",
     "make_leaf_texture",
     "playtest",

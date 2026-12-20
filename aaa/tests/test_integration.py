@@ -422,6 +422,18 @@ def test_dressing_generators_are_seeded_and_stay_on_their_wall(settings: Setting
 
 
 @pytest.mark.godot
+def test_glass_is_split_off_so_the_rest_of_a_module_casts_shadows_and_takes_the_lightmap(settings: Settings) -> None:
+    # The roof module mixes timber boarding with a glazed skylight. Turning the whole node off once let the sun
+    # straight through the pool's roof (found with `aaa reference`, 2026-12-20).
+    lines = Platform(settings).build("res://addons/aaa_assets/split_check.gd", ["res://kit/pool/pool_vault_4_a.glb"])
+    meshes = json.loads(next(line for line in lines["lines"] if line.startswith("BUILD SPLIT "))[len("BUILD SPLIT ") :])
+    by_name = {mesh["name"]: mesh for mesh in meshes}
+    roof, glass = by_name["pool_vault_4_a"], by_name["pool_vault_4_a_glass"]
+    assert "glass" not in roof["slots"] and roof["casts_shadow"] and roof["baked"] and roof["has_uv2"]
+    assert glass["slots"] == ["glass"] and not glass["casts_shadow"] and not glass["baked"]
+
+
+@pytest.mark.godot
 def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: Settings) -> None:
     # The second mirror's claim is a configuration mistake the mirror reports as an engine error, so the run
     # counts as failed; its stats line is in the output tail.

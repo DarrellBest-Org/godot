@@ -48,6 +48,8 @@ markers = [
 python_version = "3.11"
 strict = true
 files = ["src"]
+# Blender scripts run inside Blender's Python (bpy, mathutils), not the platform's.
+exclude = ["src/aaa_platform/blender_scripts/"]
 
 [[tool.mypy.overrides]]
 # scikit-image, SciPy and pyloudnorm ship no type information.

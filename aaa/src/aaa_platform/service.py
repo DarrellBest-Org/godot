@@ -12,6 +12,7 @@ from typing import Any
 from aaa_platform import compare as image_compare
 from aaa_platform import decals, posefit
 from aaa_platform import loudness as audio_loudness
+from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
 from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
 from aaa_platform.baselines import BaselineStore
@@ -19,7 +20,7 @@ from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.export import Exporter
-from aaa_platform.godot import DEFAULT_RESOLUTION, Godot, RunManager
+from aaa_platform.godot import DEFAULT_RESOLUTION, Godot, RunManager, new_run_id
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -227,6 +228,26 @@ class Platform:
             align=align,
             threshold=threshold,
         )
+
+    def reference(
+        self,
+        scene: str,
+        view: str,
+        size: tuple[int, int] = (640, 360),
+        samples: int = 64,
+        out: str | None = None,
+        grid: tuple[int, int] = lighting_reference.DEFAULT_GRID,
+    ) -> dict[str, Any]:
+        """Path-traces a view of a scene in clay (Blender Cycles), renders the game's clay frame of the same view
+        and measures where the game's lighting differs, region by region in stops (reference.py)."""
+        self.settings.inside_project(scene)
+        destination = (
+            self._path(out, write=True)
+            if out
+            else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
+        )
+        runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
+        return runner.run(scene, view, destination, size=size, samples=samples, grid=grid)
 
     # --- approved baselines ---------------------------------------------------------------------------------
 
