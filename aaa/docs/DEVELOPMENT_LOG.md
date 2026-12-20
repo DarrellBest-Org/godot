@@ -388,6 +388,10 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
 - Observed, not fixed: in sunlight the tree impostor is brighter than its mesh (mean 76 vs 57 of 255), the
   canopy's shadows on itself (listed under "not done" above). With ambient light only they are close (26 vs 23).
   Baking SSAO into the albedo was tried and changed nothing measurable, so it was taken out.
+- Albedo atlas now VRAM-compressed (S3TC, 12.6 MB on the GPU for 12 x 256 px frames, was 50 MB), the normal +
+  depth atlas still lossless. Measured on the jacaranda: IoU 0.808-0.940 and block colour 0.044-0.071 lossless,
+  0.044-0.072 albedo compressed, 0.044-0.080 both compressed. The old "VRAM compression smears the normals"
+  comment had no measurement behind it; for the albedo it does not hold.
 ## 2026-12-20: gap numbers carry their exposure; framing is measured
 
 - PR 6 review: the log's "1.4 stops darker" and the sheet's "0.8 stops brighter" looked contradictory, and the
