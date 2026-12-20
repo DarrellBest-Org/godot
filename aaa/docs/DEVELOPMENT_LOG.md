@@ -330,6 +330,8 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
 - Final QA found the other face of it: Godot hung mid-import on a fresh clone (log ends at `pool_steps_2.glb`, 79%,
   "Importing Scene...", then nothing for 15 minutes until the timeout; 316 of about 396 files written). `process.run`
   now takes `quiet_timeout` (stop a run that prints nothing for that long, code `stalled`), and `aaa import` uses
-  300 s and reruns a stalled import like a crashed one (at most 2 reruns in all, both named in `engine_warnings`).
+  300 s on Windows only and reruns a stalled import like a crashed one (at most 2 reruns in all, named in
+  `engine_warnings`). Off Windows nothing changes: one slow file may stay silent for minutes there. The 300 s rests on
+  one project: a normal import of the pool was never silent for more than 3.4 s.
   Tests: a child that prints once and sleeps is stopped in seconds; a stalled import is rerun. Both fail without the
   change.

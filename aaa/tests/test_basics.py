@@ -219,8 +219,8 @@ def test_an_import_that_crashes_on_exit_is_run_again(
 
 
 def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
-    """Godot 4.7.2 on Windows sometimes hangs mid-import, printing nothing more (2026-12-20: silent from 316 of 396
-    files for 13 minutes); a quiet timeout stops it long before the full timeout."""
+    """Godot 4.7.2 on Windows sometimes hangs mid-import, printing nothing more (2026-12-20: silent from 316 of about
+    396 files for about 15 minutes); a quiet timeout stops it long before the full timeout."""
     child = "import sys, time; print('working', flush=True); time.sleep(60)"
     started = time.monotonic()
     with pytest.raises(AaaError) as error:
@@ -229,6 +229,7 @@ def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
     assert "working" in (tmp_path / "child.log").read_text(encoding="utf-8")
 
 
+@pytest.mark.skipif(not process.WINDOWS, reason="the quiet timeout is for Windows, where the hang was seen")
 def test_an_import_that_stalls_is_run_again(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -252,3 +253,10 @@ def test_an_import_that_stalls_is_run_again(
     report = godot.import_assets()
     assert report["ok"] and len(calls) == 2 and "stalled" in report["engine_warnings"][0]
     assert calls[0]["quiet_timeout"], "an import must be stopped when it goes quiet"
+
+
+def test_imports_elsewhere_have_no_quiet_timeout() -> None:
+    """Off Windows one slow file may stay silent for minutes; only the full timeout applies there."""
+    from aaa_platform import godot
+
+    assert (godot.IMPORT_QUIET_SECONDS is None) is (not process.WINDOWS)
