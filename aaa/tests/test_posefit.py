@@ -98,3 +98,25 @@ def test_the_budget_is_bounded(tmp_path: Path, budget: int) -> None:
     with pytest.raises(AaaError) as error:
         posefit.fit(reference, TRUE, capture, tmp_path / "fit", budget=budget)
     assert error.value.code == "bad_budget"
+
+
+class _Valley(posefit.Search):
+    """A score with a sharp diagonal valley in yaw and field of view, as a real view has: a wider view is partly
+    made up for by turning, so from the valley floor no single-parameter move helps, only both together."""
+
+    def score(self, pose: posefit.Pose) -> float:
+        key = pose.key()
+        if key not in self._scores:
+            self.renders += 1
+            along = abs((pose.yaw - 30.0) - (pose.fov - 70.0))
+            self._scores[key] = 1.0 - 10.0 * along - abs(pose.fov - 70.0) - abs(pose.pitch + 5.0)
+        return self._scores[key]
+
+
+def test_the_search_crosses_a_diagonal_valley(tmp_path: Path) -> None:
+    search = _Valley(
+        tmp_path / "unused.png", lambda camera, name: tmp_path, tmp_path, budget=200, parameters=("yaw", "pitch", "fov")
+    )
+    start = posefit.Pose.from_camera({"position": [0, 0, 0], "rotation_degrees": [-5.0, 38.0, 0.0], "fov": 78.0})
+    best, _, _ = search.run(start)
+    assert abs(best.yaw - 30.0) <= 1.0 and abs(best.fov - 70.0) <= 1.0 and abs(best.pitch + 5.0) <= 1.0

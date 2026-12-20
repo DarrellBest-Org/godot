@@ -254,3 +254,20 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   from git) and reported no new lightmap after 34 min. A clay bake needs a standalone copy, not an inherited one.
 - aaa_bake now waits up to 600 frames for a scene to open (a 24 MB scene took longer than 10).
 - Clay mode also turns off glow and colour grading (adjustment contrast 1.22 had been in the game's clay frame).
+
+## 2026-12-20: review leftovers from PR 4, and a like-for-like lighting number
+
+- test_the_search_finds_a_pool_view_again failed on a fresh clone (yaw 34 vs 30). Root cause, from the fit
+  history: the pattern search stopped at yaw 34 / fov 78 (score 0.81) because a wider view is partly made up for
+  by turning, and from there no single-parameter move scored better. The search now tries every two-parameter
+  diagonal at the current steps before halving them: it returns yaw 30 / pitch -5 / fov 70, score 0.9997. New
+  unit test (a sharp diagonal valley) fails without the change and passes with it. Evidence: project files
+  godot-aaa/camera-fit-fix.png.
+- blender/pool_kit.py: ruff format, one unused unpacked name. Kit export stays byte-identical (test passes).
+- Clay lightmap, measured: a LOW bake of the clay variant, rendered with that bake, against Cycles on view_2:
+  mean gap 1.09 stops (1.73 against the real-albedo bake), tint now matches, and at equal exposure the game's
+  interior is about 1.4 stops darker than the path tracer (exposure ratio 1.755 at the game's 4.0 against
+  Cycles at 0.85). Project files godot-aaa/clay-bake-vs-cycles.png. Observed, LOW bake on llvmpipe only.
+- Still broken: baking a clay variant through the editor writes the real pool.exr and pool.lmbake (restored from
+  git both times), even when the variant is a standalone scene with its LightmapGI emptied. Not yet traced;
+  the measurement above used that accidental bake and was then reverted.

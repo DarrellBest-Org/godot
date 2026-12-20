@@ -415,7 +415,10 @@ def _bar(m: Module, a: tuple[float, float], b: tuple[float, float], width: float
 
 
 def _arc(cx: float, cz: float, r: float, a0: float, a1: float, steps: int) -> list[tuple[float, float]]:
-    return [(cx + r * math.cos(a0 + (a1 - a0) * i / steps), cz + r * math.sin(a0 + (a1 - a0) * i / steps)) for i in range(steps + 1)]
+    return [
+        (cx + r * math.cos(a0 + (a1 - a0) * i / steps), cz + r * math.sin(a0 + (a1 - a0) * i / steps))
+        for i in range(steps + 1)
+    ]
 
 
 def arch_bay(name: str, rng: random.Random) -> Module:
@@ -503,7 +506,14 @@ def vault(name: str, rng: random.Random) -> Module:
         for x in (-2.0, 2.0):
             quad.append([part.verts.new((x, y, z)) for y, z in ((y0, z0), (y1, z1), (y2, z2), (y3, z3))])
         (a0, a1, a2, a3), (b0, b1, b2, b3) = quad
-        for face in ([a0, a1, b1, b0], [a1, a2, b2, b1], [a2, a3, b3, b2], [a3, a0, b0, b3], [a3, a2, a1, a0], [b0, b1, b2, b3]):
+        for face in (
+            [a0, a1, b1, b0],
+            [a1, a2, b2, b1],
+            [a2, a3, b3, b2],
+            [a3, a0, b0, b3],
+            [a3, a2, a1, a0],
+            [b0, b1, b2, b3],
+        ):
             part.faces.new(face)
         bmesh.ops.recalc_face_normals(part, faces=part.faces[:])
         m._merge(part, "wood")
@@ -558,7 +568,12 @@ def truss(name: str) -> Module:
         length = math.hypot(y1 - y0, z1 - z0)
         angle = math.atan2(z1 - z0, y1 - y0)
         place = Matrix.Translation((0, (y0 + y1) / 2, (z0 + z1) / 2)) @ Matrix.Rotation(angle, 4, "X")
-        m.box((-0.07, -length / 2 - 0.01, -size / 2), (0.07, length / 2 + 0.01, size / 2), "metal_painted", transform=place)
+        m.box(
+            (-0.07, -length / 2 - 0.01, -size / 2),
+            (0.07, length / 2 + 0.01, size / 2),
+            "metal_painted",
+            transform=place,
+        )
 
     outer = [_vault_point(t, outer_r) for t in thetas]
     inner = [_vault_point(t, inner_r) for t in thetas]
@@ -570,7 +585,7 @@ def truss(name: str) -> Module:
         member(inner[i + 1], outer[i + 1], 0.05)
     # Bearing plates where the truss meets the column heads.
     for sign in (-1, 1):
-        y, z = outer[0] if sign < 0 else outer[-1]
+        y, _ = outer[0] if sign < 0 else outer[-1]
         m.box((-0.22, y - 0.25, -0.05), (0.22, y + 0.25, 0.08), "metal_painted")
     return m
 
@@ -581,7 +596,9 @@ def gable(name: str) -> Module:
     m = Module(name)
     half = WALL_T / 2
     steps = 28
-    profile = [_vault_point(-VAULT_HALF_ANGLE + 2 * VAULT_HALF_ANGLE * i / steps, VAULT_R + 0.1) for i in range(steps + 1)]
+    profile = [
+        _vault_point(-VAULT_HALF_ANGLE + 2 * VAULT_HALF_ANGLE * i / steps, VAULT_R + 0.1) for i in range(steps + 1)
+    ]
     outline = [(y, max(z, 0.0)) for y, z in profile]
     _prism(m, outline[::-1] + [(VAULT_SPAN + 0.1, 0.0), (-VAULT_SPAN - 0.1, 0.0)][::-1], -half, half, "plaster")
     m.box((-VAULT_SPAN - 0.1, -half - 0.04, -0.05), (VAULT_SPAN + 0.1, half + 0.04, 0.12), "stone", bevel=0.01)
