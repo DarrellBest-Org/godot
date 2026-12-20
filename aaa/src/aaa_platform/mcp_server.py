@@ -160,6 +160,18 @@ async def export_templates() -> dict[str, Any]:
 
 
 @server.tool()
+async def measure_loudness(
+    path: str, target: float = -24.0, tolerance: float = 2.0, peak_ceiling: float = -1.0
+) -> dict[str, Any]:
+    """Loudness of a mix (ITU-R BS.1770): integrated LUFS, the loudest 3 s window and the sample peak of a WAV
+    or any file ffmpeg decodes, such as a recording's clip.mp4. ok is false when the mix is silent, outside
+    target +- tolerance LUFS, or peaks over peak_ceiling dBFS. Defaults are the console/PC game reference
+    (-24 LUFS +- 2, peaks at or under -1 dBFS); mobile games use about -18. Recorded playtests report this
+    already under recording.loudness."""
+    return await _call(lambda: platform().loudness(path, target, tolerance, peak_ceiling))
+
+
+@server.tool()
 async def validate_assets(folders: list[str] | None = None, max_texture: int = 4096) -> dict[str, Any]:
     """Checks the project (or the given res:// folders) for references to files that do not exist, scenes,
     resources and scripts that fail to load (parse errors included), textures with a side over max_texture,

@@ -23,6 +23,7 @@ review), 2 usage error or missing tool.
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
+| `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
@@ -37,7 +38,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 35 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 36 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -56,6 +57,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
+| `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `survey` | service yes (tests), MCP wrapper no | |
@@ -219,6 +221,15 @@ off in yaw, 5 in pitch and 8 in field of view it found the view within 0.5 degre
 0.99 from 0.55, 60 renders, 2 minutes). With the position also 1.1 m off it reached 0.94 but a wrong pose
 (0.9 m away, 2 degrees and 7 degrees of fov off): position is not reliable from one photo at short range, so
 fit the view only when the spot's position is trusted. The photo should have the render's aspect ratio.
+
+## Loudness
+
+`aaa loudness` (MCP `measure_loudness`) measures a mix with ITU-R BS.1770 (pyloudnorm): integrated LUFS, the
+loudest 3 s window, and the sample peak. Any recorded playtest (`--record`) reports the same under
+`recording.loudness`, measured from Movie Maker's `frame.wav` before the frames are removed. The defaults are
+the console and PC reference for games (-24 LUFS within 2 LU, peaks at or under -1 dBFS; IESD/ASWG-R001); mobile
+games aim near -18. `ok` is false for silence, a level outside the window, or a peak over the ceiling. The peak
+is the sample peak, not an oversampled true peak, so a true-peak meter can read slightly higher.
 
 ## Asset validation
 

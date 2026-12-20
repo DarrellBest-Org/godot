@@ -121,6 +121,12 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--smoke", type=float, default=3.0, metavar="SECONDS", help="smoke length (0 skips)")
     commands.add_parser("templates", help="show where the editor reads export templates and which are installed")
 
+    loud = commands.add_parser("loudness", help="LUFS and peak of a WAV or a recording's clip.mp4, against a target")
+    loud.add_argument("file")
+    loud.add_argument("--target", type=float, default=-24.0, metavar="LUFS", help="default -24 (console and PC)")
+    loud.add_argument("--tolerance", type=float, default=2.0, metavar="LU")
+    loud.add_argument("--peak-ceiling", type=float, default=-1.0, metavar="DBFS")
+
     validate = commands.add_parser(
         "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
     )
@@ -208,6 +214,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "bake": lambda: platform.bake(args.scene, args.quality, args.texel_scale),
         "export": lambda: platform.export(args.target, args.mode, args.preset, args.smoke or None),
         "templates": platform.export_templates,
+        "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,

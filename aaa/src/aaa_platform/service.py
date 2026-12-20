@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from aaa_platform import compare as image_compare
+from aaa_platform import loudness as audio_loudness
 from aaa_platform import posefit
 from aaa_platform import survey as reality
 from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
@@ -176,6 +177,16 @@ class Platform:
         return {"ok": ok, "run_id": run_id, "replies": replies, "stopped": stopped}
 
     # --- images ---------------------------------------------------------------------------------------------
+
+    def loudness(
+        self,
+        path: str,
+        target: float = audio_loudness.DEFAULT_TARGET,
+        tolerance: float = audio_loudness.DEFAULT_TOLERANCE,
+        peak_ceiling: float = audio_loudness.DEFAULT_PEAK_CEILING,
+    ) -> dict[str, Any]:
+        """Integrated loudness, loudest moment and peak of a WAV or a recording's clip, against a target."""
+        return audio_loudness.measure(self._path(path), target=target, tolerance=tolerance, peak_ceiling=peak_ceiling)
 
     def compare(
         self,

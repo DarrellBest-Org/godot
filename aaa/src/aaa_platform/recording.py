@@ -13,6 +13,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
+from aaa_platform import loudness
 from aaa_platform.errors import AaaError
 
 FRAME_PATTERN = "frame%08d.png"
@@ -44,7 +45,8 @@ def ffmpeg() -> str | None:
 
 
 def finish(folder: Path, fps: int, *, keep_frames: bool = False, complete: bool = True) -> dict[str, Any]:
-    """Turns a Movie Maker folder into ``clip.mp4`` (with the game's audio) and ``sheet.png`` beside it.
+    """Turns a Movie Maker folder into ``clip.mp4`` (with the game's audio) and ``sheet.png`` beside it, and
+    measures the audio's loudness (``loudness``, see loudness.py) when Movie Maker wrote any.
     Frames are deleted afterwards unless ``keep_frames``, or unless no clip could be made. ``complete`` False
     (the run failed, crashed or was stopped) marks the recording ``partial``. Never raises: a recording is
     evidence about a run and must not hide the run's own result."""
@@ -65,6 +67,12 @@ def finish(folder: Path, fps: int, *, keep_frames: bool = False, complete: bool 
         report["sheet"] = str(contact_sheet(frames, fps, folder.parent / "sheet.png"))
     except (OSError, ValueError) as error:  # e.g. the last frame cut short when the game crashed
         report["sheet_error"] = str(error)
+    audio = folder / "frame.wav"
+    if audio.is_file():
+        try:
+            report["loudness"] = loudness.measure(audio)
+        except AaaError as error:  # too short, unreadable: the recording still stands
+            report["loudness"] = {"ok": False, "code": error.code, "message": error.message}
     clip = folder.parent / "clip.mp4"
     encoded = encode(folder, fps, clip)
     if encoded is None:

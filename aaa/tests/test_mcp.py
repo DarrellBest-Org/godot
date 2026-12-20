@@ -24,6 +24,7 @@ EXPECTED = {
     "export",
     "export_templates",
     "validate_assets",
+    "measure_loudness",
     "playtest",
     "compare_images",
     "view_image",

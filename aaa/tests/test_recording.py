@@ -87,6 +87,7 @@ def test_a_recorded_run_gives_a_clip_and_a_sheet() -> None:
     recorded = report["recording"]
     assert recorded["frames"] >= 20, recorded  # at least the 2 s smoke at 10 fps
     assert Path(recorded["sheet"]).is_file() and recorded["partial"] is False
+    assert "peak_dbfs" in recorded["loudness"], "Movie Maker's audio is measured before the frames go"
     if shutil.which("ffmpeg"):
         assert Path(recorded["clip"]).is_file() and recorded["frames_folder"] is None
 

@@ -12,6 +12,7 @@ dependencies = [
     "pillow>=10.0",
     "scikit-image>=0.24",
     "mcp>=2.4,<3",
+    "pyloudnorm>=0.2,<0.3",
 ]
 
 [project.optional-dependencies]
@@ -49,6 +50,6 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-# scikit-image and SciPy ship no type information.
-module = ["skimage.*", "scipy.*"]
+# scikit-image, SciPy and pyloudnorm ship no type information.
+module = ["skimage.*", "scipy.*", "pyloudnorm.*"]
 ignore_missing_imports = true

@@ -53,6 +53,10 @@ BAKE_QUALITIES = ("low", "medium", "high", "ultra")
 TOOL_SCRIPTS = Path(__file__).resolve().parent / "gdscripts"
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
+# Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
+# fresh-clone import in about ten on 2026-12-20 ("/root: The caller thread can't call the function
+# `propagate_notification()` on this node"); the same import passed on each retry. Reported, not failed.
+IMPORT_ENGINE_BUGS = ("can't call the function `propagate_notification()`",)
 # Lines Godot prints on every machine without sound or with leak checks: not the project's fault.
 BENIGN = ("audio_driver_alsa", "All audio drivers failed", "ALSA lib", "RIDs of type", "resources still in use")
 
@@ -180,10 +184,15 @@ class Godot:
         errors = engine_errors(result.output)
         # A main scene that does not exist yet is fine at import time: build-scene makes it.
         errors = [e for e in errors if "Cannot open file" not in e and "Failed loading resource" not in e]
+        engine_bugs = [e for e in errors if any(bug in e for bug in IMPORT_ENGINE_BUGS)]
+        errors = [e for e in errors if e not in engine_bugs]
         if result.returncode != 0 or errors:
             raise AaaError("import_failed", "Godot reported errors while importing.", errors=errors[:20], log=str(log))
         (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-        return {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
+        report: dict[str, Any] = {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
+        if engine_bugs:
+            report["engine_warnings"] = engine_bugs[:20]
+        return report
 
     def needs_import(self) -> bool:
         """True on a fresh clone, or when a source asset changed since the last import through this tool."""
