@@ -319,7 +319,7 @@ exponential weights) -> copy (only with aberration) -> composite. The pool uses 
 
 Check (`addons/aaa_render/lens_check.gd`, `tests/test_lens.py`): an orthographic test scene (grey background, a 40x
 lamp, a white bar near the edge) drawn once per setting. Measured on an RTX 3080 (2026-12-20; picture
-`docs/images/lens.jpg`): streak +69/83/108 (R/G/B of 255) 60 px along the lamp's row and 0 40 px above and below;
+`docs/images/lens.jpg`): streak +15/18/25 (R/G/B of 255, cap 4; +69/83/108 before the cap) 60 px along the lamp's row and 0 40 px above and below;
 a lamp 100x brighter streaks no more than the capped 40x one;
 red-blue edge shift 2.07 px at 102 px from the centre with aberration 0.01 (2.04 expected); grain 0.040 stops
 (0.041 expected); everything at 0 identical to no effect. Cost in the pool, route, quality high, 1920x1080: GPU

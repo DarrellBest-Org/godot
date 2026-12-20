@@ -443,10 +443,13 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
 - In the pool's view 4 a sun glint on the wet deck drew the lens streak across the whole frame: a blue line 58.8 of
   255 along row 667. A higher threshold (12) and a shorter streak (0.1-0.12) left it in place: the glint is far
   above any threshold, and the third blur pass reaches the frame's width whatever the length. Fixed by
-  `streak_cap` (default 4.0, linear luminance above the threshold that one pixel may throw). Measured against cap
-  1.5: the line is gone (the brightest streak row left is 8.2); the sun's streak in view 7 drops from 5.4 to 1.1,
-  so the pool's streaks are now faint. Raising `streak_intensity` is safe now that the cap bounds each pixel. Test:
-  a 4000x lamp streaks the same as the 40x one (uncapped: the row clipped white).
+  `streak_cap` (default 4.0, linear luminance above the threshold that one pixel may throw). Shots at cap 4.0 and
+  uncapped, each compared with a cap-1.5 shot (blue channel, of 255): view 4's line row 58.8 uncapped, and at cap 4
+  the brightest streak row anywhere is 8.2 (no line); the sun's streak in view 7 is 5.4 uncapped and 1.1 at cap 4,
+  so the pool's streaks are now faint (`streak_intensity` is the knob; a large area just above the threshold can
+  still add up, so look before raising it). Test: a 4000x lamp streaks the same as the 40x one (uncapped: the row
+  clipped white).
 - Found on the way: an edited `.glsl` compute shader kept running its old import, because `needs_import` did not
   count `.glsl` (Godot imports them as RDShaderFile). Added; `test_needs_import_sees_changed_sources_but_not_gdignored_ones`
-  fails without it.
+  fails without it. Side effect, on purpose: a `.glsl` that does not compile now fails every run's import until it
+  is fixed (before, the run used the last good import without saying so).

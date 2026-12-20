@@ -87,8 +87,10 @@ def test_needs_import_sees_changed_sources_but_not_gdignored_ones(
     assert platform.godot.needs_import()
     # Compute shaders are imported too (RDShaderFile): an edited one ran stale until a manual import (2026-12-20).
     (project / "materials" / "new.png").unlink()  # not a real image: Godot's import would fail on it
+    shader = project / "materials" / "edited.glsl"
+    shader.write_text("#[compute]\n#version 450\nlayout(local_size_x = 1) in;\nvoid main() {}\n", encoding="utf-8")
     platform.import_assets()
     assert not platform.godot.needs_import()
     time.sleep(0.05)
-    (project / "materials" / "edited.glsl").write_text("#[compute]\n#version 450\nvoid main() {}\n", encoding="utf-8")
-    assert platform.godot.needs_import()
+    shader.write_text("#[compute]\n#version 450\nlayout(local_size_x = 2) in;\nvoid main() {}\n", encoding="utf-8")
+    assert platform.godot.needs_import(), "an imported compute shader that changed is imported again"
