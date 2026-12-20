@@ -377,6 +377,17 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
 - Not done: trees in the pool (follow-up PR), self-shadowing, views from below, Linux run.
 - Observed: a small colour fringe where two boxes overlap between frames (third pair of the test model in
   `docs/images/impostors.jpg`).
+- Follow-up, found baking Poly Haven `jacaranda_tree` for the pool (18 m, 312k triangles): the normal pass
+  flipped back-face normals a second time (Godot already turns NORMAL toward the camera for `cull_disabled`,
+  `scene_forward_clustered.glsl`), so a leaf card's back was stored as if lit from behind; and it ignored the
+  materials' normal maps and UV scale. Fixed (normal map applied as Godot does). The test model's alpha card is
+  bigger so its back face counts: colour difference max 0.074 with the old baker, 0.035 now (limit 0.06).
+  Shrub colour 0.079-0.132 to 0.061-0.097. `impostor_check` also reports `colour_difference_blocks` (4x4 pixel
+  averages): the tree scores 0.13-0.16 per pixel but 0.04-0.07 in blocks, the rest is leaf shimmer the mesh shows
+  per pixel and the atlas filters.
+- Observed, not fixed: in sunlight the tree impostor is brighter than its mesh (mean 76 vs 57 of 255), the
+  canopy's shadows on itself (listed under "not done" above). With ambient light only they are close (26 vs 23).
+  Baking SSAO into the albedo was tried and changed nothing measurable, so it was taken out.
 ## 2026-12-20: gap numbers carry their exposure; framing is measured
 
 - PR 6 review: the log's "1.4 stops darker" and the sheet's "0.8 stops brighter" looked contradictory, and the

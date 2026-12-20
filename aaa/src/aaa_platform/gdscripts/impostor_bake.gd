@@ -17,22 +17,37 @@ render_mode unshaded, cull_disabled;
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap;
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform bool use_texture = false;
+uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap;
+uniform bool use_normal_map = false;
+uniform float normal_depth = 1.0;
+uniform vec3 uv_scale = vec3(1.0);
+uniform vec3 uv_offset = vec3(0.0);
 uniform float alpha_scissor = 0.5;
 // 0: the normal in the model's space. 1: depth, how far toward the camera from the bounding sphere's centre.
 uniform int mode = 0;
 uniform vec3 center = vec3(0.0);
 uniform float radius = 1.0;
 void fragment() {
+	vec2 uv = UV * uv_scale.xy + uv_offset.xy;
 	vec4 colour = albedo_color;
 	if (use_texture) {
-		colour *= texture(albedo_texture, UV);
+		colour *= texture(albedo_texture, uv);
 	}
 	if (colour.a < alpha_scissor) {
 		discard;
 	}
 	vec3 encoded;
 	if (mode == 0) {
-		vec3 normal = normalize((INV_VIEW_MATRIX * vec4(FRONT_FACING ? NORMAL : -NORMAL, 0.0)).xyz);
+		// NORMAL already faces the camera on back faces (Godot flips it for cull_disabled before this runs).
+		vec3 normal = NORMAL;
+		if (use_normal_map) {
+			// As Godot applies NORMAL_MAP (scene_forward_clustered.glsl): z rebuilt, unnormalized TBN, MikkTSpace.
+			vec3 map = texture(normal_texture, uv).rgb;
+			map.xy = map.xy * 2.0 - 1.0;
+			map.z = sqrt(max(0.0, 1.0 - dot(map.xy, map.xy)));
+			normal = normalize(mix(normal, TANGENT * map.x + BINORMAL * map.y + normal * map.z, normal_depth));
+		}
+		normal = normalize((INV_VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 		encoded = normal * 0.5 + 0.5;
 	} else {
 		vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -186,6 +201,12 @@ func _override_normals(meshes: Array[Node], center: Vector3, radius: float) -> A
 				material.set_shader_parameter("albedo_color", base.albedo_color)
 				material.set_shader_parameter("use_texture", base.albedo_texture != null)
 				material.set_shader_parameter("albedo_texture", base.albedo_texture)
+				material.set_shader_parameter("uv_scale", base.uv1_scale)
+				material.set_shader_parameter("uv_offset", base.uv1_offset)
+				var mapped := base.normal_enabled and base.normal_texture != null
+				material.set_shader_parameter("use_normal_map", mapped)
+				material.set_shader_parameter("normal_texture", base.normal_texture)
+				material.set_shader_parameter("normal_depth", base.normal_scale)
 				var cut := base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
 				material.set_shader_parameter("alpha_scissor", base.alpha_scissor_threshold if cut else 0.0)
 			else:
