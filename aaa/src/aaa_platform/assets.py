@@ -185,10 +185,11 @@ def _download(url: str, out: Path) -> None:
     try:
         with urllib.request.urlopen(request, timeout=300) as response, partial.open("wb") as sink:
             shutil.copyfileobj(response, sink)
-    except (urllib.error.URLError, TimeoutError) as error:
-        partial.unlink(missing_ok=True)
+        partial.replace(out)
+    except (urllib.error.URLError, OSError) as error:  # TimeoutError is an OSError
         raise AaaError("network", f"Cannot download {url}: {error}") from error
-    partial.replace(out)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def _md5(path: Path) -> str:
