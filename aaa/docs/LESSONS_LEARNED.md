@@ -61,3 +61,5 @@
 - **A fast bake can race the editor's own reimports.** Opening a scene makes the editor reimport textures it now
   sees used in 3D; a bake that finishes first cannot import its lightmap. Wait for an idle filesystem and check the
   imported copy's md5, never trust BAKE OK alone. A slow bake (llvmpipe) hides it.
+- **The editor reopens its last session's scenes.** A scene opened by a plugin at startup can lose "current" to
+  them a few frames later; act on a scene only after checking it is the edited one, and check the saved file.

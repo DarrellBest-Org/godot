@@ -64,6 +64,15 @@ func _bake(scene_path: String) -> void:
 			return _done(false, "cannot create %s: %s" % [data_path, error_string(error)])
 		lightmap.light_data = ResourceLoader.load(data_path, "", ResourceLoader.CACHE_MODE_REPLACE)
 
+	# Opening a scene makes the editor reimport the textures it now sees used in 3D. A bake that ends during
+	# that cannot import its own lightmap ("reimport_files() recursively"), and the game would load the old one
+	# (seen on a GPU, where MEDIUM takes 13 s; the cloud's 21 min bake always ended after the imports).
+	if not await _wait_for_idle_filesystem():
+		return _done(false, "the editor was still importing after %d s" % IDLE_TIMEOUT_SECONDS)
+	# The editor also reopens its last session's scenes, and the last current one becomes current again after this
+	# scene opened: the bake button and "save the scene" would then act on that one.
+	if not await _make_current(scene_path):
+		return _done(false, "the editor did not keep %s open" % scene_path)
 	var selection := EditorInterface.get_selection()
 	selection.clear()
 	selection.add_node(lightmap)
@@ -89,11 +98,6 @@ func _bake(scene_path: String) -> void:
 			if scale <= 0.0:
 				return _done(false, "bad texel scale: %s" % argument)
 			lightmap.texel_scale = scale
-	# Opening a scene makes the editor reimport the textures it now sees used in 3D. A bake that ends during
-	# that cannot import its own lightmap ("reimport_files() recursively"), and the game would load the old one
-	# (seen on a GPU, where MEDIUM takes 13 s; the cloud's 21 min bake always ended after the imports).
-	if not await _wait_for_idle_filesystem():
-		return _done(false, "the editor was still importing after %d s" % IDLE_TIMEOUT_SECONDS)
 	print("BAKE START quality=%d texel_scale=%.3f" % [lightmap.quality, lightmap.texel_scale])
 
 	var started_unix := int(Time.get_unix_time_from_system())
@@ -110,9 +114,13 @@ func _bake(scene_path: String) -> void:
 		return _done(false, "the editor reported: %s" % dialog)
 	if data == null or data.get_user_count() == 0 or FileAccess.get_modified_time(data_path) < started_unix:
 		return _done(false, "the bake wrote no new lightmap")
+	if not await _make_current(scene_path):
+		return _done(false, "the editor did not keep %s open" % scene_path)
 	var error := EditorInterface.save_scene()
 	if error != OK:
 		return _done(false, "cannot save the scene: %s" % error_string(error))
+	if not FileAccess.get_file_as_string(scene_path).contains('path="%s"' % data_path):
+		return _done(false, "the saved %s does not use %s" % [scene_path, data_path])
 	var stale := await _import_lightmaps(data)
 	if not stale.is_empty():
 		return _done(false, "the new lightmap was not imported: %s" % ", ".join(stale))
@@ -131,6 +139,17 @@ func _wait_for_idle_filesystem() -> bool:
 		await get_tree().process_frame
 		quiet = 0 if filesystem.is_scanning() or filesystem.is_importing() else quiet + 1
 	return true
+
+
+## Makes scene_path the edited scene again if another one took its place; false if it does not come back.
+func _make_current(scene_path: String) -> bool:
+	for _i in 600:
+		var root := EditorInterface.get_edited_scene_root()
+		if root != null and root.scene_file_path == scene_path:
+			return true
+		EditorInterface.open_scene_from_path(scene_path)  # an open scene: switches to its tab
+		await get_tree().process_frame
+	return false
 
 
 ## Reimports the bake's lightmap files and returns those whose imported copy is still not of the file on disk

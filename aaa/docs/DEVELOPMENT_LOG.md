@@ -364,3 +364,23 @@ Branch `claude/bake-import-race`. **Verified** unless marked.
   matters.
 - Used for real: `aaa bake res://slices/pool/pool.tscn --quality medium` on the current master: BAKE OK 13.0 s
   (25 s with editor start), log free of the recursive reimport, imported md5 = file md5.
+
+## 2026-12-20: a bake saves its own scene (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/bake-saves-its-scene`. **Verified** unless marked.
+
+- The open bug "baking a clay variant writes the real pool.exr and pool.lmbake" no longer reproduced with the
+  idle-wait plugin (`claude/bake-import-race`): the clay bake wrote `pool_clay.*`. It showed a second bug instead:
+  `pool_clay.tscn` was never saved (still pointing at `pool.lmbake`) and `pool.tscn` was rewritten. Cause: the
+  editor reopens its last session's scenes (`.godot/editor/editor_layout.cfg`), and the last current one becomes
+  current again after the bake's scene opened; `EditorInterface.save_scene()` saves the current scene. The same
+  switch can hand the editor's LightmapGI plugin the other scene's node, which fits the earlier reports of the
+  real lightmap being overwritten (**guessed**: not reproduced).
+- Fix in `addons/aaa_bake`: make the bake's scene current again (after the idle wait, before selecting the
+  node, and before saving), and fail unless the saved scene file references the new `.lmbake`.
+- New test `test_a_bake_saves_its_own_scene_when_the_editor_reopens_another` (layout file naming another scene):
+  old plugin fails ("bake not saved"), new plugin passes; the race test still passes.
+- Used for real: `aaa bake res://slices/pool/pool_clay.tscn --quality medium`: BAKE OK 27.7 s; pool.exr,
+  pool.lmbake and pool.tscn md5s unchanged; pool_clay.tscn uses pool_clay.lmbake.
+- Observed: that bake used the real materials, because the clay override (`clay_override.gd`) is not a tool
+  script and only runs in the game. A clay-material bake is the next step for a like-for-like `aaa reference`.
