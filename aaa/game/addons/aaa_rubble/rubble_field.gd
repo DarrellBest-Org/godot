@@ -30,6 +30,8 @@ extends Node3D
 ## Share of loose fragments scattered on the floor around the pile, outside the footprint.
 @export_range(0.0, 0.5) var spill := 0.08
 @export_range(0.5, 100.0, 0.5, "or_greater") var cell_size := 4.0
+## Fragment thickness relative to the default (0.65 of their size): lower gives flat shards and slabs.
+@export_range(0.05, 1.0, 0.01) var thickness := 0.65
 @export var material: Material
 ## Base colours fragments pick from at random (each is then shaded a little). Empty: grey concrete.
 @export var palette: PackedColorArray = PackedColorArray()
@@ -88,7 +90,8 @@ func generate() -> Dictionary:
 		counts[CLASSES[kind]] += 1
 		var basis := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
 		basis = basis.scaled(Vector3(
-				size * rng.randf_range(0.7, 1.3), size * rng.randf_range(0.4, 0.9), size * rng.randf_range(0.7, 1.3)))
+				size * rng.randf_range(0.7, 1.3), size * rng.randf_range(0.4, 0.9) * thickness / 0.65,
+				size * rng.randf_range(0.7, 1.3)))
 		var origin := Vector3(x, y + size * 0.25, z)
 		var key := Vector3i(floori(x / cell), floori(z / cell), kind * VARIANTS + rng.randi() % VARIANTS)
 		if not buffers.has(key):

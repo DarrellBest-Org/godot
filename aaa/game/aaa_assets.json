@@ -28,6 +28,15 @@
       "resolution": "2k"
     },
     {
+      "id": "painted_plaster_wall",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
       "id": "je_gray_02",
       "maps": [
         "hdri"

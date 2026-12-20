@@ -13,6 +13,10 @@ uniform bool floor_override = false;
 uniform float floor_tile_size = 0.25;
 uniform vec3 floor_color_a : source_color = vec3(0.82, 0.83, 0.79);
 uniform vec3 floor_color_b : source_color = vec3(0.74, 0.76, 0.72);
+// Lane lines on the floor faces: dark tile stripes running along X every lane_spacing m (0 = none).
+uniform float lane_spacing = 0.0;
+uniform float lane_width = 0.25;
+uniform vec3 lane_color : source_color = vec3(0.12, 0.14, 0.16);
 uniform vec3 grout_color : source_color = vec3(0.34, 0.32, 0.29);
 uniform float color_jitter : hint_range(0.0, 1.0) = 0.35;
 uniform float glaze_roughness : hint_range(0.02, 1.0) = 0.16;
@@ -60,6 +64,12 @@ void fragment() {
 
 	vec3 tile = floor_face ? mix(floor_color_a, floor_color_b, smoothstep(0.3, 0.7, rnd))
 			: mix(tile_color_a, tile_color_b, smoothstep(0.3, 0.7, rnd));
+	if (floor_face && lane_spacing > 0.0) {
+		// Whole tiles only: test the tile's centre, so a stripe follows the grout lines.
+		float centre_z = (cell.y + 0.5) * size;
+		float from_lane = abs(fract(centre_z / lane_spacing + 0.5) - 0.5) * lane_spacing;
+		tile = mix(tile, lane_color, step(from_lane, lane_width * 0.5));
+	}
 	tile *= 1.0 + (rnd2.y - 0.5) * color_jitter;
 	float dirt = fbm3(world_pos * 1.3, 4);
 	float fine = fbm3(world_pos * 14.0, 3);

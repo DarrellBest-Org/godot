@@ -161,8 +161,12 @@ func _build_props() -> void:
 	_place(props, "debris_a", Vector3(-11.2, 0, 5.2), 250)
 	_place(props, "debris_b", Vector3(1.5, -DEPTH, -2.4), 300)
 	# Fallen plaster and boarding: one heap on the deck against the north wall, one on the basin floor. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
-	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11)
-	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1), Vector2(3.0, 2.6), 0.55, 40000, 12)
+	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.18)
+	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1), Vector2(3.0, 2.6), 0.55, 40000, 12, 0.18)
+	# Litter: a thin layer of chips, shards and grit over the basin floor and along both decks.
+	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.4, 5.6), 0.01, 9000, 21, 0.06, 0.3)
+	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.6), Vector2(22.0, 2.4), 0.008, 5000, 22, 0.05, 0.3)
+	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.6), Vector2(22.0, 2.4), 0.008, 5000, 23, 0.05, 0.3)
 	_dress()
 
 
@@ -226,7 +230,7 @@ func _dress() -> void:
 
 
 func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2, peak: float, count: int,
-		pile_seed: int) -> void:
+		pile_seed: int, size_max: float = 0.3, thickness: float = 0.4) -> void:
 	var field: Node3D = load("res://addons/aaa_rubble/rubble_field.gd").new()
 	field.name = node_name
 	field.position = at
@@ -234,7 +238,9 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	field.set(&"peak_height", peak)
 	field.set(&"fragment_count", count)
 	field.set(&"seed", pile_seed)
-	field.set(&"size_max", 0.3)
+	field.set(&"size_max", size_max)
+	field.set(&"size_min", minf(0.02, size_max * 0.5))
+	field.set(&"thickness", thickness)
 	# Fallen plaster (cream), concrete (grey), brick from behind the plaster (red) and glazed tile (green).
 	field.set(&"palette", PackedColorArray([
 		Color(1.05, 1.0, 0.92), Color(1.0, 0.97, 0.9), Color(0.85, 0.85, 0.85), Color(0.72, 0.72, 0.74),
@@ -265,10 +271,10 @@ func _build_lighting() -> void:
 	environment.ambient_light_energy = 1.0
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	environment.tonemap_exposure = 1.15
+	environment.tonemap_exposure = 0.85
 	environment.tonemap_white = 8.0
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.12
+	environment.adjustment_contrast = 1.22
 	environment.adjustment_saturation = 1.12
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.6
@@ -294,13 +300,25 @@ func _build_lighting() -> void:
 	world.environment = environment
 	_add(lighting, world)
 
+	var post := CanvasLayer.new()
+	post.name = "Post"
+	var vignette := ColorRect.new()
+	vignette.name = "Vignette"
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var vignette_material := ShaderMaterial.new()
+	vignette_material.shader = load("res://materials/shaders/vignette.gdshader")
+	vignette.material = vignette_material
+	_add(lighting, post)
+	_add(post, vignette)
+
 	# Late afternoon: the sun 21 degrees up (as in the sky photo), shining in through the +Z windows and along the hall.
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
 	var to_sun := _to_sun()
 	sun.transform = Transform3D(Basis.looking_at(-to_sun), to_sun * 40.0)
-	sun.light_color = Color(1.0, 0.76, 0.52)
-	sun.light_energy = 5.0
+	sun.light_color = Color(1.0, 0.84, 0.66)
+	sun.light_energy = 8.0
 	sun.light_indirect_energy = 1.0
 	sun.light_volumetric_fog_energy = 1.0
 	sun.light_angular_distance = 0.8
@@ -358,16 +376,8 @@ func _build_lighting() -> void:
 		bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_add(lamp, bulb)
 
-	# Ground outside the windows, so the view out is not a void. Not part of the bake.
-	var ground := MeshInstance3D.new()
-	ground.name = "OutsideGround"
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(400, 400)
-	plane.material = load("res://materials/concrete.tres")
-	ground.mesh = plane
-	ground.position = Vector3(0, -0.25, 0)
-	ground.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	_add(lighting, ground)
+	# No ground plane outside: the sky photo has its own ground (a plane at deck level also cut through the
+	# drained basin).
 
 
 func _probe(parent: Node3D, probe_name: String, at: Vector3, size: Vector3) -> void:
