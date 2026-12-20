@@ -183,6 +183,13 @@
         "gltf"
       ],
       "resolution": "1k"
+    },
+    {
+      "id": "hanging_industrial_lamp",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
     }
   ]
 }

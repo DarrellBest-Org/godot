@@ -242,8 +242,46 @@ func _build_bunting() -> void:
 		_add(group, line)
 
 
+## Pendant lamps between the trusses, on long cords from the vault's crown (dead: the power is off).
+const LAMPS := [Vector3(-6.0, 7.2, 0.4), Vector3(-2.0, 7.0, -0.3), Vector3(2.0, 7.3, 0.2), Vector3(6.0, 6.9, -0.4)]
+const LAMP_MODEL := "res://assets/polyhaven/hanging_industrial_lamp/hanging_industrial_lamp_1k.gltf"
+const VAULT_CROWN := 9.9
+
+
+func _hang_lamps(parent: Node3D) -> void:
+	if not ResourceLoader.exists(LAMP_MODEL):
+		push_warning("missing model %s (run: aaa assets fetch)" % LAMP_MODEL)
+		return
+	var cord_material := StandardMaterial3D.new()
+	cord_material.albedo_color = Color(0.05, 0.05, 0.05)
+	cord_material.roughness = 0.6
+	for at: Vector3 in LAMPS:
+		var lamp: Node3D = (load(LAMP_MODEL) as PackedScene).instantiate()
+		lamp.name = "lamp_%02d" % parent.get_child_count()
+		lamp.position = at
+		lamp.rotation_degrees.y = 37.0 * parent.get_child_count()
+		_add(parent, lamp)
+		_root.set_editable_instance(lamp, true)
+		for mesh in lamp.find_children("*", "GeometryInstance3D", true, false):
+			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		var cord := MeshInstance3D.new()
+		cord.name = "cord_%02d" % parent.get_child_count()
+		var cylinder := CylinderMesh.new()
+		cylinder.top_radius = 0.007
+		cylinder.bottom_radius = 0.007
+		cylinder.height = VAULT_CROWN - at.y
+		cylinder.radial_segments = 6
+		cylinder.rings = 1
+		cylinder.material = cord_material
+		cord.mesh = cylinder
+		cord.position = Vector3(at.x, (VAULT_CROWN + at.y) * 0.5, at.z)
+		cord.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		_add(parent, cord)
+
+
 func _dress() -> void:
 	var dressing := _group("Dressing")
+	_hang_lamps(dressing)
 	for entry: Array in DRESSING:
 		var model := String(entry[0])
 		var path := "res://assets/polyhaven/%s/%s_1k.gltf" % [model, model]
