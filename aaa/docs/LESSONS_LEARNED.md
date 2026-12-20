@@ -60,6 +60,9 @@
   code and its files, not by the last line of the log (the crashing runs' logs end normally).
 - **`material_override` beats `set_surface_override_material`.** The impostor baker's normal pass drew nothing
   useful on models with an override until it cleared the override after reading its colour.
+- **Godot already flips NORMAL on back faces** for `cull_disabled` before `fragment()` runs; a shader that also
+  tests `FRONT_FACING` flips it back. Read the engine's shader source (`scene_forward_clustered.glsl`) before
+  adding a step the engine might already do.
 - **Check far-view tools from far.** An impostor compared at a 30 degree lens from 4 radii was scored on
   perspective the method never claims; the same impostor from 20 radii (6 degrees) scored as it is used.
 - **`Camera3D.h_offset` and `v_offset` move the camera's render transform**, not the picture: a check that

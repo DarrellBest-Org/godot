@@ -88,10 +88,10 @@ func _save_model(path: String) -> int:
 	card_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	card_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.8, 0.8)
+	quad.size = Vector2(1.2, 1.2)  # large: its back face (lit through the flipped normal) must count in the score
 	var card := MeshInstance3D.new()
 	card.mesh = quad
-	card.position = Vector3(-0.6, 1.3, 0.2)
+	card.position = Vector3(-0.75, 1.3, 0.2)
 	card.rotation_degrees = Vector3(0.0, 30.0, 0.0)
 	card.material_override = card_material
 	parts.append(card)
@@ -181,6 +181,7 @@ func _compare(model_path: String, impostor_path: String, out_dir: String) -> int
 				if in_a and in_b:
 					both += 1
 					difference += (absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)) / 3.0
+		var blocks := _block_difference(pictures[0], pictures[1])
 		var pair := Image.create_empty(SIZE * 2, SIZE, false, Image.FORMAT_RGBA8)
 		pair.blit_rect(pictures[0], Rect2i(0, 0, SIZE, SIZE), Vector2i.ZERO)
 		pair.blit_rect(pictures[1], Rect2i(0, 0, SIZE, SIZE), Vector2i(SIZE, 0))
@@ -191,6 +192,7 @@ func _compare(model_path: String, impostor_path: String, out_dir: String) -> int
 			"orthographic": view[2],
 			"iou": float(both) / float(maxi(either, 1)),
 			"colour_difference": difference / float(maxi(both, 1)),
+			"colour_difference_blocks": blocks,
 			"model_pixels": either,
 		})
 	print("BUILD IMPOSTORCHECK " + JSON.stringify({"views": results}))
@@ -249,3 +251,30 @@ func _bench(model_path: String, impostor_path: String, side: int, out_dir: Strin
 		await process_frame
 	print("BUILD IMPOSTORBENCH " + JSON.stringify(report))
 	return 0
+
+
+## Mean colour difference of BLOCK x BLOCK pixel averages (alpha-weighted) where both pictures cover at least a
+## quarter of the block: sub-pixel detail (a far tree's leaves) shimmers per pixel on the mesh and is filtered on
+## the impostor, as anti-aliasing would filter it; the per-pixel score counts that shimmer, this one does not.
+const BLOCK := 4
+
+
+func _block_difference(a: Image, b: Image) -> float:
+	var total := 0.0
+	var counted := 0
+	for by in range(0, SIZE, BLOCK):
+		for bx in range(0, SIZE, BLOCK):
+			var sums: Array[Color] = [Color(0, 0, 0, 0), Color(0, 0, 0, 0)]
+			for y in range(by, by + BLOCK):
+				for x in range(bx, bx + BLOCK):
+					for i in 2:
+						var c := (a if i == 0 else b).get_pixel(x, y)
+						sums[i] += Color(c.r * c.a, c.g * c.a, c.b * c.a, c.a)
+			var area := float(BLOCK * BLOCK)
+			if sums[0].a / area < 0.25 or sums[1].a / area < 0.25:
+				continue
+			var ca := Vector3(sums[0].r, sums[0].g, sums[0].b) / sums[0].a
+			var cb := Vector3(sums[1].r, sums[1].g, sums[1].b) / sums[1].a
+			total += ((ca - cb).abs().x + (ca - cb).abs().y + (ca - cb).abs().z) / 3.0
+			counted += 1
+	return total / float(maxi(counted, 1))
