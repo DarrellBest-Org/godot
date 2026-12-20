@@ -190,8 +190,8 @@ def test_a_spot_is_checked_before_godot_starts() -> None:
 def test_an_import_that_crashes_on_exit_is_run_again(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, codes: tuple[int, ...], ok: bool
 ) -> None:
-    """Godot 4.7.2 on Windows sometimes crashes (access violation) as the editor quits after a clean import (1 run
-    in 5 on a fresh copy, plain Godot, 2026-12-20). The import is run again; any other failure still fails."""
+    """Godot 4.7.2 on Windows sometimes crashes (access violation) at the end of --import on a fresh project (1 run
+    in 5, plain Godot, 2026-12-20). The import is run again; any other failure still fails."""
     import dataclasses
 
     from aaa_platform.godot import Godot
@@ -215,3 +215,4 @@ def test_an_import_that_crashes_on_exit_is_run_again(
         with pytest.raises(AaaError) as error:
             godot.import_assets()
         assert error.value.code == "import_failed" and len(runs) == len(codes)
+        assert ("crashed" in error.value.message) is (codes[0] == 0xC0000005)
