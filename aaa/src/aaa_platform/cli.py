@@ -14,6 +14,7 @@ Examples::
     aaa playtest --route --no-shots --record 15   # clip.mp4 + sheet.png of the walk
     aaa playtest --scene res://slices/pool/pool.tscn --spot=-11.2,0.05,-1,-90
     aaa seams --resolution 1280x720
+    aaa fit-camera photo.jpg guess.json      # the game camera that sees what the photo sees
     aaa survey spots.json         # game renders vs real photos, gaps ranked across all spots
     aaa baseline check            # new shots-only run vs the approved frames
     aaa baseline approve RUN_ID --note "looked at all six"
@@ -158,6 +159,16 @@ def build_parser() -> argparse.ArgumentParser:
     survey.add_argument("--quality", default="medium")
     survey.add_argument("--out", help="folder for the report (default: artifacts/surveys/<run>)")
 
+    fit = commands.add_parser("fit-camera", help="find the game camera that matches a photo, from a rough guess")
+    fit.add_argument("reference", help="the photo")
+    fit.add_argument("camera", help='JSON file: {"position": [x,y,z], "rotation_degrees": [p,y,r], "fov": 60}')
+    fit.add_argument("--budget", type=int, default=60, help="most frames to render")
+    fit.add_argument("--keep-position", action="store_true", help="fit only yaw, pitch and fov")
+    fit.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    fit.add_argument("--resolution", type=_resolution, default=(640, 360))
+    fit.add_argument("--quality", default="medium")
+    fit.add_argument("--out")
+
     baseline = commands.add_parser("baseline", help="approved frames: check a run against them, approve, list")
     baseline_commands = baseline.add_subparsers(dest="baseline_command", required=True)
     check = baseline_commands.add_parser("check", help="compare shots with the approved baselines")
@@ -247,6 +258,16 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.baseline_command == "approve":
             return platform.baseline_approve(args.run, args.view, args.note)
         return platform.baseline_list()
+    if args.command == "fit-camera":
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        return platform.fit_camera(
+            run_id,
+            args.reference,
+            _json_file(args.camera),
+            budget=args.budget,
+            move_position=not args.keep_position,
+            out=args.out,
+        )
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)

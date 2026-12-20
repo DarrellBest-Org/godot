@@ -221,7 +221,7 @@ def _edge_agreement(ref: FloatImage, cand: FloatImage) -> float:
     """Correlation of the two edge maps, in [-1, 1]: about 1 for the same view, near 0 for unrelated views."""
     edges = []
     for image in (ref, cand):
-        gy, gx = np.gradient(_box_blur(luminance(image), 1))
+        gy, gx = np.gradient(box_blur(luminance(image), 1))
         magnitude = np.hypot(gx, gy)
         edges.append(magnitude - magnitude.mean())
     norm = float(np.sqrt((edges[0] ** 2).sum() * (edges[1] ** 2).sum()))
@@ -268,7 +268,7 @@ def statistics(rgb: FloatImage) -> dict[str, float]:
     saturation = np.where(peak > 1e-6, (peak - low) / np.maximum(peak, 1e-6), 0.0)
     gy, gx = np.gradient(luma)
     gradient = np.hypot(gx, gy)
-    blurred = _box_blur(luma, 2)
+    blurred = box_blur(luma, 2)
     return {
         "brightness": float(luma.mean()),
         "contrast": float(luma.std()),
@@ -307,7 +307,7 @@ def _look(ref: FloatImage, cand: FloatImage) -> dict[str, Any]:
     }
 
 
-def _box_blur(values: FloatImage, radius: int) -> FloatImage:
+def box_blur(values: FloatImage, radius: int) -> FloatImage:
     """A separable box blur by cumulative sums (no SciPy needed for look mode)."""
     size = 2 * radius + 1
     padded = np.pad(values, radius, mode="edge")

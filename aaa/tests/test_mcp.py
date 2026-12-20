@@ -39,6 +39,7 @@ EXPECTED = {
     "run_report",
     "seam_test",
     "survey",
+    "run_fit_camera",
     "run_input",
     "run_device_input",
     "run_bindings",

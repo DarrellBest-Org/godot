@@ -444,6 +444,27 @@ async def run_events(run_id: str, category: str = "", since: int = 0) -> dict[st
 
 
 @server.tool()
+async def run_fit_camera(
+    run_id: str,
+    reference: str,
+    position: list[float],
+    rotation_degrees: list[float],
+    fov: float = 75.0,
+    budget: int = 60,
+    move_position: bool = True,
+) -> dict[str, Any]:
+    """Finds the camera that sees what a reference photo sees, starting from a rough guess (a photo's GPS and
+    compass): searches yaw, pitch, fov and, unless move_position is false, position, rendering at most `budget`
+    frames in the live run. Scores structure (edges), not color or lighting. Returns the best camera (use it
+    in a survey manifest), its score and the start's (1 = same structure), and a side_by_side to view."""
+    camera = {"position": position, "rotation_degrees": rotation_degrees, "fov": fov}
+    return await _call(
+        lambda: platform().fit_camera(run_id, reference, camera, budget=budget, move_position=move_position),
+        _run_lock(run_id),
+    )
+
+
+@server.tool()
 async def survey(run_id: str, manifest: str, out: str | None = None) -> dict[str, Any]:
     """Renders every spot of a manifest (id, reference photo, camera) in a rendered live run, compares each with
     its real photo in look mode, and ranks the gaps that repeat: `map_wide` lists what half the spots or more miss

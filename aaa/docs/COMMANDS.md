@@ -21,6 +21,7 @@ review), 2 usage error or missing tool.
 | `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
+| `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
@@ -35,7 +36,7 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 ## MCP tools
 
-All 33 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All 34 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -63,6 +64,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_place`, `run_input`, `run_state` | yes | |
 | `run_request` | yes | pause, resume, reset, spot |
 | `run_capture_at` | yes | any camera pose without moving the player |
+| `run_fit_camera` | integration (`test_the_search_finds_a_pool_view_again`) | see "Camera fitting" |
 | `run_device_input`, `run_bindings` | integration (`test_real_controls_go_through_the_bindings`) | |
 | `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
@@ -203,3 +205,15 @@ dpad_down, dpad_left, dpad_right, or an index), `{"device": "pad_axis", "axis": 
 `{"device": "mouse_button", "button": "left"}` (left, right, middle, wheel_up, wheel_down, or an index 1-9).
 An unknown name fails as `unknown_control`. A control still held when the client goes away or the run resets
 is released, sticks included.
+
+## Camera fitting
+
+A survey spot's camera comes from a photo's GPS and compass, which are off by meters and degrees.
+`fit-camera` / `run_fit_camera` searches around that guess for the render whose structure matches the photo:
+the score correlates blurred edge maps at two scales, so walls, windows and rooflines count and color and
+lighting do not. The search fits yaw, pitch and field of view first, then (unless `--keep-position`) position
+too, within a render budget (default 60). Measured on the pool at 320x180 (llvmpipe): from a guess 12 degrees
+off in yaw, 5 in pitch and 8 in field of view it found the view within 0.5 degrees and 1 degree of fov (score
+0.99 from 0.55, 60 renders, 2 minutes). With the position also 1.1 m off it reached 0.94 but a wrong pose
+(0.9 m away, 2 degrees and 7 degrees of fov off): position is not reliable from one photo at short range, so
+fit the view only when the spot's position is trusted. The photo should have the render's aspect ratio.

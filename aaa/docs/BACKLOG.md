@@ -53,7 +53,9 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
   Still engine-level (Input.parse_input_event); a true OS adapter (uinput, a virtual pad) is open (P1).
 - **Screen recording of motion**: done 2026-12-20 for scripted runs (`playtest --record FPS`: Movie Maker,
   mp4 with audio, contact sheet). Follow-up: record a span of a live run (start and stop requests) (P1).
-- **Camera search for an unknown reference pose**: only manual camera matching plus shift alignment (P1).
+- **Camera search for an unknown reference pose**: done 2026-12-20 for the view (`fit-camera`: yaw, pitch, fov
+  within 0.5 degrees on the pool). Position from one photo is unreliable at 1 m error (P1: more views, or
+  depth from the photo).
 - **Approved baselines in version control with review**: done 2026-12-19 (`aaa baseline check/approve/list`).
   Still owed: approve the pool's baselines on Thor's GPU at 1280x720 and commit them (cloud llvmpipe frames
   were not committed: they only match other llvmpipe runs).

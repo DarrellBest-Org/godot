@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from aaa_platform import compare as image_compare
+from aaa_platform import posefit
 from aaa_platform import survey as reality
 from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
 from aaa_platform.baselines import BaselineStore
@@ -245,6 +246,27 @@ class Platform:
             return Path(self.runs.request(run_id, request)["path"])
 
         return reality.survey(spots, manifest_path.parent, capture, destination)
+
+    def fit_camera(
+        self,
+        run_id: str,
+        reference: str,
+        camera: dict[str, Any],
+        *,
+        budget: int = posefit.DEFAULT_BUDGET,
+        move_position: bool = True,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """Searches around ``camera`` for the game view that matches a reference photo's structure (posefit.py),
+        rendering in a live run. Give the result's camera to a survey manifest."""
+        photo = self._path(reference)
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "fits" / run_id
+
+        def capture(pose: dict[str, Any], name: str) -> Path:
+            request = {"op": "capture_at", **pose, "path": f"fits/{destination.name}/{name}.png"}
+            return Path(self.runs.request(run_id, request)["path"])
+
+        return posefit.fit(photo, camera, capture, destination, budget=budget, move_position=move_position)
 
     # --- seam test ------------------------------------------------------------------------------------------
 

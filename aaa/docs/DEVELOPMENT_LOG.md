@@ -161,3 +161,15 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   up matched move_forward and move_back. `event.is_action_pressed(action)` checks the direction.
 - Recording review fixes: a truncated frame no longer loses the report (sheet_error), a missing, failing or
   hung ffmpeg keeps the frames with a reason, and a failed, crashed or timed-out run marks the recording partial.
+
+### Camera fitting (2026-12-20)
+- `posefit.py`, `Platform.fit_camera`, MCP `run_fit_camera`, CLI `aaa fit-camera`. Score: correlation of blurred
+  edge maps (radius 2 and 8 at 160 px wide).
+- First search (each parameter up and down, halve all steps when nothing helps) stalled on the pool: yaw and
+  field of view trade off, and it crept along that ridge until the budget ran out (yaw 33 for 30, fov 76.5 for
+  70, score 0.91). Hooke-Jeeves (repeat a successful move) reached yaw 30.5, pitch -5, fov 71 (score 0.99) in 60
+  renders.
+- Position free from a guess 1.1 m off: 0.92 at a wrong pose. Fitting the view first, then everything, gave
+  0.94 but still 0.9 m off. Kept the two stages; documented that position needs more than one photo.
+- A synthetic renderer (pans and zooms a low-passed noise panorama) tests the search in under a second. Sparse
+  dots failed as a test scene: no overlap once shifted, so the score had no slope.
