@@ -48,7 +48,7 @@ def test_a_region_lit_differently_shows_in_its_cells(tmp_path: Path) -> None:
     assert cells[0][0] > 2.0
     assert abs(cells[1][1]) < 0.01
     assert report["worst"][0] == {"row": 0, "col": 0, "stops": cells[0][0], "game": "brighter"}
-    for name in ("side_by_side.png", "gap.png", "gap.json"):
+    for name in ("side_by_side.png", "gap.png", "gap.json", "evidence.png"):
         assert (tmp_path / "out" / name).is_file()
     with Image.open(tmp_path / "out" / "side_by_side.png") as image:
         assert image.size == (320, 90)
