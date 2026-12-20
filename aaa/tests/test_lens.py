@@ -1,0 +1,75 @@
+"""AaaLens (addons/aaa_render/lens.gd): anamorphic streaks, chromatic aberration and film grain, each measured on
+lens_check.gd's test frames. The scene: grey background (sRGB 0.5), a lamp at pixel (128, 179), a white bar centred at
+column 230 (rows 39-115), orthographic, 25.6 pixels a metre, 256 x 256."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from aaa_platform.config import Settings
+from aaa_platform.service import Platform
+
+LAMP = (179, 128)  # row, column
+BAR_ROW = 77
+SKY = (slice(0, 30), slice(0, 100))  # plain background, away from the lamp and the bar
+
+
+def _centroid(profile: np.ndarray, background: float) -> float:
+    weight = np.clip(profile - background, 0.0, None)
+    return float((weight * np.arange(profile.size)).sum() / weight.sum())
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_lens_streaks_fringes_and_grain(settings: Settings, tmp_path: Path) -> None:
+    lines = Platform(settings).build("res://addons/aaa_render/lens_check.gd", [str(tmp_path)], rendered=True)["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD LENS "))[len("BUILD LENS ") :])
+    frames = {
+        Path(name).stem: np.asarray(Image.open(tmp_path / name).convert("RGB"), np.float64) for name in report["files"]
+    }
+    off = frames["off"]
+
+    # Everything at 0: the frame is untouched, bit for bit.
+    assert np.array_equal(frames["zero"], off)
+
+    # Streaks: the lamp's light runs sideways along its row, not up or down, and it is blue.
+    streak = frames["streak"] - off
+    row, column = LAMP
+    sideways = [streak[row, column + dx].mean() for dx in (-60, 60)]
+    upright = [np.abs(streak[row + dy, column]).max() for dy in (-40, 40)]
+    assert min(sideways) > 5.0, sideways
+    assert max(upright) <= 1.0, upright
+    assert streak[row, column + 60, 2] > streak[row, column + 60, 0], "anamorphic streaks are tinted blue"
+
+    # Chromatic aberration: near the frame's edge the red image sits farther out than the blue one (k = 0.01 at
+    # 102 px from the centre: about 1 px each way); at the centre column they line up.
+    fringed = frames["aberration"]
+    bar = slice(200, 256)
+    red = _centroid(fringed[BAR_ROW, bar, 0], off[0, 0, 0])
+    blue = _centroid(fringed[BAR_ROW, bar, 2], off[0, 0, 2])
+    assert 1.5 <= red - blue <= 2.6, (red, blue)
+    lamp_red = _centroid(fringed[row, 100:156, 0], off[0, 0, 0])
+    lamp_blue = _centroid(fringed[row, 100:156, 2], off[0, 0, 2])
+    assert abs(lamp_red - lamp_blue) < 0.3, (lamp_red, lamp_blue)
+    unfringed = _centroid(off[BAR_ROW, bar, 0], off[0, 0, 0]) - _centroid(off[BAR_ROW, bar, 2], off[0, 0, 2])
+    assert abs(unfringed) < 0.1, "without the effect the channels line up"
+
+    # Grain: noise of the asked spread in stops (grain 0.1 times the triangular noise's 0.408 = 0.041), measured
+    # in linear light on the flat background; brightness kept; new every frame unless held.
+    def stops(picture: np.ndarray) -> np.ndarray:
+        srgb = picture[SKY][..., 1] / 255.0
+        linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+        return np.log2(linear / linear.mean())
+
+    assert off[SKY].std() < 0.01
+    spread = float(stops(frames["grain_a"]).std())
+    assert 0.03 <= spread <= 0.055, spread
+    assert abs(frames["grain_a"][SKY].mean() - off[SKY].mean()) < 1.0
+    assert not np.array_equal(frames["grain_a"], frames["grain_b"]), "animated grain changes every frame"
+    assert np.array_equal(frames["still_a"], frames["still_b"]), "held grain does not"
+    assert not np.array_equal(frames["still_a"], off)

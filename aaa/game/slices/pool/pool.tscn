@@ -153,6 +153,7 @@
 [ext_resource type="Texture2D" path="res://foliage/ivy_leaf.png" id="151_dfmxe"]
 [ext_resource type="Texture2D" path="res://assets/polyhaven/je_gray_02/je_gray_02_4k.hdr" id="152_djeek"]
 [ext_resource type="Script" path="res://addons/aaa_render/sun_shafts.gd" id="153_s3n2s"]
+[ext_resource type="Script" uid="uid://4eh64wr00xni" path="res://addons/aaa_render/lens.gd" id="lens_aaa01"]
 [ext_resource type="Shader" path="res://materials/shaders/vignette.gdshader" id="154_rsfce"]
 [ext_resource type="LightmapGIData" path="res://slices/pool/pool.lmbake" id="155_tudhy"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_breaker_box.glb" id="156_7qig1"]
@@ -2808,8 +2809,21 @@ intensity = 0.7
 luminance_threshold = 20.0
 falloff_radius = 0.9
 
+[sub_resource type="CompositorEffect" id="CompositorEffect_lens1"]
+resource_local_to_scene = false
+resource_name = ""
+enabled = true
+effect_callback_type = 4
+needs_motion_vectors = false
+needs_normal_roughness = false
+script = ExtResource("lens_aaa01")
+streak_intensity = 0.3
+streak_threshold = 6.0
+aberration = 0.0015
+grain = 0.04
+
 [sub_resource type="Compositor" id="Compositor_c3eny"]
-compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_a4sfp")])
+compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_a4sfp"), SubResource("CompositorEffect_lens1")])
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_0inyc"]
 shader = ExtResource("154_rsfce")

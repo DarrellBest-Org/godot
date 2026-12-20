@@ -413,3 +413,23 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   the edited scene is no longer the one it prepared. Rerun: wrote only pool_clay.exr/.lmbake (6.5 min at texel
   0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
   LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
+
+## 2026-12-20: lens character: anamorphic streaks, chromatic aberration, film grain (contributor PC: RTX 3080)
+
+- Built `AaaLens` (addons/aaa_render/lens.gd, four compute shaders), backlog "Beyond Afterlight" item 5, the
+  lens half. Stock Godot 4.7 has glow but no streaks, no chromatic aberration and no grain. Same structure as
+  AaaSunShafts: a CompositorEffect before tonemapping, half-resolution bright pass, blurs, composite.
+- Verified (`tests/test_lens.py`, RTX 3080): streak +69/83/108 of 255 along the lamp's row 60 px out, 0 above and
+  below; aberration 0.01 moves red and blue apart 2.07 px at 102 px from the centre (2.04 expected); grain 0.1
+  measures 0.040 stops (0.041 expected); all at 0 leaves the frame identical. Without lens.gd the test fails (the
+  check script cannot find `AaaLens`).
+- Failed first try, kept: the grain bound was set in 8-bit levels on a background of `Color(0.18)`. That colour is
+  sRGB, linear 0.027, and grain that deep in the shadows is under a level after encoding (std 0.74 levels against
+  1.3 guessed). The test now measures in linear stops on an sRGB 0.5 background.
+- In the pool (before/after shots, quality high, 1280x720, `docs/images/lens.jpg`): a faint blue streak through the
+  sun in view 7, a one-pixel red/blue fringe on the mullions at the frame's edge in view 2, grain not visible at
+  that size. Mean change per view 0.6-3.1 of 255. Kept subtle on purpose; the owner judges the strength.
+- Cost (route, perf 30 s, quality high, 1920x1080, two runs each): GPU median 5.39/5.30 ms without, 5.54/5.44 ms
+  with; frame p95 8.81/8.70 vs 8.96/8.88 ms; texture memory +35 MB (full-resolution copy plus two half-resolution
+  buffers).
+- Stacked on `claude/impostors` for `Platform.build(..., rendered=True)`, which the check needs.

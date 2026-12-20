@@ -448,8 +448,15 @@ func _build_lighting() -> void:
 	shafts.intensity = 0.7
 	shafts.luminance_threshold = 20.0
 	shafts.falloff_radius = 0.9
+	# Lens character, kept subtle: a streak only from the sun and the brightest window panes, a fringe of about a
+	# pixel at the frame's edge, fine grain.
+	var lens := AaaLens.new()
+	lens.streak_intensity = 0.3
+	lens.streak_threshold = 6.0
+	lens.aberration = 0.0015
+	lens.grain = 0.04
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [shafts]
+	compositor.compositor_effects = [shafts, lens]
 	world.compositor = compositor
 	_add(lighting, world)
 

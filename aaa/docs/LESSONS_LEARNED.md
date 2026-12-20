@@ -69,3 +69,6 @@
   wants a model off-centre in an orthographic camera must widen the picture and crop it.
 - **Alpha-tested foliage thins out with distance** (averaged alpha in small mips falls under the cut). Scale alpha
   by mip level and measure the coverage against the meshes, do not eyeball it.
+- **`Environment.background_color` (and every `Color` in a scene) is sRGB.** `Color(0.18)` is linear 0.027, not
+  mid-grey. Pick test backgrounds by their sRGB value, and measure an effect defined in stops in linear light
+  after converting the 8-bit frame back, not in levels.

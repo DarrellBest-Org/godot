@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://sc6rgeioujjt"
+path="res://.godot/imported/lens_copy.glsl-305aeda1b3817474a10b86dc307f6135.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/lens_copy.glsl"
+dest_files=["res://.godot/imported/lens_copy.glsl-305aeda1b3817474a10b86dc307f6135.res"]
+
+[params]
+

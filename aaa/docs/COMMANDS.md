@@ -302,6 +302,27 @@ Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
 Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
 (through xvfb-run where `AAA_DISPLAY=xvfb`, off the desktop with `AAA_OFFSCREEN=1`).
 
+## Lens (`AaaLens`)
+
+`AaaLens` (`addons/aaa_render/lens.gd`) is a CompositorEffect for the lens character stock Godot does not draw:
+anamorphic streaks (`streak_intensity`, `streak_threshold` in linear luminance, `streak_length` in frame widths,
+`streak_tint`), lateral chromatic aberration (`aberration`: the red image that much bigger at the frame's edge, the
+blue that much smaller) and film grain (`grain`, the noise's spread in stops; `grain_size`, `grain_animated`,
+`seed`). It runs before tonemapping, on the HDR frame, after AaaSunShafts when both are on one Compositor. Each
+effect is off at 0; with all three at 0 the frame is untouched, bit for bit. `aaa reference` clay frames drop the
+compositor, so the lens never enters a lighting gap.
+
+Passes: bright (half resolution, above the threshold) -> three horizontal blurs (strides 1, 8, 64, 8 taps a side,
+exponential weights) -> copy (only with aberration) -> composite. The pool uses streak 0.3 above 6.0, aberration
+0.0015 and grain 0.04 (`build_pool.gd`, `pool.tscn`).
+
+Check (`addons/aaa_render/lens_check.gd`, `tests/test_lens.py`): an orthographic test scene (grey background, a 40x
+lamp, a white bar near the edge) drawn once per setting. Measured on an RTX 3080 (2026-12-20; picture
+`docs/images/lens.jpg`): streak +69/83/108 (R/G/B of 255) 60 px along the lamp's row and 0 40 px above and below;
+red-blue edge shift 2.07 px at 102 px from the centre with aberration 0.01 (2.04 expected); grain 0.040 stops
+(0.041 expected); everything at 0 identical to no effect. Cost in the pool, route, quality high, 1920x1080: GPU
+median 5.39/5.30 ms without, 5.54/5.44 ms with (two runs each, about +0.15 ms), +35 MB of textures.
+
 ## Decals
 
 `aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's

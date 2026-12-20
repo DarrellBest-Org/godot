@@ -118,7 +118,11 @@ Next (in order)
    Open: trees in the pool (jacaranda_tree, 312k tris, CC0) as impostors with mesh LOD near, a follow-up PR;
    self-shadowing (bake AO into the albedo); below-horizon views (full octahedron).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
-   streaks; HDR output on displays that have it.
+   streaks; HDR output on displays that have it. Lens part built, needs review [claimed: claude (walkingcorpses),
+   2026-12-20] (branch `claude/lens-effects`, on `claude/impostors`): `AaaLens` (streaks, aberration, grain), on
+   in the pool. Open: physical exposure and auto exposure (they change what `aaa reference` measures: the clay
+   frame and the game frame must share one exposure, so auto exposure needs a fixed value for reference runs);
+   HDR output.
 6. Engine (fork C++): froxel fog resolution and temporal reprojection for sharper volumetric shafts; contact
    shadows; a reflection probe blend that does not leak sunlight indoors.
 
