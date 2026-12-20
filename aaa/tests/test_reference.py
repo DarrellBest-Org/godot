@@ -83,7 +83,7 @@ class FakeGodot:
             payload = {"ok": True, "views": self.views}
             return {"lines": ["BUILD EXPORT " + json.dumps(payload)], "errors": []}
         assert name == "clay_scene"
-        (self.project / "level_clay.tscn").write_text("[gd_scene]")
+        (self.project / "level_clay.tscn").write_text("[gd_scene]", encoding="utf-8")
         return {"lines": ['BUILD CLAY {"ok": true, "scene": "res://level_clay.tscn"}'], "errors": []}
 
     def playtest(self, **kwargs: Any) -> dict[str, Any]:
@@ -131,7 +131,7 @@ def test_the_pool_reference_renders_and_measures(settings: Settings) -> None:
     assert report["warnings"] == []
     assert 0.0 < report["mean_abs_stops"] < 4.0
     assert Path(report["heatmap"]).is_file()
-    export = json.loads((Path(report["out"]) / "export" / "scene.json").read_text())
+    export = json.loads((Path(report["out"]) / "export" / "scene.json").read_text(encoding="utf-8"))
     assert "view_2_sunlight" in export["views"]
     assert "glass" in export["see_through"]
     assert not (settings.require_project() / "slices" / "pool" / "pool_clay.tscn").exists()

@@ -35,17 +35,21 @@ def _broken_project(root: Path) -> Path:
     project = root / "broken_game"
     (project / "textures").mkdir(parents=True)
     (project / "ignored").mkdir()
-    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="broken"\n')
-    (project / "good.tscn").write_text(GOOD_SCENE)
-    (project / "broken.tscn").write_text(BROKEN_SCENE)
-    (project / "typo.gd").write_text("extends Node\n\nfunc _ready() -> void\n\tpass\n")  # missing colon
+    (project / "project.godot").write_text(
+        'config_version=5\n\n[application]\n\nconfig/name="broken"\n', encoding="utf-8"
+    )
+    (project / "good.tscn").write_text(GOOD_SCENE, encoding="utf-8")
+    (project / "broken.tscn").write_text(BROKEN_SCENE, encoding="utf-8")
+    (project / "typo.gd").write_text(
+        "extends Node\n\nfunc _ready() -> void\n\tpass\n", encoding="utf-8"
+    )  # missing colon
     Image.new("RGB", (4100, 8)).save(project / "textures" / "huge.png")
     Image.new("RGB", (6, 6)).save(project / "textures" / "odd.png")
-    (project / "textures" / "odd.png.import").write_text(VRAM_IMPORT)
-    (project / "textures" / "deleted.png.import").write_text(VRAM_IMPORT)
+    (project / "textures" / "odd.png.import").write_text(VRAM_IMPORT, encoding="utf-8")
+    (project / "textures" / "deleted.png.import").write_text(VRAM_IMPORT, encoding="utf-8")
     # Folders Godot ignores are not validated either.
-    (project / "ignored" / ".gdignore").write_text("")
-    (project / "ignored" / "broken.tscn").write_text(BROKEN_SCENE)
+    (project / "ignored" / ".gdignore").write_text("", encoding="utf-8")
+    (project / "ignored" / "broken.tscn").write_text(BROKEN_SCENE, encoding="utf-8")
     return project
 
 

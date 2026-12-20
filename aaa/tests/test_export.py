@@ -43,8 +43,12 @@ def test_a_self_contained_editor_reads_templates_beside_itself(tmp_path: Path) -
     editor = install / "godot.linuxbsd.editor.x86_64.mono"
     editor.touch()
     (install / "._sc_").touch()
+    assert templates_root(editor) == install / "editor_data" / "export_templates"
     link = tmp_path / "godot"
-    link.symlink_to(editor)  # install.sh points a stable name at the newest install
+    try:
+        link.symlink_to(editor)  # install.sh points a stable name at the newest install
+    except OSError:  # Windows makes symlinks only with Developer Mode or admin rights
+        pytest.skip("this machine cannot make symlinks; the direct path passed")
     assert templates_root(link) == install / "editor_data" / "export_templates"
 
 
@@ -54,6 +58,15 @@ def test_a_normal_editor_reads_the_users_data_folder(tmp_path: Path) -> None:
     editor.touch()
     assert templates_root(editor, {"XDG_DATA_HOME": str(tmp_path / "data")}) == (
         tmp_path / "data" / "godot" / "export_templates"
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the per-user folder is Windows' here")
+def test_a_normal_editor_on_windows_reads_appdata(tmp_path: Path) -> None:
+    editor = tmp_path / "godot.exe"
+    editor.touch()
+    assert templates_root(editor, {"APPDATA": str(tmp_path / "roaming")}) == (
+        tmp_path / "roaming" / "Godot" / "export_templates"
     )
 
 
@@ -114,7 +127,7 @@ def test_the_temporary_preset_is_removed_even_when_the_export_fails(
     seen: dict[str, Any] = {}
 
     def failing_run(command: list[str], **_: Any) -> Any:
-        seen["preset"] = presets.read_text()
+        seen["preset"] = presets.read_text(encoding="utf-8")
         seen["command"] = command
         raise AaaError("timeout", "stopped")
 
@@ -133,14 +146,14 @@ def test_a_projects_own_presets_file_is_never_edited(
     fake = _fake_install(tmp_path, settings, ["linux_release.x86_64"])
     presets = fake.project / exporting.PRESETS_FILE
     original = '[preset.0]\nname="Steam Linux"\nplatform="Linux"\n'
-    presets.write_text(original)
+    presets.write_text(original, encoding="utf-8")
     try:
         exporter = Exporter(fake, _FakeGodot("4.7.2.stable.mono"))  # type: ignore[arg-type]
         with pytest.raises(AaaError) as error:
             exporter.export("linux")
         assert error.value.code == "no_preset"
         assert error.value.details["presets"] == ["Steam Linux"]
-        assert presets.read_text() == original
+        assert presets.read_text(encoding="utf-8") == original
     finally:
         presets.unlink()
 
@@ -163,11 +176,13 @@ def test_a_stale_temporary_preset_from_a_killed_export_is_replaced(
 ) -> None:
     fake = _fake_install(tmp_path, settings, ["linux_release.x86_64"])
     presets = fake.project / exporting.PRESETS_FILE
-    presets.write_text(preset_text(TARGETS["windows"], tmp_path / "old.exe"))  # as a killed export leaves it
+    presets.write_text(
+        preset_text(TARGETS["windows"], tmp_path / "old.exe"), encoding="utf-8"
+    )  # as a killed export leaves it
     seen: dict[str, Any] = {}
 
     def failing_run(command: list[str], **_: Any) -> Any:
-        seen["preset"] = presets.read_text()
+        seen["preset"] = presets.read_text(encoding="utf-8")
         raise AaaError("timeout", "stopped")
 
     monkeypatch.setattr(process, "run", failing_run)

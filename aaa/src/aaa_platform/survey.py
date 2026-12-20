@@ -31,7 +31,7 @@ Capture = Callable[[dict[str, Any], str], Path]
 
 def load_manifest(path: Path) -> list[dict[str, Any]]:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise AaaError("bad_manifest", f"Cannot read the spots manifest {path}: {error}") from error
     spots = data.get("spots") if isinstance(data, dict) else None
@@ -99,8 +99,8 @@ def survey(spots: list[dict[str, Any]], references: Path, capture: Capture, out:
         "ranking": ranking,
         "results": results,
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=2))
-    (out / "SUMMARY.md").write_text(_page(summary))
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    (out / "SUMMARY.md").write_text(_page(summary), encoding="utf-8")
     summary["summary"] = str(out / "SUMMARY.md")
     return summary
 

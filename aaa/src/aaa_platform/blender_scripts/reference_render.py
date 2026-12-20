@@ -32,7 +32,7 @@ def main(argv: list[str]) -> None:
     args = argv[argv.index("--") + 1 :] if "--" in argv else argv[1:]
     scene_dir, view, out = Path(args[0]), args[1], Path(args[2])
     width, height, samples = (int(a) for a in args[3:6]) if len(args) >= 6 else (640, 360, 64)
-    info = json.loads((scene_dir / "scene.json").read_text())
+    info = json.loads((scene_dir / "scene.json").read_text(encoding="utf-8"))
     started = time.monotonic()
 
     bpy.ops.wm.read_factory_settings(use_empty=True)

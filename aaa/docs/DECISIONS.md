@@ -88,3 +88,11 @@ game and keeping the copies in step. Godot runs a `--script` from an absolute pa
 4.7.2), so the platform's own SceneTree scripts live in `src/aaa_platform/gdscripts/` and run through
 `Godot.run_tool`, which returns engine errors instead of raising, because a checker's job is to look at broken
 files. Game-side code that a running game needs (the harness, audio, rubble) stays an addon.
+
+## 2026-12-20: test windows on Windows go off-screen, opt-in
+
+Rendered runs need a real window on Windows (no xvfb). On a PC someone is using, `AAA_OFFSCREEN=1` starts Godot
+minimized without focus and restores it left of every monitor; frames are unchanged. Opt-in, because a person
+watching a run wants to see it, and off by default keeps the old behaviour everywhere. Alternatives: a second Windows
+desktop (`CreateDesktop`; GPU presentation there is unreliable), a hidden window (Godot stops drawing), or Godot's
+`--position` (clamped onto a screen).

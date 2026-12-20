@@ -55,7 +55,7 @@ class BaselineStore:
         result = self.settings.artifacts / "runs" / run_id / "result.json"
         if not result.is_file():
             raise AaaError("no_run", f"No finished run {run_id} (no {result}).")
-        data: dict[str, Any] = json.loads(result.read_text())
+        data: dict[str, Any] = json.loads(result.read_text(encoding="utf-8"))
         data["artifacts"] = str(result.parent)
         return data
 
@@ -92,7 +92,9 @@ class BaselineStore:
         for view in chosen:
             shutil.copyfile(shots[view], folder / f"{view}.png")
             camera_file = shots[view].with_suffix(".json")
-            camera = json.loads(camera_file.read_text()).get("camera") if camera_file.is_file() else None
+            camera = (
+                json.loads(camera_file.read_text(encoding="utf-8")).get("camera") if camera_file.is_file() else None
+            )
             record = {
                 "view": view,
                 "run_id": run_id,
@@ -104,7 +106,7 @@ class BaselineStore:
                 "note": note,
                 "camera": camera,
             }
-            (folder / f"{view}.json").write_text(json.dumps(record, indent=2) + "\n")
+            (folder / f"{view}.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
             approved.append(view)
         return {"ok": True, "approved": approved, "folder": str(folder), "profile": profile(run["run"])}
 
@@ -152,7 +154,7 @@ class BaselineStore:
             status = "review"
         page = out / "REVIEW.md"
         out.mkdir(parents=True, exist_ok=True)
-        page.write_text(_review_page(run_id, profile(run["run"]), views, stale, threshold))
+        page.write_text(_review_page(run_id, profile(run["run"]), views, stale, threshold), encoding="utf-8")
         return {
             "ok": True,
             "status": status,
@@ -171,7 +173,7 @@ class BaselineStore:
     def entries(self) -> dict[str, Any]:
         entries = []
         for record in sorted(self.root.glob("*/*/*.json")):
-            data = json.loads(record.read_text())
+            data = json.loads(record.read_text(encoding="utf-8"))
             entries.append(
                 {
                     "scene": record.parent.parent.name,
@@ -189,7 +191,7 @@ class BaselineStore:
 def _environment_changes(approved_record: Path, run: dict[str, Any]) -> list[str]:
     """What differs from the run a baseline was approved in: engine, renderer (driver) or graphics API version."""
     try:
-        approved = json.loads(approved_record.read_text())
+        approved = json.loads(approved_record.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     now = {
@@ -203,8 +205,8 @@ def _environment_changes(approved_record: Path, run: dict[str, Any]) -> list[str
 def _camera_moved(approved_record: Path, shot_record: Path, tolerance: float = 1e-3) -> bool:
     """True when the view's camera pose differs from the one approved (or either pose is unknown)."""
     try:
-        before = json.loads(approved_record.read_text()).get("camera") or {}
-        after = json.loads(shot_record.read_text()).get("camera") or {}
+        before = json.loads(approved_record.read_text(encoding="utf-8")).get("camera") or {}
+        after = json.loads(shot_record.read_text(encoding="utf-8")).get("camera") or {}
     except (OSError, ValueError):
         return True
     for key in ("position", "rotation_degrees", "fov"):

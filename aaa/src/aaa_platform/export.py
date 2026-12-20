@@ -168,11 +168,11 @@ class Exporter:
 
         presets = self.settings.writable(project / PRESETS_FILE)
         temporary = False
-        stale = presets.is_file() and presets.read_text().startswith(TEMPORARY_MARK)
+        stale = presets.is_file() and presets.read_text(encoding="utf-8").startswith(TEMPORARY_MARK)
         if stale:
             presets.unlink()
         if presets.is_file():
-            names = preset_names(presets.read_text())
+            names = preset_names(presets.read_text(encoding="utf-8"))
             if preset is None or preset not in names:
                 raise AaaError(
                     "no_preset",
@@ -183,7 +183,7 @@ class Exporter:
         else:
             if preset is not None:
                 raise AaaError("no_preset", f"The project has no {PRESETS_FILE}, so there is no preset {preset!r}.")
-            presets.write_text(preset_text(spec, binary))
+            presets.write_text(preset_text(spec, binary), encoding="utf-8")
             temporary = True
             preset_name = spec.godot_platform
 

@@ -31,7 +31,7 @@ def test_kit_export_is_byte_identical_for_a_seed(settings: Settings, tmp_path: P
 def test_a_failing_blender_script_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AAA_ALLOW_ANY_SCRIPT", "1")
     script = tmp_path / "broken.py"
-    script.write_text("raise RuntimeError('broken on purpose')\n")
+    script.write_text("raise RuntimeError('broken on purpose')\n", encoding="utf-8")
     with pytest.raises(AaaError) as error:
         Platform(Settings.load()).blender_script(str(script))
     assert error.value.code == "blender_script_failed"
@@ -171,7 +171,7 @@ def test_a_run_starts_at_a_spot_and_a_report_reopens_it(settings: Settings) -> N
             platform.runs.request(run_id, {"op": "spot", "spot": "1,2"})
         assert error.value.code == "bad_spot"
         report = platform.runs.request(run_id, {"op": "report", "note": "seam by the door", "name": "door"})
-        written = json.loads(Path(report["path"]).read_text())
+        written = json.loads(Path(report["path"]).read_text(encoding="utf-8"))
         assert written["note"] == "seam by the door"
         # The player settles under gravity between requests, so only the height may differ.
         spot_parts = written["spot"].split(",")
@@ -225,7 +225,7 @@ def test_footsteps_follow_real_movement_and_zones_follow_the_listener(settings: 
 
     report = Platform(settings).playtest(shots=False, route="", headless=True)
     assert report["status"] == "pass", report["steps"]
-    events = json.loads((Path(report["artifacts"]) / "events.json").read_text())["events"]
+    events = json.loads((Path(report["artifacts"]) / "events.json").read_text(encoding="utf-8"))["events"]
     steps = [e for e in events if e["category"] == "footstep"]
     zones = [e["zone"] for e in events if e["category"] == "audio_zone"]
     assert zones[:2] == ["Corridor", "Hall"]  # starts in the corridor, walks through the door into the hall
@@ -309,7 +309,8 @@ def test_a_survey_renders_each_spot_and_ranks_gaps(settings: Settings, tmp_path:
                     {"id": "b", "reference": "b.png", "camera": camera_b},
                 ]
             }
-        )
+        ),
+        encoding="utf-8",
     )
     run_id = platform.runs.start(resolution=(320, 180))["run_id"]
     try:

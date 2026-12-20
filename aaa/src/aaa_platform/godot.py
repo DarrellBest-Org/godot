@@ -73,6 +73,7 @@ def git_revision(path: Path) -> str:
             text=True,
             timeout=10,
             check=False,
+            encoding="utf-8",
         )
         dirty = subprocess.run(
             ["git", "-C", str(path), "status", "--porcelain", "--", "."],
@@ -80,6 +81,7 @@ def git_revision(path: Path) -> str:
             text=True,
             timeout=10,
             check=False,
+            encoding="utf-8",
         )
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
@@ -108,7 +110,7 @@ class ReadyClock:
 
     def _load(self) -> dict[str, list[float]]:
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
@@ -124,7 +126,7 @@ class ReadyClock:
             data = self._load()
             data[kind] = [*data.get(kind, []), round(seconds, 2)][-self.KEEP :]
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(data))
+            self.path.write_text(json.dumps(data), encoding="utf-8")
 
 
 def spot_arg(spot: str) -> str:
@@ -188,7 +190,7 @@ class Godot:
         errors = [e for e in errors if e not in engine_bugs]
         if result.returncode != 0 or errors:
             raise AaaError("import_failed", "Godot reported errors while importing.", errors=errors[:20], log=str(log))
-        (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), encoding="utf-8")
         report: dict[str, Any] = {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
         if engine_bugs:
             report["engine_warnings"] = engine_bugs[:20]
@@ -294,7 +296,7 @@ class Godot:
         with tempfile.TemporaryDirectory(prefix="aaa-scene-") as scratch:
             request_path = Path(scratch) / "request.json"
             response_path = Path(scratch) / "response.json"
-            request_path.write_text(json.dumps(request))
+            request_path.write_text(json.dumps(request), encoding="utf-8")
             result = process.run(
                 [
                     str(self.settings.require_godot()),
@@ -313,7 +315,7 @@ class Godot:
                 raise AaaError(
                     "scene_tool_failed", "The scene tool wrote no response.", tail=process.tail(result.output)
                 )
-            response: dict[str, Any] = json.loads(response_path.read_text())
+            response: dict[str, Any] = json.loads(response_path.read_text(encoding="utf-8"))
         if not response.get("ok"):
             error = response.get("error", {})
             raise AaaError(
@@ -352,7 +354,7 @@ class Godot:
             command.append(f"--aaa-bake-quality={quality}")
         if texel_scale is not None:
             command.append(f"--aaa-bake-texel-scale={texel_scale}")
-        result = process.run(command, timeout=timeout, log=log)
+        result = process.run(command, timeout=timeout, log=log, offscreen=self.settings.offscreen)
         verdict = result.lines_with("BAKE ")
         if result.returncode != 0 or not any(line.startswith("BAKE OK") for line in verdict):
             raise AaaError(
@@ -434,10 +436,19 @@ class Godot:
                 log=artifacts / "godot.log",
                 ready_marker="HARNESS READY",
                 ready_timeout=ready_timeout,
+                offscreen=self.settings.offscreen and not headless,
             )
             if result.ready_seconds is not None:
                 self.ready_clock.record(kind, result.ready_seconds)
             report = self._result(artifacts, result)
+            rendered = report.get("run", {}).get("resolution")
+            if not headless and rendered and list(rendered) != list(resolution):
+                # A native window taller or wider than the screen is shrunk to fit (seen on Windows: 2560x1440
+                # asked, 2560x1421 drawn), so frames and frame times are for another size than asked.
+                report["resolution_warning"] = (
+                    f"rendered at {rendered[0]}x{rendered[1]}, not the {resolution[0]}x{resolution[1]} asked for: "
+                    "the window did not fit this screen"
+                )
         except AaaError as error:  # stopped, never ready or crashed: keep what was recorded with the error
             if record_fps is not None:
                 error.details["recording"] = recording.finish(
@@ -480,7 +491,7 @@ class Godot:
                 log=str(artifacts / "godot.log"),
                 tail=process.tail(result.output),
             )
-        report: dict[str, Any] = json.loads(result_file.read_text())
+        report: dict[str, Any] = json.loads(result_file.read_text(encoding="utf-8"))
         report["exit_code"] = result.returncode
         report["lines"] = result.lines_with(*HARNESS_LINES)
         report["artifacts"] = str(artifacts)
@@ -567,6 +578,7 @@ class RunManager:
             *(overrides or []),
         ]
         command = [*self.godot._game_command(resolution, headless, scene), "--", *args]
+        offscreen = self.settings.offscreen and not headless
         with (artifacts / "godot.log").open("w") as log:  # the child keeps its own handle
             popen = subprocess.Popen(
                 command,
@@ -575,7 +587,10 @@ class RunManager:
                 text=True,
                 env={**os.environ, CONTROL_TOKEN_VARIABLE: token},
                 **process.own_group(),
+                **(process.start_minimized() if offscreen else {}),
             )
+        if offscreen:
+            process.keep_off_screen(popen)
         run = LiveRun(run_id, port, artifacts, popen, token)
         with self._guard:
             self.runs[run_id] = run
@@ -674,7 +689,7 @@ class RunManager:
             self.runs.pop(run_id, None)
         result_file = run.artifacts / "result.json"
         if result_file.is_file():
-            result = json.loads(result_file.read_text())
+            result = json.loads(result_file.read_text(encoding="utf-8"))
         return {
             "ok": True,
             "run_id": run_id,
@@ -718,4 +733,4 @@ class RunManager:
     @staticmethod
     def _log_text(run: LiveRun) -> str:
         path = run.artifacts / "godot.log"
-        return path.read_text(errors="replace") if path.is_file() else ""
+        return path.read_text(errors="replace", encoding="utf-8") if path.is_file() else ""

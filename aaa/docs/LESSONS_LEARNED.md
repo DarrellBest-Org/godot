@@ -44,3 +44,14 @@
   scene" (the lightmap bake) may then write the base scene's files. Make standalone copies for variants.
 - **Check exposure before chasing missing light.** Pushing a dark frame +4 stops showed the bounce light was
   there; the interior was under-exposed, not unlit.
+- **On Windows, `Path("/etc/passwd").is_absolute()` is False** (no drive), and `folder / "/etc/passwd"` is the drive
+  root. Check `Path(name).anchor` and that the resolved result stays inside the folder.
+- **Python on Windows reads and writes text as cp1252 unless told otherwise.** Godot writes UTF-8: name
+  `encoding="utf-8"` on every `read_text`, `write_text`, `open` and `text=True` pipe.
+- **A Godot window cannot be opened off-screen with `--position`** (it is clamped onto a screen), and moving another
+  process's window waits until that process reads its messages, which Godot does not do while it loads. Start it
+  minimized (STARTUPINFO) and restore it to where you want it.
+- **A venv's `python.exe` on Windows is a launcher**: the interpreter runs as a child with another pid. A test that
+  watches a child process's windows must start `sys._base_executable`.
+- **A window bigger than the screen is shrunk on Windows**, so `--resolution 2560x1440` on a 1440p monitor draws
+  2560x1421. Read the size from the run record, never from the request.

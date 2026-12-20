@@ -48,7 +48,7 @@ def test_a_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
         process.run([sys.executable, "-c", script], timeout=2)
     assert error.value.code == "timeout"
     assert time.monotonic() - started < 15
-    child = int(marker.read_text())
+    child = int(marker.read_text(encoding="utf-8"))
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         try:
@@ -56,7 +56,38 @@ def test_a_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
         except FileNotFoundError:
             break
         time.sleep(0.1)
-    assert not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text().split()[2]
+    assert (
+        not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text(encoding="utf-8").split()[2]
+    )
+
+
+def test_utf8_output_survives_the_pipe_and_the_log(tmp_path: Path) -> None:
+    """Godot prints UTF-8. Windows' default text encoding (cp1252) garbled it, or failed on characters it lacks."""
+    text = "Fehler: Größe → ✓ 水"
+    child = f"import sys; sys.stdout.buffer.write({text!r}.encode('utf-8') + b'\\n')"
+    log = tmp_path / "child.log"
+    result = process.run([sys.executable, "-c", child], timeout=30, log=log)
+    assert text in result.output
+    assert text in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("drawn", "warned"), [((2560, 1421), True), ((2560, 1440), False)])
+def test_a_run_drawn_at_another_size_says_so(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, drawn: tuple[int, int], warned: bool
+) -> None:
+    """Windows shrinks a window that does not fit the screen; the result must not pass that off as the size asked."""
+    import dataclasses
+
+    from aaa_platform.godot import Godot
+
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), display="native"))
+    monkeypatch.setattr(godot, "ensure_imported", lambda: False)
+    monkeypatch.setattr(process, "run", lambda *args, **kwargs: process.Completed(0, "", 1.0, 0.5))
+    monkeypatch.setattr(godot, "_result", lambda *args: {"status": "pass", "run": {"resolution": list(drawn)}})
+    report = godot.playtest(resolution=(2560, 1440), route=None)
+    assert ("resolution_warning" in report) is warned
+    if warned:
+        assert "2560x1421" in report["resolution_warning"] and "2560x1440" in report["resolution_warning"]
 
 
 def test_cli_prints_json_and_exits_2_for_a_missing_tool(
@@ -111,7 +142,7 @@ def test_tools_stay_in_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     outside.mkdir()
     (outside / "a.png").write_bytes(b"")
-    (outside / "evil.py").write_text("print('ran')\n")
+    (outside / "evil.py").write_text("print('ran')\n", encoding="utf-8")
     platform = Platform(Settings.load())
     for call in (
         lambda: platform.compare(str(outside / "a.png"), str(outside / "a.png")),  # read outside

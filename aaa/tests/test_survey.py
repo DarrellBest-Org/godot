@@ -38,7 +38,7 @@ def test_a_gap_that_repeats_is_map_wide(tmp_path: Path) -> None:
     assert summary["compared"] == 4
     brightness = next(e for e in summary["map_wide"] if e["metric"] == "brightness")
     assert brightness["direction"] == "low" and brightness["spots_missing"] == 4 and brightness["advice"]
-    assert (tmp_path / "out" / "SUMMARY.md").read_text().count("![](") == 4
+    assert (tmp_path / "out" / "SUMMARY.md").read_text(encoding="utf-8").count("![](") == 4
 
 
 def test_a_gap_at_one_spot_is_not_map_wide(tmp_path: Path) -> None:
@@ -61,7 +61,7 @@ def test_missing_photos_are_skipped_and_bad_manifests_refused(tmp_path: Path) ->
     bad_id = {"spots": [{"id": "../x", "reference": "a", "camera": {}}]}
     for bad in ({}, {"spots": []}, bad_id, {"spots": spots(1) * 2}):
         manifest = tmp_path / "m.json"
-        manifest.write_text(json.dumps(bad))
+        manifest.write_text(json.dumps(bad), encoding="utf-8")
         with pytest.raises(AaaError) as error:
             survey.load_manifest(manifest)
         assert error.value.code == "bad_manifest"
@@ -76,7 +76,7 @@ def test_platform_survey_refuses_photos_outside_the_scope(tmp_path: Path) -> Non
     manifest = tmp_path / "spots.json"
     for reference in (str(outside / "private.png"), f"../{outside.name}/private.png"):
         spot = {"id": "s0", "reference": reference, "camera": {"position": [0, 0, 0], "rotation_degrees": [0, 0, 0]}}
-        manifest.write_text(json.dumps({"spots": [spot]}))
+        manifest.write_text(json.dumps({"spots": [spot]}), encoding="utf-8")
         with pytest.raises(AaaError) as error:
             Platform(Settings.load()).survey("never-started", str(manifest))
         assert error.value.code == "bad_path"

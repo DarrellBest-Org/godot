@@ -48,12 +48,13 @@ def run(
     env: dict[str, str] | None = None,
     ready_marker: str | None = None,
     ready_timeout: float = 240.0,
+    offscreen: bool = False,
 ) -> Completed:
     """Runs to completion with a hard timeout. On timeout the whole process group is killed.
 
     With ``ready_marker``, the output must contain that text within ``ready_timeout`` seconds, or the run is
     stopped early with ``not_ready``: a game whose test harness failed to load would otherwise idle until the
-    full timeout.
+    full timeout. ``offscreen`` keeps the child's windows off the desktop (``keep_off_screen``).
     """
     started = time.monotonic()
     process = subprocess.Popen(
@@ -65,6 +66,8 @@ def run(
         errors="replace",
         env={**os.environ, **(env or {})},
         **own_group(),
+        **(start_minimized() if offscreen else {}),
+        encoding="utf-8",
     )
     lines: list[str] = []
     ready = threading.Event()
@@ -80,6 +83,8 @@ def run(
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    if offscreen:
+        keep_off_screen(process)
     failure: AaaError | None = None
     while process.poll() is None:
         elapsed = time.monotonic() - started
@@ -104,7 +109,7 @@ def run(
     output = "".join(lines)
     if log is not None:
         log.parent.mkdir(parents=True, exist_ok=True)
-        log.write_text(output)
+        log.write_text(output, encoding="utf-8")
     if failure is not None:
         failure.details.update(log=str(log) if log else None, tail=tail(output))
         raise failure
@@ -123,7 +128,7 @@ def own_group() -> dict[str, Any]:
     """Popen arguments that put the child and everything it starts in a group of its own, so it can all be
     stopped together: a new session on POSIX, a new process group on Windows."""
     if WINDOWS:
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined]
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined, unused-ignore]
     return {"start_new_session": True}
 
 
@@ -137,9 +142,9 @@ def kill_group(process: subprocess.Popen[str], grace: float = 3.0) -> None:
             process.wait(timeout=grace)
         return
     group = process.pid  # the leader of a new session is its own process group
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    for sig in (signal.SIGTERM, signal.SIGKILL):  # type: ignore[attr-defined, unused-ignore]
         try:
-            os.killpg(group, sig)
+            os.killpg(group, sig)  # type: ignore[attr-defined, unused-ignore]
         except (ProcessLookupError, PermissionError):
             break
         deadline = time.monotonic() + grace
@@ -166,7 +171,7 @@ def _group_alive(pgid: int) -> bool:
     proc = Path("/proc")
     if not proc.is_dir():  # not Linux: ask the kernel, zombies and all
         try:
-            os.killpg(pgid, 0)
+            os.killpg(pgid, 0)  # type: ignore[attr-defined, unused-ignore]
         except (ProcessLookupError, PermissionError):
             return False
         return True
@@ -174,13 +179,128 @@ def _group_alive(pgid: int) -> bool:
         if not entry.name.isdigit():
             continue
         try:
-            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            fields = (entry / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
         except (OSError, IndexError):
             continue
         state, process_group = fields[0], int(fields[2])
         if process_group == pgid and state not in ("Z", "X"):
             return True
     return False
+
+
+def start_minimized() -> dict[str, Any]:
+    """Windows only: Popen arguments that make the child's first window open minimized and without taking
+    focus (STARTUPINFO's show command, which Windows applies to a program's first ShowWindow). Pair it with
+    ``keep_off_screen``, which restores the window off the desktop once the program can take the move."""
+    if not WINDOWS:
+        return {}
+    startup = subprocess.STARTUPINFO()  # type: ignore[attr-defined, unused-ignore]
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined, unused-ignore]
+    startup.wShowWindow = 7  # SW_SHOWMINNOACTIVE
+    return {"startupinfo": startup}
+
+
+def keep_off_screen(process: subprocess.Popen[str]) -> threading.Thread | None:
+    """Windows only: while ``process`` runs, keeps each visible top-level window it owns to the left of the
+    whole virtual desktop, so a rendered test run does not cover the screen of someone using the machine.
+
+    Godot's own ``--position`` cannot do this: it clamps a new window's corner onto a screen
+    (``DisplayServerWindows::_create_window``), and ``SetWindowPlacement`` pulls a fully off-screen position
+    back on too. And a move only lands once the program reads its messages, which Godot does not do while it
+    loads (seconds). So the program starts minimized (``start_minimized``), and for a minimized window two
+    requests are queued, restore without activating and then move off-screen, which the program handles
+    together when it next reads its messages. A shown window that is on a screen (the program moved it) is
+    moved back. Requests are queued (async), so this thread never waits on a busy program. Windows are matched
+    by process id, so no other program's window is ever touched. Godot draws once the window is restored (it
+    skips drawing only while minimized); captures read the viewport, not the screen.
+    """
+    if not WINDOWS:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Placement(ctypes.Structure):
+        _fields_ = (
+            ("length", wintypes.UINT),
+            ("flags", wintypes.UINT),
+            ("showCmd", wintypes.UINT),
+            ("ptMinPosition", wintypes.POINT),
+            ("ptMaxPosition", wintypes.POINT),
+            ("rcNormalPosition", wintypes.RECT),
+        )
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined, unused-ignore]
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # type: ignore[attr-defined, unused-ignore]
+    user32.EnumWindows.argtypes = [enum_proc, wintypes.LPARAM]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(Placement)]
+    user32.SetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(Placement)]
+    user32.SetWindowPos.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    move_flags = 0x0001 | 0x0004 | 0x0010 | 0x4000  # SWP_NOSIZE, NOZORDER, NOACTIVATE, ASYNCWINDOWPOS
+    sw_shownoactivate = 4
+    sm_xvirtualscreen, sm_yvirtualscreen = 76, 77
+    queued: dict[int, float] = {}  # window -> when its requests were queued, so they are not queued again
+
+    def move_windows() -> None:
+        desktop_left = user32.GetSystemMetrics(sm_xvirtualscreen)
+        desktop_top = user32.GetSystemMetrics(sm_yvirtualscreen)
+
+        def visit(hwnd: int, _: int) -> bool:
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value != process.pid or not user32.IsWindowVisible(hwnd):
+                return True
+            if hwnd in queued and time.monotonic() - queued[hwnd] < 1.0:
+                return True  # the program has not handled the last requests yet
+            if user32.IsIconic(hwnd):
+                placement = Placement()
+                placement.length = ctypes.sizeof(Placement)
+                user32.GetWindowPlacement(hwnd, ctypes.byref(placement))
+                normal = placement.rcNormalPosition
+                width, height = normal.right - normal.left, normal.bottom - normal.top
+                # Restored with one pixel column on the leftmost monitor: fully off, Windows would pull it on.
+                left = desktop_left - width + 1
+                normal.left, normal.right, normal.top, normal.bottom = (
+                    left,
+                    left + width,
+                    desktop_top,
+                    desktop_top + height,
+                )
+                placement.showCmd, placement.flags = sw_shownoactivate, 0
+                user32.SetWindowPlacement(hwnd, ctypes.byref(placement))  # waits until the program takes it
+                return True
+            rect = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            target = desktop_left - (rect.right - rect.left) - 64  # fully left of the leftmost monitor
+            if rect.left != target:
+                user32.SetWindowPos(hwnd, None, target, desktop_top, 0, 0, move_flags)
+                queued[hwnd] = time.monotonic()
+            return True
+
+        user32.EnumWindows(enum_proc(visit), 0)
+
+    def watch() -> None:
+        started = time.monotonic()
+        while process.poll() is None:
+            move_windows()
+            # Fast at first, to catch the window as it opens; then slow, to put back one the game moved.
+            time.sleep(0.02 if time.monotonic() - started < 30 else 0.5)
+
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    return thread
 
 
 def tail(text: str, lines: int = 25) -> str:

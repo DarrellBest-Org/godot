@@ -33,7 +33,7 @@ def make_run(settings: Settings, run_id: str, frames: dict[str, np.ndarray], err
         path = folder / "shots" / f"{view}.png"
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.fromarray(pixels).save(path)
-        path.with_suffix(".json").write_text(json.dumps({"camera": CAMERA}))
+        path.with_suffix(".json").write_text(json.dumps({"camera": CAMERA}), encoding="utf-8")
         shots.append({"view": view, "path": str(path)})
     result = {
         "status": "pass",
@@ -41,7 +41,7 @@ def make_run(settings: Settings, run_id: str, frames: dict[str, np.ndarray], err
         "steps": [{"step": "shots", "ok": True, "shots": shots}],
         "log": {"error_count": errors},
     }
-    (folder / "result.json").write_text(json.dumps(result))
+    (folder / "result.json").write_text(json.dumps(result), encoding="utf-8")
     return run_id
 
 
@@ -63,7 +63,7 @@ def test_approved_frames_pass_and_a_changed_frame_fails(settings: Settings, stor
     first = make_run(settings, "run-a", {"hall": picture(), "door": picture(2)})
     approved = store.approve(first, note="looked at both")
     assert approved["approved"] == ["door", "hall"] and (store.root / ".gdignore").is_file()
-    record = json.loads((Path(approved["folder"]) / "hall.json").read_text())
+    record = json.loads((Path(approved["folder"]) / "hall.json").read_text(encoding="utf-8"))
     assert record["run_id"] == "run-a" and record["note"] == "looked at both" and record["camera"]
 
     same = store.check(make_run(settings, "run-b", {"hall": picture(), "door": picture(2)}))
@@ -73,7 +73,7 @@ def test_approved_frames_pass_and_a_changed_frame_fails(settings: Settings, stor
     assert changed["status"] == "fail"
     hall = next(v for v in changed["views"] if v["view"] == "hall")
     assert hall["status"] == "fail" and Path(hall["side_by_side"]).is_file()
-    assert "hall: fail" in Path(changed["review"]).read_text()
+    assert "hall: fail" in Path(changed["review"]).read_text(encoding="utf-8")
 
 
 def test_a_new_view_needs_review_and_other_profiles_are_kept_apart(settings: Settings, store: BaselineStore) -> None:
@@ -90,7 +90,7 @@ def test_a_moved_camera_is_sent_to_review(settings: Settings, store: BaselineSto
     store.approve(make_run(settings, "run-a", {"hall": picture()}))
     run_id = make_run(settings, "run-b", {"hall": picture()})
     shot = settings.artifacts / "runs" / run_id / "shots" / "hall.json"
-    shot.write_text(json.dumps({"camera": {**CAMERA, "fov": 75}}))
+    shot.write_text(json.dumps({"camera": {**CAMERA, "fov": 75}}), encoding="utf-8")
     checked = store.check(run_id)
     assert checked["status"] == "review" and checked["views"][0]["camera_moved"]
 

@@ -271,3 +271,45 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
 - Still broken: baking a clay variant through the editor writes the real pool.exr and pool.lmbake (restored from
   git both times), even when the variant is a standalone scene with its LightmapGI emptied. Not yet traced;
   the measurement above used that accidental bake and was then reverted.
+## 2026-12-20: Windows support (contributor PC: Windows 11, RTX 3080, Godot 4.7.2, Blender 5.2.6)
+
+First run of the platform on Windows and on a real GPU. Branch `claude/windows-support`. Marked **verified** (measured
+or tested here), **observed** (seen once, not tested) or **guessed**.
+
+- Full suite on the contributor's checkout before the fixes: 147 passed, 4 failed, 4 skipped in 10 min 40 s. The 4
+  failures and what they were (verified):
+  - `test_an_include_that_leaves_the_folder_is_refused[/etc/passwd]`: a real hole. `Path("/etc/passwd").is_absolute()`
+    is False on Windows (no drive), so `folder / name` resolved to the drive root and the fetcher wrote there (the
+    run left `C:\etc\passwd`, 3 bytes of test data; deleted). Now refused by `Path.anchor` and a resolved-containment
+    check. New Windows cases (`C:outside.bin`, `C:/outside.bin`, `..\..\outside.bin`); the old code fails two of them.
+  - `test_a_self_contained_editor_reads_templates_beside_itself`: Windows makes symlinks only in Developer Mode or as
+    admin. The direct path is now checked first and the symlink half skips when it cannot be made.
+  - `test_a_broken_ffmpeg_keeps_the_frames_and_says_why[failing]`: the fake ffmpeg was a `#!/bin/sh` script. A `.cmd`
+    on Windows.
+  - `test_the_search_finds_a_pool_view_again`: camera fit stops short on GPU frames; its own branch
+    (`claude/posefit-ridge`), so this one still fails on a GPU without that branch.
+- UTF-8 (verified): Godot writes UTF-8; Python on Windows read and wrote text as cp1252, so non-ASCII in logs, result
+  files or reports came out garbled (`Größe` as `GrÃ¶ÃŸe`) or raised. Every `read_text`, `write_text` and `text=True`
+  pipe in `src/` and `tests/` now names UTF-8 (ffmpeg pipes also `errors="replace"`). Test
+  `test_utf8_output_survives_the_pipe_and_the_log` fails on the old code.
+- Off-screen test windows (verified): rendered runs opened a 1280x720 window on the desktop of the person using the
+  PC. `AAA_OFFSCREEN=1` now starts Godot minimized without focus (STARTUPINFO) and restores it left of every monitor.
+  Failed tries, kept for the record: Godot's `--position -32000,-32000` (Godot clamps a new window's corner onto a
+  screen, `DisplayServerWindows::_create_window`); `SetWindowPos` after launch (lands only when Godot reads its
+  messages, about 6 s later after loading: the window sat centred on the main monitor that long);
+  `SetWindowPlacement` with a fully off-screen rectangle (Windows pulls it back to 0,0); queued restore then move
+  (one 3 ms sample on the monitor in 3 of 5 runs). Kept: restore by `SetWindowPlacement` to a rectangle whose only
+  pixel column on a monitor is the invisible resize border, then a queued move fully off. Sampled every 3-5 ms: never
+  on a monitor (DWM frame bounds) in 6 of 6 runs; the shots of all 7 views are bit-identical to an on-screen run
+  (SSIM 1.0, mean error 0). `tests/test_offscreen.py` launches Godot and fails without the watcher.
+- Resolution (verified): asking for 2560x1440 on a 2560x1440 monitor drew 2560x1421 (Windows shrinks a window that
+  does not fit). The run record had the true size; playtest now adds `resolution_warning`.
+- After the fixes, same checkout: 155 passed, 0 failed, 5 skipped in 10 min 38 s (with the posefit branch's fix
+  applied). Fresh-clone numbers for this branch alone are in its PR.
+- GPU numbers (verified, RTX 3080, LOW bake from git, quality high, the 10-checkpoint route, 30 s perf):
+  1920x1080: frame median 4.71 ms, p95 6.58, p99 7.22, max 15.21, GPU median 3.99 ms, video memory 2394 MiB.
+  2560x1421: frame median 7.22 ms, p95 9.26, p99 9.91, max 11.99, GPU median 6.27 ms. 683 draw calls, 1.04 M
+  primitives. (`perf` ran in the same run as the route; vsync off.)
+- Observed: a MEDIUM bake (texel 1.0, 4 bounces) takes 13.5 s here and barely changes the interior's brightness
+  (view medians move by 1 of 255), so the dark interior is not a bake-quality problem; PR 4's exposure change is the
+  answer for that. The bake itself waits for PR 4 (backlog, "Windows").
