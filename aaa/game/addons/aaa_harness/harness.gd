@@ -581,7 +581,13 @@ func collect_state() -> Dictionary:
 	var state := {}
 	for node in get_tree().get_nodes_in_group(&"aaa_state"):
 		if node.has_method(&"aaa_get_state"):
-			state.merge(node.call(&"aaa_get_state"), true)
+			# One level deep: several nodes of a kind (two rubble piles) each add their entry under one key.
+			var part: Dictionary = node.call(&"aaa_get_state")
+			for key: Variant in part:
+				if state.get(key) is Dictionary and part[key] is Dictionary:
+					(state[key] as Dictionary).merge(part[key], true)
+				else:
+					state[key] = part[key]
 	var scene := get_tree().current_scene
 	state["scene"] = scene.scene_file_path if scene != null else ""
 	state["paused"] = get_tree().paused

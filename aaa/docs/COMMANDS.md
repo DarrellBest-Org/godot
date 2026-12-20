@@ -217,3 +217,15 @@ off in yaw, 5 in pitch and 8 in field of view it found the view within 0.5 degre
 0.99 from 0.55, 60 renders, 2 minutes). With the position also 1.1 m off it reached 0.94 but a wrong pose
 (0.9 m away, 2 degrees and 7 degrees of fov off): position is not reliable from one photo at short range, so
 fit the view only when the spot's position is trusted. The photo should have the render's aspect ratio.
+
+## Rubble (`addons/aaa_rubble`)
+
+`rubble_field.gd` on a Node3D makes a heap from `fragment_count` fragments (up to millions) when the scene
+loads: the elliptical pile (`footprint`, `peak_height`) is filled as a volume, every fragment buried deeper
+than its own size is dropped, and the rest is drawn with MultiMesh per `cell_size` cell and size class.
+Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Large pieces (`large_size` and up) cast
+shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
+`seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds)
+is in every run's state. `rubble_check.gd` measures a pile headless:
+`godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
+Fragments are visual only (no collision) and take light from the bake's probes, not the lightmap.

@@ -77,7 +77,8 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
    A/B toggle with exposure held fixed (P1).
 2. Flat-lit albedo from image models, with gloss, grout and roughness kept in shaders (P1).
 3. Rubble generator at millions of fragments, culling hidden and tiny pieces, only large ones in shadows and
-   bake (P1; CONA destruction benefits directly).
+   bake: done 2026-12-20 except the bake (`addons/aaa_rubble`; LightmapGI does not bake MultiMesh, so large
+   pieces take probe light). Open: collision for large pieces, merged meshes for baking them (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2).
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1).
 6. Ambience with per-room echo and footsteps timed to real post-collision movement: done 2026-12-19

@@ -74,3 +74,9 @@ Capturing the viewport as the game runs records what this machine managed to dra
 second, with the game's clock running on. Movie Maker steps the game by a fixed 1/FPS per frame and writes each
 frame and the audio, so a recording from the cloud shows the same motion as one from Thor; it only takes longer.
 Cost: no frame-time data during a recording (perf is refused with it), and the run is slower than real time.
+
+## 2026-12-20: rubble is generated at load, never stored
+A heap's fragments come from its settings and seed when the scene loads (0.05 s for 40,000 requested), so the
+scene file holds one node per heap and a change is a reviewable number, not megabytes of transforms. Cost:
+the work repeats on every load, and the lightmap cannot include fragments (LightmapGI skips MultiMesh). For a
+heap that must be baked, merge its large pieces into a mesh at build time (open).

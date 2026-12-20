@@ -173,3 +173,14 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   0.94 but still 0.9 m off. Kept the two stages; documented that position needs more than one photo.
 - A synthetic renderer (pans and zooms a low-passed noise panorama) tests the search in under a second. Sparse
   dots failed as a test scene: no overlap once shifted, so the score had no slope.
+
+### Rubble generator (2026-12-20)
+- `addons/aaa_rubble/rubble_field.gd`: volume-filled elliptical heap, buried fragments dropped, MultiMesh per
+  cell, size class and one of three fragment meshes (two jittered slabs, a jittered icosahedron). Measured
+  headless: 1,000,000 requested on a 12 x 8 m, 2.5 m heap: 269,510 drawn (17,596 large, 68,109 medium,
+  183,805 small), 730,490 hidden, 175 MultiMeshes, 0.77 s to generate. Two piles in the pool (60,000 and
+  40,000 requested) under broken ceiling tiles; screenshots in the project files (pool-rubble*.png).
+- The harness merged each node's state with Dictionary.merge, so a second pile replaced the first. It now
+  merges one level deep.
+- First headless check printed nothing: `_ready` does not run for a node added in `_initialize`; the check
+  calls `generate()` itself.

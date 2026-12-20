@@ -5,6 +5,7 @@ from __future__ import annotations
 import filecmp
 import itertools
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -356,3 +357,36 @@ def test_real_controls_go_through_the_bindings(settings: Settings) -> None:
             assert error.value.code == "unknown_control"
     finally:
         platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_a_million_fragment_rubble_pile_keeps_only_what_shows(settings: Settings) -> None:
+    import json
+
+    def pile(count: int, seed: int) -> dict[str, Any]:
+        lines = Platform(settings).build("res://addons/aaa_rubble/rubble_check.gd", [str(count), str(seed)])["lines"]
+        line = next(line for line in lines if line.startswith("BUILD RUBBLE "))
+        stats: dict[str, Any] = json.loads(line.removeprefix("BUILD RUBBLE "))
+        return stats
+
+    big = pile(1_000_000, 7)
+    assert big["requested"] == 1_000_000 and big["drawn"] + big["hidden"] == 1_000_000
+    assert big["hidden"] > big["drawn"], "most of a pile's volume is buried"
+    assert big["small"] > big["medium"] > big["large"] > 0, "a power law: many small pieces, few large"
+    assert big["seconds"] < 20 and big["multimeshes"] < 400
+    assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
+    assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
+    again, other = pile(100_000, 7), pile(100_000, 8)
+    assert pile(100_000, 7)["drawn"] == again["drawn"] != other["drawn"], "a seed gives the same pile"
+
+
+@pytest.mark.godot
+def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        rubble = platform.runs.request(run_id, {"op": "state"})["rubble"]
+    finally:
+        platform.runs.stop(run_id)
+    assert set(rubble) == {"RubbleDeck", "RubbleBasin"}
+    assert all(0 < pile["drawn"] < pile["requested"] for pile in rubble.values())

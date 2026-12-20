@@ -1,0 +1,192 @@
+@tool
+extends Node3D
+## A pile of rubble from up to millions of fragments, cheap enough to draw: the pile is filled as a volume,
+## then every fragment buried deeper than its own size is dropped (nobody can see it), and what is left is
+## drawn with MultiMesh in cells. Fragments come in three classes by size:
+##
+## - large: casts shadows, always drawn;
+## - medium: no shadow, drawn up to `medium_range` meters;
+## - small: no shadow, drawn up to `small_range` meters, fading out.
+##
+## Placement is deterministic for a `seed`, so a pile looks the same on every machine and in every test.
+## LightmapGI does not bake MultiMesh instances; the fragments take their light from the bake's probes.
+## Visual only: add collision separately (a few boxes for the large pieces) where players walk on it.
+
+## Footprint of the pile (meters, X and Z): an ellipse with these diameters. Loose pieces spread a little past it.
+@export var footprint := Vector2(4.0, 3.0)
+@export var peak_height := 1.2
+@export var seed := 1
+## Fragments the volume is filled with, before the buried ones are dropped.
+@export_range(1, 5000000) var fragment_count := 20000
+@export var size_min := 0.03
+@export var size_max := 0.6
+## Power-law exponent of the size distribution: higher means more small pieces (crushed concrete is ~2.5).
+@export var size_exponent := 2.5
+@export var large_size := 0.25
+@export var small_size := 0.08
+@export var medium_range := 60.0
+@export var small_range := 15.0
+## Share of loose fragments scattered on the floor around the pile, outside the footprint.
+@export_range(0.0, 0.5) var spill := 0.08
+@export var cell_size := 4.0
+@export var material: Material
+
+const VARIANTS := 3
+const CLASSES: Array[String] = ["large", "medium", "small"]
+
+var stats: Dictionary = {}
+
+
+func _ready() -> void:
+	add_to_group(&"aaa_state")
+	generate()
+
+
+## Rebuilds the fragments from the settings. Returns the stats also kept in `stats`.
+func generate() -> Dictionary:
+	var started := Time.get_ticks_usec()
+	for child in get_children():
+		if child.has_meta(&"aaa_rubble"):
+			remove_child(child)
+			child.queue_free()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var meshes := _fragment_meshes(rng)
+	var fill := material if material != null else _default_material()
+	# Inverse-CDF sampling of a bounded power law: sizes between size_min and size_max.
+	var power := 1.0 - size_exponent
+	var low := pow(size_min, power)
+	var high := pow(size_max, power)
+	var buffers: Dictionary[Vector3i, PackedFloat32Array] = {}  # (cell x, cell z, class * VARIANTS + variant)
+	var counts := {"large": 0, "medium": 0, "small": 0}
+	var hidden := 0
+	var half := footprint * 0.5
+	for i in fragment_count:
+		var loose := rng.randf() < spill
+		var angle := rng.randf() * TAU
+		# Uniform over the ellipse (sqrt for area); loose pieces land in a ring just outside it.
+		var radius := sqrt(rng.randf()) if not loose else rng.randf_range(1.0, 1.35)
+		var x := cos(angle) * radius * half.x
+		var z := sin(angle) * radius * half.y
+		var size := pow(low + rng.randf() * (high - low), 1.0 / power)
+		var surface := height_at(radius)
+		var y := rng.randf() * surface
+		if surface - y > size:
+			hidden += 1
+			continue
+		var kind := 0 if size >= large_size else (2 if size < small_size else 1)
+		counts[CLASSES[kind]] += 1
+		var basis := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
+		basis = basis.scaled(Vector3(
+				size * rng.randf_range(0.7, 1.3), size * rng.randf_range(0.4, 0.9), size * rng.randf_range(0.7, 1.3)))
+		var origin := Vector3(x, y + size * 0.25, z)
+		var key := Vector3i(floori(x / cell_size), floori(z / cell_size), kind * VARIANTS + rng.randi() % VARIANTS)
+		if not buffers.has(key):
+			buffers[key] = PackedFloat32Array()
+		var shade := rng.randf_range(0.72, 1.0)
+		buffers[key].append_array(PackedFloat32Array([
+			basis.x.x, basis.y.x, basis.z.x, origin.x,
+			basis.x.y, basis.y.y, basis.z.y, origin.y,
+			basis.x.z, basis.y.z, basis.z.z, origin.z,
+			shade, shade * rng.randf_range(0.96, 1.0), shade * rng.randf_range(0.9, 1.0), 1.0,
+		]))
+	var instances := 0
+	for key: Vector3i in buffers:
+		instances += 1
+		add_child(_cell(key, buffers[key], meshes[key.z % VARIANTS], fill))
+	stats = {
+		"requested": fragment_count,
+		"drawn": counts["large"] + counts["medium"] + counts["small"],
+		"hidden": hidden,
+		"large": counts["large"],
+		"medium": counts["medium"],
+		"small": counts["small"],
+		"multimeshes": instances,
+		"seconds": (Time.get_ticks_usec() - started) / 1000000.0,
+	}
+	return stats
+
+
+## The pile's surface height at a normalized radius (0 at the middle, 1 at the edge of the footprint).
+func height_at(radius: float) -> float:
+	if radius >= 1.0:
+		return 0.0
+	return peak_height * pow(1.0 - radius * radius, 1.5)
+
+
+func aaa_get_state() -> Dictionary:
+	return {"rubble": {String(name): stats}}
+
+
+@warning_ignore("integer_division")
+func _cell(key: Vector3i, buffer: PackedFloat32Array, mesh: Mesh, fill: Material) -> MultiMeshInstance3D:
+	var kind: int = key.z / VARIANTS
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.use_colors = true
+	multimesh.mesh = mesh
+	multimesh.instance_count = buffer.size() >> 4  # 12 transform + 4 color floats each
+	multimesh.buffer = buffer
+	var node := MultiMeshInstance3D.new()
+	node.name = "%s_%d_%d_%d" % [CLASSES[kind], key.x, key.y, key.z % VARIANTS]
+	node.set_meta(&"aaa_rubble", true)
+	node.multimesh = multimesh
+	node.material_override = fill
+	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+	node.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if kind == 0
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	if kind > 0:
+		node.visibility_range_end = medium_range if kind == 1 else small_range
+		node.visibility_range_end_margin = node.visibility_range_end * 0.15
+		node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	return node
+
+
+## Angular fragments: two jittered slabs and a jittered icosahedron, flat shaded, about one unit across.
+static func _fragment_meshes(rng: RandomNumberGenerator) -> Array[Mesh]:
+	var meshes: Array[Mesh] = []
+	for variant in VARIANTS:
+		var corners: PackedVector3Array = []
+		var faces: Array = []
+		if variant < 2:
+			for i in 8:
+				corners.append(Vector3(
+						(0.5 if i & 1 else -0.5) + rng.randf_range(-0.12, 0.12),
+						(0.5 if i & 2 else -0.5) + rng.randf_range(-0.12, 0.12),
+						(0.5 if i & 4 else -0.5) + rng.randf_range(-0.12, 0.12)))
+			faces = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+		else:
+			var t := (1.0 + sqrt(5.0)) / 2.0
+			for p in [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t],
+					[0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]]:
+				corners.append(Vector3(p[0], p[1], p[2]).normalized() * 0.5 * rng.randf_range(0.8, 1.1))
+			faces = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4],
+					[11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+					[4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for face: Array in faces:
+			for k in range(1, face.size() - 1):  # a fan over each face
+				var a := corners[face[0]]
+				var b := corners[face[k]]
+				var c := corners[face[k + 1]]
+				var middle := (a + b + c) / 3.0
+				# Godot draws clockwise triangles as front faces: wind each one clockwise seen from outside.
+				if (b - a).cross(c - a).dot(middle) > 0.0:
+					var swap := b
+					b = c
+					c = swap
+				var outward := (c - a).cross(b - a).normalized()
+				for corner in [a, b, c]:
+					tool.set_normal(outward)
+					tool.add_vertex(corner)
+		meshes.append(tool.commit())
+	return meshes
+
+
+static func _default_material() -> StandardMaterial3D:
+	var concrete := StandardMaterial3D.new()
+	concrete.albedo_color = Color(0.62, 0.6, 0.57)
+	concrete.roughness = 0.92
+	concrete.vertex_color_use_as_albedo = true
+	return concrete

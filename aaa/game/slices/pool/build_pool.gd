@@ -140,6 +140,23 @@ func _build_props() -> void:
 	_place(props, "debris_c", Vector3(7, 0, -5.2), 65)
 	_place(props, "debris_a", Vector3(-11.2, 0, 5.2), 250)
 	_place(props, "debris_b", Vector3(1.5, -DEPTH, -2.4), 300)
+	# Fallen ceiling under two of the broken ceiling tiles: one heap on the deck against the north wall, one on
+	# the basin floor. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
+	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11)
+	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1), Vector2(3.0, 2.6), 0.55, 40000, 12)
+
+
+func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2, peak: float, count: int,
+		pile_seed: int) -> void:
+	var field: Node3D = load("res://addons/aaa_rubble/rubble_field.gd").new()
+	field.name = node_name
+	field.position = at
+	field.set(&"footprint", footprint)
+	field.set(&"peak_height", peak)
+	field.set(&"fragment_count", count)
+	field.set(&"seed", pile_seed)
+	field.set(&"size_max", 0.45)
+	_add(parent, field)
 
 
 ## Fills a window module's four openings with whole, broken or missing panes, by seeded chance.
