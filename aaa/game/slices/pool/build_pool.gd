@@ -644,10 +644,10 @@ func _checkpoint(route: Node3D, checkpoint_name: String, at: Vector3) -> Marker3
 
 ## Jacaranda trees (Poly Haven `jacaranda_tree`, 18 m, 312k triangles) seen through the north windows, as
 ## impostors (`aaa impostor`, res://impostors/): [x, z, yaw degrees, scale]. North, so the sun (south) never
-## puts their shadows into the hall; 25 m and more out, where the player (inside) never gets close enough to
+## puts their shadows into the hall; 25 m and more from the north wall (z = -6), where the player (inside) never gets close enough to
 ## see a flat card. Explicit, not seeded, so pool.tscn can be edited by hand to match.
 const TREES := [
-	[-14.0, -34.0, 0.0, 0.75], [-4.0, -42.0, 70.0, 0.9], [6.0, -30.0, 150.0, 0.7], [16.0, -46.0, 220.0, 0.85],
+	[-14.0, -34.0, 0.0, 0.75], [-4.0, -42.0, 70.0, 0.9], [6.0, -31.0, 150.0, 0.7], [16.0, -46.0, 220.0, 0.85],
 	[-24.0, -50.0, 290.0, 0.8], [26.0, -36.0, 40.0, 0.75], [0.0, -58.0, 180.0, 0.95],
 ]
 const TREE := "res://impostors/jacaranda_tree.tscn"

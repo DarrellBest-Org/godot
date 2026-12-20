@@ -99,8 +99,8 @@ desktop (`CreateDesktop`; GPU presentation there is unreliable), a hidden window
 
 ## 2026-12-20: the pool's trees: impostors only, north side, atlases committed
 
-Seven Poly Haven jacaranda trees stand 30-58 m north of the hall as impostors, with no mesh LOD: the player is
-inside and never within 25 m, and seven meshes (2.2M triangles) cost 11.35 ms GPU p95 on the route against
+Seven Poly Haven jacaranda trees (https://polyhaven.com/a/jacaranda_tree, CC0) stand 25-52 m from the hall's
+north wall as impostors, with no mesh LOD: the player is inside and never within 25 m of a trunk, and seven meshes (2.2M triangles) cost 11.35 ms GPU p95 on the route against
 3.27 ms for impostors and 3.20 ms for no trees (RTX 3080, MEDIUM). North because the sun is south: tree shadows
 stay outside and the baked lightmap is unchanged (`gi_mode` 0 keeps them out of the next bake too). The baked
 atlases (`game/impostors/`, 13 MB of PNG) are committed like the lightmaps: baking needs a GPU renderer and the

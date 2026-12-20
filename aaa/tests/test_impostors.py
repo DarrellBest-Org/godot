@@ -65,7 +65,7 @@ def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp
 def test_the_pool_trees_are_impostors_outside_the_hall_and_the_lightmap() -> None:
     """pool.tscn is edited by hand (a rebuild churns hundreds of lines), so check it against build_pool.gd: every
     tree is an instance of the baked impostor, kept out of the lightmap bake (gi_mode 0), and stands north of the
-    hall (the sun is south, so no tree shadow falls inside) and 25 m or more out."""
+    hall (the sun is south, so no tree shadow falls inside), 25 m or more from its north wall."""
     import math
     import re
 
@@ -88,6 +88,7 @@ def test_the_pool_trees_are_impostors_outside_the_hall_and_the_lightmap() -> Non
         m = [float(v) for v in numbers.split(",")]
         assert math.isclose(m[4], scale, abs_tol=1e-4) and math.isclose(m[9], x) and math.isclose(m[11], z)
         assert math.isclose(math.degrees(math.atan2(m[2], m[0])) % 360.0, yaw, abs_tol=1e-3)
-        assert z <= -25.0, "north of the hall and 25 m or more out"
+        assert z <= -6.0 - 25.0, "north of the hall and 25 m or more from its north wall (z = -6)"
+        assert math.isclose(m[0] ** 2 + m[2] ** 2, scale**2, rel_tol=1e-4), "uniform scale"
     assert (game / "impostors/jacaranda_tree_albedo.png").is_file()
     assert (game / "impostors/jacaranda_tree_normal.png").is_file()

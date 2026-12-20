@@ -418,12 +418,12 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
 
 Branch `claude/pool-trees`, on `claude/impostors` (#14). **Verified** unless marked.
 
-- Poly Haven `jacaranda_tree` (CC0, Rico Cilliers with Rob Tuytel; 18 m tall, 312k triangles) added to
+- Poly Haven `jacaranda_tree` (https://polyhaven.com/a/jacaranda_tree, CC0, Rico Cilliers with Rob Tuytel; 18 m tall, 312k triangles) added to
   `aaa_assets.json`, fetched by `aaa import` like the other Poly Haven assets (300 MB with Godot's unwrap cache,
   gitignored). Baked with `aaa impostor` (12 x 256 px frames): far views IoU 0.81-0.94 against the mesh, block
   colour 0.044-0.071.
 - Baking it found two baker bugs, fixed on #14: back-face normals flipped twice, normal maps ignored.
-- `build_pool.gd` places 7 trees (explicit positions, not seeded) 30-58 m north of the hall, scale 0.7-0.95, as
+- `build_pool.gd` places 7 trees (explicit positions, not seeded) 25-52 m from the north wall (z -31 to -58), scale 0.7-0.95, as
   impostor instances with `gi_mode` 0; pool.tscn got the same 31 lines by hand (a rebuild churns ~635 hunks).
   New test `test_the_pool_trees_are_impostors_outside_the_hall_and_the_lightmap` checks the scene against the
   builder's list; it fails on the scene without trees.
