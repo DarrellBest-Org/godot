@@ -373,7 +373,7 @@ Branch `claude/decal-scatter`. **Verified** unless marked.
 - Review (cold, other agent) sent it back with three bugs, each reproduced by a new case in `dressing_check.gd` that
   placed **0 of 10** before the fix and 10 of 10 after: a 4 m box over a 30 x 30 m floor (a triangle was kept only
   with a corner in the box; now any overlap, weighted by its share in the box and sampled inside the clipped box,
-  since plain rejection on a 900 m² triangle hit 3 of 10 in the allowed tries); a 6 x 6 m floor of 0.0025 m²
+  since plain rejection on a 900 m² triangle hit 3 of 10 in the allowed tries); a 6 x 6 m floor of 0.005 m²
   triangles (the minimum face area was half the smallest decal; now `min_face_area`, default 0, and the pool sets
   its old values); a mirrored floor (negative scale reverses the winding; the normal is flipped). Also: only
   triangle surfaces of an ArrayMesh are read, and a warning when fewer than `count` are placed. Pool still places

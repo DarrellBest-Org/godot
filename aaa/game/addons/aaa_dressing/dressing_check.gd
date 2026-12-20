@@ -78,7 +78,7 @@ func _scatter(name: String) -> Dictionary:
 
 
 ## Floors the review found the scatter missed (2026-12-20): `patch`, a 4 m box over a 30 x 30 m floor of two big
-## triangles with every corner outside the box; `dense`, a 6 x 6 m floor of 7,200 small triangles (0.0025 m² each);
+## triangles with every corner outside the box; `dense`, a 6 x 6 m floor of 7,200 small triangles (0.005 m² each);
 ## `mirrored`, a floor slab under a negative scale, whose winding is reversed. Ten 0.5 m decals each.
 func _scatter_floor(name: String) -> Dictionary:
 	var room := Node3D.new()
