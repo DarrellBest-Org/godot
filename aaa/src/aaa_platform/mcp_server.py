@@ -177,12 +177,13 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 
 @server.tool()
-async def bake_impostor(model: str, out: str | None = None, frames: int = 12, frame_size: int = 256) -> dict[str, Any]:
-    """Bakes an octahedral impostor of a model (res:// scene or mesh): frames x frames views over the upper
-    hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with
-    the aaa_render addon's impostor shader, shadows included. For trees and props seen only far off, or as the
-    far level of detail. Needs a renderer. Default prefix: res://impostors/<model name>."""
-    return await _call(lambda: platform().impostor(model, out, frames, frame_size))
+async def make_stained_glass(
+    seed: int = 0, out: str | None = None, width: int = 512, height: int = 1024
+) -> dict[str, Any]:
+    """Draws a leaded stained-glass window (mirrored Voronoi panes, a warm rose, lead lines) as an RGBA PNG whose
+    alpha is opacity, for AaaStainedGlass: one image colours the glass, the bake's light through it and the sun's
+    patch on the floor. Same seed, same image. Default path: artifacts/decals/stained_glass_<seed>.png."""
+    return await _call(lambda: platform().stained_glass(seed, out, (width, height)))
 
 
 @server.tool()

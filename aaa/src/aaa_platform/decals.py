@@ -391,3 +391,83 @@ def crack(seed: int, out: Path, size: int = 512, branches: int = 3) -> dict[str,
         "size": [size, size],
         "coverage": round(float(pixels[..., 3].mean() / 255), 4),
     }
+
+
+#: Church-glass colours: ruby, cobalt, amber, emerald, violet, gold, sky, rose.
+GLASS = (
+    (175, 25, 35),
+    (30, 60, 170),
+    (230, 140, 25),
+    (25, 130, 70),
+    (110, 40, 150),
+    (235, 195, 60),
+    (70, 150, 210),
+    (210, 80, 120),
+)
+
+
+def stained_glass(seed: int, out: Path, size: tuple[int, int] = (512, 1024)) -> dict[str, Any]:
+    """A leaded stained-glass window as an RGBA PNG: Voronoi panes mirrored left to right, a ring of warm panes
+    round a rose in the upper middle, a lead border. Alpha is opacity: lead 1.0, glass about 0.86, so one image
+    can colour a window's glass, the light a bake passes through it and the patch the sun throws on the floor."""
+    width, height = size
+    if not (64 <= width <= 4096 and 64 <= height <= 4096):
+        raise AaaError("bad_size", "Width and height must be 64 to 4096.")
+    rng = np.random.default_rng(seed)
+    count = 14 + int(rng.integers(0, 6))  # panes on the left half; the right half mirrors them
+    left = np.column_stack([rng.uniform(0, width / 2, count), rng.uniform(0, height, count)])
+    points = np.vstack([left, np.column_stack([width - left[:, 0], left[:, 1]])])
+    rose = np.array([width / 2, height * 0.3])
+    warm = (0, 2, 5, 7)
+    colours = np.array(
+        [
+            GLASS[warm[rng.integers(0, len(warm))]]
+            if np.hypot(*(p - rose)) < width * 0.35
+            else GLASS[rng.integers(0, 8)]
+            for p in left
+        ],
+        np.float32,
+    )
+    colours = np.vstack([colours, colours])
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32) + 0.5  # pixel centres, so the halves mirror exactly
+    nearest = np.full((height, width), np.inf, np.float32)
+    second = np.full((height, width), np.inf, np.float32)
+    owner = np.zeros((height, width), np.int32)
+    for index, (px, py) in enumerate(points):
+        distance = np.hypot(xs - px, ys - py)
+        closer = distance < nearest
+        second = np.where(closer, nearest, np.minimum(second, distance))
+        owner = np.where(closer, index, owner)
+        nearest = np.minimum(nearest, distance)
+    lead_width = max(2.0, width / 110)
+    lead = (second - nearest) < lead_width
+    ring = np.abs(np.hypot(xs - rose[0], ys - rose[1]) - width * 0.18) < lead_width * 0.6
+    border = (
+        (xs < lead_width * 2) | (xs >= width - lead_width * 2) | (ys < lead_width * 2) | (ys >= height - lead_width * 2)
+    )
+    lead = lead | ring | border
+    # Seedy glass: slow streaks of thickness, so a pane is not one flat colour.
+    streaks = np.asarray(
+        Image.fromarray((rng.random((height // 16 + 1, width // 16 + 1)) * 255).astype(np.uint8)).resize(
+            (width, height), Image.Resampling.BICUBIC
+        ),
+        np.float32,
+    )
+    streaks = (streaks + streaks[:, ::-1]) / 2  # mirrored like the panes
+    shade = 0.8 + 0.4 * (streaks / 255)
+    rgb = np.clip(colours[owner] * shade[..., None], 0, 255)
+    rgb[lead] = (28, 25, 22)
+    # Glass mostly opaque: a renderer blends it over the bright sky (it cannot filter), so the colour must come
+    # from the glass itself (AaaStainedGlass makes it glow); 0.6 read as pastel over the sky (2026-12-21).
+    alpha = np.where(lead, 255, 220).astype(np.float32)
+    image = Image.fromarray(np.dstack([rgb, alpha]).astype(np.uint8), "RGBA")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    image.save(out)
+    return {
+        "ok": True,
+        "path": str(out),
+        "seed": seed,
+        "size": [width, height],
+        "panes": len(points),
+        "lead": round(float(lead.mean()), 4),
+    }

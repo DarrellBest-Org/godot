@@ -59,6 +59,23 @@ def test_a_leaf_is_deterministic_and_has_a_cut_out_shape(settings: Settings, tmp
     assert a[2, 2, 3] == 0 and a[70, 64, 3] == 255, "transparent corner, opaque leaf centre"
 
 
+def test_stained_glass_is_deterministic_mirrored_and_its_alpha_is_opacity(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    first = platform.stained_glass(3, str(tmp_path / "a.png"), (256, 512))
+    platform.stained_glass(3, str(tmp_path / "b.png"), (256, 512))
+    other = platform.stained_glass(4, str(tmp_path / "c.png"), (256, 512))
+    a = np.asarray(Image.open(tmp_path / "a.png"))
+    assert first["size"] == [256, 512] and first["panes"] >= 28
+    assert np.array_equal(a, np.asarray(Image.open(tmp_path / "b.png"))), "same seed, same image"
+    assert not np.array_equal(a, np.asarray(Image.open(tmp_path / "c.png"))) and other["seed"] == 4
+    # Mirrored left to right, pixel for pixel.
+    assert np.array_equal(a, a[:, ::-1])
+    assert set(np.unique(a[..., 3])) == {220, 255}, "glass about 0.86 opaque, lead fully"
+    assert 0.05 < first["lead"] < 0.3
+    with pytest.raises(AaaError):
+        platform.stained_glass(1, str(tmp_path / "d.png"), (10, 10))
+
+
 def test_a_stain_is_deterministic_runs_down_and_fades_before_its_border(settings: Settings, tmp_path: Path) -> None:
     platform = Platform(settings)
     first = platform.stain(4, str(tmp_path / "a.png"), (256, 384))

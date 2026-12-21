@@ -1,5 +1,7 @@
 [gd_scene format=4]
 
+[ext_resource type="Script" path="res://addons/aaa_render/stained_glass.gd" id="1_glass"]
+[ext_resource type="Texture2D" path="res://textures/glass/pool_stained_glass.png" id="1_glasstex"]
 [ext_resource type="Script" path="res://slices/pool/pool.gd" id="1_fiqmc"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_floor_2x2.glb" id="2_m6uah"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_floor_2x1.glb" id="2_seam1"]
@@ -4691,6 +4693,12 @@ shadow_bias = 0.04
 shadow_normal_bias = 1.2
 shadow_blur = 1.2
 directional_shadow_max_distance = 45.0
+
+[node name="StainedGlass" type="Node3D" parent="Lighting" unique_id=100671739]
+script = ExtResource("1_glass")
+image = ExtResource("1_glasstex")
+window = NodePath("../../Walls/arch_bay_a_013")
+sun = NodePath("../Sun")
 
 [node name="HallProbe" type="ReflectionProbe" parent="Lighting" unique_id=473395457]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5, 0)

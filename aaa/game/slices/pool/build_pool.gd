@@ -540,6 +540,17 @@ func _build_lighting() -> void:
 	sun.directional_shadow_max_distance = 45.0
 	_add(lighting, sun)
 
+	# Stained glass in the sun-side window at x = -3: one image colours the glass, the bake's light through it and
+	# the patch the sun throws into the basin (addons/aaa_render/stained_glass.gd; image from `aaa glass --seed 3`).
+	var stained: Node3D = load("res://addons/aaa_render/stained_glass.gd").new()
+	stained.name = "StainedGlass"
+	_add(lighting, stained)
+	for bay in _root.get_node("Walls").get_children():
+		if (bay as Node3D).position.is_equal_approx(Vector3(-3, 0, HALF_Z + WALL_OFFSET)):
+			stained.set(&"window", stained.get_path_to(bay))
+	stained.set(&"sun", stained.get_path_to(sun))
+	stained.set(&"image", load("res://textures/glass/pool_stained_glass.png"))
+
 	var lightmap := LightmapGI.new()
 	lightmap.name = "LightmapGI"
 	lightmap.quality = LightmapGI.BAKE_QUALITY_MEDIUM

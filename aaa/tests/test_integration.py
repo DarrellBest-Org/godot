@@ -6,6 +6,7 @@ import filecmp
 import itertools
 import json
 import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -163,6 +164,61 @@ def test_the_mouse_turns_the_same_at_4k_in_a_smaller_window(settings: Settings) 
     print("degrees turned 720p, 4K:", small, large)
     assert abs(small) > 1.0
     assert abs(small - large) < 0.01
+
+
+@pytest.mark.godot
+def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the_basin(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        # The patch is placed a physics frame after the scene is ready: ask until it is there.
+        for _ in range(50):
+            glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
+            if "patch_position" in glass:
+                break
+            time.sleep(0.1)
+        # No sun, no patch (review on PR 28).
+        platform.runs.request(run_id, {"op": "set", "node": "Lighting/Sun", "property": "visible", "value": "false"})
+        sunless = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
+    finally:
+        platform.runs.stop(run_id)
+    print("stained glass:", glass, "without the sun:", sunless["patch_visible"])
+    assert glass["patch_visible"] and not sunless["patch_visible"]
+    assert glass["glass_surfaces"] > 0, "the x = -3 window's glass took the image"
+    x, _, z = glass["patch_position"]
+    # Through the x = -3 window along the late sun (toward +x, -z): the patch lands in the basin (|z| < 3).
+    assert -3.0 < z < 3.0 and -3.0 < x < 6.0
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_stained_glass_window_reads_as_coloured_glass(settings: Settings) -> None:
+    import numpy as np
+    from PIL import Image
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(640, 360))["run_id"]
+    try:
+        shot = platform.runs.request(
+            run_id,
+            {
+                "op": "capture_at",
+                "position": [-3, 1.7, 1.5],
+                "rotation_degrees": [12, 180, 0],
+                "fov": 70,
+                "path": "glass/window.png",
+            },
+        )
+    finally:
+        platform.runs.stop(run_id)
+    hsv = np.asarray(Image.open(shot["path"]).convert("HSV"), dtype=np.float64)
+    # The stained window fills the middle of this frame. Clear panes there take the room's warm haze (orange), so
+    # saturation alone cannot tell them apart; blue and green glass can: 6.7% of these pixels, 0% when clear
+    # (2026-12-21).
+    glass = hsv[40:260, 285:355]
+    cool = ((glass[..., 0] > 64) & (glass[..., 0] < 200) & (glass[..., 1] > 40)).mean()
+    print("cool glass share:", cool)
+    assert cool > 0.03
 
 
 @pytest.mark.godot
