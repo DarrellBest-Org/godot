@@ -1,0 +1,16 @@
+[gd_resource type="Resource" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://addons/aaa_audio/sound_set.gd" id="1"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/drip_01.wav" id="2"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/drip_02.wav" id="3"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/drip_03.wav" id="4"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/drip_04.wav" id="5"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/drip_05.wav" id="6"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/drip_06.wav" id="7"]
+
+[resource]
+script = ExtResource("1")
+takes = Array[AudioStream]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7")])
+volume_db = -14.0
+pitch_jitter = 0.12
+volume_jitter_db = 3.0

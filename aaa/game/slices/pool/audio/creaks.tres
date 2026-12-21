@@ -1,0 +1,14 @@
+[gd_resource type="Resource" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://addons/aaa_audio/sound_set.gd" id="1"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/creak_01.wav" id="2"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/creak_02.wav" id="3"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/creak_03.wav" id="4"]
+[ext_resource type="AudioStream" path="res://audio/oneshots/creak_04.wav" id="5"]
+
+[resource]
+script = ExtResource("1")
+takes = Array[AudioStream]([ExtResource("2"), ExtResource("3"), ExtResource("4"), ExtResource("5")])
+volume_db = -18.0
+pitch_jitter = 0.08
+volume_jitter_db = 3.0

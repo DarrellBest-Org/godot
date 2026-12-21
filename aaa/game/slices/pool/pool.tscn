@@ -182,6 +182,9 @@
 [ext_resource type="Texture2D" path="res://decals/crack_1.png" id="decals_5"]
 [ext_resource type="Texture2D" path="res://decals/crack_2.png" id="decals_6"]
 [ext_resource type="Texture2D" path="res://decals/crack_3.png" id="decals_7"]
+[ext_resource type="Script" path="res://addons/aaa_audio/one_shot_scatter.gd" id="183_oneshot"]
+[ext_resource type="Resource" path="res://slices/pool/audio/drips.tres" id="184_drips"]
+[ext_resource type="Resource" path="res://slices/pool/audio/creaks.tres" id="185_creaks"]
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_vhmb1"]
 _surfaces = [{
@@ -4951,6 +4954,23 @@ for_listener = false
 reverb_room_size = 0.0
 reverb_damping = 0.0
 reverb_wet = 0.0
+[node name="Drips" type="Node3D" parent="Audio" unique_id=692529214]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.7, 0)
+script = ExtResource("183_oneshot")
+size = Vector3(15, 0.2, 5)
+sounds = ExtResource("184_drips")
+interval_min = 3.0
+interval_max = 9.0
+rng_seed = 7
+
+[node name="Creaks" type="Node3D" parent="Audio" unique_id=116750478]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7, 0)
+script = ExtResource("183_oneshot")
+size = Vector3(24, 0.5, 12)
+sounds = ExtResource("185_creaks")
+interval_min = 12.0
+interval_max = 30.0
+rng_seed = 7
 
 [editable path="Basin/basin_floor_2x2_001"]
 [editable path="Basin/basin_floor_2x2_002"]

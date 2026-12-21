@@ -393,6 +393,11 @@ def test_footsteps_follow_real_movement_and_zones_follow_the_listener(settings: 
     assert max(gaps) <= 0.85 and sorted(gaps)[len(gaps) // 2] > 0.7
     repeats = [b for a, b in walking if a["surface"] == b["surface"] and a["take"] == b["take"]]
     assert not repeats  # never the same take twice in a row
+    # The pool's one-shot scatter: drips over the basin water (3-9 s apart), the roof creaking (12-30 s apart).
+    oneshots = [e for e in events if e["category"] == "audio_oneshot"]
+    drips = [e for e in oneshots if e["node"] == "Drips"]
+    assert len(drips) >= 3 and all(abs(e["position"][1] + 1.7) <= 0.1 for e in drips), drips  # at the water
+    assert all(e["position"][1] >= 6.75 for e in oneshots if e["node"] == "Creaks"), oneshots  # up in the roof
 
 
 @pytest.mark.godot

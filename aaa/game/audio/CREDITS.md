@@ -33,3 +33,9 @@ Every file here is CC0 1.0 (public domain). Cut, cleaned and level-matched in th
 | `footsteps/water_shallow_walk_06.ogg` | footsteps-movement-sfx | [Shoes in the Water](https://bigsoundbank.com/shoes-in-the-water-s0690.html) | Joseph SARDIN | CC0 1.0 |
 | `footsteps/water_shallow_walk_07.ogg` | footsteps-movement-sfx | [Shoes in the Water](https://bigsoundbank.com/shoes-in-the-water-s0690.html) | Joseph SARDIN | CC0 1.0 |
 | `footsteps/water_shallow_walk_08.ogg` | footsteps-movement-sfx | [Shoes in the Water](https://bigsoundbank.com/shoes-in-the-water-s0690.html) | Joseph SARDIN | CC0 1.0 |
+
+## Ours
+
+`oneshots/drip_01.wav` to `drip_06.wav` and `oneshots/creak_01.wav` to `creak_04.wav` are synthesised by
+`sources/make_oneshots.py` (a bubble's rising resonance for a drip; stick-slip pulses through body resonances for a
+creak), seed 1. Made for this project; no recording is used.
