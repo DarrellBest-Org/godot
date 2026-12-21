@@ -125,6 +125,9 @@ func _viewport(subject: Node3D) -> SubViewport:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50.0, 40.0, 0.0)
 	sun.light_energy = 1.2
+	# Shadows on: the model shadows itself, and the impostor must too, from the surface its frames show; lit on a
+	# flat quad it was shadowed in straight-edged wedges where its camera and shadow quads cross (PR 15 review).
+	sun.shadow_enabled = true
 	viewport.add_child(sun)
 	viewport.add_child(subject)
 	var camera := Camera3D.new()

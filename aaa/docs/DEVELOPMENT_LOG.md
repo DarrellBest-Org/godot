@@ -473,3 +473,13 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
 - `docs/images/lens-exaggerated.jpg`: views 4 and 7, lens off, the pool setting, and exaggerated (streak 2.0 at
   threshold 2, aberration 0.01, grain 0.15). Mean absolute change against off: pool setting 2.69 and 1.71 levels,
   exaggerated 12.29 and 6.58. RTX 3080, MEDIUM preset.
+## 2026-12-21: impostors lit at their surface, not on the flat quad (found checking PR 15 from outside)
+
+- Seen (verified): the pool's jacaranda impostors, viewed from outside the north wall, had hard-edged dark wedges
+  across their canopies that the real meshes do not. The shader lit and depth-tested each pixel on the quad
+  through the model's centre: the quad facing the camera and the shadow pass's quad facing the sun cross, and the
+  half of one behind the other was shadowed.
+- Fix: each frame's ray march already finds where the view ray meets the stored depth; the blended hit point is
+  now `LIGHT_VERTEX` and `DEPTH` (in the shadow pass too). No early depth test for impostors (they write DEPTH).
+- Test: the compare views now have the sun's shadows on. Old shader: colour difference up to 0.066 (fails the
+  0.06 limit); new: IoU 0.960-0.983, colour 0.010-0.037. RTX 3080. Also `scipy` declared (review on PR 14).
