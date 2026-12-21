@@ -70,3 +70,8 @@
   editor, and `PackedScene.pack()` drops changes on nodes inside instanced scenes. The clay variant looked clay in
   the game and was mostly real materials in the bake; a 4-stop "engine" gap was that. Load the saved file headless
   and list its materials before blaming the lightmapper.
+- **Check a sky's orientation with a sky-only scene, not by eye in the level.** Four cameras at 0/90/180/270
+  degrees and no geometry show where the photo's sun is in each engine; the pool's was 164 degrees off its light
+  for days, hidden by grimy glass. Read the engine's own lookup (`sky.glsl` panorama_coords) before writing one.
+- **Throw away the editor's re-save of a scene after a bake** unless you need it: it added uids, reordered and
+  dropped ext_resource lines in pool.tscn. Keep the hand edit and the new lightmap files.

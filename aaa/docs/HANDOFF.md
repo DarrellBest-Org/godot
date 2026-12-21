@@ -23,7 +23,10 @@ All eight steps have working code and tests; what remains needs other hardware o
 
 0. (2026-12-21, `claude/reference-clay-bake`) `aaa reference` gaps before this branch were tool bugs (no baked
    light, then real materials in the clay bake). Fixed: every pool view is within 1 stop of Cycles except view_3's
-   window glass (DEVELOPMENT_LOG table; view_6's framing is 2 px off). Next on light: the glass; then backlog item 1 or 6.
+   window glass (DEVELOPMENT_LOG table; view_6's framing is 2 px off). Then glass made clear in clay mode
+   (`claude/reference-clear-glass`) and the pool's sky turned to face its Sun (`claude/pool-sky-yaw`, 164 degrees
+   off, MEDIUM rebaked, baselines re-approved): all regions within 1 stop but view_2's basin seam. Engine items
+   wait for Darrell's call on PR 19.
 
 1. On Thor (one Godot at a time): `pytest -q tests`, perf route at 1440p high, and the MEDIUM bake if still owed
    (see 3 above); record the numbers in DEVELOPMENT_LOG with the GPU name. Done on the RTX 3080 (Windows) on

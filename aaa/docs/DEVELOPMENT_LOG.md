@@ -505,3 +505,40 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
 - All views (RTX 3080, MEDIUM clay bake): view_3 worst +1.14 -> +0.68, mean 0.33 -> 0.28. But the clear glass
   exposed the view through the windows: view_5 worst -0.75 -> -1.54 and view_7 +0.73 -> -2.17, the outside
   reading 1.5-2.2 stops darker in the game. Cause found next entry (the game's sky faces the wrong way).
+
+## 2026-12-21: the pool's sky faced the wrong way (photo sun behind the player)
+
+- Found with a sky-only scene (no geometry; the pool's sky, sun and four cameras at 0/90/180/270 degrees) through
+  `aaa reference`: the sun in the photo showed up looking -Z in the game and +Z in Cycles, where the Sun light
+  comes from. Picture: `docs/images/pool-sky-check.jpg` (game left, Cycles right; the trees match pairing game
+  0 with Cycles 180).
+- Cause (verified in the engine source): Godot reads a panorama at u = atan2(x, -z) / TAU of the direction turned
+  by the inverse sky orientation (`sky.glsl` panorama_coords, `sky.cpp` inverts the orientation). `_sky_yaw`
+  assumed (u - 0.5) * TAU and the opposite sign: the sky sat 164 degrees off. Fix:
+  `yaw = SKY_SUN_U * TAU - atan2(to_sun.x, -to_sun.z)`; `pool.tscn` sky_rotation -3.2787 -> 6.4203.
+  Checked by rendering the game's look_180 and finding the photo sun: candidate +0.137 rad puts it at pixel
+  450,105 against 450,107 expected from the Sun light; the old value and the offset-only fix are ~100 px off.
+- Test: `tests/test_pool_sky.py` (offline: the committed scene's sky_rotation and Sun basis with the engine's
+  convention) fails on the old scene (-164.29 degrees) and passes (0.00).
+- The pool's MEDIUM lightmap is rebaked with the turned sky (25 s, RTX 3080; pool.exr 11.84 -> 11.85 MB). The
+  editor's re-save of pool.tscn (uids added, lines reordered, some ext_resources dropped) was thrown away; only the
+  sky_rotation line changed. GPU baselines re-approved after looking at all seven against the old ones
+  (`docs/images/pool-sky-fix-before-after.jpg`, SSIM to the old 0.62-0.92): the sun-side windows are brighter,
+  view_7's window behind the shafts now burns out (the photo's sun is behind it now), view_6's tiles are lit more
+  evenly, view_1's door view is darker.
+- `aaa reference`, all views, clay bake, clear see-through (stops, game/Cycles at equal exposure):
+
+  | view | mean gap | equal exposure | worst region |
+  |---|---|---|---|
+  | view_1_entrance | 0.28 | -0.60 | +0.55 (framing "not aligned": scale 1.01, shift 0) |
+  | view_2_sunlight | 0.44 | -0.02 | +1.61 (basin wall by a deck seam, below) |
+  | view_3_shadows | 0.28 | -0.15 | +0.43 |
+  | view_4_wet_tile | 0.27 | -0.14 | -0.67 |
+  | view_5_reflections | 0.29 | -0.09 | +0.44 (was -1.54 with clear glass, old sky) |
+  | view_6_materials | 0.17 | -0.03 | +0.82 (framing 2 px off) |
+  | view_7_backlit | 0.35 | -0.11 | +0.84 (was -2.17) |
+
+- Seen, not fixed: in view_2 a slit between the deck and the basin wall shows the grass outside in both
+  renders, and the basin wall beside it is +1.61 stops in the game: most likely the lightmap leaking through the
+  slit (texels are coarser than Cycles' pixels). A geometry seam: BACKLOG.
+- Not redone here: the auto exposure key (PR 17, -5.3) was calibrated under the old sky.
