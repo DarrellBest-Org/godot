@@ -241,6 +241,10 @@ class Platform:
     ) -> dict[str, Any]:
         """Path-traces a view of a scene in clay (Blender Cycles), renders the game's clay frame of the same view
         and measures where the game's lighting differs, region by region in stops (reference.py)."""
+        if bake == "none":
+            bake = None
+        if bake is not None and bake != "scene" and bake not in BAKE_QUALITIES:
+            raise AaaError("bad_quality", f"bake must be none, scene or one of {', '.join(BAKE_QUALITIES)}.")
         self.settings.inside_project(scene)
         destination = (
             self._path(out, write=True)
@@ -248,8 +252,6 @@ class Platform:
             else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
-        if bake is not None and bake != "scene" and bake not in BAKE_QUALITIES:
-            raise AaaError("bad_quality", f"bake must be none, scene or one of {', '.join(BAKE_QUALITIES)}.")
         return runner.run(scene, view, destination, size=size, samples=samples, grid=grid, bake=bake)
 
     # --- approved baselines ---------------------------------------------------------------------------------

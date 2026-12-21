@@ -6,7 +6,8 @@ extends SceneTree
 ##
 ## keep-lightmap leaves the source's lightmap on the variant (baked with the real albedos: quick, but the bounce light
 ## is not clay's); without it the variant must be baked before it is rendered, or it has no baked light at all.
-## Prints "BUILD CLAY <json>" with the variant's res:// path (<name>_clay.tscn; games gitignore *_clay.*).
+## Prints "BUILD CLAY <json>" with the variant's res:// path (<name>_clay.tscn; games gitignore *_clay.*) and how
+## many LightmapGI nodes it has (none: there is nothing to bake).
 ##
 ## The variant is standalone, not inherited from the source scene: an editor lightmap bake of an inherited scene
 ## wrote the source's own lightmap files. Its LightmapGI starts empty, so a bake writes <name>_clay.lmbake, and the
@@ -40,8 +41,9 @@ func _run() -> void:
 	await process_frame  # the override applies a frame after it is ready
 	await process_frame
 	instance.scene_file_path = ""
+	var lightmaps := instance.find_children("*", "LightmapGI", true, false)
 	if not args.has("keep-lightmap"):
-		for lightmap: LightmapGI in instance.find_children("*", "LightmapGI", true, false):
+		for lightmap: LightmapGI in lightmaps:
 			lightmap.light_data = null
 	var packed := PackedScene.new()
 	var target := source.get_basename() + "_clay.tscn"
@@ -49,5 +51,6 @@ func _run() -> void:
 	if error == OK:
 		error = ResourceSaver.save(packed, target)
 	instance.free()
-	print("BUILD CLAY " + JSON.stringify({"ok": error == OK, "scene": target, "error": error}))
+	print("BUILD CLAY " + JSON.stringify({"ok": error == OK, "scene": target, "error": error,
+			"lightmaps": lightmaps.size()}))
 	quit(0 if error == OK else 1)

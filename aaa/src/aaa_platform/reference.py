@@ -341,6 +341,8 @@ class LightingReference:
         if not clay.get("ok"):
             raise AaaError("clay_failed", f"Saving the clay variant of {scene} failed.", errors=built["errors"])
         clay_file = self.project / clay["scene"].removeprefix("res://")
+        if not clay.get("lightmaps", 0):
+            bake = None  # No LightmapGI: nothing to bake, and nothing baked to keep.
         baked: dict[str, Any] = {}
         try:
             if bake:
@@ -349,9 +351,10 @@ class LightingReference:
                 shots=True, route=None, perf_seconds=0, smoke_seconds=0, scene=clay["scene"], resolution=size
             )
         finally:
-            # The variant and its bake (<name>_clay.exr, .lmbake and their .import files).
-            for leftover in clay_file.parent.glob(clay_file.stem + ".*"):
-                leftover.unlink(missing_ok=True)
+            # The variant and its bake: named one by one, so nothing else in the folder can go with them.
+            stem = clay_file.stem
+            for name in (clay_file.name, f"{stem}.exr", f"{stem}.exr.import", f"{stem}.lmbake"):
+                (clay_file.parent / name).unlink(missing_ok=True)
         game_png = Path(run["artifacts"]) / "shots" / f"{view}.png"
         renderer = run.get("run", {}).get("renderer", "unknown renderer")
         lightmap = (

@@ -197,9 +197,7 @@ async def render_lighting_reference(
     LightmapGI's settings, or low, medium, high, ultra), so its bounce light is clay's; none uses the scene's own
     real-albedo lightmap instead (quicker, not like for like)."""
     return await _call(
-        lambda: platform().reference(
-            scene, view, (width, height), samples, out, (rows, cols), None if bake == "none" else bake
-        ),
+        lambda: platform().reference(scene, view, (width, height), samples, out, (rows, cols), bake),
         _project_lock,
     )
 

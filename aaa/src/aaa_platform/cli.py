@@ -251,7 +251,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.samples,
             args.out,
             tuple(args.grid),
-            None if args.bake == "none" else args.bake,
+            args.bake,
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
