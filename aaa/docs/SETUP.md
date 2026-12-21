@@ -11,6 +11,7 @@ milestone: it runs on **stock Godot 4.7.2**.
 | Blender | 5.2 LTS | A desktop install, or the `bpy` 5.2.6 module from PyPI in its own venv |
 | Python | 3.11 or newer | For the `aaa` CLI and MCP server |
 | MCP Python SDK | `mcp>=2.4,<3` | v2 API (`MCPServer`) |
+| Git LFS | 3.x | The pool's lightmap (`pool.exr`, `pool.lmbake`) is in LFS: run `git lfs install` once before cloning, or `git lfs pull` after. Without it the pool loads with no baked light. |
 
 ## Install (Linux)
 

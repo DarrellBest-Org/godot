@@ -6,6 +6,9 @@ here until issues are enabled (then each open line becomes an issue and this fil
 Goal (owner, 2026-12-19): a game-agnostic Godot platform that produces truly AAA content and is driven entirely
 by agents. City of No Angels (CONA) is the first game on it; everything built here must help any later game.
 
+Goal (owner, 2026-12-21): every feature in the AAA feature catalog (`AGENTS.md`) reaches 100, the agent tooling
+included. Who holds which work is in `BOARD.md` only; the old `[claimed: ...]` markers here are retired.
+
 Status: **done** (built and exercised by a test), **partial**, **open**, **blocked** (with the cause).
 Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R research.
 
@@ -29,21 +32,21 @@ Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R
 AGENTS.md puts Windows off limits unless the owner says otherwise: these run on a contributor's Windows PC and
 need the owner's yes before they merge.
 
-- **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Platform runs on Windows (branch
+- **done** (merged as PR 7, 2026-12-21) Platform runs on Windows (branch
   `claude/windows-support`): test windows kept off the desktop (`AAA_OFFSCREEN=1`), UTF-8 for every text file and
   pipe, an asset include like `/etc/passwd` no longer lands on the drive root, a warning when a window was shrunk to
   fit the screen, an import that Godot crashes at the end of or hangs in is run again, Windows twins of Linux-only
   tests.
-- **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Bake race (branch
-  `claude/bake-import-race`): a fast bake ended while the editor was still reimporting textures it had just seen
-  used in 3D, could not import its own lightmap ("reimport_files() recursively") and failed or printed BAKE OK
-  with the old lightmap still imported. The bake now waits for an idle filesystem, reimports its lightmap and
-  checks the imported md5.
-- **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Fresh clones imported the Poly Haven
-  textures as 2D (no mipmaps, no VRAM compression) until an editor opened a scene, so a game run from a clone
-  looked different from the author's (branch `claude/polyhaven-imports`): their `.import` files are now in git.
-- **done, needs review** [claimed: claude (walkingcorpses), 2026-12-20] Pool MEDIUM lightmap and the first GPU
-  baselines (RTX 3080, medium, 1280x720) (branch `claude/pool-medium-bake`).
+- **in review** (PR 8, walkingcorpses; see `BOARD.md`) Bake race: a fast GPU bake ended while
+  the editor was still reimporting textures, could not import its own lightmap ("reimport_files() recursively") and
+  still printed BAKE OK. A fix (wait for an idle filesystem, reimport, check the imported md5) and a MEDIUM bake
+  (13.5 s on the RTX 3080) exist on the contributor's machine; they touch `aaa_bake/plugin.gd` and the pool, which
+  PR 4 changed, so they come as their own PR, rebuilt on top of it.
+- **in review** (PR 9, walkingcorpses; see `BOARD.md`) Fresh clones imported the Poly Haven textures as 2D (no
+  mipmaps, no VRAM compression) until an editor opened a scene, so a game run from a clone looked different from
+  the author's: their `.import` files are now in git.
+- **in review** (PR 10, walkingcorpses; see `BOARD.md`) Pool MEDIUM lightmap and the first GPU baselines (RTX
+  3080, medium, 1280x720). `pool.exr` and `pool.lmbake` are in Git LFS from here on (Angel's condition, 2026-12-21).
 - **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits
   with `pool.tscn` open (observed with and without a bake; no GDScript backtrace, no tool script in the project uses
   an absolute path). Harmless so far; not triaged.

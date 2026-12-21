@@ -69,7 +69,7 @@ func _to_sun() -> Vector3:
 func _sky_yaw() -> float:
 	var to_sun := _to_sun()
 	var wanted := atan2(to_sun.x, -to_sun.z)
-	return SKY_SUN_U * TAU - wanted
+	return fposmod(SKY_SUN_U * TAU - wanted, TAU)  # one turn at most (was 6.42 rad, the same as 0.137)
 
 
 # --- geometry ------------------------------------------------------------------------------------------
