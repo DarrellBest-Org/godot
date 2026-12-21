@@ -10,7 +10,7 @@ extends SceneTree
 
 const CHECKED := ["tscn", "scn", "tres", "res", "gd", "gdshader", "material"]
 ## Files whose dependencies count as uses: the checked ones, plus a lightmap's data (it holds the baked texture).
-const USERS := CHECKED + ["lmbake"]
+const USERS := ["tscn", "scn", "tres", "res", "gd", "gdshader", "material", "lmbake"]
 
 
 func _initialize() -> void:
