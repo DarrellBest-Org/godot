@@ -263,7 +263,7 @@ class Platform:
             smooth = np.convolve(columns, np.ones(GHOST_PERIOD) / GHOST_PERIOD, mode="same")
             # Noise floor: two settled frames 16 frames apart (the same jitter phase); a trail must clear it too.
             floor_columns = np.abs(settled - floor_frame)[rows].mean(axis=0)
-            floor = float(np.convolve(floor_columns, np.ones(GHOST_PERIOD) / GHOST_PERIOD, mode="same").max())
+            floor = float(np.max(np.convolve(floor_columns, np.ones(GHOST_PERIOD) / GHOST_PERIOD, mode="same")))
             edge = min(int(np.floor(run["bar_left"])) - 1, len(smooth))  # the first column behind the bar
             # Only the bar's own path can hold its trail: from where it started to its trailing edge.
             path_start = max(0, int(np.floor(run["start_px"])))
