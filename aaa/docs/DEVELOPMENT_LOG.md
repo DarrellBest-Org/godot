@@ -492,3 +492,16 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   -0.67); together they land at -0.01. Observed, not chased: the sky alone reads brighter than Cycles and the sun
   alone darker; both together match within 0.13 in every band.
 - Picture: `docs/images/reference-clay-bake.jpg` (before, the half fix, the fix).
+
+## 2026-12-21: see-through materials are clear in the clay frame, as in Cycles
+
+- The Cycles reference draws see-through materials (glass, water) fully clear (a Transparent BSDF); the clay frame
+  kept the game's own. The pool's glass shader is grimy (alpha up to 0.6+, a grime albedo the sun lights), so
+  view_3's windows read +1.14 stops and the grime also shaded the clay bake. Now the clay override gives them a
+  fully clear material (alpha 0), which the bake lets through too. Whether the dirty glass looks right is for
+  `aaa compare --mode look` against photos, not the clay reference.
+- Test: the clay audit counts "clear"; `test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too` now
+  requires every see-through surface clear (old: 25 see-through, 0 clear; new: 25 clear).
+- All views (RTX 3080, MEDIUM clay bake): view_3 worst +1.14 -> +0.68, mean 0.33 -> 0.28. But the clear glass
+  exposed the view through the windows: view_5 worst -0.75 -> -1.54 and view_7 +0.73 -> -2.17, the outside
+  reading 1.5-2.2 stops darker in the game. Cause found next entry (the game's sky faces the wrong way).

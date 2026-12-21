@@ -266,7 +266,11 @@ def test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too(settings: Se
     result = tagged(lines, "AUDIT")
     print("clay audit:", result)
     assert result["other"] == {}
+    # Cycles draws see-through materials fully clear (reference_render.py), so the clay frame and its bake must too:
+    # the pool's grimy glass read +1.1 stops over the windows and partly shaded the bake (2026-12-21).
+    assert result["see_through"] == 0 and result["clear"] > 0
     assert result["total"] == result["source_total"], "surfaces lost in the save"
+    assert result["clay"] + result["clear"] == result["total"]
     assert result["clay"] >= 0.9 * result["total"], "nearly everything must be clay (see-through is the exception)"
     assert result["runtime_meshes"] == result["source_runtime_meshes"], "meshes built twice or lost when run"
 

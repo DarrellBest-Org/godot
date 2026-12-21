@@ -283,7 +283,8 @@ the game's lighting against ground truth:
 2. `blender_scripts/reference_render.py` path-traces the view in Cycles (AgX) with every surface 0.5 grey clay,
    see-through materials clear, the sun at Godot's irradiance (energy x pi) and the HDRI turned so its
    brightest spot sits on the sun (as the pool turns its sky).
-3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`,
+3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`:
+   every surface clay, see-through ones (glass, water) fully clear as Cycles draws them,
    its LightmapGI emptied), `aaa bake` bakes the variant's own clay lightmap (`--bake`: `scene` = its LightmapGI's
    settings, the default, or low/medium/high/ultra), and a shots-only playtest renders it; the variant and its
    four bake files (`<name>_clay.exr`, `.exr.import`, `.lmbake`, by name) are deleted afterwards, also when the

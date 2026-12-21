@@ -1,9 +1,9 @@
 ## Test helper: checks a saved clay variant the way the editor's lightmap bake and a game run see it.
 ##     godot --headless --path <project> --script clay_audit.gd -- res://<scene>_clay.tscn res://<scene>.tscn
 ## Prints "AUDIT <json>":
-##   static:  the variant's GI surfaces loaded without running anything (as the bake reads them): clay, see-through
-##            and "other" (a real material: by file), and the source's surface total for comparison (a node lost
-##            by the save shows as a smaller total);
+##   static:  the variant's GI surfaces loaded without running anything (as the bake reads them): clay, clear
+##            (see-through made fully clear), see-through left as it is, and "other" (a real material: by file),
+##            and the source's surface total for comparison (a node lost by the save shows as a smaller total);
 ##   runtime: MeshInstance3D count after both scenes have run _ready for a few frames (a node saved into the
 ##            variant and built again by its script shows as a larger count).
 ## Independent of clay_scene.gd except for the see-through rule (AaaClayOverride.is_see_through).
@@ -37,7 +37,7 @@ func _load(path: String) -> PackedScene:
 ## Every surface of every GI-enabled geometry node, sorted into clay, see-through and other.
 func _surfaces(scene: Node) -> Dictionary:
 	var clay_color := Color(0.5, 0.5, 0.5).linear_to_srgb()
-	var counts := {"clay": 0, "see_through": 0, "total": 0, "other": {}}
+	var counts := {"clay": 0, "clear": 0, "see_through": 0, "total": 0, "other": {}}
 	for geometry: GeometryInstance3D in scene.find_children("*", "GeometryInstance3D", true, false):
 		if geometry.gi_mode == GeometryInstance3D.GI_MODE_DISABLED or geometry is MultiMeshInstance3D:
 			continue  # not in the bake (the reference leaves scatter out too)
@@ -53,6 +53,8 @@ func _surfaces(scene: Node) -> Dictionary:
 			var standard := material as StandardMaterial3D
 			if standard != null and standard.albedo_texture == null and standard.albedo_color.is_equal_approx(clay_color):
 				counts["clay"] += 1
+			elif standard != null and standard.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and standard.albedo_color.a == 0.0:
+				counts["clear"] += 1  # fully clear, as Cycles draws see-through materials
 			elif AaaClayOverride.is_see_through(material):
 				counts["see_through"] += 1
 			else:
