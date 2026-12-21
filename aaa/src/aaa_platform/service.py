@@ -204,6 +204,18 @@ class Platform:
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
 
+    def stain(
+        self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 768), streaks: float = 0.5
+    ) -> dict[str, Any]:
+        """A water stain from a leak as an RGBA decal texture (see decals.stain)."""
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"stain_{seed}.png"
+        return decals.stain(seed, destination, size=size, streaks=streaks)
+
+    def crack(self, seed: int = 0, out: str | None = None, size: int = 512, branches: int = 3) -> dict[str, Any]:
+        """A plaster or concrete crack as an RGBA decal texture (see decals.crack)."""
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"crack_{seed}.png"
+        return decals.crack(seed, destination, size=size, branches=branches)
+
     def loudness(
         self,
         path: str,
