@@ -13,7 +13,9 @@ const SIZE := Vector2i(640, 360)
 const PIXELS_PER_METRE := 40.0  # an orthographic view 9 m high in 360 pixels
 const BAR := Vector2(0.1, 4.0)  # metres: 4 pixels wide, 160 high
 const FRAMES := 40
-const SETTLE := 60
+## Still frames before settled.png: a multiple of Godot's 16 TAA jitter phases, so the settled frame has the moving
+## frame's jitter offset; floor.png comes 16 frames later again (same phase) and gives the noise floor.
+const SETTLE := 64
 
 
 func _initialize() -> void:
@@ -37,7 +39,7 @@ func _run() -> void:
 	var results := {}
 	for mode in args[2].split(","):
 		if not _set_mode(viewport, mode):
-			push_error("ghost_trail: unknown mode %s (off, taa, fxaa, smaa)" % mode)
+			push_error("ghost_trail: unknown mode %s (off, taa, fxaa, smaa; taa needs Forward+)" % mode)
 			quit(1)
 			return
 		var folder := args[0].path_join(mode)
@@ -52,8 +54,12 @@ func _run() -> void:
 		for i in SETTLE:
 			await RenderingServer.frame_post_draw
 		viewport.get_texture().get_image().save_png(folder.path_join("settled.png"))
+		for i in 16:
+			await RenderingServer.frame_post_draw
+		viewport.get_texture().get_image().save_png(folder.path_join("floor.png"))
 		var centre := float(SIZE.x) / 2.0 + bar.position.x * PIXELS_PER_METRE
 		results[mode] = {"moving": folder.path_join("moving.png"), "settled": folder.path_join("settled.png"),
+				"floor": folder.path_join("floor.png"), "start_px": float(SIZE.x) / 2.0 + start * PIXELS_PER_METRE,
 				"bar_left": centre - BAR.x * PIXELS_PER_METRE / 2.0, "bar_right": centre + BAR.x * PIXELS_PER_METRE / 2.0,
 				"bar_top": float(SIZE.y) / 2.0 - BAR.y * PIXELS_PER_METRE / 2.0,
 				"bar_bottom": float(SIZE.y) / 2.0 + BAR.y * PIXELS_PER_METRE / 2.0}
@@ -62,6 +68,8 @@ func _run() -> void:
 
 
 func _set_mode(viewport: SubViewport, mode: String) -> bool:
+	if mode == "taa" and RenderingServer.get_current_rendering_method() != "forward_plus":
+		return false  # Godot's TAA is Forward+ only: elsewhere it is silently off and would read as no trail
 	viewport.use_taa = mode == "taa"
 	match mode:
 		"off", "taa":

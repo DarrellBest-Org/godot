@@ -238,8 +238,12 @@ class Platform:
         period, above 0.02), gaps included.
         ``alpha`` makes the bar transparent (Godot draws no motion vectors for it)."""
         modes = modes or ["off", "taa", "fxaa", "smaa"]
-        if not modes or any(mode not in ("off", "taa", "fxaa", "smaa") for mode in modes):
-            raise AaaError("bad_request", "modes are off, taa, fxaa and smaa.")
+        if (
+            not modes
+            or any(mode not in ("off", "taa", "fxaa", "smaa") for mode in modes)
+            or len(set(modes)) < len(modes)
+        ):
+            raise AaaError("bad_request", "modes are off, taa, fxaa and smaa, each once.")
         if not math.isfinite(speed) or not 0 < speed <= 16:
             raise AaaError("bad_request", "speed is 0 to 16 pixels a frame.")
         folder = self._path(out, write=True) if out else self.settings.artifacts / "ghost_trail"
@@ -254,18 +258,25 @@ class Platform:
             moving = image_compare.luminance(image_compare.load(Path(run["moving"])))
             settled = image_compare.luminance(image_compare.load(Path(run["settled"])))
             rows = slice(int(run["bar_top"]) + 4, int(run["bar_bottom"]) - 4)
+            floor_frame = image_compare.luminance(image_compare.load(Path(run["floor"])))
             columns = np.abs(moving - settled)[rows].mean(axis=0)
             smooth = np.convolve(columns, np.ones(GHOST_PERIOD) / GHOST_PERIOD, mode="same")
+            # Noise floor: two settled frames 16 frames apart (the same jitter phase); a trail must clear it too.
+            floor_columns = np.abs(settled - floor_frame)[rows].mean(axis=0)
+            floor = float(np.convolve(floor_columns, np.ones(GHOST_PERIOD) / GHOST_PERIOD, mode="same").max())
             edge = min(int(np.floor(run["bar_left"])) - 1, len(smooth))  # the first column behind the bar
-            # The farthest smeared column behind the bar: fast motion leaves a clean gap right behind it (the history
-            # there was rejected) with the smear further back, so the trail is not only the run touching the bar.
-            smeared = np.flatnonzero(smooth[:edge] > GHOST_LEVEL)
+            # Only the bar's own path can hold its trail: from where it started to its trailing edge.
+            path_start = max(0, int(np.floor(run["start_px"])))
+            # The farthest smeared column on that path: fast motion leaves a clean gap right behind the bar (the
+            # history there was rejected) with the smear further back, so the trail is not only the run touching it.
+            smeared = path_start + np.flatnonzero(smooth[path_start:edge] > GHOST_LEVEL + floor)
             start = int(smeared[0]) if len(smeared) else edge
             behind = columns[start:edge] if start < edge else np.zeros(1)
             report["modes"][mode] = {
                 "trail_px": edge - start,
                 "trail_frames": round((edge - start) / speed, 1),  # how many frames of motion the trail spans
                 "trail_mean_difference": round(float(behind.mean()), 4),
+                "noise_floor": round(floor, 4),
                 "moving": run["moving"],
                 "settled": run["settled"],
             }
