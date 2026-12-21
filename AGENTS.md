@@ -11,6 +11,10 @@ steering. It is **game-agnostic**: any Godot project can use it by setting `AAA_
 autoload. City of No Angels (CONA, `DarrellBest-Org/city-of-no-angels`) is the first game on it, never a dependency.
 No CONA names, paths or rules in `aaa/src`, `aaa/game/addons` or the tests.
 
+**The goal (owner, 2026-12-21): every feature in the "AAA feature catalog" below reaches 100.** That means fully
+built, at the quality of the best engines, and proven fast on real hardware. Every piece of work names the catalog
+feature it raises and shows, with evidence, how far it moved the rating. Work that raises no feature waits.
+
 The bar (owner, 2026-12-20): the output must look **better than** the Afterlight reference frames from OpenAI's
 [Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra), not just match
 them. Visual quality comes before more tooling. Quality is measured, not eyeballed.
@@ -176,7 +180,7 @@ what is left.
 
 ## AAA feature catalog
 
-Every AAA feature we track, rated 0-100 (owner's ask, 2026-12-21). **0** means nobody has worked on it. **100**
+Every AAA feature we track, rated 0-100 (owner's ask, 2026-12-21). **The goal is 100 on every one.** **0** means nobody has worked on it. **100**
 means fully built, at the quality of the best engines (Unreal 5 or the best in-house engines), and proven fast on
 real hardware. The bar is AAA, not Godot: a feature can be the best Godot can do and still score 60.
 
