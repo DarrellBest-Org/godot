@@ -33,6 +33,7 @@ EXPECTED = {
     "make_stain_texture",
     "measure_impostor_swap",
     "measure_lod_pop",
+    "make_poster_texture",
     "make_crack_texture",
     "playtest",
     "compare_images",

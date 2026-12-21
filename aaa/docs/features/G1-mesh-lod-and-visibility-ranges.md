@@ -38,7 +38,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Automatic LOD at import, visibility ranges with fade.
-- **Ours:** `aaa lod-pop` (switches found by the triangles drawn, each scored against full detail). and the `no_lods` check in `aaa validate`.
+- **Ours:** `aaa lod-pop` (switches found by the triangles drawn, each scored against full detail) and the `no_lods` check in `aaa validate`.
 - **Gap to 100:** Pop on the dolly route through a whole level, crossfades, shadow LODs.
 
 ## How it gets built

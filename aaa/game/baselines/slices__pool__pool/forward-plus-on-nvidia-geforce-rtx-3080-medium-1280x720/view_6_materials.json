@@ -1,12 +1,12 @@
 {
   "view": "view_6_materials",
-  "run_id": "20261221-122259-playtest-298edf",
-  "revision": "2fd867ca110e",
+  "run_id": "20261221-162049-playtest-198acf",
+  "revision": "b6afd530a115",
   "engine": "4.7.2-stable (official)",
   "renderer": "forward_plus on NVIDIA GeForce RTX 3080",
   "gpu_api": "1.4.357",
-  "approved_utc": "2026-12-21T12:23:34Z",
-  "note": "master's merged look (lens, auto exposure, stained glass; the old baselines predate them and all 7 failed at 0.61-0.93 on master) plus the pool auto exposure key -5.55; author looked at views 1, 2, 6, 7; Darrell's sign-off owed",
+  "approved_utc": "2026-12-21T16:21:50Z",
+  "note": "R11 posters after review: gala poster's torn corner kept inside the margin",
   "camera": {
     "far": 200.0,
     "fov": 68.0,

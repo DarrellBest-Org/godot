@@ -221,6 +221,22 @@ async def make_stain_texture(
 
 
 @server.tool()
+async def make_poster_texture(
+    lines: list[str],
+    style: str = "paper",
+    seed: int = 0,
+    out: str | None = None,
+    width: int = 512,
+    height: int = 724,
+    age: float = 0.5,
+) -> dict[str, Any]:
+    """Draws an old notice as an RGBA PNG for a wall Decal: lines[0] is the title, the rest the body. style "paper"
+    (title band, sun fading, creases, damp tide mark, a torn corner) or "sign" (enamelled steel, chips, rust runs);
+    age 0..1. Same seed, same picture. Default path: artifacts/decals/poster_<seed>.png."""
+    return await _call(lambda: platform().poster(lines, style, seed, out, (width, height), age))
+
+
+@server.tool()
 async def make_crack_texture(
     seed: int = 0, out: str | None = None, size: int = 512, branches: int = 3
 ) -> dict[str, Any]:
@@ -322,18 +338,20 @@ async def playtest(
 @server.tool()
 async def baseline_check(
     run_id: str | None = None,
-    threshold: float = 0.97,
+    threshold: float | None = None,
+    metric: str = "ssim",
     quality: str = "medium",
     width: int = 1280,
     height: int = 720,
     scene: str | None = None,
 ) -> dict[str, Any]:
     """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
-    its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new. Look at the
-    side-by-sides with view_image before approving anything."""
+    its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new, judged on
+    metric (ssim, default threshold 0.97; dinov2, 0.99; flip or lpips, lower is better, threshold required). Look at
+    the side-by-sides with view_image before approving anything."""
     return await _call(
         lambda: platform().baseline_check(
-            run_id, threshold=threshold, quality=quality, resolution=(width, height), scene=scene
+            run_id, threshold=threshold, metric=metric, quality=quality, resolution=(width, height), scene=scene
         ),
         _project_lock,
     )

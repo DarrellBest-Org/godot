@@ -186,7 +186,7 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return switched
 		"frames":
 			var taken: Dictionary = await _harness.capture_frames(str(r.get("path", "frames")), str(r.get("view", "")),
-				int(r.get("count", 30)), float(r.get("step", 0.0)))
+				int(r.get("count", 30)), float(r.get("step", 0.0)), int(r.get("settle", 0)))
 			if taken.has("error"):
 				return {"error": _error("frames_failed", taken["error"])}
 			return taken

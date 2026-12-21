@@ -18,7 +18,6 @@ from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
-from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -30,6 +29,21 @@ from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
 SEAM_THRESHOLD = 0.98
 STABILITY_FRAMES = 30  # half a second at 60 fps: TAA history and grain cycles play out
+GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it takes the settled frame
+
+
+def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
+    """Luminance SSIM of each frame against the next (float32: a third of the work of RGB SSIM, and flicker shows
+    in brightness), and the last frame's luminance."""
+    from skimage.metrics import structural_similarity
+
+    previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+    pairs: list[float] = []
+    for path in paths[1:]:
+        current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
+        pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+        previous = current
+    return pairs, previous
 
 
 def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
@@ -364,6 +378,19 @@ class Platform:
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"stain_{seed}.png"
         return decals.stain(seed, destination, size=size, streaks=streaks)
 
+    def poster(
+        self,
+        lines: list[str],
+        style: str = "paper",
+        seed: int = 0,
+        out: str | None = None,
+        size: tuple[int, int] = (512, 724),
+        age: float = 0.5,
+    ) -> dict[str, Any]:
+        """An aged paper poster or enamel sign as an RGBA decal texture (see decals.poster)."""
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"poster_{seed}.png"
+        return decals.poster(lines, seed, destination, style=style, size=size, age=age)
+
     def crack(self, seed: int = 0, out: str | None = None, size: int = 512, branches: int = 3) -> dict[str, Any]:
         """A plaster or concrete crack as an RGBA decal texture (see decals.crack)."""
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"crack_{seed}.png"
@@ -437,7 +464,8 @@ class Platform:
         self,
         run_id: str | None = None,
         *,
-        threshold: float = BASELINE_THRESHOLD,
+        threshold: float | None = None,
+        metric: str = "ssim",
         quality: str = "medium",
         resolution: tuple[int, int] = DEFAULT_RESOLUTION,
         scene: str | None = None,
@@ -446,7 +474,7 @@ class Platform:
         if run_id is None:
             report = self.playtest(shots=True, route=None, quality=quality, resolution=resolution, scene=scene)
             run_id = str(report["run"]["run_id"])
-        return self.baselines.check(run_id, threshold)
+        return self.baselines.check(run_id, threshold, metric)
 
     def baseline_approve(self, run_id: str, views: list[str] | None = None, note: str = "") -> dict[str, Any]:
         return self.baselines.approve(run_id, views, note)
@@ -584,8 +612,9 @@ class Platform:
         check_stability_args(frames, dolly)
         name = Path(view).name if view else "camera"
         folder = f"stability/{name}_{'dolly' if dolly else 'still'}"
+        settle = GHOST_SETTLE_FRAMES if dolly else 0
         taken = self.runs.request(
-            run_id, {"op": "frames", "view": view, "count": frames, "step": dolly, "path": folder}
+            run_id, {"op": "frames", "view": view, "count": frames, "step": dolly, "path": folder, "settle": settle}
         )
         paths = [Path(p) for p in taken["frames"]]
         # Luminance in float32: a third of the work of RGB SSIM, and flicker shows in brightness.
@@ -599,6 +628,26 @@ class Platform:
         worst = int(np.argmin(pairs))
         pop = max(0.0, median - pairs[worst])
         out = paths[0].parent
+        ghost: dict[str, Any] = {"ghost": None}
+        if taken.get("settled_error"):
+            ghost["ghost_error"] = taken["settled_error"]
+        if taken.get("settled"):
+            # GHOST: the last moving frame against the same pose after the history settled. 0 = no lag; the floor
+            # is two consecutive settled frames (grain and jitter alone).
+            settled, settled_next = (
+                image_compare.luminance(image_compare.load(Path(p))).astype(np.float32) for p in taken["settled"]
+            )
+            lag = float(structural_similarity(previous, settled, data_range=1.0))  # type: ignore[no-untyped-call]
+            floor = float(structural_similarity(settled, settled_next, data_range=1.0))  # type: ignore[no-untyped-call]
+            ghost_compare = image_compare.compare(paths[-1], Path(taken["settled"][0]), out / "ghost")
+            ghost = {
+                "ghost": round(1.0 - lag, 5),
+                "ghost_floor": round(1.0 - floor, 5),
+                "ghost_mean_abs_error": round(float(np.abs(previous - settled).mean()), 5),
+                "ghost_settle_frames": settle,
+                "ghost_side_by_side": ghost_compare["side_by_side"],
+                "ghost_heatmap": ghost_compare["heatmap"],
+            }
         worst_compare = image_compare.compare(paths[worst], paths[worst + 1], out / "worst_pair")
         report = {
             "ok": True,
@@ -614,6 +663,7 @@ class Platform:
             # pair does not.
             "pair_ssim_p05": round(float(np.percentile(pairs, 5)), 5),
             "pair_ssim": [round(value, 5) for value in pairs],
+            **ghost,
             "worst_side_by_side": worst_compare["side_by_side"],
             "worst_heatmap": worst_compare["heatmap"],
             "folder": str(out),

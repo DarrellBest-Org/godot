@@ -23,6 +23,16 @@ from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 
 DEFAULT_THRESHOLD = 0.97
+# The score a check's verdict is made on: whether higher is better, and its default threshold (None: the caller
+# must give one, as no measured default exists yet). DINOv2's 0.99 sits between a real pool view one stop darker
+# (0.9966, a lighting change a reviewer may accept) and the same view with an object boxed out (0.9642): see
+# test_compare's ranking test. FLIP and LPIPS are differences, lower is better.
+VERDICT_METRICS: dict[str, tuple[bool, float | None]] = {
+    "ssim": (True, DEFAULT_THRESHOLD),
+    "dinov2": (True, 0.99),
+    "flip": (False, None),
+    "lpips": (False, None),
+}
 
 
 def profile(run: dict[str, Any]) -> str:
@@ -110,16 +120,24 @@ class BaselineStore:
             approved.append(view)
         return {"ok": True, "approved": approved, "folder": str(folder), "profile": profile(run["run"])}
 
-    def check(self, run_id: str, threshold: float = DEFAULT_THRESHOLD) -> dict[str, Any]:
+    def check(self, run_id: str, threshold: float | None = None, metric: str = "ssim") -> dict[str, Any]:
         """Compares a run's shots with the approved baselines of its scene and profile. Each view is pass,
-        fail, review (the frames may show different viewpoints) or new (nothing approved yet). The run passes
+        fail, review (the frames may show different viewpoints) or new (nothing approved yet), judged on
+        ``metric`` (ssim, dinov2, flip or lpips; see VERDICT_METRICS) against ``threshold``. The run passes
         only when every view passes. A review page lists every view with its side-by-side and heat map."""
+        if metric not in VERDICT_METRICS:
+            raise AaaError("bad_request", f"metric must be one of {', '.join(VERDICT_METRICS)}, not {metric!r}.")
+        higher_is_better, default = VERDICT_METRICS[metric]
+        threshold = default if threshold is None else threshold
+        if threshold is None:
+            raise AaaError("bad_request", f"{metric} has no default threshold yet: give one.")
         run = self.load_run(run_id)
         shots = self.shots(run)
         if not shots:
             raise AaaError("no_shots", "The run took no shots: run it with shots and a renderer.", run=run_id)
         folder = self.folder(run)
         out = Path(run["artifacts"]) / "baseline"
+        (out / "REVIEW.md").unlink(missing_ok=True)  # a check that stops part-way must not leave an old page as current
         views: list[dict[str, Any]] = []
         for view, shot in sorted(shots.items()):
             approved = folder / f"{view}.png"
@@ -131,7 +149,15 @@ class BaselineStore:
             changed = _environment_changes(folder / f"{view}.json", run["run"])
             # The views are fixed cameras with recorded poses, so the pose, not the edge check, says whether the
             # two frames show the same viewpoint: same pose, the score stands even if the picture changed a lot.
-            verdict = "review" if moved else ("pass" if report["ssim"] >= threshold else "fail")
+            score = report[metric]
+            if score is None and not moved:  # a moved camera goes to review whatever the score
+                raise AaaError(
+                    "missing_extra",
+                    f"{metric} is not available on this machine (install the `perceptual` extra, or check that its "
+                    "weights downloaded), so it cannot be the verdict.",
+                )
+            passed = score >= threshold if higher_is_better else score <= threshold
+            verdict = "review" if moved else ("pass" if passed else "fail")
             views.append(
                 {
                     "view": view,
@@ -158,12 +184,13 @@ class BaselineStore:
             status = "review"
         page = out / "REVIEW.md"
         out.mkdir(parents=True, exist_ok=True)
-        page.write_text(_review_page(run_id, profile(run["run"]), views, stale, threshold), encoding="utf-8")
+        page.write_text(_review_page(run_id, profile(run["run"]), views, stale, threshold, metric), encoding="utf-8")
         return {
             "ok": True,
             "status": status,
             "run_id": run_id,
             "profile": profile(run["run"]),
+            "metric": metric,
             "threshold": threshold,
             "views": views,
             "baselines_without_shot": stale,
@@ -224,12 +251,13 @@ def _camera_moved(approved_record: Path, shot_record: Path, tolerance: float = 1
 
 
 def _review_page(
-    run_id: str, profile_name: str, views: list[dict[str, Any]], stale: list[str], threshold: float
+    run_id: str, profile_name: str, views: list[dict[str, Any]], stale: list[str], threshold: float, metric: str
 ) -> str:
     lines = [
         f"# Baseline review: {run_id}",
         "",
-        f"Profile `{profile_name}`, SSIM threshold {threshold}. Look at each frame before approving it:",
+        f"Profile `{profile_name}`, verdict on {metric.upper()}, threshold {threshold}. "
+        "Look at each frame before approving it:",
         f"`aaa baseline approve {run_id} [--view NAME]`.",
         "",
     ]
