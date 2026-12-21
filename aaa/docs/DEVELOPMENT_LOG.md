@@ -1,5 +1,13 @@
 # Development log
 
+## 2026-12-21: AAA feature ratings, catalog and board
+- Rated 52 AAA features 0-100 against the 4.7.2 source on `aaa/4.7`, master, all fork PRs and CONA `main`:
+  overall 40 (rendering 39, post 52, geometry and systems 32, tools 47). Judgment, not benchmarks; the only
+  real-GPU numbers are walkingcorpses' RTX 3080 pool runs. `aaa/4.7` has no engine patch yet (verified: its log
+  ends at upstream's `4.7.2-stable` bump).
+- Put the full catalog in `AGENTS.md` and added `BOARD.md` with every open PR as a row and the claim-on-master
+  workflow (DECISIONS 2026-12-21).
+
 ## 2026-12-19 (second session)
 Picked up milestone 1 from the first session (stopped for a model switch). Cloud container, 4 CPUs, no GPU,
 llvmpipe Vulkan under xvfb.
