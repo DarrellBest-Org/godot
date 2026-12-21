@@ -28,6 +28,7 @@ review), 2 usage error or missing tool.
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
+| `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
@@ -75,7 +76,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
-| `make_leaf_texture`, `make_stain_texture`, `make_crack_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `make_leaf_texture`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -387,6 +388,16 @@ albedo: heavy-font letters tilted and sheared off the baseline, an outline, a fi
 drips, and patchy ageing (`--age`). A seed gives the same image on any machine with the same font
 (`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold, Arial Bold). The pool's six tags
 are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.
+
+`aaa poster "SWIMMING GALA" "SATURDAY 14 JUNE" --seed 5` (MCP `make_poster_texture`) draws an old notice into an
+RGBA PNG: the first line is the title, the rest the body, set in the fork's own Inter Bold
+(`thirdparty/fonts`, SIL OFL; outside the fork it falls back to `find_font`, so the picture then depends on the machine's font). `--style paper` prints a title band, a wave motif and
+the body at one size, then ages it: sun fading towards yellow, fold creases, a damp tide mark at the bottom, edge
+grime and a torn corner (alpha 0). `--style sign` is enamelled steel with a border: chips (dark steel rimmed with
+rust) and rust runs below them, rounded corners. `--age` 0..1 scales the ageing; same seed, same picture. The
+pool's four notices (`poster_*.png`) are placed by `build_pool.gd`'s POSTERS table, each with
+`decals/flat_normal.png` and a matte `paper_orm.png` or glossy `enamel_orm.png`, so the decal hides the tile grout
+and has its own roughness (albedo alone left the grout and the tile's gloss showing through).
 
 `aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: seeded
 Voronoi panes mirrored left to right, warm panes round a rose, lead lines and a border. Alpha is opacity (lead 255,

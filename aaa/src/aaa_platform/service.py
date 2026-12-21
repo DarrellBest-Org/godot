@@ -301,6 +301,19 @@ class Platform:
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"stain_{seed}.png"
         return decals.stain(seed, destination, size=size, streaks=streaks)
 
+    def poster(
+        self,
+        lines: list[str],
+        style: str = "paper",
+        seed: int = 0,
+        out: str | None = None,
+        size: tuple[int, int] = (512, 724),
+        age: float = 0.5,
+    ) -> dict[str, Any]:
+        """An aged paper poster or enamel sign as an RGBA decal texture (see decals.poster)."""
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"poster_{seed}.png"
+        return decals.poster(lines, seed, destination, style=style, size=size, age=age)
+
     def crack(self, seed: int = 0, out: str | None = None, size: int = 512, branches: int = 3) -> dict[str, Any]:
         """A plaster or concrete crack as an RGBA decal texture (see decals.crack)."""
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"crack_{seed}.png"
