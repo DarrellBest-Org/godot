@@ -40,7 +40,9 @@ def test_a_harness_that_cannot_load_fails_fast(tmp_path: Path, monkeypatch: pyte
     platform = Platform(Settings.load())
     platform.import_assets()
     harness = project / "addons" / "aaa_harness" / "harness.gd"
-    harness.write_text(harness.read_text() + "\nfunc broken(:\n")  # broken after the import: the game starts
+    harness.write_text(
+        harness.read_text(encoding="utf-8") + "\nfunc broken(:\n", encoding="utf-8"
+    )  # broken after the import: the game starts
     started = time.monotonic()
     with pytest.raises(AaaError) as error:
         platform.godot.playtest(route=None, smoke_seconds=1, headless=True, ready_timeout=30)

@@ -241,7 +241,7 @@ def fit(
         "side_by_side": str(side_by_side),
         "history": search.history,
     }
-    (out / "fit.json").write_text(json.dumps(report, indent=2))
+    (out / "fit.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
 

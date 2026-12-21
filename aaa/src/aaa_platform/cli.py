@@ -67,7 +67,7 @@ def _resolution(text: str) -> tuple[int, int]:
 
 def _json_file(text: str) -> Any:
     try:
-        return json.loads(Path(text).read_text())
+        return json.loads(Path(text).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise AaaError("bad_json", f"Cannot read JSON from {text}: {error}.") from None
 

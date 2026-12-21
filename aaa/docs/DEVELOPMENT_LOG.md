@@ -279,6 +279,71 @@ fix (byte-compared). 46 tests pass on a fresh clone with no `.godot/` (9.5 min).
   The overlay showed the framing already matched; only the labels and numbers were missing. Regenerated for
   view_2 from the earlier run: mean gap 1.09 stops, game 0.8 stops brighter at its own exposure.
 
+## 2026-12-20: Windows support (contributor PC: Windows 11, RTX 3080, Godot 4.7.2, Blender 5.2.6)
+
+First run of the platform on Windows and on a real GPU. Branch `claude/windows-support`. Marked **verified** (measured
+or tested here), **observed** (seen once, not tested) or **guessed**.
+
+- Full suite on the contributor's checkout before the fixes: 147 passed, 4 failed, 4 skipped in 10 min 40 s. The 4
+  failures and what they were (verified):
+  - `test_an_include_that_leaves_the_folder_is_refused[/etc/passwd]`: a real hole. `Path("/etc/passwd").is_absolute()`
+    is False on Windows (no drive), so `folder / name` resolved to the drive root and the fetcher wrote there (the
+    run left `C:\etc\passwd`, 3 bytes of test data; deleted). Now refused by `Path.anchor` and a resolved-containment
+    check. New Windows cases (`C:outside.bin`, `C:/outside.bin`, `..\..\outside.bin`); the old code fails two of them.
+  - `test_a_self_contained_editor_reads_templates_beside_itself`: Windows makes symlinks only in Developer Mode or as
+    admin. The direct path is now checked first and the symlink half skips when it cannot be made.
+  - `test_a_broken_ffmpeg_keeps_the_frames_and_says_why[failing]`: the fake ffmpeg was a `#!/bin/sh` script. A `.cmd`
+    on Windows.
+  - `test_the_search_finds_a_pool_view_again`: camera fit stops short on GPU frames. Fixed on master by PR 5
+    (two-parameter diagonals), which landed while this branch was in review.
+- UTF-8 (verified): Godot writes UTF-8; Python on Windows read and wrote text as cp1252, so non-ASCII in logs, result
+  files or reports came out garbled (`Größe` as `GrÃ¶ÃŸe`) or raised. Every `read_text`, `write_text` and `text=True`
+  pipe in `src/` and `tests/` now names UTF-8 (ffmpeg pipes also `errors="replace"`). Test
+  `test_utf8_output_survives_the_pipe_and_the_log` fails on the old code.
+- Off-screen test windows (verified): rendered runs opened a 1280x720 window on the desktop of the person using the
+  PC. `AAA_OFFSCREEN=1` now starts Godot minimized without focus (STARTUPINFO) and restores it left of every monitor.
+  Failed tries, kept for the record: Godot's `--position -32000,-32000` (Godot clamps a new window's corner onto a
+  screen, `DisplayServerWindows::_create_window`); `SetWindowPos` after launch (lands only when Godot reads its
+  messages, about 6 s later after loading: the window sat centred on the main monitor that long);
+  `SetWindowPlacement` with a fully off-screen rectangle (Windows pulls it back to 0,0); queued restore then move
+  (one 3 ms sample on the monitor in 3 of 5 runs). Kept: restore by `SetWindowPlacement` to a rectangle whose only
+  pixel column on a monitor is the invisible resize border, then a queued move fully off. Sampled every 3-5 ms: never
+  on a monitor (DWM frame bounds) in 6 of 6 runs (taskbar at the bottom; a taskbar docked left or top is handled by the work-area offset a placement needs, guessed from the Windows docs, not tested); the shots of all 7 views are bit-identical to an on-screen run
+  (SSIM 1.0, mean error 0). `tests/test_offscreen.py` launches Godot and fails without the watcher.
+- Resolution (verified): asking for 2560x1440 on a 2560x1440 monitor drew 2560x1421 (Windows shrinks a window that
+  does not fit). The run record had the true size; playtest now adds `resolution_warning`.
+- After the fixes, same checkout: 155 passed, 0 failed, 5 skipped in 10 min 38 s (with an early posefit fix
+  applied, since found unreliable). Fresh-clone numbers for this branch alone are in its PR.
+- GPU numbers (verified, RTX 3080, LOW bake from git, quality high, the 10-checkpoint route, 30 s perf):
+  1920x1080: frame median 4.71 ms, p95 6.58, p99 7.22, max 15.21, GPU median 3.99 ms, video memory 2394 MiB.
+  2560x1421: frame median 7.22 ms, p95 9.26, p99 9.91, max 11.99, GPU median 6.27 ms. 683 draw calls, 1.04 M
+  primitives. (`perf` ran in the same run as the route; vsync off.)
+- Observed: a MEDIUM bake (texel 1.0, 4 bounces) takes 13.5 s here and barely changes the interior's brightness
+  (view medians move by 1 of 255), so the dark interior is not a bake-quality problem; PR 4's exposure change is the
+  answer for that. The bake itself waits for PR 4 (backlog, "Windows").
+- Review (a second agent, cold, 2026-12-20) found and this branch fixed: the resolution warning read the stretch base
+  size, so a stretching project would be warned on every OS (the harness now records `window_size` and the warning
+  reads that); the placement rectangle was in screen, not workspace, coordinates; a docstring described a dropped
+  approach; `git status` output was decoded without `errors="replace"`; an NTFS stream name (`x.png:hidden`) passed
+  the asset path check (it stayed inside the folder). Each has a test that fails without the fix, except the
+  coordinates (needs a docked taskbar) and the docstring.
+- Fresh-clone QA found `test_a_fresh_clone_imports_then_runs` failing about 2 runs in 3 on this PC: Godot 4.7.2
+  exits with 0xC0000005 (access violation) after `--import` on a project with no `.godot`. Plain Godot without the
+  platform does it too (verified: 1 of 5 raw `--headless --import` runs on fresh copies). The crash leaves
+  `.tmp` files of the sun-shaft shaders in `.godot/imported`, so it happens while the last files are written, not
+  strictly at quit. `aaa import` now runs the import again on exactly that exit code, at most twice, and reports it
+  in `engine_warnings`; any other failure still fails. Verified: the new test fails on the old code; 6 real
+  `aaa import` runs on fresh copies all ok, one after two crashes; that copy has every imported file the others
+  have and its shots playtest passes (7 views, RTX 3080). Not reported upstream yet.
+- Final QA found the other face of it: Godot hung mid-import on a fresh clone (log ends at `pool_steps_2.glb`, 79%,
+  "Importing Scene...", then nothing for 15 minutes until the timeout; 316 of about 396 files written). `process.run`
+  now takes `quiet_timeout` (stop a run that prints nothing for that long, code `stalled`), and `aaa import` uses
+  300 s on Windows only and reruns a stalled import like a crashed one (at most 2 reruns in all, named in
+  `engine_warnings`). Off Windows nothing changes: one slow file may stay silent for minutes there. The 300 s rests on
+  one project: a normal import of the pool was never silent for more than 3.4 s.
+  Tests: a child that prints once and sleeps is stopped in seconds; a stalled import is rerun. Both fail without the
+  change.
+
 ## 2026-12-20: gap numbers carry their exposure; framing is measured
 
 - PR 6 review: the log's "1.4 stops darker" and the sheet's "0.8 stops brighter" looked contradictory, and the

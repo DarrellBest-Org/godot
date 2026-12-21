@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -42,7 +43,7 @@ def test_frames_become_a_clip_and_a_sheet_and_are_removed(tmp_path: Path) -> Non
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
          "stream=nb_read_frames,width,height", "-of", "csv=p=0", str(clip)],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, encoding="utf-8",
     )  # fmt: skip
     width, height, frames = (int(v) for v in probe.stdout.strip().split(","))
     assert (width, height, frames) == (322, 182, 30)
@@ -97,9 +98,11 @@ def test_a_recorded_run_gives_a_clip_and_a_sheet() -> None:
 def test_a_broken_ffmpeg_keeps_the_frames_and_says_why(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
 ) -> None:
-    fake = tmp_path / "ffmpeg"
-    if tool == "failing":
-        fake.write_text("#!/bin/sh\necho 'encoder exploded' >&2\nexit 3\n")
+    fake = tmp_path / ("ffmpeg.cmd" if os.name == "nt" else "ffmpeg")  # Windows runs a .cmd, not a #! script
+    if tool == "failing" and os.name == "nt":
+        fake.write_text("@echo encoder exploded 1>&2\r\n@exit /b 3\r\n", encoding="utf-8")
+    elif tool == "failing":
+        fake.write_text("#!/bin/sh\necho 'encoder exploded' >&2\nexit 3\n", encoding="utf-8")
         fake.chmod(0o755)
     monkeypatch.setenv("AAA_FFMPEG", str(fake))
     folder = tmp_path / "movie"

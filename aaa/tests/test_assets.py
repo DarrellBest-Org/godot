@@ -6,6 +6,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import os
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -78,8 +79,8 @@ def haven(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeHaven:
 def _project(tmp_path: Path, settings: Settings, entries: list[dict[str, Any]]) -> Settings:
     project = tmp_path / "project"
     project.mkdir()
-    (project / "project.godot").write_text("config_version=5\n")
-    (project / assets.MANIFEST).write_text(json.dumps({"polyhaven": entries}))
+    (project / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+    (project / assets.MANIFEST).write_text(json.dumps({"polyhaven": entries}), encoding="utf-8")
     return dataclasses.replace(settings, project=project)
 
 
@@ -99,9 +100,9 @@ def test_fetch_places_files_info_and_credits_then_uses_the_cache(
     folder = project / assets.TARGET
     assert (folder / "brick" / "brick_diff_1k.jpg").read_bytes() == TEXTURE
     assert (folder / "crate" / "crate.bin").read_bytes() == BUFFER
-    info = json.loads((folder / "crate" / "info.json").read_text())
+    info = json.loads((folder / "crate" / "info.json").read_text(encoding="utf-8"))
     assert info["license"] == "CC0 1.0" and set(info["files"]) == {"crate_1k.gltf", "crate.bin"}
-    assert "Someone (All)" in (folder / "CREDITS.md").read_text()
+    assert "Someone (All)" in (folder / "CREDITS.md").read_text(encoding="utf-8")
     assert missing(project) == []
 
     # A second clone of the project fetches from the cache, not the network.
@@ -135,7 +136,21 @@ def test_an_unknown_resolution_on_the_server_is_not_found(haven: FakeHaven, tmp_
     assert error.value.code == "not_found"
 
 
-@pytest.mark.parametrize("include", ["../../outside.bin", "/etc/passwd"])
+ON_WINDOWS = pytest.mark.skipif(os.name != "nt", reason="a drive name is a plain file name elsewhere")
+
+
+# "/etc/passwd" is not absolute on Windows (no drive) and once landed on the drive root (2026-12-20).
+@pytest.mark.parametrize(
+    "include",
+    [
+        "../../outside.bin",
+        "/etc/passwd",
+        pytest.param("C:outside.bin", marks=ON_WINDOWS),
+        pytest.param("C:/outside.bin", marks=ON_WINDOWS),
+        pytest.param("..\\..\\outside.bin", marks=ON_WINDOWS),
+        "texture.png:hidden",
+    ],
+)
 def test_an_include_that_leaves_the_folder_is_refused(
     haven: FakeHaven, tmp_path: Path, settings: Settings, include: str
 ) -> None:

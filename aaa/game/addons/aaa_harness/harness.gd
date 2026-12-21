@@ -618,6 +618,8 @@ func describe_run() -> Dictionary:
 		"debug_build": OS.is_debug_build(),
 		"renderer": _renderer_name(),
 		"resolution": [int(size.x), int(size.y)], "quality": quality, "load_ms": _load_ms,
+		# The real window size: "resolution" is the stretch base size when the project stretches.
+		"window_size": [get_window().size.x, get_window().size.y],
 		"hardware": {
 			"gpu": RenderingServer.get_video_adapter_name(),
 			"gpu_vendor": RenderingServer.get_video_adapter_vendor(),

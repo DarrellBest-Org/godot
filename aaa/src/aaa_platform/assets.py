@@ -51,7 +51,7 @@ def read_manifest(project: Path) -> list[Entry]:
     if not path.is_file():
         return []
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         entries = [
             Entry(
                 id=str(item["id"]),
@@ -79,7 +79,7 @@ def missing(project: Path) -> list[str]:
         if not (folder / "info.json").is_file():
             out.append(entry.id)
             continue
-        info = json.loads((folder / "info.json").read_text())
+        info = json.loads((folder / "info.json").read_text(encoding="utf-8"))
         if any(not (folder / name).is_file() for name in info.get("files", {})):
             out.append(entry.id)
     return out
@@ -123,7 +123,13 @@ class AssetLibrary:
             parts = [(str(spec["url"]).rsplit("/", 1)[-1], spec)]
             parts += [(str(relative), include) for relative, include in spec.get("include", {}).items()]
             for name, part in parts:
-                if Path(name).is_absolute() or ".." in Path(name).parts:
+                # anchor, not is_absolute(): on Windows "/etc/passwd" is not absolute but lands on the drive root.
+                if (
+                    Path(name).anchor
+                    or ".." in Path(name).parts
+                    or ":" in name  # an NTFS stream ("x.png:hidden") on Windows; never in a Poly Haven file name
+                    or not (folder / name).resolve().is_relative_to(folder.resolve())
+                ):
                     raise AaaError("bad_source", f"Unsafe path {name!r} in {entry.id}.")
                 downloaded += self._place(entry.id, folder, name, str(part["url"]), str(part["md5"]))
                 written[name] = kind
@@ -136,7 +142,7 @@ class AssetLibrary:
             "source": f"https://polyhaven.com/a/{entry.id}",
             "files": written,
         }
-        (folder / "info.json").write_text(json.dumps(record, indent=2) + "\n")
+        (folder / "info.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         return {"id": entry.id, "files": sorted(written), "downloaded": downloaded}
 
     @staticmethod
@@ -164,10 +170,10 @@ class AssetLibrary:
     def _write_credits(project: Path, fetched: list[dict[str, Any]]) -> None:
         lines = ["# Poly Haven assets (CC0 1.0)", "", "Written by `aaa assets fetch` from aaa_assets.json.", ""]
         for item in fetched:
-            info = json.loads((project / TARGET / item["id"] / "info.json").read_text())
+            info = json.loads((project / TARGET / item["id"] / "info.json").read_text(encoding="utf-8"))
             people = ", ".join(f"{name} ({role})" for name, role in info["authors"].items())
             lines.append(f"- {info['name']}: {people}. {info['source']}")
-        (project / TARGET / "CREDITS.md").write_text("\n".join(lines) + "\n")
+        (project / TARGET / "CREDITS.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _get_json(url: str) -> Any:

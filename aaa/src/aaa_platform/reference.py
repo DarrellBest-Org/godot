@@ -126,7 +126,7 @@ def lighting_gap(
         report["side_by_side"] = str(_side_by_side(game, reference, size, out / "side_by_side.png"))
         report["heatmap"] = str(_heatmap(game, size, cells, out / "gap.png"))
         report["evidence"] = str(_evidence(game, reference, size, report, caption, out / "evidence.png"))
-        (out / "gap.json").write_text(json.dumps(report, indent=2))
+        (out / "gap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
 

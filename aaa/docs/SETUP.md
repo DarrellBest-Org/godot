@@ -33,7 +33,38 @@ sudo apt-get install -y xvfb mesa-vulkan-drivers libvulkan1
 
 Windows and macOS: install Godot 4.7.2 and Blender 5.2 from their sites, then the same `pip install -e .`
 in a venv. Set `AAA_GODOT` and `AAA_BLENDER` to the executables (on macOS the binary inside the `.app`, e.g.
-`/Applications/Godot.app/Contents/MacOS/Godot`). The automated tests have run on Linux only so far.
+`/Applications/Godot.app/Contents/MacOS/Godot`). The automated tests have run on Linux and on Windows; not yet
+on macOS.
+
+## Install (Windows)
+
+Checked on Windows 11 with an RTX 3080 (2026-12-20). Keep the tools outside the repo; Git Bash shown, PowerShell
+works the same with its own syntax.
+
+```bash
+# Godot 4.7.2 (the standard build; check the zip against SHA512-SUMS.txt from the same release)
+#   https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip
+# Blender 5.2 LTS portable zip (check against blender-5.2.6.sha256)
+#   https://download.blender.org/release/Blender5.2/blender-5.2.6-windows-x64.zip
+# ffmpeg and ffprobe on PATH for recordings and their tests (any build, e.g. gyan.dev "essentials")
+
+cd <repo>/aaa
+py -3.13 -m venv .venv && .venv/Scripts/pip install -e '.[dev]'
+
+export AAA_GODOT="C:/tools/godot-4.7.2/Godot_v4.7.2-stable_win64.exe"   # the GUI exe, not the _console one
+export AAA_BLENDER="C:/tools/blender-5.2.6-windows-x64/blender.exe"
+export AAA_OFFSCREEN=1   # on a desktop someone is using: test windows stay off every monitor
+```
+
+Windows notes:
+
+- Rendered runs open a real window. With `AAA_OFFSCREEN=1` it opens minimized without taking focus and is
+  restored to the left of every monitor (`process.keep_off_screen`); frames are identical to an on-screen run.
+  Godot's own `--position` cannot do this (it clamps a new window onto a screen).
+- `test_a_self_contained_editor_reads_templates_beside_itself` skips its symlink half unless Windows allows
+  symlinks (Developer Mode or an admin shell).
+- A venv's `python.exe` is a launcher that starts the real interpreter as a child process: a window or process
+  check by pid must use `sys._base_executable`.
 
 ## Configuration
 
@@ -47,6 +78,7 @@ All optional, read from the environment:
 | `AAA_BLENDER` | `blender` on PATH, then `~/tools/blender/blender` | Blender, or a Python that has `bpy` |
 | `AAA_ARTIFACTS` | `<root>/artifacts` (gitignored) | where runs, logs and comparisons go |
 | `AAA_DISPLAY` | `native` if a display exists, else `xvfb` | how graphical runs get a window |
+| `AAA_OFFSCREEN` | off | `1`: on Windows, windows of rendered runs and bakes stay off every monitor |
 
 Check everything with `aaa doctor` (prints what is found and what is missing).
 

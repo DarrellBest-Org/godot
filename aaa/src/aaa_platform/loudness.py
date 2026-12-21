@@ -84,7 +84,15 @@ def _read(path: Path) -> tuple[int, np.ndarray]:
     with tempfile.TemporaryDirectory() as scratch:
         wav = Path(scratch) / "audio.wav"
         command = [tool, "-hide_banner", "-loglevel", "error", "-y", "-i", str(path), "-vn", "-c:a", "pcm_s16le"]
-        result = subprocess.run([*command, str(wav)], capture_output=True, text=True, timeout=600, check=False)
+        result = subprocess.run(
+            [*command, str(wav)],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+            encoding="utf-8",
+            errors="replace",
+        )
         if result.returncode != 0 or not wav.is_file():
             raise AaaError("no_audio", f"{path.name} has no audio ffmpeg can decode.", tail=result.stderr[-500:])
         return _read_wav(wav)

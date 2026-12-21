@@ -170,7 +170,7 @@ def compare(
     report["threshold"] = threshold
     _side_by_side(ref, cand, out / "side_by_side.png")
     report["side_by_side"] = str(out / "side_by_side.png")
-    (out / "report.json").write_text(json.dumps(report, indent=2))
+    (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     report["report"] = str(out / "report.json")
     return report
 

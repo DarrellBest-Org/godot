@@ -48,7 +48,7 @@ def test_a_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
         process.run([sys.executable, "-c", script], timeout=2)
     assert error.value.code == "timeout"
     assert time.monotonic() - started < 15
-    child = int(marker.read_text())
+    child = int(marker.read_text(encoding="utf-8"))
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         try:
@@ -56,7 +56,43 @@ def test_a_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
         except FileNotFoundError:
             break
         time.sleep(0.1)
-    assert not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text().split()[2]
+    assert (
+        not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text(encoding="utf-8").split()[2]
+    )
+
+
+def test_utf8_output_survives_the_pipe_and_the_log(tmp_path: Path) -> None:
+    """Godot prints UTF-8. Windows' default text encoding (cp1252) garbled it, or failed on characters it lacks."""
+    text = "Fehler: Größe → ✓ 水"
+    child = f"import sys; sys.stdout.buffer.write({text!r}.encode('utf-8') + b'\\n')"
+    log = tmp_path / "child.log"
+    result = process.run([sys.executable, "-c", child], timeout=30, log=log)
+    assert text in result.output
+    assert text in log.read_text(encoding="utf-8")
+
+
+# "resolution" is the stretch base size (1280x720 here) and must not count: only the window size does.
+@pytest.mark.parametrize(("drawn", "warned"), [((2560, 1421), True), ((2560, 1440), False)])
+def test_a_run_drawn_at_another_size_says_so(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, drawn: tuple[int, int], warned: bool
+) -> None:
+    """Windows shrinks a window that does not fit the screen; the result must not pass that off as the size asked."""
+    import dataclasses
+
+    from aaa_platform.godot import Godot
+
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), display="native"))
+    monkeypatch.setattr(godot, "ensure_imported", lambda: False)
+    monkeypatch.setattr(process, "run", lambda *args, **kwargs: process.Completed(0, "", 1.0, 0.5))
+    monkeypatch.setattr(
+        godot,
+        "_result",
+        lambda *args: {"status": "pass", "run": {"resolution": [1280, 720], "window_size": list(drawn)}},
+    )
+    report = godot.playtest(resolution=(2560, 1440), route=None)
+    assert ("resolution_warning" in report) is warned
+    if warned:
+        assert "2560x1421" in report["resolution_warning"] and "2560x1440" in report["resolution_warning"]
 
 
 def test_cli_prints_json_and_exits_2_for_a_missing_tool(
@@ -111,7 +147,7 @@ def test_tools_stay_in_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     outside.mkdir()
     (outside / "a.png").write_bytes(b"")
-    (outside / "evil.py").write_text("print('ran')\n")
+    (outside / "evil.py").write_text("print('ran')\n", encoding="utf-8")
     platform = Platform(Settings.load())
     for call in (
         lambda: platform.compare(str(outside / "a.png"), str(outside / "a.png")),  # read outside
@@ -148,3 +184,79 @@ def test_a_spot_is_checked_before_godot_starts() -> None:
         with pytest.raises(AaaError) as error:
             spot_arg(bad)
         assert error.value.code == "bad_spot"
+
+
+@pytest.mark.parametrize(("codes", "ok"), [((0xC0000005, 0), True), ((0xC0000005,) * 3, False), ((1,), False)])
+def test_an_import_that_crashes_on_exit_is_run_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, codes: tuple[int, ...], ok: bool
+) -> None:
+    """Godot 4.7.2 on Windows sometimes crashes (access violation) at the end of --import on a fresh project (1 run
+    in 5, plain Godot, 2026-12-20). The import is run again; any other failure still fails."""
+    import dataclasses
+
+    from aaa_platform.godot import Godot
+
+    project = tmp_path / "game"  # a fake Godot writes nothing, so the import cache folder is made here
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path))
+    exits = iter(codes)
+    runs: list[int] = []
+
+    def fake_run(*args: object, **kwargs: object) -> process.Completed:
+        runs.append(1)
+        return process.Completed(next(exits), "Godot Engine v4.7.2.stable.official\n", 1.0)
+
+    monkeypatch.setattr(process, "run", fake_run)
+    if ok:
+        report = godot.import_assets()
+        assert report["ok"] and len(runs) == 2 and "crashed" in report["engine_warnings"][0]
+    else:
+        with pytest.raises(AaaError) as error:
+            godot.import_assets()
+        assert error.value.code == "import_failed" and len(runs) == len(codes)
+        assert ("crashed" in error.value.message) is (codes[0] == 0xC0000005)
+
+
+def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
+    """Godot 4.7.2 on Windows sometimes hangs mid-import, printing nothing more (2026-12-20: silent from 316 of about
+    396 files for about 15 minutes); a quiet timeout stops it long before the full timeout."""
+    child = "import sys, time; print('working', flush=True); time.sleep(60)"
+    started = time.monotonic()
+    with pytest.raises(AaaError) as error:
+        process.run([sys.executable, "-c", child], timeout=50, quiet_timeout=2, log=tmp_path / "child.log")
+    assert error.value.code == "stalled" and time.monotonic() - started < 20
+    assert "working" in (tmp_path / "child.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not process.WINDOWS, reason="the quiet timeout is for Windows, where the hang was seen")
+def test_an_import_that_stalls_is_run_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import dataclasses
+
+    from aaa_platform.godot import Godot
+
+    project = tmp_path / "game"
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path))
+    calls: list[dict[str, object]] = []
+
+    def fake_run(*args: object, **kwargs: object) -> process.Completed:
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise AaaError("stalled", "went quiet", log=str(kwargs["log"]))
+        return process.Completed(0, "Godot Engine v4.7.2.stable.official\n", 1.0)
+
+    monkeypatch.setattr(process, "run", fake_run)
+    report = godot.import_assets()
+    assert report["ok"] and len(calls) == 2 and "stalled" in report["engine_warnings"][0]
+    assert calls[0]["quiet_timeout"], "an import must be stopped when it goes quiet"
+
+
+def test_imports_elsewhere_have_no_quiet_timeout() -> None:
+    """Off Windows one slow file may stay silent for minutes; only the full timeout applies there."""
+    from aaa_platform import godot
+
+    assert (godot.IMPORT_QUIET_SECONDS is None) is (not process.WINDOWS)

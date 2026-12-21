@@ -11,6 +11,8 @@ Environment variables (all optional):
 - ``AAA_ARTIFACTS``: where runs write. Default: ``<root>/artifacts``.
 - ``AAA_DISPLAY``: ``native`` to use the current display, ``xvfb`` to force a virtual one. Default: native
   when ``DISPLAY`` or ``WAYLAND_DISPLAY`` is set and always on Windows and macOS, otherwise xvfb.
+- ``AAA_OFFSCREEN``: ``1`` keeps the windows of rendered runs and bakes off the desktop, on Windows, so tests
+  do not cover the screen of someone using the machine (``process.keep_off_screen``). Default: off.
 
 Where tools may read, write and run (docs/SETUP.md, "Scope"):
 
@@ -49,6 +51,7 @@ class Settings:
     script_dirs: tuple[Path, ...] = ()
     allow_any_script: bool = False
     source_dirs: tuple[Path, ...] = ()
+    offscreen: bool = False
 
     @classmethod
     def load(cls) -> Settings:
@@ -72,6 +75,7 @@ class Settings:
             script_dirs=(root / "blender", *_path_list(env.get("AAA_SCRIPT_DIRS", ""))),
             allow_any_script=env.get("AAA_ALLOW_ANY_SCRIPT", "") == "1",
             source_dirs=(root / "sources", *_path_list(env.get("AAA_WRITE_PATHS", ""))),
+            offscreen=env.get("AAA_OFFSCREEN", "") == "1",
         )
 
     # --- scope ---------------------------------------------------------------------------------------------

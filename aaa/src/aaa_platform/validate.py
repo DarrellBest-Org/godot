@@ -98,7 +98,9 @@ class AssetValidator:
                 Issue("error", "texture_too_large", res, f"{width}x{height} is over the {max_texture} px budget")
             )
         settings = path.with_name(path.name + ".import")
-        mode = COMPRESS_MODE.search(settings.read_text(errors="replace")) if settings.is_file() else None
+        mode = (
+            COMPRESS_MODE.search(settings.read_text(errors="replace", encoding="utf-8")) if settings.is_file() else None
+        )
         if mode and int(mode.group(1)) == VRAM_COMPRESSED and (width % 4 or height % 4):
             issues.append(
                 Issue(

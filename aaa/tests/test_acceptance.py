@@ -82,7 +82,9 @@ def test_a_game_that_cannot_start_is_a_launch_failure(
 ) -> None:
     project = tmp_path / "project"
     project.mkdir()
-    (project / "project.godot").write_text('config_version=5\n[application]\nrun/main_scene="res://missing.tscn"\n')
+    (project / "project.godot").write_text(
+        'config_version=5\n[application]\nrun/main_scene="res://missing.tscn"\n', encoding="utf-8"
+    )
     monkeypatch.setenv("AAA_PROJECT", str(project))
     with pytest.raises(AaaError) as error:
         Platform(Settings.load()).playtest(route=None, headless=True, timeout=120)
@@ -116,6 +118,6 @@ def test_a_game_that_dies_mid_session_is_reported_as_disconnected(settings: Sett
 def test_the_acceptance_overrides_name_real_things() -> None:
     """Guards the defects themselves: if the scene or material is renamed, these tests must be updated."""
     root = Path(__file__).resolve().parents[1] / "game"
-    assert "tile_color_a" in (root / "materials/tile_wall.tres").read_text()
-    scene = (root / "slices/pool/pool.tscn").read_text()
+    assert "tile_color_a" in (root / "materials/tile_wall.tres").read_text(encoding="utf-8")
+    scene = (root / "slices/pool/pool.tscn").read_text(encoding="utf-8")
     assert 'name="WorkLampWest"' in scene and json.dumps(VIEW)[1:-1] in scene

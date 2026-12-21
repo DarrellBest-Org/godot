@@ -101,7 +101,9 @@ def encode(folder: Path, fps: int, clip: Path) -> str | None:
     command += ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
     command += ["-pix_fmt", "yuv420p", "-movflags", "+faststart", str(clip)]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=1800, check=False, encoding="utf-8", errors="replace"
+        )
     except subprocess.TimeoutExpired:
         return "ffmpeg took over 30 minutes and was stopped; the frames are kept"
     except OSError as error:  # AAA_FFMPEG names something that is not there or cannot run

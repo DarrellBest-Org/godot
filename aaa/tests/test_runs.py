@@ -44,7 +44,7 @@ def fake_game(settings: Settings, tmp_path: Path) -> Iterator[Callable[[Answer],
 
         threading.Thread(target=serve, daemon=True).start()
         sleeper = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(60)"], text=True, start_new_session=True
+            [sys.executable, "-c", "import time; time.sleep(60)"], text=True, start_new_session=True, encoding="utf-8"
         )
         sleepers.append(sleeper)
         manager = RunManager(settings)

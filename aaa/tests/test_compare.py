@@ -34,7 +34,7 @@ def test_identical_images_match_perfectly(tmp_path: Path) -> None:
     assert report["ssim"] == pytest.approx(1.0)
     assert report["mean_abs_error"] == 0.0
     assert report["passed"] is True
-    assert json.loads((tmp_path / "out" / "report.json").read_text())["ssim"] == report["ssim"]
+    assert json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))["ssim"] == report["ssim"]
     assert Path(report["heatmap"]).is_file() and Path(report["side_by_side"]).is_file()
 
 
