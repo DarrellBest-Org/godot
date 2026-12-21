@@ -105,7 +105,8 @@ def test_the_reference_project_validates_clean(settings: Settings) -> None:
     # One material range: the lamp cable's flat albedo 0.05 (sRGB), darker than charcoal.
     ranges = [issue for issue in result["issues"] if issue["kind"] == "material_range"]
     assert [issue["path"] for issue in ranges] == ["res://slices/pool/pool.tscn"], ranges
-    assert ranges[0]["detail"].count(":") == 1 and "charcoal" in ranges[0]["detail"], ranges
+    assert ranges[0]["detail"].startswith("StandardMaterial3D_efnwa: albedo luminance 0.0039"), ranges
+    assert " | " not in ranges[0]["detail"], "one material, one problem"
     # Only unused-asset warnings, pinned: pool kit pieces the pool does not place, Poly Haven maps fetched but not
     # wired (concrete_wall_003's arm and normal), and the jacaranda source the impostor baker reads outside Godot.
     # The lightmap pool.exr is not here: only the binary .lmbake uses it, through Godot's dependency list.
@@ -210,9 +211,27 @@ albedo_color = Color(2, 1.5, 1, 1)
 shading_mode = 0
 albedo_color = Color(4, 3.2, 2.2, 1)
 
-[sub_resource type="ORMMaterial3D" id="half_metal"]
+[sub_resource type="StandardMaterial3D" id="half_metal"]
 albedo_color = Color(0.5, 0.5, 0.5, 1)
 metallic = 0.5
+
+[sub_resource type="ORMMaterial3D" id="orm_dark_metal"]
+albedo_color = Color(0.05, 0.05, 0.05, 1)
+
+[sub_resource type="ORMMaterial3D" id="orm_hot"]
+albedo_color = Color(1e+20, 1, 1)
+
+[sub_resource type="StandardMaterial3D" id="smoked_glass"]
+transparency = 1
+albedo_color = Color(0.05, 0.05, 0.05, 0.4)
+
+[sub_resource type="StandardMaterial3D" id="screen"]
+albedo_color = Color(0, 0, 0, 1)
+emission_enabled = true
+
+[sub_resource type="StandardMaterial3D" id="detailed"]
+albedo_color = Color(0.05, 0.05, 0.05, 1)
+detail_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="painted_mix"]
 albedo_color = Color(0.5, 0.5, 0.5, 1)
@@ -248,7 +267,8 @@ roughness = 0.9
     issues = AssetValidator._material_issues(scene, "res://shelf.tscn")
     assert [issue.kind for issue in issues] == ["material_range"], issues
     named = {part.split(":")[0] for part in issues[0].detail.split(" | ")}
-    assert named == {"hot", "half_metal", "soot", "black_metal", "plain"}, issues[0].detail
+    assert named == {"hot", "half_metal", "orm_hot", "soot", "black_metal", "plain"}, issues[0].detail
+    assert "orm_hot: albedo_color above 1 (1e+20)" in issues[0].detail, "a +exponent float still parses"
 
     resource = tmp_path / "chalk.tres"
     resource.write_text(

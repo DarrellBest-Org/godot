@@ -52,7 +52,7 @@ SECTION = re.compile(r"^\[(\w+)([^\]]*)\]", re.MULTILINE)
 SECTION_TYPE = re.compile(r'\btype="(\w+)"')
 SECTION_ID = re.compile(r'\bid="([^"]+)"')
 PROPERTY = re.compile(r"^(\w+) = (.+)$", re.MULTILINE)
-COLOR = re.compile(r"Color\(([-\d.e]+), ([-\d.e]+), ([-\d.e]+)")
+COLOR = re.compile(r"Color\(([-+\d.eE]+), ([-+\d.eE]+), ([-+\d.eE]+)")
 DARKEST_ALBEDO = 0.01
 BRIGHTEST_ALBEDO = 0.95
 DARKEST_METAL = 0.3
@@ -157,6 +157,8 @@ class AssetValidator:
             end = sections[index + 1].start() if index + 1 < len(sections) else len(text)
             values = dict(PROPERTY.findall(text[section.end() : end]))
             name = values.get("resource_name", "").strip('"') or _attribute(SECTION_ID, header) or "resource"
+            if material_type == "ORMMaterial3D":
+                values["_orm"] = "true"
             problems += [f"{name}: {problem}" for problem in _material_problems(values)]
         return [Issue("warning", "material_range", res, " | ".join(problems))] if problems else []
 
@@ -258,13 +260,20 @@ def _material_problems(values: dict[str, str]) -> list[str]:
     linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
     luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
     metallic = float(values.get("metallic", "0"))
-    # With a texture or vertex colours, albedo_color only tints them: its own brightness says nothing.
-    flat = "albedo_texture" not in values and values.get("vertex_color_use_as_albedo") != "true"
+    # With a texture, vertex colours or a detail map, albedo_color only tints them; glass (transparent or
+    # refracting) uses it as a filter; an emissive surface's look is its emission: its brightness says nothing.
+    flat = "albedo_texture" not in values and values.get("transparency", "0") == "0"
+    flat = flat and not any(
+        values.get(key) == "true"
+        for key in ("vertex_color_use_as_albedo", "detail_enabled", "refraction_enabled", "emission_enabled")
+    )
     problems = []
     if max(srgb) > 1:
         problems.append(
             f"albedo_color above 1 ({max(srgb):g}) reflects more light than it gets (for a glow, use emission)"
         )
+    if values.get("_orm"):
+        return problems  # ORMMaterial3D hides metallic (its metal is in orm_texture): only albedo above 1 is known
     if "metallic_texture" not in values and 0.05 < metallic < 0.95:
         problems.append(
             f"metallic {metallic:g}: a surface is metal (1) or not (0), so paint a mix in a metallic texture"
