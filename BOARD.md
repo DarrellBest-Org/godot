@@ -32,6 +32,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R4, R3 | DDGI probe volume with runtime relight in engine C++ (R3's LOW tier): node, compute probe update with occlusion, per-pixel sampling in the GI pass | Claude (thread n2sanz) | in review (draft) | `claude/project-thread-n2sanz` | #37 | 2026-12-21 10:20 | base `aaa/4.7` |
 | P4 | Auto exposure readout for agents (metered and applied stops), pool key retuned for the turned sky, exposure-hold test for the lighting op | Claude (walkingcorpses) | in review | `claude/exposure-readout` | #36 | 2026-12-21 10:35 | |
 | G2, T1 | Restore `aaa impostor`, MCP `bake_impostor` and `build(rendered=)` that the #28 squash dropped (master's test_exposure, test_lens, test_impostors fail) | Claude (walkingcorpses) | in review | `claude/restore-impostor-command` | #35 | 2026-12-21 12:20 | |
+| T2 | FLIP perceptual error (NVIDIA FLIP, BSD) in `aaa compare` pixel mode and in `aaa baseline check` reports, with its error map | Claude (walkingcorpses) | claimed | `claude/flip-metric` | | 2026-12-21 14:00 | |
 
 ## Free to claim (highest impact first)
 
