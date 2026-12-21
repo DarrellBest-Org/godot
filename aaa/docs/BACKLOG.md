@@ -156,8 +156,7 @@ Next (in order)
    pieces take probe light). Collision done 2026-12-21 (see `BOARD.md`) (branch
    `claude/rubble-collision`): the pile's surface plus a hull per loose large piece; the player now stands on the
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
-4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21
-   [claimed: claude (walkingcorpses), 2026-12-21] (branch `claude/stained-glass`): `aaa glass` and
+4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (see `BOARD.md`) (branch `claude/stained-glass`): `aaa glass` and
    `AaaStainedGlass`; the pool's x = -3 south window. The bake only dims that window's sky light (no colour seen
    in the lightmap); the coloured floor patch is a Decal. Open: a light-cookie-style tinted sun through the glass
    (Godot's DirectionalLight3D has no projector), so the patch is added colour, not filtered sunlight.
