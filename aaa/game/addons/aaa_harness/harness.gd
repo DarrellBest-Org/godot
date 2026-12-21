@@ -113,6 +113,7 @@ func _process(_delta: float) -> void:
 
 func _run() -> void:
 	await _wait_for_scene()
+	fit_resolution()
 	set_quality(_args.get("quality", Quality.DEFAULT))
 	for override in _overrides:
 		var applied := _apply_override(override)
@@ -666,6 +667,26 @@ func _restore_probes(probes: Array[ReflectionProbe]) -> void:
 			probe.update_mode = ReflectionProbe.UPDATE_ONCE
 
 
+## Renders at exactly the size the run asked for (`--aaa-resolution=WxH`), even when the window could not get it:
+## a window taller than the screen is shrunk to fit (a 3840x2160 run on a 2560x1440 screen came up 3840x1421 and
+## captured that), so a 4K check measured another size. The root window then draws the 3D view at the size asked
+## and scales it down to the window. A project with its own stretch mode is left alone (the run warns instead).
+func fit_resolution() -> void:
+	var wanted := String(_args.get("resolution", "")).split("x")
+	if wanted.size() != 2:
+		return
+	var size := Vector2i(wanted[0].to_int(), wanted[1].to_int())
+	var window := get_window()
+	if size.x <= 0 or size.y <= 0 or window.size == size:
+		return
+	if window.content_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED:
+		return
+	window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	window.content_scale_size = size
+	print("HARNESS RESOLUTION window %dx%d, rendering %dx%d" % [window.size.x, window.size.y, size.x, size.y])
+
+
 func describe_run() -> Dictionary:
 	var size := get_viewport().get_visible_rect().size
 	return {
@@ -678,6 +699,8 @@ func describe_run() -> Dictionary:
 		"resolution": [int(size.x), int(size.y)], "quality": quality, "load_ms": _load_ms,
 		# The real window size: "resolution" is the stretch base size when the project stretches.
 		"window_size": [get_window().size.x, get_window().size.y],
+		# The pixels the 3D view renders and captures hold (fit_resolution keeps it at the size asked).
+		"render_size": [get_viewport().get_texture().get_width(), get_viewport().get_texture().get_height()],
 		"hardware": {
 			"gpu": RenderingServer.get_video_adapter_name(),
 			"gpu_vendor": RenderingServer.get_video_adapter_vendor(),

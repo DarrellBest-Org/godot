@@ -619,3 +619,21 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   fixed exposure and no CameraAttributes (`auto_exposure_held` 0). Lights with bake mode STATIC draw in real time
   once the lightmap is gone (checked in the engine source), so no light is lost in sky-only.
 
+## 2026-12-21: 4K checks (`claude/native-4k`)
+
+- Found (verified): `aaa session --resolution 3840x2160` on the owner's 2560x1440 screen captured 3840x1421. Windows
+  shrinks a window taller than the screen, and the root viewport (no stretch mode) renders at the window's size,
+  so every "4K" frame and frame time was for another size. Playtest only warned (`resolution_warning`).
+- Fix: the harness gets `--aaa-resolution=WxH` and, when the window came up another size, sets the root window's
+  content scale to `viewport` at that size (`fit_resolution`): the 3D view renders and captures at the size asked,
+  scaled into the window. Projects with their own stretch mode are left alone and still warn. The run record adds
+  `render_size`; the warning now compares that.
+- 4K capture checked by eye at 1:1 (`docs/images/pool-4k-crop.jpg`): full detail, right aspect.
+- Test `test_a_4k_run_renders_and_captures_4k_on_any_screen` (render): 3840x1421 on the old code (fails), 3840x2160.
+- Pool route, MEDIUM preset, RTX 3080 (Windows), `aaa playtest --no-shots --route --perf 30`:
+
+  | resolution | frame median | p95 | p99 | GPU median | video memory |
+  |---|---|---|---|---|---|
+  | 1280x720 | 2.23 ms | 4.17 ms | 4.70 ms | 1.77 ms | 2.08 GB |
+  | 3840x2160 (window 3840x1421) | 11.35 ms | 13.56 ms | 14.23 ms | 10.09 ms | 2.90 GB |
+

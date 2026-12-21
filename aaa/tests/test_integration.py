@@ -125,6 +125,23 @@ def test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back(se
 
 
 @pytest.mark.godot
+@pytest.mark.render
+def test_a_4k_run_renders_and_captures_4k_on_any_screen(settings: Settings) -> None:
+    # A window taller than the screen is shrunk to fit: on a 2560x1440 screen a 3840x2160 run came up 3840x1421 and
+    # captured that (2026-12-21). The harness now renders at the size asked and scales it into the window.
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(3840, 2160))["run_id"]
+    try:
+        shot = platform.runs.request(run_id, {"op": "capture", "view": "view_2_sunlight", "path": "k4/v2.png"})
+        run = platform.runs.request(run_id, {"op": "status"})
+    finally:
+        platform.runs.stop(run_id)
+    print("4K run:", run.get("window_size"), run.get("render_size"))
+    assert (shot["width"], shot["height"]) == (3840, 2160)
+    assert run["render_size"] == [3840, 2160]
+
+
+@pytest.mark.godot
 def test_scene_tool_builds_vectors_from_arrays_and_refuses_bad_values(settings: Settings) -> None:
     platform = Platform(settings)
     scene = "res://slices/pool/pool.tscn"

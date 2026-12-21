@@ -38,6 +38,11 @@ review), 2 usage error or missing tool.
 
 The one-command smoke test: `aaa playtest --route --smoke 10`.
 
+`--resolution WxH` is the size rendered and captured, even when the window cannot be that big (a 3840x2160 run on a
+1440p screen): the harness renders at the size asked and scales it into the window. The run record has `render_size`
+(the pixels drawn) and `window_size`; a project with its own stretch mode is left alone and the playtest warns
+(`resolution_warning`) when the two differ from the size asked.
+
 ## MCP tools
 
 All 37 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`

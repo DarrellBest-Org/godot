@@ -78,3 +78,7 @@
 - **A slit in the geometry shows up as a bright lightmap patch, not as a hole you notice** (2026-12-21, pool deck: the
   basin edge sat off the 2 m grid and left 0.65 m of deck missing, unseen for weeks). After a layout change, cast
   rays down over every walkable area (`tests/gdscripts/deck_holes.gd`) instead of looking.
+- **Check the pixel size of a frame, not the size you asked for.** A window bigger than the screen is shrunk by the
+  OS, and with no stretch mode Godot renders at the window's size: a "4K" run on a 1440p screen was 3840x1421
+  (2026-12-21). The run record's `render_size` is the truth.
+

@@ -155,7 +155,11 @@ Next (in order)
    `claude/rubble-collision`): the pile's surface plus a hull per loose large piece; the player now stands on the
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2).
-5. HDR output on capable displays, a native-resolution setting, 4K checks (P1).
+5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21
+   [claimed: claude (walkingcorpses), 2026-12-21] (branch `claude/native-4k`): a run renders and captures the
+   `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
+   the pool's route at 4K is measured. Open: HDR output; a native-resolution (fullscreen at the display's size)
+   setting for players (not done: tests would cover the owner's screen).
 6. Ambience with per-room echo and footsteps timed to real post-collision movement: done 2026-12-19
    (`addons/aaa_audio`, recorded CC0 room tone rather than synthesized). Camera bob from the same movement: done 2026-12-19 (`player.gd`, `bob_enabled` to turn it off).
 7. Seam test: done 2026-12-19 (`aaa seams`, MCP `seam_test`, `aaa_seam` markers).
