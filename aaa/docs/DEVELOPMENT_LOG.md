@@ -612,4 +612,10 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
 - Test `test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back` (render): failed on the old code
   (unknown op), passes. First draft asserted sky-only darker, which was wrong for this scene; it now asserts the size
   of the change only.
+- Review (cold agent), no bugs; fixed: the pool's three reflection probes update once, so sky-only reflections
+  still showed the bake: each switch now re-renders them (`refresh_probes`). Measured effect on view_5_reflections
+  sky-only: 0.23 of 255 levels mean, 0.1% of pixels over 10 levels; the probes barely show in this view. Auto exposure is held on the world and
+  every camera (view cameras included), not only the current one. Not tested: the hold itself, since the pool has a
+  fixed exposure and no CameraAttributes (`auto_exposure_held` 0). Lights with bake mode STATIC draw in real time
+  once the lightmap is gone (checked in the engine source), so no light is lost in sky-only.
 

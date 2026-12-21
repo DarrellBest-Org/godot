@@ -181,7 +181,8 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			var switched: Dictionary = _harness.set_lighting(str(r.get("mode", "")))
 			if switched.has("error"):
 				return {"error": _error("bad_mode", switched["error"])}
-			await RenderingServer.frame_post_draw  # the next capture shows the new lighting
+			for frame in 10:  # the probes re-render (8 frames), so the next capture shows the new lighting
+				await tree.process_frame
 			return switched
 		"log":
 			return _harness.log_snapshot()

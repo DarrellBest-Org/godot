@@ -113,7 +113,10 @@ def test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back(se
         platform.runs.stop(run_id)
     print("lighting A/B mean:", baked.mean(), sky_only.mean(), baked_again.mean(), sky)
     assert sky["lighting"] == "sky_only" and sky["lightmaps"] == 1 and back["lighting"] == "baked"
-    assert sky["tonemap_exposure"] == back["tonemap_exposure"], "one exposure for both frames"
+    assert sky["probes_refreshed"] == 3, "the pool's three probes saw the bake: they are rendered again"
+    # The pool has a fixed exposure and no CameraAttributes, so holding auto exposure is not exercised here
+    # (auto_exposure_held is 0); this checks only that the reported exposure is one value.
+    assert sky["tonemap_exposure"] == back["tonemap_exposure"] and sky["auto_exposure_held"] == 0
     # Which way depends on the scene: in the pool the unoccluded sky fill is brighter (mean 113 vs 75 of 255) and
     # flatter than the bake (2026-12-21), so only the size of the change is asserted.
     assert np.abs(sky_only - baked).mean() > 0.2 * baked.mean(), "the bake is a large part of the picture"
