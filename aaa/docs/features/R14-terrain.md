@@ -1,6 +1,8 @@
 # R14 Terrain
 
-**Rating: 12 / 100.** Goal: 100. Large outdoor ground.
+**Rating: 8 / 100.** Goal: 100. Large outdoor ground.
+
+**Rating basis:** No stock terrain. CONA's height field is game code, not platform. Nothing in the fork.
 
 ## What 100 looks like
 
@@ -8,36 +10,39 @@
 
 ## Sub-features a 100 requires
 
-- Height and 3D mesh terrain
-- Layers and material blending
-- Holes and tunnels
-- LOD and streaming
-- In-editor sculpt and paint
-- PCG hooks
+1. Height-field terrain with clipmap LOD
+2. 3D mesh terrain for overhangs and tunnels
+3. Layer painting with up to 16 materials
+4. Holes
+5. Nondestructive modifiers (splines, stamps)
+6. Streaming by cell (G6)
+7. PCG hooks (G26)
+8. Runtime deformation for digging
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- 10 km² streams with no hitch over 2 ms
-- Sculpt and paint in the editor
-- Terrain under 2 ms GPU at 1440p
+- 10 km² streams with HITCH 0 frames over 25 ms on a drive (`--perf`).
+- Terrain PASS-MS 2 ms or less at 1440p.
+- Sculpt and paint round-trip in the editor (pytest).
 
 ## Evidence that proves it
 
 - Flythrough video
-- Streaming hitch graph
+- Hitch graph
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** None (third-party add-ons only).
-- **Ours:** Nothing in the fork; CONA has its own height field and voxel ground.
+- **Ours:** Nothing.
 - **Gap to 100:** The whole system.
 
 ## How it gets built
 
-- **Engine or add-on:** Add-on, or a maintained third-party add-on adopted.
+- **Engine or add-on:** Add-on, or a maintained add-on adopted.
 - **Depends on:** [G6](G6-large-worlds-and-streaming.md), [G26](G26-procedural-content-generation-in-the-engine.md)
 
 Next steps, in order:

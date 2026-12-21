@@ -1,26 +1,35 @@
 # G10 Animation
 
-**Rating: 45 / 100.** Goal: 100. Moving characters.
+**Rating: 40 / 100.** Goal: 100. Moving characters.
+
+**Rating basis:** Stock credit: AnimationTree, blend spaces and a full IK set. No motion matching, no physics layering. CONA's use is game code.
 
 ## What 100 looks like
 
-Motion Matching in Unreal (UE 5.4 onwards) and in For Honor and The Last of Us Part II; Control Rig Physics (Beta) and Control Rig Dynamics in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available).
+Motion Matching (Unreal since 5.4, For Honor, The Last of Us Part II): pose search over a motion database every frame. [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available) Control Rig Physics (beta) layers physics over animation; Control Rig Dynamics is about 5x faster than its old solver.
 
 ## Sub-features a 100 requires
 
-- Motion matching
-- Full-body IK rigs
-- Root motion tools
-- Physics layered over animation
-- Foot-slide tests
+1. Motion matching: pose database, feature vectors (trajectory, foot positions, velocities), KD-tree or brute force search. Target: search 0.2 ms or less per character.
+2. Trajectory prediction from input with spring damping. Target: predicted vs actual path error 10 cm or less at 1 s.
+3. Inertialization blending (Gears of War). Target: no foot pop at transitions (POP on foot bones).
+4. Full-body IK with foot placement on slopes and stairs. Target: foot slide 2 cm or less on the route.
+5. Root motion with warping (orientation, stride, distance matching). Target: stop within 5 cm of the target.
+6. Physics layered over animation (ragdoll blend, hit reactions). Target: blend in 0.2 s or less.
+7. Retargeting between skeletons. Target: one clip set drives 3 skeletons.
+8. Animation compression. Target: 10:1 with error 1 mm or less.
+9. Foot-slide and penetration tests in the harness.
+10. Learned motion (G27) as a later step.
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Foot slide under 2 cm on the test route
-- Motion matching picks a pose in under 0.2 ms per character
+- Foot slide 2 cm or less over the route (harness, to build).
+- Motion matching search 0.2 ms or less per character, 50 characters at CPU-MS 10 ms or less.
+- Path error 10 cm or less at 1 s.
 
 ## Evidence that proves it
 
@@ -29,13 +38,13 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 ## Where we are
 
-- **Stock Godot 4.7.2:** AnimationTree, blend spaces, an IK set (FABRIK, CCD, Jacobian), spring bones.
-- **Ours:** Nothing in the fork; CONA uses state machines and IK.
-- **Gap to 100:** Motion matching, physics layering.
+- **Stock Godot 4.7.2:** AnimationTree, blend spaces, IK solvers (FABRIK, CCD, Jacobian), spring bones.
+- **Ours:** Nothing in the fork.
+- **Gap to 100:** Motion matching, inertialization, physics layering, tests.
 
 ## How it gets built
 
-- **Engine or add-on:** Engine C++ or GDExtension for motion matching.
+- **Engine or add-on:** GDExtension (C++) for motion matching; add-on for tests.
 - **Depends on:** [G27](G27-ml-animation-and-deformers.md)
 
 Next steps, in order:

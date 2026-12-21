@@ -1,25 +1,30 @@
 # P7 Lens effects
 
-**Rating: 45 / 100.** Goal: 100. Flares, streaks, chromatic aberration and grain.
+**Rating: 40 / 100.** Goal: 100. Flares, streaks, chromatic aberration and grain.
+
+**Rating basis:** No stock lens effects; our `AaaLens` streaks, aberration and grain (open PR 16) measured +0.15 ms on RTX 3080.
 
 ## What 100 looks like
 
-Physically based flares from lens and light shape, as in Unreal's convolution bloom and the Call of Duty campaign.
+Physically based flares from the lens and light shape (Unreal convolution bloom, Call of Duty campaigns).
 
 ## Sub-features a 100 requires
 
-- Ghosts and halos
-- Anamorphic streaks
-- Chromatic aberration
-- Film grain
-- Convolution bloom
+1. Ghosts and halos
+2. Anamorphic streaks
+3. Chromatic aberration
+4. Film grain
+5. Convolution bloom with an aperture kernel
+6. Lens dirt
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Under 0.3 ms total at 1080p on RTX 3080 (today +0.15 ms)
+- Total lens PASS-MS 0.3 ms or less at 1080p on RTX 3080 (today +0.15 ms).
+- No full-frame streak line: brightest streak row 10/255 or less (harness check, as in PR 16).
 
 ## Evidence that proves it
 
@@ -27,9 +32,9 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 ## Where we are
 
-- **Stock Godot 4.7.2:** None (glow only).
-- **Ours:** Fork `AaaLens` (PR 16, open); CONA's `LensFlareEffect`.
-- **Gap to 100:** Ghosts, halos, convolution bloom in the fork.
+- **Stock Godot 4.7.2:** Glow only.
+- **Ours:** `AaaLens` (PR 16, open).
+- **Gap to 100:** Ghosts, halos, convolution bloom.
 
 ## How it gets built
 

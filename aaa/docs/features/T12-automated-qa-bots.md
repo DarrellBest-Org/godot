@@ -2,22 +2,25 @@
 
 **Rating: 35 / 100.** Goal: 100. Bots that play and find bugs.
 
+**Rating basis:** Our routes and seeded defects (merged) find known faults; no exploration.
+
 ## What 100 looks like
 
 Exploration bots at EA and Ubisoft.
 
 ## Sub-features a 100 requires
 
-- Scripted routes
-- Exploratory agents
-- Stuck and fall detection
+1. Scripted routes
+2. Exploratory agents
+3. Stuck and fall detection
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- A bot finds a seeded hole in the floor
+- Exploration finds 90% or more of 20 seeded defects (holes, stuck spots, falls) in 30 min (pytest).
 
 ## Evidence that proves it
 

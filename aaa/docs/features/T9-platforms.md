@@ -2,22 +2,26 @@
 
 **Rating: 55 / 100.** Goal: 100. Where games run.
 
+**Rating basis:** The platform runs on Linux and Windows (merged); no Steam Deck run.
+
 ## What 100 looks like
 
 Windows, Linux, Steam Deck verified; macOS for tools.
 
 ## Sub-features a 100 requires
 
-- Windows and Linux
-- Steam Deck checks
-- HDR checks
+1. Windows and Linux
+2. Steam Deck checks
+3. HDR checks
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Pool runs at 30 fps on Steam Deck
+- Pool at 800p LOW: GPU-MS 33 ms or less on Steam Deck (`--perf`).
+- The platform test suite passes on Linux and Windows (pytest).
 
 ## Evidence that proves it
 

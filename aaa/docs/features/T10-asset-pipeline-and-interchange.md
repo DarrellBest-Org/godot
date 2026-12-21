@@ -2,23 +2,27 @@
 
 **Rating: 50 / 100.** Goal: 100. Getting assets in from every tool.
 
+**Rating basis:** Stock glTF, FBX and texture formats; our Poly Haven manifest records licences. No USD.
+
 ## What 100 looks like
 
 USD-based pipelines (Pixar, NVIDIA Omniverse, Unreal Interchange), glTF everywhere.
 
 ## Sub-features a 100 requires
 
-- USD import
-- glTF and FBX
-- Texture compression per platform
-- Provenance and licence tracking
+1. USD import
+2. glTF and FBX
+3. Texture compression per platform
+4. Provenance and licence tracking
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- A USD scene imports with materials
+- A reference USD scene imports with 100% of meshes and materials (pytest count).
+- Import round-trip SSIM 0.95 or higher vs the source render (`aaa compare`).
 
 ## Evidence that proves it
 

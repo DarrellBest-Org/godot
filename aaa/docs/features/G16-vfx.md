@@ -1,24 +1,28 @@
 # G16 VFX
 
-**Rating: 42 / 100.** Goal: 100. Particles and effects.
+**Rating: 40 / 100.** Goal: 100. Particles and effects.
+
+**Rating basis:** Stock credit: GPU particles with collision, attractors and trails. No graph authoring or fluids. We have built nothing.
 
 ## What 100 looks like
 
-Niagara in Unreal with GPU simulation and data interfaces; EmberGen-style fluid flipbooks.
+Niagara with GPU simulation and data interfaces; EmberGen-style fluid flipbooks.
 
 ## Sub-features a 100 requires
 
-- Graph-based GPU simulation
-- Flipbook tools
-- Ribbons, meshes, lights from particles
-- Collision with the depth buffer
+1. Graph-based GPU simulation
+2. Flipbook tools
+3. Ribbons, meshes, lights from particles
+4. Depth-buffer collision
+5. Sorting and lighting
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- 100,000 GPU particles under 1 ms at 1440p
+- 100,000 GPU particles at PASS-MS 1 ms or less at 1440p.
 
 ## Evidence that proves it
 
@@ -26,7 +30,7 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 ## Where we are
 
-- **Stock Godot 4.7.2:** GPU particles with collision, attractors, trails; 4.7 added scale and rotation controls.
+- **Stock Godot 4.7.2:** GPUParticles3D with collision, attractors, trails; [Godot 4.7](https://godotengine.org/releases/4.7/) added 3D particle scale and rotation controls.
 - **Ours:** Nothing.
 - **Gap to 100:** Graph authoring and fluids.
 

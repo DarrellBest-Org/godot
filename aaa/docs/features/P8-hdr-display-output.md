@@ -1,24 +1,28 @@
 # P8 HDR display output
 
-**Rating: 35 / 100.** Goal: 100. Driving HDR10 displays.
+**Rating: 30 / 100.** Goal: 100. Driving HDR10 displays.
+
+**Rating basis:** Stock HDR output arrived in 4.7; nothing tested by us.
 
 ## What 100 looks like
 
-HDR10 with paper-white and peak calibration screens, HDR UI, as in every current console AAA game.
+HDR10 with paper-white and peak calibration and HDR UI (every current console AAA game).
 
 ## Sub-features a 100 requires
 
-- HDR10 output
-- Calibration screen
-- HDR-correct UI
-- Grading in HDR
+1. HDR10 output
+2. Calibration screen
+3. HDR-correct UI compositing
+4. Grading in HDR (P3)
+5. Fallback to SDR
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Verified on one HDR monitor on Windows and Linux (Wayland)
+- Verified on one HDR monitor on Windows and on Linux Wayland: peak nits measured within 10% of the setting (colorimeter or display OSD).
 
 ## Evidence that proves it
 

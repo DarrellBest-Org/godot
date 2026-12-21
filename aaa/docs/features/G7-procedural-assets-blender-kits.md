@@ -2,24 +2,28 @@
 
 **Rating: 55 / 100.** Goal: 100. Seeded kits that build models outside the engine.
 
+**Rating basis:** Our seeded Blender kit (merged), byte-identical per seed; only one kit.
+
 ## What 100 looks like
 
-Houdini Engine pipelines in Ubisoft and Insomniac productions; Unreal's Procedural Vegetation Editor.
+Houdini Engine pipelines (Insomniac, Ubisoft); Unreal's Procedural Vegetation Editor.
 
 ## Sub-features a 100 requires
 
-- Many kits
-- UV, LOD and collision checks
-- Rigging
-- Byte-identical per seed
+1. Many kits
+2. UV, LOD and collision checks
+3. Rigging
+4. Byte-identical per seed
+5. Preview sheets
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Every kit export passes `aaa validate`
-- Byte-identical across 3 runs
+- Every kit export passes `aaa validate` (pytest).
+- Byte-identical across 3 runs (sha256).
 
 ## Evidence that proves it
 
@@ -39,4 +43,3 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 Next steps, in order:
 
 1. Second kit
-2. Checks

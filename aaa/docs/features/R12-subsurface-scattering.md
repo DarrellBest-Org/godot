@@ -1,24 +1,29 @@
 # R12 Subsurface scattering
 
-**Rating: 25 / 100.** Goal: 100. Light passing through skin, leaves, wax and marble.
+**Rating: 20 / 100.** Goal: 100. Light passing through skin, leaves, wax and marble.
+
+**Rating basis:** Stock credit only (basic screen-space SSS): we have built nothing for it yet.
 
 ## What 100 looks like
 
-Burley-profile SSS with transmission, as in Unreal's MetaHumans and Sony's character renderers; DLSS 5 in NBA 2K27 now enhances skin scattering as a final neural pass.
+Burley-profile SSS with transmission (Unreal's MetaHumans); DLSS 5 in NBA 2K27 enhances skin scattering as a final neural pass on RTX 50 GPUs.
 
 ## Sub-features a 100 requires
 
-- Profile-based SSS (Burley)
-- Thin translucency for leaves and ears
-- Correct with upscalers and TAA
+1. Burley diffusion profiles per material
+2. Transmission for ears, leaves, thin objects
+3. Separable screen-space pass that holds up under upscalers
+4. Ray-traced SSS option
+5. Profile library (skin types, wax, marble, leaves)
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Skin close-up matches a photo reference
-- Under 0.5 ms at 1440p for a close-up character
+- Skin crop SSIM 0.9 or higher vs a Cycles SSS render (`aaa compare`).
+- PASS-MS 0.5 ms or less for a close-up character at 1440p.
 
 ## Evidence that proves it
 
@@ -38,4 +43,4 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 Next steps, in order:
 
 1. Burley profile pass
-2. Leaf translucency in the foliage shader
+2. Leaf transmission

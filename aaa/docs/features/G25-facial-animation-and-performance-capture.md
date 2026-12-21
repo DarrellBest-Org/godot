@@ -2,22 +2,28 @@
 
 **Rating: 0 / 100.** Goal: 100. Faces that speak and emote.
 
+**Rating basis:** Nothing in stock Godot or ours.
+
 ## What 100 looks like
 
-MetaHuman Animator: face and full-body capture from a single webcam in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available).
+MetaHuman Animator: face and full-body capture from a single webcam ([UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available)).
 
 ## Sub-features a 100 requires
 
-- Facial rig
-- Capture from video
-- Lip sync from audio
+1. Facial rig (G11)
+2. Capture from a single webcam or phone video
+3. Lip sync from audio with visemes
+4. Retargeting captured performance to any face rig
+5. Eye and blink models
+6. Cleanup tools in the animation editor
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- A captured line plays on a face with no drift
+- Lip-sync error 2 frames or less vs hand-keyed reference visemes (to build).
 
 ## Evidence that proves it
 

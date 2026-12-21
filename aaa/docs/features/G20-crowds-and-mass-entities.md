@@ -1,23 +1,27 @@
 # G20 Crowds and mass entities (added 2026-12-21)
 
-**Rating: 5 / 100.** Goal: 100. Hundreds to thousands of characters.
+**Rating: 0 / 100.** Goal: 100. Hundreds to thousands of characters.
+
+**Rating basis:** Nothing in stock Godot or ours.
 
 ## What 100 looks like
 
-[UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available) MetaHuman Collections: hundreds of MetaHumans on mobile and thousands on high-end, with Mass and Nanite.
+[UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available) MetaHuman Collections (experimental): hundreds on mobile, thousands on high-end, with Mass and Nanite.
 
 ## Sub-features a 100 requires
 
-- ECS-style simulation
-- Animation sharing and vertex animation
-- LOD from actor to instance
+1. ECS-style simulation
+2. Vertex animation and shared animation
+3. LOD from actor to instance
+4. Crowd navigation (G15)
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- 1,000 walkers at 60 fps on RTX 3080
+- 1,000 walkers at GPU-MS 16.6 ms or less and CPU-MS 8 ms or less on RTX 3080.
 
 ## Evidence that proves it
 

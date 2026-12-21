@@ -2,23 +2,27 @@
 
 **Rating: 3 / 100.** Goal: 100. Patches on `aaa/4.7` where stock Godot cannot do the job.
 
+**Rating basis:** The branch exists and is approved; no patch yet.
+
 ## What 100 looks like
 
 Every AAA studio carries engine changes.
 
 ## Sub-features a 100 requires
 
-- Script-bound lightmap bake
-- Oblique near plane
-- Froxel fog resolution
-- Upstream what is general
+1. Script-bound lightmap bake
+2. Oblique near plane
+3. Froxel fog resolution
+4. Upstream what is general
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Each patch has a test and a before/after
+- Each patch has a failing-then-passing test and a before and after picture (PR checklist).
+- The engine builds on all 3 platforms after each patch (T7).
 
 ## Evidence that proves it
 

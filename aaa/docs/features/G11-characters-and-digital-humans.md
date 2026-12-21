@@ -1,28 +1,34 @@
 # G11 Characters and digital humans
 
-**Rating: 5 / 100.** Goal: 100. Believable people.
+**Rating: 3 / 100.** Goal: 100. Believable people.
+
+**Rating basis:** Stock skinning and blend shapes only. Nothing built.
 
 ## What 100 looks like
 
-MetaHuman: Creator fully in engine since [UE 5.6](https://www.unrealengine.com/en-US/news/unreal-engine-5-6-is-now-available), on Linux and macOS since [UE 5.7](https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available), RigLogic open sourced in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available); NVIDIA's RTX Character Rendering 1.4.
+MetaHuman: Creator in engine since [UE 5.6](https://www.unrealengine.com/en-US/news/unreal-engine-5-6-is-now-available), on Linux and macOS since [UE 5.7](https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available); RigLogic and DNA open-sourced under MIT in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available). [RTX Kit 2026.3](https://developer.nvidia.com/blog/whats-new-for-game-developers-dlss-5-with-3d-guided-neural-rendering-nvidia-ace-updates-and-new-rtx-kit-capabilities) RTX Character Rendering 1.4 for hair.
 
 ## Sub-features a 100 requires
 
-- Skin, eyes, teeth shading
-- Strand hair
-- Facial rigs (RigLogic-class)
-- Body and clothing variety
+1. Skin shading (R12)
+2. Eyes (refraction, caustics)
+3. Teeth and tongue
+4. Strand or card hair (G12)
+5. RigLogic-class facial rig
+6. Body and clothing variety
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Close-up face side by side with a photo reference
+- Face crop SSIM 0.85 or higher vs a photo reference under matched light (`aaa compare`).
+- Close-up character at PASS-MS 2 ms or less at 1440p.
 
 ## Evidence that proves it
 
-- Face close-up sheet
+- Face sheet
 
 ## Where we are
 
@@ -32,7 +38,7 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 ## How it gets built
 
-- **Engine or add-on:** Engine C++ and add-ons; RigLogic is MIT now.
+- **Engine or add-on:** Engine C++ and add-ons; RigLogic is MIT.
 - **Depends on:** [R12](R12-subsurface-scattering.md), [G12](G12-cloth-and-hair-simulation.md), [G25](G25-facial-animation-and-performance-capture.md)
 
 Next steps, in order:

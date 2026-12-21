@@ -2,23 +2,27 @@
 
 **Rating: 20 / 100.** Goal: 100. AI-generated textures, models and sounds under review.
 
+**Rating basis:** Our procedural decal and leaf generators; no image or 3D models in the pipeline.
+
 ## What 100 looks like
 
 [Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra); studio pipelines using image models for textures; Unreal's Procedural Vegetation Editor accepts sketches and photos ([UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available)).
 
 ## Sub-features a 100 requires
 
-- Texture generation with seam checks
-- Image-to-3D with clean-up
-- Licence and provenance records
-- Human review step
+1. Texture generation with seam checks
+2. Image-to-3D with clean-up
+3. Licence and provenance records
+4. Human review step
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Generated assets pass `aaa validate`
+- 100% of generated assets pass `aaa validate` and carry a provenance record (pytest).
+- Generated textures tile with SSIM 0.9 or higher across seams (`aaa seams`).
 
 ## Evidence that proves it
 

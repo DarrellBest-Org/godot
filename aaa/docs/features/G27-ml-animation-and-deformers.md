@@ -2,21 +2,27 @@
 
 **Rating: 0 / 100.** Goal: 100. Learned deformation and motion.
 
+**Rating basis:** Nothing in stock Godot or ours.
+
 ## What 100 looks like
 
-Unreal's ML Deformer; learned locomotion in research and studio tools.
+Unreal's ML Deformer; learned locomotion in studio tools.
 
 ## Sub-features a 100 requires
 
-- ML deformers for muscles and cloth
-- Learned motion models
+1. ML deformers trained on offline muscle and cloth sims
+2. Training pipeline from DCC sims
+3. Learned motion models (locomotion priors)
+4. Runtime inference on GPU or CPU with a budget
+5. Fallback to linear skinning
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Deformer matches the offline sim within tolerance
+- Deformer vertex error 2 mm or less vs the offline sim (pytest).
 
 ## Evidence that proves it
 

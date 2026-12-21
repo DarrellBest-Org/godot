@@ -2,37 +2,41 @@
 
 **Rating: 55 / 100.** Goal: 100. Projected detail: stains, cracks, graffiti, posters, blood.
 
+**Rating basis:** Stock clustered decals plus our graffiti generator (merged) and stains, cracks and scatter (open). No mesh decals or atlases.
+
 ## What 100 looks like
 
-Deferred and mesh decals that blend normals and roughness, scattered by tools, thousands on screen (Unreal's DBuffer decals, The Last of Us Part II).
+Deferred decals that blend normals and roughness (Unreal DBuffer), mesh decals, scatter tools (The Last of Us Part II's dense set dressing).
 
 ## Sub-features a 100 requires
 
-- Normal and roughness blending
-- Mesh decals
-- Scatter tool
-- Decal atlases and streaming
-- Decals on moving and destructible objects
+1. Normal and roughness blending per channel. Target: decal normals visible under grazing light (SSIM vs reference).
+2. Mesh decals for edges and trims. Target: available as a node (pytest).
+3. Scatter tool with rules (slope, height, AO). Target: deterministic per seed (sha256).
+4. Atlases and streaming. Target: 1,000 decals using 4 atlases or fewer (COUNT).
+5. Decals on moving and destructible objects.
+6. Sourced posters and signage with licences.
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- 1,000 decals on screen under 1 ms at 1440p on RTX 3080
-- No stretching on corners (seam test)
-- Decal set matched to photo references
+- 1,000 decals on screen at PASS-MS 1 ms or less at 1440p on RTX 3080.
+- 0 stretched decals on seam markers (`aaa seams`).
+- Scatter output identical across 3 runs (sha256).
 
 ## Evidence that proves it
 
-- Before and after of a dressed room
+- Dressed room before and after
 - Cost table
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** Clustered `Decal` nodes.
 - **Ours:** `aaa decal` graffiti (merged); stains, cracks and `AaaDecalScatter` (PR 13, open); stained glass claimed (PR 28).
-- **Gap to 100:** Mesh decals, atlases, posters from sourced art.
+- **Gap to 100:** Mesh decals, atlases, posters.
 
 ## How it gets built
 

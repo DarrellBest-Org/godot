@@ -1,24 +1,28 @@
 # P6 Motion blur
 
-**Rating: 35 / 100.** Goal: 100. Blur from camera and object motion.
+**Rating: 25 / 100.** Goal: 100. Blur from camera and object motion.
+
+**Rating basis:** No stock motion blur. CONA's effect is game code. Nothing in the fork.
 
 ## What 100 looks like
 
-Per-object motion blur correct under upscalers, as in Unreal and Call of Duty.
+Per-object motion blur correct under upscalers (Unreal, Call of Duty).
 
 ## Sub-features a 100 requires
 
-- Per-object and camera blur
-- Correct under DLSS and FSR
-- Quality presets
+1. Per-object and camera blur from velocity
+2. Tile max and neighbour max passes
+3. Correct under DLSS and FSR
+4. Presets
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- No ghosting at screen edges
-- Under 0.5 ms at 1440p
+- No edge ghosting: GHOST 2 px or less (to build).
+- PASS-MS 0.5 ms or less at 1440p.
 
 ## Evidence that proves it
 
@@ -27,7 +31,7 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** CONA's `MotionBlurEffect` (not in the fork).
+- **Ours:** Nothing in the fork.
 - **Gap to 100:** A game-agnostic version.
 
 ## How it gets built
@@ -37,4 +41,4 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 Next steps, in order:
 
-1. Port CONA's effect to `addons/aaa_render`
+1. Port CONA's effect

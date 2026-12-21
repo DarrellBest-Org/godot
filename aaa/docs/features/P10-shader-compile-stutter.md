@@ -1,24 +1,28 @@
 # P10 Shader compile stutter
 
-**Rating: 65 / 100.** Goal: 100. No hitch the first time anything is seen.
+**Rating: 55 / 100.** Goal: 100. No hitch the first time anything is seen.
+
+**Rating basis:** Stock credit: ubershaders, pipeline caches and the shader baker address most stutter. No test proves it. We have built nothing.
 
 ## What 100 looks like
 
-PSO precaching in Unreal and Unity 6.4's PSO tracing and warming; zero first-use hitches.
+PSO precaching in Unreal; [Unity 6.4](https://docs.unity3d.com/6000.4/Documentation/Manual/WhatsNewUnity64.html) improved PSO tracing and warming.
 
 ## Sub-features a 100 requires
 
-- Ubershaders
-- Pipeline caches shipped per driver
-- Shader baker at export
-- Stutter test in the gate
+1. Ubershaders
+2. Pipeline caches shipped per driver
+3. Shader baker at export
+4. First-run stutter test in the gate
+5. Permutation budget (R10)
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- No frame over 33 ms on a first-run route on RTX 3080 and Steam Deck
+- HITCH 0 frames over 33 ms on a first-run route on RTX 3080 and Steam Deck (`--perf` with a cleared cache).
 
 ## Evidence that proves it
 

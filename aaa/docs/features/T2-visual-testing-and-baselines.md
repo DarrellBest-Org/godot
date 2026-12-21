@@ -2,23 +2,26 @@
 
 **Rating: 58 / 100.** Goal: 100. Proving a picture is right.
 
+**Rating basis:** Our compares, baselines and seam test (merged), with RTX 3080 baselines (open). No perceptual metrics, no Thor baselines.
+
 ## What 100 looks like
 
 Studios gate builds on image baselines per GPU (Frostbite, Unity Graphics tests).
 
 ## Sub-features a 100 requires
 
-- Pixel and perceptual compares (LPIPS, DINOv2)
-- Baselines per GPU
-- Street-photo survey for CONA
+1. Pixel and perceptual compares (LPIPS, DINOv2)
+2. Baselines per GPU
+3. Street-photo survey for CONA
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Baselines on Thor and RTX 3080 for every slice
-- A 1-stop lighting regression fails the gate
+- Approved baselines for 100% of slice views on Thor and RTX 3080 (`aaa baseline list`).
+- A seeded 1-stop lighting change fails `aaa baseline check` (SSIM below 0.97) in pytest.
 
 ## Evidence that proves it
 

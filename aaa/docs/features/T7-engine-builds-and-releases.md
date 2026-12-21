@@ -2,22 +2,26 @@
 
 **Rating: 25 / 100.** Goal: 100. Building and shipping our own Godot.
 
+**Rating basis:** Our build scripts and workflow (merged), but no build has run because Actions are off.
+
 ## What 100 looks like
 
 Every engine commit built for every platform and installed for the team.
 
 ## Sub-features a 100 requires
 
-- CI builds for Linux, Windows, macOS with .NET
-- Published releases
-- Installed on Thor
+1. CI builds for Linux, Windows, macOS with .NET
+2. Published releases
+3. Installed on Thor
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- A tagged build installs on Thor and opens CONA
+- A tag builds Linux, Windows and macOS editors with exit code 0 (workflow run).
+- The installed editor opens CONA headless and prints SMOKE OK (CONA smoke).
 
 ## Evidence that proves it
 

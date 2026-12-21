@@ -2,24 +2,28 @@
 
 **Rating: 55 / 100.** Goal: 100. Catching broken assets before they ship.
 
+**Rating basis:** Our `aaa validate` (merged) checks missing resources and oversize textures.
+
 ## What 100 looks like
 
 Unreal's Data Validation and asset audit tools.
 
 ## Sub-features a 100 requires
 
-- Missing resources
-- Oversize textures
-- Unused files
-- Meshes without LODs
-- Material ranges
+1. Missing resources
+2. Oversize textures
+3. Unused files
+4. Meshes without LODs
+5. Material ranges
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Validator runs in the gate
+- `aaa validate` runs in the gate with 0 errors on master (pytest).
+- Seeded defects of each kind are caught (100% of the seeded set).
 
 ## Evidence that proves it
 

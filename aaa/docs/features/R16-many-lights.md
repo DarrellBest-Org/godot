@@ -1,25 +1,31 @@
 # R16 Many lights (added 2026-12-21)
 
-**Rating: 35 / 100.** Goal: 100. Hundreds of shadowed dynamic lights at once.
+**Rating: 25 / 100.** Goal: 100. Hundreds of shadowed dynamic lights at once.
+
+**Rating basis:** Stock clustered lighting handles many unshadowed lights; shadowed lights are limited by the atlas. Nothing built.
 
 ## What 100 looks like
 
-Unreal's MegaLights went production-ready in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available): stochastic direct lighting with ray-traced shadows for a magnitude more shadow-casting lights, at 60 fps on current consoles.
+Unreal's MegaLights, production-ready in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available): a vast number of dynamic and shadowed area lights with reduced noise, targeting 60 fps on current consoles. ReSTIR DI is the research base.
 
 ## Sub-features a 100 requires
 
-- Stochastic light sampling (ReSTIR DI class)
-- Ray-traced or virtual-shadow-map shadows per light
-- Denoising
-- Area and textured lights
+1. Stochastic light sampling with reservoirs (ReSTIR DI)
+2. Per-pixel shadow rays or virtual shadow maps
+3. Temporal and spatial reuse
+4. Denoising (P11)
+5. Area and textured lights
+6. Fallback to clustered lighting
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- 500 shadowed lights at 60 fps at 1440p on RTX 3080 with an upscaler
-- No visible noise after denoising
+- 500 shadowed lights at GPU-MS 16.6 ms or less at 1440p with an upscaler on RTX 3080.
+- FLIP 0.1 or less vs a 64-sample reference (to build).
+- TSTAB 0.97 or higher (to build).
 
 ## Evidence that proves it
 

@@ -1,25 +1,29 @@
 # R22 Volumetric effects (added 2026-12-21)
 
-**Rating: 10 / 100.** Goal: 100. Smoke, fire and dust rendered as lit volumes.
+**Rating: 5 / 100.** Goal: 100. Smoke, fire and dust as lit volumes.
+
+**Rating basis:** Stock fog volumes only. Nothing built.
 
 ## What 100 looks like
 
-IO Interactive's [SIGGRAPH 2026 Advances](https://advances.realtimerendering.com/s2026/) Smolder framework in 007 First Light; EmberGen-style flipbooks and sparse volumes in Unreal's Niagara.
+IO Interactive's Smolder in 007 First Light ([SIGGRAPH 2026 Advances](https://advances.realtimerendering.com/s2026/)); sparse volumes and flipbooks in Unreal's Niagara.
 
 ## Sub-features a 100 requires
 
-- Sparse volume rendering
-- Lit and shadowed smoke
-- Artist authoring like any other VFX
-- Flipbook fallback
+1. Sparse volume rendering (VDB-style)
+2. Lit and self-shadowed smoke
+3. Fire emission into GI
+4. Artist authoring like other VFX
+5. Flipbook fallback
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- A burning car at 60 fps at 1440p on RTX 3080
-- Smoke shadows the ground
+- Burning car at GPU-MS 16.6 ms or less at 1440p on RTX 3080.
+- Smoke shadow on the ground present (pytest frame diff).
 
 ## Evidence that proves it
 

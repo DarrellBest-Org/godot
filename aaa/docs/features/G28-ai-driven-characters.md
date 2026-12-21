@@ -2,22 +2,27 @@
 
 **Rating: 0 / 100.** Goal: 100. Characters that listen and talk.
 
+**Rating basis:** Nothing in stock Godot or ours.
+
 ## What 100 looks like
 
-NVIDIA ACE with on-device speech recognition and TTS models ([RTX Kit 2026.3](https://developer.nvidia.com/blog/whats-new-for-game-developers-dlss-5-with-3d-guided-neural-rendering-nvidia-ace-updates-and-new-rtx-kit-capabilities) page).
+NVIDIA ACE: on-device speech recognition and TTS models (600M parameters each, [RTX Kit 2026.3](https://developer.nvidia.com/blog/whats-new-for-game-developers-dlss-5-with-3d-guided-neural-rendering-nvidia-ace-updates-and-new-rtx-kit-capabilities) page).
 
 ## Sub-features a 100 requires
 
-- On-device speech recognition
-- On-device TTS
-- LLM dialogue with guardrails
+1. On-device speech recognition
+2. On-device TTS with voice selection
+3. LLM dialogue with guardrails and game-state grounding
+4. Lip sync from generated speech (G25)
+5. Latency and VRAM budgets per character
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Response under 1 s on RTX 3080
+- Response 1 s or less on RTX 3080 (timed in a harness test).
 
 ## Evidence that proves it
 

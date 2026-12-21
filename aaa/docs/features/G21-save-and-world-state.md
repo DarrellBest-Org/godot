@@ -1,6 +1,8 @@
 # G21 Save and world state (added 2026-12-21)
 
-**Rating: 25 / 100.** Goal: 100. Saving and restoring everything.
+**Rating: 20 / 100.** Goal: 100. Saving and restoring everything.
+
+**Rating basis:** Stock resources and ConfigFile only; no framework. Nothing built.
 
 ## What 100 looks like
 
@@ -8,21 +10,23 @@ Versioned saves with migrations and cloud sync in every AAA game.
 
 ## Sub-features a 100 requires
 
-- Versioned save format
-- Migrations
-- World-state diffing
-- Cloud save hooks
+1. Versioned save format
+2. Migrations with tests
+3. World-state diffing
+4. Cloud save hooks
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Save and load a full level in under 1 s
+- Save and load a full level in 1 s or less (LOAD).
+- Every format version loads after migration (pytest).
 
 ## Evidence that proves it
 
-- Round-trip test
+- Round-trip test report
 
 ## Where we are
 

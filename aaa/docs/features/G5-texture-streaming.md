@@ -2,28 +2,33 @@
 
 **Rating: 0 / 100.** Goal: 100. Loading only the mip levels the camera needs.
 
+**Rating basis:** Nothing in stock Godot or ours.
+
 ## What 100 looks like
 
-Mip streaming in every AAA engine; virtual texturing in Unreal and id Tech; NVIDIA's neural texture compression next.
+Mip streaming in every AAA engine; virtual texturing in Unreal and id Tech; neural texture compression next (R20).
 
 ## Sub-features a 100 requires
 
-- Mip streaming with a memory budget
-- Virtual textures for terrain and decals
-- Feedback-driven residency
+1. Mip streaming with a memory budget
+2. GPU feedback for residency
+3. Virtual textures for terrain and decals
+4. Async upload
+5. Budget reporting
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- CONA city under 4 GB VRAM at 1440p HIGH
-- No blurry texture visible after 0.5 s
+- CONA city VRAM 4 GB or less at 1440p HIGH (`--perf`).
+- Mip settled within 0.5 s of a camera jump (frames counted in a harness test).
 
 ## Evidence that proves it
 
-- Memory graph on the route
-- Blur metric
+- Memory graph
+- Blur test frames
 
 ## Where we are
 

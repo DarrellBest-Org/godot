@@ -2,27 +2,32 @@
 
 **Rating: 50 / 100.** Goal: 100. Dense clutter on the ground.
 
+**Rating basis:** Our rubble fields (merged) and collision (open PR 23). Not in the bake, no GPU numbers.
+
 ## What 100 looks like
 
-The Last of Us Part II and Afterlight's millions of fragments, culled and lit.
+The Last of Us Part II and Afterlight: millions of fragments, culled and lit.
 
 ## Sub-features a 100 requires
 
-- Millions of fragments
-- Collision where it matters
-- In the bake
-- GPU culling
+1. Millions of fragments
+2. Collision where it matters
+3. In the bake
+4. GPU culling
+5. Deterministic placement
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- 1 million fragments under 2 ms at 1440p on RTX 3080
+- 1 million fragments at PASS-MS 2 ms or less at 1440p on RTX 3080.
+- Player stands on a 0.7 m heap at 0.69 m or more (pytest, PR 23).
 
 ## Evidence that proves it
 
-- Close-up and wide frames
+- Close and wide frames
 - Cost table
 
 ## Where we are

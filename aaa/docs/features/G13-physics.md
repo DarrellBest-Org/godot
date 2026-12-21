@@ -1,28 +1,32 @@
 # G13 Physics
 
-**Rating: 58 / 100.** Goal: 100. Rigid bodies, joints, ragdolls, vehicles.
+**Rating: 55 / 100.** Goal: 100. Rigid bodies, joints, ragdolls, vehicles.
+
+**Rating basis:** Stock credit: Jolt is the default and is proven in AAA (Horizon Forbidden West). No benchmarks or vehicles from us.
 
 ## What 100 looks like
 
-Chaos in Unreal, Havok in many AAA titles; Jolt itself shipped in Horizon Forbidden West.
+Chaos in Unreal and Havok; Jolt itself shipped in Horizon Forbidden West.
 
 ## Sub-features a 100 requires
 
-- Jolt at AAA object counts
-- Vehicles
-- Physics-driven animation
-- Deterministic option for networking
+1. Benchmarks at AAA counts
+2. Vehicles
+3. Physics-driven animation
+4. Deterministic mode
+5. Debris pooling
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- 5,000 active bodies at 60 Hz in under 4 ms CPU
+- 5,000 active bodies at 60 Hz with physics CPU-MS 4 ms or less (benchmark, to build).
 
 ## Evidence that proves it
 
-- Stress test video and timings
+- Benchmark video and timings
 
 ## Where we are
 
@@ -32,7 +36,7 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 ## How it gets built
 
-- **Engine or add-on:** Add-on for tests.
+- **Engine or add-on:** Add-on.
 - **Depends on:** [T5](T5-profiling-and-performance-gates.md)
 
 Next steps, in order:

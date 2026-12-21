@@ -2,22 +2,26 @@
 
 **Rating: 65 / 100.** Goal: 100. Path-traced ground truth for the game's light.
 
+**Rating basis:** Our `aaa reference` with Cycles (merged) plus fixes (open). It needs Blender; there is no in-engine tracer.
+
 ## What 100 looks like
 
 Unreal's built-in path tracer as reference.
 
 ## Sub-features a 100 requires
 
-- In-engine path tracer
-- Gap per region in stops
-- Clay and full material modes
+1. In-engine path tracer
+2. Gap per region in stops
+3. Clay and full material modes
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Every view's gap measured with exposure stated
+- 100% of reference views report STOPS with `equal_exposure_stops` (`aaa reference`).
+- Reference run 15 min or less per view on Thor.
 
 ## Evidence that proves it
 

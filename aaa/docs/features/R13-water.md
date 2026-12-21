@@ -1,36 +1,44 @@
 # R13 Water
 
-**Rating: 22 / 100.** Goal: 100. Oceans, rivers, pools and puddles.
+**Rating: 15 / 100.** Goal: 100. Oceans, rivers, pools and puddles.
+
+**Rating basis:** No stock water. Our pool water shader and planar mirror (merged) cover one still pool.
 
 ## What 100 looks like
 
-Unreal's Water plugin and Sea of Thieves: waves, foam, caustics, refraction, shorelines and buoyancy.
+Unreal's Water system and Sea of Thieves' ocean: FFT waves, foam, caustics, refraction, shorelines and buoyancy.
 
 ## Sub-features a 100 requires
 
-- FFT or Gerstner ocean with LOD
-- Rivers with flow maps
-- Foam, caustics, refraction, underwater
-- Shoreline and wetness blending
-- Buoyancy for physics
+1. FFT ocean with cascades and LOD
+2. Gerstner fallback
+3. River splines with flow maps
+4. Foam from crest and shore distance
+5. Caustics
+6. Refraction and underwater fog
+7. Shoreline blending and wet sand
+8. Buoyancy for physics bodies
+9. Planar or SSR reflections (R6)
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Coastline at 1 km view with no tiling visible
-- Water under 1.5 ms at 1440p on RTX 3080
+- Water PASS-MS 1.5 ms or less at 1440p on RTX 3080.
+- No visible tiling at 1 km: SSIM between two 512 px tiles 0.5 or less (`aaa compare`).
+- A floating crate settles in 3 s or less (physics pytest).
 
 ## Evidence that proves it
 
-- Video of coast and river
+- Coast and river video
 - Photo comparisons
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** The pool's water shader and planar mirror.
+- **Ours:** Pool water shader and planar mirror.
 - **Gap to 100:** The whole system.
 
 ## How it gets built
@@ -40,6 +48,6 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 Next steps, in order:
 
-1. Ocean shader with LOD
-2. River flow maps
+1. FFT ocean
+2. River splines
 3. Buoyancy

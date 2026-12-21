@@ -2,45 +2,50 @@
 
 **Rating: 50 / 100.** Goal: 100. How surfaces are described and shaded.
 
+**Rating basis:** Stock PBR and visual shaders, plus our procedural templates, Poly Haven scans and anti-tiling (merged). No layering, no validation.
+
 ## What 100 looks like
 
-[UE 5.7](https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available) made Substrate production-ready: layered and blended physically based materials with custom shading. NVIDIA's [RTX Kit 2026.3](https://developer.nvidia.com/blog/whats-new-for-game-developers-dlss-5-with-3d-guided-neural-rendering-nvidia-ace-updates-and-new-rtx-kit-capabilities) neural shading is the next step.
+[UE 5.7](https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available) made Substrate production-ready: layered and blended physically based slabs with custom shading. [RTX Kit 2026.3](https://developer.nvidia.com/blog/whats-new-for-game-developers-dlss-5-with-3d-guided-neural-rendering-nvidia-ace-updates-and-new-rtx-kit-capabilities) Neural Shading 1.4 moves parts of material evaluation onto tensor cores.
 
 ## Sub-features a 100 requires
 
-- Layered materials (coat, sheen, subsurface, thin film)
-- Material instances and parameter collections
-- Geometry-driven wear, dirt and edge damage
-- A validated PBR library with albedo and roughness ranges checked
-- Shader permutation control and shader warm-up
+1. Layered materials: coat, sheen, subsurface, thin film, fuzz (Substrate slabs). Target: 5 layers at 0.5 ms or less extra at 1440p.
+2. Material instances and parameter collections. Target: 1,000 instances share one shader (COUNT of pipelines).
+3. Geometry-driven wear: curvature, AO and height masks drive dirt, rust, edge chips. Target: masks baked per asset by a tool.
+4. Validated PBR library: albedo 30-240 sRGB, metal and roughness ranges. Target: 0 violations (`aaa validate`).
+5. Parallax and detail normals with anti-tiling. Target: no visible repeat on a 20 m wall (SSIM check vs a non-tiled reference).
+6. Shader permutation budget and warm-up (P10). Target: pipeline count 500 or less per level.
+7. Neural materials as an option on tensor-core GPUs (R20).
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Every library material passes albedo and roughness range checks
-- Material layering adds under 0.5 ms at 1440p
-- Side by side with photo references for 10 materials
+- 0 validation violations across the library (`aaa validate`).
+- Layering overhead 0.5 ms or less at 1440p (PASS-MS).
+- SSIM 0.9 or higher vs photo references for 10 materials under matched light (`aaa compare`).
 
 ## Evidence that proves it
 
-- Material ball sheet under three lighting setups
-- Photo vs render comparisons
+- Material ball sheet under three lights
+- Photo vs render sheet
 
 ## Where we are
 
-- **Stock Godot 4.7.2:** StandardMaterial3D, ORMMaterial3D, visual shaders, stencil, bent normals; 4.7 improved clearcoat.
-- **Ours:** Procedural PBR templates, scanned Poly Haven materials, anti-tiling world projection (merged).
+- **Stock Godot 4.7.2:** StandardMaterial3D, ORMMaterial3D, visual shaders, stencil, bent normals; improved clearcoat in 4.7.
+- **Ours:** Procedural PBR templates, Poly Haven materials, anti-tiling projection (merged).
 - **Gap to 100:** Layering, wear masks, validation.
 
 ## How it gets built
 
-- **Engine or add-on:** Add-on first (shader library); engine C++ only for new shading models.
+- **Engine or add-on:** Add-on first; engine C++ only for new shading models.
 - **Depends on:** [T6](T6-editor-and-asset-validation.md)
 
 Next steps, in order:
 
-1. Material validator in `aaa validate`
-2. Layered material shader library
-3. Wear and edge masks from curvature and AO
+1. Material checks in `aaa validate`
+2. Layered shader library
+3. Curvature and AO wear masks

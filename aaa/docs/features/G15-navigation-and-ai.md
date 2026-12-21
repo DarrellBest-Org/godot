@@ -1,24 +1,29 @@
 # G15 Navigation and AI
 
-**Rating: 38 / 100.** Goal: 100. How non-player characters move and decide.
+**Rating: 35 / 100.** Goal: 100. How characters move and decide.
+
+**Rating basis:** Stock credit: NavigationServer, agents and avoidance. No decision or perception layer. We have built nothing.
 
 ## What 100 looks like
 
-Behaviour trees, State Trees and Smart Objects in Unreal; perception systems in The Last of Us.
+Behaviour trees, State Trees and Smart Objects in Unreal; perception in The Last of Us.
 
 ## Sub-features a 100 requires
 
-- Behaviour trees or state trees
-- Perception (sight, hearing)
-- Smart objects
-- Debug views
+1. Behaviour trees or state trees
+2. Perception (sight, hearing, memory)
+3. Smart objects
+4. Navmesh rebuild on destruction
+5. Debug views
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- 100 agents pathing under 2 ms CPU
+- 100 agents pathing at CPU-MS 2 ms or less.
+- Navmesh tile rebuild 50 ms or less after a wall breaks.
 
 ## Evidence that proves it
 

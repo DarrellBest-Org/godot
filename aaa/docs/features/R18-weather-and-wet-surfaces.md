@@ -1,35 +1,39 @@
 # R18 Weather and wet surfaces (added 2026-12-21)
 
-**Rating: 15 / 100.** Goal: 100. Rain, puddles, wetness, dust and wind as a system.
+**Rating: 8 / 100.** Goal: 100. Rain, puddles, wetness, dust and wind as one system.
+
+**Rating basis:** No stock system. CONA's wet streets and rain are game code. Nothing in the fork.
 
 ## What 100 looks like
 
-Ghost of Tsushima's wind, Red Dead Redemption 2's mud and wetness, Forza's rain: one weather state driving materials, particles, sky and sound.
+One weather state driving materials, particles, sky and sound (Red Dead Redemption 2's mud and wetness, Forza's rain, Ghost of Tsushima's wind).
 
 ## Sub-features a 100 requires
 
-- Weather state machine
-- Wetness and puddles on all materials
-- Rain and splashes
-- Wind field driving foliage, cloth and particles
-- Sound hooks
+1. Weather state machine with transitions
+2. Wetness and puddles on all materials (porosity-aware darkening and gloss)
+3. Rain, splashes and drips (G16)
+4. Wind field for foliage, cloth and particles
+5. Snow and dust accumulation
+6. Sound hooks (G17)
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Dry to storm in 60 s with no pops
-- Under 1 ms total at 1440p
+- Dry to storm in 60 s with POP 0.02 or less (to build).
+- Total weather PASS-MS 1 ms or less at 1440p.
 
 ## Evidence that proves it
 
-- Weather transition video
+- Transition video
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing in the fork; CONA has wet streets and rain.
+- **Ours:** Nothing in the fork.
 - **Gap to 100:** The whole system, game-agnostic.
 
 ## How it gets built

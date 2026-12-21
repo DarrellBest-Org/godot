@@ -1,34 +1,39 @@
 # G14 Destruction
 
-**Rating: 12 / 100.** Goal: 100. Breaking things.
+**Rating: 8 / 100.** Goal: 100. Breaking things.
+
+**Rating basis:** No stock destruction. CONA's block destruction is game code. Nothing in the fork.
 
 ## What 100 looks like
 
-Chaos Destruction with Dataflow (production-ready in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available)); Battlefield's Frostbite destruction; The Finals' server-side destruction.
+Chaos Destruction with Dataflow (production-ready in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available)); Frostbite's Battlefield destruction; The Finals' server-side destruction.
 
 ## Sub-features a 100 requires
 
-- Pre-fractured and runtime fracture
-- Chunk physics and debris
-- Networked destruction
-- Lighting that updates (R3)
+1. Pre-fractured and runtime Voronoi fracture
+2. Chunk physics and debris pooling
+3. Networked destruction
+4. Lighting update (R3)
+5. Navigation update (G15)
+6. Audio and VFX hooks
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- A wall breaks into 200 chunks at 60 fps
-- Two clients see the same result
+- A wall breaks into 200 chunks at GPU-MS 16.6 ms or less.
+- Two clients agree on chunk positions within 5 cm (net test).
 
 ## Evidence that proves it
 
-- Destruction video from two clients
+- Two-client destruction video
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing in the fork; CONA has block destruction in its sim.
+- **Ours:** Nothing in the fork.
 - **Gap to 100:** Everything.
 
 ## How it gets built
@@ -38,4 +43,4 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 Next steps, in order:
 
-1. Fracture tool (Voronoi) as an add-on
+1. Voronoi fracture add-on

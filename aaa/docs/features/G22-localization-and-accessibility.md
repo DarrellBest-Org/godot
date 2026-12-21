@@ -1,6 +1,8 @@
 # G22 Localization and accessibility (added 2026-12-21)
 
-**Rating: 50 / 100.** Goal: 100. Every language and every player.
+**Rating: 45 / 100.** Goal: 100. Every language and every player.
+
+**Rating basis:** Stock credit: TranslationServer, text server and an AccessKit screen reader. No subtitle or options framework. We have built nothing.
 
 ## What 100 looks like
 
@@ -8,17 +10,19 @@ The Last of Us Part II's 60+ accessibility options; full localization pipelines.
 
 ## Sub-features a 100 requires
 
-- String tables and pseudo-localization
-- Subtitles with speaker names
-- Screen reader
-- Remapping, colour-blind modes
+1. String tables and pseudo-localization
+2. Subtitles with speaker names
+3. Screen reader
+4. Remapping and colour-blind modes
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Pseudo-loc pass with no overflow
+- Pseudo-loc pass: 0 overflowing labels (harness screenshot check, to build).
+- Every UI screen reachable by screen reader (pytest).
 
 ## Evidence that proves it
 
@@ -28,7 +32,7 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 - **Stock Godot 4.7.2:** TranslationServer, text server, AccessKit screen reader.
 - **Ours:** Nothing.
-- **Gap to 100:** Subtitle and options framework.
+- **Gap to 100:** Subtitles and options.
 
 ## How it gets built
 

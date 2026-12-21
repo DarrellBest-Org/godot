@@ -1,34 +1,38 @@
 # R17 Transparency, glass and refraction (added 2026-12-21)
 
-**Rating: 35 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
+**Rating: 30 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
+
+**Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug.
 
 ## What 100 looks like
 
-Order-independent transparency, rough refraction and ray-traced translucency in modern AAA (Unreal's Substrate and RT translucency).
+Order-independent transparency and rough refraction (Unreal's Substrate translucency, RT translucency in path-traced modes).
 
 ## Sub-features a 100 requires
 
-- Order-independent or sorted transparency without popping
-- Rough refraction
-- Thin glass with dirt and cracks
-- Transparency in RT effects
+1. Weighted blended or per-pixel linked-list OIT
+2. Rough refraction with mip-blurred scene colour
+3. Thin glass with dirt, cracks and condensation
+4. Transparency in RT effects
+5. Correct fog and volumetrics behind glass
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- No sorting pop in a 50-pane window test
-- Glass reads as glass in a side by side with photos
+- 0 sorting pops in a 50-pane window test over a dolly (POP, to build).
+- SSIM 0.9 or higher vs Cycles for a rough glass panel.
 
 ## Evidence that proves it
 
-- Window grid test frames
+- Window grid frames
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** Sorted alpha blending, screen-texture refraction, alpha hash.
-- **Ours:** Glass split on import (roof shadow fix, merged).
+- **Ours:** Glass split on import (merged).
 - **Gap to 100:** OIT, rough refraction.
 
 ## How it gets built
@@ -38,5 +42,5 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 
 Next steps, in order:
 
-1. Weighted blended OIT option
+1. Weighted blended OIT
 2. Rough refraction

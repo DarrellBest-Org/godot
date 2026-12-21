@@ -2,25 +2,28 @@
 
 **Rating: 68 / 100.** Goal: 100. Agents build, play, inspect and fix a project end to end.
 
+**Rating basis:** No stock agent tooling. Our CLI and MCP (merged) are the strongest part of the platform. They lose points for no live editor bridge, no saved traces and no Codex check.
+
 ## What 100 looks like
 
 [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available) ships an experimental MCP plugin so any LLM can drive the editor, and [UE 5.7](https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available) an in-editor AI assistant; OpenAI's [Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra) showed agents building a level. Our platform goes further: agents play, measure and fix.
 
 ## Sub-features a 100 requires
 
-- Live editor bridge with undo
-- Every editor operation reachable
-- Run budgets and saved traces
-- Checked from Claude and Codex
-- Security scopes by default
+1. Live editor bridge with undo
+2. Every editor operation reachable
+3. Run budgets and saved traces
+4. Checked from Claude and Codex
+5. Security scopes by default
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- An agent builds, bakes, plays and fixes a seeded defect in a fresh clone with no human step
-- All ops covered by tests
+- An agent builds, bakes, plays and fixes a seeded defect in a fresh clone with 0 human steps (`tests/test_acceptance.py`).
+- 100% of MCP ops covered by a test (COMMANDS.md catalog check in pytest).
 
 ## Evidence that proves it
 

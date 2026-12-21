@@ -2,25 +2,28 @@
 
 **Rating: 42 / 100.** Goal: 100. Sound.
 
+**Rating basis:** Stock buses and 3D audio plus our footsteps, room tone, reverb zones and loudness tool (merged). Never heard on Thor.
+
 ## What 100 looks like
 
-Wwise and Unreal MetaSounds; acoustic simulation (Project Acoustics, Steam Audio); The Last of Us Part II's audio.
+Wwise and Unreal MetaSounds; Steam Audio and Project Acoustics for propagation.
 
 ## Sub-features a 100 requires
 
-- Occlusion and propagation
-- HRTF
-- Acoustic simulation
-- Procedural sound graphs
-- Loudness standards
+1. Occlusion and propagation
+2. HRTF
+3. Acoustic simulation
+4. Procedural sound graphs
+5. Loudness standards
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Loudness within -23 LUFS ±1 on the mix test
-- Occlusion audible through one wall in an A/B
+- LUFS -23 ±1 on the mix test (`aaa loudness`).
+- Occlusion: 6 dB or more attenuation through one wall (harness measurement).
 
 ## Evidence that proves it
 
@@ -29,7 +32,7 @@ preset, from `aaa playtest --route --perf` unless the line says otherwise.
 ## Where we are
 
 - **Stock Godot 4.7.2:** Buses, reverb, 3D players, interactive music.
-- **Ours:** `aaa_audio` footsteps, room tone, reverb zones, event log, `aaa loudness` (merged).
+- **Ours:** `aaa_audio` and `aaa loudness` (merged).
 - **Gap to 100:** Occlusion, HRTF, simulation.
 
 ## How it gets built

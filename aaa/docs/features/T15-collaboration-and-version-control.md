@@ -2,23 +2,26 @@
 
 **Rating: 30 / 100.** Goal: 100. Many people and agents editing one project.
 
+**Rating basis:** Text scenes in git plus BOARD.md claims; no scene diffs or locking.
+
 ## What 100 looks like
 
 Unreal's one-file-per-actor and [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available)'s experimental Sandboxes; Perforce at most studios.
 
 ## Sub-features a 100 requires
 
-- One file per object
-- Reviewable scene diffs
-- Locking
-- Sandboxes
+1. One file per object
+2. Reviewable scene diffs
+3. Locking
+4. Sandboxes
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- Two agents edit one level without a conflict
+- Two agents edit one level in parallel with 0 merge conflicts (pytest on one-file-per-object scenes).
 
 ## Evidence that proves it
 

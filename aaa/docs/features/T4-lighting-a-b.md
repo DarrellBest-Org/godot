@@ -2,21 +2,24 @@
 
 **Rating: 45 / 100.** Goal: 100. Seeing what each lighting feature adds and costs.
 
+**Rating basis:** Our sky-only vs baked A/B (open PR 24) covers one feature.
+
 ## What 100 looks like
 
 Per-feature toggles with cost readouts in profiling tools.
 
 ## Sub-features a 100 requires
 
-- A/B for every lighting feature
-- Cost beside each
+1. A/B for every lighting feature
+2. Cost beside each
 
 ## Acceptance criteria and budgets
 
-All numbers on the reference hardware in [README](README.md#reference-hardware-and-frame-budget), at the stated
-preset, from `aaa playtest --route --perf` unless the line says otherwise.
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
 
-- One command makes the sheet for all features
+- One command produces an A/B sheet for 100% of lighting features, with PASS-MS beside each (pytest).
 
 ## Evidence that proves it
 
