@@ -18,6 +18,8 @@ Both write ``report.json``, a side-by-side image and (pixel mode) a heat map int
 from __future__ import annotations
 
 import json
+import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -199,6 +201,7 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
     _, ssim_map = structural_similarity(ref, cand, channel_axis=2, data_range=1.0, full=True)  # type: ignore[no-untyped-call]
     ssim_map = ssim_map.mean(axis=2)
     error = np.abs(ref - cand).mean(axis=2)
+    masked = mask is not None
     if mask is None:
         mask = np.ones(error.shape, dtype=bool)
     if not mask.any():
@@ -208,6 +211,8 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
     heat = out / "heatmap.png"
     _heatmap(ref, error, heat)
     flip, flip_ppd = _flip(ref, cand)
+    learned = None if masked else lpips_distance(ref, cand)  # LPIPS is whole-frame: no number beside a masked SSIM
+    content = None if masked else dinov2_similarity(ref, cand)  # whole-frame too
     flip_heat = out / "flip_heatmap.png"
     _heatmap(ref, flip, flip_heat, scale=1.0)  # FLIP is absolute: full red = maximal difference
     return {
@@ -221,10 +226,115 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
         "flip": round(float(flip[mask].mean()), 5),
         "flip_p99": round(float(np.percentile(flip[mask], 99)), 5),
         "flip_ppd": round(flip_ppd, 2),
+        # LPIPS (AlexNet, v0.1): learned perceptual distance, 0 = same; None without the `perceptual` extra or with a
+        # mask.
+        "lpips": None if learned is None else round(learned, 5),
+        # DINOv2 (ViT-S/14): cosine similarity of the two frames' features, 1 = same content; None without the
+        # `perceptual` extra or with a mask.
+        "dinov2": None if content is None else round(content, 5),
         "worst_tiles": tiles,
         "heatmap": str(heat),
         "flip_heatmap": str(flip_heat),
     }
+
+
+_LPIPS_MODEL: list[Any] = []
+_LPIPS_LOCK = threading.Lock()  # the MCP server may compare from several threads: build the model once
+
+
+def lpips_distance(ref: FloatImage, cand: FloatImage) -> float | None:
+    """LPIPS (Zhang et al. 2018, AlexNet features with the v0.1 learned weights): how different two images look to
+    a person, trained on human judgements; texture and structure count, a small exposure shift counts little.
+    None when torch and lpips are not installed (``pip install -e .[perceptual]``). The AlexNet backbone is
+    downloaded once into TORCH_HOME on first use. Whole frame, no mask."""
+    try:
+        import lpips
+        import torch
+    except (ImportError, OSError) as error:  # OSError: a torch DLL that fails to load on Windows
+        if not isinstance(error, ImportError) or error.name not in ("lpips", "torch"):
+            print(f"LPIPS off: {error}", file=sys.stderr)  # stderr: the CLI prints its JSON on stdout
+        return None
+    with _LPIPS_LOCK:
+        if not _LPIPS_MODEL:
+            _LPIPS_MODEL.append(_load_lpips(lpips, torch))
+
+    def tensor(image: FloatImage) -> Any:  # HxWx3 in [0, 1] -> 1x3xHxW in [-1, 1]
+        return torch.from_numpy(np.ascontiguousarray(image.transpose(2, 0, 1), dtype=np.float32))[None] * 2.0 - 1.0
+
+    with torch.no_grad():
+        return float(_LPIPS_MODEL[0](tensor(ref), tensor(cand)).item())
+
+
+def _load_lpips(lpips: Any, torch: Any) -> Any:
+    """Builds the LPIPS model with lpips' own bundled v0.1 layer weights.
+
+    lpips 0.1.4 torch.loads them with torch's default weights_only=True, which torch 2.6+ refuses for that old
+    checkpoint format. They ship inside the installed lpips package (code we already run), so they are loaded from
+    that package folder only, with weights_only=False."""
+    import warnings
+
+    with warnings.catch_warnings():  # torchvision's "pretrained is deprecated", from inside lpips
+        warnings.simplefilter("ignore", UserWarning)
+        model = lpips.LPIPS(pretrained=False, net="alex", version="0.1", verbose=False)
+    weights = Path(lpips.__file__).parent / "weights" / "v0.1" / "alex.pth"
+    loaded = model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=False), strict=False)
+    # The file's lin0..lin4 alias lins.0..4 (same tensors), so lins.* show as missing even when loaded; net.* (the
+    # AlexNet backbone) comes from torchvision; scaling_layer.* are constants set in lpips' code. Anything else
+    # missing, or any extra key, means an untrained layer.
+    expected = ("lins.", "net.", "scaling_layer.")
+    stray = loaded.unexpected_keys + [k for k in loaded.missing_keys if not k.startswith(expected)]
+    if stray:
+        raise AaaError("lpips_weights", f"LPIPS weights did not fit the model: {stray[:3]}")
+    model.eval()
+    return model
+
+
+_DINO_MODEL: list[Any] = []
+_DINO_FAILED: list[str] = []  # why the model could not load: tried once per process, not on every compare
+_DINO_LOCK = threading.Lock()
+DINO_NAME = "vit_small_patch14_dinov2.lvd142m"  # timm's DINOv2 ViT-S/14 (Meta, Apache-2.0), 85 MB
+DINO_HEIGHT = 224  # input height; the width keeps the frame's aspect, in whole 14-pixel patches
+
+
+def dinov2_similarity(ref: FloatImage, cand: FloatImage) -> float | None:
+    """DINOv2 (Oquab et al. 2023) feature similarity: the cosine of the two frames' image embeddings (CLS token,
+    ViT-S/14), 1 = same content. It is about what is in the picture, not its pixels: an exposure change or a few
+    pixels of shift barely move it, a missing or swapped object moves it more, a different view a lot. None when
+    torch and timm are not installed (``pip install -e .[perceptual]``) or the weights cannot be fetched; they
+    download once into HF_HOME. The whole frame is resized, not cropped. Whole frame, no mask."""
+    try:
+        import timm
+        import torch
+    except (ImportError, OSError) as error:  # OSError: a torch DLL that fails to load on Windows
+        if not isinstance(error, ImportError) or error.name not in ("timm", "torch"):
+            print(f"DINOv2 off: {error}", file=sys.stderr)
+        return None
+    with _DINO_LOCK:
+        if _DINO_FAILED:
+            return None
+        if not _DINO_MODEL:
+            try:
+                model = timm.create_model(DINO_NAME, pretrained=True, num_classes=0, dynamic_img_size=True)
+            except Exception as error:  # offline, a refused or corrupt download: report it once, compare without
+                _DINO_FAILED.append(str(error))
+                print(f"DINOv2 off: {error}", file=sys.stderr)
+                return None
+            _DINO_MODEL.append(model.eval())
+    model = _DINO_MODEL[0]
+    mean = np.asarray(model.pretrained_cfg["mean"], dtype=np.float32)
+    std = np.asarray(model.pretrained_cfg["std"], dtype=np.float32)
+
+    def embed(image: FloatImage) -> Any:
+        width = max(1, round(DINO_HEIGHT * image.shape[1] / image.shape[0] / 14)) * 14
+        small = Image.fromarray((np.clip(image, 0, 1) * 255).round().astype(np.uint8)).resize(
+            (width, DINO_HEIGHT), Image.Resampling.BICUBIC
+        )
+        pixels = (np.asarray(small, dtype=np.float32) / 255.0 - mean) / std
+        with torch.no_grad():
+            feature = model(torch.from_numpy(np.ascontiguousarray(pixels.transpose(2, 0, 1)))[None])[0]
+        return feature / feature.norm()
+
+    return float(embed(ref) @ embed(cand))
 
 
 def _flip(ref: FloatImage, cand: FloatImage) -> tuple[FloatImage, float]:

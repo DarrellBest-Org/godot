@@ -102,7 +102,7 @@ is part of the first feature that needs it.
 | SSIM | Structural similarity vs a reference or approved baseline | `aaa compare --mode pixel`, `aaa baseline check` |
 | FLIP | NVIDIA FLIP perceptual error vs a reference | `aaa compare` |
 | GPU-MS | GPU frame time, median and p95 | `aaa playtest --route --perf` |
-| PASS-MS | GPU time per render pass | `--perf` timestamps (to build) |
+| PASS-MS | GPU time per render pass | `aaa playtest --perf` (`passes_gpu_ms`) |
 | CPU-MS | CPU time per frame or thread | `--perf` (per-thread to build) |
 | HITCH | Frames over a stated threshold on a route | `--perf` frame list |
 | VRAM, RAM | Video and system memory | `--perf` |
@@ -203,11 +203,11 @@ is part of the first feature that needs it.
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 63 | Tools |
+| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 69 | Tools |
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |
-| T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 45 | Tools |
-| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 55 | Tools |
+| T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 50 | Tools |
+| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 62 | Tools |
 | T7 | [Engine builds and releases](T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 10 | Engine C++ |
 | T9 | [Platforms](T9-platforms.md) | 55 | Tools |
