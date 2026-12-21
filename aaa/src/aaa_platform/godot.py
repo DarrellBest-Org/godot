@@ -66,8 +66,17 @@ CRASH_ON_EXIT, CRASH_RETRIES = 0xC0000005, 2
 # silence in a normal import of the pool was 3.4 s, so 300 s of silence is a hang there. Windows only, where the hang
 # was seen: elsewhere one slow file (a big model, 4k textures on llvmpipe) may legitimately stay silent that long.
 IMPORT_QUIET_SECONDS = 300 if process.WINDOWS else None
-# Lines Godot prints on every machine without sound or with leak checks: not the project's fault.
-BENIGN = ("audio_driver_alsa", "All audio drivers failed", "ALSA lib", "RIDs of type", "resources still in use")
+# Lines Godot prints on every machine without sound or with leak checks: not the project's fault. "Plugin is not
+# attached to debugger" is the 4.7.2 editor's game view polling debugger sessions in a headless import (stock binary
+# too, seen 2026-12-21).
+BENIGN = (
+    "audio_driver_alsa",
+    "All audio drivers failed",
+    "ALSA lib",
+    "RIDs of type",
+    "resources still in use",
+    "Plugin is not attached to debugger",
+)
 
 
 def new_run_id(kind: str) -> str:

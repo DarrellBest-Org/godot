@@ -1,8 +1,8 @@
 # T8 Engine (C++) changes
 
-**Rating: 3 / 100.** Goal: 100. Patches on `aaa/4.7` where stock Godot cannot do the job.
+**Rating: 10 / 100.** Goal: 100. Patches on `aaa/4.7` where stock Godot cannot do the job.
 
-**Rating basis:** The branch exists and is approved; no patch yet.
+**Rating basis:** The branch exists and is approved; first patch merged on `aaa/4.7` (PR #37, ProbeGIVolume) with doctests; no GPU-verified engine patch yet.
 
 ## What 100 looks like
 
