@@ -6,6 +6,9 @@ fast on a big project: textures over the size budget, block-compressed textures 
 of four, meshes imported without LODs, and ``.import`` files left behind by a deleted source. The two meet for
 unused assets: an imported file that no scene or resource depends on (Godot's list) and that no script or data
 file names by exact path or uid (a script may build a path at run time, so this is a warning to check, not an error).
+Python also reads the StandardMaterial3D and ORMMaterial3D values in scenes and resources and warns about ones no
+real surface has (material ranges): lit albedo above 1, flat albedo darker than charcoal or brighter than snow,
+part-metal without a texture, flat metal too dark to be metal.
 
 Each finding is an issue with a severity: ``error`` fails validation, ``warning`` is reported but passes.
 """
@@ -41,6 +44,18 @@ GODOT_LISTED = frozenset({".tscn", ".scn", ".tres", ".res", ".material", ".lmbak
 # A res:// path or uid named in any file: ends at a quote, space, bracket or comma.
 TOKEN = re.compile(r"(?:res|uid)://[^\s\"'<>()\[\],;]+")
 UID = re.compile(r'^uid="(uid://[^"]+)"', re.MULTILINE)
+# Material ranges. Values are linear luminance of the albedo (Godot stores albedo_color in sRGB). Charcoal and
+# fresh asphalt reflect about 0.02-0.04, fresh snow about 0.8-0.9; the darkest common metals (titanium, iron)
+# about 0.5. The bounds below leave room on both sides, so a warning means a value no real surface has.
+MATERIAL_TYPES = frozenset({"StandardMaterial3D", "ORMMaterial3D"})
+SECTION = re.compile(r"^\[(\w+)([^\]]*)\]", re.MULTILINE)
+SECTION_TYPE = re.compile(r'\btype="(\w+)"')
+SECTION_ID = re.compile(r'\bid="([^"]+)"')
+PROPERTY = re.compile(r"^(\w+) = (.+)$", re.MULTILINE)
+COLOR = re.compile(r"Color\(([-+\d.eE]+), ([-+\d.eE]+), ([-+\d.eE]+)")
+DARKEST_ALBEDO = 0.01
+BRIGHTEST_ALBEDO = 0.95
+DARKEST_METAL = 0.3
 
 
 @dataclass(frozen=True)
@@ -98,6 +113,8 @@ class AssetValidator:
                 issues += self._lod_issues(path, res.removesuffix(".import"))
             elif path.suffix.lower() in IMAGE_SUFFIXES:
                 issues += self._texture_issues(path, res, max_texture)
+            elif path.suffix in (".tres", ".tscn"):
+                issues += self._material_issues(path, res)
         return issues
 
     @staticmethod
@@ -119,6 +136,31 @@ class AssetValidator:
         if without:  # the switch is on (Godot's default), and these meshes override it to Disable
             return [Issue("warning", "no_lods", res, f"meshes imported without LODs: {', '.join(without)}")]
         return []
+
+    @staticmethod
+    def _material_issues(path: Path, res: str) -> list[Issue]:
+        """StandardMaterial3D/ORMMaterial3D values outside what real surfaces reflect (see the bounds above)."""
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if not any(name in text for name in MATERIAL_TYPES):
+            return []
+        sections = list(SECTION.finditer(text))
+        file_type = ""
+        problems = []
+        for index, section in enumerate(sections):
+            kind, header = section.group(1), section.group(2)
+            if kind == "gd_resource":
+                file_type = _attribute(SECTION_TYPE, header)
+                continue
+            material_type = file_type if kind == "resource" else _attribute(SECTION_TYPE, header)
+            if kind not in ("resource", "sub_resource") or material_type not in MATERIAL_TYPES:
+                continue
+            end = sections[index + 1].start() if index + 1 < len(sections) else len(text)
+            values = dict(PROPERTY.findall(text[section.end() : end]))
+            name = values.get("resource_name", "").strip('"') or _attribute(SECTION_ID, header) or "resource"
+            if material_type == "ORMMaterial3D":
+                values["_orm"] = "true"
+            problems += [f"{name}: {problem}" for problem in _material_problems(values)]
+        return [Issue("warning", "material_range", res, " | ".join(problems))] if problems else []
 
     @staticmethod
     def _texture_issues(path: Path, res: str, max_texture: int) -> list[Issue]:
@@ -202,3 +244,46 @@ class AssetValidator:
                 continue  # project.godot lists the .translation files Godot makes from it, not the .csv
             issues.append(Issue("warning", "unused", res, "no scene, resource, script or data file uses it"))
         return issues
+
+
+def _attribute(pattern: re.Pattern[str], header: str) -> str:
+    found = pattern.search(header)
+    return found.group(1) if found else ""
+
+
+def _material_problems(values: dict[str, str]) -> list[str]:
+    """What is out of range in one material's saved properties (missing ones are Godot's defaults)."""
+    if values.get("shading_mode") == "0":
+        return []  # unshaded: its albedo is emitted light, not reflectance (a lamp's bulb)
+    color = COLOR.match(values.get("albedo_color", "Color(1, 1, 1"))
+    srgb = [float(channel) for channel in color.groups()] if color else [1.0, 1.0, 1.0]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
+    luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    metallic = float(values.get("metallic", "0"))
+    # With a texture, vertex colours or a detail map, albedo_color only tints them; glass (transparent or
+    # refracting) uses it as a filter; an emissive surface's look is its emission: its brightness says nothing.
+    flat = "albedo_texture" not in values and values.get("transparency", "0") == "0"
+    flat = flat and not any(
+        values.get(key) == "true"
+        for key in ("vertex_color_use_as_albedo", "detail_enabled", "refraction_enabled", "emission_enabled")
+    )
+    problems = []
+    if max(srgb) > 1:
+        problems.append(
+            f"albedo_color above 1 ({max(srgb):g}) reflects more light than it gets (for a glow, use emission)"
+        )
+    if values.get("_orm"):
+        return problems  # ORMMaterial3D hides metallic (its metal is in orm_texture): only albedo above 1 is known
+    if "metallic_texture" not in values and 0.05 < metallic < 0.95:
+        problems.append(
+            f"metallic {metallic:g}: a surface is metal (1) or not (0), so paint a mix in a metallic texture"
+        )
+    if flat and metallic >= 0.95 and luminance < DARKEST_METAL:
+        problems.append(
+            f"a metal with albedo luminance {luminance:.3f} (linear), but real metals reflect {DARKEST_METAL}+"
+        )
+    elif flat and metallic <= 0.05 and luminance < DARKEST_ALBEDO:
+        problems.append(f"albedo luminance {luminance:.4f} (linear) is darker than charcoal ({DARKEST_ALBEDO}+)")
+    elif flat and metallic <= 0.05 and luminance > BRIGHTEST_ALBEDO and max(srgb) <= 1:
+        problems.append(f"albedo luminance {luminance:.3f} (linear) is brighter than snow (up to {BRIGHTEST_ALBEDO})")
+    return problems

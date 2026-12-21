@@ -102,11 +102,16 @@ def _broken_project(root: Path) -> Path:
 def test_the_reference_project_validates_clean(settings: Settings) -> None:
     result = Platform(settings).validate()
     assert result["ok"], result["issues"]
+    # One material range: the lamp cable's flat albedo 0.05 (sRGB), darker than charcoal.
+    ranges = [issue for issue in result["issues"] if issue["kind"] == "material_range"]
+    assert [issue["path"] for issue in ranges] == ["res://slices/pool/pool.tscn"], ranges
+    assert ranges[0]["detail"].startswith("StandardMaterial3D_efnwa: albedo luminance 0.0039"), ranges
+    assert " | " not in ranges[0]["detail"], "one material, one problem"
     # Only unused-asset warnings, pinned: pool kit pieces the pool does not place, Poly Haven maps fetched but not
     # wired (concrete_wall_003's arm and normal), and the jacaranda source the impostor baker reads outside Godot.
     # The lightmap pool.exr is not here: only the binary .lmbake uses it, through Godot's dependency list.
-    assert {issue["kind"] for issue in result["issues"]} <= {"unused"}, result["issues"]
-    unused = {issue["path"] for issue in result["issues"]}
+    assert {issue["kind"] for issue in result["issues"]} <= {"unused", "material_range"}, result["issues"]
+    unused = {issue["path"] for issue in result["issues"] if issue["kind"] == "unused"}
     kit = "res://kit/pool/pool_"
     tree = "res://assets/polyhaven/jacaranda_tree/"
     maps = [
@@ -188,6 +193,91 @@ def test_validation_refuses_paths_outside_the_project(settings: Settings) -> Non
             platform.validate(under=bad)
     with pytest.raises(AaaError):
         platform.validate(max_texture=0)
+
+
+def test_materials_outside_real_surface_ranges_warn_and_real_ones_do_not(tmp_path: Path) -> None:
+    from aaa_platform.validate import AssetValidator
+
+    scene = tmp_path / "shelf.tscn"
+    scene.write_text(
+        """[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://wood.png" id="1"]
+
+[sub_resource type="StandardMaterial3D" id="hot"]
+albedo_color = Color(2, 1.5, 1, 1)
+
+[sub_resource type="StandardMaterial3D" id="bulb"]
+shading_mode = 0
+albedo_color = Color(4, 3.2, 2.2, 1)
+
+[sub_resource type="StandardMaterial3D" id="half_metal"]
+albedo_color = Color(0.5, 0.5, 0.5, 1)
+metallic = 0.5
+
+[sub_resource type="ORMMaterial3D" id="orm_dark_metal"]
+albedo_color = Color(0.05, 0.05, 0.05, 1)
+
+[sub_resource type="ORMMaterial3D" id="orm_hot"]
+albedo_color = Color(1e+20, 1, 1)
+
+[sub_resource type="StandardMaterial3D" id="smoked_glass"]
+transparency = 1
+albedo_color = Color(0.05, 0.05, 0.05, 0.4)
+
+[sub_resource type="StandardMaterial3D" id="screen"]
+albedo_color = Color(0, 0, 0, 1)
+emission_enabled = true
+
+[sub_resource type="StandardMaterial3D" id="detailed"]
+albedo_color = Color(0.05, 0.05, 0.05, 1)
+detail_enabled = true
+
+[sub_resource type="StandardMaterial3D" id="painted_mix"]
+albedo_color = Color(0.5, 0.5, 0.5, 1)
+metallic = 0.5
+metallic_texture = ExtResource("1")
+
+[sub_resource type="StandardMaterial3D" id="soot"]
+albedo_color = Color(0.05, 0.05, 0.05, 1)
+
+[sub_resource type="StandardMaterial3D" id="dark_wood"]
+albedo_color = Color(0.05, 0.05, 0.05, 1)
+albedo_texture = ExtResource("1")
+
+[sub_resource type="StandardMaterial3D" id="black_metal"]
+albedo_color = Color(0.2, 0.2, 0.2, 1)
+metallic = 1.0
+
+[sub_resource type="StandardMaterial3D" id="steel"]
+albedo_color = Color(0.77, 0.78, 0.78, 1)
+metallic = 1.0
+
+[sub_resource type="StandardMaterial3D" id="plain"]
+
+[sub_resource type="StandardMaterial3D" id="concrete"]
+resource_name = "concrete"
+albedo_color = Color(0.55, 0.55, 0.53, 1)
+roughness = 0.9
+
+[node name="Shelf" type="Node3D"]
+""",
+        encoding="utf-8",
+    )
+    issues = AssetValidator._material_issues(scene, "res://shelf.tscn")
+    assert [issue.kind for issue in issues] == ["material_range"], issues
+    named = {part.split(":")[0] for part in issues[0].detail.split(" | ")}
+    assert named == {"hot", "half_metal", "orm_hot", "soot", "black_metal", "plain"}, issues[0].detail
+    assert "orm_hot: albedo_color above 1 (1e+20)" in issues[0].detail, "a +exponent float still parses"
+
+    resource = tmp_path / "chalk.tres"
+    resource.write_text(
+        '[gd_resource type="StandardMaterial3D" format=3]\n\n[resource]\nresource_name = "chalk"\n'
+        "albedo_color = Color(1, 1, 1, 1)\n",
+        encoding="utf-8",
+    )
+    issues = AssetValidator._material_issues(resource, "res://chalk.tres")
+    assert len(issues) == 1 and issues[0].detail.startswith("chalk: albedo luminance 1.000"), issues
 
 
 def test_unused_assets_are_matched_by_exact_path_or_uid(tmp_path: Path) -> None:
