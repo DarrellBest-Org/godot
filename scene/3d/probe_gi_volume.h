@@ -1,0 +1,125 @@
+/**************************************************************************/
+/*  probe_gi_volume.h                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "scene/3d/node_3d.h"
+#include "servers/rendering/rendering_server_types.h"
+
+class Light3D;
+class MultiMeshInstance3D;
+
+// A box of irradiance probes relit every frame on the GPU (Forward+ only). The probes trace rays against the static
+// meshes inside the box, so bounce light follows the sun, lights switching on and off, and walls that are rebuilt
+// (call rebuild_geometry() after the meshes change). Visibility per probe stops light leaking through walls.
+class ProbeGIVolume : public Node3D {
+	GDCLASS(ProbeGIVolume, Node3D);
+
+	RID volume;
+	RenderingServerTypes::ProbeGIVolumeParams params;
+	NodePath scene_root = NodePath("..");
+	bool lights_follow = true;
+
+	LocalVector<ObjectID> lights;
+	double light_refresh_timer = 0.0;
+	int triangle_count = 0;
+	bool geometry_dirty = true;
+	int rebuild_delay_frames = 0;
+
+	bool debug_draw_probes = false;
+	MultiMeshInstance3D *debug_instance = nullptr;
+	double debug_timer = 0.0;
+	void _update_debug_probes();
+
+	void _push_params();
+	void _push_transform();
+	void _collect_lights(Node *p_node);
+	void _update_lights();
+	void _queue_rebuild();
+
+protected:
+	void _notification(int p_what);
+	static void _bind_methods();
+
+public:
+	void set_size(const Vector3 &p_size);
+	Vector3 get_size() const;
+	void set_probe_counts(const Vector3i &p_counts);
+	Vector3i get_probe_counts() const;
+	void set_energy(float p_energy);
+	float get_energy() const;
+	void set_normal_bias(float p_bias);
+	float get_normal_bias() const;
+	void set_view_bias(float p_bias);
+	float get_view_bias() const;
+	void set_rays_per_probe(int p_rays);
+	int get_rays_per_probe() const;
+	void set_probes_per_frame(int p_count);
+	int get_probes_per_frame() const;
+	void set_hysteresis(float p_hysteresis);
+	float get_hysteresis() const;
+	void set_bounce(float p_bounce);
+	float get_bounce() const;
+	void set_blend_distance(float p_distance);
+	float get_blend_distance() const;
+	void set_specular_energy(float p_energy);
+	float get_specular_energy() const;
+	void set_specular_roughness_start(float p_roughness);
+	float get_specular_roughness_start() const;
+	void set_sky_energy(float p_energy);
+	float get_sky_energy() const;
+	void set_scene_root(const NodePath &p_path);
+	NodePath get_scene_root() const;
+	void set_lights_follow(bool p_follow);
+	bool is_lights_follow() const;
+	// Small spheres at every probe (after relocation), coloured by what the probe sees; magenta = inside geometry.
+	void set_debug_draw_probes(bool p_enable);
+	bool is_debug_draw_probes() const;
+
+	// Collects the static meshes inside the box (GI mode Static) and sends them to the GPU. Call after walls change.
+	void rebuild_geometry();
+	// Forgets what the probes learned (after a teleport or a large change, so the history does not lag).
+	void reset();
+	void refresh_lights();
+	int get_triangle_count() const;
+	int get_probe_count() const;
+	// Grid position plus the relocation offset the GPU chose (reads back from the GPU: slow).
+	Vector3 get_probe_position(int p_index) const;
+	// The octahedral irradiance atlas, read back from the GPU (slow; debugging and tests only).
+	Ref<Image> get_irradiance_image() const;
+	// Irradiance / PI (what a white surface reflects) seen by one probe along a direction, read back from the GPU.
+	Color get_probe_irradiance(int p_index, const Vector3 &p_direction) const;
+
+	AABB get_aabb() const;
+	PackedStringArray get_configuration_warnings() const override;
+
+	ProbeGIVolume();
+	~ProbeGIVolume();
+};

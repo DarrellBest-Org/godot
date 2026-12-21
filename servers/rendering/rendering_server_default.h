@@ -583,6 +583,15 @@ public:
 
 	FUNCRIDSPLIT(voxel_gi)
 
+	FUNCRIDSPLIT(probe_gi_volume)
+	FUNC2(probe_gi_volume_set_transform, RID, const Transform3D &)
+	FUNC2(probe_gi_volume_set_params, RID, const RenderingServerTypes::ProbeGIVolumeParams &)
+	FUNC5(probe_gi_volume_set_geometry, RID, const PackedVector3Array &, const PackedColorArray &, const PackedColorArray &, const PackedByteArray &)
+	FUNC2(probe_gi_volume_set_lights, RID, const PackedFloat32Array &)
+	FUNC1(probe_gi_volume_reset, RID)
+	FUNC1RC(Ref<Image>, probe_gi_volume_get_irradiance_image, RID)
+	FUNC1RC(Ref<Image>, probe_gi_volume_get_offsets_image, RID)
+
 	FUNC8(voxel_gi_allocate_data, RID, const Transform3D &, const AABB &, const Vector3i &, const Vector<uint8_t> &, const Vector<uint8_t> &, const Vector<uint8_t> &, const Vector<int> &)
 
 	FUNC1RC(AABB, voxel_gi_get_bounds, RID)

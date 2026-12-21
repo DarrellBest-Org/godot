@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ProbeGIVolume" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Real-time global illumination from a grid of ray-traced irradiance probes (DDGI).
+	</brief_description>
+	<description>
+		A box of light probes that are updated on the GPU every frame, so bounce light, sky light and occlusion follow moving lights and a moving sun with no bake. Each probe traces [member rays_per_probe] rays against a software BVH of the static geometry inside the box, shades the hits with the scene's directional, omni and spot lights (with shadow rays), the sky and the previous frame's probes (multi-bounce), and blends the result into an octahedral irradiance map and a depth-moments map. Surfaces sample the eight surrounding probes with Chebyshev visibility, which keeps light from leaking through walls.
+		Probes that end up inside geometry are moved to the nearest free space (probe relocation); probes that cannot be moved are switched off. The geometry is read from visible [MeshInstance3D] and [MultiMeshInstance3D] nodes with [member GeometryInstance3D.gi_mode] set to [constant GeometryInstance3D.GI_MODE_STATIC]; call [method rebuild_geometry] after moving or adding static geometry. Moving geometry is not traced.
+		Only supported by the Forward+ renderer. Several volumes can overlap (up to 8); where they do, the smallest one wins. The volume replaces the environment's ambient light inside its box and fades back to it over [member blend_distance] outside.
+		[b]Note:[/b] the probe light is applied as ambient and rough specular light, like [VoxelGI]. Smooth reflections still come from reflection probes, SSR or the sky.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_irradiance_image" qualifiers="const">
+			<return type="Image" />
+			<description>
+				Returns a copy of the probe irradiance atlas (one 8x8 octahedral tile per probe, alpha holds the probe state: 1 valid, 0.5 inside geometry, 0 never updated). Reads back from the GPU, so it is slow; for tools and tests.
+			</description>
+		</method>
+		<method name="get_probe_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of probes in the grid.
+			</description>
+		</method>
+		<method name="get_probe_irradiance" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="direction" type="Vector3" />
+			<description>
+				Returns the irradiance the probe at [param index] stores for [param direction] (world space), read back from the GPU. For tools and tests.
+			</description>
+		</method>
+		<method name="get_probe_position" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the world-space position of the probe at [param index], including its relocation offset.
+			</description>
+		</method>
+		<method name="get_triangle_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many triangles the last [method rebuild_geometry] collected for tracing.
+			</description>
+		</method>
+		<method name="rebuild_geometry">
+			<return type="void" />
+			<description>
+				Collects the static geometry inside the box again and uploads a new BVH. Called automatically a few frames after the node enters the tree and when it is moved.
+			</description>
+		</method>
+		<method name="refresh_lights">
+			<return type="void" />
+			<description>
+				Collects the lights under [member scene_root] again. Called automatically once per second when [member lights_follow] is on.
+			</description>
+		</method>
+		<method name="reset">
+			<return type="void" />
+			<description>
+				Clears all probes, so the lighting converges again from black.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="blend_distance" type="float" setter="set_blend_distance" getter="get_blend_distance" default="1.0">
+			Distance outside the box over which the probe light fades back to the environment's ambient light.
+		</member>
+		<member name="bounce" type="float" setter="set_bounce" getter="get_bounce" default="1.0">
+			How much of the previous frame's probe light is added to each ray hit (multi-bounce). 0 gives a single bounce.
+		</member>
+		<member name="debug_draw_probes" type="bool" setter="set_debug_draw_probes" getter="is_debug_draw_probes" default="false">
+			Draws a sphere at each probe showing its irradiance. Probes switched off inside geometry are drawn magenta.
+		</member>
+		<member name="energy" type="float" setter="set_energy" getter="get_energy" default="1.0">
+			Multiplier for the light the volume adds to surfaces.
+		</member>
+		<member name="hysteresis" type="float" setter="set_hysteresis" getter="get_hysteresis" default="0.97">
+			How much of the previous value each probe keeps per update. Higher is smoother and slower to react; it is lowered automatically for a probe whose light changes a lot.
+		</member>
+		<member name="lights_follow" type="bool" setter="set_lights_follow" getter="is_lights_follow" default="true">
+			If [code]true[/code], the volume picks up changes to the scene's lights (moving, energy, color, added or removed) once per second.
+		</member>
+		<member name="normal_bias" type="float" setter="set_normal_bias" getter="get_normal_bias" default="0.05">
+			Pushes the sampling point off the surface along its normal, as a fraction of the probe spacing, to avoid self-shadowing.
+		</member>
+		<member name="probe_counts" type="Vector3i" setter="set_probe_counts" getter="get_probe_counts" default="Vector3i(8, 4, 8)">
+			Number of probes along each axis (2 to 64). The spacing is [member size] divided by the count minus one.
+		</member>
+		<member name="probes_per_frame" type="int" setter="set_probes_per_frame" getter="get_probes_per_frame" default="0">
+			How many probes are updated each frame, in round-robin order. 0 updates all of them every frame.
+		</member>
+		<member name="rays_per_probe" type="int" setter="set_rays_per_probe" getter="get_rays_per_probe" default="128">
+			Rays traced per probe per update (16 to 512). More rays give less noise and cost more.
+		</member>
+		<member name="scene_root" type="NodePath" setter="set_scene_root" getter="get_scene_root" default="NodePath(&quot;..&quot;)">
+			Node under which lights are collected. Geometry is collected from the whole tree, clipped to the box.
+		</member>
+		<member name="size" type="Vector3" setter="set_size" getter="get_size" default="Vector3(10, 5, 10)">
+			Size of the box covered by the probe grid, in meters.
+		</member>
+		<member name="sky_energy" type="float" setter="set_sky_energy" getter="get_sky_energy" default="1.0">
+			Multiplier for sky light reaching the probes through rays that miss all geometry.
+		</member>
+		<member name="specular_energy" type="float" setter="set_specular_energy" getter="get_specular_energy" default="1.0">
+			Multiplier for the rough specular light the probes add.
+		</member>
+		<member name="specular_roughness_start" type="float" setter="set_specular_roughness_start" getter="get_specular_roughness_start" default="0.4">
+			Roughness above which surfaces start to take specular light from the probes; it reaches full strength at roughness 1.
+		</member>
+		<member name="view_bias" type="float" setter="set_view_bias" getter="get_view_bias" default="0.2">
+			Pushes the sampling point toward the camera, as a fraction of the probe spacing, to avoid light leaking at grazing angles.
+		</member>
+	</members>
+</class>

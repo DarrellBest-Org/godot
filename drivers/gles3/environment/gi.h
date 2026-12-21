@@ -81,6 +81,18 @@ public:
 	virtual uint32_t voxel_gi_get_version(RID p_voxel_gi) const override;
 
 	virtual void sdfgi_reset() override;
+
+	/* PROBE GI VOLUME API (Forward+ only; nothing in the Compatibility renderer) */
+
+	virtual RID probe_gi_volume_allocate() override { return RID(); }
+	virtual void probe_gi_volume_initialize(RID p_rid) override {}
+	virtual void probe_gi_volume_set_transform(RID p_volume, const Transform3D &p_transform) override {}
+	virtual void probe_gi_volume_set_params(RID p_volume, const RenderingServerTypes::ProbeGIVolumeParams &p_params) override {}
+	virtual void probe_gi_volume_set_geometry(RID p_volume, const PackedVector3Array &p_triangles, const PackedColorArray &p_albedo, const PackedColorArray &p_emission, const PackedByteArray &p_flags) override {}
+	virtual void probe_gi_volume_set_lights(RID p_volume, const PackedFloat32Array &p_lights) override {}
+	virtual void probe_gi_volume_reset(RID p_volume) override {}
+	virtual Ref<Image> probe_gi_volume_get_irradiance_image(RID p_volume) const override { return Ref<Image>(); }
+	virtual Ref<Image> probe_gi_volume_get_offsets_image(RID p_volume) const override { return Ref<Image>(); }
 };
 
 }; // namespace GLES3

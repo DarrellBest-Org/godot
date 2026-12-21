@@ -36,6 +36,7 @@
 #include "core/math/rect2i.h"
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
+#include "core/math/vector3i.h"
 #include "core/math/vector4.h"
 #include "core/string/ustring.h"
 #include "core/templates/rid.h"
@@ -215,6 +216,27 @@ inline Rect2 get_splash_stretched_screen_rect(const Size2 &p_image_size, const S
 }
 
 /* RENDERING METHOD */
+
+/* PROBE GI VOLUME API */
+
+// Settings of a probe GI volume (irradiance probes with visibility, relit at runtime). Distances are in volume local
+// units; the biases are fractions of the smallest probe spacing.
+struct ProbeGIVolumeParams {
+	bool enabled = true;
+	Vector3 size = Vector3(10, 5, 10);
+	Vector3i probe_counts = Vector3i(8, 4, 8);
+	float energy = 1.0;
+	float normal_bias = 0.05;
+	float view_bias = 0.2;
+	int rays_per_probe = 128;
+	int probes_per_frame = 0; // 0 = every probe, every frame.
+	float hysteresis = 0.97;
+	float bounce = 1.0;
+	float blend_distance = 1.0;
+	float specular_energy = 1.0;
+	float specular_roughness_start = 0.4;
+	float sky_energy = 1.0;
+};
 
 struct RenderInfo {
 	int info[RSE::VIEWPORT_RENDER_INFO_TYPE_MAX][RSE::VIEWPORT_RENDER_INFO_MAX] = {};
