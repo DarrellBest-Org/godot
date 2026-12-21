@@ -1,8 +1,8 @@
 # P7 Lens effects
 
-**Rating: 40 / 100.** Goal: 100. Flares, streaks, chromatic aberration and grain.
+**Rating: 43 / 100.** Goal: 100. Flares, streaks, chromatic aberration and grain.
 
-**Rating basis:** No stock lens effects; our `AaaLens` streaks, aberration and grain (open PR 16) measured +0.15 ms on RTX 3080.
+**Rating basis:** No stock lens effects; our `AaaLens` streaks, aberration and grain (PR 16, merged) measured +0.15 ms on RTX 3080. Re-scored 40 to 43 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
 
 ## What 100 looks like
 
@@ -33,7 +33,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Glow only.
-- **Ours:** `AaaLens` (PR 16, open).
+- **Ours:** `AaaLens` (PR 16, merged).
 - **Gap to 100:** Ghosts, halos, convolution bloom.
 
 ## How it gets built

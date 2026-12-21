@@ -29,18 +29,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
-| G2 | Octahedral impostors (`aaa impostor`) | walkingcorpses | in review | `claude/impostors` | 14 | 2026-12-20 | Retargeted to `master`; scipy declared; impostor shadow wedges fixed (found checking 15) |
-| G2, G9 | Jacaranda trees outside the pool as impostors | walkingcorpses | in review | `claude/pool-trees` | 15 | 2026-12-20 | On 14; trees-in-view mesh vs impostor evidence added |
-| P7 | `AaaLens`: streaks, aberration, grain | walkingcorpses | in review | `claude/lens-effects` | 16 | 2026-12-20 | On 14. Review items done: RID free race, NaN/Inf guard, exaggerated frame |
-| P4 | `AaaAutoExposure` for interiors | walkingcorpses | in review | `claude/auto-exposure` | 17 | 2026-12-20 | On 16. Owed: re-tune `key` once 21 merges |
-| T3 | `aaa reference` fixes: baked light, clay bake | walkingcorpses | in review | `claude/reference-clay-bake` | 18 | 2026-12-20 | On master (10 merged) |
-| T3 | Clay mode: glass and water fully clear | walkingcorpses | in review | `claude/reference-clear-glass` | 20 | 2026-12-20 | On 18; clay before/after next to Cycles added |
-| R9, R2 | Pool sky faces its sun, MEDIUM rebake | walkingcorpses | in review | `claude/pool-sky-yaw` | 21 | 2026-12-20 | On 20; owner approved |
-| R2 | Close the pool deck slit; every view within 1 stop of Cycles | walkingcorpses | in review | `claude/pool-deck-seam` | 22 | 2026-12-20 | On 21; owner approved |
-| G8 | Rubble collision | walkingcorpses | in review | `claude/rubble-collision` | 23 | 2026-12-21 | On 22; walk-over-the-heap evidence added |
-| T4 | Sky-only vs baked lighting A/B | walkingcorpses | in review | `claude/lighting-ab` | 24 | 2026-12-21 | On 23. Owed: auto-exposure hold test once 17 merges |
-| P9 | True 4K capture on any screen; 4K route measured | walkingcorpses | in review | `claude/native-4k` | 25 | 2026-12-21 | On 24; route-time test replaced by an exact mouse-turn test; 4K before/after added |
-| R11, R2 | Stained-glass window from one image: glass, bake, projected patch (`aaa glass`, `AaaStainedGlass`) | walkingcorpses | in review | `claude/stained-glass` | 28 | 2026-12-21 | On 25. Review items done (LFS via 10, 4K test via 25, patch hides with the sun, limits documented) |
 
 ## Free to claim (highest impact first)
 

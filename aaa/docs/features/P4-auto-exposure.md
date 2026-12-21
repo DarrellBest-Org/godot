@@ -1,8 +1,8 @@
 # P4 Auto exposure
 
-**Rating: 50 / 100.** Goal: 100. The camera adapting to dark rooms and bright windows.
+**Rating: 53 / 100.** Goal: 100. The camera adapting to dark rooms and bright windows.
 
-**Rating basis:** Stock mean metering plus our histogram meter for interiors (open PR 17, measured on RTX 3080).
+**Rating basis:** Stock mean metering plus our histogram meter for interiors (PR 17, merged, measured on RTX 3080). Re-scored 50 to 53 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
 
 ## What 100 looks like
 
@@ -33,7 +33,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Linear mean of the whole frame, no snap.
-- **Ours:** `AaaAutoExposure` (PR 17, open).
+- **Ours:** `AaaAutoExposure` (PR 17, merged).
 - **Gap to 100:** EV units, masks.
 
 ## How it gets built

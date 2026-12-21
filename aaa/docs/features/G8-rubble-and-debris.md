@@ -1,8 +1,8 @@
 # G8 Rubble and debris
 
-**Rating: 50 / 100.** Goal: 100. Dense clutter on the ground.
+**Rating: 53 / 100.** Goal: 100. Dense clutter on the ground.
 
-**Rating basis:** Our rubble fields (merged) and collision (open PR 23). Not in the bake, no GPU numbers.
+**Rating basis:** Our rubble fields (merged) and collision (PR 23, merged). Not in the bake, no GPU numbers. Re-scored 50 to 53 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
 
 ## What 100 looks like
 
@@ -33,7 +33,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `aaa_rubble` (merged); collision (PR 23, open).
+- **Ours:** `aaa_rubble` (merged); collision (PR 23, merged).
 - **Gap to 100:** Bake, GPU numbers.
 
 ## How it gets built

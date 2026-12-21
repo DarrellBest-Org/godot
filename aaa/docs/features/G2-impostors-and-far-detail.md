@@ -1,8 +1,8 @@
 # G2 Impostors and far detail
 
-**Rating: 40 / 100.** Goal: 100. Cheap stand-ins for distant objects and districts.
+**Rating: 44 / 100.** Goal: 100. Cheap stand-ins for distant objects and districts.
 
-**Rating basis:** No stock impostors. Our octahedral baker and impostor trees are open PRs (counted at 70%).
+**Rating basis:** No stock impostors. Our octahedral baker and impostor trees are merged (PRs 14, 15). Re-scored 40 to 44 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
 
 ## What 100 looks like
 
@@ -36,7 +36,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `aaa impostor` (PR 14, open); jacaranda impostor trees (PR 15, open).
+- **Ours:** `aaa impostor` (PR 14, merged); jacaranda impostor trees (PR 15, merged).
 - **Gap to 100:** HLOD, city scale.
 
 ## How it gets built

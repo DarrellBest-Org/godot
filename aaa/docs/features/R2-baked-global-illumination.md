@@ -1,8 +1,8 @@
 # R2 Baked global illumination
 
-**Rating: 62 / 100.** Goal: 100. Light bounced between static surfaces, computed offline and stored in lightmaps or probes.
+**Rating: 66 / 100.** Goal: 100. Light bounced between static surfaces, computed offline and stored in lightmaps or probes.
 
-**Rating basis:** Stock lightmapper plus our CLI bake (merged), MEDIUM bakes and the within-1-stop result (open PRs, counted at 70%). Capped by no script-bound bake, no streaming and pool-only scale.
+**Rating basis:** Stock lightmapper plus our CLI bake (merged), MEDIUM bakes and the within-1-stop result (PRs 10, 22, merged). Capped by no script-bound bake, no streaming and pool-only scale. Re-scored 62 to 66 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
 
 ## What 100 looks like
 
@@ -42,7 +42,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** GPU lightmapper (`LightmapGI`), SH directional maps, lightmap probes. The bake is not script-bound.
-- **Ours:** `aaa bake` drives the editor's bake from the CLI (merged). MEDIUM bake 13 s on RTX 3080 (PR 10, open). Every pool view within 1 stop of Cycles (PR 22, open).
+- **Ours:** `aaa bake` drives the editor's bake from the CLI (merged). MEDIUM bake 13 s on RTX 3080 (PR 10, merged). Every pool view within 1 stop of Cycles (PR 22, merged).
 - **Gap to 100:** Half a stop tighter, script-bound bake, MultiMesh in the bake, streaming, district scale.
 
 ## How it gets built
