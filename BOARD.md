@@ -44,7 +44,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R11 | Pool posters and signs: procedural aged paper posters and enamel signs (`aaa poster`), placed as decals in the pool | Claude (walkingcorpses) | in review (draft) | `claude/pool-posters` | #45 | 2026-12-21 17:20 | base #36 |
 | P1 | GHOST: what temporal history still lags under camera motion (last moving frame vs the same pose settled), in `aaa stability` | Claude (walkingcorpses) | in review (draft) | `claude/ghost-metric` | #46 | 2026-12-21 17:30 | base #40 |
 | G2 | POP at the model-to-impostor swap: `impostor_check.gd swap` dollies through the swap distance, POP scored per fade mode | Claude (walkingcorpses) | in review (draft) | `claude/impostor-swap-pop` | #47 | 2026-12-21 18:15 | base #40 |
-| T8, R6 | Oblique near plane for Camera3D (engine C++ on aaa/4.7): clip plane in camera projection, so the planar mirror can sit on a floor with geometry below it | Claude (Angel's thread) | claimed | `claude/oblique-near-plane` | | 2026-12-21 21:20 | engine PR targets `aaa/4.7`; companion master PR switches `AaaPlanarReflection` to it |
 
 
 ## Free to claim (highest impact first)
