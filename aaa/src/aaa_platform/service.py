@@ -6,6 +6,7 @@ and raises AaaError on failure.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,11 @@ SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
 SEAM_THRESHOLD = 0.98
 STABILITY_FRAMES = 30  # half a second at 60 fps: TAA history and grain cycles play out
 GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it takes the settled frame
+# GHOST in pixels: the trail behind the test bar is where the moving frame differs from the settled one by more
+# than GHOST_LEVEL, columns averaged over the bar's height and smoothed over the board's stripe period (6 px: a
+# light stripe the trail crosses can match by chance).
+GHOST_PERIOD = 6
+GHOST_LEVEL = 0.02
 
 
 def check_stability_args(frames: int, dolly: float) -> None:
@@ -221,6 +227,49 @@ class Platform:
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
+
+    def ghost_trail(
+        self, speed: float = 8.0, modes: list[str] | None = None, alpha: bool = False, out: str | None = None
+    ) -> dict[str, Any]:
+        """GHOST in pixels (P1): the anti-aliasing test scene (ghost_trail.gd), a thin bright bar sliding over a
+        striped board at ``speed`` pixels a frame, once per AA mode. Each mode's last moving frame is compared with
+        the same pose once its history has settled; the trail is how far behind the bar's trailing edge the
+        difference reaches, its farthest column (columns averaged over the bar's height, smoothed over one stripe
+        period, above 0.02), gaps included.
+        ``alpha`` makes the bar transparent (Godot draws no motion vectors for it)."""
+        modes = modes or ["off", "taa", "fxaa", "smaa"]
+        if not modes or any(mode not in ("off", "taa", "fxaa", "smaa") for mode in modes):
+            raise AaaError("bad_request", "modes are off, taa, fxaa and smaa.")
+        if not math.isfinite(speed) or not 0 < speed <= 16:
+            raise AaaError("bad_request", "speed is 0 to 16 pixels a frame.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "ghost_trail"
+        args = [str(folder), str(speed), ",".join(modes)] + (["alpha"] if alpha else [])
+        lines = self.build("res://addons/aaa_render/ghost_trail.gd", args, rendered=True)["lines"]
+        marker = "BUILD GHOSTTRAIL "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("ghost_failed", "ghost_trail.gd printed no result.", tail=lines[-20:])
+        report: dict[str, Any] = {"ok": True, "speed": speed, "alpha": alpha, "modes": {}, "folder": str(folder)}
+        for mode, run in json.loads(found[len(marker) :])["modes"].items():
+            moving = image_compare.luminance(image_compare.load(Path(run["moving"])))
+            settled = image_compare.luminance(image_compare.load(Path(run["settled"])))
+            rows = slice(int(run["bar_top"]) + 4, int(run["bar_bottom"]) - 4)
+            columns = np.abs(moving - settled)[rows].mean(axis=0)
+            smooth = np.convolve(columns, np.ones(GHOST_PERIOD) / GHOST_PERIOD, mode="same")
+            edge = min(int(np.floor(run["bar_left"])) - 1, len(smooth))  # the first column behind the bar
+            # The farthest smeared column behind the bar: fast motion leaves a clean gap right behind it (the history
+            # there was rejected) with the smear further back, so the trail is not only the run touching the bar.
+            smeared = np.flatnonzero(smooth[:edge] > GHOST_LEVEL)
+            start = int(smeared[0]) if len(smeared) else edge
+            behind = columns[start:edge] if start < edge else np.zeros(1)
+            report["modes"][mode] = {
+                "trail_px": edge - start,
+                "trail_frames": round((edge - start) / speed, 1),  # how many frames of motion the trail spans
+                "trail_mean_difference": round(float(behind.mean()), 4),
+                "moving": run["moving"],
+                "settled": run["settled"],
+            }
+        return report
 
     def stained_glass(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 1024)

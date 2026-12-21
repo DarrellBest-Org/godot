@@ -196,6 +196,16 @@ async def make_stained_glass(
 
 
 @server.tool()
+async def measure_ghost_trail(
+    speed: float = 8.0, modes: list[str] | None = None, alpha: bool = False, out: str | None = None
+) -> dict[str, Any]:
+    """GHOST in pixels: a thin bar slides over a striped board at speed pixels a frame, once per anti-aliasing mode
+    (off, taa, fxaa, smaa; default all); trail_px is how far behind the bar its last moving frame differs from the
+    same pose once history settled. alpha makes the bar transparent (no motion vectors). Needs a renderer."""
+    return await _call(lambda: platform().ghost_trail(speed, modes, alpha, out))
+
+
+@server.tool()
 async def make_stain_texture(
     seed: int = 0, out: str | None = None, width: int = 512, height: int = 768, streaks: float = 0.5
 ) -> dict[str, Any]:

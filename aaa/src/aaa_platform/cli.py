@@ -151,6 +151,14 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    ghost = commands.add_parser("ghost-trail", help="GHOST in pixels: a moving bar's trail per AA mode (P1)")
+    ghost.add_argument("--speed", type=float, default=8.0, help="pixels a frame (0-16, default 8)")
+    ghost.add_argument(
+        "--mode", action="append", choices=["off", "taa", "fxaa", "smaa"], help="repeatable (default all)"
+    )
+    ghost.add_argument("--alpha", action="store_true", help="a transparent bar (no motion vectors)")
+    ghost.add_argument("--out", help="folder for the frames (default: artifacts/ghost_trail)")
+
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
     stain.add_argument("--out", help="PNG path (default: artifacts/decals/stain_<seed>.png)")
@@ -280,6 +288,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
+        "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
         "reference": lambda: platform.reference(
