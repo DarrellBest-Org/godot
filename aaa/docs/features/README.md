@@ -122,9 +122,9 @@ is part of the first feature that needs it.
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4 |
+| R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 62 | Both |
-| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4 |
+| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 15 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](R5-shadows.md) | 45 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 48 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
@@ -132,7 +132,7 @@ is part of the first feature that needs it.
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 55 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
-| R11 | [Decals](R11-decals.md) | 55 | Add-on |
+| R11 | [Decals](R11-decals.md) | 58 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 20 | Engine C++ |
 | R13 | [Water](R13-water.md) | 15 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
