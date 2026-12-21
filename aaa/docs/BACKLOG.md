@@ -42,6 +42,9 @@ need the owner's yes before they merge.
   still printed BAKE OK. A fix (wait for an idle filesystem, reimport, check the imported md5) and a MEDIUM bake
   (13.5 s on the RTX 3080) exist on the contributor's machine; they touch `aaa_bake/plugin.gd` and the pool, which
   PR 4 changed, so they come as their own PR, rebuilt on top of it.
+- **in review** (PR 9, walkingcorpses; see `BOARD.md`) Fresh clones imported the Poly Haven textures as 2D (no
+  mipmaps, no VRAM compression) until an editor opened a scene, so a game run from a clone looked different from
+  the author's: their `.import` files are now in git.
 - **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits
   with `pool.tscn` open (observed with and without a bake; no GDScript backtrace, no tool script in the project uses
   an absolute path). Harmless so far; not triaged.
