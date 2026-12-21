@@ -59,9 +59,10 @@ export AAA_OFFSCREEN=1   # on a desktop someone is using: test windows stay off 
 
 Windows notes:
 
-- Rendered runs open a real window. With `AAA_OFFSCREEN=1` it opens minimized without taking focus and is
-  restored to the left of every monitor (`process.keep_off_screen`); frames are identical to an on-screen run.
-  Godot's own `--position` cannot do this (it clamps a new window onto a screen).
+- Rendered runs open a real window. With `AAA_OFFSCREEN=1` it opens hidden, and a window the program shows
+  itself (the editor, for bakes) is hidden again (`process.keep_hidden`): no window on a monitor and no
+  taskbar button, which would pop the taskbar up over a full-screen game. Frames are identical to an
+  on-screen run. Godot's own `--position` cannot do this (it clamps a new window onto a screen).
 - `test_a_self_contained_editor_reads_templates_beside_itself` skips its symlink half unless Windows allows
   symlinks (Developer Mode or an admin shell).
 - A venv's `python.exe` is a launcher that starts the real interpreter as a child process: a window or process

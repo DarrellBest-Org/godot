@@ -1,10 +1,10 @@
-"""process.start_minimized + keep_off_screen (AAA_OFFSCREEN=1, Windows): a Godot test window never shows on a
-monitor, and it is restored (Godot does not draw while minimized).
+"""process.start_hidden + keep_hidden (AAA_OFFSCREEN=1, Windows): a Godot game or editor window is never shown at
+all: not on a monitor, and not minimized either, because a minimized window has a taskbar button, which pops the
+taskbar up over a full-screen game (owner 2026-12-21). Godot draws into the hidden window: the rendered tests
+and the playtest shots prove that, not this test.
 
 Godot is the child because the behaviour depends on the program: Godot opens its first window with the show
-command the launcher gives (minimized), while Tk, for one, ignores it. And Godot does not read its window
-messages while it loads, which is what makes a plain move arrive seconds late. The window is sampled every few
-milliseconds from here; it may be minimized or off to the left of every monitor, never on one.
+command the launcher gives, while Tk, for one, ignores it. The window is sampled every few milliseconds.
 """
 
 from __future__ import annotations
@@ -65,15 +65,18 @@ def _desktop_left() -> int:
     return int(ctypes.WinDLL("user32").GetSystemMetrics(76))  # type: ignore[attr-defined]  # SM_XVIRTUALSCREEN
 
 
-def test_a_loading_godot_window_never_shows_on_a_monitor(settings: Settings) -> None:
+@pytest.mark.parametrize("editor", [False, True], ids=["game", "editor"])
+def test_a_loading_godot_window_is_never_shown(settings: Settings, editor: bool) -> None:
+    # The editor (bakes run in it) shows its own window whatever the start-up show command says.
     command = [
         str(settings.require_godot()),
+        *(["--editor", "--windowed"] if editor else []),
         "--path",
         str(settings.require_project()),
         "--audio-driver",
         "Dummy",
         "--quit-after",
-        "120",
+        "600" if editor else "120",
     ]
     child = subprocess.Popen(
         command,
@@ -81,26 +84,30 @@ def test_a_loading_godot_window_never_shows_on_a_monitor(settings: Settings) -> 
         stderr=subprocess.DEVNULL,
         text=True,
         **process.own_group(),
-        **process.start_minimized(),
+        **process.start_hidden(),
         encoding="utf-8",
     )
-    process.keep_off_screen(child)
+    process.keep_hidden(child)
     desktop_left = _desktop_left()
     on_monitor: list[tuple[float, Window]] = []
-    restored_off_screen = False
+    shown: list[tuple[float, Window]] = []
+    hidden_seen = False
     started = time.monotonic()
     try:
         while child.poll() is None and time.monotonic() - started < 120:
             for window in _windows_of(child.pid):
                 visible, minimized, _, _, right, _ = window
-                if visible and not minimized:
-                    if right > desktop_left:
-                        on_monitor.append((round(time.monotonic() - started, 3), window))
-                    else:
-                        restored_off_screen = True
+                at = round(time.monotonic() - started, 3)
+                if not visible:
+                    hidden_seen = True
+                elif minimized or right <= desktop_left:
+                    shown.append((at, window))  # a taskbar button, even when off every monitor
+                else:
+                    on_monitor.append((at, window))
             time.sleep(0.003)
     finally:
         process.kill_group(child)
     assert child.returncode == 0, "Godot did not quit by itself after its frames"
-    assert not on_monitor, f"the window was on a monitor: {on_monitor[:5]}"
-    assert restored_off_screen, "the window was never restored, so Godot would not have drawn"
+    assert not on_monitor, f"the window was on a monitor {on_monitor[0][0]}-{on_monitor[-1][0]} s: {on_monitor[:2]}"
+    assert not shown, f"the window was shown (it gets a taskbar button): {shown[:5]}"
+    assert hidden_seen, "no window of Godot's was found"

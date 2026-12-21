@@ -404,6 +404,8 @@ class Godot:
             *process.display_prefix(self.settings.display),
             str(self.settings.require_godot()),
             "--editor",
+            # A maximized editor (its default) is shown at once, ignoring the hidden start; a windowed one is not.
+            *(["--windowed"] if self.settings.offscreen else []),
             "--path",
             str(self.settings.require_project()),
             "--audio-driver",
@@ -654,10 +656,10 @@ class RunManager:
                 text=True,
                 env={**os.environ, CONTROL_TOKEN_VARIABLE: token},
                 **process.own_group(),
-                **(process.start_minimized() if offscreen else {}),
+                **(process.start_hidden() if offscreen else {}),
             )
         if offscreen:
-            process.keep_off_screen(popen)
+            process.keep_hidden(popen)
         run = LiveRun(run_id, port, artifacts, popen, token)
         with self._guard:
             self.runs[run_id] = run
