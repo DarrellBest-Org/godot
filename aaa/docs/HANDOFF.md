@@ -14,7 +14,7 @@ All eight steps have working code and tests; what remains needs other hardware o
    deterministic on that GPU; whether Thor's would match is not known).
 4. Harness: seven views, 10-checkpoint route, smoke pass. Frame times on the RTX 3080 are in DEVELOPMENT_LOG
    (2026-12-20); **Thor's are still owed** if Thor is the target machine.
-5. CLI, MCP server (21 tools), Blender bridge, scene tool: done. Catalog with test coverage in COMMANDS.md.
+5. CLI, MCP server (41 tools), Blender bridge, scene tool: done. Catalog with test coverage in COMMANDS.md.
 6. Comparison: pixel and look modes, wrong-camera review flag. LPIPS/DINOv2 deferred.
 7. Acceptance: seeded visual and gameplay defects caught and fixed, failure cases, MCP end to end over stdio. 46 tests, run from a fresh clone.
 8. Docs: README, SETUP, COMMANDS, BACKLOG, DECISIONS, LESSONS_LEARNED, DEVELOPMENT_LOG.

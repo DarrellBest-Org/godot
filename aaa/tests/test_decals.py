@@ -57,3 +57,29 @@ def test_a_leaf_is_deterministic_and_has_a_cut_out_shape(settings: Settings, tmp
     assert a.shape == (128, 128, 4) and np.array_equal(a, b)
     assert 0.1 < first["coverage"] < 0.6
     assert a[2, 2, 3] == 0 and a[70, 64, 3] == 255, "transparent corner, opaque leaf centre"
+
+
+def test_a_stain_is_deterministic_runs_down_and_fades_before_its_border(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    first = platform.stain(4, str(tmp_path / "a.png"), (256, 384))
+    platform.stain(4, str(tmp_path / "b.png"), (256, 384))
+    platform.stain(5, str(tmp_path / "c.png"), (256, 384))
+    a, b, c = (np.asarray(Image.open(tmp_path / f"{n}.png")) for n in "abc")
+    assert a.shape == (384, 256, 4) and np.array_equal(a, b) and not np.array_equal(a, c)
+    alpha = a[..., 3].astype(float)
+    assert 0.03 < first["coverage"] < 0.3
+    assert alpha[0].max() == 0 and alpha[-1].max() == 0 and alpha[:, 0].max() == 0, "no visible rectangle"
+    assert alpha[: 384 // 2].mean() > 2 * alpha[384 // 2 :].mean(), "the leak is at the top"
+
+
+def test_a_crack_is_deterministic_thin_and_dark(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    first = platform.crack(4, str(tmp_path / "a.png"), 256)
+    platform.crack(4, str(tmp_path / "b.png"), 256)
+    a, b = (np.asarray(Image.open(tmp_path / f"{n}.png")) for n in "ab")
+    assert np.array_equal(a, b)
+    assert 0.002 < first["coverage"] < 0.05, "a crack covers little of its square"
+    solid = a[..., 3] > 200
+    faint = (a[..., 3] > 0) & (a[..., 3] < 60)
+    assert solid.any() and a[..., :3][solid].mean() < 0.5 * a[..., :3][faint].mean(), "dark core, paler chipped edge"
+    assert a[0, :, 3].max() == 0 and a[:, -1, 3].max() == 0, "no visible rectangle"
