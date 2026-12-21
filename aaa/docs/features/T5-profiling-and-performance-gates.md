@@ -1,8 +1,8 @@
 # T5 Profiling and performance gates
 
-**Rating: 45 / 100.** Goal: 100. Knowing what everything costs, and failing builds that get slower.
+**Rating: 50 / 100.** Goal: 100. Knowing what everything costs, and failing builds that get slower.
 
-**Rating basis:** Stock profilers plus our `--perf` runs. No per-pass timings, no budget gate, no Thor numbers.
+**Rating basis:** Stock profilers plus our `--perf` runs. No budget gate, no Thor numbers. 45 to 50 (2026-12-21): per-pass GPU timings in every `--perf` run (Godot's RenderingDevice timestamps, per viewport; pool 1080p: the main view's passes sum to 2.947 ms against 2.964 ms measured).
 
 ## What 100 looks like
 
@@ -31,8 +31,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** GPU and visual profilers, monitors.
-- **Ours:** `--perf` runs (median, p95, p99, VRAM) on RTX 3080.
-- **Gap to 100:** Budgets, Thor, per-pass.
+- **Ours:** `--perf` runs (median, p95, p99, VRAM, per-pass GPU ms) on RTX 3080.
+- **Gap to 100:** Budgets (per pass too), Thor, per-thread CPU, live-run pass timings.
 
 ## How it gets built
 

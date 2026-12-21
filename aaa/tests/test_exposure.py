@@ -50,7 +50,47 @@ def test_auto_exposure_meters_past_windows_clamps_eases_and_snaps(settings: Sett
     assert stops["step_1"] > 0.5 and abs(stops["step_settled"]) < 0.06, stops
     # A jump with a darker wall in the same frame: snapped to the clamp at once, not eased.
     assert abs(stops["jump"] - 1.5) < 0.06, stops
+    # Held: the mid wall and a camera jump, yet the exposure stays at the +1.5 it had; released, the next jump snaps.
+    assert abs(stops["held"] - 1.5) < 0.06 and abs(stops["released"]) < 0.06, stops
+    # The readout agrees with the frames: applied stops, the metered log2 luminance of the wall (scene light) and
+    # the target the clamp allows.
+    readouts = report["readouts"]
+    print(json.dumps(readouts))
+    for stage, applied, wall, target in [
+        ("mid", 0.0, mid, 0.0),
+        ("jump", 1.5, dark, 1.5),
+        ("held", 1.5, mid, 0.0),
+        ("released", 0.0, mid, 0.0),
+    ]:
+        readout = readouts[stage]
+        assert readout["fresh"], (stage, readout)  # served this stage's request, not an older one
+        assert abs(readout["exposure_stops"] - applied) < 0.02, (stage, readout)
+        assert abs(readout["exposure_stops"] - stops[stage]) < 0.06, (stage, readout, stops[stage])
+        assert abs(readout["metered_log2"] - math.log2(wall)) < 0.05, (stage, readout)
+        assert abs(readout["target_stops"] - target) < 0.02, (stage, readout)
+    assert readouts["held"]["hold"] and not readouts["released"]["hold"]
     # Godot's own auto exposure, same scenes: the window darkens the wall by more than a stop.
     stock_shift = stops["stock_window"] - stops["stock_mid"]
     assert stock_shift < -1.0, stops
     print(json.dumps({stage: round(value, 3) for stage, value in stops.items()}))
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_exposure_hud_draws_the_readout_into_the_frame(settings: Settings) -> None:
+    # --aaa-exposure-hud (aaa playtest --exposure-hud) draws each AaaAutoExposure's readout at the bottom-left of the
+    # frame, so recordings show it: the same view with and without it differs there and nowhere else.
+    def view_2(overrides: list[str]) -> np.ndarray:
+        report = Platform(settings).godot.playtest(
+            route=None, resolution=(640, 360), overrides=overrides, scene="res://slices/pool/pool.tscn"
+        )
+        assert report["status"] == "pass", report
+        shot = Path(report["artifacts"]) / "shots" / "view_2_sunlight.png"
+        return np.asarray(Image.open(shot).convert("L"), np.float64)
+
+    plain, hud = view_2([]), view_2(["--aaa-exposure-hud"])
+    corner = np.abs(hud - plain)[-60:, :320]
+    rest = np.abs(hud - plain)[:-80, :]
+    print(f"corner mean diff {corner.mean():.2f}, rest {rest.mean():.3f}")
+    assert corner.mean() > 3.0 and (corner > 100).sum() > 200, "readout text in the bottom-left corner"
+    assert rest.mean() < 0.5, "nothing else changes"

@@ -47,9 +47,16 @@ need the owner's yes before they merge.
   the author's: their `.import` files are now in git.
 - **in review** (PR 10, walkingcorpses; see `BOARD.md`) Pool MEDIUM lightmap and the first GPU baselines (RTX
   3080, medium, 1280x720). `pool.exr` and `pool.lmbake` are in Git LFS from here on (Angel's condition, 2026-12-21).
-- **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits
-  with `pool.tscn` open (observed with and without a bake; no GDScript backtrace, no tool script in the project uses
-  an absolute path). Harmless so far; not triaged.
+- **triaged 2026-12-21, upstream editor, not ours** Editor prints "Can't use get_node() with absolute paths from
+  outside the active scene tree" (`node.cpp:1910`) when it quits. It happens when the reopened scene has a selected
+  node, saved in `.godot/editor/<scene>-editstate-<md5>.cfg` (`$selected_nodes`).
+  - It reproduces in a bare project (one Node3D scene, one selected child) on the official 4.7.2 editor.
+  - The pool with nothing selected quits clean.
+  - Not the cause: the `aaa_bake` plugin, the autoloads, the scene's scripts (all stripped, still errors) and the
+    scene's content (an unchanged copy with no saved selection is clean).
+  - Harmless: the editor quits with exit code 0, and a bake's verdict does not read it.
+  - Finding the exact editor call needs a debug build of the editor (a stack at the error). Report upstream once
+    it is found.
 
 ## Milestone 1 (foundation and visual slice): state on 2026-12-19
 
@@ -71,8 +78,8 @@ need the owner's yes before they merge.
 
 - **Live editor bridge** (select nodes, undo/redo in an open editor): scene edits work on files headless. A
   running-editor plugin with a loopback port is the follow-up (P1).
-- **LPIPS and DINOv2 scores**: LPIPS done 2026-12-21 (`lpips` in compare and baselines with the `perceptual`
-  extra). DINOv2 still open (part of T2).
+- **Perceptual verdict**: LPIPS and DINOv2 are reported (2026-12-21, `perceptual` extra); the baseline verdict can be
+  made on any of them (`--metric`, #59); FLIP and LPIPS need a measured default threshold (part of T2).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
@@ -133,9 +140,20 @@ Next (in order)
      (the basin edge is off the 2 m grid). Closed with a 2 x 1 m deck piece (`pool_floor_2x1`); view_2's wall
      +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 504 holes before, 0 after.
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
-   - **open, engine research** A baked sky may be turned twice (radiance octmap already rotated, lightmapper
-     rotates again). Check with a sky-only bake at a large sky_rotation against the real-time sky; upstream it if
-     so. Negligible for the pool (its yaw is 7.8 degrees after a full turn).
+   - **measured 2026-12-21, engine bug: not turned twice, offset about 180 degrees in azimuth**
+     (`tests/test_bake_sky.py`, xfail strict, five yaws). A sphere under a sky bright in one quarter of its
+     azimuth, baked and drawn from above with and without its lightmap: at sky yaws 0, 45, 90, 180 and 270 the baked
+     bright side follows the yaw (the rotation is applied once) but sits -174 +/- 1.5 degrees in azimuth from the
+     real-time bright side. Elevation is not measured. The visible sky agrees with the real-time sphere (a one-off
+     run at yaw 0 looking along +X, -X, +Z, -Z: bright toward +X and -Z only).
+     Where it comes from, so far: `RenderingServer.environment_bake_panorama` (the image the lightmapper gets) has
+     the sky's bright quarter at u 0.75-1.0, where the sky's own panorama has it at u 0-0.25, and the image does not
+     change with the yaw (the lightmapper's `environment_transform` applies the yaw, once). `copy.glsl`
+     MODE_OCTMAP_TO_PANORAMA and `lm_compute.glsl` `trace_environment_color` use the same mapping as each other.
+     Next: compare that mapping with PanoramaSkyMaterial's, then report it upstream.
+     **The pool is likely affected (not measured).** A stopgap would be to bake with the sky turned a further 180
+     degrees (`aaa_bake`); that changes the pool's look, so it is Darrell's call. With `bounces` 0 the test
+     sphere's lightmap was all zeros: sky light reached the bake only with `bounces` 1 or more.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs

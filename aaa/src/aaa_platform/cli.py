@@ -33,7 +33,7 @@ from typing import Any
 
 from aaa_platform import __version__
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import Platform, check_stability_args
 
 USAGE_CODES = {
     "godot_not_found",
@@ -152,11 +152,30 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
+    swap.add_argument("model", help="res:// scene of the model")
+    swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
+    swap.add_argument(
+        "--fade",
+        choices=["off", "self", "dependencies"],
+        default="off",
+        help="Godot's fade mode: hard swap, impostor fades, or both crossfade",
+    )
+    swap.add_argument("--out", help="folder for the frames (default: artifacts/impostor_swap/<model>_<fade>)")
+
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
     stain.add_argument("--out", help="PNG path (default: artifacts/decals/stain_<seed>.png)")
     stain.add_argument("--size", type=int, nargs=2, metavar=("W", "H"), default=[512, 768])
     stain.add_argument("--streaks", type=float, default=0.5, help="0..1: how many runs below the stain")
+
+    poster = commands.add_parser("poster", help="procedural aged paper poster or enamel sign decal texture (RGBA)")
+    poster.add_argument("lines", nargs="+", help="the title, then the body lines")
+    poster.add_argument("--style", choices=["paper", "sign"], default="paper")
+    poster.add_argument("--seed", type=int, default=0)
+    poster.add_argument("--out", help="PNG path (default: artifacts/decals/poster_<seed>.png)")
+    poster.add_argument("--size", type=int, nargs=2, metavar=("W", "H"), default=[512, 724])
+    poster.add_argument("--age", type=float, default=0.5, help="0..1: fading, creases, tide mark, tear or chips")
 
     crack = commands.add_parser("crack", help="procedural plaster/concrete crack decal texture (RGBA)")
     crack.add_argument("--seed", type=int, default=0)
@@ -199,6 +218,9 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
+    play.add_argument(
+        "--exposure-hud", action="store_true", help="draw each AaaAutoExposure's readout on screen (recordings)"
+    )
     play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
     play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
 
@@ -208,6 +230,16 @@ def build_parser() -> argparse.ArgumentParser:
     session.add_argument("--resolution", type=_resolution, default=(1280, 720))
     session.add_argument("--headless", action="store_true")
     session.add_argument("--keep-going", action="store_true")
+
+    stability = commands.add_parser(
+        "stability", help="temporal stability of a view: TSTAB (mean consecutive SSIM) and POP (worst pair drop)"
+    )
+    stability.add_argument("--view", default="", help="harness view (default: the game camera)")
+    stability.add_argument("--frames", type=int, default=30)
+    stability.add_argument("--dolly", type=float, default=0.0, help="metres a frame along the view (0: still)")
+    stability.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    stability.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    stability.add_argument("--quality", default="medium")
 
     seams = commands.add_parser("seams", help="cross each aaa_seam threshold both ways; frames must match")
     seams.add_argument("--seam", help="only this seam (marker name)")
@@ -281,7 +313,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
+        "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
+        "poster": lambda: platform.poster(args.lines, args.style, args.seed, args.out, tuple(args.size), args.age),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
         "reference": lambda: platform.reference(
             args.scene,
@@ -307,7 +341,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             spot=args.spot,
             record_fps=args.record,
             keep_frames=args.keep_frames,
-            overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
+            overrides=[f"--aaa-set={v}" for v in args.set]
+            + [f"--aaa-set-shader={v}" for v in args.set_shader]
+            + (["--aaa-exposure-hud"] if args.exposure_hud else []),
         ),
         "session": lambda: platform.session(
             _json_file(args.requests),
@@ -361,6 +397,13 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             move_position=not args.keep_position,
             out=args.out,
         )
+    if args.command == "stability":
+        check_stability_args(args.frames, args.dolly)
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        try:
+            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly)
+        finally:
+            platform.runs.stop(run_id)
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
@@ -372,7 +415,11 @@ def _rest(values: list[str]) -> list[str]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
+        # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
+        parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
     platform = Platform()
     try:
         result = dispatch(platform, args)
