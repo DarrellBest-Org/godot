@@ -371,6 +371,41 @@ or tested here), **observed** (seen once, not tested) or **guessed**.
   Tests: a child that prints once and sleeps is stopped in seconds; a stalled import is rerun. Both fail without the
   change.
 
+## 2026-12-20: water stains, cracks and a decal scatter (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/decal-scatter`. **Verified** unless marked.
+
+- `aaa stain` and `aaa crack` (MCP `make_stain_texture`, `make_crack_texture`; decals.py). Stain look from how
+  water stains form: minerals are left where the drying edge stops (the "coffee ring"), one line per wet-dry
+  cycle; on plaster the salts dry pale (efflorescence) on the dry side of the line. First version read as smooth
+  parabolas with parallel rings (blurred white noise is too flat); fractal noise from upscaled coarse grids made
+  the outline, each tide line and the mottling irregular. The first in-game shots showed the stains barely
+  visible on the pool's brown plaster: darker damp patch, pale salt bloom and a soft top edge (the straight top
+  read as a box) fixed it. Cracks needed a thicker core to read at 2.5 m.
+- `AaaDecalScatter` (addons/aaa_dressing): reads mesh triangles under a target (no physics), filters by facing,
+  box and face size (wall end caps at corners took decals until faces under half the smallest decal's area were
+  dropped), area-weighted seeded picks with a spacing. Test (`dressing_check.gd`): a wall slab and a floor slab;
+  same seed same 10 placements, another seed different, wall normals horizontal, floor decals on the top face,
+  spacing kept. The test fails without the node (the check script cannot build it).
+- Pool: three scatters in build_pool.gd's DECALS table (10 stains on the upper walls, 12 wall cracks, 10 floor
+  cracks), 7 decal textures (1.0 MB). All 32 placed (probe). Close-ups before/after from the same cameras:
+  `docs/images/decal-scatter.jpg`. In the seven review views the change is small (under 1,300 pixels moved by more
+  than 8 levels per view): decay at a distance, not a new look.
+- Cost, 1080p `--quality high` route perf, back to back: frame median 5.06 -> 5.05 ms, GPU 4.27 -> 4.25 ms, load
+  2041 -> 2091 ms (the triangle scan).
+- pool.tscn was not rebuilt: rebuilding it from the unchanged build_pool.gd on this PC changed 635 hunks of mesh
+  data embedded from the Poly Haven props (their glTF import differs on this machine; **guessed**: the platform).
+  The Decals nodes were taken from a temporary build and spliced in (ext_resource ids renamed `decals_N` by hand;
+  the next real rebuild renames them, harmless), so the scene diff is only the new nodes and their resources.
+- Review (cold, other agent) sent it back with three bugs, each reproduced by a new case in `dressing_check.gd` that
+  placed **0 of 10** before the fix and 10 of 10 after: a 4 m box over a 30 x 30 m floor (a triangle was kept only
+  with a corner in the box; now any overlap, weighted by its share in the box and sampled inside the clipped box,
+  since plain rejection on a 900 m² triangle hit 3 of 10 in the allowed tries); a 6 x 6 m floor of 0.005 m²
+  triangles (the minimum face area was half the smallest decal; now `min_face_area`, default 0, and the pool sets
+  its old values); a mirrored floor (negative scale reverses the winding; the normal is flipped). Also: only
+  triangle surfaces of an ArrayMesh are read, and a warning when fewer than `count` are placed. Pool still places
+  all 32; the evidence picture was reshot after the fix (before = the base branch's pool.tscn). Perf numbers above
+  are from the first version (same decal count).
 ## 2026-12-20: the bake waits for the editor's reimports (contributor PC: Windows 11, RTX 3080)
 
 Branch `claude/bake-import-race`. **Verified** unless marked.
@@ -549,3 +584,12 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   +0.68 (the windows). view_7: mean 0.295 to 0.432, worst +0.73 to -2.17: with the glass clear the outside shows,
   and it is darker than Cycles' because this branch's sky still faces the wrong way (fixed in PR 21). Same numbers
   as the first measurement above.
+## 2026-12-21: review on PR 13: a stain and a crack up close in good light
+
+- `docs/images/decal-scatter-closeup.jpg`: a scratch script framed each wall stain (9) and wall crack (12) from 2 m
+  along its normal, with the scatter's decals on and off, and the best-lit, most-changed of each were kept:
+  `stains_06` (frame mean 151.5 of 255, the decal changes the middle by 6.23 levels on average) and
+  `wall_cracks_07` (133.0, 2.10; shown as a 2x centre crop). Observed: the cracks stay faint even in good light
+  (most change their frame by under 0.6 levels); stronger cracks would be an art call.
+- Review nit (setting `target` in the tree rebuilds twice): kept. The deferred rebuild from `_ready` is what sees
+  meshes other generators build in their own `_ready`; without it a scatter set up early misses them.

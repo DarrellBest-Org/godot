@@ -59,7 +59,7 @@ The first catalog had 52 features at 40. 29 features were added at the 2026 bar,
 - A feature with no real-GPU measurement is capped at 70.
 - Stock Godot capability counts: a feature can score above 0 with nothing built by us when stock Godot already does
   part of the job. Each spec's **Rating basis** line says where its number comes from.
-- A PR that changes a rating edits the table in `AGENTS.md` and the feature's file, and its evidence justifies the
+- A PR that changes a rating edits the feature's file, this index and the table in `AGENTS.md` (three places), and its evidence justifies the
   change.
 
 ## Reference hardware and frame budget

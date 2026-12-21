@@ -127,7 +127,8 @@ Next (in order)
    its framing 2 px off and reads "not aligned", so its numbers are the least like for like. No bounce or energy tuning needed.
    Owed: the glass (a material item: see-through materials keep their own in both renders, so compare them),
    Linux/Thor runs.
-3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
+3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
+   `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
