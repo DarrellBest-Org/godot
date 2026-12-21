@@ -8,7 +8,8 @@ extends SceneTree
 ## 40x white) at (0, -2) and a white bar 0.4 m wide at (4, 2). Frames: off (no compositor), zero (the effect with
 ## everything at 0), streak, streak_hot (the lamp 100x brighter: the cap holds the streak),
 ## aberration, grain_a and grain_b (two frames in a row, animated), still_a and still_b
-## (the same, grain held). Prints "BUILD LENS {json}" with the file names.
+## (the same, grain held), streak_nan (the streak setting with a small box at (-3, 3) drawing an infinite colour,
+## a bad HDR pixel: it must throw no streak). Prints "BUILD LENS {json}" with the file names.
 
 const SIZE := 256
 ## [name, streak_intensity, aberration, grain, grain_animated]
@@ -20,6 +21,7 @@ const SETTINGS := [
 	["aberration", 0.0, 0.01, 0.0, true],
 	["grain", 0.0, 0.0, 0.1, true],
 	["still", 0.0, 0.0, 0.1, false],
+	["streak_nan", 1.0, 0.0, 0.0, true],
 ]
 
 
@@ -69,6 +71,18 @@ func _render(out_dir: String) -> int:
 	var lamp := _glowing(Vector3(0.2, 0.2, 0.2), Color(40.0, 40.0, 40.0), Vector3(0.0, -2.0, 0.0))
 	viewport.add_child(lamp)
 	viewport.add_child(_glowing(Vector3(0.4, 3.0, 0.2), Color(1.0, 1.0, 1.0), Vector3(4.0, 2.0, 0.0)))
+	# An infinite pixel worked out at run time (1 / 0 from a uniform), so the compiler cannot fold it away; the old
+	# bright pass turned it into NaN (inf * 0).
+	var poison_shader := Shader.new()
+	poison_shader.code = "shader_type spatial;\nrender_mode unshaded;\nuniform float zero = 0.0;\nvoid fragment() { ALBEDO = vec3(1.0 / zero); }\n"
+	var poison_material := ShaderMaterial.new()
+	poison_material.shader = poison_shader
+	var poison := MeshInstance3D.new()
+	poison.mesh = BoxMesh.new()
+	(poison.mesh as BoxMesh).size = Vector3(0.2, 0.2, 0.2)
+	poison.material_override = poison_material
+	poison.position = Vector3(-3.0, 3.0, 0.0)
+	viewport.add_child(poison)
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 10.0
@@ -81,6 +95,7 @@ func _render(out_dir: String) -> int:
 		var setting_name: String = setting[0]
 		var hot := 4000.0 if setting_name == "streak_hot" else 40.0
 		(lamp.material_override as ShaderMaterial).set_shader_parameter(&"tint", Vector3(hot, hot, hot))
+		poison.visible = setting_name == "streak_nan"
 		if setting[1] < 0.0:
 			camera.compositor = null
 		else:

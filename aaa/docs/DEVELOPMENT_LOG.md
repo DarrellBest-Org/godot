@@ -1,5 +1,13 @@
 # Development log
 
+## 2026-12-21: AAA feature ratings, catalog and board
+- Rated 52 AAA features 0-100 against the 4.7.2 source on `aaa/4.7`, master, all fork PRs and CONA `main`:
+  overall 40 (rendering 39, post 52, geometry and systems 32, tools 47). Judgment, not benchmarks; the only
+  real-GPU numbers are walkingcorpses' RTX 3080 pool runs. `aaa/4.7` has no engine patch yet (verified: its log
+  ends at upstream's `4.7.2-stable` bump).
+- Put the full catalog in `AGENTS.md` and added `BOARD.md` with every open PR as a row and the claim-on-master
+  workflow (DECISIONS 2026-12-21).
+
 ## 2026-12-19 (second session)
 Picked up milestone 1 from the first session (stopped for a model switch). Cloud container, 4 CPUs, no GPU,
 llvmpipe Vulkan under xvfb.
@@ -478,3 +486,15 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   count `.glsl` (Godot imports them as RDShaderFile). Added; `test_needs_import_sees_changed_sources_but_not_gdignored_ones`
   fails without it. Side effect, on purpose: a `.glsl` that does not compile now fails every run's import until it
   is fixed (before, the run used the last good import without saying so).
+
+## 2026-12-21: review on PR 16: lens RIDs freed, bad pixels guarded, an exaggerated frame
+
+- `lens.gd` captured copies of its RIDs at free time; freed before the render thread ran `_create_pipelines`, they
+  were all empty and the shaders and sampler leaked. It now captures the `_owned` array, which `_create_pipelines`
+  fills, as `auto_exposure.gd` does. Not tested directly (no leak counter exposed); same pattern as PR 17's.
+- `lens_bright.glsl` drops NaN and infinite pixels: an infinite one became NaN (inf * 0) and streaked its row.
+  `lens_check.gd` adds `streak_nan` (a box drawing 1/0); `tests/test_lens.py`: the row beside it changed by 127
+  levels with the old shader (fails), 0 now.
+- `docs/images/lens-exaggerated.jpg`: views 4 and 7, lens off, the pool setting, and exaggerated (streak 2.0 at
+  threshold 2, aberration 0.01, grain 0.15). Mean absolute change against off: pool setting 2.69 and 1.71 levels,
+  exaggerated 12.29 and 6.58. RTX 3080, MEDIUM preset.
