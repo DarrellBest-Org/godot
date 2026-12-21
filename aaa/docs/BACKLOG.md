@@ -127,9 +127,11 @@ Next (in order)
    its framing 2 px off and reads "not aligned", so its numbers are the least like for like. No bounce or energy tuning needed.
    Then (2026-12-21, `claude/reference-clear-glass`, `claude/pool-sky-yaw`): see-through is clear in both renders,
    and the pool's sky turned to face its Sun (it was 164 degrees off). Every region of every view is now within
-   1 stop except one: view_2's basin wall by a deck seam (+1.61, below). Owed: Linux/Thor runs.
-   - **open** Pool: a slit between the deck and the basin wall (view_2, lower left) shows the outside; the wall
-     beside it reads +1.61 stops in the clay frame (lightmap leak). Close the seam in the kit (`aaa seams`?).
+   1 stop except one: view_2's basin wall by a deck seam (+1.61). Then (`claude/pool-deck-seam`) the seam closed:
+   **every region of every pool view is within 1 stop of Cycles** (worst +0.85, view_7). Owed: Linux/Thor runs.
+   - **done** (`claude/pool-deck-seam`) Pool: the deck had a 0.65 m slit behind the coping along both long sides
+     (the basin edge is off the 2 m grid). Closed with a 2 x 1 m deck piece (`pool_floor_2x1`); view_2's wall
+     +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 504 holes before, 0 after.
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
    - **open, engine research** A baked sky may be turned twice (radiance octmap already rotated, lightmapper
      rotates again). Check with a sky-only bake at a large sky_rotation against the real-time sky; upstream it if
@@ -137,16 +139,9 @@ Next (in order)
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
-   or impostors first, so an impostor baker belongs to the platform). Impostor baker built, needs review (see `BOARD.md`) (branch `claude/impostors`): `aaa impostor`, impostor.gdshader.
-   Open: trees in the pool (jacaranda_tree, 312k tris, CC0) as impostors with mesh LOD near, a follow-up PR;
-   self-shadowing (bake AO into the albedo); below-horizon views (full octahedron).
+   or impostors first, so an impostor baker belongs to the platform).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
-   streaks; HDR output on displays that have it. Lens part built, needs review (see `BOARD.md`) (branch `claude/lens-effects`, on `claude/impostors`): `AaaLens` (streaks, aberration, grain), on
-   in the pool. Auto exposure built, needs review (branch `claude/auto-exposure`, on `claude/lens-effects`):
-   `AaaAutoExposure`, histogram metering past windows, clamped to +-1.5 stops, snaps on camera jumps; on in the
-   pool. `aaa reference` is unaffected (its clay frames drop the compositor). Open: physical light units and
-   EV-based camera settings (every light in the pool would move to lux and nits: its own item); HDR output. (The
-   lens streak line across view 4 is fixed: `streak_cap`, PR 16.)
+   streaks; HDR output on displays that have it.
 6. Engine (fork C++): froxel fog resolution and temporal reprojection for sharper volumetric shafts; contact
    shadows; a reflection probe blend that does not leak sunlight indoors.
 

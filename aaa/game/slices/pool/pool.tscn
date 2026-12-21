@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" path="res://slices/pool/pool.gd" id="1_fiqmc"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_floor_2x2.glb" id="2_m6uah"]
+[ext_resource type="PackedScene" path="res://kit/pool/pool_floor_2x1.glb" id="2_seam1"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_wall_solid_2x4.glb" id="3_lyj7m"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_wall_upper_2x3.glb" id="4_p3e78"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_arch_bay_c.glb" id="5_akoxb"]
@@ -2991,6 +2992,54 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, 3)
 
 [node name="floor_2x2_040" type="Node3D" parent="Floors" unique_id=372624398 instance=ExtResource("2_m6uah")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, 5)
+
+[node name="floor_2x1_041" type="Node3D" parent="Floors" unique_id=331226665 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, -3.5)
+
+[node name="floor_2x1_042" type="Node3D" parent="Floors" unique_id=53555035 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, 3.5)
+
+[node name="floor_2x1_043" type="Node3D" parent="Floors" unique_id=369237291 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, -3.5)
+
+[node name="floor_2x1_044" type="Node3D" parent="Floors" unique_id=1731365407 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 3.5)
+
+[node name="floor_2x1_045" type="Node3D" parent="Floors" unique_id=1864781044 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -3.5)
+
+[node name="floor_2x1_046" type="Node3D" parent="Floors" unique_id=1055969242 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 3.5)
+
+[node name="floor_2x1_047" type="Node3D" parent="Floors" unique_id=320073593 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, -3.5)
+
+[node name="floor_2x1_048" type="Node3D" parent="Floors" unique_id=1936761689 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 3.5)
+
+[node name="floor_2x1_049" type="Node3D" parent="Floors" unique_id=85904629 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, -3.5)
+
+[node name="floor_2x1_050" type="Node3D" parent="Floors" unique_id=1790018458 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 3.5)
+
+[node name="floor_2x1_051" type="Node3D" parent="Floors" unique_id=1029080428 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -3.5)
+
+[node name="floor_2x1_052" type="Node3D" parent="Floors" unique_id=1695064292 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 3.5)
+
+[node name="floor_2x1_053" type="Node3D" parent="Floors" unique_id=1164128631 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, -3.5)
+
+[node name="floor_2x1_054" type="Node3D" parent="Floors" unique_id=52900701 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 3.5)
+
+[node name="floor_2x1_055" type="Node3D" parent="Floors" unique_id=115363881 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -3.5)
+
+[node name="floor_2x1_056" type="Node3D" parent="Floors" unique_id=134235092 instance=ExtResource("2_seam1")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 3.5)
 
 [node name="Walls" type="Node3D" parent="." unique_id=1873669738]
 
