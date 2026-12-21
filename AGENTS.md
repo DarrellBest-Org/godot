@@ -185,386 +185,140 @@ what is left.
 
 ## AAA feature catalog
 
-Every AAA feature we track, rated 0-100 (owner's ask, 2026-12-21). **The goal is 100 on every one.** **0** means nobody has worked on it. **100**
-means fully built, at the quality of the best engines (Unreal 5 or the best in-house engines), and proven fast on
-real hardware. The bar is AAA, not Godot: a feature can be the best Godot can do and still score 60.
+Every AAA feature we track, rated 0-100. **The goal is 100 on every one, the agent tooling included** (owner,
+2026-12-21). The full spec for each is in `aaa/docs/features/`, one file per feature. A spec gives:
 
-How the ratings were set (2026-12-21, from the 4.7.2 source on `aaa/4.7`, master, all fork PRs and CONA `main`):
+- the industry bar
+- the sub-features, each with how studios build it and a target
+- acceptance criteria, each naming a metric and the tool that measures it
+- the evidence required
+- the rating basis and the gap
+- engine C++ or add-on, and the dependencies
 
-- Stock features are rated on what Godot 4.7.2 ships. Our work counts as merged, open PR or CONA-only; open PRs
-  count at about 70% of their value until merged.
-- A feature with no measurement on a real GPU is capped at 70. The only real-GPU numbers so far are
-  walkingcorpses' RTX 3080 runs of the pool slice (PR 7, merged; PRs 10, 16, 17, 25, open). Nothing has run on Thor or in CONA's city.
-- The ratings are judgment against those facts, not benchmarks. A PR that changes a rating says why, with evidence.
-- `aaa/4.7` is still stock 4.7.2: no engine (C++) change exists yet.
+The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 
-Overall **40 of 100** across 52 features: rendering 39, post and camera 52, geometry and systems 32, tools 47.
+- how ratings work
+- the metric list
+- the reference hardware and frame budget
+- the sources
 
-| ID | Feature | Rating |
-|---|---|---|
-| R1 | Core renderer | 68 |
-| R2 | Baked GI (lightmaps) | 62 |
-| R3 | Dynamic GI | 30 |
-| R4 | Probe GI volumes | 22 |
-| R5 | Shadows | 50 |
-| R6 | Reflections | 52 |
-| R7 | Hardware ray tracing | 5 |
-| R8 | Volumetric fog and light shafts | 55 |
-| R9 | Sky, atmosphere and clouds | 30 |
-| R10 | Materials and shaders | 52 |
-| R11 | Decals | 55 |
-| R12 | Subsurface scattering | 25 |
-| R13 | Water | 22 |
-| R14 | Terrain | 12 |
-| P1 | Anti-aliasing | 60 |
-| P2 | Upscaling and frame generation | 45 |
-| P3 | Tonemapping and grading | 66 |
-| P4 | Auto exposure | 50 |
-| P5 | Depth of field | 55 |
-| P6 | Motion blur | 35 |
-| P7 | Lens effects | 45 |
-| P8 | HDR display output | 35 |
-| P9 | High resolution and 4K | 60 |
-| P10 | Shader compile stutter | 65 |
-| G1 | Mesh LOD and visibility ranges | 55 |
-| G2 | Impostors and far detail | 40 |
-| G3 | Virtual geometry | 0 |
-| G4 | Occlusion culling | 42 |
-| G5 | Texture streaming | 0 |
-| G6 | Large worlds and streaming | 25 |
-| G7 | Procedural content (Blender kits) | 55 |
-| G8 | Rubble and debris dressing | 50 |
-| G9 | Vegetation and foliage | 30 |
-| G10 | Animation | 50 |
-| G11 | Characters and digital humans | 5 |
-| G12 | Cloth and hair simulation | 12 |
-| G13 | Physics | 58 |
-| G14 | Destruction | 12 |
-| G15 | Navigation and AI | 38 |
-| G16 | VFX | 42 |
-| G17 | Audio | 42 |
-| G18 | Cinematics | 30 |
-| G19 | Networking | 30 |
-| T1 | Agent control (CLI and MCP) | 68 |
-| T2 | Visual testing and baselines | 58 |
-| T3 | Lighting reference | 65 |
-| T4 | Lighting A/B | 45 |
-| T5 | Profiling and performance gates | 45 |
-| T6 | Editor and asset validation | 55 |
-| T7 | Engine builds and releases | 25 |
-| T8 | Engine (C++) changes | 3 |
-| T9 | Platforms | 55 |
+Rated 2026-12-21: **81 features, overall 29 of 100** (rendering and lighting 24, post 36, geometry 26, tools 37).
+Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
+runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` has no engine patch yet.
 
-**Build order (highest impact first):** proof on Thor's GPU for everything (T5, T2); merge the open stack (PRs 8
-to 25); R3 and R4 dynamic GI; T8 first engine patches; G5 texture streaming; G3 virtual geometry; R7 ray tracing;
-G6 world streaming; R14 and R13 terrain and water; G14 destruction; G11 and G12 characters; G18 and G16 cinematics
-and VFX.
+**Build order (highest impact first):**
 
-Each entry below gives: what the feature is, what 100 looks like, what stock 4.7.2 has, what we have, and what is
-next.
+1. Proof on Thor's GPU, plus the missing metric tools: per-pass timings, FLIP, TSTAB, GHOST, POP (T5, T2).
+2. Merge the open stack (PRs 8 to 25).
+3. R3 and R4: dynamic GI.
+4. T8: the first engine patches.
+5. R1: GPU-driven rendering and mesh shaders, then R23 (work graphs) and G3 (virtual geometry).
+6. G5: texture streaming.
+7. R7 and P11: ray tracing and denoising, then R5 (virtual shadow maps), R16 (many lights) and R19 (path tracing).
+8. P2 and P13: upscalers and latency.
+9. G6: world streaming, then R14 (terrain) and G26 (PCG).
+10. G14: destruction.
+11. G10: motion matching, then G11, G12 and G25 (characters).
+12. G18 and G16: cinematics and VFX.
+13. R24 and T16: scans and splats.
 
-### Rendering and lighting
+### Rendering and lighting (average 24)
 
-**R1 Core renderer (68).** The forward renderer that draws every frame: lights, PBR shading, render paths.
-- 100: GPU-driven rendering (the GPU builds its own draw lists), a visibility buffer, async compute overlapping the
-  frame, thousands of shadowed lights at 60 fps on mid-range GPUs.
-- Stock: Forward+ with clustered lights on Vulkan, D3D12 and Metal; area lights are new in 4.7.
-- Ours: nothing beyond stock.
-- Next: measure light and draw-call limits on Thor; GPU-driven culling and draw submission are engine work (with G3).
+| ID | Feature | Rating | Built in |
+|---|---|---|---|
+| R1 | [Core renderer](aaa/docs/features/R1-core-renderer.md) | 60 | Engine C++ on `aaa/4 |
+| R2 | [Baked global illumination](aaa/docs/features/R2-baked-global-illumination.md) | 62 | Both |
+| R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4 |
+| R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 15 | Engine C++ for runtime relight; placement tooling as an add-on |
+| R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 45 | Engine C++ |
+| R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 48 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
+| R7 | [Hardware ray tracing](aaa/docs/features/R7-hardware-ray-tracing.md) | 3 | Engine C++ |
+| R8 | [Volumetric fog and light shafts](aaa/docs/features/R8-volumetric-fog-and-light-shafts.md) | 55 | Engine C++ for froxel changes; add-on for the screen-space path |
+| R9 | [Sky, atmosphere and clouds](aaa/docs/features/R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
+| R10 | [Materials and shaders](aaa/docs/features/R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
+| R11 | [Decals](aaa/docs/features/R11-decals.md) | 55 | Add-on |
+| R12 | [Subsurface scattering](aaa/docs/features/R12-subsurface-scattering.md) | 20 | Engine C++ |
+| R13 | [Water](aaa/docs/features/R13-water.md) | 15 | Add-on |
+| R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
+| R15 | [Light cookies and IES profiles](aaa/docs/features/R15-light-cookies-and-ies-profiles.md) (new) | 20 | Add-on |
+| R16 | [Many lights](aaa/docs/features/R16-many-lights.md) (new) | 25 | Engine C++ |
+| R17 | [Transparency, glass and refraction](aaa/docs/features/R17-transparency-glass-and-refraction.md) (new) | 30 | Engine C++ |
+| R18 | [Weather and wet surfaces](aaa/docs/features/R18-weather-and-wet-surfaces.md) (new) | 8 | Add-on |
+| R19 | [Real-time path tracing](aaa/docs/features/R19-real-time-path-tracing.md) (new) | 0 | Engine C++ |
+| R20 | [Neural rendering](aaa/docs/features/R20-neural-rendering.md) (new) | 0 | Engine C++ plus vendor SDKs |
+| R21 | [Tessellation and displacement](aaa/docs/features/R21-tessellation-and-displacement.md) (new) | 0 | Engine C++ |
+| R22 | [Volumetric effects](aaa/docs/features/R22-volumetric-effects.md) (new) | 5 | Engine C++ |
+| R23 | [GPU work graphs](aaa/docs/features/R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
+| R24 | [Gaussian splats and radiance fields](aaa/docs/features/R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
 
-**R2 Baked GI, lightmaps (62).** Light bounced between static surfaces, computed offline and stored in textures.
-- 100: path-traced quality (many bounces, no leaks or seams), fast denoised bakes on city-sized scenes, lightmaps
-  streamed with the world, baked and dynamic objects lit consistently.
-- Stock: GPU lightmapper (`LightmapGI`), directional (SH) maps, lightmap probes for moving objects. The bake is not
-  callable from script.
-- Ours: `aaa bake` from the CLI (merged); a MEDIUM pool bake in 13 s on an RTX 3080 (PR 10, open); every pool view
-  within 1 stop of a Cycles render (PR 22, open).
-- Next: a script-bound bake API (T8), MultiMesh rubble in the bake, HIGH bakes, lightmap streaming for large worlds.
+### Post, camera and image quality (average 36)
 
-**R3 Dynamic GI (30).** Bounce light that updates live when lights move, the sun turns or walls are destroyed.
-- 100: Lumen-class: screen-space probes plus a surface cache or ray tracing, stable, no leaks, 60 fps at 1440p.
-- Stock: SDFGI (large scenes, but leaks and blotches) and VoxelGI (small rooms, baked voxel volume).
-- Ours: nothing.
-- Next: engine-level C++. CONA needs it more than anyone: its buildings are destructible, so baked light goes stale.
+| ID | Feature | Rating | Built in |
+|---|---|---|---|
+| P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 50 | Engine C++ |
+| P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
+| P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 60 | Add-on |
+| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 50 | Add-on |
+| P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 50 | Add-on first |
+| P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 25 | Add-on |
+| P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 40 | Add-on |
+| P8 | [HDR display output](aaa/docs/features/P8-hdr-display-output.md) | 30 | Add-on |
+| P9 | [High resolution and 4K](aaa/docs/features/P9-high-resolution-and-4k.md) | 55 | Add-on |
+| P10 | [Shader compile stutter](aaa/docs/features/P10-shader-compile-stutter.md) | 55 | Add-on (test) and export settings |
+| P11 | [Denoising](aaa/docs/features/P11-denoising.md) (new) | 0 | Engine C++ plus vendor SDKs |
+| P12 | [Variable rate shading](aaa/docs/features/P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
+| P13 | [Input latency](aaa/docs/features/P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-**R4 Probe GI volumes (22).** Grids of light probes that light everything in a volume (Unity's adaptive probe
-volumes).
-- 100: placed or automatic probe grids, relit at runtime, streamed, blended between rooms without leaks.
-- Stock: lightmap probes only, generated with a bake, no streaming.
-- Ours: nothing.
-- Next: a probe-volume node, possibly the cheap half of R3.
+### Geometry, worlds, content and gameplay systems (average 26)
 
-**R5 Shadows (50).** Sun and local light shadows.
-- 100: virtual shadow maps (sharp at any distance), ray-traced soft shadows, cached shadows for static geometry,
-  a separate dynamic-object shadow over baked light.
-- Stock: cascaded shadow maps, soft shadow filtering, contact shadows.
-- Ours: nothing.
-- Next: shadow caching and the dynamic-over-baked shadow (backlog, Afterlight item 9).
+| ID | Feature | Rating | Built in |
+|---|---|---|---|
+| G1 | [Mesh LOD and visibility ranges](aaa/docs/features/G1-mesh-lod-and-visibility-ranges.md) | 50 | Add-on and import settings |
+| G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 40 | Add-on |
+| G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 0 | Engine C++; the largest engine job on the list |
+| G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
+| G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 0 | Engine C++ |
+| G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
+| G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 55 | Add-on and tools |
+| G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 50 | Add-on |
+| G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 30 | Add-on |
+| G10 | [Animation](aaa/docs/features/G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
+| G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 3 | Engine C++ and add-ons; RigLogic is MIT |
+| G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 8 | Engine C++ or GDExtension |
+| G13 | [Physics](aaa/docs/features/G13-physics.md) | 55 | Add-on |
+| G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 8 | Add-on first, engine if needed |
+| G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 35 | Add-on |
+| G16 | [VFX](aaa/docs/features/G16-vfx.md) | 40 | Add-on |
+| G17 | [Audio](aaa/docs/features/G17-audio.md) | 42 | Add-on; Steam Audio GDExtension |
+| G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 30 | Add-on |
+| G19 | [Networking](aaa/docs/features/G19-networking.md) | 25 | Add-on |
+| G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
+| G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 20 | Add-on |
+| G22 | [Localization and accessibility](aaa/docs/features/G22-localization-and-accessibility.md) (new) | 45 | Add-on |
+| G23 | [UI framework](aaa/docs/features/G23-ui-framework.md) (new) | 55 | Add-on |
+| G24 | [Input and haptics](aaa/docs/features/G24-input-and-haptics.md) (new) | 45 | GDExtension |
+| G25 | [Facial animation and performance capture](aaa/docs/features/G25-facial-animation-and-performance-capture.md) (new) | 0 | Add-on and tools |
+| G26 | [Procedural content generation in the engine](aaa/docs/features/G26-procedural-content-generation-in-the-engine.md) (new) | 5 | Add-on |
+| G27 | [ML animation and deformers](aaa/docs/features/G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
+| G28 | [AI-driven characters](aaa/docs/features/G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 
-**R6 Reflections (52).** Mirror and glossy reflections on floors, water and metal.
-- 100: ray-traced reflections with screen-space and probe fallbacks, planar mirrors anywhere, probe blending that
-  never leaks sunlight indoors.
-- Stock: screen-space reflections, reflection probes (box projection), sky.
-- Ours: `AaaPlanarReflection` for puddles (merged). Limit: the receiver must sit on a layer the mirror skips.
-- Next: an oblique near plane for `Camera3D` in C++ (T8), then probe blending.
+### Tools, pipeline and the agent platform (average 37)
 
-**R7 Hardware ray tracing (5).** Using the GPU's ray-tracing cores.
-- 100: RT reflections, shadows, GI and a path-traced reference mode, each with a raster fallback.
-- Stock: the RenderingDevice drivers know acceleration structures; the renderer never uses them.
-- Ours: nothing.
-- Next: RT reflections as a HIGH preset, behind R6's fallbacks.
-
-**R8 Volumetric fog and light shafts (55).** Light visible in the air: sun shafts, haze, lamp halos.
-- 100: high-resolution froxel fog with temporal reprojection, shafts from every light, local fog volumes, cheap.
-- Stock: froxel volumetric fog and `FogVolume`.
-- Ours: `AaaSunShafts` screen-space shafts and a lens starburst (merged).
-- Next: froxel resolution and reprojection in C++ (backlog engine item 6).
-
-**R9 Sky, atmosphere and clouds (30).**
-- 100: physical atmosphere, time of day, volumetric clouds that cast shadows, weather on the sky.
-- Stock: physical and procedural sky shaders, panoramas. No volumetric clouds.
-- Ours: nothing.
-- Next: volumetric clouds and a time-of-day rig.
-
-**R10 Materials and shaders (52).**
-- 100: layered materials, material instances with shared parameters, wear, dirt and edge damage driven by
-  geometry, a validated PBR library.
-- Stock: `StandardMaterial3D`, visual shaders, stencil, bent normals, specular occlusion.
-- Ours: procedural PBR templates, scanned Poly Haven materials, anti-tiling world projection (merged).
-- Next: layered materials and geometry-driven wear (backlog Materials P1).
-
-**R11 Decals (55).**
-- 100: mesh and projected decals that blend normals and roughness, scatter tools, thousands on screen.
-- Stock: clustered `Decal` nodes.
-- Ours: `aaa decal` graffiti (merged); stains, cracks and `AaaDecalScatter` (PR 13, open).
-- Next: posters (need sourced art), mesh decals.
-
-**R12 Subsurface scattering (25).** Light through skin, leaves, wax and marble.
-- 100: profile-based SSS and translucency, correct for skin close up.
-- Stock: basic screen-space SSS.
-- Ours: nothing.
-- Next: with G11 digital humans and G9 foliage.
-
-**R13 Water (22).**
-- 100: oceans, rivers and pools with waves, foam, caustics, refraction, shorelines and buoyancy.
-- Stock: none.
-- Ours: the pool's water shader and planar mirror.
-- Next: a water system addon (CONA's coast and the LA River need it).
-
-**R14 Terrain (12).**
-- 100: a terrain system with layers, holes, LOD, streaming and an in-editor sculpt and paint tool.
-- Stock: none (third-party add-ons only).
-- Ours: nothing in the fork; CONA has its own height field and voxel ground.
-- Next: decide between adopting a maintained add-on and building one with G6.
-
-### Post, camera and image quality
-
-**P1 Anti-aliasing (60).**
-- 100: a temporal upscaler-grade AA (TSR class) with no ghosting on thin geometry.
-- Stock: TAA, SMAA, FXAA, MSAA.
-- Ours: nothing.
-- Next: measure TAA ghosting on rubble and wires; improve or replace.
-
-**P2 Upscaling and frame generation (45).**
-- 100: DLSS, FSR 3/4 and XeSS with frame generation on every platform the game ships on.
-- Stock: FSR 1, FSR 2.2, MetalFX.
-- Ours: CONA ships DLSS, DLAA, frame generation and Reflex through a Windows-only GDExtension
-  (`latency_upscaling`); the fork has none.
-- Next: bring upscalers into the platform for every game, and Linux support.
-
-**P3 Tonemapping and grading (66).**
-- 100: a full grading stack (lift, gamma, gain, curves) authored in the editor, matching film tools.
-- Stock: AgX, ACES, Filmic, 3D LUT adjustment.
-- Ours: nothing.
-- Next: in-editor grading controls.
-
-**P4 Auto exposure (50).**
-- 100: physical EV end to end, histogram metering with masks, correct across interior and exterior.
-- Stock: a linear mean of the whole frame, no snap on cuts.
-- Ours: `AaaAutoExposure` (histogram, ignores windows, snaps on jumps), measured on RTX 3080 (PR 17, open).
-- Next: physical EV units.
-
-**P5 Depth of field (55).**
-- 100: cinematic bokeh with near-field scatter, cheap at high quality.
-- Stock: bokeh DOF and physical camera attributes.
-- Ours: CONA aims DOF when the player aims.
-- Next: quality pass when G18 cinematics needs it.
-
-**P6 Motion blur (35).**
-- 100: per-object and camera blur, correct under upscalers.
-- Stock: none.
-- Ours: CONA's `MotionBlurEffect` (not in the fork; no GPU cost measured).
-- Next: a game-agnostic version in `addons/aaa_render`.
-
-**P7 Lens effects (45).** Flares, anamorphic streaks, chromatic aberration, grain.
-- 100: physically based flares from the lens and light shape, shared by every game.
-- Stock: none.
-- Ours: fork `AaaLens` streaks, aberration and grain, +0.15 ms at 1080p on RTX 3080 (PR 16, open); CONA's
-  `LensFlareEffect`.
-- Next: ghosts and halos in the fork's addon.
-
-**P8 HDR display output (35).**
-- 100: verified HDR10 output with paper-white and peak settings and HDR-correct UI.
-- Stock: HDR output in the Windows and macOS drivers (new).
-- Ours: nothing tested; no HDR screen in our loop.
-- Next: test on an HDR display and add settings.
-
-**P9 High resolution and 4K (60).**
-- 100: native 4K and dynamic resolution with frame-time targets, measured in a real level.
-- Stock: render scale at any size.
-- Ours: runs render the size asked on any screen; pool route at 4K: 10.1 ms GPU median on RTX 3080 (PR 25, open).
-- Next: numbers on Thor and in CONA; a dynamic resolution controller.
-
-**P10 Shader compile stutter (65).**
-- 100: no hitch the first time anything is seen, on every driver.
-- Stock: ubershaders, pipeline cache, shader baker (4.5+).
-- Ours: nothing.
-- Next: a stutter test in the gate and a shipped pre-warmed cache.
-
-### Geometry, worlds, content and gameplay systems
-
-**G1 Mesh LOD and visibility ranges (55).**
-- 100: LODs with no visible pop, quality checks per asset, measured pop-in.
-- Stock: automatic LOD at import, visibility ranges with fade.
-- Next: a pop-in check in the harness.
-
-**G2 Impostors and far detail (40).**
-- 100: HLOD for whole districts, impostors for trees and props, seamless with LODs.
-- Stock: none.
-- Ours: `aaa impostor` octahedral baker (PR 14, open); jacaranda impostor trees (PR 15, open).
-- Next: HLOD, impostors in CONA's city.
-
-**G3 Virtual geometry (0).** Nanite-class cluster LOD: film-quality meshes at any count.
-- Stock: none. Ours: nothing.
-- Next: the largest engine job here; G2 and G1 are the cheaper first step.
-
-**G4 Occlusion culling (42).**
-- 100: GPU occlusion (Hi-Z), no bake step, works on destructible buildings.
-- Stock: CPU occluders baked with Embree.
-- Next: GPU culling with R1 and G3.
-
-**G5 Texture streaming (0).** Loading only the mip levels the camera needs.
-- 100: mip streaming or virtual textures under a memory budget.
-- Stock: none; every texture is fully resident. Ours: nothing.
-- Next: engine work; a 1:1 city cannot keep every texture resident.
-
-**G6 Large worlds and streaming (25).**
-- 100: world partition, cell streaming, origin rebasing, memory budgets, async loading tests.
-- Stock: double-precision builds and threaded loading; no cells.
-- Ours: nothing in the fork; CONA streams its own tiles.
-- Next: a game-agnostic streaming layer so the next game does not rebuild CONA's.
-
-**G7 Procedural content, Blender kits (55).**
-- 100: many kits with UV, LOD and collision checks, rigging, byte-identical outputs.
-- Ours: one seeded Blender kit to GLB, byte-identical per seed (merged).
-- Next: more kits; checks from backlog "Blender production".
-
-**G8 Rubble and debris dressing (50).**
-- 100: millions of fragments, culled, collidable where it matters, baked into light.
-- Ours: `aaa_rubble` fields (merged); collision for piles and big pieces (PR 23, open).
-- Next: rubble in the bake, GPU numbers.
-
-**G9 Vegetation and foliage (30).**
-- 100: foliage painting, wind bending, LOD and impostors, translucent leaves.
-- Stock: MultiMesh only.
-- Ours: `AaaIvy`, `aaa leaf` (merged); impostor trees (open).
-- Next: wind and a foliage tool.
-
-**G10 Animation (50).**
-- 100: motion matching, full-body IK rigs, root-motion tools, foot-slide tests.
-- Stock: AnimationTree, blend spaces, an IK set (FABRIK, CCD, Jacobian), spring bones.
-- Ours: nothing in the fork; CONA uses state machines and IK.
-- Next: foot-slide and IK tests in the harness, then motion matching.
-
-**G11 Characters and digital humans (5).** Skin, eyes, hair strands, facial rigs and capture.
-- Stock: skinning and blend shapes. Ours: nothing.
-
-**G12 Cloth and hair simulation (12).**
-- 100: GPU cloth and strand hair.
-- Stock: basic `SoftBody3D`. Ours: nothing.
-
-**G13 Physics (58).**
-- 100: AAA object counts measured, vehicles, physics-driven animation.
-- Stock: Jolt is the 3D default; ragdolls.
-- Next: physics benchmarks in the harness.
-
-**G14 Destruction (12).**
-- 100: fracture, chunk physics, networked debris, engine-level.
-- Stock: none. Ours: nothing in the fork; CONA has block destruction in its own sim.
-- Next: a fracture and chunk system every game can use.
-
-**G15 Navigation and AI (38).**
-- 100: behaviour trees, perception, smart objects, crowds, debug views.
-- Stock: NavigationServer, agents and avoidance.
-- Next: behaviour trees and perception (backlog Simulation P1).
-
-**G16 VFX (42).**
-- 100: a VFX graph with GPU simulation, flipbook tools, fluid smoke and fire.
-- Stock: GPU particles with collision, attractors and trails; visual shaders.
-- Next: a fire and smoke pipeline.
-
-**G17 Audio (42).**
-- 100: occlusion and propagation, HRTF, acoustic simulation, middleware-class authoring.
-- Stock: buses, reverb, 3D players, interactive music.
-- Ours: `aaa_audio` footsteps from movement, room tone, reverb zones, event log, `aaa loudness` (merged); never
-  heard on Thor.
-- Next: occlusion, and a listen on Thor.
-
-**G18 Cinematics (30).**
-- 100: a sequencer with camera rigs, shots and takes, offline high-quality renders.
-- Stock: AnimationPlayer tracks, Movie Maker capture.
-- Ours: `playtest --record` mp4 with audio (merged).
-- Next: camera paths and timelines (backlog Cinematics P1).
-
-**G19 Networking (30).**
-- 100: replication graph, prediction and rollback, dedicated server tools.
-- Stock: high-level multiplayer, ENet, WebRTC.
-- Ours: nothing in the fork; CONA has its own netcode over Steam.
-
-### Tools, pipeline and the agent platform
-
-**T1 Agent control, CLI and MCP (68).** Agents build, play, inspect and fix a project end to end.
-- 100: a live editor bridge with undo, run budgets and saved traces, checked from Codex and Claude.
-- Ours: `aaa` CLI and MCP server, scripted routes, real input, live runs, scene ops, 70+ tests from a fresh clone
-  (merged).
-- Next: the live editor bridge (backlog P1).
-
-**T2 Visual testing and baselines (58).**
-- 100: perceptual scores, GPU baselines per machine, CONA's map-vs-street-photo survey running.
-- Ours: pixel and photo compares, `aaa baseline`, seam test, seeded defects (merged); first RTX 3080 baselines
-  (PR 10, open).
-- Next: LPIPS or DINOv2 scores; baselines on Thor.
-
-**T3 Lighting reference (65).** Path-traced ground truth for the game's light.
-- 100: an in-engine path tracer, no Blender round trip.
-- Ours: `aaa reference` (Cycles clay vs game clay, gap per region in stops, merged); clay fixes (PRs 18, 20, open).
-
-**T4 Lighting A/B (45).**
-- 100: A/B for every lighting feature with GPU cost beside it.
-- Ours: sky-only vs baked at one exposure (PR 24, open).
-
-**T5 Profiling and performance gates (45).**
-- 100: a perf budget per scene enforced in the gate, long-session tests, numbers on reference hardware.
-- Stock: GPU and visual profilers, monitors.
-- Ours: `--perf` frame-time runs (median, p95, p99, VRAM), so far on RTX 3080 only.
-- Next: Thor numbers, a budget gate.
-
-**T6 Editor and asset validation (55).**
-- 100: asset catalog, unused-file and no-LOD checks, reviewable scene diffs.
-- Ours: `aaa validate` (missing resources, oversize textures, merged).
-
-**T7 Engine builds and releases (25).**
-- 100: every engine commit builds the .NET editor and templates for Linux, Windows and macOS, published and
-  installed on Thor, CONA running on it.
-- Ours: `aaa/engine/build.sh`, `install.sh`, `aaa_engine.yml`; a Linux .NET editor built once in the cloud;
-  the workflow builds `aaa/4.7` (PR 26, merged 2026-12-21). Blocked: Actions are off on the fork, so no
-  build from it has run yet.
-
-**T8 Engine (C++) changes (3).** Patches on `aaa/4.7` where stock Godot cannot do the job.
-- Ours: the branch exists and is approved (owner, 2026-12-21); no patch yet.
-- Next: script-bound lightmap bake, oblique near plane (R6), froxel fog resolution (R8).
-
-**T9 Platforms (55).**
-- 100: Windows and Linux (and the Steam Deck) verified; macOS for tools.
-- Ours: the platform runs on Linux and Windows (PR 7, merged 2026-12-21).
-- Next: Steam Deck and HDR checks. Consoles are not needed for CONA.
+| ID | Feature | Rating | Built in |
+|---|---|---|---|
+| T1 | [Agent control (CLI and MCP)](aaa/docs/features/T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
+| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 58 | Tools |
+| T3 | [Lighting reference](aaa/docs/features/T3-lighting-reference.md) | 65 | Tools; in-engine needs R19 |
+| T4 | [Lighting A/B](aaa/docs/features/T4-lighting-a-b.md) | 45 | Tools |
+| T5 | [Profiling and performance gates](aaa/docs/features/T5-profiling-and-performance-gates.md) | 45 | Tools |
+| T6 | [Editor and asset validation](aaa/docs/features/T6-editor-and-asset-validation.md) | 55 | Tools |
+| T7 | [Engine builds and releases](aaa/docs/features/T7-engine-builds-and-releases.md) | 25 | Tools |
+| T8 | [Engine (C++) changes](aaa/docs/features/T8-engine-c-changes.md) | 3 | Engine C++ |
+| T9 | [Platforms](aaa/docs/features/T9-platforms.md) | 55 | Tools |
+| T10 | [Asset pipeline and interchange](aaa/docs/features/T10-asset-pipeline-and-interchange.md) (new) | 50 | GDExtension |
+| T11 | [Crash reporting and telemetry](aaa/docs/features/T11-crash-reporting-and-telemetry.md) (new) | 10 | Add-on |
+| T12 | [Automated QA bots](aaa/docs/features/T12-automated-qa-bots.md) (new) | 35 | Tools |
+| T13 | [Memory and load budgets](aaa/docs/features/T13-memory-and-load-budgets.md) (new) | 25 | Tools |
+| T14 | [Generative content pipeline](aaa/docs/features/T14-generative-content-pipeline.md) (new) | 20 | Tools |
+| T15 | [Collaboration and version control](aaa/docs/features/T15-collaboration-and-version-control.md) (new) | 30 | Tools |
+| T16 | [Photogrammetry and scan ingest](aaa/docs/features/T16-photogrammetry-and-scan-ingest.md) (new) | 0 | Tools (external capture apps plus import scripts) |
