@@ -1,0 +1,4 @@
+# The pool's lightmap is rebaked often (about 12 MB a bake): Git LFS keeps each bake out of the repo's history
+# (Angel's condition on PR 10, 2026-12-21). A clone without git-lfs gets pointer files and a blank lightmap.
+game/slices/pool/pool.exr filter=lfs diff=lfs merge=lfs -text
+game/slices/pool/pool.lmbake filter=lfs diff=lfs merge=lfs -text
