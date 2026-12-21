@@ -87,7 +87,7 @@ def test_a_loading_godot_window_is_never_shown(settings: Settings, editor: bool)
         **process.start_hidden(),
         encoding="utf-8",
     )
-    process.keep_hidden(child)
+    # No keep_hidden fallback here: the hidden start (and --windowed for the editor) alone must do it.
     desktop_left = _desktop_left()
     on_monitor: list[tuple[float, Window]] = []
     shown: list[tuple[float, Window]] = []

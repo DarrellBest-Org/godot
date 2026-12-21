@@ -54,7 +54,7 @@ py -3.13 -m venv .venv && .venv/Scripts/pip install -e '.[dev]'
 
 export AAA_GODOT="C:/tools/godot-4.7.2/Godot_v4.7.2-stable_win64.exe"   # the GUI exe, not the _console one
 export AAA_BLENDER="C:/tools/blender-5.2.6-windows-x64/blender.exe"
-export AAA_OFFSCREEN=1   # on a desktop someone is using: test windows stay off every monitor
+export AAA_OFFSCREEN=1   # on a desktop someone is using: test windows stay hidden
 ```
 
 Windows notes:
@@ -80,7 +80,7 @@ All optional, read from the environment:
 | `AAA_BLENDER` | `blender` on PATH, then `~/tools/blender/blender` | Blender, or a Python that has `bpy` |
 | `AAA_ARTIFACTS` | `<root>/artifacts` (gitignored) | where runs, logs and comparisons go |
 | `AAA_DISPLAY` | `native` if a display exists, else `xvfb` | how graphical runs get a window |
-| `AAA_OFFSCREEN` | off | `1`: on Windows, windows of rendered runs and bakes stay off every monitor |
+| `AAA_OFFSCREEN` | off | `1`: on Windows, windows of rendered runs and bakes stay hidden (no monitor, no taskbar button) |
 
 Check everything with `aaa doctor` (prints what is found and what is missing).
 
