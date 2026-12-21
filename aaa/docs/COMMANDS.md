@@ -25,6 +25,7 @@ review), 2 usage error or missing tool.
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
+| `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
@@ -64,6 +65,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `make_leaf_texture`, `make_stain_texture`, `make_crack_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
@@ -267,6 +269,42 @@ and `fingerprint`, a hash of every instance buffer that two builds of one seed s
 `AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
 `godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
 Fragments are visual only (no collision) and take light from the bake's probes, not the lightmap.
+
+## Impostors
+
+`aaa impostor res://assets/polyhaven/shrub_04/shrub_04_1k.gltf` (MCP `bake_impostor`) turns a model into an
+octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' method, 2018). The platform's
+`impostor_bake.gd` renders the model from `--frames` x `--frames` directions over the upper hemisphere
+(hemi-octahedral layout), orthographic, into three passes: albedo with alpha (the renderer's unshaded draw),
+normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
+bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
+`<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
+and `addons/aaa_render/shaders/impostor.gdshader`, the model's bounds as its cull box. Default prefix
+`res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
+
+The shader blends the four frames around the view direction. It reads each frame where that frame's view ray
+meets the stored depth, in three steps, so parallax between frames lines up. It scales alpha with the mip level
+(`mip_coverage`) so thin parts keep their coverage far off. It lights with the baked normals, and casts and
+receives shadows (in the shadow pass the light is the camera). An orthographic camera, such as a directional
+light's shadow cascade, is followed along its axis, not toward its position. Swap a model for it beyond a distance with
+`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: no self-shadowing inside
+the model; the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
+MeshInstance3D parts only (no MultiMesh, no skinning). It reads the alpha cut-out of standard materials: a
+ShaderMaterial (wind foliage) bakes its normals and depth without the cut-out. Non-uniform scale on a copy bends
+its normals. Triplanar materials bake normals and depth from plain UVs (the baker warns). A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
+
+Check (`addons/aaa_render/impostor_check.gd`): `model` saves a test model, `compare` draws model and impostor
+from nine far views between frames (silhouette IoU and colour difference): one near the top (85 degrees) and two
+through an orthographic camera 20 radii off-centre. `bench` times a field of copies.
+Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
+- Test model: IoU 0.95-0.98, colour 0.010-0.037. Without the depth step, IoU 0.87-0.97. With a frame upside
+  down, IoU 0.39-0.50. The off-centre orthographic views scored 0.51-0.60 before the fix above, and 0.97 after.
+- Poly Haven shrub_04: IoU 0.72-0.80, against 0.40-0.62 without the depth step.
+- 400 shrubs with sun shadows at 1280x720: meshes 2.34 ms GPU and 12.5 M triangles, impostors 0.21 ms and 2,046
+  triangles.
+
+Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
+(through xvfb-run where `AAA_DISPLAY=xvfb`, off the desktop with `AAA_OFFSCREEN=1`).
 
 ## Decals
 

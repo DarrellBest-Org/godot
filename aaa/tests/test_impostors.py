@@ -1,0 +1,65 @@
+"""Octahedral impostors (`aaa impostor`, impostors.py, impostor.gdshader): the baked quad must look like the
+model it stands for, from directions between the baked frames."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from aaa_platform import impostors
+from aaa_platform.config import Settings
+from aaa_platform.service import Platform
+
+FOLDER = "res://_impostor_test"
+
+
+def test_bleed_fills_clear_pixels_from_the_nearest_covered_one() -> None:
+    rgb = np.zeros((4, 4, 3), np.uint8)
+    rgb[0, 0] = (200, 10, 10)
+    rgb[3, 3] = (10, 10, 200)
+    covered = np.zeros((4, 4), bool)
+    covered[0, 0] = covered[3, 3] = True
+    out = impostors.bleed(rgb, covered)
+    assert tuple(out[0, 1]) == (200, 10, 10) and tuple(out[3, 2]) == (10, 10, 200)
+    assert tuple(out[0, 0]) == (200, 10, 10), "covered pixels keep their colour"
+    assert not impostors.bleed(rgb, np.zeros((4, 4), bool)).any()
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    folder = settings.inside_project(FOLDER)
+    try:
+        platform.build("res://addons/aaa_render/impostor_check.gd", ["model", f"{FOLDER}/model.tscn"])
+        baked = platform.impostor(f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor", frames=12, frame_size=128)
+        assert baked["frames"] == 12 and 0.05 < baked["coverage_min"] <= baked["coverage_max"] < 0.5
+        assert (folder / "model_impostor.tscn").is_file() and (folder / "model_impostor_albedo.png.import").is_file()
+        # Albedo VRAM-compressed, normal + depth lossless (impostors.IMPORT).
+        assert "compress/mode=2" in (folder / "model_impostor_albedo.png.import").read_text(encoding="utf-8")
+        assert "compress/mode=0" in (folder / "model_impostor_normal.png.import").read_text(encoding="utf-8")
+        platform.import_assets()
+        lines = platform.build(
+            "res://addons/aaa_render/impostor_check.gd",
+            ["compare", f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor.tscn", str(tmp_path / "views")],
+            rendered=True,
+        )["lines"]
+        views = json.loads(next(line for line in lines if line.startswith("BUILD IMPOSTORCHECK "))[20:])["views"]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    assert len(views) == 9 and sum(view["orthographic"] for view in views) == 2
+    print("iou, colour:", [(round(view["iou"], 3), round(view["colour_difference"], 3)) for view in views])
+    for view in views:
+        # Measured on an RTX 3080 (2026-12-20), far views: IoU 0.96-0.98, colour 0.004-0.035. Without the depth
+        # (parallax) step: IoU from 0.87. With a frame drawn upside down: IoU 0.39-0.50, colour 0.17-0.25. With
+        # back-face normals flipped twice (the alpha card's back lit as its front): colour up to 0.074.
+        # Orthographic, the model 20 radii off-centre (a directional shadow cascade), with the view direction taken
+        # from the camera's position as first written: IoU 0.51-0.60; along the camera's axis: 0.97.
+        # With the sun's shadows on (2026-12-21, PR 15 review): lit on the flat quad, colour up to 0.066 (straight
+        # shadow wedges where the camera's quad and the shadow quad cross); lit at the frames' surface it passes.
+        assert view["iou"] >= 0.92, view
+        assert view["colour_difference"] <= 0.06, view

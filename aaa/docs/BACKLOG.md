@@ -130,7 +130,9 @@ Next (in order)
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
-   or impostors first, so an impostor baker belongs to the platform).
+   or impostors first, so an impostor baker belongs to the platform). Impostor baker built, needs review (see `BOARD.md`) (branch `claude/impostors`): `aaa impostor`, impostor.gdshader.
+   Open: trees in the pool (jacaranda_tree, 312k tris, CC0) as impostors with mesh LOD near, a follow-up PR;
+   self-shadowing (bake AO into the albedo); below-horizon views (full octahedron).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
    streaks; HDR output on displays that have it.
 6. Engine (fork C++): froxel fog resolution and temporal reprojection for sharper volumetric shafts; contact
