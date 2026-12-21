@@ -128,6 +128,14 @@ func _bake(scene_path: String) -> void:
 	var error := EditorInterface.save_scene()
 	if error != OK:
 		return _done(false, "cannot save the scene: %s" % error_string(error))
+	# The saved file must be this scene and use this bake: save_scene() saves whatever scene is current, and a
+	# switch between the check above and the save would leave the bake unsaved and save another scene instead.
+	# Dependencies read the file in either format (.tscn or binary .scn); the time rules out an older save.
+	var uses_data := false
+	for dependency in ResourceLoader.get_dependencies(scene_path):
+		uses_data = uses_data or dependency.split("::").has(data_path)
+	if not uses_data or FileAccess.get_modified_time(scene_path) < started_unix:
+		return _done(false, "the saved %s does not use %s" % [scene_path, data_path])
 	var stale := await _import_lightmaps(data)
 	if not stale.is_empty():
 		return _done(false, "the new lightmap was not imported: %s" % ", ".join(stale))
