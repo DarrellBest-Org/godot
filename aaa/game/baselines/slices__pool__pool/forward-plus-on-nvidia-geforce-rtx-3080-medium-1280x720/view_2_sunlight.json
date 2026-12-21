@@ -1,12 +1,12 @@
 {
   "view": "view_2_sunlight",
-  "run_id": "20261220-134257-playtest-98d5ca",
-  "revision": "353565ae6aa6-dirty",
+  "run_id": "20261221-024554-playtest-6c7c4a",
+  "revision": "48a1e127f3bf",
   "engine": "4.7.2-stable (official)",
   "renderer": "forward_plus on NVIDIA GeForce RTX 3080",
   "gpu_api": "1.4.357",
-  "approved_utc": "2026-12-20T13:43:47Z",
-  "note": "RTX 3080 (Windows 11, driver 32.0.16.2147), MEDIUM pool bake, after PR 4's exposure. Looked at all 7: correct; view_1 entrance corridor is nearly black (known look gap, BACKLOG look item 2), approved as the current state.",
+  "approved_utc": "2026-12-21T02:46:08Z",
+  "note": "pool sky turned to match its Sun light (was 164 degrees off) and MEDIUM rebaked; author looked at all seven against the old frames (docs/images/pool-sky-fix-before-after.jpg); owner/Darrell sign-off owed on the look change",
   "camera": {
     "far": 200.0,
     "fov": 68.0,

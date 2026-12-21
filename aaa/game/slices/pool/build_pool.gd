@@ -63,13 +63,14 @@ func _to_sun() -> Vector3:
 	return Vector3(-sin(azimuth) * cos(elevation), sin(elevation), cos(azimuth) * cos(elevation))
 
 
-## Godot maps panorama u to the direction atan2(x, -z) = (u - 0.5) * TAU; rotate the sky so that the photo's
-## sun lands on the Sun node's direction.
+## Godot looks a world direction up at R(sky_rotation)^-1 * direction and reads u = atan2(x, -z) / TAU there
+## (engine sky.glsl panorama_coords; sky.cpp inverts the orientation). Turning the sky by yaw about +Y moves the
+## photo's sun from azimuth u * TAU to u * TAU - yaw; pick yaw so it lands on the Sun node's direction.
+## (It was half a turn and a sign off until 2026-12-21: the photo's sun was behind the player.)
 func _sky_yaw() -> float:
 	var to_sun := _to_sun()
 	var wanted := atan2(to_sun.x, -to_sun.z)
-	var photo := (SKY_SUN_U - 0.5) * TAU
-	return wanted - photo
+	return fposmod(SKY_SUN_U * TAU - wanted, TAU)  # one turn at most (was 6.42 rad, the same as 0.137)
 
 
 # --- geometry ------------------------------------------------------------------------------------------

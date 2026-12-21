@@ -125,8 +125,15 @@ Next (in order)
    mean gap 0.16-0.51 stops, equal exposure within 0.25, every region within 1 stop except view_3's window glass
    (+1.14, +1.13: the game's glass reads milky where Cycles shows the trees). view_6 (a blank wall close up) fits
    its framing 2 px off and reads "not aligned", so its numbers are the least like for like. No bounce or energy tuning needed.
-   Owed: the glass (a material item: see-through materials keep their own in both renders, so compare them),
-   Linux/Thor runs.
+   Then (2026-12-21, `claude/reference-clear-glass`, `claude/pool-sky-yaw`): see-through is clear in both renders,
+   and the pool's sky turned to face its Sun (it was 164 degrees off). Every region of every view is now within
+   1 stop except one: view_2's basin wall by a deck seam (+1.61, below). Owed: Linux/Thor runs.
+   - **open** Pool: a slit between the deck and the basin wall (view_2, lower left) shows the outside; the wall
+     beside it reads +1.61 stops in the clay frame (lightmap leak). Close the seam in the kit (`aaa seams`?).
+   - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
+   - **open, engine research** A baked sky may be turned twice (radiance octmap already rotated, lightmapper
+     rotates again). Check with a sky-only bake at a large sky_rotation against the real-time sky; upstream it if
+     so. Negligible for the pool (its yaw is 7.8 degrees after a full turn).
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
