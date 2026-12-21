@@ -132,7 +132,7 @@ is part of the first feature that needs it.
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 55 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
-| R11 | [Decals](R11-decals.md) | 55 | Add-on |
+| R11 | [Decals](R11-decals.md) | 58 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 20 | Engine C++ |
 | R13 | [Water](R13-water.md) | 15 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
