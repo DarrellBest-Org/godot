@@ -47,6 +47,7 @@ func _initialize() -> void:
 	_build_ivy()
 	_build_lighting()
 	_build_gameplay()
+	_build_trees()
 	_build_audio()
 	var packed := PackedScene.new()
 	var error := packed.pack(_root)
@@ -675,6 +676,33 @@ func _checkpoint(route: Node3D, checkpoint_name: String, at: Vector3) -> Marker3
 	marker.position = at
 	_add(route, marker)
 	return marker
+
+
+# --- trees -----------------------------------------------------------------------------------------------
+
+## Jacaranda trees (Poly Haven `jacaranda_tree`, 18 m, 312k triangles) seen through the north windows, as
+## impostors (`aaa impostor`, res://impostors/): [x, z, yaw degrees, scale]. North, so the sun (south) never
+## puts their shadows into the hall; 25 m and more from the north wall (z = -6), where the player (inside) never gets close enough to
+## see a flat card. Explicit, not seeded, so pool.tscn can be edited by hand to match.
+const TREES := [
+	[-14.0, -34.0, 0.0, 0.75], [-4.0, -42.0, 70.0, 0.9], [6.0, -31.0, 150.0, 0.7], [16.0, -46.0, 220.0, 0.85],
+	[-24.0, -50.0, 290.0, 0.8], [26.0, -36.0, 40.0, 0.75], [0.0, -58.0, 180.0, 0.95],
+]
+const TREE := "res://impostors/jacaranda_tree.tscn"
+
+
+func _build_trees() -> void:
+	var group := _group("Trees")
+	var scene: PackedScene = load(TREE)
+	for entry: Array in TREES:
+		# Edit-state instance: pool.tscn then stores only what differs, not a copy of the impostor's mesh.
+		var tree: MeshInstance3D = scene.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE)
+		tree.position = Vector3(entry[0], 0.0, entry[1])
+		tree.rotation_degrees.y = entry[2]
+		tree.scale = Vector3.ONE * entry[3]
+		tree.gi_mode = GeometryInstance3D.GI_MODE_DISABLED  # outside the lightmap; the bake must not change
+		_add(group, tree)
+		tree.name = "jacaranda_%d" % group.get_child_count()
 
 
 # --- audio -------------------------------------------------------------------------------------------------
