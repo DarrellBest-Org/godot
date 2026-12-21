@@ -82,10 +82,37 @@ def test_a_pop_on_a_slow_pan_is_found_and_named(
     assert Path(popped["worst_side_by_side"]).is_file()
 
 
+def test_a_flicker_every_other_frame_shows_in_the_low_percentile(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every frame alternates: all pairs are bad alike, so the median falls with them and POP stays near 0; the
+    # 5th percentile pair and TSTAB show it.
+    platform = Platform(settings)
+    strip = _texture()
+
+    def request(run_id: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+        folder = tmp_path / payload["path"]
+        folder.mkdir(parents=True, exist_ok=True)
+        paths = []
+        for i in range(int(payload["count"])):
+            frame = strip[:, :200].copy()
+            if i % 2:
+                frame[30:90, 60:140] = 255
+            path = folder / f"frame_{i:04d}.png"
+            Image.fromarray(frame).save(path)
+            paths.append(str(path))
+        return {"frames": paths}
+
+    monkeypatch.setattr(platform.runs, "request", request)
+    report = platform.stability("run", "view_a", frames=10)
+    print("flicker:", report["tstab"], report["pop"], report["pair_ssim_p05"])
+    assert report["pop"] < 0.02 and report["pair_ssim_p05"] < 0.9 and report["tstab"] < 0.9
+
+
 def test_bad_arguments_are_refused(settings: Settings) -> None:
     platform = Platform(settings)
     with pytest.raises(AaaError) as error:
-        platform.stability("run", frames=1)
+        platform.stability("run", frames=2)
     assert error.value.code == "bad_frames"
     with pytest.raises(AaaError) as error:
         platform.stability("run", dolly=2.0)
