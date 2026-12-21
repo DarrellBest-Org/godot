@@ -11,7 +11,9 @@ extends Node3D
 ##   window lets in (about 6 of 255 levels on the basin wall below it); the colour shows in the patch, not the bake.
 ## - Floor pattern: at run time a Decal projects `image` along `sun`'s direction from the window onto whatever the
 ##   light falls on, as emitted colour (a DirectionalLight3D cannot carry a projector texture, and its real-time
-##   light passes see-through glass untinted).
+##   light passes see-through glass untinted). Limits: it is placed once, a physics frame after the scene is ready,
+##   so it does not follow a sun that moves later; it is not shadowed (the window's mullions and anything between
+##   the window and the floor do not cut it); it hides while the sun is hidden. Fine for a fixed sun, as in the pool.
 ##
 ## The image's alpha is opacity: lead lines 1, glass about 0.86 (`aaa glass` makes one). Left out of clay mode
 ## (`aaa reference`), whose clear glass and grey surfaces must show the lighting alone.
@@ -147,6 +149,8 @@ func _place_patch() -> void:
 	_decal.normal_fade = 0.3  # only surfaces facing the light
 	_decal.size = Vector3(flat_right.length(), far - near + 2.0, flat_down.length())  # 1 m past each end, beyond the fades
 	add_child(_decal)
+	_decal.visible = light.is_visible_in_tree()
+	light.visibility_changed.connect(func() -> void: _decal.visible = light.is_visible_in_tree())  # no sun, no patch
 	_decal.global_transform = Transform3D(Basis(x_axis, y_axis, z_axis), middle + along * (near + far) * 0.5)
 
 
@@ -172,5 +176,6 @@ func aaa_get_state() -> Dictionary:
 	return {"stained_glass": {String(name): {
 		"glass_surfaces": _glass_surfaces,
 		"patch_position": [_decal.global_position.x, _decal.global_position.y, _decal.global_position.z],
+		"patch_visible": _decal.visible,
 		"patch_size": [_decal.size.x, _decal.size.y, _decal.size.z],
 	}}}

@@ -715,3 +715,10 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   of 80 s.
 - `docs/images/pool-4k-before-after.jpg`: view_2 asked at 3840x2160 on the owner's 2560x1440 screen. Parent branch:
   3840x1421 (a wider, cropped frame); this branch: 3840x2160, the framing the 720p baselines have.
+
+## 2026-12-21: review on PR 28: the patch's limits, and no sun no patch
+
+- The patch hides while its sun is hidden (`patch_visible` in the state; the stained-glass test switches the Sun
+  off through `set` and sees it go). Limits now in the node's header: placed once at startup (does not follow a
+  moving sun) and not shadowed (mullions and anything between window and floor do not cut it).
+- Lightmap: this branch's bake is now an LFS object (merge of PR 10's `.gitattributes` up the stack).

@@ -5,8 +5,8 @@ from __future__ import annotations
 import filecmp
 import itertools
 import json
-import time
 import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -177,9 +177,13 @@ def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the
             if "patch_position" in glass:
                 break
             time.sleep(0.1)
+        # No sun, no patch (review on PR 28).
+        platform.runs.request(run_id, {"op": "set", "node": "Lighting/Sun", "property": "visible", "value": "false"})
+        sunless = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
     finally:
         platform.runs.stop(run_id)
-    print("stained glass:", glass)
+    print("stained glass:", glass, "without the sun:", sunless["patch_visible"])
+    assert glass["patch_visible"] and not sunless["patch_visible"]
     assert glass["glass_surfaces"] > 0, "the x = -3 window's glass took the image"
     x, _, z = glass["patch_position"]
     # Through the x = -3 window along the late sun (toward +x, -z): the patch lands in the basin (|z| < 3).
