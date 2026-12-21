@@ -218,12 +218,12 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 
 Rated 2026-12-21, re-scored after the merges: **81 features, overall 30 of 100** (rendering and lighting 24, post 37, geometry 27, tools 37).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
-runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` has no engine patch yet.
+runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no engine patch yet.
 
 **Build order (highest impact first):**
 
 1. Proof on Thor's GPU, plus the missing metric tools: per-pass timings, FLIP, TSTAB, GHOST, POP (T5, T2).
-2. Merge the open stack (PRs 8 to 25).
+2. The open stack (PRs 8 to 28) is merged (2026-12-21); still owed from it: retune the auto-exposure `key` for the new sky, and the auto-exposure hold test.
 3. R3 and R4: dynamic GI.
 4. T8: the first engine patches.
 5. R1: GPU-driven rendering and mesh shaders, then R23 (work graphs) and G3 (virtual geometry).
@@ -265,7 +265,7 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 | R23 | [GPU work graphs](aaa/docs/features/R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
 | R24 | [Gaussian splats and radiance fields](aaa/docs/features/R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
 
-### Post, camera and image quality (average 36)
+### Post, camera and image quality (average 37)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -283,7 +283,7 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 | P12 | [Variable rate shading](aaa/docs/features/P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](aaa/docs/features/P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 26)
+### Geometry, worlds, content and gameplay systems (average 27)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|

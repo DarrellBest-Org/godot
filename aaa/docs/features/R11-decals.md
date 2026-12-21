@@ -2,7 +2,7 @@
 
 **Rating: 61 / 100.** Goal: 100. Projected detail: stains, cracks, graffiti, posters, blood.
 
-**Rating basis:** Stock clustered decals plus our graffiti generator, stains, cracks and `AaaDecalScatter` (all merged, 2026-12-21; 32 decals in the pool, close-up before/after in PR 13). Raised 55 to 58 when PR 13 merged and stopped counting at 70%. Still no mesh decals, atlases, posters or a measured 1,000-decal cost, so no more credit. Re-scored 58 to 61 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
+**Rating basis:** Stock clustered decals plus our graffiti generator, stains, cracks and `AaaDecalScatter` (all merged, 2026-12-21; 32 decals in the pool, close-up before/after in PR 13). Raised 55 to 58 when PR 13 merged and stopped counting at 70%. Still no mesh decals, atlases, posters or a measured 1,000-decal cost, so no more credit. Raised 58 to 61 on 2026-12-21 for PR 28 only (stained glass: glass, bake and one projected emissive patch that hides with its sun). Held down by: no mesh decals, atlases or posters, a patch that ignores mullion shadows, and no measured 1,000-decal cost.
 
 ## What 100 looks like
 

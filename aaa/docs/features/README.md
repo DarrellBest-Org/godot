@@ -147,7 +147,7 @@ is part of the first feature that needs it.
 | R23 | [GPU work graphs](R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
 | R24 | [Gaussian splats and radiance fields](R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
 
-### Post, camera and image quality (average 36)
+### Post, camera and image quality (average 37)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -165,7 +165,7 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 26)
+### Geometry, worlds, content and gameplay systems (average 27)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
