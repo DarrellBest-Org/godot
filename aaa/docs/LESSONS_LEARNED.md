@@ -73,3 +73,6 @@
   wants a model off-centre in an orthographic camera must widen the picture and crop it.
 - **Alpha-tested foliage thins out with distance** (averaged alpha in small mips falls under the cut). Scale alpha
   by mip level and measure the coverage against the meshes, do not eyeball it.
+- **A fast bake can race the editor's own reimports.** Opening a scene makes the editor reimport textures it now
+  sees used in 3D; a bake that finishes first cannot import its lightmap. Wait for an idle filesystem and check the
+  imported copy's md5, never trust BAKE OK alone. A slow bake (llvmpipe) hides it.
