@@ -287,7 +287,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| G1 | [Mesh LOD and visibility ranges](aaa/docs/features/G1-mesh-lod-and-visibility-ranges.md) | 50 | Add-on and import settings |
+| G1 | [Mesh LOD and visibility ranges](aaa/docs/features/G1-mesh-lod-and-visibility-ranges.md) | 52 | Add-on and import settings |
 | G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 44 | Add-on |
 | G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 0 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
@@ -303,7 +303,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 8 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 35 | Add-on |
 | G16 | [VFX](aaa/docs/features/G16-vfx.md) | 40 | Add-on |
-| G17 | [Audio](aaa/docs/features/G17-audio.md) | 42 | Add-on; Steam Audio GDExtension |
+| G17 | [Audio](aaa/docs/features/G17-audio.md) | 44 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 30 | Add-on |
 | G19 | [Networking](aaa/docs/features/G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
@@ -321,11 +321,11 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](aaa/docs/features/T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 60 | Tools |
+| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 69 | Tools |
 | T3 | [Lighting reference](aaa/docs/features/T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](aaa/docs/features/T4-lighting-a-b.md) | 47 | Tools |
-| T5 | [Profiling and performance gates](aaa/docs/features/T5-profiling-and-performance-gates.md) | 45 | Tools |
-| T6 | [Editor and asset validation](aaa/docs/features/T6-editor-and-asset-validation.md) | 55 | Tools |
+| T5 | [Profiling and performance gates](aaa/docs/features/T5-profiling-and-performance-gates.md) | 50 | Tools |
+| T6 | [Editor and asset validation](aaa/docs/features/T6-editor-and-asset-validation.md) | 62 | Tools |
 | T7 | [Engine builds and releases](aaa/docs/features/T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](aaa/docs/features/T8-engine-c-changes.md) | 10 | Engine C++ |
 | T9 | [Platforms](aaa/docs/features/T9-platforms.md) | 55 | Tools |

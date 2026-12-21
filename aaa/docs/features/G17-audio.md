@@ -1,8 +1,8 @@
 # G17 Audio
 
-**Rating: 42 / 100.** Goal: 100. Sound.
+**Rating: 44 / 100.** Goal: 100. Sound.
 
-**Rating basis:** Stock buses and 3D audio plus our footsteps, room tone, reverb zones and loudness tool (merged). Never heard on Thor.
+**Rating basis:** Stock buses and 3D audio plus our footsteps, room tone, reverb zones and loudness tool (merged). Never heard on Thor. 42 to 44 (2026-12-21): the pool route's mix, recorded by Movie Maker, meets the loudness target and is checked by a test: it read -14.91 LUFS with peaks at 0 dBFS (the steps clipped), now -23.91 LUFS, peak -8.01 dBFS as measured by that test (not computed), from a -9 dB Master trim (balance unchanged). Needs a listen.
 
 ## What 100 looks like
 
@@ -32,7 +32,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Buses, reverb, 3D players, interactive music.
-- **Ours:** `aaa_audio` and `aaa loudness` (merged).
+- **Ours:** `aaa_audio` and `aaa loudness` (merged); the pool route mix at -23.9 LUFS, peak -8.0 dBFS (`test_the_pool_route_mix_meets_the_loudness_target`).
 - **Gap to 100:** Occlusion, HRTF, simulation.
 
 ## How it gets built
