@@ -306,18 +306,20 @@ async def playtest(
 @server.tool()
 async def baseline_check(
     run_id: str | None = None,
-    threshold: float = 0.97,
+    threshold: float | None = None,
+    metric: str = "ssim",
     quality: str = "medium",
     width: int = 1280,
     height: int = 720,
     scene: str | None = None,
 ) -> dict[str, Any]:
     """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
-    its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new. Look at the
-    side-by-sides with view_image before approving anything."""
+    its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new, judged on
+    metric (ssim, default threshold 0.97; dinov2, 0.99; flip or lpips, lower is better, threshold required). Look at
+    the side-by-sides with view_image before approving anything."""
     return await _call(
         lambda: platform().baseline_check(
-            run_id, threshold=threshold, quality=quality, resolution=(width, height), scene=scene
+            run_id, threshold=threshold, metric=metric, quality=quality, resolution=(width, height), scene=scene
         ),
         _project_lock,
     )

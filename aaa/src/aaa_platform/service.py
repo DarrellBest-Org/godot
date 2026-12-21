@@ -14,7 +14,6 @@ from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
-from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -296,7 +295,8 @@ class Platform:
         self,
         run_id: str | None = None,
         *,
-        threshold: float = BASELINE_THRESHOLD,
+        threshold: float | None = None,
+        metric: str = "ssim",
         quality: str = "medium",
         resolution: tuple[int, int] = DEFAULT_RESOLUTION,
         scene: str | None = None,
@@ -305,7 +305,7 @@ class Platform:
         if run_id is None:
             report = self.playtest(shots=True, route=None, quality=quality, resolution=resolution, scene=scene)
             run_id = str(report["run"]["run_id"])
-        return self.baselines.check(run_id, threshold)
+        return self.baselines.check(run_id, threshold, metric)
 
     def baseline_approve(self, run_id: str, views: list[str] | None = None, note: str = "") -> dict[str, Any]:
         return self.baselines.approve(run_id, views, note)
