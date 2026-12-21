@@ -119,7 +119,8 @@ Next (in order)
    MEDIUM first. Bug fixed by #11 (2026-12-20: the bake waits for the editor's scene restore). Branch
    `claude/bake-saves-its-scene` (needs review) (see `BOARD.md`) adds its
    regression test and a check that the saved scene uses the new lightmap.
-3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
+3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
+   `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
