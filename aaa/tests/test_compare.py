@@ -79,13 +79,59 @@ def test_lpips_ranks_lost_detail_above_an_unseen_change(tmp_path: Path) -> None:
     assert unseen < 0.02 and soft > 5 * unseen and soft > 0.05
 
 
+POOL_BASELINES = Path(__file__).parents[1] / "game" / "baselines" / "slices__pool__pool"
+
+
+def test_dinov2_ranks_a_missing_object_below_an_exposure_change_where_ssim_does_the_opposite(tmp_path: Path) -> None:
+    # DINOv2 (the `perceptual` extra) scores content: on a real pool view, one stop darker keeps it near 1 while
+    # SSIM falls far, and a grey box over 1/16 of the frame (an object gone) costs it more, while SSIM barely moves.
+    pytest.importorskip("timm")
+    profile = POOL_BASELINES / "forward-plus-on-nvidia-geforce-rtx-3080-medium-1280x720"
+    view = profile / "view_2_sunlight.png"
+    if not view.is_file():
+        pytest.skip(f"no approved pool baseline at {view}")
+    before = np.asarray(Image.open(view).convert("RGB"))
+    darker = (before.astype(np.float64) * 0.5).round().astype(np.uint8)
+    boxed = before.copy()
+    height, width = boxed.shape[:2]
+    boxed[height // 3 : height // 3 + height // 4, width // 3 : width // 3 + width // 4] = 128
+    other = profile / "view_5_reflections.png"  # same profile, so the same 1280x720 size
+    a = _save(before, tmp_path / "a.png")
+    runs = {
+        name: compare.compare(a, _save(image, tmp_path / f"{name}.png"), tmp_path / name)
+        for name, image in (("same", before), ("darker", darker), ("boxed", boxed))
+    }
+    runs["other view"] = compare.compare(a, other, tmp_path / "other", align=False)
+    for name, run in runs.items():
+        print("DINOV2", name, run["dinov2"], "SSIM", run["ssim"])
+    assert runs["same"]["dinov2"] == pytest.approx(1.0, abs=1e-4)
+    assert runs["darker"]["dinov2"] > runs["boxed"]["dinov2"] > runs["other view"]["dinov2"]
+    assert runs["darker"]["ssim"] < runs["boxed"]["ssim"], "SSIM ranks them the other way round"
+
+
+def test_dinov2_is_none_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_timm(name: str, *args: object, **kwargs: object) -> object:
+        if name in ("timm", "torch"):
+            raise ImportError(name, name=name)
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", no_timm)
+    picture = _scene().astype(np.float64) / 255.0
+    assert compare.dinov2_similarity(picture, picture) is None
+
+
 def test_lpips_is_skipped_for_a_masked_compare(tmp_path: Path) -> None:
     # LPIPS scores the whole frame, so a masked compare reports None rather than a number for other pixels.
     picture = _save(_scene(), tmp_path / "a.png")
     mask = np.zeros(_scene().shape[:2], dtype=np.uint8)
     mask[10:40, 10:40] = 255
     Image.fromarray(mask).save(tmp_path / "mask.png")
-    assert compare.compare(picture, picture, tmp_path / "out", mask=tmp_path / "mask.png")["lpips"] is None
+    masked = compare.compare(picture, picture, tmp_path / "out", mask=tmp_path / "mask.png")
+    assert masked["lpips"] is None and masked["dinov2"] is None
 
 
 def test_lpips_is_none_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
