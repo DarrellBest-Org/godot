@@ -1,12 +1,12 @@
 {
   "view": "view_6_materials",
-  "run_id": "20261221-161022-playtest-840776",
-  "revision": "ae315341c8ed-dirty",
+  "run_id": "20261221-162049-playtest-198acf",
+  "revision": "b6afd530a115",
   "engine": "4.7.2-stable (official)",
   "renderer": "forward_plus on NVIDIA GeForce RTX 3080",
   "gpu_api": "1.4.357",
-  "approved_utc": "2026-12-21T16:11:58Z",
-  "note": "R11 posters: swimming gala poster on the north wall (paper decal with flat normal and matte ORM); other views unchanged within noise (SSIM >= 0.9987)",
+  "approved_utc": "2026-12-21T16:21:50Z",
+  "note": "R11 posters after review: gala poster's torn corner kept inside the margin",
   "camera": {
     "far": 200.0,
     "fov": 68.0,
