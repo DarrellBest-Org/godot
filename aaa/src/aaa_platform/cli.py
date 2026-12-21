@@ -209,6 +209,9 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
+    play.add_argument(
+        "--exposure-hud", action="store_true", help="draw each AaaAutoExposure's readout on screen (recordings)"
+    )
     play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
     play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
 
@@ -318,7 +321,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             spot=args.spot,
             record_fps=args.record,
             keep_frames=args.keep_frames,
-            overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
+            overrides=[f"--aaa-set={v}" for v in args.set]
+            + [f"--aaa-set-shader={v}" for v in args.set_shader]
+            + (["--aaa-exposure-hud"] if args.exposure_hud else []),
         ),
         "session": lambda: platform.session(
             _json_file(args.requests),
@@ -389,7 +394,11 @@ def _rest(values: list[str]) -> list[str]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
+        # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
+        parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
     platform = Platform()
     try:
         result = dispatch(platform, args)
