@@ -3,8 +3,7 @@
 **Rating: 62 / 100.** Goal: 100. Catching broken assets before they ship.
 
 **Rating basis:** Our `aaa validate` (merged) checks missing resources and oversize textures; meshes without
-LODs (#51), unused assets (#54) and material ranges for scene and resource materials (#55), all warnings, are in
-review: every sub-feature has a first check.
+LODs (#51), unused assets (#54) and material ranges for scene and resource materials (#55) all warn: every sub-feature has a first check.
 
 ## What 100 looks like
 
