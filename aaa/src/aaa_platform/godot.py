@@ -466,6 +466,7 @@ class Godot:
             f"--aaa-run-id={run_id}",
             f"--aaa-revision={git_revision(self.settings.project)}",
             f"--aaa-quality={quality}",
+            *([] if headless else [f"--aaa-resolution={resolution[0]}x{resolution[1]}"]),
         ]
         if shots:
             args.append("--aaa-shots")
@@ -493,11 +494,14 @@ class Godot:
             if result.ready_seconds is not None:
                 self.ready_clock.record(kind, result.ready_seconds)
             report = self._result(artifacts, result)
-            # The window's real size, not "resolution", which is the stretch base size in a stretching project.
-            rendered = report.get("run", {}).get("window_size")
+            # The pixels the 3D view really renders ("render_size"; older harnesses: the window's size). Not
+            # "resolution", which is the stretch base size in a stretching project.
+            run = report.get("run", {})
+            rendered = run.get("render_size") or run.get("window_size")
             if not headless and rendered and list(rendered) != list(resolution):
                 # A native window taller or wider than the screen is shrunk to fit (seen on Windows: 2560x1440
-                # asked, 2560x1421 drawn), so frames and frame times are for another size than asked.
+                # asked, 2560x1421 drawn). The harness renders at the size asked anyway (fit_resolution); this
+                # still fires when it could not (a project with its own stretch mode).
                 report["resolution_warning"] = (
                     f"rendered at {rendered[0]}x{rendered[1]}, not the {resolution[0]}x{resolution[1]} asked for: "
                     "the window did not fit this screen"
@@ -626,6 +630,7 @@ class RunManager:
             f"--aaa-run-id={run_id}",
             f"--aaa-revision={git_revision(self.settings.project)}",
             f"--aaa-quality={quality}",
+            *([] if headless else [f"--aaa-resolution={resolution[0]}x{resolution[1]}"]),
             f"--aaa-control-port={port}",
             *([spot_arg(spot)] if spot is not None else []),
             *(overrides or []),

@@ -71,10 +71,23 @@ def test_utf8_output_survives_the_pipe_and_the_log(tmp_path: Path) -> None:
     assert text in log.read_text(encoding="utf-8")
 
 
-# "resolution" is the stretch base size (1280x720 here) and must not count: only the window size does.
-@pytest.mark.parametrize(("drawn", "warned"), [((2560, 1421), True), ((2560, 1440), False)])
+# "resolution" is the stretch base size (1280x720 here) and must not count: only the size really rendered does.
+# The harness renders at the size asked even in a shrunk window (render_size), so then there is nothing to warn of.
+@pytest.mark.parametrize(
+    ("drawn", "rendered", "warned"),
+    [
+        ((2560, 1421), None, True),
+        ((2560, 1440), None, False),
+        ((2560, 1421), (2560, 1440), False),
+        ((2560, 1421), (2560, 1421), True),
+    ],
+)
 def test_a_run_drawn_at_another_size_says_so(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch, drawn: tuple[int, int], warned: bool
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    drawn: tuple[int, int],
+    rendered: tuple[int, int] | None,
+    warned: bool,
 ) -> None:
     """Windows shrinks a window that does not fit the screen; the result must not pass that off as the size asked."""
     import dataclasses
@@ -87,7 +100,14 @@ def test_a_run_drawn_at_another_size_says_so(
     monkeypatch.setattr(
         godot,
         "_result",
-        lambda *args: {"status": "pass", "run": {"resolution": [1280, 720], "window_size": list(drawn)}},
+        lambda *args: {
+            "status": "pass",
+            "run": {
+                "resolution": [1280, 720],
+                "window_size": list(drawn),
+                **({"render_size": list(rendered)} if rendered else {}),
+            },
+        },
     )
     report = godot.playtest(resolution=(2560, 1440), route=None)
     assert ("resolution_warning" in report) is warned

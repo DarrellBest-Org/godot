@@ -46,7 +46,9 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	var motion := event as InputEventMouseMotion
 	if motion != null and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or Harness.is_automated()):
-		look(-motion.relative.x * mouse_sensitivity, -motion.relative.y * mouse_sensitivity)
+		# screen_relative: the mouse's own pixels. relative is scaled by a stretched window (a 4K render in a smaller
+		# window turned 1.5x faster).
+		look(-motion.screen_relative.x * mouse_sensitivity, -motion.screen_relative.y * mouse_sensitivity)
 	elif event.is_action_pressed(&"flashlight"):
 		_flashlight.visible = not _flashlight.visible
 	elif event.is_action_pressed(&"interact"):

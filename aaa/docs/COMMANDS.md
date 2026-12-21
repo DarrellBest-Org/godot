@@ -41,6 +41,12 @@ review), 2 usage error or missing tool.
 
 The one-command smoke test: `aaa playtest --route --smoke 10`.
 
+`--resolution WxH` is the size rendered and captured, even when the window cannot be that big (a 3840x2160 run on a
+1440p screen): the harness renders at the size asked and scales it into the window. The run record has `render_size`
+(the pixels drawn) and `window_size`; a project with its own stretch mode is left alone, and the playtest warns
+(`resolution_warning`) when `render_size` differs from the size asked. Mouse look reads `screen_relative`, so a
+render scaled into a smaller window turns at the same rate.
+
 ## MCP tools
 
 All 37 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
@@ -216,7 +222,8 @@ window size, not `--resolution`. Not with `--headless` (nothing is drawn) or `--
 (names: a, b, x, y, back, guide, start, left_stick, right_stick, left_shoulder, right_shoulder, dpad_up,
 dpad_down, dpad_left, dpad_right, or an index), `{"device": "pad_axis", "axis": "left_y", "value": -1.0}`
 (left_x, left_y, right_x, right_y, trigger_left, trigger_right, or an index) or
-`{"device": "mouse_button", "button": "left"}` (left, right, middle, wheel_up, wheel_down, or an index 1-9).
+`{"device": "mouse_button", "button": "left"}` (left, right, middle, wheel_up, wheel_down, or an index 1-9) or
+`{"device": "mouse_motion", "x": 200, "y": 0}` (the mouse moved by that many screen pixels, sent once).
 An unknown name fails as `unknown_control`. A control still held when the client goes away or the run resets
 is released, sticks included.
 

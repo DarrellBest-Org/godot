@@ -5,6 +5,7 @@ from __future__ import annotations
 import filecmp
 import itertools
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -122,6 +123,46 @@ def test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back(se
     assert np.abs(sky_only - baked).mean() > 0.2 * baked.mean(), "the bake is a large part of the picture"
     assert abs(baked_again.mean() - baked.mean()) < 0.01 * baked.mean(), "the bake comes back as it was"
     assert error.value.code == "bad_mode"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_4k_run_renders_and_captures_4k_on_any_screen(settings: Settings) -> None:
+    # A window taller than the screen is shrunk to fit: on a 2560x1440 screen a 3840x2160 run came up 3840x1421 and
+    # captured that (2026-12-21). The harness now renders at the size asked and scales it into the window.
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(3840, 2160))["run_id"]
+    try:
+        shot = platform.runs.request(run_id, {"op": "capture", "view": "view_2_sunlight", "path": "k4/v2.png"})
+        run = platform.runs.request(run_id, {"op": "status"})
+    finally:
+        platform.runs.stop(run_id)
+    print("4K run:", run.get("window_size"), run.get("render_size"))
+    assert (shot["width"], shot["height"]) == (3840, 2160)
+    assert run["render_size"] == [3840, 2160]
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_mouse_turns_the_same_at_4k_in_a_smaller_window(settings: Settings) -> None:
+    # A render scaled into a smaller window scales mouse `relative` (4K in a 1421 px window: 1.52x), so the same mouse
+    # move turned the player 1.52x further at 4K (2026-12-21). Look reads screen_relative. This replaced a route-time
+    # comparison, which also depends on the frame rate (it flaked once under load, review on PR 25).
+    def turn(resolution: tuple[int, int]) -> float:
+        platform = Platform(settings)
+        run_id = platform.runs.start(resolution=resolution)["run_id"]
+        try:
+            before = platform.runs.request(run_id, {"op": "look", "yaw_degrees": 0, "pitch_degrees": 0})
+            platform.runs.request(run_id, {"op": "device", "device": "mouse_motion", "x": -200, "y": 0})
+            after = platform.runs.request(run_id, {"op": "state"})
+        finally:
+            platform.runs.stop(run_id)
+        return math.remainder(float(after["player"]["yaw_degrees"]) - float(before["player"]["yaw_degrees"]), 360.0)
+
+    small, large = turn((1280, 720)), turn((3840, 2160))
+    print("degrees turned 720p, 4K:", small, large)
+    assert abs(small) > 1.0
+    assert abs(small - large) < 0.01
 
 
 @pytest.mark.godot
