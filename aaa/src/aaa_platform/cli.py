@@ -198,6 +198,9 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
+    play.add_argument(
+        "--exposure-hud", action="store_true", help="draw each AaaAutoExposure's readout on screen (recordings)"
+    )
     play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
     play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
 
@@ -296,7 +299,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             spot=args.spot,
             record_fps=args.record,
             keep_frames=args.keep_frames,
-            overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
+            overrides=[f"--aaa-set={v}" for v in args.set]
+            + [f"--aaa-set-shader={v}" for v in args.set_shader]
+            + (["--aaa-exposure-hud"] if args.exposure_hud else []),
         ),
         "session": lambda: platform.session(
             _json_file(args.requests),

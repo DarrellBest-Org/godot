@@ -14,7 +14,8 @@ extends Node
 ## Arguments (after `--`): --aaa-artifacts=DIR --aaa-run-id=ID --aaa-revision=SHA --aaa-quality=NAME
 ## --aaa-warmup=FRAMES --aaa-set=NODEPATH:PROPERTY=VALUE --aaa-set-shader=RES_PATH:PARAM=VALUE
 ## --aaa-shots --aaa-route[=NAME] --aaa-perf=SECONDS --aaa-smoke=SECONDS --aaa-control-port=PORT
-## --aaa-spot=X,Y,Z,YAW[,PITCH]
+## --aaa-spot=X,Y,Z,YAW[,PITCH] --aaa-exposure-hud (draws each AaaAutoExposure's readout on screen, every frame:
+## for recordings that must show the exposure, such as P4's walk video)
 ## Game systems log what they did with `Harness.record_event(category, data)` (no-op unless automated); a test
 ## reads them back with the `events` control op or from events.json. Steps run in that order; the process exits 0 if all passed, 1 otherwise. With a control port it stays
 ## up until told to quit. Everything it writes goes under the artifacts directory.
@@ -109,6 +110,8 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if _control != null:
 		_control.poll()
+	if _exposure_hud != null:
+		_update_exposure_hud()
 
 
 func _run() -> void:
@@ -123,6 +126,8 @@ func _run() -> void:
 		var placed := place_at_spot(_args["spot"])
 		if not placed.is_empty():
 			_steps.append({"step": "spot", "ok": false, "reason": placed})
+	if _args.has("exposure-hud"):
+		_add_exposure_hud()
 	await wait_frames(int(_args.get("warmup", "30")))
 	_load_ms = (Time.get_ticks_usec() - _started_usec) / 1000.0
 	ready_for_commands = true
@@ -690,6 +695,44 @@ func read_exposure(set_hold: Variant = null) -> Array:
 		if all_served:
 			break
 	return readouts
+
+
+var _exposure_hud: Label
+
+
+## A label at the bottom-left of the game (its own CanvasLayer, drawn into captures and recordings; the top-left
+## is where contact sheets print the time).
+func _add_exposure_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 128
+	_exposure_hud = Label.new()
+	_exposure_hud.anchor_top = 1.0
+	_exposure_hud.anchor_bottom = 1.0
+	_exposure_hud.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_exposure_hud.offset_left = 16
+	_exposure_hud.offset_bottom = -12
+	_exposure_hud.add_theme_font_size_override(&"font_size", 22)
+	_exposure_hud.add_theme_color_override(&"font_outline_color", Color.BLACK)
+	_exposure_hud.add_theme_constant_override(&"outline_size", 6)
+	layer.add_child(_exposure_hud)
+	add_child(layer)
+
+
+## Shows last frame's readout and asks for this frame's (one GPU readback a frame: recordings only).
+func _update_exposure_hud() -> void:
+	var lines: PackedStringArray = []
+	var effects := exposure_effects()
+	for effect in effects:
+		var readout: Dictionary = effect.call(&"readout")
+		if readout.has("exposure_stops"):
+			lines.append("exposure %+.2f stops (target %+.2f)   metered %.2f log2   key %.2f" % [
+				readout["exposure_stops"], readout["target_stops"], readout["metered_log2"], readout["key"]])
+		effect.call(&"request_readout")
+	if effects.is_empty():
+		lines.append("exposure: no AaaAutoExposure")
+	elif lines.is_empty():
+		lines.append("exposure: waiting for the first readout")
+	_exposure_hud.text = "\n".join(lines)
 
 
 ## Every AaaAutoExposure in use: on WorldEnvironment and Camera3D compositors (the effect has no node of its own).

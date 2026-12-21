@@ -131,12 +131,14 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	# Frame time and jumps, per render target (each viewport keeps its own exposure).
 	var target := buffers.get_render_target()
 	var camera := scene.get_cam_transform()
-	var now := Time.get_ticks_usec()
+	# Game time, not wall time: physics frames step with the game (fixed steps under Movie Maker, none while
+	# paused), so a recording adapts as fast as play does.
+	var now := (Engine.get_physics_frames() + Engine.get_physics_interpolation_fraction()) / Engine.physics_ticks_per_second
 	var snap := fresh
 	var seconds := 0.0
 	if _last.has(target):
 		var previous: Transform3D = _last[target][0]
-		seconds = clampf((now - int(_last[target][1])) / 1e6, 0.0, 0.5)
+		seconds = clampf(now - float(_last[target][1]), 0.0, 0.5)
 		var turned := rad_to_deg(previous.basis.get_rotation_quaternion().angle_to(camera.basis.get_rotation_quaternion()))
 		snap = snap or previous.origin.distance_to(camera.origin) > snap_distance or turned > snap_angle
 	else:

@@ -73,3 +73,22 @@ def test_auto_exposure_meters_past_windows_clamps_eases_and_snaps(settings: Sett
     stock_shift = stops["stock_window"] - stops["stock_mid"]
     assert stock_shift < -1.0, stops
     print(json.dumps({stage: round(value, 3) for stage, value in stops.items()}))
+
+
+def test_exposure_hud_draws_the_readout_into_the_frame(settings: Settings) -> None:
+    # --aaa-exposure-hud (aaa playtest --exposure-hud) draws each AaaAutoExposure's readout at the bottom-left of the
+    # frame, so recordings show it: the same view with and without it differs there and nowhere else.
+    def view_2(overrides: list[str]) -> np.ndarray:
+        report = Platform(settings).godot.playtest(
+            route=None, resolution=(640, 360), overrides=overrides, scene="res://slices/pool/pool.tscn"
+        )
+        assert report["status"] == "pass", report
+        shot = Path(report["artifacts"]) / "shots" / "view_2_sunlight.png"
+        return np.asarray(Image.open(shot).convert("L"), np.float64)
+
+    plain, hud = view_2([]), view_2(["--aaa-exposure-hud"])
+    corner = np.abs(hud - plain)[-60:, :320]
+    rest = np.abs(hud - plain)[:-80, :]
+    print(f"corner mean diff {corner.mean():.2f}, rest {rest.mean():.3f}")
+    assert corner.mean() > 3.0 and (corner > 100).sum() > 200, "readout text in the bottom-left corner"
+    assert rest.mean() < 0.5, "nothing else changes"
