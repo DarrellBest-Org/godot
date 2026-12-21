@@ -140,6 +140,7 @@ class BaselineStore:
                     "environment_changed": changed,
                     "ssim": report["ssim"],
                     "flip": report["flip"],
+                    "lpips": report["lpips"],
                     "changed_fraction": report["changed_fraction"],
                     "worst_tiles": report["worst_tiles"][:3],
                     "baseline": str(approved),
@@ -238,7 +239,9 @@ def _review_page(
             continue
         lines += [
             "",
-            f"SSIM {view['ssim']}, FLIP {view['flip']}, changed {view['changed_fraction']:.2%} of pixels."
+            f"SSIM {view['ssim']}, FLIP {view['flip']}, "
+            + (f"LPIPS {view['lpips']}, " if view["lpips"] is not None else "")
+            + f"changed {view['changed_fraction']:.2%} of pixels."
             + (" The camera moved since approval: compare by eye." if view["camera_moved"] else ""),
             "",
             f"![side by side]({view['side_by_side']})",

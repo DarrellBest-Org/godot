@@ -60,6 +60,49 @@ def test_flip_scores_what_a_viewer_sees(tmp_path: Path, capfd: pytest.CaptureFix
     assert Path(darker["flip_heatmap"]).is_file()
 
 
+def test_lpips_ranks_lost_detail_above_an_unseen_change(tmp_path: Path) -> None:
+    # LPIPS (the `perceptual` extra): 0 for the same picture, near 0 for a 1/255 dither, clearly more for the same
+    # picture blurred (detail lost: what texture streaming or a low LOD does).
+    pytest.importorskip("lpips")
+    from PIL import ImageFilter
+
+    before = _scene(size=(256, 192))
+    noise = np.random.default_rng(1).integers(-1, 2, before.shape)
+    dither = np.clip(before.astype(int) + noise, 0, 255).astype(np.uint8)
+    blurred = np.asarray(Image.fromarray(before).filter(ImageFilter.GaussianBlur(2)))
+    a = _save(before, tmp_path / "a.png")
+    same = compare.compare(a, a, tmp_path / "same")["lpips"]
+    unseen = compare.compare(a, _save(dither, tmp_path / "d.png"), tmp_path / "dither")["lpips"]
+    soft = compare.compare(a, _save(blurred, tmp_path / "b.png"), tmp_path / "blur")["lpips"]
+    print("LPIPS same, dither, blur:", same, unseen, soft)
+    assert same == pytest.approx(0.0, abs=1e-4)
+    assert unseen < 0.02 and soft > 5 * unseen and soft > 0.05
+
+
+def test_lpips_is_skipped_for_a_masked_compare(tmp_path: Path) -> None:
+    # LPIPS scores the whole frame, so a masked compare reports None rather than a number for other pixels.
+    picture = _save(_scene(), tmp_path / "a.png")
+    mask = np.zeros(_scene().shape[:2], dtype=np.uint8)
+    mask[10:40, 10:40] = 255
+    Image.fromarray(mask).save(tmp_path / "mask.png")
+    assert compare.compare(picture, picture, tmp_path / "out", mask=tmp_path / "mask.png")["lpips"] is None
+
+
+def test_lpips_is_none_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_torch(name: str, *args: object, **kwargs: object) -> object:
+        if name in ("lpips", "torch"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", no_torch)
+    picture = _scene().astype(np.float64) / 255.0
+    assert compare.lpips_distance(picture, picture) is None
+
+
 def test_a_changed_region_fails_and_is_named_as_the_worst_tile(tmp_path: Path) -> None:
     before = _scene()
     after = before.copy()
