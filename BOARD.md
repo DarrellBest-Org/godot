@@ -9,9 +9,17 @@ workflow"); feature IDs and ratings are in its "AAA feature catalog".
    `board: claim <ID> <title>`. Then start work.
 3. **Keep the row true:** `claimed` (no branch yet), `in progress` (branch pushed), `in review` (PR ready, with
    visual evidence), `blocked` (say on what), `stale` (no commit for 3 days; anyone may take it after a note).
-4. **Finish:** the PR that merges the work deletes its row and changes the feature's rating in the catalog's
-   summary table (one line). If either conflicts with master, take master's version and reapply your own lines.
+4. **Finish:** the PR that merges the work deletes its row and updates the feature's score everywhere it is
+   written: the feature's spec in `aaa/docs/features/` (rating and "Rating basis"), the `features/README.md` index,
+   and the `AGENTS.md` summary table (one line each). If any of these conflicts with master, take master's version
+   and reapply your own lines.
 5. **Stacked PRs** name their base in Notes. When a base merges, the author retargets the next PR to `master`.
+
+6. **No feature leaves the board below 100 (owner, 2026-12-21).** A feature is not done, parked, deferred or moved
+   to `BACKLOG.md` until its score is 100 against its own acceptance criteria. Merging a PR that raises a score
+   below 100 deletes that PR's row only; the feature stays an active target and gets a new row for its next step
+   (or is open for anyone to claim). `stale` rows are re-claimed, never dropped. `BACKLOG.md` may hold small items
+   and what is owed on hardware for a feature, never the feature itself.
 
 Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 

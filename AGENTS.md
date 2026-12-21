@@ -20,6 +20,13 @@ The bar (owner, 2026-12-20): the output must look **better than** the Afterlight
 [Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra), not just match
 them. Visual quality comes before more tooling. Quality is measured, not eyeballed.
 
+**Feature rule (owner, 2026-12-21): a feature stays active until it scores 100.** No feature is marked done,
+parked, deferred or moved to the backlog below 100. Every PR that changes what a feature can do updates its score in
+three places: its spec in `aaa/docs/features/`, the `features/README.md` index and the summary table below. Scores
+are set against the spec's own measurable acceptance criteria, with the evidence attached to the PR; a tool the
+criteria need but we lack ("to build") is part of the feature. `BACKLOG.md` is for small items and hardware-owed
+checks, not features.
+
 ### Work we want to add (ranked; features and ratings are in the catalog below, work in flight in `BOARD.md`, smaller items in `aaa/docs/BACKLOG.md`)
 
 1. **Look** (first): bounce light so interiors match the path-traced reference (`aaa reference`), MEDIUM/HIGH
@@ -105,6 +112,8 @@ duplicate it.
 - PR body: what changed, why, how it was verified, the evidence, what is owed (e.g. needs a real GPU), and anything
   you did not do. Match the numbers you report to the artifacts you attach.
 - Merge only when checks pass and evidence is present. Owed-on-hardware items go in the backlog as owed, not hidden.
+- A merge that raises a feature's score updates all three score places (feature rule above). A feature below 100
+  never goes to the backlog.
 
 ## Quality checks (run before every PR)
 
