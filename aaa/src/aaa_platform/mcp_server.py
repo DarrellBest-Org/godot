@@ -196,6 +196,14 @@ async def make_stained_glass(
 
 
 @server.tool()
+async def measure_impostor_swap(model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
+    """POP where a model hands over to its impostor (visibility ranges): the camera dollies through the swap
+    distance and each frame pair is scored with SSIM; POP is the worst pair's drop below the median, swap_window
+    the frames where Godot swaps (fade "off") or crossfades (fade "self"). Needs a renderer."""
+    return await _call(lambda: platform().impostor_swap(model, impostor, fade, out))
+
+
+@server.tool()
 async def make_stain_texture(
     seed: int = 0, out: str | None = None, width: int = 512, height: int = 768, streaks: float = 0.5
 ) -> dict[str, Any]:

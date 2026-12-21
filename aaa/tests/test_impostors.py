@@ -119,3 +119,36 @@ def test_a_shadermaterial_card_bakes_its_colour_and_cut_out(settings: Settings) 
     assert covered.any() and not covered.all(), "the clear corners of the card are cut out"
     r, g, b = (albedo[..., i][covered].mean() for i in range(3))
     assert r > 180 and g < 70 and b < 70, f"the disc is red, not white: {(r, g, b)}"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_swap_to_the_impostor_pops_where_godot_swaps_and_stays_under_the_budget(settings: Settings) -> None:
+    # The test model hands over to its impostor at 12 radii (the impostor's visibility range, 10 % margin, the
+    # model's parts as its visibility children) while the camera dollies from 0.8 to 1.2 times that, the bounding
+    # sphere filling the frame height at the swap (the worst case).
+    platform = Platform(settings)
+    folder = settings.inside_project(FOLDER)
+    try:
+        platform.build("res://addons/aaa_render/impostor_check.gd", ["model", f"{FOLDER}/model.tscn"])
+        platform.impostor(f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor", frames=12, frame_size=128)
+        platform.import_assets()
+        runs = {
+            fade: platform.impostor_swap(
+                f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor.tscn", fade, out=f"{FOLDER}/swap_{fade}"
+            )
+            for fade in ("off", "self", "dependencies")
+        }
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    for fade, run in runs.items():
+        print("POP", fade, run["pop"], run["worst_pair"], run["swap_window"])
+    hard = runs["off"]
+    # The hard swap's worst pair is the swap itself: from the first frame at distance + margin (the margin is
+    # hysteresis moving out) to the next, where the impostor shows (observed one frame after the crossing).
+    swap = hard["swap_window"][0]
+    assert hard["worst_pair"] == [swap, swap + 1], hard
+    assert hard["pop"] <= 0.02, hard
+    for fade in ("self", "dependencies"):  # crossfades: their worst pair falls inside their window
+        first, last = runs[fade]["swap_window"]
+        assert first - 1 <= runs[fade]["worst_pair"][0] <= last, runs[fade]

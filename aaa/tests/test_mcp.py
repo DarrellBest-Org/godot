@@ -31,6 +31,7 @@ EXPECTED = {
     "bake_impostor",
     "make_stained_glass",
     "make_stain_texture",
+    "measure_impostor_swap",
     "make_crack_texture",
     "playtest",
     "compare_images",
