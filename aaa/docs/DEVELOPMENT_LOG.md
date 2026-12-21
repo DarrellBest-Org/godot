@@ -1,5 +1,24 @@
 # Development log
 
+## 2026-12-21: full feature specs at the 2026 bar
+- Owner: the catalog was "simplified too much"; "REALLY juice it up with all the latest cutting edge features AAA
+  studios use". Moved the catalog into `aaa/docs/features/` (one spec per feature: bar with named engines and games,
+  sub-features, acceptance criteria and budgets on RTX 3080 / Thor / Steam Deck, evidence, gap, engine vs add-on,
+  dependencies) and kept the rated index in `AGENTS.md`.
+- Researched current primary sources: UE 5.6/5.7/5.8 release posts, DLSS 4.5 and DLSS 5 / RTX Kit 2026.3, AMD FSR
+  Redstone, id Tech 8 path tracing, SIGGRAPH 2026 Advances, Godot 4.7, Unity 6.4 (list in the features README).
+- Added 25 features (R15-R22, P11-P12, G20-G28, T10-T15): many lights, path tracing, neural rendering,
+  tessellation, volumetric effects, denoising, VRS, crowds, PCG, facial capture, generative pipeline and others.
+  Re-rated 7 existing ones against the 2026 bar. Overall 33 of 77 (was 40 of 52): the drop is the new features.
+- Cold review sent it back (factual slips, unmeasurable criteria, ratings above 0 with nothing built, too thin).
+  Fixed: DLSS 5 is RTX 50 only and announced for fall 2026; DLSS 4.5's 6x and dynamic frame generation were
+  announced for spring 2026, not shown as shipped; MegaLights and UE 5.6 wording now match their pages. Every spec
+  now has a Rating basis line, every criterion names a metric from the README's list and its tool (missing tools
+  are marked "to build"), and the big specs have 8-11 sub-features with how studios do them and a target. Added
+  R23 work graphs, R24 Gaussian splats, P13 input latency, T16 photogrammetry. 31 ratings changed. Now 81
+  features, overall 29.
+- The per-pass frame budget (14 ms GPU at 1440p HIGH on RTX 3080) is a planning target, not a measurement.
+
 ## 2026-12-21: AAA feature ratings, catalog and board
 - Rated 52 AAA features 0-100 against the 4.7.2 source on `aaa/4.7`, master, all fork PRs and CONA `main`:
   overall 40 (rendering 39, post 52, geometry and systems 32, tools 47). Judgment, not benchmarks; the only
@@ -387,6 +406,27 @@ Branch `claude/decal-scatter`. **Verified** unless marked.
   triangle surfaces of an ArrayMesh are read, and a warning when fewer than `count` are placed. Pool still places
   all 32; the evidence picture was reshot after the fix (before = the base branch's pool.tscn). Perf numbers above
   are from the first version (same decal count).
+## 2026-12-20: the bake waits for the editor's reimports (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/bake-import-race`. **Verified** unless marked.
+
+- On a GPU a bake is fast (MEDIUM pool: 13 s) and ended while the editor was still reimporting the textures that
+  opening the scene showed to be used in 3D (97 on a fresh pool). The editor then could not import the new
+  lightmap: "Attempted to call reimport_files() recursively". Seen two ways: BAKE FAIL ("wrote no new lightmap")
+  when no lightmap was imported before, and BAKE OK with the previous lightmap still imported (the game kept
+  loading the old one: pool.exr's imported copy had 12 slices for 2) when one was. The cloud's 21-minute LOW bake
+  always finished after the reimports, which is why it never showed.
+- Fix in `addons/aaa_bake`: before baking, wait until the editor has neither scanned nor imported for 30 frames
+  (at most 3600 s, `IDLE_TIMEOUT_SECONDS`); after saving, reimport the lightmap files, wait again, and fail unless each imported copy's
+  source md5 is the md5 of the file on disk.
+- New `tests/test_bake.py`: a tiny project of its own (the bake plugin, 30 fresh 2048 px textures, a lit scene)
+  bakes once, makes the textures new again, moves the sun, bakes again, and checks the game would load the second
+  lightmap. Old plugin: 3 of 3 runs fail (BAKE FAIL, "reimport_files() recursively" in the log). New plugin: 2 of 2
+  pass, about 44 s each. With 6 textures the reimports finished first and the old plugin passed, so the count
+  matters.
+- Used for real: `aaa bake res://slices/pool/pool.tscn --quality medium` on the current master: BAKE OK 13.0 s
+  (25 s with editor start), log free of the recursive reimport, imported md5 = file md5.
+
 ## 2026-12-20: gap numbers carry their exposure; framing is measured
 
 - PR 6 review: the log's "1.4 stops darker" and the sheet's "0.8 stops brighter" looked contradictory, and the
