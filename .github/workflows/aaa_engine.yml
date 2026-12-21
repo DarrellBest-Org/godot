@@ -150,9 +150,13 @@ jobs:
           ENGINE_REF: ${{ needs.ref.outputs.engine-ref }}
           REPOSITORY: ${{ github.repository }}
         run: |
+          case "$ENGINE_REF" in
+            aaa/*) source="$REPOSITORY branch $ENGINE_REF" ;;
+            *) source="upstream godotengine/godot" ;;
+          esac
           gh release create "$TAG" dist/* --repo "$REPOSITORY" --prerelease \
             --title "Godot .NET editor $ENGINE_REF ($TAG)" \
-            --notes "Godot $ENGINE_REF (upstream godotengine/godot) with .NET, built by aaa/engine/build.sh. Unsigned: on macOS run xattr -cr on the unzipped folder before starting the editor."
+            --notes "Godot $ENGINE_REF ($source) with .NET, built by aaa/engine/build.sh. Unsigned: on macOS run xattr -cr on the unzipped folder before starting the editor."
       - name: Remove older engine builds
         env:
           GH_TOKEN: ${{ github.token }}

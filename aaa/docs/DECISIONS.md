@@ -115,7 +115,5 @@ Alternatives not taken: patch files under `aaa/engine/patches/` (hard to develop
 moves); engine commits on `master` (4.9-dev moves under a game on 4.7.2); GDExtension (preferred whenever the engine
 exposes the hook, but these items need renderer internals).
 
-Status: the workflow change is in this PR. The branch itself is not cut yet: it needs the upstream `4.7.2-stable`
-commit, and this fork has no 4.7 history or tags (sync the fork's tags or fetch upstream, then
-`git push origin <4.7.2-stable commit>:refs/heads/aaa/4.7`).
-
+Status (2026-12-21): the branch is cut: `aaa/4.7` is at `ed1daf0bf0`, upstream `4.7.2-stable`. The workflow
+builds it (`engine-ref: aaa/4.7`).
