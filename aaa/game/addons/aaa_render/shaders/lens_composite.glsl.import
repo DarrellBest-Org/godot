@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dk2llgw6afq0r"
+path="res://.godot/imported/lens_composite.glsl-e74d79215050d31369b95d94a47994ee.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/lens_composite.glsl"
+dest_files=["res://.godot/imported/lens_composite.glsl-e74d79215050d31369b95d94a47994ee.res"]
+
+[params]
+
