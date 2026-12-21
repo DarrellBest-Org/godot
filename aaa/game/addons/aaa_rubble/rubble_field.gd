@@ -10,7 +10,9 @@ extends Node3D
 ##
 ## Placement is deterministic for a `seed`, so a pile looks the same on every machine and in every test.
 ## LightmapGI does not bake MultiMesh instances; the fragments take their light from the bake's probes.
-## Visual only: add collision separately (a few boxes for the large pieces) where players walk on it.
+## Collision: a pile at least `collision_min_height` tall gets a static body, a surface following `height_at` (so
+## players climb the heap instead of walking through it), plus a hull per large fragment lying loose on the floor.
+## Medium and small pieces have none. Thin litter stays walk-through.
 
 ## Footprint of the pile (meters, X and Z): an ellipse with these diameters. Loose pieces spread a little past it.
 @export var footprint := Vector2(4.0, 3.0)
@@ -35,9 +37,17 @@ extends Node3D
 @export var material: Material
 ## Base colours fragments pick from at random (each is then shaded a little). Empty: grey concrete.
 @export var palette: PackedColorArray = PackedColorArray()
+## Piles lower than this (meters) get no collision. 0 gives every pile a body.
+@export_range(0.0, 10.0, 0.01, "or_greater") var collision_min_height := 0.1
+## Footstep surface of the collision body (`aaa_surface` meta, read by addons/aaa_audio/footsteps.gd); a surface
+## with no sound set of its own plays the default steps. Without it, steps on a heap in a wet basin sounded as water.
+@export var surface := "rubble"
 
 const VARIANTS := 3
 const CLASSES: Array[String] = ["large", "medium", "small"]
+## Resolution of the pile's collision surface: rings from the middle out, and segments around.
+const SURFACE_RINGS := 10
+const SURFACE_SEGMENTS := 32
 
 var stats: Dictionary = {}
 
@@ -71,6 +81,7 @@ func generate() -> Dictionary:
 	var buffers: Dictionary[Vector3i, PackedFloat32Array] = {}  # (cell x, cell z, class * VARIANTS + variant)
 	var counts := {"large": 0, "medium": 0, "small": 0}
 	var hidden := 0
+	var loose_large: Array = []  # [variant, Transform3D] of large fragments on the floor outside the pile
 	var half := footprint * 0.5
 	for i in count:
 		var loose := rng.randf() < spill
@@ -93,7 +104,10 @@ func generate() -> Dictionary:
 				size * rng.randf_range(0.7, 1.3), size * rng.randf_range(0.4, 0.9) * thickness / 0.65,
 				size * rng.randf_range(0.7, 1.3)))
 		var origin := Vector3(x, y + size * 0.25, z)
-		var key := Vector3i(floori(x / cell), floori(z / cell), kind * VARIANTS + rng.randi() % VARIANTS)
+		var variant := rng.randi() % VARIANTS  # drawn here, as before, so a seed still gives the same pile
+		var key := Vector3i(floori(x / cell), floori(z / cell), kind * VARIANTS + variant)
+		if kind == 0 and loose:
+			loose_large.append([variant, Transform3D(basis, origin)])
 		if not buffers.has(key):
 			buffers[key] = PackedFloat32Array()
 		var shade := rng.randf_range(0.72, 1.0)
@@ -112,6 +126,9 @@ func generate() -> Dictionary:
 		instances += 1
 		fingerprint = hash([fingerprint, key, hash(buffers[key])])
 		add_child(_cell(key, buffers[key], meshes[key.z % VARIANTS], fill))
+	var collision := {"surface_triangles": 0, "hulls": 0}
+	if peak_height >= collision_min_height:
+		collision = _collision(meshes, loose_large)
 	stats = {
 		"requested": count,
 		"fingerprint": str(fingerprint),
@@ -121,6 +138,8 @@ func generate() -> Dictionary:
 		"medium": counts["medium"],
 		"small": counts["small"],
 		"multimeshes": instances,
+		"collision_triangles": collision["surface_triangles"],
+		"collision_hulls": collision["hulls"],
 		"seconds": (Time.get_ticks_usec() - started) / 1000000.0,
 	}
 	return stats
@@ -131,6 +150,47 @@ func height_at(radius: float) -> float:
 	if radius >= 1.0:
 		return 0.0
 	return peak_height * pow(1.0 - radius * radius, 1.5)
+
+
+## One static body: the pile's surface as a triangle mesh over its ellipse, and a convex hull per loose large
+## fragment (its own mesh, transformed, so it matches what is drawn). Returns the counts for the stats.
+@warning_ignore("integer_division")
+func _collision(meshes: Array[Mesh], loose_large: Array) -> Dictionary:
+	var body := StaticBody3D.new()
+	body.name = "Collision"
+	body.set_meta(&"aaa_rubble", true)
+	body.set_meta(&"aaa_surface", surface)
+	body.add_to_group(&"aaa_no_reference")  # the Blender reference export would turn the trimesh into a mesh
+	var half := footprint * 0.5
+	var point := func(ring: int, segment: int) -> Vector3:
+		var radius := float(ring) / SURFACE_RINGS
+		var angle := TAU * segment / SURFACE_SEGMENTS
+		return Vector3(cos(angle) * radius * half.x, height_at(radius), sin(angle) * radius * half.y)
+	var faces := PackedVector3Array()
+	for ring in SURFACE_RINGS:
+		for segment in SURFACE_SEGMENTS:
+			var a: Vector3 = point.call(ring, segment)
+			var b: Vector3 = point.call(ring, segment + 1)
+			var c: Vector3 = point.call(ring + 1, segment + 1)
+			var d: Vector3 = point.call(ring + 1, segment)
+			# Godot's front faces are clockwise from above; ring 0's a and b are both the middle, so its fan is a, d, c.
+			faces.append_array([a, d, c] if ring == 0 else [a, c, b, a, d, c])
+	var surface := ConcavePolygonShape3D.new()
+	surface.set_faces(faces)
+	var shape := CollisionShape3D.new()
+	shape.name = "Surface"
+	shape.shape = surface
+	body.add_child(shape)
+	for entry: Array in loose_large:
+		var at: Transform3D = entry[1]
+		var hull := ConvexPolygonShape3D.new()
+		hull.points = at * meshes[entry[0]].get_faces()
+		var piece := CollisionShape3D.new()
+		piece.name = "Piece%d" % body.get_child_count()
+		piece.shape = hull
+		body.add_child(piece)
+	add_child(body)
+	return {"surface_triangles": faces.size() / 3, "hulls": loose_large.size()}
 
 
 func aaa_get_state() -> Dictionary:

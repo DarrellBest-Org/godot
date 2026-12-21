@@ -149,7 +149,8 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
 - `footsteps.gd` under a CharacterBody3D: a step per stride of distance actually covered on the floor after
   `move_and_slide` (walk 0.8 m, run 1.3 m above 3.6 m/s), a landing after a fall faster than 2.5 m/s. Sets are
   `sound_set.gd` resources keyed `surface`, `surface/run`, `surface/land`. Surface: the floor collider's
-  `aaa_surface` metadata (or a parent's), else the audio zone at the feet, else `default_surface`.
+  `aaa_surface` metadata (or a parent's; from this frame's floor contacts, else a 0.3 m ray down from the feet),
+  else the audio zone at the feet, else `default_surface`.
   Logs `footstep` events: kind, surface, speed, take, position.
 - `audio_zone.gd`: a box (`size`) with room tone (`ambience`, `ambience_db`), reverb (room size, damping, wet)
   and a floor `surface`. Highest `priority` wins, then the smallest. `for_listener = false`: footsteps only.
@@ -268,7 +269,11 @@ shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to 
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
 `AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
 `godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
-Fragments are visual only (no collision) and take light from the bake's probes, not the lightmap.
+Fragments take light from the bake's probes, not the lightmap. Collision: a pile at least `collision_min_height`
+(default 0.1 m) tall gets a `Collision` static body: a 10-ring, 32-segment triangle surface following the pile's
+height, plus a convex hull (the fragment's own mesh) per large fragment lying loose outside it. Medium and small
+pieces have none; thin litter stays walk-through. The body's footstep surface is `surface` (default `rubble`), and it
+is left out of the Blender reference export. The state adds `collision_triangles` and `collision_hulls`.
 
 ## Impostors
 

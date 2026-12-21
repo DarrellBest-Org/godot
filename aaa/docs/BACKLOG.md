@@ -152,7 +152,9 @@ Next (in order)
 2. Flat-lit albedo from image models, with gloss, grout and roughness kept in shaders (P1).
 3. Rubble generator at millions of fragments, culling hidden and tiny pieces, only large ones in shadows and
    bake: done 2026-12-20 except the bake (`addons/aaa_rubble`; LightmapGI does not bake MultiMesh, so large
-   pieces take probe light). Open: collision for large pieces, merged meshes for baking them (P1).
+   pieces take probe light). Collision done 2026-12-21 (see `BOARD.md`) (branch
+   `claude/rubble-collision`): the pile's surface plus a hull per loose large piece; the player now stands on the
+   pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2).
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1).
 6. Ambience with per-room echo and footsteps timed to real post-collision movement: done 2026-12-19

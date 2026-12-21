@@ -232,7 +232,9 @@ def test_footsteps_follow_real_movement_and_zones_follow_the_listener(settings: 
     assert zones[:2] == ["Corridor", "Hall"]  # starts in the corridor, walks through the door into the hall
     assert len(steps) > 50 and {"tile", "water"} <= {s["surface"] for s in steps}
     water = [s for s in steps if s["surface"] == "water"]
-    assert all(s["position"][1] < -1.5 for s in water)  # only on the basin floor
+    assert all(s["position"][1] < -1.5 for s in water), [
+        (s["position"], s["kind"]) for s in water if s["position"][1] >= -1.5
+    ]  # basin floor
     walking = [(a, b) for a, b in itertools.pairwise(steps) if a["kind"] == b["kind"] == "walk"]
     gaps = [math.dist(a["position"][::2], b["position"][::2]) for a, b in walking]
     # A step every 0.8 m walked: straight-line gaps are at most the stride plus one frame's travel (less on turns).
@@ -383,6 +385,12 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["seconds"] < 120 and big["multimeshes"] < 400, "generous: slow CI machines vary"
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
+    # A tall pile is climbable: a surface over its footprint, a hull per loose large piece, nothing for the rest.
+    assert big["collision_triangles"] == 32 * (1 + 2 * 9), "10 rings x 32 segments: a fan, then quads"
+    assert 0 < big["collision_hulls"] < big["large"]
+    assert big["collision_shapes"] == 1 + big["collision_hulls"]
+    assert big["collision_smallest_triangle"] > 0.001, "no zero-area triangles (the middle fan was once a hole)"
+    assert big["collision_facing_down"] == 0, "one-sided collision: every surface triangle faces up"
 
     def same_seed_part(stats: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in stats.items() if key != "seconds"}
@@ -405,6 +413,29 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
     assert all(0 < pile["drawn"] <= pile["requested"] for pile in rubble.values())
     assert rubble["RubbleDeck"]["requested"] == 6_000, "AAA_RUBBLE_SCALE=0.1 (conftest) scales a 60000 pile"
+    assert all(pile["collision_triangles"] > 0 for pile in piles.values()), "the heaps are solid"
+    assert all(rubble[name]["collision_triangles"] == 0 for name in rubble if name.startswith("Litter")), (
+        "a 1 cm litter layer stays walk-through"
+    )
+
+
+@pytest.mark.godot
+def test_the_player_stands_on_the_rubble_heap_instead_of_sinking_through_it(settings: Settings) -> None:
+    # The deck heap (build_pool.gd RubbleDeck: middle at 7, 0, -4.7, 0.7 m tall) was drawn only: a player dropped
+    # on it fell to the deck. Its collision surface follows the pile's height_at(), so the player stops on top.
+    import time
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        platform.runs.request(run_id, {"op": "spot", "spot": "7,1.5,-4.7,0"})
+        time.sleep(2.0)  # let the player fall and settle
+        height = float(platform.runs.request(run_id, {"op": "spot"})["spot"].split(",")[1])
+    finally:
+        platform.runs.stop(run_id)
+    print("player height on the heap:", height)
+    # 0.665 meant the capsule bridged a hole in the middle (2026-12-21 review): the top is 0.7.
+    assert 0.68 < height < 0.75, "on top of the 0.7 m heap, not on the deck (0) and not hovering"
 
 
 @pytest.mark.godot
