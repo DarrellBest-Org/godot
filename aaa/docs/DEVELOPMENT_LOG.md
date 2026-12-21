@@ -653,13 +653,20 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   over the glass's extent, emission `glow` 0.8) and a run-time Decal projects it along the sun from the window
   (rays from the glass's corners and middle find where the light lands). The pool's x = -3 south window.
 - First tries (observed): alpha 0.6 glass with no glow read as pastel tints over the bright sky (blending cannot
-  filter); glow 2.0 washed out. Alpha 0.86 and glow 0.8: blue and green panes are 7.5% of the window's pixels,
+  filter); glow 2.0 washed out. Alpha 0.86 and glow 0.8: blue and green panes are 6.7% of the window's pixels,
   0% with clear glass (test `test_the_stained_glass_window_reads_as_coloured_glass`, fails on the old scene).
 - The bake (found, verified): the kit's glass is `GI_MODE_DISABLED`, so the first MEDIUM rebake was byte-identical.
   The node now puts its pane in the bake. Result: the basin wall below that window is about 6 of 255 levels darker
   (sky light held back by the glass); no colour tint is visible in the lightmap, because the sun is a dynamic light
-  and only bounce light crosses the glass in the bake. MEDIUM rebake 28.0 s, RTX 3080 (Windows).
+  and only bounce light crosses the glass in the bake. MEDIUM rebake 25.7 s, RTX 3080 (Windows).
 - Baselines unchanged (all pass, SSIM 0.974 to 0.999 against the approved ones). Image:
   `docs/images/pool-stained-glass.jpg` (before and after, same cameras).
 - Test `test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the_basin`: the old scene has no
-  `stained_glass` state (fails); now 1 glass surface, patch at (0.83, 0.30, -1.05).
+  `stained_glass` state (fails); now 1 glass surface, patch at (0.70, 0.42, -0.80).
+- Review (cold agent), no blockers. Fixed: patch depth measured from the window's middle (corner ray lengths
+  were off by up to a meter, clipping one end); the clay variant kept the pane in its bake (clay_scene.gd now
+  flags the root before instancing); the image mirrors pixel for pixel (pixel centres); the state test waits
+  for the patch. Noted, not fixed: X-facing glass may show the image flipped (only Z-facing checked).
+- Fresh-clone QA (commit before the review fixes): 187 passed, 2 failed, 5 skipped. The clay-variant failure was
+  review finding 2 (fixed, passes). `test_a_route_walks_the_same_at_4k_in_a_smaller_window` failed once in the
+  full run and passed on rerun in the same clone (31.52 s both): a timing flake under load, owed a look.

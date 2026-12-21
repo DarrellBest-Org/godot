@@ -275,7 +275,7 @@ def stained_glass(seed: int, out: Path, size: tuple[int, int] = (512, 1024)) -> 
         np.float32,
     )
     colours = np.vstack([colours, colours])
-    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32) + 0.5  # pixel centres, so the halves mirror exactly
     nearest = np.full((height, width), np.inf, np.float32)
     second = np.full((height, width), np.inf, np.float32)
     owner = np.zeros((height, width), np.int32)

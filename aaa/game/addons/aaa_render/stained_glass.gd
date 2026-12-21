@@ -72,6 +72,8 @@ func apply_glass() -> PackedVector3Array:
 		return PackedVector3Array()
 	var size := high - low
 	# The glass faces X or Z; world triplanar mapping samples the plane it faces (xy or zy, v flipped).
+	# shortcut: X-facing glass may show the image left-right flipped (Godot's triplanar negates the X face's u)
+	# and so mismatch the patch; only Z-facing glass is checked (the pool's); flip uv1_scale.z when one is added.
 	var across_x := size.x >= size.z
 	var width := size.x if across_x else size.z
 	var start := low.x if across_x else low.z
@@ -116,15 +118,17 @@ func _place_patch() -> void:
 	var middle := (corners[0] + corners[2]) * 0.5
 	var space := get_world_3d().direct_space_state
 	var near := INF
-	var far := 0.0
+	var far := -INF
 	for start in [middle] + Array(corners):
 		var from: Vector3 = start + along * 0.3  # past the wall the glass sits in
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + along * reach))
 		if not hit.is_empty():
-			var distance := from.distance_to(hit["position"]) + 0.3
-			near = minf(near, distance)
-			far = maxf(far, distance)
-	if far <= 0.0:
+			# Depth along the light from the middle, where the decal box is centred (a corner's own ray length
+			# is off by the corner's offset along the light, up to a meter in the pool).
+			var depth: float = ((hit["position"] as Vector3) - middle).dot(along)
+			near = minf(near, depth)
+			far = maxf(far, depth)
+	if far == -INF:
 		return
 	# The decal's -Y is the light's direction; its X and Z span the window as seen along the light.
 	var right := corners[1] - corners[0]
@@ -141,15 +145,18 @@ func _place_patch() -> void:
 	_decal.emission_energy = patch_energy
 	_decal.albedo_mix = 0.0
 	_decal.normal_fade = 0.3  # only surfaces facing the light
-	_decal.size = Vector3(flat_right.length(), far - near + 1.0, flat_down.length())
+	_decal.size = Vector3(flat_right.length(), far - near + 2.0, flat_down.length())  # 1 m past each end, beyond the fades
 	add_child(_decal)
 	_decal.global_transform = Transform3D(Basis(x_axis, y_axis, z_axis), middle + along * (near + far) * 0.5)
 
 
 ## Clay mode (`aaa reference`'s variant, which holds a clay_override.gd node) shows the lighting alone: no coloured
-## glass and no patch. Looked up by script path from this scene's root, as the editor (baking the variant) does not
-## run that script, so a class check would miss it there.
+## glass, no pane in the bake and no patch. While the variant is made, clay_scene.gd flags the root first (its
+## clay node arrives a frame after this node is ready); in the saved variant the clay node is looked up by script
+## path, as the editor (baking it) does not run that script, so a class check would miss it there.
 func _in_clay_mode() -> bool:
+	if get_tree().root.has_meta(&"aaa_clay"):  # clay_scene.gd sets it before instancing, so _ready sees it
+		return true
 	var scene: Node = owner if owner != null else get_tree().current_scene
 	if scene == null:
 		return false

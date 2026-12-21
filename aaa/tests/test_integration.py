@@ -5,6 +5,7 @@ from __future__ import annotations
 import filecmp
 import itertools
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -162,7 +163,12 @@ def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True)["run_id"]
     try:
-        glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
+        # The patch is placed a physics frame after the scene is ready: ask until it is there.
+        for _ in range(50):
+            glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
+            if "patch_position" in glass:
+                break
+            time.sleep(0.1)
     finally:
         platform.runs.stop(run_id)
     print("stained glass:", glass)
@@ -195,7 +201,7 @@ def test_the_stained_glass_window_reads_as_coloured_glass(settings: Settings) ->
         platform.runs.stop(run_id)
     hsv = np.asarray(Image.open(shot["path"]).convert("HSV"), dtype=np.float64)
     # The stained window fills the middle of this frame. Clear panes there take the room's warm haze (orange), so
-    # saturation alone cannot tell them apart; blue and green glass can: 7.5% of these pixels, 0% when clear
+    # saturation alone cannot tell them apart; blue and green glass can: 6.7% of these pixels, 0% when clear
     # (2026-12-21).
     glass = hsv[40:260, 285:355]
     cool = ((glass[..., 0] > 64) & (glass[..., 0] < 200) & (glass[..., 1] > 40)).mean()

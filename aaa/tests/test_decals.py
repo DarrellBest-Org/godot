@@ -68,8 +68,8 @@ def test_stained_glass_is_deterministic_mirrored_and_its_alpha_is_opacity(settin
     assert first["size"] == [256, 512] and first["panes"] >= 28
     assert np.array_equal(a, np.asarray(Image.open(tmp_path / "b.png"))), "same seed, same image"
     assert not np.array_equal(a, np.asarray(Image.open(tmp_path / "c.png"))) and other["seed"] == 4
-    # Mirrored left to right (the middle column may differ by a pixel of lead).
-    assert np.mean(np.abs(a[:, :120].astype(int) - a[:, ::-1][:, :120].astype(int))) < 4
+    # Mirrored left to right, pixel for pixel.
+    assert np.array_equal(a, a[:, ::-1])
     assert set(np.unique(a[..., 3])) == {220, 255}, "glass about 0.86 opaque, lead fully"
     assert 0.05 < first["lead"] < 0.3
     with pytest.raises(AaaError):

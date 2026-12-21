@@ -31,6 +31,8 @@ func _run() -> void:
 		quit(1)
 		return
 	var source := args[0]
+	# Nodes that change themselves in _ready (AaaStainedGlass) read this to stay out of the clay variant.
+	root.set_meta(&"aaa_clay", true)
 	var instance := (load(source) as PackedScene).instantiate()
 	root.add_child(instance)
 	await process_frame  # generated dressing builds in _ready
