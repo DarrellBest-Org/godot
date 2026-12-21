@@ -39,6 +39,9 @@ extends Node3D
 @export var palette: PackedColorArray = PackedColorArray()
 ## Piles lower than this (meters) get no collision. 0 gives every pile a body.
 @export_range(0.0, 10.0, 0.01, "or_greater") var collision_min_height := 0.1
+## Footstep surface of the collision body (`aaa_surface` meta, read by addons/aaa_audio/footsteps.gd); a surface
+## with no sound set of its own plays the default steps. Without it, steps on a heap in a wet basin sounded as water.
+@export var surface := "rubble"
 
 const VARIANTS := 3
 const CLASSES: Array[String] = ["large", "medium", "small"]
@@ -156,6 +159,8 @@ func _collision(meshes: Array[Mesh], loose_large: Array) -> Dictionary:
 	var body := StaticBody3D.new()
 	body.name = "Collision"
 	body.set_meta(&"aaa_rubble", true)
+	body.set_meta(&"aaa_surface", surface)
+	body.add_to_group(&"aaa_no_reference")  # the Blender reference export would turn the trimesh into a mesh
 	var half := footprint * 0.5
 	var point := func(ring: int, segment: int) -> Vector3:
 		var radius := float(ring) / SURFACE_RINGS
@@ -168,7 +173,8 @@ func _collision(meshes: Array[Mesh], loose_large: Array) -> Dictionary:
 			var b: Vector3 = point.call(ring, segment + 1)
 			var c: Vector3 = point.call(ring + 1, segment + 1)
 			var d: Vector3 = point.call(ring + 1, segment)
-			faces.append_array([a, c, b] if ring == 0 else [a, c, b, a, d, c])
+			# Godot's front faces are clockwise from above; ring 0's a and b are both the middle, so its fan is a, d, c.
+			faces.append_array([a, d, c] if ring == 0 else [a, c, b, a, d, c])
 	var surface := ConcavePolygonShape3D.new()
 	surface.set_faces(faces)
 	var shape := CollisionShape3D.new()

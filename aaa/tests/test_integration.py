@@ -232,7 +232,9 @@ def test_footsteps_follow_real_movement_and_zones_follow_the_listener(settings: 
     assert zones[:2] == ["Corridor", "Hall"]  # starts in the corridor, walks through the door into the hall
     assert len(steps) > 50 and {"tile", "water"} <= {s["surface"] for s in steps}
     water = [s for s in steps if s["surface"] == "water"]
-    assert all(s["position"][1] < -1.5 for s in water)  # only on the basin floor
+    assert all(s["position"][1] < -1.5 for s in water), [
+        (s["position"], s["kind"]) for s in water if s["position"][1] >= -1.5
+    ]  # basin floor
     walking = [(a, b) for a, b in itertools.pairwise(steps) if a["kind"] == b["kind"] == "walk"]
     gaps = [math.dist(a["position"][::2], b["position"][::2]) for a, b in walking]
     # A step every 0.8 m walked: straight-line gaps are at most the stride plus one frame's travel (less on turns).
@@ -387,6 +389,8 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["collision_triangles"] == 32 * (1 + 2 * 9), "10 rings x 32 segments: a fan, then quads"
     assert 0 < big["collision_hulls"] < big["large"]
     assert big["collision_shapes"] == 1 + big["collision_hulls"]
+    assert big["collision_smallest_triangle"] > 0.001, "no zero-area triangles (the middle fan was once a hole)"
+    assert big["collision_facing_down"] == 0, "one-sided collision: every surface triangle faces up"
 
     def same_seed_part(stats: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in stats.items() if key != "seconds"}
@@ -430,7 +434,8 @@ def test_the_player_stands_on_the_rubble_heap_instead_of_sinking_through_it(sett
     finally:
         platform.runs.stop(run_id)
     print("player height on the heap:", height)
-    assert 0.5 < height < 0.8, "on top of the 0.7 m heap, not on the deck (0) and not hovering"
+    # 0.665 meant the capsule bridged a hole in the middle (2026-12-21 review): the top is 0.7.
+    assert 0.68 < height < 0.75, "on top of the 0.7 m heap, not on the deck (0) and not hovering"
 
 
 @pytest.mark.godot

@@ -76,19 +76,24 @@ func _physics_process(delta: float) -> void:
 		_step("run" if running else "walk", speed)
 
 
-## The surface under the body: collider metadata first, then the audio zone at the feet, then the default.
+## The surface under the body: collider metadata first (this frame's floor contacts, else a short ray down from the
+## feet: a step on a slope or between contacts has none), then the audio zone at the feet, then the default.
 func surface() -> String:
 	for i in _body.get_slide_collision_count():
 		var hit := _body.get_slide_collision(i)
 		if hit.get_normal().y < 0.7:
 			continue
-		var node := hit.get_collider() as Node
-		for _depth in 6:
-			if node == null:
-				break
-			if node.has_meta(&"aaa_surface"):
-				return String(node.get_meta(&"aaa_surface"))
-			node = node.get_parent()
+		var tagged := _surface_of(hit.get_collider() as Node)
+		if not tagged.is_empty():
+			return tagged
+	var feet := _body.global_position
+	var query := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * 0.1, feet + Vector3.DOWN * 0.3)
+	query.exclude = [_body.get_rid()]
+	var below := _body.get_world_3d().direct_space_state.intersect_ray(query)
+	if not below.is_empty():
+		var tagged := _surface_of(below["collider"] as Node)
+		if not tagged.is_empty():
+			return tagged
 	var zone := AudioZone.best(get_tree(), _body.global_position, true)
 	return String(zone.get(&"surface")) if zone != null else default_surface
 
@@ -114,3 +119,14 @@ func _step(kind: String, speed: float) -> void:
 			"kind": kind, "surface": under, "speed": snappedf(speed, 0.01), "take": take,
 			"position": [snappedf(at.x, 0.001), snappedf(at.y, 0.001), snappedf(at.z, 0.001)],
 		})
+
+
+## The `aaa_surface` metadata of a collider or one of its first few parents, or "" when none has it.
+func _surface_of(node: Node) -> String:
+	for _depth in 6:
+		if node == null:
+			return ""
+		if node.has_meta(&"aaa_surface"):
+			return String(node.get_meta(&"aaa_surface"))
+		node = node.get_parent()
+	return ""

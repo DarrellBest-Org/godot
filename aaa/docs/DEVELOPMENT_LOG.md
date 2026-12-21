@@ -588,8 +588,15 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   class (`size_max` 0.18 < `large_size` 0.25), so they get the surface only; the 1 cm litter layers get nothing.
 - Same seed, same pile: the fingerprint of the 1M-fragment check pile is unchanged (3171390040); generating it went
   1.10 -> 1.16 s, with 2509 hulls.
-- Tests (each failed on the old code): the player stands at 0.665 m on the deck heap; the pool's piles report a
+- Tests (each failed on the old code): the player stands at 0.701 m on the deck heap (top 0.7); the pool's piles report a
   surface and the litter none; the 1M check pile reports 608 triangles and one hull per loose large piece.
+- Review (cold agent) found a hole: the middle fan's triangles had zero area (its first two points are both the
+  middle), so the first test passed at 0.665 m with the capsule bridging a 0.17 x 0.12 m hole. Fixed (fan a, d, c),
+  and the check now asserts no zero-area and no downward-facing triangles (Jolt collides one-sided). Also from the
+  review: the body is left out of the Blender reference export (`aaa_no_reference`).
+- Footsteps: the route crosses the basin heap, and one step on its slope sounded as water (the basin's zone): that
+  frame had no floor contact. The heap's body carries `aaa_surface` = `rubble`, and `footsteps.gd` now also casts a
+  0.3 m ray down for collider metadata before it falls back to the zone.
 - Not done: large pieces sitting on the pile's surface get no hull of their own (the surface carries the player);
   merged meshes to bake large pieces into the lightmap.
 
