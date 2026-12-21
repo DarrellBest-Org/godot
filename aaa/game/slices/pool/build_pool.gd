@@ -500,11 +500,12 @@ func _build_lighting() -> void:
 	lens.streak_threshold = 6.0
 	lens.aberration = 0.0015
 	lens.grain = 0.04
-	# Auto exposure for the hall: its five views meter -5.73 to -4.80 (log2 scene light, mean -5.3), the exposure
-	# 4.0 above was tuned for them, so -5.3 is the key; the entrance corridor (-8.1) gets the full +1.5 stops and the
-	# view into the sun (-4.1) about -1.2. Measured 2026-12-20, RTX 3080, LOW bake.
+	# Auto exposure for the hall: its five views (2 to 6) meter -6.46 to -5.08 (log2 scene light, mean -5.55), the
+	# exposure 4.0 above was tuned for them, so -5.55 is the key; the entrance corridor (-11.3) gets the full +1.5
+	# stops and the view into the sun (view 7, -3.7) -1.5. Measured 2026-12-21 with the capture readout (sky turned
+	# to face its Sun, MEDIUM bake), RTX 3080; was -5.3 under the old sky.
 	var exposure := AaaAutoExposure.new()
-	exposure.key = -5.3
+	exposure.key = -5.55
 	var compositor := Compositor.new()
 	compositor.compositor_effects = [shafts, exposure, lens]
 	world.compositor = compositor

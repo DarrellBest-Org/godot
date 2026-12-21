@@ -11,8 +11,8 @@ Environment variables (all optional):
 - ``AAA_ARTIFACTS``: where runs write. Default: ``<root>/artifacts``.
 - ``AAA_DISPLAY``: ``native`` to use the current display, ``xvfb`` to force a virtual one. Default: native
   when ``DISPLAY`` or ``WAYLAND_DISPLAY`` is set and always on Windows and macOS, otherwise xvfb.
-- ``AAA_OFFSCREEN``: ``1`` keeps the windows of rendered runs and bakes off the desktop, on Windows, so tests
-  do not cover the screen of someone using the machine (``process.keep_off_screen``). Default: off.
+- ``AAA_OFFSCREEN``: ``1`` keeps the windows of rendered runs and bakes hidden, on Windows, so tests neither
+  cover the screen nor show on the taskbar of someone using the machine (``process.keep_hidden``). Default: off.
 
 Where tools may read, write and run (docs/SETUP.md, "Scope"):
 

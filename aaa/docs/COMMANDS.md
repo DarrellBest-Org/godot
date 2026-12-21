@@ -32,6 +32,7 @@ review), 2 usage error or missing tool.
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
+| `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. Use a view, not a game camera a player rig moves Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes |
@@ -88,6 +89,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_device_input`, `run_bindings` | integration (`test_real_controls_go_through_the_bindings`) | |
 | `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
+| `measure_stability` | yes | CLI `aaa stability` too |
 | `seam_test` | yes | CLI `aaa seams` too |
 | `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
 | `run_list` | **no** | |
@@ -104,11 +106,12 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `status` | | run metadata, hardware, ops, presets |
 | `state` | | merged state of `aaa_state` nodes, paused, errors, frame |
 | `views` | | names of the fixed views |
-| `capture` | `view` (empty: player camera), `path` (under artifacts) | shot metadata incl. camera |
+| `capture` | `view` (empty: player camera), `path` (under artifacts) | shot metadata incl. camera and `exposure`: each AaaAutoExposure's readout of the saved frame (see `exposure`) |
 | `input` | `action`, `seconds` (max 10), `strength` | held, then released |
 | `device` | a control (see "Device input"), `seconds` | sent through the bindings; returns the `actions` it hit |
 | `bindings` | | every gameplay action's controls, `no_keyboard_or_mouse`, `no_controller` |
-| `lighting` | `mode`: `sky_only` or `baked` | the A/B of what the bake adds: `sky_only` takes every LightmapGI's data away (real-time lights and sky remain), `baked` puts it back; CameraAttributes auto exposure (world and every camera) is held off in both, and once-updating reflection probes are re-rendered. `sky_only` means real-time lights plus sky ambient, no bounce. `reset` restores all. Returns `lightmaps`, `auto_exposure_held`, `probes_refreshed`, `tonemap_exposure` |
+| `lighting` | `mode`: `sky_only` or `baked` | the A/B of what the bake adds: `sky_only` takes every LightmapGI's data away (real-time lights and sky remain), `baked` puts it back; CameraAttributes auto exposure (world and every camera) is held off in both and every AaaAutoExposure is held at the exposure it has when the first `lighting` call comes (call `baked` first, then capture both), and once-updating reflection probes are re-rendered. `sky_only` means real-time lights plus sky ambient, no bounce. `reset` restores all. Returns `lightmaps`, `auto_exposure_held` (CameraAttributes switched off plus AaaAutoExposure effects held), `probes_refreshed`, `tonemap_exposure` |
+| `exposure` | `hold` (optional bool: freeze or release every AaaAutoExposure first) | `effects`: one readout per AaaAutoExposure, read on a frame drawn after the request: `exposure_stops` (applied now), `target_stops` (where it eases to), `metered_log2` (log2 luminance of scene light the meter saw, before `tonemap_exposure`), `key`, `hold`, `serial`, `served` (false: the effect drew no frame in time, the values are old or empty). Headless runs: `no_renderer`. The hold set by `lighting` stays until `exposure` with `hold: false` or `reset`. A view's `metered_log2` is what its `key` should be for the effect to leave it alone |
 | `look` | `yaw_degrees`, `pitch_degrees` | state |
 | `place` | `position` [x,y,z], `yaw_degrees` | state |
 | `route` | `name` | route result |
@@ -126,6 +129,7 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `capture_at` | `position` [x,y,z], `rotation_degrees` [pitch,yaw,roll], `fov` (0 keeps), `path` | shot metadata; the player does not move |
 | `events` | `category`, `since` (index) | events, `next` index, `dropped` |
 | `seams` | | the `aaa_seam` markers: name, position, rotation, crossing direction |
+| `frames` | `view` (empty: game camera), `count` (3-600, default 30), `step` (metres a frame along the view, default 0), `path` (folder under artifacts) | `frames`: paths of consecutive rendered frames (nothing skipped); the camera is put back afterwards |
 | `quit` | | writes result.json and exits |
 
 ## Scene ops (`scene_edit`)
@@ -171,7 +175,7 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 
 ## Comparison modes
 
-- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, worst 5 tiles, heat map, side by side.
+- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports `flip` per view; the verdict is still SSIM.
   `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
   `review`: the camera probably differs, so the score is not a verdict.
 - **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
@@ -320,7 +324,7 @@ Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
   triangles.
 
 Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
-(through xvfb-run where `AAA_DISPLAY=xvfb`, off the desktop with `AAA_OFFSCREEN=1`).
+(through xvfb-run where `AAA_DISPLAY=xvfb`, hidden with `AAA_OFFSCREEN=1`).
 
 ## Lens (`AaaLens`)
 

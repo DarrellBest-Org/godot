@@ -50,6 +50,25 @@ def test_auto_exposure_meters_past_windows_clamps_eases_and_snaps(settings: Sett
     assert stops["step_1"] > 0.5 and abs(stops["step_settled"]) < 0.06, stops
     # A jump with a darker wall in the same frame: snapped to the clamp at once, not eased.
     assert abs(stops["jump"] - 1.5) < 0.06, stops
+    # Held: the mid wall and a camera jump, yet the exposure stays at the +1.5 it had; released, the next jump snaps.
+    assert abs(stops["held"] - 1.5) < 0.06 and abs(stops["released"]) < 0.06, stops
+    # The readout agrees with the frames: applied stops, the metered log2 luminance of the wall (scene light) and
+    # the target the clamp allows.
+    readouts = report["readouts"]
+    print(json.dumps(readouts))
+    for stage, applied, wall, target in [
+        ("mid", 0.0, mid, 0.0),
+        ("jump", 1.5, dark, 1.5),
+        ("held", 1.5, mid, 0.0),
+        ("released", 0.0, mid, 0.0),
+    ]:
+        readout = readouts[stage]
+        assert readout["fresh"], (stage, readout)  # served this stage's request, not an older one
+        assert abs(readout["exposure_stops"] - applied) < 0.02, (stage, readout)
+        assert abs(readout["exposure_stops"] - stops[stage]) < 0.06, (stage, readout, stops[stage])
+        assert abs(readout["metered_log2"] - math.log2(wall)) < 0.05, (stage, readout)
+        assert abs(readout["target_stops"] - target) < 0.02, (stage, readout)
+    assert readouts["held"]["hold"] and not readouts["released"]["hold"]
     # Godot's own auto exposure, same scenes: the window darkens the wall by more than a stop.
     stock_shift = stops["stock_window"] - stops["stock_mid"]
     assert stock_shift < -1.0, stops

@@ -322,6 +322,57 @@ func capture_at(relative_path: String, at: Vector3, rotation_degrees: Vector3, f
 	return shot
 
 
+## Saves `count` consecutive rendered frames (frame_0000.png ...) into `relative_dir` from the named view (empty:
+## the game camera), moving the camera `step` metres along its view direction between frames (0: still). Frames
+## follow one another with nothing skipped, so temporal effects (TAA jitter, grain, probe updates, LOD swaps)
+## show as they play. The camera is put back afterwards (and the camera that was current, if any, is current again).
+## A game camera that a player rig moves every frame fights the dolly: use a view. Returns the paths, or
+## {"error": reason}.
+func capture_frames(relative_dir: String, view_name: String, count: int, step: float) -> Dictionary:
+	if not can_capture():
+		return {"error": "no renderer: this run is headless"}
+	var folder := safe_path(relative_dir)
+	if folder.is_empty():
+		return {"error": "path must stay inside the artifacts directory: %s" % relative_dir}
+	if count < 3 or count > 600:
+		return {"error": "count must be 3 to 600"}
+	var viewport := get_viewport()
+	var previous := viewport.get_camera_3d()
+	var camera := previous
+	if not view_name.is_empty():
+		camera = null
+		for view in views():
+			if view.name == view_name:
+				camera = view
+		if camera == null:
+			return {"error": "no view named %s" % view_name}
+		camera.make_current()
+	if camera == null:
+		return {"error": "no active camera"}
+	DirAccess.make_dir_recursive_absolute(folder)
+	await wait_frames(SETTLE_FRAMES)
+	# The pose after settling: a game camera may have moved during the settle frames.
+	var start := camera.global_transform
+	var forward := -start.basis.z.normalized()
+	var paths: Array[String] = []
+	var failed := ""
+	for i in count:
+		camera.global_position = start.origin + forward * step * i
+		await RenderingServer.frame_post_draw
+		var image := viewport.get_texture().get_image()
+		var path := folder.path_join("frame_%04d.png" % i)
+		if image == null or image.is_empty() or image.save_png(path) != OK:
+			failed = "cannot read or write frame %d" % i
+			break
+		paths.append(path)
+	camera.global_transform = start
+	if previous != null and previous != camera:
+		previous.make_current()
+	if not failed.is_empty():
+		return {"error": failed}
+	return {"frames": paths, "view": view_name, "step": step, "run_id": run_id, "revision": revision}
+
+
 ## Thresholds marked for the seam test (Marker3D or any Node3D in group aaa_seam): where each one is and
 ## which way it is crossed (the node's -Z), as the pose a camera crossing it would have.
 func seams() -> Array[Dictionary]:
@@ -341,7 +392,8 @@ func seams() -> Array[Dictionary]:
 
 
 ## Saves the rendered frame to `relative_path` under the artifacts directory, from the named fixed view or
-## (empty name) from wherever the game camera is. Returns the shot's metadata, or {"error": reason}.
+## (empty name) from wherever the game camera is. Returns the shot's metadata (with each AaaAutoExposure's readout of
+## that frame as `exposure`), or {"error": reason}.
 func capture(relative_path: String, view_name: String = "") -> Dictionary:
 	if not can_capture():
 		return {"error": "no renderer: this run is headless"}
@@ -362,8 +414,17 @@ func capture(relative_path: String, view_name: String = "") -> Dictionary:
 	if camera == null:
 		return {"error": "no active camera"}
 	await wait_frames(SETTLE_FRAMES)
+	var effects := exposure_effects()
+	var serials: Array[int] = []
+	for effect in effects:  # read on the frame that is saved
+		serials.append(effect.call(&"request_readout"))
 	await RenderingServer.frame_post_draw
 	var image := viewport.get_texture().get_image()
+	var exposure: Array = []
+	for i in effects.size():  # only effects that drew this frame answer (not ones on other viewports)
+		var readout: Dictionary = effects[i].call(&"readout")
+		if int(readout.get("serial", 0)) >= serials[i]:
+			exposure.append(readout)
 	if previous != null and previous != camera:
 		previous.make_current()
 	if image == null or image.is_empty():
@@ -380,6 +441,7 @@ func capture(relative_path: String, view_name: String = "") -> Dictionary:
 		"width": image.get_width(), "height": image.get_height(), "quality": quality,
 		"camera": {"position": [origin.x, origin.y, origin.z], "rotation_degrees": [angles.x, angles.y, angles.z],
 				"fov": camera.fov, "near": camera.near, "far": camera.far},
+		"exposure": exposure,
 	}
 	write_json(relative_path.get_basename() + ".json", shot)
 	return shot
@@ -622,7 +684,8 @@ func set_quality(preset: String) -> bool:
 
 ## The lighting A/B (Afterlight): "sky_only" takes the baked light away (every LightmapGI's data, kept to put back),
 ## leaving the real-time lights and the sky; "baked" puts it back. Either way CameraAttributes auto exposure is turned
-## off on the world and on every camera, so both frames share one exposure. Reflection probes that update once are
+## off on the world and on every camera, and every AaaAutoExposure is held where it is, so both frames share one
+## exposure. Reflection probes that update once are
 ## re-rendered on each switch (see refresh_probes), or sky-only reflections would still show the bake. The `reset`
 ## op (a scene reload) restores it all.
 ## Returns the mode, the lightmaps switched and the exposure in use, or {"error": ...} for an unknown mode.
@@ -636,9 +699,10 @@ func set_lighting(mode: String) -> Dictionary:
 			lightmap.set_meta(&"aaa_baked_data", lightmap.light_data)
 		lightmap.light_data = null if mode == "sky_only" else lightmap.get_meta(&"aaa_baked_data")
 		lightmaps += 1
-	# shortcut: holds CameraAttributes auto exposure only; a script that drives tonemap_exposure itself (PR 17's
-	# AaaAutoExposure) keeps running: pause it too when that lands.
 	var held := 0
+	for effect in exposure_effects():
+		effect.set(&"hold", true)
+		held += 1
 	var world := get_viewport().find_world_3d()
 	var environment: Environment = world.environment if world != null else null
 	var all_attributes: Array = [world.camera_attributes if world != null else null]
@@ -653,6 +717,47 @@ func set_lighting(mode: String) -> Dictionary:
 		"lighting": mode, "lightmaps": lightmaps, "auto_exposure_held": held, "probes_refreshed": probes,
 		"tonemap_exposure": environment.tonemap_exposure if environment != null else 1.0,
 	}
+
+
+## Collected readouts of every AaaAutoExposure, each marked `served` (false: its viewport drew no frame in time, the
+## values are from an older request or empty). Optionally sets `hold` on all first.
+func read_exposure(set_hold: Variant = null) -> Array:
+	var effects := exposure_effects()
+	var serials: Array[int] = []
+	for effect in effects:
+		if set_hold != null:
+			effect.set(&"hold", bool(set_hold))
+		serials.append(effect.call(&"request_readout"))
+	var readouts: Array = []
+	for frame in 30:
+		await RenderingServer.frame_post_draw
+		readouts.clear()
+		var all_served := true
+		for i in effects.size():
+			var readout: Dictionary = effects[i].call(&"readout")
+			readout["served"] = int(readout.get("serial", 0)) >= serials[i]
+			all_served = all_served and readout["served"]
+			readouts.append(readout)
+		if all_served:
+			break
+	return readouts
+
+
+## Every AaaAutoExposure in use: on WorldEnvironment and Camera3D compositors (the effect has no node of its own).
+func exposure_effects() -> Array[CompositorEffect]:
+	var effects: Array[CompositorEffect] = []
+	for node in get_tree().root.find_children("*", "", true, false):
+		var compositor: Compositor = null
+		if node is WorldEnvironment:
+			compositor = (node as WorldEnvironment).compositor
+		elif node is Camera3D:
+			compositor = (node as Camera3D).compositor
+		if compositor == null:
+			continue
+		for effect in compositor.compositor_effects:
+			if effect != null and effect.has_method(&"request_readout") and effect not in effects:
+				effects.append(effect)
+	return effects
 
 
 ## Re-renders every reflection probe that updates once (they keep whatever light they first saw) by running it in

@@ -14,11 +14,17 @@ dependencies = [
     "scipy>=1.13",  # impostors.py imports it directly (it also comes with scikit-image)
     "mcp>=2.4,<3",
     "pyloudnorm>=0.2,<0.3",
+    "flip-evaluator>=1.7,<2",  # NVIDIA FLIP (BSD-3): perceptual error in compare and baselines
 ]
 
 [project.optional-dependencies]
 # Learned perceptual metrics. Large (PyTorch) and they download model weights on first use.
-perceptual = ["torch>=2.2", "lpips>=0.1.4"]
+perceptual = [  # compare.py loads LPIPS' bundled weights by path; timm fetches DINOv2 from the HF hub
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "lpips==0.1.4",
+    "timm==1.0.32",
+]
 dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
 
 [project.scripts]
@@ -54,5 +60,5 @@ exclude = ["src/aaa_platform/blender_scripts/"]
 
 [[tool.mypy.overrides]]
 # scikit-image, SciPy and pyloudnorm ship no type information.
-module = ["skimage.*", "scipy.*", "pyloudnorm.*"]
+module = ["skimage.*", "scipy.*", "pyloudnorm.*", "flip_evaluator.*", "lpips.*", "torch.*", "timm.*"]
 ignore_missing_imports = true

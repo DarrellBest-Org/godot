@@ -223,7 +223,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 **Build order (highest impact first):**
 
 1. Proof on Thor's GPU, plus the missing metric tools: per-pass timings, FLIP, TSTAB, GHOST, POP (T5, T2).
-2. The open stack (PRs 8 to 28) is merged (2026-12-21); still owed from it: retune the auto-exposure `key` for the new sky, and the auto-exposure hold test.
+2. The open stack (PRs 8 to 28) is merged (2026-12-21); the auto-exposure `key` retune for the new sky and the hold test are PR 36.
 3. R3 and R4: dynamic GI.
 4. T8: the first engine patches.
 5. R1: GPU-driven rendering and mesh shaders, then R23 (work graphs) and G3 (virtual geometry).
@@ -269,10 +269,10 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 50 | Engine C++ |
+| P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 52 | Engine C++ |
 | P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 60 | Add-on |
-| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 53 | Add-on |
+| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 58 | Add-on |
 | P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 50 | Add-on first |
 | P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 25 | Add-on |
 | P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 43 | Add-on |
@@ -303,7 +303,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 8 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 35 | Add-on |
 | G16 | [VFX](aaa/docs/features/G16-vfx.md) | 40 | Add-on |
-| G17 | [Audio](aaa/docs/features/G17-audio.md) | 42 | Add-on; Steam Audio GDExtension |
+| G17 | [Audio](aaa/docs/features/G17-audio.md) | 44 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 30 | Add-on |
 | G19 | [Networking](aaa/docs/features/G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
@@ -321,7 +321,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](aaa/docs/features/T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 60 | Tools |
+| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 69 | Tools |
 | T3 | [Lighting reference](aaa/docs/features/T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](aaa/docs/features/T4-lighting-a-b.md) | 47 | Tools |
 | T5 | [Profiling and performance gates](aaa/docs/features/T5-profiling-and-performance-gates.md) | 45 | Tools |

@@ -527,6 +527,14 @@ async def run_capture_at(
 
 
 @server.tool()
+async def measure_stability(run_id: str, view: str = "", frames: int = 30, dolly: float = 0.0) -> dict[str, Any]:
+    """Temporal stability of a view in a rendered live run: `frames` consecutive frames, still or moving `dolly`
+    metres a frame. Returns TSTAB (mean SSIM of each frame against the next; 1 = no flicker) and POP (the worst
+    pair's drop below the median pair: a LOD swap, light switch or hitch), with the worst pair's side by side."""
+    return await _call(lambda: platform().stability(run_id, view, frames=frames, dolly=dolly), _run_lock(run_id))
+
+
+@server.tool()
 async def seam_test(
     run_id: str, seam: str | None = None, epsilon: float = 1e-5, threshold: float = 0.98
 ) -> dict[str, Any]:

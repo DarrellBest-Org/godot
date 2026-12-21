@@ -89,6 +89,15 @@ game and keeping the copies in step. Godot runs a `--script` from an absolute pa
 `Godot.run_tool`, which returns engine errors instead of raising, because a checker's job is to look at broken
 files. Game-side code that a running game needs (the harness, audio, rubble) stays an addon.
 
+## 2026-12-21: test windows on Windows are hidden, not off-screen (supersedes the next entry)
+
+With `AAA_OFFSCREEN=1` Godot starts hidden (`SW_HIDE`) and bakes run the editor `--windowed`; a window shown anyway
+is hidden again. Why: a minimized window still has a taskbar button, which pops the taskbar up over a full-screen
+game, and the maximized editor showed itself on the primary monitor for 2.6 s before the off-screen move landed.
+The 2026-12-20 reason against hiding was wrong: Godot draws unless the window is minimized (`window_can_draw`,
+`display_server_windows.cpp`), and the whole rendered suite passes hidden. A bake restores the editor layout file
+afterwards, so the person's editor does not reopen windowed.
+
 ## 2026-12-20: test windows on Windows go off-screen, opt-in
 
 Rendered runs need a real window on Windows (no xvfb). On a PC someone is using, `AAA_OFFSCREEN=1` starts Godot
