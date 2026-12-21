@@ -12,6 +12,8 @@ var gpu_ms: PackedFloat32Array = []
 var pass_ms: Dictionary[String, PackedFloat32Array] = {}
 ## Per viewport ("viewport N", Godot's draw order; "frame" = outside any viewport): its passes' GPU ms summed.
 var viewport_ms: Dictionary[String, PackedFloat32Array] = {}
+## What reading the timestamps cost the main thread, per captured frame (ms).
+var read_ms: PackedFloat32Array = []
 
 var _viewport: RID
 var _timestamps_frame := -1
@@ -26,6 +28,7 @@ func start(viewport: Viewport) -> void:
 	gpu_ms.clear()
 	pass_ms.clear()
 	viewport_ms.clear()
+	read_ms.clear()
 	_timestamps_frame = -1
 	_last_usec = 0
 
@@ -42,8 +45,9 @@ func sample() -> void:
 	_last_usec = now
 
 
-## Reads the last captured frame's timestamps (once per captured frame). A pass's time is the gap to the next
-## timestamp, as Godot's own --gpu-profile print counts it; "> X" / "< X" open and close scopes and get none.
+## Reads the last captured frame's timestamps (once per captured frame; they lag the frame being sampled by the
+## frames in flight, so compare medians, not single frames). A pass's time is the gap to the next timestamp, as
+## Godot's own --gpu-profile print counts it; "> X" / "< X" open and close scopes and their gaps are not booked.
 func _sample_passes() -> void:
 	var rd := RenderingServer.get_rendering_device()
 	if rd == null:
@@ -53,6 +57,7 @@ func _sample_passes() -> void:
 	if count < 2 or frame == _timestamps_frame:
 		return
 	_timestamps_frame = frame
+	var began := Time.get_ticks_usec()
 	var totals: Dictionary[String, float] = {}
 	var scope := "frame"
 	for i in count - 1:
@@ -77,6 +82,7 @@ func _sample_passes() -> void:
 		if not viewport_ms.has(owner):
 			viewport_ms[owner] = PackedFloat32Array()
 		viewport_ms[owner].append(scopes[owner])
+	read_ms.append((Time.get_ticks_usec() - began) / 1000.0)
 
 
 func summary(include_samples: bool) -> Dictionary:
@@ -88,6 +94,7 @@ func summary(include_samples: bool) -> Dictionary:
 		"passes_gpu_ms": _pass_stats(),
 		"viewports_gpu_ms": _viewport_stats(),
 		"main_viewport": _main_viewport(),
+		"timestamp_read_ms": _stats(read_ms),
 		"memory": {
 			"static_bytes": OS.get_static_memory_usage(),
 			"static_peak_bytes": OS.get_static_memory_peak_usage(),
