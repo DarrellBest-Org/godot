@@ -608,6 +608,64 @@ func set_quality(preset: String) -> bool:
 	return true
 
 
+## The lighting A/B (Afterlight): "sky_only" takes the baked light away (every LightmapGI's data, kept to put back),
+## leaving the real-time lights and the sky; "baked" puts it back. Either way CameraAttributes auto exposure is turned
+## off on the world and on every camera, so both frames share one exposure. Reflection probes that update once are
+## re-rendered on each switch (see refresh_probes), or sky-only reflections would still show the bake. The `reset`
+## op (a scene reload) restores it all.
+## Returns the mode, the lightmaps switched and the exposure in use, or {"error": ...} for an unknown mode.
+func set_lighting(mode: String) -> Dictionary:
+	if mode not in ["baked", "sky_only"]:
+		return {"error": "mode must be baked or sky_only, not '%s'" % mode}
+	var lightmaps := 0
+	for node in get_tree().root.find_children("*", "LightmapGI", true, false):
+		var lightmap := node as LightmapGI
+		if not lightmap.has_meta(&"aaa_baked_data"):
+			lightmap.set_meta(&"aaa_baked_data", lightmap.light_data)
+		lightmap.light_data = null if mode == "sky_only" else lightmap.get_meta(&"aaa_baked_data")
+		lightmaps += 1
+	# shortcut: holds CameraAttributes auto exposure only; a script that drives tonemap_exposure itself (PR 17's
+	# AaaAutoExposure) keeps running: pause it too when that lands.
+	var held := 0
+	var world := get_viewport().find_world_3d()
+	var environment: Environment = world.environment if world != null else null
+	var all_attributes: Array = [world.camera_attributes if world != null else null]
+	for node in get_tree().root.find_children("*", "Camera3D", true, false):  # view cameras too: capture uses them
+		all_attributes.append((node as Camera3D).attributes)
+	for attributes: CameraAttributes in all_attributes:
+		if attributes != null and attributes.auto_exposure_enabled:
+			attributes.auto_exposure_enabled = false
+			held += 1
+	var probes := refresh_probes()
+	return {
+		"lighting": mode, "lightmaps": lightmaps, "auto_exposure_held": held, "probes_refreshed": probes,
+		"tonemap_exposure": environment.tonemap_exposure if environment != null else 1.0,
+	}
+
+
+## Re-renders every reflection probe that updates once (they keep whatever light they first saw) by running it in
+## UPDATE_ALWAYS for the next frames, then back. Returns how many were queued.
+func refresh_probes() -> int:
+	var probes: Array[ReflectionProbe] = []
+	for node in get_tree().root.find_children("*", "ReflectionProbe", true, false):
+		var probe := node as ReflectionProbe
+		if probe.update_mode == ReflectionProbe.UPDATE_ONCE:
+			probe.update_mode = ReflectionProbe.UPDATE_ALWAYS
+			probes.append(probe)
+	if not probes.is_empty():
+		_restore_probes.call_deferred(probes)
+	return probes.size()
+
+
+## A probe in UPDATE_ALWAYS renders one cube face a frame: 8 frames cover all six, then they go back to once.
+func _restore_probes(probes: Array[ReflectionProbe]) -> void:
+	for frame in 8:
+		await get_tree().process_frame
+	for probe in probes:
+		if is_instance_valid(probe):
+			probe.update_mode = ReflectionProbe.UPDATE_ONCE
+
+
 func describe_run() -> Dictionary:
 	var size := get_viewport().get_visible_rect().size
 	return {

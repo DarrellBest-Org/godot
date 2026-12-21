@@ -87,6 +87,44 @@ def test_live_run_captures_and_moves(settings: Settings) -> None:
 
 
 @pytest.mark.godot
+@pytest.mark.render
+def test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back(settings: Settings) -> None:
+    # Afterlight's sky-only vs baked A/B: what the bake adds, with exposure held so only the bake differs.
+    import numpy as np
+    from PIL import Image
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(640, 360))["run_id"]
+
+    def frame(name: str) -> np.ndarray:
+        shot = platform.runs.request(run_id, {"op": "capture", "view": "view_2_sunlight", "path": f"ab/{name}.png"})
+        print("lighting A/B frame:", shot["path"])
+        return np.asarray(Image.open(shot["path"]).convert("L"), dtype=np.float64)
+
+    try:
+        baked = frame("baked")
+        sky = platform.runs.request(run_id, {"op": "lighting", "mode": "sky_only"})
+        sky_only = frame("sky_only")
+        back = platform.runs.request(run_id, {"op": "lighting", "mode": "baked"})
+        baked_again = frame("baked_again")
+        with pytest.raises(AaaError) as error:
+            platform.runs.request(run_id, {"op": "lighting", "mode": "dark"})
+    finally:
+        platform.runs.stop(run_id)
+    print("lighting A/B mean:", baked.mean(), sky_only.mean(), baked_again.mean(), sky)
+    assert sky["lighting"] == "sky_only" and sky["lightmaps"] == 1 and back["lighting"] == "baked"
+    assert sky["probes_refreshed"] == 3, "the pool's three probes saw the bake: they are rendered again"
+    # The pool has a fixed exposure and no CameraAttributes, so holding auto exposure is not exercised here
+    # (auto_exposure_held is 0); this checks only that the reported exposure is one value.
+    assert sky["tonemap_exposure"] == back["tonemap_exposure"] and sky["auto_exposure_held"] == 0
+    # Which way depends on the scene: in the pool the unoccluded sky fill is brighter (mean 113 vs 75 of 255) and
+    # flatter than the bake (2026-12-21), so only the size of the change is asserted.
+    assert np.abs(sky_only - baked).mean() > 0.2 * baked.mean(), "the bake is a large part of the picture"
+    assert abs(baked_again.mean() - baked.mean()) < 0.01 * baked.mean(), "the bake comes back as it was"
+    assert error.value.code == "bad_mode"
+
+
+@pytest.mark.godot
 def test_scene_tool_builds_vectors_from_arrays_and_refuses_bad_values(settings: Settings) -> None:
     platform = Platform(settings)
     scene = "res://slices/pool/pool.tscn"
