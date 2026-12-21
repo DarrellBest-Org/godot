@@ -129,7 +129,8 @@ def test_ghost_is_what_the_last_moving_frame_lags_behind_the_settled_one(
                 Image.fromarray(last if i == int(payload["count"]) - 1 else sharp).save(path)
                 paths.append(str(path))
             Image.fromarray(sharp).save(folder / "settled.png")
-            return {"frames": paths, "settled": str(folder / "settled.png")}
+            Image.fromarray(sharp).save(folder / "settled_next.png")
+            return {"frames": paths, "settled": [str(folder / "settled.png"), str(folder / "settled_next.png")]}
 
         monkeypatch.setattr(platform.runs, "request", request)
         return platform.stability("run", "view", frames=6, dolly=0.01)
@@ -171,10 +172,16 @@ def test_the_pool_view_measured_still_and_on_a_dolly(settings: Settings) -> None
         "POP",
         dolly["pop"],
     )
-    print("GHOST on the dolly", dolly["ghost"], "mean abs", dolly["ghost_mean_abs_error"])
+    print(
+        "GHOST on the dolly", dolly["ghost"], "floor", dolly["ghost_floor"], "mean abs", dolly["ghost_mean_abs_error"]
+    )
     assert len(still["pair_ssim"]) == 19 and len(dolly["pair_ssim"]) == 19
     # GHOST only on a dolly: the still run has nothing to lag behind.
-    assert still["ghost"] is None and 0.0 <= dolly["ghost"] < 0.5 and Path(dolly["ghost_side_by_side"]).is_file()
+    assert (
+        still["ghost"] is None
+        and dolly["ghost_floor"] <= dolly["ghost"] < 0.02
+        and Path(dolly["ghost_side_by_side"]).is_file()
+    )
     # Grain and TAA keep a still frame from being identical, but it is close; a dolly changes more.
     assert 0.8 < still["tstab"] < 1.0 and dolly["tstab"] < still["tstab"]
     # The dolly puts the view back where it was.

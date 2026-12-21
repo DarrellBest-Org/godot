@@ -474,13 +474,20 @@ class Platform:
         pop = max(0.0, median - pairs[worst])
         out = paths[0].parent
         ghost: dict[str, Any] = {"ghost": None}
+        if taken.get("settled_error"):
+            ghost["ghost_error"] = taken["settled_error"]
         if taken.get("settled"):
-            # GHOST: the last moving frame against the same pose after the history settled. 0 = no lag.
-            settled = image_compare.luminance(image_compare.load(Path(taken["settled"]))).astype(np.float32)
+            # GHOST: the last moving frame against the same pose after the history settled. 0 = no lag; the floor
+            # is two consecutive settled frames (grain and jitter alone).
+            settled, settled_next = (
+                image_compare.luminance(image_compare.load(Path(p))).astype(np.float32) for p in taken["settled"]
+            )
             lag = float(structural_similarity(previous, settled, data_range=1.0))  # type: ignore[no-untyped-call]
-            ghost_compare = image_compare.compare(paths[-1], Path(taken["settled"]), out / "ghost")
+            floor = float(structural_similarity(settled, settled_next, data_range=1.0))  # type: ignore[no-untyped-call]
+            ghost_compare = image_compare.compare(paths[-1], Path(taken["settled"][0]), out / "ghost")
             ghost = {
                 "ghost": round(1.0 - lag, 5),
+                "ghost_floor": round(1.0 - floor, 5),
                 "ghost_mean_abs_error": round(float(np.abs(previous - settled).mean()), 5),
                 "ghost_settle_frames": settle,
                 "ghost_side_by_side": ghost_compare["side_by_side"],
