@@ -229,6 +229,45 @@ def test_the_clay_variant_drops_its_lightmap_unless_asked_to_keep_it(settings: S
     assert found == {False: False, True: True}
 
 
+@pytest.mark.godot
+def test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too(settings: Settings) -> None:
+    # The editor bake reads the saved file, where the override's script does not run. pack() dropped the clay set
+    # on nodes inside instanced scenes: 362 of the pool's 478 surfaces kept stone, plaster and tile, so the "clay"
+    # bake bounced light off the real albedos (2026-12-21).
+    import subprocess
+
+    platform = Platform(settings)
+    project = settings.require_project()
+    variant = project / "slices" / "pool" / "pool_clay.tscn"
+    audit = Path(__file__).parent / "gdscripts" / "clay_audit.gd"
+    try:
+        platform.godot.run_tool("clay_scene", ["res://slices/pool/pool.tscn"])
+        out = subprocess.run(
+            [
+                str(settings.require_godot()),
+                "--headless",
+                "--path",
+                str(project),
+                "--script",
+                str(audit),
+                "--",
+                "res://slices/pool/pool_clay.tscn",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            check=False,
+        ).stdout
+    finally:
+        variant.unlink(missing_ok=True)
+    result = tagged(out.splitlines(), "AUDIT")
+    print("clay audit:", result)
+    assert result["clay"] > 400
+    assert result["other"] == {}
+
+
 def test_an_unknown_view_is_refused_before_rendering(tmp_path: Path) -> None:
     runner = LightingReference(FakeGodot(tmp_path, ["hero"]), FakeBlender(), tmp_path)  # type: ignore[arg-type]
     with pytest.raises(AaaError) as error:

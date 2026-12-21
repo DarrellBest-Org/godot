@@ -41,6 +41,16 @@ func _run() -> void:
 	await process_frame  # the override applies a frame after it is ready
 	await process_frame
 	instance.scene_file_path = ""
+	# Flatten: pack() saves nodes owned by the root and only links instanced scenes, so the clay set on nodes inside
+	# them was lost and the editor bake (which reads this file) saw their real materials (362 of the pool's 478
+	# surfaces). Owning them here and dropping the links saves each with its clay. Nodes with no owner (built in
+	# _ready) stay unsaved: they are built again when the variant runs.
+	var nodes := instance.find_children("*", "", true, false)
+	for node in nodes:
+		if node.owner != null and node.owner != instance:
+			node.owner = instance
+	for node in nodes:
+		node.scene_file_path = ""
 	var lightmaps := instance.find_children("*", "LightmapGI", true, false)
 	if not args.has("keep-lightmap"):
 		for lightmap: LightmapGI in lightmaps:
