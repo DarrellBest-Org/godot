@@ -38,6 +38,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P4 | Exposure HUD in recordings (`--exposure-hud`), game-time adaptation, walk video of the pool route with the readout | Claude (walkingcorpses) | in review (draft) | `claude/exposure-walk` | #44 | 2026-12-21 16:55 | base #36 |
 | R11 | Pool posters and signs: procedural aged paper posters and enamel signs (`aaa poster`), placed as decals in the pool | Claude (walkingcorpses) | in review (draft) | `claude/pool-posters` | #45 | 2026-12-21 17:20 | base #36 |
 | P1 | GHOST: what temporal history still lags under camera motion (last moving frame vs the same pose settled), in `aaa stability` | Claude (walkingcorpses) | in review (draft) | `claude/ghost-metric` | #46 | 2026-12-21 17:30 | base #40 |
+| G2 | POP at the model-to-impostor swap: `impostor_check.gd swap` dollies through the swap distance, POP scored per fade mode | Claude (walkingcorpses) | in progress | `claude/impostor-swap-pop` | | 2026-12-21 18:15 | base #40 |
 
 ## Free to claim (highest impact first)
 
