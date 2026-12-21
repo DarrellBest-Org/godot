@@ -625,3 +625,12 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   +0.68 (the windows). view_7: mean 0.295 to 0.432, worst +0.73 to -2.17: with the glass clear the outside shows,
   and it is darker than Cycles' because this branch's sky still faces the wrong way (fixed in PR 21). Same numbers
   as the first measurement above.
+
+## 2026-12-21: review on PR 23: walking over the deck heap, before and after
+
+- `docs/images/rubble-collision-walk.jpg`: the player walks along the deck over the heap (spot 3.6, 0.1, -4.7,
+  facing +x; `move_forward` 0.4 s per step; RTX 3080, MEDIUM preset), player camera each step. Before (parent
+  branch): height 0.00 m all the way (walks through the pile), footsteps tile x8. After: 0.00, 0.09, 0.53, 0.69,
+  0.25, 0.00 m; footsteps tile, tile, rubble x4, tile, tile.
+- Same image: the heap's collision surface (its one ConcavePolygonShape3D's debug mesh, cyan, drawn through
+  geometry) from a scratch render script. The deck heap has no loose large pieces, so no hulls show there.
