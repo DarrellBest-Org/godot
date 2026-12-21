@@ -318,7 +318,12 @@ class LightingReference:
         size: tuple[int, int] = (640, 360),
         samples: int = 64,
         grid: tuple[int, int] = DEFAULT_GRID,
+        bake: str | None = "scene",
     ) -> dict[str, Any]:
+        """``bake``: bake the clay variant's lightmap before rendering it, at a quality (low, medium, high, ultra) or
+        at the scene's own LightmapGI settings ("scene"), so the game's bounce light is clay's, as in Cycles.
+        None renders the variant with the source's lightmap (baked with the real albedos): quicker, not like for
+        like."""
         out.mkdir(parents=True, exist_ok=True)
         exported = self.godot.run_tool("scene_export", [scene, str(out / "export")])
         export = tagged(exported["lines"], "BUILD EXPORT")
@@ -331,20 +336,30 @@ class LightingReference:
         args = [str(out / "export"), view, str(reference_png), str(size[0]), str(size[1]), str(samples)]
         rendered = tagged(self.blender.run_script(BLENDER_SCRIPT, args)["lines"], "REFERENCE")
 
-        built = self.godot.run_tool("clay_scene", [scene])
+        built = self.godot.run_tool("clay_scene", [scene] if bake else [scene, "keep-lightmap"])
         clay = tagged(built["lines"], "BUILD CLAY")
         if not clay.get("ok"):
             raise AaaError("clay_failed", f"Saving the clay variant of {scene} failed.", errors=built["errors"])
         clay_file = self.project / clay["scene"].removeprefix("res://")
+        baked: dict[str, Any] = {}
         try:
+            if bake:
+                baked = self.godot.bake(clay["scene"], quality=None if bake == "scene" else bake)
             run = self.godot.playtest(
                 shots=True, route=None, perf_seconds=0, smoke_seconds=0, scene=clay["scene"], resolution=size
             )
         finally:
-            clay_file.unlink(missing_ok=True)
+            # The variant and its bake (<name>_clay.exr, .lmbake and their .import files).
+            for leftover in clay_file.parent.glob(clay_file.stem + ".*"):
+                leftover.unlink(missing_ok=True)
         game_png = Path(run["artifacts"]) / "shots" / f"{view}.png"
         renderer = run.get("run", {}).get("renderer", "unknown renderer")
-        caption = f"{scene}, {view}. Game: {renderer}, the scene's own lightmap. Cycles: {samples} samples."
+        lightmap = (
+            f"a clay lightmap baked for it ({bake}, {baked.get('seconds', '?')} s)"
+            if bake
+            else "the scene's own lightmap (real albedos)"
+        )
+        caption = f"{scene}, {view}. Game: {renderer}, {lightmap}. Cycles: {samples} samples."
         # The clay frame and the Cycles frame both use the scene's own tonemap exposure.
         exposure = float(export.get("exposure", 1.0))
         gap = lighting_gap(game_png, reference_png, out, grid, caption, (exposure, exposure))
@@ -353,6 +368,8 @@ class LightingReference:
             "scene": scene,
             "view": view,
             "samples": samples,
+            "bake": bake,
+            "bake_seconds": baked.get("seconds"),
             "run_id": run.get("run_id"),
             "reference_seconds": rendered.get("seconds"),
             "warnings": rendered.get("warnings", []),

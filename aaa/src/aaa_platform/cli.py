@@ -148,6 +148,12 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument("--samples", type=int, default=64)
     ref.add_argument("--out", help="folder (default: artifacts/reference/<scene>-<view>-<id>)")
     ref.add_argument("--grid", type=int, nargs=2, default=(6, 8), metavar=("ROWS", "COLS"))
+    ref.add_argument(
+        "--bake",
+        default="scene",
+        help="bake the clay variant first: scene (its LightmapGI's settings), low, medium, high, ultra; none keeps "
+        "the scene's own real-albedo lightmap (quicker, not like for like)",
+    )
 
     validate = commands.add_parser(
         "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
@@ -239,7 +245,13 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "reference": lambda: platform.reference(
-            args.scene, args.view, tuple(args.size), args.samples, args.out, tuple(args.grid)
+            args.scene,
+            args.view,
+            tuple(args.size),
+            args.samples,
+            args.out,
+            tuple(args.grid),
+            None if args.bake == "none" else args.bake,
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),

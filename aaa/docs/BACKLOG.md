@@ -116,6 +116,14 @@ Next (in order)
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
    MEDIUM first. Bug to fix first: the editor bake of a clay variant writes the source scene's lightmap files.
+   [claimed: claude (walkingcorpses), 2026-12-21] Found and fixed: `aaa reference` rendered the clay variant
+   with no baked light since PR 11 (branch `claude/reference-clay-bake`: `--bake`). With the clay bake (MEDIUM,
+   RTX 3080), view_2: game 1.23 stops darker at equal exposure, mean gap 0.94. Split by light source: sky only
+   matches (shade +0.43, mid -0.27); sun only, direct matches (-0.08) but the sun's bounce is 3.3-4.1 stops under
+   Cycles (shade -4.09, mid -3.35). Not bounces (4 vs 8: same frame within 0.07 of 255), not the bake mode
+   (dynamic and static: same), not the clay albedo (0.5 linear on both sides; the lightmapper reads the
+   override). Next: why Godot's lightmapper bounces the sun so weakly (`modules/lightmapper_rd/lm_compute.glsl`;
+   a small scene with one sunlit plane and one wall, Godot vs Cycles, to put a number on one bounce).
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).

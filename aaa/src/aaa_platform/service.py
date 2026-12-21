@@ -20,7 +20,7 @@ from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.export import Exporter
-from aaa_platform.godot import DEFAULT_RESOLUTION, Godot, RunManager, new_run_id
+from aaa_platform.godot import BAKE_QUALITIES, DEFAULT_RESOLUTION, Godot, RunManager, new_run_id
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -237,6 +237,7 @@ class Platform:
         samples: int = 64,
         out: str | None = None,
         grid: tuple[int, int] = lighting_reference.DEFAULT_GRID,
+        bake: str | None = "scene",
     ) -> dict[str, Any]:
         """Path-traces a view of a scene in clay (Blender Cycles), renders the game's clay frame of the same view
         and measures where the game's lighting differs, region by region in stops (reference.py)."""
@@ -247,7 +248,9 @@ class Platform:
             else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
-        return runner.run(scene, view, destination, size=size, samples=samples, grid=grid)
+        if bake is not None and bake != "scene" and bake not in BAKE_QUALITIES:
+            raise AaaError("bad_quality", f"bake must be none, scene or one of {', '.join(BAKE_QUALITIES)}.")
+        return runner.run(scene, view, destination, size=size, samples=samples, grid=grid, bake=bake)
 
     # --- approved baselines ---------------------------------------------------------------------------------
 

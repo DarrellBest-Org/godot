@@ -2,8 +2,10 @@ extends SceneTree
 ## Saves a clay variant of a scene next to it (the scene plus the aaa_render addon's clay override), for the
 ## platform's lighting comparison (`aaa reference`):
 ##
-##     godot --headless --path <project> --script clay_scene.gd -- res://slices/pool/pool.tscn
+##     godot --headless --path <project> --script clay_scene.gd -- res://slices/pool/pool.tscn [keep-lightmap]
 ##
+## keep-lightmap leaves the source's lightmap on the variant (baked with the real albedos: quick, but the bounce light
+## is not clay's); without it the variant must be baked before it is rendered, or it has no baked light at all.
 ## Prints "BUILD CLAY <json>" with the variant's res:// path (<name>_clay.tscn; games gitignore *_clay.*).
 ##
 ## The variant is standalone, not inherited from the source scene: an editor lightmap bake of an inherited scene
@@ -38,8 +40,9 @@ func _run() -> void:
 	await process_frame  # the override applies a frame after it is ready
 	await process_frame
 	instance.scene_file_path = ""
-	for lightmap: LightmapGI in instance.find_children("*", "LightmapGI", true, false):
-		lightmap.light_data = null
+	if not args.has("keep-lightmap"):
+		for lightmap: LightmapGI in instance.find_children("*", "LightmapGI", true, false):
+			lightmap.light_data = null
 	var packed := PackedScene.new()
 	var target := source.get_basename() + "_clay.tscn"
 	var error := packed.pack(instance)

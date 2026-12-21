@@ -427,3 +427,23 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   the edited scene is no longer the one it prepared. Rerun: wrote only pool_clay.exr/.lmbake (6.5 min at texel
   0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
   LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
+
+## 2026-12-21: `aaa reference` measured a frame with no baked light; the real gap is the sun's bounce
+
+- Bug (verified): since PR 11, clay_scene.gd empties the variant's LightmapGI so the variant can be baked, but
+  `aaa reference` never baked it: the clay frame had no baked light, only unshadowed sky ambient. Every gap since
+  then measured that. view_2 (RTX 3080): mean gap 1.00, worst -2.9 (the wall in shade), game 0.84 stops brighter
+  at equal exposure. Fix: `--bake` (default: the variant's own LightmapGI settings) bakes the clay lightmap first
+  (30 s at the pool's MEDIUM); `--bake none` keeps the scene's own lightmap. The bake files go with the variant.
+  Three new tests fail without the change (`tests/test_reference.py`).
+- With the clay bake, view_2: mean gap 0.94, game 1.23 stops darker at equal exposure. By brightness band
+  (game/Cycles at equal exposure, linear): shade (reference 20-50th percentile) -1.18 stops, mid (50-80th)
+  -1.78, sunlit (90-98th) -0.11. Picture: `docs/images/reference-clay-bake.jpg`.
+- Split by light source (sun or sky energy set to 0 on both sides):
+  - sky only: shade +0.43, mid -0.27: the sky's light is about right;
+  - sun only: sunlit -0.08 but shade -4.09 and mid -3.35: the sun's bounce light is 10-16x too weak.
+- Ruled out: bounces (4 and 8 give the same frame within 0.07 of 255); the sun's bake mode (dynamic and static
+  both -4.07/-4.09; static showed the sun patches baked where the real-time sun draws them, so the sun reaches the
+  floor in the bake); doubling `bounce_indirect_energy` (+0.23 in shade with the sky on); the clay albedo (0.5
+  linear in Godot and Cycles; the lightmapper reads material_override and surface overrides, lightmap_gi.cpp).
+- Not yet known: why the lightmapper's bounce of the sun is so weak. Next step in BACKLOG ("Light quality").
