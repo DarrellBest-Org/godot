@@ -102,17 +102,41 @@ def _broken_project(root: Path) -> Path:
 def test_the_reference_project_validates_clean(settings: Settings) -> None:
     result = Platform(settings).validate()
     assert result["ok"], result["issues"]
-    # Only unused-asset warnings (pool kit pieces the pool does not place, Poly Haven maps fetched but not wired:
-    # concrete_wall_003's arm and normal, and the jacaranda source the impostor baker reads outside Godot), and
-    # one material range: the lamp cable's flat albedo 0.05 (sRGB), darker than charcoal.
-    assert {issue["kind"] for issue in result["issues"]} <= {"unused", "material_range"}, result["issues"]
+    # One material range: the lamp cable's flat albedo 0.05 (sRGB), darker than charcoal.
     ranges = [issue for issue in result["issues"] if issue["kind"] == "material_range"]
     assert [issue["path"] for issue in ranges] == ["res://slices/pool/pool.tscn"], ranges
     assert ranges[0]["detail"].count(":") == 1 and "charcoal" in ranges[0]["detail"], ranges
+    # Only unused-asset warnings, pinned: pool kit pieces the pool does not place, Poly Haven maps fetched but not
+    # wired (concrete_wall_003's arm and normal), and the jacaranda source the impostor baker reads outside Godot.
+    # The lightmap pool.exr is not here: only the binary .lmbake uses it, through Godot's dependency list.
+    assert {issue["kind"] for issue in result["issues"]} <= {"unused", "material_range"}, result["issues"]
     unused = {issue["path"] for issue in result["issues"] if issue["kind"] == "unused"}
-    assert "res://slices/pool/pool.exr" not in unused, "the lightmap is used by the binary .lmbake"
-    assert "res://kit/pool/pool_column_tall.glb" not in unused, "used by pool.tscn"
-    assert "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_diff_2k.jpg" not in unused, "materials use it"
+    kit = "res://kit/pool/pool_"
+    tree = "res://assets/polyhaven/jacaranda_tree/"
+    maps = [
+        f"{tree}textures/jacaranda_tree_{part}_{kind}_1k.jpg"
+        for part in ("branches", "leaves", "trunk")
+        for kind in ("arm", "diff", "nor_gl")
+    ]
+    assert unused == {
+        *(
+            f"{kit}{piece}.glb"
+            for piece in (
+                "beam_12",
+                "ceiling_2x2_broken",
+                "column",
+                "glass_pane_broken_a",
+                "glass_pane_broken_b",
+                "glass_pane_whole",
+                "wall_upper_window_2x3",
+                "wall_window_2x4",
+            )
+        ),
+        "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_arm_2k.jpg",
+        "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_nor_gl_2k.jpg",
+        f"{tree}jacaranda_tree_1k.gltf",
+        *maps,
+    }, sorted(unused)
     assert result["scanned"]["loaded_by_godot"] > 20, "scenes, resources and scripts are all loaded"
 
 
@@ -234,3 +258,25 @@ roughness = 0.9
     )
     issues = AssetValidator._material_issues(resource, "res://chalk.tres")
     assert len(issues) == 1 and issues[0].detail.startswith("chalk: albedo luminance 1.000"), issues
+
+
+def test_unused_assets_are_matched_by_exact_path_or_uid(tmp_path: Path) -> None:
+    # No engine: Godot's dependency list is empty here, so only names in files count.
+    from aaa_platform.validate import AssetValidator
+
+    project = tmp_path / "game"
+    project.mkdir()
+    for name, uid in (("a.png", "uid://tree12"), ("b.png", "uid://bark"), ("c.png", ""), ("d.png", ""), ("e.csv", "")):
+        (project / name).write_bytes(b"x")
+        importer = "csv_translation" if name.endswith(".csv") else "texture"
+        (project / f"{name}.import").write_text(
+            f'[remap]\n\nimporter="{importer}"\n'
+            + (f'uid="{uid}"\n' if uid else "")
+            + f'\n[deps]\n\nsource_file="res://{name}"\n',
+            encoding="utf-8",
+        )
+    (project / "old.txt").write_text("res://a.png.bak uid://tree123", encoding="utf-8")  # near misses only
+    (project / "Main.cs").write_text('GD.Load("res://c.png"); // uid://bark', encoding="utf-8")
+    files = list(project.iterdir())
+    issues = AssetValidator._unused_issues(project, files, used={"res://d.png"})
+    assert {issue.path for issue in issues} == {"res://a.png"}, issues
