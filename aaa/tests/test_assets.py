@@ -183,3 +183,34 @@ def test_a_failed_download_leaves_no_partial_file(haven: FakeHaven, tmp_path: Pa
         AssetLibrary(_project(tmp_path, settings, [BRICK])).fetch()
     assert error.value.code == "network"
     assert not any(path.is_file() for path in (tmp_path / "cache").rglob("*"))
+
+
+def test_the_downloads_import_settings_are_in_git() -> None:
+    """A fresh clone fetches the Poly Haven files but used to import their textures as 2D (no mipmaps, no VRAM
+    compression) until an editor opened a scene, so games run from a clone looked different from the author's.
+    The .import files the editor wrote are kept in git; this checks they are and hold the 3D settings."""
+    import subprocess
+
+    game = Path(__file__).resolve().parents[1] / "game"
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "assets/polyhaven"],
+            cwd=game,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("not a git checkout")
+    tracked = [name for name in listed if name.endswith(".import")]
+    assert tracked == listed, "only the .import files of the downloads belong in git"
+    for entry in read_manifest(game):
+        assert any(name.startswith(f"assets/polyhaven/{entry.id}/") for name in tracked), entry.id
+    textures = {name: (game / name).read_text(encoding="utf-8") for name in tracked if ".jpg." in name}
+    in_3d = [name for name, text in textures.items() if "compress/mode=2" in text]
+    assert len(in_3d) > len(textures) // 2, "most downloaded textures are used in 3D"
+    for name in in_3d:
+        assert "mipmaps/generate=true" in textures[name], name
+        if "_nor_gl_" in name:
+            assert "compress/normal_map=1" in textures[name], name
