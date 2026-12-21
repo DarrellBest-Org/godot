@@ -1,8 +1,8 @@
 # T4 Lighting A/B
 
-**Rating: 45 / 100.** Goal: 100. Seeing what each lighting feature adds and costs.
+**Rating: 47 / 100.** Goal: 100. Seeing what each lighting feature adds and costs.
 
-**Rating basis:** Our sky-only vs baked A/B (open PR 24) covers one feature.
+**Rating basis:** Our sky-only vs baked A/B (PR 24, merged) covers one feature. Re-scored 45 to 47 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
 
 ## What 100 looks like
 
@@ -28,7 +28,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Sky-only vs baked (PR 24, open).
+- **Ours:** Sky-only vs baked (PR 24, merged).
 - **Gap to 100:** Coverage.
 
 ## How it gets built

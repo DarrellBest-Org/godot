@@ -241,7 +241,7 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | R1 | [Core renderer](aaa/docs/features/R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
-| R2 | [Baked global illumination](aaa/docs/features/R2-baked-global-illumination.md) | 62 | Both |
+| R2 | [Baked global illumination](aaa/docs/features/R2-baked-global-illumination.md) | 66 | Both |
 | R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 15 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 45 | Engine C++ |
@@ -250,7 +250,7 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 | R8 | [Volumetric fog and light shafts](aaa/docs/features/R8-volumetric-fog-and-light-shafts.md) | 55 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](aaa/docs/features/R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](aaa/docs/features/R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
-| R11 | [Decals](aaa/docs/features/R11-decals.md) | 58 | Add-on |
+| R11 | [Decals](aaa/docs/features/R11-decals.md) | 61 | Add-on |
 | R12 | [Subsurface scattering](aaa/docs/features/R12-subsurface-scattering.md) | 20 | Engine C++ |
 | R13 | [Water](aaa/docs/features/R13-water.md) | 15 | Add-on |
 | R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
@@ -272,12 +272,12 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 | P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 50 | Engine C++ |
 | P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 60 | Add-on |
-| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 50 | Add-on |
+| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 53 | Add-on |
 | P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 50 | Add-on first |
 | P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 25 | Add-on |
-| P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 40 | Add-on |
+| P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](aaa/docs/features/P8-hdr-display-output.md) | 30 | Add-on |
-| P9 | [High resolution and 4K](aaa/docs/features/P9-high-resolution-and-4k.md) | 55 | Add-on |
+| P9 | [High resolution and 4K](aaa/docs/features/P9-high-resolution-and-4k.md) | 58 | Add-on |
 | P10 | [Shader compile stutter](aaa/docs/features/P10-shader-compile-stutter.md) | 55 | Add-on (test) and export settings |
 | P11 | [Denoising](aaa/docs/features/P11-denoising.md) (new) | 0 | Engine C++ plus vendor SDKs |
 | P12 | [Variable rate shading](aaa/docs/features/P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
@@ -288,14 +288,14 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](aaa/docs/features/G1-mesh-lod-and-visibility-ranges.md) | 50 | Add-on and import settings |
-| G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 40 | Add-on |
+| G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 44 | Add-on |
 | G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 0 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 0 | Engine C++ |
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 55 | Add-on and tools |
-| G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 50 | Add-on |
-| G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 30 | Add-on |
+| G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 53 | Add-on |
+| G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 32 | Add-on |
 | G10 | [Animation](aaa/docs/features/G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 3 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 8 | Engine C++ or GDExtension |
@@ -321,9 +321,9 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](aaa/docs/features/T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 58 | Tools |
-| T3 | [Lighting reference](aaa/docs/features/T3-lighting-reference.md) | 65 | Tools; in-engine needs R19 |
-| T4 | [Lighting A/B](aaa/docs/features/T4-lighting-a-b.md) | 45 | Tools |
+| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 60 | Tools |
+| T3 | [Lighting reference](aaa/docs/features/T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
+| T4 | [Lighting A/B](aaa/docs/features/T4-lighting-a-b.md) | 47 | Tools |
 | T5 | [Profiling and performance gates](aaa/docs/features/T5-profiling-and-performance-gates.md) | 45 | Tools |
 | T6 | [Editor and asset validation](aaa/docs/features/T6-editor-and-asset-validation.md) | 55 | Tools |
 | T7 | [Engine builds and releases](aaa/docs/features/T7-engine-builds-and-releases.md) | 25 | Tools |

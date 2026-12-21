@@ -1,8 +1,8 @@
 # T2 Visual testing and baselines
 
-**Rating: 58 / 100.** Goal: 100. Proving a picture is right.
+**Rating: 60 / 100.** Goal: 100. Proving a picture is right.
 
-**Rating basis:** Our compares, baselines and seam test (merged), with RTX 3080 baselines (open). No perceptual metrics, no Thor baselines.
+**Rating basis:** Our compares, baselines and seam test (merged), with RTX 3080 baselines (PR 10, merged). No perceptual metrics, no Thor baselines. Re-scored 58 to 60 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
 
 ## What 100 looks like
 
@@ -30,7 +30,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Compares, `aaa baseline`, seam test (merged); RTX 3080 baselines (PR 10, open).
+- **Ours:** Compares, `aaa baseline`, seam test (merged); RTX 3080 baselines (PR 10, merged).
 - **Gap to 100:** Perceptual scores, Thor baselines.
 
 ## How it gets built
