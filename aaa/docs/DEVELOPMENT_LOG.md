@@ -1,5 +1,24 @@
 # Development log
 
+## 2026-12-21: full feature specs at the 2026 bar
+- Owner: the catalog was "simplified too much"; "REALLY juice it up with all the latest cutting edge features AAA
+  studios use". Moved the catalog into `aaa/docs/features/` (one spec per feature: bar with named engines and games,
+  sub-features, acceptance criteria and budgets on RTX 3080 / Thor / Steam Deck, evidence, gap, engine vs add-on,
+  dependencies) and kept the rated index in `AGENTS.md`.
+- Researched current primary sources: UE 5.6/5.7/5.8 release posts, DLSS 4.5 and DLSS 5 / RTX Kit 2026.3, AMD FSR
+  Redstone, id Tech 8 path tracing, SIGGRAPH 2026 Advances, Godot 4.7, Unity 6.4 (list in the features README).
+- Added 25 features (R15-R22, P11-P12, G20-G28, T10-T15): many lights, path tracing, neural rendering,
+  tessellation, volumetric effects, denoising, VRS, crowds, PCG, facial capture, generative pipeline and others.
+  Re-rated 7 existing ones against the 2026 bar. Overall 33 of 77 (was 40 of 52): the drop is the new features.
+- Cold review sent it back (factual slips, unmeasurable criteria, ratings above 0 with nothing built, too thin).
+  Fixed: DLSS 5 is RTX 50 only and announced for fall 2026; DLSS 4.5's 6x and dynamic frame generation were
+  announced for spring 2026, not shown as shipped; MegaLights and UE 5.6 wording now match their pages. Every spec
+  now has a Rating basis line, every criterion names a metric from the README's list and its tool (missing tools
+  are marked "to build"), and the big specs have 8-11 sub-features with how studios do them and a target. Added
+  R23 work graphs, R24 Gaussian splats, P13 input latency, T16 photogrammetry. 31 ratings changed. Now 81
+  features, overall 29.
+- The per-pass frame budget (14 ms GPU at 1440p HIGH on RTX 3080) is a planning target, not a measurement.
+
 ## 2026-12-21: AAA feature ratings, catalog and board
 - Rated 52 AAA features 0-100 against the 4.7.2 source on `aaa/4.7`, master, all fork PRs and CONA `main`:
   overall 40 (rendering 39, post 52, geometry and systems 32, tools 47). Judgment, not benchmarks; the only
