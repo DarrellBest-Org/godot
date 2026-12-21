@@ -33,6 +33,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G2, T1 | Restore `aaa impostor`, MCP `bake_impostor` and `build(rendered=)` that the #28 squash dropped (master's test_exposure, test_lens, test_impostors fail) | Claude (walkingcorpses) | in review | `claude/restore-impostor-command` | #35 | 2026-12-21 12:20 | |
 | T2 | FLIP perceptual error (NVIDIA FLIP, BSD) in `aaa compare` pixel mode and in `aaa baseline check` reports, with its error map | Claude (walkingcorpses) | in review | `claude/flip-metric` | #38 | 2026-12-21 14:00 | |
 | T2, P1 | TSTAB and POP metrics: `aaa stability` captures consecutive frames (static or slow dolly) from a view; mean and worst consecutive SSIM | Claude (walkingcorpses) | in review (draft) | `claude/stability-metrics` | #40 | 2026-12-21 14:50 | base #36 |
+| T5 | PASS-MS: GPU time per render pass in `--perf` (Godot's own RenderingDevice timestamps via --gpu-profile), median and p95 per pass and viewport | Claude (walkingcorpses) | claimed | `claude/pass-timings` | | 2026-12-21 15:15 | base #40 |
 
 ## Free to claim (highest impact first)
 
