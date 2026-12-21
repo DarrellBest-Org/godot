@@ -444,5 +444,4 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
 - `docs/images/pool-medium-bake.jpg`: views 2, 3 and 5, master's LOW preview bake against this MEDIUM bake, same
   scene (each with its own `.import`: LOW has 12 atlas slices, MEDIUM 2; mixing them draws blocky garbage).
   Mean level LOW to MEDIUM: view 2 78.2 to 74.9, view 3 94.8 to 94.4, view 5 103.2 to 102.1; mean absolute pixel
-  change 5.7, 3.2 and 4.7. Observed: sharper contact shadows under the deck edge and benches, less blotchy bounce
-  on the far wall.
+  change 5.7, 3.2 and 4.7 (whole-frame numbers; detail differences not measured).
