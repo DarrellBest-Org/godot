@@ -78,8 +78,8 @@ need the owner's yes before they merge.
 
 - **Live editor bridge** (select nodes, undo/redo in an open editor): scene edits work on files headless. A
   running-editor plugin with a loopback port is the follow-up (P1).
-- **LPIPS and DINOv2 scores**: not installed (PyTorch, model weights). The `perceptual` extra is declared;
-  wire it into `compare.py` with pinned weights (P1).
+- **Perceptual verdict**: LPIPS and DINOv2 are reported (2026-12-21, `perceptual` extra); the baseline verdict is
+  still SSIM. Choose a FLIP, LPIPS or DINOv2 verdict option (part of T2).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
