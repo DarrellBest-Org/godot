@@ -33,7 +33,7 @@ from typing import Any
 
 from aaa_platform import __version__
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import Platform, check_stability_args
 
 USAGE_CODES = {
     "godot_not_found",
@@ -151,6 +151,17 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
+    swap.add_argument("model", help="res:// scene of the model")
+    swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
+    swap.add_argument(
+        "--fade",
+        choices=["off", "self", "dependencies"],
+        default="off",
+        help="Godot's fade mode: hard swap, impostor fades, or both crossfade",
+    )
+    swap.add_argument("--out", help="folder for the frames (default: artifacts/impostor_swap/<model>_<fade>)")
+
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
     stain.add_argument("--out", help="PNG path (default: artifacts/decals/stain_<seed>.png)")
@@ -210,6 +221,16 @@ def build_parser() -> argparse.ArgumentParser:
     session.add_argument("--resolution", type=_resolution, default=(1280, 720))
     session.add_argument("--headless", action="store_true")
     session.add_argument("--keep-going", action="store_true")
+
+    stability = commands.add_parser(
+        "stability", help="temporal stability of a view: TSTAB (mean consecutive SSIM) and POP (worst pair drop)"
+    )
+    stability.add_argument("--view", default="", help="harness view (default: the game camera)")
+    stability.add_argument("--frames", type=int, default=30)
+    stability.add_argument("--dolly", type=float, default=0.0, help="metres a frame along the view (0: still)")
+    stability.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    stability.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    stability.add_argument("--quality", default="medium")
 
     seams = commands.add_parser("seams", help="cross each aaa_seam threshold both ways; frames must match")
     seams.add_argument("--seam", help="only this seam (marker name)")
@@ -273,6 +294,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
+        "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
         "reference": lambda: platform.reference(
@@ -354,6 +376,13 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             move_position=not args.keep_position,
             out=args.out,
         )
+    if args.command == "stability":
+        check_stability_args(args.frames, args.dolly)
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        try:
+            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly)
+        finally:
+            platform.runs.stop(run_id)
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
