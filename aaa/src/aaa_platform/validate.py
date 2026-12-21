@@ -30,7 +30,7 @@ COMPRESS_MODE = re.compile(r"^compress/mode=(\d+)", re.MULTILINE)
 # override in _subresources ("generate/lods": 0 default, 1 enable, 2 disable; resource_importer_scene.cpp).
 MESH_IMPORTERS = frozenset({"scene", "wavefront_obj"})
 IMPORTER = re.compile(r'^importer="([^"]+)"', re.MULTILINE)
-LODS_SWITCH = re.compile(r"^(?:meshes/)?generate_lods=(true|false)", re.MULTILINE)
+LODS_SWITCH = re.compile(r"^((?:meshes/)?generate_lods)=(true|false)", re.MULTILINE)
 MESH_LODS = re.compile(r'"([^"]+)": \{[^{}]*"generate/lods": (\d)')
 MARKER = "BUILD DEPENDENCIES "
 
@@ -100,12 +100,14 @@ class AssetValidator:
         if importer is None or importer.group(1) not in MESH_IMPORTERS:
             return []
         switch = LODS_SWITCH.search(text)
-        on = switch is None or switch.group(1) == "true"  # Godot's default is on
         overrides = {name: int(value) for name, value in MESH_LODS.findall(text)}
-        without = sorted(name for name, value in overrides.items() if value == 2 or (value == 0 and not on))
-        if not on and not any(value == 1 for value in overrides.values()):
-            return [Issue("warning", "no_lods", res, "imported without LODs (meshes/generate_lods=false)")]
-        if without:
+        if switch is not None and switch.group(2) == "false":
+            # Every mesh without its own Enable follows the switch, including meshes the file never lists.
+            enabled = sorted(name for name, value in overrides.items() if value == 1)
+            but = f"; only {', '.join(enabled)} override it to Enable" if enabled else ""
+            return [Issue("warning", "no_lods", res, f"imported without LODs ({switch.group(1)}=false){but}")]
+        without = sorted(name for name, value in overrides.items() if value == 2)
+        if without:  # the switch is on (Godot's default), and these meshes override it to Disable
             return [Issue("warning", "no_lods", res, f"meshes imported without LODs: {', '.join(without)}")]
         return []
 

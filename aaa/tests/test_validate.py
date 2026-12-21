@@ -112,6 +112,7 @@ def test_a_broken_project_reports_each_problem_once(tmp_path: Path, monkeypatch:
     }
     lods = {issue["path"]: issue["detail"] for issue in result["issues"] if issue["kind"] == "no_lods"}
     assert "Leaves" in lods["res://models/tree.obj"] and "Trunk" not in lods["res://models/tree.obj"], lods
+    assert "generate_lods=false" in lods["res://models/flat.obj"], lods
     assert not result["ok"] and result["errors"] == 3 and result["warnings"] == 4
     assert [issue["severity"] for issue in result["issues"]][:3] == ["error"] * 3, "errors come first"
 
@@ -120,6 +121,21 @@ def test_a_broken_project_reports_each_problem_once(tmp_path: Path, monkeypatch:
 
     assert cli.main(["validate"]) == 1, "errors fail the command"
     assert cli.main(["validate", "res://textures", "--max-texture", "8192"]) == 0, "warnings alone pass"
+
+
+def test_a_switched_off_import_warns_even_when_one_mesh_is_enabled(tmp_path: Path) -> None:
+    # Godot fills a mesh's missing settings with defaults, so a mesh the file never lists follows the switch.
+    from aaa_platform.validate import AssetValidator
+
+    settings = tmp_path / "plant.glb.import"
+    settings.write_text(
+        '[remap]\n\nimporter="scene"\n\n[params]\n\nmeshes/generate_lods=false\n_subresources={\n"meshes": {\n'
+        '"Stem": {\n"generate/lods": 1\n},\n"Petal": {\n"generate/shadow_meshes": 0\n}\n}\n}\n',
+        encoding="utf-8",
+    )
+    issues = AssetValidator._lod_issues(settings, "res://plant.glb")
+    assert [issue.kind for issue in issues] == ["no_lods"], issues
+    assert "meshes/generate_lods=false" in issues[0].detail and "Stem" in issues[0].detail, issues
 
 
 def test_validation_refuses_paths_outside_the_project(settings: Settings) -> None:
