@@ -30,6 +30,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
 | G18 | Camera paths: `playtest --camera-path` plays a fly-through (constant speed, eased ends, no frame inside a wall); the pool's flythrough | Claude (walkingcorpses) | in review (draft) | `claude/camera-path` | #63 | 2026-12-21 23:10 | |
+| R8 | Multiple scattering approximation for volumetric fog (engine C++ on aaa/4.7): octave sum in the froxel shader, `Environment.volumetric_fog_multiple_scattering`; halo test scene | Claude (Angel's thread) | claimed | `claude/fog-multiple-scattering` | | 2026-12-21 23:30 | engine PR targets `aaa/4.7`; companion master PR carries the test, evidence and scores |
 
 
 ## Free to claim (highest impact first)
