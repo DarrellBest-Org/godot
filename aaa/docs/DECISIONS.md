@@ -118,3 +118,32 @@ disagree on anything deep (shrub IoU 0.40-0.62 -> 0.72-0.80). The baker is a pla
 shader is in the aaa_render addon (the game ships it). Alternatives: Godot's automatic mesh LOD (guessed, not
 measured: it cannot merge leaf cards, so the count stays high), billboard cross-quads (visible from above, no parallax), and a C++ impostor node (not
 needed: a shader does it).
+## 2026-12-21: ACCEPTED (Angel): engine changes are built in the engine, on a pinned `aaa/4.7` branch
+
+Replaces the proposal in PR 19. Engine work (BACKLOG Look items 1 and 6: oblique near plane, froxel fog, contact
+shadows) needs renderer internals no GDExtension exposes, so we change the engine itself. Until now
+`aaa_engine.yml` checked out `godotengine/godot` at an upstream ref, so a change that exists only in this fork
+could not be built at all.
+
+Decision: a pinned engine branch in this fork, `aaa/4.7`, cut from upstream `4.7.2-stable` (the release CONA ships
+on). Engine changes are small reviewed PRs into `aaa/4.7`, never into `master` (4.9-dev), under the same review as
+master. The workflow checks out this repository instead of upstream when the engine ref starts with `aaa/`
+(`workflow_dispatch` with `engine-ref: aaa/4.7`); tag names cannot hold `/`, so a tag build of such a branch is
+`aaa-engine-aaa_4.7-<n>` (the `_` stands for `/`). Moving to a newer Godot is a rebase of `aaa/4.7` onto the new
+tag, one commit per change, which also shows what to upstream.
+
+Alternatives not taken: patch files under `aaa/engine/patches/` (hard to develop, debug and re-make after upstream
+moves); engine commits on `master` (4.9-dev moves under a game on 4.7.2); GDExtension (preferred whenever the engine
+exposes the hook, but these items need renderer internals).
+
+Status (2026-12-21): the branch is cut: `aaa/4.7` is at `ed1daf0bf0`, upstream `4.7.2-stable`. The workflow
+builds it (`engine-ref: aaa/4.7`).
+
+## 2026-12-21: claims are pushed straight to master; one board, one catalog
+
+Owner: "you claim a feature, push it to master, then start working on the feature, do a pr, and submit visual
+evidence." A claim only counts once every agent can see it, and a claim inside a PR is invisible until merge, so a
+claim is one commit to `BOARD.md` pushed directly to `master` before any code. Everything else still goes through a
+PR. `BOARD.md` holds work in flight; the "AAA feature catalog" in `AGENTS.md` holds every feature with its 0-100
+rating and what 100 means; `BACKLOG.md` keeps the smaller items. Alternatives: GitHub issues (disabled on the fork),
+claims in `BACKLOG.md` (mixes the ranked list with who holds what), draft PRs as claims (no row before code exists).
