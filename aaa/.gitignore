@@ -3,3 +3,8 @@ __pycache__/
 *.egg-info/
 .venv/
 *.blend1
+
+# Logs are not pushed (owner, 2026-12-21): the PR description is the record. See AGENTS.md, "Writing it down".
+docs/DEVELOPMENT_LOG.md
+docs/LESSONS_LEARNED.md
+docs/HANDOFF.md
