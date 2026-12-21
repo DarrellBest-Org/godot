@@ -37,6 +37,13 @@
       "resolution": "2k"
     },
     {
+      "id": "jacaranda_tree",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
       "id": "je_gray_02",
       "maps": [
         "hdri"
