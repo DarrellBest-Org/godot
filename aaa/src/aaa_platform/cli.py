@@ -50,6 +50,7 @@ USAGE_CODES = {
     "bad_manifest",
     "bad_texel_scale",
     "bad_request",
+    "missing_extra",
     "no_display",
     "bad_json",
 }
@@ -158,12 +159,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ghost.add_argument("--alpha", action="store_true", help="a transparent bar (no motion vectors)")
     ghost.add_argument("--out", help="folder for the frames (default: artifacts/ghost_trail)")
+    swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
+    swap.add_argument("model", help="res:// scene of the model")
+    swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
+    swap.add_argument(
+        "--fade",
+        choices=["off", "self", "dependencies"],
+        default="off",
+        help="Godot's fade mode: hard swap, impostor fades, or both crossfade",
+    )
+    swap.add_argument("--out", help="folder for the frames (default: artifacts/impostor_swap/<model>_<fade>)")
+
+    lod_pop = commands.add_parser("lod-pop", help="POP at a mesh's automatic LOD switches on a dolly (G1)")
+    lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
+    lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
+    lod_pop.add_argument("--out", help="folder for the frames (default: artifacts/lod_pop/<model>)")
 
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
     stain.add_argument("--out", help="PNG path (default: artifacts/decals/stain_<seed>.png)")
     stain.add_argument("--size", type=int, nargs=2, metavar=("W", "H"), default=[512, 768])
     stain.add_argument("--streaks", type=float, default=0.5, help="0..1: how many runs below the stain")
+
+    poster = commands.add_parser("poster", help="procedural aged paper poster or enamel sign decal texture (RGBA)")
+    poster.add_argument("lines", nargs="+", help="the title, then the body lines")
+    poster.add_argument("--style", choices=["paper", "sign"], default="paper")
+    poster.add_argument("--seed", type=int, default=0)
+    poster.add_argument("--out", help="PNG path (default: artifacts/decals/poster_<seed>.png)")
+    poster.add_argument("--size", type=int, nargs=2, metavar=("W", "H"), default=[512, 724])
+    poster.add_argument("--age", type=float, default=0.5, help="0..1: fading, creases, tide mark, tear or chips")
 
     crack = commands.add_parser("crack", help="procedural plaster/concrete crack decal texture (RGBA)")
     crack.add_argument("--seed", type=int, default=0)
@@ -206,6 +230,9 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
+    play.add_argument(
+        "--exposure-hud", action="store_true", help="draw each AaaAutoExposure's readout on screen (recordings)"
+    )
     play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
     play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
 
@@ -255,7 +282,17 @@ def build_parser() -> argparse.ArgumentParser:
     baseline_commands = baseline.add_subparsers(dest="baseline_command", required=True)
     check = baseline_commands.add_parser("check", help="compare shots with the approved baselines")
     check.add_argument("--run", help="a finished run id (default: start a shots-only run)")
-    check.add_argument("--threshold", type=float, default=0.97, help="lowest passing SSIM")
+    check.add_argument(
+        "--metric",
+        choices=["ssim", "dinov2", "flip", "lpips"],
+        default="ssim",
+        help="score the verdict is made on (dinov2 and lpips need the perceptual extra)",
+    )
+    check.add_argument(
+        "--threshold",
+        type=float,
+        help="passing score: lowest for ssim (default 0.97) and dinov2 (0.99), highest for flip and lpips (required)",
+    )
     check.add_argument("--scene", help="res:// scene to run instead of the main scene")
     check.add_argument("--quality", default="medium")
     check.add_argument("--resolution", type=_resolution, default=(1280, 720))
@@ -289,7 +326,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
+        "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
+        "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
+        "poster": lambda: platform.poster(args.lines, args.style, args.seed, args.out, tuple(args.size), args.age),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
         "reference": lambda: platform.reference(
             args.scene,
@@ -315,7 +355,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             spot=args.spot,
             record_fps=args.record,
             keep_frames=args.keep_frames,
-            overrides=[f"--aaa-set={v}" for v in args.set] + [f"--aaa-set-shader={v}" for v in args.set_shader],
+            overrides=[f"--aaa-set={v}" for v in args.set]
+            + [f"--aaa-set-shader={v}" for v in args.set_shader]
+            + (["--aaa-exposure-hud"] if args.exposure_hud else []),
         ),
         "session": lambda: platform.session(
             _json_file(args.requests),
@@ -351,6 +393,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             return platform.baseline_check(
                 args.run,
                 threshold=args.threshold,
+                metric=args.metric,
                 quality=args.quality,
                 resolution=args.resolution,
                 scene=args.scene,
@@ -386,7 +429,11 @@ def _rest(values: list[str]) -> list[str]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
+        # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
+        parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
     platform = Platform()
     try:
         result = dispatch(platform, args)

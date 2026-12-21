@@ -142,3 +142,49 @@ def test_cli_baseline_exit_codes(settings: Settings, capsys: pytest.CaptureFixtu
     assert cli.main(["baseline", "check", "--run", "run-a"]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "review"
     assert cli.main(["baseline", "check", "--run", "nope"]) == 2
+
+
+POOL_VIEW = (
+    Path(__file__).parents[1]
+    / "game/baselines/slices__pool__pool/forward-plus-on-nvidia-geforce-rtx-3080-medium-1280x720/view_2_sunlight.png"
+)
+
+
+def test_the_verdict_can_be_made_on_dinov2_instead_of_ssim(settings: Settings, store: BaselineStore) -> None:
+    # A real pool view one stop darker fails on SSIM (0.72) but passes on DINOv2 (0.997: the same content), and the
+    # same view with an object boxed out fails on both (DINOv2 0.964) though SSIM barely moves.
+    pytest.importorskip("timm")
+    if not POOL_VIEW.is_file():
+        pytest.skip(f"no approved pool baseline at {POOL_VIEW}")
+    before = np.asarray(Image.open(POOL_VIEW).convert("RGB"))
+    darker = (before.astype(np.float64) * 0.5).round().astype(np.uint8)
+    boxed = before.copy()
+    height, width = boxed.shape[:2]
+    boxed[height // 3 : height // 3 + height // 4, width // 3 : width // 3 + width // 4] = 128
+    store.approve(make_run(settings, "pool-a", {"hall": before}))
+    dark_run = make_run(settings, "pool-dark", {"hall": darker})
+    box_run = make_run(settings, "pool-box", {"hall": boxed})
+
+    assert store.check(dark_run)["status"] == "fail", "SSIM, the default, fails a lighting change"
+    try:
+        on_content = store.check(dark_run, metric="dinov2")
+    except AaaError as error:
+        if error.code == "missing_extra":  # timm is installed but the weights could not be fetched (offline)
+            pytest.skip(str(error))
+        raise
+    assert on_content["status"] == "pass" and on_content["metric"] == "dinov2" and on_content["threshold"] == 0.99
+    assert "verdict on DINOV2, threshold 0.99" in Path(on_content["review"]).read_text(encoding="utf-8")
+    assert store.check(box_run, metric="dinov2")["status"] == "fail", "a missing object still fails"
+
+
+def test_difference_metrics_pass_below_the_threshold_and_need_one(settings: Settings, store: BaselineStore) -> None:
+    store.approve(make_run(settings, "flip-a", {"hall": picture()}))
+    changed = make_run(settings, "flip-b", {"hall": picture(lamp=True)})
+    flip = next(v for v in store.check(changed)["views"])["flip"]
+    assert store.check(changed, threshold=flip + 0.01, metric="flip")["status"] == "pass", "lower is better"
+    assert store.check(changed, threshold=flip - 0.01, metric="flip")["status"] == "fail"
+    with pytest.raises(AaaError, match="no default threshold"):
+        store.check(changed, metric="flip")
+    assert cli.main(["baseline", "check", "--run", changed, "--metric", "flip"]) == 2, "a usage error"
+    with pytest.raises(AaaError, match="metric must be one of"):
+        store.check(changed, metric="psnr")

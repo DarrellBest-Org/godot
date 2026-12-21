@@ -203,6 +203,19 @@ async def measure_ghost_trail(
     (off, taa, fxaa, smaa; default all); trail_px is how far behind the bar its last moving frame differs from the
     same pose once history settled. alpha makes the bar transparent (no motion vectors). Needs a renderer."""
     return await _call(lambda: platform().ghost_trail(speed, modes, alpha, out))
+async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
+    """POP at a mesh's automatic LOD switches: the camera dollies away from the model at the LOD threshold (pixels,
+    Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
+    the SSIM a switch loses against the same frames at full detail. Needs a renderer."""
+    return await _call(lambda: platform().lod_pop(model, threshold, out))
+
+
+@server.tool()
+async def measure_impostor_swap(model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
+    """POP where a model hands over to its impostor (visibility ranges): the camera dollies through the swap
+    distance and each frame pair is scored with SSIM; POP is the worst pair's drop below the median, swap_window
+    the frames where Godot swaps (fade "off") or crossfades (fade "self"). Needs a renderer."""
+    return await _call(lambda: platform().impostor_swap(model, impostor, fade, out))
 
 
 @server.tool()
@@ -212,6 +225,22 @@ async def make_stain_texture(
     """Draws a water stain from a leak (damp patch, darker nested tide lines, runs below it) as an RGBA PNG for a
     wall Decal, leak at the top; AaaDecalScatter places such decals. Default path: artifacts/decals/stain_<seed>.png."""
     return await _call(lambda: platform().stain(seed, out, (width, height), streaks))
+
+
+@server.tool()
+async def make_poster_texture(
+    lines: list[str],
+    style: str = "paper",
+    seed: int = 0,
+    out: str | None = None,
+    width: int = 512,
+    height: int = 724,
+    age: float = 0.5,
+) -> dict[str, Any]:
+    """Draws an old notice as an RGBA PNG for a wall Decal: lines[0] is the title, the rest the body. style "paper"
+    (title band, sun fading, creases, damp tide mark, a torn corner) or "sign" (enamelled steel, chips, rust runs);
+    age 0..1. Same seed, same picture. Default path: artifacts/decals/poster_<seed>.png."""
+    return await _call(lambda: platform().poster(lines, style, seed, out, (width, height), age))
 
 
 @server.tool()
@@ -316,18 +345,20 @@ async def playtest(
 @server.tool()
 async def baseline_check(
     run_id: str | None = None,
-    threshold: float = 0.97,
+    threshold: float | None = None,
+    metric: str = "ssim",
     quality: str = "medium",
     width: int = 1280,
     height: int = 720,
     scene: str | None = None,
 ) -> dict[str, Any]:
     """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
-    its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new. Look at the
-    side-by-sides with view_image before approving anything."""
+    its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new, judged on
+    metric (ssim, default threshold 0.97; dinov2, 0.99; flip or lpips, lower is better, threshold required). Look at
+    the side-by-sides with view_image before approving anything."""
     return await _call(
         lambda: platform().baseline_check(
-            run_id, threshold=threshold, quality=quality, resolution=(width, height), scene=scene
+            run_id, threshold=threshold, metric=metric, quality=quality, resolution=(width, height), scene=scene
         ),
         _project_lock,
     )

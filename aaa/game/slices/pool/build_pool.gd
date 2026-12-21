@@ -43,6 +43,7 @@ func _initialize() -> void:
 	_build_props()
 	_build_bunting()
 	_build_graffiti()
+	_build_posters()
 	_build_decals()
 	_build_ivy()
 	_build_lighting()
@@ -258,6 +259,37 @@ const GRAFFITI := [
 	["vexa", Vector3(-HALF_X, 1.15, 3.6), Vector3(1, 0, 0), Vector2(3.6, 1.8)],
 	["nomad", Vector3(7.0, 1.1, -HALF_Z), Vector3(0, 0, 1), Vector2(3.0, 1.5)],
 ]
+
+
+## Old notices left on the walls (textures from `aaa poster`): [name, centre on the wall face, wall normal into the
+## room, size (w, h) in metres, enamel (glossy) or paper (matte)]. Paper posters and enamel signs at eye height.
+const POSTERS := [
+	["gala", Vector3(10.4, 1.75, -HALF_Z), Vector3(0, 0, 1), Vector2(0.55, 0.78), false],
+	["lessons", Vector3(-3.4, 1.75, -HALF_Z), Vector3(0, 0, 1), Vector2(0.55, 0.78), false],
+	["no_diving", Vector3(HALF_X, 1.7, 0.5), Vector3(-1, 0, 0), Vector2(0.8, 0.5), true],
+	["rules", Vector3(HALF_X, 1.7, -2.0), Vector3(-1, 0, 0), Vector2(0.6, 0.8), true],
+]
+
+
+func _build_posters() -> void:
+	var group := _group("Posters")
+	for entry: Array in POSTERS:
+		var decal := Decal.new()
+		decal.name = "poster_%s" % entry[0]
+		decal.texture_albedo = load("res://decals/poster_%s.png" % entry[0])
+		# Paper and enamel cover the tiles: a flat normal hides the grout, and the surface has its own roughness.
+		decal.texture_normal = load("res://decals/flat_normal.png")
+		decal.texture_orm = load("res://decals/%s_orm.png" % ("enamel" if entry[4] else "paper"))
+		var normal: Vector3 = entry[2]
+		var along := Vector3.UP.cross(normal).normalized()
+		# A Decal projects down its local -Y: point +Y out of the wall. Thin, so props near the wall stay clean.
+		decal.transform = Transform3D(Basis(along, normal, along.cross(normal)), entry[1])
+		var extent: Vector2 = entry[3]
+		decal.size = Vector3(extent.x, 0.3, extent.y)
+		decal.normal_fade = 0.5
+		decal.upper_fade = 0.05
+		decal.lower_fade = 0.05
+		_add(group, decal)
 
 
 func _build_graffiti() -> void:

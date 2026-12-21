@@ -471,3 +471,161 @@ def stained_glass(seed: int, out: Path, size: tuple[int, int] = (512, 1024)) -> 
         "panes": len(points),
         "lead": round(float(lead.mean()), 4),
     }
+
+
+#: The fork's own Inter Bold (SIL OFL, thirdparty/fonts), so poster text is the same on every machine; system
+#: heavy fonts (find_font) are the fallback outside the fork.
+POSTER_FONT = Path(__file__).resolve().parents[3] / "thirdparty" / "fonts" / "Inter_Bold.woff2"
+#: Poster and sign colour schemes: (background, accent, ink).
+POSTER_SCHEMES = {
+    "paper": [
+        ((238, 230, 208), (28, 70, 140), (34, 32, 30)),
+        ((240, 232, 214), (176, 38, 36), (30, 30, 34)),
+        ((236, 228, 204), (22, 112, 118), (36, 34, 30)),
+    ],
+    "sign": [((236, 236, 228), (180, 30, 30), (24, 24, 26)), ((236, 236, 228), (26, 66, 140), (24, 24, 26))],
+}
+
+
+def poster(
+    lines: list[str], seed: int, out: Path, style: str = "paper", size: tuple[int, int] = (512, 724), age: float = 0.5
+) -> dict[str, Any]:
+    """An old poster or enamel sign as an RGBA PNG for a wall Decal: the first line is the title, the rest the body.
+
+    ``paper``: a printed poster, a title band and body text, then age: the sun bleaches it towards yellow, a fold
+    leaves creases, damp leaves a tide mark at the bottom, grime gathers at the edges and a corner is torn off
+    (alpha 0 there). ``sign``: enamelled steel, a border and text, then age: the enamel chips (dark steel ringed
+    by rust) and rust runs down from each chip. ``age`` 0..1 scales all of it. Same seed, same picture."""
+    width, height = size
+    if not (64 <= width <= 4096 and 64 <= height <= 4096):
+        raise AaaError("bad_request", "size must be within 64..4096 on each side.")
+    if style not in POSTER_SCHEMES:
+        raise AaaError("bad_request", f"style must be one of {sorted(POSTER_SCHEMES)}.")
+    if not 0.0 <= age <= 1.0:
+        raise AaaError("bad_request", "age must be within 0..1.")
+    if not lines or not lines[0].strip():
+        raise AaaError("bad_request", "Give at least a title line.")
+    font = POSTER_FONT if POSTER_FONT.is_file() else find_font()
+    rng = random.Random(seed)
+    noise_rng = np.random.default_rng(seed)
+    background, accent, ink = rng.choice(POSTER_SCHEMES[style])
+    image = Image.new("RGB", (width, height), background)
+    draw = ImageDraw.Draw(image)
+    margin = round(min(width, height) * 0.07)
+    if style == "paper":
+        band = round(height * 0.3)
+        draw.rectangle((0, 0, width, band), fill=accent)
+        _fit_text(draw, lines[0], font, (margin, margin, width - margin, band - margin), background)
+        for wave in range(3):  # a printed wave motif under the band
+            y0 = band + height * (0.05 + 0.03 * wave)
+            points = [(x, y0 + height * 0.01 * np.sin(x / width * 4 * np.pi)) for x in range(0, width + 8, 8)]
+            draw.line(points, fill=accent, width=max(2, height // 120))
+        body_top = round(band + height * 0.18)
+    else:
+        stripe = max(3, round(min(width, height) * 0.035))
+        margin = stripe * 4  # text clear of the border stripe
+        draw.rectangle((stripe, stripe, width - 1 - stripe, height - 1 - stripe), outline=accent, width=stripe)
+        title_h = round(height * (0.42 if len(lines) > 1 else 0.8))
+        _fit_text(draw, lines[0], font, (margin, margin, width - margin, margin + title_h), accent)
+        body_top = margin + title_h + round(height * 0.04)
+    body = [line for line in lines[1:] if line.strip()]
+    if body:
+        step = (height - margin - body_top) / len(body)
+        if step < 12:
+            raise AaaError("bad_request", f"{len(body)} body lines do not fit a {width}x{height} {style}: give fewer.")
+        boxes = [
+            (margin, round(body_top + i * step), width - margin, round(body_top + (i + 0.8) * step))
+            for i in range(len(body))
+        ]
+        common = min(_fit_size(draw, line, font, box) for line, box in zip(body, boxes, strict=True))
+        for line, box in zip(body, boxes, strict=True):  # one size for the whole body, as a printer would set it
+            _fit_text(draw, line, font, box, ink, common)
+    rgb = np.asarray(image, np.float32)
+    alpha = np.ones((height, width), np.float32)
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
+    if style == "paper":
+        # Sun bleaching: everything drifts towards old-paper yellow, unevenly.
+        fade = age * (0.35 + 0.25 * _fbm(noise_rng, (height, width), 3))
+        rgb = rgb * (1 - fade[..., None]) + np.array((226, 210, 168), np.float32) * fade[..., None]
+        # Fold creases: a thin light ridge with a dark side, across the middle and down the middle.
+        crease = np.exp(-(((ys - height * rng.uniform(0.46, 0.54)) / 1.5) ** 2))
+        crease += np.exp(-(((xs - width * rng.uniform(0.46, 0.54)) / 1.5) ** 2))
+        rgb = rgb * (1 - 0.25 * age * crease[..., None])
+        # Damp tide mark from the bottom: a darker wet zone with a brown line at its edge.
+        wet = (height - ys) / height + 0.08 * _fbm(noise_rng, (height, width), 5) - rng.uniform(0.12, 0.25) * age
+        line = np.exp(-((wet / 0.012) ** 2)) * age
+        rgb = rgb * (1 - 0.18 * age * (wet < 0)[..., None]) * (1 - 0.45 * line[..., None])
+        rgb += np.array((60, 36, 10), np.float32) * (0.3 * line)[..., None]
+        # A torn corner: a jagged diagonal cut off one corner.
+        corner = rng.choice([(0, 0), (1, 0), (0, 1), (1, 1)])
+        u = xs / width if corner[0] == 0 else 1 - xs / width
+        v = ys / height if corner[1] == 0 else 1 - ys / height
+        # Never deeper than the margin, so the tear stays clear of the text box (u + v there >= the margin's share).
+        depth = min(0.12 + 0.12 * age, 0.9 * (margin / width + margin / height))
+        tear = (u + v) - depth - 0.03 * _fbm(noise_rng, (height, width), 24, 2)
+        alpha = np.clip(tear * 80, 0.0, 1.0) if age > 0 else alpha
+    else:
+        # Enamel chips: where noise peaks, nearer the edges first; steel shows dark, rimmed with rust.
+        edge = 1 - _edge_fade(height, width, 0.12)
+        chip_field = _fbm(noise_rng, (height, width), 14) + 0.6 * edge - (1.45 - 0.9 * age)
+        chip = np.clip(chip_field * 12, 0.0, 1.0)
+        rim = np.clip(chip_field * 12 + 1.5, 0.0, 1.0) - chip
+        rust = np.array((104, 52, 22), np.float32)
+        rgb = rgb * (1 - chip[..., None]) + np.array((44, 40, 38), np.float32) * chip[..., None]
+        rgb = rgb * (1 - 0.8 * rim[..., None]) + rust * (0.8 * rim)[..., None]
+        # Rust runs: the chips' rust smeared downwards.
+        runs = Image.fromarray((np.clip(chip + rim, 0, 1) * 255).astype(np.uint8))
+        runs = runs.filter(ImageFilter.BoxBlur(1)).resize((width, height // 8)).resize((width, height))
+        run = np.asarray(runs, np.float32) / 255 * age * 0.5
+        shifted = np.roll(run, height // 16, axis=0)
+        shifted[: height // 16] = 0
+        rgb = rgb * (1 - shifted[..., None] * 0.6) + rust * (shifted * 0.6)[..., None]
+        # Rounded corners.
+        radius = min(width, height) * 0.06
+        cx = np.clip(xs, radius, width - 1 - radius)
+        cy = np.clip(ys, radius, height - 1 - radius)
+        alpha = np.clip(radius - np.hypot(xs - cx, ys - cy) + 0.5, 0.0, 1.0)
+    # Grime gathers at the edges.
+    grime = (1 - _edge_fade(height, width, 0.1)) * age * (0.5 + 0.5 * _fbm(noise_rng, (height, width), 8))
+    rgb *= (1 - 0.35 * grime)[..., None]
+    picture = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    picture.save(out)
+    return {
+        "ok": True,
+        "path": str(out),
+        "seed": seed,
+        "style": style,
+        "size": [width, height],
+        "lines": lines,
+        "font": font.name,
+        "coverage": round(float(alpha.mean()), 4),
+    }
+
+
+def _fit_size(draw: ImageDraw.ImageDraw, text: str, font_path: Path, box: tuple[int, int, int, int]) -> int:
+    """The largest font size at which ``text`` fits in ``box``."""
+    left, top, right, bottom = box
+    size = max(8, bottom - top)
+    while size > 8:
+        x0, y0, x1, y1 = draw.textbbox((0, 0), text, font=ImageFont.truetype(str(font_path), size))
+        if x1 - x0 <= right - left and y1 - y0 <= bottom - top:
+            break
+        size = int(size * 0.92)
+    return size
+
+
+def _fit_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font_path: Path,
+    box: tuple[int, int, int, int],
+    fill: tuple[int, ...],
+    size: int | None = None,
+) -> None:
+    """Draws ``text`` centred in ``box`` at ``size``, or the largest size that fits."""
+    left, top, right, bottom = box
+    size = size or _fit_size(draw, text, font_path, box)
+    font = ImageFont.truetype(str(font_path), size)
+    x0, y0, x1, y1 = draw.textbbox((0, 0), text, font=font)
+    draw.text(((left + right - (x1 - x0)) / 2 - x0, (top + bottom - (y1 - y0)) / 2 - y0), text, font=font, fill=fill)

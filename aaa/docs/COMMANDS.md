@@ -26,7 +26,10 @@ review), 2 usage error or missing tool.
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
+| `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
+| `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
+| `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
@@ -36,7 +39,7 @@ review), 2 usage error or missing tool.
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
-| `aaa baseline check [--run ID] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes |
+| `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP and LPIPS highest, threshold required) |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
 | `aaa baseline list` | The approved frames and where they came from |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
@@ -74,7 +77,9 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
-| `make_leaf_texture`, `make_stain_texture`, `make_crack_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
+| `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
+| `make_leaf_texture`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -177,7 +182,7 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 
 ## Comparison modes
 
-- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports `flip` per view; the verdict is still SSIM.
+- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports every score per view; its verdict is on `--metric` (SSIM by default).
   `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
   `review`: the camera probably differs, so the score is not a verdict.
 - **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
@@ -387,6 +392,16 @@ albedo: heavy-font letters tilted and sheared off the baseline, an outline, a fi
 drips, and patchy ageing (`--age`). A seed gives the same image on any machine with the same font
 (`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold, Arial Bold). The pool's six tags
 are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.
+
+`aaa poster "SWIMMING GALA" "SATURDAY 14 JUNE" --seed 5` (MCP `make_poster_texture`) draws an old notice into an
+RGBA PNG: the first line is the title, the rest the body, set in the fork's own Inter Bold
+(`thirdparty/fonts`, SIL OFL; outside the fork it falls back to `find_font`, so the picture then depends on the machine's font). `--style paper` prints a title band, a wave motif and
+the body at one size, then ages it: sun fading towards yellow, fold creases, a damp tide mark at the bottom, edge
+grime and a torn corner (alpha 0). `--style sign` is enamelled steel with a border: chips (dark steel rimmed with
+rust) and rust runs below them, rounded corners. `--age` 0..1 scales the ageing; same seed, same picture. The
+pool's four notices (`poster_*.png`) are placed by `build_pool.gd`'s POSTERS table, each with
+`decals/flat_normal.png` and a matte `paper_orm.png` or glossy `enamel_orm.png`, so the decal hides the tile grout
+and has its own roughness (albedo alone left the grout and the tile's gloss showing through).
 
 `aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: seeded
 Voronoi panes mirrored left to right, warm panes round a rose, lead lines and a border. Alpha is opacity (lead 255,

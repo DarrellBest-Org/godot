@@ -18,7 +18,6 @@ from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
-from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -36,6 +35,34 @@ GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it 
 # light stripe the trail crosses can match by chance).
 GHOST_PERIOD = 6
 GHOST_LEVEL = 0.02
+
+
+def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
+    """Luminance SSIM of each frame against the next (float32: a third of the work of RGB SSIM, and flicker shows
+    in brightness), and the last frame's luminance."""
+    from skimage.metrics import structural_similarity
+
+    previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+    pairs: list[float] = []
+    for path in paths[1:]:
+        current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
+        pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+        previous = current
+    return pairs, previous
+
+
+def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
+    """Luminance SSIM of each frame against the next (float32: a third of the work of RGB SSIM, and flicker shows
+    in brightness), and the last frame's luminance."""
+    from skimage.metrics import structural_similarity
+
+    previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+    pairs: list[float] = []
+    for path in paths[1:]:
+        current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
+        pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+        previous = current
+    return pairs, previous
 
 
 def check_stability_args(frames: int, dolly: float) -> None:
@@ -280,6 +307,117 @@ class Platform:
                 "moving": run["moving"],
                 "settled": run["settled"],
             }
+    def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
+        """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
+        the camera dollying through it (impostor_check.gd swap); POP is the worst frame pair's SSIM drop below the
+        median pair, as in ``stability``; ``swap_window`` is the frames where Godot swaps or crossfades. ``fade``
+        "off" swaps in one frame; "self" dither-fades the impostor over the margin while the model pops;
+        "dependencies" crossfades both (Godot's VISIBILITY_RANGE_FADE_* modes)."""
+        if fade not in ("off", "self", "dependencies"):
+            raise AaaError("bad_request", "fade must be off, self or dependencies.")
+        folder = (
+            self._path(out, write=True)
+            if out
+            else self.settings.artifacts / "impostor_swap" / f"{Path(model).stem}_{fade}"
+        )
+        lines = self.build(
+            "res://addons/aaa_render/impostor_check.gd", ["swap", model, impostor, str(folder), fade], rendered=True
+        )["lines"]
+        marker = "BUILD IMPOSTORSWAP "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("swap_failed", "impostor_check.gd printed no result.", tail=lines[-20:])
+        run = json.loads(found[len(marker) :])
+        paths = [Path(p) for p in run["frames"]]
+        pairs, _ = pair_ssim(paths)
+        median = float(np.median(pairs))
+        worst = int(np.argmin(pairs))
+        # Godot swaps a hard (fade off) range at distance + margin moving out (the margin is hysteresis), and
+        # crossfades over distance - margin .. distance + margin: the frames that window covers.
+        reach = run["camera_distance"]
+        window = [
+            next((i for i, d in enumerate(reach) if d >= run["swap_distance"] + edge * run["margin"]), None)
+            for edge in ((1,) if fade == "off" else (-1, 1))
+        ]
+        worst_compare = image_compare.compare(paths[worst], paths[worst + 1], folder / "worst_pair")
+        report = {
+            "ok": True,
+            "fade": fade,
+            "pop": round(max(0.0, median - pairs[worst]), 5),
+            "median_pair_ssim": round(median, 5),
+            "worst_pair": [worst, worst + 1],
+            "worst_pair_ssim": round(pairs[worst], 5),
+            "swap_window": window,
+            "swap_distance": round(run["swap_distance"], 3),
+            "margin": round(run["margin"], 3),
+            "pair_ssim": [round(value, 5) for value in pairs],
+            "worst_side_by_side": worst_compare["side_by_side"],
+            "folder": str(folder),
+        }
+        (folder / "swap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def lod_pop(self, model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
+        """POP at a mesh's automatic LOD switches (G1): the model alone, the camera dollying away from it (1.8 to
+        24 radii, geometric steps), twice: at the viewport LOD threshold (pixels of error, Godot's default 1) and
+        with LODs off (threshold 0). The triangles drawn each frame mark the switches exactly. ``pop`` is the worst
+        frame pair's SSIM drop below the median, as in ``stability``; ``switches`` give each switch's pair SSIM
+        against the same pair at full detail, so the drop the swap itself adds is ``switch_drop``."""
+        if not math.isfinite(threshold) or threshold <= 0:
+            raise AaaError("bad_request", "threshold must be above 0 pixels (0 turns LODs off; that is the baseline).")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "lod_pop" / Path(model).stem
+        lines = self.build("res://addons/aaa_render/lod_pop.gd", [model, str(folder), str(threshold)], rendered=True)[
+            "lines"
+        ]
+        marker = "BUILD LODPOP "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("lod_pop_failed", "lod_pop.gd printed no result.", tail=lines[-20:])
+        lod, full = json.loads(found[len(marker) :])["runs"]  # the threshold's run, then LODs off
+        if full["threshold"] != 0:
+            raise AaaError("lod_pop_failed", "lod_pop.gd's second run is not the LODs-off one.", runs=len(lod))
+        scored: dict[str, dict[str, Any]] = {}
+        for name, run in (("lod", lod), ("full_detail", full)):
+            pairs, _ = pair_ssim([Path(p) for p in run["frames"]])
+            median = float(np.median(pairs))
+            scored[name] = {"pairs": pairs, "median": median, "worst": int(np.argmin(pairs))}
+        triangles = lod["triangles"]
+        switches = [
+            {
+                "pair": [i, i + 1],
+                "distance_radii": round(lod["distance_radii"][i + 1], 2),
+                "triangles": [triangles[i], triangles[i + 1]],
+                "pair_ssim": round(scored["lod"]["pairs"][i], 5),
+                "full_detail_pair_ssim": round(scored["full_detail"]["pairs"][i], 5),
+                "switch_drop": round(max(0.0, scored["full_detail"]["pairs"][i] - scored["lod"]["pairs"][i]), 5),
+            }
+            for i in range(len(triangles) - 1)
+            if triangles[i] != triangles[i + 1]
+        ]
+        lod_scored, full_scored = scored["lod"], scored["full_detail"]
+        worst = lod_scored["worst"]
+        frames = [Path(p) for p in lod["frames"]]
+        report = {
+            "ok": True,
+            "model": model,
+            "threshold": threshold,
+            "pop": round(max(0.0, lod_scored["median"] - lod_scored["pairs"][worst]), 5),
+            "full_detail_pop": round(max(0.0, full_scored["median"] - min(full_scored["pairs"])), 5),
+            "worst_pair": [worst, worst + 1],
+            "switches": switches,
+            "worst_switch_drop": max((s["switch_drop"] for s in switches), default=0.0),
+            "triangles": {
+                "first": triangles[0],
+                "last": triangles[-1],
+                "full_detail_first": full["triangles"][0],
+                "full_detail_last": full["triangles"][-1],
+            },
+            "worst_side_by_side": image_compare.compare(frames[worst], frames[worst + 1], folder / "worst_pair")[
+                "side_by_side"
+            ],
+            "folder": str(folder),
+        }
+        (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
     def stained_glass(
@@ -296,6 +434,19 @@ class Platform:
         """A water stain from a leak as an RGBA decal texture (see decals.stain)."""
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"stain_{seed}.png"
         return decals.stain(seed, destination, size=size, streaks=streaks)
+
+    def poster(
+        self,
+        lines: list[str],
+        style: str = "paper",
+        seed: int = 0,
+        out: str | None = None,
+        size: tuple[int, int] = (512, 724),
+        age: float = 0.5,
+    ) -> dict[str, Any]:
+        """An aged paper poster or enamel sign as an RGBA decal texture (see decals.poster)."""
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"poster_{seed}.png"
+        return decals.poster(lines, seed, destination, style=style, size=size, age=age)
 
     def crack(self, seed: int = 0, out: str | None = None, size: int = 512, branches: int = 3) -> dict[str, Any]:
         """A plaster or concrete crack as an RGBA decal texture (see decals.crack)."""
@@ -370,7 +521,8 @@ class Platform:
         self,
         run_id: str | None = None,
         *,
-        threshold: float = BASELINE_THRESHOLD,
+        threshold: float | None = None,
+        metric: str = "ssim",
         quality: str = "medium",
         resolution: tuple[int, int] = DEFAULT_RESOLUTION,
         scene: str | None = None,
@@ -379,7 +531,7 @@ class Platform:
         if run_id is None:
             report = self.playtest(shots=True, route=None, quality=quality, resolution=resolution, scene=scene)
             run_id = str(report["run"]["run_id"])
-        return self.baselines.check(run_id, threshold)
+        return self.baselines.check(run_id, threshold, metric)
 
     def baseline_approve(self, run_id: str, views: list[str] | None = None, note: str = "") -> dict[str, Any]:
         return self.baselines.approve(run_id, views, note)

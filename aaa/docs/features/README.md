@@ -132,7 +132,7 @@ is part of the first feature that needs it.
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 55 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
-| R11 | [Decals](R11-decals.md) | 61 | Add-on |
+| R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 20 | Engine C++ |
 | R13 | [Water](R13-water.md) | 15 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
@@ -154,7 +154,7 @@ is part of the first feature that needs it.
 | P1 | [Anti-aliasing](P1-anti-aliasing.md) | 57 | Engine C++ |
 | P2 | [Upscaling and frame generation](P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](P3-tonemapping-and-grading.md) | 60 | Add-on |
-| P4 | [Auto exposure](P4-auto-exposure.md) | 58 | Add-on |
+| P4 | [Auto exposure](P4-auto-exposure.md) | 61 | Add-on |
 | P5 | [Depth of field](P5-depth-of-field.md) | 50 | Add-on first |
 | P6 | [Motion blur](P6-motion-blur.md) | 25 | Add-on |
 | P7 | [Lens effects](P7-lens-effects.md) | 43 | Add-on |
@@ -169,8 +169,8 @@ is part of the first feature that needs it.
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 52 | Add-on and import settings |
-| G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 44 | Add-on |
+| G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
+| G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 47 | Add-on |
 | G3 | [Virtual geometry](G3-virtual-geometry.md) | 0 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 0 | Engine C++ |
@@ -203,7 +203,7 @@ is part of the first feature that needs it.
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 69 | Tools |
+| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 71 | Tools |
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |
 | T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 50 | Tools |

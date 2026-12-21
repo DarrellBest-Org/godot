@@ -152,6 +152,13 @@
 [ext_resource type="Texture2D" path="res://decals/graffiti_rust.png" id="147_mxpda"]
 [ext_resource type="Texture2D" path="res://decals/graffiti_vexa.png" id="148_3bmq2"]
 [ext_resource type="Texture2D" path="res://decals/graffiti_nomad.png" id="149_xaftn"]
+[ext_resource type="Texture2D" path="res://decals/poster_gala.png" id="poster_gala"]
+[ext_resource type="Texture2D" path="res://decals/poster_lessons.png" id="poster_lessons"]
+[ext_resource type="Texture2D" path="res://decals/poster_no_diving.png" id="poster_no_diving"]
+[ext_resource type="Texture2D" path="res://decals/poster_rules.png" id="poster_rules"]
+[ext_resource type="Texture2D" path="res://decals/flat_normal.png" id="flat_normal"]
+[ext_resource type="Texture2D" path="res://decals/paper_orm.png" id="paper_orm"]
+[ext_resource type="Texture2D" path="res://decals/enamel_orm.png" id="enamel_orm"]
 [ext_resource type="Script" path="res://addons/aaa_dressing/ivy.gd" id="150_gpogp"]
 [ext_resource type="Texture2D" path="res://foliage/ivy_leaf.png" id="151_dfmxe"]
 [ext_resource type="Texture2D" path="res://assets/polyhaven/je_gray_02/je_gray_02_4k.hdr" id="152_djeek"]
@@ -4567,6 +4574,48 @@ transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 7, 1.1, -6)
 size = Vector3(3, 0.5, 1.5)
 texture_albedo = ExtResource("149_xaftn")
 albedo_mix = 0.92
+normal_fade = 0.5
+upper_fade = 0.05
+lower_fade = 0.05
+
+[node name="Posters" type="Node3D" parent="." unique_id=522108777]
+
+[node name="poster_gala" type="Decal" parent="Posters" unique_id=1620697008]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 10.4, 1.75, -6)
+size = Vector3(0.55, 0.3, 0.78)
+texture_albedo = ExtResource("poster_gala")
+texture_normal = ExtResource("flat_normal")
+texture_orm = ExtResource("paper_orm")
+normal_fade = 0.5
+upper_fade = 0.05
+lower_fade = 0.05
+
+[node name="poster_lessons" type="Decal" parent="Posters" unique_id=362113545]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, -3.4, 1.75, -6)
+size = Vector3(0.55, 0.3, 0.78)
+texture_albedo = ExtResource("poster_lessons")
+texture_normal = ExtResource("flat_normal")
+texture_orm = ExtResource("paper_orm")
+normal_fade = 0.5
+upper_fade = 0.05
+lower_fade = 0.05
+
+[node name="poster_no_diving" type="Decal" parent="Posters" unique_id=613946779]
+transform = Transform3D(0, -1, 0, 0, 0, -1, 1, 0, 0, 12, 1.7, 0.5)
+size = Vector3(0.8, 0.3, 0.5)
+texture_albedo = ExtResource("poster_no_diving")
+texture_normal = ExtResource("flat_normal")
+texture_orm = ExtResource("enamel_orm")
+normal_fade = 0.5
+upper_fade = 0.05
+lower_fade = 0.05
+
+[node name="poster_rules" type="Decal" parent="Posters" unique_id=316156525]
+transform = Transform3D(0, -1, 0, 0, 0, -1, 1, 0, 0, 12, 1.7, -2)
+size = Vector3(0.6, 0.3, 0.8)
+texture_albedo = ExtResource("poster_rules")
+texture_normal = ExtResource("flat_normal")
+texture_orm = ExtResource("enamel_orm")
 normal_fade = 0.5
 upper_fade = 0.05
 lower_fade = 0.05
