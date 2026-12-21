@@ -239,9 +239,10 @@ class Platform:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
         the camera dollying through it (impostor_check.gd swap); POP is the worst frame pair's SSIM drop below the
         median pair, as in ``stability``; ``swap_window`` is the frames where Godot swaps or crossfades. ``fade``
-        "off" swaps in one frame, "self" crossfades (dithered) over the visibility margin."""
-        if fade not in ("off", "self"):
-            raise AaaError("bad_request", "fade must be off or self.")
+        "off" swaps in one frame; "self" dither-fades the impostor over the margin while the model pops;
+        "dependencies" crossfades both (Godot's VISIBILITY_RANGE_FADE_* modes)."""
+        if fade not in ("off", "self", "dependencies"):
+            raise AaaError("bad_request", "fade must be off, self or dependencies.")
         folder = (
             self._path(out, write=True)
             if out
@@ -264,7 +265,7 @@ class Platform:
         reach = run["camera_distance"]
         window = [
             next((i for i, d in enumerate(reach) if d >= run["swap_distance"] + edge * run["margin"]), None)
-            for edge in ((1, 1) if fade == "off" else (-1, 1))
+            for edge in ((1,) if fade == "off" else (-1, 1))
         ]
         worst_compare = image_compare.compare(paths[worst], paths[worst + 1], folder / "worst_pair")
         report = {

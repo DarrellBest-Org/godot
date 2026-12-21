@@ -154,7 +154,12 @@ def build_parser() -> argparse.ArgumentParser:
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
     swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
-    swap.add_argument("--fade", choices=["off", "self"], default="off", help="hard swap or dithered crossfade")
+    swap.add_argument(
+        "--fade",
+        choices=["off", "self", "dependencies"],
+        default="off",
+        help="Godot's fade mode: hard swap, impostor fades, or both crossfade",
+    )
     swap.add_argument("--out", help="folder for the frames (default: artifacts/impostor_swap/<model>_<fade>)")
 
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
