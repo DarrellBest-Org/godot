@@ -38,6 +38,117 @@ def test_identical_images_match_perfectly(tmp_path: Path) -> None:
     assert Path(report["heatmap"]).is_file() and Path(report["side_by_side"]).is_file()
 
 
+def test_flip_scores_what_a_viewer_sees(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    # NVIDIA FLIP: 0 for the same picture, near 0 for a change below what the eye sees (1/255 dither), and a large
+    # score for the change baselines exist to catch (the whole frame one stop darker). Its map is written too.
+    before = _scene()
+    noise = np.random.default_rng(1).integers(-1, 2, before.shape)
+    dither = np.clip(before.astype(int) + noise, 0, 255).astype(np.uint8)
+    linear = (before / 255.0) ** 2.2
+    stop_darker = ((linear / 2.0) ** (1 / 2.2) * 255.0 + 0.5).astype(np.uint8)
+    a = _save(before, tmp_path / "a.png")
+    same = compare.compare(a, a, tmp_path / "same")
+    unseen = compare.compare(a, _save(dither, tmp_path / "d.png"), tmp_path / "dither")
+    darker = compare.compare(a, _save(stop_darker, tmp_path / "s.png"), tmp_path / "stop")
+    # FLIP's native code writes nothing to stdout (the CLI's JSON goes there), checked at the file descriptor.
+    assert capfd.readouterr().out == ""
+    print("FLIP same, dither, one stop darker:", same["flip"], unseen["flip"], darker["flip"], darker["flip_p99"])
+    # The scale COMMANDS.md quotes.
+    assert same["flip"] == 0.0 and darker["flip_ppd"] == pytest.approx(67.02)
+    assert unseen["flip"] == pytest.approx(0.014, abs=0.004)
+    assert darker["flip"] == pytest.approx(0.63, abs=0.03) and darker["flip_p99"] >= darker["flip"]
+    assert Path(darker["flip_heatmap"]).is_file()
+
+
+def test_lpips_ranks_lost_detail_above_an_unseen_change(tmp_path: Path) -> None:
+    # LPIPS (the `perceptual` extra): 0 for the same picture, near 0 for a 1/255 dither, clearly more for the same
+    # picture blurred (detail lost: what texture streaming or a low LOD does).
+    pytest.importorskip("lpips")
+    from PIL import ImageFilter
+
+    before = _scene(size=(256, 192))
+    noise = np.random.default_rng(1).integers(-1, 2, before.shape)
+    dither = np.clip(before.astype(int) + noise, 0, 255).astype(np.uint8)
+    blurred = np.asarray(Image.fromarray(before).filter(ImageFilter.GaussianBlur(2)))
+    a = _save(before, tmp_path / "a.png")
+    same = compare.compare(a, a, tmp_path / "same")["lpips"]
+    unseen = compare.compare(a, _save(dither, tmp_path / "d.png"), tmp_path / "dither")["lpips"]
+    soft = compare.compare(a, _save(blurred, tmp_path / "b.png"), tmp_path / "blur")["lpips"]
+    print("LPIPS same, dither, blur:", same, unseen, soft)
+    assert same == pytest.approx(0.0, abs=1e-4)
+    assert unseen < 0.02 and soft > 5 * unseen and soft > 0.05
+
+
+POOL_BASELINES = Path(__file__).parents[1] / "game" / "baselines" / "slices__pool__pool"
+
+
+def test_dinov2_ranks_a_missing_object_below_an_exposure_change_where_ssim_does_the_opposite(tmp_path: Path) -> None:
+    # DINOv2 (the `perceptual` extra) scores content: on a real pool view, one stop darker keeps it near 1 while
+    # SSIM falls far, and a grey box over 1/16 of the frame (an object gone) costs it more, while SSIM barely moves.
+    pytest.importorskip("timm")
+    profile = POOL_BASELINES / "forward-plus-on-nvidia-geforce-rtx-3080-medium-1280x720"
+    view = profile / "view_2_sunlight.png"
+    if not view.is_file():
+        pytest.skip(f"no approved pool baseline at {view}")
+    before = np.asarray(Image.open(view).convert("RGB"))
+    darker = (before.astype(np.float64) * 0.5).round().astype(np.uint8)
+    boxed = before.copy()
+    height, width = boxed.shape[:2]
+    boxed[height // 3 : height // 3 + height // 4, width // 3 : width // 3 + width // 4] = 128
+    other = profile / "view_5_reflections.png"  # same profile, so the same 1280x720 size
+    a = _save(before, tmp_path / "a.png")
+    runs = {
+        name: compare.compare(a, _save(image, tmp_path / f"{name}.png"), tmp_path / name)
+        for name, image in (("same", before), ("darker", darker), ("boxed", boxed))
+    }
+    runs["other view"] = compare.compare(a, other, tmp_path / "other", align=False)
+    for name, run in runs.items():
+        print("DINOV2", name, run["dinov2"], "SSIM", run["ssim"])
+    assert runs["same"]["dinov2"] == pytest.approx(1.0, abs=1e-4)
+    assert runs["darker"]["dinov2"] > runs["boxed"]["dinov2"] > runs["other view"]["dinov2"]
+    assert runs["darker"]["ssim"] < runs["boxed"]["ssim"], "SSIM ranks them the other way round"
+
+
+def test_dinov2_is_none_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_timm(name: str, *args: object, **kwargs: object) -> object:
+        if name in ("timm", "torch"):
+            raise ImportError(name, name=name)
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", no_timm)
+    picture = _scene().astype(np.float64) / 255.0
+    assert compare.dinov2_similarity(picture, picture) is None
+
+
+def test_lpips_is_skipped_for_a_masked_compare(tmp_path: Path) -> None:
+    # LPIPS scores the whole frame, so a masked compare reports None rather than a number for other pixels.
+    picture = _save(_scene(), tmp_path / "a.png")
+    mask = np.zeros(_scene().shape[:2], dtype=np.uint8)
+    mask[10:40, 10:40] = 255
+    Image.fromarray(mask).save(tmp_path / "mask.png")
+    masked = compare.compare(picture, picture, tmp_path / "out", mask=tmp_path / "mask.png")
+    assert masked["lpips"] is None and masked["dinov2"] is None
+
+
+def test_lpips_is_none_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_torch(name: str, *args: object, **kwargs: object) -> object:
+        if name in ("lpips", "torch"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", no_torch)
+    picture = _scene().astype(np.float64) / 255.0
+    assert compare.lpips_distance(picture, picture) is None
+
+
 def test_a_changed_region_fails_and_is_named_as_the_worst_tile(tmp_path: Path) -> None:
     before = _scene()
     after = before.copy()
@@ -63,6 +174,7 @@ def test_mask_ignores_the_excluded_area(tmp_path: Path) -> None:
         mask=_save(mask, tmp_path / "m.png"),
     )
     assert report["mean_abs_error"] < 0.01
+    assert report["flip"] < 0.01, "the masked-out change is not in the FLIP score either"
 
 
 def test_alignment_recovers_a_small_camera_shift(tmp_path: Path) -> None:

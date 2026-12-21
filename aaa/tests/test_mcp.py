@@ -46,6 +46,7 @@ EXPECTED = {
     "run_capture_at",
     "run_events",
     "run_report",
+    "measure_stability",
     "seam_test",
     "survey",
     "run_fit_camera",

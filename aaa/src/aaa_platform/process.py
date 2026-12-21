@@ -55,7 +55,7 @@ def run(
 
     With ``ready_marker``, the output must contain that text within ``ready_timeout`` seconds, or the run is
     stopped early with ``not_ready``: a game whose test harness failed to load would otherwise idle until the
-    full timeout. ``offscreen`` keeps the child's windows off the desktop (``keep_off_screen``). With
+    full timeout. ``offscreen`` keeps the child's windows hidden (``start_hidden``, ``keep_hidden``). With
     ``quiet_timeout``, a run that prints nothing for that long is stopped with ``stalled`` (a hung program).
     """
     started = time.monotonic()
@@ -68,7 +68,7 @@ def run(
         errors="replace",
         env={**os.environ, **(env or {})},
         **own_group(),
-        **(start_minimized() if offscreen else {}),
+        **(start_hidden() if offscreen else {}),
         encoding="utf-8",
     )
     lines: list[str] = []
@@ -88,7 +88,7 @@ def run(
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
     if offscreen:
-        keep_off_screen(process)
+        keep_hidden(process)
     failure: AaaError | None = None
     while process.poll() is None:
         elapsed = time.monotonic() - started
@@ -197,32 +197,33 @@ def _group_alive(pgid: int) -> bool:
     return False
 
 
-def start_minimized() -> dict[str, Any]:
-    """Windows only: Popen arguments that make the child's first window open minimized and without taking
-    focus (STARTUPINFO's show command, which Windows applies to a program's first ShowWindow). Pair it with
-    ``keep_off_screen``, which restores the window off the desktop once the program can take the move."""
+def start_hidden() -> dict[str, Any]:
+    """Windows only: Popen arguments that make the child's first window open hidden (STARTUPINFO's show
+    command, which Windows applies to a program's first ShowWindow). Hidden, not minimized: a minimized window
+    still gets a taskbar button, which pops the taskbar up over a full-screen game.
+    Godot still draws into a hidden window (it skips drawing only while minimized), and captures read the
+    viewport. ``keep_hidden`` stays as the fallback for a window the program shows itself."""
     if not WINDOWS:
         return {}
     startup = subprocess.STARTUPINFO()  # type: ignore[attr-defined, unused-ignore]
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined, unused-ignore]
-    startup.wShowWindow = 7  # SW_SHOWMINNOACTIVE
+    startup.wShowWindow = 0  # SW_HIDE
     return {"startupinfo": startup}
 
 
-def keep_off_screen(process: subprocess.Popen[str]) -> threading.Thread | None:
-    """Windows only: while ``process`` runs, keeps each visible top-level window it owns to the left of the
-    whole virtual desktop, so a rendered test run does not cover the screen of someone using the machine.
+def keep_hidden(process: subprocess.Popen[str]) -> threading.Thread | None:
+    """Windows only: while ``process`` runs, hides each top-level window it shows, so a rendered test run
+    neither covers the screen nor puts a button on the taskbar (which pops the taskbar up over a full-screen
+    game) of someone using the machine.
 
-    Godot's own ``--position`` cannot do this: it clamps a new window's corner onto a screen
-    (``DisplayServerWindows::_create_window``), and ``SetWindowPlacement`` pulls a fully off-screen position
-    back on too. And a move only lands once the program reads its messages, which Godot does not do while it
-    loads (seconds). So the program starts minimized (``start_minimized``), and a minimized window is restored
-    without activating, by ``SetWindowPlacement``, to a rectangle whose only column on a monitor is the
-    invisible resize border. That call waits until the program reads its messages (this thread blocks while
-    the program loads; it is a daemon thread and ends with the program). A shown window that is not fully left
-    of the desktop is then moved there by a queued (async) ``SetWindowPos``. Windows are matched by process id,
-    so no other program's window is ever touched. Godot draws once the window is restored (it skips drawing
-    only while minimized); captures read the viewport, not the screen.
+    The program starts hidden (``start_hidden``); this is the fallback for a window the program shows itself,
+    as the editor does (bakes). A shown window is hidden by a queued ``ShowWindowAsync``, which lands once the
+    program reads its messages. A minimized one is restored hidden, by ``SetWindowPlacement``, to a
+    rectangle whose only column on a monitor is the invisible resize border (fully off, Windows would pull it
+    back on), so Godot draws again. That call waits until the
+    program reads its messages (this thread blocks while the program loads; it is a daemon thread and ends with
+    the program). Windows are matched by process id, so no other program's window is ever touched. Godot draws
+    into a hidden window (it skips drawing only while minimized); captures read the viewport, not the screen.
     """
     if not WINDOWS:
         return None
@@ -245,22 +246,12 @@ def keep_off_screen(process: subprocess.Popen[str]) -> threading.Thread | None:
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.IsIconic.argtypes = [wintypes.HWND]
-    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.GetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(Placement)]
     user32.SetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(Placement)]
-    user32.SetWindowPos.argtypes = [
-        wintypes.HWND,
-        wintypes.HWND,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        wintypes.UINT,
-    ]
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
-    move_flags = 0x0001 | 0x0004 | 0x0010 | 0x4000  # SWP_NOSIZE, NOZORDER, NOACTIVATE, ASYNCWINDOWPOS
-    sw_shownoactivate = 4
+    sw_hide = 0
     sm_xvirtualscreen, sm_yvirtualscreen = 76, 77
     spi_getworkarea = 0x0030
     queued: dict[int, float] = {}  # window -> when its requests were queued, so they are not queued again
@@ -290,15 +281,13 @@ def keep_off_screen(process: subprocess.Popen[str]) -> threading.Thread | None:
                 # Restored with one pixel column on the leftmost monitor: fully off, Windows would pull it on.
                 left, top = desktop_left - width + 1 - work.left, desktop_top - work.top
                 normal.left, normal.right, normal.top, normal.bottom = left, left + width, top, top + height
-                placement.showCmd, placement.flags = sw_shownoactivate, 0
+                placement.showCmd, placement.flags = sw_hide, 0  # not minimized, so Godot draws; no taskbar button
                 user32.SetWindowPlacement(hwnd, ctypes.byref(placement))  # waits until the program takes it
                 return True
-            rect = wintypes.RECT()
-            user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            target = desktop_left - (rect.right - rect.left) - 64  # fully left of the leftmost monitor
-            if rect.left != target:
-                user32.SetWindowPos(hwnd, None, target, desktop_top, 0, 0, move_flags)
-                queued[hwnd] = time.monotonic()
+            # Hidden, not moved: a shown window, even off every monitor, has a taskbar button, which pops the
+            # taskbar up over a full-screen game. The editor shows its own window, whatever the start-up says.
+            user32.ShowWindowAsync(hwnd, sw_hide)
+            queued[hwnd] = time.monotonic()
             return True
 
         user32.EnumWindows(enum_proc(visit), 0)
