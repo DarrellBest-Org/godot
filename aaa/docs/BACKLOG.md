@@ -114,7 +114,7 @@ Next (in order)
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
    MEDIUM first. Bug fixed by #11 (2026-12-20: the bake waits for the editor's scene restore). Branch
-   `claude/bake-saves-its-scene` (needs review) [claimed: claude (walkingcorpses), 2026-12-20] adds its
+   `claude/bake-saves-its-scene` (needs review) (see `BOARD.md`) adds its
    regression test and a check that the saved scene uses the new lightmap.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
