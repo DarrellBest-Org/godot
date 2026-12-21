@@ -30,7 +30,7 @@ review), 2 usage error or missing tool.
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
-| `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
+| `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. Use a view, not a game camera a player rig moves Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
@@ -175,7 +175,7 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 
 ## Comparison modes
 
-- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, worst 5 tiles, heat map, side by side.
+- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports `flip` per view; the verdict is still SSIM.
   `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
   `review`: the camera probably differs, so the score is not a verdict.
 - **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
@@ -266,6 +266,9 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 | `unreadable_image` | error | Python: an image Pillow cannot open (`.hdr`/`.exr` it cannot read are skipped) |
 | `texture_not_block_aligned` | warning | Python: VRAM compressed (`compress/mode=2` in its `.import`) with a side not a multiple of 4 |
 | `stale_import` | warning | Python: a `.import` file whose source is gone |
+| `no_lods` | warning | Python: a mesh import (scene or OBJ) with LODs off (`meshes/generate_lods=false` for a scene, `generate_lods=false` for an OBJ mesh; meshes overriding it to Enable are named), or meshes whose `generate/lods` override is Disable (named) |
+| `unused` | warning | Both: an imported file under the folders that no scene or resource anywhere in the project depends on (Godot's dependency lists, `.lmbake` included) and that no other file in the project names by its exact `res://` path or uid (any text: code in any language, data, `project.godot`, `.cfg`, other assets' `.import`; its own `.import` does not count). A `csv_translation` source is never flagged (`project.godot` lists the `.translation` files made from it). A warning, not an error: a script may build a path at run time, and a source the platform reads outside Godot (the impostor baker's model) is used without Godot knowing |
+| `material_range` | warning | Python: a StandardMaterial3D or ORMMaterial3D (in a `.tres`, or a scene's sub-resource) that no real surface matches, one warning per file naming each material: lit albedo above 1; `metallic` between 0.05 and 0.95 without a metallic texture; a flat (untextured, not vertex-coloured) metal with linear albedo luminance under 0.3; a flat non-metal under 0.01 (charcoal is 0.02-0.04) or over 0.95 (snow is 0.8-0.9, so Godot's default white warns). Unshaded materials are skipped; transparent, refracting, emissive, detail-mapped and vertex-coloured ones are not judged on brightness; an ORMMaterial3D (its metal is in `orm_texture`) only on albedo above 1 |
 
 Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
 which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
@@ -321,7 +324,7 @@ Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
   triangles.
 
 Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
-(through xvfb-run where `AAA_DISPLAY=xvfb`, off the desktop with `AAA_OFFSCREEN=1`).
+(through xvfb-run where `AAA_DISPLAY=xvfb`, hidden with `AAA_OFFSCREEN=1`).
 
 ## Lens (`AaaLens`)
 

@@ -100,7 +100,7 @@ is part of the first feature that needs it.
 |---|---|---|
 | STOPS | Lighting gap per region vs a Cycles render at equal exposure | `aaa reference` |
 | SSIM | Structural similarity vs a reference or approved baseline | `aaa compare --mode pixel`, `aaa baseline check` |
-| FLIP | NVIDIA FLIP perceptual error vs a reference | `aaa compare` (to build) |
+| FLIP | NVIDIA FLIP perceptual error vs a reference | `aaa compare` |
 | GPU-MS | GPU frame time, median and p95 | `aaa playtest --route --perf` |
 | PASS-MS | GPU time per render pass | `aaa playtest --perf` (`passes_gpu_ms`) |
 | CPU-MS | CPU time per frame or thread | `--perf` (per-thread to build) |
@@ -169,7 +169,7 @@ is part of the first feature that needs it.
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 50 | Add-on and import settings |
+| G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 52 | Add-on and import settings |
 | G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 44 | Add-on |
 | G3 | [Virtual geometry](G3-virtual-geometry.md) | 0 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
@@ -185,7 +185,7 @@ is part of the first feature that needs it.
 | G14 | [Destruction](G14-destruction.md) | 8 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](G15-navigation-and-ai.md) | 35 | Add-on |
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |
-| G17 | [Audio](G17-audio.md) | 42 | Add-on; Steam Audio GDExtension |
+| G17 | [Audio](G17-audio.md) | 44 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](G18-cinematics.md) | 30 | Add-on |
 | G19 | [Networking](G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
@@ -203,11 +203,11 @@ is part of the first feature that needs it.
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 60 | Tools |
+| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 69 | Tools |
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |
 | T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 50 | Tools |
-| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 55 | Tools |
+| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 62 | Tools |
 | T7 | [Engine builds and releases](T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 10 | Engine C++ |
 | T9 | [Platforms](T9-platforms.md) | 55 | Tools |
