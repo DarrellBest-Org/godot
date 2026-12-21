@@ -1,0 +1,50 @@
+# R11 Decals
+
+**Rating: 55 / 100.** Goal: 100. Projected detail: stains, cracks, graffiti, posters, blood.
+
+**Rating basis:** Stock clustered decals plus our graffiti generator (merged) and stains, cracks and scatter (open). No mesh decals or atlases.
+
+## What 100 looks like
+
+Deferred decals that blend normals and roughness (Unreal DBuffer), mesh decals, scatter tools (The Last of Us Part II's dense set dressing).
+
+## Sub-features a 100 requires
+
+1. Normal and roughness blending per channel. Target: decal normals visible under grazing light (SSIM vs reference).
+2. Mesh decals for edges and trims. Target: available as a node (pytest).
+3. Scatter tool with rules (slope, height, AO). Target: deterministic per seed (sha256).
+4. Atlases and streaming. Target: 1,000 decals using 4 atlases or fewer (COUNT).
+5. Decals on moving and destructible objects.
+6. Sourced posters and signage with licences.
+
+## Acceptance criteria and budgets
+
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
+
+- 1,000 decals on screen at PASS-MS 1 ms or less at 1440p on RTX 3080.
+- 0 stretched decals on seam markers (`aaa seams`).
+- Scatter output identical across 3 runs (sha256).
+
+## Evidence that proves it
+
+- Dressed room before and after
+- Cost table
+
+## Where we are
+
+- **Stock Godot 4.7.2:** Clustered `Decal` nodes.
+- **Ours:** `aaa decal` graffiti (merged); stains, cracks and `AaaDecalScatter` (PR 13, open); stained glass claimed (PR 28).
+- **Gap to 100:** Mesh decals, atlases, posters.
+
+## How it gets built
+
+- **Engine or add-on:** Add-on.
+- **Depends on:** [R10](R10-materials-and-shaders.md)
+
+Next steps, in order:
+
+1. Merge PR 13
+2. Mesh decals
+3. Sourced poster art
