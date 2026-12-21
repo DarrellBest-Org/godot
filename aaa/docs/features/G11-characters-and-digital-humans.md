@@ -1,0 +1,46 @@
+# G11 Characters and digital humans
+
+**Rating: 3 / 100.** Goal: 100. Believable people.
+
+**Rating basis:** Stock skinning and blend shapes only. Nothing built.
+
+## What 100 looks like
+
+MetaHuman: Creator in engine since [UE 5.6](https://www.unrealengine.com/en-US/news/unreal-engine-5-6-is-now-available), on Linux and macOS since [UE 5.7](https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available); RigLogic and DNA open-sourced under MIT in [UE 5.8](https://www.unrealengine.com/en-US/news/unreal-engine-5-8-is-now-available). [RTX Kit 2026.3](https://developer.nvidia.com/blog/whats-new-for-game-developers-dlss-5-with-3d-guided-neural-rendering-nvidia-ace-updates-and-new-rtx-kit-capabilities) RTX Character Rendering 1.4 for hair.
+
+## Sub-features a 100 requires
+
+1. Skin shading (R12)
+2. Eyes (refraction, caustics)
+3. Teeth and tongue
+4. Strand or card hair (G12)
+5. RigLogic-class facial rig
+6. Body and clothing variety
+
+## Acceptance criteria and budgets
+
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
+
+- Face crop SSIM 0.85 or higher vs a photo reference under matched light (`aaa compare`).
+- Close-up character at PASS-MS 2 ms or less at 1440p.
+
+## Evidence that proves it
+
+- Face sheet
+
+## Where we are
+
+- **Stock Godot 4.7.2:** Skinning and blend shapes.
+- **Ours:** Nothing.
+- **Gap to 100:** Everything.
+
+## How it gets built
+
+- **Engine or add-on:** Engine C++ and add-ons; RigLogic is MIT.
+- **Depends on:** [R12](R12-subsurface-scattering.md), [G12](G12-cloth-and-hair-simulation.md), [G25](G25-facial-animation-and-performance-capture.md)
+
+Next steps, in order:
+
+1. Evaluate OpenRigLogic in Godot
