@@ -107,6 +107,17 @@ disagree on anything deep (shrub IoU 0.40-0.62 -> 0.72-0.80). The baker is a pla
 shader is in the aaa_render addon (the game ships it). Alternatives: Godot's automatic mesh LOD (guessed, not
 measured: it cannot merge leaf cards, so the count stays high), billboard cross-quads (visible from above, no parallax), and a C++ impostor node (not
 needed: a shader does it).
+## 2026-12-20: keep the Poly Haven downloads' `.import` files in git
+
+The downloads stay out of git (`aaa fetch` gets them, CC0, cached), but their `.import` files are committed like
+every other asset's. Godot decides a texture's 3D settings (mipmaps, VRAM compression, normal map, roughness
+filter) only when an editor sees it used, so without them a fresh clone rendered 2D imports. Writing the settings
+from the map names was rejected: Godot's rule depends on the material (30 of 32 normal maps got roughness
+filtering), and copying its own output cannot drift from it. A new download, or a new use of one, needs an
+editor session (`aaa bake`, or opening the scene) and the changed `.import` files committed. The files are in
+Godot 4.7.2's format (the pinned editor); another version rewrites them when it opens the project. In a tree
+where the downloads were fetched and then deleted (`git clean -fdX`, by hand), the editor deletes these files
+too: run `aaa fetch` before opening it, or `git checkout -- assets/polyhaven` to get them back.
 ## 2026-12-21: ACCEPTED (Angel): engine changes are built in the engine, on a pinned `aaa/4.7` branch
 
 Replaces the proposal in PR 19. Engine work (BACKLOG Look items 1 and 6: oblique near plane, froxel fog, contact
