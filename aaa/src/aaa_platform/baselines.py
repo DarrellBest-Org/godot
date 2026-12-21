@@ -126,17 +126,18 @@ class BaselineStore:
         ``metric`` (ssim, dinov2, flip or lpips; see VERDICT_METRICS) against ``threshold``. The run passes
         only when every view passes. A review page lists every view with its side-by-side and heat map."""
         if metric not in VERDICT_METRICS:
-            raise AaaError("bad_argument", f"metric must be one of {', '.join(VERDICT_METRICS)}, not {metric!r}.")
+            raise AaaError("bad_request", f"metric must be one of {', '.join(VERDICT_METRICS)}, not {metric!r}.")
         higher_is_better, default = VERDICT_METRICS[metric]
         threshold = default if threshold is None else threshold
         if threshold is None:
-            raise AaaError("bad_argument", f"{metric} has no default threshold yet: give one.")
+            raise AaaError("bad_request", f"{metric} has no default threshold yet: give one.")
         run = self.load_run(run_id)
         shots = self.shots(run)
         if not shots:
             raise AaaError("no_shots", "The run took no shots: run it with shots and a renderer.", run=run_id)
         folder = self.folder(run)
         out = Path(run["artifacts"]) / "baseline"
+        (out / "REVIEW.md").unlink(missing_ok=True)  # a check that stops part-way must not leave an old page as current
         views: list[dict[str, Any]] = []
         for view, shot in sorted(shots.items()):
             approved = folder / f"{view}.png"
@@ -149,10 +150,11 @@ class BaselineStore:
             # The views are fixed cameras with recorded poses, so the pose, not the edge check, says whether the
             # two frames show the same viewpoint: same pose, the score stands even if the picture changed a lot.
             score = report[metric]
-            if score is None:
+            if score is None and not moved:  # a moved camera goes to review whatever the score
                 raise AaaError(
                     "missing_extra",
-                    f"{metric} is off on this machine (install the `perceptual` extra), so it cannot be the verdict.",
+                    f"{metric} is not available on this machine (install the `perceptual` extra, or check that its "
+                    "weights downloaded), so it cannot be the verdict.",
                 )
             passed = score >= threshold if higher_is_better else score <= threshold
             verdict = "review" if moved else ("pass" if passed else "fail")

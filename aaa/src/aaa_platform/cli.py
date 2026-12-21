@@ -50,6 +50,7 @@ USAGE_CODES = {
     "bad_manifest",
     "bad_texel_scale",
     "bad_request",
+    "missing_extra",
     "no_display",
     "bad_json",
 }

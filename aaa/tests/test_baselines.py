@@ -166,7 +166,12 @@ def test_the_verdict_can_be_made_on_dinov2_instead_of_ssim(settings: Settings, s
     box_run = make_run(settings, "pool-box", {"hall": boxed})
 
     assert store.check(dark_run)["status"] == "fail", "SSIM, the default, fails a lighting change"
-    on_content = store.check(dark_run, metric="dinov2")
+    try:
+        on_content = store.check(dark_run, metric="dinov2")
+    except AaaError as error:
+        if error.code == "missing_extra":  # timm is installed but the weights could not be fetched (offline)
+            pytest.skip(str(error))
+        raise
     assert on_content["status"] == "pass" and on_content["metric"] == "dinov2" and on_content["threshold"] == 0.99
     assert "verdict on DINOV2, threshold 0.99" in Path(on_content["review"]).read_text(encoding="utf-8")
     assert store.check(box_run, metric="dinov2")["status"] == "fail", "a missing object still fails"
@@ -180,5 +185,6 @@ def test_difference_metrics_pass_below_the_threshold_and_need_one(settings: Sett
     assert store.check(changed, threshold=flip - 0.01, metric="flip")["status"] == "fail"
     with pytest.raises(AaaError, match="no default threshold"):
         store.check(changed, metric="flip")
+    assert cli.main(["baseline", "check", "--run", changed, "--metric", "flip"]) == 2, "a usage error"
     with pytest.raises(AaaError, match="metric must be one of"):
         store.check(changed, metric="psnr")
