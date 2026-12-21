@@ -364,13 +364,16 @@ func capture(relative_path: String, view_name: String = "") -> Dictionary:
 		return {"error": "no active camera"}
 	await wait_frames(SETTLE_FRAMES)
 	var effects := exposure_effects()
+	var serials: Array[int] = []
 	for effect in effects:  # read on the frame that is saved
-		effect.call(&"request_readout")
+		serials.append(effect.call(&"request_readout"))
 	await RenderingServer.frame_post_draw
 	var image := viewport.get_texture().get_image()
 	var exposure: Array = []
-	for effect in effects:
-		exposure.append(effect.call(&"readout"))
+	for i in effects.size():  # only effects that drew this frame answer (not ones on other viewports)
+		var readout: Dictionary = effects[i].call(&"readout")
+		if int(readout.get("serial", 0)) >= serials[i]:
+			exposure.append(readout)
 	if previous != null and previous != camera:
 		previous.make_current()
 	if image == null or image.is_empty():
@@ -647,9 +650,8 @@ func set_lighting(mode: String) -> Dictionary:
 		lightmaps += 1
 	var held := 0
 	for effect in exposure_effects():
-		if not effect.get(&"hold"):
-			effect.set(&"hold", true)
-			held += 1
+		effect.set(&"hold", true)
+		held += 1
 	var world := get_viewport().find_world_3d()
 	var environment: Environment = world.environment if world != null else null
 	var all_attributes: Array = [world.camera_attributes if world != null else null]
@@ -664,6 +666,30 @@ func set_lighting(mode: String) -> Dictionary:
 		"lighting": mode, "lightmaps": lightmaps, "auto_exposure_held": held, "probes_refreshed": probes,
 		"tonemap_exposure": environment.tonemap_exposure if environment != null else 1.0,
 	}
+
+
+## Collected readouts of every AaaAutoExposure, each marked `served` (false: its viewport drew no frame in time, the
+## values are from an older request or empty). Optionally sets `hold` on all first.
+func read_exposure(set_hold: Variant = null) -> Array:
+	var effects := exposure_effects()
+	var serials: Array[int] = []
+	for effect in effects:
+		if set_hold != null:
+			effect.set(&"hold", bool(set_hold))
+		serials.append(effect.call(&"request_readout"))
+	var readouts: Array = []
+	for frame in 30:
+		await RenderingServer.frame_post_draw
+		readouts.clear()
+		var all_served := true
+		for i in effects.size():
+			var readout: Dictionary = effects[i].call(&"readout")
+			readout["served"] = int(readout.get("serial", 0)) >= serials[i]
+			all_served = all_served and readout["served"]
+			readouts.append(readout)
+		if all_served:
+			break
+	return readouts
 
 
 ## Every AaaAutoExposure in use: on WorldEnvironment and Camera3D compositors (the effect has no node of its own).

@@ -63,6 +63,7 @@ def test_auto_exposure_meters_past_windows_clamps_eases_and_snaps(settings: Sett
         ("released", 0.0, mid, 0.0),
     ]:
         readout = readouts[stage]
+        assert readout["fresh"], (stage, readout)  # served this stage's request, not an older one
         assert abs(readout["exposure_stops"] - applied) < 0.02, (stage, readout)
         assert abs(readout["exposure_stops"] - stops[stage]) < 0.06, (stage, readout, stops[stage])
         assert abs(readout["metered_log2"] - math.log2(wall)) < 0.05, (stage, readout)

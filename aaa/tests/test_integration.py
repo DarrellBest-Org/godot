@@ -106,7 +106,9 @@ def test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back(se
         return np.asarray(Image.open(shot["path"]).convert("L"), dtype=np.float64)
 
     def exposure() -> dict:
-        return platform.runs.request(run_id, {"op": "exposure"})["effects"][0]
+        effects = platform.runs.request(run_id, {"op": "exposure"})["effects"]
+        assert len(effects) == 1 and effects[0]["served"], effects
+        return effects[0]
 
     try:
         # Holding starts with the first lighting call, at the exposure of that moment: switch to "baked" first, so
@@ -129,8 +131,9 @@ def test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back(se
     assert sky["probes_refreshed"] == 3, "the pool's three probes saw the bake: they are rendered again"
     # The pool's AaaAutoExposure is held at the baked frame's exposure, though the meter sees the sky-only light
     # change: without the hold it would re-expose the sky-only frame and hide part of the difference.
-    assert first["auto_exposure_held"] == 1 and sky["auto_exposure_held"] == 0, "held once, by the first call"
+    assert first["auto_exposure_held"] == 1 and sky["auto_exposure_held"] == 1, "the pool's one AaaAutoExposure"
     assert sky["tonemap_exposure"] == back["tonemap_exposure"]
+    assert during["serial"] > before["serial"]
     assert during["hold"] and during["exposure_stops"] == pytest.approx(before["exposure_stops"], abs=1e-4)
     assert abs(during["metered_log2"] - before["metered_log2"]) > 0.25, (before, during)
     # Which way depends on the scene: in the pool the unoccluded sky fill is brighter (mean 113 vs 75 of 255) and

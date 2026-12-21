@@ -186,17 +186,9 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return switched
 		"exposure":
 			# Each AaaAutoExposure's state, read on a frame drawn after this request (and after `hold` is set).
-			var effects: Array[CompositorEffect] = _harness.exposure_effects()
-			for effect in effects:
-				if r.has("hold"):
-					effect.set(&"hold", bool(r["hold"]))
-				effect.call(&"request_readout")
-			for frame in 3:  # one to render with the request, one more for the render thread to finish it
-				await RenderingServer.frame_post_draw
-			var readouts: Array = []
-			for effect in effects:
-				readouts.append(effect.call(&"readout"))
-			return {"effects": readouts}
+			if not _harness.can_capture():
+				return {"error": _error("no_renderer", "this run is headless: nothing is metered")}
+			return {"effects": await _harness.read_exposure(r.get("hold"))}
 		"log":
 			return _harness.log_snapshot()
 		"spot":

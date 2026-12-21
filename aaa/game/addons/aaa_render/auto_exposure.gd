@@ -61,6 +61,8 @@ var _last: Dictionary[RID, Array] = {}
 ## Readout: asked for on the main thread, filled on the render thread, so both go through the mutex.
 var _readout_mutex := Mutex.new()
 var _readout_wanted := false
+## Counts requests; a readout carries the serial it served, so a caller can tell it is fresh.
+var _readout_serial := 0
 var _readout: Dictionary = {}
 
 
@@ -107,7 +109,10 @@ func _compile(path: String) -> RID:
 
 
 func _render_callback(callback_type: int, render_data: RenderData) -> void:
-	if callback_type != EFFECT_CALLBACK_TYPE_POST_TRANSPARENT or not _apply_pipeline.is_valid():
+	if callback_type != EFFECT_CALLBACK_TYPE_POST_TRANSPARENT:
+		return
+	if not _apply_pipeline.is_valid():
+		_serve({"error": "shaders failed to compile"})
 		return
 	var buffers := render_data.get_render_scene_buffers() as RenderSceneBuffersRD
 	var scene := render_data.get_render_scene_data() as RenderSceneDataRD
@@ -161,16 +166,22 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 
 
 ## Asks for the exposure state; it is read on the next frame this effect renders (one GPU sync, only then).
-func request_readout() -> void:
+## Returns the request's serial: readout()["serial"] reaches it once the request is served.
+func request_readout() -> int:
 	_readout_mutex.lock()
 	_readout_wanted = true
+	_readout_serial += 1
+	var serial := _readout_serial
 	_readout_mutex.unlock()
+	return serial
 
 
 ## The state read after the last request_readout(), or {} before one was served. Stops and log2 luminance are of
 ## scene light (before Environment.tonemap_exposure): `exposure_stops` is applied now, `target_stops` is where it
-## eases to, `metered_log2` is what the meter saw (key - metered = the unclamped correction). `frame` counts drawn
-## frames, so a caller can tell a fresh readout from an old one.
+## eases to, `metered_log2` is what the meter saw (key - metered = the unclamped correction). `serial` is the
+## request it served (see request_readout).
+## shortcut: one effect instance shared by several viewports serves a request from whichever renders first; give
+## each viewport its own instance if they must be told apart.
 func readout() -> Dictionary:
 	_readout_mutex.lock()
 	var copy := _readout.duplicate()
@@ -182,19 +193,24 @@ func readout() -> Dictionary:
 func _read_state(state: RID) -> void:
 	_readout_mutex.lock()
 	var wanted := _readout_wanted
-	_readout_wanted = false
 	_readout_mutex.unlock()
 	if not wanted:
 		return
 	var values := _rd.texture_get_data(state, 0).to_float32_array()
 	if values.size() < 3:
+		_serve({"error": "state texture unreadable"})
 		return
-	var result := {
-		"exposure_stops": values[0], "metered_log2": values[1], "target_stops": values[2], "key": key, "hold": hold,
-		"frame": Engine.get_frames_drawn(),
-	}
+	_serve({"exposure_stops": values[0], "metered_log2": values[1], "target_stops": values[2], "key": key,
+		"hold": hold})
+
+
+## Stores a pending request's answer with its serial; nothing when no request is pending.
+func _serve(result: Dictionary) -> void:
 	_readout_mutex.lock()
-	_readout = result
+	if _readout_wanted:
+		_readout_wanted = false
+		result["serial"] = _readout_serial
+		_readout = result
 	_readout_mutex.unlock()
 
 

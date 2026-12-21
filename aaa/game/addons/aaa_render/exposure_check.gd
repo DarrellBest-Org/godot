@@ -70,9 +70,10 @@ func _save(stage: String) -> void:
 
 ## The effect's readout as of a frame drawn after the request.
 func _read(effect: AaaAutoExposure, stage: String) -> void:
-	effect.request_readout()
+	var serial := effect.request_readout()
 	await _frames(3)
 	_readouts[stage] = effect.readout()
+	_readouts[stage]["fresh"] = int(_readouts[stage].get("serial", 0)) == serial
 
 
 func _frames(count: int) -> void:
