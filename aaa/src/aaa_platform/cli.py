@@ -50,6 +50,7 @@ USAGE_CODES = {
     "bad_manifest",
     "bad_texel_scale",
     "bad_request",
+    "missing_extra",
     "no_display",
     "bad_json",
 }
@@ -269,7 +270,17 @@ def build_parser() -> argparse.ArgumentParser:
     baseline_commands = baseline.add_subparsers(dest="baseline_command", required=True)
     check = baseline_commands.add_parser("check", help="compare shots with the approved baselines")
     check.add_argument("--run", help="a finished run id (default: start a shots-only run)")
-    check.add_argument("--threshold", type=float, default=0.97, help="lowest passing SSIM")
+    check.add_argument(
+        "--metric",
+        choices=["ssim", "dinov2", "flip", "lpips"],
+        default="ssim",
+        help="score the verdict is made on (dinov2 and lpips need the perceptual extra)",
+    )
+    check.add_argument(
+        "--threshold",
+        type=float,
+        help="passing score: lowest for ssim (default 0.97) and dinov2 (0.99), highest for flip and lpips (required)",
+    )
     check.add_argument("--scene", help="res:// scene to run instead of the main scene")
     check.add_argument("--quality", default="medium")
     check.add_argument("--resolution", type=_resolution, default=(1280, 720))
@@ -368,6 +379,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             return platform.baseline_check(
                 args.run,
                 threshold=args.threshold,
+                metric=args.metric,
                 quality=args.quality,
                 resolution=args.resolution,
                 scene=args.scene,
