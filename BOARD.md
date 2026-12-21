@@ -36,7 +36,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | T5 | PASS-MS: GPU time per render pass in `--perf` (Godot's own RenderingDevice timestamps via --gpu-profile), median and p95 per pass and viewport | Claude (walkingcorpses) | in review (draft) | `claude/pass-timings` | #41 | 2026-12-21 15:15 | base #40 |
 | T2 | LPIPS (learned perceptual distance, the optional `perceptual` extra) in `aaa compare` and baseline reports when torch is installed | Claude (walkingcorpses) | in review (draft) | `claude/lpips-metric` | #42 | 2026-12-21 16:20 | base #38 |
 | P4 | Exposure HUD in recordings (`--exposure-hud`), game-time adaptation, walk video of the pool route with the readout | Claude (walkingcorpses) | in review (draft) | `claude/exposure-walk` | #44 | 2026-12-21 16:55 | base #36 |
-| R11 | Pool posters and signs: procedural aged paper posters and enamel signs (`aaa poster`), placed as decals in the pool | Claude (walkingcorpses) | in progress | `claude/pool-posters` | | 2026-12-21 17:20 | base #36 |
+| R11 | Pool posters and signs: procedural aged paper posters and enamel signs (`aaa poster`), placed as decals in the pool | Claude (walkingcorpses) | in review (draft) | `claude/pool-posters` | #45 | 2026-12-21 17:20 | base #36 |
 
 ## Free to claim (highest impact first)
 
