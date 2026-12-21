@@ -122,9 +122,9 @@ is part of the first feature that needs it.
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4 |
+| R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 62 | Both |
-| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4 |
+| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 15 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](R5-shadows.md) | 45 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 48 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
