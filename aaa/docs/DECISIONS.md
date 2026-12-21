@@ -88,3 +88,28 @@ game and keeping the copies in step. Godot runs a `--script` from an absolute pa
 4.7.2), so the platform's own SceneTree scripts live in `src/aaa_platform/gdscripts/` and run through
 `Godot.run_tool`, which returns engine errors instead of raising, because a checker's job is to look at broken
 files. Game-side code that a running game needs (the harness, audio, rubble) stays an addon.
+
+## 2026-12-21: PROPOSED, needs Darrell: how engine changes are carried and built
+
+Not decided; written down so engine work (BACKLOG Look items 1 and 6: oblique near plane, froxel fog, contact
+shadows) does not start in a shape that has to be undone. Today `aaa_engine.yml` checks out `godotengine/godot`
+at an upstream ref, so a change that exists only in this fork cannot be built at all.
+
+Proposal: a pinned engine branch in this fork, `aaa/4.7`, cut from `4.7.2-stable` (the "pinned release branch" the
+2026-12-19 owner ask names). Engine changes are small reviewed PRs into `aaa/4.7`, never into `master` (4.9-dev).
+The workflow checks out this repository instead of upstream when the ref is one of ours (`aaa/...`), e.g. a
+`workflow_dispatch` with `engine-ref: aaa/4.7`, and the tag form gains that case (tag names cannot hold `/`, so
+`aaa-engine-aaa_4.7-<n>` or a separate input). Moving to a newer Godot is a rebase of `aaa/4.7` onto the new
+tag, one commit per change, which also shows what to upstream.
+
+Alternatives:
+- Patch files under `aaa/engine/patches/` applied onto the upstream ref by the workflow. Keeps `master`'s engine
+  tree untouched and every change in one reviewable folder, but a patch is hard to develop, debug and test
+  locally, and needs re-making whenever it stops applying after an upstream move; fine for one or two tiny patches, poor for renderer work.
+- Engine commits on `master` (4.9-dev). Simplest, but CONA ships on 4.7.2 and master moves under us.
+- GDExtension instead of engine changes. Preferred whenever the engine exposes the hook (no rebuild at all);
+  the backlog items above need renderer internals it does not expose.
+
+Asks for Darrell: the branch name and base, whether the workflow change is his or ours, and who merges into it.
+Until then, engine items stay unstarted and work continues on items that need no engine change.
+
