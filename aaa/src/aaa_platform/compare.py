@@ -212,6 +212,7 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
     _heatmap(ref, error, heat)
     flip, flip_ppd = _flip(ref, cand)
     learned = None if masked else lpips_distance(ref, cand)  # LPIPS is whole-frame: no number beside a masked SSIM
+    content = None if masked else dinov2_similarity(ref, cand)  # whole-frame too
     flip_heat = out / "flip_heatmap.png"
     _heatmap(ref, flip, flip_heat, scale=1.0)  # FLIP is absolute: full red = maximal difference
     return {
@@ -228,6 +229,9 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
         # LPIPS (AlexNet, v0.1): learned perceptual distance, 0 = same; None without the `perceptual` extra or with a
         # mask.
         "lpips": None if learned is None else round(learned, 5),
+        # DINOv2 (ViT-S/14): cosine similarity of the two frames' features, 1 = same content; None without the
+        # `perceptual` extra or with a mask.
+        "dinov2": None if content is None else round(content, 5),
         "worst_tiles": tiles,
         "heatmap": str(heat),
         "flip_heatmap": str(flip_heat),
@@ -283,6 +287,50 @@ def _load_lpips(lpips: Any, torch: Any) -> Any:
         raise AaaError("lpips_weights", f"LPIPS weights did not fit the model: {stray[:3]}")
     model.eval()
     return model
+
+
+_DINO_MODEL: list[Any] = []
+_DINO_LOCK = threading.Lock()
+DINO_NAME = "vit_small_patch14_dinov2.lvd142m"  # timm's DINOv2 ViT-S/14 (Meta, Apache-2.0), 85 MB
+DINO_HEIGHT = 224  # input height; the width keeps the frame's aspect, in whole 14-pixel patches
+
+
+def dinov2_similarity(ref: FloatImage, cand: FloatImage) -> float | None:
+    """DINOv2 (Oquab et al. 2023) feature similarity: the cosine of the two frames' image embeddings (CLS token,
+    ViT-S/14), 1 = same content. It is about what is in the picture, not its pixels: an exposure change or a few
+    pixels of shift barely move it, a missing or swapped object moves it more, a different view a lot. None when
+    torch and timm are not installed (``pip install -e .[perceptual]``) or the weights cannot be fetched; they
+    download once into HF_HOME. The whole frame is resized, not cropped. Whole frame, no mask."""
+    try:
+        import timm
+        import torch
+    except (ImportError, OSError) as error:  # OSError: a torch DLL that fails to load on Windows
+        if not isinstance(error, ImportError) or error.name not in ("timm", "torch"):
+            print(f"DINOv2 off: {error}", file=sys.stderr)
+        return None
+    with _DINO_LOCK:
+        if not _DINO_MODEL:
+            try:
+                model = timm.create_model(DINO_NAME, pretrained=True, num_classes=0, dynamic_img_size=True)
+            except (OSError, RuntimeError) as error:  # offline, or the hub refused: report it, compare without
+                print(f"DINOv2 off: {error}", file=sys.stderr)
+                return None
+            _DINO_MODEL.append(model.eval())
+    model = _DINO_MODEL[0]
+    mean = np.asarray(model.pretrained_cfg["mean"], dtype=np.float32)
+    std = np.asarray(model.pretrained_cfg["std"], dtype=np.float32)
+
+    def embed(image: FloatImage) -> Any:
+        width = max(1, round(DINO_HEIGHT * image.shape[1] / image.shape[0] / 14)) * 14
+        small = Image.fromarray((np.clip(image, 0, 1) * 255).round().astype(np.uint8)).resize(
+            (width, DINO_HEIGHT), Image.Resampling.BICUBIC
+        )
+        pixels = (np.asarray(small, dtype=np.float32) / 255.0 - mean) / std
+        with torch.no_grad():
+            feature = model(torch.from_numpy(np.ascontiguousarray(pixels.transpose(2, 0, 1)))[None])[0]
+        return feature / feature.norm()
+
+    return float(embed(ref) @ embed(cand))
 
 
 def _flip(ref: FloatImage, cand: FloatImage) -> tuple[FloatImage, float]:
