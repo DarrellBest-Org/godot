@@ -108,7 +108,7 @@ is part of the first feature that needs it.
 | VRAM, RAM | Video and system memory | `--perf` |
 | LOAD | Load time | `--perf` |
 | TSTAB | Temporal stability: mean SSIM between consecutive frames on a static or slow camera | `aaa stability` |
-| GHOST | Lag under camera motion: 1 - SSIM of the last moving frame against the same pose once history settled (built: `aaa stability --dolly`); trail length in pixels behind a moving test object (to build) | `aaa stability`; harness test scene (to build) |
+| GHOST | Lag under camera motion: 1 - SSIM of the last moving frame against the same pose once history settled (built: `aaa stability --dolly`); trail length in pixels behind a moving test object (built: `aaa ghost-trail`) | `aaa stability`; harness test scene (to build) |
 | POP | Largest frame-to-frame SSIM drop on a slow dolly (below the median pair) | `aaa stability --dolly` |
 | LEAK | Light leak in stops across a wall marker | `aaa seams` with `aaa reference` (to build) |
 | LUFS | Integrated loudness of a captured mix | `aaa loudness` |
@@ -151,7 +151,7 @@ is part of the first feature that needs it.
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| P1 | [Anti-aliasing](P1-anti-aliasing.md) | 54 | Engine C++ |
+| P1 | [Anti-aliasing](P1-anti-aliasing.md) | 57 | Engine C++ |
 | P2 | [Upscaling and frame generation](P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](P3-tonemapping-and-grading.md) | 60 | Add-on |
 | P4 | [Auto exposure](P4-auto-exposure.md) | 61 | Add-on |

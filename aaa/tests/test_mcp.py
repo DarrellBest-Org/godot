@@ -31,6 +31,7 @@ EXPECTED = {
     "bake_impostor",
     "make_stained_glass",
     "make_stain_texture",
+    "measure_ghost_trail",
     "measure_impostor_swap",
     "measure_lod_pop",
     "make_poster_texture",
