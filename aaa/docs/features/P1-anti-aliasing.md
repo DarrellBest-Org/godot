@@ -1,0 +1,56 @@
+# P1 Anti-aliasing
+
+**Rating: 50 / 100.** Goal: 100. Removing jaggies and shimmer without blurring the picture.
+
+**Rating basis:** Stock credit: TAA, SMAA, FXAA and MSAA all work. Godot's TAA ghosts on thin geometry, and there is no TSR-class upscaler. We have built nothing.
+
+## What 100 looks like
+
+Temporal super resolution (Unreal TSR) and ML anti-aliasing (DLAA, FSR ML upscaling at native). Sony's reworked PSSR ([SIGGRAPH 2026 Advances](https://advances.realtimerendering.com/s2026/)) restores closed-form steps and keeps the network for pattern recognition.
+
+## Sub-features a 100 requires
+
+1. Jittered TAA with velocity dilation and neighbourhood clamping (Unreal TSR, Frostbite TAA). Target: GHOST 2 px or less behind a moving test object.
+2. Reactive mask for particles and transparents (FSR 2 practice). Target: GHOST 2 px or less on rain particles.
+3. Disocclusion handling with history rejection. Target: no smear frames after a door opens (TSTAB recovers in 4 frames or fewer).
+4. Thin geometry preservation (wires, fences) via sub-pixel coverage. Target: wire continuity 95% of pixels kept vs 8x supersampled reference (FLIP).
+5. TSR-class temporal upscaler as the vendor-neutral default. Target: FLIP 0.08 or less vs native 4x supersampled at 67% render scale.
+6. SMAA 1TX or 2TX as the low-cost option. Target: PASS-MS 0.3 ms or less at 1440p.
+7. Sharpening tuned per preset (RCAS or CAS). Target: no ringing at default (visual check with the crop sheet).
+8. Vendor ML AA where available (DLAA, FSR ML at native) through P2.
+9. Specular aliasing control in materials (geometric roughness). Target: TSTAB 0.98 or higher on shiny floors.
+10. Automated AA test scene in the harness (wires, fences, rain, shiny floor, fast pan).
+
+## Acceptance criteria and budgets
+
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
+
+- GHOST 2 px or less behind the moving test object (to build).
+- TSTAB 0.98 or higher on the walk route (to build).
+- FLIP 0.08 or less vs a 4x supersampled reference at native resolution (to build).
+- AA PASS-MS 1 ms or less at 1440p on RTX 3080.
+
+## Evidence that proves it
+
+- Crop sheet per AA mode
+- Walk and pan video
+- Ghost test frames
+
+## Where we are
+
+- **Stock Godot 4.7.2:** TAA, SMAA, FXAA, MSAA.
+- **Ours:** Nothing.
+- **Gap to 100:** A TSR-class upscaler, reactive masks, ghosting fixes, a test scene.
+
+## How it gets built
+
+- **Engine or add-on:** Engine C++.
+- **Depends on:** [P2](P2-upscaling-and-frame-generation.md)
+
+Next steps, in order:
+
+1. AA test scene and GHOST and TSTAB metrics
+2. Reactive masks
+3. TSR-class upscaler
