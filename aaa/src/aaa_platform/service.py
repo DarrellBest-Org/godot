@@ -9,8 +9,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from aaa_platform import assets, decals, posefit
 from aaa_platform import compare as image_compare
-from aaa_platform import decals, posefit
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
@@ -87,6 +87,10 @@ class Platform:
         return self.validator.validate(under, max_texture)
 
     def import_assets(self) -> dict[str, Any]:
+        # Fetch first, as every other Godot command does (Godot.ensure_imported): a fresh clone has the downloads'
+        # tracked .import files but not the downloads, and the import fails on each of them until they are fetched.
+        if assets.missing(self.settings.require_project()):
+            assets.AssetLibrary(self.settings).fetch()
         return self.godot.import_assets()
 
     def build(self, script: str, args: list[str] | None = None) -> dict[str, Any]:
