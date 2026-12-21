@@ -143,6 +143,18 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
+    stain.add_argument("--seed", type=int, default=0)
+    stain.add_argument("--out", help="PNG path (default: artifacts/decals/stain_<seed>.png)")
+    stain.add_argument("--size", type=int, nargs=2, metavar=("W", "H"), default=[512, 768])
+    stain.add_argument("--streaks", type=float, default=0.5, help="0..1: how many runs below the stain")
+
+    crack = commands.add_parser("crack", help="procedural plaster/concrete crack decal texture (RGBA)")
+    crack.add_argument("--seed", type=int, default=0)
+    crack.add_argument("--out", help="PNG path (default: artifacts/decals/crack_<seed>.png)")
+    crack.add_argument("--size", type=int, default=512)
+    crack.add_argument("--branches", type=int, default=3)
+
     ref = commands.add_parser(
         "reference", help="path-trace a view in clay (Blender Cycles) and measure the game's lighting gap in stops"
     )
@@ -249,6 +261,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
+        "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
+        "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
         "reference": lambda: platform.reference(
             args.scene,
             args.view,

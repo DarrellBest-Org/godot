@@ -239,6 +239,160 @@ def leaf(seed: int, out: Path, size: int = 256) -> dict[str, Any]:
     return {"ok": True, "path": str(out), "seed": seed, "size": [size, size], "coverage": round(float(alpha.mean()), 4)}
 
 
+def _fbm(rng: np.random.Generator, shape: tuple[int, int], cells: int, octaves: int = 4) -> np.ndarray:
+    """Seeded fractal noise in about -1..1: coarse random grids upscaled smoothly, each octave finer and weaker."""
+    height, width = shape
+    total = np.zeros(shape, np.float32)
+    amplitude, weight = 1.0, 0.0
+    for octave in range(octaves):
+        n = cells * 2**octave
+        grid = Image.fromarray((rng.random((max(2, n * height // width), n)) * 255).astype(np.uint8))
+        total += amplitude * (
+            np.asarray(grid.resize((width, height), Image.Resampling.BICUBIC), np.float32) / 127.5 - 1
+        )
+        weight += amplitude
+        amplitude *= 0.5
+    return total / weight
+
+
+def _edge_fade(height: int, width: int, margin: float = 0.08) -> np.ndarray:
+    """1 inside, falling to 0 at the border, so a decal never shows its rectangle."""
+    ys = np.minimum(np.arange(height), np.arange(height)[::-1]) / (height * margin)
+    xs = np.minimum(np.arange(width), np.arange(width)[::-1]) / (width * margin)
+    return np.clip(np.minimum.outer(ys, xs), 0.0, 1.0) ** 1.5
+
+
+def stain(seed: int, out: Path, size: tuple[int, int] = (512, 768), streaks: float = 0.5) -> dict[str, Any]:
+    """A water stain from a leak as an RGBA PNG for a wall Decal, leak at the top, running down.
+
+    Dried water leaves its dissolved minerals at the edge, where it evaporates fastest (the "coffee ring"), and
+    every wet-dry cycle leaves one more edge: the stain is a damp-darkened patch with darker nested tide lines,
+    plus streaks that ran down from it. Alpha fades to zero before the border. ``streaks`` 0..1 sets how many."""
+    width, height = size
+    if not (64 <= width <= 4096 and 64 <= height <= 4096):
+        raise AaaError("bad_request", "size must be within 64..4096 on each side.")
+    if not 0.0 <= streaks <= 1.0:
+        raise AaaError("bad_request", "streaks must be within 0..1.")
+    rng = random.Random(seed)
+    noise_rng = np.random.default_rng(seed)
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
+    # The wet area: an upright blob, widest near the top where the water came in, ragged by noise.
+    cx, top = width * rng.uniform(0.42, 0.58), height * 0.12
+    reach = height * rng.uniform(0.5, 0.62)
+    across = width * rng.uniform(0.28, 0.38)
+    down = np.clip((ys - top) / reach, 0.0, None)
+    shape = 1.0 - np.hypot((xs - cx) / (across * (1.0 - 0.45 * np.clip(down, 0, 1))), down)
+    wet = shape + 0.45 * _fbm(noise_rng, (height, width), 3)
+    mottle = 0.5 + 0.5 * _fbm(noise_rng, (height, width), 10, 3)
+    stain_a = np.clip(wet * 2.5, 0.0, 1.0) * (0.35 + 0.35 * mottle)
+    # Tide lines: thin dark bands where the wet edge stopped; one per drying cycle, the oldest outermost. Each
+    # cycle reached a little differently, so each line wanders on its own and fades in and out along its length.
+    rings = np.zeros_like(wet)
+    bloom = np.zeros_like(wet)
+    for level in sorted(rng.uniform(0.0, 0.4) for _ in range(rng.randint(2, 4))):
+        edge = wet + 0.08 * _fbm(noise_rng, (height, width), 6)
+        strength = np.clip(0.6 + 0.8 * _fbm(noise_rng, (height, width), 4), 0.0, 1.0)
+        rings = np.maximum(rings, np.exp(-(((edge - level) / 0.015) ** 2)) * strength * rng.uniform(0.6, 0.9))
+        # Salts that crystallised as the edge dried: a pale band on the dry side of the line (efflorescence).
+        bloom = np.maximum(bloom, np.exp(-(((edge - level + 0.035) / 0.025) ** 2)) * strength * rng.uniform(0.3, 0.6))
+    # Streaks: water that ran down from the wet area's lower edge, fading and thinning as it went.
+    runs = Image.new("L", (width, height), 0)
+    draw = ImageDraw.Draw(runs)
+    for _ in range(round(streaks * rng.randint(4, 9))):
+        x = cx + across * rng.uniform(-0.6, 0.6)
+        y = top + reach * rng.uniform(0.4, 0.8)
+        length = height * rng.uniform(0.15, 0.4)
+        thick = rng.uniform(0.006, 0.02) * width
+        drift = rng.uniform(-1.0, 1.0)
+        for step in range(24):
+            t = step / 24
+            drift += rng.uniform(-0.8, 0.8)
+            nx, ny = x + drift, y + length / 24
+            draw.line((x, y, nx, ny), fill=int(200 * (1.0 - t)), width=max(1, int(thick * (1.0 - 0.7 * t))))
+            x, y = nx, ny
+    run_a = np.asarray(runs.filter(ImageFilter.GaussianBlur(width * 0.004)), np.float32) / 255 * 0.6
+    alpha = np.clip(np.maximum(stain_a, run_a) + rings * 0.7 + bloom * 0.6, 0.0, 1.0) * _edge_fade(height, width)
+    alpha *= np.clip(ys / (height * 0.2), 0.0, 1.0) ** 1.5  # soft at the top too: no straight box edge on the wall
+    # Colour: damp grey-brown, tide lines a darker rust-brown (iron and lime carried out of plaster).
+    damp = np.array(rng.choice([(52, 46, 38), (46, 43, 40), (56, 46, 34)]), np.float32)
+    tide = np.array((40, 28, 18), np.float32)
+    salt = np.array((196, 190, 176), np.float32)
+    mix = np.clip(rings * 1.5, 0.0, 1.0)[..., None]
+    pale = np.clip(bloom * 1.5 - rings, 0.0, 1.0)[..., None]
+    rgb = (damp * (1.0 - mix) + tide * mix) * (1.0 - pale) + salt * pale
+    rgb *= (0.88 + 0.24 * mottle)[..., None]
+    image = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    image.save(out)
+    return {
+        "ok": True,
+        "path": str(out),
+        "seed": seed,
+        "size": [width, height],
+        "coverage": round(float(alpha.mean()), 4),
+    }
+
+
+def crack(seed: int, out: Path, size: int = 512, branches: int = 3) -> dict[str, Any]:
+    """A plaster or concrete crack as an RGBA PNG for a Decal: a main crack wandering across, finer branches off
+    it, a dark core with a lighter chipped margin, alpha fading out before the border. Any rotation fits."""
+    if not 64 <= size <= 4096:
+        raise AaaError("bad_request", "size must be within 64..4096.")
+    if not 0 <= branches <= 12:
+        raise AaaError("bad_request", "branches must be within 0..12.")
+    rng = random.Random(seed)
+    scale = 2
+    big = size * scale
+    core = Image.new("L", (big, big), 0)
+    draw = ImageDraw.Draw(core)
+
+    def walk(x: float, y: float, heading: float, length: float, width: float) -> list[tuple[float, float]]:
+        points = [(x, y)]
+        steps = max(4, int(length / (big * 0.02)))
+        for i in range(steps):
+            heading += rng.gauss(0.0, 0.35)
+            x += np.cos(heading) * length / steps
+            y += np.sin(heading) * length / steps
+            points.append((x, y))
+            taper = 1.0 - 0.8 * i / steps
+            draw.line((*points[-2], x, y), fill=255, width=max(scale + 1, int(width * taper)))
+        return points
+
+    heading = rng.uniform(0, 2 * np.pi)
+    start = (big / 2 - np.cos(heading) * big * 0.38, big / 2 - np.sin(heading) * big * 0.38)
+    main = walk(*start, heading, big * 0.76, big * 0.014)
+    for _ in range(branches):
+        x, y = main[rng.randint(len(main) // 5, len(main) - 2)]
+        walk(x, y, heading + rng.choice([-1, 1]) * rng.uniform(0.5, 1.2), big * rng.uniform(0.12, 0.3), big * 0.007)
+    core_a = np.asarray(core.filter(ImageFilter.GaussianBlur(scale * 0.6)), np.float32) / 255
+    margin = (
+        np.asarray(
+            core.filter(ImageFilter.MaxFilter(scale * 4 + 1)).filter(ImageFilter.GaussianBlur(scale * 2)), np.float32
+        )
+        / 255
+    )
+    margin = np.clip(margin - core_a, 0.0, 1.0)
+    rgb: np.ndarray = np.zeros((big, big, 3), np.float32) + np.array(
+        (200, 196, 186), np.float32
+    )  # chipped edge: paler dust
+    rgb = rgb * (1.0 - core_a[..., None]) + np.array((22, 20, 18), np.float32) * core_a[..., None]
+    alpha = np.clip(core_a * 1.4 + 0.12 * margin, 0.0, 1.0)
+    image = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
+    image = image.resize((size, size), Image.Resampling.LANCZOS)
+    pixels = np.asarray(image, np.float32)
+    pixels[..., 3] *= _edge_fade(size, size, 0.06)
+    image = Image.fromarray(pixels.astype(np.uint8), "RGBA")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    image.save(out)
+    return {
+        "ok": True,
+        "path": str(out),
+        "seed": seed,
+        "size": [size, size],
+        "coverage": round(float(pixels[..., 3].mean() / 255), 4),
+    }
+
+
 #: Church-glass colours: ruby, cobalt, amber, emerald, violet, gold, sky, rose.
 GLASS = (
     (175, 25, 35),
