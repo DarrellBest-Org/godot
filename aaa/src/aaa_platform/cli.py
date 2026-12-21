@@ -157,6 +157,14 @@ def build_parser() -> argparse.ArgumentParser:
     stain.add_argument("--size", type=int, nargs=2, metavar=("W", "H"), default=[512, 768])
     stain.add_argument("--streaks", type=float, default=0.5, help="0..1: how many runs below the stain")
 
+    poster = commands.add_parser("poster", help="procedural aged paper poster or enamel sign decal texture (RGBA)")
+    poster.add_argument("lines", nargs="+", help="the title, then the body lines")
+    poster.add_argument("--style", choices=["paper", "sign"], default="paper")
+    poster.add_argument("--seed", type=int, default=0)
+    poster.add_argument("--out", help="PNG path (default: artifacts/decals/poster_<seed>.png)")
+    poster.add_argument("--size", type=int, nargs=2, metavar=("W", "H"), default=[512, 724])
+    poster.add_argument("--age", type=float, default=0.5, help="0..1: fading, creases, tide mark, tear or chips")
+
     crack = commands.add_parser("crack", help="procedural plaster/concrete crack decal texture (RGBA)")
     crack.add_argument("--seed", type=int, default=0)
     crack.add_argument("--out", help="PNG path (default: artifacts/decals/crack_<seed>.png)")
@@ -271,6 +279,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
+        "poster": lambda: platform.poster(args.lines, args.style, args.seed, args.out, tuple(args.size), args.age),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
         "reference": lambda: platform.reference(
             args.scene,

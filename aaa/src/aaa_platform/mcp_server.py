@@ -205,6 +205,22 @@ async def make_stain_texture(
 
 
 @server.tool()
+async def make_poster_texture(
+    lines: list[str],
+    style: str = "paper",
+    seed: int = 0,
+    out: str | None = None,
+    width: int = 512,
+    height: int = 724,
+    age: float = 0.5,
+) -> dict[str, Any]:
+    """Draws an old notice as an RGBA PNG for a wall Decal: lines[0] is the title, the rest the body. style "paper"
+    (title band, sun fading, creases, damp tide mark, a torn corner) or "sign" (enamelled steel, chips, rust runs);
+    age 0..1. Same seed, same picture. Default path: artifacts/decals/poster_<seed>.png."""
+    return await _call(lambda: platform().poster(lines, style, seed, out, (width, height), age))
+
+
+@server.tool()
 async def make_crack_texture(
     seed: int = 0, out: str | None = None, size: int = 512, branches: int = 3
 ) -> dict[str, Any]:
