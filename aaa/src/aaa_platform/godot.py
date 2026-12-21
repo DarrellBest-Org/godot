@@ -47,6 +47,7 @@ SOURCE_ASSETS = frozenset(
         ".mp3",
         ".ttf",
         ".otf",
+        ".glsl",  # compute shaders (RDShaderFile)
     }
 )
 BAKE_QUALITIES = ("low", "medium", "high", "ultra")
@@ -261,14 +262,18 @@ class Godot:
         self.import_assets()
         return True
 
-    def run_script(self, script: str, args: list[str] | None = None, timeout: float = 300) -> dict[str, Any]:
-        """Runs a project SceneTree script headless (res:// path), e.g. a scene build script."""
+    def run_script(
+        self, script: str, args: list[str] | None = None, timeout: float = 300, *, rendered: bool = False
+    ) -> dict[str, Any]:
+        """Runs a project SceneTree script (res:// path), e.g. a scene build script: headless, or with a renderer
+        (``rendered``, a window kept off the desktop with ``AAA_OFFSCREEN=1``) for checks that draw."""
         self.settings.inside_project(script)
         self.ensure_imported()
         log = self.settings.artifacts / "logs" / f"{new_run_id('script')}.log"
         command = [
+            *(process.display_prefix(self.settings.display) if rendered else []),
             str(self.settings.require_godot()),
-            "--headless",
+            *(["--audio-driver", "Dummy"] if rendered else ["--headless"]),
             "--path",
             str(self.settings.require_project()),
             "--script",
@@ -276,7 +281,7 @@ class Godot:
         ]
         if args:
             command += ["--", *args]
-        result = process.run(command, timeout=timeout, log=log)
+        result = process.run(command, timeout=timeout, log=log, offscreen=self.settings.offscreen and rendered)
         errors = engine_errors(result.output)
         if result.returncode != 0 or errors:
             raise AaaError(
@@ -288,18 +293,22 @@ class Godot:
             )
         return {"ok": True, "script": script, "lines": result.lines_with(*HARNESS_LINES), "log": str(log)}
 
-    def run_tool(self, name: str, args: list[str] | None = None, timeout: float = 600) -> dict[str, Any]:
+    def run_tool(
+        self, name: str, args: list[str] | None = None, timeout: float = 600, *, rendered: bool = False
+    ) -> dict[str, Any]:
         """Runs one of the platform's own SceneTree scripts (``aaa_platform/gdscripts/<name>.gd``) on the project.
         They ship with the platform, not the game, so they work on any project. Engine errors are returned, not
-        raised: a checker's job is to look at broken things."""
+        raised: a checker's job is to look at broken things. ``rendered`` runs it with a renderer (a window, kept
+        off the desktop with ``AAA_OFFSCREEN=1``) for scripts that draw, such as the impostor baker."""
         script = TOOL_SCRIPTS / f"{name}.gd"
         if not script.is_file():
             raise AaaError("unknown_tool", f"No platform script named {name!r}.")
         self.ensure_imported()
         log = self.settings.artifacts / "logs" / f"{new_run_id(name)}.log"
         command = [
+            *(process.display_prefix(self.settings.display) if rendered else []),
             str(self.settings.require_godot()),
-            "--headless",
+            *(["--audio-driver", "Dummy"] if rendered else ["--headless"]),
             "--path",
             str(self.settings.require_project()),
             "--script",
@@ -307,7 +316,7 @@ class Godot:
         ]
         if args:
             command += ["--", *args]
-        result = process.run(command, timeout=timeout, log=log)
+        result = process.run(command, timeout=timeout, log=log, offscreen=self.settings.offscreen and rendered)
         if result.returncode != 0:
             raise AaaError(
                 "script_failed",

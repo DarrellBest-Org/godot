@@ -11,6 +11,7 @@ dependencies = [
     "numpy>=1.26",
     "pillow>=10.0",
     "scikit-image>=0.24",
+    "scipy>=1.13",  # impostors.py imports it directly (it also comes with scikit-image)
     "mcp>=2.4,<3",
     "pyloudnorm>=0.2,<0.3",
 ]
