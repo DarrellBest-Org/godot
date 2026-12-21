@@ -96,3 +96,26 @@ minimized without focus and restores it left of every monitor; frames are unchan
 watching a run wants to see it, and off by default keeps the old behaviour everywhere. Alternatives: a second Windows
 desktop (`CreateDesktop`; GPU presentation there is unreliable), a hidden window (Godot stops drawing), or Godot's
 `--position` (clamped onto a screen).
+
+## 2026-12-21: ACCEPTED (Angel): engine changes are built in the engine, on a pinned `aaa/4.7` branch
+
+Replaces the proposal in PR 19. Engine work (BACKLOG Look items 1 and 6: oblique near plane, froxel fog, contact
+shadows) needs renderer internals no GDExtension exposes, so we change the engine itself. Until now
+`aaa_engine.yml` checked out `godotengine/godot` at an upstream ref, so a change that exists only in this fork
+could not be built at all.
+
+Decision: a pinned engine branch in this fork, `aaa/4.7`, cut from upstream `4.7.2-stable` (the release CONA ships
+on). Engine changes are small reviewed PRs into `aaa/4.7`, never into `master` (4.9-dev), under the same review as
+master. The workflow checks out this repository instead of upstream when the engine ref starts with `aaa/`
+(`workflow_dispatch` with `engine-ref: aaa/4.7`); tag names cannot hold `/`, so a tag build of such a branch is
+`aaa-engine-aaa_4.7-<n>` (the `_` stands for `/`). Moving to a newer Godot is a rebase of `aaa/4.7` onto the new
+tag, one commit per change, which also shows what to upstream.
+
+Alternatives not taken: patch files under `aaa/engine/patches/` (hard to develop, debug and re-make after upstream
+moves); engine commits on `master` (4.9-dev moves under a game on 4.7.2); GDExtension (preferred whenever the engine
+exposes the hook, but these items need renderer internals).
+
+Status: the workflow change is in this PR. The branch itself is not cut yet: it needs the upstream `4.7.2-stable`
+commit, and this fork has no 4.7 history or tags (sync the fork's tags or fetch upstream, then
+`git push origin <4.7.2-stable commit>:refs/heads/aaa/4.7`).
+

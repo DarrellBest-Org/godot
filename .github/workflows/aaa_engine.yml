@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       engine-ref:
-        description: Upstream engine tag or commit to build
+        description: Upstream engine tag or commit to build, or aaa/<branch> of this repository (the pinned engine branch, aaa/4.7)
         default: 4.7.2-stable
         required: true
       templates:
@@ -46,8 +46,10 @@ jobs:
             # aaa-engine-4.7.2-stable-1 -> 4.7.2-stable
             ref="${TAG#aaa-engine-}"
             ref="${ref%-*}"
+            # aaa-engine-aaa_4.7-1 -> aaa_4.7 -> aaa/4.7 (a tag name cannot hold a slash)
+            case "$ref" in aaa_*) ref="aaa/${ref#aaa_}" ;; esac
           fi
-          if ! printf '%s' "$ref" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+          if ! printf '%s' "$ref" | grep -Eq '^[A-Za-z0-9._/-]+$' || printf '%s' "$ref" | grep -q '\.\.'; then
             echo "::error::Not an engine ref: $ref"; exit 1
           fi
           echo "engine-ref=$ref" >> "$GITHUB_OUTPUT"
@@ -75,10 +77,10 @@ jobs:
           sparse-checkout: aaa/engine
           persist-credentials: false
 
-      - name: Checkout the engine (upstream godotengine/godot)
+      - name: Checkout the engine (this repository's aaa/ branch, else upstream godotengine/godot)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
-          repository: godotengine/godot
+          repository: ${{ startsWith(needs.ref.outputs.engine-ref, 'aaa/') && github.repository || 'godotengine/godot' }}
           ref: ${{ needs.ref.outputs.engine-ref }}
           path: engine
           persist-credentials: false
