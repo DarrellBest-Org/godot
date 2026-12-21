@@ -1,0 +1,153 @@
+// Octahedral impostor (hemisphere): a camera-facing quad that shows a model through pictures of it baked from
+// frames x frames directions over the upper hemisphere (`aaa impostor`, impostor_bake.gd). The four frames around
+// the view direction are blended, so turning around the model does not pop. Works for shadows too: in the shadow
+// pass the "camera" is the light, so the quad faces the light and shows the model as the light sees it.
+//
+// Directions map to the frame grid by the hemi-octahedral layout (Praun and Hoppe, "Spherical parametrization
+// and remeshing", 2003, used for impostors by Ryan Brucks, "Octahedral Impostors", 2018). The layout here must
+// match impostor_bake.gd's _direction().
+shader_type spatial;
+render_mode cull_disabled, depth_draw_opaque;
+// (Writes DEPTH and LIGHT_VERTEX from the stored surface depth, so it is not early-depth tested: fine for far props.)
+
+uniform sampler2D albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
+// Normals in the model's own space, 0..1 per channel (n * 0.5 + 0.5); alpha: depth toward the frame's camera
+// from the bounding sphere's centre, -radius..radius as 0..1.
+uniform sampler2D normal_atlas : filter_linear_mipmap, repeat_disable;
+uniform int frames = 12;
+// The model's bounding sphere in its own space: the frames were shot with this centre and radius.
+uniform vec3 center = vec3(0.0);
+uniform float radius = 1.0;
+uniform float alpha_scissor : hint_range(0.0, 1.0) = 0.5;
+// How much alpha grows per mip level, so thin parts keep their coverage far off (0 turns it off).
+uniform float mip_coverage : hint_range(0.0, 1.0) = 0.15;
+uniform float roughness : hint_range(0.0, 1.0) = 0.9;
+// Light coming through thin parts (leaves) from behind.
+uniform vec3 backlight : source_color = vec3(0.0);
+
+varying flat ivec2 frame_base;
+varying vec2 frame_blend;
+varying vec3 local_position;
+varying flat vec3 camera_local;
+// Orthographic cameras (directional light shadows) look along one axis: the view ray is that axis everywhere,
+// not the line from the camera's position (which, for a shadow cascade, sits somewhere near its middle).
+varying flat vec3 view_axis;
+varying flat float orthographic;
+
+// Hemi-octahedral: a direction with y >= 0 to 0..1 grid coordinates.
+vec2 hemi_octa_encode(vec3 d) {
+	d.y = max(d.y, 0.0);
+	vec3 a = abs(d);
+	vec2 p = d.xz / max(a.x + a.y + a.z, 1e-6);
+	return vec2(p.x + p.y, p.x - p.y) * 0.5 + 0.5;
+}
+
+// Grid coordinates 0..1 to a direction (the inverse of hemi_octa_encode; impostor_bake.gd's _direction()).
+vec3 hemi_octa_decode(vec2 uv) {
+	vec2 q = uv * 2.0 - 1.0;
+	vec2 p = vec2(q.x + q.y, q.x - q.y) * 0.5;
+	return normalize(vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y));
+}
+
+// The quad's axes for a view direction (from the model toward the camera); the same as the baker's camera.
+void quad_axes(vec3 d, out vec3 right, out vec3 up) {
+	vec3 reference = abs(d.y) > 0.999 ? vec3(0.0, 0.0, -1.0) : vec3(0.0, 1.0, 0.0);
+	right = normalize(cross(reference, d));
+	up = cross(d, right);
+}
+
+void vertex() {
+	// The view direction in the model's own space (rotation and position undone, scale kept out).
+	mat4 to_model = inverse(MODEL_MATRIX);
+	camera_local = (to_model * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	view_axis = normalize((to_model * vec4(INV_VIEW_MATRIX[2].xyz, 0.0)).xyz);  // toward the camera
+	orthographic = PROJECTION_MATRIX[3][3] == 1.0 ? 1.0 : 0.0;
+	vec3 to_camera = orthographic > 0.5 ? view_axis : normalize(camera_local - center);
+	vec2 grid = hemi_octa_encode(to_camera) * float(frames - 1);
+	frame_base = clamp(ivec2(floor(grid)), ivec2(0), ivec2(frames - 2));
+	frame_blend = clamp(grid - vec2(frame_base), 0.0, 1.0);
+	vec3 right;
+	vec3 up;
+	quad_axes(to_camera, right, up);
+	// QuadMesh of size 2: VERTEX.xy in -1..1.
+	VERTEX = center + (right * VERTEX.x + up * VERTEX.y) * radius;
+	local_position = VERTEX;
+	NORMAL = to_camera;
+}
+
+// Where this pixel's view ray crosses the plane frame `frame` was shot on, in that frame's 0..1 picture
+// coordinates: each of the four blended frames is read where it shows the same point, not at the quad's UV,
+// which would smear the frames over each other (ghosting) when the view is between them.
+// `hit` is the point (model space) where the ray meets the stored surface, for lighting and depth.
+vec2 frame_uv(ivec2 frame, out vec3 hit) {
+	vec3 d = hemi_octa_decode(vec2(frame) / float(frames - 1));
+	vec3 right;
+	vec3 up;
+	quad_axes(d, right, up);
+	vec3 ray = orthographic > 0.5 ? -view_axis : local_position - camera_local;
+	float along = dot(ray, d);
+	if (abs(along) < 1e-5) {
+		along = -1e-5;
+	}
+	// First where the ray crosses the frame's centre plane, then (twice) where it reaches the depth stored
+	// there: the frame is read where it shows the surface the ray hits, so parallax between frames lines up.
+	float height = 0.0;
+	vec2 uv = vec2(0.5);
+	for (int step = 0; step < 3; step++) {
+		float t = (height + dot(center - local_position, d)) / along;
+		vec3 offset = local_position + ray * t - center;
+		uv = clamp(vec2(dot(offset, right), -dot(offset, up)) / radius * 0.5 + 0.5, vec2(0.001), vec2(0.999));
+		height = (texture(normal_atlas, (vec2(frame) + uv) / float(frames)).a * 2.0 - 1.0) * radius;
+	}
+	hit = local_position + ray * ((height + dot(center - local_position, d)) / along);
+	return uv;
+}
+
+vec4 frame_sample(sampler2D atlas, ivec2 frame, vec2 uv) {
+	return texture(atlas, (vec2(frame) + uv) / float(frames));
+}
+
+void fragment() {
+	vec3 hit00;
+	vec3 hit10;
+	vec3 hit01;
+	vec3 hit11;
+	vec2 uv00 = frame_uv(frame_base, hit00);
+	vec2 uv10 = frame_uv(frame_base + ivec2(1, 0), hit10);
+	vec2 uv01 = frame_uv(frame_base + ivec2(0, 1), hit01);
+	vec2 uv11 = frame_uv(frame_base + ivec2(1, 1), hit11);
+	vec4 weights = vec4(
+		(1.0 - frame_blend.x) * (1.0 - frame_blend.y),
+		frame_blend.x * (1.0 - frame_blend.y),
+		(1.0 - frame_blend.x) * frame_blend.y,
+		frame_blend.x * frame_blend.y);
+	// Light, shadows and depth at the surface the frames show, not on the flat quad: otherwise the quad facing the
+	// camera and the quad facing the sun (the shadow pass) cross, and the half of the camera's quad behind the
+	// sun's is shadowed in straight-edged wedges (seen on the pool's trees from outside, review on PR 15).
+	vec3 hit = hit00 * weights.x + hit10 * weights.y + hit01 * weights.z + hit11 * weights.w;
+	vec4 view_hit = VIEW_MATRIX * MODEL_MATRIX * vec4(hit, 1.0);
+	LIGHT_VERTEX = view_hit.xyz;
+	vec4 clip_hit = PROJECTION_MATRIX * view_hit;
+	DEPTH = clip_hit.z / clip_hit.w;
+	vec4 albedo = frame_sample(albedo_atlas, frame_base, uv00) * weights.x
+		+ frame_sample(albedo_atlas, frame_base + ivec2(1, 0), uv10) * weights.y
+		+ frame_sample(albedo_atlas, frame_base + ivec2(0, 1), uv01) * weights.z
+		+ frame_sample(albedo_atlas, frame_base + ivec2(1, 1), uv11) * weights.w;
+	vec3 normal = frame_sample(normal_atlas, frame_base, uv00).rgb * weights.x
+		+ frame_sample(normal_atlas, frame_base + ivec2(1, 0), uv10).rgb * weights.y
+		+ frame_sample(normal_atlas, frame_base + ivec2(0, 1), uv01).rgb * weights.z
+		+ frame_sample(normal_atlas, frame_base + ivec2(1, 1), uv11).rgb * weights.w;
+	// The baker bleeds each frame's colour into its clear pixels, so the blend does not darken the edges.
+	ALBEDO = albedo.rgb;
+	// Averaged alpha in smaller mips falls under the cut and thin parts vanish with distance; scaling it by the
+	// mip level keeps the covered area about the same (Ben Golus, "Anti-aliased alpha test", 2017). The level
+	// comes from screen derivatives (textureQueryLod is missing in GLSL ES, the Compatibility renderer).
+	vec2 texels = (vec2(frame_base) + uv00) / float(frames) * vec2(textureSize(albedo_atlas, 0));
+	float lod = 0.5 * log2(max(max(dot(dFdx(texels), dFdx(texels)), dot(dFdy(texels), dFdy(texels))), 1e-8));
+	ALPHA = albedo.a * (1.0 + max(lod, 0.0) * mip_coverage);
+	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
+	vec3 world_normal = normalize(normal * 2.0 - 1.0);
+	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(world_normal, 0.0)).xyz);
+	ROUGHNESS = roughness;
+	BACKLIGHT = backlight;
+}

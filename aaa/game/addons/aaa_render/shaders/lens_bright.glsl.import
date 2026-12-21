@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://chprp0c8y1s2b"
+path="res://.godot/imported/lens_bright.glsl-858982e8d40b08db4b164f42cb207997.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/lens_bright.glsl"
+dest_files=["res://.godot/imported/lens_bright.glsl-858982e8d40b08db4b164f42cb207997.res"]
+
+[params]
+

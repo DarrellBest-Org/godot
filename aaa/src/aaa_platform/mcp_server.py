@@ -177,6 +177,15 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 
 @server.tool()
+async def bake_impostor(model: str, out: str | None = None, frames: int = 12, frame_size: int = 256) -> dict[str, Any]:
+    """Bakes an octahedral impostor of a model (res:// scene or mesh): frames x frames views over the upper
+    hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with
+    the aaa_render addon's impostor shader, shadows included. For trees and props seen only far off, or as the
+    far level of detail. Needs a renderer. Default prefix: res://impostors/<model name>."""
+    return await _call(lambda: platform().impostor(model, out, frames, frame_size))
+
+
+@server.tool()
 async def make_stain_texture(
     seed: int = 0, out: str | None = None, width: int = 512, height: int = 768, streaks: float = 0.5
 ) -> dict[str, Any]:
