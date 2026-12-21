@@ -113,20 +113,36 @@ class FakeGodot:
         self.project = project
         self.views = views
         self.clay_existed_during_playtest = False
+        self.clay_args: list[str] = []
+        self.calls: list[str] = []
+        self.lightmaps = 1
+        self.bake_error: AaaError | None = None
 
     def run_tool(self, name: str, args: list[str]) -> dict[str, Any]:
         if name == "scene_export":
             payload = {"ok": True, "views": self.views, "exposure": 2.0}
             return {"lines": ["BUILD EXPORT " + json.dumps(payload)], "errors": []}
         assert name == "clay_scene"
+        self.clay_args = args
         (self.project / "level_clay.tscn").write_text("[gd_scene]", encoding="utf-8")
-        return {"lines": ['BUILD CLAY {"ok": true, "scene": "res://level_clay.tscn"}'], "errors": []}
+        line = {"ok": True, "scene": "res://level_clay.tscn", "lightmaps": self.lightmaps}
+        return {"lines": ["BUILD CLAY " + json.dumps(line)], "errors": []}
+
+    def bake(self, scene: str, *, quality: str | None = None) -> dict[str, Any]:
+        # The editor bake writes the variant's lightmap beside it.
+        self.calls.append(f"bake {scene} {quality}")
+        for name in ("level_clay.exr", "level_clay.exr.import", "level_clay.lmbake"):
+            (self.project / name).write_bytes(b"baked")
+        if self.bake_error:
+            raise self.bake_error
+        return {"ok": True, "scene": scene, "seconds": 12.5}
 
     def playtest(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append("playtest")
         assert kwargs["scene"] == "res://level_clay.tscn"
         self.clay_existed_during_playtest = (self.project / "level_clay.tscn").is_file()
         shots = self.project / "run" / "shots"
-        shots.mkdir(parents=True)
+        shots.mkdir(parents=True, exist_ok=True)
         _frame(shots / "hero.png", 150, kwargs["resolution"])
         return {"run_id": "run-1", "artifacts": str(self.project / "run")}
 
@@ -150,6 +166,111 @@ def test_the_pipeline_compares_the_clay_shot_with_the_reference_and_removes_the_
     assert not (tmp_path / "level_clay.tscn").exists()
 
 
+def test_the_clay_variant_is_baked_before_its_frame_and_the_bake_is_removed(tmp_path: Path) -> None:
+    # The variant starts with an empty LightmapGI (clay_scene.gd): rendered unbaked it had no baked light at all,
+    # and the gap read 2-3 stops too dark in shade (2026-12-21).
+    godot = FakeGodot(tmp_path, ["hero"])
+    runner = LightingReference(godot, FakeBlender(), tmp_path)  # type: ignore[arg-type]
+    report = runner.run("res://level.tscn", "hero", tmp_path / "out", size=(64, 36), samples=1, bake="medium")
+    assert godot.calls == ["bake res://level_clay.tscn medium", "playtest"]
+    assert godot.clay_args == ["res://level.tscn"]
+    assert report["bake"] == "medium" and report["bake_seconds"] == 12.5
+    assert sorted(path.name for path in tmp_path.glob("level_clay*")) == []
+    report = runner.run("res://level.tscn", "hero", tmp_path / "out2", size=(64, 36), samples=1)
+    assert godot.calls[-2] == "bake res://level_clay.tscn None", "the default bakes at the scene's own settings"
+
+
+def test_a_failed_bake_still_removes_the_variant_and_nothing_else(tmp_path: Path) -> None:
+    godot = FakeGodot(tmp_path, ["hero"])
+    godot.bake_error = AaaError("bake_failed", "no GPU")
+    (tmp_path / "level_clay.png").write_bytes(b"someone's own file")  # shares the variant's stem
+    runner = LightingReference(godot, FakeBlender(), tmp_path)  # type: ignore[arg-type]
+    with pytest.raises(AaaError, match="no GPU"):
+        runner.run("res://level.tscn", "hero", tmp_path / "out", size=(64, 36), samples=1)
+    assert godot.calls == ["bake res://level_clay.tscn None"]
+    assert sorted(path.name for path in tmp_path.glob("level_clay*")) == ["level_clay.png"]
+
+
+def test_a_scene_without_a_lightmap_is_not_baked(tmp_path: Path) -> None:
+    godot = FakeGodot(tmp_path, ["hero"])
+    godot.lightmaps = 0
+    runner = LightingReference(godot, FakeBlender(), tmp_path)  # type: ignore[arg-type]
+    report = runner.run("res://level.tscn", "hero", tmp_path / "out", size=(64, 36), samples=1)
+    assert godot.calls == ["playtest"] and report["bake"] is None
+
+
+def test_the_service_takes_none_as_no_bake_and_refuses_other_words(settings: Settings) -> None:
+    with pytest.raises(AaaError, match="bake must be"):
+        Platform(settings).reference("res://level.tscn", "hero", bake="lots")
+
+
+def test_without_a_bake_the_variant_keeps_the_scene_lightmap(tmp_path: Path) -> None:
+    godot = FakeGodot(tmp_path, ["hero"])
+    runner = LightingReference(godot, FakeBlender(), tmp_path)  # type: ignore[arg-type]
+    report = runner.run("res://level.tscn", "hero", tmp_path / "out", size=(64, 36), samples=1, bake=None)
+    assert godot.calls == ["playtest"]
+    assert godot.clay_args == ["res://level.tscn", "keep-lightmap"]
+    assert report["bake"] is None
+
+
+@pytest.mark.godot
+def test_the_clay_variant_drops_its_lightmap_unless_asked_to_keep_it(settings: Settings) -> None:
+    platform = Platform(settings)
+    variant = settings.require_project() / "slices" / "pool" / "pool_clay.tscn"
+    found = {}
+    try:
+        for keep in (False, True):
+            platform.godot.run_tool("clay_scene", ["res://slices/pool/pool.tscn", *(["keep-lightmap"] if keep else [])])
+            text = variant.read_text(encoding="utf-8")
+            node = text[text.index('type="LightmapGI"') :].split("\n[", 1)[0]
+            found[keep] = "light_data = " in node
+    finally:
+        variant.unlink(missing_ok=True)
+    assert found == {False: False, True: True}
+
+
+@pytest.mark.godot
+def test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too(settings: Settings) -> None:
+    # The editor bake reads the saved file, where the override's script does not run. pack() dropped the clay set
+    # on nodes inside instanced scenes: 362 of the pool's 478 surfaces kept stone, plaster and tile, so the "clay"
+    # bake bounced light off the real albedos (2026-12-21). Flattening must also not lose nodes in the save nor
+    # build any twice when the variant runs.
+    from aaa_platform import process
+
+    platform = Platform(settings)
+    project = settings.require_project()
+    variant = project / "slices" / "pool" / "pool_clay.tscn"
+    audit = Path(__file__).parent / "gdscripts" / "clay_audit.gd"
+    try:
+        platform.godot.run_tool("clay_scene", ["res://slices/pool/pool.tscn"])
+        run = process.run(
+            [
+                str(settings.require_godot()),
+                "--headless",
+                "--path",
+                str(project),
+                "--audio-driver",
+                "Dummy",
+                "--script",
+                str(audit),
+                "--",
+                "res://slices/pool/pool_clay.tscn",
+                "res://slices/pool/pool.tscn",
+            ],
+            timeout=300,
+        )
+    finally:
+        variant.unlink(missing_ok=True)
+    lines = run.lines_with("AUDIT ")
+    assert lines, run.output[-2000:]
+    result = tagged(lines, "AUDIT")
+    print("clay audit:", result)
+    assert result["other"] == {}
+    assert result["total"] == result["source_total"], "surfaces lost in the save"
+    assert result["clay"] >= 0.9 * result["total"], "nearly everything must be clay (see-through is the exception)"
+    assert result["runtime_meshes"] == result["source_runtime_meshes"], "meshes built twice or lost when run"
+
+
 def test_an_unknown_view_is_refused_before_rendering(tmp_path: Path) -> None:
     runner = LightingReference(FakeGodot(tmp_path, ["hero"]), FakeBlender(), tmp_path)  # type: ignore[arg-type]
     with pytest.raises(AaaError) as error:
@@ -162,7 +283,10 @@ def test_an_unknown_view_is_refused_before_rendering(tmp_path: Path) -> None:
 @pytest.mark.render
 @pytest.mark.blender
 def test_the_pool_reference_renders_and_measures(settings: Settings) -> None:
-    report = Platform(settings).reference("res://slices/pool/pool.tscn", "view_2_sunlight", (160, 90), samples=4)
+    # bake=None keeps this quick (the clay bake is covered by the tests above and by hand: COMMANDS.md).
+    report = Platform(settings).reference(
+        "res://slices/pool/pool.tscn", "view_2_sunlight", (160, 90), samples=4, bake=None
+    )
     assert report["ok"]
     assert report["size"] == [160, 90]
     assert report["warnings"] == []

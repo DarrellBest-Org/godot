@@ -118,9 +118,15 @@ Next (in order)
 2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only), then `aaa reference`
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
-   MEDIUM first. Bug fixed by #11 (2026-12-20: the bake waits for the editor's scene restore). Branch
-   `claude/bake-saves-its-scene` (needs review) (see `BOARD.md`) adds its
-   regression test and a check that the saved scene uses the new lightmap.
+   MEDIUM first. (see `BOARD.md`) **Done apart from window glass** (branch
+   `claude/reference-clay-bake`). The gap was in the tool, twice: `aaa reference` rendered the clay variant with no
+   baked light (since PR 11), and the variant's bake saw the real materials on everything inside instanced scenes
+   (362 of 478 surfaces). With both fixed, every pool view at the committed MEDIUM bake, 4 bounces, RTX 3080:
+   mean gap 0.16-0.51 stops, equal exposure within 0.25, every region within 1 stop except view_3's window glass
+   (+1.14, +1.13: the game's glass reads milky where Cycles shows the trees). view_6 (a blank wall close up) fits
+   its framing 2 px off and reads "not aligned", so its numbers are the least like for like. No bounce or energy tuning needed.
+   Owed: the glass (a material item: see-through materials keep their own in both renders, so compare them),
+   Linux/Thor runs.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs

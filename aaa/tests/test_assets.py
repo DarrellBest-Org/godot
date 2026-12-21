@@ -214,3 +214,18 @@ def test_the_downloads_import_settings_are_in_git() -> None:
         assert "mipmaps/generate=true" in textures[name], name
         if "_nor_gl_" in name:
             assert "compress/normal_map=1" in textures[name], name
+
+
+def test_aaa_import_fetches_missing_downloads_first(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A fresh clone (2026-12-21): `aaa import` failed every time on the tracked .import files of downloads it never
+    # fetched, while every other command fetched first.
+    from aaa_platform import assets as asset_module
+    from aaa_platform.service import Platform
+
+    calls: list[str] = []
+    monkeypatch.setattr(asset_module, "missing", lambda project: ["Lantern_01"])
+    monkeypatch.setattr(asset_module.AssetLibrary, "fetch", lambda self: calls.append("fetch") or {"ok": True})
+    platform = Platform(settings)
+    monkeypatch.setattr(platform.godot, "import_assets", lambda: calls.append("import") or {"ok": True})
+    platform.import_assets()
+    assert calls == ["fetch", "import"]
