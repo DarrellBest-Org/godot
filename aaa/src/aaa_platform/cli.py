@@ -365,7 +365,11 @@ def _rest(values: list[str]) -> list[str]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
+        # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
+        parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
     platform = Platform()
     try:
         result = dispatch(platform, args)

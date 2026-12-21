@@ -131,8 +131,12 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	# Frame time and jumps, per render target (each viewport keeps its own exposure).
 	var target := buffers.get_render_target()
 	var camera := scene.get_cam_transform()
-	# Game time, not wall time: physics frames step with the game (fixed steps under Movie Maker, none while
-	# paused), so a recording adapts as fast as play does.
+	# Game time, not wall time: physics frames step with the game (fixed steps under Movie Maker, scaled by
+	# Engine.time_scale, none at time_scale 0; they keep counting while the SceneTree is paused, so a pause menu
+	# still adapts), so a recording adapts as fast as play does. The interpolation fraction (kept by the main loop
+	# whether or not physics interpolation is on) makes it smooth between ticks. Both reads run on the main thread
+	# in the default thread model; with a separate render thread a tick boundary between them can make one frame's
+	# step up to a tick short and the next a tick long, which the easing absorbs.
 	var now := (Engine.get_physics_frames() + Engine.get_physics_interpolation_fraction()) / Engine.physics_ticks_per_second
 	var snap := fresh
 	var seconds := 0.0

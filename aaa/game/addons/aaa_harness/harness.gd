@@ -724,7 +724,9 @@ func _update_exposure_hud() -> void:
 	var effects := exposure_effects()
 	for effect in effects:
 		var readout: Dictionary = effect.call(&"readout")
-		if readout.has("exposure_stops"):
+		if readout.has("error"):
+			lines.append("exposure: %s" % readout["error"])
+		elif readout.has("exposure_stops"):
 			lines.append("exposure %+.2f stops (target %+.2f)   metered %.2f log2   key %.2f" % [
 				readout["exposure_stops"], readout["target_stops"], readout["metered_log2"], readout["key"]])
 		effect.call(&"request_readout")
