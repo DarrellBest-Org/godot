@@ -76,7 +76,12 @@ def test_approved_frames_pass_and_a_changed_frame_fails(settings: Settings, stor
     assert hall["flip"] > 0.0 and Path(hall["flip_heatmap"]).is_file()
     assert "hall: fail" in Path(changed["review"]).read_text(encoding="utf-8")
     assert f"FLIP {hall['flip']}" in Path(changed["review"]).read_text(encoding="utf-8")
-    assert "lpips" in hall  # a number with the `perceptual` extra, None without it
+    try:
+        import lpips  # noqa: F401
+
+        assert isinstance(hall["lpips"], float) and hall["lpips"] > 0  # the `perceptual` extra is installed
+    except ImportError:
+        assert hall["lpips"] is None
 
 
 def test_a_new_view_needs_review_and_other_profiles_are_kept_apart(settings: Settings, store: BaselineStore) -> None:

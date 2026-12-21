@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Learned perceptual metrics. Large (PyTorch) and they download model weights on first use.
-perceptual = ["torch>=2.2", "torchvision>=0.17", "lpips>=0.1.4"]
+perceptual = ["torch>=2.2", "torchvision>=0.17", "lpips==0.1.4"]  # compare.py loads its bundled weights by path
 dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
 
 [project.scripts]

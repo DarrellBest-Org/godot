@@ -239,8 +239,9 @@ def _review_page(
             continue
         lines += [
             "",
-            f"SSIM {view['ssim']}, FLIP {view['flip']}, LPIPS {view['lpips']}, "
-            f"changed {view['changed_fraction']:.2%} of pixels."
+            f"SSIM {view['ssim']}, FLIP {view['flip']}, "
+            + (f"LPIPS {view['lpips']}, " if view["lpips"] is not None else "")
+            + f"changed {view['changed_fraction']:.2%} of pixels."
             + (" The camera moved since approval: compare by eye." if view["camera_moved"] else ""),
             "",
             f"![side by side]({view['side_by_side']})",

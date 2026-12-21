@@ -79,6 +79,15 @@ def test_lpips_ranks_lost_detail_above_an_unseen_change(tmp_path: Path) -> None:
     assert unseen < 0.02 and soft > 5 * unseen and soft > 0.05
 
 
+def test_lpips_is_skipped_for_a_masked_compare(tmp_path: Path) -> None:
+    # LPIPS scores the whole frame, so a masked compare reports None rather than a number for other pixels.
+    picture = _save(_scene(), tmp_path / "a.png")
+    mask = np.zeros(_scene().shape[:2], dtype=np.uint8)
+    mask[10:40, 10:40] = 255
+    Image.fromarray(mask).save(tmp_path / "mask.png")
+    assert compare.compare(picture, picture, tmp_path / "out", mask=tmp_path / "mask.png")["lpips"] is None
+
+
 def test_lpips_is_none_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     import builtins
 
