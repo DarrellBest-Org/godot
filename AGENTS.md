@@ -88,9 +88,10 @@ belongs to CONA goes in CONA's issues, linked from here. When issues get enabled
 5. **Visual evidence.** The PR body carries before and after pictures (and video for anything that moves), the
    numbers behind them, and the renderer they came from. See "Evidence that a feature works".
 6. **Review and merge.** Someone other than the author reviews. The PR that merges the work also deletes its
-   board row, changes the feature's rating in the catalog's summary table (one line, justified by the PR's
-   evidence) and updates `BACKLOG.md`. If those lines conflict with master, take master's version and reapply
-   your own lines.
+   board row, updates the feature's score in the three places (its spec's rating and Rating basis, the
+   `features/README.md` index, the AGENTS.md summary table; one line each, justified by the PR's evidence) and
+   updates `BACKLOG.md` for small items and hardware-owed checks only. If those lines conflict with master, take
+   master's version and reapply your own lines.
 
 `BOARD.md` is the only record of who holds work. The old `[claimed: <agent>, <date>]` markers in `BACKLOG.md` are
 retired: do not add new ones.
