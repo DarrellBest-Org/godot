@@ -63,3 +63,6 @@
   imported copy's md5, never trust BAKE OK alone. A slow bake (llvmpipe) hides it.
 - **The editor reopens its last session's scenes.** A scene opened by a plugin at startup can lose "current" to
   them a few frames later; act on a scene only after checking it is the edited one, and check the saved file.
+- **Check baselines from a fresh clone, not the tree they were approved in.** Ignored downloads import as 2D in a
+  clone until an editor detects 3D use; the author's tree had the detected settings, so SSIM was 1.0 there and
+  0.967 in a clone.
