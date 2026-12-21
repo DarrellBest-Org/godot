@@ -9,7 +9,7 @@ const MAX_LINE := 65536
 const OPS: PackedStringArray = [
 	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
 	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit", "spot", "report", "capture_at", "seams",
-	"events", "device", "bindings", "lighting",
+	"events", "device", "bindings", "lighting", "exposure",
 ]
 
 var _harness: Node
@@ -184,6 +184,19 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			for frame in 10:  # the probes re-render (8 frames), so the next capture shows the new lighting
 				await tree.process_frame
 			return switched
+		"exposure":
+			# Each AaaAutoExposure's state, read on a frame drawn after this request (and after `hold` is set).
+			var effects: Array[CompositorEffect] = _harness.exposure_effects()
+			for effect in effects:
+				if r.has("hold"):
+					effect.set(&"hold", bool(r["hold"]))
+				effect.call(&"request_readout")
+			for frame in 3:  # one to render with the request, one more for the render thread to finish it
+				await RenderingServer.frame_post_draw
+			var readouts: Array = []
+			for effect in effects:
+				readouts.append(effect.call(&"readout"))
+			return {"effects": readouts}
 		"log":
 			return _harness.log_snapshot()
 		"spot":

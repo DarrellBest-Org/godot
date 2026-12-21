@@ -10,8 +10,10 @@ extends SceneTree
 ## needs no correction. Stages (file names): mid (0.18 wall), window (0.18 wall + window), dark (0.045 wall: 2
 ## stops under, clamped to +1.5), step_1 (the wall back to 0.18 without moving: one frame later, part way),
 ## step_settled (6 s later), jump (the wall at 0.045 and the camera moved 5 m in the same frame: snapped),
-## stock_mid and stock_window (Godot's own auto exposure on the same two scenes, no effect). Prints
-## "BUILD EXPOSURE {json}" with the stages and the wall values.
+## held (hold on, the wall back at 0.18 and the camera jumped: the exposure stays at +1.5), released (hold off and
+## a jump: snapped back to 0), stock_mid and stock_window (Godot's own auto exposure on the same two scenes, no
+## effect). The effect's readout() is taken at mid, jump, held and released. Prints "BUILD EXPOSURE {json}" with
+## the stages, the readouts and the wall values.
 
 const SIZE := 256
 const MID := 0.18
@@ -25,6 +27,7 @@ var _wall: MeshInstance3D
 var _window: MeshInstance3D
 var _out := ""
 var _stages := []
+var _readouts := {}
 
 
 func _initialize() -> void:
@@ -63,6 +66,13 @@ func _save(stage: String) -> void:
 	await RenderingServer.frame_post_draw
 	_viewport.get_texture().get_image().save_png(_out.path_join(stage + ".png"))
 	_stages.append(stage)
+
+
+## The effect's readout as of a frame drawn after the request.
+func _read(effect: AaaAutoExposure, stage: String) -> void:
+	effect.request_readout()
+	await _frames(3)
+	_readouts[stage] = effect.readout()
 
 
 func _frames(count: int) -> void:
@@ -110,6 +120,7 @@ func _render(out_dir: String) -> int:
 	_window.visible = false
 	await _frames(4)
 	await _save("mid")
+	await _read(effect, "mid")
 	_window.visible = true
 	_camera.position.x += 5.0  # a jump, so the window stage starts from a snapped meter
 	await _frames(1)
@@ -130,6 +141,20 @@ func _render(out_dir: String) -> int:
 	_set_level(_wall, DARK)
 	_camera.position.x -= 5.0
 	await _save("jump")
+	await _read(effect, "jump")
+	# Held: the mid wall again and a jump, which would snap to 0; the exposure stays at +1.5.
+	effect.hold = true
+	_set_level(_wall, MID)
+	_camera.position.x += 5.0
+	await _frames(2)
+	await _save("held")
+	await _read(effect, "held")
+	# Released: the next jump snaps to the mid wall's 0.
+	effect.hold = false
+	_camera.position.x -= 5.0
+	await _frames(1)
+	await _save("released")
+	await _read(effect, "released")
 
 	# Godot's own auto exposure on the mid wall and on the mid wall with the window, no effect.
 	_camera.compositor = null
@@ -144,6 +169,6 @@ func _render(out_dir: String) -> int:
 	await create_timer(1.5).timeout
 	await _save("stock_window")
 
-	print("BUILD EXPOSURE " + JSON.stringify({"stages": _stages, "mid": MID, "dark": DARK, "window": WINDOW}))
+	print("BUILD EXPOSURE " + JSON.stringify({"stages": _stages, "readouts": _readouts, "mid": MID, "dark": DARK, "window": WINDOW}))
 	_viewport.queue_free()
 	return 0

@@ -101,12 +101,22 @@ def test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back(se
     def frame(name: str) -> np.ndarray:
         shot = platform.runs.request(run_id, {"op": "capture", "view": "view_2_sunlight", "path": f"ab/{name}.png"})
         print("lighting A/B frame:", shot["path"])
+        # Every capture carries the pool's AaaAutoExposure readout of the saved frame.
+        assert len(shot["exposure"]) == 1 and shot["exposure"][0]["key"] == pytest.approx(-5.55), shot["exposure"]
         return np.asarray(Image.open(shot["path"]).convert("L"), dtype=np.float64)
 
+    def exposure() -> dict:
+        return platform.runs.request(run_id, {"op": "exposure"})["effects"][0]
+
     try:
+        # Holding starts with the first lighting call, at the exposure of that moment: switch to "baked" first, so
+        # every frame of the A/B is taken at that one exposure.
+        first = platform.runs.request(run_id, {"op": "lighting", "mode": "baked"})
         baked = frame("baked")
+        before = exposure()
         sky = platform.runs.request(run_id, {"op": "lighting", "mode": "sky_only"})
         sky_only = frame("sky_only")
+        during = exposure()
         back = platform.runs.request(run_id, {"op": "lighting", "mode": "baked"})
         baked_again = frame("baked_again")
         with pytest.raises(AaaError) as error:
@@ -114,11 +124,15 @@ def test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back(se
     finally:
         platform.runs.stop(run_id)
     print("lighting A/B mean:", baked.mean(), sky_only.mean(), baked_again.mean(), sky)
+    print("lighting A/B exposure:", before, during)
     assert sky["lighting"] == "sky_only" and sky["lightmaps"] == 1 and back["lighting"] == "baked"
     assert sky["probes_refreshed"] == 3, "the pool's three probes saw the bake: they are rendered again"
-    # The pool has a fixed exposure and no CameraAttributes, so holding auto exposure is not exercised here
-    # (auto_exposure_held is 0); this checks only that the reported exposure is one value.
-    assert sky["tonemap_exposure"] == back["tonemap_exposure"] and sky["auto_exposure_held"] == 0
+    # The pool's AaaAutoExposure is held at the baked frame's exposure, though the meter sees the sky-only light
+    # change: without the hold it would re-expose the sky-only frame and hide part of the difference.
+    assert first["auto_exposure_held"] == 1 and sky["auto_exposure_held"] == 0, "held once, by the first call"
+    assert sky["tonemap_exposure"] == back["tonemap_exposure"]
+    assert during["hold"] and during["exposure_stops"] == pytest.approx(before["exposure_stops"], abs=1e-4)
+    assert abs(during["metered_log2"] - before["metered_log2"]) > 0.25, (before, during)
     # Which way depends on the scene: in the pool the unoccluded sky fill is brighter (mean 113 vs 75 of 255) and
     # flatter than the bake (2026-12-21), so only the size of the change is asserted.
     assert np.abs(sky_only - baked).mean() > 0.2 * baked.mean(), "the bake is a large part of the picture"

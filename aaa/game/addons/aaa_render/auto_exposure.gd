@@ -16,7 +16,10 @@ extends CompositorEffect
 ##   `speed` (per second);
 ## - snaps at once on the first frame and when the camera jumps (moves more than `snap_distance` or turns more
 ##   than `snap_angle` degrees in one frame), so shots taken right after a teleport are repeatable.
-## All of it runs on the GPU (one 256-thread meter and one apply pass); nothing is read back.
+## All of it runs on the GPU (one 256-thread meter and one apply pass); nothing is read back unless an agent asks:
+## request_readout() reads the state once, on the next frame, and readout() returns it.
+## `hold` freezes the exposure where it is (the meter keeps metering), so an A/B of two lightings is seen at one
+## exposure.
 
 const METER_SHADER := "res://addons/aaa_render/shaders/exposure_meter.glsl"
 const APPLY_SHADER := "res://addons/aaa_render/shaders/exposure_apply.glsl"
@@ -43,6 +46,8 @@ const GROUP := 8
 ## A camera that turns more than this in one frame (degrees) has jumped.
 ## (90 degrees in a frame is 5400 degrees a second at 60 fps: a cut, not a flick of the mouse.)
 @export_range(0.0, 180.0, 1.0) var snap_angle := 90.0
+## Keep the exposure where it is: no easing and no snaps (the meter still meters, for readout()).
+@export var hold := false
 
 var _rd: RenderingDevice
 var _meter_shader: RID
@@ -53,6 +58,10 @@ var _apply_pipeline: RID
 var _owned: Array[RID] = []
 ## Per render target: the camera transform and time of its last frame, to find jumps and frame times.
 var _last: Dictionary[RID, Array] = {}
+## Readout: asked for on the main thread, filled on the render thread, so both go through the mutex.
+var _readout_mutex := Mutex.new()
+var _readout_wanted := false
+var _readout: Dictionary = {}
 
 
 func _init() -> void:
@@ -109,7 +118,8 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		return
 	var fresh := not buffers.has_texture(CONTEXT, &"state")
 	if fresh:
-		var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		# Copy-from lets readout() fetch it.
+		var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 		buffers.create_texture(CONTEXT, &"state", RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT, usage,
 			RenderingDevice.TEXTURE_SAMPLES_1, Vector2i(1, 1), 1, 1, true, false)
 
@@ -128,7 +138,8 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		snap = true
 	# shortcut: entries of freed render targets stay (a few bytes each), prune them if games make many viewports.
 	_last[target] = [camera, now]
-	var adapt := 1.0 - exp(-speed * seconds)
+	var adapt := 0.0 if hold else 1.0 - exp(-speed * seconds)
+	snap = snap and not hold
 
 	# In stereo the first eye is metered and every eye gets its exposure, so both eyes match.
 	var state := buffers.get_texture_slice(CONTEXT, &"state", 0, 0, 1, 1)
@@ -146,6 +157,45 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		]), Vector2i(1, 1), Vector2i(1, 1))
 		_dispatch(_apply_pipeline, _apply_shader, uniforms, PackedFloat32Array([size.x, size.y, 0.0, 0.0]), size,
 			Vector2i(GROUP, GROUP))
+	_read_state(buffers.get_texture(CONTEXT, &"state"))
+
+
+## Asks for the exposure state; it is read on the next frame this effect renders (one GPU sync, only then).
+func request_readout() -> void:
+	_readout_mutex.lock()
+	_readout_wanted = true
+	_readout_mutex.unlock()
+
+
+## The state read after the last request_readout(), or {} before one was served. Stops and log2 luminance are of
+## scene light (before Environment.tonemap_exposure): `exposure_stops` is applied now, `target_stops` is where it
+## eases to, `metered_log2` is what the meter saw (key - metered = the unclamped correction). `frame` counts drawn
+## frames, so a caller can tell a fresh readout from an old one.
+func readout() -> Dictionary:
+	_readout_mutex.lock()
+	var copy := _readout.duplicate()
+	_readout_mutex.unlock()
+	return copy
+
+
+## Render thread: serves a pending request_readout().
+func _read_state(state: RID) -> void:
+	_readout_mutex.lock()
+	var wanted := _readout_wanted
+	_readout_wanted = false
+	_readout_mutex.unlock()
+	if not wanted:
+		return
+	var values := _rd.texture_get_data(state, 0).to_float32_array()
+	if values.size() < 3:
+		return
+	var result := {
+		"exposure_stops": values[0], "metered_log2": values[1], "target_stops": values[2], "key": key, "hold": hold,
+		"frame": Engine.get_frames_drawn(),
+	}
+	_readout_mutex.lock()
+	_readout = result
+	_readout_mutex.unlock()
 
 
 func _image(binding: int, texture: RID) -> RDUniform:
