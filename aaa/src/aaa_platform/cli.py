@@ -174,6 +174,10 @@ def build_parser() -> argparse.ArgumentParser:
     lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
     lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
     lod_pop.add_argument("--out", help="folder for the frames (default: artifacts/lod_pop/<model>)")
+    lod_gate = commands.add_parser("lod-gate", help="lod-pop for every model with LODs under folders; fail over budget")
+    lod_gate.add_argument("paths", nargs="+", help="res:// folders or models")
+    lod_gate.add_argument("--max-drop", type=float, default=0.02, help="worst switch_drop allowed (G1's POP budget)")
+    lod_gate.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
 
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
@@ -328,6 +332,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
+        "lod-gate": lambda: platform.lod_gate(args.paths, args.max_drop, args.threshold),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
         "poster": lambda: platform.poster(args.lines, args.style, args.seed, args.out, tuple(args.size), args.age),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),

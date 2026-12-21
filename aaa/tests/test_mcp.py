@@ -34,6 +34,7 @@ EXPECTED = {
     "measure_ghost_trail",
     "measure_impostor_swap",
     "measure_lod_pop",
+    "lod_gate",
     "make_poster_texture",
     "make_crack_texture",
     "playtest",

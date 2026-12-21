@@ -1,8 +1,8 @@
 # G1 Mesh LOD and visibility ranges
 
-**Rating: 53 / 100.** Goal: 100. Swapping simpler meshes in with distance.
+**Rating: 57 / 100.** Goal: 100. Swapping simpler meshes in with distance.
 
-**Rating basis:** Stock credit: automatic LOD at import and visibility ranges with fade work. Ours: `aaa lod-pop` measures each automatic LOD switch's POP on a dolly against the same frames at full detail; the Poly Haven barrel's one switch costs 0.00033, well inside 0.02.
+**Rating basis:** Stock credit: automatic LOD at import and visibility ranges with fade work. Ours: `aaa lod-pop` measures each automatic LOD switch's POP on a dolly against the same frames at full detail; the Poly Haven barrel's one switch costs 0.00033, well inside 0.02. 53 to 57 (2026-12-21): `aaa lod-gate` runs it over every model with automatic LODs under the folders given and fails over budget. All 62 of the pool's (35 kit pieces, 27 Poly Haven models) pass on an RTX 3080: 27 switch LOD (1 to 18 switches), the worst switch costs 0.00211 (the old tyre), and 35 never switch within 24 radii. The wooden ladder is already at half its triangles at 1.8 radii, and its frame differs from full detail in 1 pixel by more than 8/255: the 1 px error threshold holds.
 
 ## What 100 looks like
 
@@ -38,7 +38,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Automatic LOD at import, visibility ranges with fade.
-- **Ours:** `aaa lod-pop` (switches found by the triangles drawn, each scored against full detail) and the `no_lods` check in `aaa validate`.
+- **Ours:** `aaa lod-pop` (switches found by the triangles drawn, each scored against full detail), `aaa lod-gate` (every LOD model under folders, against the 0.02 budget; the pool's 62 pass) and the `no_lods` check in `aaa validate`.
 - **Gap to 100:** Pop on the dolly route through a whole level, crossfades, shadow LODs.
 
 ## How it gets built
@@ -48,4 +48,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. `aaa lod-pop` over the pool's LOD meshes, all of them, in the gate
+1. `aaa lod-pop` over the pool's LOD meshes, all of them, in the gate (done: `aaa lod-gate`)
+2. POP on the dolly route through a whole level (the camera path's fly-through, `playtest --camera-path`)

@@ -408,6 +408,58 @@ class Platform:
         (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
+    def lod_gate(self, paths: list[str], max_drop: float = 0.02, threshold: float = 1.0) -> dict[str, Any]:
+        """The LOD gate (G1): ``lod_pop`` for every model under ``paths`` (res:// folders or models) imported with
+        automatic LODs (``meshes/generate_lods=true`` in its .import), worst switch first. ``ok`` is false when any
+        model's ``worst_switch_drop`` is over ``max_drop`` (G1's POP budget, 0.02) or its run failed."""
+        if not paths:
+            raise AaaError("bad_request", "Give at least one res:// folder or model.")
+        if not math.isfinite(max_drop) or not 0 < max_drop <= 1:
+            raise AaaError("bad_request", "max_drop is an SSIM drop above 0 and at most 1.")
+        models: list[str] = []
+        for path in paths:
+            target = self.settings.inside_project(path)
+            if not target.exists():
+                raise AaaError("not_found", f"Nothing at {path}.")
+            imports = (
+                [target.with_name(target.name + ".import")] if target.is_file() else sorted(target.rglob("*.import"))
+            )
+            for found in imports:
+                text = found.read_text(encoding="utf-8") if found.is_file() else ""
+                if 'importer="scene"' in text and "meshes/generate_lods=true" in text:
+                    model = "res://" + found.relative_to(self.settings.project).as_posix().removesuffix(".import")
+                    if model not in models:
+                        models.append(model)
+        if not models:
+            raise AaaError("not_found", "No model imported with automatic LODs under the paths given.", paths=paths)
+        results: list[dict[str, Any]] = []
+        for model in models:
+            try:
+                run = self.lod_pop(model, threshold)
+            except AaaError as error:  # one broken model fails the gate, the others are still measured
+                results.append({"model": model, "ok": False, "error": error.message})
+                continue
+            results.append(
+                {
+                    "model": model,
+                    "ok": run["worst_switch_drop"] <= max_drop,
+                    "switches": len(run["switches"]),
+                    "worst_switch_drop": run["worst_switch_drop"],
+                    "triangles": [run["triangles"]["first"], run["triangles"]["last"]],
+                    "folder": run["folder"],
+                }
+            )
+        results.sort(key=lambda result: (result["ok"], -result.get("worst_switch_drop", 0.0)))
+        return {
+            "ok": all(result["ok"] for result in results),
+            "max_drop": max_drop,
+            "threshold": threshold,
+            "count": len(results),
+            "failed": [result["model"] for result in results if not result["ok"]],
+            "worst_switch_drop": max((result.get("worst_switch_drop", 0.0) for result in results), default=0.0),
+            "models": results,
+        }
+
     def stained_glass(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 1024)
     ) -> dict[str, Any]:

@@ -214,6 +214,14 @@ async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = 
 
 
 @server.tool()
+async def lod_gate(paths: list[str], max_drop: float = 0.02, threshold: float = 1.0) -> dict[str, Any]:
+    """The LOD gate: measure_lod_pop for every model under paths (res:// folders or models) imported with automatic
+    LODs; ok is false when any model's worst switch_drop is over max_drop (0.02) or its run failed. Worst first.
+    Needs a renderer; about 10-30 s a model."""
+    return await _call(lambda: platform().lod_gate(paths, max_drop, threshold))
+
+
+@server.tool()
 async def measure_impostor_swap(model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
     """POP where a model hands over to its impostor (visibility ranges): the camera dollies through the swap
     distance and each frame pair is scored with SSIM; POP is the worst pair's drop below the median, swap_window

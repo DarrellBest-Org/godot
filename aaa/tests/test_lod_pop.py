@@ -34,3 +34,35 @@ def test_lod_pop_refuses_a_threshold_that_turns_lods_off(settings: Settings) -> 
     for threshold in (0, float("nan"), float("inf")):
         with pytest.raises(AaaError):
             Platform(settings).lod_pop(BARREL, threshold=threshold)
+
+
+GATE = ["res://assets/polyhaven/old_tyre", "res://kit/pool/pool_gable.glb"]  # a folder and a model, both with LODs
+
+
+def test_the_lod_gate_measures_every_lod_model_given_and_fails_one_over_budget(settings: Settings) -> None:
+    platform = Platform(settings)
+    report = platform.lod_gate(GATE)
+    print("LODGATE", [(m["model"], m["switches"], m["worst_switch_drop"]) for m in report["models"]])
+    assert report["ok"] and report["count"] == 2 and not report["failed"]
+    models = {model["model"]: model for model in report["models"]}
+    assert set(models) == {"res://assets/polyhaven/old_tyre/old_tyre_1k.gltf", "res://kit/pool/pool_gable.glb"}
+    assert all(model["switches"] > 0 and 0 < model["worst_switch_drop"] <= 0.02 for model in models.values())
+    drops = [model["worst_switch_drop"] for model in report["models"]]
+    assert drops == sorted(drops, reverse=True) and report["worst_switch_drop"] == drops[0]
+    strict = platform.lod_gate(GATE, max_drop=0.0001)  # below both switches' measured drops (0.0012 and 0.0021)
+    assert not strict["ok"] and set(strict["failed"]) == set(models)
+
+
+def test_the_lod_gate_refuses_what_it_cannot_measure(settings: Settings) -> None:
+    platform = Platform(settings)
+    for paths, kwargs, code in (
+        ([], {}, "bad_request"),
+        (GATE, {"max_drop": 0.0}, "bad_request"),
+        (GATE, {"max_drop": float("nan")}, "bad_request"),
+        (["res://no/such/folder"], {}, "not_found"),
+        (["res://audio"], {}, "not_found"),  # sounds only: no model with LODs
+        (["res://../outside"], {}, "bad_path"),
+    ):
+        with pytest.raises(AaaError) as raised:
+            platform.lod_gate(paths, **kwargs)
+        assert raised.value.code == code, (paths, kwargs)
