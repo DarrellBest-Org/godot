@@ -133,9 +133,16 @@ Next (in order)
      (the basin edge is off the 2 m grid). Closed with a 2 x 1 m deck piece (`pool_floor_2x1`); view_2's wall
      +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 504 holes before, 0 after.
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
-   - **open, engine research** A baked sky may be turned twice (radiance octmap already rotated, lightmapper
-     rotates again). Check with a sky-only bake at a large sky_rotation against the real-time sky; upstream it if
-     so. Negligible for the pool (its yaw is 7.8 degrees after a full turn).
+   - **measured 2026-12-21, engine bug: not turned twice, turned 180 degrees** (`tests/test_bake_sky.py`, xfail
+     strict). A sphere under a sky bright in one quarter of its azimuth, baked and drawn from above with and
+     without its lightmap: at sky yaws 0, 45, 90, 180 and 270 the baked bright side follows the yaw (the rotation is
+     applied once), but sits -174 +/- 1.5 degrees from the real-time bright side. The visible sky agrees with the
+     real-time side. So the lightmapper's environment is turned about 180 degrees about +Y at every yaw. The
+     panorama it reads (`copy.glsl` MODE_OCTMAP_TO_PANORAMA) and the way it reads it (`lm_compute.glsl`
+     `trace_environment_color`) agree with each other, so the turn is elsewhere: next, find it and upstream it.
+     **The pool's baked sky light comes from the wrong side.** A stopgap would be to bake with the sky turned a
+     further 180 degrees (`aaa_bake`); that changes the pool's look, so it is Darrell's call. Sky light only reaches
+     a bake with `bounces` 1 or more.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
