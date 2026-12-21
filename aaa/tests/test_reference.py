@@ -233,8 +233,9 @@ def test_the_clay_variant_drops_its_lightmap_unless_asked_to_keep_it(settings: S
 def test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too(settings: Settings) -> None:
     # The editor bake reads the saved file, where the override's script does not run. pack() dropped the clay set
     # on nodes inside instanced scenes: 362 of the pool's 478 surfaces kept stone, plaster and tile, so the "clay"
-    # bake bounced light off the real albedos (2026-12-21).
-    import subprocess
+    # bake bounced light off the real albedos (2026-12-21). Flattening must also not lose nodes in the save nor
+    # build any twice when the variant runs.
+    from aaa_platform import process
 
     platform = Platform(settings)
     project = settings.require_project()
@@ -242,30 +243,32 @@ def test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too(settings: Se
     audit = Path(__file__).parent / "gdscripts" / "clay_audit.gd"
     try:
         platform.godot.run_tool("clay_scene", ["res://slices/pool/pool.tscn"])
-        out = subprocess.run(
+        run = process.run(
             [
                 str(settings.require_godot()),
                 "--headless",
                 "--path",
                 str(project),
+                "--audio-driver",
+                "Dummy",
                 "--script",
                 str(audit),
                 "--",
                 "res://slices/pool/pool_clay.tscn",
+                "res://slices/pool/pool.tscn",
             ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=300,
-            check=False,
-        ).stdout
+        )
     finally:
         variant.unlink(missing_ok=True)
-    result = tagged(out.splitlines(), "AUDIT")
+    lines = run.lines_with("AUDIT ")
+    assert lines, run.output[-2000:]
+    result = tagged(lines, "AUDIT")
     print("clay audit:", result)
-    assert result["clay"] > 400
     assert result["other"] == {}
+    assert result["total"] == result["source_total"], "surfaces lost in the save"
+    assert result["clay"] >= 0.9 * result["total"], "nearly everything must be clay (see-through is the exception)"
+    assert result["runtime_meshes"] == result["source_runtime_meshes"], "meshes built twice or lost when run"
 
 
 def test_an_unknown_view_is_refused_before_rendering(tmp_path: Path) -> None:

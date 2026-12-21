@@ -64,6 +64,8 @@
 - **Check baselines from a fresh clone, not the tree they were approved in.** Ignored downloads import as 2D in a
   clone until an editor detects 3D use; the author's tree had the detected settings, so SSIM was 1.0 there and
   0.967 in a clone.
+- **Split a lighting gap by light source before tuning.** Zero the sun, then the sky, on both sides; a mixed
+  frame hides which light is off. (Here it pointed at the sun's bounce, which led to the bug below.)
 - **Check what the bake reads, not what the game shows.** A runtime override (script) does not run in the
   editor, and `PackedScene.pack()` drops changes on nodes inside instanced scenes. The clay variant looked clay in
   the game and was mostly real materials in the bake; a 4-stop "engine" gap was that. Load the saved file headless

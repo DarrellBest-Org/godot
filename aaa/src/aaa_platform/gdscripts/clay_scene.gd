@@ -44,7 +44,9 @@ func _run() -> void:
 	# Flatten: pack() saves nodes owned by the root and only links instanced scenes, so the clay set on nodes inside
 	# them was lost and the editor bake (which reads this file) saw their real materials (362 of the pool's 478
 	# surfaces). Owning them here and dropping the links saves each with its clay. Nodes with no owner (built in
-	# _ready) stay unsaved: they are built again when the variant runs.
+	# _ready) stay unsaved, with everything under them: they are built again when the variant runs.
+	# shortcut: a %UniqueName that collides once owned by the root loses its unique flag (Godot warns), so a script
+	# using %Name in the variant would get null; no project here uses them; check for collisions if one does.
 	var nodes := instance.find_children("*", "", true, false)
 	for node in nodes:
 		if node.owner != null and node.owner != instance:

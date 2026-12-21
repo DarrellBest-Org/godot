@@ -460,7 +460,7 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
 - Observed: one run of `test_the_clay_variant_drops_its_lightmap_unless_asked_to_keep_it` failed in a full-file
   run right after editing clay_scene.gd, and passed in the three runs since; the error was not captured.
 
-## 2026-12-21: the clay variant was not clay where the bake reads it; with that fixed the pool matches Cycles
+## 2026-12-21: the clay variant was not clay where the bake reads it; with that fixed the pool is within a stop
 
 - Bug (verified): `clay_scene.gd` set clay on every surface, then `PackedScene.pack()` saved only the nodes the
   root owns and links to instanced scenes, so the clay on nodes inside them was dropped. The editor bake reads
@@ -470,8 +470,11 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   (`tests/gdscripts/clay_audit.gd`).
 - Fix: flatten the variant before saving (nodes inside instanced scenes owned by the root, scene links dropped).
   Nodes with no owner (built in `_ready`) stay unsaved and are built again when the variant runs. Audit after:
-  453 clay, 0 others (the remaining 25 are see-through and keep their own on purpose). Test
-  `test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too` failed on the old code (116 clay).
+  453 clay, 0 others (the remaining 25 are see-through and keep their own on purpose); 478 is every surface of
+  every GI-enabled geometry node, scatter (MultiMesh) left out, the same in the source. Test
+  `test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too` failed on the old code (116 clay) and checks
+  that the save loses nothing (478 = 478) and that a run builds nothing twice (361 meshes running the variant and
+  the source).
 - All pool views, clay bake at the scene's MEDIUM, 4 bounces, RTX 3080, 640x360, Cycles 64 samples (bands are
   game/Cycles in stops at equal exposure):
 
