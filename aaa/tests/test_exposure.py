@@ -75,6 +75,8 @@ def test_auto_exposure_meters_past_windows_clamps_eases_and_snaps(settings: Sett
     print(json.dumps({stage: round(value, 3) for stage, value in stops.items()}))
 
 
+@pytest.mark.godot
+@pytest.mark.render
 def test_exposure_hud_draws_the_readout_into_the_frame(settings: Settings) -> None:
     # --aaa-exposure-hud (aaa playtest --exposure-hud) draws each AaaAutoExposure's readout at the bottom-left of the
     # frame, so recordings show it: the same view with and without it differs there and nowhere else.
