@@ -29,6 +29,8 @@ EXPECTED = {
     "make_graffiti_decal",
     "make_leaf_texture",
     "bake_impostor",
+    "make_stain_texture",
+    "make_crack_texture",
     "playtest",
     "compare_images",
     "view_image",

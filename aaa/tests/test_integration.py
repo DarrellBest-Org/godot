@@ -420,6 +420,32 @@ def test_dressing_generators_are_seeded_and_stay_on_their_wall(settings: Setting
         x0, y0, x1, y1 = ivy["aabb"]
         assert x0 >= -1.5 - leaf_margin and x1 <= 1.5 + leaf_margin and y0 >= -leaf_margin and y1 <= 4.0 + leaf_margin
     assert trail["aabb"][3] > 3.5 and a["aabb"][1] < 0.2, "trailing hangs from the top, climbing starts at the foot"
+    walls, again, reseeded, floors = (
+        stats[f"scatter_{k}"]["placed"] for k in ("walls_a", "walls_b", "walls_other", "floors")
+    )
+    assert len(walls) == len(floors) == 10, "the slabs have room for all ten at 0.5 m spacing"
+    assert walls == again and walls != reseeded, "one seed gives the same decals"
+    for x, y, _z, _nx, ny, _nz, _width in walls:
+        assert abs(ny) < 0.25 and abs(x) <= 3.0 + 1e-3 and -1.6 <= y <= 1.5, "on a wall face, inside the slab"
+    for _x, y, _z, _nx, ny, _nz, _width in floors:
+        assert ny > 0.99 and abs(y + 1.5) < 1e-3, "on the floor's top face, facing up"
+    positions = [(x, y, z) for x, y, z, *_ in walls]
+    assert (
+        min(
+            sum((p - q) ** 2 for p, q in zip(a, b, strict=True)) ** 0.5
+            for i, a in enumerate(positions)
+            for b in positions[i + 1 :]
+        )
+        >= 0.5
+    ), "decals keep their spacing"
+    # Found in review: a box over part of a big floor, a dense mesh and a mirrored instance once placed nothing.
+    for case in ("patch", "dense", "mirrored"):
+        placed = stats[f"scatter_{case}"]["placed"]
+        assert len(placed) == 10, f"{case}: all ten placed"
+        for x, y, z, ny in placed:
+            assert ny > 0.99 and abs(y) < 1e-3 and abs(x) <= 2.0 and abs(z) <= 2.0, (
+                f"{case}: on the top face, in the box"
+            )
 
 
 @pytest.mark.godot

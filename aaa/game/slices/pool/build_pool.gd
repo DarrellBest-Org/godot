@@ -43,6 +43,7 @@ func _initialize() -> void:
 	_build_props()
 	_build_bunting()
 	_build_graffiti()
+	_build_decals()
 	_build_ivy()
 	_build_lighting()
 	_build_gameplay()
@@ -269,6 +270,43 @@ func _build_graffiti() -> void:
 		decal.lower_fade = 0.05
 		decal.albedo_mix = 0.92
 		_add(group, decal)
+
+
+## Damage scattered by AaaDecalScatter (textures from `aaa stain` and `aaa crack`): [name, texture names, group
+## whose meshes it dresses, surfaces, box centre, box size, count, width range in metres, spacing, upright, seed,
+## least face area (half the smallest decal, so wall ends at corners take none)].
+## The box stops just past the inner wall faces (6.0 and 12.0 from the centre), so the outside stays clean.
+const DECALS := [
+	# Leaks under the windows and the roof, running down the wall.
+	["stains", ["stain_1", "stain_2", "stain_3", "stain_4"], "Walls", AaaDecalScatter.Surfaces.WALLS,
+		Vector3(0, 3.5, 0), Vector3(24.1, 2.0, 12.1), 10, Vector2(1.2, 2.2), 2.5, true, 41, 0.72],
+	["wall_cracks", ["crack_1", "crack_2", "crack_3"], "Walls", AaaDecalScatter.Surfaces.WALLS,
+		Vector3(0, 1.6, 0), Vector3(24.1, 2.6, 12.1), 12, Vector2(0.6, 1.4), 1.5, false, 42, 0.18],
+	["floor_cracks", ["crack_1", "crack_2", "crack_3"], "Floors", AaaDecalScatter.Surfaces.FLOORS,
+		Vector3(0, 0, 0), Vector3(24.1, 0.4, 12.1), 10, Vector2(0.8, 1.8), 1.5, false, 43, 0.32],
+]
+
+
+func _build_decals() -> void:
+	var group := _group("Decals")
+	for entry: Array in DECALS:
+		var scatter := AaaDecalScatter.new()
+		scatter.name = entry[0]
+		var textures: Array[Texture2D] = []
+		for texture: String in entry[1]:
+			textures.append(load("res://decals/%s.png" % texture))
+		scatter.textures = textures
+		scatter.surfaces = entry[3]
+		scatter.position = entry[4]
+		scatter.region = entry[5]
+		scatter.count = entry[6]
+		scatter.width_range = entry[7]
+		scatter.spacing = entry[8]
+		scatter.upright = entry[9]
+		scatter.scatter_seed = entry[10]
+		scatter.min_face_area = entry[11]
+		_add(group, scatter)
+		scatter.target = NodePath("../../%s" % entry[2])  # Pool/Decals/<scatter> to Pool/<group>
 
 
 ## Ivy that got in: [foot of the wall area (centre of its base), wall normal into the room, size (w, h),

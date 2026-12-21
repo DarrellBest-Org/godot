@@ -186,6 +186,24 @@ async def bake_impostor(model: str, out: str | None = None, frames: int = 12, fr
 
 
 @server.tool()
+async def make_stain_texture(
+    seed: int = 0, out: str | None = None, width: int = 512, height: int = 768, streaks: float = 0.5
+) -> dict[str, Any]:
+    """Draws a water stain from a leak (damp patch, darker nested tide lines, runs below it) as an RGBA PNG for a
+    wall Decal, leak at the top; AaaDecalScatter places such decals. Default path: artifacts/decals/stain_<seed>.png."""
+    return await _call(lambda: platform().stain(seed, out, (width, height), streaks))
+
+
+@server.tool()
+async def make_crack_texture(
+    seed: int = 0, out: str | None = None, size: int = 512, branches: int = 3
+) -> dict[str, Any]:
+    """Draws a branching plaster or concrete crack as an RGBA PNG for a Decal (any rotation fits); AaaDecalScatter
+    places such decals. Default path: artifacts/decals/crack_<seed>.png."""
+    return await _call(lambda: platform().crack(seed, out, size, branches))
+
+
+@server.tool()
 async def render_lighting_reference(
     scene: str,
     view: str,
