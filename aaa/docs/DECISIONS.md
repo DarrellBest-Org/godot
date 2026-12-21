@@ -147,3 +147,15 @@ claim is one commit to `BOARD.md` pushed directly to `master` before any code. E
 PR. `BOARD.md` holds work in flight; the "AAA feature catalog" in `AGENTS.md` holds every feature with its 0-100
 rating and what 100 means; `BACKLOG.md` keeps the smaller items. Alternatives: GitHub issues (disabled on the fork),
 claims in `BACKLOG.md` (mixes the ranked list with who holds what), draft PRs as claims (no row before code exists).
+
+## 2026-12-20: the pool's trees: impostors only, north side, atlases committed
+
+Seven Poly Haven jacaranda trees (https://polyhaven.com/a/jacaranda_tree, CC0) stand 25-52 m from the hall's
+north wall as impostors, with no mesh LOD: the player is inside and never within 25 m of a trunk, and seven meshes (2.2M triangles) cost 11.35 ms GPU p95 on the route against
+3.27 ms for impostors and 3.20 ms for no trees (RTX 3080, MEDIUM). North because the sun is south: tree shadows
+stay outside and the baked lightmap is unchanged (`gi_mode` 0 keeps them out of the next bake too). The baked
+atlases (`game/impostors/`, 13 MB of PNG) are committed like the lightmaps: baking needs a GPU renderer and the
+fetched 300 MB source; the alternative, baking on a fresh clone, would add minutes and a GPU to every setup.
+Owner's call at merge if 13 MB is too much: 128 px frames are 3.5 MB but blurry at these distances (the trees
+are already drawn at about twice the frame's resolution).
+
