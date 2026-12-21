@@ -236,9 +236,9 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| R1 | [Core renderer](aaa/docs/features/R1-core-renderer.md) | 60 | Engine C++ on `aaa/4 |
+| R1 | [Core renderer](aaa/docs/features/R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](aaa/docs/features/R2-baked-global-illumination.md) | 62 | Both |
-| R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4 |
+| R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 15 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 45 | Engine C++ |
 | R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 48 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
