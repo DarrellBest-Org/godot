@@ -109,6 +109,36 @@ def test_a_flicker_every_other_frame_shows_in_the_low_percentile(
     assert report["pop"] < 0.02 and report["pair_ssim_p05"] < 0.9 and report["tstab"] < 0.9
 
 
+def test_ghost_is_what_the_last_moving_frame_lags_behind_the_settled_one(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On a dolly the op also saves the last pose after it settled. A last frame smeared along the motion (history
+    # that has not caught up) scores a GHOST well above a last frame equal to the settled one.
+    platform = Platform(settings)
+    sharp = _texture()[:, :200]
+    smeared = np.mean([np.roll(sharp, shift, axis=1) for shift in range(0, 12, 2)], axis=0).astype(np.uint8)
+
+    def fake(last: np.ndarray) -> dict[str, Any]:
+        def request(run_id: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+            assert payload["settle"] > 0  # a dolly asks for the settled frame
+            folder = tmp_path / payload["path"]
+            folder.mkdir(parents=True, exist_ok=True)
+            paths = []
+            for i in range(int(payload["count"])):
+                path = folder / f"frame_{i:04d}.png"
+                Image.fromarray(last if i == int(payload["count"]) - 1 else sharp).save(path)
+                paths.append(str(path))
+            Image.fromarray(sharp).save(folder / "settled.png")
+            return {"frames": paths, "settled": str(folder / "settled.png")}
+
+        monkeypatch.setattr(platform.runs, "request", request)
+        return platform.stability("run", "view", frames=6, dolly=0.01)
+
+    clean, lagging = fake(sharp)["ghost"], fake(smeared)["ghost"]
+    print("GHOST clean", clean, "smeared", lagging)
+    assert clean == pytest.approx(0.0, abs=1e-6) and lagging > 0.15
+
+
 def test_bad_arguments_are_refused(settings: Settings) -> None:
     platform = Platform(settings)
     with pytest.raises(AaaError) as error:
@@ -141,7 +171,10 @@ def test_the_pool_view_measured_still_and_on_a_dolly(settings: Settings) -> None
         "POP",
         dolly["pop"],
     )
+    print("GHOST on the dolly", dolly["ghost"], "mean abs", dolly["ghost_mean_abs_error"])
     assert len(still["pair_ssim"]) == 19 and len(dolly["pair_ssim"]) == 19
+    # GHOST only on a dolly: the still run has nothing to lag behind.
+    assert still["ghost"] is None and 0.0 <= dolly["ghost"] < 0.5 and Path(dolly["ghost_side_by_side"]).is_file()
     # Grain and TAA keep a still frame from being identical, but it is close; a dolly changes more.
     assert 0.8 < still["tstab"] < 1.0 and dolly["tstab"] < still["tstab"]
     # The dolly puts the view back where it was.

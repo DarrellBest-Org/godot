@@ -328,7 +328,7 @@ func capture_at(relative_path: String, at: Vector3, rotation_degrees: Vector3, f
 ## show as they play. The camera is put back afterwards (and the camera that was current, if any, is current again).
 ## A game camera that a player rig moves every frame fights the dolly: use a view. Returns the paths, or
 ## {"error": reason}.
-func capture_frames(relative_dir: String, view_name: String, count: int, step: float) -> Dictionary:
+func capture_frames(relative_dir: String, view_name: String, count: int, step: float, settle := 0) -> Dictionary:
 	if not can_capture():
 		return {"error": "no renderer: this run is headless"}
 	var folder := safe_path(relative_dir)
@@ -349,7 +349,15 @@ func capture_frames(relative_dir: String, view_name: String, count: int, step: f
 		camera.make_current()
 	if camera == null:
 		return {"error": "no active camera"}
+	if settle < 0 or settle > 300:
+		return {"error": "settle must be 0 to 300 frames"}
 	DirAccess.make_dir_recursive_absolute(folder)
+	# Auto exposure held for the whole op: its adaptation is not what TSTAB or GHOST measure.
+	var held: Array[bool] = []
+	var effects := exposure_effects()
+	for effect in effects:
+		held.append(bool(effect.get(&"hold")))
+		effect.set(&"hold", true)
 	await wait_frames(SETTLE_FRAMES)
 	# The pose after settling: a game camera may have moved during the settle frames.
 	var start := camera.global_transform
@@ -365,12 +373,25 @@ func capture_frames(relative_dir: String, view_name: String, count: int, step: f
 			failed = "cannot read or write frame %d" % i
 			break
 		paths.append(path)
+	# GHOST: hold the last pose until temporal history (TAA, SSR, GI accumulation) catches up, then save that
+	# frame; the last moving frame minus this one is what history still lagged under motion.
+	var settled := ""
+	if failed.is_empty() and settle > 0:
+		await wait_frames(settle)
+		await RenderingServer.frame_post_draw
+		var still := viewport.get_texture().get_image()
+		settled = folder.path_join("settled.png")
+		if still == null or still.is_empty() or still.save_png(settled) != OK:
+			failed = "cannot read or write the settled frame"
+	for index in effects.size():
+		effects[index].set(&"hold", held[index])
 	camera.global_transform = start
 	if previous != null and previous != camera:
 		previous.make_current()
 	if not failed.is_empty():
 		return {"error": failed}
-	return {"frames": paths, "view": view_name, "step": step, "run_id": run_id, "revision": revision}
+	return {"frames": paths, "settled": settled, "view": view_name, "step": step, "run_id": run_id,
+			"revision": revision}
 
 
 ## Thresholds marked for the seam test (Marker3D or any Node3D in group aaa_seam): where each one is and
