@@ -1,0 +1,13 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://slices/pool/pool.tscn" id="1_pool"]
+
+[node name="Pool" instance=ExtResource("1_pool")]
+
+[node name="LightmapGI" parent="."]
+light_data = null
+
+[node name="ProbeGIVolume" type="ProbeGIVolume" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.15, 2, 0.27)
+size = Vector3(29.2, 8.2, 13.6)
+probe_counts = Vector3i(24, 7, 12)
