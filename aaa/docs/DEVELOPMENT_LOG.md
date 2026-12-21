@@ -408,3 +408,13 @@ Branch `claude/decal-scatter`. **Verified** unless marked.
   the edited scene is no longer the one it prepared. Rerun: wrote only pool_clay.exr/.lmbake (6.5 min at texel
   0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
   LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
+
+## 2026-12-21: review on PR 13: a stain and a crack up close in good light
+
+- `docs/images/decal-scatter-closeup.jpg`: a scratch script framed each wall stain (9) and wall crack (12) from 2 m
+  along its normal, with the scatter's decals on and off, and the best-lit, most-changed of each were kept:
+  `stains_06` (frame mean 151.5 of 255, the decal changes the middle by 6.23 levels on average) and
+  `wall_cracks_07` (133.0, 2.10; shown as a 2x centre crop). Observed: the cracks stay faint even in good light
+  (most change their frame by under 0.6 levels); stronger cracks would be an art call.
+- Review nit (setting `target` in the tree rebuilds twice): kept. The deferred rebuild from `_ready` is what sees
+  meshes other generators build in their own `_ready`; without it a scatter set up early misses them.
