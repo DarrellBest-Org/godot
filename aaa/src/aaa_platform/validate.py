@@ -3,7 +3,9 @@
 Two halves. Godot (the packaged ``dependency_check.gd``) finds references to files that do not exist and files
 that fail to load. Python reads image headers and ``.import`` files directly, which needs no engine and stays
 fast on a big project: textures over the size budget, block-compressed textures whose sides are not multiples
-of four, meshes imported without LODs, and ``.import`` files left behind by a deleted source.
+of four, meshes imported without LODs, and ``.import`` files left behind by a deleted source. The two meet for
+unused assets: an imported file that no scene or resource depends on (Godot's list) and that no script or data
+file names by path or uid (a script may build a path at run time, so this is a warning to check, not an error).
 
 Each finding is an issue with a severity: ``error`` fails validation, ``warning`` is reported but passes.
 """
@@ -33,6 +35,9 @@ IMPORTER = re.compile(r'^importer="([^"]+)"', re.MULTILINE)
 LODS_SWITCH = re.compile(r"^((?:meshes/)?generate_lods)=(true|false)", re.MULTILINE)
 MESH_LODS = re.compile(r'"([^"]+)": \{[^{}]*"generate/lods": (\d)')
 MARKER = "BUILD DEPENDENCIES "
+# Text that can name an asset outside Godot's dependency lists: code that loads by path, data, settings.
+NAMING_SUFFIXES = frozenset({".gd", ".gdshader", ".gdshaderinc", ".json", ".cfg", ".godot", ".import"})
+UID = re.compile(r'^uid="(uid://[^"]+)"', re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,7 @@ class AssetValidator:
         issues = self._file_issues(project, files, max_texture)
         dependencies = self._dependency_issues(roots)
         issues += dependencies["issues"]
+        issues += self._unused_issues(project, files, dependencies["used"])
         issues.sort(key=lambda issue: (issue.severity != "error", issue.path, issue.kind))
         errors = sum(issue.severity == "error" for issue in issues)
         return {
@@ -161,4 +167,24 @@ class AssetValidator:
             Issue("error", "load_failed", file, "Godot could not load it; see the log for the engine's reason")
             for file in report["load_failed"]
         ]
-        return {"issues": issues, "scanned": report["scanned"], "log": result["log"]}
+        return {"issues": issues, "scanned": report["scanned"], "used": set(report["used"]), "log": result["log"]}
+
+    @staticmethod
+    def _unused_issues(project: Path, files: list[Path], used: set[str]) -> list[Issue]:
+        """Imported files under the validated folders that nothing in the whole project uses or names."""
+        imported = [path for path in files if path.suffix == ".import" and path.with_suffix("").is_file()]
+        naming = [
+            (path, path.read_text(encoding="utf-8", errors="replace"))
+            for path in project_files(project)
+            if path.suffix in NAMING_SUFFIXES
+        ]
+        issues = []
+        for settings in imported:
+            res = "res://" + settings.with_suffix("").relative_to(project).as_posix()
+            if res in used:
+                continue
+            uid = UID.search(settings.read_text(encoding="utf-8", errors="replace"))
+            names = [res] + ([uid.group(1)] if uid else [])
+            if not any(name in text for path, text in naming if path != settings for name in names):
+                issues.append(Issue("warning", "unused", res, "no scene, resource, script or data file uses it"))
+        return issues

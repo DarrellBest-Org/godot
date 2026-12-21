@@ -1,8 +1,9 @@
 # T6 Editor and asset validation
 
-**Rating: 55 / 100.** Goal: 100. Catching broken assets before they ship.
+**Rating: 58 / 100.** Goal: 100. Catching broken assets before they ship.
 
-**Rating basis:** Our `aaa validate` (merged) checks missing resources and oversize textures.
+**Rating basis:** Our `aaa validate` (merged) checks missing resources and oversize textures; meshes without
+LODs (#51) and unused assets (#54, warnings) are in review.
 
 ## What 100 looks like
 
@@ -42,4 +43,4 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Unused-file and no-LOD checks
+1. Material ranges (sub-feature 5): flag albedo, roughness and metallic values outside physical ranges

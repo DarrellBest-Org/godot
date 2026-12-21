@@ -207,7 +207,7 @@ is part of the first feature that needs it.
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |
 | T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 45 | Tools |
-| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 55 | Tools |
+| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 58 | Tools |
 | T7 | [Engine builds and releases](T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 10 | Engine C++ |
 | T9 | [Platforms](T9-platforms.md) | 55 | Tools |

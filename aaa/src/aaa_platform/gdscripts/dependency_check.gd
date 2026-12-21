@@ -4,9 +4,13 @@ extends SceneTree
 ##
 ## For every scene, resource and script under the given folders (default res://) it lists dependencies that do
 ## not exist, then loads each file whose dependencies are all there and lists those that fail to load (a parse
-## error, a corrupt file). Prints one line: BUILD DEPENDENCIES {"scanned": n, "missing": [...], "load_failed": [...]}.
+## error, a corrupt file). It also lists every file that some file anywhere in the project depends on ("used"),
+## so the caller can tell which assets nothing references. Prints one line:
+## BUILD DEPENDENCIES {"scanned": n, "missing": [...], "load_failed": [...], "used": [...]}.
 
 const CHECKED := ["tscn", "scn", "tres", "res", "gd", "gdshader", "material"]
+## Files whose dependencies count as uses: the checked ones, plus a lightmap's data (it holds the baked texture).
+const USERS := CHECKED + ["lmbake"]
 
 
 func _initialize() -> void:
@@ -15,7 +19,7 @@ func _initialize() -> void:
 		roots = PackedStringArray(["res://"])
 	var files: Array[String] = []
 	for root in roots:
-		_collect(root, files)
+		_collect(root, files, CHECKED)
 	var missing: Array[Dictionary] = []
 	var load_failed: Array[String] = []
 	for file in files:
@@ -30,7 +34,16 @@ func _initialize() -> void:
 		var resource := ResourceLoader.load(file, "", ResourceLoader.CACHE_MODE_IGNORE)
 		if resource == null or (resource is Script and not _parses(resource as Script)):
 			load_failed.append(file)
-	var report := {"scanned": files.size(), "missing": missing, "load_failed": load_failed}
+	# Uses come from the whole project, whatever folders were asked for: an asset under them may be used elsewhere.
+	var users: Array[String] = []
+	_collect("res://", users, USERS)
+	var used := {}
+	for file in users:
+		for dependency in ResourceLoader.get_dependencies(file):
+			var target := _dependency_path(dependency)
+			if not target.is_empty():
+				used[target] = true
+	var report := {"scanned": files.size(), "missing": missing, "load_failed": load_failed, "used": used.keys()}
 	print("BUILD DEPENDENCIES %s" % JSON.stringify(report))
 	quit(0)
 
@@ -55,7 +68,7 @@ func _dependency_path(dependency: String) -> String:
 	return hinted
 
 
-func _collect(folder: String, into: Array[String]) -> void:
+func _collect(folder: String, into: Array[String], extensions: Array) -> void:
 	if not folder.ends_with("/"):
 		folder += "/"
 	var dir := DirAccess.open(folder)
@@ -66,7 +79,7 @@ func _collect(folder: String, into: Array[String]) -> void:
 		return
 	for name in dir.get_directories():
 		if not name.begins_with("."):
-			_collect(folder + name, into)
+			_collect(folder + name, into, extensions)
 	for name in dir.get_files():
-		if name.get_extension() in CHECKED:
+		if name.get_extension() in extensions:
 			into.append(folder + name)
