@@ -1,8 +1,8 @@
 # R3 Dynamic global illumination
 
-**Rating: 25 / 100.** Goal: 100. Bounce light that updates live when the sun moves, lights switch or walls are destroyed.
+**Rating: 30 / 100.** Goal: 100. Bounce light that updates live when the sun moves, lights switch or walls are destroyed.
 
-**Rating basis:** Stock credit only for SDFGI and VoxelGI, which leak indoors and do not handle destruction. We have built nothing.
+**Rating basis:** Stock credit only for SDFGI and VoxelGI, which leak indoors and do not handle destruction. Engine PR #37 adds ProbeGIVolume, a leak-resistant runtime-relit tier for interiors (sun, lights and walls can change; rebuild_geometry() after edits). Capped at 30: no GPU timings, static geometry only, no settle-time measurement, no streaming.
 
 ## What 100 looks like
 

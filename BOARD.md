@@ -29,8 +29,13 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
-| R4, R3 | DDGI probe volume with runtime relight in engine C++ (R3's LOW tier): node, compute probe update with occlusion, per-pixel sampling in the GI pass | Claude (thread n2sanz) | claimed | `claude/project-thread-n2sanz` | | 2026-12-21 10:20 | base `aaa/4.7` |
-| P4 | Auto exposure readout for agents (metered and applied stops), pool key retuned for the turned sky, exposure-hold test for the lighting op | Claude (walkingcorpses) | claimed | `claude/exposure-readout` | | 2026-12-21 10:35 | |
+| P4 | Auto exposure readout for agents (metered and applied stops), pool key retuned for the turned sky, exposure-hold test for the lighting op | Claude (walkingcorpses) | in review | `claude/exposure-readout` | #36 | 2026-12-21 10:35 | |
+| G2, T1 | Restore `aaa impostor`, MCP `bake_impostor` and `build(rendered=)` that the #28 squash dropped (master's test_exposure, test_lens, test_impostors fail) | Claude (walkingcorpses) | in review | `claude/restore-impostor-command` | #35 | 2026-12-21 12:20 | |
+| T2 | FLIP perceptual error (NVIDIA FLIP, BSD) in `aaa compare` pixel mode and in `aaa baseline check` reports, with its error map | Claude (walkingcorpses) | in review | `claude/flip-metric` | #38 | 2026-12-21 14:00 | |
+| T2, P1 | TSTAB and POP metrics: `aaa stability` captures consecutive frames (static or slow dolly) from a view; mean and worst consecutive SSIM | Claude (walkingcorpses) | in review | `claude/stability-metrics` | #40 | 2026-12-21 14:50 | base #36 |
+| T5 | PASS-MS: GPU time per render pass in `--perf` (Godot's own RenderingDevice timestamps via --gpu-profile), median and p95 per pass and viewport | Claude (walkingcorpses) | in review (draft) | `claude/pass-timings` | #41 | 2026-12-21 15:15 | base #40 |
+| T2 | LPIPS (learned perceptual distance, the optional `perceptual` extra) in `aaa compare` and baseline reports when torch is installed | Claude (walkingcorpses) | in review (draft) | `claude/lpips-metric` | #42 | 2026-12-21 16:20 | base #38 |
+| P4 | Exposure HUD in recordings (`--exposure-hud`), game-time adaptation, walk video of the pool route with the readout | Claude (walkingcorpses) | in progress | `claude/exposure-walk` | | 2026-12-21 16:55 | base #36 |
 
 ## Free to claim (highest impact first)
 
