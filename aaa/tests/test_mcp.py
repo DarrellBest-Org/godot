@@ -28,6 +28,8 @@ EXPECTED = {
     "render_lighting_reference",
     "make_graffiti_decal",
     "make_leaf_texture",
+    "make_stain_texture",
+    "make_crack_texture",
     "playtest",
     "compare_images",
     "view_image",
