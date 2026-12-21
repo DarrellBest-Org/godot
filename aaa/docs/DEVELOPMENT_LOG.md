@@ -1,5 +1,13 @@
 # Development log
 
+## 2026-12-21: AAA feature ratings, catalog and board
+- Rated 52 AAA features 0-100 against the 4.7.2 source on `aaa/4.7`, master, all fork PRs and CONA `main`:
+  overall 40 (rendering 39, post 52, geometry and systems 32, tools 47). Judgment, not benchmarks; the only
+  real-GPU numbers are walkingcorpses' RTX 3080 pool runs. `aaa/4.7` has no engine patch yet (verified: its log
+  ends at upstream's `4.7.2-stable` bump).
+- Put the full catalog in `AGENTS.md` and added `BOARD.md` with every open PR as a row and the claim-on-master
+  workflow (DECISIONS 2026-12-21).
+
 ## 2026-12-19 (second session)
 Picked up milestone 1 from the first session (stopped for a model switch). Cloud container, 4 CPUs, no GPU,
 llvmpipe Vulkan under xvfb.
@@ -355,7 +363,7 @@ Branch `claude/bake-import-race`. **Verified** unless marked.
   loading the old one: pool.exr's imported copy had 12 slices for 2) when one was. The cloud's 21-minute LOW bake
   always finished after the reimports, which is why it never showed.
 - Fix in `addons/aaa_bake`: before baking, wait until the editor has neither scanned nor imported for 30 frames
-  (at most 600 s); after saving, reimport the lightmap files, wait again, and fail unless each imported copy's
+  (at most 3600 s, `IDLE_TIMEOUT_SECONDS`); after saving, reimport the lightmap files, wait again, and fail unless each imported copy's
   source md5 is the md5 of the file on disk.
 - New `tests/test_bake.py`: a tiny project of its own (the bake plugin, 30 fresh 2048 px textures, a lit scene)
   bakes once, makes the textures new again, moves the sun, bakes again, and checks the game would load the second
