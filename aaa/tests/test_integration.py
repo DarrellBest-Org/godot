@@ -142,6 +142,22 @@ def test_a_4k_run_renders_and_captures_4k_on_any_screen(settings: Settings) -> N
 
 
 @pytest.mark.godot
+@pytest.mark.render
+def test_a_route_walks_the_same_at_4k_in_a_smaller_window(settings: Settings) -> None:
+    # A render scaled into a smaller window scales mouse `relative` (4K in a 1421 px window: 1.52x), so the route's
+    # turns overshot and took another walk: 31.35 s at 4K vs 31.52 s at 720p (2026-12-21). Look reads screen_relative.
+    def route_seconds(resolution: tuple[int, int]) -> float:
+        report = Platform(settings).playtest(shots=False, route="", resolution=resolution)
+        step = next(step for step in report["steps"] if step["step"] == "route")
+        assert step["ok"], step.get("reason")
+        return float(step["seconds"])
+
+    small, large = route_seconds((1280, 720)), route_seconds((3840, 2160))
+    print("route seconds 720p, 4K:", small, large)
+    assert abs(small - large) < 0.05
+
+
+@pytest.mark.godot
 def test_scene_tool_builds_vectors_from_arrays_and_refuses_bad_values(settings: Settings) -> None:
     platform = Platform(settings)
     scene = "res://slices/pool/pool.tscn"

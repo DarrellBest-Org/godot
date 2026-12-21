@@ -677,14 +677,14 @@ func fit_resolution() -> void:
 		return
 	var size := Vector2i(wanted[0].to_int(), wanted[1].to_int())
 	var window := get_window()
-	if size.x <= 0 or size.y <= 0 or window.size == size:
-		return
-	if window.content_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED:
+	# Set even when the window has the size now: Windows may shrink it later, and at an equal size the scale is 1.
+	if size.x <= 0 or size.y <= 0 or window.content_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED:
 		return
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	window.content_scale_size = size
-	print("HARNESS RESOLUTION window %dx%d, rendering %dx%d" % [window.size.x, window.size.y, size.x, size.y])
+	if window.size != size:
+		print("HARNESS RESOLUTION window %dx%d, rendering %dx%d" % [window.size.x, window.size.y, size.x, size.y])
 
 
 func describe_run() -> Dictionary:

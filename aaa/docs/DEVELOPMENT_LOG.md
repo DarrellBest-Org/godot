@@ -637,3 +637,11 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   | 1280x720 | 2.23 ms | 4.17 ms | 4.70 ms | 1.77 ms | 2.08 GB |
   | 3840x2160 (window 3840x1421) | 11.35 ms | 13.56 ms | 14.23 ms | 10.09 ms | 2.90 GB |
 
+  The 4K row includes scaling the frame into the 2526x1421 pillarboxed window and presenting it there: not a
+  native 4K present.
+- Review (cold agent), no bugs. Fixed: mouse look read `relative`, which the stretched window scales (4K in a
+  1421 px window: 1.52x), so the route's turns overshot and a person's mouse turned faster. `player.gd` reads
+  `screen_relative` (unscaled) and the route runner sets it. `fit_resolution` now always applies the viewport
+  scale (a window shrunk later is still covered). Test `test_a_route_walks_the_same_at_4k_in_a_smaller_window`:
+  route 31.52 s at 720p and 31.35 s at 4K on the old input (fails), 31.52 s at both now.
+

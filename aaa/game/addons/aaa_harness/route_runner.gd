@@ -81,6 +81,7 @@ func _turn_towards(world_target: Vector3) -> float:
 	_frame_at_send = Engine.get_process_frames()
 	var event := InputEventMouseMotion.new()
 	event.relative = Vector2(clampf(error * TURN_PIXELS_PER_DEGREE, -MAX_TURN_PIXELS, MAX_TURN_PIXELS), 0.0)
+	event.screen_relative = event.relative  # what the player reads: unscaled by the window's stretch
 	Input.parse_input_event(event)
 	return error
 

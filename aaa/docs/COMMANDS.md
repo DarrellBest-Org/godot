@@ -40,8 +40,9 @@ The one-command smoke test: `aaa playtest --route --smoke 10`.
 
 `--resolution WxH` is the size rendered and captured, even when the window cannot be that big (a 3840x2160 run on a
 1440p screen): the harness renders at the size asked and scales it into the window. The run record has `render_size`
-(the pixels drawn) and `window_size`; a project with its own stretch mode is left alone and the playtest warns
-(`resolution_warning`) when the two differ from the size asked.
+(the pixels drawn) and `window_size`; a project with its own stretch mode is left alone, and the playtest warns
+(`resolution_warning`) when `render_size` differs from the size asked. Mouse look reads `screen_relative`, so a
+render scaled into a smaller window turns at the same rate.
 
 ## MCP tools
 
