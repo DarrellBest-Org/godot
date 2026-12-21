@@ -318,7 +318,7 @@ Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
   triangles.
 
 Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
-(through xvfb-run where `AAA_DISPLAY=xvfb`, off the desktop with `AAA_OFFSCREEN=1`).
+(through xvfb-run where `AAA_DISPLAY=xvfb`, hidden with `AAA_OFFSCREEN=1`).
 
 ## Lens (`AaaLens`)
 
