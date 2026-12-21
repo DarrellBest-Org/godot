@@ -160,6 +160,13 @@
 		<member name="attributes" type="CameraAttributes" setter="set_attributes" getter="get_attributes">
 			The [CameraAttributes] to use for this camera.
 		</member>
+		<member name="oblique_near_plane_enabled" type="bool" setter="set_oblique_near_plane_enabled" getter="is_oblique_near_plane_enabled" default="false">
+			If [code]true[/code], [member oblique_plane] replaces the near plane: everything on the far side of it is clipped, whatever its distance from the camera. Used for planar mirrors, portals and water, where the reflected camera must not draw what lies between it and the mirror. Only affects perspective projection on Forward+ and Mobile. If the camera is on the kept side of the plane, the normal near plane is used.
+			[b]Note:[/b] Depth-reading effects (SSAO, SSR, depth fog) see a skewed depth range through an oblique camera. Turn them off in the environment of a mirror camera.
+		</member>
+		<member name="oblique_plane" type="Plane" setter="set_oblique_near_plane" getter="get_oblique_near_plane" default="Plane(0, 1, 0, 0)">
+			The clip plane used when [member oblique_near_plane_enabled] is [code]true[/code], in world space. Its normal points to the side that stays visible.
+		</member>
 		<member name="compositor" type="Compositor" setter="set_compositor" getter="get_compositor">
 			The [Compositor] to use for this camera.
 		</member>

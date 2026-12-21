@@ -39,12 +39,20 @@ Transform3D RenderSceneDataRD::get_cam_transform() const {
 	return cam_transform;
 }
 
+Projection RenderSceneDataRD::_get_raster_projection() const {
+	Projection projection = cam_projection;
+	if (oblique_near_plane) {
+		projection.apply_oblique_near_plane(oblique_plane);
+	}
+	return projection;
+}
+
 Projection RenderSceneDataRD::get_cam_projection() const {
 	Projection correction;
 	correction.set_depth_correction(flip_y);
 	correction.add_jitter_offset(taa_jitter);
 
-	return correction * cam_projection;
+	return correction * _get_raster_projection();
 }
 
 uint32_t RenderSceneDataRD::get_view_count() const {
@@ -84,7 +92,7 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	Projection correction;
 	correction.set_depth_correction(flip_y);
 	correction.add_jitter_offset(taa_jitter);
-	Projection projection = correction * cam_projection;
+	Projection projection = correction * _get_raster_projection();
 
 	//store camera into ubo
 	RendererRD::MaterialStorage::store_camera(projection, ubo.projection_matrix);

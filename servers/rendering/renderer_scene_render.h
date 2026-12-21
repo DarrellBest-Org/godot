@@ -318,6 +318,11 @@ public:
 		Vector2 taa_jitter;
 		float taa_frame_count = 0.0f;
 
+		// Camera-space clip plane that replaces the near plane (see Projection::apply_oblique_near_plane).
+		// Only the projection that rasterises uses it; z_near, z_far and the cluster and cull projections stay plain.
+		bool oblique_near_plane = false;
+		Plane oblique_plane;
+
 		void set_camera(const Transform3D p_transform, const Projection p_projection, bool p_is_orthogonal, bool p_vaspect, const Vector2 &p_taa_jitter = Vector2(), float p_taa_frame_count = 0.0f, uint32_t p_visible_layers = 0xFFFFFFFF);
 		void set_multiview_camera(uint32_t p_view_count, const Transform3D *p_transforms, const Projection *p_projections, bool p_is_orthogonal, bool p_vaspect, uint32_t p_visible_layers = 0xFFFFFFFF);
 	};

@@ -129,6 +129,13 @@ void RendererSceneCull::camera_set_cull_mask(RID p_camera, uint32_t p_layers) {
 	camera->visible_layers = p_layers;
 }
 
+void RendererSceneCull::camera_set_oblique_near_plane(RID p_camera, bool p_enable, const Plane &p_plane) {
+	Camera *camera = camera_owner.get_or_null(p_camera);
+	ERR_FAIL_NULL(camera);
+	camera->oblique_near_plane = p_enable;
+	camera->oblique_plane = p_plane;
+}
+
 void RendererSceneCull::camera_set_environment(RID p_camera, RID p_env) {
 	Camera *camera = camera_owner.get_or_null(p_camera);
 	ERR_FAIL_NULL(camera);
@@ -2732,6 +2739,16 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 		}
 
 		camera_data.set_camera(transform, projection, is_orthogonal, vaspect, jitter, taa_frame_count, camera->visible_layers);
+
+		if (camera->oblique_near_plane && camera->type == Camera::PERSPECTIVE) {
+			// Tested here, on a copy, so a plane the camera is on the wrong side of simply leaves the plain near plane.
+			const Plane camera_space = transform.affine_inverse().xform(camera->oblique_plane);
+			Projection probe = projection;
+			if (probe.apply_oblique_near_plane(camera_space)) {
+				camera_data.oblique_near_plane = true;
+				camera_data.oblique_plane = camera_space;
+			}
+		}
 #ifndef XR_DISABLED
 	} else {
 		XRServer *xr_server = XRServer::get_singleton();

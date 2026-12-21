@@ -692,4 +692,50 @@ TEST_CASE("[Projection] Pixels per meter") {
 	CHECK(ppm == 400);
 }
 
+
+TEST_CASE("[Projection] Oblique near plane") {
+	Projection proj;
+	proj.set_perspective(60.0, 1.6, 0.05, 100.0);
+	const Projection plain = proj;
+
+	// A tilted plane 4 m away whose normal faces away from the camera (the kept side is behind it).
+	const Vector3 normal = Vector3(0.3, -0.5, -1.0).normalized();
+	const Plane plane(normal, normal.dot(Vector3(0.0, 0.0, -4.0)));
+	REQUIRE(proj.apply_oblique_near_plane(plane));
+
+	// x, y and w are untouched: only the depth row moves.
+	for (int c = 0; c < 4; c++) {
+		CHECK(proj.columns[c][0] == doctest::Approx(plain.columns[c][0]));
+		CHECK(proj.columns[c][1] == doctest::Approx(plain.columns[c][1]));
+		CHECK(proj.columns[c][3] == doctest::Approx(plain.columns[c][3]));
+	}
+
+	// The near clip condition (z + w >= 0) is exactly "on the kept side of the plane".
+	const Vector3 on_plane = Vector3(1.0, 0.5, -4.0) - normal * (normal.dot(Vector3(1.0, 0.5, -4.0)) - plane.d);
+	for (const Vector3 &offset : { Vector3(0, 0, 0), Vector3(0.7, -0.3, 0.2) }) {
+		const Vector3 point = on_plane + offset - normal * normal.dot(offset); // slide along the plane
+		const Vector4 on = proj.xform(Vector4(point.x, point.y, point.z, 1));
+		CHECK(on.z + on.w == doctest::Approx(0.0).epsilon(1e-4));
+		const Vector3 kept = point + normal * 0.5;
+		const Vector4 kept_clip = proj.xform(Vector4(kept.x, kept.y, kept.z, 1));
+		CHECK(kept_clip.z + kept_clip.w > 0.0);
+		const Vector3 cut = point - normal * 0.5;
+		const Vector4 cut_clip = proj.xform(Vector4(cut.x, cut.y, cut.z, 1));
+		CHECK(cut_clip.z + cut_clip.w < 0.0);
+	}
+
+	// The far plane stays in front of the kept side's far geometry.
+	const Vector4 far_clip = proj.xform(Vector4(0, 0, -50, 1));
+	CHECK(far_clip.w - far_clip.z > 0.0);
+}
+
+TEST_CASE("[Projection] Oblique near plane refuses a plane the camera is in front of") {
+	Projection proj;
+	proj.set_perspective(60.0, 1.6, 0.05, 100.0);
+	const Projection plain = proj;
+	// Normal facing the camera and the camera on the kept side: nothing to cut.
+	CHECK_FALSE(proj.apply_oblique_near_plane(Plane(Vector3(0, 0, 1), -4.0)));
+	CHECK(proj == plain);
+}
+
 } // namespace TestProjection

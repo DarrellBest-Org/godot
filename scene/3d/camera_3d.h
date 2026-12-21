@@ -85,6 +85,8 @@ private:
 	Ref<Environment> environment;
 	Ref<CameraAttributes> attributes;
 	Ref<Compositor> compositor;
+	bool oblique_near_plane_enabled = false;
+	Plane oblique_near_plane = Plane(Vector3(0, 1, 0), 0);
 	void _attributes_changed();
 
 	// void _camera_make_current(Node *p_camera);
@@ -188,6 +190,11 @@ public:
 
 	void set_attributes(const Ref<CameraAttributes> &p_effects);
 	Ref<CameraAttributes> get_attributes() const;
+
+	void set_oblique_near_plane_enabled(bool p_enabled);
+	bool is_oblique_near_plane_enabled() const;
+	void set_oblique_near_plane(const Plane &p_plane);
+	Plane get_oblique_near_plane() const;
 
 	void set_compositor(const Ref<Compositor> &p_compositor);
 	Ref<Compositor> get_compositor() const;
