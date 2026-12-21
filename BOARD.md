@@ -9,7 +9,9 @@ workflow"); feature IDs and ratings are in its "AAA feature catalog".
    `board: claim <ID> <title>`. Then start work.
 3. **Keep the row true:** `claimed` (no branch yet), `in progress` (branch pushed), `in review` (PR ready, with
    visual evidence), `blocked` (say on what), `stale` (no commit for 3 days; anyone may take it after a note).
-4. **Finish:** the PR that merges the work deletes its row and updates the feature's rating in the catalog.
+4. **Finish:** the PR that merges the work deletes its row and changes the feature's rating in the catalog's
+   summary table (one line). If either conflicts with master, take master's version and reapply your own lines.
+5. **Stacked PRs** name their base in Notes. When a base merges, the author retargets the next PR to `master`.
 
 Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
@@ -18,14 +20,14 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
 | T6 | Feature catalog in AGENTS.md and this board | claude (Angel) | in review | `claude/project-thread-2h3lax` | 27 | 2026-12-21 | |
-| R2 | Bake waits for the editor's reimports and checks its lightmap | walkingcorpses | in review | `claude/bake-import-race` | 8 | 2026-12-20 | Base of the stack |
+| R2 | Bake waits for the editor's reimports and checks its lightmap | walkingcorpses | in review | `claude/bake-import-race` | 8 | 2026-12-20 | Base of the stack. Its base is `claude/windows-support` (merged #7): retarget to `master`. Open review item: a doc fix |
 | R10 | Keep Poly Haven `.import` files in git | walkingcorpses | in review | `claude/polyhaven-imports` | 9 | 2026-12-20 | On 8 |
 | R2, T2 | Pool MEDIUM lightmap and first RTX 3080 baselines | walkingcorpses | in review | `claude/pool-medium-bake` | 10 | 2026-12-20 | On 9; owner approved |
 | R2 | Regression test for the clay-bake bug | walkingcorpses | in review | `claude/bake-saves-its-scene` | 12 | 2026-12-20 | On 8 |
-| R11 | Water stains, cracks, `AaaDecalScatter` | walkingcorpses | in review | `claude/decal-scatter` | 13 | 2026-12-20 | |
-| G2 | Octahedral impostors (`aaa impostor`) | walkingcorpses | in review | `claude/impostors` | 14 | 2026-12-20 | |
+| R11 | Water stains, cracks, `AaaDecalScatter` | walkingcorpses | in review | `claude/decal-scatter` | 13 | 2026-12-20 | Base is `claude/windows-support` (merged #7): retarget to `master` |
+| G2 | Octahedral impostors (`aaa impostor`) | walkingcorpses | in review | `claude/impostors` | 14 | 2026-12-20 | Base is `claude/windows-support` (merged #7): retarget to `master`. Open review item: declare scipy |
 | G2, G9 | Jacaranda trees outside the pool as impostors | walkingcorpses | in review | `claude/pool-trees` | 15 | 2026-12-20 | On 14 |
-| P7 | `AaaLens`: streaks, aberration, grain | walkingcorpses | in review | `claude/lens-effects` | 16 | 2026-12-20 | On 14 |
+| P7 | `AaaLens`: streaks, aberration, grain | walkingcorpses | in review | `claude/lens-effects` | 16 | 2026-12-20 | On 14. Open review item: `lens.gd` cleanup race |
 | P4 | `AaaAutoExposure` for interiors | walkingcorpses | in review | `claude/auto-exposure` | 17 | 2026-12-20 | On 16 |
 | T3 | `aaa reference` fixes: baked light, clay bake | walkingcorpses | in review | `claude/reference-clay-bake` | 18 | 2026-12-20 | On 10 |
 | T3 | Clay mode: glass and water fully clear | walkingcorpses | in review | `claude/reference-clear-glass` | 20 | 2026-12-20 | On 18 |

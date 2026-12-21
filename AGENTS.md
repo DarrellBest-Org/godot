@@ -11,7 +11,8 @@ steering. It is **game-agnostic**: any Godot project can use it by setting `AAA_
 autoload. City of No Angels (CONA, `DarrellBest-Org/city-of-no-angels`) is the first game on it, never a dependency.
 No CONA names, paths or rules in `aaa/src`, `aaa/game/addons` or the tests.
 
-**The goal (owner, 2026-12-21): every feature in the "AAA feature catalog" below reaches 100.** That means fully
+**The goal (owner, 2026-12-21): every feature in the "AAA feature catalog" below reaches 100, the agent tooling
+(T1-T9) and everything else included.** That means fully
 built, at the quality of the best engines, and proven fast on real hardware. Every piece of work names the catalog
 feature it raises and shows, with evidence, how far it moved the rating. Work that raises no feature waits.
 
@@ -19,7 +20,7 @@ The bar (owner, 2026-12-20): the output must look **better than** the Afterlight
 [Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra), not just match
 them. Visual quality comes before more tooling. Quality is measured, not eyeballed.
 
-### Work we want to add (ranked; the live list is `aaa/docs/BACKLOG.md`)
+### Work we want to add (ranked; features and ratings are in the catalog below, work in flight in `BOARD.md`, smaller items in `aaa/docs/BACKLOG.md`)
 
 1. **Look** (first): bounce light so interiors match the path-traced reference (`aaa reference`), MEDIUM/HIGH
    lightmap bakes, oblique near plane for planar reflections, materials, decals, foliage, volumetrics, post.
@@ -80,8 +81,12 @@ belongs to CONA goes in CONA's issues, linked from here. When issues get enabled
 5. **Visual evidence.** The PR body carries before and after pictures (and video for anything that moves), the
    numbers behind them, and the renderer they came from. See "Evidence that a feature works".
 6. **Review and merge.** Someone other than the author reviews. The PR that merges the work also deletes its
-   board row, raises the feature's rating in the catalog (with the evidence that justifies it) and updates
-   `BACKLOG.md`.
+   board row, changes the feature's rating in the catalog's summary table (one line, justified by the PR's
+   evidence) and updates `BACKLOG.md`. If those lines conflict with master, take master's version and reapply
+   your own lines.
+
+`BOARD.md` is the only record of who holds work. The old `[claimed: <agent>, <date>]` markers in `BACKLOG.md` are
+retired: do not add new ones.
 
 A claim with no commit on its branch for 3 days goes `stale`; anyone may take it after leaving a note on the row.
 
@@ -189,7 +194,7 @@ How the ratings were set (2026-12-21, from the 4.7.2 source on `aaa/4.7`, master
 - Stock features are rated on what Godot 4.7.2 ships. Our work counts as merged, open PR or CONA-only; open PRs
   count at about 70% of their value until merged.
 - A feature with no measurement on a real GPU is capped at 70. The only real-GPU numbers so far are
-  walkingcorpses' RTX 3080 runs of the pool slice (PRs 10, 16, 17, 25). Nothing has run on Thor or in CONA's city.
+  walkingcorpses' RTX 3080 runs of the pool slice (PR 7, merged; PRs 10, 16, 17, 25, open). Nothing has run on Thor or in CONA's city.
 - The ratings are judgment against those facts, not benchmarks. A PR that changes a rating says why, with evidence.
 - `aaa/4.7` is still stock 4.7.2: no engine (C++) change exists yet.
 
