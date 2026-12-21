@@ -208,6 +208,7 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
     heat = out / "heatmap.png"
     _heatmap(ref, error, heat)
     flip, flip_ppd = _flip(ref, cand)
+    learned = lpips_distance(ref, cand)
     flip_heat = out / "flip_heatmap.png"
     _heatmap(ref, flip, flip_heat, scale=1.0)  # FLIP is absolute: full red = maximal difference
     return {
@@ -221,10 +222,48 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
         "flip": round(float(flip[mask].mean()), 5),
         "flip_p99": round(float(np.percentile(flip[mask], 99)), 5),
         "flip_ppd": round(flip_ppd, 2),
+        # LPIPS (AlexNet, v0.1): learned perceptual distance, 0 = same; None without the `perceptual` extra.
+        "lpips": None if learned is None else round(learned, 5),
         "worst_tiles": tiles,
         "heatmap": str(heat),
         "flip_heatmap": str(flip_heat),
     }
+
+
+_LPIPS_MODEL: list[Any] = []
+
+
+def lpips_distance(ref: FloatImage, cand: FloatImage) -> float | None:
+    """LPIPS (Zhang et al. 2018, AlexNet features with the v0.1 learned weights): how different two images look to
+    a person, trained on human judgements; texture and structure count, a small exposure shift counts little.
+    None when torch and lpips are not installed (``pip install -e .[perceptual]``). The AlexNet backbone is
+    downloaded once into TORCH_HOME on first use. Whole frame, no mask."""
+    try:
+        import lpips
+        import torch
+    except ImportError:
+        return None
+    if not _LPIPS_MODEL:
+        # lpips 0.1.4 torch.loads its bundled layer weights with torch's default weights_only=True, which torch 2.6+
+        # refuses for that old checkpoint format. They ship inside the installed lpips package (code we already
+        # run), so they are loaded here from that package folder only, with weights_only=False.
+        import warnings
+
+        with warnings.catch_warnings():  # torchvision's "pretrained is deprecated", from inside lpips
+            warnings.simplefilter("ignore", UserWarning)
+            model = lpips.LPIPS(pretrained=False, net="alex", version="0.1", verbose=False)
+        weights = Path(lpips.__file__).parent / "weights" / "v0.1" / "alex.pth"
+        loaded = model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=False), strict=False)
+        if loaded.unexpected_keys:  # a renamed layer would leave LPIPS untrained and its scores meaningless
+            raise AaaError("lpips_weights", f"LPIPS weights did not fit the model: {loaded.unexpected_keys[:3]}")
+        model.eval()
+        _LPIPS_MODEL.append(model)
+
+    def tensor(image: FloatImage) -> Any:  # HxWx3 in [0, 1] -> 1x3xHxW in [-1, 1]
+        return torch.from_numpy(np.ascontiguousarray(image.transpose(2, 0, 1), dtype=np.float32))[None] * 2.0 - 1.0
+
+    with torch.no_grad():
+        return float(_LPIPS_MODEL[0](tensor(ref), tensor(cand)).item())
 
 
 def _flip(ref: FloatImage, cand: FloatImage) -> tuple[FloatImage, float]:

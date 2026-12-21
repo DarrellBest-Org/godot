@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Learned perceptual metrics. Large (PyTorch) and they download model weights on first use.
-perceptual = ["torch>=2.2", "lpips>=0.1.4"]
+perceptual = ["torch>=2.2", "torchvision>=0.17", "lpips>=0.1.4"]
 dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
 
 [project.scripts]
@@ -55,5 +55,5 @@ exclude = ["src/aaa_platform/blender_scripts/"]
 
 [[tool.mypy.overrides]]
 # scikit-image, SciPy and pyloudnorm ship no type information.
-module = ["skimage.*", "scipy.*", "pyloudnorm.*", "flip_evaluator.*"]
+module = ["skimage.*", "scipy.*", "pyloudnorm.*", "flip_evaluator.*", "lpips.*", "torch.*"]
 ignore_missing_imports = true
