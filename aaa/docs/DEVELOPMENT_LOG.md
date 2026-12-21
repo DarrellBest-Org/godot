@@ -435,3 +435,14 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   the edited scene is no longer the one it prepared. Rerun: wrote only pool_clay.exr/.lmbake (6.5 min at texel
   0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
   LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
+
+## 2026-12-21: review on PR 10: lightmap in Git LFS, before/after of the MEDIUM bake
+
+- `aaa/.gitattributes` puts `game/slices/pool/pool.exr` and `pool.lmbake` in Git LFS (Angel's condition for the
+  ~12 MB per rebake). SETUP lists git-lfs. Earlier commits on the stacked branches still hold their full copies;
+  only bakes from here on are LFS objects.
+- `docs/images/pool-medium-bake.jpg`: views 2, 3 and 5, master's LOW preview bake against this MEDIUM bake, same
+  scene (each with its own `.import`: LOW has 12 atlas slices, MEDIUM 2; mixing them draws blocky garbage).
+  Mean level LOW to MEDIUM: view 2 78.2 to 74.9, view 3 94.8 to 94.4, view 5 103.2 to 102.1; mean absolute pixel
+  change 5.7, 3.2 and 4.7. Observed: sharper contact shadows under the deck edge and benches, less blotchy bounce
+  on the far wall.
