@@ -196,6 +196,14 @@ class Platform:
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"leaf_{seed}.png"
         return decals.leaf(seed, destination, size)
 
+    def stained_glass(
+        self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 1024)
+    ) -> dict[str, Any]:
+        """A leaded stained-glass window as an RGBA texture (see decals.stained_glass)."""
+        name = f"stained_glass_{seed}.png"
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / name
+        return decals.stained_glass(seed, destination, size)
+
     def loudness(
         self,
         path: str,

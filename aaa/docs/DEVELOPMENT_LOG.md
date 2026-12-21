@@ -645,3 +645,21 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   scale (a window shrunk later is still covered). Test `test_a_route_walks_the_same_at_4k_in_a_smaller_window`:
   route 31.52 s at 720p and 31.35 s at 4K on the old input (fails), 31.52 s at both now.
 
+## 2026-12-21: stained glass (`claude/stained-glass`, Afterlight item 4)
+
+- `aaa glass` (MCP `make_stained_glass`, `decals.stained_glass`): seeded leaded-glass image, mirrored Voronoi panes,
+  alpha = opacity. Test `test_stained_glass_is_deterministic_mirrored_and_its_alpha_is_opacity`.
+- `AaaStainedGlass` node (`addons/aaa_render/stained_glass.gd`): the window's glass gets the image (world triplanar
+  over the glass's extent, emission `glow` 0.8) and a run-time Decal projects it along the sun from the window
+  (rays from the glass's corners and middle find where the light lands). The pool's x = -3 south window.
+- First tries (observed): alpha 0.6 glass with no glow read as pastel tints over the bright sky (blending cannot
+  filter); glow 2.0 washed out. Alpha 0.86 and glow 0.8: blue and green panes are 7.5% of the window's pixels,
+  0% with clear glass (test `test_the_stained_glass_window_reads_as_coloured_glass`, fails on the old scene).
+- The bake (found, verified): the kit's glass is `GI_MODE_DISABLED`, so the first MEDIUM rebake was byte-identical.
+  The node now puts its pane in the bake. Result: the basin wall below that window is about 6 of 255 levels darker
+  (sky light held back by the glass); no colour tint is visible in the lightmap, because the sun is a dynamic light
+  and only bounce light crosses the glass in the bake. MEDIUM rebake 28.0 s, RTX 3080 (Windows).
+- Baselines unchanged (all pass, SSIM 0.974 to 0.999 against the approved ones). Image:
+  `docs/images/pool-stained-glass.jpg` (before and after, same cameras).
+- Test `test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the_basin`: the old scene has no
+  `stained_glass` state (fails); now 1 glass surface, patch at (0.83, 0.30, -1.05).

@@ -134,6 +134,10 @@ def build_parser() -> argparse.ArgumentParser:
     decal.add_argument("--size", type=int, nargs=2, default=(1024, 512), metavar=("W", "H"))
     decal.add_argument("--age", type=float, default=0.5, help="0 fresh .. 1 faded and patchy")
 
+    glass = commands.add_parser("glass", help="procedural stained-glass window texture (RGBA, alpha = opacity)")
+    glass.add_argument("--seed", type=int, default=0)
+    glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
+    glass.add_argument("--size", type=int, nargs=2, default=(512, 1024), metavar=("W", "H"))
     leaf = commands.add_parser("leaf", help="procedural ivy leaf texture (RGBA) for foliage cards")
     leaf.add_argument("--seed", type=int, default=0)
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
@@ -244,6 +248,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "templates": platform.export_templates,
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
+        "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "reference": lambda: platform.reference(
             args.scene,
             args.view,

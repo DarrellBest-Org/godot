@@ -158,6 +158,52 @@ def test_a_route_walks_the_same_at_4k_in_a_smaller_window(settings: Settings) ->
 
 
 @pytest.mark.godot
+def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the_basin(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
+    finally:
+        platform.runs.stop(run_id)
+    print("stained glass:", glass)
+    assert glass["glass_surfaces"] > 0, "the x = -3 window's glass took the image"
+    x, _, z = glass["patch_position"]
+    # Through the x = -3 window along the late sun (toward +x, -z): the patch lands in the basin (|z| < 3).
+    assert -3.0 < z < 3.0 and -3.0 < x < 6.0
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_stained_glass_window_reads_as_coloured_glass(settings: Settings) -> None:
+    import numpy as np
+    from PIL import Image
+
+    platform = Platform(settings)
+    run_id = platform.runs.start(resolution=(640, 360))["run_id"]
+    try:
+        shot = platform.runs.request(
+            run_id,
+            {
+                "op": "capture_at",
+                "position": [-3, 1.7, 1.5],
+                "rotation_degrees": [12, 180, 0],
+                "fov": 70,
+                "path": "glass/window.png",
+            },
+        )
+    finally:
+        platform.runs.stop(run_id)
+    hsv = np.asarray(Image.open(shot["path"]).convert("HSV"), dtype=np.float64)
+    # The stained window fills the middle of this frame. Clear panes there take the room's warm haze (orange), so
+    # saturation alone cannot tell them apart; blue and green glass can: 7.5% of these pixels, 0% when clear
+    # (2026-12-21).
+    glass = hsv[40:260, 285:355]
+    cool = ((glass[..., 0] > 64) & (glass[..., 0] < 200) & (glass[..., 1] > 40)).mean()
+    print("cool glass share:", cool)
+    assert cool > 0.03
+
+
+@pytest.mark.godot
 def test_scene_tool_builds_vectors_from_arrays_and_refuses_bad_values(settings: Settings) -> None:
     platform = Platform(settings)
     scene = "res://slices/pool/pool.tscn"

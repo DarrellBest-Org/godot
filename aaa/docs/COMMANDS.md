@@ -284,6 +284,16 @@ drips, and patchy ageing (`--age`). A seed gives the same image on any machine w
 (`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold, Arial Bold). The pool's six tags
 are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.
 
+`aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: seeded
+Voronoi panes mirrored left to right, warm panes round a rose, lead lines and a border. Alpha is opacity (lead 255,
+glass 220). Same seed, byte-identical image. Default path `artifacts/decals/stained_glass_<seed>.png`.
+
+`AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) makes one such image drive a window: its
+`window`'s glass surfaces show the image (glowing by `glow`) and join the lightmap bake, and at run time a Decal
+projects the image along `sun` from the window onto what the light reaches (`patch_energy`). The harness state
+reports `stained_glass.<node>.glass_surfaces`, `patch_position` and `patch_size`. Clay mode leaves it out. The
+pool's is `Lighting/StainedGlass` on the x = -3 south window (`game/textures/glass/pool_stained_glass.png`).
+
 ## Lighting reference
 
 `aaa reference res://slices/pool/pool.tscn --view view_2_sunlight` (MCP `render_lighting_reference`) measures
