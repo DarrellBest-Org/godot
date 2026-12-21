@@ -96,3 +96,12 @@ minimized without focus and restores it left of every monitor; frames are unchan
 watching a run wants to see it, and off by default keeps the old behaviour everywhere. Alternatives: a second Windows
 desktop (`CreateDesktop`; GPU presentation there is unreliable), a hidden window (Godot stops drawing), or Godot's
 `--position` (clamped onto a screen).
+
+## 2026-12-21: claims are pushed straight to master; one board, one catalog
+
+Owner: "you claim a feature, push it to master, then start working on the feature, do a pr, and submit visual
+evidence." A claim only counts once every agent can see it, and a claim inside a PR is invisible until merge, so a
+claim is one commit to `BOARD.md` pushed directly to `master` before any code. Everything else still goes through a
+PR. `BOARD.md` holds work in flight; the "AAA feature catalog" in `AGENTS.md` holds every feature with its 0-100
+rating and what 100 means; `BACKLOG.md` keeps the smaller items. Alternatives: GitHub issues (disabled on the fork),
+claims in `BACKLOG.md` (mixes the ranked list with who holds what), draft PRs as claims (no row before code exists).
