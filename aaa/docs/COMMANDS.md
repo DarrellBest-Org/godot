@@ -293,7 +293,7 @@ are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.
 
 `aaa poster "SWIMMING GALA" "SATURDAY 14 JUNE" --seed 5` (MCP `make_poster_texture`) draws an old notice into an
 RGBA PNG: the first line is the title, the rest the body, set in the fork's own Inter Bold
-(`thirdparty/fonts`, SIL OFL; `find_font` outside the fork). `--style paper` prints a title band, a wave motif and
+(`thirdparty/fonts`, SIL OFL; outside the fork it falls back to `find_font`, so the picture then depends on the machine's font). `--style paper` prints a title band, a wave motif and
 the body at one size, then ages it: sun fading towards yellow, fold creases, a damp tide mark at the bottom, edge
 grime and a torn corner (alpha 0). `--style sign` is enamelled steel with a border: chips (dark steel rimmed with
 rust) and rust runs below them, rounded corners. `--age` 0..1 scales the ageing; same seed, same picture. The

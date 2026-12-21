@@ -120,6 +120,12 @@ def test_poster_is_deterministic_aged_and_its_text_is_drawn(settings: Settings, 
     platform.poster(["NO DIVING"], "sign", 2, str(tmp_path / "s.png"), (320, 200), 0.8)
     sign = np.asarray(Image.open(tmp_path / "s.png"), np.float64)
     assert sign[0, 0, 3] == 0 and sign[100, 160, 3] == 255
+    rgb = sign[..., :3]
+    chipped = (rgb.max(axis=2) < 70) & (sign[..., 3] == 255)  # dark steel showing through
+    rusty = (rgb[..., 0] > rgb[..., 2] + 40) & (rgb[..., 0] < 160)  # rust-brown rims and runs
+    assert chipped.mean() > 0.005 and rusty.mean() > 0.005, (chipped.mean(), rusty.mean())
+    with pytest.raises(AaaError):  # too many lines for the size
+        platform.poster(["T"] + ["line"] * 40, "paper", 1, str(tmp_path / "z.png"), (128, 128))
     for bad in [dict(style="glass"), dict(age=2.0), dict(size=(10, 10))]:
         with pytest.raises(AaaError):
             platform.poster(lines, **{"style": "paper", "seed": 1, "out": str(tmp_path / "x.png"), **bad})

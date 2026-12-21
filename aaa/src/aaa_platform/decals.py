@@ -531,6 +531,8 @@ def poster(
     body = [line for line in lines[1:] if line.strip()]
     if body:
         step = (height - margin - body_top) / len(body)
+        if step < 12:
+            raise AaaError("bad_request", f"{len(body)} body lines do not fit a {width}x{height} {style}: give fewer.")
         boxes = [
             (margin, round(body_top + i * step), width - margin, round(body_top + (i + 0.8) * step))
             for i in range(len(body))
@@ -558,7 +560,9 @@ def poster(
         corner = rng.choice([(0, 0), (1, 0), (0, 1), (1, 1)])
         u = xs / width if corner[0] == 0 else 1 - xs / width
         v = ys / height if corner[1] == 0 else 1 - ys / height
-        tear = (u + v) - (0.12 + 0.12 * age) - 0.03 * _fbm(noise_rng, (height, width), 24, 2)
+        # Never deeper than the margin, so the tear stays clear of the text box (u + v there >= the margin's share).
+        depth = min(0.12 + 0.12 * age, 0.9 * (margin / width + margin / height))
+        tear = (u + v) - depth - 0.03 * _fbm(noise_rng, (height, width), 24, 2)
         alpha = np.clip(tear * 80, 0.0, 1.0) if age > 0 else alpha
     else:
         # Enamel chips: where noise peaks, nearer the edges first; steel shows dark, rimmed with rust.
