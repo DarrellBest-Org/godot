@@ -45,6 +45,8 @@ need the owner's yes before they merge.
 - **in review** (PR 9, walkingcorpses; see `BOARD.md`) Fresh clones imported the Poly Haven textures as 2D (no
   mipmaps, no VRAM compression) until an editor opened a scene, so a game run from a clone looked different from
   the author's: their `.import` files are now in git.
+- **in review** (PR 10, walkingcorpses; see `BOARD.md`) Pool MEDIUM lightmap and the first GPU baselines (RTX
+  3080, medium, 1280x720). `pool.exr` and `pool.lmbake` are in Git LFS from here on (Angel's condition, 2026-12-21).
 - **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits
   with `pool.tscn` open (observed with and without a bake; no GDScript backtrace, no tool script in the project uses
   an absolute path). Harmless so far; not triaged.
@@ -116,7 +118,9 @@ Next (in order)
 2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only), then `aaa reference`
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
-   MEDIUM first. Bug to fix first: the editor bake of a clay variant writes the source scene's lightmap files.
+   MEDIUM first. Bug fixed by #11 (2026-12-20: the bake waits for the editor's scene restore). Branch
+   `claude/bake-saves-its-scene` (needs review) (see `BOARD.md`) adds its
+   regression test and a check that the saved scene uses the new lightmap.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
