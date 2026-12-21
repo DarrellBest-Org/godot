@@ -32,6 +32,7 @@ EXPECTED = {
     "make_stained_glass",
     "make_stain_texture",
     "measure_impostor_swap",
+    "measure_lod_pop",
     "make_crack_texture",
     "playtest",
     "compare_images",

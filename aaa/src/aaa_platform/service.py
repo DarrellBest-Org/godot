@@ -285,6 +285,63 @@ class Platform:
         (folder / "swap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
+    def lod_pop(self, model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
+        """POP at a mesh's automatic LOD switches (G1): the model alone, the camera dollying away from it (1.8 to
+        24 radii, geometric steps), twice: at the viewport LOD threshold (pixels of error, Godot's default 1) and
+        with LODs off (threshold 0). The triangles drawn each frame mark the switches exactly. ``pop`` is the worst
+        frame pair's SSIM drop below the median, as in ``stability``; ``switches`` give each switch's pair SSIM
+        against the same pair at full detail, so the drop the swap itself adds is ``switch_drop``."""
+        if threshold <= 0:
+            raise AaaError("bad_request", "threshold must be above 0 pixels (0 turns LODs off; that is the baseline).")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "lod_pop" / Path(model).stem
+        lines = self.build("res://addons/aaa_render/lod_pop.gd", [model, str(folder), str(threshold)], rendered=True)[
+            "lines"
+        ]
+        marker = "BUILD LODPOP "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("lod_pop_failed", "lod_pop.gd printed no result.", tail=lines[-20:])
+        runs = json.loads(found[len(marker) :])["runs"]
+        lod, full = runs[str(float(threshold))], runs["0.0"]
+        scored: dict[str, dict[str, Any]] = {}
+        for name, run in (("lod", lod), ("full_detail", full)):
+            pairs, _ = pair_ssim([Path(p) for p in run["frames"]])
+            median = float(np.median(pairs))
+            scored[name] = {"pairs": pairs, "median": median, "worst": int(np.argmin(pairs))}
+        triangles = lod["triangles"]
+        switches = [
+            {
+                "pair": [i, i + 1],
+                "distance_radii": round(lod["distance_radii"][i + 1], 2),
+                "triangles": [triangles[i], triangles[i + 1]],
+                "pair_ssim": round(scored["lod"]["pairs"][i], 5),
+                "full_detail_pair_ssim": round(scored["full_detail"]["pairs"][i], 5),
+                "switch_drop": round(max(0.0, scored["full_detail"]["pairs"][i] - scored["lod"]["pairs"][i]), 5),
+            }
+            for i in range(len(triangles) - 1)
+            if triangles[i] != triangles[i + 1]
+        ]
+        lod_scored, full_scored = scored["lod"], scored["full_detail"]
+        worst = lod_scored["worst"]
+        frames = [Path(p) for p in lod["frames"]]
+        report = {
+            "ok": True,
+            "model": model,
+            "threshold": threshold,
+            "pop": round(max(0.0, lod_scored["median"] - lod_scored["pairs"][worst]), 5),
+            "full_detail_pop": round(max(0.0, full_scored["median"] - min(full_scored["pairs"])), 5),
+            "worst_pair": [worst, worst + 1],
+            "switches": switches,
+            "worst_switch_drop": max((s["switch_drop"] for s in switches), default=0.0),
+            "triangles": {"first": triangles[0], "last": triangles[-1], "full_detail": full["triangles"][-1]},
+            "worst_side_by_side": image_compare.compare(frames[worst], frames[worst + 1], folder / "worst_pair")[
+                "side_by_side"
+            ],
+            "folder": str(folder),
+        }
+        (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
     def stained_glass(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 1024)
     ) -> dict[str, Any]:

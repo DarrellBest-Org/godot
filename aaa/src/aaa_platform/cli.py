@@ -162,6 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     swap.add_argument("--out", help="folder for the frames (default: artifacts/impostor_swap/<model>_<fade>)")
 
+    lod_pop = commands.add_parser("lod-pop", help="POP at a mesh's automatic LOD switches on a dolly (G1)")
+    lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
+    lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
+    lod_pop.add_argument("--out", help="folder for the frames (default: artifacts/lod_pop/<model>)")
+
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
     stain.add_argument("--out", help="PNG path (default: artifacts/decals/stain_<seed>.png)")
@@ -292,6 +297,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
+        "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
         "reference": lambda: platform.reference(
