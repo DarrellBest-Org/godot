@@ -1,8 +1,8 @@
 # T2 Visual testing and baselines
 
-**Rating: 60 / 100.** Goal: 100. Proving a picture is right.
+**Rating: 63 / 100.** Goal: 100. Proving a picture is right.
 
-**Rating basis:** Our compares, baselines and seam test (merged), with RTX 3080 baselines (PR 10, merged). No perceptual metrics, no Thor baselines. Re-scored 58 to 60 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
+**Rating basis:** Our compares, baselines and seam test (merged), with RTX 3080 baselines (PR 10, merged). No perceptual metrics, no Thor baselines. Re-scored 58 to 60 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 60 to 63 (2026-12-21): NVIDIA FLIP in `aaa compare` and every baseline report (perceptual metric 1 of 3; LPIPS and DINOv2 still to wire in).
 
 ## What 100 looks like
 
@@ -30,8 +30,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Compares, `aaa baseline`, seam test (merged); RTX 3080 baselines (PR 10, merged).
-- **Gap to 100:** Perceptual scores, Thor baselines.
+- **Ours:** Compares with FLIP, `aaa baseline`, seam test (merged); RTX 3080 baselines (PR 10, merged).
+- **Gap to 100:** LPIPS and DINOv2 scores, a FLIP-based verdict option, Thor baselines.
 
 ## How it gets built
 
@@ -40,5 +40,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Merge PR 10
-2. Thor baselines
+1. Thor baselines
+2. LPIPS (the optional `perceptual` extra) in compare and baselines
