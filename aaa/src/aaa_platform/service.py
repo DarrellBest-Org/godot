@@ -293,6 +293,7 @@ class Platform:
                 "moving": run["moving"],
                 "settled": run["settled"],
             }
+        return report
 
     def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
