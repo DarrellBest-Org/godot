@@ -54,7 +54,7 @@ something else, say so and this section changes.)
 | 3. Review | A different agent (or fresh session) reads the diff cold | Findings fixed or answered in writing |
 | 4. QA | Run it for real, from a fresh clone | Evidence attached (see Evidence) |
 | 5. Ship | PR, merge to master | Green checks, evidence in the PR body |
-| 6. Reflect | Record what was learned | Log, lessons and backlog updated |
+| 6. Reflect | Record what was learned | Log, lessons and backlog updated; the feature's score updated in the three places |
 
 The author never signs off their own work: the reviewer in stage 3 and the coordinator or owner at merge are
 different from whoever built it. A review that sends work back is normal; fix it on the same branch and ask again.

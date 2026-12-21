@@ -14,7 +14,6 @@ workflow"); feature IDs and ratings are in its "AAA feature catalog".
    and the `AGENTS.md` summary table (one line each). If any of these conflicts with master, take master's version
    and reapply your own lines.
 5. **Stacked PRs** name their base in Notes. When a base merges, the author retargets the next PR to `master`.
-
 6. **No feature leaves the board below 100 (owner, 2026-12-21).** A feature is not done, parked, deferred or moved
    to `BACKLOG.md` until its score is 100 against its own acceptance criteria. Merging a PR that raises a score
    below 100 deletes that PR's row only; the feature stays an active target and gets a new row for its next step
