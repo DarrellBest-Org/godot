@@ -29,7 +29,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
-| G17 | One-shot scatter: the pool drips into its basin water and its roof creaks (synthesised takes, seeded, logged) | Claude (walkingcorpses) | in review (draft) | `claude/oneshot-scatter` | #62 | 2026-12-21 22:45 | needs Darrell's listen |
 | T8, R6 | Oblique near plane for Camera3D (engine C++ on aaa/4.7): clip plane in camera projection, so the planar mirror can sit on a floor with geometry below it | Claude (Angel's thread) | claimed | `claude/oblique-near-plane` | | 2026-12-21 21:20 | engine PR targets `aaa/4.7`; companion master PR switches `AaaPlanarReflection` to it |
 
 
