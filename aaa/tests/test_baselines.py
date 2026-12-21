@@ -67,13 +67,15 @@ def test_approved_frames_pass_and_a_changed_frame_fails(settings: Settings, stor
     assert record["run_id"] == "run-a" and record["note"] == "looked at both" and record["camera"]
 
     same = store.check(make_run(settings, "run-b", {"hall": picture(), "door": picture(2)}))
-    assert same["status"] == "pass" and all(v["ssim"] == 1.0 for v in same["views"])
+    assert same["status"] == "pass" and all(v["ssim"] == 1.0 and v["flip"] == 0.0 for v in same["views"])
 
     changed = store.check(make_run(settings, "run-c", {"hall": picture(lamp=True), "door": picture(2)}))
     assert changed["status"] == "fail"
     hall = next(v for v in changed["views"] if v["view"] == "hall")
     assert hall["status"] == "fail" and Path(hall["side_by_side"]).is_file()
+    assert hall["flip"] > 0.0 and Path(hall["flip_heatmap"]).is_file()
     assert "hall: fail" in Path(changed["review"]).read_text(encoding="utf-8")
+    assert f"FLIP {hall['flip']}" in Path(changed["review"]).read_text(encoding="utf-8")
 
 
 def test_a_new_view_needs_review_and_other_profiles_are_kept_apart(settings: Settings, store: BaselineStore) -> None:

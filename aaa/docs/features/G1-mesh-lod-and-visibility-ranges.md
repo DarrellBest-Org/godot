@@ -1,8 +1,8 @@
 # G1 Mesh LOD and visibility ranges
 
-**Rating: 50 / 100.** Goal: 100. Swapping simpler meshes in with distance.
+**Rating: 52 / 100.** Goal: 100. Swapping simpler meshes in with distance.
 
-**Rating basis:** Stock credit: automatic LOD at import and visibility ranges with fade work. No pop measurement, no quality control. We have built nothing.
+**Rating basis:** Stock credit: automatic LOD at import and visibility ranges with fade work. No pop measurement, no quality control. 50 to 52 (2026-12-21): `aaa validate` warns about meshes imported without LODs (`no_lods`: the importer switch off, or a mesh's override set to Disable); the pool's 62 mesh imports all have LODs.
 
 ## What 100 looks like
 
@@ -37,7 +37,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Automatic LOD at import, visibility ranges with fade.
-- **Ours:** Nothing.
+- **Ours:** the `no_lods` check in `aaa validate`.
 - **Gap to 100:** Pop measurement, crossfades, shadow LODs.
 
 ## How it gets built
@@ -47,5 +47,4 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Pop metric
-2. No-LOD check in `aaa validate`
+1. Pop metric (POP from `aaa stability`, #40, on a dolly past an LOD switch)

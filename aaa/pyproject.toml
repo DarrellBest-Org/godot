@@ -14,6 +14,7 @@ dependencies = [
     "scipy>=1.13",  # impostors.py imports it directly (it also comes with scikit-image)
     "mcp>=2.4,<3",
     "pyloudnorm>=0.2,<0.3",
+    "flip-evaluator>=1.7,<2",  # NVIDIA FLIP (BSD-3): perceptual error in compare and baselines
 ]
 
 [project.optional-dependencies]
@@ -54,5 +55,5 @@ exclude = ["src/aaa_platform/blender_scripts/"]
 
 [[tool.mypy.overrides]]
 # scikit-image, SciPy and pyloudnorm ship no type information.
-module = ["skimage.*", "scipy.*", "pyloudnorm.*"]
+module = ["skimage.*", "scipy.*", "pyloudnorm.*", "flip_evaluator.*"]
 ignore_missing_imports = true

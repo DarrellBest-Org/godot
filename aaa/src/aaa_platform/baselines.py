@@ -139,12 +139,14 @@ class BaselineStore:
                     "camera_moved": moved,
                     "environment_changed": changed,
                     "ssim": report["ssim"],
+                    "flip": report["flip"],
                     "changed_fraction": report["changed_fraction"],
                     "worst_tiles": report["worst_tiles"][:3],
                     "baseline": str(approved),
                     "shot": str(shot),
                     "side_by_side": report["side_by_side"],
                     "heatmap": report["heatmap"],
+                    "flip_heatmap": report["flip_heatmap"],
                 }
             )
         changes = sorted({change for view in views for change in view.get("environment_changed", [])})
@@ -236,7 +238,7 @@ def _review_page(
             continue
         lines += [
             "",
-            f"SSIM {view['ssim']}, changed {view['changed_fraction']:.2%} of pixels."
+            f"SSIM {view['ssim']}, FLIP {view['flip']}, changed {view['changed_fraction']:.2%} of pixels."
             + (" The camera moved since approval: compare by eye." if view["camera_moved"] else ""),
             "",
             f"![side by side]({view['side_by_side']})",

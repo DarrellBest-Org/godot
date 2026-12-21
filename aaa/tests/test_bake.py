@@ -152,11 +152,15 @@ def test_a_bake_saves_its_own_scene_when_the_editor_reopens_another(
     layout = project / ".godot" / "editor" / "editor_layout.cfg"
     layout.parent.mkdir(parents=True, exist_ok=True)
     layout.write_text(
-        '[EditorNode]\n\nopen_scenes=PackedStringArray("res://other.tscn")\ncurrent_scene="res://other.tscn"\n',
+        '[EditorNode]\n\nopen_scenes=PackedStringArray("res://other.tscn")\ncurrent_scene="res://other.tscn"\n\n'
+        '[EditorWindow]\n\nscreen=0\nmode="maximized"\n',
         encoding="utf-8",
     )
+    before = layout.read_bytes()
     other = (project / "other.tscn").read_bytes()
     assert godot.bake(f"res://level.{suffix}", quality="low")["ok"]
+    # The bake's editor (windowed and hidden with AAA_OFFSCREEN=1) must not leave the next editor windowed.
+    assert layout.read_bytes() == before, "the bake changed the editor layout"
     (project / "dependencies.gd").write_text(DEPENDENCIES, encoding="utf-8")  # reads .tscn and binary .scn alike
     lines = godot.run_script("res://dependencies.gd", [f"res://level.{suffix}"])["lines"]
     printed = next(line for line in lines if line.startswith("BUILD DEPENDENCIES "))
