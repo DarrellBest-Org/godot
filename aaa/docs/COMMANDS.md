@@ -286,7 +286,8 @@ the game's lighting against ground truth:
 3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`,
    its LightmapGI emptied), `aaa bake` bakes the variant's own clay lightmap (`--bake`: `scene` = its LightmapGI's
    settings, the default, or low/medium/high/ultra), and a shots-only playtest renders it; the variant and its
-   bake files are deleted afterwards. `--bake none` keeps the scene's own lightmap instead (baked with the real
+   four bake files (`<name>_clay.exr`, `.exr.import`, `.lmbake`, by name) are deleted afterwards, also when the
+   bake fails. A scene with no LightmapGI is rendered without a bake. `--bake none` keeps the scene's own lightmap instead (baked with the real
    albedos: quicker, but the bounce light is not clay's). Without either, the variant would render with no baked
    light at all, which is what happened from PR 11 until this option (2026-12-21).
 4. `reference.lighting_gap` matches the two frames' median brightness, then reports each grid cell's

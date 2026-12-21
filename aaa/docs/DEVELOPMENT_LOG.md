@@ -447,3 +447,15 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   floor in the bake); doubling `bounce_indirect_energy` (+0.23 in shade with the sky on); the clay albedo (0.5
   linear in Godot and Cycles; the lightmapper reads material_override and surface overrides, lightmap_gi.cpp).
 - Not yet known: why the lightmapper's bounce of the sun is so weak. Next step in BACKLOG ("Light quality").
+- Review (cold agent): the cleanup glob `<name>_clay.*` could take any file of that stem in the folder; it now
+  deletes the variant and its four bake files by name (test: a failed bake leaves `level_clay.png` alone). A scene
+  with no LightmapGI now skips the bake instead of failing (test). "none" is mapped to no bake once, in the service.
+  New tests shown failing on the old code: `test_a_failed_bake_still_removes_the_variant_and_nothing_else`,
+  `test_a_scene_without_a_lightmap_is_not_baked`, and the three earlier ones (clay bake order, keep-lightmap,
+  the godot-marked GDScript check). The default bake path's only real run is by hand (view_2, above).
+- Found in QA: `aaa import` on a fresh clone failed every time (7 of 7) since PR 9: the downloads' `.import` files
+  are tracked but `aaa import` did not fetch the downloads, unlike every other Godot command. It fetches first
+  now (`test_aaa_import_fetches_missing_downloads_first` fails without it); the fresh clone then imported at the
+  first try. This belongs to PR 9's branch; it is here because this branch is stacked on it.
+- Observed: one run of `test_the_clay_variant_drops_its_lightmap_unless_asked_to_keep_it` failed in a full-file
+  run right after editing clay_scene.gd, and passed in the three runs since; the error was not captured.
