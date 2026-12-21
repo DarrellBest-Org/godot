@@ -96,6 +96,7 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `input` | `action`, `seconds` (max 10), `strength` | held, then released |
 | `device` | a control (see "Device input"), `seconds` | sent through the bindings; returns the `actions` it hit |
 | `bindings` | | every gameplay action's controls, `no_keyboard_or_mouse`, `no_controller` |
+| `lighting` | `mode`: `sky_only` or `baked` | the A/B of what the bake adds: `sky_only` takes every LightmapGI's data away (real-time lights and sky remain), `baked` puts it back; auto exposure is held off in both, so one exposure. `reset` restores all. Returns `lightmaps`, `auto_exposure_held`, `tonemap_exposure` |
 | `look` | `yaw_degrees`, `pitch_degrees` | state |
 | `place` | `position` [x,y,z], `yaw_degrees` | state |
 | `route` | `name` | route result |

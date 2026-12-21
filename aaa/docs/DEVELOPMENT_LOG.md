@@ -600,3 +600,16 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
 - Not done: large pieces sitting on the pile's surface get no hull of their own (the surface carries the player);
   merged meshes to bake large pieces into the lightmap.
 
+## 2026-12-21: sky-only vs baked lighting A/B (`claude/lighting-ab`)
+
+- New control op `lighting` (`harness.gd` set_lighting, `control_server.gd`): `sky_only` clears every LightmapGI's
+  `light_data` (kept in metadata), `baked` puts it back; both turn CameraAttributes auto exposure off, so the two
+  frames share one exposure. Reachable from `aaa session` and MCP `run_request` (they pass any op through).
+- Pool, view_2, RTX 3080 (`docs/images/lighting-ab-pool.jpg`, top baked, bottom sky-only): sky-only is brighter, not
+  darker (mean 113 vs 75 of 255). Without the lightmap every surface gets the sky's ambient unoccluded, so the end
+  wall and the columns deep in the hall are lit flat; the bake supplies the occlusion and contrast. Putting the bake
+  back gives the same frame (mean 75.0 vs 74.8).
+- Test `test_the_lighting_ab_takes_the_bake_away_at_one_exposure_and_puts_it_back` (render): failed on the old code
+  (unknown op), passes. First draft asserted sky-only darker, which was wrong for this scene; it now asserts the size
+  of the change only.
+

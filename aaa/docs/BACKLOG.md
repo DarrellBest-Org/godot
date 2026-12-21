@@ -145,7 +145,9 @@ Next (in order)
 ## Afterlight capabilities to add (from the post, not in the original handoff)
 
 1. Runtime flashlight one-bounce GI (lit patches become small lights near the beam) and a sky-only vs baked
-   A/B toggle with exposure held fixed (P1).
+   A/B toggle with exposure held fixed (P1). The A/B is done 2026-12-21 [claimed: claude (walkingcorpses),
+   2026-12-21] (branch `claude/lighting-ab`): the `lighting` op (`sky_only`/`baked`), through `aaa session` and MCP
+   `run_request`. Open: the flashlight GI; holding a scripted auto exposure (PR 17's AaaAutoExposure) during the A/B.
 2. Flat-lit albedo from image models, with gloss, grout and roughness kept in shaders (P1).
 3. Rubble generator at millions of fragments, culling hidden and tiny pieces, only large ones in shadows and
    bake: done 2026-12-20 except the bake (`addons/aaa_rubble`; LightmapGI does not bake MultiMesh, so large

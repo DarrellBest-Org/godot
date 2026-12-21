@@ -608,6 +608,38 @@ func set_quality(preset: String) -> bool:
 	return true
 
 
+## The lighting A/B (Afterlight): "sky_only" takes the baked light away (every LightmapGI's data, kept to put back),
+## leaving the real-time lights and the sky; "baked" puts it back. Either way auto exposure is turned off, so both
+## frames share one exposure and the difference is the bake alone. The `reset` op (a scene reload) restores it all.
+## Returns the mode, the lightmaps switched and the exposure in use, or {"error": ...} for an unknown mode.
+func set_lighting(mode: String) -> Dictionary:
+	if mode not in ["baked", "sky_only"]:
+		return {"error": "mode must be baked or sky_only, not '%s'" % mode}
+	var lightmaps := 0
+	for node in get_tree().root.find_children("*", "LightmapGI", true, false):
+		var lightmap := node as LightmapGI
+		if not lightmap.has_meta(&"aaa_baked_data"):
+			lightmap.set_meta(&"aaa_baked_data", lightmap.light_data)
+		lightmap.light_data = null if mode == "sky_only" else lightmap.get_meta(&"aaa_baked_data")
+		lightmaps += 1
+	# shortcut: holds CameraAttributes auto exposure only; a script that drives tonemap_exposure itself (PR 17's
+	# AaaAutoExposure) keeps running: pause it too when that lands.
+	var held := 0
+	var camera := get_viewport().get_camera_3d()
+	var environment: Environment = null
+	if camera != null:
+		var world := camera.get_world_3d()
+		environment = world.environment if world != null else null
+		for attributes: CameraAttributes in [camera.attributes, world.camera_attributes if world != null else null]:
+			if attributes != null and attributes.auto_exposure_enabled:
+				attributes.auto_exposure_enabled = false
+				held += 1
+	return {
+		"lighting": mode, "lightmaps": lightmaps, "auto_exposure_held": held,
+		"tonemap_exposure": environment.tonemap_exposure if environment != null else 1.0,
+	}
+
+
 func describe_run() -> Dictionary:
 	var size := get_viewport().get_visible_rect().size
 	return {

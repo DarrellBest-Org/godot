@@ -9,7 +9,7 @@ const MAX_LINE := 65536
 const OPS: PackedStringArray = [
 	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
 	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit", "spot", "report", "capture_at", "seams",
-	"events", "device", "bindings",
+	"events", "device", "bindings", "lighting",
 ]
 
 var _harness: Node
@@ -177,6 +177,12 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			if not _harness.set_quality(str(r.get("preset", ""))):
 				return {"error": _error("unknown_preset", "presets: %s" % ", ".join(_harness.Quality.names()))}
 			return {"quality": _harness.quality}
+		"lighting":
+			var switched: Dictionary = _harness.set_lighting(str(r.get("mode", "")))
+			if switched.has("error"):
+				return {"error": _error("bad_mode", switched["error"])}
+			await RenderingServer.frame_post_draw  # the next capture shows the new lighting
+			return switched
 		"log":
 			return _harness.log_snapshot()
 		"spot":
