@@ -199,6 +199,10 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		print("CAMERA PATH FAIL no path %s" % path_name)
 		return {"step": "camera_path", "ok": false, "reason": "no camera path %s in group aaa_camera_path" % path_name}
 	path.call(&"rebuild")
+	var cannot: String = path.call(&"problem")
+	if not cannot.is_empty():
+		print("CAMERA PATH FAIL %s %s" % [path.name, cannot])
+		return {"step": "camera_path", "ok": false, "path": String(path.name), "reason": cannot}
 	var total: float = path.call(&"duration")
 	var camera: Camera3D = path.call(&"camera")
 	camera.make_current()
@@ -216,9 +220,13 @@ func _step_camera_path(path_name: String) -> Dictionary:
 			players.append(body.get_rid())
 	probe.exclude = players  # the player standing at the start is not a wall
 	var blocked: Array = []
+	var first := true
 	while seconds < total:
-		await get_tree().process_frame  # before this frame's nodes process and render: the pose shows this frame
-		seconds = minf(seconds + get_process_delta_time(), total)
+		if first:
+			first = false  # the start pose (t = 0), set above: recorded and probed like every other frame
+		else:
+			await get_tree().process_frame  # before this frame's nodes process and render: the pose shows this frame
+			seconds = minf(seconds + get_process_delta_time(), total)
 		var pose: Transform3D = path.call(&"sample", seconds)
 		camera.global_transform = pose
 		probe.transform = Transform3D(Basis(), pose.origin)
@@ -228,8 +236,14 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		frames.append({"time": seconds, "position": [pose.origin.x, pose.origin.y, pose.origin.z],
 				"forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z]})
 	var keys: Array = []
+	var index := 0
 	for key: Node3D in path.call(&"keys"):
-		keys.append({"name": String(key.name), "position": [key.global_position.x, key.global_position.y,
+		var at: float = path.call(&"key_time", index)
+		var reached: Transform3D = path.call(&"sample", at)
+		index += 1
+		keys.append({"name": String(key.name), "time": at, "pose_position": [reached.origin.x, reached.origin.y,
+				reached.origin.z], "pose_forward": [-reached.basis.z.x, -reached.basis.z.y, -reached.basis.z.z],
+				"position": [key.global_position.x, key.global_position.y,
 				key.global_position.z], "forward": [-key.global_basis.z.x, -key.global_basis.z.y,
 				-key.global_basis.z.z]})
 	var length: float = path.call(&"length")

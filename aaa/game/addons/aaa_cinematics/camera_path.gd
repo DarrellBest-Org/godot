@@ -2,7 +2,7 @@
 extends Node3D
 ## A camera path for fly-throughs and trailers. Its Node3D children (other than a Camera3D) are the keys, in
 ## order: each key's transform is a camera pose (position and where it looks, -Z forward). The camera moves along
-## a centripetal Catmull-Rom curve through the key positions (no loops or overshoot at uneven key spacing) at a
+## a centripetal Catmull-Rom curve through the key positions (no cusps or self-crossing loops at uneven key spacing) at a
 ## constant `speed`, easing in and out over `ease_seconds` at the two ends, and turns with a spherical cubic
 ## blend between the key rotations, so neither position nor heading jumps at a key.
 ##
@@ -10,7 +10,7 @@ extends Node3D
 ## the pose at `t` seconds; `duration()` the time it takes. A Camera3D child is used if there is one (set its fov
 ## or attributes there), else `camera()` makes one.
 
-const STEPS_PER_SEGMENT := 64  # arc-length table resolution: speed error well under 1% at pool scale
+const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
 
 @export var speed := 2.0  # metres per second while cruising
 @export var ease_seconds := 1.0  # the time spent speeding up at the start and slowing down at the end
@@ -19,6 +19,7 @@ var _table_lengths := PackedFloat64Array()  # cumulative arc length at each tabl
 var _table_params := PackedFloat64Array()  # the curve parameter (segment index + u) there
 var _positions: Array[Vector3] = []
 var _rotations: Array[Quaternion] = []
+var _built_from: Array[Transform3D] = []  # the key transforms the table was built from
 
 
 func _enter_tree() -> void:
@@ -37,6 +38,7 @@ func keys() -> Array[Node3D]:
 func rebuild() -> void:
 	_positions.clear()
 	_rotations.clear()
+	_built_from = _key_transforms()
 	for key in keys():
 		_positions.append(key.global_position)
 		var rotation_now := key.global_basis.orthonormalized().get_rotation_quaternion()
@@ -93,9 +95,40 @@ func camera() -> Camera3D:
 	return made
 
 
+## Why the path cannot play, or "" when it can.
+func problem() -> String:
+	if not speed > 0.0:
+		return "speed must be above 0 (got %s)" % speed
+	if keys().size() < 2:
+		return "a path needs at least 2 keys (got %d)" % keys().size()
+	if length() <= 0.0:
+		return "the keys are all at one place"
+	return ""
+
+
+## The time at which the camera reaches key `index` (on the way, its pose is that key's position).
+func key_time(index: int) -> float:
+	_ensure_table()
+	var distance := _table_lengths[index * STEPS_PER_SEGMENT]
+	var ramp := _ease()
+	var total := duration()
+	if distance < speed * ramp * 0.5:
+		return sqrt(2.0 * ramp * distance / speed)
+	if distance > _table_lengths[-1] - speed * ramp * 0.5:
+		return total - sqrt(maxf(2.0 * ramp * (_table_lengths[-1] - distance) / speed, 0.0))
+	return distance / speed + ramp * 0.5
+
+
 func _ensure_table() -> void:
-	if _table_lengths.is_empty() or _positions.size() != keys().size():
+	if _table_lengths.is_empty() or _key_transforms() != _built_from:  # a key moved, came or went
 		rebuild()
+
+
+func _key_transforms() -> Array[Transform3D]:
+	var found: Array[Transform3D] = []
+	for key in keys():
+		found.append(key.global_transform)
+	return found
 
 
 func _ease() -> float:

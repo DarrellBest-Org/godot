@@ -195,8 +195,6 @@ func _build_props() -> void:
 	_dress()
 
 
-## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
-## collects. Each entry: model, position, yaw degrees, and an optional tip (degrees about X, then Z).
 ## Camera path keys: name, where the camera is, what it looks at.
 const FLYTHROUGH := [
 	["k1_entrance", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5)],
@@ -207,6 +205,8 @@ const FLYTHROUGH := [
 	["k6_basin_backlit", Vector3(5.0, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0)],
 ]
 
+## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
+## collects. Each entry: model, position, yaw degrees, and an optional tip (degrees about X, then Z).
 const DRESSING := [
 	["lifebuoy", Vector3(-6.5, 0.0, 4.3), 20.0],
 	["plastic_monobloc_chair_01", Vector3(-9.6, 0.0, 4.6), 32.0],
