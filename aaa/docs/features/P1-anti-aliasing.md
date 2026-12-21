@@ -1,8 +1,8 @@
 # P1 Anti-aliasing
 
-**Rating: 50 / 100.** Goal: 100. Removing jaggies and shimmer without blurring the picture.
+**Rating: 52 / 100.** Goal: 100. Removing jaggies and shimmer without blurring the picture.
 
-**Rating basis:** Stock credit: TAA, SMAA, FXAA and MSAA all work. Godot's TAA ghosts on thin geometry, and there is no TSR-class upscaler. We have built nothing.
+**Rating basis:** Stock credit: TAA, SMAA, FXAA and MSAA all work. Godot's TAA ghosts on thin geometry, and there is no TSR-class upscaler. 50 to 52 (2026-12-21): `aaa stability` measures TSTAB and POP (pool still views 0.995-0.996 at 1280x720, RTX 3080); GHOST and the AA test scene are still to build.
 
 ## What 100 looks like
 
@@ -41,7 +41,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** TAA, SMAA, FXAA, MSAA.
-- **Ours:** Nothing.
+- **Ours:** TSTAB and POP measurement (`aaa stability`).
 - **Gap to 100:** A TSR-class upscaler, reactive masks, ghosting fixes, a test scene.
 
 ## How it gets built
@@ -51,6 +51,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. AA test scene and GHOST and TSTAB metrics
+1. AA test scene and the GHOST metric (TSTAB done: `aaa stability`)
 2. Reactive masks
 3. TSR-class upscaler

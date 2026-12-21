@@ -31,6 +31,7 @@ review), 2 usage error or missing tool.
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
+| `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30), still or moving M metres a frame. TSTAB = mean SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch). Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes |
@@ -86,6 +87,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_device_input`, `run_bindings` | integration (`test_real_controls_go_through_the_bindings`) | |
 | `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
+| `measure_stability` | yes | CLI `aaa stability` too |
 | `seam_test` | yes | CLI `aaa seams` too |
 | `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
 | `run_list` | **no** | |
@@ -125,6 +127,7 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `capture_at` | `position` [x,y,z], `rotation_degrees` [pitch,yaw,roll], `fov` (0 keeps), `path` | shot metadata; the player does not move |
 | `events` | `category`, `since` (index) | events, `next` index, `dropped` |
 | `seams` | | the `aaa_seam` markers: name, position, rotation, crossing direction |
+| `frames` | `view` (empty: game camera), `count` (2-600, default 30), `step` (metres a frame along the view, default 0), `path` (folder under artifacts) | `frames`: paths of consecutive rendered frames (nothing skipped); the camera is put back afterwards |
 | `quit` | | writes result.json and exits |
 
 ## Scene ops (`scene_edit`)

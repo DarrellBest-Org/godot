@@ -208,6 +208,16 @@ def build_parser() -> argparse.ArgumentParser:
     session.add_argument("--headless", action="store_true")
     session.add_argument("--keep-going", action="store_true")
 
+    stability = commands.add_parser(
+        "stability", help="temporal stability of a view: TSTAB (mean consecutive SSIM) and POP (worst pair drop)"
+    )
+    stability.add_argument("--view", default="", help="harness view (default: the game camera)")
+    stability.add_argument("--frames", type=int, default=30)
+    stability.add_argument("--dolly", type=float, default=0.0, help="metres a frame along the view (0: still)")
+    stability.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    stability.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    stability.add_argument("--quality", default="medium")
+
     seams = commands.add_parser("seams", help="cross each aaa_seam threshold both ways; frames must match")
     seams.add_argument("--seam", help="only this seam (marker name)")
     seams.add_argument("--scene", help="res:// scene to run instead of the main scene")
@@ -349,6 +359,12 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             move_position=not args.keep_position,
             out=args.out,
         )
+    if args.command == "stability":
+        run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
+        try:
+            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly)
+        finally:
+            platform.runs.stop(run_id)
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
