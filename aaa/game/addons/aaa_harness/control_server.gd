@@ -9,7 +9,7 @@ const MAX_LINE := 65536
 const OPS: PackedStringArray = [
 	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
 	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit", "spot", "report", "capture_at", "seams",
-	"events", "device", "bindings", "lighting",
+	"events", "device", "bindings", "lighting", "exposure", "frames",
 ]
 
 var _harness: Node
@@ -184,6 +184,17 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			for frame in 10:  # the probes re-render (8 frames), so the next capture shows the new lighting
 				await tree.process_frame
 			return switched
+		"frames":
+			var taken: Dictionary = await _harness.capture_frames(str(r.get("path", "frames")), str(r.get("view", "")),
+				int(r.get("count", 30)), float(r.get("step", 0.0)), int(r.get("settle", 0)))
+			if taken.has("error"):
+				return {"error": _error("frames_failed", taken["error"])}
+			return taken
+		"exposure":
+			# Each AaaAutoExposure's state, read on a frame drawn after this request (and after `hold` is set).
+			if not _harness.can_capture():
+				return {"error": _error("no_renderer", "this run is headless: nothing is metered")}
+			return {"effects": await _harness.read_exposure(r.get("hold"))}
 		"log":
 			return _harness.log_snapshot()
 		"spot":

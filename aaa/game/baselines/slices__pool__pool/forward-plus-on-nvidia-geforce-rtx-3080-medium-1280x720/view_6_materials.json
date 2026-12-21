@@ -1,12 +1,12 @@
 {
   "view": "view_6_materials",
-  "run_id": "20261221-031659-playtest-c81000",
-  "revision": "ba81f8efad7f",
+  "run_id": "20261221-162049-playtest-198acf",
+  "revision": "b6afd530a115",
   "engine": "4.7.2-stable (official)",
   "renderer": "forward_plus on NVIDIA GeForce RTX 3080",
   "gpu_api": "1.4.357",
-  "approved_utc": "2026-12-21T03:17:36Z",
-  "note": "pool deck slit closed (2x1 deck strips at z=+-3.5) and MEDIUM rebaked: views 2-5 see the strip (view_4: the 16 m trench along the wall is now deck); author looked at all seven; Darrell's sign-off owed on the look change",
+  "approved_utc": "2026-12-21T16:21:50Z",
+  "note": "R11 posters after review: gala poster's torn corner kept inside the margin",
   "camera": {
     "far": 200.0,
     "fov": 68.0,

@@ -16,7 +16,10 @@ extends CompositorEffect
 ##   `speed` (per second);
 ## - snaps at once on the first frame and when the camera jumps (moves more than `snap_distance` or turns more
 ##   than `snap_angle` degrees in one frame), so shots taken right after a teleport are repeatable.
-## All of it runs on the GPU (one 256-thread meter and one apply pass); nothing is read back.
+## All of it runs on the GPU (one 256-thread meter and one apply pass); nothing is read back unless an agent asks:
+## request_readout() reads the state once, on the next frame, and readout() returns it.
+## `hold` freezes the exposure where it is (the meter keeps metering), so an A/B of two lightings is seen at one
+## exposure.
 
 const METER_SHADER := "res://addons/aaa_render/shaders/exposure_meter.glsl"
 const APPLY_SHADER := "res://addons/aaa_render/shaders/exposure_apply.glsl"
@@ -43,6 +46,8 @@ const GROUP := 8
 ## A camera that turns more than this in one frame (degrees) has jumped.
 ## (90 degrees in a frame is 5400 degrees a second at 60 fps: a cut, not a flick of the mouse.)
 @export_range(0.0, 180.0, 1.0) var snap_angle := 90.0
+## Keep the exposure where it is: no easing and no snaps (the meter still meters, for readout()).
+@export var hold := false
 
 var _rd: RenderingDevice
 var _meter_shader: RID
@@ -53,6 +58,12 @@ var _apply_pipeline: RID
 var _owned: Array[RID] = []
 ## Per render target: the camera transform and time of its last frame, to find jumps and frame times.
 var _last: Dictionary[RID, Array] = {}
+## Readout: asked for on the main thread, filled on the render thread, so both go through the mutex.
+var _readout_mutex := Mutex.new()
+var _readout_wanted := false
+## Counts requests; a readout carries the serial it served, so a caller can tell it is fresh.
+var _readout_serial := 0
+var _readout: Dictionary = {}
 
 
 func _init() -> void:
@@ -98,7 +109,10 @@ func _compile(path: String) -> RID:
 
 
 func _render_callback(callback_type: int, render_data: RenderData) -> void:
-	if callback_type != EFFECT_CALLBACK_TYPE_POST_TRANSPARENT or not _apply_pipeline.is_valid():
+	if callback_type != EFFECT_CALLBACK_TYPE_POST_TRANSPARENT:
+		return
+	if not _apply_pipeline.is_valid():
+		_serve({"error": "shaders failed to compile"})
 		return
 	var buffers := render_data.get_render_scene_buffers() as RenderSceneBuffersRD
 	var scene := render_data.get_render_scene_data() as RenderSceneDataRD
@@ -109,26 +123,34 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		return
 	var fresh := not buffers.has_texture(CONTEXT, &"state")
 	if fresh:
-		var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		# Copy-from lets readout() fetch it.
+		var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 		buffers.create_texture(CONTEXT, &"state", RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT, usage,
 			RenderingDevice.TEXTURE_SAMPLES_1, Vector2i(1, 1), 1, 1, true, false)
 
 	# Frame time and jumps, per render target (each viewport keeps its own exposure).
 	var target := buffers.get_render_target()
 	var camera := scene.get_cam_transform()
-	var now := Time.get_ticks_usec()
+	# Game time, not wall time: physics frames step with the game (fixed steps under Movie Maker, scaled by
+	# Engine.time_scale, none at time_scale 0; they keep counting while the SceneTree is paused, so a pause menu
+	# still adapts), so a recording adapts as fast as play does. The interpolation fraction (kept by the main loop
+	# whether or not physics interpolation is on) makes it smooth between ticks. Both reads run on the main thread
+	# in the default thread model; with a separate render thread a tick boundary between them can make one frame's
+	# step up to a tick short and the next a tick long, which the easing absorbs.
+	var now := (Engine.get_physics_frames() + Engine.get_physics_interpolation_fraction()) / Engine.physics_ticks_per_second
 	var snap := fresh
 	var seconds := 0.0
 	if _last.has(target):
 		var previous: Transform3D = _last[target][0]
-		seconds = clampf((now - int(_last[target][1])) / 1e6, 0.0, 0.5)
+		seconds = clampf(now - float(_last[target][1]), 0.0, 0.5)
 		var turned := rad_to_deg(previous.basis.get_rotation_quaternion().angle_to(camera.basis.get_rotation_quaternion()))
 		snap = snap or previous.origin.distance_to(camera.origin) > snap_distance or turned > snap_angle
 	else:
 		snap = true
 	# shortcut: entries of freed render targets stay (a few bytes each), prune them if games make many viewports.
 	_last[target] = [camera, now]
-	var adapt := 1.0 - exp(-speed * seconds)
+	var adapt := 0.0 if hold else 1.0 - exp(-speed * seconds)
+	snap = snap and not hold
 
 	# In stereo the first eye is metered and every eye gets its exposure, so both eyes match.
 	var state := buffers.get_texture_slice(CONTEXT, &"state", 0, 0, 1, 1)
@@ -146,6 +168,56 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		]), Vector2i(1, 1), Vector2i(1, 1))
 		_dispatch(_apply_pipeline, _apply_shader, uniforms, PackedFloat32Array([size.x, size.y, 0.0, 0.0]), size,
 			Vector2i(GROUP, GROUP))
+	_read_state(buffers.get_texture(CONTEXT, &"state"))
+
+
+## Asks for the exposure state; it is read on the next frame this effect renders (one GPU sync, only then).
+## Returns the request's serial: readout()["serial"] reaches it once the request is served.
+func request_readout() -> int:
+	_readout_mutex.lock()
+	_readout_wanted = true
+	_readout_serial += 1
+	var serial := _readout_serial
+	_readout_mutex.unlock()
+	return serial
+
+
+## The state read after the last request_readout(), or {} before one was served. Stops and log2 luminance are of
+## scene light (before Environment.tonemap_exposure): `exposure_stops` is applied now, `target_stops` is where it
+## eases to, `metered_log2` is what the meter saw (key - metered = the unclamped correction). `serial` is the
+## request it served (see request_readout).
+## shortcut: one effect instance shared by several viewports serves a request from whichever renders first; give
+## each viewport its own instance if they must be told apart.
+func readout() -> Dictionary:
+	_readout_mutex.lock()
+	var copy := _readout.duplicate()
+	_readout_mutex.unlock()
+	return copy
+
+
+## Render thread: serves a pending request_readout().
+func _read_state(state: RID) -> void:
+	_readout_mutex.lock()
+	var wanted := _readout_wanted
+	_readout_mutex.unlock()
+	if not wanted:
+		return
+	var values := _rd.texture_get_data(state, 0).to_float32_array()
+	if values.size() < 3:
+		_serve({"error": "state texture unreadable"})
+		return
+	_serve({"exposure_stops": values[0], "metered_log2": values[1], "target_stops": values[2], "key": key,
+		"hold": hold})
+
+
+## Stores a pending request's answer with its serial; nothing when no request is pending.
+func _serve(result: Dictionary) -> void:
+	_readout_mutex.lock()
+	if _readout_wanted:
+		_readout_wanted = false
+		result["serial"] = _readout_serial
+		_readout = result
+	_readout_mutex.unlock()
 
 
 func _image(binding: int, texture: RID) -> RDUniform:

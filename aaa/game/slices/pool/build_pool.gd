@@ -43,6 +43,7 @@ func _initialize() -> void:
 	_build_props()
 	_build_bunting()
 	_build_graffiti()
+	_build_posters()
 	_build_decals()
 	_build_ivy()
 	_build_lighting()
@@ -258,6 +259,37 @@ const GRAFFITI := [
 	["vexa", Vector3(-HALF_X, 1.15, 3.6), Vector3(1, 0, 0), Vector2(3.6, 1.8)],
 	["nomad", Vector3(7.0, 1.1, -HALF_Z), Vector3(0, 0, 1), Vector2(3.0, 1.5)],
 ]
+
+
+## Old notices left on the walls (textures from `aaa poster`): [name, centre on the wall face, wall normal into the
+## room, size (w, h) in metres, enamel (glossy) or paper (matte)]. Paper posters and enamel signs at eye height.
+const POSTERS := [
+	["gala", Vector3(10.4, 1.75, -HALF_Z), Vector3(0, 0, 1), Vector2(0.55, 0.78), false],
+	["lessons", Vector3(-3.4, 1.75, -HALF_Z), Vector3(0, 0, 1), Vector2(0.55, 0.78), false],
+	["no_diving", Vector3(HALF_X, 1.7, 0.5), Vector3(-1, 0, 0), Vector2(0.8, 0.5), true],
+	["rules", Vector3(HALF_X, 1.7, -2.0), Vector3(-1, 0, 0), Vector2(0.6, 0.8), true],
+]
+
+
+func _build_posters() -> void:
+	var group := _group("Posters")
+	for entry: Array in POSTERS:
+		var decal := Decal.new()
+		decal.name = "poster_%s" % entry[0]
+		decal.texture_albedo = load("res://decals/poster_%s.png" % entry[0])
+		# Paper and enamel cover the tiles: a flat normal hides the grout, and the surface has its own roughness.
+		decal.texture_normal = load("res://decals/flat_normal.png")
+		decal.texture_orm = load("res://decals/%s_orm.png" % ("enamel" if entry[4] else "paper"))
+		var normal: Vector3 = entry[2]
+		var along := Vector3.UP.cross(normal).normalized()
+		# A Decal projects down its local -Y: point +Y out of the wall. Thin, so props near the wall stay clean.
+		decal.transform = Transform3D(Basis(along, normal, along.cross(normal)), entry[1])
+		var extent: Vector2 = entry[3]
+		decal.size = Vector3(extent.x, 0.3, extent.y)
+		decal.normal_fade = 0.5
+		decal.upper_fade = 0.05
+		decal.lower_fade = 0.05
+		_add(group, decal)
 
 
 func _build_graffiti() -> void:
@@ -500,11 +532,12 @@ func _build_lighting() -> void:
 	lens.streak_threshold = 6.0
 	lens.aberration = 0.0015
 	lens.grain = 0.04
-	# Auto exposure for the hall: its five views meter -5.73 to -4.80 (log2 scene light, mean -5.3), the exposure
-	# 4.0 above was tuned for them, so -5.3 is the key; the entrance corridor (-8.1) gets the full +1.5 stops and the
-	# view into the sun (-4.1) about -1.2. Measured 2026-12-20, RTX 3080, LOW bake.
+	# Auto exposure for the hall: its five views (2 to 6) meter -6.46 to -5.08 (log2 scene light, mean -5.55), the
+	# exposure 4.0 above was tuned for them, so -5.55 is the key; the entrance corridor (-11.3) gets the full +1.5
+	# stops and the view into the sun (view 7, -3.7) -1.5. Measured 2026-12-21 with the capture readout (sky turned
+	# to face its Sun, MEDIUM bake), RTX 3080; was -5.3 under the old sky.
 	var exposure := AaaAutoExposure.new()
-	exposure.key = -5.3
+	exposure.key = -5.55
 	var compositor := Compositor.new()
 	compositor.compositor_effects = [shafts, exposure, lens]
 	world.compositor = compositor
@@ -752,6 +785,12 @@ func _build_audio() -> void:
 	puddle.set(&"priority", 1)
 	puddle.set(&"for_listener", false)
 
+	# The odd sound of a place nobody looks after: drips into the basin water, the roof creaking now and then.
+	_scatter(audio, "Drips", Vector3(0, -DEPTH + 0.1, 0), Vector3(2 * BASIN_X - 1, 0.2, 2 * BASIN_Z - 1),
+			"res://slices/pool/audio/drips.tres", 3.0, 9.0)
+	_scatter(audio, "Creaks", Vector3(0, 7.0, 0), Vector3(2 * HALF_X, 0.5, 2 * HALF_Z),
+			"res://slices/pool/audio/creaks.tres", 12.0, 30.0)
+
 	var steps := Node3D.new()
 	steps.name = "Footsteps"
 	steps.set_script(load("res://addons/aaa_audio/footsteps.gd"))
@@ -779,6 +818,20 @@ func _zone(parent: Node3D, zone_name: String, at: Vector3, size: Vector3, surfac
 	zone.set(&"reverb_wet", reverb[2])
 	_add(parent, zone)
 	return zone
+
+
+func _scatter(parent: Node3D, scatter_name: String, at: Vector3, size: Vector3, sounds: String, every_min: float,
+		every_max: float) -> void:
+	var scatter := Node3D.new()
+	scatter.name = scatter_name
+	scatter.set_script(load("res://addons/aaa_audio/one_shot_scatter.gd"))
+	scatter.position = at
+	scatter.set(&"size", size)
+	scatter.set(&"sounds", load(sounds))
+	scatter.set(&"interval_min", every_min)
+	scatter.set(&"interval_max", every_max)
+	scatter.set(&"rng_seed", SEED)
+	_add(parent, scatter)
 
 
 # --- helpers -------------------------------------------------------------------------------------------

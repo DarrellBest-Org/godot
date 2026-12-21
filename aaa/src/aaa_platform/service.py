@@ -5,16 +5,19 @@ and raises AaaError on failure.
 
 from __future__ import annotations
 
+import json
+import math
 import shutil
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from aaa_platform import assets, decals, impostors, posefit
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
-from aaa_platform.baselines import DEFAULT_THRESHOLD as BASELINE_THRESHOLD
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -25,6 +28,36 @@ from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
 SEAM_THRESHOLD = 0.98
+STABILITY_FRAMES = 30  # half a second at 60 fps: TAA history and grain cycles play out
+GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it takes the settled frame
+# GHOST in pixels: the trail behind the test bar is where the moving frame differs from the settled one by more
+# than GHOST_LEVEL, columns averaged over the bar's height and smoothed over the board's stripe period (6 px: a
+# light stripe the trail crosses can match by chance).
+GHOST_PERIOD = 6
+GHOST_LEVEL = 0.02
+
+
+def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
+    """Luminance SSIM of each frame against the next (float32: a third of the work of RGB SSIM, and flicker shows
+    in brightness), and the last frame's luminance."""
+    from skimage.metrics import structural_similarity
+
+    previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+    pairs: list[float] = []
+    for path in paths[1:]:
+        current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
+        pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+        previous = current
+    return pairs, previous
+
+
+def check_stability_args(frames: int, dolly: float) -> None:
+    """Refuses stability arguments before a run is started for them. Three frames at least: POP compares a pair
+    with the median of the others."""
+    if not 3 <= frames <= 600:
+        raise AaaError("bad_frames", "frames must be 3 to 600.")
+    if not 0.0 <= dolly <= 1.0:
+        raise AaaError("bad_dolly", "dolly is metres a frame: 0 (still) to 1.")
 
 
 class Platform:
@@ -208,6 +241,173 @@ class Platform:
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
 
+    def ghost_trail(
+        self, speed: float = 8.0, modes: list[str] | None = None, alpha: bool = False, out: str | None = None
+    ) -> dict[str, Any]:
+        """GHOST in pixels (P1): the anti-aliasing test scene (ghost_trail.gd), a thin bright bar sliding over a
+        striped board at ``speed`` pixels a frame, once per AA mode. Each mode's last moving frame is compared with
+        the same pose once its history has settled; the trail is how far behind the bar's trailing edge the
+        difference reaches, its farthest column (columns averaged over the bar's height, smoothed over one stripe
+        period, above 0.02), gaps included.
+        ``alpha`` makes the bar transparent (Godot draws no motion vectors for it)."""
+        modes = modes or ["off", "taa", "fxaa", "smaa"]
+        if (
+            not modes
+            or any(mode not in ("off", "taa", "fxaa", "smaa") for mode in modes)
+            or len(set(modes)) < len(modes)
+        ):
+            raise AaaError("bad_request", "modes are off, taa, fxaa and smaa, each once.")
+        if not math.isfinite(speed) or not 0 < speed <= 16:
+            raise AaaError("bad_request", "speed is 0 to 16 pixels a frame.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "ghost_trail"
+        args = [str(folder), str(speed), ",".join(modes)] + (["alpha"] if alpha else [])
+        lines = self.build("res://addons/aaa_render/ghost_trail.gd", args, rendered=True)["lines"]
+        marker = "BUILD GHOSTTRAIL "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("ghost_failed", "ghost_trail.gd printed no result.", tail=lines[-20:])
+        report: dict[str, Any] = {"ok": True, "speed": speed, "alpha": alpha, "modes": {}, "folder": str(folder)}
+        for mode, run in json.loads(found[len(marker) :])["modes"].items():
+            moving = image_compare.luminance(image_compare.load(Path(run["moving"])))
+            settled = image_compare.luminance(image_compare.load(Path(run["settled"])))
+            rows = slice(int(run["bar_top"]) + 4, int(run["bar_bottom"]) - 4)
+            floor_frame = image_compare.luminance(image_compare.load(Path(run["floor"])))
+            columns = np.abs(moving - settled)[rows].mean(axis=0)
+            smooth = np.convolve(columns, np.ones(GHOST_PERIOD) / GHOST_PERIOD, mode="same")
+            # Noise floor: two settled frames 16 frames apart (the same jitter phase); a trail must clear it too.
+            floor_columns = np.abs(settled - floor_frame)[rows].mean(axis=0)
+            floor = float(np.max(np.convolve(floor_columns, np.ones(GHOST_PERIOD) / GHOST_PERIOD, mode="same")))
+            edge = min(int(np.floor(run["bar_left"])) - 1, len(smooth))  # the first column behind the bar
+            # Only the bar's own path can hold its trail: from where it started to its trailing edge.
+            path_start = max(0, int(np.floor(run["start_px"])))
+            # The farthest smeared column on that path: fast motion leaves a clean gap right behind the bar (the
+            # history there was rejected) with the smear further back, so the trail is not only the run touching it.
+            smeared = path_start + np.flatnonzero(smooth[path_start:edge] > GHOST_LEVEL + floor)
+            start = int(smeared[0]) if len(smeared) else edge
+            behind = columns[start:edge] if start < edge else np.zeros(1)
+            report["modes"][mode] = {
+                "trail_px": edge - start,
+                "trail_frames": round((edge - start) / speed, 1),  # how many frames of motion the trail spans
+                "trail_mean_difference": round(float(behind.mean()), 4),
+                "noise_floor": round(floor, 4),
+                "moving": run["moving"],
+                "settled": run["settled"],
+            }
+        return report
+
+    def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
+        """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
+        the camera dollying through it (impostor_check.gd swap); POP is the worst frame pair's SSIM drop below the
+        median pair, as in ``stability``; ``swap_window`` is the frames where Godot swaps or crossfades. ``fade``
+        "off" swaps in one frame; "self" dither-fades the impostor over the margin while the model pops;
+        "dependencies" crossfades both (Godot's VISIBILITY_RANGE_FADE_* modes)."""
+        if fade not in ("off", "self", "dependencies"):
+            raise AaaError("bad_request", "fade must be off, self or dependencies.")
+        folder = (
+            self._path(out, write=True)
+            if out
+            else self.settings.artifacts / "impostor_swap" / f"{Path(model).stem}_{fade}"
+        )
+        lines = self.build(
+            "res://addons/aaa_render/impostor_check.gd", ["swap", model, impostor, str(folder), fade], rendered=True
+        )["lines"]
+        marker = "BUILD IMPOSTORSWAP "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("swap_failed", "impostor_check.gd printed no result.", tail=lines[-20:])
+        run = json.loads(found[len(marker) :])
+        paths = [Path(p) for p in run["frames"]]
+        pairs, _ = pair_ssim(paths)
+        median = float(np.median(pairs))
+        worst = int(np.argmin(pairs))
+        # Godot swaps a hard (fade off) range at distance + margin moving out (the margin is hysteresis), and
+        # crossfades over distance - margin .. distance + margin: the frames that window covers.
+        reach = run["camera_distance"]
+        window = [
+            next((i for i, d in enumerate(reach) if d >= run["swap_distance"] + edge * run["margin"]), None)
+            for edge in ((1,) if fade == "off" else (-1, 1))
+        ]
+        worst_compare = image_compare.compare(paths[worst], paths[worst + 1], folder / "worst_pair")
+        report = {
+            "ok": True,
+            "fade": fade,
+            "pop": round(max(0.0, median - pairs[worst]), 5),
+            "median_pair_ssim": round(median, 5),
+            "worst_pair": [worst, worst + 1],
+            "worst_pair_ssim": round(pairs[worst], 5),
+            "swap_window": window,
+            "swap_distance": round(run["swap_distance"], 3),
+            "margin": round(run["margin"], 3),
+            "pair_ssim": [round(value, 5) for value in pairs],
+            "worst_side_by_side": worst_compare["side_by_side"],
+            "folder": str(folder),
+        }
+        (folder / "swap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def lod_pop(self, model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
+        """POP at a mesh's automatic LOD switches (G1): the model alone, the camera dollying away from it (1.8 to
+        24 radii, geometric steps), twice: at the viewport LOD threshold (pixels of error, Godot's default 1) and
+        with LODs off (threshold 0). The triangles drawn each frame mark the switches exactly. ``pop`` is the worst
+        frame pair's SSIM drop below the median, as in ``stability``; ``switches`` give each switch's pair SSIM
+        against the same pair at full detail, so the drop the swap itself adds is ``switch_drop``."""
+        if not math.isfinite(threshold) or threshold <= 0:
+            raise AaaError("bad_request", "threshold must be above 0 pixels (0 turns LODs off; that is the baseline).")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "lod_pop" / Path(model).stem
+        lines = self.build("res://addons/aaa_render/lod_pop.gd", [model, str(folder), str(threshold)], rendered=True)[
+            "lines"
+        ]
+        marker = "BUILD LODPOP "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("lod_pop_failed", "lod_pop.gd printed no result.", tail=lines[-20:])
+        lod, full = json.loads(found[len(marker) :])["runs"]  # the threshold's run, then LODs off
+        if full["threshold"] != 0:
+            raise AaaError("lod_pop_failed", "lod_pop.gd's second run is not the LODs-off one.", runs=len(lod))
+        scored: dict[str, dict[str, Any]] = {}
+        for name, run in (("lod", lod), ("full_detail", full)):
+            pairs, _ = pair_ssim([Path(p) for p in run["frames"]])
+            median = float(np.median(pairs))
+            scored[name] = {"pairs": pairs, "median": median, "worst": int(np.argmin(pairs))}
+        triangles = lod["triangles"]
+        switches = [
+            {
+                "pair": [i, i + 1],
+                "distance_radii": round(lod["distance_radii"][i + 1], 2),
+                "triangles": [triangles[i], triangles[i + 1]],
+                "pair_ssim": round(scored["lod"]["pairs"][i], 5),
+                "full_detail_pair_ssim": round(scored["full_detail"]["pairs"][i], 5),
+                "switch_drop": round(max(0.0, scored["full_detail"]["pairs"][i] - scored["lod"]["pairs"][i]), 5),
+            }
+            for i in range(len(triangles) - 1)
+            if triangles[i] != triangles[i + 1]
+        ]
+        lod_scored, full_scored = scored["lod"], scored["full_detail"]
+        worst = lod_scored["worst"]
+        frames = [Path(p) for p in lod["frames"]]
+        report = {
+            "ok": True,
+            "model": model,
+            "threshold": threshold,
+            "pop": round(max(0.0, lod_scored["median"] - lod_scored["pairs"][worst]), 5),
+            "full_detail_pop": round(max(0.0, full_scored["median"] - min(full_scored["pairs"])), 5),
+            "worst_pair": [worst, worst + 1],
+            "switches": switches,
+            "worst_switch_drop": max((s["switch_drop"] for s in switches), default=0.0),
+            "triangles": {
+                "first": triangles[0],
+                "last": triangles[-1],
+                "full_detail_first": full["triangles"][0],
+                "full_detail_last": full["triangles"][-1],
+            },
+            "worst_side_by_side": image_compare.compare(frames[worst], frames[worst + 1], folder / "worst_pair")[
+                "side_by_side"
+            ],
+            "folder": str(folder),
+        }
+        (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
     def stained_glass(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 1024)
     ) -> dict[str, Any]:
@@ -222,6 +422,19 @@ class Platform:
         """A water stain from a leak as an RGBA decal texture (see decals.stain)."""
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"stain_{seed}.png"
         return decals.stain(seed, destination, size=size, streaks=streaks)
+
+    def poster(
+        self,
+        lines: list[str],
+        style: str = "paper",
+        seed: int = 0,
+        out: str | None = None,
+        size: tuple[int, int] = (512, 724),
+        age: float = 0.5,
+    ) -> dict[str, Any]:
+        """An aged paper poster or enamel sign as an RGBA decal texture (see decals.poster)."""
+        destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"poster_{seed}.png"
+        return decals.poster(lines, seed, destination, style=style, size=size, age=age)
 
     def crack(self, seed: int = 0, out: str | None = None, size: int = 512, branches: int = 3) -> dict[str, Any]:
         """A plaster or concrete crack as an RGBA decal texture (see decals.crack)."""
@@ -296,7 +509,8 @@ class Platform:
         self,
         run_id: str | None = None,
         *,
-        threshold: float = BASELINE_THRESHOLD,
+        threshold: float | None = None,
+        metric: str = "ssim",
         quality: str = "medium",
         resolution: tuple[int, int] = DEFAULT_RESOLUTION,
         scene: str | None = None,
@@ -305,7 +519,7 @@ class Platform:
         if run_id is None:
             report = self.playtest(shots=True, route=None, quality=quality, resolution=resolution, scene=scene)
             run_id = str(report["run"]["run_id"])
-        return self.baselines.check(run_id, threshold)
+        return self.baselines.check(run_id, threshold, metric)
 
     def baseline_approve(self, run_id: str, views: list[str] | None = None, note: str = "") -> dict[str, Any]:
         return self.baselines.approve(run_id, views, note)
@@ -428,6 +642,79 @@ class Platform:
             "threshold": threshold,
             "crossings": results,
         }
+
+    def stability(
+        self, run_id: str, view: str = "", *, frames: int = STABILITY_FRAMES, dolly: float = 0.0
+    ) -> dict[str, Any]:
+        """Temporal stability of a view in a rendered live run: ``frames`` consecutive frames, the camera still
+        (``dolly`` 0) or moving ``dolly`` metres a frame along its view direction. TSTAB is the mean SSIM of each
+        frame against the next (1 = nothing flickers; shimmer, TAA jitter, grain and noisy GI lower it). POP is the
+        largest drop of one pair below the median pair (a slow dolly changes every pair a little; a pop, such as a
+        LOD swap, a light or probe switch or a streaming hitch, changes one pair a lot). Frames, the per-pair
+        SSIM and the worst pair's side by side are kept in the run's artifacts."""
+        from skimage.metrics import structural_similarity
+
+        check_stability_args(frames, dolly)
+        name = Path(view).name if view else "camera"
+        folder = f"stability/{name}_{'dolly' if dolly else 'still'}"
+        settle = GHOST_SETTLE_FRAMES if dolly else 0
+        taken = self.runs.request(
+            run_id, {"op": "frames", "view": view, "count": frames, "step": dolly, "path": folder, "settle": settle}
+        )
+        paths = [Path(p) for p in taken["frames"]]
+        # Luminance in float32: a third of the work of RGB SSIM, and flicker shows in brightness.
+        previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+        pairs: list[float] = []
+        for path in paths[1:]:
+            current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
+            pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+            previous = current
+        median = float(np.median(pairs))
+        worst = int(np.argmin(pairs))
+        pop = max(0.0, median - pairs[worst])
+        out = paths[0].parent
+        ghost: dict[str, Any] = {"ghost": None}
+        if taken.get("settled_error"):
+            ghost["ghost_error"] = taken["settled_error"]
+        if taken.get("settled"):
+            # GHOST: the last moving frame against the same pose after the history settled. 0 = no lag; the floor
+            # is two consecutive settled frames (grain and jitter alone).
+            settled, settled_next = (
+                image_compare.luminance(image_compare.load(Path(p))).astype(np.float32) for p in taken["settled"]
+            )
+            lag = float(structural_similarity(previous, settled, data_range=1.0))  # type: ignore[no-untyped-call]
+            floor = float(structural_similarity(settled, settled_next, data_range=1.0))  # type: ignore[no-untyped-call]
+            ghost_compare = image_compare.compare(paths[-1], Path(taken["settled"][0]), out / "ghost")
+            ghost = {
+                "ghost": round(1.0 - lag, 5),
+                "ghost_floor": round(1.0 - floor, 5),
+                "ghost_mean_abs_error": round(float(np.abs(previous - settled).mean()), 5),
+                "ghost_settle_frames": settle,
+                "ghost_side_by_side": ghost_compare["side_by_side"],
+                "ghost_heatmap": ghost_compare["heatmap"],
+            }
+        worst_compare = image_compare.compare(paths[worst], paths[worst + 1], out / "worst_pair")
+        report = {
+            "ok": True,
+            "view": view,
+            "frames": frames,
+            "dolly_m_per_frame": dolly,
+            "tstab": round(float(np.mean(pairs)), 5),
+            "pop": round(pop, 5),
+            "median_pair_ssim": round(median, 5),
+            "worst_pair": [worst, worst + 1],
+            "worst_pair_ssim": round(pairs[worst], 5),
+            # A hitch every other frame pulls the median down with it and hides from POP; the 5th percentile
+            # pair does not.
+            "pair_ssim_p05": round(float(np.percentile(pairs, 5)), 5),
+            "pair_ssim": [round(value, 5) for value in pairs],
+            **ghost,
+            "worst_side_by_side": worst_compare["side_by_side"],
+            "worst_heatmap": worst_compare["heatmap"],
+            "folder": str(out),
+        }
+        (out / "stability.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
 
     # --- helpers --------------------------------------------------------------------------------------------
 

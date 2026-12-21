@@ -14,7 +14,8 @@ extends Node
 ## Arguments (after `--`): --aaa-artifacts=DIR --aaa-run-id=ID --aaa-revision=SHA --aaa-quality=NAME
 ## --aaa-warmup=FRAMES --aaa-set=NODEPATH:PROPERTY=VALUE --aaa-set-shader=RES_PATH:PARAM=VALUE
 ## --aaa-shots --aaa-route[=NAME] --aaa-perf=SECONDS --aaa-smoke=SECONDS --aaa-control-port=PORT
-## --aaa-spot=X,Y,Z,YAW[,PITCH]
+## --aaa-spot=X,Y,Z,YAW[,PITCH] --aaa-exposure-hud (draws each AaaAutoExposure's readout on screen, every frame:
+## for recordings that must show the exposure, such as P4's walk video)
 ## Game systems log what they did with `Harness.record_event(category, data)` (no-op unless automated); a test
 ## reads them back with the `events` control op or from events.json. Steps run in that order; the process exits 0 if all passed, 1 otherwise. With a control port it stays
 ## up until told to quit. Everything it writes goes under the artifacts directory.
@@ -109,6 +110,8 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if _control != null:
 		_control.poll()
+	if _exposure_hud != null:
+		_update_exposure_hud()
 
 
 func _run() -> void:
@@ -123,6 +126,8 @@ func _run() -> void:
 		var placed := place_at_spot(_args["spot"])
 		if not placed.is_empty():
 			_steps.append({"step": "spot", "ok": false, "reason": placed})
+	if _args.has("exposure-hud"):
+		_add_exposure_hud()
 	await wait_frames(int(_args.get("warmup", "30")))
 	_load_ms = (Time.get_ticks_usec() - _started_usec) / 1000.0
 	ready_for_commands = true
@@ -322,6 +327,85 @@ func capture_at(relative_path: String, at: Vector3, rotation_degrees: Vector3, f
 	return shot
 
 
+## Saves `count` consecutive rendered frames (frame_0000.png ...) into `relative_dir` from the named view (empty:
+## the game camera), moving the camera `step` metres along its view direction between frames (0: still). Frames
+## follow one another with nothing skipped, so temporal effects (TAA jitter, grain, probe updates, LOD swaps)
+## show as they play. The camera is put back afterwards (and the camera that was current, if any, is current again).
+## A game camera that a player rig moves every frame fights the dolly: use a view. Returns the paths, or
+## {"error": reason}.
+func capture_frames(relative_dir: String, view_name: String, count: int, step: float, settle := 0) -> Dictionary:
+	if not can_capture():
+		return {"error": "no renderer: this run is headless"}
+	var folder := safe_path(relative_dir)
+	if folder.is_empty():
+		return {"error": "path must stay inside the artifacts directory: %s" % relative_dir}
+	if count < 3 or count > 600:
+		return {"error": "count must be 3 to 600"}
+	if settle < 0 or settle > 300:
+		return {"error": "settle must be 0 to 300 frames"}
+	var viewport := get_viewport()
+	var previous := viewport.get_camera_3d()
+	var camera := previous
+	if not view_name.is_empty():
+		camera = null
+		for view in views():
+			if view.name == view_name:
+				camera = view
+		if camera == null:
+			return {"error": "no view named %s" % view_name}
+		camera.make_current()
+	if camera == null:
+		return {"error": "no active camera"}
+	DirAccess.make_dir_recursive_absolute(folder)
+	await wait_frames(SETTLE_FRAMES)
+	# AaaAutoExposure adapted to the view during the settle frames; from here it is held, so its adaptation is not
+	# counted as flicker (TSTAB) or lag (GHOST). Stock CameraAttributes auto exposure is not touched.
+	var held: Array[bool] = []
+	var effects := exposure_effects()
+	for effect in effects:
+		held.append(bool(effect.get(&"hold")))
+		effect.set(&"hold", true)
+	# The pose after settling: a game camera may have moved during the settle frames.
+	var start := camera.global_transform
+	var forward := -start.basis.z.normalized()
+	var paths: Array[String] = []
+	var failed := ""
+	for i in count:
+		camera.global_position = start.origin + forward * step * i
+		await RenderingServer.frame_post_draw
+		var image := viewport.get_texture().get_image()
+		var path := folder.path_join("frame_%04d.png" % i)
+		if image == null or image.is_empty() or image.save_png(path) != OK:
+			failed = "cannot read or write frame %d" % i
+			break
+		paths.append(path)
+	# GHOST: hold the last pose until temporal history (TAA, SSR, GI accumulation) catches up, then save that
+	# frame; the last moving frame minus this one is what history still lagged under motion.
+	# A second settled frame one frame later gives the noise floor (grain, jitter) GHOST cannot go below.
+	var settled: Array[String] = []
+	var settled_error := ""
+	if failed.is_empty() and settle > 0:
+		await wait_frames(settle)
+		for name in ["settled.png", "settled_next.png"]:
+			await RenderingServer.frame_post_draw
+			var still := viewport.get_texture().get_image()
+			var path := folder.path_join(name)
+			if still == null or still.is_empty() or still.save_png(path) != OK:
+				settled_error = "cannot read or write %s" % name  # the moving frames still count
+				settled.clear()
+				break
+			settled.append(path)
+	for index in effects.size():
+		effects[index].set(&"hold", held[index])
+	camera.global_transform = start
+	if previous != null and previous != camera:
+		previous.make_current()
+	if not failed.is_empty():
+		return {"error": failed}
+	return {"frames": paths, "settled": settled, "settled_error": settled_error, "view": view_name, "step": step,
+			"run_id": run_id, "revision": revision}
+
+
 ## Thresholds marked for the seam test (Marker3D or any Node3D in group aaa_seam): where each one is and
 ## which way it is crossed (the node's -Z), as the pose a camera crossing it would have.
 func seams() -> Array[Dictionary]:
@@ -341,7 +425,8 @@ func seams() -> Array[Dictionary]:
 
 
 ## Saves the rendered frame to `relative_path` under the artifacts directory, from the named fixed view or
-## (empty name) from wherever the game camera is. Returns the shot's metadata, or {"error": reason}.
+## (empty name) from wherever the game camera is. Returns the shot's metadata (with each AaaAutoExposure's readout of
+## that frame as `exposure`), or {"error": reason}.
 func capture(relative_path: String, view_name: String = "") -> Dictionary:
 	if not can_capture():
 		return {"error": "no renderer: this run is headless"}
@@ -362,8 +447,17 @@ func capture(relative_path: String, view_name: String = "") -> Dictionary:
 	if camera == null:
 		return {"error": "no active camera"}
 	await wait_frames(SETTLE_FRAMES)
+	var effects := exposure_effects()
+	var serials: Array[int] = []
+	for effect in effects:  # read on the frame that is saved
+		serials.append(effect.call(&"request_readout"))
 	await RenderingServer.frame_post_draw
 	var image := viewport.get_texture().get_image()
+	var exposure: Array = []
+	for i in effects.size():  # only effects that drew this frame answer (not ones on other viewports)
+		var readout: Dictionary = effects[i].call(&"readout")
+		if int(readout.get("serial", 0)) >= serials[i]:
+			exposure.append(readout)
 	if previous != null and previous != camera:
 		previous.make_current()
 	if image == null or image.is_empty():
@@ -380,6 +474,7 @@ func capture(relative_path: String, view_name: String = "") -> Dictionary:
 		"width": image.get_width(), "height": image.get_height(), "quality": quality,
 		"camera": {"position": [origin.x, origin.y, origin.z], "rotation_degrees": [angles.x, angles.y, angles.z],
 				"fov": camera.fov, "near": camera.near, "far": camera.far},
+		"exposure": exposure,
 	}
 	write_json(relative_path.get_basename() + ".json", shot)
 	return shot
@@ -622,7 +717,8 @@ func set_quality(preset: String) -> bool:
 
 ## The lighting A/B (Afterlight): "sky_only" takes the baked light away (every LightmapGI's data, kept to put back),
 ## leaving the real-time lights and the sky; "baked" puts it back. Either way CameraAttributes auto exposure is turned
-## off on the world and on every camera, so both frames share one exposure. Reflection probes that update once are
+## off on the world and on every camera, and every AaaAutoExposure is held where it is, so both frames share one
+## exposure. Reflection probes that update once are
 ## re-rendered on each switch (see refresh_probes), or sky-only reflections would still show the bake. The `reset`
 ## op (a scene reload) restores it all.
 ## Returns the mode, the lightmaps switched and the exposure in use, or {"error": ...} for an unknown mode.
@@ -636,9 +732,10 @@ func set_lighting(mode: String) -> Dictionary:
 			lightmap.set_meta(&"aaa_baked_data", lightmap.light_data)
 		lightmap.light_data = null if mode == "sky_only" else lightmap.get_meta(&"aaa_baked_data")
 		lightmaps += 1
-	# shortcut: holds CameraAttributes auto exposure only; a script that drives tonemap_exposure itself (PR 17's
-	# AaaAutoExposure) keeps running: pause it too when that lands.
 	var held := 0
+	for effect in exposure_effects():
+		effect.set(&"hold", true)
+		held += 1
 	var world := get_viewport().find_world_3d()
 	var environment: Environment = world.environment if world != null else null
 	var all_attributes: Array = [world.camera_attributes if world != null else null]
@@ -653,6 +750,87 @@ func set_lighting(mode: String) -> Dictionary:
 		"lighting": mode, "lightmaps": lightmaps, "auto_exposure_held": held, "probes_refreshed": probes,
 		"tonemap_exposure": environment.tonemap_exposure if environment != null else 1.0,
 	}
+
+
+## Collected readouts of every AaaAutoExposure, each marked `served` (false: its viewport drew no frame in time, the
+## values are from an older request or empty). Optionally sets `hold` on all first.
+func read_exposure(set_hold: Variant = null) -> Array:
+	var effects := exposure_effects()
+	var serials: Array[int] = []
+	for effect in effects:
+		if set_hold != null:
+			effect.set(&"hold", bool(set_hold))
+		serials.append(effect.call(&"request_readout"))
+	var readouts: Array = []
+	for frame in 30:
+		await RenderingServer.frame_post_draw
+		readouts.clear()
+		var all_served := true
+		for i in effects.size():
+			var readout: Dictionary = effects[i].call(&"readout")
+			readout["served"] = int(readout.get("serial", 0)) >= serials[i]
+			all_served = all_served and readout["served"]
+			readouts.append(readout)
+		if all_served:
+			break
+	return readouts
+
+
+var _exposure_hud: Label
+
+
+## A label at the bottom-left of the game (its own CanvasLayer, drawn into captures and recordings; the top-left
+## is where contact sheets print the time).
+func _add_exposure_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 128
+	_exposure_hud = Label.new()
+	_exposure_hud.anchor_top = 1.0
+	_exposure_hud.anchor_bottom = 1.0
+	_exposure_hud.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_exposure_hud.offset_left = 16
+	_exposure_hud.offset_bottom = -12
+	_exposure_hud.add_theme_font_size_override(&"font_size", 22)
+	_exposure_hud.add_theme_color_override(&"font_outline_color", Color.BLACK)
+	_exposure_hud.add_theme_constant_override(&"outline_size", 6)
+	layer.add_child(_exposure_hud)
+	add_child(layer)
+
+
+## Shows last frame's readout and asks for this frame's (one GPU readback a frame: recordings only).
+func _update_exposure_hud() -> void:
+	var lines: PackedStringArray = []
+	var effects := exposure_effects()
+	for effect in effects:
+		var readout: Dictionary = effect.call(&"readout")
+		if readout.has("error"):
+			lines.append("exposure: %s" % readout["error"])
+		elif readout.has("exposure_stops"):
+			lines.append("exposure %+.2f stops (target %+.2f)   metered %.2f log2   key %.2f" % [
+				readout["exposure_stops"], readout["target_stops"], readout["metered_log2"], readout["key"]])
+		effect.call(&"request_readout")
+	if effects.is_empty():
+		lines.append("exposure: no AaaAutoExposure")
+	elif lines.is_empty():
+		lines.append("exposure: waiting for the first readout")
+	_exposure_hud.text = "\n".join(lines)
+
+
+## Every AaaAutoExposure in use: on WorldEnvironment and Camera3D compositors (the effect has no node of its own).
+func exposure_effects() -> Array[CompositorEffect]:
+	var effects: Array[CompositorEffect] = []
+	for node in get_tree().root.find_children("*", "", true, false):
+		var compositor: Compositor = null
+		if node is WorldEnvironment:
+			compositor = (node as WorldEnvironment).compositor
+		elif node is Camera3D:
+			compositor = (node as Camera3D).compositor
+		if compositor == null:
+			continue
+		for effect in compositor.compositor_effects:
+			if effect != null and effect.has_method(&"request_readout") and effect not in effects:
+				effects.append(effect)
+	return effects
 
 
 ## Re-renders every reflection probe that updates once (they keep whatever light they first saw) by running it in

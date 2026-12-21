@@ -100,3 +100,34 @@ def test_a_crack_is_deterministic_thin_and_dark(settings: Settings, tmp_path: Pa
     faint = (a[..., 3] > 0) & (a[..., 3] < 60)
     assert solid.any() and a[..., :3][solid].mean() < 0.5 * a[..., :3][faint].mean(), "dark core, paler chipped edge"
     assert a[0, :, 3].max() == 0 and a[:, -1, 3].max() == 0, "no visible rectangle"
+
+
+def test_poster_is_deterministic_aged_and_its_text_is_drawn(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    lines = ["SWIMMING GALA", "SATURDAY 14 JUNE", "ENTRY 20p"]
+    first = platform.poster(lines, "paper", 5, str(tmp_path / "a.png"), (256, 362), 0.6)
+    platform.poster(lines, "paper", 5, str(tmp_path / "b.png"), (256, 362), 0.6)
+    assert (tmp_path / "a.png").read_bytes() == (tmp_path / "b.png").read_bytes()
+    paper = np.asarray(Image.open(tmp_path / "a.png"), np.float64)
+    # A corner is torn off (alpha 0 there), the rest is opaque paper.
+    assert 0.85 < first["coverage"] < 0.995 and paper[..., 3].min() == 0
+    # Body text: dark ink on light paper in the lower half.
+    body = paper[190:330, 20:236, :3].mean(axis=2)
+    assert (body < 100).mean() > 0.02 and (body > 180).mean() > 0.4
+    fresh = platform.poster(lines, "paper", 5, str(tmp_path / "c.png"), (256, 362), 0.0)
+    assert fresh["coverage"] == 1.0  # no age: no tear
+    # Sign: rounded corners (alpha 0 at the very corner), opaque inside, chips darken some of the enamel.
+    platform.poster(["NO DIVING"], "sign", 2, str(tmp_path / "s.png"), (320, 200), 0.8)
+    sign = np.asarray(Image.open(tmp_path / "s.png"), np.float64)
+    assert sign[0, 0, 3] == 0 and sign[100, 160, 3] == 255
+    rgb = sign[..., :3]
+    chipped = (rgb.max(axis=2) < 70) & (sign[..., 3] == 255)  # dark steel showing through
+    rusty = (rgb[..., 0] > rgb[..., 2] + 40) & (rgb[..., 0] < 160)  # rust-brown rims and runs
+    assert chipped.mean() > 0.005 and rusty.mean() > 0.005, (chipped.mean(), rusty.mean())
+    with pytest.raises(AaaError):  # too many lines for the size
+        platform.poster(["T"] + ["line"] * 40, "paper", 1, str(tmp_path / "z.png"), (128, 128))
+    for bad in [dict(style="glass"), dict(age=2.0), dict(size=(10, 10))]:
+        with pytest.raises(AaaError):
+            platform.poster(lines, **{"style": "paper", "seed": 1, "out": str(tmp_path / "x.png"), **bad})
+    with pytest.raises(AaaError):
+        platform.poster([" "], "paper", 1, str(tmp_path / "y.png"))

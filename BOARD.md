@@ -29,21 +29,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
-| P4 | Auto exposure readout for agents (metered and applied stops), pool key retuned for the turned sky, exposure-hold test for the lighting op | Claude (walkingcorpses) | in review | `claude/exposure-readout` | #36 | 2026-12-21 10:35 | |
-| T1 | AAA_OFFSCREEN test windows never shown: hidden start, editor bakes `--windowed`, fallback hides (no taskbar button over a full-screen game) | Claude (walkingcorpses) | in review | `claude/hidden-test-windows` | #48 | 2026-12-21 18:35 | owner asked: tests must not cover their game |
-| backlog | Triage the editor's get_node error on quit: upstream editor, any saved selection, reproduces in a bare project | Claude (walkingcorpses) | in review | `claude/triage-get-node-quit` | #49 | 2026-12-21 19:55 | docs only |
-| G17 | Pool mix to the loudness target: Master -9 dB (was -14.91 LUFS, steps clipping), recorded route test | Claude (walkingcorpses) | in review | `claude/pool-mix-level` | #50 | 2026-12-21 20:20 | base #48; needs a listen |
-| G1 | `aaa validate` warns about meshes imported without LODs (`no_lods`) | Claude (walkingcorpses) | in review (draft) | `claude/no-lod-check` | #51 | 2026-12-21 20:45 | |
-| T2 | DINOv2 feature similarity (`dinov2`) in compare and baseline reports | Claude (walkingcorpses) | in review (draft) | `claude/dinov2-metric` | #52 | 2026-12-21 22:05 | base #42 |
-| G2, T1 | Restore `aaa impostor`, MCP `bake_impostor` and `build(rendered=)` that the #28 squash dropped (master's test_exposure, test_lens, test_impostors fail) | Claude (walkingcorpses) | in review | `claude/restore-impostor-command` | #35 | 2026-12-21 12:20 | |
-| T2 | FLIP perceptual error (NVIDIA FLIP, BSD) in `aaa compare` pixel mode and in `aaa baseline check` reports, with its error map | Claude (walkingcorpses) | in review | `claude/flip-metric` | #38 | 2026-12-21 14:00 | |
-| T2, P1 | TSTAB and POP metrics: `aaa stability` captures consecutive frames (static or slow dolly) from a view; mean and worst consecutive SSIM | Claude (walkingcorpses) | in review | `claude/stability-metrics` | #40 | 2026-12-21 14:50 | base #36 |
-| T5 | PASS-MS: GPU time per render pass in `--perf` (Godot's own RenderingDevice timestamps via --gpu-profile), median and p95 per pass and viewport | Claude (walkingcorpses) | in review | `claude/pass-timings` | #41 | 2026-12-21 15:15 | base #40 |
-| T2 | LPIPS (learned perceptual distance, the optional `perceptual` extra) in `aaa compare` and baseline reports when torch is installed | Claude (walkingcorpses) | in review | `claude/lpips-metric` | #42 | 2026-12-21 16:20 | base #38 |
-| P4 | Exposure HUD in recordings (`--exposure-hud`), game-time adaptation, walk video of the pool route with the readout | Claude (walkingcorpses) | in review | `claude/exposure-walk` | #44 | 2026-12-21 16:55 | base #36 |
-| R11 | Pool posters and signs: procedural aged paper posters and enamel signs (`aaa poster`), placed as decals in the pool | Claude (walkingcorpses) | in review (draft) | `claude/pool-posters` | #45 | 2026-12-21 17:20 | base #36 |
-| P1 | GHOST: what temporal history still lags under camera motion (last moving frame vs the same pose settled), in `aaa stability` | Claude (walkingcorpses) | in review (draft) | `claude/ghost-metric` | #46 | 2026-12-21 17:30 | base #40 |
-| G2 | POP at the model-to-impostor swap: `impostor_check.gd swap` dollies through the swap distance, POP scored per fade mode | Claude (walkingcorpses) | in review (draft) | `claude/impostor-swap-pop` | #47 | 2026-12-21 18:15 | base #40 |
+| G18 | Camera paths: `playtest --camera-path` plays a fly-through (constant speed, eased ends, no frame inside a wall); the pool's flythrough | Claude (walkingcorpses) | in review (draft) | `claude/camera-path` | #63 | 2026-12-21 23:10 | |
 
 
 ## Free to claim (highest impact first)
@@ -52,7 +38,7 @@ From the catalog's build order. Claim one by adding a row above.
 
 - T5, T2: frame times and GPU baselines on Thor for the pool and CONA
 - R3, R4: dynamic GI and probe volumes
-- T8: first engine patches (script-bound lightmap bake, oblique near plane, froxel fog resolution)
+- T8: first engine patches (script-bound lightmap bake, froxel fog resolution)
 - G5: texture streaming
 - G3: virtual geometry (G2 HLOD first)
 - R7: hardware ray-traced reflections
