@@ -1,12 +1,12 @@
 {
   "view": "view_3_shadows",
-  "run_id": "20261221-122259-playtest-298edf",
-  "revision": "2fd867ca110e",
+  "run_id": "20261221-170323-playtest-c7339a",
+  "revision": "ebf0318b5cfd",
   "engine": "4.7.2-stable (official)",
   "renderer": "forward_plus on NVIDIA GeForce RTX 3080",
   "gpu_api": "1.4.357",
-  "approved_utc": "2026-12-21T12:23:34Z",
-  "note": "master's merged look (lens, auto exposure, stained glass; the old baselines predate them and all 7 failed at 0.61-0.93 on master) plus the pool auto exposure key -5.55; author looked at views 1, 2, 6, 7; Darrell's sign-off owed",
+  "approved_utc": "2026-12-21T17:04:24Z",
+  "note": "after #43 (pool impostor trees restored): view 3 sees them through the windows (SSIM 0.990 vs the earlier approval); other views 0.9999-1.0",
   "camera": {
     "far": 200.0,
     "fov": 68.0,
