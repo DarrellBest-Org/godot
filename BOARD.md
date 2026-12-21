@@ -36,6 +36,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G8 | Rubble collision | walkingcorpses | in review | `claude/rubble-collision` | 23 | 2026-12-21 | On 22 |
 | T4 | Sky-only vs baked lighting A/B | walkingcorpses | in review | `claude/lighting-ab` | 24 | 2026-12-21 | On 23 |
 | P9 | True 4K capture on any screen; 4K route measured | walkingcorpses | in review | `claude/native-4k` | 25 | 2026-12-21 | On 24 |
+| R11, R2 | Stained-glass window from one image: glass, bake, projected patch (`aaa glass`, `AaaStainedGlass`) | walkingcorpses | in review | `claude/stained-glass` | 28 | 2026-12-21 | On 25. Open review items: flaky 4K route test (from 25), lightmap files to Git LFS (10) |
 
 ## Free to claim (highest impact first)
 
