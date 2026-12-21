@@ -24,7 +24,7 @@ aaa/
 ```
 
 Start with [docs/SETUP.md](docs/SETUP.md), then [docs/COMMANDS.md](docs/COMMANDS.md). Current state and next
-steps: [docs/HANDOFF.md](docs/HANDOFF.md). What is left: [docs/BACKLOG.md](docs/BACKLOG.md).
+steps: the merged PR descriptions. What is left: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 Quick check: `aaa doctor && aaa playtest --route --smoke 10`.
 
