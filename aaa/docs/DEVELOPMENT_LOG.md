@@ -522,3 +522,11 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   scene (each with its own `.import`: LOW has 12 atlas slices, MEDIUM 2; mixing them draws blocky garbage).
   Mean level LOW to MEDIUM: view 2 78.2 to 74.9, view 3 94.8 to 94.4, view 5 103.2 to 102.1; mean absolute pixel
   change 5.7, 3.2 and 4.7 (whole-frame numbers; detail differences not measured).
+
+## 2026-12-21: review on PR 20: clay before/after next to Cycles
+
+- `docs/images/clay-clear-glass.jpg`: `aaa reference` re-run on the parent branch (glass drawn) and this one (glass
+  clear), with the Cycles frame, RTX 3080, MEDIUM clay bake. view_3: mean 0.333 to 0.277 stops, worst +1.14 to
+  +0.68 (the windows). view_7: mean 0.295 to 0.432, worst +0.73 to -2.17: with the glass clear the outside shows,
+  and it is darker than Cycles' because this branch's sky still faces the wrong way (fixed in PR 21). Same numbers
+  as the first measurement above.
