@@ -82,6 +82,16 @@ def _broken_project(root: Path) -> Path:
     for name, settings in (("flat.obj", NO_LODS_IMPORT), ("tree.obj", ONE_MESH_WITHOUT_LODS_IMPORT)):
         (project / "models" / name).write_text(TRIANGLE_OBJ, encoding="utf-8")
         (project / "models" / f"{name}.import").write_text(settings, encoding="utf-8")
+    # Assets a script or a data file names by path or uid are in use; one nothing names is not.
+    (project / "models" / "tree.obj.import").write_text(
+        ONE_MESH_WITHOUT_LODS_IMPORT.replace("[params]", 'uid="uid://tree123"\n\n[params]'), encoding="utf-8"
+    )
+    (project / "loader.gd").write_text(
+        'extends Node\n\nconst PATHS := ["res://textures/odd.png", "res://models/flat.obj"]\n', encoding="utf-8"
+    )
+    (project / "levels.json").write_text('{"tree": "uid://tree123"}', encoding="utf-8")
+    Image.new("RGB", (8, 8)).save(project / "textures" / "spare.png")
+    (project / "textures" / "spare.png.import").write_text(VRAM_IMPORT, encoding="utf-8")
     # Folders Godot ignores are not validated either.
     (project / "ignored" / ".gdignore").write_text("", encoding="utf-8")
     (project / "ignored" / "broken.tscn").write_text(BROKEN_SCENE, encoding="utf-8")
@@ -92,7 +102,37 @@ def _broken_project(root: Path) -> Path:
 def test_the_reference_project_validates_clean(settings: Settings) -> None:
     result = Platform(settings).validate()
     assert result["ok"], result["issues"]
-    assert result["issues"] == []
+    # Only unused-asset warnings, pinned: pool kit pieces the pool does not place, Poly Haven maps fetched but not
+    # wired (concrete_wall_003's arm and normal), and the jacaranda source the impostor baker reads outside Godot.
+    # The lightmap pool.exr is not here: only the binary .lmbake uses it, through Godot's dependency list.
+    assert {issue["kind"] for issue in result["issues"]} <= {"unused"}, result["issues"]
+    unused = {issue["path"] for issue in result["issues"]}
+    kit = "res://kit/pool/pool_"
+    tree = "res://assets/polyhaven/jacaranda_tree/"
+    maps = [
+        f"{tree}textures/jacaranda_tree_{part}_{kind}_1k.jpg"
+        for part in ("branches", "leaves", "trunk")
+        for kind in ("arm", "diff", "nor_gl")
+    ]
+    assert unused == {
+        *(
+            f"{kit}{piece}.glb"
+            for piece in (
+                "beam_12",
+                "ceiling_2x2_broken",
+                "column",
+                "glass_pane_broken_a",
+                "glass_pane_broken_b",
+                "glass_pane_whole",
+                "wall_upper_window_2x3",
+                "wall_window_2x4",
+            )
+        ),
+        "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_arm_2k.jpg",
+        "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_nor_gl_2k.jpg",
+        f"{tree}jacaranda_tree_1k.gltf",
+        *maps,
+    }, sorted(unused)
     assert result["scanned"]["loaded_by_godot"] > 20, "scenes, resources and scripts are all loaded"
 
 
@@ -109,15 +149,18 @@ def test_a_broken_project_reports_each_problem_once(tmp_path: Path, monkeypatch:
         ("stale_import", "res://textures/deleted.png.import"),
         ("no_lods", "res://models/flat.obj"),
         ("no_lods", "res://models/tree.obj"),
+        ("unused", "res://textures/spare.png"),
     }
     lods = {issue["path"]: issue["detail"] for issue in result["issues"] if issue["kind"] == "no_lods"}
     assert "Leaves" in lods["res://models/tree.obj"] and "Trunk" not in lods["res://models/tree.obj"], lods
     assert "generate_lods=false" in lods["res://models/flat.obj"], lods
-    assert not result["ok"] and result["errors"] == 3 and result["warnings"] == 4
+    assert not result["ok"] and result["errors"] == 3 and result["warnings"] == 5
     assert [issue["severity"] for issue in result["issues"]][:3] == ["error"] * 3, "errors come first"
 
     narrowed = Platform(Settings.load()).validate(under=["res://textures"], max_texture=8192)
-    assert {issue["kind"] for issue in narrowed["issues"]} == {"texture_not_block_aligned", "stale_import"}
+    assert {issue["kind"] for issue in narrowed["issues"]} == {"texture_not_block_aligned", "stale_import", "unused"}
+    # Narrowed to the models, the script and the data file outside that folder still count as uses.
+    assert Platform(Settings.load()).validate(under=["res://models"])["warnings"] == 2, "the two no_lods only"
 
     assert cli.main(["validate"]) == 1, "errors fail the command"
     assert cli.main(["validate", "res://textures", "--max-texture", "8192"]) == 0, "warnings alone pass"
@@ -145,3 +188,25 @@ def test_validation_refuses_paths_outside_the_project(settings: Settings) -> Non
             platform.validate(under=bad)
     with pytest.raises(AaaError):
         platform.validate(max_texture=0)
+
+
+def test_unused_assets_are_matched_by_exact_path_or_uid(tmp_path: Path) -> None:
+    # No engine: Godot's dependency list is empty here, so only names in files count.
+    from aaa_platform.validate import AssetValidator
+
+    project = tmp_path / "game"
+    project.mkdir()
+    for name, uid in (("a.png", "uid://tree12"), ("b.png", "uid://bark"), ("c.png", ""), ("d.png", ""), ("e.csv", "")):
+        (project / name).write_bytes(b"x")
+        importer = "csv_translation" if name.endswith(".csv") else "texture"
+        (project / f"{name}.import").write_text(
+            f'[remap]\n\nimporter="{importer}"\n'
+            + (f'uid="{uid}"\n' if uid else "")
+            + f'\n[deps]\n\nsource_file="res://{name}"\n',
+            encoding="utf-8",
+        )
+    (project / "old.txt").write_text("res://a.png.bak uid://tree123", encoding="utf-8")  # near misses only
+    (project / "Main.cs").write_text('GD.Load("res://c.png"); // uid://bark', encoding="utf-8")
+    files = list(project.iterdir())
+    issues = AssetValidator._unused_issues(project, files, used={"res://d.png"})
+    assert {issue.path for issue in issues} == {"res://a.png"}, issues

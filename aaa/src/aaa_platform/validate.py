@@ -3,7 +3,9 @@
 Two halves. Godot (the packaged ``dependency_check.gd``) finds references to files that do not exist and files
 that fail to load. Python reads image headers and ``.import`` files directly, which needs no engine and stays
 fast on a big project: textures over the size budget, block-compressed textures whose sides are not multiples
-of four, meshes imported without LODs, and ``.import`` files left behind by a deleted source.
+of four, meshes imported without LODs, and ``.import`` files left behind by a deleted source. The two meet for
+unused assets: an imported file that no scene or resource depends on (Godot's list) and that no script or data
+file names by exact path or uid (a script may build a path at run time, so this is a warning to check, not an error).
 
 Each finding is an issue with a severity: ``error`` fails validation, ``warning`` is reported but passes.
 """
@@ -33,6 +35,12 @@ IMPORTER = re.compile(r'^importer="([^"]+)"', re.MULTILINE)
 LODS_SWITCH = re.compile(r"^((?:meshes/)?generate_lods)=(true|false)", re.MULTILINE)
 MESH_LODS = re.compile(r'"([^"]+)": \{[^{}]*"generate/lods": (\d)')
 MARKER = "BUILD DEPENDENCIES "
+# Files whose uses Godot's dependency list already has (the pool's scene is 23 MB): not read again for names.
+# Scripts are read: a load("res://...") is not in their dependency list. Buffers are binary.
+GODOT_LISTED = frozenset({".tscn", ".scn", ".tres", ".res", ".material", ".lmbake", ".bin"})
+# A res:// path or uid named in any file: ends at a quote, space, bracket or comma.
+TOKEN = re.compile(r"(?:res|uid)://[^\s\"'<>()\[\],;]+")
+UID = re.compile(r'^uid="(uid://[^"]+)"', re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -58,6 +66,7 @@ class AssetValidator:
         issues = self._file_issues(project, files, max_texture)
         dependencies = self._dependency_issues(roots)
         issues += dependencies["issues"]
+        issues += self._unused_issues(project, files, dependencies["used"])
         issues.sort(key=lambda issue: (issue.severity != "error", issue.path, issue.kind))
         errors = sum(issue.severity == "error" for issue in issues)
         return {
@@ -161,4 +170,35 @@ class AssetValidator:
             Issue("error", "load_failed", file, "Godot could not load it; see the log for the engine's reason")
             for file in report["load_failed"]
         ]
-        return {"issues": issues, "scanned": report["scanned"], "log": result["log"]}
+        return {"issues": issues, "scanned": report["scanned"], "used": set(report["used"]), "log": result["log"]}
+
+    @staticmethod
+    def _unused_issues(project: Path, files: list[Path], used: set[str]) -> list[Issue]:
+        """Imported files under the validated folders that nothing in the whole project uses or names."""
+        imported = [path for path in files if path.suffix == ".import" and path.with_suffix("").is_file()]
+        if not imported:
+            return []
+        everything = list(project_files(project))
+        sources = {path.with_suffix("") for path in everything if path.suffix == ".import"}
+        # Every res:// and uid:// token in any file that is not itself an imported source (code in any language,
+        # data, settings, other imports' settings), read once: exact tokens, so a.png is not named by a.png.bak.
+        named: set[str] = set()
+        for path in everything:
+            if path in sources or path.suffix in GODOT_LISTED:
+                continue
+            tokens = set(TOKEN.findall(path.read_text(encoding="utf-8", errors="replace")))
+            if path.suffix == ".import":  # an import names its own source and uid: that is not a use
+                own = UID.search(path.read_text(encoding="utf-8", errors="replace"))
+                tokens -= {"res://" + path.with_suffix("").relative_to(project).as_posix(), own and own.group(1)}
+            named |= tokens
+        issues = []
+        for settings in imported:
+            res = "res://" + settings.with_suffix("").relative_to(project).as_posix()
+            text = settings.read_text(encoding="utf-8", errors="replace")
+            uid = UID.search(text)
+            if res in used or res in named or (uid and uid.group(1) in named):
+                continue
+            if 'importer="csv_translation"' in text:
+                continue  # project.godot lists the .translation files Godot makes from it, not the .csv
+            issues.append(Issue("warning", "unused", res, "no scene, resource, script or data file uses it"))
+        return issues
