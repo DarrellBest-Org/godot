@@ -421,3 +421,14 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   the edited scene is no longer the one it prepared. Rerun: wrote only pool_clay.exr/.lmbake (6.5 min at texel
   0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
   LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
+
+## 2026-12-21: impostors lit at their surface, not on the flat quad (found checking PR 15 from outside)
+
+- Seen (verified): the pool's jacaranda impostors, viewed from outside the north wall, had hard-edged dark wedges
+  across their canopies that the real meshes do not. The shader lit and depth-tested each pixel on the quad
+  through the model's centre: the quad facing the camera and the shadow pass's quad facing the sun cross, and the
+  half of one behind the other was shadowed.
+- Fix: each frame's ray march already finds where the view ray meets the stored depth; the blended hit point is
+  now `LIGHT_VERTEX` and `DEPTH` (in the shadow pass too). No early depth test for impostors (they write DEPTH).
+- Test: the compare views now have the sun's shadows on. Old shader: colour difference up to 0.066 (fails the
+  0.06 limit); new: IoU 0.960-0.983, colour 0.010-0.037. RTX 3080. Also `scipy` declared (review on PR 14).
