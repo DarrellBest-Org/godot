@@ -461,3 +461,15 @@ Branch `claude/impostors`, first half of backlog look item 4 (trees outside the 
   count `.glsl` (Godot imports them as RDShaderFile). Added; `test_needs_import_sees_changed_sources_but_not_gdignored_ones`
   fails without it. Side effect, on purpose: a `.glsl` that does not compile now fails every run's import until it
   is fixed (before, the run used the last good import without saying so).
+
+## 2026-12-21: review on PR 16: lens RIDs freed, bad pixels guarded, an exaggerated frame
+
+- `lens.gd` captured copies of its RIDs at free time; freed before the render thread ran `_create_pipelines`, they
+  were all empty and the shaders and sampler leaked. It now captures the `_owned` array, which `_create_pipelines`
+  fills, as `auto_exposure.gd` does. Not tested directly (no leak counter exposed); same pattern as PR 17's.
+- `lens_bright.glsl` drops NaN and infinite pixels: an infinite one became NaN (inf * 0) and streaked its row.
+  `lens_check.gd` adds `streak_nan` (a box drawing 1/0); `tests/test_lens.py`: the row beside it changed by 127
+  levels with the old shader (fails), 0 now.
+- `docs/images/lens-exaggerated.jpg`: views 4 and 7, lens off, the pool setting, and exaggerated (streak 2.0 at
+  threshold 2, aberration 0.01, grain 0.15). Mean absolute change against off: pool setting 2.69 and 1.71 levels,
+  exaggerated 12.29 and 6.58. RTX 3080, MEDIUM preset.

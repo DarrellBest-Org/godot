@@ -28,7 +28,12 @@ void main() {
 	vec3 sum = vec3(0.0);
 	for (int y = 0; y < 2; y++) {
 		for (int x = 0; x < 2; x++) {
-			sum += imageLoad(scene_color, min(base + ivec2(x, y), last)).rgb;
+			vec3 texel = imageLoad(scene_color, min(base + ivec2(x, y), last)).rgb;
+			// A NaN or infinite pixel (a bad HDR value) would streak across the frame (inf * 0 is NaN below): it adds nothing.
+			if (any(isnan(texel)) || any(isinf(texel))) {
+				texel = vec3(0.0);
+			}
+			sum += texel;
 		}
 	}
 	vec3 color = sum * 0.25;

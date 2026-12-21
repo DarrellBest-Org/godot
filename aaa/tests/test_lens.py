@@ -16,6 +16,7 @@ from aaa_platform.service import Platform
 
 LAMP = (179, 128)  # row, column
 BAR_ROW = 77
+POISON_ROW, POISON_COLUMN = 51, 51  # the infinite-colour box at (-3, 3)
 SKY = (slice(0, 30), slice(0, 100))  # plain background, away from the lamp and the bar
 
 
@@ -51,6 +52,16 @@ def test_lens_streaks_fringes_and_grain(settings: Settings, tmp_path: Path) -> N
     capped, hotter = streak[row, column + 60].mean(), hot[row, column + 60].mean()
     assert abs(hotter - capped) <= 0.1 * capped + 1.0, (hotter, capped)
     print(json.dumps({"streak_60px": [float(v) for v in streak[row, column + 60]], "hot_60px": hotter}))
+    # An infinite pixel (the box at (-3, 3): row 51, column 51; the old bright pass made it NaN) throws no streak:
+    # beside it the frame is the plain streak frame (review on PR 16). Without the guard the row changed by 127.
+    nan_streak = np.abs(
+        frames["streak_nan"][POISON_ROW, POISON_COLUMN + 60] - frames["streak"][POISON_ROW, POISON_COLUMN + 60]
+    )
+    nan_left = np.abs(
+        frames["streak_nan"][POISON_ROW, POISON_COLUMN - 40] - frames["streak"][POISON_ROW, POISON_COLUMN - 40]
+    )
+    print(json.dumps({"nan_row_change": [float(nan_streak.max()), float(nan_left.max())]}))
+    assert max(nan_streak.max(), nan_left.max()) <= 1.0
 
     # Chromatic aberration grows outward from the centre: at the bar, 102 px right of it, red sits about 1 px
     # farther right and blue 1 px farther left (k = 0.01); at the lamp, 51 px straight below the centre, the shift

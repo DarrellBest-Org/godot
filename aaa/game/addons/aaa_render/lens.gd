@@ -57,6 +57,9 @@ var _streak_pipeline: RID
 var _copy_pipeline: RID
 var _composite_pipeline: RID
 var _sampler: RID
+## Every RID this effect must free (shaders, which free their pipelines, and the sampler), filled on the render
+## thread by _create_pipelines.
+var _owned: Array[RID] = []
 var _frame := 0
 
 
@@ -69,12 +72,14 @@ func _init() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _rd != null:
-		# Freed on the render thread, after any frame still using them (and after _create_pipelines, which is
-		# queued there too). Freeing a shader frees its pipelines and the cached uniform sets.
+		# Freed on the render thread, after any frame still using them. Freeing a shader frees its pipelines and the
+		# cached uniform sets. The array, not its contents, is captured: _create_pipelines (queued first) fills it
+		# on the render thread before this runs, so nothing leaks when the effect is freed before its first frame
+		# (review on PR 16; the copied RIDs were all still empty then).
 		var rd := _rd
-		var rids: Array[RID] = [_sampler, _bright_shader, _streak_shader, _copy_shader, _composite_shader]
+		var owned := _owned
 		RenderingServer.call_on_render_thread(func() -> void:
-			for rid in rids:
+			for rid in owned:
 				if rid.is_valid():
 					rd.free_rid(rid))
 
@@ -84,6 +89,7 @@ func _create_pipelines() -> void:
 	_streak_shader = _compile(STREAK_SHADER)
 	_copy_shader = _compile(COPY_SHADER)
 	_composite_shader = _compile(COMPOSITE_SHADER)
+	_owned.append_array([_bright_shader, _streak_shader, _copy_shader, _composite_shader])
 	for shader: RID in [_bright_shader, _streak_shader, _copy_shader, _composite_shader]:
 		if not shader.is_valid():
 			return
@@ -97,6 +103,7 @@ func _create_pipelines() -> void:
 	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
 	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
 	_sampler = _rd.sampler_create(state)
+	_owned.append(_sampler)
 
 
 func _compile(path: String) -> RID:
