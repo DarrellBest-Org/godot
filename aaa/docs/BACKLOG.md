@@ -131,12 +131,13 @@ Next (in order)
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform). Impostor baker built, needs review (see `BOARD.md`) (branch `claude/impostors`): `aaa impostor`, impostor.gdshader.
-   Trees in the pool built, needs review (branch `claude/pool-trees`, on `claude/impostors`): 7 jacaranda
-   impostors outside the north windows, no mesh LOD (the player never gets within 25 m). Open: self-shadowing
-   (impostor trees in sun are brighter than their mesh: 159 vs 145 of 255 in the pool's tree pixels; SSAO in the
-   albedo did not help); below-horizon views (full octahedron); a lighter normal + depth atlas (50 MB a tree).
+   Open: trees in the pool (jacaranda_tree, 312k tris, CC0) as impostors with mesh LOD near, a follow-up PR;
+   self-shadowing (bake AO into the albedo); below-horizon views (full octahedron).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
-   streaks; HDR output on displays that have it.
+   streaks; HDR output on displays that have it. Lens part built, needs review (see `BOARD.md`) (branch `claude/lens-effects`, on `claude/impostors`): `AaaLens` (streaks, aberration, grain), on
+   in the pool. Open: physical exposure and auto exposure (they change what `aaa reference` measures: the clay
+   frame and the game frame must share one exposure, so auto exposure needs a fixed value for reference runs);
+   HDR output.
 6. Engine (fork C++): froxel fog resolution and temporal reprojection for sharper volumetric shafts; contact
    shadows; a reflection probe blend that does not leak sunlight indoors.
 

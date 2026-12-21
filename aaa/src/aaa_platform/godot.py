@@ -47,6 +47,7 @@ SOURCE_ASSETS = frozenset(
         ".mp3",
         ".ttf",
         ".otf",
+        ".glsl",  # compute shaders (RDShaderFile)
     }
 )
 BAKE_QUALITIES = ("low", "medium", "high", "ultra")
