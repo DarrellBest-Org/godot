@@ -236,9 +236,9 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| R1 | [Core renderer](aaa/docs/features/R1-core-renderer.md) | 60 | Engine C++ on `aaa/4 |
+| R1 | [Core renderer](aaa/docs/features/R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](aaa/docs/features/R2-baked-global-illumination.md) | 62 | Both |
-| R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4 |
+| R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 25 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 15 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 45 | Engine C++ |
 | R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 48 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
@@ -246,7 +246,7 @@ runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` ha
 | R8 | [Volumetric fog and light shafts](aaa/docs/features/R8-volumetric-fog-and-light-shafts.md) | 55 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](aaa/docs/features/R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](aaa/docs/features/R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
-| R11 | [Decals](aaa/docs/features/R11-decals.md) | 55 | Add-on |
+| R11 | [Decals](aaa/docs/features/R11-decals.md) | 58 | Add-on |
 | R12 | [Subsurface scattering](aaa/docs/features/R12-subsurface-scattering.md) | 20 | Engine C++ |
 | R13 | [Water](aaa/docs/features/R13-water.md) | 15 | Add-on |
 | R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
