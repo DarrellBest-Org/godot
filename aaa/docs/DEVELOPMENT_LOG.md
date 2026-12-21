@@ -679,3 +679,12 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   0.25, 0.00 m; footsteps tile, tile, rubble x4, tile, tile.
 - Same image: the heap's collision surface (its one ConcavePolygonShape3D's debug mesh, cyan, drawn through
   geometry) from a scratch render script. The deck heap has no loose large pieces, so no hulls show there.
+
+## 2026-12-21: review on PR 25: a mouse-turn test instead of route times; before/after of the 4K capture
+
+- The route-time test (`test_a_route_walks_the_same_at_4k_in_a_smaller_window`, under 0.05 s apart) failed once in a
+  full fresh-clone run and passed on rerun: the route runner turns once per rendered frame, so its time depends on
+  the frame rate too. Replaced by `test_the_mouse_turns_the_same_at_4k_in_a_smaller_window`: one mouse move of
+  200 screen pixels through the new `device` control `mouse_motion` (CLI, MCP `run_device_input`). 25.21 degrees
+  at 720p and at 4K now; 25.21 and 38.32 (1.52x) with the old look code that read `relative` (fails). 15 s instead
+  of 80 s.

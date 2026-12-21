@@ -90,7 +90,7 @@ async def test_view_image_returns_an_image(tmp_path: Path) -> None:
 async def test_device_input_lists_the_valid_devices() -> None:
     async with Client(mcp_server.server) as client:
         tool = next(t for t in (await client.list_tools()).tools if t.name == "run_device_input")
-    assert tool.input_schema["properties"]["device"]["enum"] == ["key", "pad_button", "pad_axis", "mouse_button"]
+    assert tool.input_schema["properties"]["device"]["enum"] == ["key", "pad_button", "pad_axis", "mouse_button", "mouse_motion"]
 
 
 @pytest.mark.parametrize(

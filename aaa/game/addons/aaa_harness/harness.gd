@@ -420,12 +420,12 @@ func send_action(action: StringName, pressed: bool, strength: float = 1.0) -> vo
 
 
 ## Presses a real device control (a key, a pad button, a stick direction or a mouse button) for `seconds`,
-## then releases it. Unlike tap_action this goes through the project's bindings, so it tests them: the result
+## then releases it; a mouse motion is sent once (its release is a motion of zero). Unlike tap_action this goes through the project's bindings, so it tests them: the result
 ## names every action the event triggered. Returns {"error": ...} for a control it cannot name.
 func device_input(spec: Dictionary, seconds: float) -> Dictionary:
 	var event := device_event(spec, true)
 	if event == null:
-		return {"error": "unknown control %s (device key, pad_button, pad_axis or mouse_button)" % JSON.stringify(spec)}
+		return {"error": "unknown control %s (device key, pad_button, pad_axis, mouse_button or mouse_motion)" % JSON.stringify(spec)}
 	var actions: Array[String] = []
 	for action in InputMap.get_actions():
 		if not String(action).begins_with("ui_") and event.is_action_pressed(action):
@@ -477,6 +477,14 @@ static func device_event(spec: Dictionary, pressed: bool) -> InputEvent:
 			mouse.button_index = index as MouseButton
 			mouse.pressed = pressed
 			return mouse
+		"mouse_motion":
+			# A mouse moved by x, y of the screen's pixels, as the OS reports it: the window's stretch then scales
+			# `relative` and keeps `screen_relative`, as for a real mouse.
+			var moved := InputEventMouseMotion.new()
+			var pixels := Vector2(float(spec.get("x", 0.0)), float(spec.get("y", 0.0))) if pressed else Vector2.ZERO
+			moved.relative = pixels
+			moved.screen_relative = pixels
+			return moved
 	return null
 
 
@@ -530,6 +538,9 @@ static func describe_event(event: InputEvent) -> Dictionary:
 		return {"device": "pad_axis", "axis": _pad_name(PAD_AXIS_NAMES, motion.axis), "value": motion.axis_value}
 	if event is InputEventMouseButton:
 		return {"device": "mouse_button", "button": (event as InputEventMouseButton).button_index}
+	if event is InputEventMouseMotion:
+		var motion := (event as InputEventMouseMotion).screen_relative
+		return {"device": "mouse_motion", "x": motion.x, "y": motion.y}
 	return {"device": event.get_class()}
 
 

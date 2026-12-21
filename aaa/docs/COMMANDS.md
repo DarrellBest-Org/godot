@@ -218,7 +218,8 @@ window size, not `--resolution`. Not with `--headless` (nothing is drawn) or `--
 (names: a, b, x, y, back, guide, start, left_stick, right_stick, left_shoulder, right_shoulder, dpad_up,
 dpad_down, dpad_left, dpad_right, or an index), `{"device": "pad_axis", "axis": "left_y", "value": -1.0}`
 (left_x, left_y, right_x, right_y, trigger_left, trigger_right, or an index) or
-`{"device": "mouse_button", "button": "left"}` (left, right, middle, wheel_up, wheel_down, or an index 1-9).
+`{"device": "mouse_button", "button": "left"}` (left, right, middle, wheel_up, wheel_down, or an index 1-9) or
+`{"device": "mouse_motion", "x": 200, "y": 0}` (the mouse moved by that many screen pixels, sent once).
 An unknown name fails as `unknown_control`. A control still held when the client goes away or the run resets
 is released, sticks included.
 
