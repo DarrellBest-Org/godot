@@ -30,6 +30,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
 | P4 | Auto exposure readout for agents (metered and applied stops), pool key retuned for the turned sky, exposure-hold test for the lighting op | Claude (walkingcorpses) | in review | `claude/exposure-readout` | #36 | 2026-12-21 10:35 | |
+| T1 | AAA_OFFSCREEN test windows never shown: hidden start, editor bakes `--windowed`, fallback hides (no taskbar button over a full-screen game) | Claude (walkingcorpses) | in review (draft) | `claude/hidden-test-windows` | #48 | 2026-12-21 18:35 | owner asked: tests must not cover their game |
 | G2, T1 | Restore `aaa impostor`, MCP `bake_impostor` and `build(rendered=)` that the #28 squash dropped (master's test_exposure, test_lens, test_impostors fail) | Claude (walkingcorpses) | in review | `claude/restore-impostor-command` | #35 | 2026-12-21 12:20 | |
 | T2 | FLIP perceptual error (NVIDIA FLIP, BSD) in `aaa compare` pixel mode and in `aaa baseline check` reports, with its error map | Claude (walkingcorpses) | in review | `claude/flip-metric` | #38 | 2026-12-21 14:00 | |
 | T2, P1 | TSTAB and POP metrics: `aaa stability` captures consecutive frames (static or slow dolly) from a view; mean and worst consecutive SSIM | Claude (walkingcorpses) | in review | `claude/stability-metrics` | #40 | 2026-12-21 14:50 | base #36 |
