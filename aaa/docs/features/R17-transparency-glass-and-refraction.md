@@ -1,0 +1,46 @@
+# R17 Transparency, glass and refraction (added 2026-12-21)
+
+**Rating: 30 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
+
+**Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug.
+
+## What 100 looks like
+
+Order-independent transparency and rough refraction (Unreal's Substrate translucency, RT translucency in path-traced modes).
+
+## Sub-features a 100 requires
+
+1. Weighted blended or per-pixel linked-list OIT
+2. Rough refraction with mip-blurred scene colour
+3. Thin glass with dirt, cracks and condensation
+4. Transparency in RT effects
+5. Correct fog and volumetrics behind glass
+
+## Acceptance criteria and budgets
+
+Each line names a metric from the [README's metric list](README.md#metrics) and the tool that measures it.
+Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
+"(to build)" needs its tool added first; building it is part of the feature.
+
+- 0 sorting pops in a 50-pane window test over a dolly (POP, to build).
+- SSIM 0.9 or higher vs Cycles for a rough glass panel.
+
+## Evidence that proves it
+
+- Window grid frames
+
+## Where we are
+
+- **Stock Godot 4.7.2:** Sorted alpha blending, screen-texture refraction, alpha hash.
+- **Ours:** Glass split on import (merged).
+- **Gap to 100:** OIT, rough refraction.
+
+## How it gets built
+
+- **Engine or add-on:** Engine C++.
+- **Depends on:** [R1](R1-core-renderer.md)
+
+Next steps, in order:
+
+1. Weighted blended OIT
+2. Rough refraction

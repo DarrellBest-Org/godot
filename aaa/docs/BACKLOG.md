@@ -118,8 +118,7 @@ Next (in order)
 2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only), then `aaa reference`
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
-   MEDIUM first.
-   [claimed: claude (walkingcorpses), 2026-12-21] **Done apart from window glass** (branch
+   MEDIUM first. (see `BOARD.md`) **Done apart from window glass** (branch
    `claude/reference-clay-bake`). The gap was in the tool, twice: `aaa reference` rendered the clay variant with no
    baked light (since PR 11), and the variant's bake saw the real materials on everything inside instanced scenes
    (362 of 478 surfaces). With both fixed, every pool view at the committed MEDIUM bake, 4 bounces, RTX 3080:
@@ -154,7 +153,7 @@ Next (in order)
 2. Flat-lit albedo from image models, with gloss, grout and roughness kept in shaders (P1).
 3. Rubble generator at millions of fragments, culling hidden and tiny pieces, only large ones in shadows and
    bake: done 2026-12-20 except the bake (`addons/aaa_rubble`; LightmapGI does not bake MultiMesh, so large
-   pieces take probe light). Collision done 2026-12-21 [claimed: claude (walkingcorpses), 2026-12-21] (branch
+   pieces take probe light). Collision done 2026-12-21 (see `BOARD.md`) (branch
    `claude/rubble-collision`): the pile's surface plus a hull per loose large piece; the player now stands on the
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21
@@ -162,8 +161,7 @@ Next (in order)
    `AaaStainedGlass`; the pool's x = -3 south window. The bake only dims that window's sky light (no colour seen
    in the lightmap); the coloured floor patch is a Decal. Open: a light-cookie-style tinted sun through the glass
    (Godot's DirectionalLight3D has no projector), so the patch is added colour, not filtered sunlight.
-5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21
-   [claimed: claude (walkingcorpses), 2026-12-21] (branch `claude/native-4k`): a run renders and captures the
+5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (see `BOARD.md`) (branch `claude/native-4k`): a run renders and captures the
    `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
    the pool's route at 4K is measured. Open: HDR output; a native-resolution (fullscreen at the display's size)
    setting for players (not done: testing it would make a window cover the owner's whole screen).
