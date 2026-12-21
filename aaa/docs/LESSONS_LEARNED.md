@@ -76,3 +76,6 @@
   security cameras and minimaps get every post effect too: give such cameras an empty `Compositor.new()`.
 - **A bright-pass needs a cap.** Thresholds do not stop a specular glint thousands of times brighter than the room;
   a wide blur turns one such pixel into a line across the frame. Cap what one pixel can contribute.
+- **A fast bake can race the editor's own reimports.** Opening a scene makes the editor reimport textures it now
+  sees used in 3D; a bake that finishes first cannot import its lightmap. Wait for an idle filesystem and check the
+  imported copy's md5, never trust BAKE OK alone. A slow bake (llvmpipe) hides it.
