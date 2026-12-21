@@ -34,6 +34,7 @@
 #include "core/templates/rid_owner.h"
 #include "servers/rendering/environment/renderer_gi.h"
 #include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/renderer_rd/environment/probe_gi.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/gi.glsl.gen.h"
@@ -832,6 +833,22 @@ public:
 
 	void init(RendererRD::SkyRD *p_sky);
 	void free();
+
+	/* PROBE GI VOLUMES */
+
+	ProbeGI probe_gi;
+
+	bool owns_probe_gi_volume(RID p_rid) const { return probe_gi.owns_volume(p_rid); }
+	virtual RID probe_gi_volume_allocate() override { return probe_gi.volume_allocate(); }
+	virtual void probe_gi_volume_initialize(RID p_rid) override { probe_gi.volume_initialize(p_rid); }
+	void probe_gi_volume_free(RID p_rid) { probe_gi.volume_free(p_rid); }
+	virtual void probe_gi_volume_set_transform(RID p_volume, const Transform3D &p_transform) override { probe_gi.volume_set_transform(p_volume, p_transform); }
+	virtual void probe_gi_volume_set_params(RID p_volume, const RenderingServerTypes::ProbeGIVolumeParams &p_params) override { probe_gi.volume_set_params(p_volume, p_params); }
+	virtual void probe_gi_volume_set_geometry(RID p_volume, const PackedVector3Array &p_triangles, const PackedColorArray &p_albedo, const PackedColorArray &p_emission, const PackedByteArray &p_flags) override { probe_gi.volume_set_geometry(p_volume, p_triangles, p_albedo, p_emission, p_flags); }
+	virtual void probe_gi_volume_set_lights(RID p_volume, const PackedFloat32Array &p_lights) override { probe_gi.volume_set_lights(p_volume, p_lights); }
+	virtual void probe_gi_volume_reset(RID p_volume) override { probe_gi.volume_reset(p_volume); }
+	virtual Ref<Image> probe_gi_volume_get_irradiance_image(RID p_volume) const override { return probe_gi.volume_get_irradiance_image(p_volume); }
+	virtual Ref<Image> probe_gi_volume_get_offsets_image(RID p_volume) const override { return probe_gi.volume_get_offsets_image(p_volume); }
 
 	Ref<SDFGI> create_sdfgi(RID p_env, const Vector3 &p_world_position, uint32_t p_requested_history_size);
 

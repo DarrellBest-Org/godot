@@ -30,6 +30,9 @@
 
 #pragma once
 
+#include "core/variant/variant.h"
+#include "servers/rendering/rendering_server_types.h"
+
 #include <cstdint>
 
 class RID;
@@ -89,4 +92,16 @@ public:
 	virtual uint32_t voxel_gi_get_version(RID p_probe) const = 0;
 
 	virtual void sdfgi_reset() = 0;
+
+	/* PROBE GI VOLUME API */
+
+	virtual RID probe_gi_volume_allocate() = 0;
+	virtual void probe_gi_volume_initialize(RID p_rid) = 0;
+	virtual void probe_gi_volume_set_transform(RID p_volume, const Transform3D &p_transform) = 0;
+	virtual void probe_gi_volume_set_params(RID p_volume, const RenderingServerTypes::ProbeGIVolumeParams &p_params) = 0;
+	virtual void probe_gi_volume_set_geometry(RID p_volume, const PackedVector3Array &p_triangles, const PackedColorArray &p_albedo, const PackedColorArray &p_emission, const PackedByteArray &p_flags) = 0;
+	virtual void probe_gi_volume_set_lights(RID p_volume, const PackedFloat32Array &p_lights) = 0;
+	virtual void probe_gi_volume_reset(RID p_volume) = 0;
+	virtual Ref<Image> probe_gi_volume_get_irradiance_image(RID p_volume) const = 0;
+	virtual Ref<Image> probe_gi_volume_get_offsets_image(RID p_volume) const = 0;
 };

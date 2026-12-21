@@ -1,0 +1,183 @@
+/**************************************************************************/
+/*  test_probe_gi_volume.cpp                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "tests/test_macros.h"
+
+TEST_FORCE_LINK(test_probe_gi_volume)
+
+#ifndef _3D_DISABLED
+
+#include "scene/3d/mesh_instance_3d.h"
+#include "scene/3d/multimesh_instance_3d.h"
+#include "scene/3d/probe_gi_volume.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "scene/resources/3d/primitive_meshes.h"
+#include "scene/resources/material.h"
+#include "scene/resources/multimesh.h"
+
+namespace TestProbeGIVolume {
+
+// These run on the dummy renderer: they check the node's own rules (clamps, layout, geometry collection), not the
+// GPU passes, which need a real RenderingDevice.
+
+TEST_CASE("[ProbeGIVolume] Probe counts are clamped and fit the atlas") {
+	ProbeGIVolume *volume = memnew(ProbeGIVolume);
+	CHECK(volume->get_probe_counts() == Vector3i(8, 4, 8));
+	CHECK(volume->get_probe_count() == 256);
+
+	volume->set_probe_counts(Vector3i(1, 0, -5));
+	CHECK_MESSAGE(volume->get_probe_counts() == Vector3i(2, 2, 2), "Each axis needs at least two probes.");
+
+	volume->set_probe_counts(Vector3i(100, 100, 3));
+	CHECK_MESSAGE(volume->get_probe_counts() == Vector3i(64, 64, 3), "Each axis has at most 64 probes.");
+
+	volume->set_probe_counts(Vector3i(64, 4, 64));
+	const Vector3i fitted = volume->get_probe_counts();
+	CHECK_MESSAGE(fitted.x * fitted.z * 16 <= 16384, "The depth atlas (X times Z tiles of 16 texels) fits a 16384 texture.");
+	CHECK(fitted.x == 32);
+	CHECK(fitted.z == 32);
+	CHECK(fitted.y == 4);
+
+	CHECK_MESSAGE(RenderingServerTypes::ProbeGIVolumeParams::fit_probe_counts(Vector3i(64, 64, 64), 4096) == Vector3i(16, 64, 16),
+			"Smaller GPU limits shrink X and Z further.");
+	memdelete(volume);
+}
+
+TEST_CASE("[SceneTree][ProbeGIVolume] Size and probe positions") {
+	ProbeGIVolume *volume = memnew(ProbeGIVolume);
+	SceneTree::get_singleton()->get_root()->add_child(volume);
+	volume->set_size(Vector3(-1, 0, 4));
+	CHECK_MESSAGE(volume->get_size().x > 0.0, "Size stays positive.");
+	CHECK(volume->get_size().z == doctest::Approx(4.0));
+
+	volume->set_size(Vector3(10, 4, 10));
+	volume->set_probe_counts(Vector3i(3, 2, 3));
+	// Probes span the box corner to corner, X fastest, then Y, then Z.
+	CHECK(volume->get_probe_position(0).is_equal_approx(Vector3(-5, -2, -5)));
+	CHECK(volume->get_probe_position(1).is_equal_approx(Vector3(0, -2, -5)));
+	CHECK(volume->get_probe_position(3).is_equal_approx(Vector3(-5, 2, -5)));
+	CHECK(volume->get_probe_position(17).is_equal_approx(Vector3(5, 2, 5)));
+
+	ERR_PRINT_OFF;
+	CHECK(volume->get_probe_position(18) == Vector3());
+	ERR_PRINT_ON;
+	memdelete(volume);
+}
+
+TEST_CASE("[SceneTree][ProbeGIVolume] Geometry collection") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	Node3D *scene = memnew(Node3D);
+	root->add_child(scene);
+
+	Ref<BoxMesh> box;
+	box.instantiate(); // 12 triangles.
+	Ref<StandardMaterial3D> shared;
+	shared.instantiate();
+
+	ProbeGIVolume *volume = memnew(ProbeGIVolume);
+	volume->set_size(Vector3(10, 10, 10));
+	scene->add_child(volume);
+	CHECK(volume->get_scene_root() == NodePath(".."));
+
+	SUBCASE("Static meshes inside the box are traced, others are not") {
+		MeshInstance3D *inside = memnew(MeshInstance3D);
+		inside->set_mesh(box);
+		inside->set_material_override(shared);
+		scene->add_child(inside);
+
+		MeshInstance3D *twin = memnew(MeshInstance3D);
+		twin->set_mesh(box);
+		twin->set_material_override(shared); // Same material and mesh: read once, counted twice.
+		twin->set_position(Vector3(2, 0, 0));
+		scene->add_child(twin);
+
+		MeshInstance3D *outside = memnew(MeshInstance3D);
+		outside->set_mesh(box);
+		outside->set_position(Vector3(100, 0, 0));
+		scene->add_child(outside);
+
+		MeshInstance3D *dynamic = memnew(MeshInstance3D);
+		dynamic->set_mesh(box);
+		dynamic->set_gi_mode(GeometryInstance3D::GI_MODE_DYNAMIC);
+		scene->add_child(dynamic);
+
+		MeshInstance3D *glass = memnew(MeshInstance3D);
+		glass->set_mesh(box);
+		Ref<StandardMaterial3D> glass_material;
+		glass_material.instantiate();
+		glass_material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+		glass_material->set_albedo(Color(1, 1, 1, 0.3));
+		glass->set_material_override(glass_material);
+		scene->add_child(glass);
+
+		MeshInstance3D *hidden = memnew(MeshInstance3D);
+		hidden->set_mesh(box);
+		hidden->hide();
+		scene->add_child(hidden);
+
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_triangle_count() == 24, "Two static boxes inside; outside, dynamic, see-through and hidden ones are left out.");
+	}
+
+	SUBCASE("MultiMesh instances are traced") {
+		Ref<MultiMesh> multimesh;
+		multimesh.instantiate();
+		multimesh->set_transform_format(MultiMesh::TRANSFORM_3D);
+		multimesh->set_mesh(box);
+		multimesh->set_instance_count(3);
+		multimesh->set_instance_transform(0, Transform3D(Basis(), Vector3(-2, 0, 0)));
+		multimesh->set_instance_transform(1, Transform3D(Basis(), Vector3(2, 0, 0)));
+		multimesh->set_visible_instance_count(2); // The third is not drawn, so it is not traced.
+		MultiMeshInstance3D *instances = memnew(MultiMeshInstance3D);
+		instances->set_multimesh(multimesh);
+		scene->add_child(instances);
+
+		volume->rebuild_geometry();
+		CHECK(volume->get_triangle_count() == 24);
+	}
+
+	SUBCASE("Leaving and re-entering the tree") {
+		scene->remove_child(volume);
+		CHECK(volume->get_triangle_count() == 0);
+		volume->rebuild_geometry(); // Out of the tree: does nothing.
+		CHECK(volume->get_triangle_count() == 0);
+		scene->add_child(volume);
+		volume->rebuild_geometry();
+		CHECK(volume->get_triangle_count() == 0);
+		CHECK(volume->get_irradiance_image().is_null()); // The dummy renderer has no probes to read back.
+	}
+
+	memdelete(scene);
+}
+
+} // namespace TestProbeGIVolume
+
+#endif // _3D_DISABLED

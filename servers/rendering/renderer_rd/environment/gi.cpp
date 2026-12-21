@@ -3574,6 +3574,8 @@ void GI::init(SkyRD *p_sky) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
+	probe_gi.init(p_sky);
+
 	/* GI */
 
 	{
@@ -3811,6 +3813,7 @@ void GI::init(SkyRD *p_sky) {
 }
 
 void GI::free() {
+	probe_gi.free();
 	if (default_voxel_gi_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(default_voxel_gi_buffer);
 	}
@@ -4271,6 +4274,32 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	}
 
 	RD::get_singleton()->compute_list_end();
+
+	// Probe GI volumes blend over whatever SDFGI and VoxelGI wrote (or over nothing).
+	if (probe_gi.has_active_volumes()) {
+		for (uint32_t v = 0; v < p_view_count; v++) {
+			ProbeGI::ApplyTargets targets;
+			targets.depth = p_render_buffers->get_depth_texture(v);
+			targets.normal_roughness = p_normal_roughness_slices[v];
+			targets.ambient = p_render_buffers->get_texture_slice(RB_SCOPE_GI, RB_TEX_AMBIENT, v, 0);
+			targets.reflection = p_render_buffers->get_texture_slice(RB_SCOPE_GI, RB_TEX_REFLECTION, v, 0);
+			targets.scene_data_ubo = rbgi->scene_data_ubo;
+			targets.size = rbgi->using_half_size_gi ? Size2i(internal_size.x >> 1, internal_size.y >> 1) : internal_size;
+
+			ProbeGI::ApplyPushConstant apply_push = {};
+			for (int i = 0; i < 4; i++) {
+				apply_push.proj_info[i] = push_constant.proj_info[i];
+			}
+			apply_push.z_near = push_constant.z_near;
+			apply_push.z_far = push_constant.z_far;
+			apply_push.view_index = v;
+			apply_push.orthogonal = push_constant.orthogonal;
+			apply_push.half_res = rbgi->using_half_size_gi;
+			apply_push.use_full_projection_matrix = p_view_count > 1;
+			probe_gi.apply(targets, apply_push);
+		}
+	}
+
 	RD::get_singleton()->draw_command_end_label();
 }
 
