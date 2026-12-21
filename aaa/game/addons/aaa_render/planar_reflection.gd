@@ -52,6 +52,9 @@ func _enter_tree() -> void:
 	var world := get_viewport().find_world_3d()
 	if world != null and world.environment != null:
 		_camera.environment = _mirror_environment(world.environment)
+	# An empty compositor of its own: a camera's compositor wins over the world's, so the scene's compositor
+	# effects (sun shafts, auto exposure, lens grain) run once, on the main frame, not again on the reflection.
+	_camera.compositor = Compositor.new()
 	_claim()
 
 

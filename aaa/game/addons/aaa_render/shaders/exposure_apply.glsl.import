@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cedib7qr22oxt"
+path="res://.godot/imported/exposure_apply.glsl-68bc8e3661854903ce1dae7ab7377469.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/exposure_apply.glsl"
+dest_files=["res://.godot/imported/exposure_apply.glsl-68bc8e3661854903ce1dae7ab7377469.res"]
+
+[params]
+

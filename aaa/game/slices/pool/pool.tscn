@@ -154,6 +154,7 @@
 [ext_resource type="Texture2D" path="res://assets/polyhaven/je_gray_02/je_gray_02_4k.hdr" id="152_djeek"]
 [ext_resource type="Script" path="res://addons/aaa_render/sun_shafts.gd" id="153_s3n2s"]
 [ext_resource type="Script" uid="uid://4eh64wr00xni" path="res://addons/aaa_render/lens.gd" id="lens_aaa01"]
+[ext_resource type="Script" uid="uid://c2boekh3ywypm" path="res://addons/aaa_render/auto_exposure.gd" id="exposure_aaa01"]
 [ext_resource type="Shader" path="res://materials/shaders/vignette.gdshader" id="154_rsfce"]
 [ext_resource type="LightmapGIData" path="res://slices/pool/pool.lmbake" id="155_tudhy"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_breaker_box.glb" id="156_7qig1"]
@@ -169,7 +170,6 @@
 [ext_resource type="Script" path="res://addons/aaa_audio/audio_zone.gd" id="166_byf53"]
 [ext_resource type="AudioStream" path="res://audio/ambience/hull_resonance_wind_loop.ogg" id="167_65jja"]
 [ext_resource type="AudioStream" path="res://audio/ambience/ventilation_shaft_loop.ogg" id="168_ha3hd"]
-[ext_resource type="PackedScene" path="res://impostors/jacaranda_tree.tscn" id="trees_0"]
 [ext_resource type="Script" path="res://addons/aaa_dressing/decal_scatter.gd" id="decals_0"]
 [ext_resource type="Texture2D" path="res://decals/stain_1.png" id="decals_1"]
 [ext_resource type="Texture2D" path="res://decals/stain_2.png" id="decals_2"]
@@ -2831,8 +2831,18 @@ streak_threshold = 6.0
 aberration = 0.0015
 grain = 0.04
 
+[sub_resource type="CompositorEffect" id="CompositorEffect_exposure1"]
+resource_local_to_scene = false
+resource_name = ""
+enabled = true
+effect_callback_type = 4
+needs_motion_vectors = false
+needs_normal_roughness = false
+script = ExtResource("exposure_aaa01")
+key = -5.3
+
 [sub_resource type="Compositor" id="Compositor_c3eny"]
-compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_a4sfp"), SubResource("CompositorEffect_lens1")])
+compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_a4sfp"), SubResource("CompositorEffect_exposure1"), SubResource("CompositorEffect_lens1")])
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_0inyc"]
 shader = ExtResource("154_rsfce")
@@ -4815,36 +4825,6 @@ offset_right = 31.0
 offset_bottom = 11.5
 theme_override_font_sizes/font_size = 48
 text = "PAUSED"
-
-[node name="Trees" type="Node3D" parent="." unique_id=2096075198]
-
-[node name="jacaranda_1" parent="Trees" unique_id=1709391456 instance=ExtResource("trees_0")]
-transform = Transform3D(0.75, 0, 0, 0, 0.75, 0, 0, 0, 0.75, -14, 0, -34)
-gi_mode = 0
-
-[node name="jacaranda_2" parent="Trees" unique_id=1314844918 instance=ExtResource("trees_0")]
-transform = Transform3D(0.30781814, 0, 0.84572333, 0, 0.9, 0, -0.84572333, 0, 0.30781814, -4, 0, -42)
-gi_mode = 0
-
-[node name="jacaranda_3" parent="Trees" unique_id=810935283 instance=ExtResource("trees_0")]
-transform = Transform3D(-0.60621774, 0, 0.35000002, 0, 0.7, 0, -0.35000002, 0, -0.60621774, 6, 0, -31)
-gi_mode = 0
-
-[node name="jacaranda_4" parent="Trees" unique_id=1433375062 instance=ExtResource("trees_0")]
-transform = Transform3D(-0.6511378, 0, -0.54636943, 0, 0.85, 0, 0.54636943, 0, -0.6511378, 16, 0, -46)
-gi_mode = 0
-
-[node name="jacaranda_5" parent="Trees" unique_id=1431234032 instance=ExtResource("trees_0")]
-transform = Transform3D(0.27361608, 0, -0.7517541, 0, 0.8, 0, 0.7517541, 0, 0.27361608, -24, 0, -50)
-gi_mode = 0
-
-[node name="jacaranda_6" parent="Trees" unique_id=2060646155 instance=ExtResource("trees_0")]
-transform = Transform3D(0.57453334, 0, 0.48209068, 0, 0.75, 0, -0.48209068, 0, 0.57453334, 26, 0, -36)
-gi_mode = 0
-
-[node name="jacaranda_7" parent="Trees" unique_id=338220767 instance=ExtResource("trees_0")]
-transform = Transform3D(-0.95, 0, -8.305164e-08, 0, 0.95, 0, 8.305164e-08, 0, -0.95, 0, 0, -58)
-gi_mode = 0
 
 [node name="Audio" type="Node3D" parent="." unique_id=1144233929]
 
