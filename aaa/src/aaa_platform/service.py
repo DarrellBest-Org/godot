@@ -29,6 +29,7 @@ from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
 SEAM_THRESHOLD = 0.98
 STABILITY_FRAMES = 30  # half a second at 60 fps: TAA history and grain cycles play out
+GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it takes the settled frame
 
 
 def check_stability_args(frames: int, dolly: float) -> None:
@@ -456,8 +457,9 @@ class Platform:
         check_stability_args(frames, dolly)
         name = Path(view).name if view else "camera"
         folder = f"stability/{name}_{'dolly' if dolly else 'still'}"
+        settle = GHOST_SETTLE_FRAMES if dolly else 0
         taken = self.runs.request(
-            run_id, {"op": "frames", "view": view, "count": frames, "step": dolly, "path": folder}
+            run_id, {"op": "frames", "view": view, "count": frames, "step": dolly, "path": folder, "settle": settle}
         )
         paths = [Path(p) for p in taken["frames"]]
         # Luminance in float32: a third of the work of RGB SSIM, and flicker shows in brightness.
@@ -471,6 +473,26 @@ class Platform:
         worst = int(np.argmin(pairs))
         pop = max(0.0, median - pairs[worst])
         out = paths[0].parent
+        ghost: dict[str, Any] = {"ghost": None}
+        if taken.get("settled_error"):
+            ghost["ghost_error"] = taken["settled_error"]
+        if taken.get("settled"):
+            # GHOST: the last moving frame against the same pose after the history settled. 0 = no lag; the floor
+            # is two consecutive settled frames (grain and jitter alone).
+            settled, settled_next = (
+                image_compare.luminance(image_compare.load(Path(p))).astype(np.float32) for p in taken["settled"]
+            )
+            lag = float(structural_similarity(previous, settled, data_range=1.0))  # type: ignore[no-untyped-call]
+            floor = float(structural_similarity(settled, settled_next, data_range=1.0))  # type: ignore[no-untyped-call]
+            ghost_compare = image_compare.compare(paths[-1], Path(taken["settled"][0]), out / "ghost")
+            ghost = {
+                "ghost": round(1.0 - lag, 5),
+                "ghost_floor": round(1.0 - floor, 5),
+                "ghost_mean_abs_error": round(float(np.abs(previous - settled).mean()), 5),
+                "ghost_settle_frames": settle,
+                "ghost_side_by_side": ghost_compare["side_by_side"],
+                "ghost_heatmap": ghost_compare["heatmap"],
+            }
         worst_compare = image_compare.compare(paths[worst], paths[worst + 1], out / "worst_pair")
         report = {
             "ok": True,
@@ -486,6 +508,7 @@ class Platform:
             # pair does not.
             "pair_ssim_p05": round(float(np.percentile(pairs, 5)), 5),
             "pair_ssim": [round(value, 5) for value in pairs],
+            **ghost,
             "worst_side_by_side": worst_compare["side_by_side"],
             "worst_heatmap": worst_compare["heatmap"],
             "folder": str(out),
