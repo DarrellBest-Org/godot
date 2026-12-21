@@ -262,7 +262,10 @@ shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to 
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
 `AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
 `godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
-Fragments are visual only (no collision) and take light from the bake's probes, not the lightmap.
+Fragments take light from the bake's probes, not the lightmap. Collision: a pile at least `collision_min_height`
+(default 0.1 m) tall gets a `Collision` static body: a 10-ring, 32-segment triangle surface following the pile's
+height, plus a convex hull (the fragment's own mesh) per large fragment lying loose outside it. Medium and small
+pieces have none; thin litter stays walk-through. The state adds `collision_triangles` and `collision_hulls`.
 
 ## Decals
 

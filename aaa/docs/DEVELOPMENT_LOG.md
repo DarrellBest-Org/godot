@@ -578,3 +578,18 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   | view_6_materials | 0.18 | -0.04 | +0.82 (framing 2 px off) |
   | view_7_backlit | 0.35 | -0.13 | +0.85 |
 
+## 2026-12-21: rubble collision (`claude/rubble-collision`)
+
+- Before (verified): the rubble heaps were drawn only. A player dropped on the pool's deck heap (0.7 m tall) ended at
+  y 0.001, on the deck inside the pile.
+- `addons/aaa_rubble/rubble_field.gd`: a pile at least `collision_min_height` (0.1 m) tall gets one static body:
+  its surface as a triangle mesh from `height_at` (10 rings x 32 segments, 608 triangles), and a convex hull of the
+  fragment's own transformed mesh for each large fragment lying loose on the floor. The pool's heaps have no large
+  class (`size_max` 0.18 < `large_size` 0.25), so they get the surface only; the 1 cm litter layers get nothing.
+- Same seed, same pile: the fingerprint of the 1M-fragment check pile is unchanged (3171390040); generating it went
+  1.10 -> 1.16 s, with 2509 hulls.
+- Tests (each failed on the old code): the player stands at 0.665 m on the deck heap; the pool's piles report a
+  surface and the litter none; the 1M check pile reports 608 triangles and one hull per loose large piece.
+- Not done: large pieces sitting on the pile's surface get no hull of their own (the surface carries the player);
+  merged meshes to bake large pieces into the lightmap.
+

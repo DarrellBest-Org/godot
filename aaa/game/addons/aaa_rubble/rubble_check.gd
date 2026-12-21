@@ -19,7 +19,10 @@ func _initialize() -> void:
 	var casters := 0
 	var non_large_casters := 0
 	var unbounded_small := 0
-	for cell: MultiMeshInstance3D in field.get_children():
+	for child in field.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null:  # the collision body
+			continue
 		var large := String(cell.name).begins_with("large")
 		if cell.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 			casters += 1
@@ -29,6 +32,8 @@ func _initialize() -> void:
 	stats["shadow_casting_cells"] = casters
 	stats["non_large_shadow_casting_cells"] = non_large_casters
 	stats["unbounded_small_cells"] = unbounded_small
+	var body := field.get_node_or_null(^"Collision") as StaticBody3D
+	stats["collision_shapes"] = body.get_child_count() if body != null else 0
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
 	quit(0)
