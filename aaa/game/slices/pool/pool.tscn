@@ -2770,7 +2770,7 @@ sky_material = SubResource("PanoramaSkyMaterial_m7sef")
 [sub_resource type="Environment" id="Environment_4xw6x"]
 background_mode = 2
 sky = SubResource("Sky_86gg0")
-sky_rotation = Vector3(0, 6.4202984, 0)
+sky_rotation = Vector3(0, 0.1371131, 0)
 ambient_light_source = 3
 reflected_light_source = 2
 tonemap_mode = 4

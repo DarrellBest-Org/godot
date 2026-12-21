@@ -1,5 +1,13 @@
 # Development log
 
+## 2026-12-21: AAA feature ratings, catalog and board
+- Rated 52 AAA features 0-100 against the 4.7.2 source on `aaa/4.7`, master, all fork PRs and CONA `main`:
+  overall 40 (rendering 39, post 52, geometry and systems 32, tools 47). Judgment, not benchmarks; the only
+  real-GPU numbers are walkingcorpses' RTX 3080 pool runs. `aaa/4.7` has no engine patch yet (verified: its log
+  ends at upstream's `4.7.2-stable` bump).
+- Put the full catalog in `AGENTS.md` and added `BOARD.md` with every open PR as a row and the claim-on-master
+  workflow (DECISIONS 2026-12-21).
+
 ## 2026-12-19 (second session)
 Picked up milestone 1 from the first session (stopped for a model switch). Cloud container, 4 CPUs, no GPU,
 llvmpipe Vulkan under xvfb.
@@ -355,7 +363,7 @@ Branch `claude/bake-import-race`. **Verified** unless marked.
   loading the old one: pool.exr's imported copy had 12 slices for 2) when one was. The cloud's 21-minute LOW bake
   always finished after the reimports, which is why it never showed.
 - Fix in `addons/aaa_bake`: before baking, wait until the editor has neither scanned nor imported for 30 frames
-  (at most 600 s); after saving, reimport the lightmap files, wait again, and fail unless each imported copy's
+  (at most 3600 s, `IDLE_TIMEOUT_SECONDS`); after saving, reimport the lightmap files, wait again, and fail unless each imported copy's
   source md5 is the md5 of the file on disk.
 - New `tests/test_bake.py`: a tiny project of its own (the bake plugin, 30 fresh 2048 px textures, a lit scene)
   bakes once, makes the textures new again, moves the sun, bakes again, and checks the game would load the second
@@ -670,3 +678,40 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
 - Fresh-clone QA (commit before the review fixes): 187 passed, 2 failed, 5 skipped. The clay-variant failure was
   review finding 2 (fixed, passes). `test_a_route_walks_the_same_at_4k_in_a_smaller_window` failed once in the
   full run and passed on rerun in the same clone (31.52 s both): a timing flake under load, owed a look.
+## 2026-12-21: review on PR 10: lightmap in Git LFS, before/after of the MEDIUM bake
+
+- `aaa/.gitattributes` puts `game/slices/pool/pool.exr` and `pool.lmbake` in Git LFS (Angel's condition for the
+  ~12 MB per rebake). SETUP lists git-lfs. Earlier commits on the stacked branches still hold their full copies;
+  only bakes from here on are LFS objects.
+- `docs/images/pool-medium-bake.jpg`: views 2, 3 and 5, master's LOW preview bake against this MEDIUM bake, same
+  scene (each with its own `.import`: LOW has 12 atlas slices, MEDIUM 2; mixing them draws blocky garbage).
+  Mean level LOW to MEDIUM: view 2 78.2 to 74.9, view 3 94.8 to 94.4, view 5 103.2 to 102.1; mean absolute pixel
+  change 5.7, 3.2 and 4.7 (whole-frame numbers; detail differences not measured).
+
+## 2026-12-21: review on PR 20: clay before/after next to Cycles
+
+- `docs/images/clay-clear-glass.jpg`: `aaa reference` re-run on the parent branch (glass drawn) and this one (glass
+  clear), with the Cycles frame, RTX 3080, MEDIUM clay bake. view_3: mean 0.333 to 0.277 stops, worst +1.14 to
+  +0.68 (the windows). view_7: mean 0.295 to 0.432, worst +0.73 to -2.17: with the glass clear the outside shows,
+  and it is darker than Cycles' because this branch's sky still faces the wrong way (fixed in PR 21). Same numbers
+  as the first measurement above.
+
+## 2026-12-21: review on PR 23: walking over the deck heap, before and after
+
+- `docs/images/rubble-collision-walk.jpg`: the player walks along the deck over the heap (spot 3.6, 0.1, -4.7,
+  facing +x; `move_forward` 0.4 s per step; RTX 3080, MEDIUM preset), player camera each step. Before (parent
+  branch): height 0.00 m all the way (walks through the pile), footsteps tile x8. After: 0.00, 0.09, 0.53, 0.69,
+  0.25, 0.00 m; footsteps tile, tile, rubble x4, tile, tile.
+- Same image: the heap's collision surface (its one ConcavePolygonShape3D's debug mesh, cyan, drawn through
+  geometry) from a scratch render script. The deck heap has no loose large pieces, so no hulls show there.
+
+## 2026-12-21: review on PR 25: a mouse-turn test instead of route times; before/after of the 4K capture
+
+- The route-time test (`test_a_route_walks_the_same_at_4k_in_a_smaller_window`, under 0.05 s apart) failed once in a
+  full fresh-clone run and passed on rerun: the route runner turns once per rendered frame, so its time depends on
+  the frame rate too. Replaced by `test_the_mouse_turns_the_same_at_4k_in_a_smaller_window`: one mouse move of
+  200 screen pixels through the new `device` control `mouse_motion` (CLI, MCP `run_device_input`). 25.21 degrees
+  at 720p and at 4K now; 25.21 and 38.32 (1.52x) with the old look code that read `relative` (fails). 15 s instead
+  of 80 s.
+- `docs/images/pool-4k-before-after.jpg`: view_2 asked at 3840x2160 on the owner's 2560x1440 screen. Parent branch:
+  3840x1421 (a wider, cropped frame); this branch: 3840x2160, the framing the 720p baselines have.

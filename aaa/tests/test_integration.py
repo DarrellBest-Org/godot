@@ -6,6 +6,7 @@ import filecmp
 import itertools
 import json
 import time
+import math
 from pathlib import Path
 from typing import Any
 
@@ -144,18 +145,25 @@ def test_a_4k_run_renders_and_captures_4k_on_any_screen(settings: Settings) -> N
 
 @pytest.mark.godot
 @pytest.mark.render
-def test_a_route_walks_the_same_at_4k_in_a_smaller_window(settings: Settings) -> None:
-    # A render scaled into a smaller window scales mouse `relative` (4K in a 1421 px window: 1.52x), so the route's
-    # turns overshot and took another walk: 31.35 s at 4K vs 31.52 s at 720p (2026-12-21). Look reads screen_relative.
-    def route_seconds(resolution: tuple[int, int]) -> float:
-        report = Platform(settings).playtest(shots=False, route="", resolution=resolution)
-        step = next(step for step in report["steps"] if step["step"] == "route")
-        assert step["ok"], step.get("reason")
-        return float(step["seconds"])
+def test_the_mouse_turns_the_same_at_4k_in_a_smaller_window(settings: Settings) -> None:
+    # A render scaled into a smaller window scales mouse `relative` (4K in a 1421 px window: 1.52x), so the same mouse
+    # move turned the player 1.52x further at 4K (2026-12-21). Look reads screen_relative. This replaced a route-time
+    # comparison, which also depends on the frame rate (it flaked once under load, review on PR 25).
+    def turn(resolution: tuple[int, int]) -> float:
+        platform = Platform(settings)
+        run_id = platform.runs.start(resolution=resolution)["run_id"]
+        try:
+            before = platform.runs.request(run_id, {"op": "look", "yaw_degrees": 0, "pitch_degrees": 0})
+            platform.runs.request(run_id, {"op": "device", "device": "mouse_motion", "x": -200, "y": 0})
+            after = platform.runs.request(run_id, {"op": "state"})
+        finally:
+            platform.runs.stop(run_id)
+        return math.remainder(float(after["player"]["yaw_degrees"]) - float(before["player"]["yaw_degrees"]), 360.0)
 
-    small, large = route_seconds((1280, 720)), route_seconds((3840, 2160))
-    print("route seconds 720p, 4K:", small, large)
-    assert abs(small - large) < 0.05
+    small, large = turn((1280, 720)), turn((3840, 2160))
+    print("degrees turned 720p, 4K:", small, large)
+    assert abs(small) > 1.0
+    assert abs(small - large) < 0.01
 
 
 @pytest.mark.godot
