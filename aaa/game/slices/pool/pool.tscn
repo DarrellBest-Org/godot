@@ -2843,7 +2843,7 @@ effect_callback_type = 4
 needs_motion_vectors = false
 needs_normal_roughness = false
 script = ExtResource("exposure_aaa01")
-key = -5.3
+key = -5.55
 
 [sub_resource type="Compositor" id="Compositor_c3eny"]
 compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_a4sfp"), SubResource("CompositorEffect_exposure1"), SubResource("CompositorEffect_lens1")])

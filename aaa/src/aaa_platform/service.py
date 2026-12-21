@@ -5,9 +5,12 @@ and raises AaaError on failure.
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from aaa_platform import assets, decals, impostors, posefit
 from aaa_platform import compare as image_compare
@@ -25,6 +28,16 @@ from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
 SEAM_THRESHOLD = 0.98
+STABILITY_FRAMES = 30  # half a second at 60 fps: TAA history and grain cycles play out
+
+
+def check_stability_args(frames: int, dolly: float) -> None:
+    """Refuses stability arguments before a run is started for them. Three frames at least: POP compares a pair
+    with the median of the others."""
+    if not 3 <= frames <= 600:
+        raise AaaError("bad_frames", "frames must be 3 to 600.")
+    if not 0.0 <= dolly <= 1.0:
+        raise AaaError("bad_dolly", "dolly is metres a frame: 0 (still) to 1.")
 
 
 class Platform:
@@ -428,6 +441,57 @@ class Platform:
             "threshold": threshold,
             "crossings": results,
         }
+
+    def stability(
+        self, run_id: str, view: str = "", *, frames: int = STABILITY_FRAMES, dolly: float = 0.0
+    ) -> dict[str, Any]:
+        """Temporal stability of a view in a rendered live run: ``frames`` consecutive frames, the camera still
+        (``dolly`` 0) or moving ``dolly`` metres a frame along its view direction. TSTAB is the mean SSIM of each
+        frame against the next (1 = nothing flickers; shimmer, TAA jitter, grain and noisy GI lower it). POP is the
+        largest drop of one pair below the median pair (a slow dolly changes every pair a little; a pop, such as a
+        LOD swap, a light or probe switch or a streaming hitch, changes one pair a lot). Frames, the per-pair
+        SSIM and the worst pair's side by side are kept in the run's artifacts."""
+        from skimage.metrics import structural_similarity
+
+        check_stability_args(frames, dolly)
+        name = Path(view).name if view else "camera"
+        folder = f"stability/{name}_{'dolly' if dolly else 'still'}"
+        taken = self.runs.request(
+            run_id, {"op": "frames", "view": view, "count": frames, "step": dolly, "path": folder}
+        )
+        paths = [Path(p) for p in taken["frames"]]
+        # Luminance in float32: a third of the work of RGB SSIM, and flicker shows in brightness.
+        previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+        pairs: list[float] = []
+        for path in paths[1:]:
+            current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
+            pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+            previous = current
+        median = float(np.median(pairs))
+        worst = int(np.argmin(pairs))
+        pop = max(0.0, median - pairs[worst])
+        out = paths[0].parent
+        worst_compare = image_compare.compare(paths[worst], paths[worst + 1], out / "worst_pair")
+        report = {
+            "ok": True,
+            "view": view,
+            "frames": frames,
+            "dolly_m_per_frame": dolly,
+            "tstab": round(float(np.mean(pairs)), 5),
+            "pop": round(pop, 5),
+            "median_pair_ssim": round(median, 5),
+            "worst_pair": [worst, worst + 1],
+            "worst_pair_ssim": round(pairs[worst], 5),
+            # A hitch every other frame pulls the median down with it and hides from POP; the 5th percentile
+            # pair does not.
+            "pair_ssim_p05": round(float(np.percentile(pairs, 5)), 5),
+            "pair_ssim": [round(value, 5) for value in pairs],
+            "worst_side_by_side": worst_compare["side_by_side"],
+            "worst_heatmap": worst_compare["heatmap"],
+            "folder": str(out),
+        }
+        (out / "stability.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
 
     # --- helpers --------------------------------------------------------------------------------------------
 
