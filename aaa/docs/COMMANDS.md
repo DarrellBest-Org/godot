@@ -25,6 +25,7 @@ review), 2 usage error or missing tool.
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
+| `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
@@ -70,6 +71,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `make_leaf_texture`, `make_stain_texture`, `make_crack_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
@@ -280,6 +282,94 @@ Fragments take light from the bake's probes, not the lightmap. Collision: a pile
 height, plus a convex hull (the fragment's own mesh) per large fragment lying loose outside it. Medium and small
 pieces have none; thin litter stays walk-through. The body's footstep surface is `surface` (default `rubble`), and it
 is left out of the Blender reference export. The state adds `collision_triangles` and `collision_hulls`.
+
+## Impostors
+
+`aaa impostor res://assets/polyhaven/shrub_04/shrub_04_1k.gltf` (MCP `bake_impostor`) turns a model into an
+octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' method, 2018). The platform's
+`impostor_bake.gd` renders the model from `--frames` x `--frames` directions over the upper hemisphere
+(hemi-octahedral layout), orthographic, into three passes: albedo with alpha (the renderer's unshaded draw),
+normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
+bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
+`<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
+and `addons/aaa_render/shaders/impostor.gdshader`, the model's bounds as its cull box. Default prefix
+`res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
+
+The shader blends the four frames around the view direction. It reads each frame where that frame's view ray
+meets the stored depth, in three steps, so parallax between frames lines up. It scales alpha with the mip level
+(`mip_coverage`) so thin parts keep their coverage far off. It lights with the baked normals, and casts and
+receives shadows (in the shadow pass the light is the camera). An orthographic camera, such as a directional
+light's shadow cascade, is followed along its axis, not toward its position. Swap a model for it beyond a distance with
+`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: no self-shadowing inside
+the model; the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
+MeshInstance3D parts only (no MultiMesh, no skinning). It reads the alpha cut-out of standard materials: a
+A ShaderMaterial (wind foliage) is read through its shader parameters, by their usual names (albedo: `albedo_texture`, `texture_albedo`, `albedo_tex`, `albedo`, `base_color_texture`, `main_texture`; normal: `normal_texture`, `texture_normal`, `normal_tex`, `normal_map`, `normalmap`; colour: `albedo_color`, `albedo`, `base_color`, `color`, `tint`; cut-off: `alpha_scissor_threshold`, `alpha_scissor`, `alpha_cutoff`, `cutoff`, `alpha_threshold`, else 0.5 when there is an albedo texture); a parameter that is not there is skipped, and a shader with no albedo texture bakes as one colour (the bake warns, and `shader_surfaces` in its report counts them). Non-uniform scale on a copy bends
+its normals. Triplanar materials bake normals and depth from plain UVs (the baker warns). A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
+
+Check (`addons/aaa_render/impostor_check.gd`): `model` saves a test model, `compare` draws model and impostor
+from nine far views between frames (silhouette IoU and colour difference): one near the top (85 degrees) and two
+through an orthographic camera 20 radii off-centre. `bench` times a field of copies.
+Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
+- Test model: IoU 0.95-0.98, colour 0.010-0.037. Without the depth step, IoU 0.87-0.97. With a frame upside
+  down, IoU 0.39-0.50. The off-centre orthographic views scored 0.51-0.60 before the fix above, and 0.97 after.
+- Poly Haven shrub_04: IoU 0.72-0.80, against 0.40-0.62 without the depth step.
+- 400 shrubs with sun shadows at 1280x720: meshes 2.34 ms GPU and 12.5 M triangles, impostors 0.21 ms and 2,046
+  triangles.
+
+Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
+(through xvfb-run where `AAA_DISPLAY=xvfb`, off the desktop with `AAA_OFFSCREEN=1`).
+
+## Lens (`AaaLens`)
+
+`AaaLens` (`addons/aaa_render/lens.gd`) is a CompositorEffect for the lens character stock Godot does not draw:
+anamorphic streaks (`streak_intensity`, `streak_threshold` in linear luminance, `streak_cap`: the most one pixel
+throws, so a sun glint cannot streak the whole frame, `streak_length`: the reach of each blur pass's weights in frame widths,
+`streak_tint`), lateral chromatic aberration (`aberration`: the red image that much bigger at the frame's edge, the
+blue that much smaller) and film grain (`grain`, the noise's spread in stops; `grain_size`, `grain_animated`,
+`seed`). It runs before tonemapping, on the HDR frame, after AaaSunShafts when both are on one Compositor. Each
+effect is off at 0; with all three at 0 the frame is untouched, bit for bit. `aaa reference` clay frames drop the
+compositor, so the lens never enters a lighting gap.
+
+Passes: bright (half resolution, above the threshold) -> three horizontal blurs (strides 1, 8, 64, 8 taps a side,
+exponential weights) -> copy (only with aberration) -> composite. The pool uses streak 0.3 above 6.0, aberration
+0.0015 and grain 0.04 (`build_pool.gd`, `pool.tscn`).
+
+Check (`addons/aaa_render/lens_check.gd`, `tests/test_lens.py`): an orthographic test scene (grey background, a 40x
+lamp, a white bar near the edge) drawn once per setting. Measured on an RTX 3080 (2026-12-20; picture
+`docs/images/lens.jpg`): streak +15/18/25 (R/G/B of 255, cap 4; +69/83/108 before the cap) 60 px along the lamp's row and 0 40 px above and below;
+a lamp 100x brighter streaks no more than the capped 40x one;
+red-blue edge shift 2.07 px at 102 px from the centre with aberration 0.01 (2.04 expected); grain 0.040 stops
+(0.041 expected); everything at 0 identical to no effect. Cost in the pool, route, quality high, 1920x1080: GPU
+median 5.39/5.30 ms without, 5.54/5.44 ms with (two runs each, about +0.15 ms), texture memory +35 MB measured
+(the three buffers account for 25 MB; the other 10 MB is not traced). Forward+ only so far (Mobile untested); both
+eyes share one grain pattern in stereo.
+
+## Auto exposure (`AaaAutoExposure`)
+
+`AaaAutoExposure` (`addons/aaa_render/auto_exposure.gd`) is a CompositorEffect that brightens a dark room and darkens
+a view into the light, within `max_brighten`/`max_darken` stops of the authored `tonemap_exposure`. It meters a
+64-bin histogram of log2 luminance on a 64 x 64 grid, weighted to the centre (`centre_weight`), leaving out the
+darkest `ignore_dark` and brightest `ignore_bright` (windows, lamps, sky); scales the HDR frame by
+2^(`key` - metered) stops; eases at `speed` per second; and snaps on the first frame and when the camera jumps
+(`snap_distance` m or `snap_angle` degrees in one frame), so teleported shots repeat. Nothing is read back. Put it
+before AaaLens on the Compositor. Why not Godot's own auto exposure: it meters the linear mean of max(R, G, B) over
+the whole frame (`luminance_reduce.glsl`), so a window sets the exposure, and it never snaps.
+
+Calibrating `key`: meter the views the scene's exposure was tuned for and take their mean (the pool: hall views
+-5.73 to -4.80, mean -5.3; entrance corridor -8.1; view into the sun -4.1).
+
+Check (`addons/aaa_render/exposure_check.gd`, `tests/test_exposure.py`): a wall of known linear brightness through
+an orthographic camera, stage by stage. Measured on an RTX 3080 (2026-12-20), stops applied: at the key 0.009; with a
+window 50x the wall on 12 % of the frame 0.009 (Godot's own: -2.48); two stops under 1.502 (clamp 1.5); one frame
+after a change without moving 1.482 (easing, speed 3 then; the test now uses 1), 2 s later 0.009; a jump with a change 1.502 (snapped).
+In the pool (`docs/images/auto-exposure.jpg`, before left): view medians 3.7-110.7 of 255 become 25.3-72.3 (the
+entrance corridor from near black to readable, the view into the sun from 110.7 to 63.3); two runs' shots differ by
+0.00-0.03 of 255 on average (the grain). GPU cost: below the route's run-to-run noise (medians 5.22-6.21 ms with and
+without at 1920x1080).
+
+AaaPlanarReflection gives its mirror camera an empty compositor (a camera's compositor wins over the world's,
+`RendererSceneCull::_render_get_compositor`): before, the world's effects also ran on the reflection, so sun shafts
+and grain were applied twice in puddles, and auto exposure would have metered the mirror as a second view.
 
 ## Decals
 

@@ -63,3 +63,59 @@ def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp
         # shadow wedges where the camera's quad and the shadow quad cross); lit at the frames' surface it passes.
         assert view["iou"] >= 0.92, view
         assert view["colour_difference"] <= 0.06, view
+
+
+def test_the_pool_trees_are_impostors_outside_the_hall_and_the_lightmap() -> None:
+    """pool.tscn is edited by hand (a rebuild churns hundreds of lines), so check it against build_pool.gd: every
+    tree is an instance of the baked impostor, kept out of the lightmap bake (gi_mode 0), and stands north of the
+    hall (the sun is south, so no tree shadow falls inside), 25 m or more from its north wall."""
+    import math
+    import re
+
+    game = Path(__file__).resolve().parents[1] / "game"
+    builder = (game / "slices/pool/build_pool.gd").read_text(encoding="utf-8")
+    listed = re.search(r"const TREES := \[(.*?)\n\]", builder, re.S)
+    assert listed, "build_pool.gd has no TREES list"
+    wanted = [tuple(float(v) for v in row.split(",")) for row in re.findall(r"\[([-\d., ]+)\]", listed.group(1))]
+    scene = (game / "slices/pool/pool.tscn").read_text(encoding="utf-8")
+    resource = re.search(r'path="res://impostors/jacaranda_tree.tscn" id="([^"]+)"', scene)
+    assert resource, "pool.tscn does not use the jacaranda impostor"
+    nodes = re.findall(
+        r'\[node name="jacaranda_\d+" parent="Trees"[^\n]*instance=ExtResource\("([^"]+)"\)\]\n'
+        r"transform = Transform3D\(([^)]*)\)\ngi_mode = 0\n",
+        scene,
+    )
+    assert len(nodes) == len(wanted) == 7
+    for (resource_id, numbers), (x, z, yaw, scale) in zip(nodes, wanted, strict=True):
+        assert resource_id == resource.group(1)
+        m = [float(v) for v in numbers.split(",")]
+        assert math.isclose(m[4], scale, abs_tol=1e-4) and math.isclose(m[9], x) and math.isclose(m[11], z)
+        assert math.isclose(math.degrees(math.atan2(m[2], m[0])) % 360.0, yaw, abs_tol=1e-3)
+        assert z <= -6.0 - 25.0, "north of the hall and 25 m or more from its north wall (z = -6)"
+        assert math.isclose(m[0] ** 2 + m[2] ** 2, scale**2, rel_tol=1e-4), "uniform scale"
+    assert (game / "impostors/jacaranda_tree_albedo.png").is_file()
+    assert (game / "impostors/jacaranda_tree_normal.png").is_file()
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_shadermaterial_card_bakes_its_colour_and_cut_out(settings: Settings) -> None:
+    """A model whose card is drawn by a ShaderMaterial (wind foliage) has no BaseMaterial3D fields to read. The baker
+    takes the albedo and normal textures and the cut-off from the shader's parameters (usual names), so the normal
+    and depth passes keep the card's cut-out. This model's colour and cut-out also survive the old plain draw; the
+    test pins the new path (`shader_surfaces`) and that the result stays red and cut out."""
+    from PIL import Image
+
+    platform = Platform(settings)
+    folder = settings.inside_project(FOLDER)
+    try:
+        platform.build("res://addons/aaa_render/impostor_check.gd", ["shader-model", f"{FOLDER}/card.tscn"])
+        baked = platform.impostor(f"{FOLDER}/card.tscn", f"{FOLDER}/card_impostor", frames=4, frame_size=64)
+        albedo = np.asarray(Image.open(folder / "card_impostor_albedo.png").convert("RGBA")).astype(float)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    assert baked["shader_surfaces"] == 1
+    covered = albedo[..., 3] > 127
+    assert covered.any() and not covered.all(), "the clear corners of the card are cut out"
+    r, g, b = (albedo[..., i][covered].mean() for i in range(3))
+    assert r > 180 and g < 70 and b < 70, f"the disc is red, not white: {(r, g, b)}"
