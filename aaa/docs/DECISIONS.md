@@ -117,3 +117,12 @@ exposes the hook, but these items need renderer internals).
 
 Status (2026-12-21): the branch is cut: `aaa/4.7` is at `ed1daf0bf0`, upstream `4.7.2-stable`. The workflow
 builds it (`engine-ref: aaa/4.7`).
+
+## 2026-12-21: claims are pushed straight to master; one board, one catalog
+
+Owner: "you claim a feature, push it to master, then start working on the feature, do a pr, and submit visual
+evidence." A claim only counts once every agent can see it, and a claim inside a PR is invisible until merge, so a
+claim is one commit to `BOARD.md` pushed directly to `master` before any code. Everything else still goes through a
+PR. `BOARD.md` holds work in flight; the "AAA feature catalog" in `AGENTS.md` holds every feature with its 0-100
+rating and what 100 means; `BACKLOG.md` keeps the smaller items. Alternatives: GitHub issues (disabled on the fork),
+claims in `BACKLOG.md` (mixes the ranked list with who holds what), draft PRs as claims (no row before code exists).
