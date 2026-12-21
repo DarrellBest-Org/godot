@@ -104,11 +104,12 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `status` | | run metadata, hardware, ops, presets |
 | `state` | | merged state of `aaa_state` nodes, paused, errors, frame |
 | `views` | | names of the fixed views |
-| `capture` | `view` (empty: player camera), `path` (under artifacts) | shot metadata incl. camera |
+| `capture` | `view` (empty: player camera), `path` (under artifacts) | shot metadata incl. camera and `exposure`: each AaaAutoExposure's readout of the saved frame (see `exposure`) |
 | `input` | `action`, `seconds` (max 10), `strength` | held, then released |
 | `device` | a control (see "Device input"), `seconds` | sent through the bindings; returns the `actions` it hit |
 | `bindings` | | every gameplay action's controls, `no_keyboard_or_mouse`, `no_controller` |
-| `lighting` | `mode`: `sky_only` or `baked` | the A/B of what the bake adds: `sky_only` takes every LightmapGI's data away (real-time lights and sky remain), `baked` puts it back; CameraAttributes auto exposure (world and every camera) is held off in both, and once-updating reflection probes are re-rendered. `sky_only` means real-time lights plus sky ambient, no bounce. `reset` restores all. Returns `lightmaps`, `auto_exposure_held`, `probes_refreshed`, `tonemap_exposure` |
+| `lighting` | `mode`: `sky_only` or `baked` | the A/B of what the bake adds: `sky_only` takes every LightmapGI's data away (real-time lights and sky remain), `baked` puts it back; CameraAttributes auto exposure (world and every camera) is held off in both and every AaaAutoExposure is held at the exposure it has when the first `lighting` call comes (call `baked` first, then capture both), and once-updating reflection probes are re-rendered. `sky_only` means real-time lights plus sky ambient, no bounce. `reset` restores all. Returns `lightmaps`, `auto_exposure_held` (CameraAttributes switched off plus AaaAutoExposure effects held), `probes_refreshed`, `tonemap_exposure` |
+| `exposure` | `hold` (optional bool: freeze or release every AaaAutoExposure first) | `effects`: one readout per AaaAutoExposure, read on a frame drawn after the request: `exposure_stops` (applied now), `target_stops` (where it eases to), `metered_log2` (log2 luminance of scene light the meter saw, before `tonemap_exposure`), `key`, `hold`, `serial`, `served` (false: the effect drew no frame in time, the values are old or empty). Headless runs: `no_renderer`. The hold set by `lighting` stays until `exposure` with `hold: false` or `reset`. A view's `metered_log2` is what its `key` should be for the effect to leave it alone |
 | `look` | `yaw_degrees`, `pitch_degrees` | state |
 | `place` | `position` [x,y,z], `yaw_degrees` | state |
 | `route` | `name` | route result |

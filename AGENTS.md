@@ -223,7 +223,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 **Build order (highest impact first):**
 
 1. Proof on Thor's GPU, plus the missing metric tools: per-pass timings, FLIP, TSTAB, GHOST, POP (T5, T2).
-2. The open stack (PRs 8 to 28) is merged (2026-12-21); still owed from it: retune the auto-exposure `key` for the new sky, and the auto-exposure hold test.
+2. The open stack (PRs 8 to 28) is merged (2026-12-21); the auto-exposure `key` retune for the new sky and the hold test are PR 36.
 3. R3 and R4: dynamic GI.
 4. T8: the first engine patches.
 5. R1: GPU-driven rendering and mesh shaders, then R23 (work graphs) and G3 (virtual geometry).
@@ -272,7 +272,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 50 | Engine C++ |
 | P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 60 | Add-on |
-| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 53 | Add-on |
+| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 58 | Add-on |
 | P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 50 | Add-on first |
 | P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 25 | Add-on |
 | P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 43 | Add-on |
