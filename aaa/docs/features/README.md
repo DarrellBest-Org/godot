@@ -170,7 +170,7 @@ is part of the first feature that needs it.
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 50 | Add-on and import settings |
-| G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 44 | Add-on |
+| G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 47 | Add-on |
 | G3 | [Virtual geometry](G3-virtual-geometry.md) | 0 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 0 | Engine C++ |

@@ -31,6 +31,20 @@ SEAM_THRESHOLD = 0.98
 STABILITY_FRAMES = 30  # half a second at 60 fps: TAA history and grain cycles play out
 
 
+def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
+    """Luminance SSIM of each frame against the next (float32: a third of the work of RGB SSIM, and flicker shows
+    in brightness), and the last frame's luminance."""
+    from skimage.metrics import structural_similarity
+
+    previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+    pairs: list[float] = []
+    for path in paths[1:]:
+        current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
+        pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+        previous = current
+    return pairs, previous
+
+
 def check_stability_args(frames: int, dolly: float) -> None:
     """Refuses stability arguments before a run is started for them. Three frames at least: POP compares a pair
     with the median of the others."""
@@ -220,6 +234,55 @@ class Platform:
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
+
+    def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
+        """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
+        the camera dollying through it (impostor_check.gd swap); POP is the worst frame pair's SSIM drop below the
+        median pair, as in ``stability``; ``swap_window`` is the frames where Godot swaps or crossfades. ``fade``
+        "off" swaps in one frame, "self" crossfades (dithered) over the visibility margin."""
+        if fade not in ("off", "self"):
+            raise AaaError("bad_request", "fade must be off or self.")
+        folder = (
+            self._path(out, write=True)
+            if out
+            else self.settings.artifacts / "impostor_swap" / f"{Path(model).stem}_{fade}"
+        )
+        lines = self.build(
+            "res://addons/aaa_render/impostor_check.gd", ["swap", model, impostor, str(folder), fade], rendered=True
+        )["lines"]
+        marker = "BUILD IMPOSTORSWAP "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("swap_failed", "impostor_check.gd printed no result.", tail=lines[-20:])
+        run = json.loads(found[len(marker) :])
+        paths = [Path(p) for p in run["frames"]]
+        pairs, _ = pair_ssim(paths)
+        median = float(np.median(pairs))
+        worst = int(np.argmin(pairs))
+        # Godot swaps a hard (fade off) range at distance + margin moving out (the margin is hysteresis), and
+        # crossfades over distance - margin .. distance + margin: the frames that window covers.
+        reach = run["camera_distance"]
+        window = [
+            next((i for i, d in enumerate(reach) if d >= run["swap_distance"] + edge * run["margin"]), None)
+            for edge in ((1, 1) if fade == "off" else (-1, 1))
+        ]
+        worst_compare = image_compare.compare(paths[worst], paths[worst + 1], folder / "worst_pair")
+        report = {
+            "ok": True,
+            "fade": fade,
+            "pop": round(max(0.0, median - pairs[worst]), 5),
+            "median_pair_ssim": round(median, 5),
+            "worst_pair": [worst, worst + 1],
+            "worst_pair_ssim": round(pairs[worst], 5),
+            "swap_window": window,
+            "swap_distance": round(run["swap_distance"], 3),
+            "margin": round(run["margin"], 3),
+            "pair_ssim": [round(value, 5) for value in pairs],
+            "worst_side_by_side": worst_compare["side_by_side"],
+            "folder": str(folder),
+        }
+        (folder / "swap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
 
     def stained_glass(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 1024)
@@ -451,8 +514,6 @@ class Platform:
         largest drop of one pair below the median pair (a slow dolly changes every pair a little; a pop, such as a
         LOD swap, a light or probe switch or a streaming hitch, changes one pair a lot). Frames, the per-pair
         SSIM and the worst pair's side by side are kept in the run's artifacts."""
-        from skimage.metrics import structural_similarity
-
         check_stability_args(frames, dolly)
         name = Path(view).name if view else "camera"
         folder = f"stability/{name}_{'dolly' if dolly else 'still'}"
@@ -460,13 +521,7 @@ class Platform:
             run_id, {"op": "frames", "view": view, "count": frames, "step": dolly, "path": folder}
         )
         paths = [Path(p) for p in taken["frames"]]
-        # Luminance in float32: a third of the work of RGB SSIM, and flicker shows in brightness.
-        previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
-        pairs: list[float] = []
-        for path in paths[1:]:
-            current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
-            pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
-            previous = current
+        pairs, _ = pair_ssim(paths)
         median = float(np.median(pairs))
         worst = int(np.argmin(pairs))
         pop = max(0.0, median - pairs[worst])

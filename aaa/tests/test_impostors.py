@@ -119,3 +119,35 @@ def test_a_shadermaterial_card_bakes_its_colour_and_cut_out(settings: Settings) 
     assert covered.any() and not covered.all(), "the clear corners of the card are cut out"
     r, g, b = (albedo[..., i][covered].mean() for i in range(3))
     assert r > 180 and g < 70 and b < 70, f"the disc is red, not white: {(r, g, b)}"
+
+
+def test_the_swap_to_the_impostor_pops_where_godot_swaps_and_stays_under_the_budget(settings: Settings) -> None:
+    # The test model hands over to its impostor at 12 radii (visibility ranges, 10 % margin) while the camera
+    # dollies from 0.8 to 1.2 times that, the model filling most of the frame (the worst case).
+    platform = Platform(settings)
+    folder = settings.inside_project(FOLDER)
+    try:
+        platform.build("res://addons/aaa_render/impostor_check.gd", ["model", f"{FOLDER}/model.tscn"])
+        platform.impostor(f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor", frames=12, frame_size=128)
+        platform.import_assets()
+        hard, faded = (
+            platform.impostor_swap(f"{FOLDER}/model.tscn", f"{FOLDER}/model_impostor.tscn", fade)
+            for fade in ("off", "self")
+        )
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    print(
+        "POP hard",
+        hard["pop"],
+        hard["worst_pair"],
+        hard["swap_window"],
+        "| crossfade",
+        faded["pop"],
+        faded["worst_pair"],
+        faded["swap_window"],
+    )
+    # The worst pair is the swap itself (Godot swaps at distance + margin moving out), not some other frame.
+    assert hard["worst_pair"][1] == hard["swap_window"][0] or hard["worst_pair"][0] == hard["swap_window"][0]
+    # Measured on an RTX 3080 (2026-12-21): hard 0.0168, crossfade 0.0265 (the impostor's shadow appears in one
+    # frame where the fade starts). G2's budget is 0.02 at the swap.
+    assert hard["pop"] <= 0.02 and faded["pop"] > 0.0

@@ -151,6 +151,12 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
+    swap.add_argument("model", help="res:// scene of the model")
+    swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
+    swap.add_argument("--fade", choices=["off", "self"], default="off", help="hard swap or dithered crossfade")
+    swap.add_argument("--out", help="folder for the frames (default: artifacts/impostor_swap/<model>_<fade>)")
+
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
     stain.add_argument("--out", help="PNG path (default: artifacts/decals/stain_<seed>.png)")
@@ -280,6 +286,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
+        "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
         "reference": lambda: platform.reference(
