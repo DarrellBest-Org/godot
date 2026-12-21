@@ -44,6 +44,10 @@ public:
 
 	Transform3D cam_transform;
 	Projection cam_projection;
+	// Camera-space plane that replaces the near plane in the rasterised projection (set by an oblique Camera3D).
+	// cam_projection, z_near and z_far stay plain, so clusters and depth linearisation keep their ranges.
+	bool oblique_near_plane = false;
+	Plane oblique_plane;
 	Vector2 taa_jitter;
 	float taa_frame_count = 0.0f;
 	uint32_t camera_visible_layers;
@@ -88,6 +92,7 @@ public:
 
 	virtual Transform3D get_cam_transform() const override;
 	virtual Projection get_cam_projection() const override;
+	Projection _get_raster_projection() const;
 
 	virtual uint32_t get_view_count() const override;
 	virtual Vector3 get_view_eye_offset(uint32_t p_view) const override;

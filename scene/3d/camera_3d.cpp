@@ -582,6 +582,24 @@ void Camera3D::_attributes_changed() {
 	_update_camera_mode();
 }
 
+void Camera3D::set_oblique_near_plane_enabled(bool p_enabled) {
+	oblique_near_plane_enabled = p_enabled;
+	RS::get_singleton()->camera_set_oblique_near_plane(camera, oblique_near_plane_enabled, oblique_near_plane);
+}
+
+bool Camera3D::is_oblique_near_plane_enabled() const {
+	return oblique_near_plane_enabled;
+}
+
+void Camera3D::set_oblique_near_plane(const Plane &p_plane) {
+	oblique_near_plane = p_plane;
+	RS::get_singleton()->camera_set_oblique_near_plane(camera, oblique_near_plane_enabled, oblique_near_plane);
+}
+
+Plane Camera3D::get_oblique_near_plane() const {
+	return oblique_near_plane;
+}
+
 void Camera3D::set_compositor(const Ref<Compositor> &p_compositor) {
 	compositor = p_compositor;
 	if (compositor.is_valid()) {
@@ -664,6 +682,11 @@ void Camera3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_environment"), &Camera3D::get_environment);
 	ClassDB::bind_method(D_METHOD("set_attributes", "env"), &Camera3D::set_attributes);
 	ClassDB::bind_method(D_METHOD("get_attributes"), &Camera3D::get_attributes);
+	ClassDB::bind_method(D_METHOD("set_oblique_near_plane_enabled", "enabled"), &Camera3D::set_oblique_near_plane_enabled);
+	ClassDB::bind_method(D_METHOD("is_oblique_near_plane_enabled"), &Camera3D::is_oblique_near_plane_enabled);
+	ClassDB::bind_method(D_METHOD("set_oblique_near_plane", "plane"), &Camera3D::set_oblique_near_plane);
+	ClassDB::bind_method(D_METHOD("get_oblique_near_plane"), &Camera3D::get_oblique_near_plane);
+
 	ClassDB::bind_method(D_METHOD("set_compositor", "compositor"), &Camera3D::set_compositor);
 	ClassDB::bind_method(D_METHOD("get_compositor"), &Camera3D::get_compositor);
 	ClassDB::bind_method(D_METHOD("set_keep_aspect_mode", "mode"), &Camera3D::set_keep_aspect_mode);
@@ -686,6 +709,8 @@ void Camera3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "cull_mask", PROPERTY_HINT_LAYERS_3D_RENDER), "set_cull_mask", "get_cull_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "environment", PROPERTY_HINT_RESOURCE_TYPE, Environment::get_class_static()), "set_environment", "get_environment");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "attributes", PROPERTY_HINT_RESOURCE_TYPE, "CameraAttributesPractical,CameraAttributesPhysical"), "set_attributes", "get_attributes");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "oblique_near_plane_enabled"), "set_oblique_near_plane_enabled", "is_oblique_near_plane_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::PLANE, "oblique_plane"), "set_oblique_near_plane", "get_oblique_near_plane");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "compositor", PROPERTY_HINT_RESOURCE_TYPE, Compositor::get_class_static()), "set_compositor", "get_compositor");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "h_offset", PROPERTY_HINT_NONE, "suffix:m"), "set_h_offset", "get_h_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "v_offset", PROPERTY_HINT_NONE, "suffix:m"), "set_v_offset", "get_v_offset");

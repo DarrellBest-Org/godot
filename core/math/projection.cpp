@@ -102,6 +102,27 @@ void Projection::adjust_perspective_znear(real_t p_new_znear) {
 	columns[3][2] = -2 * znear * zfar / deltaZ;
 }
 
+bool Projection::apply_oblique_near_plane(const Plane &p_camera_space_plane) {
+	// The camera sits at the origin of its own space: it must be on the side the plane discards.
+	if (p_camera_space_plane.d <= CMP_EPSILON) {
+		return false;
+	}
+	const Vector4 clip(p_camera_space_plane.normal.x, p_camera_space_plane.normal.y, p_camera_space_plane.normal.z, -p_camera_space_plane.d);
+	// The frustum corner opposite the plane, in camera space.
+	const Vector4 corner = inverse().xform(Vector4(SIGN(clip.x), SIGN(clip.y), 1, 1));
+	const real_t dot = clip.dot(corner);
+	if (dot <= CMP_EPSILON) {
+		return false;
+	}
+	const Vector4 scaled = clip * (2 / dot);
+	// Third row becomes (scaled - fourth row), so that z_clip + w_clip == scaled . point: zero on the plane.
+	columns[0][2] = scaled.x - columns[0][3];
+	columns[1][2] = scaled.y - columns[1][3];
+	columns[2][2] = scaled.z - columns[2][3];
+	columns[3][2] = scaled.w - columns[3][3];
+	return true;
+}
+
 Projection Projection::create_depth_correction(bool p_flip_y) {
 	Projection proj;
 	proj.set_depth_correction(p_flip_y);

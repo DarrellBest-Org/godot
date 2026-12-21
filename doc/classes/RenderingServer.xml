@@ -162,6 +162,15 @@
 				Sets camera to use frustum projection. This mode allows adjusting the [param offset] argument to create "tilted frustum" effects.
 			</description>
 		</method>
+		<method name="camera_set_oblique_near_plane">
+			<return type="void" />
+			<param index="0" name="camera" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<param index="2" name="plane" type="Plane" />
+			<description>
+				Replaces the near plane of a perspective [param camera] with [param plane], given in world space. The normal points to the side that stays visible. See [member Camera3D.oblique_near_plane_enabled].
+			</description>
+		</method>
 		<method name="camera_set_orthogonal">
 			<return type="void" />
 			<param index="0" name="camera" type="RID" />
