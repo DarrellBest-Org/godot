@@ -204,15 +204,19 @@ async def render_lighting_reference(
     out: str | None = None,
     rows: int = 6,
     cols: int = 8,
+    bake: str = "scene",
 ) -> dict[str, Any]:
     """Measures the game's lighting against ground truth for one view. Exports the scene's geometry, sun and sky,
     path-traces it in Blender Cycles with every surface the same grey clay, renders the game's own clay frame of
     the same view (the aaa_render addon's clay override) and compares them cell by cell in stops after matching
     their median brightness: positive cells are too bright in the game, negative too dark. worst lists the
     largest gaps; side_by_side and heatmap are PNGs to look at. Needs Blender and a display; takes a few
-    minutes (most of it the game run). The game's lightmap is its own bake, so rebake first if it is stale."""
+    minutes (most of it the game run). bake: the clay variant's lightmap is baked first (scene = its
+    LightmapGI's settings, or low, medium, high, ultra), so its bounce light is clay's; none uses the scene's own
+    real-albedo lightmap instead (quicker, not like for like)."""
     return await _call(
-        lambda: platform().reference(scene, view, (width, height), samples, out, (rows, cols)), _project_lock
+        lambda: platform().reference(scene, view, (width, height), samples, out, (rows, cols), bake),
+        _project_lock,
     )
 
 

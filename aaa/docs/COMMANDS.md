@@ -306,8 +306,13 @@ the game's lighting against ground truth:
 2. `blender_scripts/reference_render.py` path-traces the view in Cycles (AgX) with every surface 0.5 grey clay,
    see-through materials clear, the sun at Godot's irradiance (energy x pi) and the HDRI turned so its
    brightest spot sits on the sun (as the pool turns its sky).
-3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`)
-   and a shots-only playtest renders it; the variant is deleted afterwards.
+3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`,
+   its LightmapGI emptied), `aaa bake` bakes the variant's own clay lightmap (`--bake`: `scene` = its LightmapGI's
+   settings, the default, or low/medium/high/ultra), and a shots-only playtest renders it; the variant and its
+   four bake files (`<name>_clay.exr`, `.exr.import`, `.lmbake`, by name) are deleted afterwards, also when the
+   bake fails. A scene with no LightmapGI is rendered without a bake. `--bake none` keeps the scene's own lightmap instead (baked with the real
+   albedos: quicker, but the bounce light is not clay's). Without either, the variant would render with no baked
+   light at all, which is what happened from PR 11 until this option (2026-12-21).
 4. `reference.lighting_gap` matches the two frames' median brightness, then reports each grid cell's
    difference in stops (positive: the game is brighter there), the worst cells, the tint of each frame, and
    writes `side_by_side.png` (labelled), `gap.png` (tinted cells), `gap.json` and `evidence.png`: one
@@ -319,6 +324,10 @@ the game's lighting against ground truth:
    frame's edges to the reference's (scale 0.97 to 1.03, shift up to 6 px at 320 wide); `aligned: false` means
    the cameras differ and part of the gap is misalignment, so fix the camera before chasing that gap.
 
-The game's clay frame still uses the game's own lightmap, baked with real albedos: rebake after geometry
+With `--bake none` the clay frame uses the game's own lightmap, baked with real albedos: rebake after geometry
 changes, or stale bounce light shows up as a gap. 640x360 at 64 samples takes about a minute in Cycles on 4
-CPU cores; the game run takes about 2.5 minutes on software Vulkan.
+CPU cores; the game run takes about 2.5 minutes on software Vulkan. On an RTX 3080 a whole run with the clay bake
+(the pool at its own MEDIUM settings: 30 s) takes about 1.5 minutes.
+
+To find which light is off, zero the others on both sides: the sun's `light_energy` or the sky's
+`energy_multiplier` set to 0 in the scene reach Cycles too (the export reads them).
