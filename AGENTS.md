@@ -54,7 +54,7 @@ something else, say so and this section changes.)
 | 3. Review | A different agent (or fresh session) reads the diff cold | Findings fixed or answered in writing |
 | 4. QA | Run it for real, from a fresh clone | Evidence attached (see Evidence) |
 | 5. Ship | PR, merge to master | Green checks, evidence in the PR body |
-| 6. Reflect | Record what was learned | Log, lessons and backlog updated; the feature's score updated in the three places |
+| 6. Reflect | Record what was learned | In the PR description (not the log files); backlog for small items; the feature's score updated in the three places |
 
 The author never signs off their own work: the reviewer in stage 3 and the coordinator or owner at merge are
 different from whoever built it. A review that sends work back is normal; fix it on the same branch and ask again.
@@ -169,13 +169,20 @@ a pipeline step that improves everything.
 
 ## Writing it down (stage 6)
 
-Keep the repo resumable by another agent with no chat history:
+Keep the repo resumable by another agent with no chat history. **Feature PRs do not edit the shared log files
+(owner, 2026-12-21).** `aaa/docs/DEVELOPMENT_LOG.md`, `aaa/docs/LESSONS_LEARNED.md` and `aaa/docs/HANDOFF.md` are
+append-only files that every stacked PR edited at the same spot, so each merge made the next PRs conflict. Put what
+you would have logged (what was done, measured results, failed attempts and why, lessons, what is left) in the **PR
+description**, with the evidence; the merged PR is the record, and a stacked PR must not touch those three files.
+What stays in files and is edited in PRs:
 
-- `aaa/docs/DEVELOPMENT_LOG.md`: what was done, measured results, failed attempts and why. Failures belong here too.
-- `aaa/docs/LESSONS_LEARNED.md`: pitfalls and rules found the hard way.
-- `aaa/docs/DECISIONS.md`: decisions with alternatives and rationale.
-- `aaa/docs/BACKLOG.md`: close what is done, add what you found, mark what is owed on hardware.
-- `aaa/docs/HANDOFF.md`: current state and next steps, updated at the end of a session.
+- `aaa/docs/DECISIONS.md`: decisions with alternatives and rationale (only when a decision is made).
+- `aaa/docs/BACKLOG.md`: small items and what is owed on hardware (never a feature below 100, see the feature rule).
+- `aaa/docs/features/` and the AGENTS.md tables: the score and status of each feature, in the three places.
+- `aaa/docs/SETUP.md`, `COMMANDS.md`: when setup or a command changes.
+
+The three log files are updated only by whoever does the periodic consolidation (the coordinator or the owner), from
+the merged PR descriptions.
 
 Mark each claim as verified, observed, or guessed. Do not leave a half-finished item unmarked: write `handoff` and
 what is left.

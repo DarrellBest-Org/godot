@@ -20,6 +20,9 @@ workflow"); feature IDs and ratings are in its "AAA feature catalog".
    (or is open for anyone to claim). `stale` rows are re-claimed, never dropped. `BACKLOG.md` may hold small items
    and what is owed on hardware for a feature, never the feature itself.
 
+7. **No log-file edits in feature PRs (owner, 2026-12-21).** Do not touch `DEVELOPMENT_LOG.md`, `LESSONS_LEARNED.md` or
+   `HANDOFF.md` in a PR; write the same content in the PR description. See "Writing it down" in `AGENTS.md`.
+
 Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 ## In flight
