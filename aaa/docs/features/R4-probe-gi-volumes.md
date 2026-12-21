@@ -1,8 +1,8 @@
 # R4 Probe GI volumes
 
-**Rating: 15 / 100.** Goal: 100. Grids of light probes that light everything inside a volume and can be relit.
+**Rating: 40 / 100.** Goal: 100. Grids of light probes that light everything inside a volume and can be relit.
 
-**Rating basis:** Stock lightmap probes only (no runtime relight, no streaming). We have built nothing.
+**Rating basis:** Stock lightmap probes only (no runtime relight, no streaming). Engine PR #37 adds ProbeGIVolume: GPU probe trace on a BVH, runtime relight, per-probe visibility, relocation, debug view, up to 8 volumes. Pool is 0.75 stops from the Cycles reference without a bake (1.35 with no GI); a closed room shows 0.0014 inside vs 0.59 outside. Capped at 40: no GPU numbers (PASS-MS), no density-adaptive placement or streaming, no doorway blending.
 
 ## What 100 looks like
 
