@@ -220,6 +220,13 @@ def build_parser() -> argparse.ArgumentParser:
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
+    play.add_argument(
+        "--camera-path",
+        nargs="?",
+        const="",
+        default=None,
+        help="play a camera path after the shots (default: the first)",
+    )
     play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
     play.add_argument("--smoke", type=float, metavar="SECONDS")
     play.add_argument("--quality", default="medium")
@@ -345,6 +352,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,
+            camera_path=args.camera_path,
             perf_seconds=args.perf,
             smoke_seconds=args.smoke,
             quality=args.quality,

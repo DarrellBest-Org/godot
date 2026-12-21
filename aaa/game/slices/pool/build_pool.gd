@@ -197,6 +197,16 @@ func _build_props() -> void:
 
 ## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
 ## collects. Each entry: model, position, yaw degrees, and an optional tip (degrees about X, then Z).
+## Camera path keys: name, where the camera is, what it looks at.
+const FLYTHROUGH := [
+	["k1_entrance", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5)],
+	["k2_doorway", Vector3(-11.4, 1.7, -1.0), Vector3(0, 2.0, -3.0)],
+	["k3_sunlight", Vector3(-10.2, 1.9, -4.4), Vector3(3, 2.6, 6)],
+	["k4_over_basin", Vector3(-2.0, 3.2, 0.0), Vector3(8, 0.0, 2)],
+	["k5_shadows", Vector3(7.5, 1.9, 4.4), Vector3(-3, 1.6, -6)],
+	["k6_basin_backlit", Vector3(5.0, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0)],
+]
+
 const DRESSING := [
 	["lifebuoy", Vector3(-6.5, 0.0, 4.3), 20.0],
 	["plastic_monobloc_chair_01", Vector3(-9.6, 0.0, 4.6), 32.0],
@@ -673,6 +683,18 @@ func _build_gameplay() -> void:
 	_view(views, "view_5_reflections", Vector3(-5.5, -0.75, -1.6), Vector3(6, -0.6, 2.6))
 	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
 	_view(views, "view_7_backlit", Vector3(5.0, -0.2, -2.6), Vector3(-1.0, 2.6, 6.0))
+
+	# A fly-through for trailers and footage: in at the entrance, along the sunlit side, over the basin, round to
+	# the shadowed corner and down into the basin looking back at the light (`aaa playtest --camera-path`).
+	var flythrough := Node3D.new()
+	flythrough.name = "flythrough"
+	flythrough.set_script(load("res://addons/aaa_cinematics/camera_path.gd"))
+	_add(views, flythrough)
+	for key: Array in FLYTHROUGH:
+		var pose := Node3D.new()
+		pose.name = key[0]
+		_add(flythrough, pose)
+		pose.look_at_from_position(key[1], key[2])
 
 	# Thresholds the seam test crosses: the camera 10 um either side must see the same frame.
 	var seams := _group("Seams")

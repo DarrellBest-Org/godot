@@ -169,8 +169,10 @@ class Platform:
         spot: str | None = None,
         record_fps: int | None = None,
         keep_frames: bool = False,
+        camera_path: str | None = None,
     ) -> dict[str, Any]:
         return self.godot.playtest(
+            camera_path=camera_path,
             shots=shots,
             route=route,
             perf_seconds=perf_seconds,

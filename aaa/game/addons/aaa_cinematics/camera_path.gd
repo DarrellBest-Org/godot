@@ -1,0 +1,148 @@
+@tool
+extends Node3D
+## A camera path for fly-throughs and trailers. Its Node3D children (other than a Camera3D) are the keys, in
+## order: each key's transform is a camera pose (position and where it looks, -Z forward). The camera moves along
+## a centripetal Catmull-Rom curve through the key positions (no loops or overshoot at uneven key spacing) at a
+## constant `speed`, easing in and out over `ease_seconds` at the two ends, and turns with a spherical cubic
+## blend between the key rotations, so neither position nor heading jumps at a key.
+##
+## The harness plays it (`aaa playtest --camera-path NAME`; with `--record` that is the clip). `sample(t)` gives
+## the pose at `t` seconds; `duration()` the time it takes. A Camera3D child is used if there is one (set its fov
+## or attributes there), else `camera()` makes one.
+
+const STEPS_PER_SEGMENT := 64  # arc-length table resolution: speed error well under 1% at pool scale
+
+@export var speed := 2.0  # metres per second while cruising
+@export var ease_seconds := 1.0  # the time spent speeding up at the start and slowing down at the end
+
+var _table_lengths := PackedFloat64Array()  # cumulative arc length at each table entry
+var _table_params := PackedFloat64Array()  # the curve parameter (segment index + u) there
+var _positions: Array[Vector3] = []
+var _rotations: Array[Quaternion] = []
+
+
+func _enter_tree() -> void:
+	add_to_group(&"aaa_camera_path")
+
+
+func keys() -> Array[Node3D]:
+	var found: Array[Node3D] = []
+	for child in get_children():
+		if child is Node3D and not child is Camera3D:
+			found.append(child)
+	return found
+
+
+## Builds the arc-length table from the keys as they are now. Call again after moving a key.
+func rebuild() -> void:
+	_positions.clear()
+	_rotations.clear()
+	for key in keys():
+		_positions.append(key.global_position)
+		var rotation_now := key.global_basis.orthonormalized().get_rotation_quaternion()
+		if not _rotations.is_empty() and _rotations[-1].dot(rotation_now) < 0.0:
+			rotation_now = -rotation_now  # the same rotation; keeps each blend on the short way round
+		_rotations.append(rotation_now)
+	_table_lengths = PackedFloat64Array([0.0])
+	_table_params = PackedFloat64Array([0.0])
+	var last := _positions[0] if not _positions.is_empty() else Vector3.ZERO
+	for segment in maxi(_positions.size() - 1, 0):
+		for step in range(1, STEPS_PER_SEGMENT + 1):
+			var parameter := segment + float(step) / STEPS_PER_SEGMENT
+			var point := _position_at(parameter)
+			_table_lengths.append(_table_lengths[-1] + point.distance_to(last))
+			_table_params.append(parameter)
+			last = point
+
+
+func length() -> float:
+	_ensure_table()
+	return _table_lengths[-1]
+
+
+## Cruise at `speed`, plus a ramp at each end: the ramps cover half the distance they would at full speed.
+func duration() -> float:
+	return length() / speed + _ease()
+
+
+## The camera pose `seconds` into the path (clamped to its start and end).
+func sample(seconds: float) -> Transform3D:
+	_ensure_table()
+	if _positions.size() < 2:
+		return Transform3D(Basis(_rotations[0]) if not _rotations.is_empty() else Basis(), last_position())
+	var parameter := _parameter_at(_distance_at(clampf(seconds, 0.0, duration())))
+	var segment := mini(int(parameter), _positions.size() - 2)
+	var u := parameter - segment
+	var rotation_now := _rotations[segment].spherical_cubic_interpolate(_rotations[segment + 1],
+			_rotations[maxi(segment - 1, 0)], _rotations[mini(segment + 2, _rotations.size() - 1)], u)
+	return Transform3D(Basis(rotation_now.normalized()), _position_at(parameter))
+
+
+func last_position() -> Vector3:
+	return _positions[-1] if not _positions.is_empty() else global_position
+
+
+## The Camera3D that plays the path: a Camera3D child, or a new one added as one.
+func camera() -> Camera3D:
+	for child in get_children():
+		if child is Camera3D:
+			return child
+	var made := Camera3D.new()
+	made.name = "Camera"
+	add_child(made)
+	return made
+
+
+func _ensure_table() -> void:
+	if _table_lengths.is_empty() or _positions.size() != keys().size():
+		rebuild()
+
+
+func _ease() -> float:
+	return minf(ease_seconds, _table_lengths[-1] / speed)  # a path too short to reach full speed eases all the way
+
+
+## Distance travelled at `seconds`: speed rises linearly over the first ramp and falls over the last.
+func _distance_at(seconds: float) -> float:
+	var ramp := _ease()
+	var total := duration()
+	if ramp <= 0.0:
+		return speed * seconds
+	if seconds < ramp:
+		return speed * seconds * seconds / (2.0 * ramp)
+	if seconds > total - ramp:
+		var left := total - seconds
+		return _table_lengths[-1] - speed * left * left / (2.0 * ramp)
+	return speed * (seconds - ramp * 0.5)
+
+
+func _parameter_at(distance: float) -> float:
+	var high := _table_lengths.bsearch(distance)
+	if high <= 0:
+		return 0.0
+	if high >= _table_lengths.size():
+		return _table_params[-1]
+	var span := _table_lengths[high] - _table_lengths[high - 1]
+	var weight := 0.0 if span <= 0.0 else (distance - _table_lengths[high - 1]) / span
+	return lerpf(_table_params[high - 1], _table_params[high], weight)
+
+
+## Centripetal Catmull-Rom (Barry-Goldman) at curve parameter `parameter` (segment index + u). The end keys are
+## mirrored to make the missing neighbours, so the curve starts and ends heading at the next and previous key.
+func _position_at(parameter: float) -> Vector3:
+	var segment := clampi(int(parameter), 0, _positions.size() - 2)
+	var u := parameter - segment
+	var p1 := _positions[segment]
+	var p2 := _positions[segment + 1]
+	var p0 := _positions[segment - 1] if segment > 0 else p1 * 2.0 - p2
+	var p3 := _positions[segment + 2] if segment + 2 < _positions.size() else p2 * 2.0 - p1
+	var t1 := sqrt(maxf(p0.distance_to(p1), 1e-4))
+	var t2 := t1 + sqrt(maxf(p1.distance_to(p2), 1e-4))
+	var t3 := t2 + sqrt(maxf(p2.distance_to(p3), 1e-4))
+	var t := lerpf(t1, t2, u)
+	var a1 := p0 * ((t1 - t) / t1) + p1 * (t / t1)
+	var a2 := p1 * ((t2 - t) / (t2 - t1)) + p2 * ((t - t1) / (t2 - t1))
+	var a3 := p2 * ((t3 - t) / (t3 - t2)) + p3 * ((t - t2) / (t3 - t2))
+	var b1 := a1 * ((t2 - t) / t2) + a2 * (t / t2)
+	var b2 := a2 * ((t3 - t) / (t3 - t1)) + a3 * ((t - t1) / (t3 - t1))
+	return b1 * ((t2 - t) / (t2 - t1)) + b2 * ((t - t1) / (t2 - t1))

@@ -189,6 +189,7 @@
 [ext_resource type="Texture2D" path="res://decals/crack_1.png" id="decals_5"]
 [ext_resource type="Texture2D" path="res://decals/crack_2.png" id="decals_6"]
 [ext_resource type="Texture2D" path="res://decals/crack_3.png" id="decals_7"]
+[ext_resource type="Script" path="res://addons/aaa_cinematics/camera_path.gd" id="186_campath"]
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_vhmb1"]
 _surfaces = [{
@@ -4868,6 +4869,27 @@ far = 200.0
 transform = Transform3D(-0.82012695, 0.14761117, 0.5528135, 0, 0.9661504, -0.2579796, -0.5721816, -0.21157603, -0.79236597, 5, -0.2, -2.6)
 fov = 68.0
 far = 200.0
+
+[node name="flythrough" type="Node3D" parent="Views" unique_id=2092846718]
+script = ExtResource("186_campath")
+
+[node name="k1_entrance" type="Node3D" parent="Views/flythrough" unique_id=1055929202]
+transform = Transform3D(-0.095712407, -0.034911938, -0.99479661, 0, 0.99938475, -0.035072957, 0.99540903, -0.0033569172, -0.09565352, -15.6, 1.65, -1)
+
+[node name="k2_doorway" type="Node3D" parent="Views/flythrough" unique_id=1053974961]
+transform = Transform3D(0.17279948, -0.025521437, -0.98462632, -0, 0.99966425, -0.025911219, 0.98495702, 0.0044774451, 0.17274146, -11.4, 1.7, -1)
+
+[node name="k3_sunlight" type="Node3D" parent="Views/flythrough" unique_id=731550200]
+transform = Transform3D(-0.61887223, -0.032691197, -0.78481109, 0, 0.99913356, -0.04161877, 0.78549167, -0.025756701, -0.61833601, -10.2, 1.9, -4.4)
+
+[node name="k4_over_basin" type="Node3D" parent="Views/flythrough" unique_id=2098219200]
+transform = Transform3D(-0.19611614, 0.29357848, -0.93560149, 0, 0.95413005, 0.29939248, 0.98058068, 0.058715695, -0.1871203, -2, 3.2, 0)
+
+[node name="k5_shadows" type="Node3D" parent="Views/flythrough" unique_id=2052983643]
+transform = Transform3D(0.70371544, -0.014419446, 0.7103356, 0, 0.99979403, 0.020295303, -0.71048193, -0.014282118, 0.7035705, 7.5, 1.9, 4.4)
+
+[node name="k6_basin_backlit" type="Node3D" parent="Views/flythrough" unique_id=643166245]
+transform = Transform3D(-0.8, 0.16177796, 0.57777841, 0, 0.96296402, -0.26962993, -0.6, -0.21570394, -0.77037122, 5, -0.2, -2)
 
 [node name="Seams" type="Node3D" parent="." unique_id=1299094097]
 

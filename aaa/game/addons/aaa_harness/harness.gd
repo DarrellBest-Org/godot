@@ -4,6 +4,7 @@ extends Node
 ##
 ## - `aaa_view`: Camera3D nodes, the fixed viewpoints (the node name is the stable file name).
 ## - `aaa_route`: a node whose Node3D children are checkpoints (see route_runner.gd).
+## - `aaa_camera_path`: camera paths for fly-throughs and trailers (see addons/aaa_cinematics/camera_path.gd).
 ## - `aaa_player`: the player body, with `look(yaw, pitch)` and `place(position, yaw_degrees)`.
 ## - `aaa_seam`: Node3D thresholds for the seam test; the node's -Z is the crossing direction.
 ## - `aaa_state`: nodes with `aaa_get_state() -> Dictionary`, merged into one state for assertions.
@@ -13,7 +14,7 @@ extends Node
 ##
 ## Arguments (after `--`): --aaa-artifacts=DIR --aaa-run-id=ID --aaa-revision=SHA --aaa-quality=NAME
 ## --aaa-warmup=FRAMES --aaa-set=NODEPATH:PROPERTY=VALUE --aaa-set-shader=RES_PATH:PARAM=VALUE
-## --aaa-shots --aaa-route[=NAME] --aaa-perf=SECONDS --aaa-smoke=SECONDS --aaa-control-port=PORT
+## --aaa-shots --aaa-camera-path[=NAME] --aaa-route[=NAME] --aaa-perf=SECONDS --aaa-smoke=SECONDS --aaa-control-port=PORT
 ## --aaa-spot=X,Y,Z,YAW[,PITCH] --aaa-exposure-hud (draws each AaaAutoExposure's readout on screen, every frame:
 ## for recordings that must show the exposure, such as P4's walk video)
 ## Game systems log what they did with `Harness.record_event(category, data)` (no-op unless automated); a test
@@ -22,6 +23,7 @@ extends Node
 
 const ErrorLog := preload("res://addons/aaa_harness/error_log.gd")
 const PerfRecorder := preload("res://addons/aaa_harness/perf_recorder.gd")
+const CAMERA_CLEARANCE := 0.25  # metres a camera path keeps from collision geometry
 const RouteRunner := preload("res://addons/aaa_harness/route_runner.gd")
 const ControlServer := preload("res://addons/aaa_harness/control_server.gd")
 # Preloaded, not global class names: those exist only after an import has built the class cache, and an
@@ -135,6 +137,8 @@ func _run() -> void:
 
 	if _args.has("shots"):
 		_steps.append(await _step_shots())
+	if _args.has("camera-path"):
+		_steps.append(await _step_camera_path(_args["camera-path"]))
 	if _args.has("route") or _args.has("perf"):
 		_steps.append_array(await _step_route_and_perf())
 	if _args.has("smoke"):
@@ -181,6 +185,65 @@ func _step_shots() -> Dictionary:
 	print("SHOTS %s %d views" % ["OK" if ok else "FAIL", shots.size()])
 	return {"step": "shots", "ok": ok, "shots": shots,
 			"reason": "" if ok else "no Camera3D in group aaa_view"}
+
+
+## Plays a camera path (the first in group aaa_camera_path when no name is given) on its own camera, frame by frame
+## in game time (a recording's fixed steps make it exact), and writes every frame's pose to camera_path.json.
+func _step_camera_path(path_name: String) -> Dictionary:
+	var path: Node3D = null
+	for node in get_tree().get_nodes_in_group(&"aaa_camera_path"):
+		if path_name.is_empty() or node.name == path_name:
+			path = node
+			break
+	if path == null:
+		print("CAMERA PATH FAIL no path %s" % path_name)
+		return {"step": "camera_path", "ok": false, "reason": "no camera path %s in group aaa_camera_path" % path_name}
+	path.call(&"rebuild")
+	var total: float = path.call(&"duration")
+	var camera: Camera3D = path.call(&"camera")
+	camera.make_current()
+	camera.global_transform = path.call(&"sample", 0.0)
+	var frames: Array = []
+	var seconds := 0.0
+	# Clearance: a 0.25 m sphere at the camera must touch no collision shape, or the frame looks through a wall.
+	var probe := PhysicsShapeQueryParameters3D.new()
+	var ball := SphereShape3D.new()
+	ball.radius = CAMERA_CLEARANCE
+	probe.shape = ball
+	var players: Array[RID] = []
+	for body in get_tree().get_nodes_in_group(&"aaa_player"):
+		if body is CollisionObject3D:
+			players.append(body.get_rid())
+	probe.exclude = players  # the player standing at the start is not a wall
+	var blocked: Array = []
+	while seconds < total:
+		await get_tree().process_frame  # before this frame's nodes process and render: the pose shows this frame
+		seconds = minf(seconds + get_process_delta_time(), total)
+		var pose: Transform3D = path.call(&"sample", seconds)
+		camera.global_transform = pose
+		probe.transform = Transform3D(Basis(), pose.origin)
+		var hits := camera.get_world_3d().direct_space_state.intersect_shape(probe, 1)
+		if not hits.is_empty():
+			blocked.append({"time": snappedf(seconds, 0.001), "collider": String((hits[0]["collider"] as Node).get_path())})
+		frames.append({"time": seconds, "position": [pose.origin.x, pose.origin.y, pose.origin.z],
+				"forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z]})
+	var keys: Array = []
+	for key: Node3D in path.call(&"keys"):
+		keys.append({"name": String(key.name), "position": [key.global_position.x, key.global_position.y,
+				key.global_position.z], "forward": [-key.global_basis.z.x, -key.global_basis.z.y,
+				-key.global_basis.z.z]})
+	var length: float = path.call(&"length")
+	write_json("camera_path.json", {"path": String(path.name), "seconds": total, "length_m": length,
+			"speed": path.get(&"speed"), "ease_seconds": path.get(&"ease_seconds"), "keys": keys, "frames": frames,
+			"blocked": blocked})
+	var ok := blocked.is_empty()
+	print("CAMERA PATH %s %s %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name, total,
+			length, frames.size(), blocked.size()])
+	return {"step": "camera_path", "ok": ok, "path": String(path.name), "seconds": snappedf(total, 0.001),
+			"length_m": snappedf(length, 0.001), "frames": frames.size(), "file": "camera_path.json",
+			"blocked_frames": blocked.size(), "first_blocked": blocked[0] if not ok else {},
+			"reason": "" if ok else "the camera is within %s m of collision geometry in %d frames, from %ss (%s)" % [
+				CAMERA_CLEARANCE, blocked.size(), blocked[0]["time"] if not ok else 0, blocked[0]["collider"] if not ok else ""]}
 
 
 func _step_route_and_perf() -> Array[Dictionary]:
