@@ -45,6 +45,8 @@ need the owner's yes before they merge.
 - **in review** (PR 9, walkingcorpses; see `BOARD.md`) Fresh clones imported the Poly Haven textures as 2D (no
   mipmaps, no VRAM compression) until an editor opened a scene, so a game run from a clone looked different from
   the author's: their `.import` files are now in git.
+- **in review** (PR 10, walkingcorpses; see `BOARD.md`) Pool MEDIUM lightmap and the first GPU baselines (RTX
+  3080, medium, 1280x720). `pool.exr` and `pool.lmbake` are in Git LFS from here on (Angel's condition, 2026-12-21).
 - **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits
   with `pool.tscn` open (observed with and without a bake; no GDScript backtrace, no tool script in the project uses
   an absolute path). Harmless so far; not triaged.

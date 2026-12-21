@@ -9,10 +9,11 @@ All eight steps have working code and tests; what remains needs other hardware o
 
 1. Repo: done. Issues are disabled on the fork, so the backlog is `docs/BACKLOG.md`.
 2. Blender kit: done, byte-identical exports per seed, clean import.
-3. Pool slice: done; LOW preview lightmap committed (`slices/pool/pool.exr`). **Owed: MEDIUM bake on Thor**
-   (`aaa bake res://slices/pool/pool.tscn`), then commit the new `.exr`/`.lmbake`/`.tscn`.
-4. Harness: six views, 10-checkpoint route, smoke pass. **Owed: frame times on Thor**
-   (`aaa playtest --route --perf 30 --quality high`); cloud numbers are software rendering.
+3. Pool slice: done. MEDIUM lightmap committed (2026-12-20, `claude/pool-medium-bake`), baked on a contributor's
+   Windows PC with an RTX 3080, not on Thor: **owner to decide whether a Thor bake is still owed** (the bake is
+   deterministic on that GPU; whether Thor's would match is not known).
+4. Harness: seven views, 10-checkpoint route, smoke pass. Frame times on the RTX 3080 are in DEVELOPMENT_LOG
+   (2026-12-20); **Thor's are still owed** if Thor is the target machine.
 5. CLI, MCP server (41 tools), Blender bridge, scene tool: done. Catalog with test coverage in COMMANDS.md.
 6. Comparison: pixel and look modes, wrong-camera review flag. LPIPS/DINOv2 deferred.
 7. Acceptance: seeded visual and gameplay defects caught and fixed, failure cases, MCP end to end over stdio. 46 tests, run from a fresh clone.
@@ -20,8 +21,9 @@ All eight steps have working code and tests; what remains needs other hardware o
 
 ## Next, in order
 
-1. On Thor (one Godot at a time): MEDIUM bake, `pytest -q tests`, perf route at 1440p high; record the numbers
-   in DEVELOPMENT_LOG with the GPU name.
+1. On Thor (one Godot at a time): `pytest -q tests`, perf route at 1440p high, and the MEDIUM bake if still owed
+   (see 3 above); record the numbers in DEVELOPMENT_LOG with the GPU name. Done on the RTX 3080 (Windows) on
+   2026-12-20, with the first GPU baselines (`game/baselines/`, profile rtx-3080-medium-1280x720).
 2. Review the look at `--quality high` against reference photos of abandoned pools (`aaa compare --mode look`);
    first visible issues: plaster blotches too large and contrasty, basin water reads flat.
 3. Audio P0 (ambience, footsteps, room echo) and the Afterlight seam and bug-report-position items.

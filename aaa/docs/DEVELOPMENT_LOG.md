@@ -445,6 +445,29 @@ Branch `claude/polyhaven-imports`. **Verified** unless marked.
   files ("concrete_wall_003"), passes with them.
 - Observed, not changed: `aaa validate` on a clone before `aaa fetch` warns `stale_import` for these files (a
   warning; every Godot command fetches first).
+## 2026-12-20: pool MEDIUM lightmap and the first GPU baselines (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fix the bake needs). **Verified.**
+
+- `aaa bake res://slices/pool/pool.tscn --quality medium` (texel scale 1.0, 4 bounces): BAKE OK 13.0 s; the
+  imported copy's md5 is the file's. The bake is deterministic: the same md5 (`b6bfcb15`) as a MEDIUM bake made
+  before PR 4 (PR 4 changed exposure, not what is baked). `pool.exr` grows from 1.46 MB to 11.8 MB (LOW packed 12
+  slices; MEDIUM keeps 2 larger ones). `pool.tscn` is not committed: the editor re-saves it in a newer format with
+  new unique_ids and no content change.
+- Cost, same master, back to back, `aaa playtest --no-shots --route --perf 30 --quality high --resolution
+  1920x1080`, about 6,140 frames each:
+
+  | Lightmap | frame median | p95 | p99 | max | GPU median | video memory | load |
+  |---|---|---|---|---|---|---|---|
+  | LOW (from git) | 5.13 ms | 7.12 | 7.86 | 23.7 | 4.36 ms | 2391.1 MiB | 2056 ms |
+  | MEDIUM | 5.10 ms | 7.18 | 8.06 | 18.0 | 4.36 ms | 2394.7 MiB | 2042 ms |
+
+  No measurable frame cost; 3.6 MiB more video memory.
+- First approved baselines: `game/baselines/slices__pool__pool/forward-plus-on-nvidia-geforce-rtx-3080-medium-1280x720`
+  (7 views, 8 MB), from run `20261220-134257-playtest-98d5ca`, after looking at every view (approve note in the
+  folder). A fresh run then checked against them: pass, SSIM 1.0 on all 7. Observed: view_1 (entrance corridor) is
+  nearly black; approved as the current state, it is the look gap in BACKLOG "Next" item 2. The baselines'
+  `revision` reads `353565ae6aa6-dirty`: they were approved before the lightmap was committed.
 ## 2026-12-20: gap numbers carry their exposure; framing is measured
 
 - PR 6 review: the log's "1.4 stops darker" and the sheet's "0.8 stops brighter" looked contradictory, and the
@@ -467,6 +490,15 @@ Branch `claude/polyhaven-imports`. **Verified** unless marked.
   0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
   LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
 
+## 2026-12-21: review on PR 10: lightmap in Git LFS, before/after of the MEDIUM bake
+
+- `aaa/.gitattributes` puts `game/slices/pool/pool.exr` and `pool.lmbake` in Git LFS (Angel's condition for the
+  ~12 MB per rebake). SETUP lists git-lfs. Earlier commits on the stacked branches still hold their full copies;
+  only bakes from here on are LFS objects.
+- `docs/images/pool-medium-bake.jpg`: views 2, 3 and 5, master's LOW preview bake against this MEDIUM bake, same
+  scene (each with its own `.import`: LOW has 12 atlas slices, MEDIUM 2; mixing them draws blocky garbage).
+  Mean level LOW to MEDIUM: view 2 78.2 to 74.9, view 3 94.8 to 94.4, view 5 103.2 to 102.1; mean absolute pixel
+  change 5.7, 3.2 and 4.7 (whole-frame numbers; detail differences not measured).
 ## 2026-12-21: review on PR 13: a stain and a crack up close in good light
 
 - `docs/images/decal-scatter-closeup.jpg`: a scratch script framed each wall stain (9) and wall crack (12) from 2 m
