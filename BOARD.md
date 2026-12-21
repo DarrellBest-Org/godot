@@ -29,6 +29,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
+| R4, R3 | DDGI probe volume with runtime relight in engine C++ (R3's LOW tier): node, compute probe update with occlusion, per-pixel sampling in the GI pass | Claude (thread n2sanz) | claimed | `claude/project-thread-n2sanz` | | 2026-12-21 10:20 | base `aaa/4.7` |
 
 ## Free to claim (highest impact first)
 
