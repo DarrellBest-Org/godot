@@ -565,3 +565,15 @@ Branch `claude/pool-trees`, on `claude/impostors` (#14). **Verified** unless mar
   (most change their frame by under 0.6 levels); stronger cracks would be an art call.
 - Review nit (setting `target` in the tree rebuilds twice): kept. The deferred rebuild from `_ready` is what sees
   meshes other generators build in their own `_ready`; without it a scatter set up early misses them.
+
+## 2026-12-21: the jacaranda download's import settings in git (PR 9's rule, after master was merged in)
+
+- With PR 9 on master, `test_the_downloads_import_settings_are_in_git` failed on this branch: `jacaranda_tree`
+  had no tracked `.import` files. Its textures had been imported as 2D (`compress/mode=0`, no mipmaps): the editor
+  never opened a scene using the tree in 3D, and a headless editor run does not detect 3D use (it needs a renderer).
+  The nine texture `.import` files now hold the settings the editor's detection writes, copied from PR 9's
+  Barrel_02 files: VRAM compression (S3TC), mipmaps, and for the three normal maps `normal_map=1` with roughness
+  filtered by the normal map. The glTF `.import` is kept as it was. Reimported (`aaa import` ok); the test passes.
+- Not redone: the impostor atlases (baked from the source meshes, not affected by these settings) and the
+  mesh-vs-impostor picture (made with the 2D imports, so its meshes were unmipmapped; it is evidence for
+  the impostors, which do not use these textures).
