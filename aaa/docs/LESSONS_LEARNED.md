@@ -77,3 +77,6 @@
 - **A fast bake can race the editor's own reimports.** Opening a scene makes the editor reimport textures it now
   sees used in 3D; a bake that finishes first cannot import its lightmap. Wait for an idle filesystem and check the
   imported copy's md5, never trust BAKE OK alone. A slow bake (llvmpipe) hides it.
+- **Check baselines from a fresh clone, not the tree they were approved in.** Ignored downloads import as 2D in a
+  clone until an editor detects 3D use; the author's tree had the detected settings, so SSIM was 1.0 there and
+  0.967 in a clone.
