@@ -688,3 +688,5 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   200 screen pixels through the new `device` control `mouse_motion` (CLI, MCP `run_device_input`). 25.21 degrees
   at 720p and at 4K now; 25.21 and 38.32 (1.52x) with the old look code that read `relative` (fails). 15 s instead
   of 80 s.
+- `docs/images/pool-4k-before-after.jpg`: view_2 asked at 3840x2160 on the owner's 2560x1440 screen. Parent branch:
+  3840x1421 (a wider, cropped frame); this branch: 3840x2160, the framing the 720p baselines have.
