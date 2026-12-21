@@ -275,7 +275,7 @@ class Godot:
         self, script: str, args: list[str] | None = None, timeout: float = 300, *, rendered: bool = False
     ) -> dict[str, Any]:
         """Runs a project SceneTree script (res:// path), e.g. a scene build script: headless, or with a renderer
-        (``rendered``, a window kept off the desktop with ``AAA_OFFSCREEN=1``) for checks that draw."""
+        (``rendered``, a window kept hidden with ``AAA_OFFSCREEN=1``) for checks that draw."""
         self.settings.inside_project(script)
         self.ensure_imported()
         log = self.settings.artifacts / "logs" / f"{new_run_id('script')}.log"
@@ -308,7 +308,7 @@ class Godot:
         """Runs one of the platform's own SceneTree scripts (``aaa_platform/gdscripts/<name>.gd``) on the project.
         They ship with the platform, not the game, so they work on any project. Engine errors are returned, not
         raised: a checker's job is to look at broken things. ``rendered`` runs it with a renderer (a window, kept
-        off the desktop with ``AAA_OFFSCREEN=1``) for scripts that draw, such as the impostor baker."""
+        hidden with ``AAA_OFFSCREEN=1``) for scripts that draw, such as the impostor baker."""
         script = TOOL_SCRIPTS / f"{name}.gd"
         if not script.is_file():
             raise AaaError("unknown_tool", f"No platform script named {name!r}.")
@@ -404,6 +404,8 @@ class Godot:
             *process.display_prefix(self.settings.display),
             str(self.settings.require_godot()),
             "--editor",
+            # A maximized editor (its default) is shown at once, ignoring the hidden start; a windowed one is not.
+            *(["--windowed"] if self.settings.offscreen else []),
             "--path",
             str(self.settings.require_project()),
             "--audio-driver",
@@ -415,7 +417,15 @@ class Godot:
             command.append(f"--aaa-bake-quality={quality}")
         if texel_scale is not None:
             command.append(f"--aaa-bake-texel-scale={texel_scale}")
-        result = process.run(command, timeout=timeout, log=log, offscreen=self.settings.offscreen)
+        # The editor saves its window (mode, size) on exit, and the next editor opens that way: a hidden
+        # --windowed bake must not leave the person's editor windowed, so its layout file is put back.
+        layout = self.settings.require_project() / ".godot" / "editor" / "editor_layout.cfg"
+        saved = layout.read_bytes() if layout.is_file() else None
+        try:
+            result = process.run(command, timeout=timeout, log=log, offscreen=self.settings.offscreen)
+        finally:
+            if saved is not None:
+                layout.write_bytes(saved)
         verdict = result.lines_with("BAKE ")
         if result.returncode != 0 or not any(line.startswith("BAKE OK") for line in verdict):
             raise AaaError(
@@ -490,7 +500,9 @@ class Godot:
         args += overrides or []
         movie_folder = artifacts / "movie"
         movie = recording.movie_args(movie_folder, record_fps) if record_fps is not None else []
-        command = [*self._game_command(resolution, headless, scene), *movie, "--", *args]
+        # Godot's per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second.
+        timestamps = ["--gpu-profile"] if perf_seconds is not None and not headless else []
+        command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         try:
             result = process.run(
                 command,
@@ -657,10 +669,10 @@ class RunManager:
                 text=True,
                 env={**os.environ, CONTROL_TOKEN_VARIABLE: token},
                 **process.own_group(),
-                **(process.start_minimized() if offscreen else {}),
+                **(process.start_hidden() if offscreen else {}),
             )
         if offscreen:
-            process.keep_off_screen(popen)
+            process.keep_hidden(popen)
         run = LiveRun(run_id, port, artifacts, popen, token)
         with self._guard:
             self.runs[run_id] = run

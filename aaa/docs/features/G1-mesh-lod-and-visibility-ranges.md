@@ -2,7 +2,7 @@
 
 **Rating: 53 / 100.** Goal: 100. Swapping simpler meshes in with distance.
 
-**Rating basis:** Stock credit: automatic LOD at import and visibility ranges with fade work. Ours: `aaa lod-pop` (in review) measures each automatic LOD switch's POP on a dolly against the same frames at full detail; the Poly Haven barrel's one switch costs 0.00033, well inside 0.02.
+**Rating basis:** Stock credit: automatic LOD at import and visibility ranges with fade work. Ours: `aaa lod-pop` measures each automatic LOD switch's POP on a dolly against the same frames at full detail; the Poly Haven barrel's one switch costs 0.00033, well inside 0.02.
 
 ## What 100 looks like
 
@@ -38,7 +38,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Automatic LOD at import, visibility ranges with fade.
-- **Ours:** `aaa lod-pop` (in review): switches found by the triangles drawn, each scored against full detail.
+- **Ours:** `aaa lod-pop` (switches found by the triangles drawn, each scored against full detail). and the `no_lods` check in `aaa validate`.
 - **Gap to 100:** Pop on the dolly route through a whole level, crossfades, shadow LODs.
 
 ## How it gets built
@@ -49,4 +49,3 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. `aaa lod-pop` over the pool's LOD meshes, all of them, in the gate
-2. No-LOD check in `aaa validate`

@@ -579,6 +579,8 @@ class Platform:
         largest drop of one pair below the median pair (a slow dolly changes every pair a little; a pop, such as a
         LOD swap, a light or probe switch or a streaming hitch, changes one pair a lot). Frames, the per-pair
         SSIM and the worst pair's side by side are kept in the run's artifacts."""
+        from skimage.metrics import structural_similarity
+
         check_stability_args(frames, dolly)
         name = Path(view).name if view else "camera"
         folder = f"stability/{name}_{'dolly' if dolly else 'still'}"
@@ -586,7 +588,13 @@ class Platform:
             run_id, {"op": "frames", "view": view, "count": frames, "step": dolly, "path": folder}
         )
         paths = [Path(p) for p in taken["frames"]]
-        pairs, _ = pair_ssim(paths)
+        # Luminance in float32: a third of the work of RGB SSIM, and flicker shows in brightness.
+        previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+        pairs: list[float] = []
+        for path in paths[1:]:
+            current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
+            pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+            previous = current
         median = float(np.median(pairs))
         worst = int(np.argmin(pairs))
         pop = max(0.0, median - pairs[worst])

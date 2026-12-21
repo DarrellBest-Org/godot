@@ -54,14 +54,15 @@ py -3.13 -m venv .venv && .venv/Scripts/pip install -e '.[dev]'
 
 export AAA_GODOT="C:/tools/godot-4.7.2/Godot_v4.7.2-stable_win64.exe"   # the GUI exe, not the _console one
 export AAA_BLENDER="C:/tools/blender-5.2.6-windows-x64/blender.exe"
-export AAA_OFFSCREEN=1   # on a desktop someone is using: test windows stay off every monitor
+export AAA_OFFSCREEN=1   # on a desktop someone is using: test windows stay hidden
 ```
 
 Windows notes:
 
-- Rendered runs open a real window. With `AAA_OFFSCREEN=1` it opens minimized without taking focus and is
-  restored to the left of every monitor (`process.keep_off_screen`); frames are identical to an on-screen run.
-  Godot's own `--position` cannot do this (it clamps a new window onto a screen).
+- Rendered runs open a real window. With `AAA_OFFSCREEN=1` it opens hidden, and a window the program shows
+  itself (the editor, for bakes) is hidden again (`process.keep_hidden`): no window on a monitor and no
+  taskbar button, which would pop the taskbar up over a full-screen game. Frames are identical to an
+  on-screen run. Godot's own `--position` cannot do this (it clamps a new window onto a screen).
 - `test_a_self_contained_editor_reads_templates_beside_itself` skips its symlink half unless Windows allows
   symlinks (Developer Mode or an admin shell).
 - A venv's `python.exe` is a launcher that starts the real interpreter as a child process: a window or process
@@ -79,7 +80,7 @@ All optional, read from the environment:
 | `AAA_BLENDER` | `blender` on PATH, then `~/tools/blender/blender` | Blender, or a Python that has `bpy` |
 | `AAA_ARTIFACTS` | `<root>/artifacts` (gitignored) | where runs, logs and comparisons go |
 | `AAA_DISPLAY` | `native` if a display exists, else `xvfb` | how graphical runs get a window |
-| `AAA_OFFSCREEN` | off | `1`: on Windows, windows of rendered runs and bakes stay off every monitor |
+| `AAA_OFFSCREEN` | off | `1`: on Windows, windows of rendered runs and bakes stay hidden (no monitor, no taskbar button) |
 
 Check everything with `aaa doctor` (prints what is found and what is missing).
 
