@@ -548,7 +548,8 @@ volumes).
 - 100: every engine commit builds the .NET editor and templates for Linux, Windows and macOS, published and
   installed on Thor, CONA running on it.
 - Ours: `aaa/engine/build.sh`, `install.sh`, `aaa_engine.yml`; a Linux .NET editor built once in the cloud;
-  PR 26 (open) builds from `aaa/4.7`. Blocked: Actions are off on the fork.
+  the workflow builds `aaa/4.7` (PR 26, merged 2026-12-21). Blocked: Actions are off on the fork, so no
+  build from it has run yet.
 
 **T8 Engine (C++) changes (3).** Patches on `aaa/4.7` where stock Godot cannot do the job.
 - Ours: the branch exists and is approved (owner, 2026-12-21); no patch yet.

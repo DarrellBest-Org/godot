@@ -18,7 +18,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
 | T6 | Feature catalog in AGENTS.md and this board | claude (Angel) | in review | `claude/project-thread-2h3lax` | 27 | 2026-12-21 | |
-| T7, T8 | Engine builds from the pinned `aaa/4.7` branch | claude (Angel) | in review | `claude/project-thread-ppp4z7` | 26 | 2026-12-21 | Builds need Actions turned on |
 | R2 | Bake waits for the editor's reimports and checks its lightmap | walkingcorpses | in review | `claude/bake-import-race` | 8 | 2026-12-20 | Base of the stack |
 | R10 | Keep Poly Haven `.import` files in git | walkingcorpses | in review | `claude/polyhaven-imports` | 9 | 2026-12-20 | On 8 |
 | R2, T2 | Pool MEDIUM lightmap and first RTX 3080 baselines | walkingcorpses | in review | `claude/pool-medium-bake` | 10 | 2026-12-20 | On 9; owner approved |
