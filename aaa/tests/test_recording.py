@@ -93,6 +93,27 @@ def test_a_recorded_run_gives_a_clip_and_a_sheet() -> None:
         assert Path(recorded["clip"]).is_file() and recorded["frames_folder"] is None
 
 
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_pool_route_mix_meets_the_loudness_target() -> None:
+    # The pool's walkthrough route, footsteps, room tone and reverb, recorded by Movie Maker: -24 LUFS within
+    # 2 LU and no sample over -1 dBFS (loudness.py's defaults). Before the Master trim it read -14.91 LUFS, peaks
+    # at 0 dBFS: the step samples peak at -1.1 dBFS (ffmpeg volumedetect), the tile set plays them at -4 dB, and
+    # Godot's near-field gain adds its +3 dB cap (unit_size 4 at 1.65 m), then reverb and room tone on top.
+    report = Platform().playtest(
+        shots=False,
+        route="walkthrough",
+        scene="res://slices/pool/pool.tscn",
+        resolution=(640, 360),
+        record_fps=30,
+        keep_frames=False,
+    )
+    assert report["status"] == "pass", report
+    loudness = report["recording"]["loudness"]
+    print("POOL MIX", loudness["integrated_lufs"], loudness["peak_dbfs"])
+    assert loudness["ok"], loudness
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg for the sheet-only path to matter")
 @pytest.mark.parametrize("tool", ["failing", "missing"])
 def test_a_broken_ffmpeg_keeps_the_frames_and_says_why(

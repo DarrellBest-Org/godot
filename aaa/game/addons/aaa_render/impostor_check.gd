@@ -8,6 +8,11 @@ extends SceneTree
 ##         (with a renderer) draws both from far off, from directions between the baked frames, under the same sun,
 ##         and prints "BUILD IMPOSTORCHECK {json}": per view, how well the silhouettes overlap (intersection over
 ##         union) and the mean colour difference where both cover; pictures (model | impostor) go to <dir>.
+##     godot --path game --script res://addons/aaa_render/impostor_check.gd -- swap <model> <impostor> <dir> <fade>
+##         (with a renderer) the model drawn up to a swap distance and the impostor beyond it (visibility ranges,
+##         fade "off" = hard swap, "self" = dithered crossfade over the margin), the camera dollying from 0.8 to 1.2
+##         times that distance, one picture a frame into <dir>; prints "BUILD IMPOSTORSWAP {json}" (the frames and
+##         the distances). `aaa impostor-swap` scores the frames' POP.
 ##     godot --path game --script res://addons/aaa_render/impostor_check.gd -- bench <model> <impostor> <side> <dir>
 ##         (with a renderer) side x side copies on a ground plane under a shadow-casting sun, seen from far off,
 ##         as meshes and then as impostors: prints "BUILD IMPOSTORBENCH {json}" with the GPU time per frame
@@ -41,6 +46,8 @@ func _run() -> void:
 		quit(_save_shader_model(args[1]))
 	elif args.size() == 4 and args[0] == "compare":
 		quit(await _compare(args[1], args[2], args[3]))
+	elif args.size() == 5 and args[0] == "swap":
+		quit(await _swap(args[1], args[2], args[3], args[4]))
 	elif args.size() == 5 and args[0] == "bench":
 		quit(await _bench(args[1], args[2], int(args[3]), args[4]))
 	else:
@@ -245,6 +252,76 @@ func _compare(model_path: String, impostor_path: String, out_dir: String) -> int
 	for viewport: SubViewport in viewports:
 		viewport.queue_free()
 	await process_frame
+	return 0
+
+
+## Frames of the swap dolly, and how far it runs either side of the swap distance.
+const SWAP_FRAMES := 90
+const SWAP_SPAN := 0.2
+## The swap distance in radii: about where a 20 m tree fills a few percent of a 1080p frame at 70 degrees.
+const SWAP_RADII := 12.0
+## Godot's fade modes: "off" swaps in one frame, "self" dither-fades the impostor in over the margin while the
+## model pops, "dependencies" dither-crossfades the impostor out and the model (its visibility children) in.
+const FADES := {"off": GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED,
+		"self": GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF,
+		"dependencies": GeometryInstance3D.VISIBILITY_RANGE_FADE_DEPENDENCIES}
+
+
+func _swap(model_path: String, impostor_path: String, out_dir: String, fade: String) -> int:
+	if fade not in FADES:
+		push_error("fade must be one of %s" % [FADES.keys()])
+		return 1
+	var model := (load(model_path) as PackedScene).instantiate() as Node3D
+	var impostor := (load(impostor_path) as PackedScene).instantiate() as GeometryInstance3D
+	var material := ((impostor as MeshInstance3D).mesh as QuadMesh).material as ShaderMaterial
+	var center: Vector3 = material.get_shader_parameter("center")
+	var radius: float = material.get_shader_parameter("radius")
+	var distance := radius * SWAP_RADII
+	var margin := distance * 0.1
+	var subject := Node3D.new()
+	subject.add_child(model)
+	subject.add_child(impostor)
+	# One swap distance for the whole model, the way Godot does HLOD: the impostor has the range, and every part
+	# of the model has it as visibility_parent, so the parts show exactly while the impostor is hidden by it.
+	impostor.visibility_range_begin = distance
+	impostor.visibility_range_begin_margin = margin
+	impostor.visibility_range_fade_mode = FADES[fade]
+	var parts: Array[Node] = model.find_children("*", "GeometryInstance3D", true, false)
+	if model is GeometryInstance3D:
+		parts.append(model)
+	var ground := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE * distance * 4.0
+	ground.mesh = plane
+	subject.add_child(ground)
+	var viewport := _viewport(subject)
+	viewport.size = Vector2i(640, 360)
+	viewport.transparent_bg = false
+	for part: GeometryInstance3D in parts:
+		part.visibility_parent = part.get_path_to(impostor)
+	var camera := viewport.get_camera_3d()
+	camera.fov = 2.0 * rad_to_deg(atan(radius / distance))  # the bounding sphere fills the frame height at the swap
+	camera.far = distance * 4.0
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var direction := Vector3(0.6, 0.25, 1.0).normalized()
+	var frames: Array[String] = []
+	var distances: Array[float] = []
+	for i in SWAP_FRAMES + 20:
+		var t := clampf(float(i - 20) / float(SWAP_FRAMES - 1), 0.0, 1.0)  # 20 still frames first: shaders, shadows
+		var away := distance * lerpf(1.0 - SWAP_SPAN, 1.0 + SWAP_SPAN, t)
+		camera.look_at_from_position(center + direction * away, center)
+		await RenderingServer.frame_post_draw
+		if i < 20:
+			continue
+		var path := out_dir.path_join("frame_%04d.png" % (i - 20))
+		viewport.get_texture().get_image().save_png(path)
+		frames.append(path)
+		# Distance to the impostor's node origin. Observed (RTX 3080, 2026-12-21): the hard swap lands on the frame
+		# this reaches distance + margin; the distance to the nearest point of its custom AABB, which
+		# renderer_scene_cull.cpp's _visibility_range_check reads, would put it 16 frames later. Unresolved.
+		distances.append(camera.global_position.distance_to(impostor.global_position))
+	print("BUILD IMPOSTORSWAP " + JSON.stringify({"frames": frames, "camera_distance": distances,
+			"swap_distance": distance, "margin": margin, "fade": fade}))
 	return 0
 
 

@@ -196,6 +196,14 @@ async def make_stained_glass(
 
 
 @server.tool()
+async def measure_impostor_swap(model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
+    """POP where a model hands over to its impostor (visibility ranges): the camera dollies through the swap
+    distance and each frame pair is scored with SSIM; POP is the worst pair's drop below the median, swap_window
+    the frames where Godot swaps (fade "off") or crossfades (fade "self"). Needs a renderer."""
+    return await _call(lambda: platform().impostor_swap(model, impostor, fade, out))
+
+
+@server.tool()
 async def make_stain_texture(
     seed: int = 0, out: str | None = None, width: int = 512, height: int = 768, streaks: float = 0.5
 ) -> dict[str, Any]:
@@ -540,6 +548,14 @@ async def run_capture_at(
         return Path(shot["path"]).read_bytes()
 
     return Image(data=await _call(capture, _run_lock(run_id)), format="png")
+
+
+@server.tool()
+async def measure_stability(run_id: str, view: str = "", frames: int = 30, dolly: float = 0.0) -> dict[str, Any]:
+    """Temporal stability of a view in a rendered live run: `frames` consecutive frames, still or moving `dolly`
+    metres a frame. Returns TSTAB (mean SSIM of each frame against the next; 1 = no flicker) and POP (the worst
+    pair's drop below the median pair: a LOD swap, light switch or hitch), with the worst pair's side by side."""
+    return await _call(lambda: platform().stability(run_id, view, frames=frames, dolly=dolly), _run_lock(run_id))
 
 
 @server.tool()
