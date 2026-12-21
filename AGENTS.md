@@ -2,7 +2,7 @@
 
 This is DarrellBest-Org/godot, a fork of Godot (master tracks 4.9-dev). Our work lives in `aaa/`; the engine tree is
 untouched unless a backlog item says otherwise. Read this file first, then `aaa/README.md`, `aaa/docs/SETUP.md`,
-`aaa/docs/COMMANDS.md` and `aaa/docs/HANDOFF.md`.
+`aaa/docs/COMMANDS.md` and `aaa/docs/BACKLOG.md`.
 
 ## What we are building
 
@@ -165,24 +165,21 @@ a pipeline step that improves everything.
   environment resets. Cloud sessions cannot push tags.
 - **Thor** (the owner's Linux dev machine, real GPU): MEDIUM bakes, GPU baselines, frame times, listening. **One Godot
   process at a time** across all agents. Windows is off limits unless the owner says otherwise.
-- Setup, tool versions and gotchas: `aaa/docs/SETUP.md`, `aaa/docs/LESSONS_LEARNED.md`.
+- Setup, tool versions and gotchas: `aaa/docs/SETUP.md`.
 
 ## Writing it down (stage 6)
 
-Keep the repo resumable by another agent with no chat history. **Feature PRs do not edit the shared log files
-(owner, 2026-12-21).** `aaa/docs/DEVELOPMENT_LOG.md`, `aaa/docs/LESSONS_LEARNED.md` and `aaa/docs/HANDOFF.md` are
-append-only files that every stacked PR edited at the same spot, so each merge made the next PRs conflict. Put what
-you would have logged (what was done, measured results, failed attempts and why, lessons, what is left) in the **PR
-description**, with the evidence; the merged PR is the record, and a stacked PR must not touch those three files.
-What stays in files and is edited in PRs:
+Keep the repo resumable by another agent with no chat history. **No log files are pushed (owner, 2026-12-21).**
+`DEVELOPMENT_LOG.md`, `LESSONS_LEARNED.md` and `HANDOFF.md` are removed from the repo and ignored in `aaa/.gitignore`;
+never add them back, and never create a new log, journal or handoff file under a different name. Every stacked PR
+used to append at the same spot in them, so each merge made the next PRs conflict. Put what you would have logged
+(what was done, measured results, failed attempts and why, lessons, what is left) in the **PR description**, with the
+evidence. The merged PR is the record. What stays in files:
 
 - `aaa/docs/DECISIONS.md`: decisions with alternatives and rationale (only when a decision is made).
 - `aaa/docs/BACKLOG.md`: small items and what is owed on hardware (never a feature below 100, see the feature rule).
 - `aaa/docs/features/` and the AGENTS.md tables: the score and status of each feature, in the three places.
-- `aaa/docs/SETUP.md`, `COMMANDS.md`: when setup or a command changes.
-
-The three log files are updated only by whoever does the periodic consolidation (the coordinator or the owner), from
-the merged PR descriptions.
+- `aaa/docs/SETUP.md`, `COMMANDS.md`: when setup or a command changes; gotchas that are rules go in SETUP.md.
 
 Mark each claim as verified, observed, or guessed. Do not leave a half-finished item unmarked: write `handoff` and
 what is left.
