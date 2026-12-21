@@ -3,7 +3,7 @@
 Two halves. Godot (the packaged ``dependency_check.gd``) finds references to files that do not exist and files
 that fail to load. Python reads image headers and ``.import`` files directly, which needs no engine and stays
 fast on a big project: textures over the size budget, block-compressed textures whose sides are not multiples
-of four, and ``.import`` files left behind by a deleted source.
+of four, meshes imported without LODs, and ``.import`` files left behind by a deleted source.
 
 Each finding is an issue with a severity: ``error`` fails validation, ``warning`` is reported but passes.
 """
@@ -26,6 +26,12 @@ DEFAULT_MAX_TEXTURE = 4096
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".tga", ".bmp", ".exr", ".hdr"})
 VRAM_COMPRESSED = 2  # compress/mode in a texture's .import: 0 lossless, 1 lossy, 2 VRAM compressed, ...
 COMPRESS_MODE = re.compile(r"^compress/mode=(\d+)", re.MULTILINE)
+# Mesh LODs in a 3D import: the scene importer's switch, the OBJ importer's, and the scene importer's per-mesh
+# override in _subresources ("generate/lods": 0 default, 1 enable, 2 disable; resource_importer_scene.cpp).
+MESH_IMPORTERS = frozenset({"scene", "wavefront_obj"})
+IMPORTER = re.compile(r'^importer="([^"]+)"', re.MULTILINE)
+LODS_SWITCH = re.compile(r"^((?:meshes/)?generate_lods)=(true|false)", re.MULTILINE)
+MESH_LODS = re.compile(r'"([^"]+)": \{[^{}]*"generate/lods": (\d)')
 MARKER = "BUILD DEPENDENCIES "
 
 
@@ -79,9 +85,31 @@ class AssetValidator:
             res = "res://" + path.relative_to(project).as_posix()
             if path.suffix == ".import" and path.with_suffix("") not in present and not path.with_suffix("").exists():
                 issues.append(Issue("warning", "stale_import", res, "its source file is gone; delete the .import"))
+            elif path.suffix == ".import":
+                issues += self._lod_issues(path, res.removesuffix(".import"))
             elif path.suffix.lower() in IMAGE_SUFFIXES:
                 issues += self._texture_issues(path, res, max_texture)
         return issues
+
+    @staticmethod
+    def _lod_issues(settings: Path, res: str) -> list[Issue]:
+        """A warning for a mesh import whose meshes get no LODs, all of them or some (G1: every imported mesh has
+        LODs). A warning, not an error: a mesh of a few dozen triangles has nothing to reduce."""
+        text = settings.read_text(errors="replace", encoding="utf-8")
+        importer = IMPORTER.search(text)
+        if importer is None or importer.group(1) not in MESH_IMPORTERS:
+            return []
+        switch = LODS_SWITCH.search(text)
+        overrides = {name: int(value) for name, value in MESH_LODS.findall(text)}
+        if switch is not None and switch.group(2) == "false":
+            # Every mesh without its own Enable follows the switch, including meshes the file never lists.
+            enabled = sorted(name for name, value in overrides.items() if value == 1)
+            but = f"; only {', '.join(enabled)} override it to Enable" if enabled else ""
+            return [Issue("warning", "no_lods", res, f"imported without LODs ({switch.group(1)}=false){but}")]
+        without = sorted(name for name, value in overrides.items() if value == 2)
+        if without:  # the switch is on (Godot's default), and these meshes override it to Disable
+            return [Issue("warning", "no_lods", res, f"meshes imported without LODs: {', '.join(without)}")]
+        return []
 
     @staticmethod
     def _texture_issues(path: Path, res: str, max_texture: int) -> list[Issue]:
