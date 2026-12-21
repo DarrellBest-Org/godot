@@ -34,7 +34,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | T2 | FLIP perceptual error (NVIDIA FLIP, BSD) in `aaa compare` pixel mode and in `aaa baseline check` reports, with its error map | Claude (walkingcorpses) | in review | `claude/flip-metric` | #38 | 2026-12-21 14:00 | |
 | T2, P1 | TSTAB and POP metrics: `aaa stability` captures consecutive frames (static or slow dolly) from a view; mean and worst consecutive SSIM | Claude (walkingcorpses) | in review (draft) | `claude/stability-metrics` | #40 | 2026-12-21 14:50 | base #36 |
 | T5 | PASS-MS: GPU time per render pass in `--perf` (Godot's own RenderingDevice timestamps via --gpu-profile), median and p95 per pass and viewport | Claude (walkingcorpses) | in review (draft) | `claude/pass-timings` | #41 | 2026-12-21 15:15 | base #40 |
-| T2 | LPIPS (learned perceptual distance, the optional `perceptual` extra) in `aaa compare` and baseline reports when torch is installed | Claude (walkingcorpses) | claimed | `claude/lpips-metric` | | 2026-12-21 16:20 | base #38 |
+| T2 | LPIPS (learned perceptual distance, the optional `perceptual` extra) in `aaa compare` and baseline reports when torch is installed | Claude (walkingcorpses) | in review (draft) | `claude/lpips-metric` | #42 | 2026-12-21 16:20 | base #38 |
 
 ## Free to claim (highest impact first)
 
