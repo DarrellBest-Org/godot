@@ -51,20 +51,6 @@ def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
     return pairs, previous
 
 
-def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
-    """Luminance SSIM of each frame against the next (float32: a third of the work of RGB SSIM, and flicker shows
-    in brightness), and the last frame's luminance."""
-    from skimage.metrics import structural_similarity
-
-    previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
-    pairs: list[float] = []
-    for path in paths[1:]:
-        current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
-        pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
-        previous = current
-    return pairs, previous
-
-
 def check_stability_args(frames: int, dolly: float) -> None:
     """Refuses stability arguments before a run is started for them. Three frames at least: POP compares a pair
     with the median of the others."""
@@ -307,6 +293,7 @@ class Platform:
                 "moving": run["moving"],
                 "settled": run["settled"],
             }
+
     def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
         the camera dollying through it (impostor_check.gd swap); POP is the worst frame pair's SSIM drop below the

@@ -203,6 +203,9 @@ async def measure_ghost_trail(
     (off, taa, fxaa, smaa; default all); trail_px is how far behind the bar its last moving frame differs from the
     same pose once history settled. alpha makes the bar transparent (no motion vectors). Needs a renderer."""
     return await _call(lambda: platform().ghost_trail(speed, modes, alpha, out))
+
+
+@server.tool()
 async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
     """POP at a mesh's automatic LOD switches: the camera dollies away from the model at the LOD threshold (pixels,
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
