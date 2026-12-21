@@ -47,9 +47,16 @@ need the owner's yes before they merge.
   the author's: their `.import` files are now in git.
 - **in review** (PR 10, walkingcorpses; see `BOARD.md`) Pool MEDIUM lightmap and the first GPU baselines (RTX
   3080, medium, 1280x720). `pool.exr` and `pool.lmbake` are in Git LFS from here on (Angel's condition, 2026-12-21).
-- **open** Editor prints "Can't use get_node() with absolute paths from outside the active scene tree" when it quits
-  with `pool.tscn` open (observed with and without a bake; no GDScript backtrace, no tool script in the project uses
-  an absolute path). Harmless so far; not triaged.
+- **triaged 2026-12-21, upstream editor, not ours** Editor prints "Can't use get_node() with absolute paths from
+  outside the active scene tree" (`node.cpp:1910`) when it quits. It happens when the reopened scene has a selected
+  node, saved in `.godot/editor/<scene>-editstate-<md5>.cfg` (`$selected_nodes`).
+  - It reproduces in a bare project (one Node3D scene, one selected child) on the official 4.7.2 editor.
+  - The pool with nothing selected quits clean.
+  - Not the cause: the `aaa_bake` plugin, the autoloads, the scene's scripts (all stripped, still errors) and the
+    scene's content (an unchanged copy with no saved selection is clean).
+  - Harmless: the editor quits with exit code 0, and a bake's verdict does not read it.
+  - Finding the exact editor call needs a debug build of the editor (a stack at the error). Report upstream once
+    it is found.
 
 ## Milestone 1 (foundation and visual slice): state on 2026-12-19
 
