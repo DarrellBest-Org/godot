@@ -428,7 +428,7 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   0.05, LOW), pool.exr and pool.lmbake untouched. clay_scene.gd now saves a standalone variant with an empty
   LightmapGI (an inherited one was a red herring, kept because a standalone file is simpler to bake).
 
-## 2026-12-21: `aaa reference` measured a frame with no baked light; the real gap is the sun's bounce
+## 2026-12-21: `aaa reference` measured a frame with no baked light (the "sun's bounce" finding below was WRONG)
 
 - Bug (verified): since PR 11, clay_scene.gd empties the variant's LightmapGI so the variant can be baked, but
   `aaa reference` never baked it: the clay frame had no baked light, only unshadowed sky ambient. Every gap since
@@ -446,7 +446,7 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   both -4.07/-4.09; static showed the sun patches baked where the real-time sun draws them, so the sun reaches the
   floor in the bake); doubling `bounce_indirect_energy` (+0.23 in shade with the sky on); the clay albedo (0.5
   linear in Godot and Cycles; the lightmapper reads material_override and surface overrides, lightmap_gi.cpp).
-- Not yet known: why the lightmapper's bounce of the sun is so weak. Next step in BACKLOG ("Light quality").
+- WRONG, kept as a record: the "weak sun bounce" came from a second tool bug (next entry), not the lightmapper.
 - Review (cold agent): the cleanup glob `<name>_clay.*` could take any file of that stem in the folder; it now
   deletes the variant and its four bake files by name (test: a failed bake leaves `level_clay.png` alone). A scene
   with no LightmapGI now skips the bake instead of failing (test). "none" is mapped to no bake once, in the service.
@@ -459,3 +459,33 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   first try. This belongs to PR 9's branch; it is here because this branch is stacked on it.
 - Observed: one run of `test_the_clay_variant_drops_its_lightmap_unless_asked_to_keep_it` failed in a full-file
   run right after editing clay_scene.gd, and passed in the three runs since; the error was not captured.
+
+## 2026-12-21: the clay variant was not clay where the bake reads it; with that fixed the pool matches Cycles
+
+- Bug (verified): `clay_scene.gd` set clay on every surface, then `PackedScene.pack()` saved only the nodes the
+  root owns and links to instanced scenes, so the clay on nodes inside them was dropped. The editor bake reads
+  the saved file (the override's script does not run in the editor): 362 of the pool's 478 GI surfaces kept stone,
+  plaster, tile and metal. So the "clay" lightmap bounced light off the real, darker albedos, and the -4 stops
+  "sun bounce" above was that. Found by loading the saved variant in a headless script and listing materials
+  (`tests/gdscripts/clay_audit.gd`).
+- Fix: flatten the variant before saving (nodes inside instanced scenes owned by the root, scene links dropped).
+  Nodes with no owner (built in `_ready`) stay unsaved and are built again when the variant runs. Audit after:
+  453 clay, 0 others (the remaining 25 are see-through and keep their own on purpose). Test
+  `test_the_saved_clay_variant_is_clay_inside_instanced_scenes_too` failed on the old code (116 clay).
+- All pool views, clay bake at the scene's MEDIUM, 4 bounces, RTX 3080, 640x360, Cycles 64 samples (bands are
+  game/Cycles in stops at equal exposure):
+
+  | view | mean gap | equal exposure | shade | mid | sunlit | worst region | framing |
+  |---|---|---|---|---|---|---|---|
+  | view_1_entrance | 0.51 | -0.25 | -0.10 | -0.63 | -0.25 | -0.95 | aligned |
+  | view_2_sunlight | 0.42 | -0.01 | +0.05 | -0.13 | -0.06 | +0.85 | aligned |
+  | view_3_shadows | 0.33 | -0.05 | -0.05 | -0.11 | -0.08 | +1.14 (window glass) | aligned |
+  | view_4_wet_tile | 0.31 | -0.00 | -0.03 | -0.06 | -0.05 | +0.96 | aligned |
+  | view_5_reflections | 0.28 | -0.05 | -0.03 | -0.09 | -0.05 | -0.75 | aligned |
+  | view_6_materials | 0.16 | +0.08 | +0.06 | +0.01 | +0.20 | +0.83 | not aligned (blank wall, -2 px) |
+  | view_7_backlit | 0.29 | -0.17 | -0.18 | -0.22 | -0.39 | +0.73 | aligned |
+
+  view_2 by light source after the fix: sky only +0.76 at equal exposure (shade +1.01), sun only -0.43 (shade
+  -0.67); together they land at -0.01. Observed, not chased: the sky alone reads brighter than Cycles and the sun
+  alone darker; both together match within 0.13 in every band.
+- Picture: `docs/images/reference-clay-bake.jpg` (before, the half fix, the fix).

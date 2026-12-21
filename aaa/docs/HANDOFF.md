@@ -21,10 +21,9 @@ All eight steps have working code and tests; what remains needs other hardware o
 
 ## Next, in order
 
-0. (2026-12-21, `claude/reference-clay-bake`) Lighting gaps from `aaa reference` before this branch measured a clay
-   frame with no baked light. With the clay bake, the pool's gap is the sun's bounce: 3.3-4.1 stops under Cycles
-   in view_2 while direct sun and sky match (DEVELOPMENT_LOG, BACKLOG "Light quality"). Next: put a number on one
-   bounce in a two-plane scene, Godot's lightmapper against Cycles.
+0. (2026-12-21, `claude/reference-clay-bake`) `aaa reference` gaps before this branch were tool bugs (no baked
+   light, then real materials in the clay bake). Fixed: every pool view is within 1 stop of Cycles except view_3's
+   window glass (DEVELOPMENT_LOG table). Next on light: the glass; then backlog item 1 or 6.
 
 1. On Thor (one Godot at a time): `pytest -q tests`, perf route at 1440p high, and the MEDIUM bake if still owed
    (see 3 above); record the numbers in DEVELOPMENT_LOG with the GPU name. Done on the RTX 3080 (Windows) on
