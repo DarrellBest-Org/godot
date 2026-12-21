@@ -20,6 +20,13 @@ The bar (owner, 2026-12-20): the output must look **better than** the Afterlight
 [Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra), not just match
 them. Visual quality comes before more tooling. Quality is measured, not eyeballed.
 
+**Feature rule (owner, 2026-12-21): a feature stays active until it scores 100.** No feature is marked done,
+parked, deferred or moved to the backlog below 100. Every PR that changes what a feature can do updates its score in
+three places: its spec in `aaa/docs/features/`, the `features/README.md` index and the summary table below. Scores
+are set against the spec's own measurable acceptance criteria, with the evidence attached to the PR; a tool the
+criteria need but we lack ("to build") is part of the feature. `BACKLOG.md` is for small items and hardware-owed
+checks, not features.
+
 ### Work we want to add (ranked; features and ratings are in the catalog below, work in flight in `BOARD.md`, smaller items in `aaa/docs/BACKLOG.md`)
 
 1. **Look** (first): bounce light so interiors match the path-traced reference (`aaa reference`), MEDIUM/HIGH
@@ -47,7 +54,7 @@ something else, say so and this section changes.)
 | 3. Review | A different agent (or fresh session) reads the diff cold | Findings fixed or answered in writing |
 | 4. QA | Run it for real, from a fresh clone | Evidence attached (see Evidence) |
 | 5. Ship | PR, merge to master | Green checks, evidence in the PR body |
-| 6. Reflect | Record what was learned | Log, lessons and backlog updated |
+| 6. Reflect | Record what was learned | Log, lessons and backlog updated; the feature's score updated in the three places |
 
 The author never signs off their own work: the reviewer in stage 3 and the coordinator or owner at merge are
 different from whoever built it. A review that sends work back is normal; fix it on the same branch and ask again.
@@ -81,9 +88,10 @@ belongs to CONA goes in CONA's issues, linked from here. When issues get enabled
 5. **Visual evidence.** The PR body carries before and after pictures (and video for anything that moves), the
    numbers behind them, and the renderer they came from. See "Evidence that a feature works".
 6. **Review and merge.** Someone other than the author reviews. The PR that merges the work also deletes its
-   board row, changes the feature's rating in the catalog's summary table (one line, justified by the PR's
-   evidence) and updates `BACKLOG.md`. If those lines conflict with master, take master's version and reapply
-   your own lines.
+   board row, updates the feature's score in the three places (its spec's rating and Rating basis, the
+   `features/README.md` index, the AGENTS.md summary table; one line each, justified by the PR's evidence) and
+   updates `BACKLOG.md` for small items and hardware-owed checks only. If those lines conflict with master, take
+   master's version and reapply your own lines.
 
 `BOARD.md` is the only record of who holds work. The old `[claimed: <agent>, <date>]` markers in `BACKLOG.md` are
 retired: do not add new ones.
@@ -105,6 +113,8 @@ duplicate it.
 - PR body: what changed, why, how it was verified, the evidence, what is owed (e.g. needs a real GPU), and anything
   you did not do. Match the numbers you report to the artifacts you attach.
 - Merge only when checks pass and evidence is present. Owed-on-hardware items go in the backlog as owed, not hidden.
+- A merge that raises a feature's score updates all three score places (feature rule above). A feature below 100
+  never goes to the backlog.
 
 ## Quality checks (run before every PR)
 

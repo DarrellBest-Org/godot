@@ -136,7 +136,8 @@ Next (in order)
    - **open, engine research** A baked sky may be turned twice (radiance octmap already rotated, lightmapper
      rotates again). Check with a sky-only bake at a large sky_rotation against the real-time sky; upstream it if
      so. Negligible for the pool (its yaw is 7.8 degrees after a full turn).
-3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
+3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
+   `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
