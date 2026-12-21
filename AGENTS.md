@@ -272,7 +272,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 50 | Engine C++ |
 | P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 60 | Add-on |
-| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 58 | Add-on |
+| P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 61 | Add-on |
 | P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 50 | Add-on first |
 | P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 25 | Add-on |
 | P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 43 | Add-on |
