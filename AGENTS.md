@@ -223,7 +223,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 **Build order (highest impact first):**
 
 1. Proof on Thor's GPU, plus the missing metric tools: per-pass timings, FLIP, TSTAB, GHOST, POP (T5, T2).
-2. The open stack (PRs 8 to 28) is merged (2026-12-21); still owed from it: retune the auto-exposure `key` for the new sky, and the auto-exposure hold test.
+2. The open stack (PRs 8 to 28) is merged (2026-12-21); the auto-exposure `key` retune for the new sky and the hold test are PR 36.
 3. R3 and R4: dynamic GI.
 4. T8: the first engine patches.
 5. R1: GPU-driven rendering and mesh shaders, then R23 (work graphs) and G3 (virtual geometry).
