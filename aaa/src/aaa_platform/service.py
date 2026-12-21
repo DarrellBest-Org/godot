@@ -302,8 +302,9 @@ class Platform:
         found = next((line for line in lines if line.startswith(marker)), None)
         if found is None:
             raise AaaError("lod_pop_failed", "lod_pop.gd printed no result.", tail=lines[-20:])
-        # In the order lod_pop.gd ran them: the threshold, then 0 (keys are Godot's float text, not Python's).
-        lod, full = json.loads(found[len(marker) :])["runs"].values()
+        lod, full = json.loads(found[len(marker) :])["runs"]  # the threshold's run, then LODs off
+        if full["threshold"] != 0:
+            raise AaaError("lod_pop_failed", "lod_pop.gd's second run is not the LODs-off one.", runs=len(lod))
         scored: dict[str, dict[str, Any]] = {}
         for name, run in (("lod", lod), ("full_detail", full)):
             pairs, _ = pair_ssim([Path(p) for p in run["frames"]])

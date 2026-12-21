@@ -47,7 +47,7 @@ func _run() -> void:
 	camera.fov = 2.0 * rad_to_deg(asin(1.0 / NEAR_RADII))  # the bounding sphere just fills the height at the start
 	camera.near = radius * 0.05
 	camera.far = radius * FAR_RADII * 2.0
-	var runs := {}
+	var runs := []  # a list in run order (the threshold, then 0): JSON.stringify sorts a dictionary's keys
 	for threshold: float in [float(args[2]), 0.0]:
 		viewport.mesh_lod_threshold = threshold
 		var folder := args[1].path_join("threshold_%s" % str(threshold).replace(".", "_"))
@@ -71,7 +71,7 @@ func _run() -> void:
 			distances.append(away / radius)
 			triangles.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,
 					Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME))
-		runs[str(threshold)] = {"frames": frames, "distance_radii": distances, "triangles": triangles}
+		runs.append({"threshold": threshold, "frames": frames, "distance_radii": distances, "triangles": triangles})
 	print("BUILD LODPOP " + JSON.stringify({"radius": radius, "runs": runs, "threshold": float(args[2])}))
 	quit(0)
 
