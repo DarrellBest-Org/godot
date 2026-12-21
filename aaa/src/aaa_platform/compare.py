@@ -5,7 +5,8 @@ Two modes, because the two questions differ:
 
 - ``pixel``: the same viewpoint twice (a render against an earlier render, a bake against no bake, a
   reference render). Optional alignment by phase correlation, an optional mask (white = compare), then SSIM,
-  PSNR, mean absolute error and the worst tiles, plus a heat map.
+  PSNR, mean absolute error, NVIDIA FLIP (perceived difference at 67 pixels per degree, 0 = identical, 1 = as
+  different as can be; LDR, sRGB) and the worst tiles, plus heat maps of the plain and the FLIP error.
 - ``look``: a photograph against a render of roughly the same place (for example a street-level photo and the
   game at the same coordinates). Pixels never line up, so it compares the image's statistics: brightness,
   contrast, highlights and shadows, saturation, colour temperature, fine detail and edge density, and ranks the
@@ -206,6 +207,9 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
     tiles = _worst_tiles(ssim_map, mask)
     heat = out / "heatmap.png"
     _heatmap(ref, error, heat)
+    flip = _flip(ref, cand)
+    flip_heat = out / "flip_heatmap.png"
+    _heatmap(ref, flip, flip_heat, scale=1.0)  # FLIP is absolute: full red = maximal difference
     return {
         "ssim": round(float(ssim_map[mask].mean()), 5),
         "psnr_db": round(float(10 * np.log10(1.0 / mse)) if mse > 0 else float("inf"), 3),
@@ -214,9 +218,27 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
         "alignment_shift_px": [round(s, 2) for s in shift],
         "edge_agreement": round(agreement, 3),
         "alignment_review": review,
+        "flip": round(float(flip[mask].mean()), 5),
+        "flip_p99": round(float(np.percentile(flip[mask], 99)), 5),
         "worst_tiles": tiles,
         "heatmap": str(heat),
+        "flip_heatmap": str(flip_heat),
     }
+
+
+def _flip(ref: FloatImage, cand: FloatImage) -> FloatImage:
+    """NVIDIA FLIP's per-pixel error map (LDR, sRGB inputs, default 67 pixels per degree): what a viewer at a
+    normal desk distance sees as different, weighting edges, colour and contrast the way the eye does."""
+    import flip_evaluator
+
+    error_map, _, _ = flip_evaluator.evaluate(
+        np.ascontiguousarray(ref, dtype=np.float32),
+        np.ascontiguousarray(cand, dtype=np.float32),
+        "LDR",
+        applyMagma=False,
+        computeMeanError=False,
+    )
+    return np.asarray(error_map, dtype=np.float64).reshape(ref.shape[:2])
 
 
 def _edge_agreement(ref: FloatImage, cand: FloatImage) -> float:
@@ -250,10 +272,12 @@ def _worst_tiles(ssim_map: FloatImage, mask: NDArray[np.bool_], count: int = 5) 
     return tiles[:count]
 
 
-def _heatmap(ref: FloatImage, error: FloatImage, path: Path) -> None:
-    """The reference in gray with the error laid over it in red: bright red is where they differ most."""
+def _heatmap(ref: FloatImage, error: FloatImage, path: Path, scale: float | None = None) -> None:
+    """The reference in gray with the error laid over it in red: bright red is where they differ most (``scale``
+    is the error drawn fully red; default the largest error in the picture)."""
     gray = luminance(ref)[..., None] * 0.5
-    strength = np.clip(error / max(float(np.max(error)), 1e-6), 0.0, 1.0)[..., None]
+    full = scale if scale is not None else max(float(np.max(error)), 1e-6)
+    strength = np.clip(error / full, 0.0, 1.0)[..., None]
     red = np.concatenate([np.ones_like(strength), np.zeros_like(strength), np.zeros_like(strength)], axis=2)
     picture = np.clip(gray * (1 - strength) + red * strength, 0.0, 1.0)
     Image.fromarray((picture * 255).astype(np.uint8)).save(path)

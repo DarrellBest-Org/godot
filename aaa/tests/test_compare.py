@@ -38,6 +38,25 @@ def test_identical_images_match_perfectly(tmp_path: Path) -> None:
     assert Path(report["heatmap"]).is_file() and Path(report["side_by_side"]).is_file()
 
 
+def test_flip_scores_what_a_viewer_sees(tmp_path: Path) -> None:
+    # NVIDIA FLIP: 0 for the same picture, near 0 for a change below what the eye sees (1/255 dither), and a large
+    # score for the change baselines exist to catch (the whole frame one stop darker). Its map is written too.
+    before = _scene()
+    noise = np.random.default_rng(1).integers(-1, 2, before.shape)
+    dither = np.clip(before.astype(int) + noise, 0, 255).astype(np.uint8)
+    linear = (before / 255.0) ** 2.2
+    stop_darker = ((linear / 2.0) ** (1 / 2.2) * 255.0 + 0.5).astype(np.uint8)
+    a = _save(before, tmp_path / "a.png")
+    same = compare.compare(a, a, tmp_path / "same")
+    unseen = compare.compare(a, _save(dither, tmp_path / "d.png"), tmp_path / "dither")
+    darker = compare.compare(a, _save(stop_darker, tmp_path / "s.png"), tmp_path / "stop")
+    print("FLIP same, dither, one stop darker:", same["flip"], unseen["flip"], darker["flip"], darker["flip_p99"])
+    assert same["flip"] == 0.0
+    assert unseen["flip"] < 0.02
+    assert darker["flip"] > 0.1 and darker["flip_p99"] >= darker["flip"]
+    assert Path(darker["flip_heatmap"]).is_file()
+
+
 def test_a_changed_region_fails_and_is_named_as_the_worst_tile(tmp_path: Path) -> None:
     before = _scene()
     after = before.copy()
@@ -63,6 +82,7 @@ def test_mask_ignores_the_excluded_area(tmp_path: Path) -> None:
         mask=_save(mask, tmp_path / "m.png"),
     )
     assert report["mean_abs_error"] < 0.01
+    assert report["flip"] < 0.01, "the masked-out change is not in the FLIP score either"
 
 
 def test_alignment_recovers_a_small_camera_shift(tmp_path: Path) -> None:
