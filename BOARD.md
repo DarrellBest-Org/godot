@@ -26,11 +26,8 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
-| R2 | Bake waits for the editor's reimports and checks its lightmap | walkingcorpses | in review | `claude/bake-import-race` | 8 | 2026-12-20 | Base of the stack; retargeted to `master`. Review doc fix done 2026-12-21 |
-| R10 | Keep Poly Haven `.import` files in git | walkingcorpses | in review | `claude/polyhaven-imports` | 9 | 2026-12-20 | On 8 |
-| R2, T2 | Pool MEDIUM lightmap and first RTX 3080 baselines | walkingcorpses | in review | `claude/pool-medium-bake` | 10 | 2026-12-20 | On 9; owner approved. `pool.exr`/`pool.lmbake` in Git LFS and MEDIUM before/after added (2026-12-21) |
-| R2 | Regression test for the clay-bake bug | walkingcorpses | in review | `claude/bake-saves-its-scene` | 12 | 2026-12-20 | On 8 |
-| R11 | Water stains, cracks, `AaaDecalScatter` | walkingcorpses | in review | `claude/decal-scatter` | 13 | 2026-12-20 | Retargeted to `master`; close-up before/after of a stain and a crack added |
+| R2, T2 | Pool MEDIUM lightmap and first RTX 3080 baselines | walkingcorpses | in review | `claude/pool-medium-bake` | 10 | 2026-12-20 | On master (9 merged); owner approved. `pool.exr`/`pool.lmbake` in Git LFS and MEDIUM before/after added (2026-12-21) |
+| R2 | Regression test for the clay-bake bug | walkingcorpses | in review | `claude/bake-saves-its-scene` | 12 | 2026-12-20 | On master (8 merged) |
 | G2 | Octahedral impostors (`aaa impostor`) | walkingcorpses | in review | `claude/impostors` | 14 | 2026-12-20 | Retargeted to `master`; scipy declared; impostor shadow wedges fixed (found checking 15) |
 | G2, G9 | Jacaranda trees outside the pool as impostors | walkingcorpses | in review | `claude/pool-trees` | 15 | 2026-12-20 | On 14; trees-in-view mesh vs impostor evidence added |
 | P7 | `AaaLens`: streaks, aberration, grain | walkingcorpses | in review | `claude/lens-effects` | 16 | 2026-12-20 | On 14. Review items done: RID free race, NaN/Inf guard, exaggerated frame |
