@@ -52,12 +52,15 @@ def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     assert len(views) == 9 and sum(view["orthographic"] for view in views) == 2
+    print("iou, colour:", [(round(view["iou"], 3), round(view["colour_difference"], 3)) for view in views])
     for view in views:
         # Measured on an RTX 3080 (2026-12-20), far views: IoU 0.96-0.98, colour 0.004-0.035. Without the depth
         # (parallax) step: IoU from 0.87. With a frame drawn upside down: IoU 0.39-0.50, colour 0.17-0.25. With
         # back-face normals flipped twice (the alpha card's back lit as its front): colour up to 0.074.
         # Orthographic, the model 20 radii off-centre (a directional shadow cascade), with the view direction taken
         # from the camera's position as first written: IoU 0.51-0.60; along the camera's axis: 0.97.
+        # With the sun's shadows on (2026-12-21, PR 15 review): lit on the flat quad, colour up to 0.066 (straight
+        # shadow wedges where the camera's quad and the shadow quad cross); lit at the frames' surface it passes.
         assert view["iou"] >= 0.92, view
         assert view["colour_difference"] <= 0.06, view
 

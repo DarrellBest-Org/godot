@@ -8,6 +8,7 @@
 // match impostor_bake.gd's _direction().
 shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque;
+// (Writes DEPTH and LIGHT_VERTEX from the stored surface depth, so it is not early-depth tested: fine for far props.)
 
 uniform sampler2D albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
 // Normals in the model's own space, 0..1 per channel (n * 0.5 + 0.5); alpha: depth toward the frame's camera
@@ -77,7 +78,8 @@ void vertex() {
 // Where this pixel's view ray crosses the plane frame `frame` was shot on, in that frame's 0..1 picture
 // coordinates: each of the four blended frames is read where it shows the same point, not at the quad's UV,
 // which would smear the frames over each other (ghosting) when the view is between them.
-vec2 frame_uv(ivec2 frame) {
+// `hit` is the point (model space) where the ray meets the stored surface, for lighting and depth.
+vec2 frame_uv(ivec2 frame, out vec3 hit) {
 	vec3 d = hemi_octa_decode(vec2(frame) / float(frames - 1));
 	vec3 right;
 	vec3 up;
@@ -97,6 +99,7 @@ vec2 frame_uv(ivec2 frame) {
 		uv = clamp(vec2(dot(offset, right), -dot(offset, up)) / radius * 0.5 + 0.5, vec2(0.001), vec2(0.999));
 		height = (texture(normal_atlas, (vec2(frame) + uv) / float(frames)).a * 2.0 - 1.0) * radius;
 	}
+	hit = local_position + ray * ((height + dot(center - local_position, d)) / along);
 	return uv;
 }
 
@@ -105,15 +108,27 @@ vec4 frame_sample(sampler2D atlas, ivec2 frame, vec2 uv) {
 }
 
 void fragment() {
-	vec2 uv00 = frame_uv(frame_base);
-	vec2 uv10 = frame_uv(frame_base + ivec2(1, 0));
-	vec2 uv01 = frame_uv(frame_base + ivec2(0, 1));
-	vec2 uv11 = frame_uv(frame_base + ivec2(1, 1));
+	vec3 hit00;
+	vec3 hit10;
+	vec3 hit01;
+	vec3 hit11;
+	vec2 uv00 = frame_uv(frame_base, hit00);
+	vec2 uv10 = frame_uv(frame_base + ivec2(1, 0), hit10);
+	vec2 uv01 = frame_uv(frame_base + ivec2(0, 1), hit01);
+	vec2 uv11 = frame_uv(frame_base + ivec2(1, 1), hit11);
 	vec4 weights = vec4(
 		(1.0 - frame_blend.x) * (1.0 - frame_blend.y),
 		frame_blend.x * (1.0 - frame_blend.y),
 		(1.0 - frame_blend.x) * frame_blend.y,
 		frame_blend.x * frame_blend.y);
+	// Light, shadows and depth at the surface the frames show, not on the flat quad: otherwise the quad facing the
+	// camera and the quad facing the sun (the shadow pass) cross, and the half of the camera's quad behind the
+	// sun's is shadowed in straight-edged wedges (seen on the pool's trees from outside, review on PR 15).
+	vec3 hit = hit00 * weights.x + hit10 * weights.y + hit01 * weights.z + hit11 * weights.w;
+	vec4 view_hit = VIEW_MATRIX * MODEL_MATRIX * vec4(hit, 1.0);
+	LIGHT_VERTEX = view_hit.xyz;
+	vec4 clip_hit = PROJECTION_MATRIX * view_hit;
+	DEPTH = clip_hit.z / clip_hit.w;
 	vec4 albedo = frame_sample(albedo_atlas, frame_base, uv00) * weights.x
 		+ frame_sample(albedo_atlas, frame_base + ivec2(1, 0), uv10) * weights.y
 		+ frame_sample(albedo_atlas, frame_base + ivec2(0, 1), uv01) * weights.z
