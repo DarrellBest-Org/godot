@@ -427,6 +427,31 @@ Branch `claude/bake-import-race`. **Verified** unless marked.
 - Used for real: `aaa bake res://slices/pool/pool.tscn --quality medium` on the current master: BAKE OK 13.0 s
   (25 s with editor start), log free of the recursive reimport, imported md5 = file md5.
 
+## 2026-12-20: a bake saves its own scene (contributor PC: Windows 11, RTX 3080)
+
+Branch `claude/bake-saves-its-scene`. **Verified** unless marked.
+
+- The open bug "baking a clay variant writes the real pool.exr and pool.lmbake" no longer reproduced with the
+  idle-wait plugin (`claude/bake-import-race`): the clay bake wrote `pool_clay.*`. It showed a second bug instead:
+  `pool_clay.tscn` was never saved (still pointing at `pool.lmbake`) and `pool.tscn` was rewritten. Cause: the
+  editor reopens its last session's scenes (`.godot/editor/editor_layout.cfg`), and the last current one becomes
+  current again after the bake's scene opened; `EditorInterface.save_scene()` saves the current scene. The same
+  switch can hand the editor's LightmapGI plugin the other scene's node, which fits the earlier reports of the
+  real lightmap being overwritten (**guessed**: not reproduced).
+- Fix in `addons/aaa_bake` as first written: make the bake's scene current again at each step. #11 (owner's,
+  merged 16:23) fixed the same bug first, by waiting for the editor's scene restore and refusing to bake if the
+  edited scene changed; its plugin passes this branch's test. After #11 this branch keeps only what #11 lacks:
+  the regression test, and a check after saving that the scene on disk was written after the bake started and
+  lists the new `.lmbake` among its dependencies (`ResourceLoader.get_dependencies`, so binary `.scn` scenes
+  work too). `save_scene()` saves whatever scene is current, so a switch after the pre-bake check would
+  otherwise pass unnoticed.
+- New test `test_a_bake_saves_its_own_scene_when_the_editor_reopens_another`, for a `.tscn` and a binary `.scn`
+  (layout file naming another scene): old plugin fails both ("bake not saved", dependencies list no `.lmbake`),
+  new plugin passes both; the race test still passes.
+- Used for real: `aaa bake res://slices/pool/pool_clay.tscn --quality medium`: BAKE OK 27.7 s; pool.exr,
+  pool.lmbake and pool.tscn md5s unchanged; pool_clay.tscn uses pool_clay.lmbake.
+- Observed: that bake used the real materials, because the clay override (`clay_override.gd`) is not a tool
+  script and only runs in the game. #11 fixed that too (`clay_scene.gd` saves clay materials into the variant).
 ## 2026-12-20: the downloads' import settings are kept in git (contributor PC: Windows 11, RTX 3080)
 
 Branch `claude/polyhaven-imports`. **Verified** unless marked.
