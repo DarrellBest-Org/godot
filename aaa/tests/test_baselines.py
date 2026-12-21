@@ -80,9 +80,14 @@ def test_approved_frames_pass_and_a_changed_frame_fails(settings: Settings, stor
         import lpips  # noqa: F401
 
         assert isinstance(hall["lpips"], float) and hall["lpips"] > 0  # the `perceptual` extra is installed
-        assert isinstance(hall["dinov2"], float) and hall["dinov2"] < 1
     except ImportError:
-        assert hall["lpips"] is None and hall["dinov2"] is None
+        assert hall["lpips"] is None
+    try:
+        import timm  # noqa: F401
+
+        assert isinstance(hall["dinov2"], float) and hall["dinov2"] < 0.99999  # rounded to 5 places
+    except ImportError:
+        assert hall["dinov2"] is None
 
 
 def test_a_new_view_needs_review_and_other_profiles_are_kept_apart(settings: Settings, store: BaselineStore) -> None:

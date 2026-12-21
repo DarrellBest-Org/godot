@@ -290,6 +290,7 @@ def _load_lpips(lpips: Any, torch: Any) -> Any:
 
 
 _DINO_MODEL: list[Any] = []
+_DINO_FAILED: list[str] = []  # why the model could not load: tried once per process, not on every compare
 _DINO_LOCK = threading.Lock()
 DINO_NAME = "vit_small_patch14_dinov2.lvd142m"  # timm's DINOv2 ViT-S/14 (Meta, Apache-2.0), 85 MB
 DINO_HEIGHT = 224  # input height; the width keeps the frame's aspect, in whole 14-pixel patches
@@ -309,10 +310,13 @@ def dinov2_similarity(ref: FloatImage, cand: FloatImage) -> float | None:
             print(f"DINOv2 off: {error}", file=sys.stderr)
         return None
     with _DINO_LOCK:
+        if _DINO_FAILED:
+            return None
         if not _DINO_MODEL:
             try:
                 model = timm.create_model(DINO_NAME, pretrained=True, num_classes=0, dynamic_img_size=True)
-            except (OSError, RuntimeError) as error:  # offline, or the hub refused: report it, compare without
+            except Exception as error:  # offline, a refused or corrupt download: report it once, compare without
+                _DINO_FAILED.append(str(error))
                 print(f"DINOv2 off: {error}", file=sys.stderr)
                 return None
             _DINO_MODEL.append(model.eval())

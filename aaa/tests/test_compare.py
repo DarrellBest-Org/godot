@@ -86,13 +86,16 @@ def test_dinov2_ranks_a_missing_object_below_an_exposure_change_where_ssim_does_
     # DINOv2 (the `perceptual` extra) scores content: on a real pool view, one stop darker keeps it near 1 while
     # SSIM falls far, and a grey box over 1/16 of the frame (an object gone) costs it more, while SSIM barely moves.
     pytest.importorskip("timm")
-    view = next(POOL_BASELINES.glob("*/view_2_sunlight.png"))
+    profile = POOL_BASELINES / "forward-plus-on-nvidia-geforce-rtx-3080-medium-1280x720"
+    view = profile / "view_2_sunlight.png"
+    if not view.is_file():
+        pytest.skip(f"no approved pool baseline at {view}")
     before = np.asarray(Image.open(view).convert("RGB"))
     darker = (before.astype(np.float64) * 0.5).round().astype(np.uint8)
     boxed = before.copy()
     height, width = boxed.shape[:2]
     boxed[height // 3 : height // 3 + height // 4, width // 3 : width // 3 + width // 4] = 128
-    other = next(POOL_BASELINES.glob("*/view_5_reflections.png"))
+    other = profile / "view_5_reflections.png"  # same profile, so the same 1280x720 size
     a = _save(before, tmp_path / "a.png")
     runs = {
         name: compare.compare(a, _save(image, tmp_path / f"{name}.png"), tmp_path / name)
@@ -113,7 +116,7 @@ def test_dinov2_is_none_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> No
 
     def no_timm(name: str, *args: object, **kwargs: object) -> object:
         if name in ("timm", "torch"):
-            raise ImportError(name)
+            raise ImportError(name, name=name)
         return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(builtins, "__import__", no_timm)
