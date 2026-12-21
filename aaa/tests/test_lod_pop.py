@@ -19,9 +19,10 @@ def test_a_barrel_switches_lod_on_the_dolly_and_each_switch_is_scored(settings: 
     print("LODPOP", {key: report[key] for key in ("pop", "full_detail_pop", "worst_switch_drop", "triangles")})
     print("LODPOP switches", report["switches"])
     assert report["switches"], "Godot's default 1 px threshold swaps the barrel's LOD within 24 radii"
-    assert report["triangles"]["last"] < report["triangles"]["first"] == report["triangles"]["full_detail"]
+    triangles = report["triangles"]
+    assert triangles["last"] < triangles["first"] == triangles["full_detail_first"] == triangles["full_detail_last"]
     for switch in report["switches"]:
-        assert switch["triangles"][1] != switch["triangles"][0] and switch["switch_drop"] >= 0
+        assert switch["triangles"][1] < triangles["first"] and switch["switch_drop"] >= 0
     # Measured (RTX 3080, 2026-12-21): one switch, 2688 -> 1344 triangles at 7.4 radii, switch_drop 0.00036. The
     # run's POP (0.067) is the same with LODs off: the worst pair is not a LOD swap (the sun's shadow cascades on
     # the dolly), which is why each switch is scored against the same pair at full detail.
@@ -30,5 +31,6 @@ def test_a_barrel_switches_lod_on_the_dolly_and_each_switch_is_scored(settings: 
 
 
 def test_lod_pop_refuses_a_threshold_that_turns_lods_off(settings: Settings) -> None:
-    with pytest.raises(AaaError):
-        Platform(settings).lod_pop(BARREL, threshold=0)
+    for threshold in (0, float("nan"), float("inf")):
+        with pytest.raises(AaaError):
+            Platform(settings).lod_pop(BARREL, threshold=threshold)

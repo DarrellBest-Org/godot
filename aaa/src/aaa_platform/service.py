@@ -6,6 +6,7 @@ and raises AaaError on failure.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from pathlib import Path
 from typing import Any
@@ -291,7 +292,7 @@ class Platform:
         with LODs off (threshold 0). The triangles drawn each frame mark the switches exactly. ``pop`` is the worst
         frame pair's SSIM drop below the median, as in ``stability``; ``switches`` give each switch's pair SSIM
         against the same pair at full detail, so the drop the swap itself adds is ``switch_drop``."""
-        if threshold <= 0:
+        if not math.isfinite(threshold) or threshold <= 0:
             raise AaaError("bad_request", "threshold must be above 0 pixels (0 turns LODs off; that is the baseline).")
         folder = self._path(out, write=True) if out else self.settings.artifacts / "lod_pop" / Path(model).stem
         lines = self.build("res://addons/aaa_render/lod_pop.gd", [model, str(folder), str(threshold)], rendered=True)[
@@ -301,8 +302,8 @@ class Platform:
         found = next((line for line in lines if line.startswith(marker)), None)
         if found is None:
             raise AaaError("lod_pop_failed", "lod_pop.gd printed no result.", tail=lines[-20:])
-        runs = json.loads(found[len(marker) :])["runs"]
-        lod, full = runs[str(float(threshold))], runs["0.0"]
+        # In the order lod_pop.gd ran them: the threshold, then 0 (keys are Godot's float text, not Python's).
+        lod, full = json.loads(found[len(marker) :])["runs"].values()
         scored: dict[str, dict[str, Any]] = {}
         for name, run in (("lod", lod), ("full_detail", full)):
             pairs, _ = pair_ssim([Path(p) for p in run["frames"]])
@@ -333,7 +334,12 @@ class Platform:
             "worst_pair": [worst, worst + 1],
             "switches": switches,
             "worst_switch_drop": max((s["switch_drop"] for s in switches), default=0.0),
-            "triangles": {"first": triangles[0], "last": triangles[-1], "full_detail": full["triangles"][-1]},
+            "triangles": {
+                "first": triangles[0],
+                "last": triangles[-1],
+                "full_detail_first": full["triangles"][0],
+                "full_detail_last": full["triangles"][-1],
+            },
             "worst_side_by_side": image_compare.compare(frames[worst], frames[worst + 1], folder / "worst_pair")[
                 "side_by_side"
             ],

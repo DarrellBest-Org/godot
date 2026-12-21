@@ -7,6 +7,8 @@ extends SceneTree
 ##
 ## Prints "BUILD LODPOP {json}": per run, the frames, the camera distance and the triangles drawn each frame
 ## (Godot picks a LOD per frame; a change in the count is a switch, so the switch frames are known exactly).
+## shortcut: a swap between two LODs with the same triangle count is not seen; if a model pops with no switch
+## found, compare the frames by eye.
 
 ## The dolly: from where the bounding sphere fills the frame height to 24 radii, over FRAMES frames.
 const FRAMES := 120
@@ -34,8 +36,15 @@ func _run() -> void:
 	var bounds := _bounds(model)
 	var center := bounds.get_center()
 	var radius := bounds.size.length() * 0.5
+	if radius <= 0.0:
+		push_error("lod_pop: %s draws nothing (no visual instance with a size)" % args[0])
+		quit(1)
+		return
+	# Shadows all the way out, so the shadow's own cut-off is not a pop in the measurement.
+	var sun := viewport.find_children("*", "DirectionalLight3D", true, false)[0] as DirectionalLight3D
+	sun.directional_shadow_max_distance = radius * FAR_RADII * 2.0
 	var camera := viewport.get_camera_3d()
-	camera.fov = 2.0 * rad_to_deg(atan(1.0 / NEAR_RADII))  # the bounding sphere fills the height at the start
+	camera.fov = 2.0 * rad_to_deg(asin(1.0 / NEAR_RADII))  # the bounding sphere just fills the height at the start
 	camera.near = radius * 0.05
 	camera.far = radius * FAR_RADII * 2.0
 	var runs := {}

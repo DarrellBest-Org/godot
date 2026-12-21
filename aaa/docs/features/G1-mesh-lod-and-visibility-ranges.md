@@ -25,7 +25,8 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- POP 0.02 or less at each LOD switch on a dolly (`aaa lod-pop`, `worst_switch_drop`); on the dolly route (to build).
+- POP 0.02 or less at each LOD switch on a dolly (`aaa lod-pop`, `worst_switch_drop`).
+- POP 0.02 or less on the dolly route through a level (to build).
 - Triangles per frame 10 million or less at 1440p HIGH in the city (COUNT from `--perf`).
 - Every imported mesh has LODs (`aaa validate`).
 
