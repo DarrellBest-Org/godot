@@ -196,6 +196,14 @@ async def make_stained_glass(
 
 
 @server.tool()
+async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
+    """POP at a mesh's automatic LOD switches: the camera dollies away from the model at the LOD threshold (pixels,
+    Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
+    the SSIM a switch loses against the same frames at full detail. Needs a renderer."""
+    return await _call(lambda: platform().lod_pop(model, threshold, out))
+
+
+@server.tool()
 async def measure_impostor_swap(model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
     """POP where a model hands over to its impostor (visibility ranges): the camera dollies through the swap
     distance and each frame pair is scored with SSIM; POP is the worst pair's drop below the median, swap_window
