@@ -269,9 +269,10 @@ void ProbeGI::volume_set_params(RID p_volume, const RenderingServerTypes::ProbeG
 	Volume *volume = volume_owner.get_or_null(p_volume);
 	ERR_FAIL_NULL(volume);
 	RenderingServerTypes::ProbeGIVolumeParams params = p_params;
-	params.probe_counts = params.probe_counts.clampi(2, 64);
+	const int max_texture_size = int(RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_2D));
+	params.probe_counts = RenderingServerTypes::ProbeGIVolumeParams::fit_probe_counts(params.probe_counts, max_texture_size);
 	params.rays_per_probe = CLAMP(params.rays_per_probe, 16, 512);
-	params.probes_per_frame = MAX(params.probes_per_frame, 0);
+	params.probes_per_frame = CLAMP(params.probes_per_frame, 0, max_texture_size); // One ray-data row per probe.
 	params.hysteresis = CLAMP(params.hysteresis, 0.0f, 0.999f);
 	params.size = params.size.maxf(0.01);
 	volume->params = params;
@@ -378,7 +379,8 @@ Ref<Image> ProbeGI::volume_get_offsets_image(RID p_volume) const {
 void ProbeGI::_ensure_textures(Volume *p_volume) {
 	const Vector3i counts = p_volume->params.probe_counts;
 	const int probe_count = counts.x * counts.y * counts.z;
-	const int per_frame = p_volume->params.probes_per_frame > 0 ? MIN(p_volume->params.probes_per_frame, probe_count) : probe_count;
+	const int max_rows = int(RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_2D));
+	const int per_frame = MIN(p_volume->params.probes_per_frame > 0 ? MIN(p_volume->params.probes_per_frame, probe_count) : probe_count, max_rows);
 	RD *rd = RD::get_singleton();
 
 	if (p_volume->allocated_counts != counts) {

@@ -52,6 +52,9 @@ class ProbeGIVolume : public Node3D {
 	int triangle_count = 0;
 	bool geometry_dirty = true;
 	int rebuild_delay_frames = 0;
+	// Automatic rebuilds (the volume moved or resized) run at most this often, in seconds; rebuild_geometry() is immediate.
+	static constexpr double REBUILD_INTERVAL = 0.5;
+	double rebuild_cooldown = 0.0;
 
 	bool debug_draw_probes = false;
 	MultiMeshInstance3D *debug_instance = nullptr;

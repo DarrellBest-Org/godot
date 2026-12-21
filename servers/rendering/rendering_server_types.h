@@ -236,6 +236,25 @@ struct ProbeGIVolumeParams {
 	float specular_energy = 1.0;
 	float specular_roughness_start = 0.4;
 	float sky_energy = 1.0;
+
+	static constexpr int MAX_PROBES_PER_AXIS = 64;
+	static constexpr int DEPTH_TILE_SIZE = 16; // The largest probe atlas tile (depth moments, 14x14 plus border).
+
+	// Clamps probe counts to 2..64 per axis and shrinks X and Z (the atlas lays them side by side) until the depth
+	// atlas fits in a texture of p_max_texture_size texels. 16384 is what desktop GPUs offer.
+	static Vector3i fit_probe_counts(const Vector3i &p_counts, int p_max_texture_size = 16384) {
+		Vector3i c = p_counts.clampi(2, MAX_PROBES_PER_AXIS);
+		const int max_tiles = MAX(p_max_texture_size / DEPTH_TILE_SIZE, 4);
+		c.y = MIN(c.y, max_tiles);
+		while (c.x * c.z > max_tiles) {
+			if (c.x >= c.z) {
+				c.x--;
+			} else {
+				c.z--;
+			}
+		}
+		return c;
+	}
 };
 
 struct RenderInfo {

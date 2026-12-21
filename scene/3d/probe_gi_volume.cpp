@@ -32,6 +32,7 @@
 
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "core/templates/hash_map.h"
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/multimesh_instance_3d.h"
@@ -65,6 +66,7 @@ struct SurfaceLook {
 	bool two_sided = false;
 	bool see_through = false; // Glass, water: light passes, so probe rays must not stop on it.
 
+	SurfaceLook() = default;
 	explicit SurfaceLook(const Ref<Material> &p_material) {
 		Ref<BaseMaterial3D> base = p_material;
 		if (base.is_valid()) {
@@ -128,27 +130,66 @@ struct SurfaceLook {
 	}
 };
 
+// Mesh data as the sink reads it: fetched once per mesh surface, however many instances share it.
+struct SurfaceData {
+	PackedVector3Array verts;
+	PackedInt32Array indices;
+	PackedVector2Array uvs;
+	bool triangles = false;
+};
+
 struct GeometrySink {
 	AABB bounds;
 	PackedVector3Array triangles;
 	PackedColorArray albedo;
 	PackedColorArray emission;
 	PackedByteArray flags;
+	// Decoding a material's albedo texture is the slow part of a rebuild: once per material, not per instance. The
+	// Ref<> in the caller (mesh, instance, override) keeps every key alive for the whole rebuild.
+	HashMap<const Material *, SurfaceLook> looks;
+	HashMap<const Mesh *, LocalVector<SurfaceData>> surfaces;
 
-	void add_mesh(const Ref<Mesh> &p_mesh, const Transform3D &p_xform, const MeshInstance3D *p_instance, const Ref<Material> &p_override) {
+	const SurfaceLook &look_for(const Ref<Material> &p_material) {
+		const Material *key = p_material.ptr();
+		HashMap<const Material *, SurfaceLook>::Iterator e = looks.find(key);
+		if (!e) {
+			e = looks.insert(key, SurfaceLook(p_material));
+		}
+		return e->value;
+	}
+
+	const LocalVector<SurfaceData> &surfaces_for(const Ref<Mesh> &p_mesh) {
+		HashMap<const Mesh *, LocalVector<SurfaceData>>::Iterator e = surfaces.find(p_mesh.ptr());
+		if (e) {
+			return e->value;
+		}
+		LocalVector<SurfaceData> list;
+		list.resize(p_mesh->get_surface_count());
 		for (int s = 0; s < p_mesh->get_surface_count(); s++) {
 			if (p_mesh->surface_get_primitive_type(s) != Mesh::PRIMITIVE_TRIANGLES) {
 				continue;
 			}
 			const Array arrays = p_mesh->surface_get_arrays(s);
-			const PackedVector3Array verts = arrays[Mesh::ARRAY_VERTEX];
-			if (verts.is_empty()) {
+			list[s].verts = arrays[Mesh::ARRAY_VERTEX];
+			list[s].indices = arrays[Mesh::ARRAY_INDEX];
+			list[s].uvs = arrays[Mesh::ARRAY_TEX_UV];
+			list[s].triangles = !list[s].verts.is_empty();
+		}
+		return surfaces.insert(p_mesh.ptr(), list)->value;
+	}
+
+	void add_mesh(const Ref<Mesh> &p_mesh, const Transform3D &p_xform, const MeshInstance3D *p_instance, const Ref<Material> &p_override) {
+		const LocalVector<SurfaceData> &list = surfaces_for(p_mesh);
+		for (uint32_t s = 0; s < list.size(); s++) {
+			const SurfaceData &surface = list[s];
+			if (!surface.triangles) {
 				continue;
 			}
-			const PackedInt32Array indices = arrays[Mesh::ARRAY_INDEX];
-			const PackedVector2Array uvs = arrays[Mesh::ARRAY_TEX_UV];
-			const Ref<Material> material = p_instance ? p_instance->get_active_material(s) : (p_override.is_valid() ? p_override : p_mesh->surface_get_material(s));
-			const SurfaceLook look(material);
+			const PackedVector3Array &verts = surface.verts;
+			const PackedInt32Array &indices = surface.indices;
+			const PackedVector2Array &uvs = surface.uvs;
+			const Ref<Material> material = p_instance ? p_instance->get_active_material(int(s)) : (p_override.is_valid() ? p_override : p_mesh->surface_get_material(int(s)));
+			const SurfaceLook &look = look_for(material);
 			if (look.see_through) {
 				continue;
 			}
@@ -348,10 +389,15 @@ void ProbeGIVolume::_notification(int p_what) {
 					_update_debug_probes();
 				}
 			}
+			if (rebuild_cooldown > 0.0) {
+				rebuild_cooldown -= get_process_delta_time();
+			}
 			if (rebuild_delay_frames > 0) {
 				rebuild_delay_frames--;
-			} else if (geometry_dirty) {
+			} else if (geometry_dirty && rebuild_cooldown <= 0.0) {
+				// A moving volume would otherwise collect and upload its geometry every frame.
 				rebuild_geometry();
+				rebuild_cooldown = REBUILD_INTERVAL;
 			}
 			if (lights_follow) {
 				light_refresh_timer += get_process_delta_time();
@@ -365,29 +411,27 @@ void ProbeGIVolume::_notification(int p_what) {
 	}
 }
 
-#define PARAM_SETGET(m_type, m_name, m_field, m_rebuild) \
+#define PARAM_SETGET(m_type, m_name, m_field) \
 	void ProbeGIVolume::set_##m_name(m_type p_value) { \
 		params.m_field = p_value; \
 		if (volume.is_valid()) { \
 			_push_params(); \
 		} \
-		if (m_rebuild) { \
-			_queue_rebuild(); \
-			update_gizmos(); \
-		} \
 	}
 
-PARAM_SETGET(float, energy, energy, false)
-PARAM_SETGET(float, normal_bias, normal_bias, false)
-PARAM_SETGET(float, view_bias, view_bias, false)
-PARAM_SETGET(int, rays_per_probe, rays_per_probe, false)
-PARAM_SETGET(int, probes_per_frame, probes_per_frame, false)
-PARAM_SETGET(float, hysteresis, hysteresis, false)
-PARAM_SETGET(float, bounce, bounce, false)
-PARAM_SETGET(float, blend_distance, blend_distance, false)
-PARAM_SETGET(float, specular_energy, specular_energy, false)
-PARAM_SETGET(float, specular_roughness_start, specular_roughness_start, false)
-PARAM_SETGET(float, sky_energy, sky_energy, false)
+PARAM_SETGET(float, energy, energy)
+PARAM_SETGET(float, normal_bias, normal_bias)
+PARAM_SETGET(float, view_bias, view_bias)
+PARAM_SETGET(int, rays_per_probe, rays_per_probe)
+PARAM_SETGET(int, probes_per_frame, probes_per_frame)
+PARAM_SETGET(float, hysteresis, hysteresis)
+PARAM_SETGET(float, bounce, bounce)
+PARAM_SETGET(float, blend_distance, blend_distance)
+PARAM_SETGET(float, specular_energy, specular_energy)
+PARAM_SETGET(float, specular_roughness_start, specular_roughness_start)
+PARAM_SETGET(float, sky_energy, sky_energy)
+
+#undef PARAM_SETGET
 
 void ProbeGIVolume::set_size(const Vector3 &p_size) {
 	params.size = p_size.maxf(0.01);
@@ -397,7 +441,7 @@ void ProbeGIVolume::set_size(const Vector3 &p_size) {
 }
 
 void ProbeGIVolume::set_probe_counts(const Vector3i &p_counts) {
-	params.probe_counts = p_counts.clampi(2, 64);
+	params.probe_counts = RenderingServerTypes::ProbeGIVolumeParams::fit_probe_counts(p_counts);
 	_push_params();
 	update_gizmos();
 }

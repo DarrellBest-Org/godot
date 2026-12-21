@@ -5,7 +5,8 @@
 	</brief_description>
 	<description>
 		A box of light probes that are updated on the GPU every frame, so bounce light, sky light and occlusion follow moving lights and a moving sun with no bake. Each probe traces [member rays_per_probe] rays against a software BVH of the static geometry inside the box, shades the hits with the scene's directional, omni and spot lights (with shadow rays), the sky and the previous frame's probes (multi-bounce), and blends the result into an octahedral irradiance map and a depth-moments map. Surfaces sample the eight surrounding probes with Chebyshev visibility, which keeps light from leaking through walls.
-		Probes that end up inside geometry are moved to the nearest free space (probe relocation); probes that cannot be moved are switched off. The geometry is read from visible [MeshInstance3D] and [MultiMeshInstance3D] nodes with [member GeometryInstance3D.gi_mode] set to [constant GeometryInstance3D.GI_MODE_STATIC]; call [method rebuild_geometry] after moving or adding static geometry. Moving geometry is not traced.
+		A triangle's color comes from its [BaseMaterial3D]: albedo color times the albedo texture at the triangle's center, plus emission. A [ShaderMaterial] uses its [code]albedo[/code] color parameter if it has one and a neutral grey otherwise. Transparent materials (alpha blending) are left out so glass and water let light through.
+		Probes that end up inside geometry are moved to the nearest free space (probe relocation); probes that cannot be moved are switched off. The geometry is read from visible [MeshInstance3D] and [MultiMeshInstance3D] nodes with [member GeometryInstance3D.gi_mode] set to [constant GeometryInstance3D.GI_MODE_STATIC]; call [method rebuild_geometry] after moving or adding static geometry. Moving or resizing the volume rebuilds it automatically, at most twice a second. Moving geometry is not traced.
 		Only supported by the Forward+ renderer. Several volumes can overlap (up to 8); where they do, the smallest one wins. The volume replaces the environment's ambient light inside its box and fades back to it over [member blend_distance] outside.
 		[b]Note:[/b] the probe light is applied as ambient and rough specular light, like [VoxelGI]. Smooth reflections still come from reflection probes, SSR or the sky.
 	</description>
@@ -87,7 +88,7 @@
 			Pushes the sampling point off the surface along its normal, as a fraction of the probe spacing, to avoid self-shadowing.
 		</member>
 		<member name="probe_counts" type="Vector3i" setter="set_probe_counts" getter="get_probe_counts" default="Vector3i(8, 4, 8)">
-			Number of probes along each axis (2 to 64). The spacing is [member size] divided by the count minus one.
+			Number of probes along each axis (2 to 64). The spacing is [member size] divided by the count minus one. X and Z are also reduced until X times Z is at most 1024, so the probe atlases fit in a 16384-texel texture.
 		</member>
 		<member name="probes_per_frame" type="int" setter="set_probes_per_frame" getter="get_probes_per_frame" default="0">
 			How many probes are updated each frame, in round-robin order. 0 updates all of them every frame.
@@ -96,7 +97,7 @@
 			Rays traced per probe per update (16 to 512). More rays give less noise and cost more.
 		</member>
 		<member name="scene_root" type="NodePath" setter="set_scene_root" getter="get_scene_root" default="NodePath(&quot;..&quot;)">
-			Node under which lights are collected. Geometry is collected from the whole tree, clipped to the box.
+			Node under which lights and static geometry are collected; geometry is clipped to the box. Lights with [member Light3D.light_bake_mode] set to [constant Light3D.BAKE_DISABLED] are skipped, like in [VoxelGI] and [LightmapGI], and so are lights with zero energy.
 		</member>
 		<member name="size" type="Vector3" setter="set_size" getter="get_size" default="Vector3(10, 5, 10)">
 			Size of the box covered by the probe grid, in meters.
