@@ -22,7 +22,7 @@ def test_kit_export_is_byte_identical_for_a_seed(settings: Settings, tmp_path: P
     platform = Platform(settings)
     first = platform.export_kit(str(ROOT / "blender/pool_kit.py"), str(tmp_path / "a"), seed=7)
     second = platform.export_kit(str(ROOT / "blender/pool_kit.py"), str(tmp_path / "b"), seed=7)
-    assert len(first["files"]) == 34 and first["files"] == second["files"]
+    assert len(first["files"]) == 35 and first["files"] == second["files"]
     _, mismatch, errors = filecmp.cmpfiles(tmp_path / "a", tmp_path / "b", first["files"], shallow=False)
     assert mismatch == [] and errors == []
 
@@ -173,9 +173,10 @@ def test_a_run_starts_at_a_spot_and_a_report_reopens_it(settings: Settings) -> N
         report = platform.runs.request(run_id, {"op": "report", "note": "seam by the door", "name": "door"})
         written = json.loads(Path(report["path"]).read_text(encoding="utf-8"))
         assert written["note"] == "seam by the door"
-        # The player settles under gravity between requests, so only the height may differ.
+        # The player settles under gravity between requests, so only the height may differ: onto the deck (y 0) by
+        # the basin edge, never through it (until 2026-12-21 a slit in the deck there left the player hanging at 0.1).
         spot_parts = written["spot"].split(",")
-        assert spot_parts[::2] == moved.split(",")[::2] and abs(float(spot_parts[1]) - 0.1) < 0.05
+        assert spot_parts[::2] == moved.split(",")[::2] and -0.05 < float(spot_parts[1]) < 0.15
         assert written["reproduce"] == f"aaa playtest --spot={written['spot']}"  # the main scene needs no --scene
         assert "frame" not in written  # headless: no frame to keep
     finally:

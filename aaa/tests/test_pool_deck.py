@@ -2,7 +2,7 @@
 
 The basin's long edges sit at z = +-3, off the deck's 2 m grid, so the grid left a 0.65 m slit behind the coping
 along both sides: open to the outside (light leaked into the bake, +1.6 stops on view_2's basin wall) and to a
-player, who fell through it (2026-12-21: 383 of 2640 points on the old scene, 0 now).
+player, who fell through it (2026-12-21: 504 of 2640 points on the old scene, 0 now).
 """
 
 from __future__ import annotations

@@ -557,7 +557,7 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
 
 - Cause (verified, ray probe `tests/gdscripts/deck_holes.gd`): the deck is 2 x 2 m slabs on odd coordinates, and the
   builder skips every slab whose centre is inside the basin's box (|z| <= 3). The basin's long edges are at z = +-3,
-  so z = 3.35..4 (behind the 0.35 m coping) had no deck on either side: 383 of 2640 probe points open. Light came in
+  so z = 3.35..4 (behind the 0.35 m coping) had no deck on either side: 504 of 2640 probe points open (counting only hits at deck height; 383 counting any collider). Light came in
   through it (view_2's basin wall +1.61 stops) and a player could fall out of the hall.
 - Fix: a 2 x 1 m deck piece `pool_floor_2x1` (`blender/pool_kit.py`, same slab, half deep), 16 of them at z = +-3.5
   (`build_pool.gd`; the 16 nodes added to `pool.tscn` by hand, as the builder names them: a full rebuild changes 696

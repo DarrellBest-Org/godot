@@ -1,5 +1,5 @@
 ## Test helper: runs a scene, then casts rays straight down over a grid of points and prints "HOLES <json>" with
-## the points where nothing solid is found within `depth` metres below the floor height (a hole a player falls in).
+## the points where the first thing hit is not at deck height (y >= -0.05): a hole a player falls in.
 ##     godot --headless --path <project> --script deck_holes.gd -- res://<scene>.tscn x0 x1 z0 z1 step [skip boxes]
 ## A skip box "x0,x1,z0,z1" leaves out an area meant to be open (a pool basin).
 extends SceneTree
@@ -39,7 +39,10 @@ func _run() -> void:
 			if not skipped:
 				checked += 1
 				var query := PhysicsRayQueryParameters3D.create(Vector3(x, 1.0, z), Vector3(x, -0.5, z))
-				if space.intersect_ray(query).is_empty():
+				var hit := space.intersect_ray(query)
+				# Only deck height counts: a basin-wall top (-0.2) under a slit must not pass as floor.
+				# shortcut: a bench or other prop collider above a hole would still pass; check the collider's group if that matters.
+				if hit.is_empty() or (hit.position as Vector3).y < -0.05:
 					holes.append([snappedf(x, 0.01), snappedf(z, 0.01)])
 			z += step
 		x += step

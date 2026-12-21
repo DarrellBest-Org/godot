@@ -129,7 +129,7 @@ Next (in order)
    **every region of every pool view is within 1 stop of Cycles** (worst +0.85, view_7). Owed: Linux/Thor runs.
    - **done** (`claude/pool-deck-seam`) Pool: the deck had a 0.65 m slit behind the coping along both long sides
      (the basin edge is off the 2 m grid). Closed with a 2 x 1 m deck piece (`pool_floor_2x1`); view_2's wall
-     +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 383 holes before, 0 after.
+     +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 504 holes before, 0 after.
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
    - **open, engine research** A baked sky may be turned twice (radiance octmap already rotated, lightmapper
      rotates again). Check with a sky-only bake at a large sky_rotation against the real-time sky; upstream it if
