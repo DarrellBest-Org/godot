@@ -49,7 +49,7 @@ def test_the_lod_gate_measures_every_lod_model_given_and_fails_one_over_budget(s
     assert all(model["switches"] > 0 and 0 < model["worst_switch_drop"] <= 0.02 for model in models.values())
     drops = [model["worst_switch_drop"] for model in report["models"]]
     assert drops == sorted(drops, reverse=True) and report["worst_switch_drop"] == drops[0]
-    strict = platform.lod_gate(GATE, max_drop=0.0001)  # below both switches' measured drops (0.0012 and 0.0021)
+    strict = platform.lod_gate(GATE, max_drop=min(drops) / 2)  # half the smaller measured drop: both over it
     assert not strict["ok"] and set(strict["failed"]) == set(models)
 
 
@@ -59,6 +59,8 @@ def test_the_lod_gate_refuses_what_it_cannot_measure(settings: Settings) -> None
         ([], {}, "bad_request"),
         (GATE, {"max_drop": 0.0}, "bad_request"),
         (GATE, {"max_drop": float("nan")}, "bad_request"),
+        (GATE, {"threshold": 0.0}, "bad_request"),
+        (GATE, {"threshold": float("nan")}, "bad_request"),
         (["res://no/such/folder"], {}, "not_found"),
         (["res://audio"], {}, "not_found"),  # sounds only: no model with LODs
         (["res://../outside"], {}, "bad_path"),
@@ -66,3 +68,5 @@ def test_the_lod_gate_refuses_what_it_cannot_measure(settings: Settings) -> None
         with pytest.raises(AaaError) as raised:
             platform.lod_gate(paths, **kwargs)
         assert raised.value.code == code, (paths, kwargs)
+        if paths == ["res://audio"]:
+            assert "No model imported with automatic LODs" in raised.value.message  # it exists, but holds no model

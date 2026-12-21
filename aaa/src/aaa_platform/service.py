@@ -416,6 +416,9 @@ class Platform:
             raise AaaError("bad_request", "Give at least one res:// folder or model.")
         if not math.isfinite(max_drop) or not 0 < max_drop <= 1:
             raise AaaError("bad_request", "max_drop is an SSIM drop above 0 and at most 1.")
+        if not math.isfinite(threshold) or threshold <= 0:
+            raise AaaError("bad_request", "threshold must be above 0 pixels (0 turns LODs off; that is the baseline).")
+        project = self.settings.project.resolve()
         models: list[str] = []
         for path in paths:
             target = self.settings.inside_project(path)
@@ -425,19 +428,25 @@ class Platform:
                 [target.with_name(target.name + ".import")] if target.is_file() else sorted(target.rglob("*.import"))
             )
             for found in imports:
-                text = found.read_text(encoding="utf-8") if found.is_file() else ""
-                if 'importer="scene"' in text and "meshes/generate_lods=true" in text:
-                    model = "res://" + found.relative_to(self.settings.project).as_posix().removesuffix(".import")
+                if not found.is_file() or not found.resolve().is_relative_to(project):
+                    continue  # missing, or a link out of the project: not read
+                if AssetValidator.has_lods(found.read_text(encoding="utf-8", errors="replace")):
+                    model = "res://" + found.resolve().relative_to(project).as_posix().removesuffix(".import")
                     if model not in models:
                         models.append(model)
         if not models:
             raise AaaError("not_found", "No model imported with automatic LODs under the paths given.", paths=paths)
         results: list[dict[str, Any]] = []
         for model in models:
+            # Frames per model under its whole path: two models with one file name must not share a folder.
+            out = self.settings.artifacts / "lod_gate" / model.removeprefix("res://").replace("/", "__")
             try:
-                run = self.lod_pop(model, threshold)
+                run = self.lod_pop(model, threshold, str(out))
             except AaaError as error:  # one broken model fails the gate, the others are still measured
-                results.append({"model": model, "ok": False, "error": error.message})
+                results.append({"model": model, "ok": False, "code": error.code, "error": error.message})
+                continue
+            except Exception as error:  # a crash in one model's run (a missing frame, a process error) as well
+                results.append({"model": model, "ok": False, "code": type(error).__name__, "error": str(error)})
                 continue
             results.append(
                 {

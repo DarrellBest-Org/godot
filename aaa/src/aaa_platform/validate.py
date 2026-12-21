@@ -118,6 +118,17 @@ class AssetValidator:
         return issues
 
     @staticmethod
+    def has_lods(import_text: str) -> bool:
+        """Whether a .import gives any mesh automatic LODs: a mesh importer with the switch on (Godot's default when
+        absent), or the switch off but some mesh overriding it to Enable."""
+        importer = IMPORTER.search(import_text)
+        if importer is None or importer.group(1) not in MESH_IMPORTERS:
+            return False
+        switch = LODS_SWITCH.search(import_text)
+        overrides = [int(value) for _, value in MESH_LODS.findall(import_text)]
+        return switch is None or switch.group(2) == "true" or 1 in overrides
+
+    @staticmethod
     def _lod_issues(settings: Path, res: str) -> list[Issue]:
         """A warning for a mesh import whose meshes get no LODs, all of them or some (G1: every imported mesh has
         LODs). A warning, not an error: a mesh of a few dozen triangles has nothing to reduce."""
