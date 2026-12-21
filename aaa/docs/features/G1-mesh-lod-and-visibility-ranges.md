@@ -2,7 +2,7 @@
 
 **Rating: 53 / 100.** Goal: 100. Swapping simpler meshes in with distance.
 
-**Rating basis:** Stock credit: automatic LOD at import and visibility ranges with fade work. Ours: `aaa lod-pop` (in review) measures each automatic LOD switch's POP on a dolly against the same frames at full detail; the Poly Haven barrel's one switch costs 0.00036, well inside 0.02.
+**Rating basis:** Stock credit: automatic LOD at import and visibility ranges with fade work. Ours: `aaa lod-pop` (in review) measures each automatic LOD switch's POP on a dolly against the same frames at full detail; the Poly Haven barrel's one switch costs 0.00033, well inside 0.02.
 
 ## What 100 looks like
 

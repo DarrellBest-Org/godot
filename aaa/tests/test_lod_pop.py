@@ -23,9 +23,9 @@ def test_a_barrel_switches_lod_on_the_dolly_and_each_switch_is_scored(settings: 
     assert triangles["last"] < triangles["first"] == triangles["full_detail_first"] == triangles["full_detail_last"]
     for switch in report["switches"]:
         assert switch["triangles"][1] < triangles["first"] and switch["switch_drop"] >= 0
-    # Measured (RTX 3080, 2026-12-21): one switch, 2688 -> 1344 triangles at 7.4 radii, switch_drop 0.00036. The
-    # run's POP (0.067) is the same with LODs off: the worst pair is not a LOD swap (the sun's shadow cascades on
-    # the dolly), which is why each switch is scored against the same pair at full detail.
+    # Measured (RTX 3080, 2026-12-21): one switch, 2688 -> 1344 triangles at 6.2 radii, switch_drop 0.00033. The
+    # run's POP (0.049) is the same with LODs off (0.049): the worst pair is not a LOD swap, which is why each
+    # switch is scored against the same pair at full detail.
     assert report["worst_switch_drop"] <= 0.02, "G1's budget: POP 0.02 or less at a switch"
     assert 0 <= report["pop"] < 0.2 and 0 <= report["full_detail_pop"] < 0.2
 
