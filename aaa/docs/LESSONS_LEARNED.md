@@ -73,6 +73,10 @@
   wants a model off-centre in an orthographic camera must widen the picture and crop it.
 - **Alpha-tested foliage thins out with distance** (averaged alpha in small mips falls under the cut). Scale alpha
   by mip level and measure the coverage against the meshes, do not eyeball it.
+- **A rebuilt pool.tscn is not byte-stable across machines.** It embeds imported prop meshes; a rebuild on another
+  PC changed 635 hunks with no source change. To add nodes, build to a temporary file and splice the new nodes in.
+- **Look at a decal from 2-3 m in the game before judging it.** On a contact sheet over grey the stains looked
+  fine; on the pool's brown plaster they vanished.
 - **A fast bake can race the editor's own reimports.** Opening a scene makes the editor reimport textures it now
   sees used in 3D; a bake that finishes first cannot import its lightmap. Wait for an idle filesystem and check the
   imported copy's md5, never trust BAKE OK alone. A slow bake (llvmpipe) hides it.

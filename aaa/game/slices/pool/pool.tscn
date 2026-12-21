@@ -169,6 +169,14 @@
 [ext_resource type="AudioStream" path="res://audio/ambience/hull_resonance_wind_loop.ogg" id="167_65jja"]
 [ext_resource type="AudioStream" path="res://audio/ambience/ventilation_shaft_loop.ogg" id="168_ha3hd"]
 [ext_resource type="PackedScene" path="res://impostors/jacaranda_tree.tscn" id="trees_0"]
+[ext_resource type="Script" path="res://addons/aaa_dressing/decal_scatter.gd" id="decals_0"]
+[ext_resource type="Texture2D" path="res://decals/stain_1.png" id="decals_1"]
+[ext_resource type="Texture2D" path="res://decals/stain_2.png" id="decals_2"]
+[ext_resource type="Texture2D" path="res://decals/stain_3.png" id="decals_3"]
+[ext_resource type="Texture2D" path="res://decals/stain_4.png" id="decals_4"]
+[ext_resource type="Texture2D" path="res://decals/crack_1.png" id="decals_5"]
+[ext_resource type="Texture2D" path="res://decals/crack_2.png" id="decals_6"]
+[ext_resource type="Texture2D" path="res://decals/crack_3.png" id="decals_7"]
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_vhmb1"]
 _surfaces = [{
@@ -4486,6 +4494,45 @@ albedo_mix = 0.92
 normal_fade = 0.5
 upper_fade = 0.05
 lower_fade = 0.05
+
+[node name="Decals" type="Node3D" parent="." unique_id=1348080334]
+
+[node name="stains" type="Node3D" parent="Decals" unique_id=1021592010]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5, 0)
+script = ExtResource("decals_0")
+textures = Array[Texture2D]([ExtResource("decals_1"), ExtResource("decals_2"), ExtResource("decals_3"), ExtResource("decals_4")])
+region = Vector3(24.1, 2, 12.1)
+target = NodePath("../../Walls")
+count = 10
+scatter_seed = 41
+width_range = Vector2(1.2, 2.2)
+spacing = 2.5
+min_face_area = 0.72
+
+[node name="wall_cracks" type="Node3D" parent="Decals" unique_id=2075120415]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+script = ExtResource("decals_0")
+textures = Array[Texture2D]([ExtResource("decals_5"), ExtResource("decals_6"), ExtResource("decals_7")])
+region = Vector3(24.1, 2.6, 12.1)
+target = NodePath("../../Walls")
+scatter_seed = 42
+width_range = Vector2(0.6, 1.4)
+spacing = 1.5
+min_face_area = 0.18
+upright = false
+
+[node name="floor_cracks" type="Node3D" parent="Decals" unique_id=996243553]
+script = ExtResource("decals_0")
+textures = Array[Texture2D]([ExtResource("decals_5"), ExtResource("decals_6"), ExtResource("decals_7")])
+region = Vector3(24.1, 0.4, 12.1)
+target = NodePath("../../Floors")
+surfaces = 1
+count = 10
+scatter_seed = 43
+width_range = Vector2(0.8, 1.8)
+spacing = 1.5
+min_face_area = 0.32
+upright = false
 
 [node name="Ivy" type="Node3D" parent="." unique_id=1954094113]
 
