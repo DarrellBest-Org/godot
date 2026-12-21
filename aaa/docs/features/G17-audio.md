@@ -1,8 +1,8 @@
 # G17 Audio
 
-**Rating: 44 / 100.** Goal: 100. Sound.
+**Rating: 46 / 100.** Goal: 100. Sound.
 
-**Rating basis:** Stock buses and 3D audio plus our footsteps, room tone, reverb zones and loudness tool (merged). Never heard on Thor. 42 to 44 (2026-12-21): the pool route's mix, recorded by Movie Maker, meets the loudness target and is checked by a test: it read -14.91 LUFS with peaks at 0 dBFS (the steps clipped), now -23.91 LUFS, peak -8.01 dBFS as measured by that test (not computed), from a -9 dB Master trim (balance unchanged). Needs a listen.
+**Rating basis:** Stock buses and 3D audio plus our footsteps, room tone, reverb zones and loudness tool (merged). Never heard on Thor. 42 to 44 (2026-12-21): the pool route's mix, recorded by Movie Maker, meets the loudness target and is checked by a test: it read -14.91 LUFS with peaks at 0 dBFS (the steps clipped), now -23.91 LUFS, peak -8.01 dBFS as measured by that test (not computed), from a -9 dB Master trim (balance unchanged). Needs a listen. 44 to 46 (2026-12-21): one-shot scatter (`one_shot_scatter.gd`): a box that plays a random take of a sound set at a random point every few seconds; the pool drips into its basin water (3-9 s apart) and its roof creaks (12-30 s apart), from takes we synthesise (`sources/make_oneshots.py`); seeded, logged as harness events, checked by tests; the pool route mix still reads -23.9 LUFS, peak -8.0 dBFS with them in. Never heard: the takes were checked on spectrograms only.
 
 ## What 100 looks like
 
@@ -32,7 +32,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Buses, reverb, 3D players, interactive music.
-- **Ours:** `aaa_audio` and `aaa loudness` (merged); the pool route mix at -23.9 LUFS, peak -8.0 dBFS (`test_the_pool_route_mix_meets_the_loudness_target`).
+- **Ours:** `aaa_audio` and `aaa loudness` (merged); the pool route mix at -23.9 LUFS, peak -8.0 dBFS (`test_the_pool_route_mix_meets_the_loudness_target`); one-shot scatter (`one_shot_scatter.gd`; the pool's drips and creaks, `test_oneshot.py`).
 - **Gap to 100:** Occlusion, HRTF, simulation.
 
 ## How it gets built

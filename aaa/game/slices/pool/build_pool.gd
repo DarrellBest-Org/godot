@@ -785,6 +785,12 @@ func _build_audio() -> void:
 	puddle.set(&"priority", 1)
 	puddle.set(&"for_listener", false)
 
+	# The odd sound of a place nobody looks after: drips into the basin water, the roof creaking now and then.
+	_scatter(audio, "Drips", Vector3(0, -DEPTH + 0.1, 0), Vector3(2 * BASIN_X - 1, 0.2, 2 * BASIN_Z - 1),
+			"res://slices/pool/audio/drips.tres", 3.0, 9.0)
+	_scatter(audio, "Creaks", Vector3(0, 7.0, 0), Vector3(2 * HALF_X, 0.5, 2 * HALF_Z),
+			"res://slices/pool/audio/creaks.tres", 12.0, 30.0)
+
 	var steps := Node3D.new()
 	steps.name = "Footsteps"
 	steps.set_script(load("res://addons/aaa_audio/footsteps.gd"))
@@ -812,6 +818,20 @@ func _zone(parent: Node3D, zone_name: String, at: Vector3, size: Vector3, surfac
 	zone.set(&"reverb_wet", reverb[2])
 	_add(parent, zone)
 	return zone
+
+
+func _scatter(parent: Node3D, scatter_name: String, at: Vector3, size: Vector3, sounds: String, every_min: float,
+		every_max: float) -> void:
+	var scatter := Node3D.new()
+	scatter.name = scatter_name
+	scatter.set_script(load("res://addons/aaa_audio/one_shot_scatter.gd"))
+	scatter.position = at
+	scatter.set(&"size", size)
+	scatter.set(&"sounds", load(sounds))
+	scatter.set(&"interval_min", every_min)
+	scatter.set(&"interval_max", every_max)
+	scatter.set(&"rng_seed", SEED)
+	_add(parent, scatter)
 
 
 # --- helpers -------------------------------------------------------------------------------------------
