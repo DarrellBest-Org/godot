@@ -1,5 +1,13 @@
 # Development log
 
+## 2026-12-21: AAA feature ratings, catalog and board
+- Rated 52 AAA features 0-100 against the 4.7.2 source on `aaa/4.7`, master, all fork PRs and CONA `main`:
+  overall 40 (rendering 39, post 52, geometry and systems 32, tools 47). Judgment, not benchmarks; the only
+  real-GPU numbers are walkingcorpses' RTX 3080 pool runs. `aaa/4.7` has no engine patch yet (verified: its log
+  ends at upstream's `4.7.2-stable` bump).
+- Put the full catalog in `AGENTS.md` and added `BOARD.md` with every open PR as a row and the claim-on-master
+  workflow (DECISIONS 2026-12-21).
+
 ## 2026-12-19 (second session)
 Picked up milestone 1 from the first session (stopped for a model switch). Cloud container, 4 CPUs, no GPU,
 llvmpipe Vulkan under xvfb.
@@ -355,7 +363,7 @@ Branch `claude/bake-import-race`. **Verified** unless marked.
   loading the old one: pool.exr's imported copy had 12 slices for 2) when one was. The cloud's 21-minute LOW bake
   always finished after the reimports, which is why it never showed.
 - Fix in `addons/aaa_bake`: before baking, wait until the editor has neither scanned nor imported for 30 frames
-  (at most 600 s); after saving, reimport the lightmap files, wait again, and fail unless each imported copy's
+  (at most 3600 s, `IDLE_TIMEOUT_SECONDS`); after saving, reimport the lightmap files, wait again, and fail unless each imported copy's
   source md5 is the md5 of the file on disk.
 - New `tests/test_bake.py`: a tiny project of its own (the bake plugin, 30 fresh 2048 px textures, a lit scene)
   bakes once, makes the textures new again, moves the sun, bakes again, and checks the game would load the second
@@ -578,3 +586,20 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   | view_6_materials | 0.18 | -0.04 | +0.82 (framing 2 px off) |
   | view_7_backlit | 0.35 | -0.13 | +0.85 |
 
+## 2026-12-21: review on PR 10: lightmap in Git LFS, before/after of the MEDIUM bake
+
+- `aaa/.gitattributes` puts `game/slices/pool/pool.exr` and `pool.lmbake` in Git LFS (Angel's condition for the
+  ~12 MB per rebake). SETUP lists git-lfs. Earlier commits on the stacked branches still hold their full copies;
+  only bakes from here on are LFS objects.
+- `docs/images/pool-medium-bake.jpg`: views 2, 3 and 5, master's LOW preview bake against this MEDIUM bake, same
+  scene (each with its own `.import`: LOW has 12 atlas slices, MEDIUM 2; mixing them draws blocky garbage).
+  Mean level LOW to MEDIUM: view 2 78.2 to 74.9, view 3 94.8 to 94.4, view 5 103.2 to 102.1; mean absolute pixel
+  change 5.7, 3.2 and 4.7 (whole-frame numbers; detail differences not measured).
+
+## 2026-12-21: review on PR 20: clay before/after next to Cycles
+
+- `docs/images/clay-clear-glass.jpg`: `aaa reference` re-run on the parent branch (glass drawn) and this one (glass
+  clear), with the Cycles frame, RTX 3080, MEDIUM clay bake. view_3: mean 0.333 to 0.277 stops, worst +1.14 to
+  +0.68 (the windows). view_7: mean 0.295 to 0.432, worst +0.73 to -2.17: with the glass clear the outside shows,
+  and it is darker than Cycles' because this branch's sky still faces the wrong way (fixed in PR 21). Same numbers
+  as the first measurement above.
