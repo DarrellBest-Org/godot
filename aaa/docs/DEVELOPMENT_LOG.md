@@ -454,3 +454,12 @@ Branch `claude/pool-trees`, on `claude/impostors` (#14). **Verified** unless mar
   now `LIGHT_VERTEX` and `DEPTH` (in the shadow pass too). No early depth test for impostors (they write DEPTH).
 - Test: the compare views now have the sun's shadows on. Old shader: colour difference up to 0.066 (fails the
   0.06 limit); new: IoU 0.960-0.983, colour 0.010-0.037. RTX 3080. Also `scipy` declared (review on PR 14).
+
+## 2026-12-21: review on PR 15: the trees clearly in view, mesh against impostor
+
+- `docs/images/pool-trees-mesh-vs-impostor.jpg`: the same cameras with the 7 real jacaranda meshes (312k triangles
+  each, swapped in by a scratch script) and with the impostors. Outside the north wall (camera 1, 2, -9 toward
+  z -40) the trees fill the frame: mean absolute difference 10.29 of 255. Inside through a north window: 1.75.
+- This view found the impostor shadow wedges fixed on PR 14 (`impostors lit at their surface`). Still visible
+  and not fixed: the impostors are paler than the meshes (no shading inside the canopy) and their leaves read
+  coarser up close; from inside the hall, where the player is, the difference is small.
