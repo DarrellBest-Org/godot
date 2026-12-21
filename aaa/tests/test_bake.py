@@ -42,24 +42,24 @@ lightmapping/bake_quality/low_quality_ray_count=4
 """
 
 
-def _scene(sun_tilt: float = 0.5) -> str:
+def _scene(sun_tilt: float = 0.5, count: int = TEXTURES) -> str:
     """Boxes, each with its own textured material, a sun (tilted by ``sun_tilt``), and a LightmapGI: all baked."""
     textures = "".join(
-        f'[ext_resource type="Texture2D" path="res://textures/t{i}.png" id="{i + 1}"]\n' for i in range(TEXTURES)
+        f'[ext_resource type="Texture2D" path="res://textures/t{i}.png" id="{i + 1}"]\n' for i in range(count)
     )
     materials = "".join(
         f'[sub_resource type="StandardMaterial3D" id="m{i}"]\nalbedo_texture = ExtResource("{i + 1}")\n\n'
         f'[sub_resource type="BoxMesh" id="b{i}"]\nmaterial = SubResource("m{i}")\nadd_uv2 = true\n\n'
-        for i in range(TEXTURES)
+        for i in range(count)
     )
     boxes = "".join(
         f'[node name="Box{i}" type="MeshInstance3D" parent="."]\n'
         f"transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {i * 1.5 - 4}, 0.5, 0)\n"
         f'mesh = SubResource("b{i}")\n\n'
-        for i in range(TEXTURES)
+        for i in range(count)
     )
     return (
-        f"[gd_scene load_steps={2 * TEXTURES + 1} format=3]\n\n{textures}\n{materials}"
+        f"[gd_scene load_steps={2 * count + 1} format=3]\n\n{textures}\n{materials}"
         '[node name="Level" type="Node3D"]\n\n'
         '[node name="Sun" type="DirectionalLight3D" parent="."]\n'
         f"transform = Transform3D(1, 0, 0, 0, {sun_tilt}, {(1 - sun_tilt**2) ** 0.5:.4f}, 0, "
@@ -69,16 +69,16 @@ def _scene(sun_tilt: float = 0.5) -> str:
     )
 
 
-def _project(root: Path) -> Path:
+def _project(root: Path, count: int = TEXTURES) -> Path:
     project = root / "bake_race"
     shutil.copytree(ADDON, project / "addons" / "aaa_bake")
     (project / "project.godot").write_text(PROJECT, encoding="utf-8")
     (project / "textures").mkdir()
     noise = np.random.default_rng(3)
-    for i in range(TEXTURES):  # new to the project, so the first import is 2D and opening the scene reimports
+    for i in range(count):  # new to the project, so the first import is 2D and opening the scene reimports
         pixels = noise.integers(0, 255, (2048, 2048, 3), dtype=np.uint8)
         Image.fromarray(pixels).save(project / "textures" / f"t{i}.png")
-    (project / "level.tscn").write_text(_scene(), encoding="utf-8")
+    (project / "level.tscn").write_text(_scene(count=count), encoding="utf-8")
     return project
 
 
@@ -119,3 +119,46 @@ def test_a_bake_during_the_editors_reimports_still_imports_its_lightmap(settings
             "the second bake must change the lightmap, or the check proves nothing"
         )
         assert _imported_source_md5(project, lightmap.name) == on_disk, f"{lightmap.name}: the game loads an old copy"
+
+
+RESAVE = """extends SceneTree
+func _initialize() -> void:
+	quit(ResourceSaver.save(load("res://level.tscn"), "res://level.scn"))
+"""
+DEPENDENCIES = """extends SceneTree
+func _initialize() -> void:
+	print("BUILD DEPENDENCIES ", JSON.stringify(ResourceLoader.get_dependencies(OS.get_cmdline_user_args()[0])))
+	quit()
+"""
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.parametrize("suffix", ["tscn", "scn"])
+def test_a_bake_saves_its_own_scene_when_the_editor_reopens_another(
+    settings: Settings, tmp_path: Path, suffix: str
+) -> None:
+    """The editor reopens the scenes of its last session (.godot/editor/editor_layout.cfg) and the last current one
+    becomes current again, after the bake's scene opened. Saving "the current scene" then saved that one: on the
+    pool, `aaa bake` of pool_clay.tscn rewrote pool.tscn and left pool_clay.tscn pointing at the real lightmap."""
+    project = _project(tmp_path, count=2)
+    (project / "other.tscn").write_text(_scene(count=2), encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    godot.import_assets()
+    if suffix == "scn":  # a binary scene: the saved file has no text to search
+        (project / "resave.gd").write_text(RESAVE, encoding="utf-8")
+        godot.run_script("res://resave.gd")
+        (project / "level.tscn").unlink()
+    layout = project / ".godot" / "editor" / "editor_layout.cfg"
+    layout.parent.mkdir(parents=True, exist_ok=True)
+    layout.write_text(
+        '[EditorNode]\n\nopen_scenes=PackedStringArray("res://other.tscn")\ncurrent_scene="res://other.tscn"\n',
+        encoding="utf-8",
+    )
+    other = (project / "other.tscn").read_bytes()
+    assert godot.bake(f"res://level.{suffix}", quality="low")["ok"]
+    (project / "dependencies.gd").write_text(DEPENDENCIES, encoding="utf-8")  # reads .tscn and binary .scn alike
+    lines = godot.run_script("res://dependencies.gd", [f"res://level.{suffix}"])["lines"]
+    printed = next(line for line in lines if line.startswith("BUILD DEPENDENCIES "))
+    assert "res://level.lmbake" in printed, f"bake not saved: {printed}"
+    assert (project / "other.tscn").read_bytes() == other, "the bake saved another scene"
