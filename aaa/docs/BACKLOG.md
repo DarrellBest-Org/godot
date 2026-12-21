@@ -125,9 +125,11 @@ Next (in order)
    its framing 2 px off and reads "not aligned", so its numbers are the least like for like. No bounce or energy tuning needed.
    Then (2026-12-21, `claude/reference-clear-glass`, `claude/pool-sky-yaw`): see-through is clear in both renders,
    and the pool's sky turned to face its Sun (it was 164 degrees off). Every region of every view is now within
-   1 stop except one: view_2's basin wall by a deck seam (+1.61, below). Owed: Linux/Thor runs.
-   - **open** Pool: a slit between the deck and the basin wall (view_2, lower left) shows the outside; the wall
-     beside it reads +1.61 stops in the clay frame (lightmap leak). Close the seam in the kit (`aaa seams`?).
+   1 stop except one: view_2's basin wall by a deck seam (+1.61). Then (`claude/pool-deck-seam`) the seam closed:
+   **every region of every pool view is within 1 stop of Cycles** (worst +0.85, view_7). Owed: Linux/Thor runs.
+   - **done** (`claude/pool-deck-seam`) Pool: the deck had a 0.65 m slit behind the coping along both long sides
+     (the basin edge is off the 2 m grid). Closed with a 2 x 1 m deck piece (`pool_floor_2x1`); view_2's wall
+     +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 383 holes before, 0 after.
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
    - **open, engine research** A baked sky may be turned twice (radiance octmap already rotated, lightmapper
      rotates again). Check with a sky-only bake at a large sky_rotation against the real-time sky; upstream it if

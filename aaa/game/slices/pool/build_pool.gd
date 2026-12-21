@@ -80,6 +80,11 @@ func _build_shell() -> void:
 		for z in range(-5, 6, 2):
 			if absf(x) > BASIN_X or absf(z) > BASIN_Z:
 				_place(floors, "floor_2x2", Vector3(x, 0, z))
+	# The basin's long edges sit at z = +-3, off the 2 m grid: a 1 m strip of deck closes each side (before, a slit
+	# 0.65 m wide ran behind the coping, open to the outside and to a falling player).
+	for x in range(-7, 8, 2):
+		for z in [-BASIN_Z - 0.5, BASIN_Z + 0.5]:
+			_place(floors, "floor_2x1", Vector3(x, 0, z))
 
 	# Long walls: tall round-headed windows on the sun side (+Z) and four on the north side; solid bays at
 	# the corners. Each bay is the full 7 m to the vault's springing.

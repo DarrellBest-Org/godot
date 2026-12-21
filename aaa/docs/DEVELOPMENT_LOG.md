@@ -552,3 +552,29 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   (`lightmap_gi.cpp` environment_transform), so a baked sky may be turned twice. Negligible for the pool: its yaw
   is 0.137 rad after a full turn (7.8 degrees more at most); a half-angle test changed little. Sky-only view_2
   after the fix: +0.55 at equal exposure (shade +0.94), sun-only -0.43; together -0.02.
+
+## 2026-12-21: pool deck seam closed (`claude/pool-deck-seam`)
+
+- Cause (verified, ray probe `tests/gdscripts/deck_holes.gd`): the deck is 2 x 2 m slabs on odd coordinates, and the
+  builder skips every slab whose centre is inside the basin's box (|z| <= 3). The basin's long edges are at z = +-3,
+  so z = 3.35..4 (behind the 0.35 m coping) had no deck on either side: 383 of 2640 probe points open. Light came in
+  through it (view_2's basin wall +1.61 stops) and a player could fall out of the hall.
+- Fix: a 2 x 1 m deck piece `pool_floor_2x1` (`blender/pool_kit.py`, same slab, half deep), 16 of them at z = +-3.5
+  (`build_pool.gd`; the 16 nodes added to `pool.tscn` by hand, as the builder names them: a full rebuild changes 696
+  lines of ivy and rubble mesh data). Probe: 0 holes. MEDIUM rebaked, 24 s; the atlas went 2 -> 17 slices,
+  `pool.exr` 11.85 -> 12.58 MB.
+- Kit export check: re-exporting the kit changes only `pool_floor_2x1` (new) and `pool_debris_b`, and the unchanged
+  script exports the same `pool_debris_b` bytes, which differ from the committed file (that export predates this
+  branch; not replaced here).
+- `aaa reference`, all views (clay bake, clear glass, RTX 3080), image `docs/images/pool-deck-seam.jpg`:
+
+  | view | mean gap | equal exposure | worst region |
+  |---|---|---|---|
+  | view_1_entrance | 0.30 | -0.68 | +0.73 (framing not aligned, as before) |
+  | view_2_sunlight | 0.39 | -0.06 | +0.76 (was +1.61) |
+  | view_3_shadows | 0.26 | -0.15 | +0.41 |
+  | view_4_wet_tile | 0.21 | -0.18 | +0.58 |
+  | view_5_reflections | 0.29 | -0.12 | +0.56 |
+  | view_6_materials | 0.18 | -0.04 | +0.82 (framing 2 px off) |
+  | view_7_backlit | 0.35 | -0.13 | +0.85 |
+

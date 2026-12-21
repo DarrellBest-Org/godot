@@ -75,3 +75,6 @@
   for days, hidden by grimy glass. Read the engine's own lookup (`sky.glsl` panorama_coords) before writing one.
 - **Throw away the editor's re-save of a scene after a bake** unless you need it: it added uids, reordered and
   dropped ext_resource lines in pool.tscn. Keep the hand edit and the new lightmap files.
+- **A slit in the geometry shows up as a bright lightmap patch, not as a hole you notice** (2026-12-21, pool deck: the
+  basin edge sat off the 2 m grid and left 0.65 m of deck missing, unseen for weeks). After a layout change, cast
+  rays down over every walkable area (`tests/gdscripts/deck_holes.gd`) instead of looking.

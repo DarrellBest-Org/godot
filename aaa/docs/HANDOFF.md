@@ -25,7 +25,8 @@ All eight steps have working code and tests; what remains needs other hardware o
    light, then real materials in the clay bake). Fixed: every pool view is within 1 stop of Cycles except view_3's
    window glass (DEVELOPMENT_LOG table; view_6's framing is 2 px off). Then glass made clear in clay mode
    (`claude/reference-clear-glass`) and the pool's sky turned to face its Sun (`claude/pool-sky-yaw`, 164 degrees
-   off, MEDIUM rebaked, baselines re-approved): all regions within 1 stop but view_2's basin seam. Engine items
+   off, MEDIUM rebaked, baselines re-approved): all regions within 1 stop but view_2's basin seam, closed next
+   (`claude/pool-deck-seam`: a 0.65 m slit in the deck): every region of every view within 1 stop. Engine items
    wait for Darrell's call on PR 19.
 
 1. On Thor (one Godot at a time): `pytest -q tests`, perf route at 1440p high, and the MEDIUM bake if still owed

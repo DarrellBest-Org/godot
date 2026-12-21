@@ -130,9 +130,10 @@ def project_uvs(bm: bmesh.types.BMesh) -> None:
 # --- modules -------------------------------------------------------------------------------------------------
 
 
-def floor(name: str, material: str) -> Module:
+def floor(name: str, material: str, half_depth: float = 1.0) -> Module:
+    """A deck slab 2 m along X and 2 * half_depth along Y, top at 0."""
     m = Module(name)
-    m.box((-1, -1, -0.2), (1, 1, 0), material, collide=True)
+    m.box((-1, -half_depth, -0.2), (1, half_depth, 0), material, collide=True)
     return m
 
 
@@ -622,6 +623,8 @@ def build_modules(seed: int) -> list[Module]:
     return [
         floor("pool_floor_2x2", "tile_floor"),
         floor("pool_basin_floor_2x2", "tile_pool"),
+        # The 1 m strips of deck between the basin's long edges and the 2 m grid (a slit to the outside before).
+        floor("pool_floor_2x1", "tile_floor", half_depth=0.5),
         wall_solid(),
         wall_window(),
         wall_door(),
