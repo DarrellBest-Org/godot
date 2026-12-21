@@ -100,7 +100,7 @@ is part of the first feature that needs it.
 |---|---|---|
 | STOPS | Lighting gap per region vs a Cycles render at equal exposure | `aaa reference` |
 | SSIM | Structural similarity vs a reference or approved baseline | `aaa compare --mode pixel`, `aaa baseline check` |
-| FLIP | NVIDIA FLIP perceptual error vs a reference | `aaa compare` (to build) |
+| FLIP | NVIDIA FLIP perceptual error vs a reference | `aaa compare` |
 | GPU-MS | GPU frame time, median and p95 | `aaa playtest --route --perf` |
 | PASS-MS | GPU time per render pass | `--perf` timestamps (to build) |
 | CPU-MS | CPU time per frame or thread | `--perf` (per-thread to build) |
@@ -203,7 +203,7 @@ is part of the first feature that needs it.
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 60 | Tools |
+| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 63 | Tools |
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |
 | T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 45 | Tools |

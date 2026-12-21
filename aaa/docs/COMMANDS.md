@@ -172,7 +172,7 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 
 ## Comparison modes
 
-- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, worst 5 tiles, heat map, side by side.
+- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports `flip` per view; the verdict is still SSIM.
   `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
   `review`: the camera probably differs, so the score is not a verdict.
 - **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
