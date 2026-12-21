@@ -16,9 +16,10 @@ extends Node3D
 @export var bus := &"SFX"
 @export var unit_size := 3.0
 @export var rng_seed := 1
-@export var voices := 2  # a long take (a creak) can still ring when the next one starts
+@export var voices := 2  # takes ringing at once; a new play takes a free voice, else cuts the oldest
 
 var plays := 0
+var last_voice: AudioStreamPlayer3D  # the voice of the latest play (tests read its take, pitch and place)
 var _rng := RandomNumberGenerator.new()
 var _wait := 0.0
 var _players: Array[AudioStreamPlayer3D] = []
@@ -35,6 +36,11 @@ func _ready() -> void:
 func _setup() -> void:
 	if not _players.is_empty():
 		return
+	if sounds != null and not sounds.has_method(&"play_on"):
+		push_error("%s: sounds must be an AaaSoundSet (sound_set.gd), got %s" % [name, sounds])
+		sounds = null
+	elif sounds != null:
+		sounds = sounds.duplicate()  # its own last-take memory: the same seed gives the same takes in any scene
 	_rng.seed = rng_seed
 	_wait = _next_wait()
 	for i in maxi(voices, 1):
@@ -67,14 +73,20 @@ func _next_wait() -> float:
 
 
 func _play() -> void:
-	var player := _players[_next_player]
-	_next_player = (_next_player + 1) % _players.size()
+	var player := _players[_next_player]  # the oldest, unless one has finished
+	for voice in _players:
+		if not voice.playing:
+			player = voice
+			break
+	if player == _players[_next_player]:
+		_next_player = (_next_player + 1) % _players.size()
 	player.position = Vector3(_rng.randf_range(-0.5, 0.5) * size.x, _rng.randf_range(-0.5, 0.5) * size.y,
 			_rng.randf_range(-0.5, 0.5) * size.z)
-	var take := -1
-	if sounds != null:
-		take = sounds.call(&"play_on", player, _rng)
+	var take: int = sounds.call(&"play_on", player, _rng) if sounds != null else -1
+	if take < 0:
+		return  # nothing to play: not counted or logged
 	plays += 1
+	last_voice = player
 	var harness := get_node_or_null(^"/root/Harness")
 	if harness != null and is_inside_tree():
 		var at := player.global_position

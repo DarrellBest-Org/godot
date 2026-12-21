@@ -397,7 +397,8 @@ def test_footsteps_follow_real_movement_and_zones_follow_the_listener(settings: 
     oneshots = [e for e in events if e["category"] == "audio_oneshot"]
     drips = [e for e in oneshots if e["node"] == "Drips"]
     assert len(drips) >= 3 and all(abs(e["position"][1] + 1.7) <= 0.1 for e in drips), drips  # at the water
-    assert all(e["position"][1] >= 6.75 for e in oneshots if e["node"] == "Creaks"), oneshots  # up in the roof
+    creaks = [e for e in oneshots if e["node"] == "Creaks"]
+    assert creaks and all(e["position"][1] >= 6.75 for e in creaks), oneshots  # up in the roof (the walk is ~36 s)
 
 
 @pytest.mark.godot

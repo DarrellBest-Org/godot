@@ -3,7 +3,7 @@ extends SceneTree
 ##
 ##     godot --headless --path game --script res://addons/aaa_audio/one_shot_check.gd -- <seconds> <seed>
 ##
-## Runs a drip scatter (the pool's drip takes, a 3 x 1 x 2 m box, 1-3 s apart) for <seconds> in 50 ms steps and
+## Runs a test scatter with the pool's drip takes (its own values, not the pool's: a 3 x 1 x 2 m box, 1-3 s apart) for <seconds> in 50 ms steps and
 ## prints "BUILD ONESHOT {json}": each play's time, take and position, then the same again from a fresh scatter
 ## with the same seed (they must match).
 
@@ -44,9 +44,8 @@ func _run(seconds: float, rng_seed: int) -> Array:
 	var time := 0.0
 	while time < seconds:
 		time += 0.05
-		var before: int = scatter.plays
 		if scatter.step(0.05) > 0:
-			var player := scatter.get_child(before % scatter.voices, true) as AudioStreamPlayer3D  # the voice it used
+			var player: AudioStreamPlayer3D = scatter.last_voice
 			plays.append({"time": snappedf(time, 0.01), "take": sounds.takes.find(player.stream),
 					"position": [player.global_position.x, player.global_position.y, player.global_position.z],
 					"pitch": player.pitch_scale, "volume_db": player.volume_db})

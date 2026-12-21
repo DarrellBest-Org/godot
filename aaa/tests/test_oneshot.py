@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import itertools
 import json
+import wave
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from aaa_platform.config import Settings
@@ -27,3 +30,17 @@ def test_a_scatter_plays_at_random_times_takes_and_places_and_repeats_with_its_s
         for axis, (centre, size) in enumerate(zip(report["centre"], report["box"], strict=True)):
             assert abs(play["position"][axis] - centre) <= size / 2 + 1e-4, play
     assert len({round(play["pitch"], 4) for play in plays}) > 1, "takes vary in pitch"
+
+
+def test_the_takes_are_48_khz_mono_16_bit_and_peak_at_minus_3_dbfs() -> None:
+    folder = Path(__file__).resolve().parents[1] / "game" / "audio" / "oneshots"
+    takes = sorted(folder.glob("*.wav"))
+    assert [take.stem for take in takes] == [f"creak_{i:02d}" for i in range(1, 5)] + [
+        f"drip_{i:02d}" for i in range(1, 7)
+    ]
+    for take in takes:
+        with wave.open(str(take)) as audio:
+            assert (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) == (48_000, 1, 2), take
+            samples = np.frombuffer(audio.readframes(audio.getnframes()), "<i2") / 32767
+        assert 0.3 <= len(samples) / 48_000 <= 1.5, take
+        assert 20 * np.log10(np.abs(samples).max()) == pytest.approx(-3.0, abs=0.1), take
