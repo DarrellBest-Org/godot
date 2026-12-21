@@ -25,6 +25,9 @@ review), 2 usage error or missing tool.
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
+| `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
+| `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
+| `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png |
@@ -61,6 +64,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `make_leaf_texture`, `make_stain_texture`, `make_crack_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -277,6 +281,25 @@ albedo: heavy-font letters tilted and sheared off the baseline, an outline, a fi
 drips, and patchy ageing (`--age`). A seed gives the same image on any machine with the same font
 (`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold, Arial Bold). The pool's six tags
 are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.
+
+`aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: a damp-darkened patch, nested
+tide lines (dark where the dissolved minerals were left at the drying edge, a pale salt bloom on their dry side),
+and runs below it; leak at the top, alpha zero at every border. `aaa crack --seed 2` (MCP `make_crack_texture`)
+draws a branching crack, dark core and paler chipped margin, any rotation. Both are byte-identical per seed; the
+pool's `game/decals/stain_1..4.png` are seeds 1-4 and `crack_1..3.png` seeds 1-3, at the default sizes.
+
+`AaaDecalScatter` (`addons/aaa_dressing/decal_scatter.gd`) places such decals: it reads the triangles of every
+MeshInstance3D under `target` (no physics: works headless and in the editor), keeps those facing the chosen way
+(`WALLS`, `FLOORS`, `CEILINGS`), overlap its box (`region`, local, centred) and hold at least `min_face_area`
+(default 0: dense scans work; raise it to keep decals off narrow faces such as wall ends), and picks points by
+area with `scatter_seed`, `spacing` metres apart. A face partly outside the box counts only its share inside, so a
+small box over a big floor still fills. Mirrored instances (negative scale) are handled. On walls `upright` keeps
+a texture's top up (a stain runs down). It warns when it places fewer than `count`. The decals are built at
+`_ready` and not saved with the scene, so the triangle scan runs on every load: point `target` at the group that
+holds the surfaces, not a whole level. `placements()` lists them. The pool's three scatters (10 stains, 12 wall
+cracks, 10 floor cracks) are in `build_pool.gd`'s DECALS table; cost on an RTX 3080: about 50 ms load, no
+measurable frame time. Evidence:
+`docs/images/decal-scatter.jpg`. Test: `test_dressing_generators_are_seeded_and_stay_on_their_wall`.
 
 ## Lighting reference
 
