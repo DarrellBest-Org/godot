@@ -542,3 +542,13 @@ Branch `claude/pool-medium-bake` (stacked on `claude/bake-import-race`, whose fi
   renders, and the basin wall beside it is +1.61 stops in the game: most likely the lightmap leaking through the
   slit (texels are coarser than Cycles' pixels). A geometry seam: BACKLOG.
 - Not redone here: the auto exposure key (PR 17, -5.3) was calibrated under the old sky.
+- Review (cold agent), answered from the engine source: no mirror between the bake panorama and the lightmapper's
+  lookup (`copy.glsl` octmap-to-panorama writes (-sin phi, ., -cos phi) at u = phi / TAU; `lm_compute.glsl`
+  reads atan(x, z) - PI: the same u); a clear (alpha 0) pane casts no real-time shadow (alpha-pass materials
+  cast only with depth in the alpha pass, `render_forward_clustered.cpp`) and passes all light in the bake (the
+  material pass writes alpha, `scene_forward_clustered.glsl`).
+- Open (engine, not verified): the radiance octmap is rendered with the sky orientation applied (`sky.cpp`
+  update_radiance_buffers), and the lightmapper turns its lookup by the inverse orientation again
+  (`lightmap_gi.cpp` environment_transform), so a baked sky may be turned twice. Negligible for the pool: its yaw
+  is 0.137 rad after a full turn (7.8 degrees more at most); a half-angle test changed little. Sky-only view_2
+  after the fix: +0.55 at equal exposure (shade +0.94), sun-only -0.43; together -0.02.

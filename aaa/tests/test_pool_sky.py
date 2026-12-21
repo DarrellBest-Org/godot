@@ -4,7 +4,8 @@ Godot looks a world direction d up in a panorama at the direction L = R(sky_rota
 sky orientation) and reads u = atan2(L.x, -L.z) / TAU, wrapped to [0, 1) (sky.glsl, panorama_coords). The pool had
 the sky half a turn and a sign off (photo sun behind the player, 2026-12-21: found by `aaa reference` on a
 sky-only scene; this formula then put the photo's sun on the expected pixel, 450,105 against 450,107).
-Offline: reads the committed scene and the builder's constants, no Godot needed.
+Offline: reads the committed scene and the builder's constants, no Godot needed. It encodes the convention as
+read from the engine source; the convention itself was checked by a render (the pixel numbers above), not here.
 """
 
 from __future__ import annotations

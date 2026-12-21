@@ -129,6 +129,9 @@ Next (in order)
    - **open** Pool: a slit between the deck and the basin wall (view_2, lower left) shows the outside; the wall
      beside it reads +1.61 stops in the clay frame (lightmap leak). Close the seam in the kit (`aaa seams`?).
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
+   - **open, engine research** A baked sky may be turned twice (radiance octmap already rotated, lightmapper
+     rotates again). Check with a sky-only bake at a large sky_rotation against the real-time sky; upstream it if
+     so. Negligible for the pool (its yaw is 7.8 degrees after a full turn).
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).
