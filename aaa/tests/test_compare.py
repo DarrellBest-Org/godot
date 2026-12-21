@@ -38,7 +38,7 @@ def test_identical_images_match_perfectly(tmp_path: Path) -> None:
     assert Path(report["heatmap"]).is_file() and Path(report["side_by_side"]).is_file()
 
 
-def test_flip_scores_what_a_viewer_sees(tmp_path: Path) -> None:
+def test_flip_scores_what_a_viewer_sees(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     # NVIDIA FLIP: 0 for the same picture, near 0 for a change below what the eye sees (1/255 dither), and a large
     # score for the change baselines exist to catch (the whole frame one stop darker). Its map is written too.
     before = _scene()
@@ -50,10 +50,13 @@ def test_flip_scores_what_a_viewer_sees(tmp_path: Path) -> None:
     same = compare.compare(a, a, tmp_path / "same")
     unseen = compare.compare(a, _save(dither, tmp_path / "d.png"), tmp_path / "dither")
     darker = compare.compare(a, _save(stop_darker, tmp_path / "s.png"), tmp_path / "stop")
+    # FLIP's native code writes nothing to stdout (the CLI's JSON goes there), checked at the file descriptor.
+    assert capfd.readouterr().out == ""
     print("FLIP same, dither, one stop darker:", same["flip"], unseen["flip"], darker["flip"], darker["flip_p99"])
-    assert same["flip"] == 0.0
-    assert unseen["flip"] < 0.02
-    assert darker["flip"] > 0.1 and darker["flip_p99"] >= darker["flip"]
+    # The scale COMMANDS.md quotes.
+    assert same["flip"] == 0.0 and darker["flip_ppd"] == pytest.approx(67.02)
+    assert unseen["flip"] == pytest.approx(0.014, abs=0.004)
+    assert darker["flip"] == pytest.approx(0.63, abs=0.03) and darker["flip_p99"] >= darker["flip"]
     assert Path(darker["flip_heatmap"]).is_file()
 
 

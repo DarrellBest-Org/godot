@@ -207,7 +207,7 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
     tiles = _worst_tiles(ssim_map, mask)
     heat = out / "heatmap.png"
     _heatmap(ref, error, heat)
-    flip = _flip(ref, cand)
+    flip, flip_ppd = _flip(ref, cand)
     flip_heat = out / "flip_heatmap.png"
     _heatmap(ref, flip, flip_heat, scale=1.0)  # FLIP is absolute: full red = maximal difference
     return {
@@ -220,25 +220,28 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
         "alignment_review": review,
         "flip": round(float(flip[mask].mean()), 5),
         "flip_p99": round(float(np.percentile(flip[mask], 99)), 5),
+        "flip_ppd": round(flip_ppd, 2),
         "worst_tiles": tiles,
         "heatmap": str(heat),
         "flip_heatmap": str(flip_heat),
     }
 
 
-def _flip(ref: FloatImage, cand: FloatImage) -> FloatImage:
+def _flip(ref: FloatImage, cand: FloatImage) -> tuple[FloatImage, float]:
     """NVIDIA FLIP's per-pixel error map (LDR, sRGB inputs, default 67 pixels per degree): what a viewer at a
-    normal desk distance sees as different, weighting edges, colour and contrast the way the eye does."""
+    normal desk distance sees as different, weighting edges, colour and contrast the way the eye does. Pixels per
+    degree are fixed, not scaled with the frame, so scores compare only between frames of one resolution. Returns
+    the map and the pixels per degree used. About 1.8 s for a 3840 x 2160 pair (CPU, i9-9900KS)."""
     import flip_evaluator
 
-    error_map, _, _ = flip_evaluator.evaluate(
+    error_map, _, parameters = flip_evaluator.evaluate(
         np.ascontiguousarray(ref, dtype=np.float32),
         np.ascontiguousarray(cand, dtype=np.float32),
         "LDR",
         applyMagma=False,
         computeMeanError=False,
     )
-    return np.asarray(error_map, dtype=np.float64).reshape(ref.shape[:2])
+    return np.asarray(error_map, dtype=np.float64).reshape(ref.shape[:2]), float(parameters["ppd"])
 
 
 def _edge_agreement(ref: FloatImage, cand: FloatImage) -> float:
