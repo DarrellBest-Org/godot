@@ -481,7 +481,9 @@ class Godot:
         args += overrides or []
         movie_folder = artifacts / "movie"
         movie = recording.movie_args(movie_folder, record_fps) if record_fps is not None else []
-        command = [*self._game_command(resolution, headless, scene), *movie, "--", *args]
+        # Godot's per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second.
+        timestamps = ["--gpu-profile"] if perf_seconds is not None and not headless else []
+        command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         try:
             result = process.run(
                 command,
