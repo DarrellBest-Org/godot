@@ -216,7 +216,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Rated 2026-12-21: **81 features, overall 29 of 100** (rendering and lighting 24, post 36, geometry 26, tools 37).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 30 of 100** (rendering and lighting 24, post 37, geometry 27, tools 37).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PR 7, merged; PRs 10, 16, 17 and 25, open). `aaa/4.7` has no engine patch yet.
 
