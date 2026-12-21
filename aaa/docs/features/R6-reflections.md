@@ -1,8 +1,8 @@
 # R6 Reflections
 
-**Rating: 48 / 100.** Goal: 100. Mirror and glossy reflections on floors, water, glass and metal.
+**Rating: 51 / 100.** Goal: 100. Mirror and glossy reflections on floors, water, glass and metal.
 
-**Rating basis:** Stock SSR and probes, plus our planar puddle mirror (merged). No RT, no oblique plane, probes leak sun indoors.
+**Rating basis:** Stock SSR and probes, plus our planar puddle mirror (merged) that now clips at its plane with the fork engine's oblique near plane (sub-feature 3 built: error vs the layer method 38.76 unclipped, 0.15 clipped, llvmpipe; no GPU numbers yet). No RT, probes leak sun indoors.
 
 ## What 100 looks like
 
@@ -39,8 +39,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SSR, reflection probes (box projection), sky.
-- **Ours:** `AaaPlanarReflection` for puddles (merged); the receiver must sit on a layer the mirror skips.
-- **Gap to 100:** Oblique near plane, RT reflections, probe blending without leaks.
+- **Ours:** `AaaPlanarReflection` for puddles (merged); on the fork engine it clips at the plane with Camera3D's oblique near plane, on stock Godot the receiver must sit on a layer the mirror skips.
+- **Gap to 100:** RT reflections, probe blending without leaks, PASS-MS and TSTAB numbers on the RTX 3080 for the mirror.
 
 ## How it gets built
 
@@ -49,6 +49,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Oblique near plane (T8)
-2. Probe blending without leaks
-3. RT reflections
+1. Probe blending without leaks
+2. RT reflections
+3. Mirror PASS-MS and TSTAB on Thor

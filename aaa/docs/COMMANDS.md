@@ -385,6 +385,15 @@ AaaPlanarReflection gives its mirror camera an empty compositor (a camera's comp
 `RendererSceneCull::_render_get_compositor`): before, the world's effects also ran on the reflection, so sun shafts
 and grain were applied twice in puddles, and auto exposure would have metered the mirror as a second view.
 
+AaaPlanarReflection clips its mirror camera at the mirror's plane with the fork engine's oblique near plane
+(`Camera3D.oblique_near_plane_enabled` and `oblique_plane`, engine PR on aaa/4.7), so a mirror can sit on a floor with
+a slab or a deck underside between it and the mirror camera, and the receiving floor needs no special layer. Stock Godot
+has no such camera property: the node falls back to the old method (the receiver layer is left out of the mirror).
+`oblique_check.gd` (tests/test_oblique.py) renders the same mirror three ways; at 640x360 in the pool-like test scene
+the mean absolute error inside the mirror against the layer method is 38.76 of 255 unclipped and 0.15 clipped
+(llvmpipe; `docs/images/oblique-mirror.jpg`). Limits: perspective cameras, Forward+ and Mobile only; the clip is
+applied to the rasterised projection, so a mirror camera should keep SSAO, SSR and depth fog off (the node does).
+
 ## Decals
 
 `aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's
