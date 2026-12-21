@@ -1,0 +1,283 @@
+extends SceneTree
+## Checks octahedral impostors (impostor.gdshader, `aaa impostor`) against the model they stand for.
+##
+##     godot --headless --path game --script res://addons/aaa_render/impostor_check.gd -- model res://<dir>/m.tscn
+##         saves a test model: a trunk, a canopy, a red box toward +X, a blue box toward -Z (so a turned or
+##         mirrored frame shows) and an alpha-cut card with holes (so the cut-out survives the bake)
+##     godot --path game --script res://addons/aaa_render/impostor_check.gd -- compare <model> <impostor> <dir>
+##         (with a renderer) draws both from far off, from directions between the baked frames, under the same sun,
+##         and prints "BUILD IMPOSTORCHECK {json}": per view, how well the silhouettes overlap (intersection over
+##         union) and the mean colour difference where both cover; pictures (model | impostor) go to <dir>.
+##     godot --path game --script res://addons/aaa_render/impostor_check.gd -- bench <model> <impostor> <side> <dir>
+##         (with a renderer) side x side copies on a ground plane under a shadow-casting sun, seen from far off,
+##         as meshes and then as impostors: prints "BUILD IMPOSTORBENCH {json}" with the GPU time per frame
+##         (median of 120 frames) and the triangles drawn; a picture of each goes to <dir>.
+
+const SIZE := 256
+## A narrow view from about 20 radii away: impostors stand in for far-off models, where perspective inside the
+## model is small (the frames are orthographic). A close wide view measures perspective, not the impostor.
+const FOV := 6.0
+## Orthographic views: the model this many radii off the camera's centre, in a picture WIDE squares wide.
+const OFF_CENTRE := 20.0
+const WIDE := 21
+## [yaw, pitch, orthographic] in degrees: between frames of a 12 x 12 grid, all round, from higher up, almost from
+## the top, and two through an orthographic camera moved sideways (as a directional light's shadow camera is:
+## the model off its centre must still be seen along the camera's axis).
+const VIEWS := [
+	[20.0, 8.0, false], [75.0, 15.0, false], [140.0, 5.0, false], [205.0, 20.0, false], [290.0, 12.0, false],
+	[330.0, 50.0, false], [100.0, 85.0, false], [60.0, 10.0, true], [250.0, 30.0, true],
+]
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() == 2 and args[0] == "model":
+		quit(_save_model(args[1]))
+	elif args.size() == 4 and args[0] == "compare":
+		quit(await _compare(args[1], args[2], args[3]))
+	elif args.size() == 5 and args[0] == "bench":
+		quit(await _bench(args[1], args[2], int(args[3]), args[4]))
+	else:
+		push_error("usage: impostor_check.gd -- model <res:// out> | compare <model> <impostor> <dir>")
+		quit(1)
+
+
+func _part(mesh: Mesh, colour: Color, at: Vector3) -> MeshInstance3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = colour
+	material.roughness = 0.9
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.position = at
+	part.material_override = material
+	return part
+
+
+func _save_model(path: String) -> int:
+	var model := Node3D.new()
+	model.name = "ImpostorTestModel"
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.12
+	trunk.bottom_radius = 0.18
+	trunk.height = 1.6
+	var canopy := SphereMesh.new()
+	canopy.radius = 0.7
+	canopy.height = 1.2
+	var box := BoxMesh.new()
+	box.size = Vector3(0.4, 0.4, 0.4)
+	var parts: Array[MeshInstance3D] = [
+		_part(trunk, Color(0.35, 0.25, 0.18), Vector3(0.0, 0.8, 0.0)),
+		_part(canopy, Color(0.25, 0.55, 0.2), Vector3(0.0, 1.9, 0.0)),
+		_part(box, Color(0.85, 0.15, 0.1), Vector3(0.65, 1.0, 0.0)),
+		_part(box, Color(0.1, 0.2, 0.85), Vector3(0.0, 0.6, -0.65)),
+	]
+	# A card with square holes, alpha-cut like a foliage card.
+	var holes := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var open := (x / 16 + y / 16) % 2 == 1
+			holes.set_pixel(x, y, Color(0.9, 0.8, 0.2, 0.0 if open else 1.0))
+	var card_material := StandardMaterial3D.new()
+	card_material.albedo_texture = ImageTexture.create_from_image(holes)
+	card_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	card_material.alpha_scissor_threshold = 0.5
+	card_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	card_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.2, 1.2)  # large: its back face (lit through the flipped normal) must count in the score
+	var card := MeshInstance3D.new()
+	card.mesh = quad
+	card.position = Vector3(-0.75, 1.3, 0.2)
+	card.rotation_degrees = Vector3(0.0, 30.0, 0.0)
+	card.material_override = card_material
+	parts.append(card)
+	for part in parts:
+		model.add_child(part)
+		part.owner = model
+	var packed := PackedScene.new()
+	packed.pack(model)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	var error := ResourceSaver.save(packed, path)
+	model.free()
+	print("BUILD IMPOSTORMODEL " + path)
+	return 0 if error == OK else 1
+
+
+func _viewport(subject: Node3D) -> SubViewport:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(SIZE, SIZE)
+	viewport.own_world_3d = true
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_CLEAR_COLOR
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.45, 0.5, 0.6)
+	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var world := WorldEnvironment.new()
+	world.environment = environment
+	viewport.add_child(world)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50.0, 40.0, 0.0)
+	sun.light_energy = 1.2
+	# Shadows on: the model shadows itself, and the impostor must too, from the surface its frames show; lit on a
+	# flat quad it was shadowed in straight-edged wedges where its camera and shadow quads cross (PR 15 review).
+	sun.shadow_enabled = true
+	viewport.add_child(sun)
+	viewport.add_child(subject)
+	var camera := Camera3D.new()
+	camera.fov = FOV
+	viewport.add_child(camera)
+	camera.current = true
+	return viewport
+
+
+func _compare(model_path: String, impostor_path: String, out_dir: String) -> int:
+	var model := (load(model_path) as PackedScene).instantiate() as Node3D
+	var impostor := (load(impostor_path) as PackedScene).instantiate() as Node3D
+	var material := ((impostor as MeshInstance3D).mesh as QuadMesh).material as ShaderMaterial
+	var center: Vector3 = material.get_shader_parameter("center")
+	var radius: float = material.get_shader_parameter("radius")
+	var viewports := [_viewport(model), _viewport(impostor)]
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var results := []
+	for view: Array in VIEWS:
+		var direction := Basis.from_euler(Vector3(deg_to_rad(-view[1]), deg_to_rad(view[0]), 0.0)) * Vector3.BACK
+		var distance := radius / sin(deg_to_rad(FOV / 2.0)) * 1.05  # the bounding sphere fills the view
+		for viewport: SubViewport in viewports:
+			var camera := viewport.get_camera_3d()
+			camera.look_at_from_position(center + direction * distance, center)
+			camera.projection = Camera3D.PROJECTION_ORTHOGONAL if view[2] else Camera3D.PROJECTION_PERSPECTIVE
+			camera.size = radius * 2.1
+			# Orthographic: a wide picture whose centre is OFF_CENTRE radii to the side, so the model sits near its
+			# left edge, as a far tree does in a directional light's shadow cascade. Its square is cropped below.
+			viewport.size = Vector2i(SIZE * WIDE, SIZE) if view[2] else Vector2i(SIZE, SIZE)
+			if view[2]:
+				camera.global_position += camera.global_basis.x * radius * OFF_CENTRE
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var pictures: Array[Image] = []
+		for viewport: SubViewport in viewports:
+			var picture := viewport.get_texture().get_image()
+			picture.convert(Image.FORMAT_RGBA8)
+			if view[2]:
+				var model_x := int(SIZE * WIDE / 2.0 - OFF_CENTRE / 2.1 * SIZE)
+				picture = picture.get_region(Rect2i(model_x - SIZE / 2, 0, SIZE, SIZE))
+			pictures.append(picture)
+		var both := 0
+		var either := 0
+		var difference := 0.0
+		for y in SIZE:
+			for x in SIZE:
+				var a := pictures[0].get_pixel(x, y)
+				var b := pictures[1].get_pixel(x, y)
+				var in_a := a.a > 0.5
+				var in_b := b.a > 0.5
+				if in_a or in_b:
+					either += 1
+				if in_a and in_b:
+					both += 1
+					difference += (absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)) / 3.0
+		var blocks := _block_difference(pictures[0], pictures[1])
+		var pair := Image.create_empty(SIZE * 2, SIZE, false, Image.FORMAT_RGBA8)
+		pair.blit_rect(pictures[0], Rect2i(0, 0, SIZE, SIZE), Vector2i.ZERO)
+		pair.blit_rect(pictures[1], Rect2i(0, 0, SIZE, SIZE), Vector2i(SIZE, 0))
+		pair.save_png(out_dir.path_join("view_%d_%d%s.png" % [int(view[0]), int(view[1]), "_ortho" if view[2] else ""]))
+		results.append({
+			"yaw": view[0],
+			"pitch": view[1],
+			"orthographic": view[2],
+			"iou": float(both) / float(maxi(either, 1)),
+			"colour_difference": difference / float(maxi(both, 1)),
+			"colour_difference_blocks": blocks,
+			"model_pixels": either,
+		})
+	print("BUILD IMPOSTORCHECK " + JSON.stringify({"views": results}))
+	for viewport: SubViewport in viewports:
+		viewport.queue_free()
+	await process_frame
+	return 0
+
+
+func _bench(model_path: String, impostor_path: String, side: int, out_dir: String) -> int:
+	var probe := (load(impostor_path) as PackedScene).instantiate() as MeshInstance3D
+	var material := (probe.mesh as QuadMesh).material as ShaderMaterial
+	var radius: float = material.get_shader_parameter("radius")
+	var center: Vector3 = material.get_shader_parameter("center")
+	probe.free()
+	var report := {"side": side}
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	for kind: String in ["mesh", "impostor"]:
+		var scene := load(model_path if kind == "mesh" else impostor_path) as PackedScene
+		var field := Node3D.new()
+		var spacing := radius * 2.5
+		for row in side:
+			for column in side:
+				var copy := scene.instantiate() as Node3D
+				copy.position = Vector3((column - side / 2.0) * spacing, 0.0, (row - side / 2.0) * spacing)
+				copy.rotation.y = float((row * 7 + column * 13) % 360) * PI / 180.0
+				field.add_child(copy)
+		var ground := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2.ONE * spacing * (side + 2)
+		ground.mesh = plane
+		field.add_child(ground)
+		var viewport := _viewport(field)
+		viewport.size = Vector2i(1280, 720)
+		var sun := viewport.find_children("*", "DirectionalLight3D", false, false)[0] as DirectionalLight3D
+		sun.shadow_enabled = true
+		sun.directional_shadow_max_distance = spacing * side * 3.0
+		var camera := viewport.get_camera_3d()
+		camera.fov = 40.0
+		var extent := spacing * side
+		camera.look_at_from_position(Vector3(0.0, extent * 0.35 + center.y, extent * 1.3), Vector3(0.0, center.y, 0.0))
+		camera.far = extent * 4.0
+		RenderingServer.viewport_set_measure_render_time(viewport.get_viewport_rid(), true)
+		for _i in 30:  # warm up: shaders, shadow maps
+			await RenderingServer.frame_post_draw
+		var times := PackedFloat64Array()
+		var triangles := 0
+		for _i in 120:
+			await RenderingServer.frame_post_draw
+			times.append(RenderingServer.viewport_get_measured_render_time_gpu(viewport.get_viewport_rid()))
+			triangles = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		times.sort()
+		report[kind] = {"gpu_ms_median": times[times.size() / 2], "triangles": triangles}
+		viewport.get_texture().get_image().save_png(out_dir.path_join("bench_%s.png" % kind))
+		viewport.queue_free()
+		await process_frame
+	print("BUILD IMPOSTORBENCH " + JSON.stringify(report))
+	return 0
+
+
+## Mean colour difference of BLOCK x BLOCK pixel averages (alpha-weighted) where both pictures cover at least a
+## quarter of the block (-1 when there is none): sub-pixel detail (a far tree's leaves) shimmers per pixel on the mesh and is filtered on
+## the impostor, as anti-aliasing would filter it; the per-pixel score counts that shimmer, this one does not.
+const BLOCK := 4
+
+
+func _block_difference(a: Image, b: Image) -> float:
+	var total := 0.0
+	var counted := 0
+	for by in range(0, SIZE, BLOCK):
+		for bx in range(0, SIZE, BLOCK):
+			var sums: Array[Color] = [Color(0, 0, 0, 0), Color(0, 0, 0, 0)]
+			for y in range(by, by + BLOCK):
+				for x in range(bx, bx + BLOCK):
+					for i in 2:
+						var c := (a if i == 0 else b).get_pixel(x, y)
+						sums[i] += Color(c.r * c.a, c.g * c.a, c.b * c.a, c.a)
+			var area := float(BLOCK * BLOCK)
+			if sums[0].a / area < 0.25 or sums[1].a / area < 0.25:
+				continue
+			var ca := Vector3(sums[0].r, sums[0].g, sums[0].b) / sums[0].a
+			var cb := Vector3(sums[1].r, sums[1].g, sums[1].b) / sums[1].a
+			total += ((ca - cb).abs().x + (ca - cb).abs().y + (ca - cb).abs().z) / 3.0
+			counted += 1
+	return total / float(counted) if counted > 0 else -1.0  # -1: no block both cover, not a perfect score

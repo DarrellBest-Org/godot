@@ -97,6 +97,16 @@ watching a run wants to see it, and off by default keeps the old behaviour every
 desktop (`CreateDesktop`; GPU presentation there is unreliable), a hidden window (Godot stops drawing), or Godot's
 `--position` (clamped onto a screen).
 
+## 2026-12-20: far models as hemi-octahedral impostors with depth
+
+Trees and other far props are drawn as baked impostors, not decimated LOD meshes: a tree's leaves cannot be
+decimated without losing the canopy, and one quad per copy costs nothing (400 shrubs 2.34 -> 0.21 ms). Hemisphere,
+not full octahedron: things are seen from the side or above; full sphere halves the resolution per frame for views
+from below. Depth rides in the normal atlas's alpha (no third texture) because without it neighbouring frames
+disagree on anything deep (shrub IoU 0.40-0.62 -> 0.72-0.80). The baker is a platform script (any project), the
+shader is in the aaa_render addon (the game ships it). Alternatives: Godot's automatic mesh LOD (guessed, not
+measured: it cannot merge leaf cards, so the count stays high), billboard cross-quads (visible from above, no parallax), and a C++ impostor node (not
+needed: a shader does it).
 ## 2026-12-20: keep the Poly Haven downloads' `.import` files in git
 
 The downloads stay out of git (`aaa fetch` gets them, CC0, cached), but their `.import` files are committed like
