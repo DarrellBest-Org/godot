@@ -37,6 +37,8 @@ func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 2 and args[0] == "model":
 		quit(_save_model(args[1]))
+	elif args.size() == 2 and args[0] == "shader-model":
+		quit(_save_shader_model(args[1]))
 	elif args.size() == 4 and args[0] == "compare":
 		quit(await _compare(args[1], args[2], args[3]))
 	elif args.size() == 5 and args[0] == "bench":
@@ -98,6 +100,47 @@ func _save_model(path: String) -> int:
 	for part in parts:
 		model.add_child(part)
 		part.owner = model
+	var packed := PackedScene.new()
+	packed.pack(model)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	var error := ResourceSaver.save(packed, path)
+	model.free()
+	print("BUILD IMPOSTORMODEL " + path)
+	return 0 if error == OK else 1
+
+
+## A red disc on a clear card, drawn by a ShaderMaterial (wind foliage and the like): no BaseMaterial3D fields to read.
+func _save_shader_model(path: String) -> int:
+	var disc := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var inside := Vector2(x - 31.5, y - 31.5).length() < 28.0
+			disc.set_pixel(x, y, Color(0.9, 0.05, 0.05, 1.0 if inside else 0.0))
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D albedo_texture : source_color, filter_nearest;
+void fragment() {
+	vec4 c = texture(albedo_texture, UV);
+	ALBEDO = c.rgb;
+	ALPHA = c.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
+}
+"""
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("albedo_texture", ImageTexture.create_from_image(disc))
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.0, 1.0)
+	var card := MeshInstance3D.new()
+	card.name = "ShaderCard"
+	card.mesh = quad
+	card.material_override = material
+	var model := Node3D.new()
+	model.name = "ImpostorShaderModel"
+	model.add_child(card)
+	card.owner = model
 	var packed := PackedScene.new()
 	packed.pack(model)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
