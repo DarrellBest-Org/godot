@@ -325,15 +325,17 @@ func capture_at(relative_path: String, at: Vector3, rotation_degrees: Vector3, f
 ## Saves `count` consecutive rendered frames (frame_0000.png ...) into `relative_dir` from the named view (empty:
 ## the game camera), moving the camera `step` metres along its view direction between frames (0: still). Frames
 ## follow one another with nothing skipped, so temporal effects (TAA jitter, grain, probe updates, LOD swaps)
-## show as they play. The camera is put back afterwards. Returns the paths, or {"error": reason}.
+## show as they play. The camera is put back afterwards (and the camera that was current, if any, is current again).
+## A game camera that a player rig moves every frame fights the dolly: use a view. Returns the paths, or
+## {"error": reason}.
 func capture_frames(relative_dir: String, view_name: String, count: int, step: float) -> Dictionary:
 	if not can_capture():
 		return {"error": "no renderer: this run is headless"}
 	var folder := safe_path(relative_dir)
 	if folder.is_empty():
 		return {"error": "path must stay inside the artifacts directory: %s" % relative_dir}
-	if count < 2 or count > 600:
-		return {"error": "count must be 2 to 600"}
+	if count < 3 or count > 600:
+		return {"error": "count must be 3 to 600"}
 	var viewport := get_viewport()
 	var previous := viewport.get_camera_3d()
 	var camera := previous
@@ -348,9 +350,10 @@ func capture_frames(relative_dir: String, view_name: String, count: int, step: f
 	if camera == null:
 		return {"error": "no active camera"}
 	DirAccess.make_dir_recursive_absolute(folder)
+	await wait_frames(SETTLE_FRAMES)
+	# The pose after settling: a game camera may have moved during the settle frames.
 	var start := camera.global_transform
 	var forward := -start.basis.z.normalized()
-	await wait_frames(SETTLE_FRAMES)
 	var paths: Array[String] = []
 	var failed := ""
 	for i in count:

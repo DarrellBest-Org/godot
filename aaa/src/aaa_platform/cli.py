@@ -33,7 +33,7 @@ from typing import Any
 
 from aaa_platform import __version__
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import Platform, check_stability_args
 
 USAGE_CODES = {
     "godot_not_found",
@@ -360,6 +360,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             out=args.out,
         )
     if args.command == "stability":
+        check_stability_args(args.frames, args.dolly)
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         try:
             return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly)
