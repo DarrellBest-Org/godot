@@ -585,6 +585,9 @@ def request_timeout(payload: dict[str, Any]) -> float:
         return duration + 120.0
     if op in ("reset", "capture", "capture_at", "report"):
         return 300.0
+    if op == "frames":  # a few seconds a frame on a software renderer
+        count = payload.get("count", 30)
+        return 300.0 + 5.0 * (float(count) if isinstance(count, int | float) else 30.0)
     return 120.0
 
 
