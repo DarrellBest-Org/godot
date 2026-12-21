@@ -1,8 +1,8 @@
 # R11 Decals
 
-**Rating: 55 / 100.** Goal: 100. Projected detail: stains, cracks, graffiti, posters, blood.
+**Rating: 58 / 100.** Goal: 100. Projected detail: stains, cracks, graffiti, posters, blood.
 
-**Rating basis:** Stock clustered decals plus our graffiti generator (merged) and stains, cracks and scatter (open). No mesh decals or atlases.
+**Rating basis:** Stock clustered decals plus our graffiti generator, stains, cracks and `AaaDecalScatter` (all merged, 2026-12-21; 32 decals in the pool, close-up before/after in PR 13). Raised 55 to 58 when PR 13 merged and stopped counting at 70%. Still no mesh decals, atlases, posters or a measured 1,000-decal cost, so no more credit.
 
 ## What 100 looks like
 
@@ -35,7 +35,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Clustered `Decal` nodes.
-- **Ours:** `aaa decal` graffiti (merged); stains, cracks and `AaaDecalScatter` (PR 13, open); stained glass claimed (PR 28).
+- **Ours:** `aaa decal` graffiti (merged); stains, cracks and `AaaDecalScatter` (PR 13, merged); stained glass claimed (PR 28).
 - **Gap to 100:** Mesh decals, atlases, posters.
 
 ## How it gets built
@@ -45,6 +45,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Merge PR 13
+1. Measure 1,000 decals at PASS-MS (the tool is "to build"), which unlocks the 55-70 band
 2. Mesh decals
 3. Sourced poster art
