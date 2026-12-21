@@ -134,6 +134,14 @@ def build_parser() -> argparse.ArgumentParser:
     decal.add_argument("--size", type=int, nargs=2, default=(1024, 512), metavar=("W", "H"))
     decal.add_argument("--age", type=float, default=0.5, help="0 fresh .. 1 faded and patchy")
 
+    impostor = commands.add_parser(
+        "impostor", help="bake an octahedral impostor of a model (a far-away model as one quad)"
+    )
+    impostor.add_argument("model", help="res:// scene or mesh")
+    impostor.add_argument("--out", help="res:// prefix (default res://impostors/<model name>)")
+    impostor.add_argument("--frames", type=int, default=12, help="views per side of the hemisphere grid")
+    impostor.add_argument("--frame-size", type=int, default=256, help="pixels per view")
+
     glass = commands.add_parser("glass", help="procedural stained-glass window texture (RGBA, alpha = opacity)")
     glass.add_argument("--seed", type=int, default=0)
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
@@ -260,6 +268,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "templates": platform.export_templates,
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
+        "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),
