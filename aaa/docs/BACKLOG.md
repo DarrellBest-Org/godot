@@ -116,8 +116,7 @@ Next (in order)
    MEDIUM first. Bug to fix first: the editor bake of a clay variant writes the source scene's lightmap files.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done).
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
-   or impostors first, so an impostor baker belongs to the platform). Impostor baker built, needs review
-   [claimed: claude (walkingcorpses), 2026-12-20] (branch `claude/impostors`): `aaa impostor`, impostor.gdshader.
+   or impostors first, so an impostor baker belongs to the platform). Impostor baker built, needs review (see `BOARD.md`) (branch `claude/impostors`): `aaa impostor`, impostor.gdshader.
    Open: trees in the pool (jacaranda_tree, 312k tris, CC0) as impostors with mesh LOD near, a follow-up PR;
    self-shadowing (bake AO into the albedo); below-horizon views (full octahedron).
 5. Camera: physical exposure (EV), auto exposure tuned for interiors, film grain, chromatic aberration, anamorphic
