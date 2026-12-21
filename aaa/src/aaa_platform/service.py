@@ -9,8 +9,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from aaa_platform import assets, decals, impostors, posefit
 from aaa_platform import compare as image_compare
-from aaa_platform import decals, impostors, posefit
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
@@ -20,7 +20,7 @@ from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.export import Exporter
-from aaa_platform.godot import DEFAULT_RESOLUTION, Godot, RunManager, new_run_id
+from aaa_platform.godot import BAKE_QUALITIES, DEFAULT_RESOLUTION, Godot, RunManager, new_run_id
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -87,6 +87,10 @@ class Platform:
         return self.validator.validate(under, max_texture)
 
     def import_assets(self) -> dict[str, Any]:
+        # Fetch first, as every other Godot command does (Godot.ensure_imported): a fresh clone has the downloads'
+        # tracked .import files but not the downloads, and the import fails on each of them until they are fetched.
+        if assets.missing(self.settings.require_project()):
+            assets.AssetLibrary(self.settings).fetch()
         return self.godot.import_assets()
 
     def build(self, script: str, args: list[str] | None = None, *, rendered: bool = False) -> dict[str, Any]:
@@ -261,9 +265,14 @@ class Platform:
         samples: int = 64,
         out: str | None = None,
         grid: tuple[int, int] = lighting_reference.DEFAULT_GRID,
+        bake: str | None = "scene",
     ) -> dict[str, Any]:
         """Path-traces a view of a scene in clay (Blender Cycles), renders the game's clay frame of the same view
         and measures where the game's lighting differs, region by region in stops (reference.py)."""
+        if bake == "none":
+            bake = None
+        if bake is not None and bake != "scene" and bake not in BAKE_QUALITIES:
+            raise AaaError("bad_quality", f"bake must be none, scene or one of {', '.join(BAKE_QUALITIES)}.")
         self.settings.inside_project(scene)
         destination = (
             self._path(out, write=True)
@@ -271,7 +280,7 @@ class Platform:
             else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
-        return runner.run(scene, view, destination, size=size, samples=samples, grid=grid)
+        return runner.run(scene, view, destination, size=size, samples=samples, grid=grid, bake=bake)
 
     # --- approved baselines ---------------------------------------------------------------------------------
 
