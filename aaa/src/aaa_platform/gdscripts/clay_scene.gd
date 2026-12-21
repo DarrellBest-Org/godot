@@ -2,9 +2,12 @@ extends SceneTree
 ## Saves a clay variant of a scene next to it (the scene plus the aaa_render addon's clay override), for the
 ## platform's lighting comparison (`aaa reference`):
 ##
-##     godot --headless --path <project> --script clay_scene.gd -- res://slices/pool/pool.tscn
+##     godot --headless --path <project> --script clay_scene.gd -- res://slices/pool/pool.tscn [keep-lightmap]
 ##
-## Prints "BUILD CLAY <json>" with the variant's res:// path (<name>_clay.tscn; games gitignore *_clay.*).
+## keep-lightmap leaves the source's lightmap on the variant (baked with the real albedos: quick, but the bounce light
+## is not clay's); without it the variant must be baked before it is rendered, or it has no baked light at all.
+## Prints "BUILD CLAY <json>" with the variant's res:// path (<name>_clay.tscn; games gitignore *_clay.*) and how
+## many LightmapGI nodes it has (none: there is nothing to bake).
 ##
 ## The variant is standalone, not inherited from the source scene: an editor lightmap bake of an inherited scene
 ## wrote the source's own lightmap files. Its LightmapGI starts empty, so a bake writes <name>_clay.lmbake, and the
@@ -38,13 +41,28 @@ func _run() -> void:
 	await process_frame  # the override applies a frame after it is ready
 	await process_frame
 	instance.scene_file_path = ""
-	for lightmap: LightmapGI in instance.find_children("*", "LightmapGI", true, false):
-		lightmap.light_data = null
+	# Flatten: pack() saves nodes owned by the root and only links instanced scenes, so the clay set on nodes inside
+	# them was lost and the editor bake (which reads this file) saw their real materials (362 of the pool's 478
+	# surfaces). Owning them here and dropping the links saves each with its clay. Nodes with no owner (built in
+	# _ready) stay unsaved, with everything under them: they are built again when the variant runs.
+	# shortcut: a %UniqueName that collides once owned by the root loses its unique flag (Godot warns), so a script
+	# using %Name in the variant would get null; no project here uses them; check for collisions if one does.
+	var nodes := instance.find_children("*", "", true, false)
+	for node in nodes:
+		if node.owner != null and node.owner != instance:
+			node.owner = instance
+	for node in nodes:
+		node.scene_file_path = ""
+	var lightmaps := instance.find_children("*", "LightmapGI", true, false)
+	if not args.has("keep-lightmap"):
+		for lightmap: LightmapGI in lightmaps:
+			lightmap.light_data = null
 	var packed := PackedScene.new()
 	var target := source.get_basename() + "_clay.tscn"
 	var error := packed.pack(instance)
 	if error == OK:
 		error = ResourceSaver.save(packed, target)
 	instance.free()
-	print("BUILD CLAY " + JSON.stringify({"ok": error == OK, "scene": target, "error": error}))
+	print("BUILD CLAY " + JSON.stringify({"ok": error == OK, "scene": target, "error": error,
+			"lightmaps": lightmaps.size()}))
 	quit(0 if error == OK else 1)
