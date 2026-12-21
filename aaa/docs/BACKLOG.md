@@ -118,8 +118,7 @@ Next (in order)
 2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only), then `aaa reference`
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
-   MEDIUM first.
-   [claimed: claude (walkingcorpses), 2026-12-21] **Done apart from window glass** (branch
+   MEDIUM first. (see `BOARD.md`) **Done apart from window glass** (branch
    `claude/reference-clay-bake`). The gap was in the tool, twice: `aaa reference` rendered the clay variant with no
    baked light (since PR 11), and the variant's bake saw the real materials on everything inside instanced scenes
    (362 of 478 surfaces). With both fixed, every pool view at the committed MEDIUM bake, 4 bounces, RTX 3080:
