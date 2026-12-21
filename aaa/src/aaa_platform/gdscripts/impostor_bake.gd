@@ -10,6 +10,9 @@ extends SceneTree
 ##
 ## Albedo comes from the renderer's unshaded debug draw (the material's colour, no light); normals from an override
 ## material per surface that keeps the surface's alpha cut-out (leaves) and writes the normal in the model's space.
+## A surface with a ShaderMaterial (wind foliage and the like) has no BaseMaterial3D fields to read: the baker takes
+## its textures, colour and cut-out from the shader's parameters by their usual names (SHADER_ALBEDO_TEXTURES and
+## friends below) and draws its albedo through the same override. A parameter that is not there is skipped.
 
 const NORMAL_SHADER := """
 shader_type spatial;
@@ -24,6 +27,7 @@ uniform vec3 uv_scale = vec3(1.0);
 uniform vec3 uv_offset = vec3(0.0);
 uniform float alpha_scissor = 0.5;
 // 0: the normal in the model's space. 1: depth, how far toward the camera from the bounding sphere's centre.
+// 2: the colour itself (the albedo pass, used for ShaderMaterial surfaces the renderer's plain draw cannot read).
 uniform int mode = 0;
 uniform vec3 center = vec3(0.0);
 uniform float radius = 1.0;
@@ -36,7 +40,7 @@ void fragment() {
 	if (colour.a < alpha_scissor) {
 		discard;
 	}
-	vec3 encoded;
+	vec3 encoded = vec3(0.0);
 	if (mode == 0) {
 		// NORMAL already faces the camera on back faces (Godot flips it for cull_disabled before this runs).
 		vec3 normal = NORMAL;
@@ -49,14 +53,24 @@ void fragment() {
 		}
 		normal = normalize((INV_VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 		encoded = normal * 0.5 + 0.5;
-	} else {
+	} else if (mode == 1) {
 		vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		encoded = vec3(clamp(dot(world - center, INV_VIEW_MATRIX[2].xyz) / radius * 0.5 + 0.5, 0.0, 1.0));
 	}
-	// The viewport stores sRGB: undo that conversion so the picture holds the encoded value itself.
-	ALBEDO = mix(pow((encoded + 0.055) / 1.055, vec3(2.4)), encoded / 12.92, lessThan(encoded, vec3(0.04045)));
+	if (mode == 2) {
+		ALBEDO = colour.rgb;
+	} else {
+		// The viewport stores sRGB: undo that conversion so the picture holds the encoded value itself.
+		ALBEDO = mix(pow((encoded + 0.055) / 1.055, vec3(2.4)), encoded / 12.92, lessThan(encoded, vec3(0.04045)));
+	}
 }
 """
+
+
+const SHADER_ALBEDO_TEXTURES := ["albedo_texture", "texture_albedo", "albedo_tex", "albedo", "base_color_texture", "main_texture"]
+const SHADER_NORMAL_TEXTURES := ["normal_texture", "texture_normal", "normal_tex", "normal_map", "normalmap"]
+const SHADER_COLOURS := ["albedo_color", "albedo", "base_color", "color", "tint"]
+const SHADER_CUTOFFS := ["alpha_scissor_threshold", "alpha_scissor", "alpha_cutoff", "cutoff", "alpha_threshold"]
 
 
 func _initialize() -> void:
@@ -112,10 +126,19 @@ func _run() -> void:
 	viewport.add_child(camera)
 	camera.current = true
 
+	var surfaces := _surfaces(meshes)
+	var overrides := _build_overrides(surfaces, center, radius)
+	var shader_surfaces := 0
+	for entry: Array in surfaces:
+		if entry[2] is ShaderMaterial:
+			shader_surfaces += 1
+	if shader_surfaces > 0:
+		print("impostor_bake: %d surfaces use a ShaderMaterial; their colour is read from the shader's parameters" % shader_surfaces)
 	viewport.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
+	_apply(surfaces, overrides, 2, true)
 	var albedo := await _atlas(viewport, camera, center, radius, frames, frame_size)
 	viewport.debug_draw = Viewport.DEBUG_DRAW_DISABLED
-	var overrides := _override_normals(meshes, center, radius)
+	_apply(surfaces, overrides, 0, false)
 	var normal := await _atlas(viewport, camera, center, radius, frames, frame_size)
 	for material in overrides:
 		material.set_shader_parameter("mode", 1)
@@ -139,6 +162,7 @@ func _run() -> void:
 		"radius": radius,
 		"aabb": [bounds.position.x, bounds.position.y, bounds.position.z, bounds.size.x, bounds.size.y, bounds.size.z],
 		"meshes": meshes.size(),
+		"shader_surfaces": shader_surfaces,
 	}
 	print("BUILD IMPOSTOR " + JSON.stringify(report))
 	viewport.queue_free()
@@ -182,37 +206,92 @@ func _atlas(viewport: SubViewport, camera: Camera3D, center: Vector3, radius: fl
 	return atlas
 
 
-## Every surface draws its normal (then its depth) instead of its colour, keeping its texture's alpha cut-out.
-func _override_normals(meshes: Array[Node], center: Vector3, radius: float) -> Array[ShaderMaterial]:
-	var shader := Shader.new()
-	shader.code = NORMAL_SHADER
-	var made: Array[ShaderMaterial] = []
+## Every surface of every mesh with the material it has now: [instance, surface, source material].
+func _surfaces(meshes: Array[Node]) -> Array:
+	var found: Array = []
 	for node in meshes:
 		var instance := node as MeshInstance3D
 		for surface in instance.mesh.get_surface_count():
-			var source := instance.get_active_material(surface)
-			var material := ShaderMaterial.new()
-			material.shader = shader
-			material.set_shader_parameter("center", center)
-			material.set_shader_parameter("radius", radius)
-			made.append(material)
-			if source is BaseMaterial3D:
-				var base := source as BaseMaterial3D
-				material.set_shader_parameter("albedo_color", base.albedo_color)
-				material.set_shader_parameter("use_texture", base.albedo_texture != null)
-				material.set_shader_parameter("albedo_texture", base.albedo_texture)
-				material.set_shader_parameter("uv_scale", base.uv1_scale)
-				material.set_shader_parameter("uv_offset", base.uv1_offset)
-				if base.uv1_triplanar:
-					push_warning("%s uses triplanar UVs: the normal and depth passes sample plain UVs" % base.resource_path)
-				var mapped := base.normal_enabled and base.normal_texture != null
-				material.set_shader_parameter("use_normal_map", mapped)
-				material.set_shader_parameter("normal_texture", base.normal_texture)
-				material.set_shader_parameter("normal_depth", base.normal_scale)
-				var cut := base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
-				material.set_shader_parameter("alpha_scissor", base.alpha_scissor_threshold if cut else 0.0)
-			else:
-				material.set_shader_parameter("alpha_scissor", 0.0)
-			instance.set_surface_override_material(surface, material)
-		instance.material_override = null  # it wins over surface materials; its colour was read above
+			found.append([instance, surface, instance.get_active_material(surface)])
+		instance.material_override = null  # it wins over surface materials; its colour is read below
+	return found
+
+
+## One override material per surface, drawn with `mode` (0 normal, 1 depth, 2 colour), keeping the surface's alpha
+## cut-out. A BaseMaterial3D is read field by field; a ShaderMaterial by the parameter names listed at the top.
+func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[ShaderMaterial]:
+	var shader := Shader.new()
+	shader.code = NORMAL_SHADER
+	var made: Array[ShaderMaterial] = []
+	for entry: Array in surfaces:
+		var source: Material = entry[2]
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		material.set_shader_parameter("center", center)
+		material.set_shader_parameter("radius", radius)
+		made.append(material)
+		if source is BaseMaterial3D:
+			var base := source as BaseMaterial3D
+			material.set_shader_parameter("albedo_color", base.albedo_color)
+			material.set_shader_parameter("use_texture", base.albedo_texture != null)
+			material.set_shader_parameter("albedo_texture", base.albedo_texture)
+			material.set_shader_parameter("uv_scale", base.uv1_scale)
+			material.set_shader_parameter("uv_offset", base.uv1_offset)
+			if base.uv1_triplanar:
+				push_warning("%s uses triplanar UVs: the normal and depth passes sample plain UVs" % base.resource_path)
+			var mapped := base.normal_enabled and base.normal_texture != null
+			material.set_shader_parameter("use_normal_map", mapped)
+			material.set_shader_parameter("normal_texture", base.normal_texture)
+			material.set_shader_parameter("normal_depth", base.normal_scale)
+			var cut := base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
+			material.set_shader_parameter("alpha_scissor", base.alpha_scissor_threshold if cut else 0.0)
+		elif source is ShaderMaterial:
+			_read_shader_material(source as ShaderMaterial, material)
+		else:
+			material.set_shader_parameter("alpha_scissor", 0.0)
 	return made
+
+
+## Fills an override from the usual parameter names of a ShaderMaterial (a missing one is skipped, not an error).
+func _read_shader_material(source: ShaderMaterial, material: ShaderMaterial) -> void:
+	var albedo_texture: Texture2D = _first_param(source, SHADER_ALBEDO_TEXTURES, "texture")
+	var normal_texture: Texture2D = _first_param(source, SHADER_NORMAL_TEXTURES, "texture")
+	var colour: Variant = _first_param(source, SHADER_COLOURS, "colour")
+	var cutoff: Variant = _first_param(source, SHADER_CUTOFFS, "number")
+	material.set_shader_parameter("albedo_color", colour if colour != null else Color.WHITE)
+	material.set_shader_parameter("use_texture", albedo_texture != null)
+	material.set_shader_parameter("albedo_texture", albedo_texture)
+	material.set_shader_parameter("use_normal_map", normal_texture != null)
+	material.set_shader_parameter("normal_texture", normal_texture)
+	# Leaf cards are cut out: with a texture and no cut-off of its own, cut at the usual half.
+	material.set_shader_parameter("alpha_scissor", float(cutoff) if cutoff != null else (0.5 if albedo_texture != null else 0.0))
+	if albedo_texture == null:
+		push_warning("%s: no albedo texture among %s: it bakes as one colour" % [source.resource_path, SHADER_ALBEDO_TEXTURES])
+
+
+## The first of `names` that is set on the material and is a "texture", a "colour" or a "number"; else null.
+func _first_param(source: ShaderMaterial, names: Array, kind: String) -> Variant:
+	for name: String in names:
+		var value: Variant = source.get_shader_parameter(name)
+		if value == null:
+			continue
+		if kind == "texture" and value is Texture2D:
+			return value
+		if kind == "colour" and value is Color:
+			return value
+		if kind == "number" and (value is float or value is int):
+			return value
+	return null
+
+
+## Draws each surface with its override at `mode`; with `only_shader` only the ShaderMaterial surfaces (the plain
+## draw already reads the others), else all of them.
+func _apply(surfaces: Array, overrides: Array[ShaderMaterial], mode: int, only_shader: bool) -> void:
+	for i in surfaces.size():
+		var entry: Array = surfaces[i]
+		var instance: MeshInstance3D = entry[0]
+		overrides[i].set_shader_parameter("mode", mode)
+		if only_shader and not (entry[2] is ShaderMaterial):
+			instance.set_surface_override_material(entry[1], entry[2] if entry[2] is Material else null)
+		else:
+			instance.set_surface_override_material(entry[1], overrides[i])
