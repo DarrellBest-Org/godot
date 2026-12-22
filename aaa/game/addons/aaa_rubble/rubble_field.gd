@@ -32,6 +32,9 @@ extends Node3D
 ## Share of loose fragments scattered on the floor around the pile, outside the footprint.
 @export_range(0.0, 0.5) var spill := 0.08
 @export_range(0.5, 100.0, 0.5, "or_greater") var cell_size := 4.0
+## How much the fragments gather in drifts and clumps instead of spreading evenly (0 even). Thin litter spread
+## evenly read as confetti from a distance; real debris lies in drifts swept by water and feet.
+@export_range(0.0, 1.0, 0.01) var patchiness := 0.0
 ## Thickness of concrete chunks relative to the default (0.65 of their size): lower gives flatter lumps.
 @export_range(0.05, 1.0, 0.01) var thickness := 0.65
 ## What the pile is made of: shares of concrete chunks, plaster slabs, ceramic tile shards and bricks (normalized).
@@ -114,6 +117,11 @@ func generate() -> Dictionary:
 	var hidden := 0
 	var loose_large: Array = []  # [mesh index, Transform3D] of large fragments on the floor outside the pile
 	var half := footprint * 0.5
+	var drifts := FastNoiseLite.new()
+	drifts.seed = seed
+	drifts.frequency = 0.45  # per meter: drifts about a metre or two across
+	drifts.fractal_octaves = 3
+	var thinned := 0
 	for i in count:
 		var loose := rng.randf() < spill
 		var angle := rng.randf() * TAU
@@ -125,6 +133,10 @@ func generate() -> Dictionary:
 		var size := exp(pick) if log_uniform else pow(pick, 1.0 / power)
 		var surface := height_at(radius)
 		var y := rng.randf() * surface
+		var drift := drifts.get_noise_2d(x, z) * 0.5 + 0.5
+		if rng.randf() > smoothstep(patchiness - 0.3, patchiness + 0.15, drift) and patchiness > 0.0:
+			thinned += 1
+			continue
 		if surface - y > size:
 			hidden += 1
 			continue
@@ -183,6 +195,7 @@ func generate() -> Dictionary:
 		"fingerprint": str(fingerprint),
 		"drawn": counts["large"] + counts["medium"] + counts["small"],
 		"hidden": hidden,
+		"thinned": thinned,
 		"large": counts["large"],
 		"medium": counts["medium"],
 		"small": counts["small"],

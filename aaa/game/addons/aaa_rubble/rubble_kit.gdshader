@@ -9,12 +9,15 @@ render_mode depth_draw_opaque;
 uniform sampler2D grain_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_grain_normal = false;
 uniform float grain_size_m = 0.6;
-uniform vec3 dust_color : source_color = vec3(0.58, 0.56, 0.52);
-uniform float dust : hint_range(0.0, 1.0) = 0.55;
+uniform vec3 dust_color : source_color = vec3(0.44, 0.42, 0.39);
+uniform float dust : hint_range(0.0, 1.0) = 0.45;
 // How dark a piece buried among others gets (no sky, little bounce reaches into the heap).
 uniform float buried_darkening : hint_range(0.0, 1.0) = 0.65;
-uniform vec3 plaster_core : source_color = vec3(0.80, 0.78, 0.72);
-uniform vec3 tile_biscuit : source_color = vec3(0.76, 0.64, 0.54);
+uniform vec3 plaster_core : source_color = vec3(0.7, 0.68, 0.62);
+uniform vec3 tile_biscuit : source_color = vec3(0.68, 0.58, 0.49);
+// Dirt per piece: each piece is darkened by up to this much at random, so a heap is not one even brightness. Old
+// debris is grimy; clean white plaster in sun burnt out to white.
+uniform float grime : hint_range(0.0, 1.0) = 0.35;
 uniform vec3 tile_adhesive : source_color = vec3(0.50, 0.49, 0.46);
 
 varying vec3 world_pos;
@@ -68,7 +71,9 @@ void vertex() {
 	piece_random = INSTANCE_CUSTOM.y;
 	depth = INSTANCE_CUSTOM.z;
 	tag = UV.x;
-	finish = COLOR.rgb;
+	// The field stores colours as picked (sRGB); instance colours reach the shader unconverted. Used as they came,
+	// every piece was far too bright: 0.7 grey shaded as 0.85, and sunlit heaps burnt out.
+	finish = mix(COLOR.rgb / 12.92, pow((COLOR.rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), COLOR.rgb));
 }
 
 void fragment() {
@@ -122,6 +127,7 @@ void fragment() {
 	float settles = smoothstep(0.2, 0.85, wn.y) * dust * smoothstep(0.35, 0.65, broad + 0.25 * fine);
 	settles *= (k == 2 && !broken) ? 0.45 : 1.0;
 	albedo = mix(albedo, dust_color * (0.9 + 0.2 * fine), settles);
+	albedo *= 1.0 - grime * piece_random * (0.7 + 0.3 * broad);
 	rough = mix(rough, 0.97, settles);
 
 	// Pieces deep in the heap sit in each other's shadow; a piece's own underside is darker still.
