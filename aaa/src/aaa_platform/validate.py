@@ -15,8 +15,10 @@ Each finding is an issue with a severity: ``error`` fails validation, ``warning`
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -43,6 +45,8 @@ MARKER = "BUILD DEPENDENCIES "
 GODOT_LISTED = frozenset({".tscn", ".scn", ".tres", ".res", ".material", ".lmbake", ".bin"})
 # A res:// path or uid named in any file: ends at a quote, space, bracket or comma.
 TOKEN = re.compile(r"(?:res|uid)://[^\s\"'<>()\[\],;]+")
+# A folder set on a node or resource (`folder = "res://people/ada"`): the node loads what is in it, by name.
+FOLDER = re.compile(r'^\w+ = "(res://[^"]+)"$', re.MULTILINE)
 UID = re.compile(r'^uid="(uid://[^"]+)"', re.MULTILINE)
 # Material ranges. Values are linear luminance of the albedo (Godot stores albedo_color in sRGB). Charcoal and
 # fresh asphalt reflect about 0.02-0.04, fresh snow about 0.8-0.9; the darkest common metals (titanium, iron)
@@ -56,6 +60,17 @@ COLOR = re.compile(r"Color\(([-+\d.eE]+), ([-+\d.eE]+), ([-+\d.eE]+)")
 DARKEST_ALBEDO = 0.01
 BRIGHTEST_ALBEDO = 0.95
 DARKEST_METAL = 0.3
+
+
+@contextlib.contextmanager
+def _any_image_size() -> Iterator[None]:
+    """Lifts Pillow's pixel limit, which guards decoding: a 16384 px texture is over it and must be reported."""
+    limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = None
+    try:
+        yield
+    finally:
+        Image.MAX_IMAGE_PIXELS = limit
 
 
 @dataclass(frozen=True)
@@ -165,7 +180,7 @@ class AssetValidator:
     @staticmethod
     def _texture_issues(path: Path, res: str, max_texture: int) -> list[Issue]:
         try:
-            with Image.open(path) as image:  # reads the header only
+            with _any_image_size(), Image.open(path) as image:  # reads the header only
                 width, height = image.size
         except (OSError, ValueError) as error:  # .hdr and some .exr files are not readable by Pillow
             if path.suffix.lower() in {".hdr", ".exr"}:
@@ -226,7 +241,14 @@ class AssetValidator:
         # data, settings, other imports' settings), read once: exact tokens, so a.png is not named by a.png.bak.
         named: set[str] = set()
         for path in everything:
-            if path in sources or path.suffix in GODOT_LISTED:
+            if path in sources:
+                continue
+            if path.suffix in (".tscn", ".tres"):
+                for value in FOLDER.findall(path.read_text(encoding="utf-8", errors="replace")):
+                    folder = project / value.removeprefix("res://")
+                    if folder.is_dir():
+                        named |= {f"{value.rstrip('/')}/{child.name}" for child in folder.iterdir()}
+            if path.suffix in GODOT_LISTED:
                 continue
             tokens = set(TOKEN.findall(path.read_text(encoding="utf-8", errors="replace")))
             if path.suffix == ".import":  # an import names its own source and uid: that is not a use

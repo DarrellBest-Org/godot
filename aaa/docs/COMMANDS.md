@@ -27,15 +27,18 @@ review), 2 usage error or missing tool.
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
+| `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
+| `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot. Place it with `AaaTreeStand` |
+| `aaa leaf-atlas RECIPE.json --out PREFIX` | Leaf atlas (albedo with alpha, normal) cut from scanned plant sheets by a recipe: `sources/foliage/*.json` |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--camera-path [NAME]] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run; `--record` adds clip.mp4 and sheet.png. `--camera-path` plays a camera path (`aaa_cinematics/camera_path.gd`, group `aaa_camera_path`) or a sequence of them (`camera_sequence.gd`: its path children are shots, a hard cut between them) after the shots; a key's metadata `fov` (degrees) and `focus` (metres to the sharp plane) make zooms and focus pulls, its `hold` (seconds) stops the camera on it, and a path's `seconds` sets the shot's length; a path with the metadata `take_of` is another take of that shot, played with `--set PATH/TO/SHOT:metadata/take=NAME`; every frame's shot, pose, fov, focus and sharp range goes to camera_path.json, and the step fails if a 0.25 m sphere at the camera touches collision geometry (it looked through a wall); with `--record` the clip is the fly-through. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--camera-path [NAME]] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 900 s each (3600 s for the steps of a recording, which draws every frame), and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--camera-path` plays a camera path (`aaa_cinematics/camera_path.gd`, group `aaa_camera_path`) or a sequence of them (`camera_sequence.gd`: its path children are shots, a hard cut between them) after the shots; a key's metadata `fov` (degrees) and `focus` (metres to the sharp plane) make zooms and focus pulls, its `hold` (seconds) stops the camera on it, and a path's `seconds` sets the shot's length; a path with the metadata `take_of` is another take of that shot, played with `--set PATH/TO/SHOT:metadata/take=NAME`; every frame's shot, pose, fov, focus and sharp range goes to camera_path.json, and the step fails if a 0.25 m sphere at the camera touches collision geometry (it looked through a wall); with `--record` the clip is the fly-through. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
@@ -77,12 +80,13 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
-| `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
+| `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
-| `make_leaf_texture`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -156,7 +160,7 @@ from its numbers; a `res://` string loads a resource into a resource property. T
 A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`) and putting nodes in groups:
 
 - `aaa_view`: Camera3D fixed viewpoints (node name = file name)
-- `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
+- `aaa_route`: a node whose Node3D children are checkpoints (reached within 0.45 m across and 2 m up or down), with optional metadata `aaa_face`,
   `aaa_action`, `aaa_expect` (state paths to expected values)
 - `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; a spot's pitch is read
   from the current viewport camera when it belongs to the player
@@ -198,7 +202,8 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 `<project>/baselines/<scene>/<profile>/<view>.png` and `.json` (run, revision, engine, time, note, camera). The
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
-camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes. Look
+camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
+it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
 
 ## Reality survey
@@ -278,11 +283,36 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 | `texture_not_block_aligned` | warning | Python: VRAM compressed (`compress/mode=2` in its `.import`) with a side not a multiple of 4 |
 | `stale_import` | warning | Python: a `.import` file whose source is gone |
 | `no_lods` | warning | Python: a mesh import (scene or OBJ) with LODs off (`meshes/generate_lods=false` for a scene, `generate_lods=false` for an OBJ mesh; meshes overriding it to Enable are named), or meshes whose `generate/lods` override is Disable (named) |
-| `unused` | warning | Both: an imported file under the folders that no scene or resource anywhere in the project depends on (Godot's dependency lists, `.lmbake` included) and that no other file in the project names by its exact `res://` path or uid (any text: code in any language, data, `project.godot`, `.cfg`, other assets' `.import`; its own `.import` does not count). A `csv_translation` source is never flagged (`project.godot` lists the `.translation` files made from it). A warning, not an error: a script may build a path at run time, and a source the platform reads outside Godot (the impostor baker's model) is used without Godot knowing |
+| `unused` | warning | Both: an imported file under the folders that no scene or resource anywhere in the project depends on (Godot's dependency lists, `.lmbake` included) and that no other file in the project names by its exact `res://` path or uid (any text: code in any language, data, `project.godot`, `.cfg`, other assets' `.import`; its own `.import` does not count). A folder set as a property in a `.tscn` or `.tres` counts as using the files directly in it. A `csv_translation` source is never flagged (`project.godot` lists the `.translation` files made from it). A warning, not an error: a script may build a path at run time, and a source the platform reads outside Godot (the impostor baker's model) is used without Godot knowing |
 | `material_range` | warning | Python: a StandardMaterial3D or ORMMaterial3D (in a `.tres`, or a scene's sub-resource) that no real surface matches, one warning per file naming each material: lit albedo above 1; `metallic` between 0.05 and 0.95 without a metallic texture; a flat (untextured, not vertex-coloured) metal with linear albedo luminance under 0.3; a flat non-metal under 0.01 (charcoal is 0.02-0.04) or over 0.95 (snow is 0.8-0.9, so Godot's default white warns). Unshaded materials are skipped; transparent, refracting, emissive, detail-mapped and vertex-coloured ones are not judged on brightness; an ORMMaterial3D (its metal is in `orm_texture`) only on albedo above 1 |
 
 Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
 which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
+
+## Climbers (`addons/aaa_foliage/vine.gd`)
+
+`AaaVine` grows a climber over the scene's own faces. Give it `sources` (`AaaVine.source(at, heading, shoots, reach,
+spread, loose)`: a crack, a broken pane, a wall's foot), a leaf atlas (`aaa leaf-atlas`) and a light direction, then call
+`grow(root)` in the build step and save `growth` as a `.res`. Shoots hug the surface, turn inner corners, wrap round
+edges and, with nothing to hold, hang under their own weight. Leaves keep off the wall, point down, turn to the light, and
+yellow and brown by strand (`dying`). `leaf.gdshader` lets light through the blade; `contact.gdshader` darkens the wall
+behind. Same seed over the same scene, same plant. `slices/pool/pool_vines.gd` is the worked example. Check:
+`godot --headless --path game --script res://addons/aaa_foliage/vine_check.gd`.
+
+## Ground cover (`addons/aaa_foliage`)
+
+`ground_cover.gd` (`AaaGroundCover`, a Node3D with a `region` box) strews dead leaves and grows weeds and moss on the
+real surfaces of a scene. A builder adds it last, sets its layers and calls `bake(root)`, which casts rays at the
+scene's triangles (`AaaSurfaceProbe`): leaves drift against walls and under `leaf_sources`; weeds root in tile joints
+and wall feet that get both light (`to_sun`, open sky) and water (crevices, rain through open roofs, `wet_points`);
+moss spreads from damp shaded joints and up a wall's foot. `exclude` boxes stay bare and `weed_exclude` boxes keep
+walk routes clear of plants. The result, an `AaaCoverData`, is saved by the builder and drawn as MultiMeshes in 3 m
+chunks, so each chunk takes its own light from the bake's probes. Same `cover_seed`, same cover. Alpha-blended
+surfaces count as glass (light passes, rain does not); nodes in the group `aaa_no_cover` are ignored.
+`slices/pool/pool_ground_cover.gd` is the example. Check it headless:
+`godot --headless --path game --script res://addons/aaa_foliage/ground_cover_check.gd`.
+On few cores a render of a scene with many new shaders can hang after its first frame (seen on 4 cores with
+llvmpipe); `threading/worker_pool/max_threads=16` in an untracked `game/override.cfg` got past it.
 
 ## Rubble (`addons/aaa_rubble`)
 
@@ -310,7 +340,29 @@ and `fingerprint`, a hash of every instance buffer that two builds of one seed s
 **Cost.** Pieces that others cover from every side are left out (`skip_covered`), scanned lumps get simpler shapes in the
 smaller classes (`SCAN_DETAIL`), and from `far_range` (30 m) a heap is its `far_pieces` biggest pieces over its body,
 about 15,000 triangles. The body is one simple mesh that lies under the pieces at every distance, so no light shows through. `stats.triangles` and `stats.far_triangles` give both. For streets full of heaps, lower
-`far_range` first, then `fragment_count`. Debris is on render layer 19, so the dust bed's Decal stays off it.
+`far_range` first, then `fragment_count`. Debris is on render layers 18 and 19, so the dust bed's Decal stays off it.
+
+**Wet or dry.** `wetness` (0 dry, the default, to 1 soaked) on a field and on `large_debris.gd` darkens the pieces, turns
+their dust to mud and films their tops with water. It works on a copy of `material`, so a shared material stays as it
+was. The soil has the same setting as a parameter of its material.
+
+**Steel.** `metal_debris.gd` adds rebar torn out of the concrete, twisted angle sections and strips, and crumpled corrugated
+sheet to the heap named by `heap` (put the node at the same transform), or to bare floor when it is empty. Set how many with
+`rebar_bunches`, `section_count` and `sheet_count`, and keep it out of walls with `bounds`. It is one mesh and one draw
+call plus shadows, five to eight thousand triangles for the default counts, with no collision and not drawn past `draw_range`. Paint, zinc and
+`rust` are parameters of `rubble_metal.gdshader`; it takes `wetness` like the rest.
+
+**Concrete.** Close up (a pixel under about 6 mm), a break shows crushed stone and grit in its paste and a cast face
+shows water stains and pinholes. It is worked out in the shader from the piece's `concrete_color`, with no textures, on
+the scanned lumps and the cut pieces alike. Farther off that detail is skipped.
+
+**Banks.** `banked` piles a field against a wall along the footprint's -Z edge, highest at the wall, `footprint.y` deep.
+Turn the node so its -Z points at the wall. No piece reaches into the wall.
+
+**Mirrors.** Small pieces are on render layer 18 (`CRUMB_LAYER`), the rest on 19. Leave 18 out of a mirror's `mirror_layers`
+to skip them there.
+
+**Draw calls.** Cells are centred on the node, so a heap smaller than `cell_size` is one cell: 36 multimeshes at most.
 
 **Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the
 heap named by `heap`: propped on the highest points under them, inside `bounds`. `solid` gives each a collision box (off by default: the heap is solid, and loose
@@ -334,7 +386,7 @@ scene loads: highest along the `walls` (pairs of X, Z points; `wall_weights` for
 to about 1.8 times that). The mesh is drawn twice: solid soil (`drift_soil.gdshader`) cut into grit at the rim, and a
 see-through silt film past it (`drift_film.gdshader`). Clods and chips lie half sunk in it (`clods_per_m2`, `chips_per_m2`,
 `chip_colors`), drawn up to `debris_range`. `material` is a ShaderMaterial of `drift_soil.gdshader` with two scans
-(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings. The pool uses Poly Haven `brown_mud_rocks_01` and
+(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings; `wetness` soaks all three. The pool uses Poly Haven `brown_mud_rocks_01` and
 `brown_mud_dry`.
 
 Visual only: no collision and no shadow casting; light comes from the bake's probes. Same `seed`, same soil. To lay debris
@@ -371,6 +423,31 @@ tiles where water runs, the metal shader rusts there). Per-material dials: `wear
 and the three colours. The node finds every ShaderMaterial under its parent that declares `wear_volume` and sets
 the box and texture on it; `strength` 0 (or no texture) leaves every surface as it was. Re-run `aaa wear` after
 moving geometry, as with a lightmap.
+
+## Worn tile
+
+`aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material
+needs. Any spatial shader can use it: include `res://addons/aaa_render/shaders/tile_surface.gdshaderinc`, set the
+three textures, and call `tile_surface(world_pos, world_normal, to_eye)`. It returns a dry surface: albedo,
+roughness, world normal, `relief` (meters below the tile face) and `porosity` (0 glaze, 1 mortar), the last two for
+whatever wets it. The pool's `surface_tile.gdshader` is the example.
+
+| Image | Channels |
+|---|---|
+| `<prefix>_shape.png`, 64-layer array | RG slope (signed square root, 128 level), B height (0.96 glazed face, 0 bottom of the 9 mm bed), A glaze left |
+| `<prefix>_look.png`, 64-layer array | R cracks and crazing, G glaze tone, B ceramic (0 = bed), A roughness |
+| `<prefix>_grime.png`, tileable, about 4 m | R flaking dirt film, G run-off streaks, B settlement cracks, A pitting |
+
+Layers 0-19 are sound tiles, 20-31 chipped, 32-43 cracked, 44-55 broken, 56-63 the mortar bed. The shader picks a
+state per tile from a wear level that is smooth over several tiles, so holes are patches ringed by broken tiles. The
+scene's wear volume raises the level (run-off, corners, edges), and so does the old waterline (`waterline`). Dirt film,
+streaks, rust and lime follow the same volume. Joints and tiles smaller than a pixel fade to their average instead
+of a moire; near the camera a second lookup along the view ray gives holes their depth.
+
+Dials: `tile_damage` (0 = every tile whole), `grime`, `tile_streaks`, `tile_settlement`, `tile_soil` with a scanned
+ground, `tile_tilt`, `tile_offset`, `grout_width`, and the colours. Without the textures the tiles are whole and plain.
+`addons/aaa_render/tile_check.gd` renders the test wall `tests/test_tilewear.py` measures. The wear volume's `wear_runoff_color` and `wear_rust_color` tint the
+streaks; the film uses `grime_color`, not `wear_grime_color`.
 
 ## Impostors
 
@@ -473,6 +550,7 @@ add_child(sky)
 | The game sets its own light | `drive_light = false`; read `sun_colour`, `sun_energy`, `sun_direction` and `sun_share()`, on `changed` |
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
+| Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
 
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
@@ -497,6 +575,7 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | rendered sky and sun against the light model | within 0.02 stops at 45 degrees of sun; at 6 degrees 0.04 in green and 0.12 in blue |
 | four wavelengths against 37 | 0.3 % rms |
 | `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
+| ground lit where `sun_share()` is above 0.9 and dark where it is below 0.1, seen from above under two suns | over 95 % of places (the test's limit; needs the fork's engine) |
 | brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
 
 ![Six skies: noon, sun at 8 degrees, sunset and the sky opposite it, broken cloud, overcast](images/sky-day.jpg)
@@ -505,10 +584,77 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 import the shaders that include it again, so each `#include` carries the file's hash in a comment: `tests/test_sky.py` says
 which comment to update, and that change makes Godot (and every project that updates the add-on) import them again.
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows dim the whole sun instead of moving over the ground (Godot's
-directional light takes no mask; engine work); no moon or stars (`night_colour` is a floor); the camera must stay below the
+![Cloud shadows crossing the land: stock Godot dims the whole sun, the fork casts them](images/sky-cloud-shadows.jpg)
+
+The projector takes any picture, in any game: tree shade, blinds, stained glass (`projector_area`, `projector_height`, `projector_outside`).
+
+![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
+
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no moon or stars (`night_colour` is a floor); the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
+
+## People (`addons/aaa_character`)
+
+`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
+`*.hair` grooms),
+`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
+The parts also work alone, on any mesh:
+
+- `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
+  real millimetres. `profiles` holds four (light skin, dark skin, lips, wax) as millimetres for red, green and blue;
+  `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
+- `skin.gdshader`: `profile`, `transmission` and `transmission_tint` (light through ears and nose), maps for albedo, normal and roughness/oil/cavity.
+- `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
+  in metres, `pupil`, `lid_shade`.
+- `AaaHair` + `hair.gdshader`: strands from a `.hair` file, lit fibre by fibre (reflection, light through, inner bounce).
+  `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
+  `sky_scatter` how much sky light they pass on.
+- `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
+
+The face moves:
+
+- `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
+  also a property, `expression/<name>`, for an AnimationPlayer or a face-capture stream.
+- `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
+- `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
+
+The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
+its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
+that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
+tongue; no wrinkles appear beyond what the shapes move; the closed lids show the scan's crease stretched.
+
+Exports must include `*.hair`, `*.rig` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with
+light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
+and mesh compression off (it rounds the triangle numbers in UV2).
+
+Make a head (Blender's Python with scipy, Pillow and numpy; a clone of
+[ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT, for the topology). Same inputs give the same files:
+
+```bash
+cd aaa/blender/character; SCAN=../../sources/character/scan
+python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
+    --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
+python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
+aaa build res://slices/portrait/build_portrait.gd
+python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
+python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
+```
+
+A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
+
+Against that reference (1000 x 1000, linear, llvmpipe, 2026-12-22), Godot minus Cycles in stops of green light, front view:
+cheek +0.04, forehead +0.05, scalp hair -0.04, beard +0.14, neck +0.11, shaded cheek -0.18, shirt -0.14, shirt in shadow
+-0.37. Side view, mostly in shade: cheek -0.15, side hair -0.17, ear -0.21, nose -0.23. SSIM: cheeks and nose 0.95, forehead
+0.99, whole face 0.91, scalp hair 0.64. GPU time is not measured yet.
+
+Lighting a person: a spot's shadow edge is much sharper than its `light_size` should give; `shadow_blur` 5 matches the
+path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
+the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
+to sky light (0.45 gives 0.2). Pictures: `docs/images/portrait-vs-cycles.jpg`,
+`docs/images/portrait-expressions.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 
@@ -645,7 +791,8 @@ and has its own roughness (albedo alone left the grout and the tile's gloss show
 `aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: irises on
 sword leaves against pale streaky glass, a border of small panes, lead wherever two panes meet, mirrored left to
 right. Alpha is opacity (lead 255, glass 240). The seed picks the flowers' colours, heights and the streaks; same
-seed, byte-identical image. Give `--size` the window's own shape. Default path
+seed, byte-identical image. The pale glass adds up to a warm white and the leaves are dark, so the light in the room is
+nearly neutral with colour in it. Give `--size` the window's own shape. Default path
 `artifacts/decals/stained_glass_<seed>.png`.
 
 `AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) lets sunlight through `windows` in the colours of
@@ -775,3 +922,12 @@ under the key to one at it, with the pool's clamp of 2.5 stops (it fails on the 
 +1.5). Largest change 0.0584 stops in a frame against the easing's bound of 0.0617; no reversal; ends 0.004 stop from the
 target. Hovering stays under snap distance (0.9 m), where the dark side's target sits on the clamp and does not flip, so
 the test asserts the exposure stays put instead of averaging a swing.
+
+### TAA history rejection and `aaa ghost-trail`
+
+With the engine's TAA history rejection (engine PR "TAA: reject the history of uncovered pixels"), `aaa ghost-trail` reads
+`trail_px` 0 for TAA at 2 to 16 px a frame on llvmpipe (before 37, 53, 74, 158); the test asserts at most 2. A
+transparent bar (`--alpha`) still trails 73 px (no motion vectors) and the test records it until reactive masks land.
+Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolved depth is empty at 2x, stock too):
+both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
+in the P1 spec (125, 245, 445) need re-measuring on the new engine.

@@ -188,3 +188,12 @@ def test_difference_metrics_pass_below_the_threshold_and_need_one(settings: Sett
     assert cli.main(["baseline", "check", "--run", changed, "--metric", "flip"]) == 2, "a usage error"
     with pytest.raises(AaaError, match="metric must be one of"):
         store.check(changed, metric="psnr")
+
+
+def test_a_run_that_lost_an_approved_view_does_not_pass(settings: Settings, store: BaselineStore) -> None:
+    make_run(settings, "run-a", {"hall": picture(1), "pool": picture(2)})
+    store.approve("run-a")
+    make_run(settings, "run-b", {"hall": picture(1)})
+    report = store.check("run-b")
+    assert report["baselines_without_shot"] == ["pool"]
+    assert report["status"] == "review", "the missing view was never compared, so the run cannot pass"

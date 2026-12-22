@@ -134,7 +134,8 @@ def test_cloud_cover_hides_that_share_of_the_sky_and_shades_the_sun(settings: Se
         assert 1.0 - report[f"cover{cover}"]["open"] == pytest.approx(cover, abs=0.04)
     # Overcast: next to nothing of the direct sun is left.
     assert report["cover1.0"]["shade"] < 0.12
-    assert report["cover1.0"]["light"] < 0.12
+    # The fork's engine casts the clouds' shadows; any other dims the light itself.
+    assert report["cover1.0"]["casts"] or report["cover1.0"]["light"] < 0.12
 
 
 @pytest.mark.godot
@@ -151,6 +152,36 @@ def test_drifting_clouds_end_up_where_a_fresh_drawing_puts_them(settings: Settin
     start, drifted, redrawn = (_frame(tmp_path, shot) @ LUMINANCE for shot in shots)
     moved = np.abs(start - redrawn).mean()
     assert np.abs(drifted - redrawn).mean() < 0.4 * moved
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_clouds_shade_the_ground_they_stand_before(settings: Settings, tmp_path: Path) -> None:
+    """The plain from above, under two suns and from sea level and 900 m: it must be lit where the sky says that the
+    sun gets through, and dark where it does not. Needs the fork's engine."""
+    size, fov, height = 128, 110.0, 800.0
+    pixels = np.arange(4, size, 8)
+    metres = ((pixels + 0.5) / size * 2 - 1) * np.tan(np.radians(fov / 2)) * height
+    places = [[float(x), float(z)] for z in metres for x in metres]
+    shot: dict[str, Any] = {"size": [size, size], "fov": fov, "look": [-90, 0], "eye": height, "ground": True}
+    shot |= {"hdr": True, "places": places}
+    sky = {"cloud_cover": 0.45, "cirrus": 0.0, "visibility_km": 150.0}
+    shots = [
+        shot | {"name": "high", "set": sky | {"sun_elevation": 50, "cloud_offset_km": [2.1, 3.0]}},
+        shot | {"name": "low", "set": sky | {"sun_elevation": 28, "sun_bearing": 60, "origin_height_m": 900}},
+    ]
+    report = _shots(settings, tmp_path, shots)
+    if not report["high"]["casts"]:
+        pytest.skip("this engine has no DirectionalLight3D.projector_area")
+    for shot in shots:
+        share = np.array(report[shot["name"]]["places"])
+        ground = (_frame(tmp_path, shot) @ LUMINANCE)[np.ix_(pixels, pixels)].ravel()
+        lit, dark = share > 0.9, share < 0.1
+        assert min(lit.sum(), dark.sum()) >= 12, (shot["name"], lit.sum(), dark.sum())
+        # Hills and posts stand on a little of the plain, so a few places may differ.
+        between = np.sqrt(np.median(ground[lit]) * np.median(ground[dark]))
+        assert np.median(ground[lit]) > 2 * np.median(ground[dark])
+        assert (ground[lit] > between).mean() > 0.95 and (ground[dark] < between).mean() > 0.95, shot["name"]
 
 
 @pytest.mark.godot

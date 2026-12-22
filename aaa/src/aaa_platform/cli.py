@@ -31,7 +31,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__
+from aaa_platform import __version__, process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, Platform, check_stability_args
 
@@ -143,6 +143,15 @@ def build_parser() -> argparse.ArgumentParser:
     impostor.add_argument("--frames", type=int, default=12, help="views per side of the hemisphere grid")
     impostor.add_argument("--frame-size", type=int, default=256, help="pixels per view")
 
+    reduce = commands.add_parser("foliage-reduce", help="light .glb from a heavy scanned plant (leaf cards, less wood)")
+    reduce.add_argument("source", help=".gltf or .glb of the scanned plant")
+    reduce.add_argument("out", help="the .glb to write")
+    reduce.add_argument("--alpha", help="the leaves' alpha map, when the source's colour has none")
+    reduce.add_argument("--only", default="", help="only the objects whose name contains this")
+    reduce.add_argument("--leaf-triangles", type=int, default=80_000)
+    reduce.add_argument("--wood-triangles", type=int, default=30_000)
+    reduce.add_argument("--seed", type=int, default=0)
+
     glass = commands.add_parser("glass", help="procedural stained-glass window texture (RGBA, alpha = opacity)")
     glass.add_argument("--seed", type=int, default=0)
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
@@ -152,6 +161,10 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    atlas = commands.add_parser("leaf-atlas", help="cut an atlas of leaves out of scanned plant textures by a recipe")
+    atlas.add_argument("recipe", help="JSON recipe (see foliage.py), e.g. sources/foliage/vine_leaves.json")
+    atlas.add_argument("--out", required=True, help="path prefix; writes <out>_albedo.png and <out>_normal.png")
+
     ghost = commands.add_parser("ghost-trail", help="GHOST in pixels: a moving bar's trail per AA mode (P1)")
     ghost.add_argument("--speed", type=float, default=8.0, help="pixels a frame (0-16, default 8)")
     ghost.add_argument(
@@ -159,6 +172,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ghost.add_argument("--alpha", action="store_true", help="a transparent bar (no motion vectors)")
     ghost.add_argument("--out", help="folder for the frames (default: artifacts/ghost_trail)")
+    tile_wear = commands.add_parser(
+        "tile-wear", help="worn ceramic tile for tile_surface.gdshaderinc: 64 tiles from sound to gone, and a grime map"
+    )
+    tile_wear.add_argument("prefix", help="res:// or file prefix; writes <prefix>_shape.png, _look.png and _grime.png")
+    tile_wear.add_argument("--seed", type=int, default=0)
+    tile_wear.add_argument("--tile-pixels", type=int, default=256, help="pixels per tile: 64, 128, 256 or 512")
+    tile_wear.add_argument("--grime-pixels", type=int, default=2048, help="side of the grime map, 256 to 4096")
     blur = commands.add_parser("motion-blur", help="AaaMotionBlur against the true exposure, per case and AA mode (P6)")
     blur.add_argument("--case", action="append", choices=MOTION_BLUR_CASES, help="repeatable (default all)")
     blur.add_argument("--mode", action="append", choices=MOTION_BLUR_MODES, help="repeatable (default all)")
@@ -249,7 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--set", action="append", default=[], metavar="NODE:PROPERTY=VALUE")
     play.add_argument("--set-shader", action="append", default=[], metavar="RES:PARAM=VALUE")
     play.add_argument("--headless", action="store_true", help="no rendering: logic only")
-    play.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
+    play.add_argument("--timeout", type=float, help="cap on the whole run, seconds (default: 900 to start, then 900)")
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
     play.add_argument(
@@ -345,9 +365,14 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "templates": platform.export_templates,
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
+        "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
+        "foliage-reduce": lambda: platform.foliage_reduce(
+            args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
+        ),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
+        "tile-wear": lambda: platform.tile_wear(args.prefix, args.seed, args.tile_pixels, args.grime_pixels),
         "motion-blur": lambda: platform.motion_blur(
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
@@ -471,6 +496,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     finally:
+        process.stop_running()
         platform.runs.stop_all()
     print(json.dumps(result, indent=2))
     passed = (

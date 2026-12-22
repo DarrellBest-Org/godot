@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import dataclasses
 import json
+import os
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from aaa_platform import cli, process
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.godot import engine_errors, spot_arg
+from aaa_platform.godot import Godot, RunManager, engine_errors, spot_arg
 
 ROOT_BLENDER = Path(__file__).resolve().parents[1] / "blender"
 
@@ -90,8 +95,6 @@ def test_a_run_drawn_at_another_size_says_so(
     warned: bool,
 ) -> None:
     """Windows shrinks a window that does not fit the screen; the result must not pass that off as the size asked."""
-    import dataclasses
-
     from aaa_platform.godot import Godot
 
     godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), display="native"))
@@ -212,8 +215,6 @@ def test_an_import_that_crashes_on_exit_is_run_again(
 ) -> None:
     """Godot 4.7.2 on Windows sometimes crashes (access violation) at the end of --import on a fresh project (1 run
     in 5, plain Godot, 2026-12-20). The import is run again; any other failure still fails."""
-    import dataclasses
-
     from aaa_platform.godot import Godot
 
     project = tmp_path / "game"  # a fake Godot writes nothing, so the import cache folder is made here
@@ -238,6 +239,73 @@ def test_an_import_that_crashes_on_exit_is_run_again(
         assert ("crashed" in error.value.message) is (codes[0] == 0xC0000005)
 
 
+def test_a_failed_import_says_why(settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from aaa_platform.godot import Godot
+
+    project = tmp_path / "game"
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path))
+    log = "ERROR: Error importing 'res://moss.jpg'.\n   at: reimport (editor/file_system.cpp:1)\n"
+    monkeypatch.setattr(process, "run", lambda *args, **kwargs: process.Completed(0, log, 1.0))
+    with pytest.raises(AaaError, match=r"moss\.jpg"):
+        godot.import_assets()
+
+
+def test_an_import_that_fails_only_as_the_editor_quits_is_run_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project = tmp_path / "game"
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    fake = dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path)
+    at_quit = 'ERROR: Parameter "singleton" is null.\n   at: is_cmdline_mode (editor/editor_node.cpp:6618)\n'
+    runs: list[process.Completed] = []
+    monkeypatch.setattr(process, "run", lambda *_, **__: runs.pop(0))
+
+    runs[:] = [process.Completed(-6, at_quit, 1.0), process.Completed(0, "fine\n", 1.0)]
+    report = Godot(fake).import_assets()
+    assert report["ok"] and not runs and "as it quit" in report["engine_warnings"][0]
+
+    broken = "ERROR: Error importing 'res://pool/pool.exr'.\n   at: x\n"
+    runs[:] = [process.Completed(-6, broken + at_quit, 1.0)]  # a real failure is not run again, it might not repeat
+    with pytest.raises(AaaError, match="Error importing"):
+        Godot(fake).import_assets()
+
+    runs[:] = [process.Completed(-6, at_quit, 1.0) for _ in range(3)]  # and it gives up after two more runs
+    with pytest.raises(AaaError, match="singleton"):
+        Godot(fake).import_assets()
+    assert not runs
+
+
+def test_files_git_lfs_never_filled_in_are_named(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A clone without Git LFS failed the pool's import with an error about pool.exr that said nothing of LFS."""
+    project = tmp_path / "game"
+    (project / "pool").mkdir(parents=True)
+    (project / ".godot").mkdir()
+    (project / "project.godot").write_text("", encoding="utf-8")
+    (project / "pool" / "real.exr").write_bytes(b"v/1\x01")
+    from aaa_platform.service import Platform
+
+    fake = dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path)
+    output = ["ERROR: Error importing 'res://pool/pool.exr'.\n   at: x\n"]
+    monkeypatch.setattr(process, "run", lambda *_, **__: process.Completed(0, output[0], 1.0))
+    with pytest.raises(AaaError) as other:
+        Godot(fake).import_assets()
+    assert other.value.code == "import_failed"  # no pointer: an ordinary failure
+
+    pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 123\n"
+    (project / "pool" / "pool.exr").write_text(pointer, encoding="utf-8")
+    with pytest.raises(AaaError, match=r"pool/pool\.exr.*git lfs pull.*Error importing") as failed:
+        Godot(fake).import_assets()
+    assert failed.value.code == "lfs_pointers" and failed.value.details["files"] == ["pool/pool.exr"]
+    assert Platform(fake).doctor()["checks"]["git_lfs"]["code"] == "lfs_pointers"
+    output[0] = "fine\n"
+    assert "pool/pool.exr" in Godot(fake).import_assets()["lfs_warning"]
+
+
 def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
     """Godot 4.7.2 on Windows sometimes hangs mid-import, printing nothing more (2026-12-20: silent from 316 of about
     396 files for about 15 minutes); a quiet timeout stops it long before the full timeout."""
@@ -249,12 +317,87 @@ def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
     assert "working" in (tmp_path / "child.log").read_text(encoding="utf-8")
 
 
+# A stand-in for a game: prints each line after its delay, as harness.gd does while it starts.
+FAKE_GAME = """
+import sys, time
+for step in sys.argv[1:]:
+    delay, _, line = step.partition("|")
+    time.sleep(float(delay))
+    print(line, flush=True)
+"""
+SLOW_START = [f"0.5|HARNESS STARTING warm-up frame {i} of 8" for i in range(1, 9)]
+
+
+def _start_live(settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, steps: list[str]) -> RunManager:
+    """A RunManager whose game is FAKE_GAME; it is only asked for its status, which is answered here."""
+    runs = RunManager(dataclasses.replace(settings, project=tmp_path, artifacts=tmp_path))
+    monkeypatch.setattr(runs.godot, "ensure_imported", lambda: False)
+    monkeypatch.setattr(runs.godot, "_game_command", lambda *_: [sys.executable, "-c", FAKE_GAME, *steps])
+    monkeypatch.setattr(runs, "request", lambda *_, **__: {"ready": True})
+    stop = runs.stop
+    monkeypatch.setattr(runs, "stop", lambda run_id: stop(run_id, timeout=0.1))  # it does not answer "quit"
+    return runs
+
+
+def test_a_slow_start_that_shows_progress_is_not_a_hang(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """On a software renderer the pool's warm-up took over the 240 s window while drawing a frame every few seconds."""
+    command = [sys.executable, "-c", FAKE_GAME, *SLOW_START, "0|HARNESS READY run=x"]
+    result = process.run(command, timeout=30, ready_marker="HARNESS READY", ready_timeout=3)
+    assert result.ready_seconds is not None and result.ready_seconds > 3
+
+    runs = _start_live(settings, monkeypatch, tmp_path, [*SLOW_START, "0|HARNESS CONTROL port=1", "60|"])
+    run_id = runs.start(port=1, ready_timeout=3)["run_id"]
+    assert runs.stop(run_id)["processes_left"] is False
+
+
+@pytest.mark.parametrize(
+    ("steps", "reason"),
+    [
+        ([*SLOW_START[:2], "60|"], "hung while starting"),  # got going, then silent
+        (["60|"], "no sign of the test harness"),  # never started
+        ([f"0.2|frame {i}" for i in range(300)], "no sign of the test harness"),  # prints on, but has no harness
+    ],
+)
+def test_a_start_without_progress_is_stopped(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, steps: list[str], reason: str
+) -> None:
+    started = time.monotonic()
+    with pytest.raises(AaaError, match=reason) as scripted:
+        process.run(
+            [sys.executable, "-c", FAKE_GAME, *steps], timeout=50, ready_marker="HARNESS READY", ready_timeout=3
+        )
+    runs = _start_live(settings, monkeypatch, tmp_path, steps)
+    with pytest.raises(AaaError, match=reason) as live:
+        runs.start(port=1, ready_timeout=3)
+    assert scripted.value.code == live.value.code == "not_ready" and not runs.runs
+    assert time.monotonic() - started < 30
+
+
+def test_a_start_that_never_ends_is_stopped_however_much_progress_it_shows() -> None:
+    endless = [sys.executable, "-c", FAKE_GAME, *[f"0.2|HARNESS STARTING {i}" for i in range(300)]]
+    with pytest.raises(AaaError) as capped:
+        process.run(endless, timeout=5, ready_marker="HARNESS READY", ready_timeout=3)
+    assert capped.value.code == "timeout"
+    with pytest.raises(AaaError, match="still starting") as limited:
+        process.run(endless, timeout=50, ready_marker="HARNESS READY", ready_timeout=3, start_limit=5)
+    assert limited.value.code == "not_ready"
+
+
+def test_with_a_start_limit_the_timeout_counts_from_ready() -> None:
+    steps = ["2|HARNESS STARTING scene loaded", "2|HARNESS READY run=x"]
+    ready: dict[str, Any] = {"ready_marker": "HARNESS READY", "ready_timeout": 10, "start_limit": 20}
+    process.run([sys.executable, "-c", FAKE_GAME, *steps, "1|done"], timeout=3, **ready)  # 5 s in all
+    with pytest.raises(AaaError) as error:
+        process.run([sys.executable, "-c", FAKE_GAME, *steps, "60|"], timeout=3, **ready)
+    assert error.value.code == "timeout"
+
+
 @pytest.mark.skipif(not process.WINDOWS, reason="the quiet timeout is for Windows, where the hang was seen")
 def test_an_import_that_stalls_is_run_again(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import dataclasses
-
     from aaa_platform.godot import Godot
 
     project = tmp_path / "game"
@@ -280,3 +423,49 @@ def test_imports_elsewhere_have_no_quiet_timeout() -> None:
     from aaa_platform import godot
 
     assert (godot.IMPORT_QUIET_SECONDS is None) is (not process.WINDOWS)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc and sends SIGINT")
+def test_ctrl_c_stops_the_game_a_command_was_waiting_for(tmp_path: Path) -> None:
+    """The child has a session of its own, so the terminal's Ctrl-C reaches only the command."""
+    pid_file = tmp_path / "pid"
+    godot = tmp_path / "godot"
+    godot.write_text(f"#!/bin/sh\necho $$ > {pid_file}.part; mv {pid_file}.part {pid_file}\nexec sleep 25\n")
+    godot.chmod(0o755)
+    env = {**os.environ, "AAA_GODOT": str(godot)}
+    command = subprocess.Popen([sys.executable, "-m", "aaa_platform.cli", "doctor"], env=env, stdout=subprocess.DEVNULL)
+    deadline = time.monotonic() + 20
+    while not pid_file.is_file() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    child = Path("/proc") / pid_file.read_text().strip()
+    assert child.is_dir()
+    command.send_signal(signal.SIGINT)
+    assert command.wait(timeout=20) == 130
+    assert not child.is_dir() or ") Z " in (child / "stat").read_text(), "the game outlived the command"
+
+
+def test_names_an_agent_gives_cannot_move_a_report_out_of_the_artifacts(settings: Settings, tmp_path: Path) -> None:
+    import dataclasses
+
+    from PIL import Image
+
+    from aaa_platform.service import Platform
+
+    settings = dataclasses.replace(settings, artifacts=tmp_path / "artifacts", godot=None)
+    platform = Platform(settings)
+    escape = "x/../../../outside"
+    camera = {"position": [0, 0, 0], "rotation_degrees": [0, 0, 0]}
+    photo = settings.artifacts / "photo.png"
+    photo.parent.mkdir(parents=True)
+    Image.new("RGB", (32, 32)).save(photo)
+    manifest = settings.artifacts / "spots.json"
+    manifest.write_text(json.dumps({"spots": [{"id": "a", "reference": "photo.png", "camera": camera}]}))
+    for call in (
+        lambda: platform.fit_camera(escape, str(photo), camera),
+        lambda: platform.survey(escape, str(manifest)),
+        lambda: platform.reference("res://slices/pool/pool.tscn", escape),
+    ):
+        with pytest.raises(AaaError) as error:
+            call()
+        assert error.value.code == "bad_path", error.value.message
+    assert [p.name for p in tmp_path.iterdir()] == ["artifacts"]

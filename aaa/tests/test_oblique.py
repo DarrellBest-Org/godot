@@ -17,7 +17,9 @@ from aaa_platform.service import Platform
 @pytest.mark.godot
 @pytest.mark.render
 def test_mirror_clips_at_its_plane(settings: Settings, tmp_path: Path) -> None:
-    lines = Platform(settings).build("res://addons/aaa_render/oblique_check.gd", [str(tmp_path)], rendered=True)["lines"]
+    lines = Platform(settings).build("res://addons/aaa_render/oblique_check.gd", [str(tmp_path)], rendered=True)[
+        "lines"
+    ]
     report = json.loads(next(line for line in lines if line.startswith("BUILD OBLIQUE "))[len("BUILD OBLIQUE ") :])
     if not report["engine_has_oblique"]:
         pytest.skip("this engine has no Camera3D oblique near plane (build the fork's aaa/4.7)")

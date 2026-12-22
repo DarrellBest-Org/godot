@@ -27,6 +27,7 @@ def test_multiple_scattering_lights_the_shadowed_fog(settings: Settings, tmp_pat
     report = json.loads(next(line for line in lines if line.startswith("BUILD FOGMS "))[len("BUILD FOGMS ") :])
     if not report["engine_has_ms"]:
         pytest.skip("this engine has no volumetric_fog_multiple_scattering (build the fork's aaa/4.7)")
+
     def load(name: str) -> np.ndarray:
         return np.asarray(Image.open(tmp_path / f"{name}.png").convert("L"), np.float64)
 

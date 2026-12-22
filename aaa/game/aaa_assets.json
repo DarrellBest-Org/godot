@@ -37,6 +37,14 @@
       "resolution": "2k"
     },
     {
+      "id": "brown_mud_02",
+      "maps": [
+        "Diffuse",
+        "nor_gl"
+      ],
+      "resolution": "2k"
+    },
+    {
       "id": "concrete_debris",
       "maps": [
         "nor_gl",
@@ -186,7 +194,8 @@
     {
       "id": "weed_plant_02",
       "maps": [
-        "gltf"
+        "gltf",
+        "Alpha"
       ],
       "resolution": "1k"
     },
@@ -200,7 +209,8 @@
     {
       "id": "moss_01",
       "maps": [
-        "gltf"
+        "gltf",
+        "Alpha"
       ],
       "resolution": "1k"
     },
@@ -280,6 +290,46 @@
         "gltf"
       ],
       "resolution": "1k"
+    },
+    {
+      "id": "forest_leaves_02",
+      "maps": [
+        "Diffuse",
+        "nor_gl"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "dandelion_01",
+      "maps": [
+        "gltf",
+        "Alpha"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "grass_bermuda_01",
+      "maps": [
+        "gltf",
+        "Alpha"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "nettle_plant",
+      "maps": [
+        "gltf",
+        "Alpha"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "concrete_moss",
+      "maps": [
+        "Diffuse",
+        "Displacement"
+      ],
+      "resolution": "2k"
     },
     {
       "id": "rough_wood",
