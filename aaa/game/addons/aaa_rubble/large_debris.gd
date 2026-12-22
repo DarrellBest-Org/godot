@@ -167,6 +167,7 @@ func _slabs(rng: RandomNumberGenerator, body: StaticBody3D) -> Node3D:
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = multimesh
 		node.material_override = fill
+		node.layers = RubbleField.DEBRIS_LAYER
 		node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 		root.add_child(node)
 	return root
@@ -205,6 +206,7 @@ func _timbers(rng: RandomNumberGenerator, body: StaticBody3D) -> MeshInstance3D:
 		fill = ShaderMaterial.new()
 		(fill as ShaderMaterial).shader = load(TIMBER_SHADER)
 	node.material_override = fill
+	node.layers = RubbleField.DEBRIS_LAYER
 	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	return node
 

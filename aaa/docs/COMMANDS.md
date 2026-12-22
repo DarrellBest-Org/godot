@@ -307,6 +307,15 @@ adds `kinds` (drawn per kind); `rubble_check.gd` also checks the kit (`kit_worst
 shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
 `seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
+**Cost.** Pieces that others cover from every side are left out (`skip_covered`), scanned lumps get simpler shapes in the
+smaller classes (`SCAN_DETAIL`), and from `far_range` (30 m) a heap is its `far_pieces` biggest pieces over one simple mesh,
+about 15,000 triangles. `stats.triangles` and `stats.far_triangles` give both. For streets full of heaps, lower
+`far_range` first, then `fragment_count`. Debris is on render layer 19, so the dust bed's Decal stays off it.
+
+**Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the
+heap named by `heap`: propped on the highest points under them, inside `bounds`, a box shape each. `timber_material` takes
+`rubble_timber.gdshader` with a wood scan. State: `large_debris.<node name>`.
+
 `AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
 `godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
 Fragments take light from the bake's probes, not the lightmap. Collision: a pile at least `collision_min_height`

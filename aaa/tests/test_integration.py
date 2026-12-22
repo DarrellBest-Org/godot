@@ -593,6 +593,8 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["litter_lowest_on_soil"] > 0.02, "on the 5 cm of soil, not under it"
     assert big["litter_in_corners"] > 0 and big["litter_pegs"] == 0
     assert 0 < big["litter_contacts"] <= big["litter_drawn"], "a contact blot under each piece on the floor"
+    # From `far_range` a heap is its biggest pieces over one simple mesh, whatever its size.
+    assert 1_000 < big["far_triangles"] < 25_000 < big["triangles"]
     # Broken timbers and slabs lie on the heap (sunk 3 cm at most, plus what a hump between the probed points adds),
     # inside their bounds, each with a collision shape; a timber once came out inside out (negative volume).
     assert (big["wreck_timbers"], big["wreck_slabs"], big["wreck_shapes"]) == (12, 8, 20)
