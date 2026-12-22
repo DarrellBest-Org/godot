@@ -46,7 +46,8 @@ namespace RendererRD {
 // orthographic cameras through the scene shader's material pass, and the six "cards" (albedo, emission and depth)
 // are kept in one atlas. A hit picks the card that faces its normal and checks the stored depth to reject parts of
 // the card that something else covered. Cards are lighting independent and in the mesh's own space, so moving an
-// instance never recaptures it.
+// instance never recaptures it. Changing one of its materials does (see MaterialStorage::material_get_version for what
+// counts as a change), a few card sets per frame, and less and less often if the material keeps changing.
 //
 // Materials with holes (alpha scissor, alpha, discard) also get an alpha mask: the material drawn once on a quad that
 // spans UV 0 to 1. Cards cannot tell a ray where the holes are: a tree's card has a texel every few centimetres and
@@ -62,6 +63,7 @@ public:
 	static constexpr int MIN_CARD = 4;
 	static constexpr float TEXELS_PER_UNIT = 32.0f; // Target density for small meshes (about 3 cm).
 	static constexpr int CAPTURES_PER_FRAME = 16;
+	static constexpr int RECAPTURES_PER_FRAME = 4; // Because of changed materials: card sets, and as many masks.
 	static constexpr uint64_t KEEP_FRAMES = 60; // Cards unseen for this long give up their room when the atlas is full.
 
 	static constexpr int MASK_SIZE = 256;
@@ -116,12 +118,50 @@ public:
 		int get_used_height() const { return next_y; }
 	};
 
+	// Decides when something whose material changed is captured again: at once if the material had been left alone, but
+	// at longer and longer intervals if it changes again right after every capture, as animated parameters do.
+	class RecaptureThrottle {
+		uint64_t captured_frame = 0;
+		uint32_t interval = MIN_INTERVAL;
+		bool changed = false; // Since the capture.
+
+	public:
+		static constexpr uint32_t MIN_INTERVAL = 4;
+		static constexpr uint32_t MAX_INTERVAL = 64;
+
+		void captured(uint64_t p_frame) {
+			captured_frame = p_frame;
+			changed = false;
+		}
+		// Call every frame while the capture is out of date. Returns whether it is time for another.
+		bool is_due(uint64_t p_frame) {
+			const uint64_t since = p_frame - captured_frame;
+			if (!changed) {
+				changed = true;
+				interval = since < interval * 2 ? MIN(interval * 2, MAX_INTERVAL) : MIN_INTERVAL;
+			}
+			return since >= interval;
+		}
+	};
+
+	// The material a surface is drawn with: the instance's override, the instance's own for the surface, or the mesh's.
+	static RID get_surface_material(RID p_material_override, const Vector<RID> &p_surface_materials, const RID *p_mesh_materials, uint32_t p_surface) {
+		if (p_material_override.is_valid()) {
+			return p_material_override;
+		}
+		if (p_surface < uint32_t(p_surface_materials.size()) && p_surface_materials[p_surface].is_valid()) {
+			return p_surface_materials[p_surface];
+		}
+		return p_mesh_materials[p_surface];
+	}
+
 	// Card sizes (in texels) for a box, from its extent along each card's u and v axes.
 	static void card_sizes(const Vector3 &p_size, Size2i r_sizes[CARD_COUNT]);
 
 	struct Stats {
 		uint32_t card_sets = 0;
 		uint32_t pending = 0;
+		uint64_t recaptures = 0; // Card sets and masks captured again since the start.
 		uint32_t atlas_full = 0; // Card sets that found no room and use material constants.
 		float atlas_used = 0.0f; // Fraction of atlas rows in use.
 		uint32_t alpha_masks = 0;
@@ -159,6 +199,9 @@ private:
 		bool in_use = false; // False for the slot of an evicted set.
 		uint64_t last_used = 0; // Frame.
 		uint64_t last_attempt = 0; // Frame it last asked for room.
+		uint32_t materials_hash = 0; // Of the materials and their versions when it was captured.
+		RecaptureThrottle throttle;
+		bool recapture_queued = false;
 	};
 
 	Capturer *capturer = nullptr;
@@ -170,6 +213,8 @@ private:
 	LocalVector<uint32_t> free_card_sets;
 	uint64_t last_eviction = 0;
 	LocalVector<uint32_t> pending;
+	LocalVector<uint32_t> recaptures; // Card sets whose materials changed.
+	uint64_t recapture_count = 0;
 	uint32_t atlas_full_count = 0;
 	bool gpu_dirty = false;
 
@@ -178,10 +223,14 @@ private:
 	struct Mask {
 		RID material;
 		bool captured = false;
+		uint64_t material_version = 0; // When it was captured.
+		RecaptureThrottle throttle;
+		bool recapture_queued = false;
 	};
 	HashMap<RID, uint32_t> mask_lookup;
 	LocalVector<Mask> masks; // Indexed by layer.
 	LocalVector<uint32_t> pending_masks;
+	LocalVector<uint32_t> mask_recaptures; // Layers whose material changed.
 	RID mask_array; // RGBA8 array, the material's albedo and alpha over UV 0 to 1.
 	uint32_t mask_capacity = 0;
 	RID mask_quad;
@@ -200,7 +249,10 @@ private:
 	bool _allocate_rects(uint32_t p_set);
 	void _place_card_set(uint32_t p_set, uint64_t p_frame);
 	void _evict(uint64_t p_frame);
+	static uint32_t _hash_materials(const Key &p_key);
 	void _capture(uint32_t p_set);
+	// Captures the first p_max of a queue and removes them.
+	void _capture_queue(LocalVector<uint32_t> &r_queue, uint32_t p_max, void (RayTracingSurfaceCache::*p_capture)(uint32_t));
 	void _create_mask_quad();
 	void _grow_mask_array(uint32_t p_capacity);
 	void _capture_mask(uint32_t p_layer);
@@ -210,13 +262,14 @@ public:
 	void free();
 	bool is_initialized() const { return initialized; }
 
-	// Card set of a mesh drawn with these materials; queues its capture the first time. INVALID if the mesh
-	// has no usable bounds. Asking keeps the cards alive: see KEEP_FRAMES.
+	// Card set of a mesh drawn with these materials; queues its capture the first time and when a material has
+	// changed. INVALID if the mesh has no usable bounds. Asking keeps the cards alive: see KEEP_FRAMES.
 	uint32_t get_card_set(RID p_mesh, const AABB &p_aabb, RID p_material_override, const Vector<RID> &p_surface_materials);
-	// Layer of a material's alpha mask; queues its capture the first time. INVALID until it is captured, or if every
+	// Layer of a material's alpha mask; queues its capture the first time and when it has changed. INVALID until it is captured, or if every
 	// layer is taken.
 	uint32_t get_alpha_mask(RID p_material);
-	// Captures pending masks and up to CAPTURES_PER_FRAME pending card sets, and uploads the card buffer.
+	// Captures pending masks and up to CAPTURES_PER_FRAME pending card sets, then up to RECAPTURES_PER_FRAME of each
+	// again whose materials changed, and uploads the card buffer.
 	void update();
 	// Forgets every card (the atlas is repacked as meshes come back into view).
 	void clear();

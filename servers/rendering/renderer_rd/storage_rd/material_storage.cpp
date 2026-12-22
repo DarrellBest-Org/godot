@@ -2683,6 +2683,7 @@ void MaterialStorage::_update_queued_materials() {
 		}
 		material->texture_dirty = false;
 		material->uniform_dirty = false;
+		material->version = ++last_material_version;
 
 		if (uniforms_changed) {
 			//some implementations such as 3D renderer cache the material uniform set, so update is required
@@ -2748,6 +2749,7 @@ void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	if (p_shader.is_null()) {
 		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
 		material->shader_id = 0;
+		_material_queue_update(material, false, false); // For its version.
 		return;
 	}
 
@@ -2828,6 +2830,7 @@ void MaterialStorage::material_set_next_pass(RID p_material, RID p_next_material
 	}
 
 	material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+	_material_queue_update(material, false, false); // For its version.
 }
 
 void MaterialStorage::material_set_render_priority(RID p_material, int priority) {
@@ -2870,6 +2873,17 @@ bool MaterialStorage::material_has_alpha_coverage(RID p_material) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, false);
 	return material->shader && material->shader->data && material->shader->data->has_alpha_coverage();
+}
+
+uint64_t MaterialStorage::material_get_version(RID p_material) const {
+	// Versions only go up, over all materials, so the newest one in the chain changes when any of them does.
+	uint64_t version = 0;
+	const Material *material = material_owner.get_or_null(p_material);
+	while (material) {
+		version = MAX(version, material->version);
+		material = material_owner.get_or_null(material->next_pass);
+	}
+	return version;
 }
 
 RSE::CullMode RendererRD::MaterialStorage::material_get_cull_mode(RID p_material) const {

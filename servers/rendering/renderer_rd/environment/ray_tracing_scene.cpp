@@ -880,13 +880,7 @@ void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRen
 		}
 		const Geometry &g = geometries[id];
 
-		RID material = geometry->data->material_override;
-		if (material.is_null() && i < uint32_t(geometry->data->surface_materials.size())) {
-			material = geometry->data->surface_materials[i];
-		}
-		if (material.is_null()) {
-			material = surface_materials[i];
-		}
+		const RID material = RayTracingSurfaceCache::get_surface_material(geometry->data->material_override, geometry->data->surface_materials, surface_materials, i);
 
 		InstanceRecord record;
 		_material_record(material, record);
