@@ -406,6 +406,14 @@ filled, not erased. (The lit strip at the left edge reads 4.8 / 22.3 / 36.1; it 
 half, so compare each region with its own open frame, not with each other.) Picture: `docs/images/fog-multiple-scattering.jpg`
 (brightened x3 for display, as labelled). llvmpipe, 640x360. Not compared to a Cycles volume; cost on a real GPU is owed.
 
+The pool has two puddle mirrors: the basin floor (`PuddleMirror`) and the deck (`DeckMirror`, receiving `tile_floor`,
+whose puddles were already there but reflected only the sky probe). The deck mirror's camera sits below the deck, so it
+needs the oblique near plane to see past the deck slabs and basin walls; on a stock Godot it would have to put the deck
+on the mirror layer. Evidence `docs/images/wet-deck-before-after.jpg` (llvmpipe LOW, 1280x720, fork engine): view_2 and
+view_4 change (mean abs diff 4.51 and 4.68 of 255, mean luma 91.3 to 91.1 and 88.7 to 88.2: darker where wet and
+mirrored), views 5 and 7 and the entrance are unchanged. Cost on a real GPU is owed: it is a second extra scene render
+each frame while the deck is on screen (half resolution).
+
 ## Decals
 
 `aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's
