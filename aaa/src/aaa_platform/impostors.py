@@ -27,6 +27,8 @@ DEFAULT_FRAMES = 12
 DEFAULT_FRAME_SIZE = 256
 # Alpha (of 255) below which a texel has too little of the model in it to take its colour from.
 MIN_COVER = 24
+# A tree of 4 million triangles takes 144 views x 4 passes, each at 4 x the frame's size: up to an hour in llvmpipe.
+BAKE_SECONDS = 7200
 # With mipmaps: the atlases are read at a distance. The albedo is VRAM-compressed (S3TC/BC3, 1 byte a pixel: a
 # 12-frame 256 px atlas is 12.6 MB on the GPU, not 50); the jacaranda tree measured the same either way (IoU
 # 0.808-0.940, block colour 0.044-0.071 lossless, 0.044-0.072 compressed). The normal atlas stays lossless: its
@@ -58,7 +60,7 @@ def bake(
     target = settings.inside_project(out)
     if not 2 <= frames <= 32 or not 8 <= frame_size <= 2048:
         raise AaaError("bad_argument", "frames must be 2-32 and frame_size 8-2048 pixels.")
-    result = godot.run_tool("impostor_bake", [model, out, str(frames), str(frame_size)], rendered=True)
+    result = godot.run_tool("impostor_bake", [model, out, str(frames), str(frame_size)], BAKE_SECONDS, rendered=True)
     line = next((line for line in result["lines"] if line.startswith("BUILD IMPOSTOR ")), None)
     if line is None or result["errors"]:
         raise AaaError(
@@ -67,15 +69,16 @@ def bake(
     report: dict[str, Any] = json.loads(line[len("BUILD IMPOSTOR ") :])
     albedo_path = target.with_name(target.name + "_albedo.png")
     normal_path = target.with_name(target.name + "_normal.png")
-    albedo = np.asarray(Image.open(albedo_path).convert("RGBA"))
+    raw_path = target.with_name(target.name + "_albedo.raw")
+    albedo, alpha = _albedo(np.fromfile(raw_path, "<f2").reshape(frames * frame_size, frames * frame_size, 4))
+    raw_path.unlink()
     normal = np.asarray(Image.open(normal_path).convert("RGBA"))
     depth_path = target.with_name(target.name + "_depth.png")
     depth = np.asarray(Image.open(depth_path).convert("RGBA"))
     depth_path.unlink()
     # The baker's averages are premultiplied. A texel with any of the model in it has a colour worth keeping.
-    alpha = albedo[..., 3]
     covered = alpha > MIN_COVER
-    albedo, normal, depth = (_unpremultiply(atlas, atlas[..., 3]) for atlas in (albedo, normal, depth))
+    normal, depth = (_unpremultiply(atlas, atlas[..., 3]) for atlas in (normal, depth))
     Image.fromarray(np.dstack([bleed(albedo, covered), alpha])).save(albedo_path)
     # Depth rides in the normal atlas's alpha (the shader's parallax step reads it with the normal).
     Image.fromarray(np.dstack([bleed(normal, covered), bleed(depth[..., :1], covered)])).save(normal_path)
@@ -101,6 +104,14 @@ def bake(
         log=result["log"],
     )
     return report
+
+
+def _albedo(linear: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The sRGB bytes and the alpha bytes of a linear, premultiplied RGBA picture."""
+    share = np.clip(linear[..., 3:].astype(np.float32), 0.0, 1.0)
+    colour = np.clip(linear[..., :3] / np.maximum(share, 1e-3), 0.0, 1.0)
+    srgb = np.where(colour <= 0.0031308, colour * 12.92, 1.055 * np.maximum(colour, 0.0031308) ** (1 / 2.4) - 0.055)
+    return np.rint(srgb * 255).astype(np.uint8), np.rint(share[..., 0] * 255).astype(np.uint8)
 
 
 def _unpremultiply(atlas: np.ndarray, alpha: np.ndarray) -> np.ndarray:
