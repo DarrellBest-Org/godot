@@ -39,6 +39,14 @@ WIDTHS = {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002,
 # Metres. AaaSkinScatter's light-skin profile (0.80, 0.38, 0.20 mm) as the mean free path of Cycles' random walk.
 SKIN_RADIUS = (0.00656, 0.00207, 0.00087)
 PUPIL, PHOTO_PUPIL, IRIS_DEPTH = 0.36, 0.32, 0.576  # eye.gdshader's
+# The mouth: mouth.gdshader's colours (sRGB) and kit numbers. Keep them equal.
+TONGUE, TONGUE_COAT, PAPILLAE = (0.72, 0.4, 0.38), (0.76, 0.55, 0.51), (0.7, 0.27, 0.27)
+GUM, MUCOSA, LINING = (0.77, 0.47, 0.45), (0.66, 0.28, 0.27), (0.64, 0.31, 0.28)
+ENAMEL, ENAMEL_NECK, ENAMEL_TIP = (0.87, 0.83, 0.75), (0.82, 0.71, 0.55), (0.79, 0.8, 0.79)
+TONGUE_POLYGON = 16579  # of the kit: the tongue comes last in its gums
+BITE_FRONT, BITE_BACK = (18150, 20176), (17099, 19286)  # kit vertices: tips of an upper and a lower tooth
+FLESH_RADIUS = (0.003, 0.001, 0.0007)
+ENAMEL_RADIUS = (0.0012, 0.0009, 0.0006)
 
 
 def linear(colour: tuple[float, ...]) -> tuple[float, ...]:
@@ -143,11 +151,83 @@ def tears() -> Any:
     return n.done(n.add("ShaderNodeMixShader", {0: fresnel, 1: clear, 2: shine}).outputs[0])
 
 
-def plain(name: str, colour: tuple[float, ...]) -> Any:
+def smooth(low: float, high: float, value: np.ndarray) -> np.ndarray:
+    t = np.clip((value - low) / (high - low), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def mouth_parts(thing: Any, rig: expressions.Face) -> None:
+    """What mouth.gdshader works out for each vertex, as attributes: where it is at rest, and which tissue."""
+    mesh = thing.data
+    points = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", points)
+    mesh.attributes.new("rest", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", points)
+    x, up, forward = points[::3], points[2::3], -points[1::3]
+    vertices = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", vertices)
+    ties = np.empty(len(mesh.loops) * 2, np.float32)
+    mesh.uv_layers[1].data.foreach_get("uv", ties)
+    triangle = np.zeros(len(mesh.vertices))
+    triangle[vertices] = ties[::2]
+    front, back = rig.rest[list(BITE_FRONT)].mean(0), rig.rest[list(BITE_BACK)].mean(0)
+    along = np.clip((forward - back[2]) / (front[2] - back[2]), 0.0, 1.2)
+    bite = np.abs(up - (back[1] + (front[1] - back[1]) * along))
+    parts = {
+        "tongue": triangle >= 2 * TONGUE_POLYGON,
+        "coat": smooth(0.088, 0.068, forward) * smooth(0.014, 0.004, np.abs(x)),
+        "mucosa": smooth(0.011, 0.018, bite),
+        "neck": smooth(0.003, 0.0095, bite),
+        "tip": smooth(0.002, 0.0, bite) * smooth(0.082, 0.09, forward),
+    }
+    for name, values in parts.items():
+        mesh.attributes.new(name, "FLOAT", "POINT").data.foreach_set("value", values.astype(np.float32))
+
+
+def mixed(n: Nodes, share: Any, a: Any, b: Any) -> Any:
+    a, b = ((*linear(c), 1.0) if isinstance(c, tuple) else c for c in (a, b))
+    return n.add("ShaderNodeMix", {0: share, 6: a, 7: b}, data_type="RGBA").outputs[2]
+
+
+def wet(name: str, tissue: str) -> Any:
+    """Flesh inside the mouth ("gums" or "lining") or "teeth", as mouth.gdshader paints it."""
     n = Nodes(name)
-    return n.done(
-        n.add("ShaderNodeBsdfPrincipled", {"Base Color": (*linear(colour), 1.0), "Roughness": 0.3}).outputs[0]
-    )
+
+    def part(attribute: str) -> Any:
+        return n.add("ShaderNodeAttribute", attribute_name=attribute).outputs["Fac"]
+
+    at = n.add("ShaderNodeAttribute", attribute_name="rest").outputs["Vector"]
+
+    def noise(size: float) -> Any:
+        return n.add("ShaderNodeTexNoise", {"Vector": at, "Scale": 1.0 / size, "Detail": 1.0}).outputs[0]
+
+    lumps, rough, radius, ior = noise(0.004), 0.2, FLESH_RADIUS, 1.4
+    if tissue == "teeth":
+        colour = mixed(n, part("neck"), ENAMEL, ENAMEL_NECK)
+        colour = mixed(n, n.math("MULTIPLY", part("tip"), 0.6), colour, ENAMEL_TIP)
+        height, rough, radius, ior = n.math("MULTIPLY", lumps, 0.00012), 0.12, ENAMEL_RADIUS, 1.55
+    elif tissue == "lining":
+        colour, height = mixed(n, 0.0, LINING, LINING), n.math("MULTIPLY", lumps, 0.0005)
+    else:
+        gum = mixed(n, part("mucosa"), GUM, MUCOSA)
+        dots = n.add("ShaderNodeTexVoronoi", {"Vector": at, "Scale": 1.0 / 0.0016}).outputs["Distance"]
+        dots = n.math("MULTIPLY", n.ramp(dots, 0.32, 0.16, 0.0, 1.0), part("tongue"))
+        coat = n.math("MULTIPLY", part("coat"), n.ramp(noise(0.003), 0.3, 0.7, 0.3, 1.0))
+        tongue = mixed(n, n.math("MULTIPLY", dots, 0.25), mixed(n, coat, TONGUE, TONGUE_COAT), PAPILLAE)
+        colour = mixed(n, part("tongue"), gum, tongue)
+        carpet = n.math("MULTIPLY", noise(0.0005), n.math("MULTIPLY", part("tongue"), 0.0003))
+        height = n.math("ADD", n.math("MULTIPLY", lumps, 0.0004), carpet)
+        height = n.math("ADD", height, n.math("MULTIPLY", dots, 0.00005))
+        rough = n.math("ADD", 0.2, n.math("MULTIPLY", part("tongue"), 0.1))
+    inputs = {
+        "Base Color": colour,
+        "Roughness": rough,
+        "IOR": ior,
+        "Normal": n.add("ShaderNodeBump", {"Height": height, "Strength": 1.0, "Distance": 1.0}).outputs[0],
+        "Subsurface Weight": 1.0,
+        "Subsurface Radius": radius,
+        "Subsurface Scale": 1.0,
+    }
+    return n.done(n.add("ShaderNodeBsdfPrincipled", inputs, subsurface_method="RANDOM_WALK").outputs[0])
 
 
 def eyeball(textures: Path, tip: float, iris: float) -> Any:
@@ -312,16 +392,20 @@ def main(argv: list[str]) -> None:
         "skin_body": skin(head, "body"),
         "cloth": cloth(textures),
         "tears": tears(),
-        "teeth": plain("teeth", (0.8, 0.75, 0.65)),
-        "gums": plain("gums", (0.35, 0.1, 0.08)),
+        "teeth": wet("teeth", "teeth"),
+        "gums": wet("gums", "gums"),
+        "lining": wet("lining", "lining"),
     }
     measures = json.loads((head / "head.json").read_text(encoding="utf-8"))
     rig = expressions.read(head / "head.rig", face, measures["expressions"])
+    for name in ("Mouth", "Teeth"):
+        mouth_parts(bpy.data.objects[name], rig)
     for name in ("Skin", "Mouth", "Teeth", "Tears") if face else ():
         pose(bpy.data.objects[name], rig)
     for thing in [o for o in scene.objects if o.type == "MESH"]:
         for slot in thing.material_slots:
-            slot.material = looks.get(slot.material.name.split(".")[0], slot.material)
+            look = "lining" if thing.name == "Mouth" else slot.material.name.split(".")[0]
+            slot.material = looks.get(look, slot.material)
     for name, eye in zip(("EyeL", "EyeR"), measures["eyes"], strict=True):
         ball = bpy.data.objects[name]
         ball.data.materials.clear()
