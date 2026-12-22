@@ -186,7 +186,8 @@ layout(set = 0, binding = 15, std140) uniform Params {
 	float temporal_blend;
 
 	vec2 sky_border_size;
-	vec2 pad;
+	float multiple_scattering;
+	float pad;
 
 	mat3x4 cam_rotation;
 	mat4 to_prev_view;
@@ -262,6 +263,35 @@ uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
 float henyey_greenstein(float cos_theta, float g) {
 	const float k = 0.0795774715459; // 1 / (4 * PI)
 	return k * (1.0 - g * g) / (pow(1.0 + g * g - 2.0 * g * cos_theta, 1.5));
+}
+
+// Multiple scattering (Wrenninge's octave approximation, as used in Hillaire's sky model): the single scattering
+// term plus two extra octaves. Octave n has its phase eccentricity scaled by 0.5^n, its weight by (0.5 * strength)^n,
+// and only 0.5^n of the shadow applies to it (light that scattered once already is only partly blocked). The sum is
+// not energy normalised: it adds up to 1 + 0.5 s + 0.25 s^2 times the light and widens the phase function, so it
+// brightens fog rather than redistributing light, and a high strength fills hard shadows. Strength 0 is the stock
+// expression, shadow * HG(g), and costs what it cost: the phase function is evaluated once per light.
+vec3 fog_phase(float cos_theta) {
+	vec3 phase = vec3(henyey_greenstein(cos_theta, params.phase_g), 0.0, 0.0);
+	if (params.multiple_scattering > 0.0) {
+		phase.y = henyey_greenstein(cos_theta, params.phase_g * 0.5);
+		phase.z = henyey_greenstein(cos_theta, params.phase_g * 0.25);
+	}
+	return phase;
+}
+
+float fog_scatter(vec3 phase, float shadow) {
+	float result = shadow * phase.x;
+	if (params.multiple_scattering > 0.0) {
+		float weight1 = 0.5 * params.multiple_scattering;
+		float weight2 = weight1 * weight1;
+		result += weight1 * (1.0 - 0.5 * (1.0 - shadow)) * phase.y + weight2 * (1.0 - 0.25 * (1.0 - shadow)) * phase.z;
+	}
+	return result;
+}
+
+vec3 fog_scatter(vec3 phase, vec3 shadow) {
+	return vec3(fog_scatter(phase, shadow.x), fog_scatter(phase, shadow.y), fog_scatter(phase, shadow.z));
 }
 
 vec3 safe_normalize(vec3 v) {
@@ -437,7 +467,7 @@ void main() {
 					shadow_attenuation = mix(vec3(1.0 - directional_lights.data[i].shadow_opacity), vec3(1.0), shadow);
 				}
 
-				total_light += shadow_attenuation * directional_lights.data[i].color * directional_lights.data[i].energy * henyey_greenstein(dot(safe_normalize(view_pos), safe_normalize(directional_lights.data[i].direction)), params.phase_g) * directional_lights.data[i].volumetric_fog_energy;
+				total_light += directional_lights.data[i].color * directional_lights.data[i].energy * fog_scatter(fog_phase(dot(safe_normalize(view_pos), safe_normalize(directional_lights.data[i].direction))), shadow_attenuation) * directional_lights.data[i].volumetric_fog_energy;
 			}
 		}
 
@@ -523,7 +553,7 @@ void main() {
 
 							shadow_attenuation = mix(1.0 - omni_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / omni_lights.data[light_index].inv_radius * INV_FOG_FADE));
 						}
-						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(safe_normalize(light_pos - view_pos), safe_normalize(view_pos)), params.phase_g) * omni_lights.data[light_index].volumetric_fog_energy;
+						total_light += light * attenuation * fog_scatter(fog_phase(dot(safe_normalize(light_pos - view_pos), safe_normalize(view_pos))), shadow_attenuation) * omni_lights.data[light_index].volumetric_fog_energy;
 					}
 				}
 			}
@@ -588,7 +618,7 @@ void main() {
 
 							shadow_attenuation = mix(1.0 - spot_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / spot_lights.data[light_index].inv_radius * INV_FOG_FADE));
 						}
-						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(safe_normalize(light_rel_vec), safe_normalize(view_pos)), params.phase_g) * spot_lights.data[light_index].volumetric_fog_energy;
+						total_light += light * attenuation * fog_scatter(fog_phase(dot(safe_normalize(light_rel_vec), safe_normalize(view_pos))), shadow_attenuation) * spot_lights.data[light_index].volumetric_fog_energy;
 					}
 				}
 			}
@@ -693,7 +723,7 @@ void main() {
 							if (dot(light_rel_vec, light_rel_vec) > EPSILON) {
 								cos_theta = dot(normalize(light_rel_vec), normalize(view_pos));
 							}
-							total_light += light_color * attenuation * shadow_attenuation * henyey_greenstein(cos_theta, params.phase_g) * area_lights.data[light_index].volumetric_fog_energy;
+							total_light += light_color * attenuation * fog_scatter(fog_phase(cos_theta), shadow_attenuation) * area_lights.data[light_index].volumetric_fog_energy;
 						}
 					}
 				}

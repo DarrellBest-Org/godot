@@ -371,6 +371,9 @@
 		<member name="volumetric_fog_length" type="float" setter="set_volumetric_fog_length" getter="get_volumetric_fog_length" default="64.0">
 			The distance over which the volumetric fog is computed. Increase to compute fog over a greater range, decrease to add more detail when a long range is not needed. For best quality fog, keep this as low as possible. See also [member ProjectSettings.rendering/environment/volumetric_fog/volume_depth].
 		</member>
+		<member name="volumetric_fog_multiple_scattering" type="float" setter="set_volumetric_fog_multiple_scattering" getter="get_volumetric_fog_multiple_scattering" default="0.0">
+			Adds multiple scattering to the volumetric fog: the single scattering term plus two extra octaves, from [code]0.0[/code] (single scattering only, the stock look and cost) to [code]1.0[/code]. Each octave has a wider phase function and a weaker shadow, which brightens fog in shadow and around lights and softens the forward-scattering glare of a large [member volumetric_fog_anisotropy]. It is not energy normalised: it adds light (up to 1.75 times at [code]1.0[/code]) rather than redistributing it, and a high strength fills hard shadows. Forward+ only.
+		</member>
 		<member name="volumetric_fog_sky_affect" type="float" setter="set_volumetric_fog_sky_affect" getter="get_volumetric_fog_sky_affect" default="1.0">
 			The factor to use when affecting the sky with volumetric fog. [code]1.0[/code] means that volumetric fog can fully obscure the sky. Lower values reduce the impact of volumetric fog on sky rendering, with [code]0.0[/code] not affecting sky rendering at all.
 			[b]Note:[/b] [member volumetric_fog_sky_affect] also affects [FogVolume]s, even if [member volumetric_fog_density] is [code]0.0[/code]. If you notice [FogVolume]s are disappearing when looking towards the sky, set [member volumetric_fog_sky_affect] to [code]1.0[/code].

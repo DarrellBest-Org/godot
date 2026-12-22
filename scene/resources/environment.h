@@ -208,6 +208,7 @@ private:
 	float volumetric_fog_anisotropy = 0.2;
 	float volumetric_fog_length = 64.0;
 	float volumetric_fog_detail_spread = 2.0;
+	float volumetric_fog_multiple_scattering = 0.0;
 	float volumetric_fog_gi_inject = 1.0;
 	float volumetric_fog_ambient_inject = 0.0;
 	float volumetric_fog_sky_affect = 1.0;
@@ -424,6 +425,8 @@ public:
 	float get_volumetric_fog_anisotropy() const;
 	void set_volumetric_fog_length(float p_length);
 	float get_volumetric_fog_length() const;
+	void set_volumetric_fog_multiple_scattering(float p_strength);
+	float get_volumetric_fog_multiple_scattering() const;
 	void set_volumetric_fog_detail_spread(float p_detail_spread);
 	float get_volumetric_fog_detail_spread() const;
 	void set_volumetric_fog_gi_inject(float p_gi_inject);

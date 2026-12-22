@@ -183,7 +183,8 @@ private:
 			float temporal_blend;
 
 			float sky_border_size[2];
-			float pad[2];
+			float multiple_scattering;
+			float pad;
 
 			float cam_rotation[12];
 			float to_prev_view[16];
