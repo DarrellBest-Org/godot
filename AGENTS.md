@@ -335,4 +335,4 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | T13 | [Memory and load budgets](aaa/docs/features/T13-memory-and-load-budgets.md) (new) | 25 | Tools |
 | T14 | [Generative content pipeline](aaa/docs/features/T14-generative-content-pipeline.md) (new) | 20 | Tools |
 | T15 | [Collaboration and version control](aaa/docs/features/T15-collaboration-and-version-control.md) (new) | 30 | Tools |
-| T16 | [Photogrammetry and scan ingest](aaa/docs/features/T16-photogrammetry-and-scan-ingest.md) (new) | 0 | Tools (external capture apps plus import scripts) |
+| T16 | [Photogrammetry and scan ingest](aaa/docs/features/T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |

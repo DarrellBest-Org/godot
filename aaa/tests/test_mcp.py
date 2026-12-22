@@ -34,6 +34,7 @@ EXPECTED = {
     "bake_wetness",
     "import_splats",
     "make_tile_wear",
+    "scan_material",
     "make_stained_glass",
     "import_ies",
     "reduce_foliage",
