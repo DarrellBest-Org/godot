@@ -51,6 +51,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P3, G8 | Near black in the pool's basin: soil, rubble concrete and heap timber at measured reflectances, the final contrast moved out of the clipping adjustment into the grade, one vignette instead of two | Claude (Angel's thread) | in progress | `feature/project-thread-y51345` | | 2026-12-22 22:50 | after #220 |
 | G8 | Scanned pieces, step 2: concrete and block up to 1.9 m, all shapes of a set in one draw; then broken timber and roof tile, one PR each | Claude (Angel's thread) | in progress | `claude/rubble-concrete` | | 2026-12-22 22:44 | |
 | G11, R12 | Photoreal people, step 8: eyes, mouths, cheeks and short hair that hold up at arm's length in daylight | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 22:48 | `aaa_character` and `blender/character` only |
+| T7 | `build.sh` on a Windows machine: refuses a checkout too deep for MSVC's 259-character object paths before downloading anything, runs without a real `python3` or `scons` on PATH; the 4.7.2 .NET editor built and smoked on Windows 11 | Claude (Devin Nix) | in review | `claude/windows-engine-build` | | 2026-12-22 23:19 | Windows: needs the owner's yes before merge; no claim was pushed to master first |
 
 ## Free to claim (highest impact first)
 
