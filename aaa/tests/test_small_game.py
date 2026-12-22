@@ -91,6 +91,27 @@ def _game(folder: Path, monkeypatch: pytest.MonkeyPatch, scene: str, addons: lis
     return Platform(Settings.load())
 
 
+@pytest.fixture
+def rooms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Platform:
+    return _game(
+        tmp_path / "rooms",
+        monkeypatch,
+        ROOMS,
+        ["aaa_harness", "aaa_core", "aaa_render"],
+        autoload='Harness="*res://addons/aaa_harness/harness.gd"',
+    )
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_two_views_of_one_name_do_not_pass_as_two_pictures(rooms: Platform) -> None:
+    """Both were drawn from the last camera of that name into one file, and the step said OK for 2 views."""
+    report = rooms.godot.playtest(route=None, resolution=(320, 180))
+    step = next(step for step in report["steps"] if step["step"] == "shots")
+    assert report["status"] == "fail" and not step["ok"], step
+    assert step["reason"] == "2 views are named overview"
+
+
 @pytest.mark.godot
 @pytest.mark.render
 def test_saving_a_scene_in_the_editor_leaves_the_sky_nodes_haze_out(
