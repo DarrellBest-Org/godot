@@ -8,6 +8,8 @@ extends CompositorEffect
 
 const VOLUME := Vector3i(32, 32, 32)
 const CONTEXT := &"aaa_sky"
+const VOLUME_SHADER := "res://addons/aaa_sky/shaders/haze_volume.glsl"
+const APPLY_SHADER := "res://addons/aaa_sky/shaders/haze_apply.glsl"
 
 ## How far the grid reaches, in kilometres; farther things get its last value.
 @export_range(1.0, 100.0, 0.5) var range_km := 40.0
@@ -46,8 +48,8 @@ func _notification(what: int) -> void:
 
 
 func _create() -> void:
-	_volume_shader = AaaSkyTables.compile(_rd, AaaSkyTables.FOLDER + "haze_volume.glsl")
-	_apply_shader = AaaSkyTables.compile(_rd, AaaSkyTables.FOLDER + "haze_apply.glsl")
+	_volume_shader = AaaSkyTables.compile(_rd, VOLUME_SHADER)
+	_apply_shader = AaaSkyTables.compile(_rd, APPLY_SHADER)
 	_nearest = _rd.sampler_create(RDSamplerState.new())
 	_owned.append_array([_volume_shader, _apply_shader, _nearest])
 	if _volume_shader.is_valid() and _apply_shader.is_valid():

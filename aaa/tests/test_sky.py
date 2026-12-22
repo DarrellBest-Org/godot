@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -42,6 +43,19 @@ def test_the_shaders_matrix_is_the_fitted_one() -> None:
     assert rows is not None
     found = np.array([[float(v) for v in row.split(",")] for row in re.findall(r"Vector4\((.*?)\)", rows.group(1))])
     np.testing.assert_allclose(found, sky_spectral.fit_matrix().T, atol=2e-6)
+
+
+def test_shaders_change_with_what_they_include() -> None:
+    """Godot imports a .glsl again only when that file changes, never for its includes: a project that updates would
+    keep the old shader. So each include carries its file's hash in a comment above it."""
+    shaders = ADDON / "shaders"
+    for shader in sorted(shaders.glob("*.glsl")):
+        source = shader.read_text(encoding="utf-8")
+        for name in re.findall(r'^#include "(\S+)"', source, re.MULTILINE):
+            stamp = (
+                f"// {name} {hashlib.sha256((shaders / name).read_text(encoding='utf-8').encode()).hexdigest()[:12]}"
+            )
+            assert f'{stamp}\n#include "{name}"' in source, f"{shader.name}: write '{stamp}' above its include"
 
 
 def _shots(settings: Settings, folder: Path, shots: list[dict[str, Any]]) -> dict[str, Any]:

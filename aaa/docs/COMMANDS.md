@@ -492,7 +492,9 @@ about 3 km of visibility is its job, and for mist set `haze_height_km` to 0.2 or
 
 How it works: compute passes fill tables (transmittance and multiple scattering when the air changes, the sky when the
 sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, which one matrix turns into linear sRGB.
-Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
+A cloud is a hill in a field of hills
+(jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
+narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
 dome fades into the new one while both are moved by the wind and the camera, so nothing jumps. The haze is a 32 x 32 x 32
 grid through the frustum, applied by depth after the transparent pass. A sheet of cirrus sits above the clouds.
 
@@ -503,14 +505,16 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | light model against 6 measured clear skies (Poly Haven HDRIs, sun at 1 to 50 degrees, 25 directions each) | 0.10 to 0.23 stops mean, each sky with its own exposure and haze |
 | rendered sky and sun against the light model | within 0.02 stops at 45 degrees of sun; at 6 degrees 0.04 in green and 0.12 in blue |
 | four wavelengths against 37 | 0.3 % rms |
-| `cloud_cover` against the share of the sky hidden | within 0.01 |
+| `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
+| brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
 
-![A day from dawn to sunset, one frame in 13](images/sky-day.jpg)
+![Six skies: noon, sun at 8 degrees, sunset and the sky opposite it, broken cloud, overcast](images/sky-day.jpg)
 
 `addons/aaa_sky/sky_check.gd` renders any list of shots (see its header). Editing a `.glslinc` file does not make Godot
-import the shaders that include it again: delete `.godot/imported/*.glsl-*` and run `aaa import`.
+import the shaders that include it again, so each `#include` carries the file's hash in a comment: `tests/test_sky.py` says
+which comment to update, and that change makes Godot (and every project that updates the add-on) import them again.
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); cloud shadows dim the whole sun instead of moving over the ground (Godot's
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows dim the whole sun instead of moving over the ground (Godot's
 directional light takes no mask; engine work); no moon or stars (`night_colour` is a floor); the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
@@ -647,15 +651,21 @@ pool's four notices (`poster_*.png`) are placed by `build_pool.gd`'s POSTERS tab
 `decals/flat_normal.png` and a matte `paper_orm.png` or glossy `enamel_orm.png`, so the decal hides the tile grout
 and has its own roughness (albedo alone left the grout and the tile's gloss showing through).
 
-`aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: seeded
-Voronoi panes mirrored left to right, warm panes round a rose, lead lines and a border. Alpha is opacity (lead 255,
-glass 220). Same seed, byte-identical image. Default path `artifacts/decals/stained_glass_<seed>.png`.
+`aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: irises on
+sword leaves against pale streaky glass, a border of small panes, lead wherever two panes meet, mirrored left to
+right. Alpha is opacity (lead 255, glass 240). The seed picks the flowers' colours, heights and the streaks; same
+seed, byte-identical image. Give `--size` the window's own shape. Default path
+`artifacts/decals/stained_glass_<seed>.png`.
 
-`AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) makes one such image drive a window: its
-`window`'s glass surfaces show the image (glowing by `glow`) and join the lightmap bake, and at run time a Decal
-projects the image along `sun` from the window onto what the light reaches (`patch_energy`). The harness state
-reports `stained_glass.<node>.glass_surfaces`, `patch_position` and `patch_size`. Clay mode leaves it out. The
-pool's is `Lighting/StainedGlass` on the x = -3 south window (`game/textures/glass/pool_stained_glass.png`).
+`AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) lets sunlight through `windows` in the colours of
+`images` (used in turn). Their glass shows the images (glowing by `glow`) and joins the lightmap bake. At run time the
+panes stop the sun and seven shadowed spot lights far behind the windows (`samples`, one is the cheap setting) shine
+through them instead, each carrying a photograph of the windows taken from the light. So it is light, not a picture: it
+shades what it lands on, objects and lead bars block it, and `scatter_degrees` makes it softer the farther it travels.
+Each light has a shadow map over all the windows; the GPU cost is not measured yet. It needs a fixed sun, windows facing
+one way, and two free render layers (`window_layer` and the next). The harness state reports
+`stained_glass.<node>`: `ready`, `lit`, `lights`, `windows`, `landing`, `tint`. Clay mode leaves it out unless
+`aaa reference --keep-glass`. The pool's is `Lighting/StainedGlass`, on all ten sun-side windows.
 
 `aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: broad tongues and thin runs
 from a source along the top, three to five drying cycles overlapping, each a warm-brown damp area with a dark tide
@@ -704,6 +714,8 @@ the game's lighting against ground truth:
 2. `blender_scripts/reference_render.py` path-traces the view in Cycles (AgX) with every surface 0.5 grey clay,
    see-through materials clear, the sun at Godot's irradiance (energy x pi) and the HDRI turned so its
    brightest spot sits on the sun (as the pool turns its sky).
+   `--keep-glass` keeps stained glass, and the coloured light through it, in both renders; Cycles draws it as flat
+   glass, so its light has sharper edges than the game's `scatter_degrees` gives.
 3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`:
    every surface clay, see-through ones (glass, water) fully clear as Cycles draws them,
    its LightmapGI emptied), `aaa bake` bakes the variant's own clay lightmap (`--bake`: `scene` = its LightmapGI's
