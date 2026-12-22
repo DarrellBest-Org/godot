@@ -336,7 +336,8 @@ def test_a_handheld_shot_wanders_within_its_shake_and_the_same_way_every_run(set
     assert np.abs(wander[:, :2]).max() > 0.25 and np.abs(wander).mean() > 0.05  # it does wander
     # The camera really is turned by it: the angle between its aim and the path's is what pitch and yaw make.
     aim, path = np.array([f["forward"] for f in frames]), np.array([f["steady_forward"] for f in frames])
-    off = np.degrees(np.arccos(np.clip((aim * path).sum(axis=1), -1.0, 1.0)))
+    # By the cross product: the arc cosine of two nearly equal single-precision aims is 0.02 degrees out near zero.
+    off = np.degrees(np.arcsin(np.clip(np.linalg.norm(np.cross(aim, path), axis=1), 0.0, 1.0)))
     made = np.degrees(np.arccos(np.cos(np.radians(wander[:, 0])) * np.cos(np.radians(wander[:, 1]))))
     assert np.allclose(off, made, atol=0.02) and off.max() < 0.4 * np.sqrt(2) + 0.02
     # Smooth: each of pitch and yaw can turn at 0.4 x 2 pi x 0.5 x (0.65 + 0.35 x 2.3) = 1.83 degrees a second at most.
