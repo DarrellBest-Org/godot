@@ -123,7 +123,7 @@ void VirtualMultiMeshInstance3D::_rebuild() {
 	if (rd != nullptr) {
 		if (!rd->has_feature(RD::SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE)) {
 			WARN_PRINT_ONCE("This GPU or driver can't draw instances from indirect commands: VirtualMultiMeshInstance3D draws its coarsest cut.");
-		} else if (instance_count > int(VirtualGeometryCuller::DISPATCH_LIMIT) || chunk_count * instance_count > VG_MAX_CHUNKS || int64_t(virtual_mesh->get_root_triangle_count()) * instance_count > VG_MAX_BUDGET || int64_t(root_clusters.size()) * instance_count > int64_t(VirtualGeometryCuller::DISPATCH_LIMIT) * 64) {
+		} else if (instance_count > int(VirtualGeometryCuller::MAX_INSTANCES) || chunk_count * instance_count > VG_MAX_CHUNKS || int64_t(virtual_mesh->get_root_triangle_count()) * instance_count > VG_MAX_BUDGET || int64_t(root_clusters.size()) * instance_count > int64_t(VirtualGeometryCuller::DISPATCH_LIMIT) * 64) {
 			WARN_PRINT(vformat("%d instances of a mesh with %d clusters are too many for one VirtualMultiMeshInstance3D: they are drawn at the coarsest cut. Split them over several nodes.", instance_count, virtual_mesh->get_cluster_count()));
 		} else {
 			gpu = true;
@@ -246,16 +246,26 @@ void VirtualMultiMeshInstance3D::_queue_cut(const Viewport *p_viewport) {
 	Vector3 eye;
 	Vector<Plane> frustum;
 	if (camera != nullptr) {
-		const Projection projection = camera->get_camera_projection();
-		push.pixels_per_unit = 0.5f * p_viewport->get_visible_rect().size.y * p_viewport->get_stretch_transform().get_scale().y * projection.columns[1][1];
+		Projection projection = camera->get_camera_projection();
+		// The camera uses the aspect of the 2D size, the renderer that of the pixels.
+		const Size2 pixels = p_viewport->get_render_size();
+		const float stretch = p_viewport->get_visible_rect().size.aspect() / pixels.aspect();
+		const int row = camera->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH ? 1 : 0;
+		for (int c = 0; c < 4; c++) {
+			projection.columns[c][row] *= row == 0 ? stretch : 1.0f / stretch;
+		}
+		push.pixels_per_unit = 0.5f * pixels.y * projection.columns[1][1];
 		push.orthogonal = projection.is_orthogonal() ? 1 : 0;
 		eye = camera->get_camera_transform().origin;
-		frustum = camera->get_frustum();
+		frustum = projection.get_projection_planes(camera->get_camera_transform());
 		if (frustum_culling && frustum.size() == 6) {
 			push.flags |= VirtualGeometryCuller::FLAG_FRUSTUM;
 		}
 		if (occlusion_culling) {
 			push.flags |= VirtualGeometryCuller::FLAG_OCCLUSION;
+		}
+		if (push.flags != 0 && Engine::get_singleton()->is_editor_hint()) {
+			push.flags |= VirtualGeometryCuller::FLAG_CAMERA_GUESSED; // Camera previews.
 		}
 	}
 	memcpy(data, &push, sizeof(push));
@@ -287,8 +297,7 @@ void VirtualMultiMeshInstance3D::_queue_cut(const Viewport *p_viewport) {
 			o[r * 4 + 2] = world.basis.rows[r].z;
 			o[r * 4 + 3] = world.origin[r];
 		}
-		const Vector3 scale = world.basis.get_scale_abs();
-		o[12] = MAX(scale.x, MAX(scale.y, scale.z));
+		o[12] = VirtualGeometryCuller::get_largest_stretch(world.basis);
 		o[13] = 0.0f;
 		o[14] = 0.0f;
 		o[15] = 0.0f;

@@ -88,7 +88,7 @@ public:
 	public:
 		virtual bool has_late_view(RID p_render_target) const = 0;
 		// Fills the late commands. p_projection is the one the depth was drawn with.
-		virtual void cull_late(RID p_render_target, RID p_depth, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) = 0;
+		virtual void cull_late(RID p_render_target, RID p_depth, RD::TextureSamples p_samples, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) = 0;
 		virtual ~IndirectViewCuller() {}
 	};
 
@@ -770,8 +770,14 @@ public:
 		uint32_t first = 0;
 		uint32_t count = 0;
 	};
-	// Commands of p_surface to draw for p_view; no commands means skip it.
-	_FORCE_INLINE_ IndirectRange multimesh_get_indirect_range(RID p_multimesh, uint32_t p_surface, const IndirectView &p_view) const {
+	_FORCE_INLINE_ bool multimesh_has_indirect_views(RID p_multimesh) const {
+		const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		return multimesh != nullptr && multimesh->indirect_view_sets;
+	}
+
+	// Commands of p_surface to draw for p_view; no commands means skip it. Without
+	// p_can_cull, the culling is ignored and all of it is drawn (once).
+	_FORCE_INLINE_ IndirectRange multimesh_get_indirect_range(RID p_multimesh, uint32_t p_surface, const IndirectView &p_view, bool p_can_cull) const {
 		const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 		IndirectRange range;
 		if (multimesh == nullptr) {
@@ -779,7 +785,7 @@ public:
 		}
 		const uint32_t count = multimesh->indirect_draw_count;
 		const uint32_t base = p_surface * count * (multimesh->indirect_view_sets ? 3 : 1);
-		if (!multimesh->indirect_view_sets || p_view.render_target.is_null() || multimesh->indirect_view_target != p_view.render_target) {
+		if (!p_can_cull || !multimesh->indirect_view_sets || p_view.render_target.is_null() || multimesh->indirect_view_target != p_view.render_target) {
 			return p_view.pass == INDIRECT_PASS_LATE ? range : IndirectRange{ base, count };
 		}
 		switch (p_view.pass) {

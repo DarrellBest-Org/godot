@@ -414,6 +414,16 @@ TEST_CASE("[VirtualGeometry] Chunk bounds never hide a cluster of the cut") {
 	CHECK(skippable > 0);
 }
 
+TEST_CASE("[VirtualGeometry] Culling spheres cover skewed copies") {
+	const Basis turned(Vector3(0, 0, 1), Math::PI / 4);
+	CHECK(VirtualGeometryCuller::get_largest_stretch(turned) == doctest::Approx(1.0f));
+	CHECK(VirtualGeometryCuller::get_largest_stretch(turned * Basis::from_scale(Vector3(1, 3, 2))) == doctest::Approx(3.0f));
+	// A turned copy in a node scaled along one axis: the longest column is only 7.1.
+	const Basis skewed = Basis::from_scale(Vector3(1, 10, 1)) * turned;
+	CHECK(VirtualGeometryCuller::get_largest_stretch(skewed) >= 10.0f);
+	CHECK(VirtualGeometryCuller::get_largest_stretch(skewed) < 14.0f);
+}
+
 TEST_CASE("[SceneTree][VirtualGeometry] VirtualMultiMeshInstance3D draws many instances") {
 	Ref<VirtualMesh> vm;
 	vm.instantiate();

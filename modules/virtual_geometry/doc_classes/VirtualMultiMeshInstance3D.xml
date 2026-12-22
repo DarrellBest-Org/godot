@@ -8,9 +8,9 @@
 		For a single copy, or when the cut has to be frozen and inspected, use [VirtualMeshInstance3D].
 		The camera of the viewport the node is in, normally the main viewport, picks the cut and draws only the clusters it can see, see [member frustum_culling] and [member occlusion_culling]. Everything else that draws the node, such as shadows, reflection probes and other viewports, uses the same cut and draws all of it.
 		In the editor, the cut follows the camera of the first 3D viewport. Without a camera, the root cut is drawn.
-		[b]Note:[/b] Clusters are culled by the shape stored in the [VirtualMesh]. If the material moves vertices, turn off [member frustum_culling] and [member occlusion_culling] or parts can be missing.
+		Nothing is culled for a material that ignores the depth test or moves what it draws (writes [code]VERTEX[/code], [code]POSITION[/code] or a matrix in its vertex shader), and in stereo rendering.
 		[b]Note:[/b] [constant Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME] does not include this node, because only the GPU knows how much it draws. Use [method get_drawn_triangle_count].
-		[b]Note:[/b] The GPU cut needs the Forward+ or Mobile renderer on a device with [constant RenderingDevice.SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE], which leaves out Direct3D 12, and at most 65535 copies (fewer for a very detailed [VirtualMesh]). Otherwise every copy is drawn at the root cut, the coarsest level, whatever the camera does. See [method is_gpu_driven].
+		[b]Note:[/b] The GPU cut needs the Forward+ or Mobile renderer on a device with [constant RenderingDevice.SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE], which leaves out Direct3D 12, and at most 32767 copies (fewer for a very detailed [VirtualMesh]). Otherwise every copy is drawn at the root cut, the coarsest level, whatever the camera does. See [method is_gpu_driven].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -36,7 +36,7 @@
 		<method name="get_drawn_triangle_count" qualifiers="const">
 			<return type="int" />
 			<description>
-				Returns the number of triangles the camera drew over all copies, after culling, in the last frame that was read back. Returns [code]0[/code] if the cut is picked on the GPU and [member stats_enabled] is [code]false[/code]. If the cut is not picked on the GPU, returns the triangle count of the root cut times the number of copies, with no need for [member stats_enabled].
+				Returns the number of triangles the camera drew over all copies, after culling, in the last frame that was read back. It counts the culled draws even if the material keeps them from being used, see the description of this class. Returns [code]0[/code] if the cut is picked on the GPU and [member stats_enabled] is [code]false[/code]. If the cut is not picked on the GPU, returns the triangle count of the root cut times the number of copies, with no need for [member stats_enabled].
 			</description>
 		</method>
 		<method name="is_gpu_driven" qualifiers="const">

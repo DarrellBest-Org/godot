@@ -60,6 +60,7 @@ static_assert(sizeof(PushConstant) == 48);
 enum CullFlags {
 	FLAG_FRUSTUM = 1,
 	FLAG_OCCLUSION = 2,
+	FLAG_CAMERA_GUESSED = 4, // The viewport may be drawn with another camera.
 };
 
 // The GPU picks an error threshold from this ladder to fit the budget. The steps
@@ -72,6 +73,7 @@ constexpr uint32_t CHUNK_STRIDE = 8; // Floats: sphere, error, padding.
 constexpr uint32_t INSTANCE_STRIDE = 16; // Floats: camera-relative rows, largest scale.
 constexpr uint32_t VIEW_SIZE = (6 * 4 + THRESHOLDS) * sizeof(float); // Planes, thresholds.
 constexpr uint32_t HEADER_SIZE = sizeof(PushConstant) + VIEW_SIZE; // Of the frame data, before the instances.
+constexpr uint32_t MAX_INSTANCES = 32767; // The camera takes two draws for each; 65,535 is what every device has.
 constexpr uint32_t DISPATCH_LIMIT = 65535; // Workgroups per dimension that every device has.
 
 // Filled when stats are on, with a readback that stalls.
@@ -107,5 +109,9 @@ void cut_free(uint64_t p_cut);
 // For every CHUNK_SIZE clusters, the sphere around the LOD spheres of their
 // parents and the largest error of those: an upper bound for all of them.
 PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod);
+
+// How much the basis stretches a sphere's radius at most. Exact unless it is
+// skewed (uneven scale on top of a rotation), then a little more.
+float get_largest_stretch(const Basis &p_basis);
 
 } // namespace VirtualGeometryCuller

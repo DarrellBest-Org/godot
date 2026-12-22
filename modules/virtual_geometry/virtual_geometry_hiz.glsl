@@ -1,6 +1,7 @@
 #[versions]
 
 first = "#define MODE_FIRST";
+first_msaa = "#define MODE_FIRST\n#define MSAA";
 reduce = "";
 
 #[compute]
@@ -15,12 +16,20 @@ reduce = "";
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+#ifdef MSAA
+layout(set = 0, binding = 0) uniform sampler2DMS source;
+#else
 layout(set = 0, binding = 0) uniform sampler2D source;
+#endif
 layout(r32f, set = 0, binding = 1) uniform restrict writeonly image2D dest;
 
 layout(push_constant, std430) uniform Params {
 	ivec2 source_size;
 	ivec2 dest_size;
+	int sample_count;
+	int pad0;
+	int pad1;
+	int pad2;
 }
 params;
 
@@ -40,7 +49,13 @@ void main() {
 	float farthest = 1.0;
 	for (int y = from.y; y < to.y; y++) {
 		for (int x = from.x; x < to.x; x++) {
+#ifdef MSAA
+			for (int i = 0; i < params.sample_count; i++) {
+				farthest = min(farthest, texelFetch(source, ivec2(x, y), i).x);
+			}
+#else
 			farthest = min(farthest, texelFetch(source, ivec2(x, y), 0).x);
+#endif
 		}
 	}
 	imageStore(dest, pos, vec4(farthest));

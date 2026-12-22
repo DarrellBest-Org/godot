@@ -61,6 +61,13 @@ static constexpr uint32_t VISIBLE_HEADER_SIZE = 16;
 static constexpr uint32_t WORK_HEADER_SIZE = 8;
 static constexpr uint32_t LATE_ARGS_OFFSET = 3 * sizeof(uint32_t);
 
+enum HiZPass {
+	HIZ_FIRST,
+	HIZ_FIRST_MSAA,
+	HIZ_REDUCE,
+	HIZ_MAX,
+};
+
 enum CullPass {
 	PASS_CHUNKS,
 	PASS_CHUNK_ARGS,
@@ -115,6 +122,8 @@ namespace {
 struct HiZPushConstant {
 	int32_t source_size[2];
 	int32_t dest_size[2];
+	int32_t sample_count;
+	int32_t pad[3];
 };
 
 struct OcclusionData {
@@ -174,8 +183,8 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 
 	RID shader[PASS_MAX];
 	RID pipeline[PASS_MAX];
-	RID hiz_shader[2]; // First, reduce.
-	RID hiz_pipeline[2];
+	RID hiz_shader[HIZ_MAX];
+	RID hiz_pipeline[HIZ_MAX];
 	RID sampler;
 	bool late_supported = false;
 	HashMap<RID, View> views;
@@ -187,7 +196,7 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	void _dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) const;
 	void _set_target(Cut *p_cut, RID p_render_target);
 	void _resize_pyramid(View &r_view, const Size2i &p_size);
-	void _build_pyramid(View &r_view, RID p_depth);
+	void _build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samples);
 	void _update_occlusion(const Cut *p_cut, const View &p_view, bool p_complete) const;
 	void _read_stats(Cut *p_cut) const;
 
@@ -199,7 +208,7 @@ public:
 	void update(Cut *p_cut, const uint8_t *p_data, RID p_render_target);
 
 	virtual bool has_late_view(RID p_render_target) const override;
-	virtual void cull_late(RID p_render_target, RID p_depth, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) override;
+	virtual void cull_late(RID p_render_target, RID p_depth, RD::TextureSamples p_samples, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) override;
 
 	virtual ~Culler() override;
 };
@@ -209,7 +218,7 @@ Culler *Culler::singleton = nullptr;
 bool Culler::_create() {
 	RenderingDevice *rd = RD::get_singleton();
 	static const char *names[PASS_MAX] = { "chunks", "chunk_args", "measure", "budget", "select", "commands", "copy", "late", "late_commands" };
-	static const char *hiz_names[2] = { "first", "reduce" };
+	static const char *hiz_names[HIZ_MAX] = { "first", "first_msaa", "reduce" };
 
 	Ref<RDShaderFile> file;
 	file.instantiate();
@@ -229,7 +238,7 @@ bool Culler::_create() {
 		hiz_file->print_errors("virtual_geometry_hiz");
 		return false;
 	}
-	for (int i = 0; i < 2; i++) {
+	for (int i = 0; i < HIZ_MAX; i++) {
 		hiz_shader[i] = rd->shader_create_from_spirv(hiz_file->get_spirv_stages(hiz_names[i]), String("VirtualGeometryHiZ:") + hiz_names[i]);
 		ERR_FAIL_COND_V(hiz_shader[i].is_null(), false);
 		hiz_pipeline[i] = rd->compute_pipeline_create(hiz_shader[i]);
@@ -330,18 +339,18 @@ void Culler::_resize_pyramid(View &r_view, const Size2i &p_size) {
 	}
 }
 
-void Culler::_build_pyramid(View &r_view, RID p_depth) {
+void Culler::_build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samples) {
 	RenderingDevice *rd = RD::get_singleton();
 	RD::ComputeListID list = rd->compute_list_begin();
 	Size2i source_size = r_view.screen_size;
 	Size2i dest_size = r_view.pyramid_size;
 	RID source = p_depth;
 	for (uint32_t i = 0; i < r_view.mips.size(); i++) {
-		const int version = i == 0 ? 0 : 1;
+		const HiZPass version = i > 0 ? HIZ_REDUCE : (p_samples == RD::TEXTURE_SAMPLES_1 ? HIZ_FIRST : HIZ_FIRST_MSAA);
 		if (i > 0) {
 			rd->compute_list_add_barrier(list);
 		}
-		const HiZPushConstant push = { { source_size.x, source_size.y }, { dest_size.x, dest_size.y } };
+		const HiZPushConstant push = { { source_size.x, source_size.y }, { dest_size.x, dest_size.y }, 1 << int(p_samples), {} };
 		rd->compute_list_bind_compute_pipeline(list, hiz_pipeline[version]);
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache(hiz_shader[version], 0, make_sampled(0, sampler, source), make_uniform(RD::UNIFORM_TYPE_IMAGE, 1, r_view.mips[i])), 0);
 		rd->compute_list_set_push_constant(list, &push, sizeof(push));
@@ -457,6 +466,10 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 
 	memcpy(&p_cut->push, p_data, sizeof(PushConstant));
 	const bool occlusion = late_supported && p_render_target.is_valid() && (p_cut->push.flags & FLAG_OCCLUSION);
+	if (!occlusion && (p_cut->push.flags & FLAG_CAMERA_GUESSED)) {
+		p_render_target = RID(); // Only the late pass knows the camera that really draws.
+		p_cut->push.flags = 0;
+	}
 	_set_target(p_cut, p_render_target);
 	mesh_storage->multimesh_set_indirect_view(settings.multimesh, p_render_target, occlusion);
 	p_cut->late = occlusion;
@@ -500,11 +513,11 @@ bool Culler::has_late_view(RID p_render_target) const {
 	return false;
 }
 
-void Culler::cull_late(RID p_render_target, RID p_depth, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) {
+void Culler::cull_late(RID p_render_target, RID p_depth, RD::TextureSamples p_samples, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) {
 	View *view = views.getptr(p_render_target);
 	ERR_FAIL_NULL(view);
 	_resize_pyramid(*view, p_size);
-	_build_pyramid(*view, p_depth);
+	_build_pyramid(*view, p_depth, p_samples);
 	view->valid = true;
 	view->projection = p_projection;
 	view->camera = p_camera;
@@ -664,6 +677,18 @@ PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod) {
 		o[4] = error >= FLT_MAX ? FLT_MAX : error * 1.0001f;
 	}
 	return chunks;
+}
+
+float get_largest_stretch(const Basis &p_basis) {
+	// The square is the largest eigenvalue of the transposed basis times itself,
+	// which is at most its largest absolute row sum.
+	const Vector3 x = p_basis.get_column(0);
+	const Vector3 y = p_basis.get_column(1);
+	const Vector3 z = p_basis.get_column(2);
+	const real_t xy = Math::abs(x.dot(y));
+	const real_t xz = Math::abs(x.dot(z));
+	const real_t yz = Math::abs(y.dot(z));
+	return Math::sqrt(MAX(x.dot(x) + xy + xz, MAX(y.dot(y) + xy + yz, z.dot(z) + xz + yz)));
 }
 
 } // namespace VirtualGeometryCuller

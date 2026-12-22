@@ -354,7 +354,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		if (unlikely(p_params->indirect_view.pass == RendererRD::MeshStorage::INDIRECT_PASS_LATE)) {
 			// Only multimeshes culled for this view have anything to add.
-			if (!(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT) || mesh_storage->multimesh_get_indirect_range(surf->owner->data->base, surf->surface_index, p_params->indirect_view).count == 0) {
+			if (!(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT) || mesh_storage->multimesh_get_indirect_range(surf->owner->data->base, surf->surface_index, p_params->indirect_view, surf->shader->can_cull_by_mesh()).count == 0) {
 				continue;
 			}
 		}
@@ -627,7 +627,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			} else if (indirect) {
 				{
 					// One command per surface, or several (multi-draw, filled by the owner), which may be culled for this view.
-					const RendererRD::MeshStorage::IndirectRange range = mesh_storage->multimesh_get_indirect_range(surf->owner->data->base, surf->surface_index, p_params->indirect_view);
+					const RendererRD::MeshStorage::IndirectRange range = mesh_storage->multimesh_get_indirect_range(surf->owner->data->base, surf->surface_index, p_params->indirect_view, surf->shader->can_cull_by_mesh());
 					const uint32_t command_size = sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE;
 					RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), range.first * command_size, range.count, command_size);
 				}
@@ -1153,9 +1153,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			} else {
 				surf->sort.lod_index = 0;
 				if (p_render_data->render_info) {
-					// This does not include primitives rendered via indirect draw calls: only the GPU knows how many there are.
-					const bool indirect = inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
-					uint32_t to_draw = indirect ? 0 : mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface);
+					// This does not include the primitives of multimeshes culled on the GPU: only the GPU knows how many there are.
+					const bool gpu_culled = (inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT) && mesh_storage->multimesh_has_indirect_views(inst->data->base);
+					uint32_t to_draw = gpu_culled ? 0 : mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface);
 					to_draw = _indices_to_primitives(surf->primitive, to_draw);
 					to_draw *= inst->instance_count;
 					if (p_render_list == RENDER_LIST_OPAQUE) { //opaque
@@ -2247,10 +2247,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (indirect_view.render_target.is_valid() && indirect_culler != nullptr && indirect_culler->has_late_view(indirect_view.render_target)) {
 			// Geometry culled by last frame's depth: test it against the depth just drawn, and draw what can be seen after all.
 			RENDER_TIMESTAMP("Cull and Render Late Depth Pre-Pass");
-			if (use_msaa) {
-				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
-			}
-			indirect_culler->cull_late(indirect_view.render_target, rb->get_depth_texture(0), rb->get_internal_size(), p_render_data->scene_data->get_cam_projection(), p_render_data->scene_data->cam_transform);
+			indirect_culler->cull_late(indirect_view.render_target, use_msaa ? rb->get_depth_msaa(0) : rb->get_depth_texture(0), rb->get_texture_samples(), rb->get_internal_size(), p_render_data->scene_data->get_cam_projection(), p_render_data->scene_data->cam_transform);
 			indirect_view.late_done = true;
 			render_list_params.indirect_view.pass = RendererRD::MeshStorage::INDIRECT_PASS_LATE;
 			_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
