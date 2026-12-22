@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from person import Person
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -234,15 +235,15 @@ def _lines(atlas: Atlas, spacing: float, rng: np.random.Generator) -> np.ndarray
 
 
 def paint(
-    atlas: Atlas, regions: Regions, seed: int, *, photo: Photo | None = None, stubble: float = 0.6
+    atlas: Atlas, regions: Regions, who: Person, *, photo: Photo | None = None, stubble: float = 0.6
 ) -> dict[str, np.ndarray]:
     """``albedo`` (sRGB), ``normal`` (OpenGL, Y up) and ``surface`` (roughness / oil / cavity) as uint8 images.
 
     With a ``photo`` the colour and part of the relief come from it, and the paint fills what the scan could not see:
     lid margins, the inside of the lips, behind the ears, under the shirt.
     """
-    rng = np.random.default_rng(seed)
-    noise = Noise(seed)
+    rng = np.random.default_rng(who.seed)
+    noise = Noise(who.seed)
     p = atlas.position
     m = regions.marks
     size = p.shape[0]

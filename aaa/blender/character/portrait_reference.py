@@ -34,7 +34,7 @@ VIEWS = {
 LAMPS = (((0.75, 0.55, 0.85), 1.98, (1.0, 0.95, 0.88)), ((-0.8, 0.45, -0.75), 1.56, (0.85, 0.92, 1.0)))
 SKY_ENERGY = 0.45
 BACKDROP = (0.128, 0.137, 0.142)  # sRGB, as it comes out in the Godot frame: it is not part of the comparison
-IRIS_TINT, CLOTH_TINT, FUZZ_TINT = (0.50, 0.53, 0.48), (0.17, 0.175, 0.19), (0.45, 0.46, 0.5)
+CLOTH_TINT, FUZZ_TINT = (0.17, 0.175, 0.19), (0.45, 0.46, 0.5)
 WIDTHS = {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
 # Metres. AaaSkinScatter's light-skin profile (0.80, 0.38, 0.20 mm) as the mean free path of Cycles' random walk.
 SKIN_RADIUS = (0.00656, 0.00207, 0.00087)
@@ -174,7 +174,7 @@ def eyeball(textures: Path, tip: float, iris: float) -> Any:
     return n.done(n.add("ShaderNodeMixShader", {0: edge, 1: cornea, 2: white}).outputs[0])
 
 
-def add_iris(textures: Path, ball: Any, tip: float, iris: float) -> None:
+def add_iris(textures: Path, ball: Any, tip: float, iris: float, tint: tuple[float, ...]) -> None:
     """A flat disc behind the cornea with the iris photo stretched to the pupil, as eye.gdshader does it."""
     around, rings = 96, (0.0, 0.18, 0.35, 0.374, 0.5, 0.65, 0.8, 0.9, 1.0, 1.08)
     points, uvs, radii = [], [], []
@@ -200,7 +200,7 @@ def add_iris(textures: Path, ball: Any, tip: float, iris: float) -> None:
     radius = n.add("ShaderNodeAttribute", attribute_name="off_axis").outputs["Fac"]
     shade = n.math("MULTIPLY", n.ramp(radius, PUPIL - 0.03, PUPIL + 0.035, 0, 1), n.ramp(radius, 0.8, 1, 1, 0.28))
     photo = n.image(textures / "iris.png", n.add("ShaderNodeUVMap").outputs[0], colour=True, extension="EXTEND")
-    tinted = n.add("ShaderNodeVectorMath", {0: photo, 1: linear(IRIS_TINT)}, operation="MULTIPLY").outputs[0]
+    tinted = n.add("ShaderNodeVectorMath", {0: photo, 1: linear(tint)}, operation="MULTIPLY").outputs[0]
     dark = n.add("ShaderNodeVectorMath", {0: tinted, "Scale": shade}, operation="SCALE").outputs[0]
     mesh.materials.append(n.done(n.add("ShaderNodeBsdfDiffuse", {0: dark}).outputs[0]))
     disc = bpy.data.objects.new("iris", mesh)
@@ -296,12 +296,13 @@ def main(argv: list[str]) -> None:
     parser.add_argument("--size", type=int, default=1000)
     parser.add_argument("--samples", type=int, default=64)
     parser.add_argument("--linear", action="store_true", help="no AgX, for measuring against a linear Godot frame")
+    parser.add_argument("--head", type=Path, help="folder of another head than the slice's")
     parser.add_argument("--face", default="", help="expressions, as jawOpen=0.5,mouthSmile_L=1")
     options = parser.parse_args(argv)
     face = {name: float(value) for name, value in (part.split("=") for part in options.face.split(",") if part)}
     slice_folder = options.game / "slices" / "portrait"
     textures = options.game / "addons" / "aaa_character" / "textures"
-    head = slice_folder / "head"
+    head = options.head or slice_folder / "head"
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -325,7 +326,7 @@ def main(argv: list[str]) -> None:
         ball = bpy.data.objects[name]
         ball.data.materials.clear()
         ball.data.materials.append(eyeball(textures, eye["tip"], eye["iris"]))
-        add_iris(textures, ball, eye["tip"], eye["iris"])
+        add_iris(textures, ball, eye["tip"], eye["iris"], tuple(measures["iris_tint"]))
     for name, width in WIDTHS.items():
         add_hair(head / f"{name}.hair", width, rig)
     add_sky(slice_folder / "studio.hdr")

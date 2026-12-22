@@ -29,8 +29,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import expressions
 import fit_scan
 import folds
+import godot_import
 import groom
 import ict_face
+import person
 import scan_maps
 import skin_maps
 
@@ -354,12 +356,13 @@ def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("kit", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--seed", type=int, default=5)
+    parser.add_argument("--person", type=Path, help="a JSON file of person.Person's settings")
     parser.add_argument("--size", type=int, default=4096, help="pixels across the face maps; the body's are half")
     parser.add_argument("--scan", type=Path)
     parser.add_argument("--photo", type=Path)
     parser.add_argument("--fit", type=Path)
     options = parser.parse_args(argv)
+    who = person.load(options.person) if options.person else person.Person()
     out = options.out
     out.mkdir(parents=True, exist_ok=True)
 
@@ -376,11 +379,11 @@ def main(argv: list[str]) -> None:
         garment = scan_maps.garment(scan, source, fit, COLLAR)
         tuck(head, garment[0])
     else:
-        head = ict_face.load(options.kit, options.seed)
+        head = ict_face.load(options.kit, who.seed, who.spread)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     shapes = expressions.load(options.kit, head)
-    rig = expressions.Rig(head, shapes, options.seed)
+    rig = expressions.Rig(head, shapes, who.seed)
     parts: list[tuple[str, list[tuple[int, int]], list[str], int]] = [
         ("Skin", [ict_face.FACE, ict_face.HEAD_AND_NECK], ["skin_face", "skin_body"], 1),
         ("Mouth", [ict_face.MOUTH, ict_face.SOCKETS], ["gums", "gums"], 1),
@@ -409,9 +412,9 @@ def main(argv: list[str]) -> None:
         if source is not None:
             photo, light = scan_photo(atlas, source, regions, light)
             photo.trust *= 1.0 - tucked_away(atlas, head, shapes)
-        maps = skin_maps.paint(atlas, regions, options.seed, photo=photo)
+        maps = skin_maps.paint(atlas, regions, who, photo=photo)
         if name == "face":
-            maps["folds"] = folds.paint(atlas, regions, options.seed)
+            maps["folds"] = folds.paint(atlas, regions, who.seed)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo.hair if photo else None))
         if source is not None and name == "body":
             maps["albedo"] = dim_under(maps["albedo"], atlas, garment[0])
@@ -423,7 +426,7 @@ def main(argv: list[str]) -> None:
             else:
                 Image.fromarray(image).save(out / f"{name}_{kind}.png")
 
-    strands = groom.grow(skins[0], skins[1], head, options.seed)
+    strands = groom.grow(skins[0], skins[1], head, who)
     for name, hair in strands.items():
         parts = (ict_face.LASHES,) if name == "lashes" else (ict_face.FACE, ict_face.HEAD_AND_NECK)
         groom.write(out / f"{name}.hair", hair, rig.nearest(hair.points[:, 0], parts))
@@ -442,8 +445,9 @@ def main(argv: list[str]) -> None:
     rims = (head.landmarks[42:48], head.landmarks[36:42])
     teeth = np.unique([i for polygon in head.faces[slice(*ict_face.TEETH)] for i in polygon])
     sidecar = {
-        "source": options.scan.name if options.scan else f"seed {options.seed}",
+        "source": options.scan.name if options.scan else f"seed {who.seed}",
         "expressions": rig.names,
+        "iris_tint": list(who.iris),
         "teeth_front": round(float(head.vertices[teeth, 2].max()) * 0.01, 6),
         "landmarks": (head.landmarks * 0.01).round(6).tolist(),
         "eyes": [
@@ -461,6 +465,7 @@ def main(argv: list[str]) -> None:
         o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"
     }
     counts = {name: len(hair.points) for name, hair in strands.items()}
+    godot_import.write(out)
     print("HEAD", json.dumps({"triangles": triangles, "strands": counts, "eyes": sidecar["eyes"]}))
 
 
