@@ -9,6 +9,8 @@ const GROUND := "res://assets/polyhaven/forest_leaves_02/"
 ## Below the deck, so the drained basin (which ends inside the walls) never meets it.
 const GROUND_Y := -0.25
 const WALL_Z := 6.4
+## Where cameras can be: the hall, its basin and the entrance corridor, inside the walls.
+const VIEWERS := AABB(Vector3(-17.0, -2.0, -WALL_Z), Vector3(30.0, 9.5, 2.0 * WALL_Z))
 ## [name, models, centre (x, z), region, count, spacing, scale range, seed, far_radii]. The last keeps every plant a mesh
 ## on HIGH from anywhere in the hall; bushes are small, so theirs is more of their own sizes.
 const STANDS := [
@@ -35,6 +37,7 @@ static func build(root: Node3D) -> Node3D:
 			far_models.append(load(FAR_MODELS % model))
 		stand.models = models
 		stand.far_models = far_models
+		stand.viewers = VIEWERS
 		stand.position = Vector3(entry[2].x, GROUND_Y, entry[2].y)
 		stand.region = entry[3]
 		stand.count = entry[4]

@@ -486,8 +486,8 @@ func _leaf_material() -> ShaderMaterial:
 
 
 ## A living leaf 1 m long: its stalk at the origin, tip toward +Y, upper face toward +Z, folded along the midrib and
-## drooping at the tip. 0 to 2 are shapes of a healthy blade, 3 a withered one. UV fills one atlas cell, UV2.x runs from
-## stalk to tip (what the wind bends).
+## drooping at the tip. 0 to 2 are shapes of a healthy blade, 3 a withered one. UV fills one atlas cell, its Y
+## from tip to stalk (what the wind bends).
 static func leaf_mesh(variant: int) -> ArrayMesh:
 	const ACROSS := 4
 	const ALONG := 4
@@ -507,7 +507,6 @@ static func leaf_mesh(variant: int) -> ArrayMesh:
 			var wave: float = shape[2] * sin(t * 9.0 + signf(s) * 1.3) * absf(s) * 2.0
 			var at := middle + Vector3(s * cos(angle), 0.0, 0.0) + up * (absf(s) * sin(angle) + wave)
 			tool.set_uv(Vector2(float(i) / ACROSS, 1.0 - t))
-			tool.set_uv2(Vector2(t, 0.0))
 			tool.add_vertex(at)
 	for j in ALONG:
 		for i in ACROSS:
@@ -516,4 +515,5 @@ static func leaf_mesh(variant: int) -> ArrayMesh:
 				tool.add_index(a + k)
 	tool.generate_normals()
 	tool.generate_tangents()
-	return tool.commit()
+	# The vertex format of an imported plant, so all leaves share their compiled pipelines.
+	return tool.commit(null, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)

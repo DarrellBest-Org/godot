@@ -31,6 +31,13 @@ const TRIES_PER_TREE := 40
 	set(value):
 		far_radii = value
 		quality_changed()
+## Where cameras can be, in world space, for a stand seen from a closed place (a hall's windows). An impostor that the
+## preset's swap distance puts out of sight from everywhere in it is not built, which saves its pipelines. An empty box:
+## anywhere. A camera outside the box keeps seeing the mesh.
+@export var viewers := AABB():
+	set(value):
+		viewers = value
+		_queue()
 @export var stand_seed := 1:
 	set(value):
 		stand_seed = value
@@ -91,12 +98,15 @@ const TRIES_PER_TREE := 40
 const TINT_STEPS := 4
 ## The handover is a dissolve over this share of the distance, either side (lod_dissolve.gdshaderinc).
 const FAR_MARGIN := 0.1
+## Metres: past any camera's far plane.
+const NEVER := 1.0e6
 ## The leaf shader's own.
 const LEAF_ROUGHNESS := 0.62
 const LEAF_SPECULAR := 0.25
 ## Lone leaves blend away between an impostor's four pictures; cutting it here, not at half, keeps the crown's cover.
 const FAR_CUT := 0.3
 
+var _entries: Array[Array] = []
 var _trees: Array[Node3D] = []
 var _far: Array[MeshInstance3D] = []
 var _gates: Array[MeshInstance3D] = []  # hides tree i's mesh past its swap distance
@@ -117,10 +127,9 @@ func _notification(what: int) -> void:
 
 ## How far from the camera tree `index` of placements() becomes its impostor, metres; INF without one.
 func swap_distance(index: int) -> float:
-	if index >= _far.size() or _far[index] == null:
+	if index >= _gates.size() or _gates[index] == null:
 		return INF
-	var radius: float = _far[index].get_meta(&"radius")
-	return radius * _far[index].basis.get_scale().x * far_radii * float(AaaQuality.value("foliage_distance"))
+	return _gates[index].get_meta(&"radius") * far_radii * float(AaaQuality.value("foliage_distance"))
 
 
 ## The point swap_distance() is measured to, in world space: the middle of the tree, not its foot.
@@ -130,16 +139,35 @@ func swap_point(index: int) -> Vector3:
 
 ## AaaQuality calls this when a preset is applied.
 func quality_changed() -> void:
-	for i in _far.size():
-		if _far[i] != null:
-			var distance := swap_distance(i)
-			var radius := distance / (far_radii * float(AaaQuality.value("foliage_distance")))
-			var center := swap_point(i)
-			# Godot measures to the nearest point of a node's box, up to a radius short of its middle.
-			_far[i].visibility_range_begin = maxf(distance * (1.0 - FAR_MARGIN) - radius, 0.01)
-			_gates[i].visibility_range_begin = distance * (1.0 + FAR_MARGIN)
-			for part: GeometryInstance3D in _parts(_trees[i]) + [_far[i]]:
-				part.set_instance_shader_parameter(&"dissolve", Vector4(center.x, center.y, center.z, distance))
+	for i in _gates.size():
+		if _gates[i] == null:
+			continue
+		var distance := swap_distance(i)
+		var center := swap_point(i)
+		var wanted := _seen_from_afar(center, distance * (1.0 - FAR_MARGIN))
+		if wanted and _far[i] == null:
+			_far[i] = _add_far(_entries[i])
+		elif not wanted and _far[i] != null:
+			_far[i].queue_free()
+			_far[i] = null
+		# Godot measures to the nearest point of a node's box, up to a radius short of its middle.
+		if wanted:
+			_far[i].visibility_range_begin = maxf(distance * (1.0 - FAR_MARGIN) - _gates[i].get_meta(&"radius"), 0.01)
+		_gates[i].visibility_range_begin = distance * (1.0 + FAR_MARGIN) if wanted else NEVER
+		# A swap distance of 0 tells the shaders there is nothing to hand over to.
+		var dissolve := Vector4(center.x, center.y, center.z, distance if wanted else 0.0)
+		for part: GeometryInstance3D in _parts(_trees[i]) + ([_far[i]] if wanted else []):
+			part.set_instance_shader_parameter(&"dissolve", dissolve)
+
+
+## Whether some camera position is farther than `distance` from `point`.
+func _seen_from_afar(point: Vector3, distance: float) -> bool:
+	if not viewers.has_volume():
+		return true
+	for corner in 8:
+		if viewers.get_endpoint(corner).distance_to(point) > distance:
+			return true
+	return false
 
 
 ## Local transform and model index of every tree: [[Transform3D, int, tint step], ...]. Same settings, same list.
@@ -200,27 +228,28 @@ func _build() -> void:
 	_gates.clear()
 	_far.clear()
 	_materials.clear()
-	for entry in placements():
+	_entries = placements()
+	for entry in _entries:
 		var tree := models[entry[1]].instantiate() as Node3D
 		add_child(tree, false, Node.INTERNAL_MODE_FRONT)
 		tree.transform = entry[0]
 		_trees.append(tree)
-		var far := _add_far(entry)
-		_far.append(far)
-		_gates.append(_add_gate(far) if far != null else null)
+		var gate := _add_gate(entry)
+		_gates.append(gate)
+		_far.append(null)  # quality_changed() builds those that can be seen
 		for part: MeshInstance3D in _parts(tree):
 			part.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 			part.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-			if far != null:
-				part.visibility_parent = part.get_path_to(_gates[-1])
+			if gate != null:
+				part.visibility_parent = part.get_path_to(gate)
 			for surface in part.mesh.get_surface_count():
 				var material := part.mesh.surface_get_material(surface)
 				if material is not BaseMaterial3D:
 					continue
 				if leaf_material in material.resource_name:
 					part.set_surface_override_material(surface, _leaves(material, entry[2]))
-				elif far != null:
+				elif gate != null:
 					part.set_surface_override_material(surface, _bark(material))
 	quality_changed()
 
@@ -232,22 +261,32 @@ func _parts(tree: Node3D) -> Array[Node]:
 	return parts
 
 
-## A node that draws nothing, in the middle of an impostor: the mesh's parts have it as their visibility parent, so
-## they all go at one distance, measured to one point, whatever their own boxes are.
-func _add_gate(far: MeshInstance3D) -> MeshInstance3D:
+## The impostor scene of an entry of placements(), or null.
+func _far_model(entry: Array) -> PackedScene:
+	return far_models[entry[1]] if entry[1] < far_models.size() else null
+
+
+## A node that draws nothing, in the middle of a tree that has an impostor (else null): the mesh's parts have it as their
+## visibility parent, so they all go at one distance, measured to one point, whatever their own boxes are.
+func _add_gate(entry: Array) -> MeshInstance3D:
+	if _far_model(entry) == null:
+		return null
+	var far := _far_model(entry).instantiate() as MeshInstance3D
+	var source := far.mesh.surface_get_material(0) as ShaderMaterial
+	far.free()
+	var placed: Transform3D = entry[0]
 	var gate := MeshInstance3D.new()
 	gate.mesh = ArrayMesh.new()
 	gate.custom_aabb = AABB(Vector3.ONE * -0.005, Vector3.ONE * 0.01)
 	add_child(gate, false, Node.INTERNAL_MODE_FRONT)
-	gate.position = far.transform * (far.get_meta(&"center") as Vector3)
+	gate.position = placed * (source.get_shader_parameter(&"center") as Vector3)
+	gate.set_meta(&"radius", float(source.get_shader_parameter(&"radius")) * placed.basis.get_scale().x)
 	return gate
 
 
-## The impostor of one placed tree, or null. It is lit, tinted and shadowed like the leaves of the mesh it replaces.
+## The impostor of one placed tree. It is lit, tinted and shadowed like the leaves of the mesh it replaces.
 func _add_far(entry: Array) -> MeshInstance3D:
-	if entry[1] >= far_models.size() or far_models[entry[1]] == null:
-		return null
-	var far := far_models[entry[1]].instantiate() as MeshInstance3D
+	var far := _far_model(entry).instantiate() as MeshInstance3D
 	var source := far.mesh.surface_get_material(0) as ShaderMaterial
 	var key := "far_%d_%d" % [entry[1], entry[2]]
 	if not _materials.has(key):
@@ -260,8 +299,6 @@ func _add_far(entry: Array) -> MeshInstance3D:
 		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
 		material.set_shader_parameter(&"self_shadow", 1.0 if cast_shadows else 0.0)
 		_materials[key] = material
-	far.set_meta(&"center", source.get_shader_parameter(&"center"))
-	far.set_meta(&"radius", source.get_shader_parameter(&"radius"))
 	far.material_override = _materials[key]
 	far.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	far.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows
