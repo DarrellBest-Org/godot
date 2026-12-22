@@ -133,7 +133,7 @@ is part of the first feature that needs it.
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 60 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
-| R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
+| R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](R13-water.md) | 24 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
 | R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
@@ -179,7 +179,7 @@ is part of the first feature that needs it.
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 66 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 50 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 34 | Engine C++ and add-ons; RigLogic is MIT |
+| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 37 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 26 | Add-on first, engine if needed |
