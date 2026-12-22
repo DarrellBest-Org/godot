@@ -12,7 +12,8 @@ extends SceneTree
 ## material per surface that keeps the surface's alpha cut-out (leaves) and writes the normal in the model's space.
 ## A surface with a ShaderMaterial (wind foliage and the like) has no BaseMaterial3D fields to read: the baker takes
 ## its textures, colour and cut-out from the shader's parameters by their usual names (SHADER_ALBEDO_TEXTURES and
-## friends below) and draws its albedo through the same override. A parameter that is not there is skipped.
+## friends below), or the shader's own defaults for them, and draws its albedo through the same override. A parameter
+## that is not there is skipped, and the cut-out only applies to a shader that cuts (_cuts_out).
 
 const NORMAL_SHADER := """
 shader_type spatial;
@@ -28,9 +29,13 @@ uniform vec3 uv_offset = vec3(0.0);
 uniform float alpha_scissor = 0.5;
 // 0: the normal in the model's space. 1: depth, how far toward the camera from the bounding sphere's centre.
 // 2: the colour itself (the albedo pass, used for ShaderMaterial surfaces the renderer's plain draw cannot read).
+// 3: roughness.
 uniform int mode = 0;
 uniform vec3 center = vec3(0.0);
 uniform float radius = 1.0;
+uniform float roughness = 0.9;  // the impostor shader's own, for a ShaderMaterial, whose roughness is not read
+uniform sampler2D roughness_texture : filter_linear_mipmap;
+uniform vec4 roughness_channel = vec4(0.0);  // all 0: no texture
 void fragment() {
 	vec2 uv = UV * uv_scale.xy + uv_offset.xy;
 	vec4 colour = albedo_color;
@@ -56,6 +61,9 @@ void fragment() {
 	} else if (mode == 1) {
 		vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		encoded = vec3(clamp(dot(world - center, INV_VIEW_MATRIX[2].xyz) / radius * 0.5 + 0.5, 0.0, 1.0));
+	} else if (mode == 3) {
+		float mapped = roughness_channel == vec4(0.0) ? 1.0 : dot(texture(roughness_texture, uv), roughness_channel);
+		encoded = vec3(clamp(roughness * mapped, 0.0, 1.0));
 	}
 	if (mode == 2) {
 		ALBEDO = colour.rgb;
@@ -143,6 +151,10 @@ func _run() -> void:
 	for material in overrides:
 		material.set_shader_parameter("mode", 1)
 	var depth := await _atlas(viewport, camera, center, radius, frames, frame_size)
+	# One roughness for the whole impostor: the mean over what four level views (a 2 x 2 atlas) show.
+	for material in overrides:
+		material.set_shader_parameter("mode", 3)
+	var roughness := _covered_mean(await _atlas(viewport, camera, center, radius, 2, frame_size))
 
 	var prefix := args[1]
 	var pairs := [[albedo, prefix + "_albedo.png"], [normal, prefix + "_normal.png"], [depth, prefix + "_depth.png"]]
@@ -160,6 +172,7 @@ func _run() -> void:
 		"frame_size": frame_size,
 		"center": [center.x, center.y, center.z],
 		"radius": radius,
+		"roughness": roughness,
 		"aabb": [bounds.position.x, bounds.position.y, bounds.position.z, bounds.size.x, bounds.size.y, bounds.size.z],
 		"meshes": meshes.size(),
 		"shader_surfaces": shader_surfaces,
@@ -206,6 +219,19 @@ func _atlas(viewport: SubViewport, camera: Camera3D, center: Vector3, radius: fl
 	return atlas
 
 
+## The mean red of a picture's covered pixels.
+func _covered_mean(picture: Image) -> float:
+	var total := 0.0
+	var covered := 0
+	for y in picture.get_height():
+		for x in picture.get_width():
+			var pixel := picture.get_pixel(x, y)
+			if pixel.a > 0.5:
+				total += pixel.r
+				covered += 1
+	return total / covered if covered > 0 else 0.9
+
+
 ## Every surface of every mesh with the material it has now: [instance, surface, source material].
 func _surfaces(meshes: Array[Node]) -> Array:
 	var found: Array = []
@@ -217,7 +243,7 @@ func _surfaces(meshes: Array[Node]) -> Array:
 	return found
 
 
-## One override material per surface, drawn with `mode` (0 normal, 1 depth, 2 colour), keeping the surface's alpha
+## One override material per surface, drawn with `mode` (0 normal, 1 depth, 2 colour, 3 roughness), keeping the surface's alpha
 ## cut-out. A BaseMaterial3D is read field by field; a ShaderMaterial by the parameter names listed at the top.
 func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[ShaderMaterial]:
 	var shader := Shader.new()
@@ -243,6 +269,7 @@ func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[
 			material.set_shader_parameter("use_normal_map", mapped)
 			material.set_shader_parameter("normal_texture", base.normal_texture)
 			material.set_shader_parameter("normal_depth", base.normal_scale)
+			_read_roughness(base, material)
 			var cut := base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
 			material.set_shader_parameter("alpha_scissor", base.alpha_scissor_threshold if cut else 0.0)
 		elif source is ShaderMaterial:
@@ -250,6 +277,22 @@ func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[
 		else:
 			material.set_shader_parameter("alpha_scissor", 0.0)
 	return made
+
+
+func _read_roughness(base: BaseMaterial3D, material: ShaderMaterial) -> void:
+	var channels := {
+		BaseMaterial3D.TEXTURE_CHANNEL_RED: Vector4(1, 0, 0, 0),
+		BaseMaterial3D.TEXTURE_CHANNEL_GREEN: Vector4(0, 1, 0, 0),
+		BaseMaterial3D.TEXTURE_CHANNEL_BLUE: Vector4(0, 0, 1, 0),
+		BaseMaterial3D.TEXTURE_CHANNEL_ALPHA: Vector4(0, 0, 0, 1),
+		BaseMaterial3D.TEXTURE_CHANNEL_GRAYSCALE: Vector4(1, 1, 1, 0) / 3.0,
+	}
+	var packed := base is ORMMaterial3D  # occlusion, roughness, metallic in one texture; no roughness factor
+	var texture: Texture2D = base.orm_texture if packed else base.roughness_texture
+	material.set_shader_parameter("roughness", 1.0 if packed and texture != null else base.roughness)
+	if texture != null:
+		material.set_shader_parameter("roughness_texture", texture)
+		material.set_shader_parameter("roughness_channel", channels[BaseMaterial3D.TEXTURE_CHANNEL_GREEN if packed else base.roughness_texture_channel])
 
 
 ## Fills an override from the usual parameter names of a ShaderMaterial (a missing one is skipped, not an error).
@@ -263,25 +306,66 @@ func _read_shader_material(source: ShaderMaterial, material: ShaderMaterial) -> 
 	material.set_shader_parameter("albedo_texture", albedo_texture)
 	material.set_shader_parameter("use_normal_map", normal_texture != null)
 	material.set_shader_parameter("normal_texture", normal_texture)
-	# Leaf cards are cut out: with a texture and no cut-off of its own, cut at the usual half.
-	material.set_shader_parameter("alpha_scissor", float(cutoff) if cutoff != null else (0.5 if albedo_texture != null else 0.0))
+	# Only a shader that cuts its surface out is cut here: alpha in an opaque shader's texture is packed data (a
+	# roughness or height map), not coverage. With no cut-off parameter of its own, cut at the usual half.
+	var cut := 0.0
+	if _cuts_out(source.shader):
+		cut = float(cutoff) if cutoff != null else (0.5 if albedo_texture != null else 0.0)
+	material.set_shader_parameter("alpha_scissor", cut)
 	if albedo_texture == null:
 		push_warning("%s: no albedo texture among %s: it bakes as one colour" % [source.resource_path, SHADER_ALBEDO_TEXTURES])
 
 
-## The first of `names` that is set on the material and is a "texture", a "colour" or a "number"; else null.
+## The first of `names` that is a "texture", a "colour" or a "number"; else null. What the material sets wins over the
+## shader's own defaults, which get_shader_parameter leaves out (it returns null for them).
 func _first_param(source: ShaderMaterial, names: Array, kind: String) -> Variant:
-	for name: String in names:
-		var value: Variant = source.get_shader_parameter(name)
-		if value == null:
-			continue
-		if kind == "texture" and value is Texture2D:
-			return value
-		if kind == "colour" and value is Color:
-			return value
-		if kind == "number" and (value is float or value is int):
-			return value
+	for defaults: bool in [false, true]:
+		for name: String in names:
+			var value: Variant = _default_param(source.shader, name, kind) if defaults else source.get_shader_parameter(name)
+			if kind == "texture" and value is Texture2D:
+				return value
+			if kind == "colour" and value is Color:
+				return value
+			if kind == "number" and (value is float or value is int):
+				return value
 	return null
+
+
+func _default_param(shader: Shader, name: String, kind: String) -> Variant:
+	if shader == null:
+		return null
+	if kind == "texture":  # a sampler's default is kept by the Shader resource, not in the shader's code
+		return shader.get_default_texture_parameter(name)
+	return RenderingServer.shader_get_parameter_default(shader.get_rid(), name)
+
+
+## Whether a shader makes parts of its surface clear: it writes ALPHA or ALPHA_SCISSOR_THRESHOLD, or discards. Read
+## from its code with the includes followed and the comments left out; code under an #if counts either way.
+func _cuts_out(shader: Shader) -> bool:
+	if shader == null:
+		return false
+	var cut := RegEx.create_from_string("\\b(ALPHA|ALPHA_SCISSOR_THRESHOLD)\\s*[-+*/]?=(?!=)|\\bdiscard\\b")
+	return cut.search(_shader_code(shader.code, shader.resource_path, [])) != null
+
+
+func _shader_code(code: String, path: String, seen: Array) -> String:
+	var plain := RegEx.create_from_string("(?s)/\\*.*?\\*/|//[^\\n]*").sub(_hide_paths(code), "", true)
+	for found in RegEx.create_from_string("#include\\s+\"([^\"]+)\"").search_all(plain):
+		var file := found.get_string(1).replace("\u0001", "//")
+		if file.is_relative_path():
+			file = path.get_base_dir().path_join(file)
+		if file in seen or not ResourceLoader.exists(file):
+			continue
+		seen.append(file)
+		var include := load(file) as ShaderInclude
+		if include != null:
+			plain += "\n" + _shader_code(include.code, file, seen)
+	return plain
+
+
+## "res://" inside an #include would read as a comment: its slashes are swapped out while comments are removed.
+func _hide_paths(code: String) -> String:
+	return RegEx.create_from_string("(#include\\s+\"\\w+:)//").sub(code, "$1\u0001", true)
 
 
 ## Draws each surface with its override at `mode`; with `only_shader` only the ShaderMaterial surfaces (the plain

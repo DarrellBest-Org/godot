@@ -2,10 +2,11 @@
 
 Input is what the platform's ``gdscripts/scene_export.gd`` writes: ``scene.glb`` (geometry) and ``scene.json`` (views,
 sun, sky, see-through materials). Every surface becomes the same grey clay as the game's clay override, the
-see-through materials (glass, water) become clear,
+see-through materials (glass, water) become clear (stained glass too, unless ``keep-glass`` is given: then it tints
+the light by its image, as flat glass, which does not spread the light the way the game's can),
 the sun and the sky HDRI match the game's, and Cycles renders the view with AgX, as Godot tonemaps.
 
-    python reference_render.py -- <scene dir> <view name> <out.png> [width height samples]
+    python reference_render.py -- <scene dir> <view name> <out.png> [width height samples] [keep-glass]
 
 Run it with Blender (``blender -b -P``) or with the ``bpy`` module's Python. Prints one JSON line,
 ``REFERENCE {...}``.
@@ -23,9 +24,10 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 CLAY_ALBEDO = 0.5
+LEAD_ALPHA = (0.96, 0.99)  # stained glass from this opacity up is lead
 
 
 def main(argv: list[str]) -> None:
@@ -41,6 +43,9 @@ def main(argv: list[str]) -> None:
         _strip_unsupported(scene_dir / "scene.glb", glb)
         bpy.ops.import_scene.gltf(filepath=str(glb))
     _clay(set(info.get("see_through", [])))
+    if "keep-glass" in args:
+        for glass in info.get("stained_glass", []):
+            _stained_glass(glass)
     warnings = []
     if info.get("sun"):
         _sun(info["sun"])
@@ -117,10 +122,82 @@ def _clay(see_through: set[str]) -> None:
             continue
         if not obj.material_slots:
             obj.data.materials.append(clay)
+        obj["aaa_materials"] = [slot.material.name if slot.material else "" for slot in obj.material_slots]
         for slot in obj.material_slots:
-            # Blender suffixes repeated names (glass.001).
-            name = slot.material.name.split(".")[0] if slot.material else ""
-            slot.material = clear if name in see_through else clay
+            slot.material = clear if slot.material and _is_one_of(slot.material.name, see_through) else clay
+
+
+def _is_one_of(name: str, names: set[str]) -> bool:
+    """Whether an imported material is one of the game's: Blender suffixes repeated names (glass.001) and Godot's
+    glTF export numbers different materials of one name (glass2)."""
+    name = name.split(".")[0]
+    return name in names or name.rstrip("0123456789") in names
+
+
+def _stained_glass(glass: dict) -> None:
+    """Gives each window's panes a transparent material tinted by its image, mapped over the window's rectangle.
+    A pane is a thin box, so only the side the light enters by is tinted."""
+    middles, materials = [], []
+    for index, panel in enumerate(glass["panels"]):
+        low, right, _, top = (np.array(_to_blender(corner)) for corner in panel["corners"])
+        middles.append((right + top) / 2)
+        materials.append(_pane(f"stained_{index}", panel["image"], low, right - low, top - low, glass["transmission"]))
+    for obj in bpy.data.objects:
+        names = obj.get("aaa_materials", [])
+        if not any(_is_one_of(name, {glass["material"]}) for name in names):
+            continue
+        centre = np.mean([obj.matrix_world @ Vector(corner) for corner in obj.bound_box], axis=0)
+        nearest = int(np.argmin([np.linalg.norm(centre - middle) for middle in middles]))
+        for slot, name in zip(obj.material_slots, names, strict=False):
+            if _is_one_of(name, {glass["material"]}):
+                slot.material = materials[nearest]
+
+
+def _pane(
+    name: str, image: str, low: np.ndarray, across: np.ndarray, up: np.ndarray, transmission: float
+) -> bpy.types.Material:
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    nodes.remove(nodes["Principled BSDF"])
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.image = bpy.data.images.load(image, check_existing=True)
+    texture.image.alpha_mode = "CHANNEL_PACKED"
+    position = nodes.new("ShaderNodeNewGeometry")
+    combine = nodes.new("ShaderNodeCombineXYZ")
+    for socket, axis in (("X", across), ("Y", up)):
+        scale = axis / float(np.dot(axis, axis))
+        dot = nodes.new("ShaderNodeVectorMath")
+        dot.operation = "DOT_PRODUCT"
+        dot.inputs[1].default_value = scale
+        offset = nodes.new("ShaderNodeMath")
+        offset.inputs[1].default_value = -float(np.dot(low, scale))
+        links.new(position.outputs["Position"], dot.inputs[0])
+        links.new(dot.outputs["Value"], offset.inputs[0])
+        links.new(offset.outputs[0], combine.inputs[socket])
+    links.new(combine.outputs[0], texture.inputs["Vector"])
+    lead = nodes.new("ShaderNodeMapRange")  # the image's alpha: 1 is lead, as in stained_glass.gd's photograph
+    lead.interpolation_type = "SMOOTHSTEP"
+    for socket, value in (("From Min", LEAD_ALPHA[0]), ("From Max", LEAD_ALPHA[1]), ("To Min", 1.0), ("To Max", 0.0)):
+        lead.inputs[socket].default_value = value
+    links.new(texture.outputs["Alpha"], lead.inputs["Value"])
+    clear = nodes.new("ShaderNodeVectorMath")
+    clear.operation = "SCALE"
+    links.new(texture.outputs["Color"], clear.inputs[0])
+    links.new(lead.outputs["Result"], clear.inputs["Scale"])
+    dim = nodes.new("ShaderNodeVectorMath")
+    dim.operation = "SCALE"
+    dim.inputs["Scale"].default_value = transmission
+    links.new(clear.outputs[0], dim.inputs[0])
+    front = nodes.new("ShaderNodeMix")
+    front.data_type = "RGBA"
+    front.inputs[7].default_value = (1.0, 1.0, 1.0, 1.0)
+    links.new(position.outputs["Backfacing"], front.inputs[0])
+    links.new(dim.outputs[0], front.inputs[6])
+    transparent = nodes.new("ShaderNodeBsdfTransparent")
+    links.new(front.outputs[2], transparent.inputs["Color"])
+    links.new(transparent.outputs[0], nodes["Material Output"].inputs["Surface"])
+    return material
 
 
 def _to_blender(v: list[float]) -> tuple[float, float, float]:
@@ -128,12 +205,17 @@ def _to_blender(v: list[float]) -> tuple[float, float, float]:
     return (v[0], -v[2], v[1])
 
 
+def _srgb_to_linear(value: float) -> float:
+    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+
 def _sun(sun: dict) -> None:
     light = bpy.data.lights.new("Sun", type="SUN")
     # Godot multiplies a directional light's energy by pi outside physical light units (light_storage.cpp),
     # so energy E gives an irradiance of pi * E. Blender's sun strength is irradiance in W/m^2.
     light.energy = sun["energy"] * math.pi
-    light.color = sun["color"]
+    # Godot's light colours are sRGB; Blender's are linear.
+    light.color = [_srgb_to_linear(channel) for channel in sun["color"]]
     light.angle = math.radians(sun["angular_distance"])
     obj = bpy.data.objects.new("Sun", light)
     bpy.context.scene.collection.objects.link(obj)

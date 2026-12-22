@@ -1,5 +1,5 @@
 // Rubble fragments from AaaRubbleField: one material for every kind of piece. Per instance (MultiMesh custom
-// data): x = kind (0 concrete, 1 plaster, 2 tile, 3 brick), y = a random in 0..1, z = how deep the piece lies
+// data): x = kind (0 concrete, 1 plaster, 2 tile, 3 brick, 4 a slab of tiled screed), y = a random in 0..1, z = how deep the piece lies
 // under the heap's surface (m), w = how high its middle lies above the ground there (m). Per instance colour: the finish (paint, glaze, clay, concrete grey). Per face
 // (UV.x): 0 broken, 1 finished front, 2 back, 3 finished side. Self-contained: no textures needed; an optional
 // scan normal map adds grain.
@@ -85,6 +85,20 @@ void fragment() {
 		albedo = mix(broken ? clay : skin, vec3(0.62, 0.6, 0.56) * (0.8 + 0.4 * fine), mortar);
 		rough = 0.9;
 		height = (fine - 0.5) * 0.0012 - pits * 0.001 + mortar * 0.0015;
+	} else if (k == 4) {  // screed from a tiled floor or wall: tiles on the front, some lost, aggregate at the breaks
+		vec2 on_front = vec2(local_pos.x * length(MODEL_MATRIX[0].xyz), local_pos.z * length(MODEL_MATRIX[2].xyz));
+		vec2 cell = on_front / 0.1 + piece_random * 5.0;
+		vec2 in_tile = abs(fract(cell) - 0.5);
+		float gap = smoothstep(0.455, 0.48, max(in_tile.x, in_tile.y));
+		float lost = step(0.68, h21(floor(cell) + floor(piece_random * 50.0)));
+		vec3 mortar = vec3(0.4, 0.38, 0.34) * (0.7 + 0.5 * fine);
+		vec3 glaze = finish * (0.75 + 0.35 * h21(floor(cell) + 3.0));
+		float bare = max(gap, lost);
+		float stones = smoothstep(0.6, 0.66, n3(p * 60.0));
+		vec3 core = mix(vec3(0.33, 0.31, 0.28) * (0.75 + 0.4 * fine), mix(vec3(0.24), vec3(0.45, 0.42, 0.37), n3(p * 23.0)), stones);
+		albedo = front ? mix(glaze, mortar, bare) : core;
+		rough = front ? mix(0.18 + 0.15 * fine, 0.95, bare) : 0.93;
+		height = front ? -bare * 0.002 + bare * (fine - 0.5) * 0.002 : (fine - 0.5) * 0.002 - pits * 0.0012 + stones * 0.0015;
 	} else {  // concrete: grey paste, aggregate showing at the breaks
 		float stones = smoothstep(0.6, 0.66, n3(p * 70.0));
 		vec3 paste = finish * (0.82 + 0.3 * broad) * (0.9 + 0.2 * fine);

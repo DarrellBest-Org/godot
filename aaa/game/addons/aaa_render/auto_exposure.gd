@@ -15,15 +15,15 @@ extends CompositorEffect
 ## - scales the HDR frame by 2^(key - metered) stops, clamped to [-max_darken, +max_brighten], easing toward it at
 ##   `speed` (per second);
 ## - snaps at once on the first frame and when the camera jumps (moves more than `snap_distance` or turns more
-##   than `snap_angle` degrees in one frame), so shots taken right after a teleport are repeatable.
+##   than `snap_angle` degrees in one frame), so shots taken right after a teleport are repeatable. A resize, an MSAA
+##   or a 3D scale change is neither: the exposure carries on through it.
 ## All of it runs on the GPU (one 256-thread meter and one apply pass); nothing is read back unless an agent asks:
 ## request_readout() reads the state once, on the next frame, and readout() returns it.
 ## `hold` freezes the exposure where it is (the meter keeps metering), so an A/B of two lightings is seen at one
-## exposure.
+## exposure. Held from its first frame, it meters that frame once and keeps the result.
 
 const METER_SHADER := "res://addons/aaa_render/shaders/exposure_meter.glsl"
 const APPLY_SHADER := "res://addons/aaa_render/shaders/exposure_apply.glsl"
-const CONTEXT := &"aaa_auto_exposure"
 const GROUP := 8
 
 ## The metered log2 luminance (scene light, before tonemap_exposure) that gets no correction. Calibrate it on a
@@ -54,9 +54,12 @@ var _meter_shader: RID
 var _apply_shader: RID
 var _meter_pipeline: RID
 var _apply_pipeline: RID
-## The shaders, filled by _create_pipelines on the render thread; the free on delete reads this same array there.
+## The shaders (from _create_pipelines) and the state textures, changed on the render thread only; the free on delete
+## reads this same array there.
 var _owned: Array[RID] = []
-## Per render target: the camera transform and time of its last frame, to find jumps and frame times.
+## Per render target: the camera transform and time of its last frame (to find jumps and frame times), its exposure
+## state texture and a weak reference to its buffers. The state is not one of the buffers' own textures: they drop
+## those on every resize, MSAA or scale change, and the exposure (held or easing) must outlive that.
 var _last: Dictionary[RID, Array] = {}
 ## Readout: asked for on the main thread, filled on the render thread, so both go through the mutex.
 var _readout_mutex := Mutex.new()
@@ -121,39 +124,34 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	var size := buffers.get_internal_size()
 	if size.x < 1 or size.y < 1:
 		return
-	var fresh := not buffers.has_texture(CONTEXT, &"state")
-	if fresh:
-		# Copy-from lets readout() fetch it.
-		var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
-		buffers.create_texture(CONTEXT, &"state", RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT, usage,
-			RenderingDevice.TEXTURE_SAMPLES_1, Vector2i(1, 1), 1, 1, true, false)
 
 	# Frame time and jumps, per render target (each viewport keeps its own exposure).
 	var target := buffers.get_render_target()
 	var camera := scene.get_cam_transform()
-	# Game time, not wall time: physics frames step with the game (fixed steps under Movie Maker, scaled by
-	# Engine.time_scale, none at time_scale 0; they keep counting while the SceneTree is paused, so a pause menu
-	# still adapts), so a recording adapts as fast as play does. The interpolation fraction (kept by the main loop
-	# whether or not physics interpolation is on) makes it smooth between ticks. Both reads run on the main thread
-	# in the default thread model; with a separate render thread a tick boundary between them can make one frame's
-	# step up to a tick short and the next a tick long, which the easing absorbs.
+	# Game time, not wall time: physics frames step with the game (fixed steps under Movie Maker; they keep counting
+	# while the SceneTree is paused, so a pause menu still adapts), so a recording adapts as fast as play does.
+	# Engine.time_scale changes what a step is worth, not how many there are, so it is applied below.
+	# The interpolation fraction (kept by the main loop whether or not physics interpolation is on) makes it smooth
+	# between ticks. Both reads run on the main thread in the default thread model; with a separate render thread a
+	# tick boundary between them can make one frame's step up to a tick short and the next a tick long, which the
+	# easing absorbs.
 	var now := (Engine.get_physics_frames() + Engine.get_physics_interpolation_fraction()) / Engine.physics_ticks_per_second
-	var snap := fresh
+	var snap := false
 	var seconds := 0.0
 	if _last.has(target):
 		var previous: Transform3D = _last[target][0]
-		seconds = clampf(now - float(_last[target][1]), 0.0, 0.5)
+		seconds = clampf((now - float(_last[target][1])) * Engine.time_scale, 0.0, 0.5)
 		var turned := rad_to_deg(previous.basis.get_rotation_quaternion().angle_to(camera.basis.get_rotation_quaternion()))
-		snap = snap or previous.origin.distance_to(camera.origin) > snap_distance or turned > snap_angle
+		snap = previous.origin.distance_to(camera.origin) > snap_distance or turned > snap_angle
 	else:
-		snap = true
-	# shortcut: entries of freed render targets stay (a few bytes each), prune them if games make many viewports.
-	_last[target] = [camera, now]
+		_forget_freed_targets()
+	# A new state is all zeros, which the meter shader takes as a first frame: it snaps, held or not.
+	var state: RID = _last[target][2] if _last.has(target) else _create_state()
+	_last[target] = [camera, now, state, weakref(buffers)]
 	var adapt := 0.0 if hold else 1.0 - exp(-speed * seconds)
 	snap = snap and not hold
 
 	# In stereo the first eye is metered and every eye gets its exposure, so both eyes match.
-	var state := buffers.get_texture_slice(CONTEXT, &"state", 0, 0, 1, 1)
 	for view in buffers.get_view_count():
 		var color := buffers.get_color_layer(view)
 		var uniforms := [_image(0, color), _image(1, state)]
@@ -168,7 +166,29 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		]), Vector2i(1, 1), Vector2i(1, 1))
 		_dispatch(_apply_pipeline, _apply_shader, uniforms, PackedFloat32Array([size.x, size.y, 0.0, 0.0]), size,
 			Vector2i(GROUP, GROUP))
-	_read_state(buffers.get_texture(CONTEXT, &"state"))
+	_read_state(state)
+
+
+## Render thread: a zeroed 1 x 1 state texture (see exposure_meter.glsl). Copy-from lets readout() fetch it.
+func _create_state() -> RID:
+	var format := RDTextureFormat.new()
+	format.format = RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
+	format.usage_bits = RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	var zeros := PackedByteArray()
+	zeros.resize(16)
+	var state := _rd.texture_create(format, RDTextureView.new(), [zeros])
+	_owned.append(state)
+	return state
+
+
+## Render thread, when a new render target shows up: drops the state of those whose viewport is gone.
+func _forget_freed_targets() -> void:
+	for target: RID in _last.keys():
+		if (_last[target][3] as WeakRef).get_ref() == null:
+			var state: RID = _last[target][2]
+			_owned.erase(state)
+			_rd.free_rid(state)
+			_last.erase(target)
 
 
 ## Asks for the exposure state; it is read on the next frame this effect renders (one GPU sync, only then).

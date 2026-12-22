@@ -1,8 +1,10 @@
 # P3 Tonemapping and grading
 
-**Rating: 60 / 100.** Goal: 100. Turning the HDR frame into a picture, and grading it.
+**Rating: 66 / 100.** Goal: 100. Turning the HDR frame into a picture, and grading it.
 
-**Rating basis:** Stock credit: AgX, ACES, Filmic and 3D LUTs are good. No in-editor grading. We have built nothing.
+**Rating basis:** Stock credit: AgX, ACES, Filmic and 3D LUTs are good. `AaaGrade` adds grading on the HDR frame (white
+balance, contrast, and exposure, tint and saturation for shadows, midtones and highlights) and edge-following local
+exposure, each control tested. No curves, Resolve round trip, grade volumes or GPU timing yet.
 
 ## What 100 looks like
 
@@ -34,8 +36,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** AgX, ACES, Filmic, 3D LUT adjustment.
-- **Ours:** Nothing.
-- **Gap to 100:** Grading controls, volumes and HDR grading.
+- **Ours:** `AaaGrade` (`addons/aaa_render/grade.gd`), used in the pool. See [COMMANDS.md](../COMMANDS.md).
+- **Gap to 100:** Curves, LUT round trip, grade volumes, HDR output side by side, PASS-MS on a real GPU.
 
 ## How it gets built
 
@@ -44,4 +46,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Curves and lift-gamma-gain compositor effect
+1. PASS-MS of `AaaGrade` on a real GPU (budget 0.2 ms)
+2. Grade volumes blended by location
+3. Curves, and a LUT round trip through Resolve measured on a colour chart

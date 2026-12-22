@@ -65,36 +65,40 @@ def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp
         assert view["colour_difference"] <= 0.06, view
 
 
-def test_the_pool_trees_are_impostors_outside_the_hall_and_the_lightmap() -> None:
-    """pool.tscn is edited by hand (a rebuild churns hundreds of lines), so check it against build_pool.gd: every
-    tree is an instance of the baked impostor, kept out of the lightmap bake (gi_mode 0), and stands north of the
-    hall (the sun is south, so no tree shadow falls inside), 25 m or more from its north wall."""
-    import math
-    import re
-
-    game = Path(__file__).resolve().parents[1] / "game"
-    builder = (game / "slices/pool/build_pool.gd").read_text(encoding="utf-8")
-    listed = re.search(r"const TREES := \[(.*?)\n\]", builder, re.S)
-    assert listed, "build_pool.gd has no TREES list"
-    wanted = [tuple(float(v) for v in row.split(",")) for row in re.findall(r"\[([-\d., ]+)\]", listed.group(1))]
-    scene = (game / "slices/pool/pool.tscn").read_text(encoding="utf-8")
-    resource = re.search(r'path="res://impostors/jacaranda_tree.tscn" id="([^"]+)"', scene)
-    assert resource, "pool.tscn does not use the jacaranda impostor"
-    nodes = re.findall(
-        r'\[node name="jacaranda_\d+" parent="Trees"[^\n]*instance=ExtResource\("([^"]+)"\)\]\n'
-        r"transform = Transform3D\(([^)]*)\)\ngi_mode = 0\n",
-        scene,
-    )
-    assert len(nodes) == len(wanted) == 7
-    for (resource_id, numbers), (x, z, yaw, scale) in zip(nodes, wanted, strict=True):
-        assert resource_id == resource.group(1)
-        m = [float(v) for v in numbers.split(",")]
-        assert math.isclose(m[4], scale, abs_tol=1e-4) and math.isclose(m[9], x) and math.isclose(m[11], z)
-        assert math.isclose(math.degrees(math.atan2(m[2], m[0])) % 360.0, yaw, abs_tol=1e-3)
-        assert z <= -6.0 - 25.0, "north of the hall and 25 m or more from its north wall (z = -6)"
-        assert math.isclose(m[0] ** 2 + m[2] ** 2, scale**2, rel_tol=1e-4), "uniform scale"
-    assert (game / "impostors/jacaranda_tree_albedo.png").is_file()
-    assert (game / "impostors/jacaranda_tree_normal.png").is_file()
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_leafy_impostor_is_as_bright_as_its_tree(settings: Settings, tmp_path: Path) -> None:
+    """A canopy of leaf cards under a sun behind the camera, beside it, against it and high up. The engine's light on
+    the averaged normals (impostor.gdshader) was too bright from the sun's side and black from the other, and past the
+    sun's shadow distance, where impostors stand, the canopy had no shade of its own at all."""
+    platform = Platform(settings)
+    folder = settings.inside_project(FOLDER)
+    try:
+        platform.build("res://addons/aaa_render/impostor_check.gd", ["canopy", f"{FOLDER}/tree.tscn"])
+        baked = platform.impostor(f"{FOLDER}/tree.tscn", f"{FOLDER}/tree_impostor", frames=12, frame_size=256)
+        assert baked["roughness"] == pytest.approx(0.9, abs=0.01), "the leaves' and the trunk's own"
+        platform.import_assets()
+        lines = platform.build(
+            "res://addons/aaa_render/impostor_check.gd",
+            ["light", f"{FOLDER}/tree.tscn", f"{FOLDER}/tree_impostor.tscn", str(tmp_path / "light")],
+            rendered=True,
+        )["lines"]
+        views = json.loads(next(line for line in lines if line.startswith("BUILD IMPOSTORLIGHT "))[20:])["views"]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    shaded = {(view["yaw"], view["sun"]): view for view in views if view["shadows"]}
+    past = {(view["yaw"], view["sun"]): view for view in views if "stops_past_shadows" in view}
+    assert len(shaded) == len(past) == 8
+    print("stops:", {key: round(view["stops"], 2) for key, view in shaded.items()})
+    print("past the shadows:", {key: round(view["stops_past_shadows"], 2) for key, view in past.items()})
+    for key, view in shaded.items():
+        # The spec's target is 0.5. Measured on llvmpipe (2026-12-22): shaded -0.33 to -0.06, past the shadows -0.19 to
+        # +0.15; with impostor.gdshader -0.53 to +0.20 and -0.43 to +0.95.
+        assert abs(view["stops"]) <= 0.4, view
+        assert abs(past[key]["stops_past_shadows"]) <= 0.4, past[key]
+    for yaw in (20.0, 205.0):  # sunlit leaves against shaded ones, with no shadow map to make the shade
+        key = (yaw, "behind_camera")
+        assert past[key]["impostor"]["contrast"] >= 0.7 * shaded[key]["model"]["contrast"], past[key]
 
 
 @pytest.mark.godot
@@ -119,6 +123,103 @@ def test_a_shadermaterial_card_bakes_its_colour_and_cut_out(settings: Settings) 
     assert covered.any() and not covered.all(), "the clear corners of the card are cut out"
     r, g, b = (albedo[..., i][covered].mean() for i in range(3))
     assert r > 180 and g < 70 and b < 70, f"the disc is red, not white: {(r, g, b)}"
+
+
+# A card drawn by a shader. The scene is written by hand: Godot's own saver also writes out each parameter the shader
+# gives a default, and the point is a material that leaves them alone.
+SHADER_CARD = """[gd_scene format=3]
+
+[sub_resource type="Shader" id="shader"]
+code = "%s"
+
+[sub_resource type="ShaderMaterial" id="material"]
+shader = SubResource("shader")
+
+[sub_resource type="QuadMesh" id="quad"]
+material = SubResource("material")
+
+[sub_resource type="GDScript" id="script"]
+script/source = "extends MeshInstance3D
+# A texture for the shader: opaque in the middle half, clear (alpha 0) outside it. A sampler's default is not saved
+# in a scene, so it is set as the scene loads.
+func _ready() -> void:
+	var image := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var inside := x >= 16 and x < 48 and y >= 16 and y < 48
+			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0 if inside else 0.0))
+	var material := (mesh as QuadMesh).material as ShaderMaterial
+	material.%s(&\\"albedo_texture\\", ImageTexture.create_from_image(image))
+"
+
+[node name="Card" type="MeshInstance3D"]
+mesh = SubResource("quad")
+script = SubResource("script")
+"""
+
+
+def bake_shader_card(settings: Settings, code: str, setter: str) -> np.ndarray:
+    """Bakes a 1 x 1 card drawn by `code`, its texture set by `setter`; the RGBA frame that looks straight at it."""
+    from PIL import Image
+
+    folder = settings.inside_project(FOLDER)
+    folder.mkdir(parents=True)
+    try:
+        (folder / "cut.gdshaderinc").write_text("if (c.a < 0.5) { discard; }\n", encoding="utf-8")
+        text = SHADER_CARD % (code.replace('"', '\\"'), setter)
+        (folder / "card.tscn").write_text(text, encoding="utf-8")
+        baked = Platform(settings).impostor(f"{FOLDER}/card.tscn", f"{FOLDER}/card_impostor", frames=4, frame_size=64)
+        assert baked["shader_surfaces"] == 1
+        atlas = np.asarray(Image.open(folder / "card_impostor_albedo.png").convert("RGBA")).astype(float)
+        return atlas[:64, 192:]  # column 3, row 0 of 4 x 4: from +Z
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_shaders_own_default_texture_and_colour_are_baked(settings: Settings) -> None:
+    """ShaderMaterial.get_shader_parameter returns null for a parameter the material leaves at the shader's default:
+    the baker read neither the texture nor the colour, so this green card with a cut-out baked white and square."""
+    code = """shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D albedo_texture : source_color;
+uniform vec4 tint : source_color = vec4(0.1, 0.8, 0.1, 1.0);
+void fragment() {
+	vec4 c = texture(albedo_texture, UV) * tint;
+	ALBEDO = c.rgb;
+	ALPHA = c.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
+}
+"""
+    front = bake_shader_card(settings, code, "shader.set_default_texture_parameter")
+    r, g, b = (front[..., i][front[..., 3] > 127].mean() for i in range(3))
+    assert g > 180 and r < 120 and b < 120, f"the shader's default colour is green: {(r, g, b)}"
+    # The card fills half the frame (its bounding circle touches the edges); the texture keeps a quarter of it.
+    assert (front[..., 3] > 127).mean() == pytest.approx(0.125, abs=0.02)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.parametrize("cuts", ["no", "itself", "in an include"])
+def test_alpha_only_cuts_out_a_shader_that_cuts(settings: Settings, cuts: str) -> None:
+    """An opaque shader may pack data (here roughness) in its texture's alpha. The baker cut every textured shader
+    surface at 0.5, which punched holes in it; now only one whose code writes ALPHA or discards is cut."""
+    line = "ROUGHNESS = c.a;" if cuts == "no" else "if (c.a < 0.5) { discard; }"
+    if cuts == "in an include":
+        line = f'#include "{FOLDER}/cut.gdshaderinc"\n'
+    code = f"""shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D albedo_texture : source_color;
+void fragment() {{
+	vec4 c = texture(albedo_texture, UV);
+	ALBEDO = c.rgb;
+	// An opaque card: no ALPHA = c.a; and no discard;
+	{line}
+}}
+"""
+    front = bake_shader_card(settings, code, "set_shader_parameter")
+    assert (front[..., 3] > 127).mean() == pytest.approx(0.5 if cuts == "no" else 0.125, abs=0.03)
 
 
 @pytest.mark.godot

@@ -1,0 +1,271 @@
+class_name AaaSkyTables
+extends RefCounted
+## The GPU side of AaaSky: the tables its sky shader, haze and clouds read, and the compute passes that fill them.
+## AaaSky asks for passes on the main thread; they run on the render thread. Nothing is read back.
+
+const SHADERS: Dictionary[StringName, String] = {
+	&"transmittance": "res://addons/aaa_sky/shaders/transmittance.glsl",
+	&"multiple": "res://addons/aaa_sky/shaders/multiple.glsl",
+	&"sky_view": "res://addons/aaa_sky/shaders/sky_view.glsl",
+	&"cloud_noise": "res://addons/aaa_sky/shaders/cloud_noise.glsl",
+	&"clouds": "res://addons/aaa_sky/shaders/clouds.glsl",
+	&"cloud_shadow": "res://addons/aaa_sky/shaders/cloud_shadow.glsl",
+}
+const TRANSMITTANCE_SIZE := Vector2i(256, 64)
+const MULTIPLE_SIZE := Vector2i(32, 32)
+const SKY_SIZE := Vector2i(256, 256)
+const NOISE_SIZE := 128
+const DETAIL_SIZE := 64
+const WEATHER_SIZE := 512
+const SHADOW_SIZE := 512
+const PARAM_VECTORS := 15
+const HALF := RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
+
+## What materials read. Their contents change in place.
+var transmittance := Texture2DRD.new()
+var sky_view := Texture2DRD.new()
+## Three cloud domes: one shown, one it fades from, one being drawn.
+var domes: Array[Texture2DRD] = [Texture2DRD.new(), Texture2DRD.new(), Texture2DRD.new()]
+var shadow := Texture2DRD.new()
+## Set on the render thread, for AaaSkyHaze, which runs there.
+var params: RID
+var transmittance_rid: RID
+var multiple_rid: RID
+var linear: RID
+var repeat: RID
+var failed := false
+var dome_size := 0
+
+var _rd: RenderingDevice
+var _owned: Array[RID] = []
+var _shaders: Dictionary[StringName, RID] = {}
+var _pipelines: Dictionary[StringName, RID] = {}
+var _sky_rid: RID
+var _dome_rids: Array[RID] = []
+## The parameters a dome began with, so all its tiles agree while the sun and wind go on.
+var _cloud_params: RID
+var _shadow_rid: RID
+var _noise_rids: Array[RID] = []
+var _noise_ready := false
+
+
+func _init(dome_side: int) -> void:
+	_rd = RenderingServer.get_rendering_device()
+	dome_size = dome_side
+	if _rd != null:
+		RenderingServer.call_on_render_thread(_create)
+
+
+static func available() -> bool:
+	return RenderingServer.get_rendering_device() != null
+
+
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_PREDELETE or _rd == null:
+		return
+	# The materials' textures let go first; then the render thread frees, after any frame still reading them.
+	for texture: Texture2DRD in [transmittance, sky_view, shadow, domes[0], domes[1], domes[2]]:
+		texture.texture_rd_rid = RID()
+	var rd := _rd
+	var owned := _owned
+	RenderingServer.call_on_render_thread(func() -> void:
+		for rid in owned:
+			if rid.is_valid():
+				rd.free_rid(rid))
+
+
+## Fills the parameter block of the sky and haze, or of the clouds and their shadow; every later pass sees it.
+func set_params(values: PackedFloat32Array, for_clouds: bool) -> void:
+	assert(values.size() == PARAM_VECTORS * 4)
+	RenderingServer.call_on_render_thread(_set_params.bind(values.to_byte_array(), for_clouds))
+
+
+## The tables that depend only on what the air is made of.
+func update_air() -> void:
+	RenderingServer.call_on_render_thread(func() -> void:
+		_run(&"transmittance", [_block(), _image(1, transmittance_rid)], TRANSMITTANCE_SIZE)
+		_run(&"multiple", [_block(), _sampled(1, transmittance_rid), _image(2, multiple_rid)], MULTIPLE_SIZE))
+
+
+func update_sky() -> void:
+	RenderingServer.call_on_render_thread(func() -> void:
+		_run(&"sky_view", [_block(), _sampled(1, transmittance_rid), _sampled(2, multiple_rid),
+			_image(3, _sky_rid)], SKY_SIZE))
+
+
+## Draws `extent` texels of cloud dome `dome` from `origin`.
+func update_clouds(dome: int, origin: Vector2i, extent: Vector2i, max_steps: int) -> void:
+	RenderingServer.call_on_render_thread(func() -> void:
+		_make_noise()
+		_run(&"clouds", [block(_cloud_params), _sampled(1, transmittance_rid), _sampled(2, multiple_rid),
+			_sampled(3, _sky_rid), _image(4, _dome_rids[dome])], extent,
+			PackedInt32Array([origin.x, origin.y, extent.x, extent.y, max_steps, 0, 0, 0]).to_byte_array(), true))
+
+
+func update_shadow() -> void:
+	RenderingServer.call_on_render_thread(func() -> void:
+		_make_noise()
+		_run(&"cloud_shadow", [block(_cloud_params), _image(1, _shadow_rid)], Vector2i(SHADOW_SIZE, SHADOW_SIZE),
+			PackedByteArray(), true))
+
+
+## Hands the shadow map to `done` as SHADOW_SIZE squared floats: some frames later, or before returning (which waits
+## for the GPU) when `now`.
+func read_shadow(done: Callable, now: bool) -> void:
+	RenderingServer.call_on_render_thread(func() -> void:
+		if failed:
+			return
+		if now:
+			done.call_deferred(_rd.texture_get_data(_shadow_rid, 0).to_float32_array())
+		else:
+			_rd.texture_get_data_async(_shadow_rid, 0, func(bytes: PackedByteArray) -> void:
+				done.call_deferred(bytes.to_float32_array())))
+
+
+func _create() -> void:
+	for shader: StringName in SHADERS:
+		_shaders[shader] = compile(_rd, SHADERS[shader])
+		if not _shaders[shader].is_valid():
+			failed = true
+			return
+		_owned.append(_shaders[shader])  # a shader frees its pipeline with it
+		_pipelines[shader] = _rd.compute_pipeline_create(_shaders[shader])
+	linear = _sampler(RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE)
+	repeat = _sampler(RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT)
+	var empty := PackedByteArray()
+	empty.resize(PARAM_VECTORS * 16)
+	params = _rd.uniform_buffer_create(empty.size(), empty)
+	_cloud_params = _rd.uniform_buffer_create(empty.size(), empty)
+	_owned.append_array([params, _cloud_params])
+	transmittance_rid = _texture(TRANSMITTANCE_SIZE, RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT)
+	multiple_rid = _texture(MULTIPLE_SIZE, HALF)
+	_sky_rid = _texture(SKY_SIZE, HALF)
+	_shadow_rid = _texture(Vector2i(SHADOW_SIZE, SHADOW_SIZE), RenderingDevice.DATA_FORMAT_R32_SFLOAT)
+	_rd.texture_clear(_shadow_rid, Color.WHITE, 0, 1, 0, 1)
+	for i in domes.size():
+		_dome_rids.append(_texture(Vector2i(dome_size, dome_size), HALF))
+		_rd.texture_clear(_dome_rids[i], Color(0.0, 0.0, 0.0, 1.0), 0, 1, 0, 1)
+		domes[i].texture_rd_rid = _dome_rids[i]
+	for size: Vector3i in [Vector3i.ONE * NOISE_SIZE, Vector3i.ONE * DETAIL_SIZE, Vector3i(WEATHER_SIZE, WEATHER_SIZE, 1)]:
+		_noise_rids.append(_texture(Vector2i(size.x, size.y), HALF, size.z))
+	transmittance.texture_rd_rid = transmittance_rid
+	sky_view.texture_rd_rid = _sky_rid
+	shadow.texture_rd_rid = _shadow_rid
+
+
+func _set_params(bytes: PackedByteArray, for_clouds: bool) -> void:
+	if not failed:
+		_rd.buffer_update(_cloud_params if for_clouds else params, 0, bytes.size(), bytes)
+
+
+func _make_noise() -> void:
+	if _noise_ready or failed:
+		return
+	_noise_ready = true
+	for kind in 3:
+		var depth := [NOISE_SIZE, DETAIL_SIZE, 1][kind] as int
+		var side := [NOISE_SIZE, DETAIL_SIZE, WEATHER_SIZE][kind] as int
+		_run(&"cloud_noise", [_image(0, _noise_rids[kind])], Vector2i(side, side),
+			PackedInt32Array([kind, 0, 0, 0]).to_byte_array(), false, Vector3i(4, 4, 4), depth)
+
+
+func _run(pass_name: StringName, uniforms: Array, extent: Vector2i, push := PackedByteArray(), noise := false,
+		group := Vector3i(8, 8, 1), depth := 1) -> void:
+	if failed:
+		return
+	var shader := _shaders[pass_name]
+	var uniform_set := UniformSetCacheRD.get_cache(shader, 0, uniforms)
+	var noise_set := RID()
+	if noise:
+		var volumes: Array[RDUniform] = []
+		for i in 3:
+			volumes.append(sampled(i, repeat, _noise_rids[i]))
+		noise_set = UniformSetCacheRD.get_cache(shader, 1, volumes)
+	_rd.draw_command_begin_label("AaaSky " + pass_name, Color.SKY_BLUE)
+	var list := _rd.compute_list_begin()
+	_rd.compute_list_bind_compute_pipeline(list, _pipelines[pass_name])
+	_rd.compute_list_bind_uniform_set(list, uniform_set, 0)
+	if noise:
+		_rd.compute_list_bind_uniform_set(list, noise_set, 1)
+	if not push.is_empty():
+		_rd.compute_list_set_push_constant(list, push, push.size())
+	_rd.compute_list_dispatch(list, ceili(extent.x / float(group.x)), ceili(extent.y / float(group.y)),
+		ceili(depth / float(group.z)))
+	_rd.compute_list_end()
+	_rd.draw_command_end_label()
+
+
+func _texture(size: Vector2i, format: RenderingDevice.DataFormat, depth := 0) -> RID:
+	var description := RDTextureFormat.new()
+	description.width = size.x
+	description.height = size.y
+	description.format = format
+	if depth > 0:
+		description.texture_type = RenderingDevice.TEXTURE_TYPE_3D
+		description.depth = depth
+	description.usage_bits = (RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT)
+	var rid := _rd.texture_create(description, RDTextureView.new())
+	_owned.append(rid)
+	return rid
+
+
+func _sampler(mode: RenderingDevice.SamplerRepeatMode) -> RID:
+	var state := RDSamplerState.new()
+	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.repeat_u = mode
+	state.repeat_v = mode
+	state.repeat_w = mode
+	var rid := _rd.sampler_create(state)
+	_owned.append(rid)
+	return rid
+
+
+func _block() -> RDUniform:
+	return block(params)
+
+
+func _sampled(binding: int, texture: RID) -> RDUniform:
+	return sampled(binding, linear, texture)
+
+
+func _image(binding: int, texture: RID) -> RDUniform:
+	return image(binding, texture)
+
+
+static func block(buffer: RID) -> RDUniform:
+	var uniform := RDUniform.new()
+	uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
+	uniform.binding = 0
+	uniform.add_id(buffer)
+	return uniform
+
+
+static func sampled(binding: int, sampler: RID, texture: RID) -> RDUniform:
+	var uniform := RDUniform.new()
+	uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+	uniform.binding = binding
+	uniform.add_id(sampler)
+	uniform.add_id(texture)
+	return uniform
+
+
+static func image(binding: int, texture: RID) -> RDUniform:
+	var uniform := RDUniform.new()
+	uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
+	uniform.binding = binding
+	uniform.add_id(texture)
+	return uniform
+
+
+static func compile(rd: RenderingDevice, path: String) -> RID:
+	var file := load(path) as RDShaderFile
+	if file == null:
+		push_error("AaaSky: cannot load %s" % path)
+		return RID()
+	var spirv := file.get_spirv()
+	if not spirv.compile_error_compute.is_empty():
+		push_error("AaaSky: %s: %s" % [path, spirv.compile_error_compute])
+		return RID()
+	return rd.shader_create_from_spirv(spirv)
