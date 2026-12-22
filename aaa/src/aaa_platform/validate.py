@@ -15,8 +15,10 @@ Each finding is an issue with a severity: ``error`` fails validation, ``warning`
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -56,6 +58,17 @@ COLOR = re.compile(r"Color\(([-+\d.eE]+), ([-+\d.eE]+), ([-+\d.eE]+)")
 DARKEST_ALBEDO = 0.01
 BRIGHTEST_ALBEDO = 0.95
 DARKEST_METAL = 0.3
+
+
+@contextlib.contextmanager
+def _any_image_size() -> Iterator[None]:
+    """Lifts Pillow's pixel limit, which guards decoding: a 16384 px texture is over it and must be reported."""
+    limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = None
+    try:
+        yield
+    finally:
+        Image.MAX_IMAGE_PIXELS = limit
 
 
 @dataclass(frozen=True)
@@ -165,7 +178,7 @@ class AssetValidator:
     @staticmethod
     def _texture_issues(path: Path, res: str, max_texture: int) -> list[Issue]:
         try:
-            with Image.open(path) as image:  # reads the header only
+            with _any_image_size(), Image.open(path) as image:  # reads the header only
                 width, height = image.size
         except (OSError, ValueError) as error:  # .hdr and some .exr files are not readable by Pillow
             if path.suffix.lower() in {".hdr", ".exr"}:

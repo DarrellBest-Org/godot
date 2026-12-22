@@ -757,10 +757,10 @@ class RunManager:
                 alive=run.alive,
                 log=str(run.artifacts / "godot.log"),
             ) from None
-        if not buffer:
+        if b"\n" not in buffer:  # nothing, or a reply cut short
             raise AaaError(
                 "disconnected",
-                f"Run {run_id} closed the connection without answering.",
+                f"Run {run_id} closed the connection without {'finishing its' if buffer else 'an'} answer.",
                 run_id=run_id,
                 alive=run.alive,
                 log=str(run.artifacts / "godot.log"),

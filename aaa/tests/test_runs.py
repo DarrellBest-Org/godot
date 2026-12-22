@@ -17,12 +17,12 @@ from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.godot import LiveRun, RunManager
 
-Answer = Callable[[dict[str, Any]], dict[str, Any] | None]
+Answer = Callable[[dict[str, Any]], dict[str, Any] | str | None]
 
 
 @pytest.fixture
 def fake_game(settings: Settings, tmp_path: Path) -> Iterator[Callable[[Answer], tuple[RunManager, str]]]:
-    """A loopback server that answers each request with ``answer(request)`` (None: hang up)."""
+    """A loopback server that answers each request with ``answer(request)`` (None: hang up; text: sent as it is)."""
     listeners: list[socket.socket] = []
     sleepers: list[subprocess.Popen[str]] = []
 
@@ -39,7 +39,9 @@ def fake_game(settings: Settings, tmp_path: Path) -> Iterator[Callable[[Answer],
                 with connection:
                     request = json.loads(connection.makefile().readline())
                     reply = answer(request)
-                    if reply is not None:
+                    if isinstance(reply, str):
+                        connection.sendall(reply.encode())
+                    elif reply is not None:
                         connection.sendall((json.dumps(reply) + "\n").encode())
 
         threading.Thread(target=serve, daemon=True).start()
@@ -82,6 +84,13 @@ def test_a_reply_to_another_request_is_refused(fake_game: Callable[[Answer], tup
 
 def test_a_hang_up_is_reported_as_disconnected(fake_game: Callable[[Answer], tuple[RunManager, str]]) -> None:
     manager, run = fake_game(lambda r: None)
+    with pytest.raises(AaaError) as error:
+        manager.request(run, {"op": "state"})
+    assert error.value.code == "disconnected"
+
+
+def test_a_reply_cut_short_is_reported_as_disconnected(fake_game: Callable[[Answer], tuple[RunManager, str]]) -> None:
+    manager, run = fake_game(lambda r: '{"id": 1, "ok": tr')
     with pytest.raises(AaaError) as error:
         manager.request(run, {"op": "state"})
     assert error.value.code == "disconnected"

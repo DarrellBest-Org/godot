@@ -112,6 +112,24 @@ def test_fetch_places_files_info_and_credits_then_uses_the_cache(
     assert len(haven.downloads) == 3
 
 
+def test_a_manifest_that_asks_for_something_else_is_fetched_again(
+    haven: FakeHaven, tmp_path: Path, settings: Settings
+) -> None:
+    project_settings = _project(tmp_path, settings, [BRICK])
+    project = project_settings.project
+    AssetLibrary(project_settings).fetch()
+    for change in ({"maps": ["Diffuse", "nor_gl"]}, {"resolution": "2k"}, {"format": "png"}):
+        (project / assets.MANIFEST).write_text(json.dumps({"polyhaven": [{**BRICK, **change}]}), encoding="utf-8")
+        assert missing(project) == ["brick"], change
+    # A folder fetched before resolution and format were recorded is not fetched again for lacking them.
+    (project / assets.MANIFEST).write_text(json.dumps({"polyhaven": [BRICK]}), encoding="utf-8")
+    record = project / assets.TARGET / "brick" / "info.json"
+    info = json.loads(record.read_text(encoding="utf-8"))
+    del info["resolution"], info["format"]
+    record.write_text(json.dumps(info), encoding="utf-8")
+    assert missing(project) == []
+
+
 @pytest.mark.parametrize(
     "entry",
     [
