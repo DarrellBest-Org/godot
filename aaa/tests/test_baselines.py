@@ -130,6 +130,15 @@ def test_profile_names_renderer_gpu_quality_and_size() -> None:
     assert profile(newer_driver) == profile(RUN)  # a driver update keeps its baselines
 
 
+def test_a_stretching_project_keeps_its_sizes_apart(settings: Settings, store: BaselineStore) -> None:
+    """There "resolution" is the project's base size whatever size the run asked for."""
+    store.approve(make_run(settings, "run-a", {"hall": picture()}, render_size=[160, 90]))
+    larger = picture().repeat(2, axis=0).repeat(2, axis=1)
+    checked = store.check(make_run(settings, "run-b", {"hall": larger}, render_size=[320, 180]))
+    assert checked["profile"].endswith("-320x180")
+    assert checked["views"][0]["status"] == "new", "a frame of another size is not compared"
+
+
 def test_a_driver_update_is_compared_and_reported(settings: Settings, store: BaselineStore) -> None:
     store.approve(make_run(settings, "run-a", {"hall": picture()}))
     renderer = "forward_plus on llvmpipe (LLVM 20.1.0, 256 bits)"

@@ -38,7 +38,8 @@ VERDICT_METRICS: dict[str, tuple[bool, float | None]] = {
 def profile(run: dict[str, Any]) -> str:
     """The comparison profile of a run: renderer, GPU model, quality and resolution, as a folder name. Version
     numbers and parenthesised details (driver, LLVM build) are dropped."""
-    width, height = run.get("resolution", [0, 0])
+    # What the frames hold: "resolution" is the stretch base size in a stretching project, the same at every size.
+    width, height = run.get("render_size") or run.get("resolution", [0, 0])
     renderer = re.sub(r"\([^)]*\)", " ", str(run.get("renderer", "")))
     renderer = re.sub(r"\b\d+(?:\.\d+)+\b", " ", renderer)
     parts = [renderer, str(run.get("quality", "")), f"{width}x{height}"]
