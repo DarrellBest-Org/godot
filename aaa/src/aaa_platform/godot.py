@@ -66,6 +66,11 @@ IMPORT_ENGINE_BUGS = ("can't call the function `propagate_notification()`",)
 # Godot 4.7.2 on Windows sometimes crashes with an access violation at the end of --import on a fresh project (1 run
 # in 5, plain Godot, 2026-12-20); the import is run again, at most this many times. Each run gets the full timeout.
 CRASH_ON_EXIT, CRASH_RETRIES = 0xC0000005, 2
+# The editor also crashes as it quits, or only prints this error, when its help was still being generated after a quick
+# import. That happens on every import after another Godot build of the same version (stock, then the fork's) rewrote
+# the help cache they share. The import had finished by then; the next run finds the cache in order and is the one
+# judged. Stock 4.7.2 and builds of aaa/4.7 before the fix in EditorHelp, 2026-12-22.
+HELP_AT_QUIT = re.compile(r'^ERROR: Parameter "singleton" is null\.[^\n]*\n\s+at: is_cmdline_mode', re.MULTILINE)
 # It also sometimes hangs mid-import, printing nothing more (silent from 316 of about 396 files for about 15 minutes,
 # until the timeout, on a fresh project, 2026-12-20). Godot prints a line as it starts each file, and the longest
 # silence in a normal import of the pool was 3.4 s, so 300 s of silence is a hang there. Windows only, where the hang
@@ -154,6 +159,32 @@ class ReadyClock:
             self.path.write_text(json.dumps(data), encoding="utf-8")
 
 
+LFS_POINTER = b"version https://git-lfs.github.com/spec/"
+
+
+def lfs_pointers(project: Path) -> list[str]:
+    """Files Git LFS never filled in: a clone without it has a few lines of text where the asset should be."""
+    found = []
+    for path in project_files(project):
+        try:
+            if path.stat().st_size > 1024:  # the LFS specification's limit for a pointer
+                continue
+            with path.open("rb") as file:
+                if file.read(len(LFS_POINTER)) == LFS_POINTER:
+                    found.append(path.relative_to(project).as_posix())
+        except OSError:  # gone meanwhile, or a broken link
+            continue
+    return sorted(found)
+
+
+def lfs_message(pointers: list[str]) -> str:
+    more = f" and {len(pointers) - 5} more" if len(pointers) > 5 else ""
+    return (
+        f"{len(pointers)} file(s) are still Git LFS pointers, not the real content: {', '.join(pointers[:5])}{more}. "
+        "Install Git LFS and run `git lfs pull`."
+    )
+
+
 def spot_arg(spot: str) -> str:
     """The --aaa-spot argument for a spot "x,y,z,yaw[,pitch]" (meters, degrees), checked before Godot starts."""
     parts = [part.strip() for part in spot.split(",")]
@@ -204,6 +235,7 @@ class Godot:
         project = self.settings.require_project()
         crashed: list[str] = []  # logs of the runs that crashed, for the upstream report
         stalled: list[str] = []  # and of those that hung
+        help_at_quit: list[str] = []  # and of those that met HELP_AT_QUIT
         while True:
             log = self.settings.artifacts / "logs" / f"{new_run_id('import')}.log"
             try:
@@ -214,15 +246,20 @@ class Godot:
                     quiet_timeout=IMPORT_QUIET_SECONDS,
                 )
             except AaaError as error:
-                if error.code != "stalled" or len(crashed) + len(stalled) == CRASH_RETRIES:
-                    if crashed or stalled:
-                        error.details["earlier_logs"] = [*crashed, *stalled]
+                if error.code != "stalled" or len(crashed) + len(stalled) + len(help_at_quit) == CRASH_RETRIES:
+                    if crashed or stalled or help_at_quit:
+                        error.details["earlier_logs"] = [*crashed, *stalled, *help_at_quit]
                     raise
                 stalled.append(str(log))
                 continue
-            if result.returncode != CRASH_ON_EXIT or len(crashed) + len(stalled) == CRASH_RETRIES:
+            if len(crashed) + len(stalled) + len(help_at_quit) == CRASH_RETRIES:
                 break
-            crashed.append(str(log))
+            if result.returncode == CRASH_ON_EXIT:
+                crashed.append(str(log))
+            elif HELP_AT_QUIT.search(result.output) and not engine_errors(HELP_AT_QUIT.sub("", result.output)):
+                help_at_quit.append(str(log))
+            else:
+                break
         errors = engine_errors(result.output)
         # A main scene that does not exist yet is fine at import time: build-scene makes it.
         errors = [e for e in errors if "Cannot open file" not in e and "Failed loading resource" not in e]
@@ -232,12 +269,16 @@ class Godot:
             raise AaaError(
                 "import_failed",
                 f"Godot crashed (0xC0000005) at the end of --import on its last run, after "
-                f"{len(crashed) + len(stalled)} re-run(s).",
-                logs=[*crashed, *stalled, str(log)],
+                f"{len(crashed) + len(stalled) + len(help_at_quit)} re-run(s).",
+                logs=[*crashed, *stalled, *help_at_quit, str(log)],
             )
+        pointers = lfs_pointers(project)
         if result.returncode != 0 or errors:
             why = errors[0] if errors else f"it exited with code {result.returncode}"
             message = f"Godot reported errors while importing: {why}"
+            if pointers:
+                message = f"{lfs_message(pointers)} {message}"
+                raise AaaError("lfs_pointers", message, files=pointers, errors=errors[:20], log=str(log))
             raise AaaError("import_failed", message, errors=errors[:20], log=str(log))
         (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), encoding="utf-8")
         report: dict[str, Any] = {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
@@ -252,8 +293,16 @@ class Godot:
                 f"Godot crashed (0xC0000005) at the end of --import {len(crashed)} time(s), re-run; "
                 f"logs: {', '.join(crashed)}",
             )
+        if help_at_quit:
+            engine_bugs.insert(
+                0,
+                f"Godot failed as it quit, still generating the editor's help, {len(help_at_quit)} time(s), re-run; "
+                f"logs: {', '.join(help_at_quit)}",
+            )
         if engine_bugs:
             report["engine_warnings"] = engine_bugs[:20]
+        if pointers:
+            report["lfs_warning"] = lfs_message(pointers)
         return report
 
     def needs_import(self) -> bool:
