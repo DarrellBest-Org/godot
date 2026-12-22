@@ -105,6 +105,7 @@ void main() {
 				inside = false;
 			}
 			if (amount > 0.0) {
+				float top = cloud_top;
 				float loss = amount * p.clouds.w;
 				// How much cloud stands between here and the sun.
 				float shade = 0.0;
@@ -121,10 +122,10 @@ void main() {
 				// Light scattered once, then the diffuse glow it builds up inside: brightest a little way in,
 				// falling off slowly with depth (two-stream diffusion with cloud droplets' forward scattering).
 				float glow = 2.5 * (1.0 - 0.6 * exp(-0.5 * shade)) / (1.0 + 0.2 * shade) / (4.0 * PI);
-				vec4 source = sun_here * (single * exp(-shade) + 0.35 * lobe(nu, 0.5) * exp(-0.3 * shade) + glow);
+				vec4 source = sun_here * (single * exp(-shade) + 0.8 * lobe(nu, 0.55) * exp(-0.3 * shade) + glow);
 				float up = clamp((here - p.clouds.x) / p.clouds.y, 0.0, 1.0);
-				float over = (1.0 - up) * p.clouds.y * p.clouds.w * 0.35 * amount;
-				source += sky * 0.8 / (1.0 + 0.2 * over) + ground * (1.0 - up) * (1.0 - up) * 0.8;
+				float over = max(top - up, 0.0) * p.clouds.y * p.clouds.w * 0.5;
+				source += sky * 0.7 / (1.0 + 0.2 * over) + ground * (1.0 - up) * (1.0 - up) * 0.5;
 				float left = exp(-loss * fine);
 				float gain = clear * (1.0 - left);
 				light += source * gain;
@@ -143,7 +144,7 @@ void main() {
 	if (p.cirrus.y > 0.0 && sheet < 220.0) {
 		vec2 place = (p.cloud_shift.zw + eye.xz * sheet - p.cloud_shift.xy * 1.6) / p.cirrus.z;
 		vec4 bend = textureLod(cloud_weather, vec3(place * 0.21, 0.5), 0.0);
-		vec2 along = place * vec2(0.35, 1.0) + (vec2(bend.w, bend.y) - 0.5) * 0.12;
+		vec2 along = place * vec2(0.35, 1.0) + (vec2(bend.w, bend.x) - 0.5) * 0.12;
 		float wisp = textureLod(cloud_weather, vec3(along, 0.5), 0.0).z;
 		wisp = wisp * 0.6 + 0.4 * textureLod(cloud_weather, vec3(along * vec2(2.7, 6.1) + 0.31, 0.5), 0.0).z;
 		float thick = pow(remap01(wisp, 0.62 - 0.35 * p.cirrus.y, 0.95), 1.6) * (0.4 + bend.x) * 1.1 * p.cirrus.y;

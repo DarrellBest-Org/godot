@@ -483,7 +483,9 @@ about 3 km of visibility is its job, and for mist set `haze_height_km` to 0.2 or
 
 How it works: compute passes fill tables (transmittance and multiple scattering when the air changes, the sky when the
 sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, which one matrix turns into linear sRGB.
-Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
+A cloud is a hill in a field of hills
+(jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
+narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
 dome fades into the new one while both are moved by the wind and the camera, so nothing jumps. The haze is a 32 x 32 x 32
 grid through the frustum, applied by depth after the transparent pass. A sheet of cirrus sits above the clouds.
 
@@ -494,14 +496,15 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | light model against 6 measured clear skies (Poly Haven HDRIs, sun at 1 to 50 degrees, 25 directions each) | 0.10 to 0.23 stops mean, each sky with its own exposure and haze |
 | rendered sky and sun against the light model | within 0.02 stops at 45 degrees of sun; at 6 degrees 0.04 in green and 0.12 in blue |
 | four wavelengths against 37 | 0.3 % rms |
-| `cloud_cover` against the share of the sky hidden | within 0.01 |
+| `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
+| brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
 
-![A day from dawn to sunset, one frame in 13](images/sky-day.jpg)
+![Six skies: noon, sun at 8 degrees, sunset and the sky opposite it, broken cloud, overcast](images/sky-day.jpg)
 
 `addons/aaa_sky/sky_check.gd` renders any list of shots (see its header). Editing a `.glslinc` file does not make Godot
 import the shaders that include it again: delete `.godot/imported/*.glsl-*` and run `aaa import`.
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); cloud shadows dim the whole sun instead of moving over the ground (Godot's
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows dim the whole sun instead of moving over the ground (Godot's
 directional light takes no mask; engine work); no moon or stars (`night_colour` is a floor); the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.

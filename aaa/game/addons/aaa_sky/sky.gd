@@ -33,8 +33,9 @@ const TILES := 8
 ## The cloud shaders' own cover setting (y) that hides a share x of the sky from below, measured with the default
 ## cloud sizes (tests/test_sky.py holds it).
 const COVER: Array[Vector2] = [
-	Vector2(0, 0), Vector2(0.058, 0.15), Vector2(0.137, 0.205), Vector2(0.248, 0.26), Vector2(0.371, 0.311),
-	Vector2(0.475, 0.354), Vector2(0.572, 0.396), Vector2(0.755, 0.5), Vector2(0.934, 0.605), Vector2(1, 1),
+	Vector2(0, 0), Vector2(0.023, 0.08), Vector2(0.064, 0.15), Vector2(0.116, 0.2), Vector2(0.185, 0.25),
+	Vector2(0.268, 0.3), Vector2(0.359, 0.35), Vector2(0.454, 0.4), Vector2(0.547, 0.45), Vector2(0.636, 0.5),
+	Vector2(0.789, 0.6), Vector2(0.901, 0.7), Vector2(0.99, 0.79), Vector2(1, 1),
 ]
 
 @export_group("Sun")
@@ -81,16 +82,16 @@ const COVER: Array[Vector2] = [
 @export_range(0.0, 1.0, 0.01) var cloud_cover := 0.35
 @export_range(0.2, 6.0, 0.05) var cloud_base_km := 1.3
 @export_range(0.1, 6.0, 0.05) var cloud_thickness_km := 1.2
-## Light lost per kilometre inside a cloud: 20 thin, 50 a white cumulus.
-@export_range(1.0, 120.0, 1.0) var cloud_density := 60.0
+## Light lost per kilometre in the heart of a cloud (its edges are thinner): 30 thin, 90 a white cumulus.
+@export_range(1.0, 120.0, 1.0) var cloud_density := 90.0
 ## High ice cloud, 0 to 1.
 @export_range(0.0, 1.0, 0.01) var cirrus := 0.25
-## Size of the pattern clouds gather in, the clouds themselves, and their detail, in km.
+## Size of the pattern clouds gather in, the distance from one cloud to the next, and their detail, in km.
 @export var weather_size_km := 18.0
-@export var cloud_size_km := 2.8
+@export var cloud_size_km := 2.0
 @export var cloud_detail_km := 0.8
 @export_range(0.0, 0.9, 0.01) var cloud_detail := 0.8
-## How much cloud tops differ in height.
+## How much a cloud's height follows its width: 0 all alike, 1 wide ones tower over narrow ones.
 @export_range(0.0, 1.0, 0.01) var cloud_height_variation := 0.8
 ## Metres per second, toward (east, south): (+X, +Z).
 @export var wind := Vector2(6.0, 2.0)
