@@ -6,7 +6,7 @@ extends SceneTree
 ## (Needs a renderer: compositor effects do not run headless.) The scene, through an orthographic camera 10 m
 ## tall at SIZE x SIZE pixels on a grey background (sRGB 0.5, linear tonemap): a small lamp (unshaded,
 ## 40x white) at (0, -2) and a white bar 0.4 m wide at (4, 2). Frames: off (no compositor), zero (the effect with
-## everything at 0), streak, streak_hot (the lamp 100x brighter: the cap holds the streak),
+## everything at 0), halation, vignette and tone (the film look), streak, streak_hot (the lamp 100x brighter: the cap holds the streak),
 ## aberration, grain_a and grain_b (two frames in a row, animated), still_a and still_b
 ## (the same, grain held), streak_nan (the streak setting with a small box at (-3, 3) drawing an infinite colour,
 ## a bad HDR pixel: it must throw no streak). Prints "BUILD LENS {json}" with the file names.
@@ -22,6 +22,9 @@ const SETTINGS := [
 	["grain", 0.0, 0.0, 0.1, true],
 	["still", 0.0, 0.0, 0.1, false],
 	["streak_nan", 1.0, 0.0, 0.0, true],
+	["halation", 0.0, 0.0, 0.0, true, {"halation_intensity": 1.0}],
+	["vignette", 0.0, 0.0, 0.0, true, {"vignette": 2.0}],
+	["tone", 0.0, 0.0, 0.0, true, {"split_tone": 1.0}],
 ]
 
 
@@ -105,6 +108,9 @@ func _render(out_dir: String) -> int:
 			lens.grain = setting[3]
 			lens.grain_animated = setting[4]
 			lens.seed = 7
+			if setting.size() > 5:
+				for key: String in setting[5]:
+					lens.set(key, setting[5][key])
 			var compositor := Compositor.new()
 			compositor.compositor_effects = [lens]
 			camera.compositor = compositor

@@ -1,0 +1,158 @@
+// Shared by every aaa_sky compute shader: the parameter block (filled by sky_tables.gd, same order) and the physics
+// of clear air. Distances are kilometres. Light is carried at four wavelengths (440, 520, 580 and 650 nm, in x to w)
+// and only becomes linear sRGB at the end, through to_rgb(): three channels cannot carry a sunset.
+// The same model at 37 wavelengths is aaa/src/aaa_platform/sky_spectral.py; the tests hold the two together.
+
+#define PI 3.14159265358979
+#define GROUND 6360.0
+#define TOP 6460.0
+#define RAYLEIGH_HEIGHT 8.0
+
+layout(set = 0, binding = 0, std140) uniform Params {
+	vec4 rayleigh; // scattering per km at sea level
+	vec4 aerosol; // scattering per km at sea level
+	vec4 aerosol_loss; // extinction per km at sea level
+	vec4 ozone; // absorption per km at 25 km
+	vec4 solar; // the sun above the air
+	vec4 rgb_r; // the rows of the matrix to linear sRGB, in Godot light units, white balance and energy included
+	vec4 rgb_g;
+	vec4 rgb_b;
+	vec4 air; // aerosol scale height, aerosol g, ground albedo, eye height
+	vec4 sun; // direction to the sun, share of its light that gets below the clouds
+	vec4 clouds; // base, thickness, cover 0 to 1, extinction per km
+	vec4 cloud_shift; // how far the wind has carried the clouds (x, z) and the eye's place in the world (x, z)
+	vec4 cloud_look; // weather size, shape size, detail size, how deep detail cuts
+	vec4 cirrus; // height, amount, streak size, cumulus height variation
+	vec4 shadow; // centre x, z and side of the shadow map, unused
+}
+p;
+
+vec3 to_rgb(vec4 light) {
+	return vec3(dot(light, p.rgb_r), dot(light, p.rgb_g), dot(light, p.rgb_b));
+}
+
+// How a neutral thing seen through `share` of the light at each wavelength is tinted.
+vec3 share_to_rgb(vec4 share) {
+	return clamp(to_rgb(share * p.solar) / max(to_rgb(p.solar), vec3(1e-6)), vec3(0.0), vec3(1.0));
+}
+
+// Every formula below works on the height above the ground, never on squared radii: at 6360 km a float's last digit
+// is half a metre.
+float height_at(float height, float mu, float t) {
+	float r = GROUND + height;
+	float rise = height * (2.0 * GROUND + height) + t * (t + 2.0 * r * mu);
+	return rise / (sqrt(max(GROUND * GROUND + rise, 0.0)) + GROUND);
+}
+
+// Distance out of a shell `shell` km up, from below it.
+float to_shell(float height, float mu, float shell) {
+	float r = GROUND + height;
+	float gap = (shell - height) * (2.0 * GROUND + shell + height);
+	float b = r * mu;
+	float root = sqrt(max(b * b + gap, 0.0));
+	return b > 0.0 ? gap / (root + b) : root - b;
+}
+
+// Distance to the ground, or -1.
+float to_ground(float height, float mu) {
+	float r = GROUND + height;
+	float drop = height * (2.0 * GROUND + height);
+	float b = r * mu;
+	float disc = b * b - drop;
+	if (disc < 0.0 || mu >= 0.0) {
+		return -1.0;
+	}
+	return drop / (sqrt(disc) - b);
+}
+
+vec3 density_at(float height) {
+	float ozone = height < 25.0 ? (height - 10.0) / 15.0 : (40.0 - height) / 15.0;
+	return vec3(exp(-height / RAYLEIGH_HEIGHT), exp(-height / p.air.x), max(ozone, 0.0));
+}
+
+vec4 loss_at(vec3 density) {
+	return p.rayleigh * density.x + p.aerosol_loss * density.y + p.ozone * density.z;
+}
+
+vec2 transmittance_uv(float height, float mu, vec2 size) {
+	vec2 unit = vec2(0.5 + 0.5 * sign(mu) * sqrt(abs(mu)), sqrt(clamp(height / (TOP - GROUND), 0.0, 1.0)));
+	return (unit * (size - 1.0) + 0.5) / size;
+}
+
+vec2 multiple_uv(float height, float mu, vec2 size) {
+	vec2 unit = vec2(0.5 + 0.5 * mu, sqrt(clamp(height / (TOP - GROUND), 0.0, 1.0)));
+	return (unit * (size - 1.0) + 0.5) / size;
+}
+
+// Share of the sun above the horizon seen from `height`; its disc takes 0.53 degrees to set.
+float sun_up(float height, float mu) {
+	float ratio = GROUND / (GROUND + max(height, 0.0));
+	float horizon = -sqrt(max(1.0 - ratio * ratio, 0.0));
+	return clamp((mu - horizon) / 0.0047 * 0.5 + 0.5, 0.0, 1.0);
+}
+
+vec4 sun_through(sampler2D transmittance, float height, float mu) {
+	vec2 size = vec2(textureSize(transmittance, 0));
+	return textureLod(transmittance, transmittance_uv(height, mu, size), 0.0) * sun_up(height, mu);
+}
+
+float rayleigh_phase(float nu) {
+	return 3.0 / (16.0 * PI) * (1.0 + nu * nu);
+}
+
+// A broad lobe for the fine haze and a narrow one for its few large grains, which make the glow round the sun. The
+// share and width of the narrow one are fitted to measured skies (8 to 50 degrees from the sun).
+float aerosol_phase(float nu) {
+	float g = p.air.y;
+	float g2 = g * g;
+	float broad = 3.0 / (8.0 * PI) * (1.0 - g2) * (1.0 + nu * nu) / ((2.0 + g2) * pow(1.0 + g2 - 2.0 * g * nu, 1.5));
+	const float NARROW = 0.93;
+	float narrow = (1.0 - NARROW * NARROW) / (4.0 * PI * pow(1.0 + NARROW * NARROW - 2.0 * NARROW * nu, 1.5));
+	return mix(broad, narrow, 0.08);
+}
+
+// Light scattered toward the eye between `from` and `to` along a ray, and what is left of the light behind.
+void march_air(sampler2D transmittance, sampler2D multiple, float height, float mu, float nu, float from, float to,
+		int steps, bool even, inout vec4 light, inout vec4 through) {
+	float r = GROUND + height;
+	vec4 near = p.rayleigh * rayleigh_phase(nu);
+	vec4 forward = p.aerosol * aerosol_phase(nu);
+	vec2 multiple_size = vec2(textureSize(multiple, 0));
+	for (int i = 0; i < steps; i++) {
+		float a = float(i) / float(steps);
+		float b = float(i + 1) / float(steps);
+		if (!even) {
+			a *= a;
+			b *= b;
+		}
+		float t = from + (to - from) * 0.5 * (a + b);
+		float dt = (to - from) * (b - a);
+		float here = max(height_at(height, mu, t), 0.0);
+		float sun_mu = (r * p.sun.y + t * nu) / (GROUND + here);
+		vec3 density = density_at(here);
+		vec4 loss = max(loss_at(density), vec4(1e-9));
+		float layer = clamp((here - p.clouds.x) / p.clouds.y, 0.0, 1.0);
+		float under = mix(p.sun.w, 1.0, layer * layer);
+		vec4 source = (near * density.x + forward * density.y) * sun_through(transmittance, here, sun_mu) * under;
+		source += (p.rayleigh * density.x + p.aerosol * density.y) *
+				textureLod(multiple, multiple_uv(here, sun_mu, multiple_size), 0.0) * (0.4 + 0.6 * under);
+		vec4 left = exp(-loss * dt);
+		light += through * source * (1.0 - left) / loss;
+		through *= left;
+	}
+}
+
+// The sky table: azimuth from the sun (the sky is the same on both sides of it) and elevation from the horizon,
+// finest at the horizon.
+float horizon_elevation(float height) {
+	return -acos(GROUND / (GROUND + max(height, 0.0)));
+}
+
+vec2 sky_uv(vec3 direction, vec2 size) {
+	vec2 flat_sun = p.sun.xz / max(length(p.sun.xz), 1e-5);
+	vec2 flat_eye = direction.xz / max(length(direction.xz), 1e-5);
+	float azimuth = acos(clamp(dot(flat_sun, flat_eye), -1.0, 1.0));
+	float above = asin(clamp(direction.y, -1.0, 1.0)) - horizon_elevation(p.air.w);
+	vec2 unit = vec2(azimuth / PI, 0.5 + 0.5 * sign(above) * sqrt(abs(above) / (0.5 * PI)));
+	return (clamp(unit, 0.0, 1.0) * (size - 1.0) + 0.5) / size;
+}

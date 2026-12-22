@@ -193,18 +193,22 @@ func _build_props() -> void:
 		_place(props, "starting_block", Vector3(8.75, 0, z))
 	for z in range(-5, 6, 2):
 		_place(props, "pipe_run_2", Vector3(HALF_X - 0.012, 2.6, z), -90)
-	_place(props, "debris_a", Vector3(-3, -DEPTH, -1), 20)
+	_place(props, "debris_a", Vector3(-3, -DEPTH, -1.75), 20)
 	_place(props, "debris_b", Vector3(5, -DEPTH, 1), 140)
 	_place(props, "debris_c", Vector3(7, 0, -5.2), 65)
 	_place(props, "debris_a", Vector3(-11.2, 0, 5.2), 250)
 	_place(props, "debris_b", Vector3(1.5, -DEPTH, -2.4), 300)
-	# Fallen plaster and boarding: one heap on the deck against the north wall, one on the basin floor. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
-	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.18)
-	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1), Vector2(3.0, 2.6), 0.55, 40000, 12, 0.18)
-	# Litter: a thin layer of chips, shards and grit over the basin floor and along both decks.
-	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.4, 5.6), 0.01, 9000, 21, 0.06, 0.3)
-	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.6), Vector2(22.0, 2.4), 0.008, 5000, 22, 0.05, 0.3)
-	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.6), Vector2(22.0, 2.4), 0.008, 5000, 23, 0.05, 0.3)
+	# Fallen plaster, brick and concrete: one heap on the deck against the north wall, one slumped against the basin's
+	# north wall. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
+	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.24)
+	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.2, 2.5), 0.6, 60000, 12, 0.24)
+	_large_debris(props, "WreckDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.2, 2.0), Rect2(-4.6, -1.25, 9.2, 2.55), 9, 6, 31)
+	_large_debris(props, "WreckBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.4, 2.4), Rect2(-4.9, -1.2, 9.8, 5.0), 13, 9, 32)
+	# Litter: crumbs, chips and a few bigger pieces, lying mostly in the soil at the walls and in the corners.
+	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.9, 5.9), 0.01, 16000, 21, 0.2, 0.3, ^"../DriftBasin")
+	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.8, 2.5), 0.008, 10000, 22, 0.16, 0.3, ^"../DriftDeck")
+	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.8, 2.5), 0.008, 10000, 23, 0.16, 0.3, ^"../DriftDeck")
+	_drifts(props)
 	_dress()
 
 
@@ -486,9 +490,29 @@ func _dress() -> void:
 			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 
 
+## Broken timbers and slabs of tiled screed lying on a heap (addons/aaa_rubble/large_debris.gd). `bounds` keeps them
+## out of the walls, in the heap's own X and Z.
+func _large_debris(parent: Node3D, node_name: String, heap: NodePath, at: Vector3, footprint: Vector2, bounds: Rect2,
+		timbers: int, slabs: int, debris_seed: int) -> void:
+	var wood := ShaderMaterial.new()
+	wood.shader = load("res://addons/aaa_rubble/rubble_timber.gdshader")
+	for map: Array in [["albedo", "diff"], ["normal", "nor_gl"], ["arm", "arm"]]:
+		var path := "res://assets/polyhaven/rough_wood/rough_wood_%s_1k.jpg" % map[1]
+		if ResourceLoader.exists(path):
+			wood.set_shader_parameter("wood_" + String(map[0]), load(path))
+	var wreck: Node3D = load("res://addons/aaa_rubble/large_debris.gd").new()
+	wreck.name = node_name
+	wreck.position = at
+	for entry: Array in [["heap", heap], ["footprint", footprint], ["bounds", bounds], ["timber_count", timbers],
+			["slab_count", slabs], ["seed", debris_seed], ["timber_material", wood]]:
+		wreck.set(entry[0], entry[1])
+	_add(parent, wreck)
+
+
 func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2, peak: float, count: int,
-		pile_seed: int, size_max: float = 0.3, thickness: float = 0.4) -> void:
+		pile_seed: int, size_max: float = 0.3, thickness: float = 0.4, soil: NodePath = ^"") -> void:
 	var field: Node3D = load("res://addons/aaa_rubble/rubble_field.gd").new()
+	var litter := peak < 0.05
 	field.name = node_name
 	field.position = at
 	field.set(&"footprint", footprint)
@@ -496,14 +520,100 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	field.set(&"fragment_count", count)
 	field.set(&"seed", pile_seed)
 	field.set(&"size_max", size_max)
-	field.set(&"size_min", minf(0.02, size_max * 0.5))
+	field.set(&"size_min", 0.01 if litter else 0.02)
 	field.set(&"thickness", thickness)
-	# Fallen plaster (cream), concrete (grey), brick from behind the plaster (red) and glazed tile (green).
-	field.set(&"palette", PackedColorArray([
-		Color(1.05, 1.0, 0.92), Color(1.0, 0.97, 0.9), Color(0.85, 0.85, 0.85), Color(0.72, 0.72, 0.74),
-		Color(0.92, 0.62, 0.52), Color(0.72, 0.9, 0.82)]))
-	field.set(&"material", load("res://materials/rubble.tres"))
+	# Fallen plaster (cream and pale green paint), the hall's green and white tile, brick from behind the plaster and
+	# concrete from the deck: each piece cut from its stock, with its finished face and its breaks.
+	field.set(&"paint_colors", PackedColorArray([Color(0.76, 0.72, 0.63), Color(0.69, 0.72, 0.64), Color(0.78, 0.76, 0.7)]))
+	field.set(&"glaze_colors", PackedColorArray([
+		Color(0.5, 0.66, 0.54), Color(0.4, 0.58, 0.5), Color(0.7, 0.71, 0.67), Color(0.64, 0.66, 0.62)]))
+	field.set(&"soil", soil)
+	field.set(&"rectangular", litter)
+	field.set(&"size_exponent", 2.9 if litter else 2.5)
+	field.set(&"concrete_color", Color(0.47, 0.45, 0.41))
+	field.set(&"cell_size", 8.0 if litter else 4.0)
+	field.set(&"contact_min_size", 0.02 if litter else 0.05)
+	field.set(&"spill", 0.08 if litter else 0.05)
+	field.set(&"large_size", 0.06 if litter else 0.16)  # from here on they cast shadows
+	field.set(&"small_size", 0.025 if litter else 0.06)
+	var scans: Array[PackedScene] = []
+	for rock: String in ["moon_rock_01", "moon_rock_02", "moon_rock_04"]:
+		var scan := "res://assets/polyhaven/%s/%s_1k.gltf" % [rock, rock]
+		if ResourceLoader.exists(scan):
+			scans.append(load(scan))
+	field.set(&"scan_scenes", scans)
+	# Thin litter is grit, crumbs of concrete and plaster and tile chips and the odd bit of brick.
+	field.set(&"kind_shares", PackedFloat32Array([0.4, 0.3, 0.25, 0.05] if litter else [0.25, 0.27, 0.16, 0.32]))
+	field.set(&"patchiness", 0.35 if litter else 0.0)
+	# Heaps sit in a bed of their own dust and grit; thin litter is the bed.
+	field.set(&"dust_bed", not litter)
+	var debris := "res://assets/polyhaven/concrete_debris/concrete_debris_%s_2k.jpg"
+	if ResourceLoader.exists(debris % "nor_gl"):
+		field.set(&"dust_normal", load(debris % "nor_gl"))
+		field.set(&"dust_orm", load(debris % "arm"))
+		var kit := ShaderMaterial.new()
+		kit.shader = load("res://addons/aaa_rubble/rubble_kit.gdshader")
+		kit.set_shader_parameter(&"grain_normal", load(debris % "nor_gl"))
+		kit.set_shader_parameter(&"use_grain_normal", true)
+		field.set(&"material", kit)
 	_add(parent, field)
+
+
+## Soil and silt banked up against the basin's and the hall's walls and round the heaps (addons/aaa_drift), generated
+## when the scene loads. Visual only: the walking route keeps its floor.
+func _drifts(parent: Node3D) -> void:
+	var soil := ShaderMaterial.new()
+	soil.shader = load("res://addons/aaa_drift/drift_soil.gdshader")
+	var scan := "res://assets/polyhaven/%s/%s_%s_2k.jpg"
+	for layer: Array in [["grit", "brown_mud_rocks_01"], ["dry", "brown_mud_dry"]]:
+		for map: Array in [["albedo", "diff"], ["normal", "nor_gl"], ["arm", "arm"], ["height", "disp"]]:
+			var path: String = scan % [layer[1], layer[1], map[1]]
+			if ResourceLoader.exists(path):
+				soil.set_shader_parameter("%s_%s" % [layer[0], map[0]], load(path))
+				soil.set_shader_parameter(&"use_scans", true)
+	var chips := PackedColorArray([Color(0.6, 0.57, 0.5), Color(0.45, 0.55, 0.47), Color(0.5, 0.3, 0.22),
+			Color(0.62, 0.62, 0.58), Color(0.42, 0.4, 0.37)])
+	const FACE := 5.97  # the hall walls' inner faces
+	const END := 11.97
+	const COPING := 0.35
+	var deck_walls := PackedVector2Array([
+		Vector2(-END, -FACE), Vector2(END, -FACE), Vector2(-END, FACE), Vector2(END, FACE),
+		Vector2(END, -FACE), Vector2(END, FACE),
+		# The door (z = -2 to 0) stays clear.
+		Vector2(-END, -FACE), Vector2(-END, -2.1), Vector2(-END, 0.1), Vector2(-END, FACE),
+		# Dirt swept against the coping stones, which stand 4 cm proud.
+		Vector2(-BASIN_X, -BASIN_Z - COPING), Vector2(BASIN_X, -BASIN_Z - COPING),
+		Vector2(-BASIN_X, BASIN_Z + COPING), Vector2(BASIN_X, BASIN_Z + COPING)])
+	var deck_weights := PackedFloat32Array([1, 1, 1, 1, 1, 0.6, 0.6])
+	for x in range(-8, 9, 4):  # the columns' front faces
+		for side: float in [-1.0, 1.0]:
+			deck_walls.append_array([Vector2(x - 0.34, side * (HALF_Z - 0.59)), Vector2(x + 0.34, side * (HALF_Z - 0.59))])
+			deck_weights.append(0.7)
+	for entry: Dictionary in [
+		{
+			"name": "DriftBasin", "position": Vector3(0, -DEPTH, 0), "size": Vector2(2 * BASIN_X, 2 * BASIN_Z),
+			"seed": 51, "peak_height": 0.12, "reach_min": 0.25, "reach_max": 1.5, "patches": 0.62, "gaps": 0.4, "raggedness": 0.75,
+			"walls": PackedVector2Array([
+				Vector2(-BASIN_X, -BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, BASIN_Z),
+				Vector2(-BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(BASIN_X, BASIN_Z)]),
+			# The heap, the debris models, the bags in the corner and the tyre.
+			"mounds": PackedVector4Array([Vector4(-3, -1.75, 1.9, 0.07), Vector4(5, 1, 0.8, 0.04),
+				Vector4(1.5, -2.4, 0.8, 0.05), Vector4(-6.7, -2.3, 0.7, 0.05), Vector4(3.0, 1.6, 0.4, 0.03)]),
+		},
+		{
+			"name": "DriftDeck", "position": Vector3.ZERO, "size": Vector2(2 * END, 2 * FACE),
+			"seed": 52, "peak_height": 0.1, "reach_min": 0.2, "reach_max": 1.3, "patches": 0.55, "gaps": 0.4, "raggedness": 0.75,
+			"walls": deck_walls, "wall_weights": deck_weights,
+			"mounds": PackedVector4Array([Vector4(7, -4.7, 1.75, 0.05), Vector4(-11.2, 5.2, 0.8, 0.04)]),
+			"holes": [Rect2(-BASIN_X - COPING, -BASIN_Z - COPING, 2 * (BASIN_X + COPING), 2 * (BASIN_Z + COPING))] as Array[Rect2],
+		},
+	]:
+		var drift: Node3D = load("res://addons/aaa_drift/drift_bank.gd").new()
+		for key: String in entry:
+			drift.set(key, entry[key])
+		drift.set(&"material", soil)
+		drift.set(&"chip_colors", chips)
+		_add(parent, drift)
 
 
 # --- wear ----------------------------------------------------------------------------------------------
@@ -550,7 +660,7 @@ func _build_lighting() -> void:
 	environment.tonemap_exposure = 4.0
 	environment.tonemap_white = 8.0
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.26
+	environment.adjustment_contrast = 1.2
 	environment.adjustment_saturation = 1.0
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.6
@@ -561,12 +671,14 @@ func _build_lighting() -> void:
 	environment.ssr_fade_in = 0.15
 	environment.ssr_fade_out = 2.0
 	environment.glow_enabled = true
-	environment.glow_intensity = 0.35
-	environment.glow_bloom = 0.04
+	# Bloom and thicker fog laid a milky veil over the frame and hid the trees outside the windows.
+	environment.glow_intensity = 0.15
+	environment.glow_bloom = 0.0
 	environment.glow_hdr_threshold = 1.2
 	environment.volumetric_fog_enabled = true
-	environment.volumetric_fog_density = 0.0025
-	environment.volumetric_fog_albedo = Color(0.95, 0.90, 0.82)
+	environment.volumetric_fog_density = 0.0016
+	# The haze in the shade is lit by the sky: slightly blue. The sun's own shafts bring the warmth.
+	environment.volumetric_fog_albedo = Color(0.8, 0.9, 1.0)
 	environment.volumetric_fog_anisotropy = 0.35
 	environment.volumetric_fog_length = 40.0
 	environment.volumetric_fog_gi_inject = 0.4
@@ -578,9 +690,27 @@ func _build_lighting() -> void:
 	var shafts := AaaSunShafts.new()
 	shafts.sun_direction = _to_sun()
 	shafts.tint = Color(1.0, 0.84, 0.62)
-	shafts.intensity = 0.7
+	shafts.intensity = 0.5
 	shafts.luminance_threshold = 20.0
 	shafts.falloff_radius = 0.9
+	# A film camera's half-open shutter, before the lens so its grain stays sharp. Still views are untouched.
+	var motion := AaaMotionBlur.new()
+	# The grade, set against the reference frames: neutral, slightly blue shadows and golden sunlight (ungraded, the
+	# shadows were 2.5 times redder than blue), and the windows brought down so the panes and trees read.
+	var grade := AaaGrade.new()
+	grade.middle_grey = 0.18 / environment.tonemap_exposure
+	grade.contrast = 1.15
+	grade.shadow_stops = 0.5
+	grade.shadow_tint = Color(0.7, 0.9, 1.0)
+	grade.shadow_saturation = 0.55
+	grade.midtone_stops = -0.45
+	grade.midtone_saturation = 0.9
+	grade.highlight_stops = 0.4
+	grade.highlight_tint = Color(1.0, 0.91, 0.67)
+	grade.highlight_saturation = 1.15
+	grade.local_highlights = 0.35
+	grade.local_shadows = 0.1
+	grade.local_detail = 1.15
 	# Lens character, kept subtle: a streak only from the sun and the brightest window panes, a fringe of about a
 	# pixel at the frame's edge, fine grain.
 	var lens := AaaLens.new()
@@ -588,14 +718,22 @@ func _build_lighting() -> void:
 	lens.streak_threshold = 6.0
 	lens.aberration = 0.0015
 	lens.grain = 0.04
+	# Film look: a red-orange halation round the windows, a gentle vignette.
+	lens.halation_intensity = 0.35
+	lens.halation_threshold = 2.0
+	lens.vignette = 0.8
 	# Auto exposure for the hall: its five views (2 to 6) meter -6.46 to -5.08 (log2 scene light, mean -5.55), the
-	# exposure 4.0 above was tuned for them, so -5.55 is the key; the entrance corridor (-11.3) gets the full +1.5
-	# stops and the view into the sun (view 7, -3.7) -1.5. Measured 2026-12-21 with the capture readout (sky turned
-	# to face its Sun, MEDIUM bake), RTX 3080; was -5.3 under the old sky.
+	# exposure 4.0 above was tuned for them, so -5.55 is the key; the entrance corridor (-11.3) gets the full
+	# max_brighten and the view into the sun (view 7, -3.7) -1.5. Measured 2026-12-21 with the capture readout (sky
+	# turned to face its Sun, MEDIUM bake), RTX 3080; was -5.3 under the old sky.
 	var exposure := AaaAutoExposure.new()
 	exposure.key = -5.55
+	# The corridor wants +6.2 stops; the default clamp (+1.5) left 91 % of view 1 near-black. +2.5 lifts it and keeps the
+	# doorway's detail (+4.5 burnt it out); the corridor's own lights (below) give the walls light, since the exposure
+	# alone only brightens the little that is there. Views 2 to 7 want under +1, so they never reach the clamp.
+	exposure.max_brighten = 2.5
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [shafts, exposure, lens]
+	compositor.compositor_effects = [shafts, exposure, motion, grade, lens]
 	world.compositor = compositor
 	_add(lighting, world)
 
@@ -630,16 +768,21 @@ func _build_lighting() -> void:
 	sun.directional_shadow_max_distance = 45.0
 	_add(lighting, sun)
 
-	# Stained glass in the sun-side window at x = -3: one image colours the glass, the bake's light through it and
-	# the patch the sun throws into the basin (addons/aaa_render/stained_glass.gd; image from `aaa glass --seed 3`).
+	# Stained glass in every sun-side window, in turn: images colour the glass, the bake's light through it and the
+	# sunlight it lets in (addons/aaa_render/stained_glass.gd; images from `aaa glass --seed 3`, 4 and 5).
 	var stained: Node3D = load("res://addons/aaa_render/stained_glass.gd").new()
 	stained.name = "StainedGlass"
 	_add(lighting, stained)
-	for bay in _root.get_node("Walls").get_children():
-		if (bay as Node3D).position.is_equal_approx(Vector3(-3, 0, HALF_Z + WALL_OFFSET)):
-			stained.set(&"window", stained.get_path_to(bay))
+	var windows: Array[NodePath] = []
+	for bay: Node3D in _root.get_node("Walls").get_children():
+		if String(bay.name).begins_with("arch_bay") and is_equal_approx(bay.position.z, HALF_Z + WALL_OFFSET):
+			windows.append(stained.get_path_to(bay))
+	stained.set(&"windows", windows)
 	stained.set(&"sun", stained.get_path_to(sun))
-	stained.set(&"image", load("res://textures/glass/pool_stained_glass.png"))
+	var images: Array[Texture2D] = []
+	for flower: String in ["violet", "rose", "blue"]:
+		images.append(load("res://textures/glass/iris_%s.png" % flower))
+	stained.set(&"images", images)
 
 	var lightmap := LightmapGI.new()
 	lightmap.name = "LightmapGI"
@@ -659,6 +802,22 @@ func _build_lighting() -> void:
 	_probe(lighting, "HallProbe", Vector3(0, 3.5, 0), Vector3(24, 7, 12))
 	_probe(lighting, "BasinProbe", Vector3(0, -0.85, 0), Vector3(16, 1.9, 6))
 	_probe(lighting, "CorridorProbe", Vector3(-14.3, 2, -1), Vector3(4, 4, 2))
+
+	# STAND-IN, delete when the baked bounce lands ("Match pool lighting to path-traced reference"): the corridor's own
+	# light, so the door is not the only thing lit there: the hall's bounce spilling in through the door (warm, from the
+	# doorway). Dynamic and shadowed, so the walls stop it. If the lightmap lights the corridor by itself this would
+	# light it twice, so it is in the group "stand_in_light" for whoever bakes to find and remove.
+	var spill := OmniLight3D.new()
+	spill.name = "CorridorSpill"
+	spill.position = Vector3(-12.6, 1.5, -1.0)
+	spill.light_color = Color(1.0, 0.78, 0.55)
+	spill.light_energy = 1.6
+	spill.omni_range = 5.0
+	spill.omni_attenuation = 2.0
+	spill.shadow_enabled = true
+	spill.light_bake_mode = Light3D.BAKE_DISABLED
+	spill.add_to_group(&"stand_in_light", true)
+	_add(lighting, spill)
 
 	# Two work lamps the breaker box switches: dynamic lights, off at the start and never baked.
 	for x: float in [-4.0, 4.0]:

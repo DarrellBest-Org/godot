@@ -319,11 +319,12 @@ class LightingReference:
         samples: int = 64,
         grid: tuple[int, int] = DEFAULT_GRID,
         bake: str | None = "scene",
+        keep_glass: bool = False,
     ) -> dict[str, Any]:
         """``bake``: bake the clay variant's lightmap before rendering it, at a quality (low, medium, high, ultra) or
         at the scene's own LightmapGI settings ("scene"), so the game's bounce light is clay's, as in Cycles.
         None renders the variant with the source's lightmap (baked with the real albedos): quicker, not like for
-        like."""
+        like. ``keep_glass``: keep stained glass and the coloured light through it in both (else it is clear)."""
         out.mkdir(parents=True, exist_ok=True)
         exported = self.godot.run_tool("scene_export", [scene, str(out / "export")])
         export = tagged(exported["lines"], "BUILD EXPORT")
@@ -334,9 +335,12 @@ class LightingReference:
 
         reference_png = out / "reference.png"
         args = [str(out / "export"), view, str(reference_png), str(size[0]), str(size[1]), str(samples)]
+        args += ["keep-glass"] if keep_glass else []
         rendered = tagged(self.blender.run_script(BLENDER_SCRIPT, args)["lines"], "REFERENCE")
 
-        built = self.godot.run_tool("clay_scene", [scene] if bake else [scene, "keep-lightmap"])
+        built = self.godot.run_tool(
+            "clay_scene", [scene, *([] if bake else ["keep-lightmap"]), *(["keep-glass"] if keep_glass else [])]
+        )
         clay = tagged(built["lines"], "BUILD CLAY")
         if not clay.get("ok"):
             raise AaaError("clay_failed", f"Saving the clay variant of {scene} failed.", errors=built["errors"])
