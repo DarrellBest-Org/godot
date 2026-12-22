@@ -1,8 +1,11 @@
 # R13 Water
 
-**Rating: 15 / 100.** Goal: 100. Oceans, rivers, pools and puddles.
+**Rating: 24 / 100.** Goal: 100. Oceans, rivers, pools and puddles.
 
-**Rating basis:** No stock water. Our pool water shader and planar mirror (merged) cover one still pool.
+**Rating basis:** No stock water. `AaaWaterSurface` is a drop-in still or slow water body: absorption and scattering by depth,
+refraction that leaves out what stands in front, 32 real gravity-capillary ripples, rain rings, caustics on receiving
+materials and mirror, screen or sky reflections, each measured against its formula (`tests/test_water.py`). Sub-features
+5 and 9 are built and 6 is half done (no underwater view). No ocean, rivers, foam, shorelines or buoyancy, and no GPU timing yet.
 
 ## What 100 looks like
 
@@ -38,8 +41,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Pool water shader and planar mirror.
-- **Gap to 100:** The whole system.
+- **Ours:** `AaaWaterSurface` (`addons/aaa_water`) with its test tank (`slices/water_test`); puddles are [R18](R18-weather-and-wet-surfaces.md).
+- **Gap to 100:** Oceans, rivers, foam, shorelines, the view from below, buoyancy.
 
 ## How it gets built
 
