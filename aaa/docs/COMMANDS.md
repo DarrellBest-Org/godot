@@ -418,7 +418,7 @@ error as a share of the unblurred frame's:
 
 What is left under TAA and FSR 2 is about the size of their own softening (TAA on the unblurred pan is 0.0053 from MSAA;
 the blurred pan under TAA is 0.0047 from the truth), so running the blur after them would gain little. GHOST medians: 0 px,
-FSR 2 -1 px.
+FSR 2 -1 px. Pictures: `docs/images/motion-blur-vs-truth.jpg`, `motion-blur-pool.jpg` and `motion-blur-pool-pan.mp4`.
 
 ## Auto exposure (`AaaAutoExposure`)
 
