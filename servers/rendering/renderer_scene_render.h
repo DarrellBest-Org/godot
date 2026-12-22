@@ -32,6 +32,8 @@
 
 #include "core/math/projection.h"
 #include "core/templates/paged_array.h"
+#include "core/templates/span.h"
+#include "core/variant/dictionary.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/storage/compositor_storage.h"
@@ -340,6 +342,18 @@ public:
 
 	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
 	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
+
+	// Hardware ray tracing scene (R7). RendererSceneCull hands over each scenario's visible geometry just before it
+	// renders a camera of that scenario; renderers without ray tracing ignore it.
+	struct RayTracingInstance {
+		RenderGeometryInstance *geometry = nullptr;
+		bool visible = true; // False for shadow-only instances.
+		bool casts_shadows = true;
+	};
+	virtual bool ray_tracing_is_enabled() const { return false; }
+	virtual void ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances) {}
+	virtual void ray_tracing_scenario_free(RID p_scenario) {}
+	virtual Dictionary ray_tracing_get_stats() const { return Dictionary(); }
 
 	virtual void screen_space_roughness_limiter_set_active(bool p_enable, float p_amount, float p_limit) = 0;
 	virtual bool screen_space_roughness_limiter_is_active() const = 0;

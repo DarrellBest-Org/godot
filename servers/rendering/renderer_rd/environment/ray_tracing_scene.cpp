@@ -1,0 +1,588 @@
+/**************************************************************************/
+/*  ray_tracing_scene.cpp                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "ray_tracing_scene.h"
+
+#include "core/config/project_settings.h"
+#include "core/math/math_funcs_binary.h"
+#include "servers/rendering/renderer_geometry_instance.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_server.h"
+#include "servers/rendering/rendering_server_globals.h"
+
+using namespace RendererRD;
+
+static uint32_t _pack_half2(float p_a, float p_b) {
+	return uint32_t(Math::make_half_float(p_a)) | (uint32_t(Math::make_half_float(p_b)) << 16);
+}
+
+static uint32_t _pack_snorm16x2(float p_a, float p_b) {
+	const int32_t a = int32_t(Math::round(CLAMP(p_a, -1.0f, 1.0f) * 32767.0f));
+	const int32_t b = int32_t(Math::round(CLAMP(p_b, -1.0f, 1.0f) * 32767.0f));
+	return (uint32_t(a) & 0xFFFF) | ((uint32_t(b) & 0xFFFF) << 16);
+}
+
+bool RayTracingScene::is_supported() {
+	RenderingDevice *rd = RD::get_singleton();
+	return rd != nullptr && rd->has_feature(RD::SUPPORTS_RAY_QUERY) && rd->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS);
+}
+
+void RayTracingScene::init() {
+	if (!GLOBAL_GET("rendering/ray_tracing/enabled")) {
+		return;
+	}
+	if (!is_supported()) {
+		print_line("Ray tracing: enabled in the project, but this GPU or driver has no ray query support. Ray traced passes are off.");
+		return;
+	}
+	enabled = true;
+
+	Vector<String> modes;
+	modes.push_back("\n");
+	debug_shader.initialize(modes);
+	debug_shader_version = debug_shader.version_create();
+	debug_pipeline.create_compute_pipeline(debug_shader.version_get_shader(debug_shader_version, 0));
+	debug_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(DebugUBO));
+
+	_grow_heaps(MIN_HEAP_VERTICES, MIN_HEAP_INDICES);
+
+	MeshStorage::get_singleton()->set_ray_tracing_geometry_listener(this);
+	print_verbose("Ray tracing: ray query scene enabled.");
+}
+
+void RayTracingScene::free() {
+	if (!enabled) {
+		return;
+	}
+	MeshStorage::get_singleton()->set_ray_tracing_geometry_listener(nullptr);
+
+	for (KeyValue<RID, ScenarioData> &E : scenarios) {
+		_free_scenario(E.value);
+	}
+	scenarios.clear();
+
+	RenderingDevice *rd = RD::get_singleton();
+	for (Geometry &g : geometries) {
+		if (g.blas.is_valid()) {
+			rd->free_rid(g.blas);
+			g.blas = RID();
+		}
+	}
+	geometries.clear();
+	free_geometry_ids.clear();
+	pending_blas.clear();
+
+	for (RID *heap : { &position_heap, &index_heap, &attribute_heap }) {
+		if (heap->is_valid()) {
+			rd->free_rid(*heap);
+			*heap = RID();
+		}
+	}
+
+	debug_pipeline.free();
+	if (debug_ubo.is_valid()) {
+		rd->free_rid(debug_ubo);
+	}
+	if (debug_shader_version.is_valid()) {
+		debug_shader.version_free(debug_shader_version);
+	}
+	enabled = false;
+}
+
+/* GEOMETRY */
+
+void RayTracingScene::_grow_heaps(uint32_t p_vertex_capacity, uint32_t p_index_capacity) {
+	RenderingDevice *rd = RD::get_singleton();
+	const BitField<RD::BufferCreationBits> build_input = RD::BUFFER_CREATION_AS_STORAGE_BIT | RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT | RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT;
+
+	const uint32_t old_vertices = vertex_allocator.get_capacity();
+	const uint32_t old_indices = index_allocator.get_capacity();
+	const bool vertices_grow = p_vertex_capacity > old_vertices;
+	const bool indices_grow = p_index_capacity > old_indices;
+	if (!vertices_grow && !indices_grow) {
+		return;
+	}
+
+	// Every BLAS reads its heap ranges by device address, so a moved heap means every BLAS is rebuilt.
+	for (uint32_t i = 0; i < geometries.size(); i++) {
+		Geometry &g = geometries[i];
+		if (g.blas.is_valid()) {
+			rd->free_rid(g.blas);
+			g.blas = RID();
+		}
+		if (g.used && g.built) {
+			g.built = false;
+			pending_blas.push_back(i);
+		}
+	}
+
+	if (vertices_grow) {
+		RID positions = rd->vertex_buffer_create(p_vertex_capacity * sizeof(float) * 3, {}, build_input);
+		RID attributes = rd->storage_buffer_create(p_vertex_capacity * sizeof(VertexAttributes));
+		if (position_heap.is_valid()) {
+			rd->buffer_copy(position_heap, positions, 0, 0, old_vertices * sizeof(float) * 3);
+			rd->buffer_copy(attribute_heap, attributes, 0, 0, old_vertices * sizeof(VertexAttributes));
+			rd->free_rid(position_heap);
+			rd->free_rid(attribute_heap);
+		}
+		position_heap = positions;
+		attribute_heap = attributes;
+		if (old_vertices == 0) {
+			vertex_allocator.reset(p_vertex_capacity);
+		} else {
+			vertex_allocator.grow(p_vertex_capacity);
+		}
+	}
+
+	if (indices_grow) {
+		RID indices = rd->index_buffer_create(p_index_capacity, RD::INDEX_BUFFER_FORMAT_UINT32, {}, false, build_input);
+		if (index_heap.is_valid()) {
+			rd->buffer_copy(index_heap, indices, 0, 0, old_indices * sizeof(uint32_t));
+			rd->free_rid(index_heap);
+		}
+		index_heap = indices;
+		if (old_indices == 0) {
+			index_allocator.reset(p_index_capacity);
+		} else {
+			index_allocator.grow(p_index_capacity);
+		}
+	}
+}
+
+void RayTracingScene::_ensure_heaps(uint32_t p_vertex_count, uint32_t p_index_count) {
+	uint32_t vertex_capacity = vertex_allocator.get_capacity();
+	uint32_t index_capacity = index_allocator.get_capacity();
+	if (vertex_allocator.get_largest_free() < p_vertex_count) {
+		vertex_capacity = RayTracingRangeAllocator::grown_capacity(vertex_capacity, p_vertex_count, MIN_HEAP_VERTICES);
+	}
+	if (index_allocator.get_largest_free() < p_index_count) {
+		index_capacity = RayTracingRangeAllocator::grown_capacity(index_capacity, p_index_count, MIN_HEAP_INDICES);
+	}
+	_grow_heaps(vertex_capacity, index_capacity);
+}
+
+uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::SurfaceData &p_surface) {
+	ERR_FAIL_COND_V(!enabled, INVALID_GEOMETRY);
+
+	// Decode the surface's packed (possibly compressed) vertex streams once, on the CPU.
+	Array arrays = RenderingServer::get_singleton()->mesh_create_arrays_from_surface_data(p_surface);
+	if (arrays.size() != RSE::ARRAY_MAX) {
+		return INVALID_GEOMETRY;
+	}
+	const PackedVector3Array vertices = arrays[RSE::ARRAY_VERTEX];
+	const PackedVector3Array normals = arrays[RSE::ARRAY_NORMAL];
+	const PackedVector2Array uvs = arrays[RSE::ARRAY_TEX_UV];
+	PackedInt32Array indices = arrays[RSE::ARRAY_INDEX];
+
+	const uint32_t vertex_count = vertices.size();
+	if (vertex_count == 0) {
+		return INVALID_GEOMETRY;
+	}
+	if (indices.is_empty()) {
+		indices.resize(vertex_count - vertex_count % 3);
+		int32_t *w = indices.ptrw();
+		for (int32_t i = 0; i < indices.size(); i++) {
+			w[i] = i;
+		}
+	}
+	const uint32_t index_count = indices.size() - indices.size() % 3;
+	if (index_count == 0) {
+		return INVALID_GEOMETRY;
+	}
+
+	_ensure_heaps(vertex_count, index_count);
+	const uint32_t vertex_offset = vertex_allocator.allocate(vertex_count);
+	const uint32_t index_offset = index_allocator.allocate(index_count);
+	ERR_FAIL_COND_V(vertex_offset == RayTracingRangeAllocator::INVALID || index_offset == RayTracingRangeAllocator::INVALID, INVALID_GEOMETRY);
+
+	LocalVector<float> positions;
+	positions.resize(vertex_count * 3);
+	LocalVector<VertexAttributes> attributes;
+	attributes.resize(vertex_count);
+	const bool has_normals = normals.size() == int(vertex_count);
+	const bool has_uvs = uvs.size() == int(vertex_count);
+	for (uint32_t i = 0; i < vertex_count; i++) {
+		const Vector3 &v = vertices[i];
+		positions[i * 3 + 0] = v.x;
+		positions[i * 3 + 1] = v.y;
+		positions[i * 3 + 2] = v.z;
+
+		VertexAttributes &a = attributes[i];
+		if (has_normals && !normals[i].is_zero_approx()) {
+			const Vector2 oct = normals[i].normalized().octahedron_encode() * 2.0f - Vector2(1.0f, 1.0f);
+			a.normal_oct = _pack_snorm16x2(oct.x, oct.y);
+		} else {
+			a.normal_oct = 0; // Decodes to +Z; the shader falls back to the geometric normal when it disagrees.
+		}
+		a.uv[0] = has_uvs ? uvs[i].x : 0.0f;
+		a.uv[1] = has_uvs ? uvs[i].y : 0.0f;
+	}
+
+	LocalVector<uint32_t> local_indices;
+	local_indices.resize(index_count);
+	for (uint32_t i = 0; i < index_count; i++) {
+		const int32_t index = indices[i];
+		local_indices[i] = (index >= 0 && uint32_t(index) < vertex_count) ? uint32_t(index) : 0;
+	}
+
+	RenderingDevice *rd = RD::get_singleton();
+	rd->buffer_update(position_heap, vertex_offset * sizeof(float) * 3, vertex_count * sizeof(float) * 3, positions.ptr());
+	rd->buffer_update(attribute_heap, vertex_offset * sizeof(VertexAttributes), vertex_count * sizeof(VertexAttributes), attributes.ptr());
+	rd->buffer_update(index_heap, index_offset * sizeof(uint32_t), index_count * sizeof(uint32_t), local_indices.ptr());
+
+	uint32_t id;
+	if (free_geometry_ids.size()) {
+		id = free_geometry_ids[free_geometry_ids.size() - 1];
+		free_geometry_ids.resize(free_geometry_ids.size() - 1);
+	} else {
+		id = geometries.size();
+		geometries.push_back(Geometry());
+	}
+
+	Geometry &g = geometries[id];
+	g = Geometry();
+	g.vertex_offset = vertex_offset;
+	g.vertex_count = vertex_count;
+	g.index_offset = index_offset;
+	g.index_count = index_count;
+	g.used = true;
+	pending_blas.push_back(id);
+	triangle_count += index_count / 3;
+	geometry_version++;
+	return id;
+}
+
+void RayTracingScene::ray_tracing_geometry_free(uint32_t p_geometry) {
+	ERR_FAIL_UNSIGNED_INDEX(p_geometry, geometries.size());
+	Geometry &g = geometries[p_geometry];
+	ERR_FAIL_COND(!g.used);
+
+	if (g.blas.is_valid()) {
+		RD::get_singleton()->free_rid(g.blas);
+	}
+	vertex_allocator.free(g.vertex_offset, g.vertex_count);
+	index_allocator.free(g.index_offset, g.index_count);
+	triangle_count -= g.index_count / 3;
+
+	pending_blas.erase(p_geometry);
+	g = Geometry();
+	free_geometry_ids.push_back(p_geometry);
+	geometry_version++;
+}
+
+void RayTracingScene::_build_pending_blas() {
+	if (pending_blas.is_empty()) {
+		return;
+	}
+	RenderingDevice *rd = RD::get_singleton();
+	RD::get_singleton()->draw_command_begin_label("Ray Tracing BLAS Build");
+
+	for (uint32_t id : pending_blas) {
+		Geometry &g = geometries[id];
+		if (!g.used) {
+			continue;
+		}
+
+		RD::AccelerationStructureGeometry geometry;
+		geometry.flags = RD::ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT;
+		geometry.vertex_buffer = position_heap;
+		geometry.vertex_offset = g.vertex_offset * sizeof(float) * 3;
+		geometry.vertex_stride = sizeof(float) * 3;
+		geometry.vertex_count = g.vertex_count;
+		geometry.vertex_format = RD::DATA_FORMAT_R32G32B32_SFLOAT;
+		geometry.index_buffer = index_heap;
+		geometry.index_offset = g.index_offset * sizeof(uint32_t);
+		geometry.index_count = g.index_count;
+
+		g.blas = rd->blas_create(Span<RD::AccelerationStructureGeometry>(&geometry, 1), RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
+		ERR_CONTINUE(g.blas.is_null());
+		const Error err = rd->blas_build(g.blas);
+		ERR_CONTINUE(err != OK);
+		g.built = true;
+	}
+	pending_blas.clear();
+
+	RD::get_singleton()->draw_command_end_label();
+}
+
+/* SCENARIOS */
+
+void RayTracingScene::_material_record(RID p_material, InstanceRecord &r_record) {
+	HashMap<RID, InstanceRecord>::Iterator E = material_cache.find(p_material);
+	if (E) {
+		r_record = E->value;
+		return;
+	}
+
+	// Constant colours only for now: albedo textures are averaged in later through a material cache (R7 step 2).
+	Color albedo(0.7, 0.7, 0.7, 1.0);
+	Color emission(0, 0, 0, 0);
+	if (p_material.is_valid()) {
+		MaterialStorage *material_storage = MaterialStorage::get_singleton();
+		const Variant albedo_param = material_storage->material_get_param(p_material, SNAME("albedo"));
+		if (albedo_param.get_type() == Variant::COLOR) {
+			albedo = Color(albedo_param).srgb_to_linear();
+		}
+		const Variant emission_param = material_storage->material_get_param(p_material, SNAME("emission"));
+		const Variant energy_param = material_storage->material_get_param(p_material, SNAME("emission_energy"));
+		if (emission_param.get_type() == Variant::COLOR) {
+			const float energy = energy_param.get_type() == Variant::FLOAT ? float(energy_param) : 1.0f;
+			emission = Color(emission_param).srgb_to_linear() * energy;
+		}
+	}
+
+	InstanceRecord record;
+	record.albedo[0] = _pack_half2(albedo.r, albedo.g);
+	record.albedo[1] = _pack_half2(albedo.b, albedo.a);
+	record.emission[0] = _pack_half2(emission.r, emission.g);
+	record.emission[1] = _pack_half2(emission.b, 0.0f);
+	material_cache.insert(p_material, record);
+	r_record = record;
+}
+
+void RayTracingScene::_free_scenario(ScenarioData &p_data) {
+	RenderingDevice *rd = RD::get_singleton();
+	if (p_data.tlas.is_valid()) {
+		rd->free_rid(p_data.tlas);
+		p_data.tlas = RID();
+	}
+	if (p_data.instance_buffer.is_valid()) {
+		rd->free_rid(p_data.instance_buffer);
+		p_data.instance_buffer = RID();
+	}
+	p_data.tlas_capacity = 0;
+	p_data.instance_capacity = 0;
+	p_data.instance_count = 0;
+}
+
+void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances) {
+	if (!enabled) {
+		return;
+	}
+	current_scenario = p_scenario;
+
+	ScenarioData *sd = scenarios.getptr(p_scenario);
+	if (!sd) {
+		sd = &scenarios.insert(p_scenario, ScenarioData())->value;
+	}
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (sd->built_frame == frame && sd->built_geometry_version == geometry_version) {
+		return; // Another viewport of this scenario already built it this frame.
+	}
+	sd->built_frame = frame;
+	sd->built_geometry_version = geometry_version;
+
+	_build_pending_blas();
+
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	material_cache.clear();
+	tlas_instances.clear();
+	instance_records.clear();
+
+	for (const RendererSceneRender::RayTracingInstance &instance : p_instances) {
+		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(instance.geometry);
+		const uint8_t mask = (instance.visible ? layers_to_mask(geometry->layer_mask) : 0) | (instance.casts_shadows ? MASK_SHADOW_CASTER : 0);
+		if (mask == 0) {
+			continue;
+		}
+		if (geometry->data->base_type != RSE::INSTANCE_MESH) {
+			continue; // MultiMesh, particles and skinned deformation come in a later step.
+		}
+		const RID mesh = geometry->data->base;
+		uint32_t surface_count = 0;
+		const RID *surface_materials = mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
+		if (!surface_materials) {
+			continue;
+		}
+
+		for (uint32_t i = 0; i < surface_count; i++) {
+			const uint32_t id = mesh_storage->mesh_surface_get_ray_tracing_geometry(mesh_storage->mesh_get_surface(mesh, i));
+			if (id >= geometries.size() || !geometries[id].built) {
+				continue;
+			}
+			const Geometry &g = geometries[id];
+
+			RID material = geometry->data->material_override;
+			if (material.is_null() && i < uint32_t(geometry->data->surface_materials.size())) {
+				material = geometry->data->surface_materials[i];
+			}
+			if (material.is_null()) {
+				material = surface_materials[i];
+			}
+
+			InstanceRecord record;
+			_material_record(material, record);
+			record.vertex_offset = g.vertex_offset;
+			record.index_offset = g.index_offset;
+			record.layer_mask = geometry->layer_mask;
+			instance_records.push_back(record);
+
+			RD::AccelerationStructureInstance as_instance;
+			as_instance.transform = geometry->transform;
+			as_instance.id = id & 0xFFFFFF;
+			as_instance.mask = mask;
+			as_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
+			as_instance.blas = g.blas;
+			tlas_instances.push_back(as_instance);
+		}
+	}
+
+	const uint32_t count = tlas_instances.size();
+	sd->instance_count = count;
+	if (count == 0) {
+		return;
+	}
+
+	RenderingDevice *rd = RD::get_singleton();
+	if (sd->tlas_capacity < count) {
+		if (sd->tlas.is_valid()) {
+			rd->free_rid(sd->tlas);
+		}
+		sd->tlas_capacity = MAX(Math::next_power_of_2(count), MIN_INSTANCES);
+		sd->tlas = rd->tlas_create(sd->tlas_capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
+	}
+	if (sd->instance_capacity < count) {
+		if (sd->instance_buffer.is_valid()) {
+			rd->free_rid(sd->instance_buffer);
+		}
+		sd->instance_capacity = MAX(Math::next_power_of_2(count), MIN_INSTANCES);
+		sd->instance_buffer = rd->storage_buffer_create(sd->instance_capacity * sizeof(InstanceRecord));
+	}
+	ERR_FAIL_COND(sd->tlas.is_null() || sd->instance_buffer.is_null());
+
+	rd->draw_command_begin_label("Ray Tracing TLAS Build");
+	rd->buffer_update(sd->instance_buffer, 0, count * sizeof(InstanceRecord), instance_records.ptr());
+	const Error err = rd->tlas_build(sd->tlas, Span<RD::AccelerationStructureInstance>(tlas_instances.ptr(), count));
+	rd->draw_command_end_label();
+	if (err != OK) {
+		sd->instance_count = 0;
+	}
+}
+
+void RayTracingScene::scenario_free(RID p_scenario) {
+	ScenarioData *sd = scenarios.getptr(p_scenario);
+	if (!sd) {
+		return;
+	}
+	_free_scenario(*sd);
+	scenarios.erase(p_scenario);
+	if (current_scenario == p_scenario) {
+		current_scenario = RID();
+	}
+}
+
+bool RayTracingScene::has_current_tlas() const {
+	if (!enabled) {
+		return false;
+	}
+	const ScenarioData *sd = scenarios.getptr(current_scenario);
+	return sd && sd->instance_count > 0 && sd->tlas.is_valid();
+}
+
+Vector<RD::Uniform> RayTracingScene::get_scene_uniforms() const {
+	Vector<RD::Uniform> uniforms;
+	const ScenarioData *sd = scenarios.getptr(current_scenario);
+	ERR_FAIL_NULL_V(sd, uniforms);
+
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 0, sd->tlas));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, position_heap));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, index_heap));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, attribute_heap));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, sd->instance_buffer));
+	return uniforms;
+}
+
+/* DEBUG VIEW */
+
+void RayTracingScene::draw_debug(RID p_output, const Size2i &p_size, const DebugParams &p_params) {
+	ERR_FAIL_COND(!has_current_tlas());
+	RenderingDevice *rd = RD::get_singleton();
+
+	DebugUBO ubo = {};
+	MaterialStorage::store_camera(p_params.projection.inverse(), ubo.inv_projection);
+	MaterialStorage::store_transform(p_params.cam_transform, ubo.cam_to_world);
+	const Vector3 sun = p_params.sun_direction.normalized();
+	ubo.sun_direction[0] = sun.x;
+	ubo.sun_direction[1] = sun.y;
+	ubo.sun_direction[2] = sun.z;
+	ubo.sun_direction[3] = p_params.has_sun ? 1.0f : 0.0f;
+	ubo.sun_color[0] = p_params.sun_color.r;
+	ubo.sun_color[1] = p_params.sun_color.g;
+	ubo.sun_color[2] = p_params.sun_color.b;
+	ubo.sky_color[0] = p_params.sky_color.r;
+	ubo.sky_color[1] = p_params.sky_color.g;
+	ubo.sky_color[2] = p_params.sky_color.b;
+	ubo.sky_color[3] = p_params.exposure;
+	ubo.ground_color[0] = p_params.ground_color.r;
+	ubo.ground_color[1] = p_params.ground_color.g;
+	ubo.ground_color[2] = p_params.ground_color.b;
+	ubo.size[0] = p_size.x;
+	ubo.size[1] = p_size.y;
+	ubo.cull_mask = p_params.cull_mask;
+	ubo.mode = p_params.mode;
+	ubo.orthogonal = p_params.orthogonal ? 1 : 0;
+	rd->buffer_update(debug_ubo, 0, sizeof(DebugUBO), &ubo);
+
+	const RID shader = debug_shader.version_get_shader(debug_shader_version, 0);
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	const Vector<RD::Uniform> scene_uniforms = get_scene_uniforms();
+	LocalVector<RD::Uniform> scene_uniform_list;
+	for (const RD::Uniform &u : scene_uniforms) {
+		scene_uniform_list.push_back(u);
+	}
+	const RID scene_set = cache->get_cache_vec(shader, 0, scene_uniform_list);
+	const RID output_set = cache->get_cache(shader, 1,
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, p_output),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, debug_ubo));
+
+	rd->draw_command_begin_label("Ray Tracing Debug");
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, debug_pipeline.get_rid());
+	rd->compute_list_bind_uniform_set(compute_list, scene_set, 0);
+	rd->compute_list_bind_uniform_set(compute_list, output_set, 1);
+	rd->compute_list_dispatch_threads(compute_list, p_size.x, p_size.y, 1);
+	rd->compute_list_end();
+	rd->draw_command_end_label();
+}
+
+RayTracingScene::Stats RayTracingScene::get_stats() const {
+	Stats stats;
+	if (!enabled) {
+		return stats;
+	}
+	stats.geometries = geometries.size() - free_geometry_ids.size();
+	stats.triangles = triangle_count;
+	stats.pending_blas = pending_blas.size();
+	const ScenarioData *sd = scenarios.getptr(current_scenario);
+	stats.instances = sd ? sd->instance_count : 0;
+	stats.heap_bytes = uint64_t(vertex_allocator.get_capacity()) * (sizeof(float) * 3 + sizeof(VertexAttributes)) + uint64_t(index_allocator.get_capacity()) * sizeof(uint32_t);
+	return stats;
+}

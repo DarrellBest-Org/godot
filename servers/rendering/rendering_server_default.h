@@ -990,6 +990,7 @@ public:
 	FUNC4R(PackedByteArray, bake_render_area_light_atlas, const TypedArray<RID> &, const TypedArray<Rect2> &, const Size2i &, int)
 
 	FUNC1(gi_set_use_half_resolution, bool)
+	FUNC0RC(Dictionary, ray_tracing_get_stats)
 
 #undef server_name
 #undef ServerName
