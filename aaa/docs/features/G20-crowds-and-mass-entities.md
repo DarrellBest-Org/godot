@@ -1,8 +1,8 @@
 # G20 Crowds and mass entities (added 2026-12-21)
 
-**Rating: 0 / 100.** Goal: 100. Hundreds to thousands of characters.
+**Rating: 15 / 100.** Goal: 100. Hundreds to thousands of characters.
 
-**Rating basis:** Nothing in stock Godot or ours.
+**Rating basis:** Step 1: crowds drawn as instances with their animation baked to textures, moved by a deterministic simulation on a worker thread (`aaa_crowd`). 1,000 walkers cost the main thread 1.9 ms a frame on the test machine. Not timed on the RTX 3080; only shown with stand-in bodies; no navigation.
 
 ## What 100 looks like
 
@@ -30,8 +30,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing.
-- **Gap to 100:** Everything.
+- **Ours:** `AaaVatBake`, `AaaCrowdSim` and `AaaCrowd` (instancing, body types, hand-over to a full character and back, distance refresh).
+- **Gap to 100:** Real scanned people with clothes in the crowd, navigation (G15), ground height, groups and idle behaviour, a distant level, 10,000 walkers, the budget on the RTX 3080.
 
 ## How it gets built
 
