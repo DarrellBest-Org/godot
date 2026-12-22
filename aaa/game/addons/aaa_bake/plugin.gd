@@ -156,10 +156,11 @@ func _bake(scene_path: String) -> void:
 
 ## True on engines whose lightmapper samples the environment 180 degrees off about the sky's Y axis: every version
 ## below 4.8. Fixed upstream by https://github.com/godotengine/godot/commit/1333bd6012 ("Fix lightmap sky sampling
-## being incorrectly rotated by 180 degrees"). Our fork's 4.7 has that fix backported; ProbeGIVolume, a class
-## stock Godot lacks, tells it apart.
+## being incorrectly rotated by 180 degrees"). Our fork's `aaa/4.7` does not have that fix either, so stock and fork
+## follow the same rule. Never backport it there without changing this: the sky would then be turned twice
+## (`tests/test_bake_sky.py` catches that when run on the engine).
 func _lightmapper_turns_sky() -> bool:
-	return Engine.get_version_info().hex < 0x040800 and not ClassDB.class_exists(&"ProbeGIVolume")
+	return Engine.get_version_info().hex < 0x040800
 
 
 ## The environment whose sky must be turned for this bake, or null when there is nothing to correct.

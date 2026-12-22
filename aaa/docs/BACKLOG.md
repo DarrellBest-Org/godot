@@ -141,11 +141,11 @@ Next (in order)
      +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 504 holes before, 0 after.
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
    - **done** (2026-12-22, `aaa_bake`) Baked sky light came from the wrong side: Godot 4.7's lightmapper samples the
-     sky 180 degrees off about its Y axis (fixed upstream in 4.8, commit `1333bd6012`; no 4.7.x has it). The bake
+     sky 180 degrees off about its Y axis (fixed upstream in 4.8, commit `1333bd6012`; no 4.7.x nor our `aaa/4.7` has it). The bake
      plugin now turns the sky by the other half for the bake only, on engines with the bug.
      `tests/test_bake_sky.py`: the baked bright side was -174 degrees from the real-time one, now 2 to 3 degrees at
      five yaws and 1.5 with a tilted sky. A LightmapGI's custom sky (`environment_mode` Custom Sky) is not
-     corrected; the bake prints a warning. Baking by hand in a stock 4.7 editor still has the bug.
+     corrected; the bake prints a warning. Baking by hand in a 4.7 editor still has the bug.
      Owed: the pool's rebaked lightmap (Git LFS), then new RTX 3080 baselines and Cycles numbers.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
