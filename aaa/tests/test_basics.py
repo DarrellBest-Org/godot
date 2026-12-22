@@ -239,6 +239,19 @@ def test_an_import_that_crashes_on_exit_is_run_again(
         assert ("crashed" in error.value.message) is (codes[0] == 0xC0000005)
 
 
+def test_a_failed_import_says_why(settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from aaa_platform.godot import Godot
+
+    project = tmp_path / "game"
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path))
+    log = "ERROR: Error importing 'res://moss.jpg'.\n   at: reimport (editor/file_system.cpp:1)\n"
+    monkeypatch.setattr(process, "run", lambda *args, **kwargs: process.Completed(0, log, 1.0))
+    with pytest.raises(AaaError, match=r"moss\.jpg"):
+        godot.import_assets()
+
+
 def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
     """Godot 4.7.2 on Windows sometimes hangs mid-import, printing nothing more (2026-12-20: silent from 316 of about
     396 files for about 15 minutes); a quiet timeout stops it long before the full timeout."""

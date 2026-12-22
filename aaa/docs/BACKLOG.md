@@ -250,6 +250,12 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - `aaa playtest` waits 240 s for `HARNESS READY`; with RT on the pool can miss that on a software renderer. Allow a longer first run.
 - With texture streaming on, check whether a card can keep a low mip of a texture that was not resident when it was captured.
 
+## Owed or small, from the R7 step 3 review (PR 120)
+
+- Owed on Thor: GPU time of the sun shadow passes, and a clip with a moving camera (motion is the weak spot).
+- Skip the sun's shadow map for opaque surfaces when nothing else needs it; until then the traced shadow is extra cost.
+- The pool takes 200 to 270 s to load on a software renderer with a cold shader cache and ray tracing on.
+
 ## Owed or small, from the G5 reviews (PRs 83, 93, 115 and 125)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
@@ -262,10 +268,12 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 
 - Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
 - Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice, plus its clods and chips) and of the rubble's multimeshes (one per kind, shape, size class and cell).
-- Owed on Thor: the crest of the basin heap is near white in direct sun at LOW on llvmpipe (view_5); check it on a real GPU.
+- Owed on Thor: look at the wet debris (`wetness`) in sun and shade, and time the pool's three banks (0.46 M triangles near by, on top of 1.3 M for the rest of the debris and soil).
 
 ## Owed or small, from the R9 sky work
 
+- Owed on Thor: GPU cost of the sun's picture (`light_projector`, PR 127): one texture read per lit pixel and per fog cell.
+- Surfaces seen in ray traced reflections, baked light and ProbeGI get the sun without the picture, so no cloud shadows.
 - Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
   TAA and FSR2; a run on the Mobile renderer.
 - `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
@@ -275,5 +283,6 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 
 - **open, P1** GPU times on Thor for `AaaSkinScatter`, 72,000 strands and the eye shader at 1440p (R12 wants 0.5 ms).
 - **open, P1** Look at it moving: TAA and FSR 2 on skin and strands, and lamps that sweep across the face.
-- **open, P2** Scalp hair is 0.6 stops darker than Cycles: light passed between strands is a guess (`scatter`).
+- **open, P2** Light through the ear rim and nose is still weaker than in Cycles (nose 0.4 stops of red in the side view).
+- **open, P2** Engine (`aaa/4.7`): `background_energy_multiplier` counts twice for sky light behind a plain colour background.
 - **open, P2** Strands ignore the add-on's quality level: `hair_density` is set by hand, with no distance steps.
