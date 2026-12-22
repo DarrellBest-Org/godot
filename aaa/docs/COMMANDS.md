@@ -42,7 +42,7 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
@@ -200,7 +200,7 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 
 ## Comparison modes
 
-- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports every score per view; its verdict is on `--metric` (SSIM by default).
+- **pixel**: same viewpoint. SSIM, PSNR (null for identical frames), mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports every score per view; its verdict is on `--metric` (SSIM by default).
   `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
   `review`: the camera probably differs, so the score is not a verdict.
 - **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
@@ -213,7 +213,8 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
 camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
-it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed). Look
+it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed);
+a run that itself failed (errors, a crash) fails, whatever its frames look like (`run_failed`). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
 
 ## Reality survey
@@ -235,6 +236,11 @@ marked on its first line and removed afterwards (a marked file left by a killed 
 machine can run the build, it is smoked: a debug build through the harness smoke step (`SMOKE OK`), a release
 build by running for the same time and quitting cleanly, because release builds carry no test interface.
 `smoke.status` is pass, fail, blocked (another OS's build) or skipped.
+
+Godot packs resources only; a file it has no loader for (`.bin`, `.hair`) is left out unless the preset's include
+filter lists it, and the game finds nothing there. `left_out` names each such file that an exported script or scene
+names, with that script (`{"file": "data/level.bin", "named_in": "main.gd"}`), and `ok` is then false. Files matched by
+the preset's exclude filter do not count. A name put together from pieces without the file's extension is not seen.
 
 ## Motion recordings
 
@@ -814,6 +820,75 @@ red-blue edge shift 2.07 px at 102 px from the centre with aberration 0.01 (2.04
 median 5.39/5.30 ms without, 5.54/5.44 ms with (two runs each, about +0.15 ms), texture memory +35 MB measured
 (the three buffers account for 25 MB; the other 10 MB is not traced). Forward+ only so far (Mobile untested); both
 eyes share one grain pattern in stereo.
+
+## Glass and refracting water (`glass_surface.gdshader`)
+
+`addons/aaa_render/shaders/glass_surface.gdshader` shades a pane from what it is made of: index of refraction,
+thickness in metres, colour after a given length of glass, roughness, dispersion and dirt. Ready materials in
+`materials/`: `glass_window`, `glass_frosted`, `glass_dirty`, `glass_bottle` and `water_clear`
+(`water_refractive.gdshader`, a basin seen from above). `glass.tres` and `water.tres` (plain alpha) are unchanged, and
+no kit uses the new ones yet. The light a stained window throws is `AaaStainedGlass`, not this.
+
+| Parameter | Does |
+|---|---|
+| `ior` | Bending and reflection. Window glass 1.52, water 1.33; 1.0 turns both off |
+| `thickness`, `thickness_map` | Metres of glass (times the map's red). The mesh does not set it: a quad can be a 4 mm pane |
+| `absorption_color`, `absorption_distance` | What is left of white light after that many metres (Beer-Lambert) |
+| `roughness`, `roughness_map` | Frosting, one face ground. The blur grows with the distance to what is behind |
+| `dispersion` | Colour fringes: 20 / Abbe number, as in glTF. Window glass 0.34 |
+| `waviness`, `wave_size`, `normal_map`, `normal_strength` | Front face not parallel to the back: old drawn glass, relief |
+| `dust`, `streaks`, `cracks`, `crack_spacing`, `grime_seed` | Procedural dirt in real metres on the pane, no textures or UVs |
+| `closed_mesh` | On (default): draws only the near side of a box or bottle. Off for a single quad |
+| `show_behind` | 1 (default) keeps transparent surfaces behind the pane; 0 drops them (see limits) |
+
+`AaaGlass.set_screen_reads(node, false)` (`addons/aaa_render/glass.gd`) swaps every such material at or below a node
+to `glass_surface_plain.gdshader`: the same parameters, dirt, reflection and opacity as sorted alpha, with no screen or
+depth read. No quality preset calls it.
+
+How it works: the view ray is bent in at the front face, carried through the thickness and bent out at the back; the
+depth texture says where it meets the scene (three steps), and that point of Godot's copy of the screen is shown. A ray
+that lands on something in front of the pane falls back to the unbent pixel. The blur is a mip level plus 8 taps. The
+transmitted and reflected shares count both faces and the bounces between them. Godot copies the screen once, before
+all transparent surfaces, so a pane adds only the difference it makes to that copy (premultiplied blending, may be
+negative): panes behind it stay visible and nothing is refracted twice. Needs a float colour buffer: Forward+ only.
+
+Check (`addons/aaa_render/glass_check.gd`, `tests/test_glass.py`; llvmpipe, linear light, 256 x 256):
+
+| Measured | Result | Expected |
+|---|---|---|
+| Shift of the picture, pane at 45 degrees, 2 / 5 / 10 / 20 cm thick, ior 1.5 | 1.686 / 4.212 / 8.426 / 16.851 px | Snell: 1.685 / 4.213 / 8.426 / 16.852 |
+| The same, 10 cm, ior 1.2 / 1.33 / 1.8 | 4.900 / 6.740 / 10.368 px | 4.900 / 6.739 / 10.369 |
+| Left through 2.5 / 5 / 10 / 20 cm (red, 0.3 per 10 cm) | 0.683 / 0.505 / 0.276 / 0.083 | Beer-Lambert and two faces: the same to 0.0005 |
+| Blur (standard deviation) 0.5 m behind, roughness 0.2 / 0.3 / 0.4 | 2.12 / 4.68 / 8.51 px | GGX model: 2.18 / 4.89 / 8.70 |
+| Red to blue, 20 cm at 60 degrees, dispersion 0 / 0.5 / 2 | 0 / 0.230 / 0.934 px | 0 / 0.226 / 0.906 |
+| Reflectance at 0 / 45 / 60 / 80 degrees | 0.077 / 0.096 / 0.164 / 0.561 | Fresnel, two faces: 0.077 / 0.096 / 0.164 / 0.559 |
+| ior 1 and grey, against StandardMaterial3D alpha | identical | |
+| Screen reads off, thin dirty pane, against on | 0.0005 at most | |
+| SSIM against Cycles: clear 8 cm / roughness 0.2 / 0.4 / two thin tinted panes | 0.992 / 0.945 / 0.930 / 0.963 | R17 asks 0.9 for rough glass |
+
+The Cycles frames come from `blender/glass_reference.py`, a real slab with the same shots file. `AAA_GLASS_OUT=DIR`
+keeps the side by side (bare, ours, Cycles). Pictures: `docs/images/glass-vs-cycles.jpg`, `docs/images/glass-slice.jpg`
+(old materials left, new right).
+
+Limits:
+
+- Two thick panes one behind the other double the hard edges of the picture, because each knows only the opaque scene
+  (SSIM 0.53 against Cycles, worse than no pane). Thin panes are fine. `show_behind` 0 trades that for losing the pane behind.
+- Two deeply coloured panes one behind the other mix wrongly, since blending has one opacity for three channels:
+  green behind amber gave (0.74, 0.26, -0.06) where the product of the two is (0.20, 0.18, 0.01).
+- Glass shows other transparent things (particles, alpha labels, decal cards) unrefracted. Use alpha scissor for print.
+- What is off the screen or hidden by something in front cannot be shown; the frame's edge is repeated.
+- Frosted blur bleeds colours from objects in front of the pane, which are in the mips.
+- Fog is off on the pane: what it shows is already fogged, but its own reflection is not.
+- Reflection probes and the sky only, as for every transparent surface (no SSR).
+- llvmpipe has no 2x multisampling and Godot then resolves the depth texture wrongly (half the value, so everything
+  looks twice as far). On a software renderer, look at glass and water at quality `low` or `high`, not `medium`.
+- PASS-MS is unmeasured: no GPU here. The costs to measure are the screen copy with mips (once a frame when any
+  such pane is in view) and, a pixel, 4 depth reads plus 1 colour read, 8 more with frosting, three times that with dispersion.
+
+Slice: `slices/glass/` (`aaa build res://slices/glass/build_glass.gd`, then
+`aaa playtest --scene res://slices/glass/glass.tscn --quality high`), six views; build with
+`-- res://slices/glass/before.tscn before` for the same scene in the old materials.
 
 ## Sky, clouds and haze (`addons/aaa_sky`)
 
