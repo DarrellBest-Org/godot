@@ -308,8 +308,8 @@ shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to 
 `seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
 **Cost.** Pieces that others cover from every side are left out (`skip_covered`), scanned lumps get simpler shapes in the
-smaller classes (`SCAN_DETAIL`), and from `far_range` (30 m) a heap is its `far_pieces` biggest pieces over one simple mesh,
-about 15,000 triangles. `stats.triangles` and `stats.far_triangles` give both. For streets full of heaps, lower
+smaller classes (`SCAN_DETAIL`), and from `far_range` (30 m) a heap is its `far_pieces` biggest pieces over its body,
+about 15,000 triangles. The body is one simple mesh that lies under the pieces at every distance, so no light shows through. `stats.triangles` and `stats.far_triangles` give both. For streets full of heaps, lower
 `far_range` first, then `fragment_count`. Debris is on render layer 19, so the dust bed's Decal stays off it.
 
 **Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the

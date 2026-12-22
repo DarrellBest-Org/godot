@@ -22,7 +22,7 @@ func _initialize() -> void:
 	var unbounded_small := 0
 	for child in field.get_children():
 		var cell := child as MultiMeshInstance3D
-		if cell == null or String(cell.name).begins_with("Far"):  # the collision body, the distant version
+		if cell == null or String(cell.name).begins_with("Far"):  # collision, body, distant pieces
 			continue
 		var large := String(cell.name).begins_with("large")
 		if cell.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:

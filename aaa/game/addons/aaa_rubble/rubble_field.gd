@@ -97,6 +97,11 @@ const COVER_SHARE := 0.75
 ## Vertex spacing of the distant mesh (meters), widened so a side has no more than FAR_STEPS cells.
 const FAR_CELL := 0.1
 const FAR_STEPS := 48
+## How far under its highest pieces the heap's body lies (meters).
+const BODY_DEPTH := 0.02
+## The near pieces fade out over this last share of `far_range`; the distant version is there from its start, so the heap
+## never shows through.
+const FAR_FADE := 0.1
 const CLASSES: Array[String] = ["large", "medium", "small"]
 enum Kind { CONCRETE, PLASTER, TILE, BRICK }
 const KINDS := 4
@@ -254,7 +259,7 @@ func generate() -> Dictionary:
 		counts[CLASSES[key.z / (KINDS * VARIANTS)]] -= dropped
 		@warning_ignore("integer_division")
 		kind_counts[key.z % (KINDS * VARIANTS) / VARIANTS] -= dropped
-	var far := _far_mesh(buffers) if far_range > 0.0 and peak_height >= 0.1 else null
+	var far := _body_mesh(buffers) if far_range > 0.0 and peak_height >= 0.1 else null
 	var instances := 0
 	var triangles := 0
 	var keys := buffers.keys()
@@ -272,12 +277,12 @@ func generate() -> Dictionary:
 		var node := _cell(key, buffers[key], mesh, scan_fills.get(piece, fill))
 		if far != null and (node.visibility_range_end <= 0.0 or node.visibility_range_end > far_range):
 			node.visibility_range_end = far_range
-			node.visibility_range_end_margin = far_range * 0.1
+			node.visibility_range_end_margin = far_range * FAR_FADE
 			node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		add_child(node)
 	var far_triangles := 0
 	if far != null:
-		add_child(_far_node(far))
+		add_child(_body_node(far))
 		@warning_ignore("integer_division")
 		far_triangles = far.surface_get_array_len(0) / 3 + _add_far_pieces(buffers, meshes, coarse, scan_fills, fill)
 	if not contacts.is_empty():
@@ -372,9 +377,11 @@ func _drop_covered(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> Diction
 	return dropped
 
 
-## The body of the heap for the distance: a grid whose points take the colour of the highest piece near them and lie at its
-## foot, so the biggest pieces stand out of it, in flat facets. Points with no piece lie on the floor, and cells with none are left out.
-func _far_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
+## The body of the heap, under its pieces at every distance: it closes the gaps between them near by (no light or sky
+## comes through a heap) and stands in for the small ones far off. A grid whose points take the colour of the highest piece near them and lie
+## under it, so the biggest pieces stand out of it, in flat facets. It covers the footprint, where the heap has height; the
+## pieces scattered past that lie on bare floor, and the biggest of them are drawn as pieces. Points with no piece lie on the floor, and cells with none are left out.
+func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
 	var half := footprint * 0.55
 	var columns := clampi(ceili(2.0 * half.x / FAR_CELL), 2, FAR_STEPS)
 	var rows := clampi(ceili(2.0 * half.y / FAR_CELL), 2, FAR_STEPS)
@@ -393,7 +400,7 @@ func _far_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
 			if column < 0 or row < 0 or column > columns or row > rows:
 				continue
 			var index := row * (columns + 1) + column
-			var height := buffer[at + 7] - _reach(buffer, at).y * 0.5
+			var height := buffer[at + 7] - _reach(buffer, at).y - BODY_DEPTH
 			if height > points[index].y:
 				points[index].y = height
 				colors[index] = Color(buffer[at + 12], buffer[at + 13], buffer[at + 14]).lerp(soil_tint(), 0.7) \
@@ -443,7 +450,7 @@ func _add_far_pieces(buffers: Dictionary[Vector3i, PackedFloat32Array], meshes: 
 		var mesh: Mesh = coarse.get(Vector2i(CLASSES.size() - 1, piece), meshes[piece])
 		var node := _cell(Vector3i(0, 0, piece), chosen[piece], mesh, scan_fills.get(piece, fill))
 		node.name = "Far_%d" % piece
-		node.visibility_range_begin = far_range
+		node.visibility_range_begin = far_range * (1.0 - FAR_FADE)
 		triangles += (mesh as ArrayMesh).surface_get_array_len(0) / 3 * (chosen[piece].size() / 20)
 		add_child(node)
 	return triangles
@@ -454,19 +461,18 @@ static func soil_tint() -> Color:
 	return Color(0.27, 0.23, 0.18)
 
 
-func _far_node(mesh: ArrayMesh) -> MeshInstance3D:
+func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
 	var skin := StandardMaterial3D.new()
 	skin.vertex_color_use_as_albedo = true
 	skin.vertex_color_is_srgb = true
 	skin.roughness = 0.95
 	var node := MeshInstance3D.new()
-	node.name = "Far"
+	node.name = "Body"
 	node.set_meta(&"aaa_rubble", true)
 	node.mesh = mesh
 	node.material_override = skin
 	node.layers = DEBRIS_LAYER
 	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
-	node.visibility_range_begin = far_range
 	return node
 
 
