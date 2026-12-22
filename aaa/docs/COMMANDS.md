@@ -30,6 +30,7 @@ review), 2 usage error or missing tool.
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
+| `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot. Place it with `AaaTreeStand` |
@@ -37,6 +38,7 @@ review), 2 usage error or missing tool.
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
+| `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
@@ -87,8 +89,10 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
+| `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
+| `import_ies` | service, CLI and MCP (`tests/test_ies.py`) | see "IES profiles" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -397,6 +401,26 @@ outside), `height_at_global(position)` in the world. They work before the node i
 (triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
 `godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
+## Destruction (`addons/aaa_destruction`)
+
+`voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
+cluster)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex `Mesh`) by neighbouring
+bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs, volume (m^3) and centre
+of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut faces go to surface 1
+(inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an impact point and larger
+slabs farther away. Same seed, byte-identical output (`chunks_digest`).
+
+`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`, prepares the Voronoi
+fracture ahead of time on `WorkerThreadPool` (or synchronously in `_ready` when `prepare_in_thread = false`), and on
+`break_at(point, impulse)` swaps it for `RigidBody3D` chunks with `ConvexPolygonShape3D` collision, mass equal to
+`volume * density`, and an outward impulse falling off with `impulse_falloff`. Chunks farther than `hold_radius` stay
+fixed until hit directly and never count against the live cap; pieces smaller than `small_piece_size` are freed after
+`small_piece_lifetime` seconds; a static `max_live_bodies` cap bounds loose dynamic chunks across every
+`AaaFractureBody` (oldest first), and reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound
+and VFX hooks. Check headless and rendered (`tests/test_fracture.py`):
+`godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
+`godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
+
 ## Wear volumes
 
 `aaa wear res://slices/pool/pool.tscn` (MCP `bake_wear`) bakes where wear goes from the scene's own shape, so
@@ -704,9 +728,14 @@ The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, tee
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
 that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
 Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
-tongue; no wrinkles appear beyond what the shapes move; the closed lids show the scan's crease stretched.
+tongue.
 
-Exports must include `*.hair`, `*.rig` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with
+Wrinkles come with the expression: `face_folds.png` holds every fold fully formed (forehead, frown, nose, crow's feet,
+under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
+them (`folds.py`). `fold_strength` on `skin.gdshader` scales them: about 0.4 for a young face, 0 for none.
+
+Exports must include `*.hair`, `*.rig` and `*.json` ("Filters to export non-resource files"; `aaa export` without a
+preset of your own does). Import `head.glb` with
 light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
 and mesh compression off (it rounds the triangle numbers in UV2).
 
@@ -733,9 +762,9 @@ cheek +0.04, forehead +0.05, scalp hair -0.04, beard +0.14, neck +0.11, shaded c
 
 Lighting a person: a spot's shadow edge is much sharper than its `light_size` should give; `shadow_blur` 5 matches the
 path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
-the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
-to sky light (0.45 gives 0.2). Pictures: `docs/images/portrait-vs-cycles.jpg`,
-`docs/images/portrait-expressions.jpg`.
+the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: stock Godot 4.7.2 applies that one
+twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/portrait-vs-cycles.jpg`,
+`docs/images/portrait-expressions.jpg`, `docs/images/portrait-wrinkles.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 
@@ -1012,3 +1041,77 @@ transparent bar (`--alpha`) still trails 73 px (no motion vectors) and the test 
 Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolved depth is empty at 2x, stock too):
 both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
 in the P1 spec (125, 245, 445) need re-measuring on the new engine.
+
+## IES profiles
+
+`aaa ies FILE [--kind spot|omni] [--out PNG] [--spot-angle DEG] [--size PX]` (MCP `import_ies`, `ies.py`) parses
+IESNA LM-63 Type C photometric files (no header, `IESNA91` or any `IESNA:LM-63-<year>`; `TILT=NONE` and `TILT=INCLUDE`; 0, 90,
+180 and 360 degree lateral symmetry; candela multiplier and ballast factor) and writes a peak-normalized,
+sRGB-encoded projector PNG plus a JSON sidecar beside it (`peak_candela`, `total_lumens`, `beam_angle_deg`,
+`field_angle_deg`, `spot_angle_deg`). Spot projectors are square perspective maps (`size x size`, half-angle
+`spot_angle` below 90 degrees); omni projectors are 2:1 equirectangular panoramas (`2*size x size`, nadir at the top
+row, zenith at the bottom) which Godot converts to dual-paraboloid when populating `decal_atlas_srgb`.
+
+Orientation convention (the same for both light types): for a light aimed straight down — an unrotated `OmniLight3D`,
+or a `SpotLight3D` rotated `(-90, 0, 0)` degrees so its `-Z` points along `-Y` — IES vertical angle 0 degrees (nadir)
+points along world `-Y`, and horizontal angle 0 degrees points along world `+X`, 90 along `-Z`, 180 along `-X` and
+270 along `+Z`. Turning a fixture around Y aims an asymmetric profile the same way whichever light type is used.
+
+`AaaIesLight` (`addons/aaa_render/ies_light.gd`, a `@tool` helper) reads that JSON sidecar and sets `light_projector`,
+`shadow_enabled` (required by Godot's Forward+ projector path), `spot_angle`, `spot_angle_attenuation = 0.001` (so the
+IES texture owns the angular falloff), inverse-square distance attenuation (`2.0`) and `light_energy` (or
+`light_intensity_lumens` under physical light units) on its `SpotLight3D` or `OmniLight3D`. Verified in
+`tests/test_ies.py` and `addons/aaa_render/ies_check.gd`. The render checks use Godot's default light energy; the physical units path
+(lumens = peak candela x pi for a spot, x 4 pi for an omni) has no render test yet.
+
+## Gaussian splats (`addons/aaa_splats`)
+
+`aaa splats scan.ply --out res://splats/scan.splat --source URL --author NAME --licence "CC0 1.0"` (MCP
+`import_splats`) validates a standard 3DGS binary little-endian PLY (degrees 0 to 3, logit opacity, log scales, wxyz
+quaternions, channel-major `f_rest_*`), drops splats below `--min-opacity` (default 0.005), converts axes from 3DGS
+(+X right, +Y down, +Z forward) to Godot (+X right, +Y up, -Z forward) by rotating positions, quaternions AND
+spherical harmonics via `diag(1, -1, -1)` (parity sign flips on odd `y + z` SH bases), computes 3-sigma ellipsoid
+bounds and writes the compact `ASP1` binary file with embedded provenance metadata.
+
+`AaaSplatCloud` (`addons/aaa_splats/splat_cloud.gd`, extends `MultiMeshInstance3D`) loads an `ASP1` file into static
+GPU attribute textures and draws camera-facing 3-sigma quads projected through the perspective Jacobian
+(`shaders/splat.gdshader`), depth-tested against ordinary meshes with no depth writes. Back-to-front view-depth
+sorting runs on a `WorkerThreadPool` thread (stable 2-pass 11-bit radix sort) whenever the camera turns past
+`sort_angle_degrees` or moves past `sort_distance_m`, writing into an inactive double-buffered order texture before
+swapping the shader uniform atomically. Because 3DGS spherical harmonics are trained in sRGB, the shader evaluates SH
+in sRGB and converts to linear light (IEC 61966-2-1) before outputting `ALBEDO`. **This blends in linear light**
+(Godot's HDR framebuffer) while standard 3DGS captures are trained for sRGB blending, so soft semi-transparent edges
+differ a little from the reference rasterizer while opaque colours, tonemapping and ordinary meshes stay consistent.
+**CPU sort limit:** one 150,000-splat GDScript radix sort took 35.5 to 43.9 ms on one `WorkerThreadPool` thread on an
+AMD Ryzen 9 9950X3D (16-core). In practice, the CPU sort stays inside one 60 fps frame (~16.7 ms) up to roughly
+50,000–65,000 splats and remains usable up to about 150,000 splats with 2–3 frames of async double-buffered lag on
+camera turns; larger scans (towards R24's 3 million splat bar) need GPU compute sorting. Exports should include
+`*.splat` in non-resource filters.
+
+Checks (`tests/test_splats.py`, `addons/aaa_splats/splat_check.gd`): pure-Python round trip across degrees 0..3,
+anisotropic axis and SH conversion, error cases and determinism; render-marked checks for the analytical isotropic
+Gaussian profile (within 5 %), sRGB-to-linear mid-grey, 30-degree anisotropic principal axes straight and from the
+side (within 2 degrees), back-to-front overlap compositing from front and behind, depth occlusion by opaque meshes,
+SH view-dependence, a 50,000-splat draw without engine errors, and a textured Poly Haven scan (`Barrel_02`, 150,000
+flat surface Gaussians vs the unshaded textured mesh at 1280 x 720 on llvmpipe: SSIM 0.8787 / 0.8800 against a 0.85
+bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` to a folder to keep `view1/mesh.png`,
+`view1/splats.png`, `view2/mesh.png`, `view2/splats.png` and `closeup.png`).
+
+## Save and world state (`addons/aaa_save`)
+
+- `save_file.gd` (`AaaSaveFile`): versioned `*.aaasave` container (`AAAS` magic, format version, game version, sorted
+  JSON header with Unix time in s, play time in s, label and thumbnail size in px readable via `read_header` without
+  loading section bodies, and compressed named sections with length caps and per-section SHA-256). Writes to `<path>.tmp`,
+  flushes, rotates `.bak.1`..`.bak.N`, and renames into place; `load_file` falls back to the newest intact backup on
+  damage and emits cloud-copy signals (`cloud_upload_ready`, `cloud_pull_requested`, `save_loaded`) with path and
+  SHA-256. **`*.aaasave` holds no cryptographic signature: checksums find damage (truncation, bit flips), not tampering.**
+  Plain-Variant binary decoding (no `str_to_var` or object decoding), length caps before decompression/allocation, and
+  `allowed_scenes` keep untrusted files from running code or exhausting memory, but do not prove who wrote the data.
+- `save_migrations.gd` (`AaaSaveMigrations`): registry of `n -> n + 1` Callables; `newer_version`, `missing_step`, and
+  `step_failed` each return their own error code and leave the file on disk untouched.
+- `world_state.gd` (`AaaWorldState`): diff-based persistence for nodes in group `aaa_world_state` (`aaa_save_state` /
+  `aaa_load_state`, keyed by stable ID). Stores only field-level diffs (`changed`, `removed`, allow-listed `spawned`
+  with `parent_id` tracking), preserves unknown IDs across saves, and validates all removals, ID conflicts, parents,
+  and scenes before mutating `world_root`.
+- Headless check: `godot --headless --path game --script res://addons/aaa_save/save_check.gd -- <work_dir> <main|fuzz>`
+  (`tests/test_save.py`).

@@ -73,6 +73,10 @@ class Nodes:
     def math(self, operation: str, a: Any, b: Any) -> Any:
         return self.add("ShaderNodeMath", {0: a, 1: b}, operation=operation).outputs[0]
 
+    def vector(self, operation: str, a: Any, b: Any) -> Any:
+        other = "Scale" if operation == "SCALE" else 1
+        return self.add("ShaderNodeVectorMath", {0: a, other: b}, operation=operation).outputs[0]
+
     def ramp(self, value: Any, low: float, high: float, start: float, end: float) -> Any:
         inputs = {0: value, 1: low, 2: high, 3: start, 4: end}
         return self.add("ShaderNodeMapRange", inputs, interpolation_type="SMOOTHSTEP").outputs[0]
@@ -92,11 +96,21 @@ def skin(folder: Path, part: str) -> Any:
     n = Nodes(f"skin_{part}")
     surface = n.add("ShaderNodeSeparateColor", {0: n.image(folder / f"{part}_surface.jpg")})
     oil = n.math("SUBTRACT", 1.0, n.math("MULTIPLY", surface.outputs[1], 0.25))
+    colour = n.image(folder / f"{part}_albedo.jpg", colour=True)
+    normal = n.image(folder / f"{part}_normal.png")
+    if (folder / f"{part}_folds.png").exists():
+        shown = n.add("ShaderNodeAttribute", attribute_name="folded").outputs["Fac"]
+        folds = n.image(folder / f"{part}_folds.png")
+        valleys = n.add("ShaderNodeSeparateColor", {0: folds}).outputs[2]
+        light = n.math("ADD", 1.0, n.math("MULTIPLY", shown, n.math("SUBTRACT", valleys, 1.0)))
+        colour = n.vector("SCALE", colour, light)
+        tilt = n.vector("MULTIPLY", n.vector("SUBTRACT", folds, (0.5, 0.5, 0.5)), (1.0, 1.0, 0.0))
+        normal = n.vector("ADD", normal, n.vector("SCALE", tilt, shown))
     inputs = {
-        "Base Color": n.image(folder / f"{part}_albedo.jpg", colour=True),
+        "Base Color": colour,
         "Roughness": n.math("MULTIPLY", surface.outputs[0], oil),
         "Specular IOR Level": n.math("MULTIPLY", surface.outputs[2], 0.35),
-        "Normal": n.add("ShaderNodeNormalMap", {"Color": n.image(folder / f"{part}_normal.png")}).outputs[0],
+        "Normal": n.add("ShaderNodeNormalMap", {"Color": normal}).outputs[0],
         "Subsurface Weight": 1.0,
         "Subsurface Radius": SKIN_RADIUS,
         "Subsurface Scale": 1.0,
@@ -194,7 +208,12 @@ def add_iris(textures: Path, ball: Any, tip: float, iris: float) -> None:
     bpy.context.scene.collection.objects.link(disc)
 
 
-def pose(thing: Any, corners: np.ndarray, rest: np.ndarray, moved: np.ndarray) -> None:
+def folds_shown(gathered: np.ndarray) -> np.ndarray:
+    """As in skin.gdshader: folds start late, then deepen."""
+    return np.clip((gathered - 0.1) * 1.2, 0.0, 1.2)
+
+
+def pose(thing: Any, face: expressions.Face) -> None:
     """Moves a mesh with the face rig, as rig_mesh in rig.gdshaderinc does; its UV layers say where it is tied."""
     mesh = thing.data
     vertices = np.empty(len(mesh.loops), np.int32)
@@ -207,7 +226,10 @@ def pose(thing: Any, corners: np.ndarray, rest: np.ndarray, moved: np.ndarray) -
         tie[vertices, 2 * n], tie[vertices, 2 * n + 1] = uv[:, 0], 1.0 - uv[:, 1]
     second, third = tie[:, 1], tie[:, 2]
     share = np.stack([1.0 - second - third, second, third], 1)
-    step = np.einsum("nc,ncx->nx", share, (moved - rest)[corners[np.round(tie[:, 0]).astype(int)]])
+    corners = face.corners[np.round(tie[:, 0]).astype(int)]
+    step = np.einsum("nc,ncx->nx", share, (face.moved - face.rest)[corners])
+    folded = mesh.attributes.new("folded", "FLOAT", "POINT")
+    folded.data.foreach_set("value", folds_shown((share * face.folded[corners]).sum(1)).astype(np.float32))
     points = np.empty(len(mesh.vertices) * 3, np.float32)
     mesh.vertices.foreach_get("co", points)
     points += np.stack([step[:, 0], -step[:, 2], step[:, 1]], 1).astype(np.float32).ravel()
@@ -215,10 +237,9 @@ def pose(thing: Any, corners: np.ndarray, rest: np.ndarray, moved: np.ndarray) -
     mesh.normals_split_custom_set([(0.0, 0.0, 0.0)] * len(mesh.loops))  # worked out again from the moved surface
 
 
-def add_hair(path: Path, width: float, rig: tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
+def add_hair(path: Path, width: float, rig: expressions.Face) -> None:
     points, _, colours, ties = groom.read(path)
-    corners, rest, moved = rig
-    points = expressions.follow(points, rest[corners[ties]], moved[corners[ties]])
+    points = expressions.follow(points, rig.rest[rig.corners[ties]], rig.moved[rig.corners[ties]])
     strands, per = points.shape[:2]
     curves = bpy.data.hair_curves.new(path.stem)
     curves.add_curves([per] * strands)
@@ -296,7 +317,7 @@ def main(argv: list[str]) -> None:
     measures = json.loads((head / "head.json").read_text(encoding="utf-8"))
     rig = expressions.read(head / "head.rig", face, measures["expressions"])
     for name in ("Skin", "Mouth", "Teeth", "Tears") if face else ():
-        pose(bpy.data.objects[name], *rig)
+        pose(bpy.data.objects[name], rig)
     for thing in [o for o in scene.objects if o.type == "MESH"]:
         for slot in thing.material_slots:
             slot.material = looks.get(slot.material.name.split(".")[0], slot.material)

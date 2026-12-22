@@ -77,6 +77,10 @@ def templates_root(editor: Path, env: dict[str, str] | None = None) -> Path:
     return data / "godot" / "export_templates"
 
 
+# Files add-ons read themselves, which Godot does not count as resources: grooms and face rigs, and their measures.
+RAW_FILES = "*.hair, *.rig, *.json"
+
+
 def preset_text(target: Target, export_path: Path) -> str:
     """A minimal preset: every resource, the .pck beside the binary (so the binary stays the stock
     template, which the check below relies on)."""
@@ -88,7 +92,7 @@ def preset_text(target: Target, export_path: Path) -> str:
         f'platform="{target.godot_platform}"',
         "runnable=true",
         'export_filter="all_resources"',
-        'include_filter=""',
+        f'include_filter="{RAW_FILES}"',
         'exclude_filter=""',
         f'export_path="{export_path.as_posix()}"',
         "",
