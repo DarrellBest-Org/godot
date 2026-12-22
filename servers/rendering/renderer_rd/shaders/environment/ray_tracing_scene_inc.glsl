@@ -131,7 +131,7 @@ bool rt_card_sample(RTCardSet p_set, uint p_card, vec3 p_object_position, out ve
 	uvec2 packed_rect = p_set.rects[p_card];
 	vec2 origin = vec2(float(packed_rect.x & 0xFFFFu), float(packed_rect.x >> 16u));
 	vec2 size = vec2(float(packed_rect.y & 0xFFFFu), float(packed_rect.y >> 16u));
-	vec2 texel = origin + vec2(un, 1.0 - vn) * size; // Image rows go down, v goes up.
+	vec2 texel = origin + vec2(un, vn) * size; // The material pass does not flip Y, so v goes up with the image rows.
 
 	ivec2 nearest = ivec2(clamp(floor(texel), origin, origin + size - 1.0));
 	float depth = texelFetch(rt_card_depth, nearest, 0).r;
