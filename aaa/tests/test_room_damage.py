@@ -1,0 +1,99 @@
+"""The room damage functions (room_damage.gdshaderinc and what includes it), measured on room_damage_check.gd's
+frames: a 3.6 x 2.4 m wall where red is coverage, green the depth over 120 mm and blue the ambient occlusion."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from aaa_platform.config import Settings
+from aaa_platform.service import Platform
+
+SHADERS = Path(__file__).resolve().parents[1] / "game/addons/aaa_render/shaders"
+BOARD_MM = 12.7
+CAVITY_MM = 89.0
+
+
+def test_the_functions_bring_no_uniforms_and_can_be_included_twice() -> None:
+    """They go into other shaders, which own their parameters and may include them through more than one file."""
+    for name in ("room_damage", "broken_drywall"):
+        source = (SHADERS / f"{name}.gdshaderinc").read_text(encoding="utf-8")
+        assert not re.search(r"^\s*uniform", source, re.MULTILINE)
+        assert source.startswith("#ifndef AAA_")
+
+
+@pytest.fixture(scope="module")
+def frames(tmp_path_factory: pytest.TempPathFactory) -> dict[str, np.ndarray]:
+    out = tmp_path_factory.mktemp("room")
+    lines = Platform(Settings.load()).build("res://addons/aaa_render/room_damage_check.gd", [str(out)], rendered=True)[
+        "lines"
+    ]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD ROOM "))[len("BUILD ROOM ") :])
+    data = [name for name in report["files"] if name.startswith("data_")]
+    return {Path(name).stem: _linear(np.asarray(Image.open(out / name).convert("RGB"), np.float64)) for name in data}
+
+
+def _linear(image: np.ndarray) -> np.ndarray:
+    v = image / 255.0
+    return np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+
+
+def _depth_mm(frame: np.ndarray) -> np.ndarray:
+    return frame[..., 1] * 120.0
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_wear_opens_the_wall(frames: dict[str, np.ndarray]) -> None:
+    covered = {name: float(frame[..., 0].mean()) for name, frame in frames.items()}
+    assert covered["data_sound"] == 0.0
+    assert 0.0 < covered["data_worn"] < covered["data_broken"] < 0.6
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_studs_and_the_far_board_lie_at_their_depths(frames: dict[str, np.ndarray]) -> None:
+    depth = _depth_mm(frames["data_broken"])
+    stud = np.abs(depth - BOARD_MM) < 1.0
+    back = np.abs(depth - BOARD_MM - CAVITY_MM) < 1.5
+    # Straight on there is nothing in between but the torn face.
+    assert (stud | back | (depth < 2.0)).mean() > 0.995
+    assert 0.03 < stud.sum() / back.sum() < 0.5
+    # Studs are upright, on one 406 mm spacing: the columns that hold them repeat with it.
+    pixel_mm = 2400.0 / depth.shape[0]
+    columns = np.flatnonzero(stud.sum(axis=0) > 8) * pixel_mm
+    phase = np.exp(2j * np.pi * columns / 406.0)
+    assert abs(phase.mean()) > 0.9
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_hole_is_dark_at_its_rim_and_shows_its_side_when_seen_aslant(frames: dict[str, np.ndarray]) -> None:
+    straight, leaning = (_depth_mm(frames[name]) for name in ("data_broken", "data_leaning"))
+    back = straight > 95.0
+    shade = frames["data_broken"][..., 2][back]
+    assert shade.min() < 0.12 < 0.4 < shade.max()
+    # At 45 degrees the eye meets the cut side of the board and the sides of the studs: depths in between.
+    between = (leaning > 15.0) & (leaning < 95.0)
+    assert between.sum() > 0.1 * back.sum()
+    # The hole itself does not move: what lies at the wall's face stays where it is.
+    assert np.abs(frames["data_broken"][..., 0] - frames["data_leaning"][..., 0]).max() < 0.02
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_laths_hang_across_the_hole(frames: dict[str, np.ndarray]) -> None:
+    depth = _depth_mm(frames["data_lath"])
+    lath = np.abs(depth - 19.0) < 1.0
+    behind = depth > 24.0
+    assert lath.sum() > 0.3 * behind.sum() > 0
+    # They run along the wall: neighbours sideways agree far more often than neighbours up and down.
+    inside = lath | behind
+    sideways = (lath[:, 1:] != lath[:, :-1])[inside[:, 1:] & inside[:, :-1]].mean()
+    upwards = (lath[1:] != lath[:-1])[inside[1:] & inside[:-1]].mean()
+    assert upwards > 3.0 * sideways
