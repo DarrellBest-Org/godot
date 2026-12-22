@@ -45,6 +45,7 @@
 #include "virtual_geometry_hiz.glsl.gen.h"
 
 #include "core/config/project_settings.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -83,6 +84,20 @@ enum CullPass {
 	PASS_LATE_COMMANDS,
 	PASS_MAX,
 };
+
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+// Pages on their way from a file. They count as loaded in the residency already,
+// and the dropped ones as gone, but the GPU is told of both when all have arrived.
+struct PageRead {
+	Ref<VirtualGeometryPages> pages;
+	LocalVector<uint32_t> dropped;
+	LocalVector<VirtualGeometryResidency::Load> loaded;
+	LocalVector<uint8_t> bytes;
+	Error error = OK;
+	uint32_t size = 0; // Of all the pages, in bytes.
+	WorkerThreadPool::TaskID task = WorkerThreadPool::INVALID_TASK_ID;
+};
+#endif
 
 struct Cut {
 	CutSettings settings;
@@ -123,6 +138,7 @@ struct Cut {
 	VirtualGeometryResidency residency;
 	bool requests_pending = false; // On their way from the GPU.
 	Vector<uint8_t> requests; // Arrived, waiting for the next update.
+	PageRead *read = nullptr; // One at a time.
 #endif
 };
 
@@ -178,6 +194,28 @@ RD::Uniform make_sampled(int p_binding, RID p_sampler, RID p_texture) {
 	return u;
 }
 
+// Where the parts of a page go, in the order they have in the page.
+struct PageBuffers {
+	static constexpr uint32_t PART_MAX = 4;
+	struct Part {
+		RID buffer;
+		uint32_t offset = 0; // Of the first slot.
+		uint32_t size = 0; // Per slot.
+	};
+	Part parts[PART_MAX];
+
+	explicit PageBuffers(const Cut *p_cut) {
+		const RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+		const CutSettings &settings = p_cut->settings;
+		const VirtualGeometryPages &pages = *settings.pages.ptr();
+		const RID vertices = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(settings.mesh, 0);
+		parts[0] = { vertices, 0, pages.page_vertices * pages.position_stride };
+		parts[1] = { vertices, get_paged_vertex_count(pages, settings.slot_count) * pages.position_stride, pages.page_vertices * pages.normal_stride };
+		parts[2] = { mesh_storage->mesh_surface_get_attribute_buffer_rd_rid(settings.mesh, 0), 0, pages.page_vertices * pages.attribute_stride };
+		parts[3] = { p_cut->indices, 0, pages.page_indices * uint32_t(sizeof(uint16_t)) };
+	}
+};
+
 // Shaders and depth pyramids, shared by every cut. Exists while there are cuts.
 class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	// Depth of the last frame drawn to a render target, and its camera.
@@ -203,6 +241,9 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	static uint64_t next_id; // Never starts over: a request can outlive the culler.
 	uint64_t upload_frame = 0;
 	uint32_t uploaded = 0; // Bytes of pages, in upload_frame.
+	// Not of the culler: a read goes on when the last cut is freed.
+	static SafeNumeric<uint32_t> reading; // Bytes of pages, on their way from files.
+	static LocalVector<PageRead *> abandoned; // Their cuts are gone.
 
 	bool _create();
 	bool _bind(Cut *p_cut, RID p_pyramid);
@@ -214,6 +255,8 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	void _update_occlusion(const Cut *p_cut, const View &p_view, bool p_complete) const;
 	void _read_stats(Cut *p_cut) const;
 	void _load_pages(Cut *p_cut);
+	static void _upload_pages(Cut *p_cut, const LocalVector<uint32_t> &p_dropped, const LocalVector<VirtualGeometryResidency::Load> &p_loaded, const uint8_t *p_bytes);
+	static void _read_pages(void *p_read);
 	static void _requests_arrived(const Vector<uint8_t> &p_requests, uint64_t p_id);
 
 public:
@@ -222,7 +265,10 @@ public:
 	static Culler *acquire(Cut *p_cut);
 	void release(Cut *p_cut);
 	void update(Cut *p_cut, const uint8_t *p_data, RID p_render_target);
-	static void upload_pages(Cut *p_cut, const LocalVector<uint32_t> &p_dropped, const LocalVector<VirtualGeometryResidency::Load> &p_loaded);
+	static void abandon_read(PageRead *p_read);
+	static void free_abandoned_reads(bool p_wait);
+	static bool add_slots(Cut *p_cut, uint32_t p_slot_count);
+	static void take_over_pages(Cut *p_cut, const Cut *p_previous);
 
 	virtual bool has_late_view(RID p_render_target) const override;
 	virtual void cull_late(RID p_render_target, RID p_depth, RD::TextureSamples p_samples, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) override;
@@ -232,6 +278,8 @@ public:
 
 Culler *Culler::singleton = nullptr;
 uint64_t Culler::next_id = 1;
+SafeNumeric<uint32_t> Culler::reading;
+LocalVector<PageRead *> Culler::abandoned;
 
 bool Culler::_create() {
 	RenderingDevice *rd = RD::get_singleton();
@@ -497,6 +545,10 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 	p_cut->late = occlusion;
 	p_cut->late_done = false;
 
+	const bool ask = settings.pages.is_valid() && !p_cut->requests_pending;
+	if (settings.pages.is_valid()) {
+		_load_pages(p_cut); // Can replace buffers.
+	}
 	const View *view = views.getptr(p_render_target);
 	if (!_bind(p_cut, view != nullptr ? view->pyramid : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK))) {
 		return;
@@ -507,9 +559,7 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 		p_cut->push.flags &= ~FLAG_OCCLUSION; // Nothing to test against yet.
 	}
 
-	const bool ask = settings.pages.is_valid() && !p_cut->requests_pending;
 	if (settings.pages.is_valid()) {
-		_load_pages(p_cut);
 		rd->buffer_clear(p_cut->page_requests, 0, settings.pages->page_count * sizeof(uint32_t));
 	}
 	rd->buffer_update(p_cut->view, 0, VIEW_SIZE, p_data + sizeof(PushConstant));
@@ -549,54 +599,196 @@ void Culler::_requests_arrived(const Vector<uint8_t> &p_requests, uint64_t p_id)
 	}
 }
 
+void Culler::_read_pages(void *p_read) {
+	PageRead *read = reinterpret_cast<PageRead *>(p_read);
+	LocalVector<uint32_t> numbers;
+	for (const VirtualGeometryResidency::Load &load : read->loaded) {
+		numbers.push_back(load.page);
+	}
+	read->bytes.resize(read->size);
+	read->error = read->pages->read_pages(numbers, read->bytes.ptr());
+	reading.sub(read->size); // Here, as a cut that is hidden doesn't look at it.
+}
+
+// Doesn't wait for it: other low priority tasks can be in front of it, and one of
+// them may need the thread this is called from.
+void Culler::abandon_read(PageRead *p_read) {
+	if (p_read->task == WorkerThreadPool::INVALID_TASK_ID) {
+		memdelete(p_read);
+	} else {
+		abandoned.push_back(p_read);
+	}
+}
+
+void Culler::free_abandoned_reads(bool p_wait) {
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	for (uint32_t i = 0; i < abandoned.size();) {
+		PageRead *read = abandoned[i];
+		if (p_wait || pool->is_task_completed(read->task)) {
+			pool->wait_for_task_completion(read->task);
+			memdelete(read);
+			abandoned.remove_at_unordered(i);
+		} else {
+			i++;
+		}
+	}
+}
+
 void Culler::_load_pages(Cut *p_cut) {
 	const uint32_t page_size = p_cut->settings.pages->get_page_size();
-	if (p_cut->requests.is_empty()) {
-		return; // Nothing new.
-	}
-	// All cuts share what may be sent in a frame. One that comes too late keeps its requests.
+	// All cuts share what may be sent in a frame.
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	if (frame != upload_frame) {
 		upload_frame = frame;
 		uploaded = 0;
+		free_abandoned_reads(false);
 	}
-	const uint32_t max_loads = uploaded == 0 ? MAX(UPLOAD_LIMIT / page_size, 1u) : (UPLOAD_LIMIT - MIN(uploaded, UPLOAD_LIMIT)) / page_size;
+
+	if (p_cut->read != nullptr) {
+		PageRead *read = p_cut->read;
+		if (read->task == WorkerThreadPool::INVALID_TASK_ID) {
+			return; // Failed: stay with the pages there are.
+		}
+		if (!WorkerThreadPool::get_singleton()->is_task_completed(read->task) || (uploaded > 0 && uploaded + read->size > UPLOAD_LIMIT)) {
+			return;
+		}
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(read->task);
+		read->task = WorkerThreadPool::INVALID_TASK_ID;
+		if (read->error != OK) {
+			read->bytes.reset();
+			WARN_PRINT(vformat("Can't read more virtual geometry from \"%s\": what is drawn from it stays as detailed as it is.", read->pages->get_file_path()));
+			return;
+		}
+		_upload_pages(p_cut, read->dropped, read->loaded, read->bytes.ptr());
+		uploaded += read->size;
+		memdelete(read);
+		p_cut->read = nullptr;
+	}
+
+	if (p_cut->requests.is_empty()) {
+		return; // Nothing new.
+	}
+	const uint32_t *priorities = reinterpret_cast<const uint32_t *>(p_cut->requests.ptr());
+	const CutSettings &settings = p_cut->settings;
+	if (settings.slot_count < settings.max_slot_count) {
+		const uint32_t wanted = p_cut->residency.count_wanted(priorities);
+		if (wanted > settings.slot_count) {
+			// In large steps: the pages there are have to be copied each time.
+			if (!add_slots(p_cut, MIN(MAX(wanted, settings.slot_count * 3 / 2), settings.max_slot_count))) {
+				p_cut->settings.max_slot_count = settings.slot_count; // Make do with these.
+			}
+		}
+	}
+	// A cut that comes too late keeps its requests.
+	const bool in_file = p_cut->settings.pages->is_in_file();
+	const uint32_t limit = in_file ? READ_LIMIT : UPLOAD_LIMIT;
+	const uint32_t used = in_file ? reading.get() : uploaded;
+	uint32_t max_loads = MIN(limit - MIN(used, limit), UPLOAD_LIMIT) / page_size;
+	if (used == 0) {
+		max_loads = MAX(max_loads, 1u);
+	}
 	if (max_loads == 0) {
 		return;
 	}
 	LocalVector<uint32_t> dropped;
 	LocalVector<VirtualGeometryResidency::Load> loaded;
-	p_cut->residency.update(reinterpret_cast<const uint32_t *>(p_cut->requests.ptr()), max_loads, dropped, loaded);
+	p_cut->residency.update(priorities, max_loads, dropped, loaded);
 	p_cut->requests.clear();
-	upload_pages(p_cut, dropped, loaded);
-	uploaded += loaded.size() * page_size;
+	if (loaded.is_empty()) {
+		return; // Then none are dropped either.
+	}
+	if (!in_file) {
+		_upload_pages(p_cut, dropped, loaded, nullptr);
+		uploaded += loaded.size() * page_size;
+		return;
+	}
+	PageRead *read = memnew(PageRead);
+	read->pages = p_cut->settings.pages;
+	read->dropped = dropped;
+	read->loaded = loaded;
+	read->size = loaded.size() * page_size;
+	reading.add(read->size);
+	read->task = WorkerThreadPool::get_singleton()->add_native_task(&Culler::_read_pages, read, false, "Read virtual geometry pages");
+	p_cut->read = read;
 }
 
-void Culler::upload_pages(Cut *p_cut, const LocalVector<uint32_t> &p_dropped, const LocalVector<VirtualGeometryResidency::Load> &p_loaded) {
+// p_bytes holds the pages in the order of p_loaded; null if they are in memory.
+void Culler::_upload_pages(Cut *p_cut, const LocalVector<uint32_t> &p_dropped, const LocalVector<VirtualGeometryResidency::Load> &p_loaded, const uint8_t *p_bytes) {
 	RenderingDevice *rd = RD::get_singleton();
-	const RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	const VirtualGeometryPages &pages = *p_cut->settings.pages.ptr();
+	const PageBuffers to(p_cut);
 	const uint32_t none = 0;
 	for (uint32_t page : p_dropped) {
 		rd->buffer_update(p_cut->page_slots, page * sizeof(uint32_t), sizeof(none), &none);
 	}
-	const RID vertices = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(p_cut->settings.mesh, 0);
-	const RID attributes = mesh_storage->mesh_surface_get_attribute_buffer_rd_rid(p_cut->settings.mesh, 0);
-	const uint32_t position_size = pages.page_vertices * pages.position_stride;
-	const uint32_t normal_size = pages.page_vertices * pages.normal_stride;
-	const uint32_t attribute_size = pages.page_vertices * pages.attribute_stride;
+	for (uint32_t i = 0; i < p_loaded.size(); i++) {
+		const VirtualGeometryResidency::Load &load = p_loaded[i];
+		const uint8_t *from = p_bytes != nullptr ? p_bytes + uint64_t(i) * pages.get_page_size() : pages.get_page(load.page);
+		for (const PageBuffers::Part &part : to.parts) {
+			if (part.size > 0) {
+				rd->buffer_update(part.buffer, part.offset + load.slot * part.size, part.size, from);
+				from += part.size;
+			}
+		}
+		const uint32_t slot = load.slot + 1;
+		rd->buffer_update(p_cut->page_slots, load.page * sizeof(uint32_t), sizeof(slot), &slot);
+	}
+	p_cut->stats.loaded_pages.set(p_cut->residency.get_loaded_count());
+}
+
+// False if there is no memory for them.
+bool Culler::add_slots(Cut *p_cut, uint32_t p_slot_count) {
+	RenderingDevice *rd = RD::get_singleton();
+	CutSettings &settings = p_cut->settings;
+	const VirtualGeometryPages &pages = *settings.pages.ptr();
 	const uint32_t index_size = pages.page_indices * sizeof(uint16_t);
-	const uint8_t *normals_from = pages.vertex_data.ptr() + uint64_t(pages.page_count) * position_size;
-	const uint32_t normals_to = p_cut->settings.mesh_vertices * pages.position_stride;
-	for (const VirtualGeometryResidency::Load &load : p_loaded) {
-		rd->buffer_update(vertices, load.slot * position_size, position_size, pages.vertex_data.ptr() + uint64_t(load.page) * position_size);
-		if (normal_size > 0) {
-			rd->buffer_update(vertices, normals_to + load.slot * normal_size, normal_size, normals_from + uint64_t(load.page) * normal_size);
+	const RID indices = rd->storage_buffer_create(p_slot_count * index_size);
+	if (indices.is_null()) {
+		return false;
+	}
+	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, get_paged_vertex_count(pages, p_slot_count))) {
+		rd->free_rid(indices);
+		return false;
+	}
+	rd->buffer_copy(p_cut->indices, indices, 0, 0, settings.slot_count * index_size);
+	rd->free_rid(p_cut->indices); // Frees the uniform sets too.
+	p_cut->indices = indices;
+	p_cut->residency.add_slots(p_slot_count - settings.slot_count);
+	settings.slot_count = p_slot_count;
+	p_cut->stats.slots.set(p_slot_count);
+	return true;
+}
+
+// Goes on with the pages another cut of the same mesh has loaded, or a change to
+// the node would show for a while.
+void Culler::take_over_pages(Cut *p_cut, const Cut *p_previous) {
+	RenderingDevice *rd = RD::get_singleton();
+	const uint32_t slot_count = MIN(p_previous->settings.slot_count, p_cut->settings.max_slot_count);
+	if (slot_count > p_cut->settings.slot_count) {
+		add_slots(p_cut, slot_count);
+	}
+	LocalVector<uint32_t> priorities;
+	for (uint32_t i = 0; i < p_cut->settings.pages->page_count; i++) {
+		priorities.push_back(p_previous->residency.is_loaded(i) ? 1 : 0);
+	}
+	if (p_previous->read != nullptr) {
+		for (const VirtualGeometryResidency::Load &load : p_previous->read->loaded) {
+			priorities[load.page] = 0; // Not there yet.
 		}
-		if (attribute_size > 0) {
-			rd->buffer_update(attributes, load.slot * attribute_size, attribute_size, pages.attribute_data.ptr() + uint64_t(load.page) * attribute_size);
+	}
+	LocalVector<uint32_t> dropped;
+	LocalVector<VirtualGeometryResidency::Load> loaded;
+	p_cut->residency.update(priorities.ptr(), priorities.size(), dropped, loaded);
+	const PageBuffers from(p_previous);
+	const PageBuffers to(p_cut);
+	for (const VirtualGeometryResidency::Load &load : loaded) {
+		const uint32_t from_slot = p_previous->residency.get_slot(load.page);
+		for (uint32_t i = 0; i < PageBuffers::PART_MAX; i++) {
+			const uint32_t size = to.parts[i].size;
+			if (size > 0) {
+				rd->buffer_copy(from.parts[i].buffer, to.parts[i].buffer, from.parts[i].offset + from_slot * size, to.parts[i].offset + load.slot * size, size);
+			}
 		}
-		rd->buffer_update(p_cut->indices, load.slot * index_size, index_size, &pages.indices[size_t(load.page) * pages.page_indices]);
 		const uint32_t slot = load.slot + 1;
 		rd->buffer_update(p_cut->page_slots, load.page * sizeof(uint32_t), sizeof(slot), &slot);
 	}
@@ -683,6 +875,7 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 		return;
 	}
 	const CutSettings &settings = cut->settings;
+	RendererRD::MeshStorage::get_singleton()->mesh_surface_extend_index_buffer(settings.mesh, 0, settings.pool_capacity);
 	const uint32_t max_chunks = p_chunks.size() / CHUNK_STRIDE * settings.instance_count;
 	cut->lod = storage_from(p_lod);
 	cut->ranges = storage_from(p_ranges);
@@ -697,25 +890,18 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 		cut->cluster_pages = rd->storage_buffer_create(pages->cluster_pages.size() * sizeof(VirtualGeometryPages::ClusterPage), pages->cluster_pages.span().reinterpret<uint8_t>());
 		const uint32_t index_size = pages->page_indices * sizeof(uint16_t);
 		cut->indices = rd->storage_buffer_create(settings.slot_count * index_size);
-		rd->buffer_update(cut->indices, 0, pages->root_page_count * index_size, pages->indices.ptr());
 		LocalVector<uint32_t> slots; // The roots are in the mesh from the start.
 		for (uint32_t i = 0; i < pages->root_page_count; i++) {
+			rd->buffer_update(cut->indices, i * index_size, index_size, pages->get_root_indices(i));
 			slots.push_back(i + 1);
 		}
 		rd->buffer_update(cut->page_slots, 0, slots.size() * sizeof(uint32_t), slots.ptr());
 		cut->residency.setup(page_count, pages->root_page_count, settings.slot_count, pages->needs, pages->needs_offset);
 		cut->stats.loaded_pages.set(pages->root_page_count);
+		cut->stats.slots.set(settings.slot_count);
 		const Cut *previous = reinterpret_cast<const Cut *>(p_previous);
 		if (previous != nullptr && previous->ready && previous->settings.pages == settings.pages) {
-			// Go on with the pages that were loaded, or a change to the node would show for a while.
-			LocalVector<uint32_t> priorities;
-			for (uint32_t i = 0; i < page_count; i++) {
-				priorities.push_back(previous->residency.is_loaded(i) ? 1 : 0);
-			}
-			LocalVector<uint32_t> dropped;
-			LocalVector<VirtualGeometryResidency::Load> loaded;
-			cut->residency.update(priorities.ptr(), page_count, dropped, loaded);
-			Culler::upload_pages(cut, dropped, loaded);
+			Culler::take_over_pages(cut, previous);
 		}
 	} else {
 		cut->cluster_pages = rd->storage_buffer_create(sizeof(VirtualGeometryPages::ClusterPage));
@@ -760,10 +946,19 @@ void cut_free(uint64_t p_cut) {
 		for (RID *buffer : { &cut->lod, &cut->ranges, &cut->cull, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->cluster_pages, &cut->page_slots, &cut->page_requests }) {
 			free_if_valid(*buffer);
 		}
+		if (cut->read != nullptr) {
+			Culler::abandon_read(cut->read);
+		}
 		Culler::singleton->release(cut);
 	}
 #endif
 	memdelete(cut);
+}
+
+void finish_reads() {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	Culler::free_abandoned_reads(true);
+#endif
 }
 
 PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod) {

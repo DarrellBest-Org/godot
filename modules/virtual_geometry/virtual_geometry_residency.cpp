@@ -38,6 +38,7 @@ void VirtualGeometryResidency::setup(uint32_t p_page_count, uint32_t p_root_page
 	needs_offset = p_needs_offset;
 	root_page_count = p_root_page_count;
 	loaded_count = p_root_page_count;
+	slot_count = p_slot_count;
 	updates = 0;
 	pages.clear();
 	pages.resize(p_page_count);
@@ -50,11 +51,14 @@ void VirtualGeometryResidency::setup(uint32_t p_page_count, uint32_t p_root_page
 	}
 }
 
-void VirtualGeometryResidency::update(const uint32_t *p_priorities, uint32_t p_max_loads, LocalVector<uint32_t> &r_dropped, LocalVector<Load> &r_loaded) {
-	r_dropped.clear();
-	r_loaded.clear();
-	updates++;
+void VirtualGeometryResidency::add_slots(uint32_t p_count) {
+	slot_count += p_count;
+	for (uint32_t i = 1; i <= p_count; i++) {
+		free_slots.push_back(slot_count - i);
+	}
+}
 
+void VirtualGeometryResidency::_set_priorities(const uint32_t *p_priorities) {
 	// A page is wanted at least as much as those that need it. Pages only need
 	// earlier ones, so going backwards settles each before it is passed on.
 	for (uint32_t i = 0; i < pages.size(); i++) {
@@ -70,6 +74,22 @@ void VirtualGeometryResidency::update(const uint32_t *p_priorities, uint32_t p_m
 			pages[needs[n]].priority = MAX(pages[needs[n]].priority, page.priority);
 		}
 	}
+}
+
+uint32_t VirtualGeometryResidency::count_wanted(const uint32_t *p_priorities) {
+	_set_priorities(p_priorities);
+	uint32_t wanted = root_page_count;
+	for (uint32_t i = root_page_count; i < pages.size(); i++) {
+		wanted += pages[i].priority > 0 ? 1 : 0;
+	}
+	return wanted;
+}
+
+void VirtualGeometryResidency::update(const uint32_t *p_priorities, uint32_t p_max_loads, LocalVector<uint32_t> &r_dropped, LocalVector<Load> &r_loaded) {
+	r_dropped.clear();
+	r_loaded.clear();
+	updates++;
+	_set_priorities(p_priorities);
 
 	struct Entry {
 		uint32_t page = 0;

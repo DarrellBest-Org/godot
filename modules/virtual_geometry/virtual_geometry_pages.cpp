@@ -32,11 +32,15 @@
 
 #include "virtual_mesh.h"
 
+#include "core/io/compression.h"
+#include "core/io/file_access.h"
 #include "core/math/aabb.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "scene/resources/mesh.h"
 #include "servers/rendering/rendering_server.h"
+
+#include <meshoptimizer.h>
 
 #include <cfloat>
 
@@ -200,7 +204,7 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 	for (const Group &group : groups) {
 		page_indices = MAX(page_indices, group.index_count);
 	}
-	page_indices += page_indices & 1; // Two are stored in one integer.
+	page_indices = Math::division_round_up(page_indices, 6u) * 6; // Whole triangles, and two are stored in one integer.
 
 	groups.sort();
 
@@ -303,22 +307,36 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 
 bool VirtualGeometryPages::build_vertices(const Array &p_arrays, uint32_t p_vertex_count) {
 	const RenderingServer *rs = RenderingServer::get_singleton();
-	RenderingServerTypes::SurfaceData surface;
-	// The server counts the bytes of a surface in 32 bits.
-	if (uint64_t(source_vertices.size()) * measure_vertex_size(p_arrays, p_vertex_count) > uint64_t(INT32_MAX)) {
-		return false;
+	ERR_FAIL_COND_V(source_vertices.size() != size_t(page_count) * page_vertices, false);
+	LocalVector<uint32_t> source;
+	source.resize(page_vertices);
+	for (uint32_t page = 0; page < page_count; page++) {
+		memcpy(source.ptr(), &source_vertices[size_t(page) * page_vertices], page_vertices * sizeof(uint32_t));
+		RenderingServerTypes::SurfaceData surface;
+		ERR_FAIL_COND_V(RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, gather_vertices(p_arrays, source, p_vertex_count)) != OK, false);
+		if (page == 0) {
+			format = surface.format;
+			uint32_t offsets[RSE::ARRAY_MAX];
+			uint32_t skin_stride = 0;
+			rs->mesh_surface_make_offsets_from_format(format, page_vertices, 0, offsets, position_stride, normal_stride, attribute_stride, skin_stride);
+			if (uint64_t(page_count) * get_page_size() > UINT32_MAX) {
+				return false;
+			}
+			data.resize(page_count * get_page_size());
+		}
+		ERR_FAIL_COND_V(surface.format != format || uint32_t(surface.vertex_data.size()) != page_vertices * (position_stride + normal_stride) || uint32_t(surface.attribute_data.size()) != page_vertices * attribute_stride, false);
+		uint8_t *out = &data[page * get_page_size()];
+		memcpy(out, surface.vertex_data.ptr(), surface.vertex_data.size());
+		out += surface.vertex_data.size();
+		if (attribute_stride > 0) {
+			memcpy(out, surface.attribute_data.ptr(), surface.attribute_data.size());
+			out += surface.attribute_data.size();
+		}
+		memcpy(out, &indices[size_t(page) * page_indices], page_indices * sizeof(uint16_t));
 	}
-	const Array arrays = gather_vertices(p_arrays, source_vertices, p_vertex_count);
-	ERR_FAIL_COND_V(RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, arrays) != OK, false);
-	format = surface.format;
-	vertex_data = surface.vertex_data;
-	attribute_data = surface.attribute_data;
-	uint32_t offsets[RSE::ARRAY_MAX];
-	uint32_t skin_stride = 0;
-	rs->mesh_surface_make_offsets_from_format(format, surface.vertex_count, 0, offsets, position_stride, normal_stride, attribute_stride, skin_stride);
-	ERR_FAIL_COND_V(uint64_t(vertex_data.size()) != uint64_t(source_vertices.size()) * (position_stride + normal_stride), false);
-	ERR_FAIL_COND_V(uint64_t(attribute_data.size()) != uint64_t(source_vertices.size()) * attribute_stride, false);
 	source_vertices.reset(); // Only needed to get here.
+	indices.reset();
+	_update_stamp();
 	return true;
 }
 
@@ -332,4 +350,369 @@ uint32_t VirtualGeometryPages::measure_vertex_size(const Array &p_arrays, uint32
 
 uint32_t VirtualGeometryPages::get_page_size() const {
 	return page_vertices * get_vertex_size() + page_indices * sizeof(uint16_t);
+}
+
+const uint8_t *VirtualGeometryPages::get_page(uint32_t p_page) const {
+	const uint64_t from = uint64_t(p_page) * get_page_size();
+	return from < data.size() ? &data[from] : nullptr;
+}
+
+const uint16_t *VirtualGeometryPages::get_root_indices(uint32_t p_page) const {
+	ERR_FAIL_COND_V(p_page >= root_page_count, nullptr);
+	return reinterpret_cast<const uint16_t *>(get_page(p_page) + page_vertices * get_vertex_size());
+}
+
+void VirtualGeometryPages::_update_stamp() {
+	const uint32_t low = hash_murmur3_buffer(data.ptr(), data.size());
+	const uint32_t high = hash_murmur3_buffer(cluster_lod.ptr(), cluster_lod.size() * sizeof(float), low);
+	stamp = uint64_t(high) << 32 | low;
+}
+
+// The file: a Header, the tables, and each page compressed by itself. The parts
+// of a page go through the codecs of meshoptimizer first, which bring out what
+// neighbouring vertices and triangles have in common.
+namespace {
+
+constexpr uint32_t FILE_VERSION = 1;
+constexpr uint32_t MAX_PAGE_SIZE = 1 << 30;
+constexpr uint32_t MAX_ROOT_DATA = 1 << 30;
+
+struct Header {
+	char magic[4] = { 'G', 'D', 'V', 'P' };
+	uint32_t version = FILE_VERSION;
+	uint64_t stamp = 0;
+	uint64_t format = 0;
+	uint32_t page_vertices = 0;
+	uint32_t page_indices = 0;
+	uint32_t page_count = 0;
+	uint32_t root_page_count = 0;
+	uint32_t cluster_count = 0;
+	uint32_t needs_count = 0;
+	uint32_t position_stride = 0;
+	uint32_t normal_stride = 0;
+	uint32_t attribute_stride = 0;
+	uint32_t pad = 0;
+
+	bool is_known() const { return memcmp(magic, Header().magic, sizeof(magic)) == 0 && version == FILE_VERSION; }
+	uint64_t get_table_size() const {
+		return uint64_t(cluster_count) * (VirtualMesh::LOD_STRIDE + VirtualMesh::CULL_STRIDE + VirtualMesh::RANGE_STRIDE) * 4 + uint64_t(cluster_count) * sizeof(VirtualGeometryPages::ClusterPage) + uint64_t(needs_count) * 4 + (uint64_t(page_count) + 1) * (4 + 8);
+	}
+};
+static_assert(sizeof(Header) == 64);
+
+template <typename T>
+void store_table(const Ref<FileAccess> &p_file, const T &p_table) {
+	p_file->store_buffer(reinterpret_cast<const uint8_t *>(p_table.ptr()), uint64_t(p_table.size()) * sizeof(p_table[0]));
+}
+
+template <typename T>
+bool read_table(const Ref<FileAccess> &p_file, T *r_table, uint64_t p_count) {
+	return p_file->get_buffer(reinterpret_cast<uint8_t *>(r_table), p_count * sizeof(T)) == p_count * sizeof(T);
+}
+
+} // namespace
+
+LocalVector<uint8_t> VirtualGeometryPages::_encode_page(const uint8_t *p_page) const {
+	LocalVector<uint8_t> encoded; // The size of each part, then the parts.
+	encoded.resize(PART_MAX * sizeof(uint32_t));
+	LocalVector<uint8_t> part;
+	for (uint32_t i = 0; i < PART_MAX; i++) {
+		uint32_t size = 0;
+		const uint32_t stride = _get_part_stride(i);
+		if (i == PART_INDICES) {
+			const uint16_t *part_indices = reinterpret_cast<const uint16_t *>(p_page);
+			part.resize(meshopt_encodeIndexSequenceBound(page_indices, page_vertices));
+			size = meshopt_encodeIndexSequence(part.ptr(), part.size(), part_indices, page_indices);
+		} else if (stride > 0) {
+			part.resize(meshopt_encodeVertexBufferBound(page_vertices, stride));
+			size = meshopt_encodeVertexBuffer(part.ptr(), part.size(), p_page, page_vertices, stride);
+			p_page += page_vertices * stride;
+		} else {
+			continue;
+		}
+		ERR_FAIL_COND_V(size == 0, LocalVector<uint8_t>());
+		memcpy(&encoded[i * sizeof(uint32_t)], &size, sizeof(size));
+		const uint32_t at = encoded.size();
+		encoded.resize(at + size);
+		memcpy(&encoded[at], part.ptr(), size);
+	}
+	LocalVector<uint8_t> packed; // The size before, then the rest.
+	const uint32_t encoded_size = encoded.size();
+	packed.resize(sizeof(uint32_t) + Compression::get_max_compressed_buffer_size(encoded_size));
+	memcpy(packed.ptr(), &encoded_size, sizeof(encoded_size));
+	const int64_t packed_size = Compression::compress(packed.ptr() + sizeof(uint32_t), encoded.ptr(), encoded_size);
+	ERR_FAIL_COND_V(packed_size <= 0, LocalVector<uint8_t>());
+	packed.resize(sizeof(uint32_t) + packed_size);
+	return packed;
+}
+
+bool VirtualGeometryPages::_decode_page(const LocalVector<uint8_t> &p_packed, LocalVector<uint8_t> &r_buffer, uint8_t *r_page) const {
+	uint32_t encoded_size = 0;
+	if (p_packed.size() <= sizeof(encoded_size)) {
+		return false;
+	}
+	memcpy(&encoded_size, p_packed.ptr(), sizeof(encoded_size));
+	// No codec makes a page more than a little larger.
+	if (encoded_size < PART_MAX * sizeof(uint32_t) || encoded_size > 2 * get_page_size() + 4096) {
+		return false;
+	}
+	r_buffer.resize(encoded_size);
+	if (Compression::decompress(r_buffer.ptr(), encoded_size, p_packed.ptr() + sizeof(uint32_t), p_packed.size() - sizeof(uint32_t)) != encoded_size) {
+		return false;
+	}
+	uint32_t sizes[PART_MAX];
+	memcpy(sizes, r_buffer.ptr(), sizeof(sizes));
+	const uint8_t *from = r_buffer.ptr() + sizeof(sizes);
+	uint32_t left = encoded_size - sizeof(sizes);
+	for (uint32_t i = 0; i < PART_MAX; i++) {
+		if (sizes[i] > left) {
+			return false;
+		}
+		const uint32_t stride = _get_part_stride(i);
+		if (i == PART_INDICES) {
+			uint16_t *part_indices = reinterpret_cast<uint16_t *>(r_page);
+			if (meshopt_decodeIndexSequence(part_indices, page_indices, from, sizes[i]) != 0) {
+				return false;
+			}
+			for (uint32_t k = 0; k < page_indices; k++) {
+				if (part_indices[k] >= page_vertices) {
+					return false;
+				}
+			}
+		} else if (stride > 0) {
+			if (meshopt_decodeVertexBuffer(r_page, page_vertices, stride, from, sizes[i]) != 0) {
+				return false;
+			}
+			r_page += page_vertices * stride;
+		}
+		from += sizes[i];
+		left -= sizes[i];
+	}
+	return true;
+}
+
+uint32_t VirtualGeometryPages::_get_part_stride(uint32_t p_part) const {
+	const uint32_t strides[PART_MAX] = { position_stride, normal_stride, attribute_stride, sizeof(uint16_t) };
+	return strides[p_part];
+}
+
+Error VirtualGeometryPages::save(const String &p_path) const {
+	ERR_FAIL_COND_V_MSG(is_in_file(), ERR_UNAVAILABLE, "Pages that are in a file can't be saved again: copy the file.");
+	ERR_FAIL_COND_V(data.size() != uint64_t(page_count) * get_page_size() || data.is_empty(), ERR_UNCONFIGURED);
+	Header header;
+	header.stamp = stamp;
+	header.format = format;
+	header.page_vertices = page_vertices;
+	header.page_indices = page_indices;
+	header.page_count = page_count;
+	header.root_page_count = root_page_count;
+	header.cluster_count = cluster_pages.size();
+	header.needs_count = needs.size();
+	header.position_stride = position_stride;
+	header.normal_stride = normal_stride;
+	header.attribute_stride = attribute_stride;
+
+	LocalVector<LocalVector<uint8_t>> packed;
+	packed.resize(page_count);
+	LocalVector<uint64_t> offsets;
+	offsets.push_back(sizeof(Header) + header.get_table_size());
+	for (uint32_t i = 0; i < page_count; i++) {
+		packed[i] = _encode_page(get_page(i));
+		ERR_FAIL_COND_V(packed[i].is_empty(), ERR_CANT_CREATE);
+		offsets.push_back(offsets[i] + packed[i].size());
+	}
+
+	Error err = OK;
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
+	ERR_FAIL_COND_V_MSG(f.is_null(), err, vformat("Can't write \"%s\".", p_path));
+	f->store_buffer(reinterpret_cast<const uint8_t *>(&header), sizeof(header));
+	store_table(f, cluster_lod);
+	store_table(f, cluster_cull);
+	store_table(f, cluster_ranges);
+	store_table(f, cluster_pages);
+	store_table(f, needs);
+	store_table(f, needs_offset);
+	store_table(f, offsets);
+	for (const LocalVector<uint8_t> &page : packed) {
+		store_table(f, page);
+	}
+	return f->get_error();
+}
+
+Error VirtualGeometryPages::open(const String &p_path) {
+	ERR_FAIL_COND_V(page_count != 0, ERR_ALREADY_IN_USE);
+	Error err = OK;
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ, &err);
+	ERR_FAIL_COND_V_MSG(f.is_null(), err, vformat("Can't open \"%s\".", p_path));
+
+	Header header;
+	ERR_FAIL_COND_V_MSG(!read_table(f, &header, 1) || !header.is_known(), ERR_FILE_UNRECOGNIZED, vformat("\"%s\" has no virtual geometry of this engine version. Import or save it again.", p_path));
+	const uint64_t length = f->get_length();
+	const uint64_t page_size = uint64_t(header.page_vertices) * (uint64_t(header.position_stride) + header.normal_stride + header.attribute_stride) + uint64_t(header.page_indices) * sizeof(uint16_t);
+	ERR_FAIL_COND_V(header.page_vertices == 0 || header.page_vertices > 65536 || page_size > MAX_PAGE_SIZE || header.position_stride == 0 || header.page_indices == 0 || header.page_indices % 6 != 0, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(header.cluster_count == 0 || header.root_page_count == 0 || header.root_page_count > header.page_count || sizeof(Header) + header.get_table_size() > length, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(header.root_page_count * page_size > MAX_ROOT_DATA, ERR_FILE_CORRUPT);
+	// The decoder and the renderer take these on trust.
+	ERR_FAIL_COND_V((header.format & RSE::ARRAY_FORMAT_VERTEX) == 0 || (header.format & (RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS | RSE::ARRAY_FLAG_USE_2D_VERTICES)) != 0, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(((header.format >> RSE::ARRAY_FLAG_FORMAT_VERSION_SHIFT) & RSE::ARRAY_FLAG_FORMAT_VERSION_MASK) != (RSE::ARRAY_FLAG_FORMAT_CURRENT_VERSION >> RSE::ARRAY_FLAG_FORMAT_VERSION_SHIFT), ERR_FILE_CORRUPT);
+	uint32_t array_offsets[RSE::ARRAY_MAX];
+	uint32_t strides[4];
+	RenderingServer::get_singleton()->mesh_surface_make_offsets_from_format(header.format, header.page_vertices, 0, array_offsets, strides[0], strides[1], strides[2], strides[3]);
+	ERR_FAIL_COND_V(header.position_stride != strides[0] || header.normal_stride != strides[1] || header.attribute_stride != strides[2] || strides[3] != 0, ERR_FILE_CORRUPT);
+
+	// Filled in only when all of it is right, so a broken file leaves no pages.
+	const uint32_t clusters = header.cluster_count;
+	PackedFloat32Array lod;
+	PackedFloat32Array cull;
+	PackedInt32Array ranges;
+	LocalVector<ClusterPage> in_pages;
+	LocalVector<uint32_t> needed;
+	LocalVector<uint32_t> needed_offset;
+	LocalVector<uint64_t> offsets;
+	lod.resize(clusters * VirtualMesh::LOD_STRIDE);
+	cull.resize(clusters * VirtualMesh::CULL_STRIDE);
+	ranges.resize(clusters * VirtualMesh::RANGE_STRIDE);
+	in_pages.resize(clusters);
+	needed.resize(header.needs_count);
+	needed_offset.resize(header.page_count + 1);
+	offsets.resize(header.page_count + 1);
+	const bool complete = read_table(f, lod.ptrw(), lod.size()) && read_table(f, cull.ptrw(), cull.size()) && read_table(f, ranges.ptrw(), ranges.size()) && read_table(f, in_pages.ptr(), in_pages.size()) && read_table(f, needed.ptr(), needed.size()) && read_table(f, needed_offset.ptr(), needed_offset.size()) && read_table(f, offsets.ptr(), offsets.size());
+	ERR_FAIL_COND_V(!complete, ERR_FILE_CORRUPT);
+
+	const int32_t *range = ranges.ptr();
+	const float *sphere = lod.ptr();
+	for (uint32_t c = 0; c < clusters; c++, range += VirtualMesh::RANGE_STRIDE, sphere += VirtualMesh::LOD_STRIDE) {
+		const ClusterPage &cp = in_pages[c];
+		ERR_FAIL_COND_V(cp.page >= header.page_count || (cp.child_page != NO_PAGE && cp.child_page >= header.page_count), ERR_FILE_CORRUPT);
+		ERR_FAIL_COND_V(sphere[VirtualMesh::LOD_STRIDE - 1] == FLT_MAX && cp.page >= header.root_page_count, ERR_FILE_CORRUPT); // Roots are always loaded.
+		ERR_FAIL_COND_V(range[0] < 0 || range[1] < 0 || int64_t(range[0]) + range[1] > header.page_indices, ERR_FILE_CORRUPT);
+	}
+	ERR_FAIL_COND_V(needed_offset[0] != 0 || needed_offset[header.page_count] != header.needs_count || offsets[header.page_count] > length, ERR_FILE_CORRUPT);
+	for (uint32_t i = 0; i < header.page_count; i++) {
+		ERR_FAIL_COND_V(needed_offset[i] > needed_offset[i + 1] || needed_offset[i + 1] > header.needs_count || offsets[i] >= offsets[i + 1], ERR_FILE_CORRUPT);
+		for (uint32_t n = needed_offset[i]; n < needed_offset[i + 1]; n++) {
+			ERR_FAIL_COND_V(needed[n] >= i, ERR_FILE_CORRUPT);
+		}
+	}
+
+	stamp = header.stamp;
+	format = header.format;
+	page_vertices = header.page_vertices;
+	page_indices = header.page_indices;
+	position_stride = header.position_stride;
+	normal_stride = header.normal_stride;
+	attribute_stride = header.attribute_stride;
+	file_path = p_path;
+	file_offsets = offsets;
+	LocalVector<uint32_t> roots;
+	for (uint32_t i = 0; i < header.root_page_count; i++) {
+		roots.push_back(i);
+	}
+	LocalVector<uint8_t> root_data;
+	root_data.resize(header.root_page_count * page_size);
+	err = read_pages(roots, root_data.ptr());
+	ERR_FAIL_COND_V(err != OK, err);
+	data = root_data;
+	cluster_lod = lod;
+	cluster_cull = cull;
+	cluster_ranges = ranges;
+	cluster_pages = in_pages;
+	needs = needed;
+	needs_offset = needed_offset;
+	root_page_count = header.root_page_count;
+	page_count = header.page_count;
+	return OK;
+}
+
+Error VirtualGeometryPages::read_pages(const LocalVector<uint32_t> &p_pages, uint8_t *r_data) const {
+	Error err = OK;
+	// Opened each time, so an importer can replace the file.
+	Ref<FileAccess> f = FileAccess::open(file_path, FileAccess::READ, &err);
+	if (f.is_null()) {
+		return err;
+	}
+	Header header;
+	if (!read_table(f, &header, 1) || !header.is_known() || header.stamp != stamp) {
+		return ERR_FILE_UNRECOGNIZED;
+	}
+	const uint32_t page_size = get_page_size();
+	LocalVector<uint8_t> packed;
+	LocalVector<uint8_t> buffer;
+	for (uint32_t i = 0; i < p_pages.size(); i++) {
+		const uint64_t from = file_offsets[p_pages[i]];
+		const uint64_t size = file_offsets[p_pages[i] + 1] - from;
+		if (size > 2 * uint64_t(page_size) + 4096) {
+			return ERR_FILE_CORRUPT;
+		}
+		packed.resize(size);
+		f->seek(from);
+		if (!read_table(f, packed.ptr(), size) || !_decode_page(packed, buffer, r_data + uint64_t(i) * page_size)) {
+			return ERR_FILE_CORRUPT;
+		}
+	}
+	return OK;
+}
+
+bool VirtualGeometryPages::is_file_replaced() const {
+	Ref<FileAccess> f = is_in_file() ? FileAccess::open(file_path, FileAccess::READ) : Ref<FileAccess>();
+	Header header;
+	return f.is_valid() && read_table(f, &header, 1) && header.is_known() && header.stamp != stamp;
+}
+
+bool VirtualGeometryPages::restore(Array &r_arrays, PackedInt32Array &r_ranges, PackedInt32Array &r_indices) const {
+	const uint32_t page_size = get_page_size();
+	const uint64_t vertex_count = uint64_t(page_count) * page_vertices;
+	const uint64_t index_count = uint64_t(page_count) * page_indices;
+	if (page_count == 0 || vertex_count * get_vertex_size() > uint64_t(INT32_MAX) || index_count > uint64_t(INT32_MAX)) {
+		return false;
+	}
+	RenderingServerTypes::SurfaceData surface;
+	surface.format = format;
+	surface.primitive = RSE::PRIMITIVE_TRIANGLES;
+	surface.vertex_count = vertex_count;
+	surface.vertex_data.resize(vertex_count * (position_stride + normal_stride));
+	surface.attribute_data.resize(vertex_count * attribute_stride);
+	PackedInt32Array indices;
+	indices.resize(index_count);
+	uint8_t *vertices = surface.vertex_data.ptrw();
+	uint8_t *attributes = surface.attribute_data.ptrw();
+	int32_t *w_indices = indices.ptrw();
+
+	LocalVector<uint32_t> one;
+	one.resize(1);
+	LocalVector<uint8_t> read;
+	read.resize(page_size);
+	const uint32_t position_size = page_vertices * position_stride;
+	const uint32_t normal_size = page_vertices * normal_stride;
+	const uint32_t attribute_size = page_vertices * attribute_stride;
+	for (uint32_t page = 0; page < page_count; page++) {
+		const uint8_t *from = get_page(page);
+		if (from == nullptr) {
+			one[0] = page;
+			ERR_FAIL_COND_V_MSG(read_pages(one, read.ptr()) != OK, false, vformat("Can't read the virtual geometry in \"%s\".", file_path));
+			from = read.ptr();
+		}
+		memcpy(vertices + uint64_t(page) * position_size, from, position_size);
+		from += position_size;
+		if (normal_size > 0) {
+			memcpy(vertices + vertex_count * position_stride + uint64_t(page) * normal_size, from, normal_size);
+			from += normal_size;
+		}
+		if (attribute_size > 0) {
+			memcpy(attributes + uint64_t(page) * attribute_size, from, attribute_size);
+			from += attribute_size;
+		}
+		const uint16_t *local = reinterpret_cast<const uint16_t *>(from);
+		for (uint32_t i = 0; i < page_indices; i++) {
+			*w_indices++ = page * page_vertices + local[i];
+		}
+	}
+	r_indices = indices;
+	r_arrays = RenderingServer::get_singleton()->mesh_create_arrays_from_surface_data(surface);
+	r_ranges = cluster_ranges;
+	int32_t *w_ranges = r_ranges.ptrw();
+	for (uint32_t c = 0; c < cluster_pages.size(); c++) {
+		w_ranges[c * VirtualMesh::RANGE_STRIDE] += cluster_pages[c].page * page_indices;
+	}
+	return true;
 }

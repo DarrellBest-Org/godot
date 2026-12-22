@@ -1596,6 +1596,22 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 				continue;
 			}
 
+			// Files the importer keeps next to the main one, which refers to them.
+			const Array import_files = config->get_value("deps", "files", Array());
+			for (const String import_file : import_files) {
+				bool is_main = false;
+				for (const String &remap_key : config->get_section_keys("remap")) {
+					is_main = is_main || (remap_key.begins_with("path") && String(config->get_value("remap", remap_key)) == import_file);
+				}
+				if (is_main || paths.has(import_file) || !import_file.begins_with(ProjectSettings::get_singleton()->get_imported_files_path())) {
+					continue; // Exported as a file of the project.
+				}
+				err = save_proxy.save_file(p_preset, p_udata, import_file, FileAccess::get_file_as_bytes(import_file), idx, total, enc_in_filters, enc_ex_filters, key, seed, false);
+				if (err != OK) {
+					return err;
+				}
+			}
+
 			// Before doing this, try to see if it can be customized.
 			String export_path = _export_customize(path, customize_resources_plugins, customize_scenes_plugins, export_cache, export_base_path, false);
 

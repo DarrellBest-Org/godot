@@ -60,6 +60,9 @@ void VirtualMeshInstance3D::_rebuild() {
 	// The surface holds every vertex and an index buffer big enough for the
 	// finest cut (the source triangles); each cut fills a prefix of it.
 	Array arrays = virtual_mesh->get_arrays().duplicate();
+	if (arrays.size() != Mesh::ARRAY_MAX) {
+		return; // The file can't be read.
+	}
 	const int vertex_count = virtual_mesh->get_vertex_count();
 	index_16 = vertex_count <= (1 << 16);
 

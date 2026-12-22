@@ -119,6 +119,8 @@ private:
 	mutable const HashMap<StringName, Variant> *current_options = nullptr;
 	mutable const Dictionary *current_options_dict = nullptr;
 	String scene_import_type = "PackedScene";
+	String import_path;
+	List<String> *import_files = nullptr;
 	List<ResourceImporter::ImportOption> *current_option_list = nullptr;
 
 protected:
@@ -150,6 +152,14 @@ public:
 	// What the scene is imported as; set before pre_process().
 	void set_scene_import_type(const String &p_type) { scene_import_type = p_type; }
 	const String &get_scene_import_type() const { return scene_import_type; }
+
+	// Where the files of this import go, without an extension; set before
+	// pre_process() and cleared after post_process().
+	void set_import_files(const String &p_path, List<String> *r_files);
+	// For a plugin that saves part of the scene as a file of its own: its path.
+	// The file is exported with the scene. Empty when nothing is saved.
+	String get_import_file_path(const String &p_suffix) const; // Empty if the import is not for a file.
+	void add_import_file(const String &p_path); // Once it is written.
 
 	virtual void pre_process(Node *p_scene, const HashMap<StringName, Variant> &p_options);
 	virtual void post_process(Node *p_scene, const HashMap<StringName, Variant> &p_options);

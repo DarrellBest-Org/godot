@@ -414,6 +414,148 @@ TEST_CASE("[VirtualGeometry] Pages are loaded after those they need, and settle"
 	}
 	CHECK(residency.is_loaded(last));
 	CHECK(consistent());
+
+	// With more slots everything fits, and nothing that was loaded moves.
+	for (uint32_t &priority : priorities) {
+		priority = 1;
+	}
+	CHECK(residency.count_wanted(priorities.ptr()) == pages.page_count);
+	const uint32_t last_slot = residency.get_slot(last);
+	residency.add_slots(pages.page_count - slot_count);
+	residency.update(priorities.ptr(), pages.page_count, dropped, loaded);
+	CHECK(dropped.is_empty());
+	CHECK(residency.get_loaded_count() == pages.page_count);
+	CHECK(residency.get_slot(last) == last_slot);
+	HashSet<uint32_t> slots;
+	for (uint32_t i = 0; i < pages.page_count; i++) {
+		slots.insert(residency.get_slot(i));
+	}
+	CHECK(slots.size() == pages.page_count);
+}
+
+TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
+	Ref<VirtualMesh> mesh;
+	mesh.instantiate();
+	REQUIRE(mesh->create_from_arrays(make_grid_arrays(128)) == OK);
+	const PackedInt32Array indices = mesh->get_cut_indices(Vector3(8, 4, 8), 200.0f, 1.0f);
+	const PackedVector3Array vertices = mesh->get_arrays()[Mesh::ARRAY_VERTEX];
+	const String path = TestUtils::get_temp_path("grid.vpages");
+	REQUIRE(mesh->save_pages(path) == OK);
+	CHECK(mesh->is_in_memory());
+
+	// The resource itself is saved without the clusters.
+	const String mesh_path = TestUtils::get_temp_path("grid.res");
+	REQUIRE(ResourceSaver::save(mesh, mesh_path) == OK);
+	const Ref<VirtualMesh> loaded = ResourceLoader::load(mesh_path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(loaded.is_valid());
+	CHECK_FALSE(loaded->is_in_memory());
+	CHECK(FileAccess::get_size(mesh_path) < 4096);
+	CHECK(loaded->get_cluster_count() == mesh->get_cluster_count());
+	CHECK(loaded->get_source_triangle_count() == mesh->get_source_triangle_count());
+
+	const Ref<VirtualGeometryPages> in_memory = mesh->get_pages();
+	const Ref<VirtualGeometryPages> in_file = loaded->get_pages();
+	REQUIRE(in_file.is_valid());
+	REQUIRE(in_file->page_count == in_memory->page_count);
+	REQUIRE(in_file->page_count > in_file->root_page_count);
+	CHECK(in_file->is_in_file());
+	CHECK(in_file->get_page(0) != nullptr);
+	CHECK(in_file->get_page(in_file->root_page_count) == nullptr); // Not read yet.
+	LocalVector<uint32_t> numbers;
+	for (uint32_t i = in_file->page_count; i > 0; i--) {
+		numbers.push_back(i - 1);
+	}
+	const uint32_t page_size = in_file->get_page_size();
+	LocalVector<uint8_t> bytes;
+	bytes.resize(in_file->page_count * page_size);
+	REQUIRE(in_file->read_pages(numbers, bytes.ptr()) == OK);
+	bool same = true;
+	for (uint32_t i = 0; i < numbers.size(); i++) {
+		same = same && memcmp(&bytes[i * page_size], in_memory->get_page(numbers[i]), page_size) == 0;
+	}
+	CHECK(same);
+
+	// What asks for the whole mesh gets the same triangles.
+	const PackedInt32Array loaded_indices = loaded->get_cut_indices(Vector3(8, 4, 8), 200.0f, 1.0f);
+	const PackedVector3Array loaded_vertices = loaded->get_arrays()[Mesh::ARRAY_VERTEX];
+	REQUIRE(loaded_indices.size() == indices.size());
+	CHECK(loaded_vertices.size() == loaded->get_vertex_count());
+	same = true;
+	for (int i = 0; i < indices.size(); i++) {
+		same = same && loaded_vertices[loaded_indices[i]] == vertices[indices[i]];
+	}
+	CHECK(same);
+
+	// Other clusters don't belong to the file.
+	REQUIRE(mesh->create_from_arrays(make_grid_arrays(32)) == OK);
+	CHECK(mesh->get_pages_resource().is_null());
+
+	// A file that was replaced is not mixed with the old one.
+	Ref<VirtualMesh> other;
+	other.instantiate();
+	REQUIRE(other->create_from_arrays(make_grid_arrays(64)) == OK);
+	REQUIRE(other->save_pages(path) == OK);
+	CHECK(in_file->read_pages(numbers, bytes.ptr()) != OK);
+	CHECK(in_file->is_file_replaced());
+	// What was loaded from the path before goes on with the new file.
+	REQUIRE(loaded->get_pages().is_valid());
+	CHECK_FALSE(loaded->get_pages()->is_file_replaced());
+	CHECK(loaded->get_cluster_count() == other->get_cluster_count());
+
+	const Ref<VirtualMesh> copy = loaded->duplicate_deep(RESOURCE_DEEP_DUPLICATE_ALL);
+	CHECK(copy->get_cluster_count() == loaded->get_cluster_count());
+
+	// Neither are broken files opened.
+	const PackedByteArray good = FileAccess::get_file_as_bytes(path);
+	const String broken_path = TestUtils::get_temp_path("broken.vpages");
+	ERR_PRINT_OFF;
+	for (int size : { 0, 40, 64, 1000, int(good.size()) / 4 }) {
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(good.ptr(), size);
+		f.unref();
+		Ref<VirtualGeometryPages> broken;
+		broken.instantiate();
+		CHECK(broken->open(broken_path) != OK);
+		CHECK(broken->page_count == 0);
+	}
+	// Strides that don't belong to the format would overrun the decoder.
+	for (int at : { 48, 52, 56 }) {
+		PackedByteArray wrong = good;
+		wrong.write[at + 1] = 2;
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(wrong);
+		f.unref();
+		Ref<VirtualGeometryPages> broken;
+		broken.instantiate();
+		CHECK(broken->open(broken_path) == ERR_FILE_CORRUPT);
+	}
+	// Opens, as only a page that is read later is broken.
+	PackedByteArray torn = good;
+	memset(torn.ptrw() + torn.size() - 256, 0xff, 256);
+	{
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(torn);
+	}
+	const Ref<VirtualMeshPages> torn_pages = ResourceLoader::load(broken_path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(torn_pages.is_valid());
+	Ref<VirtualMesh> torn_mesh;
+	torn_mesh.instantiate();
+	torn_mesh->set_pages_resource(torn_pages);
+	CHECK(torn_mesh->get_cluster_count() > 0);
+	CHECK(torn_mesh->get_arrays().is_empty());
+	CHECK(torn_mesh->get_cut_indices(Vector3(8, 4, 8), 200.0f, 1.0f).is_empty());
+	RandomPCG random(7);
+	for (int i = 0; i < 300; i++) {
+		PackedByteArray bad = good;
+		bad.write[random.rand() % (i < 150 ? 64 : 4000)] = random.rand();
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(bad.ptr(), bad.size());
+		f.unref();
+		Ref<VirtualGeometryPages> broken;
+		broken.instantiate();
+		broken->open(broken_path); // Must not crash; not every change can be noticed.
+	}
+	ERR_PRINT_ON;
 }
 
 TEST_CASE("[VirtualGeometry] Bad input is refused") {

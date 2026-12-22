@@ -12,6 +12,7 @@ def get_doc_classes():
     return [
         "VirtualMesh",
         "VirtualMeshInstance3D",
+        "VirtualMeshPages",
         "VirtualMultiMeshInstance3D",
     ]
 

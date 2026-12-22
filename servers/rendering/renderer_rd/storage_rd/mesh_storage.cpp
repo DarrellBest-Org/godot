@@ -744,18 +744,42 @@ RID MeshStorage::mesh_surface_get_writable_index_buffer_rd_rid(RID p_mesh, int p
 	ERR_FAIL_COND_V_MSG(s->lod_count > 0, RID(), "Surfaces with automatic LODs can't have a writable index buffer.");
 
 	if (!s->index_buffer_writable) {
-		// Recreate the index buffer so compute shaders can write it, keeping its contents.
-		const bool is_index_16 = s->index_buffer_size == s->index_count * sizeof(uint16_t);
-		RID writable = RD::get_singleton()->index_buffer_create(s->index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>(), false, RD::BUFFER_CREATION_AS_STORAGE_BIT);
-		ERR_FAIL_COND_V(writable.is_null(), RID());
-		RD::get_singleton()->buffer_copy(s->index_buffer, writable, 0, 0, s->index_buffer_size);
-		RD::get_singleton()->free_rid(s->index_array);
-		RD::get_singleton()->free_rid(s->index_buffer);
-		s->index_buffer = writable;
-		s->index_array = RD::get_singleton()->index_array_create(writable, 0, s->index_draw_count ? s->index_draw_count : s->index_count);
-		s->index_buffer_writable = true;
+		_mesh_surface_make_indices_writable(s, s->index_count);
 	}
 	return s->index_buffer;
+}
+
+void MeshStorage::mesh_surface_extend_index_buffer(RID p_mesh, int p_surface, uint32_t p_index_count) {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL(mesh);
+	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	Mesh::Surface *s = mesh->surfaces[p_surface];
+	ERR_FAIL_COND_MSG(s->index_buffer.is_null(), "Surface has no index array.");
+	ERR_FAIL_COND_MSG(s->lod_count > 0, "Surfaces with automatic LODs can't have a writable index buffer.");
+	ERR_FAIL_COND(p_index_count < s->index_count);
+	ERR_FAIL_COND_MSG(s->index_buffer_size != s->index_count * sizeof(uint32_t), "Only surfaces with 32-bit indices can be extended.");
+	_mesh_surface_make_indices_writable(s, p_index_count);
+}
+
+// Recreates the index buffer so compute shaders can write it, keeping its contents.
+void MeshStorage::_mesh_surface_make_indices_writable(Mesh::Surface *p_surface, uint32_t p_index_count) {
+	RenderingDevice *rd = RD::get_singleton();
+	Mesh::Surface *s = p_surface;
+	const uint32_t index_size = s->index_buffer_size / s->index_count;
+	const uint32_t size = p_index_count * index_size;
+	const RID writable = rd->index_buffer_create(p_index_count, index_size == sizeof(uint16_t) ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>(), false, RD::BUFFER_CREATION_AS_STORAGE_BIT);
+	ERR_FAIL_COND(writable.is_null());
+	rd->buffer_copy(s->index_buffer, writable, 0, 0, s->index_buffer_size);
+	if (size > s->index_buffer_size) {
+		rd->buffer_clear(writable, s->index_buffer_size, size - s->index_buffer_size);
+	}
+	rd->free_rid(s->index_array);
+	rd->free_rid(s->index_buffer);
+	s->index_buffer = writable;
+	s->index_buffer_size = size;
+	s->index_count = p_index_count;
+	s->index_array = rd->index_array_create(writable, 0, s->index_draw_count ? s->index_draw_count : s->index_count);
+	s->index_buffer_writable = true;
 }
 
 RID MeshStorage::mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface) const {
@@ -770,6 +794,66 @@ RID MeshStorage::mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surf
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
 	return mesh->surfaces[p_surface]->attribute_buffer;
+}
+
+bool MeshStorage::mesh_surface_resize_vertices(RID p_mesh, int p_surface, uint32_t p_vertex_count) {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL_V(mesh, false);
+	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, false);
+	Mesh::Surface *s = mesh->surfaces[p_surface];
+	ERR_FAIL_COND_V(p_vertex_count == 0 || s->vertex_buffer.is_null(), false);
+	ERR_FAIL_COND_V_MSG(mesh->blend_shape_count > 0 || s->skin_buffer.is_valid(), false, "Surfaces with blend shapes or bones can't be resized.");
+	ERR_FAIL_COND_V_MSG((p_vertex_count <= 65536) != (s->vertex_count <= 65536), false, "Resizing the surface would change the size of its indices.");
+
+	uint32_t offsets[RSE::ARRAY_MAX];
+	uint32_t position_stride = 0;
+	uint32_t normal_stride = 0;
+	uint32_t attribute_stride = 0;
+	uint32_t skin_stride = 0;
+	RS::get_singleton()->mesh_surface_make_offsets_from_format(s->format, s->vertex_count, s->index_count, offsets, position_stride, normal_stride, attribute_stride, skin_stride);
+
+	RenderingDevice *rd = RD::get_singleton();
+	const uint32_t kept = MIN(p_vertex_count, s->vertex_count);
+	// Past the last normal there can be padding, see mesh_add_surface().
+	const uint32_t padding = s->vertex_buffer_size - s->vertex_count * (position_stride + normal_stride);
+	const uint32_t vertex_buffer_size = p_vertex_count * (position_stride + normal_stride) + padding;
+	const RID vertex_buffer = rd->vertex_buffer_create(vertex_buffer_size);
+	if (vertex_buffer.is_null()) {
+		return false;
+	}
+	RID attribute_buffer;
+	if (s->attribute_buffer.is_valid()) {
+		attribute_buffer = rd->vertex_buffer_create(p_vertex_count * attribute_stride);
+		if (attribute_buffer.is_null()) {
+			rd->free_rid(vertex_buffer);
+			return false;
+		}
+	}
+	rd->buffer_copy(s->vertex_buffer, vertex_buffer, 0, 0, kept * position_stride);
+	if (normal_stride > 0) {
+		rd->buffer_copy(s->vertex_buffer, vertex_buffer, s->vertex_count * position_stride, p_vertex_count * position_stride, kept * normal_stride);
+	}
+	if (s->attribute_buffer.is_valid()) {
+		rd->buffer_copy(s->attribute_buffer, attribute_buffer, 0, 0, kept * attribute_stride);
+	}
+
+	s->version_lock.lock();
+	rd->free_rid(s->vertex_buffer); // Frees the vertex arrays of all versions too.
+	if (s->attribute_buffer.is_valid()) {
+		rd->free_rid(s->attribute_buffer);
+	}
+	if (s->versions) {
+		memfree(s->versions);
+		s->versions = nullptr;
+		s->version_count = 0;
+	}
+	s->vertex_buffer = vertex_buffer;
+	s->vertex_buffer_size = vertex_buffer_size;
+	s->attribute_buffer = attribute_buffer;
+	s->attribute_buffer_size = p_vertex_count * attribute_stride;
+	s->vertex_count = p_vertex_count;
+	s->version_lock.unlock();
+	return true;
 }
 
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {

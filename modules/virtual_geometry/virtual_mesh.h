@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "virtual_geometry_pages.h"
+#include "virtual_mesh_pages.h"
 
 #include "core/io/resource.h"
 #include "core/math/aabb.h"
@@ -74,15 +74,26 @@ private:
 	int root_triangle_count = 0;
 	AABB aabb;
 	Ref<Material> material;
-	Ref<VirtualGeometryPages> pages; // Built when first needed.
+	Ref<VirtualGeometryPages> pages; // Built when first needed, or from the file.
 	bool pages_failed = false;
-	Mutex pages_mutex; // Nodes can be set up on several threads.
+	Ref<VirtualMeshPages> pages_resource;
+	// Without arrays the clusters come from the file, with ranges inside the
+	// pages. These are put together when something asks for them.
+	mutable bool restored = false;
+	mutable Array restored_arrays;
+	mutable PackedInt32Array restored_ranges;
+	mutable PackedInt32Array restored_indices;
+	mutable Mutex pages_mutex; // Nodes can be set up on several threads.
 
 	void _clusters_changed();
+	void _pages_changed();
+	void _restore() const;
+	bool _saves_pages_only() const;
 	_FORCE_INLINE_ static bool _error_acceptable(const float *p_sphere, const CameraState &p_camera);
 
 protected:
 	static void _bind_methods();
+	void _validate_property(PropertyInfo &p_property) const;
 
 public:
 	// Vertices at one of p_seam_positions never move or disappear, so other
@@ -115,6 +126,13 @@ public:
 
 	// For streaming; null if the clusters can't be cut into pages.
 	Ref<VirtualGeometryPages> get_pages();
+	// False if the clusters are in a file and only the pages in use get loaded.
+	bool is_in_memory() const { return !arrays.is_empty(); }
+	// From now on, this resource is saved without the clusters, which are in the
+	// file at p_path instead.
+	Error save_pages(const String &p_path);
+	void set_pages_resource(const Ref<VirtualMeshPages> &p_pages);
+	Ref<VirtualMeshPages> get_pages_resource() const;
 
 	int get_cluster_count() const;
 	int get_vertex_count() const;
