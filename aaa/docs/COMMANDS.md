@@ -574,6 +574,61 @@ streaks; the film uses `grime_color`, not `wear_grime_color`.
 4. **Seamless tiling.** Crops an overlap band (~25 % of each side, kept a multiple of 4 for sides >= 32 px) in X and Y with one shared Efros & Freeman minimum-error boundary cut (periodic along the second pass). For albedo, height and roughness, a two-band split blends only low frequencies across the overlap band with a linear ramp while high frequencies keep the sharp cut, hiding large-area tone steps without blurring detail. Normals keep the sharp cut and are renormalised. Pass `--no-tile` to de-light and range-check without tiling.
 5. **Provenance.** Requires non-empty `--source` and `--author`, accepts only `CC0` and unrestricted `CC BY` (refusing SA, NC, ND and all other licences with `bad_licence`), and writes `<out>.json` beside the textures with `id`, `maps`, `resolution`, `format`, `source`, `author`, `licence` and `files`. Deterministic: identical inputs produce byte-identical outputs.
 
+## Displacement (`pom.gdshaderinc`)
+
+Relief on flat geometry by parallax occlusion mapping: `materials/cobble_street.tres` (38 mm deep), `brick_wall.tres`
+(11 mm) and `gravel_ground.tres` (33 mm) are ready to use on any mesh. They lay a Poly Haven scan in world space with
+`materials/shaders/surface_displaced.gdshader`; the depths were fitted from each scan's normal map against its height map,
+so they are the stones' real depth, not a taste setting. Example scene: `slices/displacement/displacement.tscn`
+(`aaa build res://slices/displacement/build_displacement.gd` writes it).
+
+Any shader can feed its own height, a texture or a pattern. Name the function before the include:
+
+```glsl
+float my_height(vec2 uv, float footprint) { ... }  // uv in meters; footprint = meters a pixel; 1 = mesh surface, 0 = bottom
+#define POM_HEIGHT(uv, footprint) my_height(uv, footprint)
+#include "res://addons/aaa_render/shaders/pom_surface.gdshaderinc"
+```
+
+`pom_surface.gdshaderinc` brings uniforms, `vertex()` and `light()`; its header shows the `fragment()` to write.
+`pom.gdshaderinc` alone has only functions: `pom_box_frame` (dominant axis), `pom_plane_frame` (any axis pair, one call
+per axis for triplanar), `pom_uv_frame` (mesh UVs), `pom_march`, `pom_shadow`, `pom_height_normal`, `pom_map_normal`.
+
+| Uniform | Does |
+|---|---|
+| `pom_depth_m` | Depth of the relief below the mesh surface |
+| `pom_max_steps` (32), `pom_min_steps` (6) | The cost knob; 0 = plain normal mapping. Steps used = sideways travel of the ray / `pom_feature_m` (or the pixel's size when that is bigger), so few straight on and more at shallow angles; then 5 halvings and a secant |
+| `pom_fade_start_m`, `pom_fade_end_m` (12, 20) | Flattens with distance |
+| `pom_graze_flat`, `pom_graze_full` (0.02, 0.07) | Flattens between 4 and 1 degrees above the surface (sines): the mesh outline stays flat, so relief there gives itself away |
+| `pom_shadow_steps` (24), `pom_sun_softness` (0.02) | The relief's own shadow from directional lights; `pom_lamp_shadows` adds every lamp, one march each |
+
+It writes `DEPTH` (props meet the stones, SSAO sees them) and `LIGHT_VERTEX` (other things' shadows land on the relief).
+Rules and limits:
+
+- Godot 4.7 ignores `DEPTH` in the depth prepass and shadow maps of a shader that has no `discard` (or another reason for its
+  own depth pass): the flat mesh hides the relief. `light()` in `pom_surface.gdshaderinc` has a never-taken `discard`
+  for this; a shader using `pom.gdshaderinc` alone needs one too.
+- `light()` replaces Godot's: Lambert and GGX at `SPECULAR` 0.5. No clearcoat, rim, anisotropy, and area lights are untested.
+- The outline and mesh edges stay flat, and collisions do not know the relief. Motion vectors are the flat mesh's.
+- Forward+ only so far; Mobile and Compatibility are untested. Curved meshes switch projection axis with a hard seam.
+- Every pixel marches twice (depth prepass and color) and loses early depth rejection. PASS-MS is unmeasured (no GPU).
+
+Check: `addons/aaa_render/pom_check.gd` and `tests/test_displacement.py` (`AAA_DISPLACEMENT_OUT=DIR` keeps the frames).
+The truth is a 2-million-triangle grid displaced by the same height function (procedural setts, 40 mm deep), lit by Godot's
+own light and shadow map. Mean absolute error in 8-bit steps at 512x512 on llvmpipe, 2026-12-22:
+
+| View | Normal mapping | POM (32 steps) | SSIM normal mapping / POM |
+|---|---|---|---|
+| Head-on | 14.5 | 2.3 | 0.756 / 0.970 |
+| 45 degrees | 30.7 | 1.6 | 0.425 / 0.981 |
+| 15 degrees above the floor | 37.2 | 1.1 | 0.262 / 0.977 |
+| Floor leaning 30 degrees against its projection plane | 28.4 | 1.8 | 0.467 / 0.976 |
+
+Error at 15 degrees by step cap: 2: 9.9, 4: 3.8, 8: 2.2, 16: 1.4, 32: 1.1, 128: 1.1. A dot 40 mm down moves 15.25 px
+against the surface between two cameras 0.3 m apart (15.33 by projection; the mesh reference 15.25). A 40 mm wall under a
+45 degree sun shades 38 mm of the groove's floor. In a slow drift the picture changes per frame as much as the real mesh's
+(8.92 and 8.99; normal mapping 11.3); inside the grazing fade, 3 degrees up, the error rises to 8.6 (39.1 for normal mapping).
+
 ## Room damage
 
 Broken rooms for any shader with its own coordinates: plain functions in `addons/aaa_render/shaders/`, no uniforms, no

@@ -1,0 +1,20 @@
+[gd_resource type="ShaderMaterial" load_steps=6 format=3]
+
+[ext_resource type="Shader" path="res://materials/shaders/surface_displaced.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_rocks_01/brown_mud_rocks_01_diff_2k.jpg" id="2"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_rocks_01/brown_mud_rocks_01_nor_gl_2k.jpg" id="3"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_rocks_01/brown_mud_rocks_01_arm_2k.jpg" id="4"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_rocks_01/brown_mud_rocks_01_disp_2k.jpg" id="5"]
+
+[resource]
+resource_name = "gravel_ground"
+shader = ExtResource("1")
+shader_parameter/albedo_map = ExtResource("2")
+shader_parameter/normal_map = ExtResource("3")
+shader_parameter/arm_map = ExtResource("4")
+shader_parameter/height_map = ExtResource("5")
+shader_parameter/scan_size_m = 1.3
+shader_parameter/height_low = 0.14
+shader_parameter/height_high = 0.74
+shader_parameter/pom_depth_m = 0.033
+shader_parameter/pom_feature_m = 0.003

@@ -1,0 +1,97 @@
+[gd_scene format=3]
+
+[ext_resource type="Material" path="res://materials/cobble_street.tres" id="1_ll2jw"]
+[ext_resource type="Material" path="res://materials/gravel_ground.tres" id="2_2pwp0"]
+[ext_resource type="Material" path="res://materials/brick_wall.tres" id="3_yux3v"]
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_co6qr"]
+size = Vector2(8, 8)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_na350"]
+size = Vector2(6, 8)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_bv5q6"]
+size = Vector2(14, 4)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_aj0xb"]
+albedo_color = Color(0.45, 0.43, 0.4, 1)
+roughness = 0.9
+
+[sub_resource type="SphereMesh" id="SphereMesh_wo1hs"]
+radius = 0.11
+height = 0.22
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7fiup"]
+albedo_color = Color(0.45, 0.43, 0.4, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="BoxMesh_iso01"]
+size = Vector3(0.15, 0.3, 8)
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_fj7sa"]
+
+[sub_resource type="Sky" id="Sky_o71b1"]
+sky_material = SubResource("ProceduralSkyMaterial_fj7sa")
+
+[sub_resource type="Environment" id="Environment_hdoy7"]
+background_mode = 2
+sky = SubResource("Sky_o71b1")
+ambient_light_source = 3
+ambient_light_energy = 0.8
+tonemap_mode = 4
+ssao_enabled = true
+ssao_radius = 0.1
+
+[node name="Displacement" type="Node3D" unique_id=2070238353]
+
+[node name="Street" type="MeshInstance3D" parent="." unique_id=1114417552]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, 2)
+material_override = ExtResource("1_ll2jw")
+mesh = SubResource("PlaneMesh_co6qr")
+
+[node name="Gravel" type="MeshInstance3D" parent="." unique_id=1442112600]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 2)
+material_override = ExtResource("2_2pwp0")
+mesh = SubResource("PlaneMesh_na350")
+
+[node name="Wall" type="MeshInstance3D" parent="." unique_id=808199360]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, -1, 0, 1, -4.371139e-08, 1, 1.96, -2)
+material_override = ExtResource("3_yux3v")
+mesh = SubResource("PlaneMesh_bv5q6")
+
+[node name="Ball" type="MeshInstance3D" parent="." unique_id=161045158]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 0.1, 0.7)
+material_override = SubResource("StandardMaterial3D_aj0xb")
+mesh = SubResource("SphereMesh_wo1hs")
+
+[node name="Kerb" type="MeshInstance3D" parent="." unique_id=445276609]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, -0.05, 2)
+material_override = SubResource("StandardMaterial3D_7fiup")
+mesh = SubResource("BoxMesh_iso01")
+
+[node name="World" type="WorldEnvironment" parent="." unique_id=724151274]
+environment = SubResource("Environment_hdoy7")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=2140501305]
+transform = Transform3D(0.7399401, 0.33389026, -0.58395714, 0, 0.8681147, 0.4963636, 0.67267275, -0.36727935, 0.6423529, -1, 0.85, 1.1)
+light_color = Color(1, 0.93, 0.82, 1)
+light_energy = 2.2
+shadow_enabled = true
+directional_shadow_max_distance = 20.0
+
+[node name="view_1_street" type="Camera3D" parent="." unique_id=1685196487 groups=["aaa_view"]]
+transform = Transform3D(0.87621593, -0.14129747, 0.4607393, 0, 0.9560518, 0.29319772, -0.48191875, -0.2569045, 0.8377078, 1.6, 1.6, 3.2)
+current = true
+fov = 50.0
+
+[node name="view_2_cobbles" type="Camera3D" parent="." unique_id=1631283474 groups=["aaa_view"]]
+transform = Transform3D(0.8778956, -0.23354247, 0.41803977, 0, 0.87300396, 0.48771316, -0.4788521, -0.42816123, 0.76640636, 0.6, 0.7, 1.7)
+fov = 40.0
+
+[node name="view_3_brick" type="Camera3D" parent="." unique_id=1957130026 groups=["aaa_view"]]
+transform = Transform3D(0.8221922, 0.07143085, -0.56471026, 0, 0.99209476, 0.1254912, 0.56921, -0.10317788, 0.81569254, -1.5, 1.1, -0.7)
+fov = 40.0
+
+[node name="view_4_gravel" type="Camera3D" parent="." unique_id=1827089707 groups=["aaa_view"]]
+transform = Transform3D(0.8741573, 0.24452554, -0.41959062, 0, 0.86399, 0.5035089, 0.4856429, -0.440146, 0.7552632, 2.6, 0.6, 1.5)
+fov = 40.0
