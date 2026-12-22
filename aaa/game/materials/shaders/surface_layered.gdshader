@@ -101,7 +101,7 @@ void fragment() {
 	vec3 paint_arm = scan_texture(coat_arm, above.uv).rgb;
 	vec3 paint_n = laid_normal(coat_normal, above.uv, above, wn, coat_normal_strength, false);
 	// Round a broken patch the coat is stained by what is below, and lifts: a dark line under its rim.
-	float near = smoothstep(limit - 0.10, limit, field);
+	float near = smoothstep(limit - 0.05, limit, field);
 	paint = mix(paint, paint * halo_color * 2.4, near * halo);
 	float rim = smoothstep(limit + 0.022, limit, field) * smoothstep(limit - 0.004, limit, field);
 	albedo *= 1.0 - 0.45 * rim * step(0.01, coat_amount);
@@ -113,7 +113,10 @@ void fragment() {
 	n = normalize(mix(n, paint_n, coat));
 
 	// --- years of dirt ---
-	float dust = smoothstep(0.42, 0.72, fbm3(world_pos * vec3(1.1, 0.5, 1.1) + 3.0, 4) + 0.2 * wear.crevice);
+	// On walls it runs down in streaks. The photo's own light and dark breaks its edge, so it never reads as a cloud.
+	vec3 fall = mix(vec3(1.1), vec3(3.2, 0.35, 3.2), wall);
+	float grain = dot(variation - 1.0, vec3(0.333));
+	float dust = smoothstep(0.5, 0.66, fbm3(world_pos * fall + 3.0, 5) + 0.2 * wear.crevice - 0.35 * grain);
 	albedo = mix(albedo, albedo * mix(vec3(1.0), dirt_color * 3.0, 0.8), dirt * dust);
 	float settled = smoothstep(0.6, 0.95, wn.y) * (0.5 + 0.5 * value_noise3(world_pos * 9.0));
 	albedo = mix(albedo, vec3(0.20, 0.17, 0.13), settled * dirt);
