@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://w8arm5qsnl6u"
+path="res://.godot/imported/multiple.glsl-ee708796dcc0c8a0f666485051e20565.res"
+
+[deps]
+
+source_file="res://addons/aaa_sky/shaders/multiple.glsl"
+dest_files=["res://.godot/imported/multiple.glsl-ee708796dcc0c8a0f666485051e20565.res"]
+
+[params]
+

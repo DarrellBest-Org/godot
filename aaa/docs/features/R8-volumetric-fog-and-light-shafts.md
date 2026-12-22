@@ -17,7 +17,7 @@ Froxel volumetric fog with temporal reprojection (Frostbite, Red Dead Redemption
 5. Local fog volumes with 3D noise and wind. Target: PASS-MS 0.3 ms or less per volume.
 6. Fog lit by GI (R3) and probes. Target: STOPS 0.5 or less vs Cycles in fog.
 7. Screen-space shafts for the sun disc (ours). Target: kept as the LOW path.
-8. Height fog and atmosphere tie-in (R9).
+8. Height fog and atmosphere tie-in (R9). Distance haze from the sky's own air: `AaaSkyHaze` (`aaa_sky`).
 
 ## Acceptance criteria and budgets
 
