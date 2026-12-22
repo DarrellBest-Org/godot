@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import bones
 import folds
 import numpy as np
 from ageing import years
@@ -50,7 +51,7 @@ def scatter_profile(who: Person) -> int:
 
 def eye_white(who: Person) -> list[float]:
     """Tint (sRGB) of the white of the eye: never white, yellower with age, and browner in dark-skinned people."""
-    tint = np.array([0.83, 0.80, 0.77]) - who.melanin * np.array([0.06, 0.08, 0.11])
+    tint = np.array([0.76, 0.725, 0.69]) - who.melanin * np.array([0.06, 0.08, 0.11])
     return (tint - years(who) * np.array([0.02, 0.04, 0.08])).round(3).tolist()
 
 
@@ -119,7 +120,7 @@ def places(p: np.ndarray, regions: Regions, noise: QuickNoise) -> Places:
     rims = np.concatenate([polyline(m[[*range(a, a + 6), a]], 24) for a in (36, 42)])
     up = p[..., 1] - m[[19, 24], 1].mean()
     return Places(
-        lips=regions.lips(near_lips),
+        lips=regions.lips(near_lips, soft=0.11),
         lip_inside=near(p, np.concatenate([polyline(m[60:65], 12), polyline(m[[64, 65, 66, 67, 60]], 12)]), 0.55),
         beard=regions.beard(p),
         nose=near(ragged, m[[30]], 2.1),
@@ -230,6 +231,10 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     )
     height -= (0.018 + 0.038 * old) * lines * skin
     height += fold * skin + raised
+    above, deep_there = bones.lid_crease(p, regions.marks)
+    crease = deep_there * np.exp(-(((above + 0.03 * mid) / 0.035) ** 2))
+    height -= 0.35 * crease
+    valleys = np.maximum(valleys, 0.8 * crease)
     across = (p[..., 0] - regions.marks[48:60, 0].mean()) + 0.10 * noise.octaves(p, 3.0, 2)
     cracks = np.abs(np.sin(across * 15.0 + 2.6 * noise(p, 1.4))) ** 7 * np.clip(0.7 + 1.2 * noise(p, 1.9), 0.1, 1.3)
     cracks += 0.5 * np.abs(np.sin(across * 37.0 + 3.0 * noise(p, 2.3))) ** 4

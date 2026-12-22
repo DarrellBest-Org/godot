@@ -437,7 +437,7 @@ def main(argv: list[str]) -> None:
         tuck(head, garment[0])
     else:
         head = ict_face.load(options.kit, who.seed, who.spread)
-        bones.set_brow(head, who)
+        bones.shape(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
         expressions.rest_lids(options.kit, head)
@@ -504,6 +504,7 @@ def main(argv: list[str]) -> None:
     for name, atlas, maps, photo_hair in painted:
         if join is not None:
             maps["albedo"] = join.colour(maps["albedo"], atlas.position, own)
+            maps["surface"], maps["normal"] = join.sheen(maps["surface"], maps["normal"], atlas.position)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo_hair))
         if source is None:
             maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, bare[:, 1].max(), who)

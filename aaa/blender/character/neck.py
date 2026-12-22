@@ -28,6 +28,9 @@ from skin_maps import smooth
 
 REACH = (6.5, 7.5)  # cm above the ring over which the neck takes the body's shape, in front and behind
 COLOUR_REACH = 5.0  # and its colour
+SHEEN_REACH = 4.0  # and its sheen: clothed bodies are painted without pores or oil
+MOTTLE = (2.5, 0.8)  # this far (cm) over the ring the skin's own mottling fades, by this share
+MATTE = (0.86, 0.0, 1.0)  # roughness, oil and cavity there
 TONE = 0.35  # share of the way to that colour the whole head goes: a face and its neck are one skin
 STILL_REACH = 3.0  # and over which expressions fade: the body below does not move with them
 UNDER = 0.8  # how far the neck goes on inside the body
@@ -178,8 +181,18 @@ class Neck:
             whole = np.log(goal.radius.mean() / mine.radius.mean())
             local = np.log(goal(angle) / mine(angle))
             gain = np.exp((whole + (local - whole) * smooth(COLOUR_REACH, 0.3, height)) * share)
-            out[..., i] = np.clip(np.round(albedo[..., i] * gain ** (1.0 / 2.2)), 0, 255)
+            value = albedo[..., i] * gain ** (1.0 / 2.2)
+            plain = 255.0 * goal(angle) ** (1.0 / 2.2)
+            value += MOTTLE[1] * smooth(MOTTLE[0], 0.0, height) * (plain - value)
+            out[..., i] = np.clip(np.round(value), 0, 255)
         return out
+
+    def sheen(self, surface: np.ndarray, normal: np.ndarray, position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The surface and normal maps (8 bits) with the neck running into skin as plain as the body's."""
+        share = smooth(SHEEN_REACH, 0.2, self.place(position)[0])[..., None]
+        plain = ((surface, np.array(MATTE) * 255.0), (normal, np.array([127.5, 127.5, 255.0])))
+        surface, normal = (np.round(own + share * (goal - own)).astype(np.uint8) for own, goal in plain)
+        return surface, normal
 
     def colour_at_ring(self, atlases: list[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> list[_Outline]:
         """The head's own linear colour just over the ring, by angle, from each atlas's albedo, positions and mask."""

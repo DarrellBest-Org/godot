@@ -19,7 +19,7 @@ uniform sampler2D sclera_texture : source_color, filter_linear_mipmap_anisotropi
 uniform vec4 sclera_tint : source_color = vec4(1.0);
 uniform float wetness_roughness : hint_range(0.0, 0.5) = 0.045;
 /** Shade the lids throw on the ball, which shadow maps are too coarse for. x: strength, y: height of the open eye's middle, z: half its height, in eye radii. */
-uniform vec3 lid_shade = vec3(0.75, 0.0, 0.33);
+uniform vec3 lid_shade = vec3(0.88, 0.0, 0.33);
 
 const float IRIS_DEPTH = 0.576;  // from the cornea's tip back to the iris, in iris radii
 const float IOR = 1.376;
@@ -73,7 +73,7 @@ void fragment() {
 	iris_normal = to_view * normalize(vec3(-0.45 * hit, 1.0));
 	ROUGHNESS = wetness_roughness;
 	SPECULAR = 0.42;  // water on the eye, F0 of 0.028
-	AO = mix(1.0, shade, 0.6);
+	AO = 0.85 * mix(1.0, shade, 0.8);
 	AO_LIGHT_AFFECT = 0.0;
 	float code = 4.0 + WHITE_PROFILE + clamp(dot(ALBEDO, LUMINANCE), 0.02, 0.98);
 	SSS_STRENGTH = cover < 0.5 ? -code : 0.0;

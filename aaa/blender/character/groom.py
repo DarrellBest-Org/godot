@@ -15,6 +15,7 @@ from pathlib import Path
 import hairdo
 import ict_face
 import numpy as np
+import person_skin
 import skin_maps
 from person import Person
 from PIL import Image
@@ -22,6 +23,7 @@ from scipy.interpolate import LinearNDInterpolator
 from skin_maps import Atlas, Noise, Regions, near, smooth
 
 POINTS = 6
+STUBBLE_SKIN = 0.45  # share of the skin's colour in a cut hair: drawn a pixel wide, a black one is a dot of ink
 _GREY = np.array([0.50, 0.47, 0.43])
 
 
@@ -191,11 +193,15 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
 
     if who.beard > 0.0:
         rng = streams["beard"]
-        root, normal = roots(125.0, lambda p: hairdo.beard_growth(p, skull, regions, who), rng)
+        root, normal = roots(
+            260.0 if who.beard_shape == "stubble" else 140.0, lambda p: hairdo.beard_growth(p, skull, regions, who), rng
+        )
         points = hairdo.comb_beard(root, normal, skull, surface, who, rng)
         chin = near(root, m[[8]], 4.5)
         # Beards are a little redder than the hair and turn grey first, the chin before the rest.
         colour = _pigment(len(root), base * [1.35, 1.1, 1.0], _share(who.grey, 0.25 + 0.5 * chin), rng)
+        if who.beard_shape == "stubble":
+            colour += STUBBLE_SKIN * (0.6 * np.exp(person_skin.tone(np.array(who.melanin))) - colour)
         out["beard"] = Strands(points, normal, colour)
 
     if who.brows > 0.0:
@@ -228,7 +234,12 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
 def widths(who: Person) -> dict[str, float]:
     """Root thickness of each groom's strands in metres, where it is not the usual one."""
     # Fewer strands than on a real head, a little thicker each.
-    return {"scalp": 0.00014 if who.hair_style == "coily" else 0.00012, "beard": 0.00011, "brows": 0.00008}
+    stubble = who.beard_shape == "stubble"
+    return {
+        "scalp": 0.00014 if who.hair_style == "coily" else 0.00012,
+        "beard": 0.00013 if stubble else 0.00011,
+        "brows": 0.00008,
+    }
 
 
 def scatter(who: Person) -> dict[str, float]:
@@ -244,13 +255,13 @@ def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: fl
     p = atlas.position[::step, ::step].astype(np.float64)
     cover = np.zeros(p.shape[:2]).ravel()
     if who.hair_style != "bald":
-        cover = 0.75 * hairdo.growth(p.reshape(-1, 3), skull, who)
+        cover = (0.75 if who.hair_style == "buzz" else 0.92) * hairdo.growth(p.reshape(-1, 3), skull, who)
         if who.hair_style == "long":  # it hangs over its own thin edge
-            cover = 0.95 * np.sqrt(cover / 0.75)
+            cover = 0.95 * np.sqrt(cover / 0.92)
     if who.beard > 0.0:
         beard = hairdo.beard_growth(p.reshape(-1, 3), skull, Regions(landmarks), who, lips=(0.45, 0.10))
         # A beard hides the skin the more the longer it is.
-        cover = np.maximum(cover, float(np.interp(who.beard_length, [0.1, 0.5], [0.55, 0.95])) * beard)
+        cover = np.maximum(cover, float(np.interp(who.beard_length, [0.1, 0.5], [0.72, 0.95])) * beard)
     if who.brows > 0.0:
         brows = _brow_growth(p.reshape(-1, 3), Regions(landmarks).brows(), who)
         cover = np.maximum(cover, 0.55 * brows)

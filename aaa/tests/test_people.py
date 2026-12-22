@@ -114,7 +114,7 @@ def test_freckles_speckle_the_nose(atlas: Atlas, regions: Regions) -> None:
 def test_eyes_and_scatter_follow_the_skin() -> None:
     pale, dark, old = (person_skin.eye_white(replace(WHO, **s)) for s in ({}, {"melanin": 0.95}, {"age": 80}))
     for white in (pale, dark, old):
-        assert 0.95 > white[0] >= white[1] >= white[2] > 0.6
+        assert 0.95 > white[0] >= white[1] >= white[2] > 0.55
     assert dark[2] < pale[2] and old[2] < pale[2]
     assert [person_skin.scatter_profile(replace(WHO, melanin=m)) for m in (0.1, 0.9)] == [0, 1]
 
@@ -172,6 +172,44 @@ def test_a_heavy_brow_stands_out_over_eyes_that_stay(monkeypatch: pytest.MonkeyP
     assert heavy[17:27, 2].max() > 0.2 and heavy[17:27, 1].min() < -0.2, "out and down over the eyes"
     assert np.abs(heavy[36:48]).max() < 1e-6, "the lids stay on the eyes"
     assert np.abs(heavy[:17]).max() == 0.0 and np.abs(heavy[48:]).max() == 0.0, "so does the rest of the face"
+
+
+def test_lips_thin_and_fill_about_their_seam() -> None:
+    marks = _marks()
+    heights = [np.ptp((marks + bones.lips(marks, marks, full))[48:60, 1]) for full in (0.1, 0.5, 0.9)]
+    assert heights[1] == pytest.approx(np.ptp(marks[48:60, 1])), "0.5 is the kit's own mouth"
+    assert heights[0] < 0.8 * heights[1] and heights[2] > 1.2 * heights[1]
+    assert np.abs(bones.lips(marks, marks, 0.1)[:48]).max() < 1e-6, "nothing but the mouth moves"
+
+
+def test_lean_cheeks_are_hollow_on_both_sides() -> None:
+    marks = _marks()
+    hollows = 0.55 * marks[[48, 54]] + 0.45 * marks[[1, 15]] + [0.0, 0.3, 0.0]
+    assert np.abs(bones.lean(hollows, marks, 0.0)).max() == 0.0
+    move = bones.lean(hollows, marks, 1.0)
+    assert move[0, 0] > 0.2 and move[1, 0] < -0.2 and move[:, 2].max() < -0.1, "in and back"
+
+
+def test_no_face_is_its_own_mirror_image() -> None:
+    marks = _marks()
+    points = np.array([[x, y, 6.0] for x in (2.0, 3.5, 5.0) for y in (-4.0, 0.0, 5.0)])
+    left, right = (bones.uneven(points * [side, 1.0, 1.0], marks, 3) for side in (-1.0, 1.0))
+    apart = np.abs(right - left * [-1.0, 1.0, 1.0])
+    assert apart.max() > 0.03 and np.abs(right).max() < 0.4, "enough to see, too little to disfigure"
+    assert np.array_equal(right, bones.uneven(points, marks, 3)), "the same person every time"
+    assert np.abs(bones.uneven(np.array([[0.0, marks[8, 1] - 3.0, 4.0]]), marks, 3)).max() == 0.0, "not on the neck"
+
+
+def test_the_upper_lid_folds_above_its_rim() -> None:
+    marks = _marks()
+    for rim in (marks[36:40], marks[42:46]):
+        middle = rim[1:3].mean(0)
+        column = middle + np.linspace(-0.3, 1.5, 181)[:, None] * [0.0, 1.0, 0.0]
+        above, depth = bones.lid_crease(column, marks)
+        crease = column[np.abs(above).argmin(), 1] - middle[1]
+        assert depth.min() > 0.9 and 0.2 < crease < 0.6, "a few millimetres over the lashes"
+        assert column[bones.fold_lids(column, marks)[:, 2].argmin(), 1] == pytest.approx(middle[1] + crease, abs=0.1)
+    assert np.abs(bones.fold_lids(marks[[8, 30, 51]], marks)).max() < 1e-6, "chin, nose and mouth stay"
 
 
 def test_raised_brows_draw_no_crows_feet(regions: Regions) -> None:
