@@ -307,6 +307,24 @@ height, plus a convex hull (the fragment's own mesh) per large fragment lying lo
 pieces have none; thin litter stays walk-through. The body's footstep surface is `surface` (default `rubble`), and it
 is left out of the Blender reference export. The state adds `collision_triangles` and `collision_hulls`.
 
+## Soil drifts (`addons/aaa_drift`)
+
+`drift_bank.gd` on a Node3D banks soil, silt and dust up over a rectangle of floor (`size`, centred on the node) when the
+scene loads: highest along the `walls` (pairs of X, Z points; `wall_weights` for curbs) and more in corners
+(`corner_boost`), round heaps (`mounds`: X, Z, radius, height), skipping `holes`. `reach_min` to `reach_max`, `gaps`,
+`patches` and `raggedness` shape the outline; `peak_height` is the soil's height at a wall (noise and corners take it up
+to about 1.8 times that). The mesh is drawn twice: solid soil (`drift_soil.gdshader`) cut into grit at the rim, and a
+see-through silt film past it (`drift_film.gdshader`). Clods and chips lie half sunk in it (`clods_per_m2`, `chips_per_m2`,
+`chip_colors`), drawn up to `debris_range`. `material` is a ShaderMaterial of `drift_soil.gdshader` with two scans
+(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings. The pool uses Poly Haven `brown_mud_rocks_01` and
+`brown_mud_dry`.
+
+Visual only: no collision and no shadow casting; light comes from the bake's probes. Same `seed`, same soil. To lay debris
+on it: `height_at(x, z)` and `cover_at(x, z)` in the node's space (cover: 0 at the rim, 1 deep in the bank, below 0
+outside), `height_at_global(position)` in the world. They work before the node is ready. State: `drift.<node name>`
+(triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
+`godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
+
 ## Wear volumes
 
 `aaa wear res://slices/pool/pool.tscn` (MCP `bake_wear`) bakes where wear goes from the scene's own shape, so
