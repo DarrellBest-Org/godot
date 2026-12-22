@@ -4,9 +4,9 @@
 // already behind the haze in front of them) and how much sky shows through. The dome is an octahedral map of the
 // upper half of the world, centred on the eye; a frame draws a few tiles, so the cost is spread out.
 
-// air.glslinc f33756aa9b06
+// air.glslinc 93e063be2dd7
 #include "air.glslinc"
-// cloud_shape.glslinc 4e127f7f4aa7
+// cloud_shape.glslinc c88382c9515b
 #include "cloud_shape.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -127,7 +127,7 @@ void main() {
 				// Light scattered once, then the diffuse glow it builds up inside: brightest a little way in,
 				// falling off slowly with depth (two-stream diffusion with cloud droplets' forward scattering).
 				float glow = 2.5 * (1.0 - 0.6 * exp(-0.5 * shade)) / (1.0 + 0.2 * shade) / (4.0 * PI);
-				vec4 source = sun_here * (single * exp(-shade) + 0.8 * lobe(nu, 0.55) * exp(-0.3 * shade) + glow);
+				vec4 source = sun_here * (single * exp(-shade) + 0.8 * lobe(nu, 0.55) * exp(-0.3 * shade) + glow * exp(-WATER * shade));
 				float up = clamp((here - p.clouds.x) / p.clouds.y, 0.0, 1.0);
 				float over = max(top - up, 0.0) * p.clouds.y * p.clouds.w * 0.5;
 				source += sky * 0.7 / (1.0 + 0.2 * over) + ground * (1.0 - up) * (1.0 - up) * 0.5;

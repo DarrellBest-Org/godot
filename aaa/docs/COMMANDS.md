@@ -610,6 +610,29 @@ moon's (give `moon_light` a light of its own to keep them apart; with `sun_from 
 
 ![Sunset to night, the moon by phase, the Milky Way and a city's glow](images/sky-night.jpg)
 
+### Weather
+
+```gdscript
+sky.change_weather(AaaWeather.of(AaaWeather.Kind.STORM))        # eases there, two thirds of the way every 20 s
+sky.change_weather(AaaWeather.of(AaaWeather.Kind.FOG), 0.0)     # there now
+```
+
+The game decides which weather it is and when; the sky only gets there without a jump, from wherever it is, also halfway
+through another change. `CLEAR`, `FAIR`, `BROKEN`, `OVERCAST`, `FOG`, `WIND`, `RAIN` and `STORM` are ready made. An `AaaWeather` is a
+Resource, so a game can change a copy or save its own.
+
+| Want | Use |
+|---|---|
+| Rain, puddles, trees and sound in step with the clouds | read `weather()` each frame: `rain`, `wetness`, `gusts` and `lightning` (flashes a minute) ease along with the rest. AaaSky draws none of these |
+| Between two kinds | `a.toward(b, 0.3)` |
+| Its own easing | `change_weather(mixed, 0.0)` redraws everything, so rather set the sky's properties each frame |
+
+While a weather eases it owns the cloud, air and wind properties; the sun, the night and the rest stay the game's.
+
+![Overcast, fog, rain and storm beside four photos, each pair shown equally bright](images/sky-weather-photos.jpg)
+
+![Clear to storm in 100 seconds, `change_weather`'s own pace](images/sky-weather-change.jpg)
+
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
 energy; through clear noon air about 0.8 is left. Sky, ambient light and haze follow from the same number, so do
 not add a flat ambient colour or Environment's own distance fog on top; set the picture's brightness with exposure.
@@ -621,7 +644,7 @@ sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, whi
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
 narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
-dome fades into the new one while both are moved by the wind and the camera, so nothing jumps. The haze is a 32 x 32 x 32
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 32 x 32 x 32
 grid through the frustum, applied by depth after the transparent pass. A sheet of cirrus sits above the clouds.
 
 Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
@@ -635,6 +658,8 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | star map against the stars in four night photos (Poly Haven) | found in all four, 14 to 22 standard deviations above chance, 0 to 12 minutes from the camera's clock |
 | sky over a city against Bortle's scale, straight up, 30 km visibility | within 10 % at levels 3, 5, 7 and 9 (the test's limit) |
 | dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
+| overcast, fog, rain and storm against overcast, misty and cloudy photos, red/green and blue/green of the sky | 1.02 to 1.05 and 1.01 to 1.08 (photos: 0.90 to 1.00 and 1.01 to 1.14) |
+| clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
 | `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
 | ground lit where `sun_share()` is above 0.9 and dark where it is below 0.1, seen from above under two suns | over 95 % of places (the test's limit; needs the fork's engine) |
 | brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
@@ -651,7 +676,7 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no planets, no lunar eclipses, stars do not twinkle, and city light comes evenly from all round, not from a skyline; the camera must stay below the
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no altocumulus sheets, anvils or rain shafts, and a storm has less contrast than the photo); cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no planets, no lunar eclipses, stars do not twinkle, and city light comes evenly from all round, not from a skyline; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
 
