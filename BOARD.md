@@ -53,6 +53,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G8 | Floor litter kit: paper, newspaper, cardboard and rubbish bags as an add-on any game can scatter (streets, rooms, the pool) | Claude (Angel's thread) | in progress | `claude/litter-kit` | | 2026-12-22 12:46 | no lights, no plants; pool placement comes with it |
 | G8 | Loose cable and wire hanging out of heaps and lying on floors | Claude (Angel's thread) | in progress | `claude/loose-wire` | | 2026-12-22 12:46 | |
 | G8 | Cheaper heaps: distant versions of planks, slabs and steel, and fewer multimeshes per pile | Claude (Angel's thread) | in progress | `claude/cheaper-heaps` | | 2026-12-22 12:46 | |
+| G21 | Saves, step 1: versioned save files, migrations and world-state diffs (new add-on `aaa_save`) | Gemini Neon swarm (Angel's thread) | in progress | `swarm/save-state` | | 2026-12-22 13:00 | new files only |
 
 ## Free to claim (highest impact first)
 
