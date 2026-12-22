@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://2th8vn824k80"
+path="res://.godot/imported/haze_shafts.glsl-f77802eb9be5df2ec9a41a6ab8b6e23b.res"
+
+[deps]
+
+source_file="res://addons/aaa_sky/shaders/haze_shafts.glsl"
+dest_files=["res://.godot/imported/haze_shafts.glsl-f77802eb9be5df2ec9a41a6ab8b6e23b.res"]
+
+[params]
+

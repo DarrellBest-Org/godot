@@ -735,7 +735,7 @@ add_child(sky)
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
-| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the haze reads the cloud shadow map, for the sun and the moon. Strongest looking toward the lamp, 8 to 30 degrees up, with `visibility_km` 15 to 30 and `haze_height_km` 1.5 or more. They reach as far as the map (`shadow_side_km`, fading out over its outer third) |
+| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the clouds' shadows show in the air, for the sun and the moon. Many small clouds give a fan of fine rays, a few big ones broad beams: try `cloud_base_km` 2.8, `cloud_thickness_km` 0.5, `cloud_size_km` 1, `cloud_detail_km` 0.4, `weather_size_km` 9 with the sun 5 to 10 degrees up, `visibility_km` 30 and `haze_height_km` 2.2. `shaft_strength` is their contrast (2; 1 is what perfectly even haze gives, 0 none) |
 | Glass, water or smoke with the haze of its own distance | `#include "res://addons/aaa_sky/haze_material.gdshaderinc"`, `FOG = aaa_haze(VERTEX, SCREEN_UV, INV_PROJECTION_MATRIX);` in `fragment()`, and once `sky.haze.feed(material)` (again after turning the haze on or off). Without it a transparent surface gets the haze of what is behind it: fine up to some hundred metres, wrong for far smoke |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
 
@@ -854,7 +854,7 @@ sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, whi
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
 narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
-dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the shadow map leaves it, at four fixed places a cell, so nothing flickers. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the clouds' shadow map for the air leaves it, at four fixed places a cell, so nothing flickers; that map is 64 km long toward the lamp and 24 km across, and knows both cloud layers. The sky takes them from a finer layer of its own, 384 x 216 rays of 96 steps. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
 
 Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
 
@@ -871,6 +871,7 @@ Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 
 | clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
 | POP over a day of 60 minutes, limit 0.02 | 0.0006 (28 October 2026) and 0.0005 (22 October), largest step 0.08 levels |
 | hills all in haze against the sky behind them | 0.023 stops without clouds, 0.032 under broken ones |
+| rays round a sun 5 degrees up, small clouds, 10 to 20 degrees from it | 15 of them, 0.43 stops between brightest and darkest direction |
 | shafts while the camera turns 0.7 to 2.1 degrees | 99 % of the smooth sky changes less than 0.03 stops |
 | half transparent pane 3 km off against half a solid one | 0.0004 stops with `aaa_haze`, 0.19 without |
 | planets against PyEphem, 200 places and dates from 1950 to 2080 | worst 0.08 degrees |
@@ -904,7 +905,7 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
 Not done: GPU cost is unmeasured, and only Forward+ was run; cloud shadows are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the
-ground gets their average; beams in haze are fewer and softer than in photos; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
+ground gets their average; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
 drops on the lens, and splashes fall on anything level, also on water; the clouds' pattern in a flash is noise, not their own shape, and bolts strike level
 ground at `origin_height_m`; a city's distance is fixed; the moon's glare shows beside a hill that hides the moon; no eclipses of the sun; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is

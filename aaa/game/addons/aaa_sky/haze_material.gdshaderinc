@@ -20,8 +20,8 @@ uniform sampler2D aaa_haze_depth : hint_depth_texture, filter_nearest, repeat_di
 
 vec3 aaa_haze_cell(vec2 screen_uv, float away, float range) {
 	vec3 grid = vec3(textureSize(aaa_haze_added, 0));
-	// As in haze_apply.glsl: the last slice is the sky's.
-	return (vec3(screen_uv, sqrt(clamp(away / range, 0.0, 1.0))) * (grid - vec3(1.0, 1.0, 2.0)) + 0.5) / grid;
+	// As in haze_apply.glsl.
+	return (vec3(screen_uv, sqrt(clamp(away / range, 0.0, 1.0))) * (grid - 1.0) + 0.5) / grid;
 }
 
 vec4 aaa_haze(vec3 vertex, vec2 screen_uv, mat4 inv_projection) {

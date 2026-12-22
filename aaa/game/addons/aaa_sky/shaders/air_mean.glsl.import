@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dcokghx858hhj"
+path="res://.godot/imported/air_mean.glsl-c48c57d3092c6b0d0cf0641823e27904.res"
+
+[deps]
+
+source_file="res://addons/aaa_sky/shaders/air_mean.glsl"
+dest_files=["res://.godot/imported/air_mean.glsl-c48c57d3092c6b0d0cf0641823e27904.res"]
+
+[params]
+
