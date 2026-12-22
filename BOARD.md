@@ -35,6 +35,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R10, R11 | Geometry-driven wear: `aaa wear` bakes a wear volume from the scene (crevice occlusion, drip streaks below ledges and openings, rust run-off under metal) that every surface shader reads for grime, streaks and missing tiles; pool before/after | Claude (Angel's thread) | claimed | `claude/wear-volume` | | 2026-12-22 02:55 | stained glass and contrast pass are other rows |
 | G8, R10 | Film-grade rubble: fractured brick, concrete, plaster and tile-shard fragments with scanned faces and broken cores, a dust and soil bed, contact darkening | Claude (Angel's thread) | claimed | `claude/rubble-kit` | | 2026-12-22 02:55 | after the wear volume |
 | R7, R6, R3 | Lumen-class RT lighting, step 1 of 6: scene BVH in the engine (BLAS per mesh surface, TLAS per frame, ray-query capability, RT debug view). Next: RT reflections with hit lighting, RT sun shadows, screen-probe GI over the ProbeGIVolume radiance cache, ProbeGI traced on the TLAS, denoiser | Claude (Angel's thread) | claimed | `feature/project-thread-da1fd0` | | 2026-12-22 03:05 | engine C++, base `aaa/4.7`; GPU evidence needs Thor's driver fixed (reboot) |
+| G3 | Virtual geometry (Nanite-class): cluster DAG builder at import, `VirtualMesh` + `VirtualMeshInstance3D`, per-frame DAG cut by screen error, then GPU culling/compaction, compute raster for micro-triangles, cluster streaming. Engine C++ on `aaa/4.7`, one PR per step | Claude (Angel's thread) | claimed | `feature/project-thread-izm380` | | 2026-12-22 03:00 | step 1 of 4: builder + CPU cut + engine index-range API |
 
 
 ## Free to claim (highest impact first)
@@ -45,7 +46,6 @@ From the catalog's build order. Claim one by adding a row above.
 - R3, R4: dynamic GI and probe volumes
 - T8: first engine patches (script-bound lightmap bake, froxel fog resolution)
 - G5: texture streaming
-- G3: virtual geometry (G2 HLOD first)
 - R7: hardware ray-traced reflections
 - G6: large-world streaming layer
 - R14, R13: terrain and water
