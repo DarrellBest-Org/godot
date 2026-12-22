@@ -35,8 +35,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** None.
 - **Ours:** Five seeded kits. `arch_core.py` holds what an architectural kit needs: swept mouldings, lathed and worn
-  solids, plaster coats with holes and rims, colliders.
-- **Gap to 100:** Light proxies for bakes, LOD and UV checks, rigged parts, a preview sheet command.
+  solids, plaster coats with holes and rims, colliders. The import keeps the slots in `aaa/assets/probe_lit_slots`
+  (carved stone, ironwork) out of the lightmap: 104k baked triangles in the pool, not 643k.
+- **Gap to 100:** LOD and UV checks, rigged parts, a preview sheet command.
 
 ## How it gets built
 
@@ -45,4 +46,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Low-detail bake proxies: the hall has 80 times the pool kit's triangles and a LOW bake slows with them
+1. Keep mesh LODs when the import splits a piece: `kit_post_import.gd` rebuilds the parts (glass, fine detail) from
+   their full-detail arrays, so the split pieces have none
+2. UV and overlap checks for each piece, a preview sheet command

@@ -61,7 +61,7 @@ const FITTINGS := [
 ## Photographed CC0 models (Poly Haven, aaa_assets.json): [model, position, yaw, tilt].
 const SCANS := [
 	["metal_office_desk", Vector3(-9.7, 0, -5.45), 178.0],
-	["worn_metal_rack", Vector3(10.1, 0, -5.64), 0.0],
+	["worn_metal_rack", Vector3(8.75, 0, -5.64), 0.0],
 	["wheelchair_01", Vector3(-8.0, 0, 4.7), 205.0],
 	["korean_fire_extinguisher_01", Vector3(4.45, 0, -5.72), 20.0],
 	["life_jacket", Vector3(-5.2, 0.1, 4.4), 70.0, Vector2(-90, 0)],

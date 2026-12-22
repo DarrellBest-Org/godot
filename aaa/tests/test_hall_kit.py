@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from aaa_platform import process
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
 
@@ -54,3 +55,17 @@ def test_the_pool_uses_the_hall_scene_and_the_scene_uses_the_kit() -> None:
     hall = (ROOT / "game" / "slices" / "pool" / "pool_hall.tscn").read_text()
     used = set(re.findall(r'path="res://kit/hall/(\w+)\.glb"', hall))
     assert {"hall_window_a", "hall_clerestory_a", "hall_gallery_4_a", "hall_column_a", "hall_roof_arch"} <= used
+
+
+@pytest.mark.godot
+def test_carved_and_metal_detail_stays_out_of_the_light_bake(settings: Settings) -> None:
+    Platform(settings).godot.ensure_imported()
+    probe = Path(__file__).parent / "gdscripts" / "baked_triangles.gd"
+    command = [str(settings.require_godot()), "--headless", "--path", str(settings.project), "--script", str(probe)]
+    run = process.run([*command, "--", "res://kit/hall/hall_window_a.glb"], timeout=120)
+    lines = run.lines_with("SPLIT ")
+    assert lines, run.output[-2000:]
+    split = json.loads(lines[0].partition("SPLIT ")[2])
+    assert set(split["dynamic"]["materials"]) == {"hall_stone", "hall_iron"}
+    assert "hall_plaster" in split["static"]["materials"] and split["disabled"]["materials"] == ["glass"]
+    assert split["static"]["triangles"] < split["dynamic"]["triangles"]
