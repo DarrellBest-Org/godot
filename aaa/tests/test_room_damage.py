@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from aaa_platform import tilewear
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
 
@@ -21,10 +22,19 @@ CAVITY_MM = 89.0
 
 def test_the_functions_bring_no_uniforms_and_can_be_included_twice() -> None:
     """They go into other shaders, which own their parameters and may include them through more than one file."""
-    for name in ("room_damage", "broken_drywall"):
+    for name in ("room_damage", "broken_drywall", "worn_tile"):
         source = (SHADERS / f"{name}.gdshaderinc").read_text(encoding="utf-8")
         assert not re.search(r"^\s*uniform", source, re.MULTILINE)
         assert source.startswith("#ifndef AAA_")
+
+
+def test_the_tile_function_knows_the_layers_the_generator_writes() -> None:
+    source = (SHADERS / "worn_tile.gdshaderinc").read_text(encoding="utf-8")
+    layers = {name.lower(): int(count) for name, count in re.findall(r"const int WORN_(\w+) = (\d+);", source)}
+    assert layers == tilewear.STATES
+    assert float(re.findall(r"WORN_BED_DEPTH = ([\d.]+)", source)[0]) == tilewear.BED_DEPTH_M
+    assert float(re.findall(r"WORN_FACE = ([\d.]+)", source)[0]) == tilewear.FACE
+    assert float(re.findall(r"WORN_SLOPE_RANGE = ([\d.]+)", source)[0]) == tilewear.SLOPE_RANGE
 
 
 @pytest.fixture(scope="module")
@@ -97,3 +107,15 @@ def test_laths_hang_across_the_hole(frames: dict[str, np.ndarray]) -> None:
     sideways = (lath[:, 1:] != lath[:, :-1])[inside[:, 1:] & inside[:, :-1]].mean()
     upwards = (lath[1:] != lath[:-1])[inside[1:] & inside[:-1]].mean()
     assert upwards > 3.0 * sideways
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_tiles_fall_as_the_wear_grows(frames: dict[str, np.ndarray]) -> None:
+    names = ("data_tile_sound", "data_tile_worn", "data_tile_broken")
+    for name in names:
+        assert frames[name][..., 0].min() > 0.99  # it covers the whole wall
+        assert _depth_mm(frames[name]).max() < 10.5
+    sound, worn, broken = (float((_depth_mm(frames[name]) > 4.0).mean()) for name in names)
+    assert sound < 0.001
+    assert 0.002 < worn < 0.12 < broken < 0.5

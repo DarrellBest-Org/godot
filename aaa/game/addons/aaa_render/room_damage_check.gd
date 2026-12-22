@@ -11,17 +11,29 @@ const LOOK := Vector2i(960, 640)
 const DATA := Vector2i(576, 384)
 const WALL := Vector2(3.6, 2.4)
 const SCAN := "res://assets/polyhaven/painted_plaster_wall/painted_plaster_wall_%s_2k.jpg"
+const TILES := "res://materials/tiles/worn"
 const SHADER := """shader_type spatial;
 %s
 #include "res://addons/aaa_render/shaders/broken_drywall.gdshaderinc"
+#include "res://addons/aaa_render/shaders/worn_tile.gdshaderinc"
 uniform sampler2D scan : source_color, filter_linear_mipmap_anisotropic;
+uniform sampler2DArray tile_shape : filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2DArray tile_look : filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D tile_grime : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float wear = 0.8;
 uniform float seed = 1.0;
+// 0 drywall, 1 lath, 10 and up worn_tile_look(kind - 10)
 uniform int kind = 0;
 uniform vec3 data_eye = vec3(0.0, 0.0, 1.0);
+RoomDamage damage(vec2 uv, vec2 dx, vec2 dy, vec3 eye) {
+	if (kind >= 10) {
+		return worn_tile(tile_shape, tile_look, tile_grime, worn_tile_look(kind - 10), uv, dx, dy, kind == 14 ? 0.0 : 1.0,
+				wear, seed, eye);
+	}
+	return broken_drywall(uv, max(length(dx), length(dy)), wear, seed, eye, kind == 1);
+}
 void fragment() {
 	vec2 uv = UV * vec2(3.6, -2.4) + vec2(0.0, 2.4);
-	float pixel = max(length(dFdx(uv)), length(dFdy(uv)));
 	vec3 out_of = normalize(NORMAL);
 	vec3 along = normalize(TANGENT);
 	vec3 up = normalize(BINORMAL);
@@ -29,13 +41,13 @@ void fragment() {
 	%s
 }
 """
-const DRAW_LOOK := """RoomDamage d = broken_drywall(uv, pixel, wear, seed, eye, kind == 1);
+const DRAW_LOOK := """RoomDamage d = damage(uv, dFdx(uv), dFdy(uv), eye);
 	ALBEDO = mix(texture(scan, uv * 0.5).rgb * vec3(0.80, 0.77, 0.66), d.albedo * d.ao, d.coverage);
 	ROUGHNESS = mix(0.8, d.roughness, d.coverage);
 	AO = mix(1.0, d.ao, d.coverage);
 	vec2 bend = d.normal * d.coverage;
 	NORMAL = normalize(along * bend.x + up * bend.y + out_of * sqrt(max(1.0 - dot(bend, bend), 0.05)));"""
-const DRAW_DATA := """RoomDamage d = broken_drywall(uv, pixel, wear, seed, normalize(data_eye), kind == 1);
+const DRAW_DATA := """RoomDamage d = damage(uv, dFdx(uv), dFdy(uv), normalize(data_eye));
 	ALBEDO = vec3(d.coverage, -d.height / 0.12, d.ao);"""
 
 
@@ -58,6 +70,9 @@ func _material(modes: String, body: String) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = shader
 	material.set_shader_parameter(&"scan", load(SCAN % "diff"))
+	material.set_shader_parameter(&"tile_shape", load(TILES + "_shape.png"))
+	material.set_shader_parameter(&"tile_look", load(TILES + "_look.png"))
+	material.set_shader_parameter(&"tile_grime", load(TILES + "_grime.png"))
 	return material
 
 
@@ -109,6 +124,12 @@ func _render(out_dir: String) -> int:
 		"look_drywall_side": [0, 0.85, 1.0, Vector3(1.6, 0.1, 1.5), Vector3(0.1, 0.0, 0.0)],
 		"look_lath": [1, 0.85, 1.0, Vector3(0.0, 0.0, 2.7), Vector3.ZERO],
 		"look_lath_side": [1, 0.85, 1.0, Vector3(1.6, 0.1, 1.5), Vector3(0.1, 0.0, 0.0)],
+		"look_tile_bath": [10, 0.7, 2.0, Vector3(0.0, 0.0, 2.7), Vector3.ZERO],
+		"look_tile_bath_close": [10, 0.7, 2.0, Vector3(0.9, 0.2, 0.7), Vector3(0.2, 0.0, 0.0)],
+		"look_tile_kitchen": [11, 0.4, 4.0, Vector3(0.0, 0.0, 2.7), Vector3.ZERO],
+		"look_tile_green": [12, 1.0, 5.0, Vector3(0.0, 0.0, 2.7), Vector3.ZERO],
+		"look_mosaic": [13, 0.7, 6.0, Vector3(0.6, 0.1, 1.1), Vector3(0.1, 0.0, 0.0)],
+		"look_tile_floor": [14, 0.7, 7.0, Vector3(0.9, 0.2, 1.8), Vector3(0.1, 0.0, 0.0)],
 	}
 	# name: [kind, wear, direction to the camera]
 	var datas := {
@@ -117,6 +138,9 @@ func _render(out_dir: String) -> int:
 		"data_broken": [0, 1.0, Vector3(0.0, 0.0, 1.0)],
 		"data_leaning": [0, 1.0, Vector3(1.0, 0.0, 1.0)],
 		"data_lath": [1, 1.0, Vector3(0.0, 0.0, 1.0)],
+		"data_tile_sound": [10, 0.0, Vector3(0.0, 0.0, 1.0)],
+		"data_tile_worn": [10, 0.5, Vector3(0.0, 0.0, 1.0)],
+		"data_tile_broken": [10, 1.0, Vector3(0.0, 0.0, 1.0)],
 	}
 	var files: Array[String] = []
 	for name: String in looks:
