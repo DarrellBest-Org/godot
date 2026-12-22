@@ -447,6 +447,11 @@ public:
 	virtual void mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_set_index_draw_count(RID p_mesh, int p_surface, int p_count) override;
 	virtual RID mesh_surface_get_writable_index_buffer_rd_rid(RID p_mesh, int p_surface) override;
+	// For data the surface was made to be refilled with. Unlike the update_region
+	// functions, writing to these keeps the measured UV size and the ray tracing
+	// geometry, so the triangles those came from have to stay as they are.
+	RID mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface) const;
+	RID mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surface) const;
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;

@@ -32,11 +32,15 @@
 
 #include "../virtual_geometry_builder.h"
 #include "../virtual_geometry_culler.h"
+#include "../virtual_geometry_pages.h"
+#include "../virtual_geometry_residency.h"
 #include "../virtual_mesh.h"
 #include "../virtual_mesh_instance_3d.h"
 #include "../virtual_multi_mesh_instance_3d.h"
 
+#include "core/math/random_pcg.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/pair.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/main/scene_tree.h"
@@ -226,6 +230,190 @@ TEST_CASE("[VirtualGeometry] Every cut is watertight and detail falls with dista
 	CHECK(far == vm->get_root_triangle_count());
 	// A looser error allows a coarser cut.
 	CHECK(vm->get_cut_triangle_count(Vector3(5, 20, 5), ppu, 8.0f) <= mid);
+}
+
+// A grid of p_cells squares a side, cut into small pages.
+struct PagedGrid {
+	Array arrays;
+	Ref<VirtualMesh> mesh;
+	VirtualGeometryPages pages;
+
+	explicit PagedGrid(int p_cells) {
+		arrays = make_grid_arrays(p_cells);
+		mesh.instantiate();
+		REQUIRE(mesh->create_from_arrays(arrays) == OK);
+		REQUIRE(pages.build_layout(mesh->get_cluster_lod(), mesh->get_cluster_ranges(), mesh->get_cluster_indices(), mesh->get_vertex_count(), 512));
+	}
+};
+
+TEST_CASE("[VirtualGeometry] Pages hold every cluster and whole groups") {
+	const PagedGrid grid(96);
+	const VirtualGeometryPages &pages = grid.pages;
+	REQUIRE(pages.page_count > 20);
+	CHECK(pages.root_page_count == 1);
+	CHECK(pages.page_vertices <= 65536);
+
+	const PackedInt32Array ranges = grid.mesh->get_cluster_ranges();
+	const PackedInt32Array indices = grid.mesh->get_cluster_indices();
+	const PackedFloat32Array lod = grid.mesh->get_cluster_lod();
+	bool same_triangles = true;
+	bool whole_groups = true;
+	bool children_match = true;
+	HashMap<String, uint32_t> page_of_group;
+	auto key = [&](int p_cluster, int p_from) { return String::num_uint64(hash_murmur3_buffer(&lod[p_cluster * VirtualMesh::LOD_STRIDE + p_from], 5 * sizeof(float))); };
+	for (int c = 0; c < grid.mesh->get_cluster_count(); c++) {
+		const uint32_t page = pages.cluster_pages[c].page;
+		for (int i = 0; i < ranges[c * 3 + 1]; i++) {
+			const uint32_t local = pages.indices[page * pages.page_indices + pages.cluster_ranges[c * 3] + i];
+			same_triangles = same_triangles && pages.source_vertices[page * pages.page_vertices + local] == uint32_t(indices[ranges[c * 3] + i]);
+		}
+		if (lod[c * VirtualMesh::LOD_STRIDE + 9] < FLT_MAX) {
+			const String group = key(c, 5);
+			whole_groups = whole_groups && (!page_of_group.has(group) || page_of_group[group] == page);
+			page_of_group[group] = page;
+		}
+	}
+	for (int c = 0; c < grid.mesh->get_cluster_count(); c++) {
+		const uint32_t child_page = pages.cluster_pages[c].child_page;
+		if (ranges[c * 3 + 2] == 0) {
+			children_match = children_match && child_page == VirtualGeometryPages::NO_PAGE;
+			continue;
+		}
+		children_match = children_match && child_page == page_of_group[key(c, 0)];
+		bool needed = false;
+		for (uint32_t n = pages.needs_offset[child_page]; n < pages.needs_offset[child_page + 1]; n++) {
+			needed = needed || pages.needs[n] == pages.cluster_pages[c].page;
+		}
+		children_match = children_match && needed;
+	}
+	CHECK_MESSAGE(same_triangles, "Every cluster has its own triangles, in order.");
+	CHECK_MESSAGE(whole_groups, "No group is split over pages.");
+	CHECK_MESSAGE(children_match, "Every cluster knows, and is needed by, the page it stands in for.");
+}
+
+TEST_CASE("[VirtualGeometry] Any set of loaded pages gives a cut without cracks") {
+	const PagedGrid grid(64);
+	const VirtualGeometryPages &pages = grid.pages;
+	const PackedFloat32Array lod = grid.mesh->get_cluster_lod();
+	const PackedInt32Array ranges = grid.mesh->get_cluster_ranges();
+	const PackedInt32Array indices = grid.mesh->get_cluster_indices();
+	const PackedVector3Array vertices = grid.arrays[Mesh::ARRAY_VERTEX];
+
+	VirtualGeometryResidency residency;
+	residency.setup(pages.page_count, pages.root_page_count, pages.page_count / 2, pages.needs, pages.needs_offset);
+	RandomPCG random(5);
+	LocalVector<uint32_t> priorities;
+	priorities.resize(pages.page_count);
+	LocalVector<uint32_t> dropped;
+	LocalVector<VirtualGeometryResidency::Load> loaded;
+	uint32_t total_dropped = 0;
+	uint32_t sizes_seen = 0;
+	uint32_t last_size = 0;
+	for (int step = 0; step < 24; step++) {
+		if (step > 0) {
+			for (uint32_t &priority : priorities) {
+				priority = random.rand() % 3 == 0 ? random.rand() % 1000 : 0;
+			}
+			residency.update(priorities.ptr(), 5, dropped, loaded);
+			total_dropped += dropped.size();
+		}
+		// The rules of virtual_geometry_cull.glsl, with no error allowed: the finest cut there is.
+		PackedInt32Array cut;
+		for (int c = 0; c < grid.mesh->get_cluster_count(); c++) {
+			const VirtualGeometryPages::ClusterPage &cp = pages.cluster_pages[c];
+			const bool stands_in = cp.child_page != VirtualGeometryPages::NO_PAGE && !residency.is_loaded(cp.child_page);
+			const float self_error = stands_in ? 0.0f : lod[c * VirtualMesh::LOD_STRIDE + 4];
+			const float parent_error = residency.is_loaded(cp.page) ? lod[c * VirtualMesh::LOD_STRIDE + 9] : 0.0f;
+			if (self_error <= 0.0f && parent_error > 0.0f) {
+				cut.append_array(indices.slice(ranges[c * 3], ranges[c * 3] + ranges[c * 3 + 1]));
+			}
+		}
+		CHECK(crack_edges(vertices, cut, 10.0f) == 0);
+		sizes_seen += uint32_t(cut.size()) != last_size;
+		last_size = cut.size();
+		// No cracks and the right area: nothing is missing or drawn twice.
+		double area = 0.0;
+		for (int i = 0; i < cut.size(); i += 3) {
+			const Vector3 a = vertices[cut[i]];
+			const Vector3 b = vertices[cut[i + 1]] - a;
+			const Vector3 d = vertices[cut[i + 2]] - a;
+			area += (b.z * d.x - b.x * d.z) * 0.5;
+		}
+		CHECK(Math::abs(area - 100.0) < 0.01);
+	}
+	CHECK(total_dropped > 0);
+	CHECK(sizes_seen > 10);
+}
+
+TEST_CASE("[VirtualGeometry] Pages are loaded after those they need, and settle") {
+	const PagedGrid grid(96);
+	const VirtualGeometryPages &pages = grid.pages;
+	const uint32_t slot_count = pages.page_count / 3;
+	VirtualGeometryResidency residency;
+	residency.setup(pages.page_count, pages.root_page_count, slot_count, pages.needs, pages.needs_offset);
+	LocalVector<uint32_t> priorities;
+	priorities.resize(pages.page_count);
+	LocalVector<uint32_t> dropped;
+	LocalVector<VirtualGeometryResidency::Load> loaded;
+	RandomPCG random(11);
+
+	auto consistent = [&]() {
+		HashSet<uint32_t> slots;
+		uint32_t count = 0;
+		for (uint32_t i = 0; i < pages.page_count; i++) {
+			if (!residency.is_loaded(i)) {
+				if (i < pages.root_page_count) {
+					return false;
+				}
+				continue;
+			}
+			count++;
+			slots.insert(residency.get_slot(i));
+			if (residency.get_slot(i) >= slot_count) {
+				return false;
+			}
+			for (uint32_t n = pages.needs_offset[i]; n < pages.needs_offset[i + 1]; n++) {
+				if (!residency.is_loaded(pages.needs[n])) {
+					return false;
+				}
+			}
+		}
+		return slots.size() == count && count == residency.get_loaded_count();
+	};
+
+	bool always_consistent = true;
+	bool never_too_many = true;
+	for (int step = 0; step < 300; step++) {
+		for (uint32_t &priority : priorities) {
+			priority = random.rand() % 4 == 0 ? random.rand() % 1000 : 0;
+		}
+		residency.update(priorities.ptr(), 3, dropped, loaded);
+		always_consistent = always_consistent && consistent();
+		never_too_many = never_too_many && loaded.size() <= 3;
+	}
+	CHECK(always_consistent);
+	CHECK(never_too_many);
+
+	// Wanting the same pages again and again ends with nothing left to do.
+	for (uint32_t step = 0; step < pages.page_count; step++) {
+		residency.update(priorities.ptr(), 3, dropped, loaded);
+	}
+	CHECK(loaded.is_empty());
+	CHECK(dropped.is_empty());
+
+	// Pages nobody wants stay while there is room, and make way for one that is wanted.
+	for (uint32_t &priority : priorities) {
+		priority = 0;
+	}
+	residency.update(priorities.ptr(), 3, dropped, loaded);
+	CHECK(dropped.is_empty());
+	const uint32_t last = pages.page_count - 1;
+	priorities[last] = 1;
+	for (int step = 0; step < 20; step++) {
+		residency.update(priorities.ptr(), 3, dropped, loaded);
+	}
+	CHECK(residency.is_loaded(last));
+	CHECK(consistent());
 }
 
 TEST_CASE("[VirtualGeometry] Bad input is refused") {

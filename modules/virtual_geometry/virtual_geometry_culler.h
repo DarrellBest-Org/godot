@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "virtual_geometry_pages.h"
+
 #include "core/math/transform_3d.h"
 #include "core/templates/safe_refcount.h"
 #include "core/templates/vector.h"
@@ -53,7 +55,8 @@ struct PushConstant {
 	uint32_t orthogonal = 0;
 	uint32_t flags = 0;
 	uint32_t late = 0;
-	uint32_t pad[2] = {};
+	uint32_t page_vertices = 0; // 0 without streaming.
+	uint32_t page_indices = 0;
 };
 static_assert(sizeof(PushConstant) == 48);
 
@@ -82,6 +85,7 @@ struct Stats {
 	SafeNumeric<uint32_t> cut_triangles; // In the whole cut.
 	SafeNumeric<uint32_t> clusters; // In the whole cut.
 	SafeNumeric<uint32_t> error_bits; // A float.
+	SafeNumeric<uint32_t> loaded_pages; // Kept up to date without stats too.
 };
 
 struct CutSettings {
@@ -92,6 +96,9 @@ struct CutSettings {
 	uint32_t pool_capacity = 0; // Indices.
 	uint32_t max_visible = 0; // Clusters.
 	bool read_stats = false;
+	Ref<VirtualGeometryPages> pages; // Null without streaming.
+	uint32_t mesh_vertices = 0;
+	uint32_t slot_count = 0; // Pages that fit in the mesh and in the cluster indices.
 };
 
 struct Cut;
@@ -99,8 +106,12 @@ struct Cut;
 Cut *cut_create(const CutSettings &p_settings); // From any thread; the rest is for the render thread.
 const Stats &cut_get_stats(const Cut *p_cut);
 
+// Bytes of pages sent to the GPU per frame at most, for all cuts together. A larger page still goes.
+constexpr uint32_t UPLOAD_LIMIT = 8 * 1024 * 1024;
+
 // The cut is passed as an integer to fit in a Callable's bound arguments.
-void cut_init(uint64_t p_cut, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
+// p_previous is the cut this one replaces, or 0.
+void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
 // p_frame_data is a PushConstant, the frustum planes, the thresholds and the
 // instances, all relative to p_eye. p_viewport is the only one culled for.
 void cut_update(uint64_t p_cut, const PackedByteArray &p_frame_data, const Vector3 &p_eye, RID p_viewport);

@@ -55,17 +55,23 @@ private:
 	bool occlusion_culling = true;
 	int triangle_budget = 4000000;
 	bool stats_enabled = false;
+	int streaming_memory_mb = 0;
 
 	RID mesh;
 	RID multimesh;
 	bool gpu = false;
+	uint64_t geometry_memory = 0; // Vertices and clusters, in bytes.
+	int page_count = 0; // 0 without streaming.
 	VirtualGeometryCuller::Cut *gpu_cut = nullptr; // Used on the render thread.
 	VirtualGeometryCuller::PushConstant push;
 	PackedByteArray frame_data;
 
 	void _virtual_mesh_changed();
 	void _rebuild();
+	void _build(const VirtualGeometryCuller::Cut *p_previous);
 	void _free();
+	uint32_t _pick_slot_count(const Ref<VirtualGeometryPages> &p_pages) const;
+	void _create_paged_surface(const VirtualGeometryPages &p_pages, uint32_t p_slot_count, const PackedInt32Array &p_indices);
 	void _upload_transforms();
 	void _frame_pre_draw();
 	void _queue_cut(const Viewport *p_viewport);
@@ -89,6 +95,8 @@ public:
 	int get_triangle_budget() const;
 	void set_stats_enabled(bool p_enabled);
 	bool is_stats_enabled() const;
+	void set_streaming_memory_mb(int p_megabytes);
+	int get_streaming_memory_mb() const;
 
 	bool is_gpu_driven() const;
 	int get_drawn_triangle_count() const;
@@ -97,6 +105,10 @@ public:
 	int get_cut_cluster_count() const;
 	// Error the last cut was made with: above lod_error_pixels when over budget.
 	float get_drawn_error_pixels() const;
+	// In bytes, without the pool of triangle_budget.
+	int64_t get_geometry_memory() const;
+	int get_page_count() const;
+	int get_loaded_page_count() const;
 
 	virtual AABB get_aabb() const override;
 

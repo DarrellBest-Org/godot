@@ -41,6 +41,24 @@
 				Returns the number of triangles the camera drew over all copies, after culling, in the last frame that was read back. It counts the culled draws even if the material keeps them from being used, see the description of this class. Returns [code]0[/code] if the cut is picked on the GPU and [member stats_enabled] is [code]false[/code]. If the cut is not picked on the GPU, returns the triangle count of the root cut times the number of copies, with no need for [member stats_enabled].
 			</description>
 		</method>
+		<method name="get_geometry_memory" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the video memory taken by the vertices and clusters, in bytes. The index buffer of [member triangle_budget] comes on top of it.
+			</description>
+		</method>
+		<method name="get_loaded_page_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many of the [method get_page_count] pages are loaded. Returns [code]0[/code] if nothing is streamed. Does not need [member stats_enabled].
+			</description>
+		</method>
+		<method name="get_page_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of pages the [member virtual_mesh] is cut into for streaming. Returns [code]0[/code] if nothing is streamed, see [member streaming_memory_mb].
+			</description>
+		</method>
 		<method name="is_gpu_driven" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -64,6 +82,10 @@
 		</member>
 		<member name="stats_enabled" type="bool" setter="set_stats_enabled" getter="is_stats_enabled" default="false">
 			If [code]true[/code], reads the triangle and cluster counts of the previous frame back from the GPU every frame, for [method get_drawn_triangle_count], [method get_cut_triangle_count], [method get_cut_cluster_count] and [method get_drawn_error_pixels]. The readback stalls until the GPU has finished, so use it only for debugging. Changing it rebuilds the GPU buffers.
+		</member>
+		<member name="streaming_memory_mb" type="int" setter="set_streaming_memory_mb" getter="get_streaming_memory_mb" default="0">
+			The video memory for vertices and cluster indices, in megabytes. If it is too small for the whole [member virtual_mesh], the mesh is streamed: the root cut is always loaded, and finer pages are loaded when the distance of the camera calls for them and dropped when others need the room more. Pages outside the camera's view count for less. Until a page arrives, the coarser clusters it refines are drawn, with no holes. All nodes together load up to 8 MB per frame, so a large change of view takes a while to sharpen. If a view needs more pages than fit, those that would add the least are left out.
+			[code]0[/code] loads everything. The limit is for this node alone, also if others draw the same mesh. The pages come from system memory, which holds the whole mesh and a second, larger copy of it in pages. At least the root cut and four pages are always given room. Changing it rebuilds the GPU buffers.
 		</member>
 		<member name="triangle_budget" type="int" setter="set_triangle_budget" getter="get_triangle_budget" default="4000000">
 			The largest number of triangles in the cuts of all copies, before culling. It sets the size of the index buffer the cut is written to, which takes 12 bytes of video memory per triangle whether or not it is full, so the default takes 48 MB. It is no larger than the source triangles of all copies need. A view that needs more triangles gets a coarser cut in the same frame, with no holes. Values are clamped between [code]1024[/code] and [code]11000000[/code], and the buffer always has room for the root cut of every copy. Changing it rebuilds the GPU buffers.
