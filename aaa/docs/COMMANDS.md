@@ -391,6 +391,32 @@ height, plus a convex hull (the fragment's own mesh) per large fragment lying lo
 pieces have none; thin litter stays walk-through. The body's footstep surface is `surface` (default `rubble`), and it
 is left out of the Blender reference export. The state adds `collision_triangles` and `collision_hulls`.
 
+## Litter (`addons/aaa_litter`)
+
+`litter_field.gd` on a Node3D lays litter over a floor, street or room when the scene loads: office sheets (flat, curled,
+crumpled, torn, sodden), torn scraps, newspaper, corrugated cardboard (knocked-down cartons, torn pieces, cartons that caved
+in standing open) and tied rubbish bags. `area` (centred on the node, nothing reaches past it), a count per kind
+(`sheet_count`, `scrap_count`, `newspaper_count`, `card_count`, `box_count`, `bag_count`) and `density`, which multiplies
+them all. Pieces gather in drifts and along `walls` (pairs of X, Z points; empty: the edges of `area`) within
+`drift_width`, with bare floor between: `clustering` 0 is even, 1 all drifts. `exclude` boxes (AABB, node space, height
+ignored) stay clear. `ground` names a rubble heap (`surface_at`) or a soil bank (`height_at`) that shares the node's
+transform; without it the floor is flat at Y = 0. Each piece comes down until its underside touches the floor or what
+already lies there, so pieces overlap without passing through each other; one that finds no place counts as `skipped`.
+
+`wetness` (0 dry, 1 soaked) leaves more sheets sodden on the floor and darkens paper and card; `dirt`, `soil_color`,
+`paper_colors`, `newspaper_color`, `card_colors` and `bag_colors` set the look (dark bag colours are black sacks, pale ones
+clear film that shows what is in it). `solid_bags` gives each bag a convex hull; paper and card never collide. Same `seed`,
+same litter. State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
+fingerprint, seconds). Print is drawn in code and says nothing.
+**Cost.** One MultiMesh per mesh variant whatever the counts (at most 32, and one for contact shade); the defaults are about
+90,000 triangles, 13,800 a bag at full detail, so lower `bag_count` first. Not drawn past `draw_range`, scraps past a third of it. Large
+pieces are on render layer 19 and scraps on 18, like the rubble.
+
+Paper is folded by reflection (`litter_mesh.gd`), so creases are straight and no sheet stretches. The bags
+(`bags/litter_bags.glb` with `litter_bag_normals.png`) are simulated film; make them again with
+`python sources/make_litter_bags.py game/addons/aaa_litter/bags/litter_bags.glb`. Check a field headless:
+`godot --headless --path game --script res://addons/aaa_litter/litter_check.gd -- 7` (`tests/test_litter.py`).
+
 ## Soil drifts (`addons/aaa_drift`)
 
 `drift_bank.gd` on a Node3D banks soil, silt and dust up over a rectangle of floor (`size`, centred on the node) when the
