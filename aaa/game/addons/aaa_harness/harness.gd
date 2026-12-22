@@ -307,7 +307,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		var index := 0
 		for key: Node3D in shot.call(&"keys"):
 			var at: float = shot.call(&"key_time", index)
-			var reached: Transform3D = shot.call(&"steady", at)  # where the path is, whatever a handheld shot adds
+			var reached: Transform3D = shot.call(&"steady", at)  # where the path is and aims (at its target, if it follows one), whatever a handheld shot adds
 			index += 1
 			keys.append({"name": String(key.name), "shot": shot_name, "time": clock + at,
 					"pose_position": [reached.origin.x, reached.origin.y, reached.origin.z],

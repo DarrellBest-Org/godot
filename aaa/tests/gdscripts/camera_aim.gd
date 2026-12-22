@@ -1,7 +1,8 @@
 ## Test helper: a camera path with `aim_at` set, sampled while its target moves. Prints "AIM <json>": for each
 ## sample the camera position, its forward and right vectors, and where the target was; then the same path with
-## a target straight overhead (the one direction a level horizon cannot hold), with no target (the keys' own
-## headings), and what `problem()` says for a target that is not there.
+## a target straight overhead (the one direction a level horizon cannot hold) and half a degree off it, with no
+## target (the keys' own headings), and what `problem()` says for a target that is not there or is one of the
+## path's own keys.
 ##     godot --headless --path <project> --script camera_aim.gd
 extends SceneTree
 
@@ -38,12 +39,18 @@ func _run() -> void:
 	# Straight overhead: the aim is vertical.
 	target.global_position = (path.call(&"sample", 0.0) as Transform3D).origin + Vector3(0, 4.0, 0) - Vector3(0, 0.5, 0)
 	var overhead := _row(path.call(&"sample", 0.0), target.global_position)
+	# Half a degree off straight up: the horizon is still level there.
+	target.global_position += Vector3(4.0 * tan(deg_to_rad(0.5)), 0, 0)
+	var nearly := _row(path.call(&"sample", 0.0), target.global_position)
 	var problem_with: String = path.call(&"problem")
+	path.set(&"aim_at", NodePath("k1"))
+	var problem_own_key: String = path.call(&"problem")
 	path.set(&"aim_at", NodePath("../nothing_here"))
 	var problem_missing: String = path.call(&"problem")
 	path.set(&"aim_at", NodePath(""))
 	var plain := _row(path.call(&"sample", 0.0), target.global_position)
-	print("AIM ", JSON.stringify({"rows": rows, "overhead": overhead, "plain": plain, "problem_with": problem_with,
+	print("AIM ", JSON.stringify({"rows": rows, "overhead": overhead, "plain": plain, "nearly": nearly,
+			"problem_own_key": problem_own_key, "problem_with": problem_with,
 			"problem_missing": problem_missing, "problem_none": path.call(&"problem")}))
 	quit(0)
 

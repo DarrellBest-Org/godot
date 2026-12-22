@@ -585,10 +585,13 @@ def test_a_path_with_aim_at_keeps_a_moving_target_in_the_centre_with_a_level_hor
     overhead = found["overhead"]
     assert np.isfinite(overhead["right"]).all() and np.allclose(overhead["forward"], [0, 1, 0], atol=1e-5)
     assert np.linalg.norm(overhead["right"]) == pytest.approx(1.0, abs=1e-5)
+    nearly = found["nearly"]  # half a degree off vertical the horizon is level again: no jump in roll on the way up
+    assert abs(nearly["right"][1]) < 1e-5 and nearly["forward"][1] == pytest.approx(np.cos(np.radians(0.5)), abs=1e-5)
     # Without a target the keys' headings are back; a target that is not there is a reason not to play.
     assert np.allclose(found["plain"]["forward"], [1, 0, 0], atol=1e-5)
     assert found["problem_with"] == "" and found["problem_none"] == ""
     assert "aim_at" in found["problem_missing"] and "nothing_here" in found["problem_missing"]
+    assert "aim_at" in found["problem_own_key"] and "part of it" in found["problem_own_key"]
 
 
 DUCK = "../../../Dressing/rubber_duck_toy_22"  # from a trailer shot (Views/trailer/NAME) to the duck on the basin floor

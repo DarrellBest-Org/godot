@@ -28,7 +28,8 @@ extends Node3D
 ##
 ## Following a target: with `aim_at` set to a Node3D (a path from this node), the camera rides the keys' positions
 ## as before but looks at that node, `aim_offset` metres (world axes) from its origin, wherever it is that frame,
-## with a level horizon. The keys' headings are not used then. Handheld shake goes on top.
+## with a level horizon. The keys' headings are not used then. Handheld shake goes on top. Focus keys are not
+## tied to the target: a key's `focus` is still a distance in metres, whatever the camera looks at.
 
 const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
 
@@ -179,7 +180,7 @@ func aim_target() -> Node3D:
 	return get_node_or_null(aim_at) as Node3D if not aim_at.is_empty() and is_inside_tree() else null
 
 
-## The point the camera aims at now: the target's place plus `aim_offset`. Only with a target.
+## The point the camera aims at now: the target's place plus `aim_offset`. Call it only when `aim_target()` gives a node.
 func aim_point() -> Vector3:
 	return aim_target().global_position + aim_offset
 
@@ -190,12 +191,15 @@ func _aimed(pose: Transform3D) -> Transform3D:
 	if target == null:
 		return pose
 	var towards := aim_point() - pose.origin
-	if towards.length() < 0.01:  # on top of the target: no direction to look in, the keys' heading stays
+	# On top of the target there is no direction to look in, and a target at no real place (NaN) gives none
+	# either: the keys' heading stays.
+	if not towards.is_finite() or towards.length() < 0.01:
 		return pose
 	towards = towards.normalized()
-	# Straight up or down no horizon is level: the keys' own "up" (which way the top of the frame points) decides.
-	var up := Vector3.UP if absf(towards.dot(Vector3.UP)) < 0.9999 else pose.basis.y
-	if absf(towards.dot(up)) > 0.9999:
+	# The horizon is level right up to vertical (within 0.08 degrees of it, where single precision gives out).
+	# There no horizon is level: the keys' own "up" (which way the top of the frame points) decides.
+	var up := Vector3.UP if absf(towards.dot(Vector3.UP)) < 0.999999 else pose.basis.y
+	if absf(towards.dot(up)) > 0.999999:
 		up = pose.basis.z
 	pose.basis = Basis.looking_at(towards, up)
 	return pose
@@ -284,6 +288,8 @@ func problem() -> String:
 		return "shake_speed must be above 0 (got %s)" % shake_speed
 	if not aim_at.is_empty() and is_inside_tree() and aim_target() == null:
 		return "aim_at: no Node3D at %s" % aim_at
+	if aim_target() != null and (aim_target() == self or is_ancestor_of(aim_target())):
+		return "aim_at: %s is this path or part of it: the camera cannot look at itself" % aim_at
 	if not aim_offset.is_finite():
 		return "aim_offset must be three numbers (got %s)" % aim_offset
 	if not (ease_seconds >= 0.0 and is_finite(ease_seconds)):
