@@ -346,6 +346,12 @@ about 15,000 triangles. The body is one simple mesh that lies under the pieces a
 their dust to mud and films their tops with water. It works on a copy of `material`, so a shared material stays as it
 was. The soil has the same setting as a parameter of its material.
 
+**Steel.** `metal_debris.gd` adds rebar torn out of the concrete, twisted angle sections and strips, and crumpled corrugated
+sheet to the heap named by `heap` (put the node at the same transform), or to bare floor when it is empty. Set how many with
+`rebar_bunches`, `section_count` and `sheet_count`, and keep it out of walls with `bounds`. It is one mesh and one draw
+call plus shadows, five to eight thousand triangles for the default counts, with no collision and not drawn past `draw_range`. Paint, zinc and
+`rust` are parameters of `rubble_metal.gdshader`; it takes `wetness` like the rest.
+
 **Concrete.** Close up (a pixel under about 6 mm), a break shows crushed stone and grit in its paste and a cast face
 shows water stains and pinholes. It is worked out in the shader from the piece's `concrete_color`, with no textures, on
 the scanned lumps and the cut pieces alike. Farther off that detail is skipped.
