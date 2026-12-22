@@ -11,6 +11,10 @@ const MOST_TRIANGLES := 80
 ## Where no piece lies, the heap's own surface less this (meters): the body between the pieces.
 const HOLLOW := 0.03
 
+## Banked soil (drift_bank.gd) over the floor and the foot of the heap, or null, and where the heap stands in the world.
+var soil: Node
+var frame := Transform3D.IDENTITY
+
 var _heap: Node
 var _corner := Vector2.ZERO
 var _columns := 0
@@ -37,11 +41,18 @@ func read(heap: Node) -> void:
 
 
 func uneven() -> bool:
-	return _heap != null
+	return _heap != null or soil != null
 
 
 ## The height of the topmost piece at a point, in the heap's space.
 func at(x: float, z: float) -> float:
+	if soil == null:
+		return _pieces_at(x, z)
+	var world: Vector3 = frame * Vector3(x, 0.0, z)
+	return maxf(_pieces_at(x, z), (soil.call(&"height_at_global", world) as float) - world.y)
+
+
+func _pieces_at(x: float, z: float) -> float:
 	if _heap == null:
 		return 0.0
 	var column := floori((x - _corner.x) / CELL)

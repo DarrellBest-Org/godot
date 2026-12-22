@@ -20,6 +20,9 @@ def _scoped_to_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     therefore inside the tools' scope. Scope variables from the caller's shell are cleared."""
     monkeypatch.setenv("AAA_ROOT", str(ROOT))
     monkeypatch.setenv("AAA_ARTIFACTS", str(tmp_path))
+    # Most tests run on the real aaa/game, whose LFS files may be pointers in a clone without them: the early check
+    # has its own test, which clears this.
+    monkeypatch.setenv("AAA_ALLOW_LFS_POINTERS", "1")
     for variable in ("AAA_PROJECT", "AAA_ALLOW_PATHS", "AAA_WRITE_PATHS", "AAA_SCRIPT_DIRS", "AAA_ALLOW_ANY_SCRIPT"):
         monkeypatch.delenv(variable, raising=False)
     # Drawing the pool's full rubble piles on a software renderer cost about 100 s across the render-heavy tests
