@@ -17,8 +17,8 @@ writes one RGBA8 volume per scene, each channel a field in 0..1:
   surfaces.
 
 The bake is deterministic (a fixed-seed sampler) and takes seconds. Output: ``<out>.png`` (the slices, one per
-voxel layer in Y, stacked top to bottom; rows are Z, columns X), its ``.import`` (Godot's 3D texture importer,
-lossless) and ``<out>.json`` (origin, size, voxel, stats). The ``AaaWearVolume`` node
+voxel layer in Y, laid out in a grid row by row; within a slice rows are Z, columns X), its ``.import``
+(Godot's 3D texture importer, lossless) and ``<out>.json`` (origin, size, voxel, stats). The ``AaaWearVolume`` node
 (``addons/aaa_render/wear_volume.gd``) hands it to every material whose shader includes
 ``addons/aaa_render/shaders/wear.gdshaderinc``.
 """
@@ -53,7 +53,7 @@ RUST_LENGTH_M = 1.6
 # A voxel carries run-off when at least this many surfaces are nearby (flat wall = 1 at one voxel).
 CARRY_THRESHOLD = 0.45
 MAX_VOXELS = 24_000_000
-MAX_IMAGE_SIDE = 16384
+MAX_IMAGE_SIDE = 4096  # the texture budget `aaa validate` holds every image to
 
 IMPORT = """[remap]
 
@@ -69,8 +69,8 @@ compress/hdr_compression=1
 compress/channel_pack=0
 mipmaps/generate=false
 mipmaps/limit=-1
-slices/horizontal=1
-slices/vertical={slices}
+slices/horizontal={columns}
+slices/vertical={rows}
 """
 
 
@@ -117,7 +117,7 @@ def compute(
     if voxel <= 0.0:
         raise AaaError("bad_argument", "The voxel size must be positive.")
     shape = tuple(max(1, math.ceil(float(s) / voxel)) for s in (size[1], size[2], size[0]))  # y, z, x
-    if math.prod(shape) > MAX_VOXELS or shape[0] * shape[1] > MAX_IMAGE_SIDE or shape[2] > MAX_IMAGE_SIDE:
+    if math.prod(shape) > MAX_VOXELS or slice_grid(*shape) is None:
         raise AaaError("too_large", f"A {voxel} m voxel gives a {shape} grid; use a larger voxel or a smaller box.")
     # Two passes: the first finds the open air (air connected to the box's sides: the rooms, through their
     # openings, and the outdoors); the second counts only surfaces that face it. Faces sealed inside geometry
@@ -274,15 +274,34 @@ def flow_down(source: np.ndarray, carries: np.ndarray, keep: float) -> np.ndarra
     return flow
 
 
+def slice_grid(ny: int, nz: int, nx: int) -> tuple[int, int] | None:
+    """Columns and rows of the image that holds ``ny`` slices of ``nz`` x ``nx``, no side over ``MAX_IMAGE_SIDE``; None
+    if they do not fit. The fewest spare slices win, then the squarest image."""
+    most_columns, most_rows = MAX_IMAGE_SIDE // nx, MAX_IMAGE_SIDE // nz
+    grids = [(columns, math.ceil(ny / columns)) for columns in range(1, min(most_columns, ny) + 1)]
+    fitting = [grid for grid in grids if grid[1] <= most_rows]
+    return min(fitting, key=lambda g: (g[0] * g[1], max(g[0] * nx, g[1] * nz)), default=None)
+
+
 def write(volume: np.ndarray, target: Path) -> None:
-    """The slices as one PNG (Y layers stacked, the top of the image is the bottom layer) and its import file."""
+    """The slices as one PNG (Y layers from the bottom up, in a grid read row by row) and its import file. Godot reads
+    every cell of the grid as a layer, so spare cells repeat the top layer. ``AaaWearVolume`` takes its extent from the
+    texture, so they lie above the box and move nothing."""
     ny, nz, nx, _ = volume.shape
+    grid = slice_grid(ny, nz, nx)
+    if grid is None:
+        raise AaaError("too_large", f"{ny} slices of {nx} x {nz} do not fit an image of {MAX_IMAGE_SIDE} px a side.")
+    columns, rows = grid
+    layers = np.concatenate([volume, np.repeat(volume[-1:], columns * rows - ny, axis=0)])
+    sheet = layers.reshape(rows, columns, nz, nx, 4).transpose(0, 2, 1, 3, 4).reshape(rows * nz, columns * nx, 4)
     png = target.with_suffix(".png")
     png.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(volume.reshape(ny * nz, nx, 4), "RGBA").save(png)
+    Image.fromarray(sheet, "RGBA").save(png)
     settings = png.with_name(png.name + ".import")
-    if settings.is_file():  # keep Godot's uid and paths; only the slice count can change
-        text = re.sub(r"(?m)^slices/vertical=\d+$", f"slices/vertical={ny}", settings.read_text(encoding="utf-8"))
+    if settings.is_file():  # keep Godot's uid and paths; only the slice counts can change
+        text = settings.read_text(encoding="utf-8")
+        text = re.sub(r"(?m)^slices/horizontal=\d+$", f"slices/horizontal={columns}", text)
+        text = re.sub(r"(?m)^slices/vertical=\d+$", f"slices/vertical={rows}", text)
         settings.write_text(text, encoding="utf-8")
     else:
-        settings.write_text(IMPORT.format(slices=ny), encoding="utf-8")
+        settings.write_text(IMPORT.format(columns=columns, rows=rows), encoding="utf-8")
