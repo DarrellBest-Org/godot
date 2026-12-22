@@ -65,6 +65,42 @@ def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp
         assert view["colour_difference"] <= 0.06, view
 
 
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_leafy_impostor_is_as_bright_as_its_tree(settings: Settings, tmp_path: Path) -> None:
+    """A canopy of leaf cards under a sun behind the camera, beside it, against it and high up. The engine's light on
+    the averaged normals (impostor.gdshader) was too bright from the sun's side and black from the other, and past the
+    sun's shadow distance, where impostors stand, the canopy had no shade of its own at all."""
+    platform = Platform(settings)
+    folder = settings.inside_project(FOLDER)
+    try:
+        platform.build("res://addons/aaa_render/impostor_check.gd", ["canopy", f"{FOLDER}/tree.tscn"])
+        baked = platform.impostor(f"{FOLDER}/tree.tscn", f"{FOLDER}/tree_impostor", frames=12, frame_size=256)
+        assert baked["roughness"] == pytest.approx(0.9, abs=0.01), "the leaves' and the trunk's own"
+        platform.import_assets()
+        lines = platform.build(
+            "res://addons/aaa_render/impostor_check.gd",
+            ["light", f"{FOLDER}/tree.tscn", f"{FOLDER}/tree_impostor.tscn", str(tmp_path / "light")],
+            rendered=True,
+        )["lines"]
+        views = json.loads(next(line for line in lines if line.startswith("BUILD IMPOSTORLIGHT "))[20:])["views"]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    shaded = {(view["yaw"], view["sun"]): view for view in views if view["shadows"]}
+    past = {(view["yaw"], view["sun"]): view for view in views if "stops_past_shadows" in view}
+    assert len(shaded) == len(past) == 8
+    print("stops:", {key: round(view["stops"], 2) for key, view in shaded.items()})
+    print("past the shadows:", {key: round(view["stops_past_shadows"], 2) for key, view in past.items()})
+    for key, view in shaded.items():
+        # The spec's target is 0.5. Measured on llvmpipe (2026-12-22): shaded -0.33 to -0.06, past the shadows -0.19 to
+        # +0.15; with impostor.gdshader -0.53 to +0.20 and -0.43 to +0.95.
+        assert abs(view["stops"]) <= 0.4, view
+        assert abs(past[key]["stops_past_shadows"]) <= 0.4, past[key]
+    for yaw in (20.0, 205.0):  # sunlit leaves against shaded ones, with no shadow map to make the shade
+        key = (yaw, "behind_camera")
+        assert past[key]["impostor"]["contrast"] >= 0.7 * shaded[key]["model"]["contrast"], past[key]
+
+
 def test_the_pool_trees_are_impostors_outside_the_hall_and_the_lightmap() -> None:
     """pool.tscn is edited by hand (a rebuild churns hundreds of lines), so check it against build_pool.gd: every
     tree is an instance of the baked impostor, kept out of the lightmap bake (gi_mode 0), and stands north of the

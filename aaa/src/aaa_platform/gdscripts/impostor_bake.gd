@@ -29,9 +29,13 @@ uniform vec3 uv_offset = vec3(0.0);
 uniform float alpha_scissor = 0.5;
 // 0: the normal in the model's space. 1: depth, how far toward the camera from the bounding sphere's centre.
 // 2: the colour itself (the albedo pass, used for ShaderMaterial surfaces the renderer's plain draw cannot read).
+// 3: roughness.
 uniform int mode = 0;
 uniform vec3 center = vec3(0.0);
 uniform float radius = 1.0;
+uniform float roughness = 0.9;  // the impostor shader's own, for a ShaderMaterial, whose roughness is not read
+uniform sampler2D roughness_texture : filter_linear_mipmap;
+uniform vec4 roughness_channel = vec4(0.0);  // all 0: no texture
 void fragment() {
 	vec2 uv = UV * uv_scale.xy + uv_offset.xy;
 	vec4 colour = albedo_color;
@@ -57,6 +61,9 @@ void fragment() {
 	} else if (mode == 1) {
 		vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		encoded = vec3(clamp(dot(world - center, INV_VIEW_MATRIX[2].xyz) / radius * 0.5 + 0.5, 0.0, 1.0));
+	} else if (mode == 3) {
+		float mapped = roughness_channel == vec4(0.0) ? 1.0 : dot(texture(roughness_texture, uv), roughness_channel);
+		encoded = vec3(clamp(roughness * mapped, 0.0, 1.0));
 	}
 	if (mode == 2) {
 		ALBEDO = colour.rgb;
@@ -144,6 +151,10 @@ func _run() -> void:
 	for material in overrides:
 		material.set_shader_parameter("mode", 1)
 	var depth := await _atlas(viewport, camera, center, radius, frames, frame_size)
+	# One roughness for the whole impostor: the mean over what four level views (a 2 x 2 atlas) show.
+	for material in overrides:
+		material.set_shader_parameter("mode", 3)
+	var roughness := _covered_mean(await _atlas(viewport, camera, center, radius, 2, frame_size))
 
 	var prefix := args[1]
 	var pairs := [[albedo, prefix + "_albedo.png"], [normal, prefix + "_normal.png"], [depth, prefix + "_depth.png"]]
@@ -161,6 +172,7 @@ func _run() -> void:
 		"frame_size": frame_size,
 		"center": [center.x, center.y, center.z],
 		"radius": radius,
+		"roughness": roughness,
 		"aabb": [bounds.position.x, bounds.position.y, bounds.position.z, bounds.size.x, bounds.size.y, bounds.size.z],
 		"meshes": meshes.size(),
 		"shader_surfaces": shader_surfaces,
@@ -207,6 +219,19 @@ func _atlas(viewport: SubViewport, camera: Camera3D, center: Vector3, radius: fl
 	return atlas
 
 
+## The mean red of a picture's covered pixels.
+func _covered_mean(picture: Image) -> float:
+	var total := 0.0
+	var covered := 0
+	for y in picture.get_height():
+		for x in picture.get_width():
+			var pixel := picture.get_pixel(x, y)
+			if pixel.a > 0.5:
+				total += pixel.r
+				covered += 1
+	return total / covered if covered > 0 else 0.9
+
+
 ## Every surface of every mesh with the material it has now: [instance, surface, source material].
 func _surfaces(meshes: Array[Node]) -> Array:
 	var found: Array = []
@@ -218,7 +243,7 @@ func _surfaces(meshes: Array[Node]) -> Array:
 	return found
 
 
-## One override material per surface, drawn with `mode` (0 normal, 1 depth, 2 colour), keeping the surface's alpha
+## One override material per surface, drawn with `mode` (0 normal, 1 depth, 2 colour, 3 roughness), keeping the surface's alpha
 ## cut-out. A BaseMaterial3D is read field by field; a ShaderMaterial by the parameter names listed at the top.
 func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[ShaderMaterial]:
 	var shader := Shader.new()
@@ -244,6 +269,7 @@ func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[
 			material.set_shader_parameter("use_normal_map", mapped)
 			material.set_shader_parameter("normal_texture", base.normal_texture)
 			material.set_shader_parameter("normal_depth", base.normal_scale)
+			_read_roughness(base, material)
 			var cut := base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
 			material.set_shader_parameter("alpha_scissor", base.alpha_scissor_threshold if cut else 0.0)
 		elif source is ShaderMaterial:
@@ -251,6 +277,22 @@ func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[
 		else:
 			material.set_shader_parameter("alpha_scissor", 0.0)
 	return made
+
+
+func _read_roughness(base: BaseMaterial3D, material: ShaderMaterial) -> void:
+	var channels := {
+		BaseMaterial3D.TEXTURE_CHANNEL_RED: Vector4(1, 0, 0, 0),
+		BaseMaterial3D.TEXTURE_CHANNEL_GREEN: Vector4(0, 1, 0, 0),
+		BaseMaterial3D.TEXTURE_CHANNEL_BLUE: Vector4(0, 0, 1, 0),
+		BaseMaterial3D.TEXTURE_CHANNEL_ALPHA: Vector4(0, 0, 0, 1),
+		BaseMaterial3D.TEXTURE_CHANNEL_GRAYSCALE: Vector4(1, 1, 1, 0) / 3.0,
+	}
+	var packed := base is ORMMaterial3D  # occlusion, roughness, metallic in one texture; no roughness factor
+	var texture: Texture2D = base.orm_texture if packed else base.roughness_texture
+	material.set_shader_parameter("roughness", 1.0 if packed and texture != null else base.roughness)
+	if texture != null:
+		material.set_shader_parameter("roughness_texture", texture)
+		material.set_shader_parameter("roughness_channel", channels[BaseMaterial3D.TEXTURE_CHANNEL_GREEN if packed else base.roughness_texture_channel])
 
 
 ## Fills an override from the usual parameter names of a ShaderMaterial (a missing one is skipped, not an error).
