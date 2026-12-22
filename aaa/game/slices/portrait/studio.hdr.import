@@ -3,15 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c4iv14tncjh2k"
-path="res://.godot/imported/studio.hdr-68500f150d036f757518f6e06ff3c541.ctex"
-metadata={
-"vram_texture": false
-}
+valid=false
 
 [deps]
 
 source_file="res://slices/portrait/studio.hdr"
-dest_files=["res://.godot/imported/studio.hdr-68500f150d036f757518f6e06ff3c541.ctex"]
 
 [params]
 
