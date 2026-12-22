@@ -1,0 +1,20 @@
+// Shared by the depth of field passes: how a distance becomes a blur radius, and which layer a surface is in.
+
+// Blur radius in full-resolution pixels, positive behind the focus and negative in front of it. `lens` is the 1 x 1
+// texture dof_focus writes: x = 1 / focus distance, y = the radius at infinity. The thin lens gives a circle of
+// confusion proportional to |d - s| / d = |1 - s / d|, so the sky (inverse distance 0) needs no special case.
+float blur_radius(float inverse_distance, vec4 lens, float max_radius) {
+	return clamp(lens.y * (1.0 - inverse_distance / lens.x), -max_radius, max_radius);
+}
+
+// 1 / metres from a depth buffer value (reversed: 1 near, 0 far). `unproject` holds the four terms of the inverse
+// projection that matter: distance = |(x * depth + y) / (z * depth + w)|.
+float inverse_distance(float depth, vec4 unproject) {
+	return depth <= 0.0 ? 0.0 : abs((unproject.z * depth + unproject.w) / (unproject.x * depth + unproject.y));
+}
+
+// How much of a surface belongs to the blurred layers: x far, y near. A blur under half a pixel does not show, so
+// it stays with the sharp frame; the blurred layers take over by one and a half pixels.
+vec2 layers(float radius) {
+	return clamp(vec2(radius, -radius) - 0.5, 0.0, 1.0);
+}

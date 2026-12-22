@@ -33,7 +33,14 @@ from typing import Any
 
 from aaa_platform import __version__, process
 from aaa_platform.errors import AaaError
-from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, Platform, check_stability_args
+from aaa_platform.service import (
+    DOF_CASES,
+    DOF_MODES,
+    MOTION_BLUR_CASES,
+    MOTION_BLUR_MODES,
+    Platform,
+    check_stability_args,
+)
 
 USAGE_CODES = {
     "godot_not_found",
@@ -220,6 +227,12 @@ def build_parser() -> argparse.ArgumentParser:
     blur.add_argument("--shutter", type=float, default=180.0, help="shutter angle in degrees (0-360, default 180)")
     blur.add_argument("--samples", type=int, help="the effect's samples (default: the effect's own)")
     blur.add_argument("--out", help="folder for the frames (default: artifacts/motion_blur)")
+    dof = commands.add_parser("dof", help="AaaDepthOfField against the mean of many points on the lens (P5)")
+    dof.add_argument("--case", action="append", choices=DOF_CASES, help="repeatable (default all)")
+    dof.add_argument("--mode", action="append", choices=DOF_MODES, help="repeatable (default all but msaa2)")
+    dof.add_argument("--f-stop", type=float, default=1.4, help="aperture (1-32, default 1.4)")
+    dof.add_argument("--points", type=int, default=256, help="points on the lens in the truth (16-1024, default 256)")
+    dof.add_argument("--out", help="folder for the pictures (default: artifacts/dof)")
     wear = commands.add_parser(
         "wear", help="bake a scene's geometry-driven wear volume (crevices, run-off, rust, sky) for its shaders"
     )
@@ -426,6 +439,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "motion-blur": lambda: platform.motion_blur(
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
+        "dof": lambda: platform.dof(args.case, args.mode, args.f_stop, args.points, args.out),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
