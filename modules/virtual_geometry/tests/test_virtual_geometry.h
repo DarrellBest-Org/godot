@@ -605,6 +605,16 @@ TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
 	const PackedVector3Array vertices = mesh->get_arrays()[Mesh::ARRAY_VERTEX];
 	const String path = TestUtils::get_temp_path("grid.vpages");
 	REQUIRE(mesh->save_pages(path) == OK);
+	{
+		// A copy of a mesh that is only in the file is not empty.
+		Ref<VirtualMesh> only_pages;
+		only_pages.instantiate();
+		only_pages->set_pages_resource(mesh->get_pages_resource());
+		REQUIRE_FALSE(only_pages->is_in_memory());
+		const Ref<VirtualMesh> copy = only_pages->duplicate();
+		CHECK_FALSE(copy->is_empty());
+		CHECK(copy->get_cluster_count() == mesh->get_cluster_count());
+	}
 	CHECK(mesh->is_in_memory());
 
 	// The resource itself is saved without the clusters.
@@ -968,6 +978,39 @@ TEST_CASE("[VirtualGeometry] Skinned meshes have no cracks and small errors in a
 	REQUIRE(vm->is_skinned());
 	CHECK(vm->get_bone_pairs().size() == (BONES - 1) * VirtualMesh::PAIR_STRIDE);
 
+	// No cracks and the right area in the bind pose: nothing is missing or drawn twice.
+	auto check_whole = [&](const PackedInt32Array &p_cut) {
+		CHECK(crack_edges(vertices, p_cut, 10.0f) == 0);
+		double area = 0.0;
+		for (int i = 0; i < p_cut.size(); i += 3) {
+			const Vector3 a = vertices[p_cut[i]];
+			const Vector3 b = vertices[p_cut[i + 1]] - a;
+			const Vector3 d = vertices[p_cut[i + 2]] - a;
+			area += (b.z * d.x - b.x * d.z) * 0.5;
+		}
+		CHECK(Math::abs(area - 100.0) < 0.01);
+	};
+	// Not even in poses that no skeleton has.
+	RandomPCG random(7);
+	HashSet<int> sizes;
+	for (int i = 0; i < 60; i++) {
+		VirtualMesh::Pose pose;
+		for (int b = 0; b < BONES; b++) {
+			const Vector3 axis = Vector3(random.randfn(0.0, 1.0), random.randfn(0.0, 1.0), random.randfn(0.0, 1.0)).normalized();
+			const Vector3 scale(random.randf() * 2.0f, i % 5 == 0 ? 0.0f : random.randf() * 3.0f, 1.0f);
+			const Basis basis = Basis(axis, random.randf() * 3.0f) * Basis::from_scale(scale) * Basis(Vector3(0, 1, 0), random.randf());
+			pose.bones.push_back(Transform3D(basis, Vector3(random.randf(), random.randf(), random.randf()) * 4.0f));
+		}
+		REQUIRE(vm->measure_pose(pose));
+		VirtualMesh::CameraState camera;
+		camera.pixels_per_unit = 0.1f * Math::pow(2.0f, float(i % 15));
+		camera.position = Vector3(random.randf() * 10.0f, random.randf() * 10.0f, random.randf() * 10.0f);
+		const PackedInt32Array cut = posed_cut(**vm, camera, &pose);
+		check_whole(cut);
+		sizes.insert(cut.size());
+	}
+	CHECK(sizes.size() > 10);
+
 	int previous = 0;
 	for (float angle : { 0.0f, 0.4f, 1.2f }) {
 		const VirtualMesh::Pose pose = make_grid_pose(**vm, BONES, angle);
@@ -983,7 +1026,7 @@ TEST_CASE("[VirtualGeometry] Skinned meshes have no cracks and small errors in a
 		camera.pixels_per_unit = 900.0f;
 		for (const Vector3 &position : { Vector3(9, 1, 5), Vector3(0, 0.5f, 0), Vector3(2, 20, -5), Vector3(-60, 40, 5) }) {
 			camera.position = position;
-			CHECK(crack_edges(vertices, posed_cut(**vm, camera, &pose), 10.0f) == 0);
+			check_whole(posed_cut(**vm, camera, &pose));
 		}
 		// The same error everywhere: is it kept?
 		camera.orthogonal = true;
@@ -1018,6 +1061,12 @@ TEST_CASE("[VirtualGeometry] Skinned meshes have no cracks and small errors in a
 	REQUIRE(vm->measure_pose(large));
 	CHECK(large.stretch[0] == doctest::Approx(5.0f));
 	CHECK(large.spread[0] == doctest::Approx(0.0f));
+	for (int i = 0; i < BONES; i++) {
+		const Basis turned(Vector3(1, i, 2).normalized(), 0.7f);
+		large.bones[i].basis = turned * Basis::from_scale(Vector3(0.5f, 1, 3)) * turned.transposed();
+	}
+	REQUIRE(vm->measure_pose(large));
+	CHECK(large.stretch[1] == doctest::Approx(3.0f));
 	VirtualMesh::CameraState camera;
 	camera.orthogonal = true;
 	camera.error_pixels = 0.08f;

@@ -76,7 +76,6 @@ public:
 		LocalVector<Transform3D> bones; // From the bind pose, in mesh space.
 		LocalVector<float> stretch; // Per bone: the most it lengthens anything.
 		LocalVector<float> spread; // Per bone pair: how far it pulls the surface apart, over its reach.
-		LocalVector<Vector3> turn; // Per bone pair: how much their transforms differ along each axis.
 	};
 
 private:

@@ -236,11 +236,26 @@ bool VirtualMesh::_error_acceptable(const float *p_sphere, const CameraState &p_
 	return error * p_camera.pixels_per_unit <= p_camera.error_pixels * distance;
 }
 
-// The largest factor by which p_basis lengthens a vector.
+// The largest factor by which p_basis lengthens a vector: the root of the largest
+// eigenvalue of its transpose times itself. In one step, as this runs for every bone.
 static float max_stretch(const Basis &p_basis) {
-	Basis squared = p_basis.transposed() * p_basis;
-	squared.diagonalize();
-	return Math::sqrt(MAX(MAX(squared.rows[0][0], squared.rows[1][1]), MAX(squared.rows[2][2], real_t(0.0))));
+	const Vector3 x = p_basis.get_column(0);
+	const Vector3 y = p_basis.get_column(1);
+	const Vector3 z = p_basis.get_column(2);
+	const double xy = x.dot(y);
+	const double xz = x.dot(z);
+	const double yz = y.dot(z);
+	const double mean = (double(x.dot(x)) + y.dot(y) + z.dot(z)) / 3.0;
+	const double xx = x.dot(x) - mean;
+	const double yy = y.dot(y) - mean;
+	const double zz = z.dot(z) - mean;
+	const double deviation = Math::sqrt((xx * xx + yy * yy + zz * zz + 2.0 * (xy * xy + xz * xz + yz * yz)) / 6.0);
+	if (deviation <= mean * 1e-9) {
+		return Math::sqrt(mean); // The same in every direction.
+	}
+	const double determinant = xx * (yy * zz - yz * yz) - xy * (xy * zz - yz * xz) + xz * (xy * yz - yy * xz);
+	const double angle = Math::acos(CLAMP(determinant / (2.0 * deviation * deviation * deviation), -1.0, 1.0)) / 3.0;
+	return Math::sqrt(mean + 2.0 * deviation * Math::cos(angle));
 }
 
 bool VirtualMesh::measure_pose(Pose &r_pose) const {
@@ -249,20 +264,21 @@ bool VirtualMesh::measure_pose(Pose &r_pose) const {
 	}
 	r_pose.stretch.resize(r_pose.bones.size());
 	for (uint32_t i = 0; i < r_pose.bones.size(); i++) {
+		if (!r_pose.bones[i].is_finite()) {
+			return false;
+		}
 		r_pose.stretch[i] = max_stretch(r_pose.bones[i].basis);
 	}
 	r_pose.spread.resize(bone_pairs.size() / PAIR_STRIDE);
-	r_pose.turn.resize(r_pose.spread.size());
 	for (uint32_t i = 0; i < r_pose.spread.size(); i++) {
 		const float *pair = &bone_pairs[i * PAIR_STRIDE];
 		const Transform3D &a = r_pose.bones[int(pair[0])];
 		const Transform3D &b = r_pose.bones[int(pair[1])];
 		const Vector3 center(pair[2], pair[3], pair[4]);
 		const Basis difference = a.basis - b.basis;
-		r_pose.turn[i] = Vector3(difference.get_column(0).length(), difference.get_column(1).length(), difference.get_column(2).length());
 		// How far apart the two bones put the same point, at most.
 		const float distance = a.xform(center).distance_to(b.xform(center)) + max_stretch(difference) * pair[5];
-		r_pose.spread[i] = distance / MAX(pair[6], 1e-20f);
+		r_pose.spread[i] = MIN(distance / pair[6], 1e15f); // So its square is finite.
 	}
 	return true;
 }
@@ -279,6 +295,8 @@ bool VirtualMesh::_posed_error_acceptable(const float *p_sphere, const int32_t *
 	// box around them all, like the factors below, can only grow from child to parent:
 	// that takes the same bones and more. So the cut has no cracks in any pose.
 	float stretch = 0.0f;
+	Vector3 least[3]; // Of each column of the bones' transforms.
+	Vector3 most[3];
 	Vector3 from = center - Vector3(p_sphere[3], p_sphere[3], p_sphere[3]);
 	Vector3 to = center + Vector3(p_sphere[3], p_sphere[3], p_sphere[3]);
 	for (int32_t i = 0; i < p_skin[1]; i++) {
@@ -288,16 +306,21 @@ bool VirtualMesh::_posed_error_acceptable(const float *p_sphere, const int32_t *
 		from = i == 0 ? moved - extent : from.min(moved - extent);
 		to = i == 0 ? moved + extent : to.max(moved + extent);
 		stretch = MAX(stretch, p_pose.stretch[bones[i]]);
+		for (int k = 0; k < 3 && p_skin[1] > 1; k++) {
+			const Vector3 column = p_pose.bones[bones[i]].basis.get_column(k);
+			least[k] = i == 0 ? column : least[k].min(column);
+			most[k] = i == 0 ? column : most[k].max(column);
+		}
 	}
 	float spread = 0.0f;
-	Vector3 turn;
 	for (int32_t i = 0; i < p_skin[2]; i++) {
 		spread = MAX(spread, p_pose.spread[pairs[i]]);
-		turn = turn.max(p_pose.turn[pairs[i]]);
 	}
 	// The error is the length of two parts: how far the surface moved, which bones
 	// stretch, and how much the weights changed, which bones that part pull apart.
-	// Joints that turn add how much of their curve the triangles leave out.
+	// Joints that turn add how much of their curve the triangles leave out. Large
+	// triangles can go from any of the bones to any other, not just between pairs.
+	const Vector3 turn(least[0].distance_to(most[0]), least[1].distance_to(most[1]), least[2].distance_to(most[2]));
 	const float error = p_sphere[4] * Math::sqrt(stretch * stretch + spread * spread) + Vector3(p_bend[0], p_bend[1], p_bend[2]).dot(turn);
 	if (p_camera.orthogonal) {
 		return error * p_camera.pixels_per_unit <= p_camera.error_pixels;
@@ -435,7 +458,12 @@ int VirtualMesh::_count_bones() const {
 		}
 	}
 	for (int i = 0; i < bone_pairs.size(); i += PAIR_STRIDE) {
-		if (!(bone_pairs[i] >= 0.0f && bone_pairs[i] < bones && bone_pairs[i + 1] >= 0.0f && bone_pairs[i + 1] < bones)) {
+		for (int k = 2; k < PAIR_STRIDE; k++) {
+			if (!Math::is_finite(bone_pairs[i + k])) {
+				return 0;
+			}
+		}
+		if (!(bone_pairs[i + PAIR_STRIDE - 1] > 0.0f && bone_pairs[i] >= 0.0f && bone_pairs[i] < bones && bone_pairs[i + 1] >= 0.0f && bone_pairs[i + 1] < bones)) {
 			return 0;
 		}
 	}
@@ -446,7 +474,9 @@ void VirtualMesh::_clusters_changed() {
 	bone_count = _count_bones();
 	{
 		MutexLock lock(pages_mutex);
-		pages.unref();
+		if (is_in_memory() || pages_resource.is_null()) { // Else they are all there is.
+			pages.unref();
+		}
 		pages_failed = false;
 	}
 	if (is_in_memory() && pages_resource.is_valid()) {
@@ -559,7 +589,7 @@ bool VirtualMesh::_saves_pages_only() const {
 }
 
 void VirtualMesh::_validate_property(PropertyInfo &p_property) const {
-	const bool in_pages = p_property.name == "arrays" || p_property.name.begins_with("cluster_");
+	const bool in_pages = p_property.name == "arrays" || p_property.name.begins_with("cluster_") || p_property.name == "bone_pairs";
 	if ((in_pages && _saves_pages_only()) || (p_property.name == "pages" && !_saves_pages_only())) {
 		p_property.usage &= ~PROPERTY_USAGE_STORAGE;
 	}

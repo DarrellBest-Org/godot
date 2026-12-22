@@ -100,12 +100,18 @@ void find_bone_pairs(const uint32_t *p_indices, uint32_t p_index_count, uint32_t
 			}
 		}
 	}
+	// Never 0, even if all the triangles that bones share have no size.
+	AABB all;
+	for (uint32_t i = 0; i < bounds.size(); i++) {
+		all = i == 0 ? bounds[i] : all.merge(bounds[i]);
+	}
+	const float least_reach = MAX(float(all.get_longest_axis_size()) * 1e-6f, 1e-15f);
 	r_mesh.bone_reach.resize_initialized(p_bone_count);
 	for (uint32_t i = 0; i < r_pairs.size(); i++) {
 		r_pairs[i].center = bounds[i].get_center();
 		r_pairs[i].radius = bounds[i].size.length() * 0.5f;
 		for (int32_t bone : r_pairs[i].bones) {
-			r_mesh.bone_reach[bone] = MAX(r_mesh.bone_reach[bone], r_pairs[i].radius);
+			r_mesh.bone_reach[bone] = MAX(MAX(r_mesh.bone_reach[bone], r_pairs[i].radius), least_reach);
 		}
 	}
 	for (VirtualGeometryBuilder::BonePair &pair : r_pairs) {
@@ -183,6 +189,9 @@ void make_skin_list(const Mesh &p_mesh, const LocalVector<uint32_t> &p_indices, 
 				pairs.insert(p_mesh.pair_ids[pair_key(corners[i], corners[j])]);
 			}
 		}
+	}
+	if (bones.is_empty()) {
+		bones.insert(0); // No vertex has any weight. Every cluster needs a bone.
 	}
 	for (uint32_t bone : bones) {
 		r_list.bones.push_back(bone);
