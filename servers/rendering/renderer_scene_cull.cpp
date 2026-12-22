@@ -3337,6 +3337,9 @@ void RendererSceneCull::_update_ray_tracing_scenario(Scenario *p_scenario, const
 		rt_instance.geometry = idata.instance_geometry;
 		rt_instance.visible = !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY);
 		rt_instance.casts_shadows = idata.flags & InstanceData::FLAG_CAST_SHADOWS;
+		if (idata.flags & InstanceData::FLAG_USES_MESH_INSTANCE) {
+			rt_instance.in_view = p_scenario->instance_aabbs[i].in_frustum(cull.frustum);
+		}
 		if (idata.instance->lightmap) {
 			rt_instance.lightmap_instance = static_cast<InstanceLightmapData *>(idata.instance->lightmap->base_data)->instance;
 			rt_instance.lightmap_uv_scale = idata.instance->lightmap_uv_scale;
@@ -3346,7 +3349,7 @@ void RendererSceneCull::_update_ray_tracing_scenario(Scenario *p_scenario, const
 		}
 		ray_tracing_instances.push_back(rt_instance);
 	}
-	scene_render->ray_tracing_update_scenario(p_scenario->self, Span<RendererSceneRender::RayTracingInstance>(ray_tracing_instances.ptr(), ray_tracing_instances.size()));
+	scene_render->ray_tracing_update_scenario(p_scenario->self, Span<RendererSceneRender::RayTracingInstance>(ray_tracing_instances.ptr(), ray_tracing_instances.size()), p_camera_position);
 }
 
 void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows, RenderingServerTypes::RenderInfo *r_render_info) {

@@ -370,6 +370,7 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 	acceleration_structure.type = RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
 	acceleration_structure.driver_id = driver->blas_create(rdd_geometries, p_flags);
 	ERR_FAIL_COND_V_MSG(!acceleration_structure.driver_id, RID(), "Failed to create BLAS.");
+	acceleration_structure.allow_update = p_flags.has_flag(ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT);
 
 	acceleration_structure.draw_tracker = RDG::resource_tracker_create();
 	acceleration_structure.draw_tracker->acceleration_structure_driver_id = acceleration_structure.driver_id;
@@ -445,6 +446,14 @@ RID RenderingDevice::tlas_create(uint32_t p_max_instance_count, BitField<Acceler
 }
 
 Error RenderingDevice::blas_build(RID p_blas) {
+	return _blas_build(p_blas, false);
+}
+
+Error RenderingDevice::blas_update(RID p_blas) {
+	return _blas_build(p_blas, true);
+}
+
+Error RenderingDevice::_blas_build(RID p_blas, bool p_update) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 
 	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Building BLAS is forbidden during creation of a draw list.");
@@ -453,11 +462,12 @@ Error RenderingDevice::blas_build(RID p_blas) {
 
 	AccelerationStructure *blas = acceleration_structure_owner.get_or_null(p_blas);
 	ERR_FAIL_NULL_V_MSG(blas, ERR_INVALID_PARAMETER, "BLAS argument is not valid.");
+	ERR_FAIL_COND_V_MSG(p_update && (!blas->allow_update || blas->invalidated), ERR_INVALID_PARAMETER, "Only a BLAS that was created with ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT and has been built can be updated.");
 
 	Error err = _acceleration_structure_scratch_buffer_create(blas);
 	ERR_FAIL_COND_V(err != OK, err);
 
-	draw_graph.add_blas_build(blas->driver_id, blas->scratch_buffer, blas->draw_tracker, blas->draw_trackers);
+	draw_graph.add_blas_build(blas->driver_id, blas->scratch_buffer, blas->draw_tracker, blas->draw_trackers, p_update);
 
 	blas->invalidated = false;
 	_blas_remove_tlas_dependencies(blas, p_blas);

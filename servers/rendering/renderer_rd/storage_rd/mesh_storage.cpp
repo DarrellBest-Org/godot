@@ -1399,6 +1399,9 @@ void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface)
 			RD::get_singleton()->free_rid(surface.vertex_buffer[i]);
 		}
 	}
+	if (surface.ray_tracing_geometry != RayTracingGeometryListener::INVALID_GEOMETRY && ray_tracing_listener) {
+		ray_tracing_listener->ray_tracing_geometry_free(surface.ray_tracing_geometry);
+	}
 
 	mi->surfaces.remove_at(p_surface);
 
@@ -1415,30 +1418,61 @@ void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface)
 	mi->dirty = true;
 }
 
+bool MeshStorage::_mesh_instance_needs_update(const MeshInstance *mi) const {
+	if (mi->dirty || mi->weights_dirty) {
+		return true;
+	}
+	const Skeleton *sk = skeleton_owner.get_or_null(mi->skeleton);
+	return sk && sk->version != mi->skeleton_version;
+}
+
 void MeshStorage::mesh_instance_check_for_update(RID p_mesh_instance) {
 	MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
 
-	bool needs_update = mi->dirty;
-
 	if (mi->weights_dirty && !mi->weight_update_list.in_list()) {
 		dirty_mesh_instance_weights.add(&mi->weight_update_list);
-		needs_update = true;
 	}
-
-	if (mi->array_update_list.in_list()) {
-		return;
-	}
-
-	if (!needs_update && mi->skeleton.is_valid()) {
-		Skeleton *sk = skeleton_owner.get_or_null(mi->skeleton);
-		if (sk && sk->version != mi->skeleton_version) {
-			needs_update = true;
-		}
-	}
-
-	if (needs_update) {
+	if (!mi->array_update_list.in_list() && _mesh_instance_needs_update(mi)) {
 		dirty_mesh_instance_arrays.add(&mi->array_update_list);
 	}
+}
+
+bool MeshStorage::mesh_instance_needs_update(RID p_mesh_instance) const {
+	const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+	ERR_FAIL_NULL_V(mi, false);
+	return _mesh_instance_needs_update(mi);
+}
+
+uint64_t MeshStorage::mesh_instance_get_deform_version(RID p_mesh_instance) const {
+	const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+	ERR_FAIL_NULL_V(mi, 0);
+	return mi->deform_version;
+}
+
+RID MeshStorage::mesh_instance_surface_get_deformed_buffer(RID p_mesh_instance, uint32_t p_surface) const {
+	const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+	ERR_FAIL_NULL_V(mi, RID());
+	ERR_FAIL_UNSIGNED_INDEX_V(p_surface, mi->surfaces.size(), RID());
+	// The skeleton shader does not decode compressed surfaces, so their deformed vertices are meaningless.
+	if (mi->mesh->surfaces[p_surface]->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
+		return RID();
+	}
+	const MeshInstance::Surface &surface = mi->surfaces[p_surface];
+	return surface.vertex_buffer[surface.current_buffer];
+}
+
+uint32_t MeshStorage::mesh_instance_surface_get_ray_tracing_geometry(RID p_mesh_instance, uint32_t p_surface) const {
+	const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+	ERR_FAIL_NULL_V(mi, RayTracingGeometryListener::INVALID_GEOMETRY);
+	ERR_FAIL_UNSIGNED_INDEX_V(p_surface, mi->surfaces.size(), RayTracingGeometryListener::INVALID_GEOMETRY);
+	return mi->surfaces[p_surface].ray_tracing_geometry;
+}
+
+void MeshStorage::mesh_instance_surface_set_ray_tracing_geometry(RID p_mesh_instance, uint32_t p_surface, uint32_t p_geometry) {
+	MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+	ERR_FAIL_NULL(mi);
+	ERR_FAIL_UNSIGNED_INDEX(p_surface, mi->surfaces.size());
+	mi->surfaces[p_surface].ray_tracing_geometry = p_geometry;
 }
 
 void MeshStorage::mesh_instance_set_canvas_item_transform(RID p_mesh_instance, const Transform2D &p_transform) {
@@ -1554,6 +1588,7 @@ void MeshStorage::update_mesh_instances() {
 		}
 
 		mi->dirty = false;
+		mi->deform_version++;
 		if (sk) {
 			mi->skeleton_version = sk->version;
 		}

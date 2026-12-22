@@ -104,4 +104,57 @@ TEST_CASE("[RayTracingScene] Which materials probe rays pass through") {
 	CHECK_FALSE_MESSAGE(RayTracingScene::is_see_through(false, 1.0f), "Blended but opaque by colour, as decals on a wall: the same rule as ProbeGIVolume's geometry.");
 }
 
+TEST_CASE("[RayTracingScene] Deformed meshes take turns within the budget") {
+	using Candidate = RayTracingScene::DeformCandidate;
+	const auto candidate = [](uint32_t p_triangles, float p_urgency) {
+		Candidate c;
+		c.triangles = p_triangles;
+		c.urgency = p_urgency;
+		return c;
+	};
+	LocalVector<Candidate> candidates;
+	RayTracingScene::limit_deform_candidates(candidates, 100);
+	CHECK(candidates.is_empty());
+
+	candidates = LocalVector<Candidate>({ candidate(60, 1), candidate(60, 3), candidate(30, 2), candidate(50, 0.5) });
+	RayTracingScene::limit_deform_candidates(candidates, 100);
+	REQUIRE_MESSAGE(candidates.size() == 2, "What does not fit waits.");
+	CHECK(candidates[0].urgency == 3);
+	CHECK(candidates[1].urgency == 2);
+
+	candidates = LocalVector<Candidate>({ candidate(10, 1), candidate(500, 2) });
+	RayTracingScene::limit_deform_candidates(candidates, 100);
+	REQUIRE_MESSAGE(candidates.size() == 1, "A mesh over the budget is updated alone.");
+	CHECK(candidates[0].triangles == 500);
+}
+
+TEST_CASE("[RayTracingScene] No deformed mesh waits forever") {
+	// One large mesh in view and many small, far ones behind the camera, all moving every frame.
+	constexpr uint32_t COUNT = 9;
+	const AABB near_bounds(Vector3(-1, -1, -5), Vector3(2, 2, 2));
+	const AABB far_bounds(Vector3(0, 0, 500), Vector3(1, 2, 1));
+	uint64_t updated_frame[COUNT] = {};
+	uint32_t updates[COUNT] = {};
+	for (uint64_t frame = 1; frame <= 2000; frame++) {
+		LocalVector<RayTracingScene::DeformCandidate> candidates;
+		for (uint32_t i = 0; i < COUNT; i++) {
+			RayTracingScene::DeformCandidate c;
+			c.mesh = RID::from_uint64(i + 1);
+			c.triangles = 100;
+			c.urgency = RayTracingScene::deform_urgency(i == 0 ? near_bounds : far_bounds, Vector3(), i == 0, frame - updated_frame[i]);
+			candidates.push_back(c);
+		}
+		RayTracingScene::limit_deform_candidates(candidates, 100);
+		REQUIRE(candidates.size() == 1);
+		const uint32_t updated = candidates[0].mesh.get_id() - 1;
+		updated_frame[updated] = frame;
+		updates[updated]++;
+	}
+	for (uint32_t i = 1; i < COUNT; i++) {
+		CHECK(updates[i] > 0);
+		CHECK_MESSAGE(updates[0] > updates[i] * 10, "The one that shows the most is updated the most.");
+	}
+	CHECK(RayTracingScene::deform_urgency(far_bounds, Vector3(), false, RayTracingScene::NEVER_UPDATED) > RayTracingScene::deform_urgency(near_bounds, Vector3(), true, 100000));
+}
+
 } // namespace TestRayTracingScene

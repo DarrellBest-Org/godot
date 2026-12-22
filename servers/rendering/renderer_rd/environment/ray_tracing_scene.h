@@ -39,6 +39,7 @@
 #include "servers/rendering/renderer_rd/environment/ray_tracing_surface_cache.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_debug.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_deform.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_gather.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_sun_shadows.glsl.gen.h"
@@ -55,6 +56,9 @@ namespace RendererRD {
 // Geometry lives in three shared GPU heaps (positions, indices, shading attributes) carved up by
 // RayTracingRangeAllocator, so a shader can read any hit triangle without bindless buffers. Each BLAS is built
 // straight from its range of the position and index heaps.
+//
+// A mesh instance that a skeleton or blend shapes deform has a vertex range and a BLAS of its own per surface, which
+// follow the vertices skinning writes. It shares the mesh's indices, and is traced undeformed until its first update.
 //
 // Needs RenderingDevice::SUPPORTS_RAY_QUERY and the project setting rendering/ray_tracing/enabled.
 class RayTracingScene : public MeshStorage::RayTracingGeometryListener {
@@ -79,7 +83,7 @@ public:
 		uint32_t vertex_offset = 0;
 		uint32_t index_offset = 0;
 		uint32_t flags = 0;
-		uint32_t layer_mask = 0;
+		uint32_t rest_vertex_offset = 0; // The undeformed mesh, which the cards show. Usually vertex_offset itself.
 		uint32_t albedo[2] = {};
 		uint32_t emission[2] = {};
 		uint32_t card_set = RayTracingSurfaceCache::INVALID;
@@ -113,6 +117,20 @@ public:
 	static bool is_see_through(bool p_shader_casts_shadows, float p_albedo_alpha) {
 		return !p_shader_casts_shadows && p_albedo_alpha < 0.9f;
 	}
+
+	// A mesh instance whose BLASes no longer have the shape it is drawn with.
+	struct DeformCandidate {
+		RID mesh_instance;
+		RID mesh;
+		uint32_t triangles = 0;
+		float urgency = 0.0f;
+	};
+	// Grows with every frame an instance waits, faster the larger it looks and if the camera sees it, so everything gets
+	// its turn. p_age is in frames; an instance that was never updated comes before all others.
+	static constexpr uint64_t NEVER_UPDATED = UINT64_MAX;
+	static float deform_urgency(const AABB &p_bounds, const Vector3 &p_camera_position, bool p_in_view, uint64_t p_age);
+	// Keeps the most urgent candidates whose triangles fit the budget. The first one always stays, whatever its size.
+	static void limit_deform_candidates(LocalVector<DeformCandidate> &r_candidates, uint32_t p_triangle_budget);
 
 	// Matches the attribute layout in ray_tracing_scene_inc.glsl (one uvec4 per vertex).
 	struct VertexAttributes {
@@ -214,6 +232,8 @@ public:
 
 	struct Stats {
 		uint32_t geometries = 0;
+		uint32_t deformed_geometries = 0;
+		uint32_t deformed_updates = 0;
 		uint32_t triangles = 0;
 		uint32_t pending_blas = 0;
 		uint32_t instances = 0;
@@ -226,15 +246,33 @@ private:
 	static constexpr uint32_t MIN_HEAP_VERTICES = 64 * 1024;
 	static constexpr uint32_t MIN_HEAP_INDICES = 192 * 1024;
 	static constexpr uint32_t MIN_INSTANCES = 256;
+	// A deformed BLAS is refit this many times, then built again: refits keep the tree of the pose it was built in, and
+	// its boxes overlap more the further the pose moves on.
+	static constexpr uint32_t REFITS_PER_BUILD = 64;
 
 	struct Geometry {
 		uint32_t vertex_offset = RayTracingRangeAllocator::INVALID;
+		uint32_t rest_vertex_offset = RayTracingRangeAllocator::INVALID; // Same as vertex_offset unless this is deformed.
 		uint32_t vertex_count = 0;
 		uint32_t index_offset = RayTracingRangeAllocator::INVALID;
 		uint32_t index_count = 0;
 		RID blas;
 		bool built = false; // False while it waits in pending_blas.
 		bool used = false;
+
+		// Only if deformed.
+		uint32_t updates = 0;
+		uint64_t deform_version = 0; // The mesh instance's when it was last copied.
+		uint64_t updated_frame = 0;
+
+		bool is_deformed() const { return rest_vertex_offset != vertex_offset; }
+	};
+
+	struct DeformPushConstant {
+		uint32_t vertex_count;
+		uint32_t vertex_offset;
+		uint32_t rest_vertex_offset;
+		uint32_t normal_stride;
 	};
 
 	// What ray_tracing_geometry_add decoded, until the render thread uploads it.
@@ -379,6 +417,9 @@ private:
 	LocalVector<uint32_t> free_geometry_ids;
 	uint32_t geometry_id_count = 0;
 	LocalVector<uint32_t> pending_blas;
+	LocalVector<DeformCandidate> deform_candidates;
+	uint32_t deformed_geometry_count = 0;
+	uint32_t deformed_updates = 0; // In the last update of a scenario.
 	uint32_t triangle_count = 0;
 	// Bumped when a BLAS may have been freed or moved, so TLASes built earlier in the frame are rebuilt.
 	uint64_t geometry_version = 0;
@@ -399,6 +440,10 @@ private:
 	ProbeGI::ActiveVolumes probe_volumes;
 	RID probe_volumes_ubo;
 	RID probe_lights_buffer; // ProbeGI::MAX_LIGHTS per volume.
+
+	RayTracingDeformShaderRD deform_shader;
+	RID deform_shader_version;
+	PipelineDeferredRD deform_pipeline;
 
 	RayTracingReflectionsShaderRD reflections_shader;
 	RID reflections_shader_version;
@@ -422,9 +467,17 @@ private:
 
 	void _ensure_heaps(uint32_t p_vertex_count, uint32_t p_index_count);
 	void _grow_heaps(uint32_t p_vertex_capacity, uint32_t p_index_capacity);
+	uint32_t _reserve_geometry_id(); // Call with geometry_upload_mutex locked.
+	void _set_geometry(uint32_t p_id, const Geometry &p_geometry); // Its vertices and indices have a place in the heaps.
 	void _upload_geometry(uint32_t p_geometry, const GeometryUpload &p_upload);
+	bool _has_geometry(uint32_t p_geometry) const { return p_geometry < geometries.size() && geometries[p_geometry].used; }
+	void _queue_blas_build(uint32_t p_geometry);
 	void _build_pending_blas();
+	void _find_deform_candidates(Span<RendererSceneRender::RayTracingInstance> p_instances, const Vector3 &p_camera_position);
+	uint32_t _ensure_deformed_geometry(RID p_mesh_instance, RID p_mesh, uint32_t p_surface);
+	void _update_deformed_geometries(Span<RendererSceneRender::RayTracingInstance> p_instances, const Vector3 &p_camera_position);
 	void _free_scenario(ScenarioData &p_data);
+	static uint8_t _instance_mask(const RendererSceneRender::RayTracingInstance &p_instance);
 	void _add_instance(ScenarioData &p_data, const RendererSceneRender::RayTracingInstance &p_instance, bool p_multimesh);
 	void _material_record(RID p_material, InstanceRecord &r_record);
 	uint32_t _lightmap_slot(ScenarioData &p_data, RID p_lightmap_instance);
@@ -448,8 +501,9 @@ public:
 	// Uploads the geometries added since the last frame. Call once per frame, before any scenario is updated.
 	void upload_geometries();
 
-	// Builds pending BLASes and this scenario's TLAS (once per frame per scenario) and makes it current.
-	void update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances);
+	// Updates deformed geometry, builds pending BLASes and this scenario's TLAS (once per frame per scenario) and makes
+	// it current. Call after the skinning of what is drawn this frame.
+	void update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances, const Vector3 &p_camera_position);
 	void scenario_free(RID p_scenario);
 	bool has_current_tlas() const;
 
