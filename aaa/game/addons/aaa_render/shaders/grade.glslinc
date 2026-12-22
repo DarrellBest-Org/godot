@@ -1,0 +1,14 @@
+// Shared by the film grade's passes: how brightness maps to the bilateral grid's slabs.
+
+const int BINS = 32;
+const float RANGE = 12.0; // stops either side of middle grey
+
+float stops_of(vec3 color, float middle_grey) {
+	float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+	// Not a number, black and infinite all land inside the grid.
+	return luminance > 0.0 ? clamp(log2(luminance / middle_grey), -RANGE, RANGE) : -RANGE;
+}
+
+float slab_of(float stops) {
+	return (stops / RANGE * 0.5 + 0.5) * float(BINS - 1);
+}

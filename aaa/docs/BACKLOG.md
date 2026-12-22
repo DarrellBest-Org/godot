@@ -245,8 +245,22 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - `mesh_create_arrays_from_surface_data` runs on the render thread for every surface added with RT on; time it for big streamed meshes.
 - Add a scene-level test (add/free 600 meshes: stats return to 0, heap capacity stable, no errors).
 
-## Owed or small, from the G5 step 1 review (PR 83)
+## Owed or small, from the G5 reviews (PRs 83 and 93)
 
-- Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost and swap cost of texture streaming.
-- Warn once when the textures that must stay loaded (full-resolution uses plus the smallest mips) exceed the budget by
-  themselves. Today it only shows in the reported numbers.
+- Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
+  the cost of the feedback pass of texture streaming.
+- `add_feedback_material` returns material 0 past 65,536 materials in one view. Return a value that is ignored, and
+  note in a comment that id 0 is a real material (reports are told apart by their nonzero UV rate).
+
+## Owed, from the G8 debris review (PR 73)
+
+- Pool load time: on cloud llvmpipe it rose from about 99 s to 140-199 s with the soil banks and the new rubble. The cause is unknown (generating them takes about 3 s). Find it, and measure the load on Thor.
+- Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice) and of the rubble's multimeshes (one per kind, shape, size class and cell).
+- Owed on Thor: the crest of the basin heap is near white in direct sun at LOW on llvmpipe (view_5); check it on a real GPU.
+
+## Owed or small, from the R9 sky work
+
+- Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
+  TAA and FSR2; a run on the Mobile renderer.
+- `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
+  passed since. Cause unknown.

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://vt7r4o5r43kf"
+path="res://.godot/imported/grade_blur.glsl-9c843a18b0c825963a4c6ee9d9169a76.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/grade_blur.glsl"
+dest_files=["res://.godot/imported/grade_blur.glsl-9c843a18b0c825963a4c6ee9d9169a76.res"]
+
+[params]
+
