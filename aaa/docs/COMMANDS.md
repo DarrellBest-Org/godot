@@ -842,7 +842,7 @@ Resource, so a game can change a copy or save its own.
 | Its own easing | `change_weather(mixed, 0.0)` redraws everything, so rather set the sky's properties each frame |
 
 `AaaWeather` has `altocumulus` and `storminess` as well, and its `rain` now also drives the shafts. `BROKEN` and `WIND` come with
-some altocumulus, `RAIN` with a little storminess, `STORM` with all of it. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
+some altocumulus, `RAIN` with a little storminess, `STORM` with all of it under a high veil. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
 
 While a weather eases it owns the cloud, air and wind properties; the sun, the night and the rest stay the game's.
 
@@ -916,6 +916,7 @@ Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 
 | star map against the stars in four night photos (Poly Haven) | found in all four, 14 to 22 standard deviations above chance, 0 to 12 minutes from the camera's clock |
 | sky over a city against Bortle's scale, straight up, 30 km visibility | within 10 % at levels 3, 5, 7 and 9 (the test's limit) |
 | dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
+| how uneven the storm is, mean of three views (blurred log2 light, standard deviation) | 0.67 stops; quarry_cloudy 0.64 |
 | overcast, fog, rain and storm against overcast, misty and cloudy photos, red/green and blue/green of the sky | 1.02 to 1.05 and 1.01 to 1.08 (photos: 0.90 to 1.00 and 1.01 to 1.14) |
 | clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
 | POP over a day of 60 minutes, limit 0.02 | 0.0006 (28 October 2026) and 0.0005 (22 October), largest step 0.08 levels |
