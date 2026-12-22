@@ -138,7 +138,7 @@ is part of the first feature that needs it.
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
 | R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
 | R16 | [Many lights](R16-many-lights.md) (new) | 25 | Engine C++ |
-| R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 30 | Engine C++ |
+| R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 40 | Engine C++ |
 | R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 36 | Add-on |
 | R19 | [Real-time path tracing](R19-real-time-path-tracing.md) (new) | 0 | Engine C++ |
 | R20 | [Neural rendering](R20-neural-rendering.md) (new) | 0 | Engine C++ plus vendor SDKs |

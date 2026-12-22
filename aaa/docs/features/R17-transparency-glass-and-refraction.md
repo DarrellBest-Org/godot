@@ -1,8 +1,8 @@
 # R17 Transparency, glass and refraction (added 2026-12-21)
 
-**Rating: 30 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
+**Rating: 40 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
 
-**Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug.
+**Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug. Built: thickness-aware refraction (Snell within 0.01 px), Beer-Lambert absorption, frosted blur, dispersion, Fresnel and procedural grime, SSIM 0.93 to 0.99 against Cycles on single panes. Two panes in a row still look wrong (needs an engine change), other transparents are not refracted through glass, no GPU numbers, not yet used in the pool.
 
 ## What 100 looks like
 
