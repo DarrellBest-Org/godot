@@ -1,8 +1,8 @@
 # R17 Transparency, glass and refraction (added 2026-12-21)
 
-**Rating: 30 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
+**Rating: 40 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
 
-**Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug.
+**Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug. Built: thickness-aware refraction (Snell within 0.01 px), Beer-Lambert absorption, frosted blur, dispersion, Fresnel and procedural grime, SSIM 0.93 to 0.99 against Cycles on single panes. Two panes in a row still look wrong (needs an engine change), other transparents are not refracted through glass, no GPU numbers, not yet used in the pool.
 
 ## What 100 looks like
 
@@ -32,8 +32,14 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Sorted alpha blending, screen-texture refraction, alpha hash.
-- **Ours:** Glass split on import (merged).
-- **Gap to 100:** OIT, rough refraction.
+- **Ours:** Glass split on import (merged). `glass_surface.gdshader` and `water_refractive.gdshader`: refraction by
+  Snell's law against the depth texture, Beer-Lambert colour, frosted blur from the screen copy's mips, dispersion,
+  two-face Fresnel reflection, procedural dust, runs and cracks, and a plain-alpha fallback (`AaaGlass`). SSIM against
+  Cycles 0.945 and 0.930 for rough panes (roughness 0.2 and 0.4), 0.992 clear (`tests/test_glass.py`, llvmpipe).
+  Details and limits: [COMMANDS.md](../COMMANDS.md), "Glass and refracting water".
+- **Not yet:** No kit or slice but `slices/glass` uses the new materials. PASS-MS is unmeasured (no GPU).
+- **Gap to 100:** OIT; glass seen through glass (two thick panes double hard edges, two deep colours mix wrongly);
+  condensation; transparency in RT effects; fog in front of a pane's reflection; the 50-pane POP test.
 
 ## How it gets built
 
@@ -43,4 +49,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Weighted blended OIT
-2. Rough refraction
+2. A screen copy that includes the panes behind (engine), so glass refracts glass
+3. The new materials in the pool and hall windows, and their PASS-MS on a real GPU

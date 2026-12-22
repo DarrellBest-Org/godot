@@ -38,7 +38,18 @@ game/audio/oneshots/creak_01.wav filter=lfs diff=lfs merge=lfs -text
 game/audio/oneshots/drip_01.wav filter=lfs diff=lfs merge=lfs -text
 game/foliage/trees/island_tree_01.glb filter=lfs diff=lfs merge=lfs -text
 game/foliage/trees/searsia_lucida_a.glb filter=lfs diff=lfs merge=lfs -text
-game/foliage/trees/tree_small_02.glb filter=lfs diff=lfs merge=lfs -text
 game/impostors/jacaranda_tree_albedo.png filter=lfs diff=lfs merge=lfs -text
 game/impostors/jacaranda_tree_normal.png filter=lfs diff=lfs merge=lfs -text
 game/slices/portrait/studio.hdr filter=lfs diff=lfs merge=lfs -text
+
+# Rubble scan textures and meshes (CC0 Poly Haven sources, aaa_rubble/pieces/SOURCES_*.md): Git LFS, exact paths.
+game/addons/aaa_rubble/pieces/brick.glb filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/brick_albedo.jpg filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/brick_normal.jpg filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/brick_orm.jpg filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/fines_albedo.jpg filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/fines_normal.jpg filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/stucco.glb filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/stucco_albedo.jpg filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/stucco_normal.jpg filter=lfs diff=lfs merge=lfs -text
+game/addons/aaa_rubble/pieces/stucco_orm.jpg filter=lfs diff=lfs merge=lfs -text

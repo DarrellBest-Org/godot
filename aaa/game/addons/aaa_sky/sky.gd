@@ -345,6 +345,17 @@ func _ease_weather(delta: float) -> void:
 		set(property, value)
 
 
+## The editor saves the scene without the sky and haze made here: a saved haze stays in the Compositor when the scene
+## opens again and _ready adds a new one, so every save added another.
+func _notification(what: int) -> void:
+	if haze == null:
+		return
+	if what == NOTIFICATION_EDITOR_PRE_SAVE:
+		_exit_tree()
+	elif what == NOTIFICATION_EDITOR_POST_SAVE:
+		_attach()
+
+
 ## Draws everything now, clouds included, instead of over the next frames: after a jump in time or place.
 func refresh() -> void:
 	if _tables == null:
