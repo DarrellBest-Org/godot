@@ -353,13 +353,14 @@ class Godot:
         return report
 
     def needs_import(self) -> bool:
-        """True on a fresh clone, or when a source asset changed since the last import through this tool."""
+        """True on a fresh clone, or when a source asset or its import settings (``.import``) changed since the last
+        import through this tool. An import writes the settings files itself, before the stamp."""
         stamp = self.settings.require_project() / IMPORT_STAMP
         if not stamp.is_file():
             return True
         imported_at = stamp.stat().st_mtime
         return any(
-            path.suffix.lower() in SOURCE_ASSETS and path.stat().st_mtime > imported_at
+            (path.suffix.lower() in SOURCE_ASSETS or path.suffix == ".import") and path.stat().st_mtime > imported_at
             for path in project_files(self.settings.require_project())
         )
 
