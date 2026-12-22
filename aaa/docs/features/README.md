@@ -23,7 +23,7 @@ The first catalog had 52 features at 40. 29 features were added at the 2026 bar,
 | R4 | 22 | 15 |
 | R5 | 50 | 46 |
 | R6 | 52 | 48 |
-| R7 | 5 | 12 |
+| R7 | 5 | 3 |
 | R9 | 30 | 25 |
 | R10 | 52 | 50 |
 | R12 | 25 | 20 |
