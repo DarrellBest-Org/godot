@@ -33,7 +33,9 @@
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs_binary.h"
 #include "servers/rendering/renderer_geometry_instance.h"
+#include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -55,7 +57,7 @@ bool RayTracingScene::is_supported() {
 	return rd != nullptr && rd->has_feature(RD::SUPPORTS_RAY_QUERY) && rd->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS);
 }
 
-void RayTracingScene::init() {
+void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_roughness_layers, bool p_radiance_array) {
 	if (!GLOBAL_GET("rendering/ray_tracing/enabled")) {
 		return;
 	}
@@ -67,10 +69,23 @@ void RayTracingScene::init() {
 
 	Vector<String> modes;
 	modes.push_back("\n");
-	debug_shader.initialize(modes);
+	radiance_array = p_radiance_array;
+	String defines = "\n#define RT_MAX_ROUGHNESS_LOD " + itos(p_roughness_layers - 1) + ".0\n";
+	if (radiance_array) {
+		defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
+	}
+	debug_shader.initialize(modes, defines);
 	debug_shader_version = debug_shader.version_create();
 	debug_pipeline.create_compute_pipeline(debug_shader.version_get_shader(debug_shader_version, 0));
 	debug_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(DebugUBO));
+
+	reflections_shader.initialize(modes, defines);
+	reflections_shader_version = reflections_shader.version_create();
+	reflections_pipeline.create_compute_pipeline(reflections_shader.version_get_shader(reflections_shader_version, 0));
+	reflections_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ReflectionUBO));
+
+	frame_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(FrameUBO));
+	surface_cache.init(p_capturer);
 
 	_grow_heaps(MIN_HEAP_VERTICES, MIN_HEAP_INDICES);
 
@@ -107,12 +122,21 @@ void RayTracingScene::free() {
 		}
 	}
 
+	surface_cache.free();
+
 	debug_pipeline.free();
-	if (debug_ubo.is_valid()) {
-		rd->free_rid(debug_ubo);
+	reflections_pipeline.free();
+	for (RID *ubo : { &debug_ubo, &reflections_ubo, &frame_ubo }) {
+		if (ubo->is_valid()) {
+			rd->free_rid(*ubo);
+			*ubo = RID();
+		}
 	}
 	if (debug_shader_version.is_valid()) {
 		debug_shader.version_free(debug_shader_version);
+	}
+	if (reflections_shader_version.is_valid()) {
+		reflections_shader.version_free(reflections_shader_version);
 	}
 	enabled = false;
 }
@@ -200,6 +224,7 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 	const PackedVector3Array vertices = arrays[RSE::ARRAY_VERTEX];
 	const PackedVector3Array normals = arrays[RSE::ARRAY_NORMAL];
 	const PackedVector2Array uvs = arrays[RSE::ARRAY_TEX_UV];
+	const PackedVector2Array uv2s = arrays[RSE::ARRAY_TEX_UV2];
 	PackedInt32Array indices = arrays[RSE::ARRAY_INDEX];
 
 	const uint32_t vertex_count = vertices.size();
@@ -235,6 +260,7 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 	attributes.resize(vertex_count);
 	const bool has_normals = normals.size() == int(vertex_count);
 	const bool has_uvs = uvs.size() == int(vertex_count);
+	const bool has_uv2s = uv2s.size() == int(vertex_count);
 	for (uint32_t i = 0; i < vertex_count; i++) {
 		const Vector3 &v = vertices[i];
 		positions[i * 3 + 0] = v.x;
@@ -250,6 +276,7 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 		}
 		a.uv[0] = has_uvs ? uvs[i].x : 0.0f;
 		a.uv[1] = has_uvs ? uvs[i].y : 0.0f;
+		a.uv2 = has_uv2s ? _pack_half2(uv2s[i].x, uv2s[i].y) : 0;
 	}
 
 	LocalVector<uint32_t> local_indices;
@@ -304,6 +331,26 @@ void RayTracingScene::ray_tracing_geometry_free(uint32_t p_geometry) {
 	geometry_version++;
 }
 
+void RayTracingScene::ray_tracing_geometry_update_positions(uint32_t p_geometry, uint32_t p_offset, Span<uint8_t> p_data) {
+	ERR_FAIL_UNSIGNED_INDEX(p_geometry, geometries.size());
+	Geometry &g = geometries[p_geometry];
+	ERR_FAIL_COND(!g.used);
+
+	// Normals and tangents follow the positions in the same buffer. The traced normals keep their first values: they
+	// are interleaved with UVs this update does not carry.
+	const uint32_t positions_size = g.vertex_count * sizeof(float) * 3;
+	if (p_offset >= positions_size) {
+		return;
+	}
+	const uint32_t size = MIN(uint32_t(p_data.size()), positions_size - p_offset);
+	RD::get_singleton()->buffer_update(position_heap, g.vertex_offset * sizeof(float) * 3 + p_offset, size, p_data.ptr());
+	if (g.built) {
+		g.built = false;
+		pending_blas.push_back(p_geometry);
+	}
+	geometry_version++;
+}
+
 void RayTracingScene::_build_pending_blas() {
 	if (pending_blas.is_empty()) {
 		return;
@@ -317,19 +364,23 @@ void RayTracingScene::_build_pending_blas() {
 			continue;
 		}
 
-		RD::AccelerationStructureGeometry geometry;
-		geometry.flags = RD::ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT;
-		geometry.vertex_buffer = position_heap;
-		geometry.vertex_offset = g.vertex_offset * sizeof(float) * 3;
-		geometry.vertex_stride = sizeof(float) * 3;
-		geometry.vertex_count = g.vertex_count;
-		geometry.vertex_format = RD::DATA_FORMAT_R32G32B32_SFLOAT;
-		geometry.index_buffer = index_heap;
-		geometry.index_offset = g.index_offset * sizeof(uint32_t);
-		geometry.index_count = g.index_count;
+		// A geometry whose positions changed keeps its BLAS and is built again in place.
+		if (g.blas.is_null()) {
+			RD::AccelerationStructureGeometry geometry;
+			// Opaque unless the instance says otherwise (materials with an alpha mask).
+			geometry.flags = RD::ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT;
+			geometry.vertex_buffer = position_heap;
+			geometry.vertex_offset = g.vertex_offset * sizeof(float) * 3;
+			geometry.vertex_stride = sizeof(float) * 3;
+			geometry.vertex_count = g.vertex_count;
+			geometry.vertex_format = RD::DATA_FORMAT_R32G32B32_SFLOAT;
+			geometry.index_buffer = index_heap;
+			geometry.index_offset = g.index_offset * sizeof(uint32_t);
+			geometry.index_count = g.index_count;
 
-		g.blas = rd->blas_create(Span<RD::AccelerationStructureGeometry>(&geometry, 1), RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
-		ERR_CONTINUE(g.blas.is_null());
+			g.blas = rd->blas_create(Span<RD::AccelerationStructureGeometry>(&geometry, 1), RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
+			ERR_CONTINUE(g.blas.is_null());
+		}
 		const Error err = rd->blas_build(g.blas);
 		ERR_CONTINUE(err != OK);
 		g.built = true;
@@ -370,6 +421,12 @@ void RayTracingScene::_material_record(RID p_material, InstanceRecord &r_record)
 	record.albedo[1] = _pack_half2(albedo.b, albedo.a);
 	record.emission[0] = _pack_half2(emission.r, emission.g);
 	record.emission[1] = _pack_half2(emission.b, 0.0f);
+	if (p_material.is_valid() && MaterialStorage::get_singleton()->material_has_alpha_coverage(p_material)) {
+		const uint32_t layer = surface_cache.get_alpha_mask(p_material);
+		if (layer != RayTracingSurfaceCache::INVALID) {
+			record.flags = INSTANCE_FLAG_ALPHA_MASK | (layer << INSTANCE_FLAGS_MASK_LAYER_SHIFT);
+		}
+	}
 	material_cache.insert(p_material, record);
 	r_record = record;
 }
@@ -387,6 +444,135 @@ void RayTracingScene::_free_scenario(ScenarioData &p_data) {
 	p_data.tlas_capacity = 0;
 	p_data.instance_capacity = 0;
 	p_data.instance_count = 0;
+}
+
+Transform3D RayTracingScene::multimesh_item_transform(const float *p_item) {
+	Transform3D transform;
+	for (int row = 0; row < 3; row++) {
+		transform.basis.rows[row] = Vector3(p_item[row * 4 + 0], p_item[row * 4 + 1], p_item[row * 4 + 2]);
+		transform.origin[row] = p_item[row * 4 + 3];
+	}
+	return transform;
+}
+
+bool RayTracingScene::is_transform_traceable(const Transform3D &p_transform) {
+	return p_transform.is_finite() && p_transform.basis.determinant() != 0;
+}
+
+void RayTracingScene::pack_lightmap_capture(const Color *p_sh, InstanceRecord &r_record) {
+	// Cosine convolution of the first two SH bands, as the scene shader evaluates captures.
+	constexpr float C0 = 0.886227f;
+	constexpr float C1 = 1.023327f;
+	const Color irradiance = p_sh[0] * C0;
+	const float luminance = irradiance.get_luminance();
+	Vector3 direction;
+	if (luminance > 1e-6f) {
+		// SH order: y, z, x. At most 2, reached by light from a single direction.
+		direction = Vector3(p_sh[3].get_luminance(), p_sh[1].get_luminance(), p_sh[2].get_luminance()) * (C1 / luminance);
+		direction = direction.limit_length(2.0f) * 0.5f;
+	}
+	r_record.lightmap_uv_scale[0] = _pack_half2(MAX(irradiance.r, 0.0f), MAX(irradiance.g, 0.0f));
+	r_record.lightmap_uv_scale[1] = _pack_half2(MAX(irradiance.b, 0.0f), 0.0f);
+	r_record.lightmap = LIGHTMAP_CAPTURE;
+	for (int i = 0; i < 3; i++) {
+		r_record.lightmap |= (uint32_t(int32_t(Math::round(direction[i] * 127.0f))) & 0xFF) << (8 + i * 8);
+	}
+}
+
+void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRender::RayTracingInstance &p_instance, bool p_multimesh) {
+	const RenderGeometryInstanceBase *geometry = static_cast<const RenderGeometryInstanceBase *>(p_instance.geometry);
+	const uint8_t mask = (p_instance.visible ? layers_to_mask(geometry->layer_mask) : 0) | (p_instance.casts_shadows ? MASK_SHADOW_CASTER : 0);
+	if (mask == 0) {
+		return;
+	}
+
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	RID mesh = geometry->data->base;
+	uint32_t item_count = 1;
+	const float *items = nullptr;
+	uint32_t item_stride = 0;
+	if (p_multimesh) {
+		items = mesh_storage->multimesh_get_ray_tracing_items(mesh, item_stride);
+		item_count = mesh_storage->multimesh_get_instances_to_draw(mesh);
+		mesh = mesh_storage->multimesh_get_mesh(mesh);
+		if (!items || item_count == 0 || mesh.is_null()) {
+			return;
+		}
+	}
+	uint32_t surface_count = 0;
+	const RID *surface_materials = mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
+	if (!surface_materials) {
+		return;
+	}
+
+	// One card set per mesh and material set, shared by every instance drawn the same way.
+	const uint32_t card_set = surface_cache.get_card_set(mesh, mesh_storage->mesh_get_aabb(mesh), geometry->data->material_override, geometry->data->surface_materials);
+
+	uint32_t lightmap = NO_LIGHTMAP;
+	uint32_t lightmap_uv_scale[2] = {};
+	if (p_instance.lightmap_instance.is_valid()) {
+		const uint32_t slot = _lightmap_slot(p_data, p_instance.lightmap_instance);
+		if (slot != NO_LIGHTMAP) {
+			lightmap = slot | (uint32_t(MAX(p_instance.lightmap_slice, 0)) << 16);
+			const Rect2 &uv_scale = p_instance.lightmap_uv_scale;
+			lightmap_uv_scale[0] = _pack_half2(uv_scale.position.x, uv_scale.position.y);
+			lightmap_uv_scale[1] = _pack_half2(uv_scale.size.x, uv_scale.size.y);
+		}
+	} else if (p_instance.lightmap_capture_sh) {
+		InstanceRecord capture;
+		pack_lightmap_capture(p_instance.lightmap_capture_sh, capture);
+		lightmap = capture.lightmap;
+		lightmap_uv_scale[0] = capture.lightmap_uv_scale[0];
+		lightmap_uv_scale[1] = capture.lightmap_uv_scale[1];
+	}
+
+	for (uint32_t i = 0; i < surface_count; i++) {
+		const uint32_t id = mesh_storage->mesh_surface_get_ray_tracing_geometry(mesh_storage->mesh_get_surface(mesh, i));
+		if (id >= geometries.size() || !geometries[id].built) {
+			continue;
+		}
+		const Geometry &g = geometries[id];
+
+		RID material = geometry->data->material_override;
+		if (material.is_null() && i < uint32_t(geometry->data->surface_materials.size())) {
+			material = geometry->data->surface_materials[i];
+		}
+		if (material.is_null()) {
+			material = surface_materials[i];
+		}
+
+		InstanceRecord record;
+		_material_record(material, record);
+		record.vertex_offset = g.vertex_offset;
+		record.index_offset = g.index_offset;
+		record.layer_mask = geometry->layer_mask;
+		record.card_set = card_set;
+		record.lightmap = lightmap;
+		record.lightmap_uv_scale[0] = lightmap_uv_scale[0];
+		record.lightmap_uv_scale[1] = lightmap_uv_scale[1];
+
+		RD::AccelerationStructureInstance as_instance;
+		as_instance.id = instance_records.size();
+		as_instance.mask = mask;
+		as_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
+		if (record.flags & INSTANCE_FLAG_ALPHA_MASK) {
+			as_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
+		}
+		as_instance.blas = g.blas;
+		instance_records.push_back(record);
+
+		for (uint32_t item = 0; item < item_count; item++) {
+			as_instance.transform = items ? geometry->transform * multimesh_item_transform(items + item * item_stride) : geometry->transform;
+			if (!is_transform_traceable(as_instance.transform)) {
+				continue;
+			}
+			if (tlas_instances.size() >= MAX_TLAS_INSTANCES) {
+				WARN_PRINT_ONCE(vformat("Ray tracing: the scene has more than %d mesh and multimesh instances. The rest are not traced.", MAX_TLAS_INSTANCES));
+				return;
+			}
+			tlas_instances.push_back(as_instance);
+		}
+	}
 }
 
 void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances) {
@@ -408,58 +594,22 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 
 	_build_pending_blas();
 
-	MeshStorage *mesh_storage = MeshStorage::get_singleton();
 	material_cache.clear();
 	tlas_instances.clear();
 	instance_records.clear();
+	sd->lightmap_count = 0;
 
-	for (const RendererSceneRender::RayTracingInstance &instance : p_instances) {
-		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(instance.geometry);
-		const uint8_t mask = (instance.visible ? layers_to_mask(geometry->layer_mask) : 0) | (instance.casts_shadows ? MASK_SHADOW_CASTER : 0);
-		if (mask == 0) {
-			continue;
-		}
-		if (geometry->data->base_type != RSE::INSTANCE_MESH) {
-			continue; // MultiMesh, particles and skinned deformation come in a later step.
-		}
-		const RID mesh = geometry->data->base;
-		uint32_t surface_count = 0;
-		const RID *surface_materials = mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
-		if (!surface_materials) {
-			continue;
-		}
-
-		for (uint32_t i = 0; i < surface_count; i++) {
-			const uint32_t id = mesh_storage->mesh_surface_get_ray_tracing_geometry(mesh_storage->mesh_get_surface(mesh, i));
-			if (id >= geometries.size() || !geometries[id].built) {
-				continue;
+	// Multimeshes last: if the scene is over the limit, scattered items go before single meshes do.
+	for (const RSE::InstanceType type : { RSE::INSTANCE_MESH, RSE::INSTANCE_MULTIMESH }) {
+		for (const RendererSceneRender::RayTracingInstance &instance : p_instances) {
+			if (static_cast<RenderGeometryInstanceBase *>(instance.geometry)->data->base_type == type) {
+				_add_instance(*sd, instance, type == RSE::INSTANCE_MULTIMESH);
 			}
-			const Geometry &g = geometries[id];
-
-			RID material = geometry->data->material_override;
-			if (material.is_null() && i < uint32_t(geometry->data->surface_materials.size())) {
-				material = geometry->data->surface_materials[i];
-			}
-			if (material.is_null()) {
-				material = surface_materials[i];
-			}
-
-			InstanceRecord record;
-			_material_record(material, record);
-			record.vertex_offset = g.vertex_offset;
-			record.index_offset = g.index_offset;
-			record.layer_mask = geometry->layer_mask;
-			instance_records.push_back(record);
-
-			RD::AccelerationStructureInstance as_instance;
-			as_instance.transform = geometry->transform;
-			as_instance.id = id & 0xFFFFFF;
-			as_instance.mask = mask;
-			as_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
-			as_instance.blas = g.blas;
-			tlas_instances.push_back(as_instance);
 		}
 	}
+
+	surface_cache.update();
+	_update_frame_ubo(*sd);
 
 	const uint32_t count = tlas_instances.size();
 	sd->instance_count = count;
@@ -475,21 +625,91 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 		sd->tlas_capacity = MAX(Math::next_power_of_2(count), MIN_INSTANCES);
 		sd->tlas = rd->tlas_create(sd->tlas_capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
 	}
-	if (sd->instance_capacity < count) {
+	if (sd->instance_capacity < instance_records.size()) {
 		if (sd->instance_buffer.is_valid()) {
 			rd->free_rid(sd->instance_buffer);
 		}
-		sd->instance_capacity = MAX(Math::next_power_of_2(count), MIN_INSTANCES);
+		sd->instance_capacity = MAX(Math::next_power_of_2(instance_records.size()), MIN_INSTANCES);
 		sd->instance_buffer = rd->storage_buffer_create(sd->instance_capacity * sizeof(InstanceRecord));
 	}
 	ERR_FAIL_COND(sd->tlas.is_null() || sd->instance_buffer.is_null());
 
 	rd->draw_command_begin_label("Ray Tracing TLAS Build");
-	rd->buffer_update(sd->instance_buffer, 0, count * sizeof(InstanceRecord), instance_records.ptr());
-	const Error err = rd->tlas_build(sd->tlas, Span<RD::AccelerationStructureInstance>(tlas_instances.ptr(), count));
+	rd->buffer_update(sd->instance_buffer, 0, instance_records.size() * sizeof(InstanceRecord), instance_records.ptr());
+	const Error err = rd->tlas_build(sd->tlas, Span<RD::AccelerationStructureInstance>(tlas_instances.ptr(), count), true);
 	rd->draw_command_end_label();
 	if (err != OK) {
 		sd->instance_count = 0;
+	}
+}
+
+uint32_t RayTracingScene::_lightmap_slot(ScenarioData &p_data, RID p_lightmap_instance) {
+	for (uint32_t i = 0; i < p_data.lightmap_count; i++) {
+		if (p_data.lightmaps[i] == p_lightmap_instance) {
+			return i;
+		}
+	}
+	LightStorage *light_storage = LightStorage::get_singleton();
+	if (p_data.lightmap_count >= MAX_LIGHTMAPS || !light_storage->owns_lightmap_instance(p_lightmap_instance)) {
+		return NO_LIGHTMAP; // Beyond eight lightmaps, hits fall back to the environment ambient.
+	}
+	const RID lightmap = light_storage->lightmap_instance_get_lightmap(p_lightmap_instance);
+	if (lightmap.is_null() || light_storage->lightmap_get_texture(lightmap).is_null()) {
+		return NO_LIGHTMAP;
+	}
+	p_data.lightmaps[p_data.lightmap_count] = p_lightmap_instance;
+	return p_data.lightmap_count++;
+}
+
+void RayTracingScene::_update_frame_ubo(const ScenarioData &p_data) {
+	FrameUBO ubo = {};
+	const Vector3 sun = frame_lighting.sun_direction.normalized();
+	ubo.sun_direction[0] = sun.x;
+	ubo.sun_direction[1] = sun.y;
+	ubo.sun_direction[2] = sun.z;
+	ubo.sun_direction[3] = frame_lighting.has_sun ? 1.0f : 0.0f;
+	ubo.sun_color[0] = frame_lighting.sun_color.r;
+	ubo.sun_color[1] = frame_lighting.sun_color.g;
+	ubo.sun_color[2] = frame_lighting.sun_color.b;
+	ubo.sun_color[3] = frame_lighting.sun_baked ? 1.0f : 0.0f;
+	ubo.ambient_color[0] = frame_lighting.ambient_color.r;
+	ubo.ambient_color[1] = frame_lighting.ambient_color.g;
+	ubo.ambient_color[2] = frame_lighting.ambient_color.b;
+	ubo.ambient_color[3] = frame_lighting.sky_radiance.is_valid() ? frame_lighting.sky_mix : 0.0f;
+	const Basis to_sky = frame_lighting.sky_orientation.inverse();
+	for (int row = 0; row < 3; row++) {
+		ubo.to_sky[row][0] = to_sky.rows[row].x;
+		ubo.to_sky[row][1] = to_sky.rows[row].y;
+		ubo.to_sky[row][2] = to_sky.rows[row].z;
+	}
+	ubo.to_sky[0][3] = frame_lighting.sky_energy;
+	ubo.to_sky[1][3] = frame_lighting.sky_border_size;
+
+	LightStorage *light_storage = LightStorage::get_singleton();
+	for (uint32_t i = 0; i < p_data.lightmap_count; i++) {
+		const RID lightmap = light_storage->lightmap_instance_get_lightmap(p_data.lightmaps[i]);
+		const Basis to_lightmap = light_storage->lightmap_instance_get_transform(p_data.lightmaps[i]).basis.inverse();
+		FrameUBO::Lightmap &lm = ubo.lightmaps[i];
+		for (int row = 0; row < 3; row++) {
+			lm.to_lightmap[row][0] = to_lightmap.rows[row].x;
+			lm.to_lightmap[row][1] = to_lightmap.rows[row].y;
+			lm.to_lightmap[row][2] = to_lightmap.rows[row].z;
+		}
+		// Physical light units would scale this by the camera's exposure normalization over the baked one.
+		lm.params[0] = 1.0f;
+		lm.params[1] = light_storage->lightmap_uses_spherical_harmonics(lightmap) ? 1.0f : 0.0f;
+	}
+	RD::get_singleton()->buffer_update(frame_ubo, 0, sizeof(FrameUBO), &ubo);
+}
+
+void RayTracingScene::set_frame_lighting(const FrameLighting &p_lighting) {
+	if (!enabled) {
+		return;
+	}
+	frame_lighting = p_lighting;
+	const ScenarioData *sd = scenarios.getptr(current_scenario);
+	if (sd) {
+		_update_frame_ubo(*sd);
 	}
 }
 
@@ -523,6 +743,37 @@ Vector<RD::Uniform> RayTracingScene::get_scene_uniforms() const {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, index_heap));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, attribute_heap));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, sd->instance_buffer));
+
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	const RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, surface_cache.get_card_buffer()));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>{ linear, surface_cache.get_albedo_atlas() }));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>{ linear, surface_cache.get_emission_atlas() }));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 8, Vector<RID>{ nearest, surface_cache.get_depth_atlas() }));
+
+	LightStorage *light_storage = LightStorage::get_singleton();
+	const RID black = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK);
+	RD::Uniform lightmap_textures;
+	lightmap_textures.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+	lightmap_textures.binding = 9;
+	for (uint32_t i = 0; i < MAX_LIGHTMAPS; i++) {
+		RID texture;
+		if (i < sd->lightmap_count) {
+			texture = TextureStorage::get_singleton()->texture_get_rd_texture(light_storage->lightmap_get_texture(light_storage->lightmap_instance_get_lightmap(sd->lightmaps[i])));
+		}
+		lightmap_textures.append_id(texture.is_valid() ? texture : black);
+	}
+	uniforms.push_back(lightmap_textures);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, linear));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 11, frame_ubo));
+	const RID linear_repeat = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 12, Vector<RID>{ linear_repeat, surface_cache.get_mask_array() }));
+	RID sky = frame_lighting.sky_radiance;
+	if (sky.is_null()) {
+		sky = TextureStorage::get_singleton()->texture_rd_get_default(radiance_array ? TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 13, Vector<RID>{ material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED), sky }));
 	return uniforms;
 }
 
@@ -535,14 +786,6 @@ void RayTracingScene::draw_debug(RID p_output, const Size2i &p_size, const Debug
 	DebugUBO ubo = {};
 	MaterialStorage::store_camera(p_params.projection.inverse(), ubo.inv_projection);
 	MaterialStorage::store_transform(p_params.cam_transform, ubo.cam_to_world);
-	const Vector3 sun = p_params.sun_direction.normalized();
-	ubo.sun_direction[0] = sun.x;
-	ubo.sun_direction[1] = sun.y;
-	ubo.sun_direction[2] = sun.z;
-	ubo.sun_direction[3] = p_params.has_sun ? 1.0f : 0.0f;
-	ubo.sun_color[0] = p_params.sun_color.r;
-	ubo.sun_color[1] = p_params.sun_color.g;
-	ubo.sun_color[2] = p_params.sun_color.b;
 	ubo.sky_color[0] = p_params.sky_color.r;
 	ubo.sky_color[1] = p_params.sky_color.g;
 	ubo.sky_color[2] = p_params.sky_color.b;
@@ -579,6 +822,56 @@ void RayTracingScene::draw_debug(RID p_output, const Size2i &p_size, const Debug
 	rd->draw_command_end_label();
 }
 
+/* REFLECTIONS */
+
+void RayTracingScene::trace_reflections(const ReflectionParams &p_params) {
+	if (!has_current_tlas()) {
+		return;
+	}
+	RenderingDevice *rd = RD::get_singleton();
+
+	ReflectionUBO ubo = {};
+	MaterialStorage::store_camera(p_params.projection.inverse(), ubo.inv_projection);
+	MaterialStorage::store_transform(p_params.cam_transform, ubo.cam_to_world);
+	ubo.eye_offset[0] = p_params.eye_offset.x;
+	ubo.eye_offset[1] = p_params.eye_offset.y;
+	ubo.eye_offset[2] = p_params.eye_offset.z;
+	ubo.size[0] = p_params.size.x;
+	ubo.size[1] = p_params.size.y;
+	ubo.cull_mask = p_params.cull_mask;
+	ubo.orthogonal = p_params.orthogonal ? 1 : 0;
+	ubo.max_distance = p_params.max_distance;
+	ubo.mipmaps = float(p_params.mipmaps);
+	ubo.projection_scale[0] = Math::abs(p_params.projection.columns[0][0]);
+	ubo.projection_scale[1] = Math::abs(p_params.projection.columns[1][1]);
+	rd->buffer_update(reflections_ubo, 0, sizeof(ReflectionUBO), &ubo);
+
+	const RID shader = reflections_shader.version_get_shader(reflections_shader_version, 0);
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	const Vector<RD::Uniform> scene_uniforms = get_scene_uniforms();
+	LocalVector<RD::Uniform> scene_uniform_list;
+	for (const RD::Uniform &u : scene_uniforms) {
+		scene_uniform_list.push_back(u);
+	}
+	const RID nearest = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID scene_set = cache->get_cache_vec(shader, 0, scene_uniform_list);
+	const RID pass_set = cache->get_cache(shader, 1,
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ nearest, p_params.depth }),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ nearest, p_params.normal_roughness }),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, p_params.ssr),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, reflections_ubo),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_params.mip_level));
+
+	rd->draw_command_begin_label("Ray Traced Reflections");
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, reflections_pipeline.get_rid());
+	rd->compute_list_bind_uniform_set(compute_list, scene_set, 0);
+	rd->compute_list_bind_uniform_set(compute_list, pass_set, 1);
+	rd->compute_list_dispatch_threads(compute_list, p_params.size.x, p_params.size.y, 1);
+	rd->compute_list_end();
+	rd->draw_command_end_label();
+}
+
 RayTracingScene::Stats RayTracingScene::get_stats() const {
 	Stats stats;
 	if (!enabled) {
@@ -589,6 +882,8 @@ RayTracingScene::Stats RayTracingScene::get_stats() const {
 	stats.pending_blas = pending_blas.size();
 	const ScenarioData *sd = scenarios.getptr(current_scenario);
 	stats.instances = sd ? sd->instance_count : 0;
+	stats.lightmaps = sd ? sd->lightmap_count : 0;
+	stats.cards = surface_cache.get_stats();
 	stats.heap_bytes = uint64_t(vertex_allocator.get_capacity()) * (sizeof(float) * 3 + sizeof(VertexAttributes)) + uint64_t(index_allocator.get_capacity()) * sizeof(uint32_t);
 	return stats;
 }

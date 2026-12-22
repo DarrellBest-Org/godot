@@ -1,6 +1,11 @@
 // Ray tracing scene: the TLAS of one scenario plus the geometry heaps every BLAS was built from.
 // Include after `#extension GL_EXT_ray_query : require` and after defining RT_SCENE_SET (the descriptor set index).
 // Matches RendererRD::RayTracingScene (ray_tracing_scene.h).
+//
+// Trace with rt_trace (closest hit) or rt_visible (shadow rays) instead of a rayQuery of your own: materials with
+// holes are non-opaque, and a loop that does not confirm their candidates never hits them.
+
+#include "../oct_inc.glsl"
 
 layout(set = RT_SCENE_SET, binding = 0) uniform accelerationStructureEXT rt_tlas;
 
@@ -23,30 +28,99 @@ layout(set = RT_SCENE_SET, binding = 3, std430) restrict readonly buffer RTAttri
 rt_attributes;
 
 #define RT_INSTANCE_FLAG_TWO_SIDED 1u
+#define RT_INSTANCE_FLAG_ALPHA_MASK 2u // Bits 16-31 of the flags are the layer in rt_alpha_masks.
 
 // TLAS instance mask bit of shadow casters (RayTracingScene::MASK_SHADOW_CASTER). Bits 0-6 are visual layers.
 #define RT_MASK_SHADOW_CASTER 0x80u
+
+#define RT_INVALID 0xFFFFFFFFu
+#define RT_NO_LIGHTMAP 0xFFu
+#define RT_LIGHTMAP_CAPTURE 0xFEu
 
 struct RTInstance {
 	uint vertex_offset;
 	uint index_offset;
 	uint flags;
 	uint layer_mask;
-	uvec2 albedo; // half4: linear rgb, alpha.
+	uvec2 albedo; // half4: linear rgb, alpha. Used when the mesh has no card set yet.
 	uvec2 emission; // half4: linear rgb * energy, unused.
+	uint card_set; // RTCardSet index or RT_INVALID.
+	uint lightmap; // Bits 0-7: RTFrame lightmap slot (RT_NO_LIGHTMAP if none), bits 16-31: slice.
+	uvec2 lightmap_uv_scale; // half4: offset xy, scale zw (as the scene shader's lightmap_uv_scale).
 };
 
-// One record per TLAS instance, indexed by rayQueryGet*InstanceIdEXT.
+// One record per drawn surface, indexed by rayQueryGet*InstanceCustomIndexEXT (the items of a multimesh share theirs).
 layout(set = RT_SCENE_SET, binding = 4, std430) restrict readonly buffer RTInstances {
 	RTInstance data[];
 }
 rt_instances;
+
+// Surface cache (RayTracingSurfaceCache): six orthographic captures of each mesh's material output.
+struct RTCardSet {
+	vec3 aabb_min;
+	float margin;
+	vec3 aabb_size;
+	uint ready;
+	uvec2 rects[6]; // x | y << 16, width | height << 16 (atlas texels).
+};
+
+layout(set = RT_SCENE_SET, binding = 5, std430) restrict readonly buffer RTCardSets {
+	RTCardSet data[];
+}
+rt_card_sets;
+
+layout(set = RT_SCENE_SET, binding = 6) uniform sampler2D rt_card_albedo; // Linear filtering.
+layout(set = RT_SCENE_SET, binding = 7) uniform sampler2D rt_card_emission; // Linear filtering.
+layout(set = RT_SCENE_SET, binding = 8) uniform sampler2D rt_card_depth; // Nearest filtering.
+
+#define RT_MAX_LIGHTMAPS 8
+
+layout(set = RT_SCENE_SET, binding = 9) uniform texture2DArray rt_lightmap_textures[RT_MAX_LIGHTMAPS];
+layout(set = RT_SCENE_SET, binding = 10) uniform sampler rt_linear_clamp;
+
+struct RTLightmap {
+	vec4 to_lightmap[3]; // Rows of the world to lightmap basis (for SH lightmaps).
+	vec4 params; // x: exposure normalization, y: 1.0 if spherical harmonics.
+};
+
+// Frame lighting shared by every ray traced pass.
+layout(set = RT_SCENE_SET, binding = 11, std140) uniform RTFrame {
+	vec4 sun_direction; // xyz: towards the sun, w: 1.0 if there is a sun.
+	vec4 sun_color; // rgb * energy, w: 1.0 if the sun is baked into lightmaps (static bake mode).
+	vec4 ambient_color; // Environment ambient (rgb * energy), used by hits without baked light. w: share from the sky.
+	vec4 to_sky[3]; // Rows of the world to sky basis; w: sky energy, radiance border size, unused.
+	RTLightmap lightmaps[RT_MAX_LIGHTMAPS];
+}
+rt_frame;
+
+// Materials with holes, drawn over UV 0 to 1: albedo and alpha (RayTracingSurfaceCache). Linear filtering, repeats.
+layout(set = RT_SCENE_SET, binding = 12) uniform sampler2DArray rt_alpha_masks;
+
+// The sky's radiance octmap; its roughest level is the ambient light.
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+layout(set = RT_SCENE_SET, binding = 13) uniform sampler2DArray rt_sky_radiance;
+#else
+layout(set = RT_SCENE_SET, binding = 13) uniform sampler2D rt_sky_radiance;
+#endif
+
+// The closest hit of rt_trace.
+struct RTHit {
+	float t;
+	uint instance; // Index in rt_instances.
+	uint tlas_instance; // Unique per TLAS instance (each item of a multimesh).
+	uint primitive;
+	vec2 barycentrics;
+	mat4x3 object_to_world;
+};
 
 struct RTSurface {
 	vec3 position;
 	vec3 normal; // World space, facing the ray.
 	vec3 geometric_normal; // World space, facing the ray.
 	vec2 uv;
+	vec2 uv2;
+	vec3 object_position;
+	vec3 object_normal; // Interpolated vertex normal in the mesh's own space (not flipped).
 	vec3 albedo;
 	vec3 emission;
 };
@@ -63,31 +137,162 @@ vec3 rt_fetch_position(uint p_vertex) {
 	return vec3(rt_positions.data[p_vertex * 3u + 0u], rt_positions.data[p_vertex * 3u + 1u], rt_positions.data[p_vertex * 3u + 2u]);
 }
 
-// Rebuilds the surface at a committed triangle hit from the values the ray query reports.
-RTSurface rt_surface_from_hit(uint p_instance, uint p_primitive, vec2 p_barycentrics, mat4x3 p_object_to_world, vec3 p_ray_origin, vec3 p_ray_dir, float p_t) {
-	RTInstance inst = rt_instances.data[p_instance];
+vec4 rt_unpack_half4(uvec2 p_packed) {
+	return vec4(unpackHalf2x16(p_packed.x), unpackHalf2x16(p_packed.y));
+}
 
+vec4 rt_alpha_mask_sample(RTInstance p_instance, vec2 p_uv) {
+	return textureLod(rt_alpha_masks, vec3(p_uv, float(p_instance.flags >> 16u)), 0.0);
+}
+
+// Whether a non-opaque candidate triangle covers the ray, or the ray goes through a hole. The material pass writes
+// alpha 0 or 1 for scissor and hash; blended materials (glass) stop a ray from half coverage up.
+bool rt_candidate_covered(uint p_instance, uint p_primitive, vec2 p_barycentrics) {
+	RTInstance inst = rt_instances.data[p_instance];
+	if ((inst.flags & RT_INSTANCE_FLAG_ALPHA_MASK) == 0u) {
+		return true;
+	}
 	uint base = inst.index_offset + p_primitive * 3u;
+	vec2 uv0 = uintBitsToFloat(rt_attributes.data[rt_indices.data[base + 0u] + inst.vertex_offset].zw);
+	vec2 uv1 = uintBitsToFloat(rt_attributes.data[rt_indices.data[base + 1u] + inst.vertex_offset].zw);
+	vec2 uv2 = uintBitsToFloat(rt_attributes.data[rt_indices.data[base + 2u] + inst.vertex_offset].zw);
+	vec2 uv = uv0 * (1.0 - p_barycentrics.x - p_barycentrics.y) + uv1 * p_barycentrics.x + uv2 * p_barycentrics.y;
+	return rt_alpha_mask_sample(inst, uv).a >= 0.5;
+}
+
+// Samples one card of a card set at an object space point. False when the card saw something else there
+// (its depth disagrees, unless p_any_depth) or nothing at all.
+bool rt_card_sample(RTCardSet p_set, uint p_card, vec3 p_object_position, bool p_any_depth, out vec3 r_albedo, out vec3 r_emission) {
+	uint a = p_card / 2u;
+	bool positive = (p_card & 1u) == 0u;
+	uint ua = (a + 1u) % 3u;
+	uint va = (a + 2u) % 3u;
+
+	vec3 rel = p_object_position - p_set.aabb_min;
+	float un = clamp(rel[ua] / p_set.aabb_size[ua], 0.0, 1.0);
+	float vn = clamp(rel[va] / p_set.aabb_size[va], 0.0, 1.0);
+	if (!positive) {
+		un = 1.0 - un;
+	}
+
+	uvec2 packed_rect = p_set.rects[p_card];
+	vec2 origin = vec2(float(packed_rect.x & 0xFFFFu), float(packed_rect.x >> 16u));
+	vec2 size = vec2(float(packed_rect.y & 0xFFFFu), float(packed_rect.y >> 16u));
+	vec2 texel = origin + vec2(un, vn) * size; // The material pass does not flip Y, so v goes up with the image rows.
+
+	ivec2 nearest = ivec2(clamp(floor(texel), origin, origin + size - 1.0));
+	float depth = texelFetch(rt_card_depth, nearest, 0).r;
+	float expected = (positive ? (p_set.aabb_size[a] - rel[a]) : rel[a]) + p_set.margin;
+	// A card texel spans this much of the box; slanted surfaces move that much in depth across it.
+	float texel_size = max(p_set.aabb_size[ua] / size.x, p_set.aabb_size[va] / size.y);
+	if (!p_any_depth && abs(depth - expected) > texel_size * 2.0 + p_set.aabb_size[a] * 0.01) {
+		return false;
+	}
+
+	vec2 atlas_size = vec2(textureSize(rt_card_albedo, 0));
+	vec2 filtered = clamp(texel, origin + 0.5, origin + size - 0.5) / atlas_size;
+	vec4 albedo = textureLod(rt_card_albedo, filtered, 0.0);
+	if (albedo.a < 0.05) {
+		return false;
+	}
+	// Coverage-weighted: empty texels next to an edge have zero alpha and would darken the filtered colour.
+	r_albedo = albedo.rgb / albedo.a;
+	r_emission = textureLod(rt_card_emission, filtered, 0.0).rgb / albedo.a;
+	return true;
+}
+
+// Fills albedo and emission from the instance's card set, trying the cards that face the surface the most first.
+// Falls back to the alpha mask (leaves inside a tree, which no card sees), then to the material's constants.
+void rt_surface_material(inout RTSurface s, RTInstance p_instance) {
+	vec4 constant_albedo = rt_unpack_half4(p_instance.albedo);
+	s.albedo = constant_albedo.rgb;
+	s.emission = rt_unpack_half4(p_instance.emission).rgb;
+	if ((p_instance.flags & RT_INSTANCE_FLAG_ALPHA_MASK) != 0u) {
+		vec4 masked = rt_alpha_mask_sample(p_instance, s.uv);
+		if (masked.a >= 0.5) {
+			s.albedo = masked.rgb;
+		}
+	}
+	if (p_instance.card_set == RT_INVALID) {
+		return;
+	}
+	RTCardSet set = rt_card_sets.data[p_instance.card_set];
+	if (set.ready == 0u) {
+		return;
+	}
+
+	vec3 n = s.object_normal;
+	vec3 an = abs(n);
+	// Axes ordered by how much the surface faces them.
+	uvec3 order = an.x >= an.y ? (an.y >= an.z ? uvec3(0u, 1u, 2u) : (an.x >= an.z ? uvec3(0u, 2u, 1u) : uvec3(2u, 0u, 1u)))
+							   : (an.x >= an.z ? uvec3(1u, 0u, 2u) : (an.y >= an.z ? uvec3(1u, 2u, 0u) : uvec3(2u, 1u, 0u)));
+	// Surfaces no card sees (the inside of a fold, a rail behind another) take the colour of what covers them:
+	// the material's constants are white for anything textured.
+	for (uint i = 0u; i < 6u; i++) {
+		uint axis = order[i % 3u];
+		if (an[axis] < 0.05 && i % 3u > 0u) {
+			continue; // Seen edge-on from this side: the card holds nothing useful.
+		}
+		uint card = axis * 2u + (n[axis] >= 0.0 ? 0u : 1u);
+		vec3 albedo;
+		vec3 emission;
+		if (rt_card_sample(set, card, s.object_position, i >= 3u, albedo, emission)) {
+			s.albedo = albedo;
+			s.emission = emission;
+			return;
+		}
+	}
+}
+
+// Finds the closest surface along a ray among the instances of a cull mask. False if there is none.
+bool rt_trace(vec3 p_origin, vec3 p_dir, float p_max_t, uint p_cull_mask, out RTHit r_hit) {
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsNoneEXT, p_cull_mask, p_origin, 0.0, p_dir, p_max_t);
+	// Only non-opaque triangles come back as candidates; opaque ones are committed during traversal.
+	while (rayQueryProceedEXT(rq)) {
+		if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+				rt_candidate_covered(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)), rayQueryGetIntersectionBarycentricsEXT(rq, false))) {
+			rayQueryConfirmIntersectionEXT(rq);
+		}
+	}
+	if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionTriangleEXT) {
+		return false;
+	}
+	r_hit.t = rayQueryGetIntersectionTEXT(rq, true);
+	r_hit.instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true));
+	r_hit.tlas_instance = uint(rayQueryGetIntersectionInstanceIdEXT(rq, true));
+	r_hit.primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
+	r_hit.barycentrics = rayQueryGetIntersectionBarycentricsEXT(rq, true);
+	r_hit.object_to_world = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
+	return true;
+}
+
+// Rebuilds the surface at a hit of rt_trace.
+RTSurface rt_surface_from_hit(RTHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
+	RTInstance inst = rt_instances.data[p_hit.instance];
+
+	uint base = inst.index_offset + p_hit.primitive * 3u;
 	uint i0 = rt_indices.data[base + 0u] + inst.vertex_offset;
 	uint i1 = rt_indices.data[base + 1u] + inst.vertex_offset;
 	uint i2 = rt_indices.data[base + 2u] + inst.vertex_offset;
 
-	vec3 bary = vec3(1.0 - p_barycentrics.x - p_barycentrics.y, p_barycentrics.x, p_barycentrics.y);
+	vec3 bary = vec3(1.0 - p_hit.barycentrics.x - p_hit.barycentrics.y, p_hit.barycentrics.x, p_hit.barycentrics.y);
 
 	uvec4 a0 = rt_attributes.data[i0];
 	uvec4 a1 = rt_attributes.data[i1];
 	uvec4 a2 = rt_attributes.data[i2];
 
-	mat3 normal_matrix = transpose(inverse(mat3(p_object_to_world)));
+	mat3 normal_matrix = transpose(inverse(mat3(p_hit.object_to_world)));
 
 	vec3 p0 = rt_fetch_position(i0);
 	vec3 p1 = rt_fetch_position(i1);
 	vec3 p2 = rt_fetch_position(i2);
-	vec3 geometric = normalize(normal_matrix * cross(p1 - p0, p2 - p0));
+	vec3 object_geometric = cross(p1 - p0, p2 - p0);
+	vec3 geometric = normalize(normal_matrix * object_geometric);
 
-	vec3 n = rt_oct_to_normal(a0.x) * bary.x + rt_oct_to_normal(a1.x) * bary.y + rt_oct_to_normal(a2.x) * bary.z;
-	n = normal_matrix * n;
-	n = dot(n, n) > 1e-12 ? normalize(n) : geometric;
+	vec3 object_n = rt_oct_to_normal(a0.x) * bary.x + rt_oct_to_normal(a1.x) * bary.y + rt_oct_to_normal(a2.x) * bary.z;
+	object_n = dot(object_n, object_n) > 1e-12 ? normalize(object_n) : normalize(object_geometric);
+	vec3 n = normalize(normal_matrix * object_n);
 
 	// Face the ray: the winding of the triangle says nothing reliable about the outside (two-sided and open meshes,
 	// mirrored instances), so the geometric normal is turned towards the ray and the shading normal follows it.
@@ -99,11 +304,95 @@ RTSurface rt_surface_from_hit(uint p_instance, uint p_primitive, vec2 p_barycent
 	}
 
 	RTSurface s;
-	s.position = p_ray_origin + p_ray_dir * p_t;
+	s.position = p_ray_origin + p_ray_dir * p_hit.t;
 	s.normal = n;
 	s.geometric_normal = geometric;
 	s.uv = uintBitsToFloat(a0.zw) * bary.x + uintBitsToFloat(a1.zw) * bary.y + uintBitsToFloat(a2.zw) * bary.z;
-	s.albedo = vec3(unpackHalf2x16(inst.albedo.x), unpackHalf2x16(inst.albedo.y).x);
-	s.emission = vec3(unpackHalf2x16(inst.emission.x), unpackHalf2x16(inst.emission.y).x);
+	s.uv2 = unpackHalf2x16(a0.y) * bary.x + unpackHalf2x16(a1.y) * bary.y + unpackHalf2x16(a2.y) * bary.z;
+	s.object_position = p0 * bary.x + p1 * bary.y + p2 * bary.z;
+	s.object_normal = object_n;
+	rt_surface_material(s, inst);
 	return s;
+}
+
+// True if nothing that casts shadows lies between p_origin and p_origin + p_dir * p_max_t.
+bool rt_visible(vec3 p_origin, vec3 p_dir, float p_max_t) {
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsTerminateOnFirstHitEXT, RT_MASK_SHADOW_CASTER, p_origin, 0.0, p_dir, p_max_t);
+	while (rayQueryProceedEXT(rq)) {
+		if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+				rt_candidate_covered(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)), rayQueryGetIntersectionBarycentricsEXT(rq, false))) {
+			rayQueryConfirmIntersectionEXT(rq);
+		}
+	}
+	return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// The environment's ambient light for a world space normal, as the scene shader mixes it.
+vec3 rt_environment_ambient(vec3 p_normal) {
+	vec3 ambient = rt_frame.ambient_color.rgb;
+	if (rt_frame.ambient_color.w > 0.0) {
+		vec3 dir = vec3(dot(rt_frame.to_sky[0].xyz, p_normal), dot(rt_frame.to_sky[1].xyz, p_normal), dot(rt_frame.to_sky[2].xyz, p_normal));
+		float border = rt_frame.to_sky[1].w;
+		vec2 uv = vec3_to_oct_with_border(normalize(dir), vec2(border, 1.0 - border * 2.0));
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+		vec3 sky = textureLod(rt_sky_radiance, vec3(uv, RT_MAX_ROUGHNESS_LOD), 0.0).rgb;
+#else
+		vec3 sky = textureLod(rt_sky_radiance, uv, RT_MAX_ROUGHNESS_LOD).rgb;
+#endif
+		ambient = mix(ambient, sky * rt_frame.to_sky[0].w, rt_frame.ambient_color.w);
+	}
+	return ambient;
+}
+
+// Irradiance arriving at the surface from everything but real-time lights: the instance's lightmap (as the scene
+// shader reads it), else the environment's ambient colour.
+vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmapped) {
+	uint slot = p_instance.lightmap & 0xFFu;
+	r_lightmapped = slot < uint(RT_MAX_LIGHTMAPS);
+	if (slot == RT_LIGHTMAP_CAPTURE) {
+		// Light probes baked with the lightmap, folded into irradiance and a direction when the record was written.
+		vec3 direction = vec3(bitfieldExtract(int(p_instance.lightmap), 8, 8), bitfieldExtract(int(p_instance.lightmap), 16, 8), bitfieldExtract(int(p_instance.lightmap), 24, 8)) * (2.0 / 127.0);
+		return rt_unpack_half4(p_instance.lightmap_uv_scale).rgb * max(1.0 + dot(direction, s.normal), 0.0);
+	}
+	if (!r_lightmapped) {
+		return rt_environment_ambient(s.normal);
+	}
+
+	RTLightmap lm = rt_frame.lightmaps[slot];
+	vec4 uv_scale = rt_unpack_half4(p_instance.lightmap_uv_scale);
+	vec3 uvw = vec3(s.uv2 * uv_scale.zw + uv_scale.xy, float(p_instance.lightmap >> 16u));
+	float exposure = lm.params.x;
+
+	if (lm.params.y > 0.5) {
+		uvw.z *= 4.0; // SH lightmaps use four layers per slice.
+		vec3 l0 = textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw, 0.0).rgb;
+		vec3 l1n1 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 1.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 l1_0 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 2.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 l1p1 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 3.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 n = normalize(vec3(dot(lm.to_lightmap[0].xyz, s.normal), dot(lm.to_lightmap[1].xyz, s.normal), dot(lm.to_lightmap[2].xyz, s.normal)));
+		vec3 irradiance = l0 * exposure;
+		irradiance += l1n1 * n.y * (l0 * exposure * 4.0);
+		irradiance += l1_0 * n.z * (l0 * exposure * 4.0);
+		irradiance += l1p1 * n.x * (l0 * exposure * 4.0);
+		return max(irradiance, vec3(0.0));
+	}
+	return textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw, 0.0).rgb * exposure;
+}
+
+// Outgoing diffuse radiance of a hit: the sun (with a ray traced shadow, unless the lightmap already holds it),
+// the indirect light and the emission. Units match the scene shader's.
+vec3 rt_shade_surface(RTSurface s, uint p_instance) {
+	RTInstance inst = rt_instances.data[p_instance];
+	bool lightmapped;
+	vec3 light = rt_surface_indirect(s, inst, lightmapped);
+
+	bool sun_baked = lightmapped && rt_frame.sun_color.w > 0.5;
+	if (rt_frame.sun_direction.w > 0.0 && !sun_baked) {
+		float n_dot_l = dot(s.normal, rt_frame.sun_direction.xyz);
+		if (n_dot_l > 0.0 && rt_visible(s.position + s.geometric_normal * 0.01, rt_frame.sun_direction.xyz, 1e5)) {
+			light += rt_frame.sun_color.rgb * n_dot_l;
+		}
+	}
+	return s.albedo * light + s.emission;
 }

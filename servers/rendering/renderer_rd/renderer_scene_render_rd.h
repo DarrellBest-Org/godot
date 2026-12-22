@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/effects/luminance.h"
 #include "servers/rendering/renderer_rd/effects/resolve.h"
 #include "servers/rendering/renderer_rd/effects/smaa.h"
+#include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/tone_mapper.h"
 #include "servers/rendering/renderer_rd/effects/vrs.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
@@ -93,6 +94,11 @@ protected:
 	virtual void _render_scene(RenderDataRD *p_render_data, const Color &p_default_color) = 0;
 	virtual void _render_buffers_debug_draw(const RenderDataRD *p_render_data);
 	void _render_ray_tracing_debug(const RenderDataRD *p_render_data);
+	// Sun and ambient of this frame for the ray traced passes.
+	void _ray_tracing_set_frame_lighting(const RenderDataRD *p_render_data);
+	// The SSR hook that adds ray traced reflections, or null when they are off (needs the ray tracing scene and
+	// rendering/ray_tracing/reflections; rides on Environment.ssr_enabled).
+	RendererRD::SSEffects::SSRTraceHook *_ray_traced_reflections_hook(const RenderDataRD *p_render_data);
 
 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) = 0;
 	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) = 0;
@@ -125,6 +131,24 @@ protected:
 	RendererRD::SkyRD sky;
 	RendererRD::GI gi;
 	RendererRD::RayTracingScene ray_tracing_scene;
+
+	// Draws meshes into the surface cache through the material pass.
+	class RayTracingCardCapturer : public RendererRD::RayTracingSurfaceCache::Capturer {
+	public:
+		RendererSceneRenderRD *renderer = nullptr;
+		virtual RenderGeometryInstance *card_instance_create(RID p_mesh, RID p_material_override, const Vector<RID> &p_surface_materials) override;
+		virtual void card_instance_free(RenderGeometryInstance *p_instance) override;
+		virtual void card_render(RenderGeometryInstance *p_instance, const Transform3D &p_cam_transform, const Projection &p_projection, RID p_framebuffer, const Rect2i &p_region) override;
+	} ray_tracing_card_capturer;
+
+	class RayTracedReflectionsHook : public RendererRD::SSEffects::SSRTraceHook {
+	public:
+		RendererRD::RayTracingScene *scene = nullptr;
+		Transform3D cam_transform;
+		bool orthogonal = false;
+		uint32_t cull_mask = 0xFF;
+		virtual void ssr_trace_view(uint32_t p_view, const Size2i &p_size, RID p_depth, RID p_normal_roughness, RID p_ssr, RID p_mip_level, uint32_t p_mipmaps, const Projection &p_projection, const Vector3 &p_eye_offset) override;
+	} ray_traced_reflections_hook;
 
 	virtual void _update_shader_quality_settings() {}
 	static bool _debug_draw_can_use_effects(RSE::ViewportDebugDraw p_debug_draw);

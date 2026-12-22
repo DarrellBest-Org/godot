@@ -1175,7 +1175,6 @@ void RendererSceneRenderRD::gi_set_use_half_resolution(bool p_enable) {
 }
 
 void RendererSceneRenderRD::_render_ray_tracing_debug(const RenderDataRD *p_render_data) {
-	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	const Size2i size = rb->get_internal_size();
@@ -1199,18 +1198,6 @@ void RendererSceneRenderRD::_render_ray_tracing_debug(const RenderDataRD *p_rend
 	params.cull_mask = RendererRD::RayTracingScene::layers_to_mask(p_render_data->scene_data->camera_visible_layers);
 	params.mode = RendererRD::RayTracingScene::DebugMode(CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/ray_tracing/debug_view")), 0, 3));
 
-	for (uint32_t i = 0; i < (uint32_t)p_render_data->lights->size(); i++) {
-		const RID light = light_storage->light_instance_get_base_light((*p_render_data->lights)[i]);
-		if (light_storage->light_get_type(light) != RSE::LIGHT_DIRECTIONAL) {
-			continue;
-		}
-		const Transform3D xform = light_storage->light_instance_get_base_transform((*p_render_data->lights)[i]);
-		params.has_sun = true;
-		params.sun_direction = xform.basis.get_column(Vector3::AXIS_Z).normalized();
-		params.sun_color = light_storage->light_get_color(light).srgb_to_linear() * light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY);
-		break;
-	}
-
 	const RID env = p_render_data->environment;
 	if (env.is_valid()) {
 		params.exposure = environment_get_exposure(env);
@@ -1225,6 +1212,101 @@ void RendererSceneRenderRD::_render_ray_tracing_debug(const RenderDataRD *p_rend
 
 	const Size2 rtsize = texture_storage->render_target_get_size(rb->get_render_target());
 	copy_effects->copy_to_fb_rect(output, texture_storage->render_target_get_rd_framebuffer(rb->get_render_target()), Rect2(Vector2(), rtsize), false, false);
+}
+
+void RendererSceneRenderRD::_ray_tracing_set_frame_lighting(const RenderDataRD *p_render_data) {
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	RendererRD::RayTracingScene::FrameLighting lighting;
+
+	for (uint32_t i = 0; i < (uint32_t)p_render_data->lights->size(); i++) {
+		const RID light = light_storage->light_instance_get_base_light((*p_render_data->lights)[i]);
+		if (light_storage->light_get_type(light) != RSE::LIGHT_DIRECTIONAL) {
+			continue;
+		}
+		const Transform3D xform = light_storage->light_instance_get_base_transform((*p_render_data->lights)[i]);
+		lighting.has_sun = true;
+		lighting.sun_baked = light_storage->light_get_bake_mode(light) == RSE::LIGHT_BAKE_STATIC;
+		lighting.sun_direction = xform.basis.get_column(Vector3::AXIS_Z).normalized();
+		lighting.sun_color = light_storage->light_get_color(light).srgb_to_linear() * light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY);
+		break;
+	}
+
+	const RID env = p_render_data->environment;
+	if (env.is_valid()) {
+		// The same choice of sources as RenderSceneDataRD::update_ubo.
+		const RSE::EnvironmentBG bg = environment_get_background(env);
+		const RSE::EnvironmentAmbientSource source = environment_get_ambient_source(env);
+		const float bg_energy = environment_get_bg_energy_multiplier(env);
+		if (source == RSE::ENV_AMBIENT_SOURCE_BG && (bg == RSE::ENV_BG_CLEAR_COLOR || bg == RSE::ENV_BG_COLOR)) {
+			const Color color = bg == RSE::ENV_BG_COLOR ? environment_get_bg_color(env) : RSG::texture_storage->get_default_clear_color();
+			lighting.ambient_color = color.srgb_to_linear() * bg_energy;
+		} else if (source != RSE::ENV_AMBIENT_SOURCE_DISABLED) {
+			const RID sky_rid = environment_get_sky(env);
+			const bool sky_ambient = source == RSE::ENV_AMBIENT_SOURCE_SKY || (source == RSE::ENV_AMBIENT_SOURCE_BG && bg == RSE::ENV_BG_SKY);
+			if (sky_ambient || source == RSE::ENV_AMBIENT_SOURCE_COLOR) {
+				lighting.ambient_color = environment_get_ambient_light(env).srgb_to_linear() * environment_get_ambient_light_energy(env);
+			}
+			if (sky_ambient && sky_rid.is_valid()) {
+				lighting.sky_radiance = sky.sky_get_radiance_texture_rd(sky_rid);
+				lighting.sky_orientation = environment_get_sky_orientation(env);
+				lighting.sky_mix = environment_get_ambient_sky_contribution(env);
+				lighting.sky_energy = bg_energy;
+				lighting.sky_border_size = sky.sky_get_uv_border_size(sky_rid);
+			}
+		}
+	}
+	ray_tracing_scene.set_frame_lighting(lighting);
+}
+
+RendererRD::SSEffects::SSRTraceHook *RendererSceneRenderRD::_ray_traced_reflections_hook(const RenderDataRD *p_render_data) {
+	if (!ray_tracing_scene.has_current_tlas() || !GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/reflections")) {
+		return nullptr;
+	}
+	ray_traced_reflections_hook.scene = &ray_tracing_scene;
+	ray_traced_reflections_hook.cam_transform = p_render_data->scene_data->cam_transform;
+	ray_traced_reflections_hook.orthogonal = p_render_data->scene_data->cam_orthogonal;
+	ray_traced_reflections_hook.cull_mask = RendererRD::RayTracingScene::layers_to_mask(p_render_data->scene_data->camera_visible_layers);
+	return &ray_traced_reflections_hook;
+}
+
+void RendererSceneRenderRD::RayTracedReflectionsHook::ssr_trace_view(uint32_t p_view, const Size2i &p_size, RID p_depth, RID p_normal_roughness, RID p_ssr, RID p_mip_level, uint32_t p_mipmaps, const Projection &p_projection, const Vector3 &p_eye_offset) {
+	RendererRD::RayTracingScene::ReflectionParams params;
+	params.projection = p_projection;
+	params.cam_transform = cam_transform;
+	params.eye_offset = p_eye_offset;
+	params.orthogonal = orthogonal;
+	params.cull_mask = cull_mask;
+	params.size = p_size;
+	params.depth = p_depth;
+	params.normal_roughness = p_normal_roughness;
+	params.ssr = p_ssr;
+	params.mip_level = p_mip_level;
+	params.mipmaps = p_mipmaps;
+	scene->trace_reflections(params);
+}
+
+RenderGeometryInstance *RendererSceneRenderRD::RayTracingCardCapturer::card_instance_create(RID p_mesh, RID p_material_override, const Vector<RID> &p_surface_materials) {
+	if (!RendererRD::MeshStorage::get_singleton()->owns_mesh(p_mesh)) {
+		return nullptr; // Freed since it was queued.
+	}
+	RenderGeometryInstance *instance = renderer->geometry_instance_create(p_mesh);
+	if (instance) {
+		instance->set_material_override(p_material_override);
+		instance->set_surface_materials(p_surface_materials);
+	}
+	return instance;
+}
+
+void RendererSceneRenderRD::RayTracingCardCapturer::card_instance_free(RenderGeometryInstance *p_instance) {
+	renderer->geometry_instance_free(p_instance);
+}
+
+void RendererSceneRenderRD::RayTracingCardCapturer::card_render(RenderGeometryInstance *p_instance, const Transform3D &p_cam_transform, const Projection &p_projection, RID p_framebuffer, const Rect2i &p_region) {
+	if (renderer->cull_argument.size() == 0) {
+		renderer->cull_argument.push_back(nullptr);
+	}
+	renderer->cull_argument[0] = p_instance;
+	renderer->_render_material(p_cam_transform, p_projection, true, renderer->cull_argument, p_framebuffer, p_region, 1.0);
 }
 
 void RendererSceneRenderRD::ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances) {
@@ -1245,6 +1327,12 @@ Dictionary RendererSceneRenderRD::ray_tracing_get_stats() const {
 	d["pending_blas"] = stats.pending_blas;
 	d["instances"] = stats.instances;
 	d["heap_bytes"] = stats.heap_bytes;
+	d["lightmaps"] = stats.lightmaps;
+	d["card_sets"] = stats.cards.card_sets;
+	d["cards_pending"] = stats.cards.pending;
+	d["card_atlas_full"] = stats.cards.atlas_full;
+	d["card_atlas_used"] = stats.cards.atlas_used;
+	d["alpha_masks"] = stats.cards.alpha_masks;
 	return d;
 }
 
@@ -1582,6 +1670,9 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 	}
 
 	//calls _pre_opaque_render between depth pre-pass and opaque pass
+	if (ray_tracing_scene.has_current_tlas()) {
+		_ray_tracing_set_frame_lighting(&render_data);
+	}
 	_render_scene(&render_data, clear_color);
 }
 
@@ -1890,7 +1981,8 @@ void RendererSceneRenderRD::init() {
 	}
 
 	// Before any mesh exists: it registers for every surface's geometry.
-	ray_tracing_scene.init();
+	ray_tracing_card_capturer.renderer = this;
+	ray_tracing_scene.init(&ray_tracing_card_capturer, get_roughness_layers(), is_using_radiance_octmap_array());
 
 	{ //decals
 		RendererRD::TextureStorage::get_singleton()->set_max_decals(max_cluster_elements);

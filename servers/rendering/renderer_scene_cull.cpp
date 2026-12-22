@@ -3315,10 +3315,13 @@ void RendererSceneCull::_update_ray_tracing_scenario(Scenario *p_scenario, const
 	ray_tracing_instances.clear();
 	for (uint32_t i = 0; i < p_scenario->instance_data.size(); i++) {
 		const InstanceData &idata = p_scenario->instance_data[i];
-		if ((idata.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH) {
+		const uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+		if (base_type != RSE::INSTANCE_MESH && base_type != RSE::INSTANCE_MULTIMESH) {
 			continue;
 		}
-		if (idata.flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN) {
+		// NEEDS_CHECK sets both hidden bits: the range was not resolved up front, so it is tested below.
+		const uint32_t visibility = idata.flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK;
+		if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
 			continue;
 		}
 		if (idata.visibility_index != -1) {
@@ -3334,6 +3337,13 @@ void RendererSceneCull::_update_ray_tracing_scenario(Scenario *p_scenario, const
 		rt_instance.geometry = idata.instance_geometry;
 		rt_instance.visible = !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY);
 		rt_instance.casts_shadows = idata.flags & InstanceData::FLAG_CAST_SHADOWS;
+		if (idata.instance->lightmap) {
+			rt_instance.lightmap_instance = static_cast<InstanceLightmapData *>(idata.instance->lightmap->base_data)->instance;
+			rt_instance.lightmap_uv_scale = idata.instance->lightmap_uv_scale;
+			rt_instance.lightmap_slice = idata.instance->lightmap_slice_index;
+		} else if (idata.instance->lightmap_sh.size() == 9) {
+			rt_instance.lightmap_capture_sh = idata.instance->lightmap_sh.ptr();
+		}
 		ray_tracing_instances.push_back(rt_instance);
 	}
 	scene_render->ray_tracing_update_scenario(p_scenario->self, Span<RendererSceneRender::RayTracingInstance>(ray_tracing_instances.ptr(), ray_tracing_instances.size()));

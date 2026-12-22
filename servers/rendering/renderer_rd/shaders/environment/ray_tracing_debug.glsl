@@ -6,9 +6,10 @@
 
 #extension GL_EXT_ray_query : require
 
-// Ray tracing debug view: one primary ray per pixel through the scenario's TLAS, lit by the sun with a ray-traced
-// shadow and a flat sky/ground ambient. It shows exactly what later ray traced passes (reflections, shadows, GI) see,
-// so it can be compared against the raster frame from the same camera.
+// Ray tracing debug view: one primary ray per pixel through the scenario's TLAS. Hits are shaded exactly as the
+// ray traced passes shade them (rt_shade_surface: materials from the surface cache, the sun with a ray traced
+// shadow, the lightmap or environment ambient), so the view can be compared against the raster frame from the
+// same camera.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -78,43 +79,19 @@ void main() {
 		dir = normalize(mat3(params.cam_to_world) * vec3(0.0, 0.0, -1.0));
 	}
 
-	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsOpaqueEXT, params.cull_mask, origin, 0.0, dir, 1e6);
-	while (rayQueryProceedEXT(rq)) {
-	}
-
 	vec3 color;
-	if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
-		uint instance = uint(rayQueryGetIntersectionInstanceIdEXT(rq, true));
-		RTSurface s = rt_surface_from_hit(
-				instance,
-				uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true)),
-				rayQueryGetIntersectionBarycentricsEXT(rq, true),
-				rayQueryGetIntersectionObjectToWorldEXT(rq, true),
-				origin, dir, rayQueryGetIntersectionTEXT(rq, true));
+	RTHit hit;
+	if (rt_trace(origin, dir, 1e6, params.cull_mask, hit)) {
+		RTSurface s = rt_surface_from_hit(hit, origin, dir);
 
 		if (params.mode == MODE_ALBEDO) {
 			color = s.albedo;
 		} else if (params.mode == MODE_NORMAL) {
 			color = s.normal * 0.5 + 0.5;
 		} else if (params.mode == MODE_INSTANCE) {
-			color = hash_color(instance);
+			color = hash_color(hit.tlas_instance);
 		} else {
-			vec3 light = sky(s.normal) * (0.5 + 0.5 * s.normal.y);
-			if (params.sun_direction.w > 0.0) {
-				float n_dot_l = dot(s.normal, params.sun_direction.xyz);
-				if (n_dot_l > 0.0) {
-					// Shadow ray, offset along the geometric normal to leave the surface.
-					rayQueryEXT shadow;
-					rayQueryInitializeEXT(shadow, rt_tlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, RT_MASK_SHADOW_CASTER, s.position + s.geometric_normal * 0.01, 0.0, params.sun_direction.xyz, 1e5);
-					while (rayQueryProceedEXT(shadow)) {
-					}
-					if (rayQueryGetIntersectionTypeEXT(shadow, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-						light += params.sun_color.rgb * n_dot_l;
-					}
-				}
-			}
-			color = s.albedo * light + s.emission;
+			color = rt_shade_surface(s, hit.instance);
 		}
 	} else {
 		color = params.mode == MODE_LIT ? sky(dir) : vec3(0.0);
