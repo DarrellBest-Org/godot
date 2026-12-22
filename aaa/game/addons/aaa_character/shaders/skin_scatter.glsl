@@ -7,9 +7,9 @@
 // Samples a disc around the pixel with the density of the widest channel's profile, so few taps go to waste. Each tap is
 // weighed by the profile at its true distance (depth included: a chin does not bleed onto the neck behind it).
 // The skin's own albedo is divided out before the spread and multiplied back after, so light blurs and pores, freckles
-// and red blotches stay sharp. Alpha (from skin.gdshader) carries its luminance; its hue is the hue of the pixel's
-// unspread light, as lamps change colour far more slowly than skin does. Spread along with the light, the hue of
-// anything under 2 mm would be lost, and skin of one even hue looks like wax.
+// and red blotches stay sharp. Alpha (from skin.gdshader) carries its luminance; its hue is how the pixel's
+// unspread light differs from that of its surroundings, as lamps change colour far more slowly than skin does. Spread along
+// with the light, the hue of anything under 2 mm would be lost, and skin of one even hue looks like wax.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -100,7 +100,7 @@ void main() {
 	int count = int(params.samples);
 	float turn = 2.0 * PI * interleaved_noise(vec2(cell) + 5.588238 * params.frame);
 	vec3 sum = vec3(0.0);
-	vec3 grey = vec3(0.0);
+	vec3 paint = vec3(0.0);  // the same light, all channels spread alike
 	vec3 total = vec3(0.0);
 	for (int i = 0; i < count; i++) {
 		float r = max(widest * profile_distance((float(i) + 0.5) / float(count)), 1e-6);
@@ -119,15 +119,16 @@ void main() {
 		vec3 weight = profile(sqrt(r * r + dz * dz), d) / flat_density;
 		float share = 1.0 / max(fract(tap.a), MIN_ALBEDO);
 		sum += weight * tap.rgb * share;
-		grey += weight * dot(tap.rgb, LUMINANCE) * share;
+		paint += weight.g * tap.rgb * share;
 		total += weight;
 	}
 	vec3 spread = centre.rgb;
 	if (all(greaterThan(total, vec3(1e-6)))) {
-		// Where next to no light falls the pixel has no hue of its own: there it takes its surroundings'.
+		// Where next to no light falls the pixel has no hue of its own: there it keeps its surroundings'.
 		float here = dot(centre.rgb, LUMINANCE);
 		vec3 around = sum / total * albedo;
-		vec3 own = grey / total * albedo * centre.rgb / max(here, 1e-6);
+		vec3 hue = centre.rgb / max(here, 1e-6) * dot(paint, LUMINANCE) / max(paint, vec3(1e-6));
+		vec3 own = around * clamp(hue, 0.25, 4.0);
 		spread = mix(around, own, smoothstep(0.02, 0.2, here / max(dot(around, LUMINANCE), 1e-6)));
 	}
 	// Alpha 0: done, so Godot's own subsurface pass (if on for other materials) leaves this pixel alone.
