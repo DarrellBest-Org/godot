@@ -922,7 +922,8 @@ func _build_audio() -> void:
 			"res://audio/ambience/hull_resonance_wind_loop.ogg", -16.0, [0.9, 0.25, 0.35])
 	_zone(audio, "Corridor", Vector3(-14.2, 2, -1), Vector3(4.2, 4, 2), "tile",
 			"res://audio/ambience/ventilation_shaft_loop.ogg", -20.0, [0.3, 0.7, 0.12])
-	var puddle := _zone(audio, "BasinWater", Vector3(0, -DEPTH + 0.2, 0), Vector3(2 * BASIN_X, 0.6, 2 * BASIN_Z),
+	# Its top stays under the lowest stair, which is dry.
+	var puddle := _zone(audio, "BasinWater", Vector3(0, -DEPTH + 0.05, 0), Vector3(2 * BASIN_X, 0.5, 2 * BASIN_Z),
 			"water", "", 0.0, [0.0, 0.0, 0.0])
 	puddle.set(&"priority", 1)
 	puddle.set(&"for_listener", false)
