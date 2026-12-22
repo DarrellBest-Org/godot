@@ -531,15 +531,21 @@ pool's four notices (`poster_*.png`) are placed by `build_pool.gd`'s POSTERS tab
 `decals/flat_normal.png` and a matte `paper_orm.png` or glossy `enamel_orm.png`, so the decal hides the tile grout
 and has its own roughness (albedo alone left the grout and the tile's gloss showing through).
 
-`aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: seeded
-Voronoi panes mirrored left to right, warm panes round a rose, lead lines and a border. Alpha is opacity (lead 255,
-glass 220). Same seed, byte-identical image. Default path `artifacts/decals/stained_glass_<seed>.png`.
+`aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: irises on
+sword leaves against pale streaky glass, a border of small panes, lead wherever two panes meet, mirrored left to
+right. Alpha is opacity (lead 255, glass 240). The seed picks the flowers' colours, heights and the streaks; same
+seed, byte-identical image. Give `--size` the window's own shape. Default path
+`artifacts/decals/stained_glass_<seed>.png`.
 
-`AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) makes one such image drive a window: its
-`window`'s glass surfaces show the image (glowing by `glow`) and join the lightmap bake, and at run time a Decal
-projects the image along `sun` from the window onto what the light reaches (`patch_energy`). The harness state
-reports `stained_glass.<node>.glass_surfaces`, `patch_position` and `patch_size`. Clay mode leaves it out. The
-pool's is `Lighting/StainedGlass` on the x = -3 south window (`game/textures/glass/pool_stained_glass.png`).
+`AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) lets sunlight through `windows` in the colours of
+`images` (used in turn). Their glass shows the images (glowing by `glow`) and joins the lightmap bake. At run time the
+panes stop the sun and seven shadowed spot lights far behind the windows (`samples`, one is the cheap setting) shine
+through them instead, each carrying a photograph of the windows taken from the light. So it is light, not a picture: it
+shades what it lands on, objects and lead bars block it, and `scatter_degrees` makes it softer the farther it travels.
+Each light has a shadow map over all the windows; the GPU cost is not measured yet. It needs a fixed sun, windows facing
+one way, and two free render layers (`window_layer` and the next). The harness state reports
+`stained_glass.<node>`: `ready`, `lit`, `lights`, `windows`, `landing`, `tint`. Clay mode leaves it out unless
+`aaa reference --keep-glass`. The pool's is `Lighting/StainedGlass`, on all ten sun-side windows.
 
 `aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: broad tongues and thin runs
 from a source along the top, three to five drying cycles overlapping, each a warm-brown damp area with a dark tide
@@ -588,6 +594,8 @@ the game's lighting against ground truth:
 2. `blender_scripts/reference_render.py` path-traces the view in Cycles (AgX) with every surface 0.5 grey clay,
    see-through materials clear, the sun at Godot's irradiance (energy x pi) and the HDRI turned so its
    brightest spot sits on the sun (as the pool turns its sky).
+   `--keep-glass` keeps stained glass, and the coloured light through it, in both renders; Cycles draws it as flat
+   glass, so its light has sharper edges than the game's `scatter_degrees` gives.
 3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`:
    every surface clay, see-through ones (glass, water) fully clear as Cycles draws them,
    its LightmapGI emptied), `aaa bake` bakes the variant's own clay lightmap (`--bake`: `scene` = its LightmapGI's

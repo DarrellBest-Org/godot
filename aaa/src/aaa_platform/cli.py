@@ -224,6 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="bake the clay variant first: scene (its LightmapGI's settings), low, medium, high, ultra; none keeps "
         "the scene's own real-albedo lightmap (quicker, not like for like)",
     )
+    ref.add_argument("--keep-glass", action="store_true", help="keep stained glass and its coloured light in both")
 
     validate = commands.add_parser(
         "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
@@ -357,6 +358,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.out,
             tuple(args.grid),
             args.bake,
+            args.keep_glass,
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
