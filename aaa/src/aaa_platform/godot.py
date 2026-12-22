@@ -52,6 +52,8 @@ SOURCE_ASSETS = frozenset(
 )
 BAKE_QUALITIES = ("low", "medium", "high", "ultra")
 TOOL_SCRIPTS = Path(__file__).resolve().parent / "gdscripts"
+# How long a scripted run's steps may take, and how long any game may take to start while it shows progress.
+RUN_SECONDS = 900.0
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
@@ -110,11 +112,11 @@ def git_revision(path: Path) -> str:
 
 
 class ReadyClock:
-    """How long the game took to get ready on this machine, so the readiness watchdog can be short once that is
-    known: 5x the slowest of the last runs plus 30 s, 60 to 240 s. Timed apart per project, scene, quality and
-    headless or rendered (a quick slice must not shorten the window for a heavy city). The first run of each,
-    and any run right after an import (shaders and caches rebuild), gets the full 240 s. Kept in the artifacts
-    directory."""
+    """How long the game took to get ready on this machine, so the readiness watchdog (``process.ReadyWatch``: the
+    longest silence it accepts while a game starts) can be short once that is known: 5x the slowest of the last runs
+    plus 30 s, 60 to 240 s. Timed apart per project, scene, quality and headless or rendered (a quick slice must not
+    shorten the window for a heavy city). The first run of each, and any run right after an import (shaders and
+    caches rebuild), gets the full 240 s. Kept in the artifacts directory."""
 
     @staticmethod
     def key(project: Path, scene: str | None, quality: str, headless: bool) -> str:
@@ -452,7 +454,7 @@ class Godot:
         scene: str | None = None,
         spot: str | None = None,
         run_id: str | None = None,
-        timeout: float = 900,
+        timeout: float | None = None,
         ready_timeout: float | None = None,
         record_fps: int | None = None,
         keep_frames: bool = False,
@@ -466,6 +468,8 @@ class Godot:
         ``record_fps`` records the whole run with Movie Maker at that fixed rate: ``recording`` in the result
         has the clip (mp4 with the game's audio) and a contact sheet; frames are kept with ``keep_frames``.
         A recording steps the game by exact frame times, so it cannot be combined with perf.
+        ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each.
+        ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
         """
         if record_fps is not None:
             recording.check_fps(record_fps)
@@ -506,10 +510,11 @@ class Godot:
         try:
             result = process.run(
                 command,
-                timeout=timeout,
+                timeout=RUN_SECONDS if timeout is None else timeout,
                 log=artifacts / "godot.log",
                 ready_marker="HARNESS READY",
                 ready_timeout=ready_timeout,
+                start_limit=RUN_SECONDS if timeout is None else None,
                 offscreen=self.settings.offscreen and not headless,
             )
             if result.ready_seconds is not None:
@@ -571,7 +576,8 @@ class Godot:
             )
         report: dict[str, Any] = json.loads(result_file.read_text(encoding="utf-8"))
         report["exit_code"] = result.returncode
-        report["lines"] = result.lines_with(*HARNESS_LINES)
+        lines = result.lines_with(*HARNESS_LINES)
+        report["lines"] = [line for line in lines if process.ReadyWatch.PROGRESS not in line]
         report["artifacts"] = str(artifacts)
         return report
 
@@ -676,9 +682,15 @@ class RunManager:
         run = LiveRun(run_id, port, artifacts, popen, token)
         with self._guard:
             self.runs[run_id] = run
-        launched = time.monotonic()
-        deadline = launched + ready_timeout
-        while time.monotonic() < deadline:
+        watch = process.ReadyWatch(f"HARNESS CONTROL port={port}", ready_timeout, RUN_SECONDS)
+        seen = 0
+        while (problem := watch.problem()) is None:
+            lines = self._log_text(run).splitlines(keepends=True)
+            if lines and not lines[-1].endswith("\n"):
+                lines.pop()  # still being written
+            for line in lines[seen:]:
+                watch.see(line)
+            seen = len(lines)
             if not run.alive:
                 with self._guard:
                     self.runs.pop(run_id, None)
@@ -690,10 +702,10 @@ class RunManager:
                     log=str(artifacts / "godot.log"),
                     tail=process.tail(self._log_text(run)),
                 )
-            if f"HARNESS CONTROL port={port}" in self._log_text(run):
-                self.godot.ready_clock.record(kind, time.monotonic() - launched)
+            if watch.ready_seconds is not None:
+                self.godot.ready_clock.record(kind, watch.ready_seconds)
                 try:
-                    status = self.request(run_id, {"op": "status"}, timeout=30)
+                    status = self.request(run_id, {"op": "status"})
                 except AaaError:
                     self.stop(run_id)  # never leave a run the caller has no id for
                     raise
@@ -702,7 +714,7 @@ class RunManager:
         self.stop(run_id)
         raise AaaError(
             "not_ready",
-            f"The game did not report ready within {ready_timeout:.0f} s; stopped it.",
+            f"The game {problem}, so it was stopped.",
             log=str(artifacts / "godot.log"),
         )
 

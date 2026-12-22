@@ -164,7 +164,7 @@ class Platform:
         resolution: tuple[int, int] = DEFAULT_RESOLUTION,
         overrides: list[str] | None = None,
         headless: bool = False,
-        timeout: float = 900,
+        timeout: float | None = None,
         scene: str | None = None,
         spot: str | None = None,
         record_fps: int | None = None,
