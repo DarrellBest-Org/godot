@@ -35,6 +35,7 @@ def test_a_recorded_run_gets_longer_for_its_steps(settings: Settings, monkeypatc
         raise AaaError("timeout", "stopped by the test")
 
     monkeypatch.setattr(godot, "ensure_imported", lambda: False)
+    monkeypatch.setattr(godot, "_game_command", lambda *args: ["godot"])  # so it runs without a Godot installed
     monkeypatch.setattr(process, "run", fake_run)
     for options in ({}, {"record_fps": 30}, {"record_fps": 30, "timeout": 60.0}):
         with pytest.raises(AaaError):
