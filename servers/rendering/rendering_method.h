@@ -228,6 +228,8 @@ public:
 	virtual float environment_get_volumetric_fog_anisotropy(RID p_env) const = 0;
 	virtual float environment_get_volumetric_fog_length(RID p_env) const = 0;
 	virtual float environment_get_volumetric_fog_detail_spread(RID p_env) const = 0;
+	virtual void environment_set_volumetric_fog_multiple_scattering(RID p_env, float p_strength) = 0;
+	virtual float environment_get_volumetric_fog_multiple_scattering(RID p_env) const = 0;
 	virtual float environment_get_volumetric_fog_gi_inject(RID p_env) const = 0;
 	virtual float environment_get_volumetric_fog_sky_affect(RID p_env) const = 0;
 	virtual bool environment_get_volumetric_fog_temporal_reprojection(RID p_env) const = 0;

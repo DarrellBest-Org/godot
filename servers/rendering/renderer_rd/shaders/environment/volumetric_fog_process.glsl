@@ -186,7 +186,8 @@ layout(set = 0, binding = 15, std140) uniform Params {
 	float temporal_blend;
 
 	vec2 sky_border_size;
-	vec2 pad;
+	float multiple_scattering;
+	float pad;
 
 	mat3x4 cam_rotation;
 	mat4 to_prev_view;
@@ -262,6 +263,32 @@ uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
 float henyey_greenstein(float cos_theta, float g) {
 	const float k = 0.0795774715459; // 1 / (4 * PI)
 	return k * (1.0 - g * g) / (pow(1.0 + g * g - 2.0 * g * cos_theta, 1.5));
+}
+
+// Multiple scattering (Wrenninge's octave approximation, as used in Hillaire's sky model). Octave n has its
+// shadow strength scaled by 0.5^n (light that scattered once already is only partly blocked), its phase eccentricity by 0.5^n
+// and its weight by (0.5 * strength)^n: light that bounces inside the medium reaches shadowed and side-on places.
+// Strength 0 is exactly the single scattering result.
+const int MULTI_SCATTER_OCTAVES = 3;
+
+float fog_phase(float cos_theta, float shadow) {
+	float result = shadow * henyey_greenstein(cos_theta, params.phase_g);
+	if (params.multiple_scattering > 0.0) {
+		float weight = 1.0;
+		float extinction = 1.0;
+		float g = params.phase_g;
+		for (int n = 1; n < MULTI_SCATTER_OCTAVES; n++) {
+			weight *= 0.5 * params.multiple_scattering;
+			extinction *= 0.5; // the share of the shadow that still applies
+			g *= 0.5;
+			result += weight * (1.0 - extinction * (1.0 - shadow)) * henyey_greenstein(cos_theta, g);
+		}
+	}
+	return result;
+}
+
+vec3 fog_phase(float cos_theta, vec3 shadow) {
+	return vec3(fog_phase(cos_theta, shadow.x), fog_phase(cos_theta, shadow.y), fog_phase(cos_theta, shadow.z));
 }
 
 vec3 safe_normalize(vec3 v) {
@@ -437,7 +464,7 @@ void main() {
 					shadow_attenuation = mix(vec3(1.0 - directional_lights.data[i].shadow_opacity), vec3(1.0), shadow);
 				}
 
-				total_light += shadow_attenuation * directional_lights.data[i].color * directional_lights.data[i].energy * henyey_greenstein(dot(safe_normalize(view_pos), safe_normalize(directional_lights.data[i].direction)), params.phase_g) * directional_lights.data[i].volumetric_fog_energy;
+				total_light += directional_lights.data[i].color * directional_lights.data[i].energy * fog_phase(dot(safe_normalize(view_pos), safe_normalize(directional_lights.data[i].direction)), shadow_attenuation) * directional_lights.data[i].volumetric_fog_energy;
 			}
 		}
 
@@ -523,7 +550,7 @@ void main() {
 
 							shadow_attenuation = mix(1.0 - omni_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / omni_lights.data[light_index].inv_radius * INV_FOG_FADE));
 						}
-						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(safe_normalize(light_pos - view_pos), safe_normalize(view_pos)), params.phase_g) * omni_lights.data[light_index].volumetric_fog_energy;
+						total_light += light * attenuation * fog_phase(dot(safe_normalize(light_pos - view_pos), safe_normalize(view_pos)), shadow_attenuation) * omni_lights.data[light_index].volumetric_fog_energy;
 					}
 				}
 			}
@@ -588,7 +615,7 @@ void main() {
 
 							shadow_attenuation = mix(1.0 - spot_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / spot_lights.data[light_index].inv_radius * INV_FOG_FADE));
 						}
-						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(safe_normalize(light_rel_vec), safe_normalize(view_pos)), params.phase_g) * spot_lights.data[light_index].volumetric_fog_energy;
+						total_light += light * attenuation * fog_phase(dot(safe_normalize(light_rel_vec), safe_normalize(view_pos)), shadow_attenuation) * spot_lights.data[light_index].volumetric_fog_energy;
 					}
 				}
 			}
@@ -693,7 +720,7 @@ void main() {
 							if (dot(light_rel_vec, light_rel_vec) > EPSILON) {
 								cos_theta = dot(normalize(light_rel_vec), normalize(view_pos));
 							}
-							total_light += light_color * attenuation * shadow_attenuation * henyey_greenstein(cos_theta, params.phase_g) * area_lights.data[light_index].volumetric_fog_energy;
+							total_light += light_color * attenuation * fog_phase(cos_theta, shadow_attenuation) * area_lights.data[light_index].volumetric_fog_energy;
 						}
 					}
 				}

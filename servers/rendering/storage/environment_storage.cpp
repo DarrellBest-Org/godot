@@ -521,6 +521,18 @@ float RendererEnvironmentStorage::environment_get_volumetric_fog_detail_spread(R
 	return env->volumetric_fog_detail_spread;
 }
 
+void RendererEnvironmentStorage::environment_set_volumetric_fog_multiple_scattering(RID p_env, float p_strength) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->volumetric_fog_multiple_scattering = CLAMP(p_strength, 0.0f, 1.0f);
+}
+
+float RendererEnvironmentStorage::environment_get_volumetric_fog_multiple_scattering(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 0.0);
+	return env->volumetric_fog_multiple_scattering;
+}
+
 float RendererEnvironmentStorage::environment_get_volumetric_fog_gi_inject(RID p_env) const {
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL_V(env, 0.0);

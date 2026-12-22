@@ -1287,6 +1287,8 @@ public:
 	PASS1RC(float, environment_get_volumetric_fog_anisotropy, RID)
 	PASS1RC(float, environment_get_volumetric_fog_length, RID)
 	PASS1RC(float, environment_get_volumetric_fog_detail_spread, RID)
+	PASS2(environment_set_volumetric_fog_multiple_scattering, RID, float)
+	PASS1RC(float, environment_get_volumetric_fog_multiple_scattering, RID)
 	PASS1RC(float, environment_get_volumetric_fog_gi_inject, RID)
 	PASS1RC(float, environment_get_volumetric_fog_sky_affect, RID)
 	PASS1RC(bool, environment_get_volumetric_fog_temporal_reprojection, RID)
