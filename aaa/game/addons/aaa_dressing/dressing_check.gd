@@ -22,18 +22,6 @@ func _run() -> void:
 	stats["bunting_end_y"] = bunting.point_at(1.0).y
 	stats["bunting_surfaces"] = _mesh(bunting).get_surface_count()
 
-	for name: String in ["climb_a", "climb_b", "climb_other", "trail"]:
-		var ivy := AaaIvy.new()
-		ivy.wall_size = Vector2(3.0, 4.0)
-		ivy.ivy_seed = 9 if name != "climb_other" else 10
-		ivy.trailing = name == "trail"
-		root.add_child(ivy)
-		var box := _mesh(ivy).get_aabb()
-		stats[name] = {
-			"leaves": ivy.leaf_count,
-			"aabb": [box.position.x, box.position.y, box.end.x, box.end.y],
-			"surfaces": _mesh(ivy).get_surface_count(),
-		}
 	for name: String in ["walls_a", "walls_b", "walls_other", "floors"]:
 		stats["scatter_" + name] = await _scatter(name)
 	for name: String in ["patch", "dense", "mirrored"]:

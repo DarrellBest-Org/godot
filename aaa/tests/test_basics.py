@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from aaa_platform import cli, process
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.godot import engine_errors, spot_arg
+from aaa_platform.godot import RunManager, engine_errors, spot_arg
 
 ROOT_BLENDER = Path(__file__).resolve().parents[1] / "blender"
 
@@ -90,8 +92,6 @@ def test_a_run_drawn_at_another_size_says_so(
     warned: bool,
 ) -> None:
     """Windows shrinks a window that does not fit the screen; the result must not pass that off as the size asked."""
-    import dataclasses
-
     from aaa_platform.godot import Godot
 
     godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), display="native"))
@@ -212,8 +212,6 @@ def test_an_import_that_crashes_on_exit_is_run_again(
 ) -> None:
     """Godot 4.7.2 on Windows sometimes crashes (access violation) at the end of --import on a fresh project (1 run
     in 5, plain Godot, 2026-12-20). The import is run again; any other failure still fails."""
-    import dataclasses
-
     from aaa_platform.godot import Godot
 
     project = tmp_path / "game"  # a fake Godot writes nothing, so the import cache folder is made here
@@ -249,12 +247,87 @@ def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
     assert "working" in (tmp_path / "child.log").read_text(encoding="utf-8")
 
 
+# A stand-in for a game: prints each line after its delay, as harness.gd does while it starts.
+FAKE_GAME = """
+import sys, time
+for step in sys.argv[1:]:
+    delay, _, line = step.partition("|")
+    time.sleep(float(delay))
+    print(line, flush=True)
+"""
+SLOW_START = [f"0.5|HARNESS STARTING warm-up frame {i} of 8" for i in range(1, 9)]
+
+
+def _start_live(settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, steps: list[str]) -> RunManager:
+    """A RunManager whose game is FAKE_GAME; it is only asked for its status, which is answered here."""
+    runs = RunManager(dataclasses.replace(settings, project=tmp_path, artifacts=tmp_path))
+    monkeypatch.setattr(runs.godot, "ensure_imported", lambda: False)
+    monkeypatch.setattr(runs.godot, "_game_command", lambda *_: [sys.executable, "-c", FAKE_GAME, *steps])
+    monkeypatch.setattr(runs, "request", lambda *_, **__: {"ready": True})
+    stop = runs.stop
+    monkeypatch.setattr(runs, "stop", lambda run_id: stop(run_id, timeout=0.1))  # it does not answer "quit"
+    return runs
+
+
+def test_a_slow_start_that_shows_progress_is_not_a_hang(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """On a software renderer the pool's warm-up took over the 240 s window while drawing a frame every few seconds."""
+    command = [sys.executable, "-c", FAKE_GAME, *SLOW_START, "0|HARNESS READY run=x"]
+    result = process.run(command, timeout=30, ready_marker="HARNESS READY", ready_timeout=3)
+    assert result.ready_seconds is not None and result.ready_seconds > 3
+
+    runs = _start_live(settings, monkeypatch, tmp_path, [*SLOW_START, "0|HARNESS CONTROL port=1", "60|"])
+    run_id = runs.start(port=1, ready_timeout=3)["run_id"]
+    assert runs.stop(run_id)["processes_left"] is False
+
+
+@pytest.mark.parametrize(
+    ("steps", "reason"),
+    [
+        ([*SLOW_START[:2], "60|"], "hung while starting"),  # got going, then silent
+        (["60|"], "no sign of the test harness"),  # never started
+        ([f"0.2|frame {i}" for i in range(300)], "no sign of the test harness"),  # prints on, but has no harness
+    ],
+)
+def test_a_start_without_progress_is_stopped(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, steps: list[str], reason: str
+) -> None:
+    started = time.monotonic()
+    with pytest.raises(AaaError, match=reason) as scripted:
+        process.run(
+            [sys.executable, "-c", FAKE_GAME, *steps], timeout=50, ready_marker="HARNESS READY", ready_timeout=3
+        )
+    runs = _start_live(settings, monkeypatch, tmp_path, steps)
+    with pytest.raises(AaaError, match=reason) as live:
+        runs.start(port=1, ready_timeout=3)
+    assert scripted.value.code == live.value.code == "not_ready" and not runs.runs
+    assert time.monotonic() - started < 30
+
+
+def test_a_start_that_never_ends_is_stopped_however_much_progress_it_shows() -> None:
+    endless = [sys.executable, "-c", FAKE_GAME, *[f"0.2|HARNESS STARTING {i}" for i in range(300)]]
+    with pytest.raises(AaaError) as capped:
+        process.run(endless, timeout=5, ready_marker="HARNESS READY", ready_timeout=3)
+    assert capped.value.code == "timeout"
+    with pytest.raises(AaaError, match="still starting") as limited:
+        process.run(endless, timeout=50, ready_marker="HARNESS READY", ready_timeout=3, start_limit=5)
+    assert limited.value.code == "not_ready"
+
+
+def test_with_a_start_limit_the_timeout_counts_from_ready() -> None:
+    steps = ["2|HARNESS STARTING scene loaded", "2|HARNESS READY run=x"]
+    ready: dict[str, Any] = {"ready_marker": "HARNESS READY", "ready_timeout": 10, "start_limit": 20}
+    process.run([sys.executable, "-c", FAKE_GAME, *steps, "1|done"], timeout=3, **ready)  # 5 s in all
+    with pytest.raises(AaaError) as error:
+        process.run([sys.executable, "-c", FAKE_GAME, *steps, "60|"], timeout=3, **ready)
+    assert error.value.code == "timeout"
+
+
 @pytest.mark.skipif(not process.WINDOWS, reason="the quiet timeout is for Windows, where the hang was seen")
 def test_an_import_that_stalls_is_run_again(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import dataclasses
-
     from aaa_platform.godot import Godot
 
     project = tmp_path / "game"
