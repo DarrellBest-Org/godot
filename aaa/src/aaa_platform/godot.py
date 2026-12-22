@@ -456,7 +456,7 @@ class Godot:
     def bake(
         self, scene: str, *, quality: str | None = None, texel_scale: float | None = None, timeout: float = 3600
     ) -> dict[str, Any]:
-        """Bakes the scene's LightmapGI through the editor (addons/aaa_bake). Needs a RenderingDevice.
+        """Bakes every LightmapGI of the scene through the editor (addons/aaa_bake). Needs a RenderingDevice.
 
         ``quality`` (low, medium, high, ultra) and ``texel_scale`` override the node's own settings for this
         bake only: a quick preview on a slow machine, the real bake on the target hardware.

@@ -11,6 +11,7 @@ config_version=5
 [aaa]
 
 assets/material_dir="res://materials"
+assets/probe_lit_slots=PackedStringArray("hall_stone", "hall_iron")
 
 [application]
 
@@ -24,15 +25,15 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 InputDefaults="*res://player/input_defaults.gd"
 Harness="*res://addons/aaa_harness/harness.gd"
 
+[debug]
+
+settings/profiler/max_timestamp_query_elements=2048
+
 [display]
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/vsync/vsync_mode=0
-
-[debug]
-
-settings/profiler/max_timestamp_query_elements=2048
 
 [editor_plugins]
 

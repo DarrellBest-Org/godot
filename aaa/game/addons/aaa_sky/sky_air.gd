@@ -91,5 +91,10 @@ func transmittance(height: float, mu: float) -> Vector4:
 
 ## The sun's light on a surface facing it, in Godot light units (linear sRGB; energy times colour).
 func sunlight(height: float, mu: float) -> Vector3:
-	var rgb := to_rgb(transmittance(height, mu) * SOLAR) / PI
+	return light_through(SOLAR, height, mu)
+
+
+## The same for any far lamp that sends `above` to the top of the air.
+func light_through(above: Vector4, height: float, mu: float) -> Vector3:
+	var rgb := to_rgb(transmittance(height, mu) * above) / PI
 	return rgb.max(Vector3.ZERO)

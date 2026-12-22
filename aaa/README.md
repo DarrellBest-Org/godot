@@ -7,7 +7,9 @@ project can use it by pointing `AAA_PROJECT` at it and adding the harness autolo
 
 ```
 aaa/
-  blender/        asset scripts (pool_kit.py: 26 modules on a 2 m grid); tools may run but never write here
+  blender/        asset scripts: pool_kit.py (26 modules on a 2 m grid), rubble, and the civic hall in three kits
+                  (hall_shell_kit, hall_gallery_kit, hall_props_kit: 39 modules on arch_core.py, signs painted
+                  by hall_signs.py); tools may run but never write here
   sources/        editable asset sources the tools write (pool_kit.blend)
   game/           the reference Godot project (pool slice) and the reusable addons:
     addons/aaa_harness/   runtime harness: views, routes, perf, smoke, control port
