@@ -9,6 +9,7 @@ import pytest
 
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
+from aaa_platform.godot import Godot
 from aaa_platform.service import Platform
 
 pytestmark = [pytest.mark.godot, pytest.mark.render]
@@ -20,6 +21,9 @@ def test_taa_leaves_no_trail_behind_a_moving_bar(settings: Settings, tmp_path: P
     print("GHOST", trails, {mode: run["trail_mean_difference"] for mode, run in report["modes"].items()})
     assert trails["off"] == trails["fxaa"] == trails["smaa"] == 0, "no history, no trail"
     assert all(run["noise_floor"] < 0.005 for run in report["modes"].values()), "settled frames agree on one phase"
+    if ".official." in Godot(settings).version():
+        assert trails["taa"] >= 8, "stock Godot 4.7 has no history rejection: if this fails, it got one; drop the skip"
+        pytest.skip("stock Godot keeps the history of uncovered pixels (build the fork's aaa/4.7)")
     # With the history rejection (engine PR "TAA: reject the history of uncovered pixels"): 0 px at 2 to 16 px a frame
     # on llvmpipe (before: 37, 53, 74, 158; the RTX 3080 measured 125, 245, 445 at 4, 8, 16). The target is 2 px.
     assert trails["taa"] <= 2, "the bar leaves no trail of old history behind it"

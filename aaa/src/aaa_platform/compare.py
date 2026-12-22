@@ -217,7 +217,8 @@ def _pixel(ref: FloatImage, cand: FloatImage, mask: NDArray[np.bool_] | None, al
     _heatmap(ref, flip, flip_heat, scale=1.0)  # FLIP is absolute: full red = maximal difference
     return {
         "ssim": round(float(ssim_map[mask].mean()), 5),
-        "psnr_db": round(float(10 * np.log10(1.0 / mse)) if mse > 0 else float("inf"), 3),
+        # None for identical frames: it is infinite, and "Infinity" is not JSON.
+        "psnr_db": round(float(10 * np.log10(1.0 / mse)), 3) if mse > 0 else None,
         "mean_abs_error": round(float(error[mask].mean()), 5),
         "changed_fraction": round(float((error[mask] > 0.1).mean()), 5),
         "alignment_shift_px": [round(s, 2) for s in shift],

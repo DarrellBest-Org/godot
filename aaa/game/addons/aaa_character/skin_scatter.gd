@@ -18,9 +18,9 @@ const PROFILES := 4
 
 ## How far light spreads under the surface per channel, in millimetres, for each profile number a material can name.
 ## This is Burley's d: a quarter of the light leaves within about one d, half within two. Defaults: 0 light skin (from the
-## coefficients Jensen et al. measured, 2001), 1 dark skin, 2 lips and mucous skin, 3 wax or marble.
+## coefficients Jensen et al. measured, 2001), 1 dark skin, 2 the white of an eye, 3 wax or marble. Light does not cross from one profile into another.
 @export var profiles: Array[Color] = [
-	Color(0.80, 0.38, 0.20), Color(0.55, 0.25, 0.15), Color(0.90, 0.30, 0.20), Color(2.5, 1.8, 1.4),
+	Color(0.80, 0.38, 0.20), Color(0.55, 0.25, 0.15), Color(0.32, 0.15, 0.08), Color(2.5, 1.8, 1.4),
 ]
 ## Multiplies every profile's distances: 1 is life size. For characters built at another scale.
 @export_range(0.0, 20.0, 0.01, "or_greater") var world_scale := 1.0

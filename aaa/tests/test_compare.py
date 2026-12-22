@@ -35,6 +35,8 @@ def test_identical_images_match_perfectly(tmp_path: Path) -> None:
     assert report["mean_abs_error"] == 0.0
     assert report["passed"] is True
     assert json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))["ssim"] == report["ssim"]
+    assert report["psnr_db"] is None
+    json.dumps(report, allow_nan=False)  # what a strict JSON reader (jq, JavaScript) accepts
     assert Path(report["heatmap"]).is_file() and Path(report["side_by_side"]).is_file()
 
 
