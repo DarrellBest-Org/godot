@@ -257,3 +257,10 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost and swap cost of texture streaming.
 - Warn once when the textures that must stay loaded (full-resolution uses plus the smallest mips) exceed the budget by
   themselves. Today it only shows in the reported numbers.
+
+## Owed or small, from the R9 sky work
+
+- Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
+  TAA and FSR2; a run on the Mobile renderer.
+- `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
+  passed since. Cause unknown.

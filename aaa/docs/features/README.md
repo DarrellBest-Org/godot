@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 32 of 100** (rendering and lighting 27, post 41, geometry 29, tools 40).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 33 of 100** (rendering and lighting 28, post 41, geometry 29, tools 40).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -118,7 +118,7 @@ is part of the first feature that needs it.
 
 ## Index
 
-### Rendering and lighting (average 27)
+### Rendering and lighting (average 28)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -130,7 +130,7 @@ is part of the first feature that needs it.
 | R6 | [Reflections](R6-reflections.md) | 54 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 12 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
-| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
+| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 52 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 55 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 20 | Engine C++ |
