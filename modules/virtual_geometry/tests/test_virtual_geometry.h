@@ -874,6 +874,41 @@ TEST_CASE("[VirtualGeometry] Chunk bounds never hide a cluster of the cut") {
 	CHECK(skippable > 0);
 }
 
+TEST_CASE("[VirtualGeometry] The tables for the GPU say the same of every cluster") {
+	const PagedGrid grid(128);
+	const PackedFloat32Array lod = grid.mesh->get_cluster_lod();
+	const PackedFloat32Array cull = grid.mesh->get_cluster_cull();
+	const int cluster_count = grid.mesh->get_cluster_count();
+	for (const VirtualGeometryPages *pages : { (const VirtualGeometryPages *)nullptr, &grid.pages }) {
+		const PackedInt32Array ranges = pages != nullptr ? pages->cluster_ranges : grid.mesh->get_cluster_ranges();
+		const VirtualGeometryCuller::Tables tables = VirtualGeometryCuller::build_tables(lod, ranges, cull, pages);
+		const VirtualGeometryCuller::Group *groups = reinterpret_cast<const VirtualGeometryCuller::Group *>(tables.groups.ptr());
+		const int group_count = tables.groups.size() / sizeof(VirtualGeometryCuller::Group);
+		CHECK(group_count < cluster_count / 2);
+		REQUIRE(tables.clusters.size() == cluster_count * 4);
+		REQUIRE(tables.spheres.size() == cluster_count * 4);
+		int wrong = 0;
+		for (int c = 0; c < cluster_count; c++) {
+			const int32_t *cluster = tables.clusters.ptr() + c * 4;
+			for (int i = 0; i < 2; i++) {
+				REQUIRE(cluster[i] < group_count);
+				const VirtualGeometryCuller::Group &group = groups[cluster[i]];
+				const float *from = lod.ptr() + c * VirtualMesh::LOD_STRIDE + i * 5;
+				wrong += group.error != from[4] ? 1 : 0;
+				if (from[4] > 0.0f && from[4] < FLT_MAX) {
+					wrong += memcmp(group.sphere, from, sizeof(group.sphere)) != 0 ? 1 : 0;
+				}
+				if (pages != nullptr) {
+					wrong += group.page != (i == 0 ? pages->cluster_pages[c].child_page : pages->cluster_pages[c].page) ? 1 : 0;
+				}
+			}
+			wrong += memcmp(cluster + 2, ranges.ptr() + c * VirtualMesh::RANGE_STRIDE, 2 * sizeof(int32_t)) != 0 ? 1 : 0;
+			wrong += memcmp(tables.spheres.ptr() + c * 4, cull.ptr() + c * VirtualMesh::CULL_STRIDE, 4 * sizeof(float)) != 0 ? 1 : 0;
+		}
+		CHECK(wrong == 0);
+	}
+}
+
 // Splits the grid's triangles in two along a wavy line, each half with its own vertices.
 inline void split_grid(int p_cells, Array r_halves[2]) {
 	const Array grid = make_grid_arrays(p_cells);

@@ -116,9 +116,9 @@ struct Cut {
 	bool late_done = false;
 	Vector3 eye;
 
-	RID lod;
-	RID ranges;
-	RID cull;
+	RID groups;
+	RID clusters;
+	RID spheres;
 	RID chunks;
 	RID indices;
 	RID instances;
@@ -130,7 +130,6 @@ struct Cut {
 	RID view;
 	RID occlusion;
 	RID budget;
-	RID cluster_pages;
 	RID page_slots;
 	RID page_requests;
 	RID pool; // Owned by the mesh.
@@ -525,9 +524,9 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 	p_cut->pyramid = p_pyramid;
 
 	const Vector<RD::Uniform> uniforms = {
-		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_cut->lod),
-		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_cut->ranges),
-		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_cut->cull),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_cut->groups),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_cut->clusters),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_cut->spheres),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_cut->indices),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_cut->instances),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_cut->counts),
@@ -542,7 +541,6 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, p_cut->chunks),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 15, p_cut->work),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, p_cut->work_args),
-		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 17, p_cut->cluster_pages),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, p_cut->page_slots),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 19, p_cut->page_requests),
 	};
@@ -1149,7 +1147,7 @@ const Stats &cut_get_stats(const Cut *p_cut) {
 	return p_cut->stats;
 }
 
-void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices) {
+void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_groups, const PackedInt32Array &p_clusters, const PackedFloat32Array &p_spheres, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices) {
 #ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
 	Cut *cut = reinterpret_cast<Cut *>(p_cut);
 	RenderingDevice *rd = RD::get_singleton();
@@ -1172,9 +1170,9 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 		ERR_FAIL_MSG("Not enough video memory for the triangles of a VirtualMultiMeshInstance3D: it is not drawn.");
 	}
 	const uint32_t max_chunks = p_chunks.size() / CHUNK_STRIDE * settings.instance_count;
-	cut->lod = storage_from(p_lod);
-	cut->ranges = storage_from(p_ranges);
-	cut->cull = storage_from(p_cull);
+	cut->groups = storage_from(p_groups);
+	cut->clusters = storage_from(p_clusters);
+	cut->spheres = storage_from(p_spheres);
 	cut->chunks = storage_from(p_chunks);
 	const VirtualGeometryPages *pages = settings.pages.ptr();
 	const uint32_t page_count = pages != nullptr ? pages->page_count : 1;
@@ -1182,7 +1180,6 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 	cut->page_requests = rd->storage_buffer_create((REQUESTS_HEADER + page_count) * sizeof(uint32_t));
 	rd->buffer_clear(cut->page_slots, 0, page_count * sizeof(uint32_t));
 	if (pages != nullptr) {
-		cut->cluster_pages = rd->storage_buffer_create(pages->cluster_pages.size() * sizeof(VirtualGeometryPages::ClusterPage), pages->cluster_pages.span().reinterpret<uint8_t>());
 		const uint32_t index_size = pages->page_indices * sizeof(uint16_t);
 		cut->indices = rd->storage_buffer_create(settings.slot_count * index_size);
 		LocalVector<uint32_t> slots; // The roots are in the mesh from the start.
@@ -1198,7 +1195,6 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 			Culler::take_over_pages(cut, previous);
 		}
 	} else {
-		cut->cluster_pages = rd->storage_buffer_create(sizeof(VirtualGeometryPages::ClusterPage));
 		cut->indices = storage_from(p_indices);
 	}
 	cut->instances = rd->storage_buffer_create(settings.instance_count * INSTANCE_STRIDE * sizeof(float));
@@ -1236,7 +1232,7 @@ void cut_free(uint64_t p_cut) {
 				RD::get_singleton()->free_rid(set);
 			}
 		}
-		for (RID *buffer : { &cut->lod, &cut->ranges, &cut->cull, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->cluster_pages, &cut->page_slots, &cut->page_requests }) {
+		for (RID *buffer : { &cut->groups, &cut->clusters, &cut->spheres, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->page_slots, &cut->page_requests }) {
 			free_if_valid(*buffer);
 		}
 		if (cut->read != nullptr) {
@@ -1252,6 +1248,51 @@ void finish_reads() {
 #ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
 	Culler::free_abandoned_reads(true);
 #endif
+}
+
+Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const VirtualGeometryPages *p_pages) {
+	const uint32_t cluster_count = p_lod.size() / VirtualMesh::LOD_STRIDE;
+	Tables tables;
+	tables.clusters.resize(cluster_count * CLUSTER_STRIDE);
+	tables.spheres.resize(cluster_count * 4);
+	int32_t *w = tables.clusters.ptrw();
+	float *spheres = tables.spheres.ptrw();
+	const float *lod = p_lod.ptr();
+	const int32_t *ranges = p_ranges.ptr();
+	const float *cull = p_cull.ptr();
+	LocalVector<Group> groups;
+	HashMap<Group, uint32_t> numbers;
+	for (uint32_t c = 0; c < cluster_count; c++) {
+		for (uint32_t i = 0; i < 2; i++) { // The group it replaces, then its own.
+			const float *from = lod + c * VirtualMesh::LOD_STRIDE + i * 5;
+			Group group;
+			group.error = from[4];
+			if (group.error > 0.0f && group.error < FLT_MAX) { // Else it is the same from anywhere.
+				memcpy(group.sphere, from, sizeof(group.sphere));
+			}
+			if (p_pages != nullptr) {
+				group.page = i == 0 ? p_pages->cluster_pages[c].child_page : p_pages->cluster_pages[c].page;
+			}
+			// Mostly the same as for the cluster before.
+			if (c > 0 && groups[w[(c - 1) * CLUSTER_STRIDE + i]] == group) {
+				w[c * CLUSTER_STRIDE + i] = w[(c - 1) * CLUSTER_STRIDE + i];
+				continue;
+			}
+			HashMap<Group, uint32_t>::Iterator known = numbers.find(group);
+			if (!known) {
+				known = numbers.insert(group, groups.size());
+				groups.push_back(group);
+			}
+			w[c * CLUSTER_STRIDE + i] = known->value;
+		}
+		w[c * CLUSTER_STRIDE + 2] = ranges[c * VirtualMesh::RANGE_STRIDE];
+		w[c * CLUSTER_STRIDE + 3] = ranges[c * VirtualMesh::RANGE_STRIDE + 1];
+		memcpy(spheres + c * 4, cull + c * VirtualMesh::CULL_STRIDE, 4 * sizeof(float));
+	}
+	tables.groups.resize(groups.size() * sizeof(Group));
+	memcpy(tables.groups.ptrw(), groups.ptr(), tables.groups.size());
+	tables.chunks = build_chunks(p_lod);
+	return tables;
 }
 
 PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod) {

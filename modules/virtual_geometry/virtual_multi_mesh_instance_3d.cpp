@@ -239,10 +239,6 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		rs->mesh_surface_set_material(mesh, 0, material->get_rid());
 	}
 
-	if (gpu) {
-		geometry_memory += uint64_t(virtual_mesh->get_cluster_count()) * (VirtualMesh::LOD_STRIDE + VirtualMesh::RANGE_STRIDE + VirtualMesh::CULL_STRIDE) * sizeof(float);
-	}
-
 	multimesh = rs->multimesh_create();
 	rs->multimesh_allocate_data(multimesh, instance_count, RSE::MULTIMESH_TRANSFORM_3D, false, false, gpu);
 	rs->multimesh_set_mesh(multimesh, mesh);
@@ -277,8 +273,9 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		push.page_vertices = pages.is_valid() ? pages->page_vertices : 0;
 		push.page_indices = pages.is_valid() ? pages->page_indices : 0;
 
-		const PackedFloat32Array lod = virtual_mesh->get_cluster_lod();
-		rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init).bind(uint64_t(gpu_cut), uint64_t(p_previous), lod, pages.is_valid() ? pages->cluster_ranges : virtual_mesh->get_cluster_ranges(), virtual_mesh->get_cluster_cull(), VirtualGeometryCuller::build_chunks(lod), pages.is_valid() ? PackedInt32Array() : virtual_mesh->get_cluster_indices()));
+		const VirtualGeometryCuller::Tables tables = VirtualGeometryCuller::build_tables(virtual_mesh->get_cluster_lod(), pages.is_valid() ? pages->cluster_ranges : virtual_mesh->get_cluster_ranges(), virtual_mesh->get_cluster_cull(), pages.ptr());
+		geometry_memory += tables.get_size();
+		rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init).bind(uint64_t(gpu_cut), uint64_t(p_previous), tables.groups, tables.clusters, tables.spheres, tables.chunks, pages.is_valid() ? PackedInt32Array() : virtual_mesh->get_cluster_indices()));
 	}
 	update_gizmos();
 }

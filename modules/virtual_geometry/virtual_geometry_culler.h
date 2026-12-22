@@ -33,6 +33,7 @@
 #include "virtual_geometry_pages.h"
 
 #include "core/math/transform_3d.h"
+#include "core/templates/hashfuncs.h"
 #include "core/templates/safe_refcount.h"
 #include "core/templates/vector.h"
 #include "core/variant/variant.h"
@@ -94,6 +95,32 @@ struct Stats {
 	SafeFlag settled; // Nothing is still to be loaded, and the pool has the size the cut needs.
 };
 
+// Clusters that are replaced together; the same layout is in the shader. Many
+// clusters share one, which takes far less than a copy for each.
+struct Group {
+	float sphere[4] = {}; // Center and radius, where the error is seen from.
+	float error = 0.0f; // Of what replaces them.
+	uint32_t page = VirtualGeometryPages::NO_PAGE;
+
+	uint32_t hash() const { return hash_murmur3_buffer(this, sizeof(Group)); }
+	bool operator==(const Group &p_other) const { return memcmp(this, &p_other, sizeof(Group)) == 0; }
+};
+static_assert(sizeof(Group) == 24);
+
+// What the GPU has to know of the clusters.
+struct Tables {
+	PackedByteArray groups;
+	PackedInt32Array clusters; // For each the group it replaces, its own, index offset and count.
+	PackedFloat32Array spheres; // Around the vertices of each: center and radius.
+	PackedFloat32Array chunks; // See build_chunks().
+
+	uint64_t get_size() const { return groups.size() + (clusters.size() + spheres.size() + chunks.size()) * sizeof(float); } // In bytes.
+};
+constexpr uint32_t CLUSTER_STRIDE = 4;
+
+// From the tables of a VirtualMesh. p_pages is null without streaming, else p_ranges are its ranges.
+Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const VirtualGeometryPages *p_pages);
+
 struct CutSettings {
 	RID mesh;
 	RID multimesh;
@@ -122,7 +149,7 @@ constexpr uint32_t READ_LIMIT = 4 * UPLOAD_LIMIT;
 
 // The cut is passed as an integer to fit in a Callable's bound arguments.
 // p_previous is the cut this one replaces, or 0. Its mesh has to be there still.
-void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
+void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_groups, const PackedInt32Array &p_clusters, const PackedFloat32Array &p_spheres, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
 // p_frame_data is a PushConstant, the frustum planes, the thresholds and the
 // instances, all relative to p_eye. p_viewport is the only one culled for.
 void cut_update(uint64_t p_cut, const PackedByteArray &p_frame_data, const Vector3 &p_eye, RID p_viewport);

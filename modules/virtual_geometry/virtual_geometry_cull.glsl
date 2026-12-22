@@ -54,9 +54,6 @@ layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #endif
 
-#define LOD_STRIDE 10
-#define RANGE_STRIDE 3
-#define CULL_STRIDE 8
 #define COMMAND_STRIDE 5
 #define CHUNK_SIZE 64
 #define THRESHOLDS 64
@@ -111,10 +108,19 @@ params;
 #if defined(USE_LOD) || defined(MODE_COPY)
 #define NO_PAGE 0xFFFFFFFFu
 
-layout(set = 0, binding = 17, std430) restrict readonly buffer ClusterPages {
-	uvec2 data[]; // Its page, and that of the finer clusters it replaces.
+struct Group { // Clusters that are replaced together.
+	float x; // The sphere the error of what replaces them is seen from.
+	float y;
+	float z;
+	float radius;
+	float error;
+	uint page; // Of these clusters.
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer Groups {
+	Group data[];
 }
-cluster_pages;
+groups;
 
 layout(set = 0, binding = 18, std430) restrict readonly buffer PageSlots {
 	uint data[]; // Where each page is, plus one; 0 if it is not loaded.
@@ -198,25 +204,25 @@ layout(set = 0, binding = 16, std430) restrict writeonly buffer WorkArgs {
 work_args;
 #endif
 
-#ifdef USE_LOD
-layout(set = 0, binding = 0, std430) restrict readonly buffer ClusterLod {
-	float data[];
-}
-cluster_lod;
-#endif
-
 #if defined(USE_LOD) || defined(MODE_COPY) || defined(MODE_LATE)
-layout(set = 0, binding = 1, std430) restrict readonly buffer ClusterRange {
-	int data[];
+struct Cluster {
+	uint finer; // The group it replaces.
+	uint group; // The one it is in.
+	uint first_index; // In its page, if there are pages.
+	uint index_count;
+};
+
+layout(set = 0, binding = 1, std430) restrict readonly buffer Clusters {
+	Cluster data[];
 }
-cluster_range;
+clusters;
 #endif
 
 #ifdef USE_VISIBILITY
-layout(set = 0, binding = 2, std430) restrict readonly buffer ClusterCull {
-	float data[];
+layout(set = 0, binding = 2, std430) restrict readonly buffer ClusterSpheres {
+	vec4 data[];
 }
-cluster_cull;
+cluster_spheres;
 
 // The depth to test against and the camera it was drawn with. For select that is
 // last frame's, for late this frame's.
@@ -322,29 +328,26 @@ float error_at(vec3 relative, float radius, float error, float scale) {
 }
 
 #ifdef USE_LOD
-// Error of the cluster (or of its parent group, at base + 5) in pixels. The
-// spheres nest and the errors grow towards the root, so this does too.
-float error_in_pixels(uint base, Instance instance) {
-	float error = cluster_lod.data[base + 4];
-	if (error >= NO_PARENT) {
-		return error;
+// Error in pixels of what replaces a group. The spheres nest and the errors grow
+// towards the root, so this does too.
+float error_in_pixels(Group group, Instance instance) {
+	if (group.error >= NO_PARENT) {
+		return group.error;
 	}
-	vec3 center = vec3(cluster_lod.data[base], cluster_lod.data[base + 1], cluster_lod.data[base + 2]);
-	return error_at(to_view_origin(instance, center), cluster_lod.data[base + 3], error, instance.scale.x);
+	return error_at(to_view_origin(instance, vec3(group.x, group.y, group.z)), group.radius, group.error, instance.scale.x);
 }
 
 // A page that is not loaded can't be drawn. Its clusters count as if what
 // replaces them had no error, and what replaces them as fine enough at any
 // error. Both sides see the same page, so the cut has neither holes nor cracks.
-void hide_missing(uint cluster, inout float self_error, inout float parent_error) {
+void hide_missing(uint page, uint finer_page, inout float self_error, inout float parent_error) {
 	if (params.page_vertices == 0) {
 		return;
 	}
-	uvec2 pages = cluster_pages.data[cluster];
-	if (page_slots.data[pages.x] == 0) {
+	if (page_slots.data[page] == 0) {
 		parent_error = 0.0;
 	}
-	if (pages.y != NO_PAGE && page_slots.data[pages.y] == 0) {
+	if (finer_page != NO_PAGE && page_slots.data[finer_page] == 0) {
 		self_error = 0.0;
 	}
 }
@@ -406,9 +409,9 @@ uint test_depth(vec3 relative, float radius) {
 }
 
 void cluster_sphere(uint cluster, Instance instance, out vec3 relative, out float radius) {
-	uint base = cluster * CULL_STRIDE;
-	relative = to_view_origin(instance, vec3(cluster_cull.data[base], cluster_cull.data[base + 1], cluster_cull.data[base + 2]));
-	radius = cluster_cull.data[base + 3] * instance.scale.x;
+	vec4 sphere = cluster_spheres.data[cluster];
+	relative = to_view_origin(instance, sphere.xyz);
+	radius = sphere.w * instance.scale.x;
 }
 
 #endif
@@ -483,16 +486,18 @@ void main() {
 		return;
 	}
 	Instance instance = instances.data[inst];
-	uint lod = cluster * LOD_STRIDE;
-	float self_error = error_in_pixels(lod, instance);
-	float parent_error = error_in_pixels(lod + 5, instance);
-	hide_missing(cluster, self_error, parent_error);
+	Cluster c = clusters.data[cluster];
+	Group finer = groups.data[c.finer];
+	Group group = groups.data[c.group];
+	float self_error = error_in_pixels(finer, instance);
+	float parent_error = error_in_pixels(group, instance);
+	hide_missing(group.page, finer.page, self_error, parent_error);
 	uint from = first_accepting(self_error);
 	uint to = first_accepting(parent_error);
 	if (from >= to) {
 		return;
 	}
-	int triangles = cluster_range.data[cluster * RANGE_STRIDE + 1] / 3;
+	int triangles = int(c.index_count / 3);
 	atomicAdd(budget.triangles[from], triangles);
 	atomicAdd(budget.triangles[to], -triangles);
 	atomicAdd(budget.clusters[from], 1);
@@ -543,9 +548,11 @@ void main() {
 		return;
 	}
 	Instance instance = instances.data[inst];
-	uint lod = cluster * LOD_STRIDE;
-	float self_error = error_in_pixels(lod, instance);
-	float parent_error = error_in_pixels(lod + 5, instance);
+	Cluster c = clusters.data[cluster];
+	Group finer = groups.data[c.finer];
+	Group group = groups.data[c.group];
+	float self_error = error_in_pixels(finer, instance);
+	float parent_error = error_in_pixels(group, instance);
 	if (parent_error <= budget.wanted_threshold) {
 		return; // At least as fine as the threshold of this frame.
 	}
@@ -570,9 +577,9 @@ void main() {
 		if (!seen) {
 			wanted -= 128.0; // Only shadows and other views draw it: a quarter of the detail will do.
 		}
-		atomicMax(page_requests.data[cluster_pages.data[cluster].x], uint(clamp(wanted, 1.0, 65535.0)));
+		atomicMax(page_requests.data[group.page], uint(clamp(wanted, 1.0, 65535.0)));
 	}
-	hide_missing(cluster, self_error, parent_error);
+	hide_missing(group.page, finer.page, self_error, parent_error);
 	if (self_error > budget.threshold || parent_error <= budget.threshold) {
 		return;
 	}
@@ -584,7 +591,7 @@ void main() {
 	if (slot >= params.max_visible) {
 		return; // Can't happen after budget; never write past the list.
 	}
-	uint triangles = uint(cluster_range.data[cluster * RANGE_STRIDE + 1]) / 3;
+	uint triangles = c.index_count / 3;
 	uint first = seen ? atomicAdd(counts.data[inst].early, triangles) : atomicAdd(counts.data[inst].rejected, triangles);
 	visible.entries[slot] = uvec4(inst, cluster, first, seen ? STATE_EARLY : STATE_REJECTED);
 }
@@ -636,12 +643,12 @@ void main() {
 	uint first = entry.z * 3 + (entry.w == STATE_EARLY ? 0 : counts.data[inst].early * 3);
 	uint total = commands.data[inst * COMMAND_STRIDE + 0];
 	uint base = commands.data[inst * COMMAND_STRIDE + 2];
-	uint range = entry.y * RANGE_STRIDE;
-	uint offset = uint(cluster_range.data[range]);
-	uint count = uint(cluster_range.data[range + 1]);
+	Cluster c = clusters.data[entry.y];
+	uint offset = c.first_index;
+	uint count = c.index_count;
 	uint slot_of_page = 0;
 	if (params.page_vertices != 0) {
-		slot_of_page = page_slots.data[cluster_pages.data[entry.y].x] - 1;
+		slot_of_page = page_slots.data[groups.data[c.group].page] - 1;
 		offset += slot_of_page * params.page_indices;
 	}
 	for (uint k = gl_LocalInvocationID.x; k < count; k += 128) {
@@ -677,7 +684,7 @@ void main() {
 	vec3 relative;
 	float radius;
 	cluster_sphere(entry.y, instances.data[inst], relative, radius);
-	uint triangles = uint(cluster_range.data[entry.y * RANGE_STRIDE + 1]) / 3;
+	uint triangles = clusters.data[entry.y].index_count / 3;
 	// Reorders the rejected part: seen ones from its start, the rest from its end.
 	if (test_depth(relative, radius) == SEEN) {
 		entry.z = atomicAdd(counts.data[inst].late, triangles);
