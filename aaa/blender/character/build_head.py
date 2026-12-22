@@ -2,10 +2,11 @@
 hair (``*.hair``) and ``head.json``.
 
     python build_head.py <ICT-FaceKit/FaceXModel> <out dir> --scan <scan.gltf> --photo <colour.jpg> --fit <fit.npz>
-    python build_head.py <ICT-FaceKit/FaceXModel> <out dir> --seed 5
+    python build_head.py <ICT-FaceKit/FaceXModel> <out dir> --person people/goatee_45.json [--neck neck.json]
 
 The first form is a scanned person (``fit_scan.py`` makes the fit) and also saves what they wear as ``garment``. The
-second makes up a person: the kit's shapes mixed at random and painted skin. Run with Blender's Python (``bpy`` 5.2,
+second makes up a person: the kit's shapes mixed at random and painted skin; ``--neck`` ends their neck on another body
+(``neck.py`` describes the file). Run with Blender's Python (``bpy`` 5.2,
 numpy, scipy, Pillow). Same inputs, same files. Metres, +Y up, facing +Z in glTF.
 """
 
@@ -33,6 +34,7 @@ import folds
 import godot_import
 import groom
 import ict_face
+import neck
 import openness
 import person
 import person_skin
@@ -48,6 +50,10 @@ EYE_RINGS, EYE_SEGMENTS = 48, 64
 def to_blender(points: np.ndarray) -> np.ndarray:
     """Kit space (cm, Y up, facing +Z) to Blender's (m, Z up, facing -Y), which glTF export turns back."""
     return np.stack([points[..., 0], -points[..., 2], points[..., 1]], -1) * 0.01
+
+
+def from_blender(points: np.ndarray) -> np.ndarray:
+    return np.stack([points[..., 0], points[..., 2], -points[..., 1]], -1) * 100.0
 
 
 def add_part(
@@ -81,13 +87,53 @@ def add_part(
     return thing
 
 
-def tie(thing: bpy.types.Object, head: ict_face.Head, ranges: list[tuple[int, int]], rig: expressions.Rig) -> None:
-    """Writes where each vertex lies on the rig into the second and third UV layers: triangle and first weight, second
-    weight. Subdivision keeps polygons in order, a quad for each corner, so a vertex is never tied across the lips."""
-    mesh = thing.data
+def cage_of(thing: bpy.types.Object, head: ict_face.Head, ranges: list[tuple[int, int]]) -> np.ndarray:
+    """The kit polygon each polygon of a part comes from: subdivision keeps their order, a quad for each corner."""
     cage = np.array([i for start, end in ranges for i in range(start, end)])
-    if len(mesh.polygons) != len(cage):
+    if len(thing.data.polygons) != len(cage):
         cage = np.repeat(cage, [len(head.faces[i]) for i in cage])
+    return cage
+
+
+def cut_neck(thing: bpy.types.Object, cage: np.ndarray, join: neck.Neck) -> np.ndarray:
+    """Cuts the skin off under the ring. Returns the kit polygons of what is left."""
+    mesh = bmesh.new()
+    mesh.from_mesh(thing.data)
+    came_from = mesh.faces.layers.int.new("cage")
+    mesh.faces.ensure_lookup_table()
+    for face, polygon in zip(mesh.faces, cage, strict=True):
+        face[came_from] = int(polygon)
+    # A line of vertices on the ring itself, then the end a little below it.
+    for middle, below in ((join.middle, False), (join.end(), True)):
+        bmesh.ops.bisect_plane(
+            mesh,
+            geom=[*mesh.verts, *mesh.edges, *mesh.faces],
+            dist=1e-7,
+            plane_co=to_blender(middle),
+            plane_no=to_blender(join.up) * 100.0,
+            clear_inner=below,
+        )
+    placed = to_blender(join.settle(from_blender(np.array([vertex.co for vertex in mesh.verts]))))
+    for vertex, place in zip(mesh.verts, placed, strict=True):
+        vertex.co = place
+    # Tangents need triangles or quads.
+    bmesh.ops.triangulate(mesh, faces=[face for face in mesh.faces if len(face.verts) > 4])
+    cage = np.array([face[came_from] for face in mesh.faces])
+    mesh.faces.layers.int.remove(came_from)
+    mesh.to_mesh(thing.data)
+    mesh.free()
+    points, own = (np.empty(len(thing.data.vertices) * 3, np.float32) for _ in range(2))
+    thing.data.vertices.foreach_get("co", points)
+    thing.data.vertices.foreach_get("normal", own)
+    normals = join.normals(from_blender(points.reshape(-1, 3)), from_blender(own.reshape(-1, 3)) * 0.01)
+    thing.data.normals_split_custom_set_from_vertices((to_blender(normals) * 100.0).tolist())
+    return cage
+
+
+def tie(thing: bpy.types.Object, cage: np.ndarray, rig: expressions.Rig) -> None:
+    """Writes where each vertex lies on the rig into the second and third UV layers: triangle and first weight, second
+    weight. A vertex is tied to the polygon it comes from (``cage``), so never across the lips."""
+    mesh = thing.data
     points = np.empty(len(mesh.vertices) * 3, np.float32)
     mesh.vertices.foreach_get("co", points)
     points = points.reshape(-1, 3)[:, [0, 2, 1]] * [100.0, 100.0, -100.0]
@@ -119,7 +165,7 @@ def eye_profile(tip: float, iris: float) -> np.ndarray:
         [np.linspace(0.0, 0.62, EYE_RINGS // 2, endpoint=False), np.linspace(0.62, np.pi, EYE_RINGS // 2 + 1)]
     )
     radius = np.full_like(angle, globe)
-    along = centre * np.cos(angle) + np.sqrt(dome**2 - (centre * np.sin(angle)) ** 2)
+    along = centre * np.cos(angle) + np.sqrt(np.maximum(dome**2 - (centre * np.sin(angle)) ** 2, 0.0))
     blend = 1.0 / (1.0 + np.exp((angle - np.arcsin(limbus / globe)) / 0.022))
     radius = radius + (np.maximum(along, globe) - globe) * blend
     return np.stack([radius * np.sin(angle), radius * np.cos(angle)], -1)
@@ -219,7 +265,7 @@ def skin_triangles(head: ict_face.Head) -> np.ndarray:
 
 def tuck(head: ict_face.Head, cloth: np.ndarray) -> None:
     """Pulls the skin under the clothes inwards, so it never pokes through them."""
-    skin = slice(0, fit_scan.SKIN_VERTICES)
+    skin = slice(0, ict_face.SKIN_VERTICES)
     normals = ict_face.vertex_normals(head.vertices[skin], skin_triangles(head))
     away = cKDTree(cloth).query(head.vertices[skin])[0]
     depth = 0.7 * skin_maps.smooth(1.2, 0.3, away)
@@ -350,7 +396,7 @@ def scan_photo(
 
 def tucked_away(atlas: skin_maps.Atlas, head: ict_face.Head, shapes: dict[str, np.ndarray]) -> np.ndarray:
     """1 on the skin a blink pulls out of the crease over the eye: the photo has a dark, squeezed sliver there."""
-    skin = slice(0, fit_scan.SKIN_VERTICES)
+    skin = slice(0, ict_face.SKIN_VERTICES)
     travel = np.linalg.norm(shapes["eyeBlink_L"][skin] + shapes["eyeBlink_R"][skin], axis=1)
     away, near = cKDTree(head.vertices[skin]).query(atlas.position, k=3, workers=-1)
     share = 1.0 / (away + 1e-3)
@@ -363,6 +409,7 @@ def main(argv: list[str]) -> None:
     parser.add_argument("kit", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--person", type=Path, help="a JSON file of person.Person's settings")
+    parser.add_argument("--neck", type=Path, help="a JSON file with the ring of another body to end the neck on")
     parser.add_argument("--size", type=int, default=4096, help="pixels across the face maps; the body's are half")
     parser.add_argument("--light", action="store_true", help="a third of the triangles, for people a few metres away")
     parser.add_argument("--scan", type=Path)
@@ -370,10 +417,12 @@ def main(argv: list[str]) -> None:
     parser.add_argument("--fit", type=Path)
     options = parser.parse_args(argv)
     who = person.load(options.person) if options.person else person.Person()
+    if options.neck and options.scan:
+        parser.error("--neck is for made-up people: a scanned head keeps its own neck")
     out = options.out
     out.mkdir(parents=True, exist_ok=True)
 
-    source = None
+    source, join = None, None
     if options.scan:
         if not (options.photo and options.fit):
             parser.error("--scan needs --photo and --fit")
@@ -388,11 +437,19 @@ def main(argv: list[str]) -> None:
     else:
         head = ict_face.load(options.kit, who.seed, who.spread)
         ageing.age(head, who)
-        head.vertices[: fit_scan.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: fit_scan.SKIN_VERTICES]
+        head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
+        if options.neck:
+            join = neck.Neck(options.neck, head)
+            join.fit(head, skin_triangles(head))
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     shapes = expressions.load(options.kit, head)
+    if join is not None:
+        kept = join.still(head.vertices)[:, None]
+        shapes = {name: shape * kept for name, shape in shapes.items()}
     rig = expressions.Rig(head, shapes, who.seed)
+    if join is not None:
+        rig.follows = join.follow(rig.vertices)
     if source is None:
         folds.spare_temples(rig.gathers, rig.names, rig.vertices, skin_maps.Regions(head.landmarks), who.seed)
     parts: list[tuple[str, list[tuple[int, int]], list[str], int]] = [
@@ -402,7 +459,11 @@ def main(argv: list[str]) -> None:
         ("Tears", [ict_face.TEARS], ["tears"], 1),
     ]
     for part, ranges, looks, subdivide in parts:
-        tie(add_part(head, part, ranges, looks, 0 if options.light else subdivide), head, ranges, rig)
+        thing = add_part(head, part, ranges, looks, 0 if options.light else subdivide)
+        cage = cage_of(thing, head, ranges)
+        if part == "Skin" and join is not None:
+            cage = cut_neck(thing, cage, join)
+        tie(thing, cage, rig)
     skin = bpy.data.objects["Skin"]
     bpy.data.objects["Teeth"].location.y += 0.006  # behind closed lips they must not show through the seam
     eyes = ict_face.eyeballs(head)
@@ -415,9 +476,9 @@ def main(argv: list[str]) -> None:
         add_garment(*garment)
 
     regions = skin_maps.Regions(head.landmarks)
-    light, skins = None, []
+    light, skins, painted = None, [], []
     if source is None:
-        bare = head.vertices[: fit_scan.SKIN_VERTICES]
+        bare = head.vertices[: ict_face.SKIN_VERTICES]
         seen, facing = openness.of_vertices(bare, skin_triangles(head))
     for slot, (name, pixels) in enumerate((("face", options.size), ("body", options.size // 2))):
         atlas = skin_maps.enlarge(skin_maps.rasterize(*corners(skin, slot), pixels // 2), 2)
@@ -434,7 +495,13 @@ def main(argv: list[str]) -> None:
             maps["surface"][..., 2] = np.round(maps["surface"][..., 2] * open_)
         if name == "face":
             maps["folds"] = folds.paint(atlas, regions, who.seed)
-        skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo.hair if photo else None))
+        painted.append((name, atlas, maps, photo.hair if photo else None))
+    if join is not None:
+        own = join.colour_at_ring([(maps["albedo"], atlas.position, atlas.covered) for _, atlas, maps, _ in painted])
+    for name, atlas, maps, photo_hair in painted:
+        if join is not None:
+            maps["albedo"] = join.colour(maps["albedo"], atlas.position, own)
+        skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo_hair))
         if source is None:
             maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, bare[:, 1].max(), who)
         elif name == "body":
@@ -449,6 +516,9 @@ def main(argv: list[str]) -> None:
 
     strands = groom.grow(skins[0], skins[1], head, who)
     for name, hair in strands.items():
+        if join is not None:
+            stays = join.keeps(hair.points[:, 0])
+            hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays])
         parts = (ict_face.LASHES,) if name == "lashes" else (ict_face.FACE, ict_face.HEAD_AND_NECK)
         groom.write(out / f"{name}.hair", hair, rig.nearest(hair.points[:, 0], parts))
     rig.write(out / "head.rig")
@@ -485,6 +555,8 @@ def main(argv: list[str]) -> None:
         sidecar["widths"] = groom.widths(who)
         sidecar["sclera_tint"] = person_skin.eye_white(who)
         sidecar["skin_profile"] = person_skin.scatter_profile(who)
+    if join is not None:
+        sidecar["mount"] = join.mount.T.round(6).tolist()
     (out / "head.json").write_text(json.dumps(sidecar, indent=1) + "\n", encoding="utf-8")
     triangles = {
         o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"

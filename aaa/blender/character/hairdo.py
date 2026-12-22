@@ -419,7 +419,9 @@ def beard_growth(p: np.ndarray, skull: Skull, regions: Regions, who: Person) -> 
     lip = smooth(-0.15, 0.2, nose - 0.35 - p[:, 1] + 0.5 * ragged) * smooth(corner + 1.0, corner + 0.3, side)
     lip *= p[:, 1] > mouth - 0.3
     lip *= 1.0 - 0.75 * smooth(0.28, 0.08, side) * smooth(nose - 0.9, nose - 0.5, p[:, 1])  # the groove under the nose
-    chins = smooth(corner + 0.55, corner + 0.05, side + 0.6 * ragged) * (p[:, 1] < mouth + 0.8) * above * front
+    # A goatee narrows to the chin, and its edge is a trimmed one, not a cut.
+    wide = corner + 0.35 - 0.55 * smooth(mouth - 1.0, chin, p[:, 1])
+    chins = smooth(wide + 0.45, wide - 0.45, side + 1.6 * ragged) * (p[:, 1] < mouth + 0.8) * above * front
     grows = {"moustache": lip, "goatee": np.maximum(lip, chins)}.get(who.beard_shape, np.maximum(jaws, lip))
     # Bare beside the tuft under the lip.
     low_lip = m[57]

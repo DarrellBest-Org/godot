@@ -8,6 +8,9 @@ extends Node3D
 ## `set_expression`, or animate the properties expression/<name>. `gaze` or `look_at_point` turns the eyes, and the lids go
 ## with them. `alive` adds blinks and the small movements of a face at rest.
 ##
+## A head built to sit on another body's neck (build_head.py --neck) hangs from that body's head bone by `mount`, and
+## `neck_movement` lets the end of its neck go with the body.
+##
 ## The camera or world needs a Compositor with an AaaSkinScatter effect: without it Godot's own, much wider scattering blurs
 ## the skin. Exported games must include *.hair, *.rig and *.json files (export preset, "Filters to export non-resource files").
 
@@ -39,6 +42,18 @@ const LOOK := 35.0
 @export_range(0.0, 1.0, 0.01) var alive := 0.0
 ## Two heads with the same number blink together.
 @export var alive_seed := 1
+
+## How far the body's neck has moved against the head since the rest pose, in this node's space (`follow_neck` works it
+## out from two bones). Only heads built for a body's neck follow it.
+var neck_movement := Transform3D.IDENTITY:
+	set(value):
+		if value == neck_movement:
+			return
+		neck_movement = value
+		if _rig != null:
+			_rig.bend_neck(value)
+## Where this head goes on the body it was built for, in the space its neck was measured in; the identity for others.
+var mount := Transform3D.IDENTITY
 
 var _rig: AaaFaceRig
 var _names: PackedStringArray = []
@@ -93,6 +108,14 @@ func look_at_point(point: Vector3) -> void:
 	gaze = _angles(to_local(point) - between)
 
 
+## Bends the neck with a body: the poses of its neck and head bones now and at rest, all in the skeleton's space.
+## `mount` must be in the head bone's space.
+func follow_neck(neck: Transform3D, head: Transform3D, neck_rest: Transform3D, head_rest: Transform3D) -> void:
+	var here := head * mount
+	var at_rest := head_rest * mount
+	neck_movement = here.affine_inverse() * neck * neck_rest.affine_inverse() * at_rest
+
+
 func _get_property_list() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for expression in _names:
@@ -130,6 +153,10 @@ func rebuild() -> bool:
 	_names = PackedStringArray(measures["expressions"])
 	_eye_measures = measures["eyes"]
 	_eyes.clear()
+	mount = Transform3D.IDENTITY
+	if measures.has("mount"):
+		var axes: Array = measures["mount"]
+		mount = Transform3D(_vector(axes[0]), _vector(axes[1]), _vector(axes[2]), _vector(axes[3]))
 	notify_property_list_changed()
 	var model := packed.instantiate() as Node3D
 	model.set_meta(&"aaa_head", true)
@@ -160,6 +187,7 @@ func rebuild() -> bool:
 			hair.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		model.add_child(hair)
 		_rig.drive(hair.material_override)
+	_rig.bend_neck(neck_movement)
 	_show()
 	return true
 
@@ -209,8 +237,11 @@ static func _add(strengths: Dictionary, expression: String, amount: float) -> vo
 
 
 func _centre(eye: int) -> Vector3:
-	var at: Array = _eye_measures[eye]["centre"]
-	return Vector3(at[0], at[1], at[2])
+	return _vector(_eye_measures[eye]["centre"])
+
+
+static func _vector(numbers: Array) -> Vector3:
+	return Vector3(numbers[0], numbers[1], numbers[2])
 
 
 static func _angles(way: Vector3) -> Vector2:

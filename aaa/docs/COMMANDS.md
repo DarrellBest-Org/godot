@@ -995,6 +995,7 @@ The face moves:
 - `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
   also a property, `expression/<name>`, for an AnimationPlayer or a face-capture stream.
 - `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
+- `mount`, `follow_neck` and `neck_movement`: for a head on another body's neck, see `--neck` below.
 - `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
 
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
@@ -1046,6 +1047,24 @@ instead of 141,000, hair not counted, for people a few metres away. To look at h
 godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
     /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
 ```
+
+A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
+around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with
+`--neck body.json`. The head's neck then ends exactly on the ring, with the body's slope and colour, and goes on for 8 mm
+inside. In the game, hide the body's own head above the ring and hang the new one from the head bone:
+
+```gdscript
+var strip := func(pose: Transform3D) -> Transform3D: return Transform3D(pose.basis.orthonormalized(), pose.origin)
+var bone: Transform3D = strip.call(skeleton.global_transform * skeleton.get_bone_global_pose(head_bone))
+head.global_transform = bone * head.mount
+head.follow_neck(neck_now, bone, neck_at_rest, head_at_rest)  # all four stripped of scale the same way
+```
+
+`follow_neck` bends the lower neck with the body's neck bone (in the vertex shader, hair too); call it whenever the pose
+changes. Without it a turned head opens a gap at the ring. Put the ring under the chin and where the body's skin follows
+the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the skin of both parts `skin.gdshader` and the same
+profile. Pictures, at rest and turned, and last a turned head without and with `follow_neck`: `docs/images/portrait-neck.jpg`
+(the bodies in them: Nathan Animated 003, Manuel Animated 001 and Eric Rigged 001 by Renderpeople, CC BY 4.0, heads replaced).
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 
