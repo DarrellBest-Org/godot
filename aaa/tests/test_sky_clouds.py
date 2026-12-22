@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from scipy import ndimage
 from tests.test_sky import ADDON, LUMINANCE, WEATHERS, _frame, _shots
 
 from aaa_platform.config import Settings
@@ -110,3 +111,23 @@ def test_rain_hangs_under_the_clouds_only(settings: Settings, tmp_path: Path) ->
     hidden = np.abs(wet / dry - 1.0) > 0.05
     assert hidden.mean() > 0.25, hidden.mean()
     assert wet[hidden].mean() < 0.9 * dry[hidden].mean(), (wet[hidden].mean(), dry[hidden].mean())
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_fair_weather_has_big_clouds_and_small_ones(settings: Settings, tmp_path: Path) -> None:
+    offsets = ([0, 0], [40, 90], [-70, 25])
+    shots: list[dict[str, Any]] = [
+        {"name": f"sizes{i}", "size": [256, 256], "fov": 110, "look": [89.9, 0], "hdr": True,
+         "set": {**SMALL, "cloud_cover": 0.35, "cirrus": 0.0, "cloud_offset_km": offset}}
+        for i, offset in enumerate(offsets)
+    ]  # fmt: skip
+    _shots(settings, tmp_path, shots)
+    areas = []
+    for shot in shots:
+        frame = _frame(tmp_path, shot)
+        labels, _ = ndimage.label(frame[..., 0] > 0.6 * frame[..., 2])
+        areas += [int(n) for n in np.bincount(labels.ravel())[1:] if n >= 40]
+    small = sum(n < 1500 for n in areas)
+    big = sum(n > 4000 for n in areas)
+    assert big >= 2 and small >= 3 * big, sorted(areas)

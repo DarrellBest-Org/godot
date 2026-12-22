@@ -28,6 +28,17 @@ float cloud_at(vec2 ground, float height, bool fine) {
 	vec2 place = ground - p.cloud_shift.xy;
 	float gather = textureLod(cloud_weather, vec3(place / p.cloud_look.x, 0.5), 0.0).x;
 	float hill = textureLod(cloud_weather, vec3(place / (p.cloud_look.y * 8.0), 0.5), 0.0).y;
+	if (p.mid.z < 1.0) {
+		// Many small clouds, in groups, between the big ones: the same hills seen smaller, turned and shifted, so the
+		// two never line up. A storm has none; the big ones get their full width back before it is there.
+		vec2 turned = vec2(place.x * 0.80 - place.y * 0.60, place.x * 0.60 + place.y * 0.80);
+		float little = textureLod(cloud_weather, vec3(turned / (p.cloud_look.y * 2.6) + vec2(0.15, 0.73), 0.5), 0.0).y;
+		little -= 0.25 * (1.0 - remap01(gather, 0.35, 0.65)) + p.mid.z;
+		hill -= 0.15 * (1.0 - p.mid.z) * (1.0 - p.mid.z);
+		// Where they touch they melt into one.
+		float blend = max(0.08 - abs(hill - little), 0.0);
+		hill = max(hill, little) + blend * blend * 3.0;
+	}
 	// A cloud stands where its hill rises above the cut; wide ones grow tall, narrow ones stay low.
 	float lift = hill - 1.0 + p.clouds.z * 1.3 + (gather - 0.5) * 0.5 * (1.0 - p.clouds.z);
 	if (lift <= 0.0) {

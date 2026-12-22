@@ -60,9 +60,9 @@ const AIRGLOW := 0.00012
 ## The cloud shaders' own cover setting (y) that hides a share x of the sky from below, measured with the default
 ## cloud sizes (tests/test_sky.py holds it).
 const COVER: Array[Vector2] = [
-	Vector2(0, 0), Vector2(0.023, 0.08), Vector2(0.064, 0.15), Vector2(0.116, 0.2), Vector2(0.185, 0.25),
-	Vector2(0.268, 0.3), Vector2(0.359, 0.35), Vector2(0.454, 0.4), Vector2(0.547, 0.45), Vector2(0.636, 0.5),
-	Vector2(0.789, 0.6), Vector2(0.901, 0.7), Vector2(0.99, 0.79), Vector2(1, 1),
+	Vector2(0, 0), Vector2(0.015, 0.05), Vector2(0.034, 0.12), Vector2(0.048, 0.15), Vector2(0.08, 0.2),
+	Vector2(0.133, 0.25), Vector2(0.212, 0.3), Vector2(0.313, 0.35), Vector2(0.426, 0.4), Vector2(0.541, 0.45),
+	Vector2(0.65, 0.5), Vector2(0.831, 0.6), Vector2(0.938, 0.7), Vector2(0.983, 0.79), Vector2(1, 1),
 ]
 
 @export_group("Sun")

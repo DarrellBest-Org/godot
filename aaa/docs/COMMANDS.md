@@ -890,6 +890,8 @@ leave its branches dark. Strengths are real ones times `strength`, up to `bright
 
 ![The storm beside a photo, in three directions](images/sky-storm.jpg)
 
+![Fair weather beside a photo: a few big clouds with small ones in groups, now and before](images/sky-cloud-sizes.jpg)
+
 ![Rain by day and under a lamp, then a flash with a bolt](images/sky-rain.gif)
 
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
@@ -902,7 +904,7 @@ How it works: compute passes fill tables (transmittance and multiple scattering 
 sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, which one matrix turns into linear sRGB.
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
-narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
+narrow ones are carved away. A second field, a third the size, puts small clouds in groups round the big ones (not in a storm), and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
 dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the clouds' shadow map for the air leaves it, at four fixed places a cell, so nothing flickers; that map is 64 km long toward the lamp and 24 km across, and knows both cloud layers. The sky takes them from a finer layer of its own, 384 x 216 rays of 96 steps. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
 
 Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
