@@ -1,12 +1,12 @@
 # R18 Weather and wet surfaces (added 2026-12-21)
 
-**Rating: 27 / 100.** Goal: 100. Rain, puddles, wetness, dust and wind as one system.
+**Rating: 36 / 100.** Goal: 100. Rain, puddles, wetness, dust and wind as one system.
 
-**Rating basis:** 8 before, 12 for the floors and 7 for the weather state.
+**Rating basis:** 24 on master (the weather state, and rain and lightning that follow it) plus 12 for the floors. `AaaRain` (drops lit by sky and lamps, splashes, dry under roofs) and `AaaLightning` (flashes, bolts, thunder's delay, a limit for players who must not see flicker) follow the weather state.
 
 - Sub-feature 1: `AaaWeather` with `AaaSky.change_weather()`: one state of eight kinds that eases, driving sky, clouds, air, sun and wind, and handing `rain`, `wetness`, `gusts` and `lightning` to the game.
 - Sub-feature 2, floors only: `aaa wetness` solves where rain water stands (depth, soak and silt from the scene's own floor, walls and roof openings) and `wetness.gdshaderinc` draws it on any material with a relief and a porosity: soaked joints first, damp skin, tide rings, mud, dust film, drip rings, mirror reflections by Fresnel (measured within 2 % of the formula). Tile uses it.
-- Missing: the two are not connected yet (the weather's `wetness` does not drive `AaaWetnessMap.strength`), and there are no wet walls or other materials, rain particles, wind field, snow or sound hooks.
+- Missing: the two are not connected yet (the weather's `wetness` does not drive `AaaWetnessMap.strength`), and there are no wet walls or other materials, wind field, snow or sound hooks.
 
 ## What 100 looks like
 
@@ -37,8 +37,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** the weather state and its sky ([COMMANDS](../COMMANDS.md), "Weather"); solved standing water and damp on tiled floors (`addons/aaa_water`, `aaa wetness`), floating leaves.
-- **Gap to 100:** Rain, wet walls and other materials, a wind field and sound that follow the state.
+- **Ours:** the weather state, its sky, falling rain and lightning ([COMMANDS](../COMMANDS.md), "Weather"); solved standing water and damp on tiled floors (`addons/aaa_water`, `aaa wetness`), floating leaves.
+- **Gap to 100:** Wet walls and other materials, a wind field and sound that follow the state; rain's GPU cost, puddle rings, drips.
 
 ## How it gets built
 

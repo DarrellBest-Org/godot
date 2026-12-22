@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import SKY_DAY, Platform
 
 T = TypeVar("T")
 
@@ -351,6 +351,16 @@ async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = 
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
     the SSIM a switch loses against the same frames at full detail. Needs a renderer."""
     return await _call(lambda: platform().lod_pop(model, threshold, out), _project_lock)
+
+
+@server.tool()
+async def measure_sky_day(
+    date: str = SKY_DAY, day_seconds: float = 3600.0, frames: int = 160, cover: float = 0.35, out: str | None = None
+) -> dict[str, Any]:
+    """POP of the physical sky (addons/aaa_sky) over a whole day that lasts day_seconds, filmed at 30 fps round sunrise,
+    noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon; the budget is 0.02. step is
+    the largest jump of the picture's mean (levels of 255). Needs a renderer."""
+    return await _call(lambda: platform().sky_day(date, day_seconds, frames, cover, out), _project_lock)
 
 
 @server.tool()
