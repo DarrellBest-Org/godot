@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="VirtualMeshInstance3D" inherits="GeometryInstance3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Draws a [VirtualMesh] with continuous, crack-free level of detail picked per cluster each frame.
+	</brief_description>
+	<description>
+		Draws a [VirtualMesh]. Every frame it picks the cut of the mesh's cluster hierarchy whose simplification error projects to at most [member lod_error_pixels] pixels on the viewport's current camera, and draws only those triangles: parts near the camera get the source detail, far parts get coarse clusters, and the seams between them stay closed. The cut is shared by every pass that draws the instance, shadows included.
+		The cut is picked on the CPU and uploaded with [method RenderingServer.mesh_surface_update_index_region] and [method RenderingServer.mesh_surface_set_index_draw_count], only when it changes. Each instance holds its own copy of the vertex data. Frustum and occlusion culling of clusters, a compute rasterizer for tiny triangles and streaming are not done yet.
+		[b]Note:[/b] [constant Viewport.DEBUG_DRAW_WIREFRAME] shows the wireframe of the first cut, not the current one.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_cut_change_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many times the cut has changed and been uploaded since the mesh was set. A still camera does not upload.
+			</description>
+		</method>
+		<method name="get_drawn_cluster_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of clusters in the current cut.
+			</description>
+		</method>
+		<method name="get_drawn_triangle_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of triangles in the current cut.
+			</description>
+		</method>
+		<method name="update_cut_for_camera">
+			<return type="void" />
+			<param index="0" name="camera" type="Camera3D" />
+			<description>
+				Picks the cut for [param camera] now. The node does this every frame for the viewport's current camera; call it to pick a cut for another camera. Does nothing while [member freeze_cut] is [code]true[/code].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="freeze_cut" type="bool" setter="set_freeze_cut" getter="is_cut_frozen" default="false">
+			If [code]true[/code], the current cut is kept whatever the camera does. Use it to fly around a cut and inspect it.
+		</member>
+		<member name="lod_error_pixels" type="float" setter="set_lod_error_pixels" getter="get_lod_error_pixels" default="1.0">
+			The largest simplification error allowed on screen, in pixels. Lower is more detailed and more expensive; [code]1.0[/code] is visually lossless at the viewport's resolution.
+		</member>
+		<member name="virtual_mesh" type="VirtualMesh" setter="set_virtual_mesh" getter="get_virtual_mesh">
+			The [VirtualMesh] to draw.
+		</member>
+	</members>
+</class>

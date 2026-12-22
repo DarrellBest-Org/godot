@@ -2663,6 +2663,15 @@
 				Removes the surface at the given index from the Mesh, shifting surfaces with higher index down by one.
 			</description>
 		</method>
+		<method name="mesh_surface_set_index_draw_count">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<param index="2" name="count" type="int" />
+			<description>
+				Draws only the first [param count] indices of the surface's index array. [param count] must be between 1 and the index count the surface was created with, and a multiple of 3 for triangles. Setting it to the full index count draws the whole array again. Use with [method mesh_surface_update_index_region] to draw a different, variable-size set of triangles each frame without recreating the surface, as [VirtualMeshInstance3D] does. Has no effect on surfaces with automatic LODs below the base level.
+			</description>
+		</method>
 		<method name="mesh_surface_set_material">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />

@@ -1,0 +1,393 @@
+/**************************************************************************/
+/*  virtual_mesh.cpp                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "virtual_mesh.h"
+
+#include "virtual_geometry_builder.h"
+
+#include "core/object/class_db.h"
+#include "scene/resources/material.h"
+#include "scene/resources/mesh.h"
+
+#include <cfloat>
+
+Error VirtualMesh::create_from_arrays(const Array &p_arrays) {
+	ERR_FAIL_COND_V(p_arrays.size() != Mesh::ARRAY_MAX, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(p_arrays[Mesh::ARRAY_VERTEX].get_type() != Variant::PACKED_VECTOR3_ARRAY, ERR_INVALID_PARAMETER, "VirtualMesh needs a PackedVector3Array of vertices.");
+	ERR_FAIL_COND_V_MSG(p_arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL, ERR_UNAVAILABLE, "Skinned meshes are not supported by VirtualMesh yet.");
+
+	const PackedVector3Array vertices = p_arrays[Mesh::ARRAY_VERTEX];
+	ERR_FAIL_COND_V(vertices.is_empty(), ERR_INVALID_PARAMETER);
+	PackedVector3Array normals;
+	if (p_arrays[Mesh::ARRAY_NORMAL].get_type() == Variant::PACKED_VECTOR3_ARRAY) {
+		normals = p_arrays[Mesh::ARRAY_NORMAL];
+		ERR_FAIL_COND_V(normals.size() != vertices.size(), ERR_INVALID_PARAMETER);
+	}
+	PackedVector2Array uvs;
+	if (p_arrays[Mesh::ARRAY_TEX_UV].get_type() == Variant::PACKED_VECTOR2_ARRAY) {
+		uvs = p_arrays[Mesh::ARRAY_TEX_UV];
+		ERR_FAIL_COND_V(uvs.size() != vertices.size(), ERR_INVALID_PARAMETER);
+	}
+
+	LocalVector<uint32_t> indices;
+	if (p_arrays[Mesh::ARRAY_INDEX].get_type() == Variant::PACKED_INT32_ARRAY) {
+		const PackedInt32Array src = p_arrays[Mesh::ARRAY_INDEX];
+		indices.resize(src.size());
+		for (int i = 0; i < src.size(); i++) {
+			ERR_FAIL_COND_V(src[i] < 0 || src[i] >= vertices.size(), ERR_INVALID_PARAMETER);
+			indices[i] = src[i];
+		}
+	} else {
+		indices.resize(vertices.size());
+		for (uint32_t i = 0; i < indices.size(); i++) {
+			indices[i] = i;
+		}
+	}
+	ERR_FAIL_COND_V_MSG(indices.is_empty() || indices.size() % 3 != 0, ERR_INVALID_PARAMETER, "VirtualMesh needs a triangle list.");
+
+	VirtualGeometryBuilder::Result result;
+	const bool ok = VirtualGeometryBuilder::build(vertices.ptr(), vertices.size(), normals.is_empty() ? nullptr : normals.ptr(), uvs.is_empty() ? nullptr : uvs.ptr(), indices.ptr(), indices.size(), VirtualGeometryBuilder::Settings(), result);
+	ERR_FAIL_COND_V(!ok, ERR_CANT_CREATE);
+
+	arrays = p_arrays.duplicate();
+	arrays[Mesh::ARRAY_INDEX] = Variant();
+
+	cluster_indices.resize(result.indices.size());
+	int32_t *ci = cluster_indices.ptrw();
+	for (uint32_t i = 0; i < result.indices.size(); i++) {
+		ci[i] = int32_t(result.indices[i]);
+	}
+
+	const uint32_t count = result.clusters.size();
+	cluster_ranges.resize(count * RANGE_STRIDE);
+	cluster_lod.resize(count * LOD_STRIDE);
+	cluster_cull.resize(count * CULL_STRIDE);
+	int32_t *r = cluster_ranges.ptrw();
+	float *l = cluster_lod.ptrw();
+	float *c = cluster_cull.ptrw();
+	for (uint32_t i = 0; i < count; i++) {
+		const VirtualGeometryBuilder::Cluster &cl = result.clusters[i];
+		r[i * RANGE_STRIDE + 0] = cl.index_offset;
+		r[i * RANGE_STRIDE + 1] = cl.index_count;
+		r[i * RANGE_STRIDE + 2] = cl.level;
+		float *lod = &l[i * LOD_STRIDE];
+		lod[0] = cl.self.center.x;
+		lod[1] = cl.self.center.y;
+		lod[2] = cl.self.center.z;
+		lod[3] = cl.self.radius;
+		lod[4] = cl.self.error;
+		lod[5] = cl.parent.center.x;
+		lod[6] = cl.parent.center.y;
+		lod[7] = cl.parent.center.z;
+		lod[8] = cl.parent.radius;
+		lod[9] = cl.parent.error;
+		float *cull = &c[i * CULL_STRIDE];
+		cull[0] = cl.cull_center.x;
+		cull[1] = cl.cull_center.y;
+		cull[2] = cl.cull_center.z;
+		cull[3] = cl.cull_radius;
+		cull[4] = cl.cone_axis.x;
+		cull[5] = cl.cone_axis.y;
+		cull[6] = cl.cone_axis.z;
+		cull[7] = cl.cone_cutoff;
+	}
+	level_count = result.level_count;
+	source_triangle_count = result.source_triangles;
+	root_triangle_count = result.root_triangles;
+
+	aabb = AABB(vertices[0], Vector3());
+	for (const Vector3 &v : vertices) {
+		aabb.expand_to(v);
+	}
+	emit_changed();
+	return OK;
+}
+
+Error VirtualMesh::create_from_mesh(const Ref<Mesh> &p_mesh, int p_surface) {
+	ERR_FAIL_COND_V(p_mesh.is_null(), ERR_INVALID_PARAMETER);
+	ERR_FAIL_INDEX_V(p_surface, p_mesh->get_surface_count(), ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(p_mesh->surface_get_primitive_type(p_surface) != Mesh::PRIMITIVE_TRIANGLES, ERR_INVALID_PARAMETER, "VirtualMesh needs a triangle surface.");
+	const Error err = create_from_arrays(p_mesh->surface_get_arrays(p_surface));
+	if (err == OK) {
+		material = p_mesh->surface_get_material(p_surface);
+	}
+	return err;
+}
+
+bool VirtualMesh::_error_acceptable(const float *p_sphere, const CameraState &p_camera) {
+	const float error = p_sphere[4];
+	if (error == FLT_MAX) {
+		return false;
+	}
+	if (p_camera.orthogonal) {
+		return error * p_camera.pixels_per_unit <= p_camera.error_pixels;
+	}
+	const Vector3 center(p_sphere[0], p_sphere[1], p_sphere[2]);
+	// Nearest point of the sphere: the error can't project larger than this.
+	const float distance = MAX(p_camera.position.distance_to(center) - p_sphere[3], 1e-6f);
+	return error * p_camera.pixels_per_unit <= p_camera.error_pixels * distance;
+}
+
+uint32_t VirtualMesh::select_clusters(const CameraState &p_camera, LocalVector<uint32_t> &r_clusters) const {
+	const int count = get_cluster_count();
+	const float *lod = cluster_lod.ptr();
+	const int32_t *ranges = cluster_ranges.ptr();
+	uint32_t triangles = 0;
+	for (int i = 0; i < count; i++) {
+		const float *l = &lod[i * LOD_STRIDE];
+		// Draw a cluster when its own error is small enough on screen and its
+		// parent's is not. Errors and spheres grow up the DAG, so exactly one
+		// cluster on every path from a source triangle to a root passes.
+		if (_error_acceptable(l, p_camera) && !_error_acceptable(l + 5, p_camera)) {
+			r_clusters.push_back(i);
+			triangles += ranges[i * RANGE_STRIDE + 1] / 3;
+		}
+	}
+	return triangles;
+}
+
+void VirtualMesh::write_cut_indices(const LocalVector<uint32_t> &p_clusters, bool p_index_16, Vector<uint8_t> &r_out) const {
+	const int32_t *ranges = cluster_ranges.ptr();
+	const int32_t *src = cluster_indices.ptr();
+	uint32_t index_count = 0;
+	for (uint32_t c : p_clusters) {
+		index_count += ranges[c * RANGE_STRIDE + 1];
+	}
+	r_out.resize(index_count * (p_index_16 ? 2 : 4));
+	uint32_t at = 0;
+	if (p_index_16) {
+		uint16_t *dst = reinterpret_cast<uint16_t *>(r_out.ptrw());
+		for (uint32_t c : p_clusters) {
+			const int32_t *s = src + ranges[c * RANGE_STRIDE];
+			const int32_t n = ranges[c * RANGE_STRIDE + 1];
+			for (int32_t k = 0; k < n; k++) {
+				dst[at++] = uint16_t(s[k]);
+			}
+		}
+	} else {
+		uint32_t *dst = reinterpret_cast<uint32_t *>(r_out.ptrw());
+		for (uint32_t c : p_clusters) {
+			memcpy(dst + at, src + ranges[c * RANGE_STRIDE], sizeof(uint32_t) * ranges[c * RANGE_STRIDE + 1]);
+			at += ranges[c * RANGE_STRIDE + 1];
+		}
+	}
+}
+
+int VirtualMesh::get_cut_triangle_count(const Vector3 &p_position, float p_pixels_per_unit, float p_error_pixels) const {
+	CameraState camera;
+	camera.position = p_position;
+	camera.pixels_per_unit = p_pixels_per_unit;
+	camera.error_pixels = p_error_pixels;
+	LocalVector<uint32_t> clusters;
+	return select_clusters(camera, clusters);
+}
+
+PackedInt32Array VirtualMesh::get_cut_indices(const Vector3 &p_position, float p_pixels_per_unit, float p_error_pixels) const {
+	CameraState camera;
+	camera.position = p_position;
+	camera.pixels_per_unit = p_pixels_per_unit;
+	camera.error_pixels = p_error_pixels;
+	LocalVector<uint32_t> clusters;
+	select_clusters(camera, clusters);
+	Vector<uint8_t> bytes;
+	write_cut_indices(clusters, false, bytes);
+	PackedInt32Array out;
+	out.resize(bytes.size() / 4);
+	if (!bytes.is_empty()) {
+		memcpy(out.ptrw(), bytes.ptr(), bytes.size());
+	}
+	return out;
+}
+
+PackedInt32Array VirtualMesh::get_cut_clusters(const Vector3 &p_position, float p_pixels_per_unit, float p_error_pixels) const {
+	CameraState camera;
+	camera.position = p_position;
+	camera.pixels_per_unit = p_pixels_per_unit;
+	camera.error_pixels = p_error_pixels;
+	LocalVector<uint32_t> clusters;
+	select_clusters(camera, clusters);
+	PackedInt32Array out;
+	out.resize(clusters.size());
+	for (uint32_t i = 0; i < clusters.size(); i++) {
+		out.set(i, clusters[i]);
+	}
+	return out;
+}
+
+void VirtualMesh::set_arrays(const Array &p_arrays) {
+	arrays = p_arrays;
+	emit_changed();
+}
+
+Array VirtualMesh::get_arrays() const {
+	return arrays;
+}
+
+void VirtualMesh::set_cluster_indices(const PackedInt32Array &p_indices) {
+	cluster_indices = p_indices;
+	emit_changed();
+}
+
+PackedInt32Array VirtualMesh::get_cluster_indices() const {
+	return cluster_indices;
+}
+
+void VirtualMesh::set_cluster_ranges(const PackedInt32Array &p_ranges) {
+	cluster_ranges = p_ranges;
+	emit_changed();
+}
+
+PackedInt32Array VirtualMesh::get_cluster_ranges() const {
+	return cluster_ranges;
+}
+
+void VirtualMesh::set_cluster_lod(const PackedFloat32Array &p_lod) {
+	cluster_lod = p_lod;
+	emit_changed();
+}
+
+PackedFloat32Array VirtualMesh::get_cluster_lod() const {
+	return cluster_lod;
+}
+
+void VirtualMesh::set_cluster_cull(const PackedFloat32Array &p_cull) {
+	cluster_cull = p_cull;
+	emit_changed();
+}
+
+PackedFloat32Array VirtualMesh::get_cluster_cull() const {
+	return cluster_cull;
+}
+
+void VirtualMesh::set_level_count(int p_count) {
+	level_count = p_count;
+}
+
+int VirtualMesh::get_level_count() const {
+	return level_count;
+}
+
+void VirtualMesh::set_source_triangle_count(int p_count) {
+	source_triangle_count = p_count;
+}
+
+int VirtualMesh::get_source_triangle_count() const {
+	return source_triangle_count;
+}
+
+void VirtualMesh::set_root_triangle_count(int p_count) {
+	root_triangle_count = p_count;
+}
+
+int VirtualMesh::get_root_triangle_count() const {
+	return root_triangle_count;
+}
+
+void VirtualMesh::set_aabb(const AABB &p_aabb) {
+	aabb = p_aabb;
+	emit_changed();
+}
+
+AABB VirtualMesh::get_aabb() const {
+	return aabb;
+}
+
+void VirtualMesh::set_material(const Ref<Material> &p_material) {
+	material = p_material;
+	emit_changed();
+}
+
+Ref<Material> VirtualMesh::get_material() const {
+	return material;
+}
+
+int VirtualMesh::get_cluster_count() const {
+	// Each per-cluster array must agree; a resource with mismatched arrays draws nothing.
+	const int count = cluster_ranges.size() / RANGE_STRIDE;
+	if (cluster_lod.size() != count * LOD_STRIDE || cluster_cull.size() != count * CULL_STRIDE) {
+		return 0;
+	}
+	return count;
+}
+
+int VirtualMesh::get_vertex_count() const {
+	if (arrays.size() != Mesh::ARRAY_MAX) {
+		return 0;
+	}
+	const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+	return vertices.size();
+}
+
+bool VirtualMesh::is_empty() const {
+	return get_cluster_count() == 0 || get_vertex_count() == 0;
+}
+
+void VirtualMesh::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("create_from_arrays", "arrays"), &VirtualMesh::create_from_arrays);
+	ClassDB::bind_method(D_METHOD("create_from_mesh", "mesh", "surface"), &VirtualMesh::create_from_mesh, DEFVAL(0));
+
+	ClassDB::bind_method(D_METHOD("set_arrays", "arrays"), &VirtualMesh::set_arrays);
+	ClassDB::bind_method(D_METHOD("get_arrays"), &VirtualMesh::get_arrays);
+	ClassDB::bind_method(D_METHOD("set_cluster_indices", "indices"), &VirtualMesh::set_cluster_indices);
+	ClassDB::bind_method(D_METHOD("get_cluster_indices"), &VirtualMesh::get_cluster_indices);
+	ClassDB::bind_method(D_METHOD("set_cluster_ranges", "ranges"), &VirtualMesh::set_cluster_ranges);
+	ClassDB::bind_method(D_METHOD("get_cluster_ranges"), &VirtualMesh::get_cluster_ranges);
+	ClassDB::bind_method(D_METHOD("set_cluster_lod", "lod"), &VirtualMesh::set_cluster_lod);
+	ClassDB::bind_method(D_METHOD("get_cluster_lod"), &VirtualMesh::get_cluster_lod);
+	ClassDB::bind_method(D_METHOD("set_cluster_cull", "cull"), &VirtualMesh::set_cluster_cull);
+	ClassDB::bind_method(D_METHOD("get_cluster_cull"), &VirtualMesh::get_cluster_cull);
+	ClassDB::bind_method(D_METHOD("set_level_count", "count"), &VirtualMesh::set_level_count);
+	ClassDB::bind_method(D_METHOD("get_level_count"), &VirtualMesh::get_level_count);
+	ClassDB::bind_method(D_METHOD("set_source_triangle_count", "count"), &VirtualMesh::set_source_triangle_count);
+	ClassDB::bind_method(D_METHOD("get_source_triangle_count"), &VirtualMesh::get_source_triangle_count);
+	ClassDB::bind_method(D_METHOD("set_root_triangle_count", "count"), &VirtualMesh::set_root_triangle_count);
+	ClassDB::bind_method(D_METHOD("get_root_triangle_count"), &VirtualMesh::get_root_triangle_count);
+	ClassDB::bind_method(D_METHOD("set_aabb", "aabb"), &VirtualMesh::set_aabb);
+	ClassDB::bind_method(D_METHOD("get_aabb"), &VirtualMesh::get_aabb);
+	ClassDB::bind_method(D_METHOD("set_material", "material"), &VirtualMesh::set_material);
+	ClassDB::bind_method(D_METHOD("get_material"), &VirtualMesh::get_material);
+
+	ClassDB::bind_method(D_METHOD("get_cluster_count"), &VirtualMesh::get_cluster_count);
+	ClassDB::bind_method(D_METHOD("get_vertex_count"), &VirtualMesh::get_vertex_count);
+	ClassDB::bind_method(D_METHOD("get_cut_triangle_count", "camera_position", "pixels_per_unit", "error_pixels"), &VirtualMesh::get_cut_triangle_count);
+	ClassDB::bind_method(D_METHOD("get_cut_clusters", "camera_position", "pixels_per_unit", "error_pixels"), &VirtualMesh::get_cut_clusters);
+	ClassDB::bind_method(D_METHOD("get_cut_indices", "camera_position", "pixels_per_unit", "error_pixels"), &VirtualMesh::get_cut_indices);
+
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "material", PROPERTY_HINT_RESOURCE_TYPE, "BaseMaterial3D,ShaderMaterial"), "set_material", "get_material");
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "arrays", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_arrays", "get_arrays");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "cluster_indices", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_indices", "get_cluster_indices");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "cluster_ranges", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_ranges", "get_cluster_ranges");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "cluster_lod", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_lod", "get_cluster_lod");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "cluster_cull", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_cull", "get_cluster_cull");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "level_count", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_level_count", "get_level_count");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "source_triangle_count", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_source_triangle_count", "get_source_triangle_count");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "root_triangle_count", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_root_triangle_count", "get_root_triangle_count");
+	ADD_PROPERTY(PropertyInfo(Variant::AABB, "aabb", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_aabb", "get_aabb");
+}

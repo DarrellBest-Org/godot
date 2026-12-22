@@ -1,0 +1,423 @@
+/**************************************************************************/
+/*  virtual_geometry_builder.cpp                                          */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "virtual_geometry_builder.h"
+
+#include "core/object/worker_thread_pool.h"
+#include "core/templates/hash_map.h"
+
+#include <meshoptimizer.h>
+
+#include <cfloat>
+
+namespace {
+
+constexpr uint32_t ATTRIBUTE_COUNT = 5; // Normal xyz, UV xy.
+
+struct Mesh {
+	const float *positions = nullptr; // xyz per vertex.
+	const float *attributes = nullptr; // ATTRIBUTE_COUNT per vertex, or null.
+	uint32_t vertex_count = 0;
+	const uint32_t *position_remap = nullptr; // Vertex to first vertex at the same position.
+};
+
+struct PendingCluster {
+	LocalVector<uint32_t> indices; // Global vertex indices.
+	VirtualGeometryBuilder::Sphere self;
+	uint32_t level = 0;
+	int32_t output_index = -1; // Into Result::clusters once written.
+};
+
+struct LocalGeometry {
+	LocalVector<uint32_t> global_of_local;
+	LocalVector<float> positions;
+	LocalVector<float> attributes;
+	LocalVector<uint8_t> lock;
+	LocalVector<uint32_t> indices; // Local.
+};
+
+// Copies the vertices referenced by p_indices into a compact local buffer, so
+// meshoptimizer's per-vertex work scales with the group, not the whole mesh.
+void make_local(const Mesh &p_mesh, const uint32_t *p_indices, uint32_t p_index_count, const uint8_t *p_position_locked, HashMap<uint32_t, uint32_t> &r_map, LocalGeometry &r_local) {
+	r_map.clear();
+	r_local.global_of_local.clear();
+	r_local.positions.clear();
+	r_local.attributes.clear();
+	r_local.lock.clear();
+	r_local.indices.resize(p_index_count);
+	for (uint32_t i = 0; i < p_index_count; i++) {
+		const uint32_t g = p_indices[i];
+		HashMap<uint32_t, uint32_t>::Iterator it = r_map.find(g);
+		uint32_t l;
+		if (it) {
+			l = it->value;
+		} else {
+			l = r_local.global_of_local.size();
+			r_map.insert(g, l);
+			r_local.global_of_local.push_back(g);
+			for (int k = 0; k < 3; k++) {
+				r_local.positions.push_back(p_mesh.positions[g * 3 + k]);
+			}
+			if (p_mesh.attributes) {
+				for (uint32_t k = 0; k < ATTRIBUTE_COUNT; k++) {
+					r_local.attributes.push_back(p_mesh.attributes[g * ATTRIBUTE_COUNT + k]);
+				}
+			}
+			r_local.lock.push_back(p_position_locked ? p_position_locked[p_mesh.position_remap[g]] : 0);
+		}
+		r_local.indices[i] = l;
+	}
+}
+
+// Splits local triangles into clusters; writes global indices.
+void clusterize(const LocalGeometry &p_local, const VirtualGeometryBuilder::Settings &p_settings, LocalVector<LocalVector<uint32_t>> &r_clusters) {
+	r_clusters.clear();
+	const size_t index_count = p_local.indices.size();
+	if (index_count == 0) {
+		return;
+	}
+	const size_t vertex_count = p_local.global_of_local.size();
+	LocalVector<meshopt_Meshlet> meshlets;
+	meshlets.resize(meshopt_buildMeshletsBound(index_count, p_settings.max_vertices, p_settings.min_triangles));
+	LocalVector<unsigned int> meshlet_vertices;
+	meshlet_vertices.resize(index_count);
+	LocalVector<unsigned char> meshlet_triangles;
+	meshlet_triangles.resize(index_count);
+	const size_t count = meshopt_buildMeshletsSpatial(meshlets.ptr(), meshlet_vertices.ptr(), meshlet_triangles.ptr(), p_local.indices.ptr(), index_count, p_local.positions.ptr(), vertex_count, sizeof(float) * 3, p_settings.max_vertices, p_settings.min_triangles, p_settings.max_triangles, 0.5f);
+	r_clusters.resize(count);
+	for (size_t m = 0; m < count; m++) {
+		const meshopt_Meshlet &ml = meshlets[m];
+		meshopt_optimizeMeshlet(&meshlet_vertices[ml.vertex_offset], &meshlet_triangles[ml.triangle_offset], ml.triangle_count, ml.vertex_count);
+		LocalVector<uint32_t> &out = r_clusters[m];
+		out.resize(ml.triangle_count * 3);
+		for (uint32_t t = 0; t < ml.triangle_count * 3; t++) {
+			out[t] = p_local.global_of_local[meshlet_vertices[ml.vertex_offset + meshlet_triangles[ml.triangle_offset + t]]];
+		}
+	}
+}
+
+void cull_bounds(const Mesh &p_mesh, const LocalVector<uint32_t> &p_indices, VirtualGeometryBuilder::Cluster &r_cluster) {
+	// meshopt_computeClusterBounds wants a vertex count covering every index;
+	// remap to a compact set first.
+	HashMap<uint32_t, uint32_t> map;
+	LocalVector<float> positions;
+	LocalVector<uint32_t> local;
+	local.resize(p_indices.size());
+	for (uint32_t i = 0; i < p_indices.size(); i++) {
+		HashMap<uint32_t, uint32_t>::Iterator it = map.find(p_indices[i]);
+		if (it) {
+			local[i] = it->value;
+		} else {
+			const uint32_t l = positions.size() / 3;
+			map.insert(p_indices[i], l);
+			for (int k = 0; k < 3; k++) {
+				positions.push_back(p_mesh.positions[p_indices[i] * 3 + k]);
+			}
+			local[i] = l;
+		}
+	}
+	const meshopt_Bounds b = meshopt_computeClusterBounds(local.ptr(), local.size(), positions.ptr(), positions.size() / 3, sizeof(float) * 3);
+	r_cluster.cull_center = Vector3(b.center[0], b.center[1], b.center[2]);
+	r_cluster.cull_radius = b.radius;
+	r_cluster.cone_axis = Vector3(b.cone_axis[0], b.cone_axis[1], b.cone_axis[2]);
+	r_cluster.cone_cutoff = b.cone_cutoff;
+}
+
+struct LevelJob {
+	const Mesh *mesh = nullptr;
+	const VirtualGeometryBuilder::Settings *settings = nullptr;
+	const LocalVector<PendingCluster> *pending = nullptr;
+	const LocalVector<LocalVector<uint32_t>> *groups = nullptr; // Pending cluster ids per group.
+	const uint8_t *position_locked = nullptr;
+	uint32_t level = 0;
+
+	// Per group output.
+	LocalVector<bool> simplified;
+	LocalVector<VirtualGeometryBuilder::Sphere> group_sphere;
+	LocalVector<LocalVector<LocalVector<uint32_t>>> new_clusters;
+
+	void run(uint32_t p_group) {
+		const LocalVector<uint32_t> &members = (*groups)[p_group];
+		LocalVector<uint32_t> merged;
+		for (uint32_t id : members) {
+			const LocalVector<uint32_t> &ci = (*pending)[id].indices;
+			for (uint32_t idx : ci) {
+				merged.push_back(idx);
+			}
+		}
+
+		HashMap<uint32_t, uint32_t> map;
+		LocalGeometry local;
+		make_local(*mesh, merged.ptr(), merged.size(), position_locked, map, local);
+
+		const size_t target = (merged.size() / 3 / 2) * 3;
+		LocalVector<uint32_t> out;
+		out.resize(merged.size());
+		float result_error = 0.0f;
+		const unsigned int options = meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute;
+		size_t out_count;
+		if (mesh->attributes) {
+			const float weights[ATTRIBUTE_COUNT] = { settings->normal_weight, settings->normal_weight, settings->normal_weight, settings->uv_weight, settings->uv_weight };
+			out_count = meshopt_simplifyWithAttributes(out.ptr(), local.indices.ptr(), local.indices.size(), local.positions.ptr(), local.global_of_local.size(), sizeof(float) * 3, local.attributes.ptr(), sizeof(float) * ATTRIBUTE_COUNT, weights, ATTRIBUTE_COUNT, local.lock.ptr(), target, FLT_MAX, options, &result_error);
+		} else {
+			out_count = meshopt_simplifyWithAttributes(out.ptr(), local.indices.ptr(), local.indices.size(), local.positions.ptr(), local.global_of_local.size(), sizeof(float) * 3, nullptr, 0, nullptr, 0, local.lock.ptr(), target, FLT_MAX, options, &result_error);
+		}
+
+		if (out_count == 0 || float(out_count) > float(merged.size()) * (1.0f - settings->min_reduction)) {
+			simplified[p_group] = false;
+			return;
+		}
+		simplified[p_group] = true;
+
+		// Group sphere contains every child's LOD sphere, and its error is at
+		// least every child's: both stay monotonic up the DAG.
+		LocalVector<float> spheres;
+		float max_child_error = 0.0f;
+		for (uint32_t id : members) {
+			const VirtualGeometryBuilder::Sphere &s = (*pending)[id].self;
+			spheres.push_back(s.center.x);
+			spheres.push_back(s.center.y);
+			spheres.push_back(s.center.z);
+			spheres.push_back(s.radius);
+			max_child_error = MAX(max_child_error, s.error);
+		}
+		const meshopt_Bounds b = meshopt_computeSphereBounds(spheres.ptr(), members.size(), sizeof(float) * 4, spheres.ptr() + 3, sizeof(float) * 4);
+		VirtualGeometryBuilder::Sphere gs;
+		gs.center = Vector3(b.center[0], b.center[1], b.center[2]);
+		gs.radius = b.radius;
+		gs.error = max_child_error + result_error;
+		group_sphere[p_group] = gs;
+
+		out.resize(out_count);
+		local.indices = out;
+		clusterize(local, *settings, new_clusters[p_group]);
+	}
+
+	static void run_task(void *p_userdata, uint32_t p_index) {
+		static_cast<LevelJob *>(p_userdata)->run(p_index);
+	}
+};
+
+} // namespace
+
+bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result) {
+	r_result = Result();
+	ERR_FAIL_NULL_V(p_positions, false);
+	ERR_FAIL_NULL_V(p_indices, false);
+	ERR_FAIL_COND_V_MSG(p_index_count == 0 || p_index_count % 3 != 0, false, "Index count must be a non-zero multiple of 3.");
+	ERR_FAIL_COND_V(p_settings.max_triangles == 0 || p_settings.max_triangles > 512, false);
+	ERR_FAIL_COND_V(p_settings.min_triangles == 0 || p_settings.min_triangles > p_settings.max_triangles, false);
+	ERR_FAIL_COND_V(p_settings.max_vertices < 3 || p_settings.max_vertices > 256, false);
+	ERR_FAIL_COND_V(p_settings.group_size < 2, false);
+	for (uint32_t i = 0; i < p_index_count; i++) {
+		ERR_FAIL_COND_V_MSG(p_indices[i] >= p_vertex_count, false, "Index out of range.");
+	}
+
+	// Float copies: meshoptimizer is float-only and real_t may be double.
+	LocalVector<float> positions;
+	positions.resize(p_vertex_count * 3);
+	for (uint32_t v = 0; v < p_vertex_count; v++) {
+		positions[v * 3 + 0] = p_positions[v].x;
+		positions[v * 3 + 1] = p_positions[v].y;
+		positions[v * 3 + 2] = p_positions[v].z;
+	}
+	LocalVector<float> attributes;
+	if (p_normals || p_uvs) {
+		attributes.resize(p_vertex_count * ATTRIBUTE_COUNT);
+		for (uint32_t v = 0; v < p_vertex_count; v++) {
+			float *a = &attributes[v * ATTRIBUTE_COUNT];
+			const Vector3 n = p_normals ? p_normals[v] : Vector3();
+			const Vector2 uv = p_uvs ? p_uvs[v] : Vector2();
+			a[0] = n.x;
+			a[1] = n.y;
+			a[2] = n.z;
+			a[3] = uv.x;
+			a[4] = uv.y;
+		}
+	}
+	LocalVector<uint32_t> position_remap;
+	position_remap.resize(p_vertex_count);
+	meshopt_generatePositionRemap(position_remap.ptr(), positions.ptr(), p_vertex_count, sizeof(float) * 3);
+
+	Mesh mesh;
+	mesh.positions = positions.ptr();
+	mesh.attributes = attributes.is_empty() ? nullptr : attributes.ptr();
+	mesh.vertex_count = p_vertex_count;
+	mesh.position_remap = position_remap.ptr();
+
+	r_result.source_triangles = p_index_count / 3;
+
+	// Writes a pending cluster to the result with its parent still open.
+	auto emit = [&](PendingCluster &p_cluster) {
+		Cluster c;
+		c.index_offset = r_result.indices.size();
+		c.index_count = p_cluster.indices.size();
+		c.level = p_cluster.level;
+		c.self = p_cluster.self;
+		c.parent.error = FLT_MAX;
+		c.parent.center = p_cluster.self.center;
+		c.parent.radius = p_cluster.self.radius;
+		cull_bounds(mesh, p_cluster.indices, c);
+		for (uint32_t idx : p_cluster.indices) {
+			r_result.indices.push_back(idx);
+		}
+		p_cluster.output_index = r_result.clusters.size();
+		r_result.clusters.push_back(c);
+	};
+
+	// Level 0: the source triangles, clustered.
+	LocalVector<PendingCluster> pending;
+	{
+		HashMap<uint32_t, uint32_t> map;
+		LocalGeometry local;
+		make_local(mesh, p_indices, p_index_count, nullptr, map, local);
+		LocalVector<LocalVector<uint32_t>> clusters;
+		clusterize(local, p_settings, clusters);
+		pending.resize(clusters.size());
+		for (uint32_t i = 0; i < clusters.size(); i++) {
+			PendingCluster &pc = pending[i];
+			pc.indices = clusters[i];
+			pc.level = 0;
+			Cluster tmp;
+			cull_bounds(mesh, pc.indices, tmp);
+			pc.self.center = tmp.cull_center;
+			pc.self.radius = tmp.cull_radius;
+			pc.self.error = 0.0f;
+			emit(pc);
+		}
+	}
+
+	// Positions on the border of a cluster that stopped simplifying stay
+	// locked for good: that cluster is drawn at every distance beyond here.
+	LocalVector<uint8_t> retired_lock;
+	retired_lock.resize_initialized(p_vertex_count);
+	LocalVector<int32_t> group_of_position;
+	group_of_position.resize(p_vertex_count);
+	LocalVector<uint8_t> position_locked;
+	position_locked.resize(p_vertex_count);
+
+	uint32_t level = 1;
+	while (pending.size() > 1) {
+		// Partition clusters into groups, using position ids so clusters that
+		// meet across a UV seam still count as neighbours.
+		LocalVector<uint32_t> all_indices;
+		LocalVector<uint32_t> counts;
+		for (const PendingCluster &pc : pending) {
+			for (uint32_t idx : pc.indices) {
+				all_indices.push_back(position_remap[idx]);
+			}
+			counts.push_back(pc.indices.size());
+		}
+		LocalVector<uint32_t> partition;
+		partition.resize(pending.size());
+		const size_t group_count = meshopt_partitionClusters(partition.ptr(), all_indices.ptr(), all_indices.size(), counts.ptr(), pending.size(), positions.ptr(), p_vertex_count, sizeof(float) * 3, p_settings.group_size);
+		LocalVector<LocalVector<uint32_t>> groups;
+		groups.resize(group_count);
+		for (uint32_t i = 0; i < pending.size(); i++) {
+			groups[partition[i]].push_back(i);
+		}
+
+		// Lock every position shared by two groups (and every position of a
+		// retired cluster), so each group's outer border survives simplification.
+		for (uint32_t v = 0; v < p_vertex_count; v++) {
+			group_of_position[v] = -1;
+			position_locked[v] = retired_lock[v];
+		}
+		for (uint32_t i = 0; i < pending.size(); i++) {
+			const int32_t g = partition[i];
+			for (uint32_t idx : pending[i].indices) {
+				const uint32_t p = position_remap[idx];
+				if (group_of_position[p] == -1) {
+					group_of_position[p] = g;
+				} else if (group_of_position[p] != g) {
+					position_locked[p] = 1;
+				}
+			}
+		}
+
+		LevelJob job;
+		job.mesh = &mesh;
+		job.settings = &p_settings;
+		job.pending = &pending;
+		job.groups = &groups;
+		job.position_locked = position_locked.ptr();
+		job.level = level;
+		job.simplified.resize(group_count);
+		job.group_sphere.resize(group_count);
+		job.new_clusters.resize(group_count);
+		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+		if (pool && group_count > 1) {
+			const WorkerThreadPool::GroupID gid = pool->add_native_group_task(&LevelJob::run_task, &job, group_count, -1, true, "VirtualGeometryBuilder");
+			pool->wait_for_group_task_completion(gid);
+		} else {
+			for (uint32_t g = 0; g < group_count; g++) {
+				job.run(g);
+			}
+		}
+
+		LocalVector<PendingCluster> next;
+		for (uint32_t g = 0; g < group_count; g++) {
+			if (!job.simplified[g]) {
+				// Retire: these clusters stay roots.
+				for (uint32_t id : groups[g]) {
+					for (uint32_t idx : pending[id].indices) {
+						retired_lock[position_remap[idx]] = 1;
+					}
+				}
+				continue;
+			}
+			const Sphere &gs = job.group_sphere[g];
+			for (uint32_t id : groups[g]) {
+				r_result.clusters[pending[id].output_index].parent = gs;
+			}
+			for (LocalVector<uint32_t> &ci : job.new_clusters[g]) {
+				PendingCluster pc;
+				pc.indices = ci;
+				pc.level = level;
+				pc.self = gs;
+				emit(pc);
+				next.push_back(pc);
+			}
+		}
+		if (next.is_empty()) {
+			break;
+		}
+		pending = next;
+		level++;
+	}
+
+	r_result.level_count = level;
+	for (const Cluster &c : r_result.clusters) {
+		if (c.parent.error == FLT_MAX) {
+			r_result.root_triangles += c.index_count / 3;
+		}
+	}
+	return true;
+}
