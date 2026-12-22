@@ -55,6 +55,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R17 | Glass and refraction: screen-space refraction with thickness, roughness blur, dispersion, absorption and dirt for glass and water-like panes (shader include plus material), measured on a test scene | Claude (Angel's thread, Opus subagent) | claimed | `claude/glass-refraction` | | 2026-12-22 13:10 | the stained glass light itself is not touched |
 | R21 | Displacement: parallax occlusion mapping with self-shadowing and silhouette-aware fade for ground, brick, tile and rubble materials (shader include), measured against a tessellated mesh reference | Claude (Angel's thread, Opus subagent) | claimed | `claude/displacement` | | 2026-12-22 13:10 | engine tessellation is a later step |
 | G11, G12, G25 | Photoreal people, step 5: the inside of the mouth (tongue, gums, enamel), then people made from a small JSON file (bones, age, skin tone, hair, beard) that need no credit | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 15:10 | two PRs from one branch, mouth first |
+| R9, R8, R18 | Sky, step 5: softer and more numerous light shafts under clouds, then the storm's contrast beside its photo | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 15:50 | `addons/aaa_sky` and its tests only |
 
 ## Free to claim (highest impact first)
 
