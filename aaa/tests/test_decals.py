@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -131,3 +132,22 @@ def test_poster_is_deterministic_aged_and_its_text_is_drawn(settings: Settings, 
             platform.poster(lines, **{"style": "paper", "seed": 1, "out": str(tmp_path / "x.png"), **bad})
     with pytest.raises(AaaError):
         platform.poster([" "], "paper", 1, str(tmp_path / "y.png"))
+
+
+@pytest.mark.godot
+def test_the_scatter_finds_what_a_full_walk_finds_and_reads_only_what_is_near(settings: Settings) -> None:
+    lines = Platform(settings).build("res://addons/aaa_dressing/scatter_check.gd")["lines"]
+    stats = json.loads(next(line for line in lines if line.startswith("BUILD SCATTER "))[len("BUILD SCATTER ") :])
+    cases = stats["cases"]
+    assert len(cases) == 135 and sum(case["found"] > 0 for case in cases) > 60, "the boxes do hold triangles"
+    assert [case for case in cases if not case["same"]] == [], "the same triangles, order and weights as a full walk"
+    # A 1.5 m box over 30 m of ground: 0.25 % of it, a few cells once the box is turned.
+    small = [case for case in cases if case["mesh"] == "terrain" and case["region"] == 1.5]
+    assert len(small) == 15 and all(0 < case["visited"] < 0.05 * case["total"] for case in small), small
+    burst = stats["burst"]
+    assert burst["added"] == burst["placed"] == 7, "six changes in a frame scatter once"
+    assert burst["changed"] and burst["settled"] and burst["deferred"] == 3 and burst["re_entered"] == 4, burst
+    cache = stats["cache"]
+    assert cache["first_build"] == 1 and cache["second_build"] == 0, "two instances share a mesh's grid"
+    assert cache["changed_same"] and cache["primitive_same"], "Mesh.changed drops the grid"
+    assert cache["held"] > 0 and cache["held_after_clear"] == 0
