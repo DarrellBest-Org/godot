@@ -13,10 +13,28 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="clear_custom_geometry">
+			<return type="void" />
+			<description>
+				Drops the triangles given to [method set_custom_geometry]; the static meshes under [member scene_root] are traced again.
+			</description>
+		</method>
+		<method name="clear_custom_lights">
+			<return type="void" />
+			<description>
+				Drops the lights given to [method set_custom_lights]; the lights under [member scene_root] are used again.
+			</description>
+		</method>
 		<method name="get_irradiance_image" qualifiers="const">
 			<return type="Image" />
 			<description>
 				Returns a copy of the probe irradiance atlas (one 8x8 octahedral tile per probe, alpha holds the probe state: 1 valid, 0.5 inside geometry, 0 never updated). Reads back from the GPU, so it is slow; for tools and tests.
+			</description>
+		</method>
+		<method name="get_light_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many lights reached the volume at the last update.
 			</description>
 		</method>
 		<method name="get_probe_count" qualifiers="const">
@@ -46,6 +64,18 @@
 				Returns how many triangles the last [method rebuild_geometry] collected for tracing.
 			</description>
 		</method>
+		<method name="has_custom_geometry" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the volume traces the triangles given to [method set_custom_geometry].
+			</description>
+		</method>
+		<method name="has_custom_lights" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the volume uses the lights given to [method set_custom_lights].
+			</description>
+		</method>
 		<method name="rebuild_geometry">
 			<return type="void" />
 			<description>
@@ -64,6 +94,25 @@
 				Clears all probes, so the lighting converges again from black.
 			</description>
 		</method>
+		<method name="set_custom_geometry">
+			<return type="void" />
+			<param index="0" name="triangles" type="PackedVector3Array" />
+			<param index="1" name="albedo" type="PackedColorArray" />
+			<param index="2" name="emission" type="PackedColorArray" default="PackedColorArray()" />
+			<param index="3" name="two_sided" type="PackedByteArray" default="PackedByteArray()" />
+			<description>
+				Traces these triangles instead of the static meshes under [member scene_root], and uploads them at once. Use it when the scene is too large to walk, or to trace simple stand-ins for detailed meshes.
+				[param triangles] holds three vertices per triangle in the volume's local space, wound clockwise seen from the front; they are not clipped to the box. [param albedo] and [param emission] hold one linear color per triangle. [param two_sided] holds one flag per triangle; a ray that meets the back of a one-sided triangle counts as being inside geometry. The last two may be empty.
+				The triangles follow the volume when it moves.
+			</description>
+		</method>
+		<method name="set_custom_lights">
+			<return type="void" />
+			<param index="0" name="lights" type="Light3D[]" />
+			<description>
+				Uses these lights instead of searching [member scene_root] for them once per second. Their position, color and energy are still followed while [member lights_follow] is on. The skipping rules of [member scene_root] apply, and freed lights are ignored.
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="blend_distance" type="float" setter="set_blend_distance" getter="get_blend_distance" default="1.0">
@@ -77,6 +126,9 @@
 		</member>
 		<member name="energy" type="float" setter="set_energy" getter="get_energy" default="1.0">
 			Multiplier for the light the volume adds to surfaces.
+		</member>
+		<member name="force_light_shadows" type="bool" setter="set_force_light_shadows" getter="is_force_light_shadows" default="false">
+			If [code]true[/code], every light is shadowed by the traced geometry, also those with [member Light3D.shadow_enabled] off. Without it, a light that draws no shadow map lights the probes through walls.
 		</member>
 		<member name="hysteresis" type="float" setter="set_hysteresis" getter="get_hysteresis" default="0.97">
 			How much of the previous value each probe keeps per update. Higher is smoother and slower to react; it is lowered automatically for a probe whose light changes a lot.

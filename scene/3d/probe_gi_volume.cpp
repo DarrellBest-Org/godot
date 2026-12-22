@@ -271,6 +271,18 @@ void ProbeGIVolume::rebuild_geometry() {
 	if (!is_inside_tree()) {
 		return;
 	}
+	if (custom_geometry) {
+		const Transform3D xform = get_global_transform();
+		PackedVector3Array world_triangles = custom_triangles;
+		Vector3 *w = world_triangles.ptrw();
+		for (int i = 0; i < world_triangles.size(); i++) {
+			w[i] = xform.xform(w[i]);
+		}
+		triangle_count = custom_albedo.size();
+		RS::get_singleton()->probe_gi_volume_set_geometry(volume, world_triangles, custom_albedo, custom_emission, custom_two_sided);
+		refresh_lights();
+		return;
+	}
 	Node *root = has_node(scene_root) ? get_node(scene_root) : nullptr;
 	GeometrySink sink;
 	sink.bounds = get_global_transform().xform(get_aabb()).grow(0.01);
@@ -280,6 +292,89 @@ void ProbeGIVolume::rebuild_geometry() {
 	triangle_count = sink.albedo.size();
 	RS::get_singleton()->probe_gi_volume_set_geometry(volume, sink.triangles, sink.albedo, sink.emission, sink.flags);
 	refresh_lights();
+}
+
+void ProbeGIVolume::set_custom_geometry(const PackedVector3Array &p_triangles, const PackedColorArray &p_albedo, const PackedColorArray &p_emission, const PackedByteArray &p_two_sided) {
+	const int count = p_triangles.size() / 3;
+	ERR_FAIL_COND_MSG(p_triangles.size() % 3 != 0, "Custom probe GI geometry needs three vertices per triangle.");
+	ERR_FAIL_COND_MSG(p_albedo.size() != count, "Custom probe GI geometry needs one albedo per triangle.");
+	ERR_FAIL_COND_MSG(!p_emission.is_empty() && p_emission.size() != count, "Custom probe GI geometry needs one emission per triangle, or none.");
+	ERR_FAIL_COND_MSG(!p_two_sided.is_empty() && p_two_sided.size() != count, "Custom probe GI geometry needs one two-sided flag per triangle, or none.");
+	custom_geometry = true;
+	custom_triangles = p_triangles;
+	custom_albedo = p_albedo;
+	custom_emission = p_emission;
+	if (custom_emission.is_empty()) {
+		custom_emission.resize(count);
+		custom_emission.fill(Color(0, 0, 0));
+	}
+	custom_two_sided = p_two_sided;
+	if (custom_two_sided.is_empty()) {
+		custom_two_sided.resize(count);
+		custom_two_sided.fill(0);
+	} else {
+		uint8_t *flags = custom_two_sided.ptrw();
+		for (int i = 0; i < count; i++) {
+			flags[i] = flags[i] ? 1 : 0;
+		}
+	}
+	rebuild_geometry();
+}
+
+void ProbeGIVolume::clear_custom_geometry() {
+	if (!custom_geometry) {
+		return;
+	}
+	custom_geometry = false;
+	custom_triangles.clear();
+	custom_albedo.clear();
+	custom_emission.clear();
+	custom_two_sided.clear();
+	_queue_rebuild();
+}
+
+bool ProbeGIVolume::has_custom_geometry() const {
+	return custom_geometry;
+}
+
+void ProbeGIVolume::set_custom_lights(const TypedArray<Light3D> &p_lights) {
+	custom_lights = true;
+	lights.clear();
+	for (int i = 0; i < p_lights.size(); i++) {
+		const Light3D *light = Object::cast_to<Light3D>(p_lights[i]);
+		if (light) {
+			lights.push_back(light->get_instance_id());
+		}
+	}
+	if (is_inside_tree()) {
+		_update_lights();
+	}
+}
+
+void ProbeGIVolume::clear_custom_lights() {
+	if (custom_lights) {
+		custom_lights = false;
+		refresh_lights();
+	}
+}
+
+bool ProbeGIVolume::has_custom_lights() const {
+	return custom_lights;
+}
+
+void ProbeGIVolume::set_force_light_shadows(bool p_force) {
+	force_light_shadows = p_force;
+	if (is_inside_tree()) {
+		_update_lights();
+	}
+}
+
+bool ProbeGIVolume::is_force_light_shadows() const {
+	return force_light_shadows;
+}
+
+int ProbeGIVolume::get_light_count() const {
+	return light_count;
 }
 
 void ProbeGIVolume::reset() {
@@ -296,8 +391,14 @@ void ProbeGIVolume::_collect_lights(Node *p_node) {
 }
 
 void ProbeGIVolume::refresh_lights() {
-	lights.clear();
 	light_refresh_timer = 0.0;
+	if (custom_lights) {
+		if (is_inside_tree()) {
+			_update_lights();
+		}
+		return;
+	}
+	lights.clear();
 	if (!is_inside_tree()) {
 		return;
 	}
@@ -343,12 +444,13 @@ void ProbeGIVolume::_update_lights() {
 			(float)xform.origin.x, (float)xform.origin.y, (float)xform.origin.z, type,
 			(float)dir.x, (float)dir.y, (float)dir.z, range,
 			color.r, color.g, color.b, light->get_param(Light3D::PARAM_ATTENUATION),
-			spot_cos, spot_attenuation, light->has_shadow() ? 1.0f : 0.0f, 0.0f
+			spot_cos, spot_attenuation, (force_light_shadows || light->has_shadow()) ? 1.0f : 0.0f, 0.0f
 		};
 		for (float f : entry) {
 			packed.push_back(f);
 		}
 	}
+	light_count = packed.size() / 16;
 	RS::get_singleton()->probe_gi_volume_set_lights(volume, packed);
 }
 
@@ -662,6 +764,15 @@ void ProbeGIVolume::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("rebuild_geometry"), &ProbeGIVolume::rebuild_geometry);
 	ClassDB::bind_method(D_METHOD("reset"), &ProbeGIVolume::reset);
 	ClassDB::bind_method(D_METHOD("refresh_lights"), &ProbeGIVolume::refresh_lights);
+	ClassDB::bind_method(D_METHOD("set_custom_geometry", "triangles", "albedo", "emission", "two_sided"), &ProbeGIVolume::set_custom_geometry, DEFVAL(PackedColorArray()), DEFVAL(PackedByteArray()));
+	ClassDB::bind_method(D_METHOD("clear_custom_geometry"), &ProbeGIVolume::clear_custom_geometry);
+	ClassDB::bind_method(D_METHOD("has_custom_geometry"), &ProbeGIVolume::has_custom_geometry);
+	ClassDB::bind_method(D_METHOD("set_custom_lights", "lights"), &ProbeGIVolume::set_custom_lights);
+	ClassDB::bind_method(D_METHOD("clear_custom_lights"), &ProbeGIVolume::clear_custom_lights);
+	ClassDB::bind_method(D_METHOD("has_custom_lights"), &ProbeGIVolume::has_custom_lights);
+	ClassDB::bind_method(D_METHOD("set_force_light_shadows", "force"), &ProbeGIVolume::set_force_light_shadows);
+	ClassDB::bind_method(D_METHOD("is_force_light_shadows"), &ProbeGIVolume::is_force_light_shadows);
+	ClassDB::bind_method(D_METHOD("get_light_count"), &ProbeGIVolume::get_light_count);
 	ClassDB::bind_method(D_METHOD("get_triangle_count"), &ProbeGIVolume::get_triangle_count);
 	ClassDB::bind_method(D_METHOD("get_probe_count"), &ProbeGIVolume::get_probe_count);
 	ClassDB::bind_method(D_METHOD("get_probe_position", "index"), &ProbeGIVolume::get_probe_position);
@@ -678,6 +789,7 @@ void ProbeGIVolume::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "specular_energy", PROPERTY_HINT_RANGE, "0,4,0.01"), "set_specular_energy", "get_specular_energy");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "specular_roughness_start", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_specular_roughness_start", "get_specular_roughness_start");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lights_follow"), "set_lights_follow", "is_lights_follow");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "force_light_shadows"), "set_force_light_shadows", "is_force_light_shadows");
 	ADD_GROUP("Update", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "rays_per_probe", PROPERTY_HINT_RANGE, "16,512,1"), "set_rays_per_probe", "get_rays_per_probe");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "probes_per_frame", PROPERTY_HINT_RANGE, "0,262144,1"), "set_probes_per_frame", "get_probes_per_frame");
