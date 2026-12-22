@@ -707,3 +707,24 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
         "engine_has_oblique": stats["engine_has_oblique"],
         "needs_oblique_claims": 1 if stats["engine_has_oblique"] else 0,
     }
+
+
+@pytest.mark.godot
+def test_reparenting_in_a_scene_file_keeps_the_node_where_it_was(settings: Settings) -> None:
+    def node(op: str, **values: Any) -> dict[str, Any]:
+        return {"op": op, **values}
+
+    build = [
+        node("add_node", parent=".", type="Node3D", name="From"),
+        node("add_node", parent=".", type="Node3D", name="To"),
+        node("add_node", parent="From", type="Node3D", name="Lamp"),
+        node("set", node="From", property="position", value=[5, 0, 0]),
+        node("set", node="To", property="position", value=[0, 0, 7]),
+        node("set", node="Lamp", property="position", value=[1, 2, 3]),
+    ]
+    build[-1]["node"] = "From/Lamp"
+    get = node("get", node="To/Lamp", property="position")
+    for keep, expected in ((True, "Vector3(6, 2, -4)"), (False, "Vector3(1, 2, 3)")):
+        move = node("reparent_node", node="From/Lamp", parent="To", keep_global_transform=keep)
+        report = Platform(settings).edit_scene("res://.aaa_never/x.tscn", [*build, move, get], save=False, create=True)
+        assert report["results"][-1]["value"] == expected
