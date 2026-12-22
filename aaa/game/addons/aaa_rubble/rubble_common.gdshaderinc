@@ -133,8 +133,8 @@ float weather(inout vec3 albedo, inout float rough, vec3 wn, vec3 at, float broa
 	if (wetness > 0.0) {
 		// Water in the pores of a rough material darkens it and deepens its colour; glaze takes none in.
 		float damp = wetness * mix(0.75, 1.0, smoothstep(0.3, 0.6, n3(at * 2.1 + 3.0)));
-		// Each step of damp darkens by the same share: blended straight, 0.85 wet left concrete half as light as dry.
-		albedo *= pow(0.05 + 0.28 * albedo, vec3(damp * max(holds, soil)));
+		// Soaked concrete, brick and earth send back about half the light they do dry, dark ones less than pale ones.
+		albedo *= pow(0.4 + 0.35 * albedo, vec3(damp * max(holds, soil)));
 		// A film of water on what faces up, broken where the grain stands out of it: the sheen of wet debris.
 		water = damp * smoothstep(0.05, 0.5, wn.y) * smoothstep(0.58, 0.44, broad + 0.25 * fine);
 		rough = mix(min(rough, mix(1.0, 0.8, damp)), 0.16, water);

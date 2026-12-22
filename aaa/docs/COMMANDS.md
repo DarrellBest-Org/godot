@@ -30,6 +30,7 @@ review), 2 usage error or missing tool.
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
+| `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
@@ -46,6 +47,7 @@ review), 2 usage error or missing tool.
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
+| `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP and LPIPS highest, threshold required) |
@@ -90,6 +92,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `scan_material` | service, CLI and MCP (`tests/test_scan.py`) | see "Scanned materials" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
+| `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
@@ -110,6 +113,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
 | `measure_stability` | yes | CLI `aaa stability` too |
+| `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -401,7 +405,8 @@ On a Node3D: electrical cable with perished black, grey and white jackets (`cabl
 thicker), tangles of thin rusty tie wire (`tangle_count`, `wire_*`, `tangle_radius`) and flexible metal conduit
 (`conduit_*`). Set `heap` to a `rubble_field.gd` that shares its transform and comes before it in the tree, and cables come
 out of the heap and lie over its pieces as drawn (`heap_top.gd` reads them back from its MultiMeshes); leave it empty for a
-flat floor or street at Y = 0. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
+flat floor or street at Y = 0. `soil` names a soil bank (`addons/aaa_drift`, anywhere in the scene), and the strands lie on it
+where it is higher; without it a bank buries them. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
 
 Cables keep the curl of their reel (`coil_radius`). Each strand is laid over the ones before it and over its own turns with
 real height at the crossing, and comes down again over a length set by its stiffness (`wire_settle.gd`).
@@ -415,7 +420,7 @@ draw calls. The defaults make 20,000 to 42,000 triangles; bends get points, stra
 12, wire 5, copper strands 3. The shader (`rubble_wire.gdshader`) never draws a strand thinner than `min_pixels` (1.2):
 it widens far ones, shades them flat and dissolves them when they would be 4 to 8 times too wide. At 720p and a 45 degree
 lens that is about 5 to 11 m for 1.6 mm wire and 24 to 48 m for 8 mm cable, further at higher resolutions; `draw_range`
-(35 m) ends them all. No collision. State: `loose_wire.<node name>`. Check it headless:
+(35 m) ends them all. `shadows` off keeps lying strands out of the shadow passes. No collision. State: `loose_wire.<node name>`. Check it headless:
 `godot --headless --path game --script res://addons/aaa_rubble/wire_check.gd -- 7`.
 
 ## Litter (`addons/aaa_litter`)
@@ -433,7 +438,8 @@ already lies there, so pieces overlap without passing through each other; one th
 `wetness` (0 dry, 1 soaked) leaves more sheets sodden on the floor and darkens paper and card; `dirt`, `soil_color`,
 `paper_colors`, `newspaper_color`, `card_colors` and `bag_colors` set the look (dark bag colours are black sacks, pale ones
 clear film that shows what is in it). `solid_bags` gives each bag a convex hull; paper and card never collide. Same `seed`,
-same litter. State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
+same litter. `flat_shadows` off spares sheets, newspapers and card in every shadow pass, for places with many shadowed lights.
+State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
 fingerprint, seconds). Print is drawn in code and says nothing.
 **Cost.** One MultiMesh per mesh variant whatever the counts (at most 32, and one for contact shade); the defaults are about
 90,000 triangles, 13,800 a bag at full detail, so lower `bag_count` first. Not drawn past `draw_range`, scraps past a third of it. Large
@@ -488,20 +494,57 @@ and cross-cell moves appear once in their destination cell. Check headless:
 ## Destruction (`addons/aaa_destruction`)
 
 `voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
-cluster)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex `Mesh`) by neighbouring
-bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs, volume (m^3) and centre
-of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut faces go to surface 1
-(inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an impact point and larger
-slabs farther away. Same seed, byte-identical output (`chunks_digest`).
+cluster, relief, parallel)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex
+`Mesh`) by neighbouring bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs,
+volume (m^3) and centre of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut
+faces go to surface 1 (inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an
+impact point and larger slabs farther away. Passing `relief` (`amplitude`, `step`) subdivides and displaces interior cut
+faces with a deterministic 3D noise field that is identical on both sides of every cut and zero on the solid's outer
+edges (so neighbours fit without gaps before breaking), while keeping `hull_points` as the simple convex hull for
+collision. When `parallel` is true (default) and called from the main thread, per-chunk clipping and relief run over
+`WorkerThreadPool.add_group_task` into pre-sized slots (falling back serially inside pool tasks so concurrent prepares
+never deadlock), producing byte-identical geometry to a single-threaded run (`chunks_digest`).
 
-`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`, prepares the Voronoi
-fracture ahead of time on `WorkerThreadPool` (or synchronously in `_ready` when `prepare_in_thread = false`), and on
-`break_at(point, impulse)` swaps it for `RigidBody3D` chunks with `ConvexPolygonShape3D` collision, mass equal to
-`volume * density`, and an outward impulse falling off with `impulse_falloff`. Chunks farther than `hold_radius` stay
-fixed until hit directly and never count against the live cap; pieces smaller than `small_piece_size` are freed after
-`small_piece_lifetime` seconds; a static `max_live_bodies` cap bounds loose dynamic chunks across every
-`AaaFractureBody` (oldest first), and reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound
-and VFX hooks. Check headless and rendered (`tests/test_fracture.py`):
+`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`. By default
+(`prepare_on_ready = false`), untouched walls hold no pieces until the first `break_at(point, impulse)`, which spreads
+Voronoi fracture and cut relief over `WorkerThreadPool.add_group_task`, shows an immediate crack decal and dust puff,
+and spreads chunk mesh, `RigidBody3D` and `ConvexPolygonShape3D` building across frames (`build_chunks_per_frame`,
+`build_budget_ms`). Set `prepare_on_ready = true` for walls that must break on the exact frame of `break_at()`. Call
+`await AaaFractureBody.prewarm(parent = null)` during scene loading to build shared textures, fragment meshes and
+materials and render each concrete, decal, rubble MultiMesh and `GPUParticles3D` pipeline once in a 16x16 `SubViewport`
+(freeing everything it adds), so the first break costs the same as later breaks.
+
+Cut faces default to the rubble kit's concrete shader (`fracture_concrete.gdshader` on
+`addons/aaa_rubble/rubble_common.gdshaderinc`) with chipped edges and exposed aggregate; `fracture_fx.gd` emits a light
+concrete dust and crumb burst (`GPUParticles3D`, off headless) when loose chunks break, lighter dust puffs where big
+pieces land, and prepares wall-foot small concrete rubble from `aaa_rubble` off the main thread before applying its
+MultiMeshes, dust bed and collision across frames. Fallen pieces rest on any `RubbleField` heap via `surface_at` and
+freeze static after `settle_time` seconds of stillness. Global caps bound both loose (`max_live_bodies`, default 256)
+and settled (`max_settled_bodies` / exported `settled_body_cap`, default 512, 0 unbounded) chunks across all walls,
+retiring the oldest first; retiring a chunk (by small-piece expiry or either cap) transitively wakes any settled pieces
+resting on or stacked above it so nothing stays frozen in mid-air. Chunks farther than `hold_radius` stay fixed until
+hit directly and never count against either cap; pieces smaller than `small_piece_size` expire after
+`small_piece_lifetime` seconds; reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound and
+VFX hooks.
+
+**Measured timing** (4 x 3 x 0.3 m concrete wall, all defaults on — relief, dust, crumbs, foot rubble, lazy thread —
+Godot 4.7.2-stable Forward+ with Jolt Physics on Ubuntu 24.04.5 LTS, AMD Ryzen 9 9950X3D 16-core / 32-thread; rendered
+runs at 1280x720 with sky, directional shadows and textured floor on llvmpipe software Vulkan 1.4.318):
+
+- Cutting (headless): 40 pieces flat ~3.9 ms / with relief ~38.0 ms; 120 pieces flat ~18.1 ms / with relief ~78.3 ms.
+- Headless break (4 s window, ~6.9 ms idle frame): 40 pieces appear in ~76-83 ms, worst frames <= 10.7 ms; 120 pieces
+  appear in ~159-160 ms, worst frames <= 11.2 ms.
+- Rendered break on llvmpipe after `prewarm()` (~1.19 s once at load): first and later breaks match (~213-217 ms to
+  40 pieces, worst frames ~76-82 ms over a ~48-57 ms software-rasterised median; ~388-394 ms to 120 pieces, worst
+  frames ~93-110 ms over a ~56-58 ms median).
+- Rendered on that processor's small built-in GPU (RADV Raphael/Mendocino, 1280x720, ~9-11 ms median) after `prewarm()`:
+  40 pieces in ~96-100 ms, 120 in ~195 ms; worst frame of the first break 20 ms, of later ones 18-22 ms, but for one
+  138 ms frame in one of four runs that was not explained. The machine was busy with other work.
+
+**Determinism and networking.** Only the cut is the same on every machine (same seed, same pieces); the rigid-body
+physics after it is not. For co-op, the server must own the pieces, or they are for show only.
+
+Check headless and rendered (`tests/test_fracture.py`):
 `godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
 `godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
 
@@ -533,6 +576,56 @@ tiles where water runs, the metal shader rusts there). Per-material dials: `wear
 and the three colours. The node finds every ShaderMaterial under its parent that declares `wear_volume` and sets
 the box and texture on it; `strength` 0 (or no texture) leaves every surface as it was. Re-run `aaa wear` after
 moving geometry, as with a lightmap.
+
+## Wetness maps
+
+`aaa wetness res://SCENE [--out res://PREFIX]` (MCP `bake_wetness`) solves where rain water stands on a scene's level
+floors, so puddles sit in real low spots. Each `AaaWetnessMap` node (`addons/aaa_water/wetness_map.gd`) is one floor
+area centred on the node, its origin on the floor plane, not rotated; a scene may hold several (a deck, a basin
+floor). `wear_dump.gd` (shared with `aaa wear`) gives the triangles, then `wetness.py`:
+
+1. **Floor**: near-level surfaces within 0.15 m of the plane, plus seeded settlement (`settlement_mm`, about peak to
+   peak; `settlement_scale_m`, the longest wavelength) and `fall` (meters of drop per meter along X and Z). Solid
+   geometry crossing 5 cm above the plane is wall; where there is no floor (a pool's edge) water runs off.
+2. **Rain**: the sky each cell sees through roof openings and windows, plus a small base.
+3. **Water**: every cell drains to its depression; each fills, then spills over its lowest saddle into the next one or
+   off an open edge. Volume is conserved. `rainfall` 1 brings as much water as all low spots hold. Floor enclosed by
+   walls on all sides gets an outlet at its median height, so it never floods.
+
+| Channel | Field |
+|---|---|
+| R | fine clearance: water level minus floor height, -8..+8 mm as 0..1 |
+| G | coarse clearance: the same, -40..+120 mm as 0..1 |
+| B | soak: rain and splash, standing water or not |
+| A | silt: where water stands deepest, and along walls and obstacles |
+
+Clearance is positive under water and at most 0 on dry floor, where it follows the nearest puddle's level and falls off
+with distance. Columns are world X, rows world Z. Output per node: `<prefix>_<node_name>.png` and its `.import`
+(lossless, mipmaps, linear; an existing one is kept), and one `<prefix>.json` with settings and statistics. Default
+prefix: the scene's path + `_wetness`. Assign the PNG to the node's `map`. MultiMesh scatter (rubble, litter) and nodes in
+`aaa_no_wear` or `aaa_no_reference` are left out, as in the wear bake.
+
+The node sets `wetness_map`, `wetness_origin` (min corner x, floor y, min corner z), `wetness_extent` (X, Z meters) and
+`wetness_strength` (0 with no map) on its `materials`; a material belongs to one map, a second claimant reports an
+error. `clearance_at(world)` reads the map on the CPU (meters; `OUTSIDE`, -1000, beyond the area) to place floating
+debris. Re-run `aaa wetness` after moving geometry or changing the node's bake settings.
+
+
+To draw it, a shader includes `res://addons/aaa_water/shaders/wetness.gdshaderinc` and makes three calls after its dry
+surface is done: `wet_at(world_pos, normal, relief)`, `wet_apply(...)` and `wet_shade(...)` (`surface_tile.gdshader` is
+the example). `relief` is the surface's height off its face in meters, so water fills joints, chips and holes first.
+Dials per material: `wet_mud`, `wet_silt`, `wet_dust_film`, `wet_absorption`, `wet_drips`. An `AaaPlanarReflection` that
+names the material gives sharp reflections. `AaaFloatingDebris` puts dead leaves on the water of a map.
+
+## Deeper water
+
+`AaaWaterSurface` (`addons/aaa_water/water_surface.gd`) is a level rectangle of still or slow water: pools, tanks,
+flooded rooms, ponds. Place it at the surface over any opaque geometry and pick a `preset` (clear, green, muddy), or set
+`absorption` and `scattering` per metre. For caustics, set `sun` and list the submerged materials in
+`caustic_receivers`; their shaders include `res://addons/aaa_water/shaders/caustics.gdshaderinc`, which says how. Puddles
+a few millimetres deep are the wetness maps above, not this. `slices/water_test` is the example scene, and
+`tests/test_water.py` measures the shader against its formulas. It reads the depth buffer, so capture on llvmpipe with
+quality low or high: 2x MSAA there leaves the depth texture empty.
 
 ## Worn tile
 
@@ -692,11 +785,24 @@ add_child(sky)
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
+| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the clouds' shadows show in the air, for the sun and the moon. Many small clouds give a fan of fine rays, a few big ones broad beams: try `cloud_base_km` 2.8, `cloud_thickness_km` 0.5, `cloud_size_km` 1, `cloud_detail_km` 0.4, `weather_size_km` 9 with the sun 5 to 10 degrees up, `visibility_km` 30 and `haze_height_km` 2.2. `shaft_strength` is their contrast (2; 1 is what perfectly even haze gives, 0 none) |
+| Glass, water or smoke with the haze of its own distance | `#include "res://addons/aaa_sky/haze_material.gdshaderinc"`, `FOG = aaa_haze(VERTEX, SCREEN_UV, INV_PROJECTION_MATRIX);` in `fragment()`, and once `sky.haze.feed(material)` (again after turning the haze on or off). Without it a transparent surface gets the haze of what is behind it: fine up to some hundred metres, wrong for far smoke |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
+
+The include is for the default blend mode (not `blend_add`), replaces volumetric fog on that material, reads the depth texture
+(which costs one copy of the depth buffer a frame), uses the volume of the frame before, and with several viewports the last one's.
+
+### Kinds of cloud
+
+| Want | Use |
+|---|---|
+| Altocumulus: small cloudlets in patches and rows, behind the low clouds | `altocumulus`: 0 none, 0.25 a few patches, 0.5 broken, 1 a closed rippled sheet; `altocumulus_height_km` (4). One lit sheet, not a volume: at most ten texture reads a texel (the cirrus takes three), two where there is none. It takes the sun's light away like the low clouds do (`sun_share()`, cloud shadows), and the moon lights it at night |
+| Storm clouds: towers beside low, thin cloud, dark ragged bases | `storminess` 1 with a deep layer (`cloud_thickness_km` 5) and `cloud_cover` 0.8 (blue gaps) to 0.97. 0 leaves the cumulus exactly as it is; `cloud_cover` is measured at 0 |
+| Rain falling in the distance | `rain`: grey shafts under the heaviest clouds, 1.2 to 40 km away. Nothing falls round the camera: that is for the game to draw |
 
 ### Night
 
-Moon, stars, Milky Way and city light need nothing but the place and date: the moon stands where it does and is lit as it is that
+Moon, planets, stars, Milky Way and city light need nothing but the place and date: the moon stands where it does and is lit as it is that
 night, through the same air and clouds as the sun, and its light casts the clouds' shadows. While the sun is down `sun_light` is the
 moon's (give `moon_light` a light of its own to keep them apart; with `sun_from = LIGHT` it is needed).
 
@@ -708,6 +814,11 @@ moon's (give `moon_light` a light of its own to keep them apart; with `sun_from 
 | How much light pollution | `light_pollution`, Bortle's scale: 1 wilderness, 4 open country, 6 a suburb, 9 the middle of Los Angeles; `city_light` is its colour. It lights air and clouds from below and drowns the stars |
 | A moon for the story | `moon_from = ANGLES`, `moon_elevation`, `moon_bearing`; `moon_strength`, `moon_size`. Its phase still follows from where the sun is, so set the date for a full one |
 | Which lamp now lights the world | `lamp_direction()`; `moon`, `moon_lit`, `moon_colour`, `moon_energy` |
+| Where Venus or Jupiter stands | nothing to set: Mercury, Venus, Mars, Jupiter and Saturn stand and shine as they do that night. `planets[&"venus"].direction` and `.magnitude` |
+| Stars that hold still | `twinkling`: 1 (default) as the eye sees it, more near the horizon, planets hardly; 0 as in a long exposure |
+| A lunar eclipse | set the date and hour of a real one: the shadow crosses the moon, which turns copper, and its light goes. `moon_eclipsed` (0 to 1) tells how much |
+| Less glow round the moon | `moon_glare`: 1 is what lenses add in photographs, 0 leaves it to the game's own bloom. It fades as the view narrows from 34 to 7 degrees, so a telephoto shot shows the moon's face |
+| A city on the horizon | `city_share`: how much of `light_pollution` comes from one city some 19 km away, `city_bearing`: where. 0 is all round. Straight up stays on Bortle's scale |
 | None of it | `night = false` |
 
 ![Five real night photos and the same place, minute and view from AaaSky](images/sky-night-photos.jpg)
@@ -727,15 +838,60 @@ Resource, so a game can change a copy or save its own.
 
 | Want | Use |
 |---|---|
-| Rain, puddles, trees and sound in step with the clouds | read `weather()` each frame: `rain`, `wetness`, `gusts` and `lightning` (flashes a minute) ease along with the rest. AaaSky draws none of these |
+| Rain, puddles, trees and sound in step with the clouds | read `weather()` each frame: `rain`, `wetness`, `gusts` and `lightning` (flashes a minute) ease along with the rest. AaaSky draws only far rain shafts; `AaaRain` and `AaaLightning` below draw the rest, or the game its own |
 | Between two kinds | `a.toward(b, 0.3)` |
 | Its own easing | `change_weather(mixed, 0.0)` redraws everything, so rather set the sky's properties each frame |
+
+`AaaWeather` has `altocumulus` and `storminess` as well, and its `rain` now also drives the shafts. `BROKEN` and `WIND` come with
+some altocumulus, `RAIN` with a little storminess, `STORM` with all of it under a high veil. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
 
 While a weather eases it owns the cloud, air and wind properties; the sun, the night and the rest stay the game's.
 
 ![Overcast, fog, rain and storm beside four photos, each pair shown equally bright](images/sky-weather-photos.jpg)
 
 ![Clear to storm in 100 seconds, `change_weather`'s own pace](images/sky-weather-change.jpg)
+
+### Rain and lightning
+
+```gdscript
+var rain := AaaRain.new()          # falls round the current camera, as hard as the sky's weather says
+rain.sky = sky
+add_child(rain)
+var lightning := AaaLightning.new()
+lightning.sky = sky
+lightning.struck.connect(func(at, distance_m, thunder_delay, bolt): play_thunder(at, thunder_delay))
+add_child(lightning)
+```
+
+| Want | Use |
+|---|---|
+| Rain without an AaaSky | leave `rain.sky` empty and set `amount` (0 to 1), `wind`, `gusts` |
+| Easier or harder to see | `strength`; `shutter` is how long the streaks are (seconds; 1/60 like the eye, 1/250 like a quick photo) |
+| Trees, cloth and sound in the same gusts | read `rain.air` (m/s near the ground, gusts and all) and `rain.falling` |
+| Dry under roofs | done by itself, slant and all: rain blows in under an edge as far as the wind takes it. After building or breaking a roof near the camera call `find_roofs()`; `roofs_move` looks every frame; `roof_layers` leaves things out |
+| Cheaper | `drops`, `splashes`, `reach` |
+| Lightning when the story wants it | `lightning.strike(over, bolt)`; `follow_weather = false` and `flashes_a_minute` for a rate of its own |
+| Where flashes come | `nearest_km`, `farthest_km`, `bolt_share`; the same `random_seed` gives the same ones |
+| Players who must not see flicker | `flash_limit`: `FULL`, `SOFT` (one slow swell, a quarter as bright, never two within 3.4 s), `NONE` (no light; `struck` still tells of thunder). Offer it in the options, before the first storm |
+
+Drops are streaks as long as they fall in one shutter time (Atlas's speeds for Marshall and Palmer's sizes: 5 to 9 m/s in a
+downpour), tilted by the wind and by the camera's own speed. They show the sky's light, blurred, and lamps mostly when seen
+against them, so rain is plain before a dark wall and around a street lamp and all but gone before a bright sky. The scene
+gets one draw for the drops and one for the splashes; at no rain, neither draws nor computes. Roofs are Godot's own height
+map (`GPUParticlesCollisionHeightField3D`, 1024 x 1024), drawn again when the camera has gone 4 m or the slant changed by 8 degrees.
+AaaRain needs that map to itself: Godot gives particles only one.
+
+A flash is 2 to 5 strokes in up to half a second. It lights the clouds from inside (`AaaSky.flash()`, which a game can call
+too), the ground through a DirectionalLight3D with shadows, and for 3 in 10 a branched bolt stands below the cloud; later strokes
+leave its branches dark. Strengths are real ones times `strength`, up to `brightest`: faint by day, strong at night.
+
+![Altocumulus by day and by moonlight, a storm, rain under a lamp, a bolt](images/sky-more.jpg)
+
+![Shafts of light in hazy air beside photos](images/sky-shafts.jpg)
+
+![The storm beside a photo, in three directions](images/sky-storm.jpg)
+
+![Rain by day and under a lamp, then a flash with a bolt](images/sky-rain.gif)
 
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
 energy; through clear noon air about 0.8 is left. Sky, ambient light and haze follow from the same number, so do
@@ -748,10 +904,9 @@ sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, whi
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
 narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
-dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 32 x 32 x 32
-grid through the frustum, applied by depth after the transparent pass. A sheet of cirrus sits above the clouds.
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the clouds' shadow map for the air leaves it, at four fixed places a cell, so nothing flickers; that map is 64 km long toward the lamp and 24 km across, and knows both cloud layers. The sky takes them from a finer layer of its own, 384 x 216 rays of 96 steps. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
 
-Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
+Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
 
 | Check | Measured (llvmpipe, 2026-12-22) |
 |---|---|
@@ -762,8 +917,28 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | star map against the stars in four night photos (Poly Haven) | found in all four, 14 to 22 standard deviations above chance, 0 to 12 minutes from the camera's clock |
 | sky over a city against Bortle's scale, straight up, 30 km visibility | within 10 % at levels 3, 5, 7 and 9 (the test's limit) |
 | dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
+| how uneven the storm is, mean of three views (blurred log2 light, standard deviation) | 0.67 stops; quarry_cloudy 0.64 |
 | overcast, fog, rain and storm against overcast, misty and cloudy photos, red/green and blue/green of the sky | 1.02 to 1.05 and 1.01 to 1.08 (photos: 0.90 to 1.00 and 1.01 to 1.14) |
 | clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
+| POP over a day of 60 minutes, limit 0.02 | 0.0006 (28 October 2026) and 0.0005 (22 October), largest step 0.08 levels |
+| hills all in haze against the sky behind them | 0.023 stops without clouds, 0.032 under broken ones |
+| rays round a sun 5 degrees up, small clouds, 10 to 20 degrees from it | 15 of them, 0.43 stops between brightest and darkest direction |
+| shafts while the camera turns 0.7 to 2.1 degrees | 99 % of the smooth sky changes less than 0.03 stops |
+| half transparent pane 3 km off against half a solid one | 0.0004 stops with `aaa_haze`, 0.19 without |
+| planets against PyEphem, 200 places and dates from 1950 to 2080 | worst 0.08 degrees |
+| their magnitudes, 15 degrees or more from the sun | Mars, Jupiter, Saturn within 0.16; Venus 71 % and Mercury 92 % within 0.2, worst 0.6, as crescents: there we follow Mallama and Hilton (2018), PyEphem an older formula |
+| five total lunar eclipses 2025 to 2029, shadow contacts against PyEphem's sun and moon | within 6 minutes (the test's limit) |
+| flicker of a star's light (standard deviation) | 0.10 at 83 degrees up, 0.21 at 25, 0.22 at 19 |
+| frame with stars twinkling against still, and against one changed sky parameter | 2 to 3.5 ms, 2 ms, 140 ms (software renderer): no reflection map is drawn again |
+| city on one side against all round, straight up | within 2 %; at 10 degrees over 2.5 times brighter on its side than opposite |
+| the moon's glow in three photos, brightness over that at 20 degrees | equal beyond 5 degrees before and after; at 2 to 3 degrees 3.0 to 7.9 in photos, ours was 2.8 to 3.6, now 4.3 to 6.0 |
+| rain under the middle of a 6 m roof, calm / storm wind | none / 0 to 7 % of the picture's pixels, against 13 to 17 % above it |
+| camera 10 cm aside with time stopped, rain 3 m away | moves 14.7 pixels, as it must (14.7) |
+| change that rain makes to a black wall, a white wall, the sky (rms over its brightness) | 0.49, 0.005, 0.002 |
+| `amount` 0 against a scene without rain | the same picture, the same draw calls |
+| an hour of storm at 4 flashes a minute | 222 flashes, 59 bolts, the same ones again with the same seed |
+| a gust that turns the rain and the roof map with it, change of the ground from frame to frame | 1.17 times the median at most (1.8 before the splashes kept their places) |
+| most flashes in any second, `FULL` / `SOFT` / `NONE` | 5 / 1 / 0 (WCAG 2.3.1 allows 3) |
 | `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
 | ground lit where `sun_share()` is above 0.9 and dark where it is below 0.1, seen from above under two suns | over 95 % of places (the test's limit; needs the fork's engine) |
 | brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
@@ -780,9 +955,24 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no altocumulus sheets, anvils or rain shafts, and a storm has less contrast than the photo); cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no planets, no lunar eclipses, stars do not twinkle, and city light comes evenly from all round, not from a skyline; the camera must stay below the
+Not done: GPU cost is unmeasured, and only Forward+ was run; cloud shadows are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the
+ground gets their average; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
+drops on the lens, and splashes fall on anything level, also on water; the clouds' pattern in a flash is noise, not their own shape, and bolts strike level
+ground at `origin_height_m`; a city's distance is fixed; the moon's glare shows beside a hill that hides the moon; no eclipses of the sun; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
+
+## Crowds (`addons/aaa_crowd`)
+
+Hundreds of walkers from one skinned person, drawn as instances. Three parts:
+
+- `AaaVatBake.bake(...)` samples a skinned mesh's clips into two half-float textures (positions and normals), all surfaces in one table; at most 16,384 vertices and 4,096 pixels a side, and it says which limit was broken.
+- `AaaCrowdSim` moves the walkers: goals, stepping aside before a collision, circles and wall segments to walk round, and no walker standing in another. Narrow doorways (gaps of 0.7 to 2.3 m between wall ends with a wall on both sides, detected when `add_segment_obstacle` is called, or added explicitly with `add_door(a, b)`) hold one side at a time while the other side waits beside the opening clear of the exit lane, hand over when empty or after 5 walkers or 8 s, and funnel walkers single-file through openings down to 0.9 m. Everything lives in arrays, including door state, so the same seed gives the same `state_hash()` whether stepped directly or on a worker thread, and dropping an `AaaCrowdSim` while a step is queued cancels and waits cleanly. A walker outside a door that gets nowhere for 45 steps walks off to one side for 45 more, so two queues cannot lock each other at a corner.
+- `AaaCrowd` (a `Node3D`) draws them: `add_body_type(mesh, vat)` gives each surface its own material with the albedo, roughness, metallic and normal map of the original. Steps run on `WorkerThreadPool` and the picture blends between the last two (`threaded`, on by default). Walkers past `slow_distance` refresh less often and past `cull_distance` are not drawn. `hand_over(id, actor)` swaps a walker for a full character at the same place and heading, `take_back(id)` returns it. Calls that change the simulation (goals, new walkers, obstacles, doors, hand-over) wait for the running step first.
+
+Check: `tests/test_crowd.py`. 1,000 walkers in two head-on streams with pillars and walls: 0.09 % of walker-steps overlap by 5 cm or more, none enters an obstacle, 7 are behind their start after 600 steps and all are through by 1,800. Doorways of 0.9, 1.2 and 1.6 m over 5 seeds each (10 one-way, 1v1, 5v5, 20v20), two doors in one wall (20v20) and a room with one door (25 leaving while 25 enter): every walker gets through with 0 wall penetrations and under 0.01 % 5 cm overlaps. A 1,000-walker step is about 19 to 22 ms of one worker thread; the main thread spends about 2 to 4 ms a frame (7 to 9 ms when it steps itself). Ryzen 9950X3D, not timed on a GPU.
+
+Not yet: general paths round large obstacles and mazes (narrow doorways in walls are handled directly; multi-room routes still need waypoints from a navigation path), height from the ground (`heights` is the caller's), sitting, talking or standing groups, a distant sprite level.
 
 ## People (`addons/aaa_character`)
 
@@ -792,7 +982,7 @@ behind them.
 The parts also work alone, on any mesh:
 
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
-  real millimetres. `profiles` holds four (light skin, dark skin, lips, wax) as millimetres for red, green and blue;
+  real millimetres. `profiles` holds four (light skin, dark skin, the white of an eye, wax) as millimetres for red, green and blue;
   `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
 - `skin.gdshader`: `profile`, `transmission` and `transmission_tint` (light through ears and nose), maps for albedo, normal and roughness/oil/cavity.
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
@@ -807,17 +997,28 @@ The face moves:
 - `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
   also a property, `expression/<name>`, for an AnimationPlayer or a face-capture stream.
 - `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
+- `mount`, `follow_neck` and `neck_movement`: for a head on another body's neck, see `--neck` below.
 - `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
 
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
 that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
-Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
-tongue.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement.
+
+`mouth.gdshader` tells tongue, gums, lining and teeth apart by the kit's polygon numbers and follows the lips on the rig:
+they decide how much sky a spot inside the mouth sees and where their shadow falls, as shadow maps are too coarse for it. It
+only works on heads from `build_head.py`. The tongue rests; no expression moves it. Pictures: `docs/images/portrait-mouth.jpg`
+(before, now, path traced).
 
 Wrinkles come with the expression: `face_folds.png` holds every fold fully formed (forehead, frown, nose, crow's feet,
 under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
 them (`folds.py`). `fold_strength` on `skin.gdshader` scales them: about 0.4 for a young face, 0 for none.
+
+A head without a scan gets painted skin (`person_skin.py`) that follows the person file: `melanin`, `redness`, `freckles`,
+`oil` and `age`. With age some folds stay in the resting face (`folds.rest`) and the face itself
+sags (`ageing.py`). The skin
+under hair is shaded (`groom.shade_scalp`), nostrils and ears are darkened by how little they see (`openness.py`), and
+`head.json` says which scatter profile the skin has and how white the eyes are. `skin_profile` -1 takes the head's own.
 
 Exports must include `*.hair`, `*.rig` and `*.json` ("Filters to export non-resource files"; `aaa export` without a
 preset of your own does). Import `head.glb` with
@@ -832,11 +1033,45 @@ cd aaa/blender/character; SCAN=../../sources/character/scan
 python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
 python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
     --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/_e --person people/goatee_45.json --size 2048
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
 python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
 ```
+
+`--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
+nobody's likeness and needs no credit. Six examples are in
+`blender/character/people/` (`docs/images/portrait-people.jpg`). `--light` leaves out the subdivision: 55,000 triangles
+instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
+
+```bash
+godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
+    /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
+```
+
+A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
+around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with
+`--neck body.json`. The head's neck then ends exactly on the ring, with the body's slope and colour, and goes on for 8 mm
+inside. In the game, hide the body's own head above the ring and hang the new one from the head bone:
+
+```gdscript
+var strip := func(pose: Transform3D) -> Transform3D: return Transform3D(pose.basis.orthonormalized(), pose.origin)
+var bone: Transform3D = strip.call(skeleton.global_transform * skeleton.get_bone_global_pose(head_bone))
+head.global_transform = bone * head.mount
+head.follow_neck(neck_now, bone, neck_at_rest, head_at_rest)  # all four stripped of scale the same way
+```
+
+`follow_neck` bends the lower neck with the body's neck bone (in the vertex shader, hair too); call it whenever the pose
+changes. Without it a turned head opens a gap at the ring. Put the ring under the chin and where the body's skin follows
+the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the skin of both parts `skin.gdshader` and the same
+profile. Pictures, at rest and turned, and last a turned head without and with `follow_neck`: `docs/images/portrait-neck.jpg`.
+The bodies in that picture, with their heads replaced by ours, are by [Renderpeople](https://sketchfab.com/renderpeople) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+[Nathan Animated 003 - Walking 3D Man](https://sketchfab.com/3d-models/nathan-animated-003-walking-3d-man-143a2b1ea5eb4385ae90a73657aca3bc),
+[Manuel Animated 001 - 3D Dancing Man](https://sketchfab.com/3d-models/manuel-animated-001-3d-dancing-man-e65e0fef4e0743868c8d5bff36d61116) and
+[Eric Rigged 001 - Rigged 3D Business Man](https://sketchfab.com/3d-models/eric-rigged-001-rigged-3d-business-man-a46bc9f67aaa415bb4f3241eef900e7f).
+The models themselves are not in this repository.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 

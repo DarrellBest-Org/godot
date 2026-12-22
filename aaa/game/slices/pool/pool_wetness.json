@@ -1,0 +1,73 @@
+{
+  "scene": "res://slices/pool/pool.tscn",
+  "maps": {
+    "wet_deck": {
+      "node": "WetDeck",
+      "texture": "res://slices/pool/pool_wetness_wet_deck.png",
+      "centre": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": [
+        24.0,
+        12.0
+      ],
+      "cell": 0.02,
+      "shape_xz": [
+        1200,
+        600
+      ],
+      "settlement_mm": 9.0,
+      "settlement_scale_m": 2.6,
+      "fall": [
+        0.0,
+        0.0
+      ],
+      "rainfall": 0.9,
+      "seed": 7,
+      "floor_share": 0.6358,
+      "puddles": 75,
+      "wet_share": 0.5561,
+      "deepest_mm": 49.92,
+      "mean_soak": 0.0187,
+      "rained_l": 512.051,
+      "standing_l": 216.828,
+      "drained_l": 295.222
+    },
+    "wet_basin": {
+      "node": "WetBasin",
+      "texture": "res://slices/pool/pool_wetness_wet_basin.png",
+      "centre": [
+        0.0,
+        -1.79999995231628,
+        0.0
+      ],
+      "size": [
+        16.0,
+        6.0
+      ],
+      "cell": 0.02,
+      "shape_xz": [
+        800,
+        300
+      ],
+      "settlement_mm": 9.0,
+      "settlement_scale_m": 2.6,
+      "fall": [
+        0.00120000005699694,
+        0.0
+      ],
+      "rainfall": 0.8,
+      "seed": 7,
+      "floor_share": 0.9234,
+      "puddles": 37,
+      "wet_share": 0.6308,
+      "deepest_mm": 71.04,
+      "mean_soak": 0.0206,
+      "rained_l": 479.136,
+      "standing_l": 331.411,
+      "drained_l": 147.725
+    }
+  }
+}

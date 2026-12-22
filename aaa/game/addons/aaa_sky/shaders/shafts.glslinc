@@ -1,0 +1,32 @@
+// Shafts of light and dark bands under clouds; needs air.glslinc and air_map.glslinc.
+
+// How much more or less of the lamp's light reaches the air at `at` (x, height, z, km from the eye's place at sea level)
+// than the even share that air and sky are lit with (`under` in march_air). At a low sun clouds without end would let
+// almost nothing through, but they do have an end, and light comes round it: so the mean here is half way between that
+// even share and the map's own, though never above the even share. Round it goes `strength` times the contrast that
+// fits below full light, as long as no shade gets darker than black. Beyond the map: nothing. `shade` is the map's
+// centre and axis, `mean` its mean.
+float shaft_at(sampler2D map, vec2 mean, vec4 shade, float strength, vec3 at) {
+	// The map is of sea level: higher up, the same ray to the lamp meets it farther on the lamp's far side.
+	vec2 uv = air_uv(at.xz - p.sun.xz / max(p.sun.y, 0.02) * at.y - shade.xy, shade.zw);
+	float edge = 1.0 - smoothstep(0.35, 0.5, max(abs(uv.x - 0.5), abs(uv.y - 0.5)));
+	// Under both layers of cloud, between them, above them.
+	float low = clamp(1.0 - 4.0 * (at.y - p.clouds.x) / p.clouds.y, 0.0, 1.0);
+	float high = p.mid.y > 0.0 ? clamp(4.0 * (p.mid.x - at.y), 0.0, 1.0) : 0.0;
+	vec3 weight = vec3(low, (1.0 - low) * high, (1.0 - low) * (1.0 - high));
+	float lit = dot(weight, vec3(textureLod(map, uv, 0.0).rg, 1.0));
+	float usual = dot(weight, vec3(mean, 1.0));
+	float layer = clamp((at.y - p.clouds.x) / p.clouds.y, 0.0, 1.0);
+	float even = mix(p.sun.w, 1.0, layer * layer);
+	float middle = mix(even, min(even, usual), 0.5);
+	float contrast = strength * min(1.0, (1.0 - middle) / max(1.0 - usual, 1e-3));
+	contrast = min(contrast, middle / max(usual, 1e-3));
+	return smoothstep(-0.05, 0.0, at.y) * edge * smoothstep(0.0, 0.06, p.sun.y) *
+			(middle - even + contrast * (lit - usual));
+}
+
+// The light an evenly lit bit of air `here` km up scatters toward the eye, from the lamp alone.
+vec4 lamp_source(sampler2D transmittance, float height, float here, vec3 density, float nu, float t) {
+	vec4 source = p.rayleigh * density.x * rayleigh_phase(nu) + p.aerosol * density.y * aerosol_phase(nu);
+	return source * sun_through(transmittance, here, ((GROUND + height) * p.sun.y + t * nu) / (GROUND + here));
+}

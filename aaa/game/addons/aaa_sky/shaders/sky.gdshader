@@ -25,6 +25,19 @@ uniform float moon_radius = 0.0045; // radians
 uniform mat3 to_moon = mat3(1.0); // to the moon's own axes: z its near side, y its north
 uniform vec3 moon_disc = vec3(0.0); // brightness of its full, average ground
 uniform sampler2D moon_map : filter_linear_mipmap, repeat_enable; // its near side, 0.5 is average
+uniform vec3 shadow = vec3(0.0); // the Earth's, from the moon's centre, in radii of the moon
+uniform vec2 shadow_size = vec2(0.0); // how far from there the sun is hidden whole and in part, 0 without an eclipse
+uniform float shadow_gain = 1.0; // how much brighter the light inside it is drawn beside the sunlit side than it is
+uniform float shadow_exposure = 1.0; // the same for its sunlit side
+uniform vec3 moon_glare = vec3(0.0); // its light on the lens, 0 for none
+uniform float moon_glare_most = 0.4;
+uniform bool has_city = false; // on one side
+uniform sampler2D city_view : filter_linear, repeat_disable; // its glow
+uniform vec3 city = vec3(0.0, 0.0, -1.0); // toward it
+uniform int planet_count = 0;
+uniform vec3 planets[5]; // toward them
+uniform vec3 planet_light[5];
+uniform sampler2D flicker : filter_nearest, repeat_disable; // one texel: shares of a minute, how strong it is
 uniform sampler2D star_cells : filter_nearest, repeat_disable; // made by stars.gd
 uniform sampler2D star_list : filter_nearest, repeat_disable;
 uniform mat3 to_stars = mat3(1.0); // to the catalogue's axes
@@ -32,6 +45,8 @@ uniform float star_scale = 0.0;
 uniform sampler2D milky_way : repeat_enable, filter_linear;
 uniform vec3 milky_way_most = vec3(0.0);
 uniform vec3 airglow = vec3(0.0); // the night air's own light, straight up
+uniform vec4 flash = vec4(0.0, 1.0, 0.0, 1.0); // where lightning is, from the eye, and how far it spreads in the cloud, km
+uniform vec3 flash_light = vec3(0.0);
 
 const float GROUND = 6360.0;
 const float AIR = 100.0;
@@ -77,6 +92,22 @@ vec4 air_left(vec3 eye) {
 	return textureLod(transmittance, (unit * (size - 1.0) + 0.5) / size, 0.0);
 }
 
+// How the air makes a star flicker: three waves of 2 to 6 beats a second, its own for each star, that grow with the
+// air the look goes through. Low down the air spreads the colours, which then flicker one after the other.
+vec3 flickering(float star, float up, float strength) {
+	float air = 1.0 / (max(up, 0.0) + 0.025 * exp(-11.0 * max(up, 0.0)));
+	float deep = min(0.1 * strength * pow(air, 0.9), 0.65);
+	float minute = texelFetch(flicker, ivec2(0), 0).x;
+	vec3 beats = floor(120.0 + 240.0 * fract(star * vec3(0.7548777, 0.5698403, 0.3819660)));
+	vec3 begin = fract(star * vec3(0.6180340, 0.4142136, 0.7320508));
+	vec3 apart = vec3(-1.0, 0.0, 1.0) * min(air * 0.08, 1.2);
+	vec3 wave = vec3(0.0);
+	for (int i = 0; i < 3; i++) {
+		wave += sin(2.0 * PI * fract(beats[i] * minute + begin[i]) + apart);
+	}
+	return exp(deep * 0.8165 * wave - 0.5 * deep * deep); // the mean stays 1
+}
+
 // Each star is a small round spot about a pixel wide that carries its light whatever the pixel's size.
 vec3 stars(vec3 eye, float pixel) {
 	vec3 at = to_stars * eye;
@@ -88,13 +119,24 @@ vec3 stars(vec3 eye, float pixel) {
 	int width = textureSize(star_list, 0).x;
 	float sigma = clamp(pixel * 0.55, 0.00004, STAR_REACH / 2.5);
 	vec3 light = vec3(0.0);
+	float strength = texelFetch(flicker, ivec2(0), 0).y;
 	for (int i = 0; i < int(found.y); i++) {
 		int texel = first + i * 2;
-		vec3 away = texelFetch(star_list, ivec2(texel % width, texel / width), 0).xyz - at;
+		vec3 toward = texelFetch(star_list, ivec2(texel % width, texel / width), 0).xyz;
+		vec3 away = toward - at;
 		float off = dot(away, away) / (sigma * sigma);
 		if (off < 6.25) {
 			texel++;
-			light += texelFetch(star_list, ivec2(texel % width, texel / width), 0).rgb * exp(-0.5 * off);
+			vec3 star = texelFetch(star_list, ivec2(texel % width, texel / width), 0).rgb * exp(-0.5 * off);
+			light += strength > 0.0 ? star * flickering(floor(fract(dot(toward, vec3(127.1, 311.7, 74.7))) * 4096.0), eye.y, strength) : star;
+		}
+	}
+	for (int i = 0; i < planet_count; i++) {
+		vec3 away = planets[i] - eye;
+		float off = dot(away, away) / (sigma * sigma);
+		if (off < 6.25) {
+			// Their discs are wide enough to even most of it out.
+			light += planet_light[i] * exp(-0.5 * off) * (strength > 0.0 ? flickering(float(i), eye.y, strength * 0.12) : vec3(1.0));
 		}
 	}
 	return light * star_scale / (2.0 * sigma * sigma);
@@ -128,6 +170,15 @@ vec3 faint_stars(vec3 at, float pixel, float crowd) {
 			(lux * star_scale * exp(-0.5 * dot(away, away) / (sigma * sigma)) / (2.0 * sigma * sigma));
 }
 
+// What is left of the sun on the moon, `off` of its radii from the middle of the Earth's shadow (night_clock.gd has the
+// same on the CPU).
+vec3 earth_shadow(float off) {
+	const vec4 LIGHT = vec4(2.0e-4, 2.6e-4, 4.0e-4, 9.0e-4);
+	const vec4 FALL = vec4(7.0, 5.5, 4.2, 2.6);
+	vec3 copper = colour(LIGHT * exp(-FALL * max(1.0 - off / shadow_size.x, 0.0)) * solar) / max(colour(solar), vec3(1e-6));
+	return mix(max(copper, vec3(0.0)) * shadow_gain, vec3(1.0), min(smoothstep(shadow_size.x, shadow_size.y, off) * shadow_exposure, 1.0));
+}
+
 // The moon's disc: rgb its light, a how much of the pixel it covers.
 vec4 moon_at(vec3 eye, float pixel) {
 	vec3 across = (eye - moon * dot(eye, moon)) / moon_radius;
@@ -143,10 +194,46 @@ vec4 moon_at(vec3 eye, float pixel) {
 	float lit = max(dot(ground, sun), 0.0);
 	float shine = 2.0 * lit / max(lit + toward, 1e-4);
 	float earthshine = 0.00008 * (1.0 + dot(moon, sun)) * 0.5;
+	vec3 sunlight = shadow_size.x > 0.0 ? earth_shadow(distance(across, shadow)) : vec3(1.0);
 	vec2 place = vec2(0.5 + atan(own.x, own.z) / (2.0 * PI), 0.5 - asin(clamp(own.y, -1.0, 1.0)) / PI);
 	float size = float(textureSize(moon_map, 0).x) / (2.0 * PI);
 	float rock = textureLod(moon_map, place, max(log2(size * edge), 0.0)).r * 2.0;
-	return vec4(moon_disc * rock * (shine + earthshine), clamp((1.0 - off) / edge + 0.5, 0.0, 1.0));
+	return vec4(moon_disc * rock * (shine * sunlight + earthshine), clamp((1.0 - off) / edge + 0.5, 0.0, 1.0));
+}
+
+// What lens and eye smear round a bright moon: 2 / degrees^2 of its light per steradian in photographs, a fifth of what
+// the eye itself does. It ends in a soft top, so the disc still stands out. A lens long enough to show the moon's face
+// (`tall`: the picture's height in radians) is exposed for that face, which leaves its glare too dark to see.
+vec3 glare_at(vec3 eye, float tall) {
+	float off = degrees(distance(eye, moon));
+	if (off > 12.0) {
+		return vec3(0.0);
+	}
+	vec3 light = moon_glare * (2.0 * PI * exp(-off * off / 25.0) / max(off * off, 0.05));
+	return light * smoothstep(0.12, 0.6, tall) / (1.0 + max(light.r, max(light.g, light.b)) / moon_glare_most);
+}
+
+// Lightning in the clouds: a soft patch of light, uneven, and a little of it in the air below.
+vec3 lightning(vec3 eye, vec4 cloud) {
+	vec3 at = eye * (flash.y / max(eye.y, 0.02));
+	float off = distance(at, flash.xyz) / flash.w;
+	float glow = 0.93 / pow(1.0 + off * off, 1.5) + 0.07 / (1.0 + off * off * 0.04);
+	// The light comes through billows, darker the more of them are in between.
+	vec2 place = at.xz * 1.7 + flash.xz * 5.0;
+	float billows = 0.0;
+	float size = 1.0;
+	for (int i = 0; i < 5; i++) {
+		vec2 cell = floor(place);
+		vec2 in_cell = smoothstep(vec2(0.0), vec2(1.0), place - cell);
+		vec4 corners = fract((cell.xxxx + vec4(0.0, 1.0, 0.0, 1.0)) * 0.1031 + (cell.yyyy + vec4(0.0, 0.0, 1.0, 1.0)) * 0.3719);
+		corners = fract((corners + 0.37) * (corners + 7.13) * (corners + 31.7) * 17.3);
+		billows += size * abs(mix(mix(corners.x, corners.y, in_cell.x), mix(corners.z, corners.w, in_cell.x), in_cell.y) * 2.0 - 1.0);
+		place = mat2(vec2(1.6, 1.2), vec2(-1.2, 1.6)) * place;
+		size *= 0.55;
+	}
+	float uneven = 2.2 * exp(-billows * (0.9 + 0.35 * min(off, 3.0)));
+	float air = 0.08 * exp(-5.0 * distance(eye, normalize(flash.xyz * vec3(1.0, 0.5, 1.0))));
+	return flash_light * (glow * uneven * (1.0 - cloud.a) + air);
 }
 
 void sky() {
@@ -155,6 +242,9 @@ void sky() {
 	float above = EYEDIR.y - horizon;
 	if (has_night) {
 		light += max(colour(clear_sky(moon_view, moon, EYEDIR)), vec3(0.0));
+		if (has_city) {
+			light += max(colour(clear_sky(city_view, city, EYEDIR)), vec3(0.0));
+		}
 	}
 	if (has_night && above > 0.0) {
 		vec3 kept = clamp(colour(air_left(EYEDIR) * solar) / max(colour(solar), vec3(1e-6)), vec3(0.0), vec3(1.0));
@@ -184,6 +274,13 @@ void sky() {
 		vec4 cloud = clouds(EYEDIR);
 		// The dome's rim is the horizon itself, where only haze is left.
 		light = mix(light, light * cloud.a + cloud.rgb, smoothstep(0.0, 0.01, EYEDIR.y));
+		if (flash_light.g > 0.0) {
+			light += lightning(EYEDIR, cloud);
+		}
+	}
+	if (!AT_CUBEMAP_PASS && has_night && moon_glare.g > 0.0 && above > 0.0) {
+		float covered = has_clouds ? clouds(moon).a : 1.0;
+		light += glare_at(EYEDIR, length(dFdy(EYEDIR)) / max(abs(dFdy(SCREEN_UV.y)), 1e-6)) * covered;
 	}
 	COLOR = light;
 }
