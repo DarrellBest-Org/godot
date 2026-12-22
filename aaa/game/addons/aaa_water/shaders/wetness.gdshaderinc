@@ -21,8 +21,8 @@ uniform float wetness_strength = 0.0;
 uniform vec3 wet_silt_color : source_color = vec3(0.23, 0.19, 0.135);
 uniform float wet_silt : hint_range(0.0, 1.5) = 1.0;
 // Dirt the water carried in and dropped: dark crusts with ragged edges, thick enough to stand out of thin puddles.
-uniform vec3 wet_mud_color : source_color = vec3(0.19, 0.155, 0.115);
-uniform float wet_mud : hint_range(0.0, 1.0) = 0.5;
+uniform vec3 wet_mud_color : source_color = vec3(0.24, 0.195, 0.145);
+uniform float wet_mud : hint_range(0.0, 1.0) = 0.36;
 uniform vec3 wet_dust_color : source_color = vec3(0.47, 0.43, 0.35);
 uniform float wet_dust_film : hint_range(0.0, 1.0) = 0.45;
 // Absorption of the dirty water, per meter and channel: tannin and silt take blue first.

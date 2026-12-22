@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,8 +15,11 @@ from aaa_platform.service import Platform
 @pytest.fixture(scope="module")
 def report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     out = tmp_path_factory.mktemp("wetness")
-    lines = Platform(Settings.load()).build("res://addons/aaa_water/wetness_check.gd", [str(out)], rendered=True)["lines"]
-    found: dict[str, Any] = json.loads(next(x for x in lines if x.startswith("BUILD WETNESS "))[len("BUILD WETNESS ") :])
+    lines = Platform(Settings.load()).build("res://addons/aaa_water/wetness_check.gd", [str(out)], rendered=True)[
+        "lines"
+    ]
+    line = next(x for x in lines if x.startswith("BUILD WETNESS "))
+    found: dict[str, Any] = json.loads(line.removeprefix("BUILD WETNESS "))
     return found
 
 

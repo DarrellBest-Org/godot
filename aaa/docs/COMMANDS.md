@@ -398,6 +398,14 @@ The node sets `wetness_map`, `wetness_origin` (min corner x, floor y, min corner
 `wetness_strength` (0 with no map) on its `materials`; a material belongs to one map, a second claimant reports an
 error. `clearance_at(world)` reads the map on the CPU (meters; `OUTSIDE`, -1000, beyond the area) to place floating
 debris. Re-run `aaa wetness` after moving geometry or changing the node's bake settings.
+
+
+To draw it, a shader includes `res://addons/aaa_water/shaders/wetness.gdshaderinc` and makes three calls after its dry
+surface is done: `wet_at(world_pos, normal, relief)`, `wet_apply(...)` and `wet_shade(...)` (`surface_tile.gdshader` is
+the example). `relief` is the surface's height off its face in meters, so water fills joints, chips and holes first.
+Dials per material: `wet_mud`, `wet_silt`, `wet_dust_film`, `wet_absorption`, `wet_drips`. An `AaaPlanarReflection` that
+names the material gives sharp reflections. `AaaFloatingDebris` puts dead leaves on the water of a map.
+
 ## Worn tile
 
 `aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material

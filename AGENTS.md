@@ -257,7 +257,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R15 | [Light cookies and IES profiles](aaa/docs/features/R15-light-cookies-and-ies-profiles.md) (new) | 20 | Add-on |
 | R16 | [Many lights](aaa/docs/features/R16-many-lights.md) (new) | 25 | Engine C++ |
 | R17 | [Transparency, glass and refraction](aaa/docs/features/R17-transparency-glass-and-refraction.md) (new) | 30 | Engine C++ |
-| R18 | [Weather and wet surfaces](aaa/docs/features/R18-weather-and-wet-surfaces.md) (new) | 8 | Add-on |
+| R18 | [Weather and wet surfaces](aaa/docs/features/R18-weather-and-wet-surfaces.md) (new) | 20 | Add-on |
 | R19 | [Real-time path tracing](aaa/docs/features/R19-real-time-path-tracing.md) (new) | 0 | Engine C++ |
 | R20 | [Neural rendering](aaa/docs/features/R20-neural-rendering.md) (new) | 0 | Engine C++ plus vendor SDKs |
 | R21 | [Tessellation and displacement](aaa/docs/features/R21-tessellation-and-displacement.md) (new) | 0 | Engine C++ |

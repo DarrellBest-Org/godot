@@ -1,8 +1,12 @@
 # R18 Weather and wet surfaces (added 2026-12-21)
 
-**Rating: 8 / 100.** Goal: 100. Rain, puddles, wetness, dust and wind as one system.
+**Rating: 20 / 100.** Goal: 100. Rain, puddles, wetness, dust and wind as one system.
 
-**Rating basis:** No stock system. CONA's wet streets and rain are game code. Nothing in the fork.
+**Rating basis:** Sub-feature 2 is built for floors: `aaa wetness` solves where rain water stands (depth, soak and silt
+from the scene's own floor, walls and roof openings) and `wetness.gdshaderinc` draws it on any material with a relief
+and a porosity: soaked joints first, damp skin, tide rings, mud, dust film, drip rings, mirror reflections by Fresnel
+(measured within 2 % of the formula). Tile uses it; walls, other materials, a weather state, rain particles, wind,
+snow and sound hooks do not exist yet.
 
 ## What 100 looks like
 
@@ -33,7 +37,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing in the fork.
+- **Ours:** Solved standing water and damp on tiled floors (`addons/aaa_water`, `aaa wetness`), floating leaves.
 - **Gap to 100:** The whole system, game-agnostic.
 
 ## How it gets built
@@ -43,5 +47,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Port CONA's wetness to a platform add-on
-2. Wind field
+1. Wetness on the scan and masonry materials (they still use the noise puddles in `surface_common.gdshaderinc`) and on walls
+2. A weather state that raises and dries `AaaWetnessMap.strength` over time, with rain particles
+3. Wind field
