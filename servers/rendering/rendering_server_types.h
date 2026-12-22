@@ -58,13 +58,15 @@ typedef void (*TextureDetectRoughnessCallback)(void *, const String &, RSE::Text
 // Where the renderer can read the mips of a streamed texture. The callback runs on worker threads and must
 // not depend on the resource that registered it, which may be gone by then.
 struct TextureStreamingSource {
-	typedef Ref<Image> (*LoadCallback)(const String &p_path, int p_skip_mips);
+	typedef Vector<Ref<Image>> (*LoadCallback)(const String &p_path, int p_first_layer, int p_layer_count, int p_skip_mips);
 
-	LoadCallback load = nullptr; // Returns the image without its first p_skip_mips mips.
+	LoadCallback load = nullptr; // Returns one image per layer without its first p_skip_mips mips, or nothing on failure.
 	String path;
 	int width = 0; // Of the first mip in the file.
 	int height = 0;
 	int mipmaps = 0; // Number of levels, including the first.
+	int layers = 1; // More than one for texture arrays, whose layers always have the same mips in video memory.
+	bool layered = false; // Whether it is a texture array, even if it only has one layer.
 };
 
 struct TextureInfo {

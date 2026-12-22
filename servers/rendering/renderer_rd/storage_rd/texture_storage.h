@@ -219,6 +219,7 @@ private:
 	TextureStreaming *texture_streaming = nullptr;
 
 	void _texture_streaming_apply_pins(const Texture *p_texture) const;
+	void _texture_set_mips(RID p_texture, Texture *p_data, RID p_rd_texture, RID p_rd_texture_srgb, int p_width, int p_height, int p_mipmaps);
 
 	struct TextureToRDFormat {
 		RD::DataFormat format;
@@ -651,6 +652,8 @@ public:
 	}
 	// Moves the data of p_mips, a version of the same texture with more or fewer mips, into p_texture and frees p_mips.
 	void texture_streaming_swap_mips(RID p_texture, RID p_mips);
+	// Frees the first p_count mips by copying the others to a smaller texture on the GPU.
+	bool texture_streaming_drop_mips(RID p_texture, int p_count);
 
 	virtual void texture_set_path(RID p_texture, const String &p_path) override;
 	virtual String texture_get_path(RID p_texture) const override;

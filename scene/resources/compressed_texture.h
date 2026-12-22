@@ -79,8 +79,6 @@ private:
 	Error _load_data(const String &p_path, int &r_width, int &r_height, Ref<Image> &image, bool &r_request_3d, bool &r_request_normal, bool &r_request_roughness, int &mipmap_limit, int p_tail_size, RenderingServerTypes::TextureStreamingSource &r_streaming);
 	virtual void reload_from_file() override;
 
-	static ImageHeader _read_image_header(const Ref<FileAccess> &p_file);
-
 	static void _requested_3d(void *p_ud);
 	static void _requested_roughness(void *p_ud, const String &p_normal_path, RSE::TextureDetectRoughnessChannel p_roughness_channel);
 	static void _requested_normal(void *p_ud);
@@ -92,7 +90,10 @@ public:
 	// Reads the image at the file's position, without its first p_skip_mips mips.
 	static Ref<Image> load_image_from_file(Ref<FileAccess> p_file, int p_skip_mips = 0);
 	// Same, for a texture file. Doesn't depend on the resource, so the renderer can call it from any thread.
-	static Ref<Image> load_mips_from_path(const String &p_path, int p_skip_mips);
+	static Vector<Ref<Image>> load_mips_from_path(const String &p_path, int p_first_layer, int p_layer_count, int p_skip_mips);
+	// Moves the file's position past the header of the image there, or past the whole image.
+	static ImageHeader read_image_header(const Ref<FileAccess> &p_file);
+	static Error skip_image(const Ref<FileAccess> &p_file);
 	// Largest number of mips that texture streaming can leave out at load time, 0 if the image can't be streamed.
 	static int get_streaming_tail_mip(const ImageHeader &p_header, int p_tail_size);
 
@@ -146,7 +147,8 @@ public:
 	};
 
 private:
-	Error _load_data(const String &p_path, Vector<Ref<Image>> &images, int &mipmap_limit);
+	static Error _read_header(const Ref<FileAccess> &p_file, uint32_t &r_layer_count, uint32_t &r_layered_type, int &r_mipmap_limit);
+	Error _load_data(const String &p_path, Vector<Ref<Image>> &images, int &mipmap_limit, int p_tail_size, RenderingServerTypes::TextureStreamingSource &r_streaming);
 	String path_to_file;
 	mutable RID texture;
 	Image::Format format = Image::FORMAT_L8;
@@ -176,6 +178,9 @@ public:
 	virtual void set_path(const String &p_path, bool p_take_over) override;
 
 	virtual Ref<Image> get_layer_data(int p_layer) const override;
+
+	// Reads layers of a texture file, without their first p_skip_mips mips. The renderer can call it from any thread.
+	static Vector<Ref<Image>> load_mips_from_path(const String &p_path, int p_first_layer, int p_layer_count, int p_skip_mips);
 
 	CompressedTextureLayered(LayeredType p_layered_type);
 	~CompressedTextureLayered();

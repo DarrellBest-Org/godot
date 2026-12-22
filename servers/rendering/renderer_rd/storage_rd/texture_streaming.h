@@ -44,7 +44,7 @@ namespace RendererRD {
 // A streamed texture starts with its smallest mips (the tail). While render lists are built, the renderer
 // reports how large each material's textures appear on screen (request()). Once per frame begin_frame()
 // turns that into a target mip per texture, reads the missing data on worker threads and swaps in what has
-// arrived. The TextureStorage RID never changes, only the RenderingDevice texture behind it.
+// arrived. Mips that are no longer needed are dropped on the GPU, without reading the file. The TextureStorage RID never changes, only the RenderingDevice texture behind it.
 //
 // The size on screen is an estimate: it can't tell what a custom shader does with the coordinates, or that
 // a surface is hidden behind another. Renderers that support it also draw the scene into a small image where each
@@ -131,6 +131,7 @@ private:
 	const Entry *_get(Handle p_handle) const { return const_cast<TextureStreaming *>(this)->_get(p_handle); }
 	static void _load_job(void *p_job);
 	void _apply_finished_jobs();
+	bool _evict(Entry &p_entry);
 	bool _is_visible(const Entry &p_entry) const;
 	static void _feedback_arrived(const Vector<uint8_t> &p_data, uint64_t p_id);
 	void _update_wanted();
@@ -180,7 +181,8 @@ public:
 
 	void begin_feedback();
 	uint64_t get_feedback_pass() const { return feedback_pass.id; }
-	// Returns the number of the material in this pass. p_handles has one entry for each slot.
+	// Returns the number of the material in this pass, whose pixels are ignored if there are too many of them.
+	// p_handles has one entry for each slot.
 	uint32_t add_feedback_material(const Handle *p_handles);
 	// What the draw calls pass to streaming_feedback_inc.glsl, together with the number of the material.
 	uint32_t get_feedback_params(int p_anisotropy_level, bool p_transparent) const;
@@ -189,7 +191,7 @@ public:
 
 	// Always keep the full resolution, for uses that can't report what they need (UI, decals, sky, code that reads it back).
 	void set_pinned(Handle p_handle, bool p_pinned);
-	Ref<Image> load_full_image(Handle p_handle) const;
+	Ref<Image> load_full_image(Handle p_handle, int p_layer) const;
 
 	// Size in meters assumed for one unit of UV when neither the mesh nor the material tells.
 	float get_unknown_uv_size() const { return unknown_uv_size; }

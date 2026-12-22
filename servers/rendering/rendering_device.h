@@ -477,6 +477,8 @@ public:
 	uint64_t texture_get_native_handle(RID p_texture);
 #endif
 
+	// Fills all layers and mips of a texture with those of a larger one that has the same format and p_first_mipmap more mips.
+	Error texture_copy_mipmaps(RID p_from_texture, RID p_to_texture, uint32_t p_first_mipmap);
 	Error texture_copy(RID p_from_texture, RID p_to_texture, const Vector3 &p_from, const Vector3 &p_to, const Vector3 &p_size, uint32_t p_src_mipmap, uint32_t p_dst_mipmap, uint32_t p_src_layer, uint32_t p_dst_layer);
 	Error texture_clear(RID p_texture, const Color &p_color, uint32_t p_base_mipmap, uint32_t p_mipmaps, uint32_t p_base_layer, uint32_t p_layers);
 	Error texture_resolve_multisample(RID p_from_texture, RID p_to_texture);

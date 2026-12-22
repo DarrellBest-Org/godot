@@ -3899,6 +3899,10 @@ void RenderingDeviceDriverD3D12::command_copy_texture(CommandBufferID p_cmd_buff
 		_resource_transitions_flush(cmd_buf_info);
 	}
 
+	uint32_t block_w = 1;
+	uint32_t block_h = 1;
+	get_compressed_image_format_block_dimensions(src_tex_info->format, block_w, block_h);
+
 	CD3DX12_BOX src_box;
 	for (uint32_t i = 0; i < p_regions.size(); i++) {
 		uint32_t layer_count = MIN(p_regions[i].src_subresources.layer_count, p_regions[i].dst_subresources.layer_count);
@@ -3910,8 +3914,9 @@ void RenderingDeviceDriverD3D12::command_copy_texture(CommandBufferID p_cmd_buff
 			src_box.left = p_regions[i].src_offset.x;
 			src_box.top = p_regions[i].src_offset.y;
 			src_box.front = p_regions[i].src_offset.z;
-			src_box.right = p_regions[i].src_offset.x + p_regions[i].size.x;
-			src_box.bottom = p_regions[i].src_offset.y + p_regions[i].size.y;
+			// Unlike the other APIs, D3D12 expects whole blocks also at the edge of mips that end within one.
+			src_box.right = STEPIFY(p_regions[i].src_offset.x + p_regions[i].size.x, block_w);
+			src_box.bottom = STEPIFY(p_regions[i].src_offset.y + p_regions[i].size.y, block_h);
 			src_box.back = p_regions[i].src_offset.z + p_regions[i].size.z;
 			cmd_buf_info->cmd_list->CopyTextureRegion(&dst_location, p_regions[i].dst_offset.x, p_regions[i].dst_offset.y, p_regions[i].dst_offset.z, &src_location, &src_box);
 		}

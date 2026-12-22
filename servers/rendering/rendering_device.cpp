@@ -3039,6 +3039,55 @@ Error RenderingDevice::texture_copy(RID p_from_texture, RID p_to_texture, const 
 	return OK;
 }
 
+Error RenderingDevice::texture_copy_mipmaps(RID p_from_texture, RID p_to_texture, uint32_t p_first_mipmap) {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	Texture *src_tex = texture_owner.get_or_null(p_from_texture);
+	ERR_FAIL_NULL_V(src_tex, ERR_INVALID_PARAMETER);
+	Texture *dst_tex = texture_owner.get_or_null(p_to_texture);
+	ERR_FAIL_NULL_V(dst_tex, ERR_INVALID_PARAMETER);
+
+	ERR_FAIL_COND_V_MSG(src_tex->bound || dst_tex->bound, ERR_INVALID_PARAMETER, "Textures can't be copied while a draw list that uses them as part of a framebuffer is being created.");
+	ERR_FAIL_COND_V_MSG(!(src_tex->usage_flags & TEXTURE_USAGE_CAN_COPY_FROM_BIT), ERR_INVALID_PARAMETER, "Source texture requires the `RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT` to be set to be retrieved.");
+	ERR_FAIL_COND_V_MSG(!(dst_tex->usage_flags & TEXTURE_USAGE_CAN_COPY_TO_BIT), ERR_INVALID_PARAMETER, "Destination texture requires the `RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT` to be set to be retrieved.");
+
+	ERR_FAIL_COND_V(src_tex->format != dst_tex->format || src_tex->samples != dst_tex->samples || src_tex->read_aspect_flags != dst_tex->read_aspect_flags, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V(src_tex->type == TEXTURE_TYPE_3D || src_tex->type != dst_tex->type || src_tex->layers != dst_tex->layers, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V(src_tex->mipmaps != dst_tex->mipmaps + p_first_mipmap, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V(MAX(src_tex->width >> p_first_mipmap, 1u) != dst_tex->width || MAX(src_tex->height >> p_first_mipmap, 1u) != dst_tex->height, ERR_INVALID_PARAMETER);
+
+	_texture_check_pending_clear(p_from_texture, src_tex);
+	_texture_check_pending_clear(p_to_texture, dst_tex);
+
+	_check_transfer_worker_texture(src_tex);
+	_check_transfer_worker_texture(dst_tex);
+
+	LocalVector<RDD::TextureCopyRegion> regions;
+	regions.resize(dst_tex->mipmaps);
+	for (uint32_t i = 0; i < dst_tex->mipmaps; i++) {
+		RDD::TextureCopyRegion &region = regions[i];
+		region.src_subresources.aspect = src_tex->read_aspect_flags;
+		region.src_subresources.mipmap = p_first_mipmap + i;
+		region.src_subresources.base_layer = 0;
+		region.src_subresources.layer_count = src_tex->layers;
+		region.dst_subresources = region.src_subresources;
+		region.dst_subresources.mipmap = i;
+		region.size = Vector3i(MAX(dst_tex->width >> i, 1u), MAX(dst_tex->height >> i, 1u), 1);
+	}
+
+	_texture_update_shared_fallback(p_to_texture, dst_tex, true);
+
+	bool src_made_mutable = _texture_make_mutable(src_tex, p_from_texture);
+	bool dst_made_mutable = _texture_make_mutable(dst_tex, p_to_texture);
+	if (src_made_mutable || dst_made_mutable) {
+		draw_graph.add_synchronization();
+	}
+
+	draw_graph.add_texture_copy(src_tex->driver_id, src_tex->draw_tracker, dst_tex->driver_id, dst_tex->draw_tracker, regions);
+
+	return OK;
+}
+
 Error RenderingDevice::texture_resolve_multisample(RID p_from_texture, RID p_to_texture) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 

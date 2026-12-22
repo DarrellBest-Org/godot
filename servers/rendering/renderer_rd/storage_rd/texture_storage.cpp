@@ -1900,7 +1900,7 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 
 	if (tex->streaming != TextureStreaming::INVALID_HANDLE) {
 		// Only some of the mips are in video memory.
-		return texture_streaming->load_full_image(tex->streaming);
+		return texture_streaming->load_full_image(tex->streaming, 0);
 	}
 
 #ifdef TOOLS_ENABLED
@@ -1959,6 +1959,11 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 Ref<Image> TextureStorage::texture_2d_layer_get(RID p_texture, int p_layer) const {
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(tex, Ref<Image>());
+
+	if (tex->streaming != TextureStreaming::INVALID_HANDLE) {
+		// Only some of the mips are in video memory.
+		return texture_streaming->load_full_image(tex->streaming, p_layer);
+	}
 
 	Vector<uint8_t> data = RD::get_singleton()->texture_get_data(tex->rd_texture, p_layer);
 	ERR_FAIL_COND_V(data.is_empty(), Ref<Image>());
@@ -2110,7 +2115,14 @@ void TextureStorage::_texture_streaming_apply_pins(const Texture *p_texture) con
 void TextureStorage::texture_set_streaming_source(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source) {
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL(tex);
-	ERR_FAIL_COND(tex->type != TextureStorage::TYPE_2D || tex->is_proxy || tex->is_render_target);
+	ERR_FAIL_COND(tex->is_proxy || tex->is_render_target || tex->layers != p_source.layers);
+	if (p_source.layered) {
+		ERR_FAIL_COND(tex->type != TextureStorage::TYPE_LAYERED || tex->layered_type != RSE::TEXTURE_LAYERED_2D_ARRAY);
+		tex->width_2d = p_source.width;
+		tex->height_2d = p_source.height;
+	} else {
+		ERR_FAIL_COND(tex->type != TextureStorage::TYPE_2D);
+	}
 
 	texture_streaming->unregister_texture(tex->streaming);
 	tex->streaming = texture_streaming->register_texture(p_texture, p_source, tex->validated_format, p_source.mipmaps - tex->mipmaps);
@@ -2137,30 +2149,74 @@ void TextureStorage::texture_streaming_swap_mips(RID p_texture, RID p_mips) {
 	Texture *mips = texture_owner.get_or_null(p_mips);
 	ERR_FAIL_NULL(mips);
 
-	// Freeing the old texture invalidates the uniform sets that use it, which makes materials pick up the new one.
-	if (tex->rd_texture_srgb.is_valid()) {
-		RD::get_singleton()->free_rid(tex->rd_texture_srgb);
-	}
-	RD::get_singleton()->free_rid(tex->rd_texture);
-
-	tex->rd_texture = mips->rd_texture;
-	tex->rd_texture_srgb = mips->rd_texture_srgb;
-	tex->width = mips->width;
-	tex->height = mips->height;
-	tex->mipmaps = mips->mipmaps;
-	tex->cached_rd_slices.clear();
-	if (tex->canvas_texture) {
-		tex->canvas_texture->clear_cache();
-	}
+	_texture_set_mips(p_texture, tex, mips->rd_texture, mips->rd_texture_srgb, mips->width, mips->height, mips->mipmaps);
 	texture_owner.free(p_mips);
+}
 
-	const Vector<RID> proxies = tex->proxies;
+void TextureStorage::_texture_set_mips(RID p_texture, Texture *p_data, RID p_rd_texture, RID p_rd_texture_srgb, int p_width, int p_height, int p_mipmaps) {
+	// Freeing the old texture invalidates the uniform sets that use it, which makes materials pick up the new one.
+	if (p_data->rd_texture_srgb.is_valid()) {
+		RD::get_singleton()->free_rid(p_data->rd_texture_srgb);
+	}
+	RD::get_singleton()->free_rid(p_data->rd_texture);
+
+	p_data->rd_texture = p_rd_texture;
+	p_data->rd_texture_srgb = p_rd_texture_srgb;
+	p_data->width = p_width;
+	p_data->height = p_height;
+	p_data->mipmaps = p_mipmaps;
+	p_data->cached_rd_slices.clear();
+	if (p_data->canvas_texture) {
+		p_data->canvas_texture->clear_cache();
+	}
+
+	const Vector<RID> proxies = p_data->proxies;
 	for (const RID &proxy : proxies) {
 		texture_proxy_update(proxy, p_texture);
 	}
 
 	decal_atlas_mark_dirty_on_texture(p_texture);
 	area_light_atlas_mark_dirty_on_texture(p_texture);
+}
+
+bool TextureStorage::texture_streaming_drop_mips(RID p_texture, int p_count) {
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL_V(tex, false);
+	ERR_FAIL_COND_V(p_count <= 0 || p_count >= tex->mipmaps, false);
+
+	RD *rd = RD::get_singleton();
+	RD::TextureFormat format = rd->texture_get_format(tex->rd_texture);
+	format.width = MAX(tex->width >> p_count, 1);
+	format.height = MAX(tex->height >> p_count, 1);
+	format.mipmaps = tex->mipmaps - p_count;
+	format.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+	format.shareable_formats.clear();
+	if (tex->rd_format_srgb != RD::DATA_FORMAT_MAX) {
+		format.shareable_formats.push_back(tex->rd_format);
+		format.shareable_formats.push_back(tex->rd_format_srgb);
+	}
+
+	RD::TextureView view = tex->rd_view;
+	view.format_override = RD::DATA_FORMAT_MAX;
+	RID rd_texture = rd->texture_create(format, view);
+	ERR_FAIL_COND_V(rd_texture.is_null(), false);
+
+	RID rd_texture_srgb;
+	if (tex->rd_texture_srgb.is_valid()) {
+		view.format_override = tex->rd_format_srgb;
+		rd_texture_srgb = rd->texture_create_shared(view, rd_texture);
+	}
+
+	if (tex->rd_texture_srgb.is_valid() != rd_texture_srgb.is_valid() || rd->texture_copy_mipmaps(tex->rd_texture, rd_texture, p_count) != OK) {
+		if (rd_texture_srgb.is_valid()) {
+			rd->free_rid(rd_texture_srgb);
+		}
+		rd->free_rid(rd_texture);
+		ERR_FAIL_V(false);
+	}
+
+	_texture_set_mips(p_texture, tex, rd_texture, rd_texture_srgb, format.width, format.height, format.mipmaps);
+	return true;
 }
 
 void TextureStorage::texture_set_path(RID p_texture, const String &p_path) {
