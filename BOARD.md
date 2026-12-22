@@ -50,7 +50,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R9, R18 | Sky, step 4: altocumulus, storm towers and rain shafts; falling rain and lightning (`AaaRain`, `AaaLightning`); planets, twinkling, lunar eclipses, one-sided city glow; cloud shadows in the haze; `aaa sky-day` | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 14:00 | `addons/aaa_sky` and its tests only |
 | G8 | Debris colours: soil set darker than charcoal, and wetting twice as strong as real water, left the heaps black | Claude (Angel's thread) | in progress | `claude/debris-albedo` | | 2026-12-22 14:55 | shaders only, no scene change |
 | G8 | Paper, card, bags and cable placed in the pool | Claude (Angel's thread) | in progress | `claude/pool-litter` | | 2026-12-22 14:55 | waits for #113 (both change pool.tscn) |
-| G17 | Footsteps keep walking over a step down (test failing on master since #155) | Claude (Angel's thread) | in review | `claude/footstep-hops` | #173 | 2026-12-22 14:55 | |
 | R10 | Cracks and damp (`wall_marks`) on the hall's and the entrance corridor's plaster | Claude (Angel's thread) | in progress | `feature/project-thread-nx94c4` | | 2026-12-22 13:55 | follows #111 |
 
 ## Free to claim (highest impact first)
