@@ -15,7 +15,7 @@ import pytest
 
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.godot import LiveRun, RunManager
+from aaa_platform.godot import LiveRun, RunManager, request_timeout
 
 Answer = Callable[[dict[str, Any]], dict[str, Any] | None]
 
@@ -91,3 +91,8 @@ def test_an_unknown_run_lists_the_live_ones(settings: Settings) -> None:
     with pytest.raises(AaaError) as error:
         RunManager(settings).request("nope", {"op": "state"})
     assert error.value.code == "no_run"
+
+
+def test_a_lighting_switch_may_take_longer_than_a_plain_request() -> None:
+    """It draws ten frames and every reflection probe again: the pool took over 120 s on a software renderer."""
+    assert request_timeout({"op": "lighting", "mode": "sky_only"}) >= 600 > request_timeout({"op": "state"})
