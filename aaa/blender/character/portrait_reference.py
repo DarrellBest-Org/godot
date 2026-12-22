@@ -3,8 +3,8 @@
     python portrait_reference.py <aaa/game> <out.png> [--view view_1_portrait] [--size 1000] [--samples 64] [--linear]
 
 It is the yardstick for the aaa_character shaders. Skin is a random walk, hair a Principled Hair curve per strand, the
-cornea refracts to a real iris disc. Only the inputs are shared with Godot. The lamps match: a Godot spot of energy E with
-attenuation 2 is a Blender spot of E x 4 pi^2 watts. Keep VIEWS and LAMPS equal to build_portrait.gd's.
+cornea refracts to a real iris disc. Only the inputs are shared with Godot. The lamps match: a Godot spot of energy E
+with attenuation 2 is a Blender spot of E x 4 pi^2 watts. Keep VIEWS and LAMPS equal to build_portrait.gd's.
 """
 
 from __future__ import annotations

@@ -8,7 +8,6 @@ extends Node3D
 ## the skin. Exported games must include *.hair and *.json files (export preset, "Filters to export non-resource files").
 
 const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
-const TEXTURES := "res://addons/aaa_character/textures/%s"
 ## Root thickness of each groom's strands, in metres.
 const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
 
@@ -86,16 +85,16 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> Materia
 				"iris_radius": eye["iris"],
 				"lid_shade": Vector3(0.75, eye["lids"][0], eye["lids"][1]),
 				"iris_tint": iris_tint,
-				"iris_texture": load(TEXTURES % "iris.png"),
-				"sclera_texture": load(TEXTURES % "sclera.jpg"),
+				"iris_texture": load("res://addons/aaa_character/textures/iris.png"),
+				"sclera_texture": load("res://addons/aaa_character/textures/sclera.jpg"),
 			})
 		"tears":
 			return _shader("tears", {})
 		"cloth":
 			return _shader("cloth", {
 				"albedo_tint": cloth_tint,
-				"weave_normal": load(TEXTURES % "knit_normal.png"),
-				"weave_height": load(TEXTURES % "knit_height.png"),
+				"weave_normal": load("res://addons/aaa_character/textures/knit_normal.png"),
+				"weave_height": load("res://addons/aaa_character/textures/knit_height.png"),
 			})
 	var inside := StandardMaterial3D.new()  # teeth and gums
 	inside.albedo_color = Color(0.8, 0.75, 0.65) if slot == "teeth" else Color(0.35, 0.1, 0.08)
