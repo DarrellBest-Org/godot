@@ -31,6 +31,8 @@ float cloud_at(vec2 ground, float height, bool fine) {
 	if (rise >= 1.25) {
 		return 0.0;
 	}
+	// A closed deck has thick, dark parts and thin, bright ones.
+	float heavy = mix(1.0, 0.25 + 1.5 * remap01(gather * 0.55 + hill * 0.45, 0.25, 0.75), pow(p.clouds.z, 6.0));
 	// Inside a dome on a flat base, pushed in and out by billows. The push is worth more on a small dome, so
 	// what is too small to be a cloud is gone.
 	vec3 at = vec3(place.x, height * 1.1, place.y) / p.cloud_look.y;
@@ -39,7 +41,7 @@ float cloud_at(vec2 ground, float height, bool fine) {
 	float body = 1.0 - rise * rise - (0.74 - billow) * 2.2 / (0.35 + tall) - 0.12 / tall;
 	float base = remap01(rise, 0.0, 0.1);
 	if (body <= 0.0 || !fine) {
-		return remap01(body, 0.0, 0.9) * base;
+		return remap01(body, 0.0, 0.9) * base * heavy;
 	}
 	// The edge frays into the air it mixes with: wisps below, cauliflower above, over about 100 m.
 	vec3 grain = vec3(place.x, height, place.y) / p.cloud_look.z;
@@ -48,5 +50,5 @@ float cloud_at(vec2 ground, float height, bool fine) {
 	float detail = coarse * 0.6 + small * 0.4;
 	float cut = remap01(mix(detail, 1.0 - detail, remap01(rise, 0.1, 0.4)), 0.2, 0.8);
 	body = remap01(body - cut * p.cloud_look.w * 1.2, 0.0, 1.0);
-	return body * (0.25 + 0.75 * body) * base;
+	return body * (0.25 + 0.75 * body) * base * heavy;
 }
