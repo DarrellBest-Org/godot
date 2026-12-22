@@ -99,6 +99,7 @@ public:
 	static Error skip_image(const Ref<FileAccess> &p_file);
 	// Largest number of mips that texture streaming can leave out at load time, 0 if the image can't be streamed.
 	static int get_streaming_tail_mip(const ImageHeader &p_header, int p_tail_size);
+	static int get_streaming_tail_mip(int p_width, int p_height, int p_mipmaps, int p_block_size, int p_tail_size);
 
 	typedef void (*TextureFormatRequestCallback)(const Ref<CompressedTexture2D> &);
 	typedef void (*TextureFormatRoughnessRequestCallback)(const Ref<CompressedTexture2D> &, const String &p_normal_path, RSE::TextureDetectRoughnessChannel p_roughness_channel);

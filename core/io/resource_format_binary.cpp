@@ -888,6 +888,35 @@ void ResourceLoaderBinary::get_classes_used(Ref<FileAccess> p_f, HashSet<StringN
 	}
 }
 
+Vector<uint8_t> ResourceLoaderBinary::get_internal_resource_bytes(Ref<FileAccess> p_f, const String &p_id, const StringName &p_property) {
+	open(p_f, false, true);
+	if (error) {
+		return Vector<uint8_t>();
+	}
+
+	const String internal_path = "local://" + p_id;
+	for (const IntResource &internal_resource : internal_resources) {
+		if (internal_resource.path != internal_path) {
+			continue;
+		}
+		f->seek(internal_resource.offset);
+		get_unicode_string(); // Type.
+		const uint32_t property_count = f->get_32();
+		for (uint32_t i = 0; i < property_count; i++) {
+			const StringName name = _get_string();
+			Variant value;
+			ERR_FAIL_COND_V(name == StringName() || parse_variant(value) != OK, Vector<uint8_t>());
+			if (name == p_property) {
+				ERR_FAIL_COND_V(value.get_type() != Variant::PACKED_BYTE_ARRAY, Vector<uint8_t>());
+				return value;
+			}
+			ERR_FAIL_COND_V_MSG(value.get_type() == Variant::OBJECT, Vector<uint8_t>(), vformat("'%s': Can't read property '%s' of '%s', as it comes after an object.", local_path, p_property, p_id));
+		}
+		break;
+	}
+	return Vector<uint8_t>();
+}
+
 void ResourceLoaderBinary::get_dependencies(Ref<FileAccess> p_f, List<String> *p_dependencies, bool p_add_types) {
 	open(p_f, false, true);
 	if (error) {
@@ -1236,6 +1265,16 @@ void ResourceFormatLoaderBinary::get_dependencies(const String &p_path, List<Str
 	loader.local_path = ProjectSettings::get_singleton()->localize_path(p_path);
 	loader.res_path = loader.local_path;
 	loader.get_dependencies(f, p_dependencies, p_add_types);
+}
+
+Vector<uint8_t> ResourceFormatLoaderBinary::load_internal_resource_bytes(const String &p_path, const String &p_id, const StringName &p_property) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	ERR_FAIL_COND_V_MSG(f.is_null(), Vector<uint8_t>(), vformat("Cannot open file '%s'.", p_path));
+
+	ResourceLoaderBinary loader;
+	loader.local_path = p_path;
+	loader.res_path = p_path;
+	return loader.get_internal_resource_bytes(f, p_id, p_property);
 }
 
 Error ResourceFormatLoaderBinary::rename_dependencies(const String &p_path, const HashMap<String, String> &p_map) {

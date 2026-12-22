@@ -256,7 +256,7 @@ public:
 	static Ref<Image> (*webp_unpacker)(const Vector<uint8_t> &p_buffer);
 	static Ref<Image> (*png_unpacker)(const Vector<uint8_t> &p_buffer);
 	static Ref<Image> (*basis_universal_unpacker)(const Vector<uint8_t> &p_buffer);
-	static Ref<Image> (*basis_universal_unpacker_ptr)(const uint8_t *p_data, int p_size);
+	static Ref<Image> (*basis_universal_unpacker_ptr)(const uint8_t *p_data, int p_size, int p_skip_mips);
 
 protected:
 	virtual Ref<Resource> _duplicate(const DuplicateParams &p_params) const override;

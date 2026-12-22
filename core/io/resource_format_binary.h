@@ -104,6 +104,7 @@ public:
 	String recognize_script_class(Ref<FileAccess> p_f);
 	void get_dependencies(Ref<FileAccess> p_f, List<String> *p_dependencies, bool p_add_types);
 	void get_classes_used(Ref<FileAccess> p_f, HashSet<StringName> *p_classes);
+	Vector<uint8_t> get_internal_resource_bytes(Ref<FileAccess> p_f, const String &p_id, const StringName &p_property);
 };
 
 class ResourceFormatLoaderBinary : public ResourceFormatLoader {
@@ -121,6 +122,10 @@ public:
 	virtual bool has_custom_uid_support() const override;
 	virtual void get_dependencies(const String &p_path, List<String> *p_dependencies, bool p_add_types = false) override;
 	virtual Error rename_dependencies(const String &p_path, const HashMap<String, String> &p_map) override;
+
+	// Reads one PackedByteArray property of a resource inside a binary resource file, without creating any resource.
+	// Properties in front of it must not be objects. Returns nothing if it isn't there. Can be called from any thread.
+	static Vector<uint8_t> load_internal_resource_bytes(const String &p_path, const String &p_id, const StringName &p_property);
 };
 
 class ResourceFormatSaverBinaryInstance {

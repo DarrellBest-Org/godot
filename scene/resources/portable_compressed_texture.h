@@ -57,6 +57,8 @@ public:
 	};
 
 private:
+	static constexpr uint32_t HEADER_SIZE = 20;
+
 	CompressionMode compression_mode = COMPRESSION_MODE_LOSSLESS;
 	static bool keep_all_compressed_buffers;
 	bool keep_compressed_buffer = false;
@@ -76,10 +78,18 @@ private:
 protected:
 	Vector<uint8_t> _get_data() const;
 	void _set_data(const Vector<uint8_t> &p_data);
+	void _create_texture(const Vector<uint8_t> &p_data, bool p_from_file);
+	String _get_streaming_path() const;
 
 	static void _bind_methods();
 
 public:
+	// Reads the value of the "_data" property, without the first p_skip_mips mips.
+	static Ref<Image> load_image_from_data(const Vector<uint8_t> &p_data, int p_skip_mips = 0);
+	// Same, for a texture inside a binary resource file ("file::id"). Doesn't depend on the resource, so the renderer can
+	// call it from any thread.
+	static Vector<Ref<Image>> load_mips_from_path(const String &p_path, int p_first_layer, int p_layer_count, int p_skip_mips);
+
 	CompressionMode get_compression_mode() const;
 	void create_from_image(const Ref<Image> &p_image, CompressionMode p_compression_mode, bool p_normal_map = false, float p_lossy_quality = 0.8);
 
