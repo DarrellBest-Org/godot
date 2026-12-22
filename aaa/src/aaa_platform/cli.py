@@ -161,6 +161,10 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
 
+    atlas = commands.add_parser("leaf-atlas", help="cut an atlas of leaves out of scanned plant textures by a recipe")
+    atlas.add_argument("recipe", help="JSON recipe (see foliage.py), e.g. sources/foliage/vine_leaves.json")
+    atlas.add_argument("--out", required=True, help="path prefix; writes <out>_albedo.png and <out>_normal.png")
+
     ghost = commands.add_parser("ghost-trail", help="GHOST in pixels: a moving bar's trail per AA mode (P1)")
     ghost.add_argument("--speed", type=float, default=8.0, help="pixels a frame (0-16, default 8)")
     ghost.add_argument(
@@ -346,6 +350,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "templates": platform.export_templates,
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
+        "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "foliage-reduce": lambda: platform.foliage_reduce(
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed

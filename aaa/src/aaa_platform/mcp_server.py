@@ -177,6 +177,15 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 
 @server.tool()
+async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
+    """Cuts leaves out of scanned plant texture sheets (Poly Haven ids or local files) into an atlas for foliage
+    cards: each leaf turned stalk down in its own cell, neighbours removed, its normals turned with it, colour bled
+    past the edge, optionally dried to brown. The JSON recipe names the sheets and each leaf's tip, stalk and cell
+    (format in foliage.py, examples in sources/foliage/). Writes <out>_albedo.png and <out>_normal.png."""
+    return await _call(lambda: platform().leaf_atlas(recipe, out))
+
+
+@server.tool()
 async def bake_wear(scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
     """Bakes a scene's geometry-driven wear volume: its triangles on a voxel grid give, per point near a surface,
     how many surfaces are close (crevices, edges), water run-off from openings and see-through roofs, rust

@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, impostors, motion_blur, posefit, wear
+from aaa_platform import assets, decals, foliage, impostors, motion_blur, posefit, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -230,6 +230,11 @@ class Platform:
         """An ivy leaf as an RGBA texture for foliage cards (see decals.leaf)."""
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"leaf_{seed}.png"
         return decals.leaf(seed, destination, size)
+
+    def leaf_atlas(self, recipe: str, out: str) -> dict[str, Any]:
+        """An albedo and a normal leaf atlas cut from scanned plant sheets by a JSON recipe (see foliage.build);
+        ``out`` is a path prefix."""
+        return foliage.build(self._path(recipe), self._path(out, write=True))
 
     def impostor(
         self,

@@ -28,6 +28,7 @@ EXPECTED = {
     "render_lighting_reference",
     "make_graffiti_decal",
     "make_leaf_texture",
+    "make_leaf_atlas",
     "bake_impostor",
     "bake_wear",
     "make_stained_glass",

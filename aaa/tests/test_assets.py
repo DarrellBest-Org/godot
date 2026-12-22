@@ -229,3 +229,14 @@ def test_aaa_import_fetches_missing_downloads_first(settings: Settings, monkeypa
     monkeypatch.setattr(platform.godot, "import_assets", lambda: calls.append("import") or {"ok": True})
     platform.import_assets()
     assert calls == ["fetch", "import"]
+
+
+def test_a_map_added_to_an_entry_later_counts_as_missing(haven: FakeHaven, tmp_path: Path, settings: Settings) -> None:
+    project_settings = _project(tmp_path, settings, [BRICK])
+    AssetLibrary(project_settings).fetch()
+    assert missing(project_settings.project) == []
+
+    grown = {**BRICK, "maps": ["Diffuse", "nor_gl"]}
+    manifest = project_settings.project / assets.MANIFEST
+    manifest.write_text(json.dumps({"polyhaven": [grown]}), encoding="utf-8")
+    assert missing(project_settings.project) == ["brick"]
