@@ -28,8 +28,10 @@ FLOWERS: tuple[tuple[tuple[Colour, Colour], tuple[Colour, Colour]], ...] = (
     (((250, 160, 172), (214, 44, 88)), ((255, 200, 180), (182, 18, 56))),
     (((176, 216, 255), (56, 120, 228)), ((214, 234, 255), (22, 60, 196))),
 )
-GROUNDS: tuple[Colour, ...] = ((250, 222, 140), (150, 226, 196), (120, 208, 226), (250, 190, 92), (196, 228, 120))
-LEAVES: tuple[Colour, ...] = ((30, 132, 62), (92, 170, 44), (16, 108, 92))
+#: The pale glass adds up to a warm white and the leaves let little through, as real leaf-green glass does. With green
+#: in most grounds and bright leaves, the light on the floor was half as green again as red and turned rubble green.
+GROUNDS: tuple[Colour, ...] = ((250, 226, 160), (252, 240, 220), (196, 216, 236), (252, 200, 120), (250, 212, 196))
+LEAVES: tuple[Colour, ...] = ((24, 92, 48), (74, 116, 36), (14, 76, 70))
 BORDER: tuple[Colour, ...] = ((232, 140, 24), (30, 148, 156), (250, 208, 104), (196, 44, 40))
 BEARD: Colour = (255, 196, 30)
 LEAD: Colour = (24, 22, 20)
@@ -134,7 +136,7 @@ def _leaves(panes: _Panes, rng: np.random.Generator, tall: float, top: float, lo
                 w = wide * min(1.0, 3.2 * (1 - i / (len(spine) - 1))) ** 0.7  # sword-shaped: even, then a point
                 left.append((spine[i][0] - w, spine[i][1]))
                 right.append((spine[i][0] + w, spine[i][1]))
-            pale = tuple(min(255, c + 50 + 12 * piece) for c in colour)
+            pale = tuple(min(255, c + 22 + 8 * piece) for c in colour)
             panes.add(left + right[::-1], colour, pale)  # type: ignore[arg-type]
 
     blade(0.5, (0.5, top), 0.0, 0.016, LEAVES[1])  # the stems

@@ -216,7 +216,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 35 of 100** (rendering and lighting 30, post 41, geometry 32, tools 40).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 35 of 100** (rendering and lighting 31, post 41, geometry 32, tools 40).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -236,17 +236,17 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 12. G18 and G16: cinematics and VFX.
 13. R24 and T16: scans and splats.
 
-### Rendering and lighting (average 30)
+### Rendering and lighting (average 31)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | R1 | [Core renderer](aaa/docs/features/R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](aaa/docs/features/R2-baked-global-illumination.md) | 66 | Both |
-| R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 30 | Engine C++ on `aaa/4.7` |
-| R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 40 | Engine C++ for runtime relight; placement tooling as an add-on |
+| R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 34 | Engine C++ on `aaa/4.7` |
+| R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 44 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 56 | Engine C++ |
 | R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
-| R7 | [Hardware ray tracing](aaa/docs/features/R7-hardware-ray-tracing.md) | 25 | Engine C++ |
+| R7 | [Hardware ray tracing](aaa/docs/features/R7-hardware-ray-tracing.md) | 29 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](aaa/docs/features/R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](aaa/docs/features/R9-sky-atmosphere-and-clouds.md) | 50 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](aaa/docs/features/R10-materials-and-shaders.md) | 58 | Add-on first; engine C++ only for new shading models |
