@@ -1,0 +1,44 @@
+"""How much of what is around it each spot of the skin sees: the inside of a nostril sees little, a cheek all of it.
+
+A game has no light that finds its way into a nostril or an ear, so what is lost there is painted into the skin.
+"""
+
+from __future__ import annotations
+
+import ict_face
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from scipy.spatial import cKDTree
+from skin_maps import Atlas, smooth
+
+RAYS = 48
+REACH = 2.5  # cm; anything farther away is the head's own large shape, which the game's lights do see
+
+
+def of_vertices(vertices: np.ndarray, triangles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Share of the light from all sides (0 to 1) that reaches each vertex, and the vertices' normals."""
+    tree = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist())
+    normals = ict_face.vertex_normals(vertices, triangles)
+    # Even over the hemisphere as light counts: a disc of points lifted onto it.
+    step = np.arange(RAYS)
+    radius, turn = np.sqrt((step + 0.5) / RAYS), step * 2.39996323
+    aside = np.where(np.abs(normals[:, :1]) < 0.9, [[1.0, 0.0, 0.0]], [[0.0, 1.0, 0.0]])
+    right = np.cross(aside, normals)
+    right /= np.maximum(np.linalg.norm(right, axis=1, keepdims=True), 1e-9)
+    up = np.cross(normals, right)
+    seen = np.zeros(len(vertices))
+    for r, t in zip(radius, turn, strict=True):
+        ways = right * (r * np.cos(t)) + up * (r * np.sin(t)) + normals * np.sqrt(1.0 - r * r)
+        for i, (start, way) in enumerate(zip(vertices + 0.02 * normals, ways, strict=True)):
+            seen[i] += tree.ray_cast(Vector(start), Vector(way), REACH)[0] is None
+    return seen / RAYS, normals
+
+
+def shade(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndarray) -> np.ndarray:
+    """What to multiply the skin's colour and shine by, on ``atlas``: 1 but in deep hollows."""
+    away, near = cKDTree(vertices).query(atlas.position, k=8, workers=-1)
+    # Thin parts have a vertex of their other side close by: only count those that face the same way.
+    alike = np.clip((normals[near] * atlas.normal[..., None, :]).sum(-1), 0.0, 1.0) ** 2
+    share = alike / (away + 0.02) + 1e-6
+    return 0.12 + 0.88 * smooth(0.08, 0.55, (seen[near] * share).sum(-1) / share.sum(-1))

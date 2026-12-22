@@ -27,8 +27,8 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ict_face
+from ict_face import SKIN_VERTICES
 
-SKIN_VERTICES = 11248  # face, head and neck come first in the kit
 EXPRESSIONS = (
     "browDown_L", "browDown_R", "browInnerUp_L", "browInnerUp_R", "browOuterUp_L", "browOuterUp_R", "cheekSquint_L",
     "cheekSquint_R", "cheekRaiser_L", "cheekRaiser_R", "eyeSquint_L", "eyeSquint_R", "eyeBlink_L", "eyeBlink_R",

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+SKIN_VERTICES = 11248  # face, head and neck come first
 # Polygon ranges of the kit's parts (its README, "Face Model Topology").
 FACE = (0, 9230)
 HEAD_AND_NECK = (9230, 11144)

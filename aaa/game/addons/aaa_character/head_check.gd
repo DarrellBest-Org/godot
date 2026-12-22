@@ -74,6 +74,19 @@ func _face(head: AaaHead) -> Dictionary:
 	head.alive = 0.0
 	head._process(0.0)
 	out["at_rest"] = _strengths(head)
+
+	# A neck that turns 30 degrees under a head that also moves off: only the neck's own turn counts.
+	var skin := (head.find_child("Skin", true, false) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+	var neck_rest := Transform3D(Basis.IDENTITY, Vector3(0.0, -0.1, 0.0))
+	var gone := Transform3D(Basis(Vector3.RIGHT, 0.4), Vector3(3.0, 1.0, 2.0))
+	var turned := Transform3D(Basis(Vector3.UP, deg_to_rad(30.0)), neck_rest.origin)
+	head.follow_neck(gone * neck_rest, gone, neck_rest, Transform3D.IDENTITY)
+	out["neck_still"] = skin.get_shader_parameter("rig_neck_moved")
+	head.follow_neck(gone * turned, gone, neck_rest, Transform3D.IDENTITY)
+	var bend: Projection = skin.get_shader_parameter("rig_neck")
+	var point := Transform3D(bend) * Vector3(0.0, -0.1, 0.05)
+	out["neck_turned"] = [skin.get_shader_parameter("rig_neck_moved"), point.x, point.y, point.z]
+	head.neck_movement = Transform3D.IDENTITY
 	return out
 
 

@@ -6,7 +6,7 @@
 
 // air.glslinc 24f96049c831
 #include "air.glslinc"
-// cloud_shape.glslinc 0acfd687b051
+// cloud_shape.glslinc 580b5127d62f
 #include "cloud_shape.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -64,6 +64,7 @@ void rain_shafts(vec3 eye, float height, float base, vec4 sky, inout vec4 light,
 	float thick = 0.5 * p.clouds.w * p.clouds.y;
 	vec4 under = 0.2 * sun_through(transmittance, p.clouds.x + p.clouds.y, p.sun.y) * max(p.sun.y, 0.0) * p.solar + sky;
 	under *= mix(0.24, 0.24 / (1.0 + 0.012 * thick), p.clouds.z);
+	under *= 1.0 - 0.6 * p.mid.z; // see `anvil`
 	under += p.city * p.air.z * 0.5;
 	for (int i = 0; i < STEPS; i++) {
 		// The same distances in every direction, so that a streak stays one streak from top to bottom.
@@ -94,6 +95,16 @@ void rain_shafts(vec3 eye, float height, float base, vec4 sky, inout vec4 light,
 	}
 }
 
+// The share of the sun that altocumulus lets through to low clouds, straight on or scattered forward.
+float veil_over(vec2 place, float here) {
+	if (p.mid.y <= 0.0 || p.mid.x <= here) {
+		return 1.0;
+	}
+	float slant = 1.0 / max(p.sun.y, 0.15);
+	float thick = mid_cloud(place + p.sun.xz * slant * (p.mid.x - here), 0.5) * slant;
+	return max(exp(-thick), 1.0 / (1.0 + 0.13 * thick) * (1.0 - exp(-thick)));
+}
+
 void main() {
 	if (any(greaterThanEqual(ivec2(gl_GlobalInvocationID.xy), push.extent))) {
 		return;
@@ -107,9 +118,12 @@ void main() {
 
 	vec4 sky = sky_mean();
 	float sun_height = max(p.sun.y, 0.0);
-	vec4 ground_sun = p.solar * sun_through(transmittance, 0.0, p.sun.y) * sun_height * (1.0 - 0.6 * p.clouds.z);
+	vec4 ground_sun = p.solar * sun_through(transmittance, 0.0, p.sun.y) * sun_height * (1.0 - 0.6 * p.clouds.z) * (1.0 - 0.7 * p.mid.z);
 	vec4 ground = p.air.z * (ground_sun / PI + sky * (1.0 - 0.5 * p.clouds.z));
 	city_ahead = toward_city(eye);
+
+	// A storm's top spreads out over its surroundings and takes light off all that stands below.
+	float anvil = 1.0 - 0.6 * p.mid.z;
 
 	vec4 light = vec4(0.0);
 	float clear = 1.0;
@@ -130,6 +144,7 @@ void main() {
 		float stride = 0.0;
 		bool inside = false;
 		int empty = 0;
+		float veil = -1.0; // what altocumulus over the first cloud met leaves of the sun
 		for (int i = 0; i < push.max_steps && t < end && clear > 0.005; i++) {
 			// Steps grow with distance, as texels do.
 			float fine = 0.013 + 0.0035 * t;
@@ -142,6 +157,9 @@ void main() {
 			float amount = cloud_at(place, here, inside);
 			if (!inside) {
 				if (amount > 0.0) {
+					if (veil < 0.0) {
+						veil = veil_over(place, here) * anvil;
+					}
 					inside = true;
 					empty = 0;
 					t = max(t - stride + fine, begin); // step back and look closely
@@ -156,6 +174,7 @@ void main() {
 			}
 			if (amount > 0.0) {
 				float top = cloud_top;
+				float thin = exp2(0.6 * p.mid.z - 4.0 * (1.0 - cloud_bulk));
 				float loss = amount * p.clouds.w;
 				// How much cloud stands between here and the sun.
 				float shade = 0.0;
@@ -167,14 +186,14 @@ void main() {
 					shade += cloud_at(place + p.sun.xz * s, height_at(here, sun_mu, s), j < 3) * leg;
 					reach += leg;
 				}
-				shade *= p.clouds.w;
-				vec4 sun_here = p.solar * sun_through(transmittance, here, sun_mu);
+				shade *= p.clouds.w * thin;
+				vec4 sun_here = p.solar * sun_through(transmittance, here, sun_mu) * veil;
 				// Light scattered once, then the diffuse glow it builds up inside: brightest a little way in,
 				// falling off slowly with depth (two-stream diffusion with cloud droplets' forward scattering).
 				float glow = 2.5 * (1.0 - 0.6 * exp(-0.5 * shade)) / (1.0 + 0.2 * shade) / (4.0 * PI);
 				vec4 source = sun_here * (single * exp(-shade) + 0.8 * lobe(nu, 0.55) * exp(-0.3 * shade) + glow * exp(-WATER * shade));
 				float up = clamp((here - p.clouds.x) / p.clouds.y, 0.0, 1.0);
-				float over = max(top - up, 0.0) * p.clouds.y * p.clouds.w * 0.5;
+				float over = max(top - up, 0.0) * p.clouds.y * p.clouds.w * 0.5 * thin;
 				vec4 below = ground + p.city * city_at(t * sqrt(1.0 - mu * mu), t * city_ahead, 0.0, 1.0);
 				source += sky * 0.7 / (1.0 + 0.2 * over) + below * (1.0 - up) * (1.0 - up) * 0.5;
 				float left = exp(-loss * fine);
@@ -204,7 +223,7 @@ void main() {
 			float shade = 0.25 * thick + 0.6 * toward / max(sun_mu, 0.2);
 			float left = exp(-thick * min(1.0 / max(mu, 0.08), 6.0));
 			float glow = 2.5 * (1.0 - 0.6 * exp(-0.5 * shade)) / (1.0 + 0.2 * shade) / (4.0 * PI);
-			vec4 source = p.solar * sun_through(transmittance, p.mid.x, sun_mu) *
+			vec4 source = anvil * p.solar * sun_through(transmittance, p.mid.x, sun_mu) *
 					(0.65 * lobe(nu, 0.82) * exp(-shade) + 0.8 * lobe(nu, 0.55) * exp(-0.3 * shade) + glow);
 			source += sky * 0.7 / (1.0 + 0.1 * thick) + ground * 0.25;
 			float gain = clear * (1.0 - left);

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import filecmp
 import json
 import re
-import struct
 from pathlib import Path
 
 import pytest
@@ -13,6 +11,7 @@ import pytest
 from aaa_platform import process
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
+from glb_compare import Glb, glb_differences
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / "game" / "kit" / "hall"
@@ -20,26 +19,22 @@ MATERIALS = ROOT / "game" / "materials"
 KITS = {"hall_shell_kit.py": 12, "hall_gallery_kit.py": 9, "hall_props_kit.py": 18}
 
 
-def _gltf(path: Path) -> dict:
-    data = path.read_bytes()
-    length = struct.unpack_from("<I", data, 12)[0]
-    return json.loads(data[20 : 20 + length])
-
-
 @pytest.mark.blender
 @pytest.mark.parametrize("script", KITS)
-def test_a_hall_kit_exports_the_committed_pieces_byte_for_byte(settings: Settings, tmp_path: Path, script: str) -> None:
-    files = Platform(settings).export_kit(str(ROOT / "blender" / script), str(tmp_path / "a"), seed=7)["files"]
+def test_a_hall_kit_exports_the_committed_pieces(settings: Settings, tmp_path: Path, script: str) -> None:
+    platform = Platform(settings)
+    files = platform.export_kit(str(ROOT / "blender" / script), str(tmp_path / "a"), seed=7)["files"]
     assert len(files) == KITS[script]
-    _, mismatch, errors = filecmp.cmpfiles(tmp_path / "a", KIT, files, shallow=False)
-    assert mismatch == [] and errors == []
+    changed = {name: glb_differences(KIT / name, tmp_path / "a" / name) for name in files}
+    changed = {name: lines[:5] for name, lines in changed.items() if lines}
+    assert changed == {}, f"exported by {platform.blender.version()}; the pieces are made with 5.2 (docs/SETUP.md)"
 
 
 def test_every_piece_has_materials_and_stays_in_budget() -> None:
     pieces = sorted(KIT.glob("*.glb"))
     assert len(pieces) == sum(KITS.values())
     for piece in pieces:
-        gltf = _gltf(piece)
+        gltf = Glb(piece).json
         for material in gltf["materials"]:
             assert (MATERIALS / f"{material['name']}.tres").is_file(), f"{piece.name}: no {material['name']}.tres"
         visual = [n["mesh"] for n in gltf["nodes"] if "mesh" in n and "colonly" not in n["name"]]
