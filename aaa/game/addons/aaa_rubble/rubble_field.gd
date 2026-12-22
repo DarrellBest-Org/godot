@@ -843,7 +843,7 @@ func _add_far_pieces(buffers: Dictionary[Vector3i, PackedFloat32Array], meshes: 
 
 ## The dirt the distant mesh is tinted with, matching the film the pieces' shaders give them (sRGB).
 static func soil_tint() -> Color:
-	return Color(0.27, 0.23, 0.18)
+	return Color(0.39, 0.34, 0.27)
 
 
 func _body_node(mesh: ArrayMesh) -> MeshInstance3D:

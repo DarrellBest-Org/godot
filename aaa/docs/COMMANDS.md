@@ -421,6 +421,8 @@ do not measure heaps by its primitive counter.
 
 Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
 `soil_color`, `soiling`, `dust`, `grime`), and pieces on the floor get a soft dark contact blot (`contact_min_size`).
+Give `soil_color` and `concrete_color` as dry materials: `wetness` darkens them. Real ones reflect 22 to 34 % (dry soil), 7 to
+14 % (dark wet soil), 20 to 30 % (rough concrete) and 10 to 15 % (red brick), as linear luminance ([Engineering Toolbox](https://www.engineeringtoolbox.com/light-material-reflecting-factor-d_1842.html)); `tests/test_debris_albedo.py` keeps ours there.
 Thin litter: `rectangular` spreads it into the corners, and `soil` (a node with `cover_at`/`height_at`, such as
 `addons/aaa_drift`) makes it lie in the banked soil at walls and corners, all but `open_share` of it.
 `dust_bed` adds a decal of settled dust (`dust_color`, optional `dust_normal`/`dust_orm`) round the heap. The state
@@ -1395,6 +1397,9 @@ on the Compositor after AaaMotionBlur and before AaaLens. At its defaults the fr
 - `middle_grey`: the scene light that comes out as middle grey, 0.18 divided by the Environment's `tonemap_exposure`.
   Every zone is measured in stops from it, so set this first.
 - `temperature`, `tint` (white balance in the eye's cone space), `contrast` (turns about middle grey).
+  Use this contrast, never the Environment's `adjustment_contrast`: that one works on display values about 0.5, so 1.2
+  cuts everything under 8 % to pure black. In the pool that was most of the near black (12.1 % of view 5 with it, 1.1 %
+  without).
 - `shadow_`, `midtone_` and `highlight_` `stops`, `tint` and `saturation`. Shadows are full at 5 stops under middle
   grey, highlights at 4 over it. A tint moves hue only.
 - Local exposure: `local_highlights` and `local_shadows` bring each bright or dark region part of the way to middle

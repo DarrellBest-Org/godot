@@ -12,7 +12,7 @@ uniform float grime : hint_range(0.0, 1.0) = 0.35;
 uniform float buried_darkening : hint_range(0.0, 1.0) = 0.65;
 // The dirt the debris lies in: it climbs the foot of each piece and films the rest, so pieces belong to the floor
 // instead of lying clean on top of it. This is its colour when dry.
-uniform vec3 soil_color : source_color = vec3(0.4, 0.345, 0.28);
+uniform vec3 soil_color : source_color = vec3(0.57, 0.495, 0.405);
 uniform float soiling : hint_range(0.0, 1.0) = 0.85;
 // 0 dry, 1 soaked: the debris turns darker and deeper in colour, its dust turns to mud, and water films the tops.
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
