@@ -218,7 +218,8 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 
 Rated 2026-12-21, re-scored after the merges: **81 features, overall 30 of 100** (rendering and lighting 24, post 37, geometry 28, tools 37).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
-runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no engine patch yet.
+runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries five engine patches: ProbeGIVolume (PR 37), the
+camera's oblique near plane (56), fog multiple scattering (65), virtual geometry step 1 (72) and the ray tracing scene (76).
 
 **Build order (highest impact first):**
 

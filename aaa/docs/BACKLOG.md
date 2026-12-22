@@ -37,15 +37,13 @@ need the owner's yes before they merge.
   pipe, an asset include like `/etc/passwd` no longer lands on the drive root, a warning when a window was shrunk to
   fit the screen, an import that Godot crashes at the end of or hangs in is run again, Windows twins of Linux-only
   tests.
-- **in review** (PR 8, walkingcorpses; see `BOARD.md`) Bake race: a fast GPU bake ended while
+- **done** (merged as PR 8, 2026-12-21) Bake race: a fast GPU bake ended while
   the editor was still reimporting textures, could not import its own lightmap ("reimport_files() recursively") and
-  still printed BAKE OK. A fix (wait for an idle filesystem, reimport, check the imported md5) and a MEDIUM bake
-  (13.5 s on the RTX 3080) exist on the contributor's machine; they touch `aaa_bake/plugin.gd` and the pool, which
-  PR 4 changed, so they come as their own PR, rebuilt on top of it.
-- **in review** (PR 9, walkingcorpses; see `BOARD.md`) Fresh clones imported the Poly Haven textures as 2D (no
+  still printed BAKE OK. The bake now waits for an idle filesystem, reimports and checks the imported md5.
+- **done** (merged as PR 9, 2026-12-21) Fresh clones imported the Poly Haven textures as 2D (no
   mipmaps, no VRAM compression) until an editor opened a scene, so a game run from a clone looked different from
   the author's: their `.import` files are now in git.
-- **in review** (PR 10, walkingcorpses; see `BOARD.md`) Pool MEDIUM lightmap and the first GPU baselines (RTX
+- **done** (merged as PR 10, 2026-12-21) Pool MEDIUM lightmap and the first GPU baselines (RTX
   3080, medium, 1280x720). `pool.exr` and `pool.lmbake` are in Git LFS from here on (Angel's condition, 2026-12-21).
 - **triaged 2026-12-21, upstream editor, not ours** Editor prints "Can't use get_node() with absolute paths from
   outside the active scene tree" (`node.cpp:1910`) when it quits. It happens when the reopened scene has a selected
