@@ -6,11 +6,12 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from PIL import Image
 
-from aaa_platform import recording
+from aaa_platform import process, recording
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.godot import Godot
@@ -22,6 +23,24 @@ def _frames(folder: Path, count: int, size: tuple[int, int] = (321, 181)) -> Non
     folder.mkdir(parents=True)
     for index in range(count):
         Image.new("RGB", size, (index * 8 % 256, 40, 200 - index)).save(folder / f"frame{index:08d}.png")
+
+
+def test_a_recorded_run_gets_longer_for_its_steps(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A recording draws every frame, however slow: the pool's route ran into the 900 s a plain run gets."""
+    godot = Godot(settings)
+    limits: list[float] = []
+
+    def fake_run(command: list[str], **options: Any) -> process.Completed:
+        limits.append(options["timeout"])
+        raise AaaError("timeout", "stopped by the test")
+
+    monkeypatch.setattr(godot, "ensure_imported", lambda: False)
+    monkeypatch.setattr(godot, "_game_command", lambda *args: ["godot"])  # so it runs without a Godot installed
+    monkeypatch.setattr(process, "run", fake_run)
+    for options in ({}, {"record_fps": 30}, {"record_fps": 30, "timeout": 60.0}):
+        with pytest.raises(AaaError):
+            godot.playtest(shots=False, **options)
+    assert limits == [900.0, 3600.0, 60.0]
 
 
 def test_movie_maker_arguments_record_at_a_fixed_rate(tmp_path: Path) -> None:

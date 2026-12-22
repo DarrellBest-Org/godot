@@ -79,7 +79,9 @@ func _handle(line: String) -> void:
 	_busy = false
 	if result.has("replied"):
 		return
-	if result.has("error"):
+	if result.is_empty():  # a script error ends an op early and hands back nothing; every op answers something
+		_reply(id, false, _error("op_failed", "'%s' stopped on a script error: check its arguments, see `log`" % request["op"]))
+	elif result.has("error"):
 		_reply(id, false, result["error"])
 	else:
 		_reply(id, true, result)
@@ -138,11 +140,7 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return await _harness.run_route(str(r.get("name", "")))
 		"perf":
 			var recorder := _harness.PerfRecorder.new() as RefCounted
-			recorder.call(&"start", _harness.get_viewport())
-			var sample := Callable(recorder, &"sample")
-			tree.process_frame.connect(sample)
-			await tree.create_timer(clampf(float(r.get("seconds", 3.0)), 0.2, 120.0), true, false, true).timeout
-			tree.process_frame.disconnect(sample)
+			await recorder.call(&"record", tree, _harness.get_viewport(), clampf(float(r.get("seconds", 3.0)), 0.2, 120.0))
 			return recorder.call(&"summary", bool(r.get("samples", false)))
 		"pause", "resume":
 			tree.paused = r["op"] == "pause"

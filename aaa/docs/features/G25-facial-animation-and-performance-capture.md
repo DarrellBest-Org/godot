@@ -1,8 +1,8 @@
 # G25 Facial animation and performance capture (added 2026-12-21)
 
-**Rating: 0 / 100.** Goal: 100. Faces that speak and emote.
+**Rating: 4 / 100.** Goal: 100. Faces that speak and emote.
 
-**Rating basis:** Nothing in stock Godot or ours.
+**Rating basis:** A facial rig to drive (G11: 55 ARKit-named expressions as animatable properties) and an eye and blink model (`AaaFaceIdle`, gaze with lids). No capture, no lip sync, no retargeting, no cleanup tools.
 
 ## What 100 looks like
 
@@ -32,8 +32,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Blend shapes only.
-- **Ours:** Nothing.
-- **Gap to 100:** Everything.
+- **Ours:** `AaaHead.set_expression`, `gaze`, `alive` (see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)).
+- **Gap to 100:** Capture, lip sync, retargeting, cleanup tools.
 
 ## How it gets built
 

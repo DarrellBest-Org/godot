@@ -60,6 +60,20 @@ def test_a_leaf_is_deterministic_and_has_a_cut_out_shape(settings: Settings, tmp
     assert a[2, 2, 3] == 0 and a[70, 64, 3] == 255, "transparent corner, opaque leaf centre"
 
 
+def test_stained_glass_lets_near_white_light_through(settings: Settings, tmp_path: Path) -> None:
+    """Green glass in most grounds and leaves lit the pool's floor green, and pale rubble with it."""
+    platform = Platform(settings)
+    for seed in (3, 4, 5):
+        out = platform.stained_glass(seed, str(tmp_path / f"{seed}.png"), (144, 512))["path"]
+        pixels = np.asarray(Image.open(out), np.float32) / 255.0
+        glass = pixels[pixels[..., 3] < 0.96][:, :3] ** 2.2
+        red, green, _blue = glass.mean(axis=0)
+        assert green < red, f"seed {seed}: the light through the window is green ({green:.2f} against {red:.2f} red)"
+        lower = pixels[320:][pixels[320:, :, 3] < 0.96][:, :3] ** 2.2  # the leaves, whose light lands nearest
+        red, green, _blue = lower.mean(axis=0)
+        assert green < 1.2 * red, f"seed {seed}: the light through the leaves is green ({green / red:.2f} times red)"
+
+
 def test_stained_glass_is_deterministic_mirrored_and_its_alpha_is_opacity(settings: Settings, tmp_path: Path) -> None:
     platform = Platform(settings)
     first = platform.stained_glass(3, str(tmp_path / "a.png"), (256, 512))

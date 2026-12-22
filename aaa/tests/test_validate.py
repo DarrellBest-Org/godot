@@ -12,6 +12,7 @@ from aaa_platform import cli
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
+from aaa_platform.validate import AssetValidator
 
 GOOD_SCENE = '[gd_scene format=3]\n\n[node name="Root" type="Node3D"]\n'
 BROKEN_SCENE = """[gd_scene format=3]
@@ -120,7 +121,11 @@ def test_the_reference_project_validates_clean(settings: Settings) -> None:
         f"{tree}textures/jacaranda_tree_{part}_{kind}_1k.jpg"
         for part in ("branches", "leaves", "trunk")
         for kind in ("arm", "diff", "nor_gl")
+        if (part, kind) != ("branches", "diff")  # the vines' bark
     ]
+    # The ground cover draws these plants' meshes with its own shader, which has no arm map.
+    plants = ("dandelion_01", "grass_bermuda_01", "moss_01", "nettle_plant", "weed_plant_02")
+    maps += [f"res://assets/polyhaven/{plant}/textures/{plant}_arm_1k.jpg" for plant in plants]
     assert unused == {
         *(
             f"{kit}{piece}.glb"
@@ -186,6 +191,18 @@ def test_a_switched_off_import_warns_even_when_one_mesh_is_enabled(tmp_path: Pat
     issues = AssetValidator._lod_issues(settings, "res://plant.glb")
     assert [issue.kind for issue in issues] == ["no_lods"], issues
     assert "meshes/generate_lods=false" in issues[0].detail and "Stem" in issues[0].detail, issues
+
+
+def test_a_texture_over_pillows_pixel_limit_is_reported_not_a_crash(tmp_path: Path) -> None:
+    path = tmp_path / "atlas.png"
+    Image.new("1", (16384, 16384)).save(path)
+    limit = Image.MAX_IMAGE_PIXELS
+    issues = AssetValidator._texture_issues(path, "res://atlas.png", 4096)
+    assert [(issue.kind, issue.detail) for issue in issues] == [
+        ("texture_too_large", "16384x16384 is over the 4096 px budget")
+    ]
+    assert AssetValidator._texture_issues(path, "res://atlas.png", 16384) == []
+    assert limit == Image.MAX_IMAGE_PIXELS, "other readers keep the limit"
 
 
 def test_validation_refuses_paths_outside_the_project(settings: Settings) -> None:
@@ -302,3 +319,18 @@ def test_unused_assets_are_matched_by_exact_path_or_uid(tmp_path: Path) -> None:
     files = list(project.iterdir())
     issues = AssetValidator._unused_issues(project, files, used={"res://d.png"})
     assert {issue.path for issue in issues} == {"res://a.png"}, issues
+
+
+def test_a_folder_set_on_a_node_uses_the_files_in_it(tmp_path: Path) -> None:
+    from aaa_platform.validate import AssetValidator
+
+    for name in ("people/ada/skin.png", "people/ada/old/skin.png", "people/bo/skin.png"):
+        source = tmp_path / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(b"x")
+        source.with_name("skin.png.import").write_text('[remap]\n\nimporter="texture"\n', encoding="utf-8")
+    scene = '[node name="Ada" type="Node3D"]\nfolder = "res://people/ada"\nnote = "res://people/nobody"\n'
+    (tmp_path / "town.tscn").write_text(scene, encoding="utf-8")
+    files = [path for path in tmp_path.rglob("*") if path.is_file()]
+    issues = AssetValidator._unused_issues(tmp_path, files, used=set())
+    assert {issue.path for issue in issues} == {"res://people/ada/old/skin.png", "res://people/bo/skin.png"}

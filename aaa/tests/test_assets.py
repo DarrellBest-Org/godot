@@ -112,6 +112,24 @@ def test_fetch_places_files_info_and_credits_then_uses_the_cache(
     assert len(haven.downloads) == 3
 
 
+def test_a_manifest_that_asks_for_something_else_is_fetched_again(
+    haven: FakeHaven, tmp_path: Path, settings: Settings
+) -> None:
+    project_settings = _project(tmp_path, settings, [BRICK])
+    project = project_settings.project
+    AssetLibrary(project_settings).fetch()
+    for change in ({"maps": ["Diffuse", "nor_gl"]}, {"resolution": "2k"}, {"format": "png"}):
+        (project / assets.MANIFEST).write_text(json.dumps({"polyhaven": [{**BRICK, **change}]}), encoding="utf-8")
+        assert missing(project) == ["brick"], change
+    # A folder fetched before resolution and format were recorded is not fetched again for lacking them.
+    (project / assets.MANIFEST).write_text(json.dumps({"polyhaven": [BRICK]}), encoding="utf-8")
+    record = project / assets.TARGET / "brick" / "info.json"
+    info = json.loads(record.read_text(encoding="utf-8"))
+    del info["resolution"], info["format"]
+    record.write_text(json.dumps(info), encoding="utf-8")
+    assert missing(project) == []
+
+
 @pytest.mark.parametrize(
     "entry",
     [
@@ -229,3 +247,14 @@ def test_aaa_import_fetches_missing_downloads_first(settings: Settings, monkeypa
     monkeypatch.setattr(platform.godot, "import_assets", lambda: calls.append("import") or {"ok": True})
     platform.import_assets()
     assert calls == ["fetch", "import"]
+
+
+def test_a_map_added_to_an_entry_later_counts_as_missing(haven: FakeHaven, tmp_path: Path, settings: Settings) -> None:
+    project_settings = _project(tmp_path, settings, [BRICK])
+    AssetLibrary(project_settings).fetch()
+    assert missing(project_settings.project) == []
+
+    grown = {**BRICK, "maps": ["Diffuse", "nor_gl"]}
+    manifest = project_settings.project / assets.MANIFEST
+    manifest.write_text(json.dumps({"polyhaven": [grown]}), encoding="utf-8")
+    assert missing(project_settings.project) == ["brick"]

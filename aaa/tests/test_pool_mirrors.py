@@ -17,7 +17,10 @@ def _node(text: str, name: str) -> str:
 
 
 def _ext_resources(text: str) -> dict[str, str]:
-    return {m.group(2): m.group(1) for m in re.finditer(r'\[ext_resource type="[^"]*" [^\]]*?path="([^"]+)" id="([^"]+)"\]', text)}
+    return {
+        m.group(2): m.group(1)
+        for m in re.finditer(r'\[ext_resource type="[^"]*" [^\]]*?path="([^"]+)" id="([^"]+)"\]', text)
+    }
 
 
 def test_the_pool_has_a_basin_mirror_and_a_deck_mirror() -> None:

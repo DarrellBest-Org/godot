@@ -52,6 +52,11 @@ SOURCE_ASSETS = frozenset(
 )
 BAKE_QUALITIES = ("low", "medium", "high", "ultra")
 TOOL_SCRIPTS = Path(__file__).resolve().parent / "gdscripts"
+# How long a scripted run's steps may take, and how long any game may take to start while it shows progress.
+RUN_SECONDS = 900.0
+# The same for the steps of a recorded run, which draws every frame of the route however long each one takes: the
+# pool's walkthrough at 30 fps was 679 frames in when 900 s ended it (llvmpipe, 2026-12-22).
+RECORD_SECONDS = 3600.0
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
@@ -61,6 +66,11 @@ IMPORT_ENGINE_BUGS = ("can't call the function `propagate_notification()`",)
 # Godot 4.7.2 on Windows sometimes crashes with an access violation at the end of --import on a fresh project (1 run
 # in 5, plain Godot, 2026-12-20); the import is run again, at most this many times. Each run gets the full timeout.
 CRASH_ON_EXIT, CRASH_RETRIES = 0xC0000005, 2
+# The editor also crashes as it quits, or only prints this error, when its help was still being generated after a quick
+# import. That happens on every import after another Godot build of the same version (stock, then the fork's) rewrote
+# the help cache they share. The import had finished by then; the next run finds the cache in order and is the one
+# judged. Stock 4.7.2 and builds of aaa/4.7 before the fix in EditorHelp, 2026-12-22.
+HELP_AT_QUIT = re.compile(r'^ERROR: Parameter "singleton" is null\.[^\n]*\n\s+at: is_cmdline_mode', re.MULTILINE)
 # It also sometimes hangs mid-import, printing nothing more (silent from 316 of about 396 files for about 15 minutes,
 # until the timeout, on a fresh project, 2026-12-20). Godot prints a line as it starts each file, and the longest
 # silence in a normal import of the pool was 3.4 s, so 300 s of silence is a hang there. Windows only, where the hang
@@ -110,11 +120,11 @@ def git_revision(path: Path) -> str:
 
 
 class ReadyClock:
-    """How long the game took to get ready on this machine, so the readiness watchdog can be short once that is
-    known: 5x the slowest of the last runs plus 30 s, 60 to 240 s. Timed apart per project, scene, quality and
-    headless or rendered (a quick slice must not shorten the window for a heavy city). The first run of each,
-    and any run right after an import (shaders and caches rebuild), gets the full 240 s. Kept in the artifacts
-    directory."""
+    """How long the game took to get ready on this machine, so the readiness watchdog (``process.ReadyWatch``: the
+    longest silence it accepts while a game starts) can be short once that is known: 5x the slowest of the last runs
+    plus 30 s, 60 to 240 s. Timed apart per project, scene, quality and headless or rendered (a quick slice must not
+    shorten the window for a heavy city). The first run of each, and any run right after an import (shaders and
+    caches rebuild), gets the full 240 s. Kept in the artifacts directory."""
 
     @staticmethod
     def key(project: Path, scene: str | None, quality: str, headless: bool) -> str:
@@ -147,6 +157,32 @@ class ReadyClock:
             data[kind] = [*data.get(kind, []), round(seconds, 2)][-self.KEEP :]
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(data), encoding="utf-8")
+
+
+LFS_POINTER = b"version https://git-lfs.github.com/spec/"
+
+
+def lfs_pointers(project: Path) -> list[str]:
+    """Files Git LFS never filled in: a clone without it has a few lines of text where the asset should be."""
+    found = []
+    for path in project_files(project):
+        try:
+            if path.stat().st_size > 1024:  # the LFS specification's limit for a pointer
+                continue
+            with path.open("rb") as file:
+                if file.read(len(LFS_POINTER)) == LFS_POINTER:
+                    found.append(path.relative_to(project).as_posix())
+        except OSError:  # gone meanwhile, or a broken link
+            continue
+    return sorted(found)
+
+
+def lfs_message(pointers: list[str]) -> str:
+    more = f" and {len(pointers) - 5} more" if len(pointers) > 5 else ""
+    return (
+        f"{len(pointers)} file(s) are still Git LFS pointers, not the real content: {', '.join(pointers[:5])}{more}. "
+        "Install Git LFS and run `git lfs pull`."
+    )
 
 
 def spot_arg(spot: str) -> str:
@@ -199,6 +235,7 @@ class Godot:
         project = self.settings.require_project()
         crashed: list[str] = []  # logs of the runs that crashed, for the upstream report
         stalled: list[str] = []  # and of those that hung
+        help_at_quit: list[str] = []  # and of those that met HELP_AT_QUIT
         while True:
             log = self.settings.artifacts / "logs" / f"{new_run_id('import')}.log"
             try:
@@ -209,15 +246,20 @@ class Godot:
                     quiet_timeout=IMPORT_QUIET_SECONDS,
                 )
             except AaaError as error:
-                if error.code != "stalled" or len(crashed) + len(stalled) == CRASH_RETRIES:
-                    if crashed or stalled:
-                        error.details["earlier_logs"] = [*crashed, *stalled]
+                if error.code != "stalled" or len(crashed) + len(stalled) + len(help_at_quit) == CRASH_RETRIES:
+                    if crashed or stalled or help_at_quit:
+                        error.details["earlier_logs"] = [*crashed, *stalled, *help_at_quit]
                     raise
                 stalled.append(str(log))
                 continue
-            if result.returncode != CRASH_ON_EXIT or len(crashed) + len(stalled) == CRASH_RETRIES:
+            if len(crashed) + len(stalled) + len(help_at_quit) == CRASH_RETRIES:
                 break
-            crashed.append(str(log))
+            if result.returncode == CRASH_ON_EXIT:
+                crashed.append(str(log))
+            elif HELP_AT_QUIT.search(result.output) and not engine_errors(HELP_AT_QUIT.sub("", result.output)):
+                help_at_quit.append(str(log))
+            else:
+                break
         errors = engine_errors(result.output)
         # A main scene that does not exist yet is fine at import time: build-scene makes it.
         errors = [e for e in errors if "Cannot open file" not in e and "Failed loading resource" not in e]
@@ -227,11 +269,17 @@ class Godot:
             raise AaaError(
                 "import_failed",
                 f"Godot crashed (0xC0000005) at the end of --import on its last run, after "
-                f"{len(crashed) + len(stalled)} re-run(s).",
-                logs=[*crashed, *stalled, str(log)],
+                f"{len(crashed) + len(stalled) + len(help_at_quit)} re-run(s).",
+                logs=[*crashed, *stalled, *help_at_quit, str(log)],
             )
+        pointers = lfs_pointers(project)
         if result.returncode != 0 or errors:
-            raise AaaError("import_failed", "Godot reported errors while importing.", errors=errors[:20], log=str(log))
+            why = errors[0] if errors else f"it exited with code {result.returncode}"
+            message = f"Godot reported errors while importing: {why}"
+            if pointers:
+                message = f"{lfs_message(pointers)} {message}"
+                raise AaaError("lfs_pointers", message, files=pointers, errors=errors[:20], log=str(log))
+            raise AaaError("import_failed", message, errors=errors[:20], log=str(log))
         (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), encoding="utf-8")
         report: dict[str, Any] = {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
         if stalled:
@@ -245,8 +293,16 @@ class Godot:
                 f"Godot crashed (0xC0000005) at the end of --import {len(crashed)} time(s), re-run; "
                 f"logs: {', '.join(crashed)}",
             )
+        if help_at_quit:
+            engine_bugs.insert(
+                0,
+                f"Godot failed as it quit, still generating the editor's help, {len(help_at_quit)} time(s), re-run; "
+                f"logs: {', '.join(help_at_quit)}",
+            )
         if engine_bugs:
             report["engine_warnings"] = engine_bugs[:20]
+        if pointers:
+            report["lfs_warning"] = lfs_message(pointers)
         return report
 
     def needs_import(self) -> bool:
@@ -453,7 +509,7 @@ class Godot:
         camera_path: str | None = None,
         spot: str | None = None,
         run_id: str | None = None,
-        timeout: float = 900,
+        timeout: float | None = None,
         ready_timeout: float | None = None,
         record_fps: int | None = None,
         keep_frames: bool = False,
@@ -470,6 +526,9 @@ class Godot:
         ``camera_path`` plays that camera path or sequence of paths ("" the first) after the shots: every frame's
         shot, pose, fov and focus go to
         camera_path.json; with ``record_fps`` the clip is the fly-through.
+        ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
+        (RECORD_SECONDS for the steps of a recording).
+        ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
         """
         if record_fps is not None:
             recording.check_fps(record_fps)
@@ -509,13 +568,15 @@ class Godot:
         # Godot's per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second.
         timestamps = ["--gpu-profile"] if perf_seconds is not None and not headless else []
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
+        steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
         try:
             result = process.run(
                 command,
-                timeout=timeout,
+                timeout=steps_limit if timeout is None else timeout,
                 log=artifacts / "godot.log",
                 ready_marker="HARNESS READY",
                 ready_timeout=ready_timeout,
+                start_limit=RUN_SECONDS if timeout is None else None,
                 offscreen=self.settings.offscreen and not headless,
             )
             if result.ready_seconds is not None:
@@ -576,8 +637,20 @@ class Godot:
                 tail=process.tail(result.output),
             )
         report: dict[str, Any] = json.loads(result_file.read_text(encoding="utf-8"))
+        # The harness writes its verdict before the game quits and hears errors only once it is loaded: a crash on
+        # the way out, or an error from an autoload before it, is not in that verdict.
+        early = engine_errors(result.output.split("HARNESS READY", 1)[0])
+        if report.get("status") == "pass" and (result.returncode != 0 or early):
+            report["status"] = "fail"
+            report["reason"] = (
+                f"errors before the harness started: {'; '.join(early[:5])}"
+                if early
+                else f"the game ended with exit code {result.returncode} after its harness passed (a crash on quit)"
+            )
+            result_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
         report["exit_code"] = result.returncode
-        report["lines"] = result.lines_with(*HARNESS_LINES)
+        lines = result.lines_with(*HARNESS_LINES)
+        report["lines"] = [line for line in lines if process.ReadyWatch.PROGRESS not in line]
         report["artifacts"] = str(artifacts)
         return report
 
@@ -593,6 +666,8 @@ def request_timeout(payload: dict[str, Any]) -> float:
         return duration + 120.0
     if op in ("reset", "capture", "capture_at", "report"):
         return 300.0
+    if op == "lighting":  # ten frames with every reflection probe drawn again: over 120 s for the pool on llvmpipe
+        return 600.0
     if op == "frames":  # a few seconds a frame on a software renderer
         frames = [payload.get("count", 30), payload.get("settle", 0)]
         return 300.0 + 5.0 * sum(float(n) if isinstance(n, int | float) else 30.0 for n in frames)
@@ -682,9 +757,15 @@ class RunManager:
         run = LiveRun(run_id, port, artifacts, popen, token)
         with self._guard:
             self.runs[run_id] = run
-        launched = time.monotonic()
-        deadline = launched + ready_timeout
-        while time.monotonic() < deadline:
+        watch = process.ReadyWatch(f"HARNESS CONTROL port={port}", ready_timeout, RUN_SECONDS)
+        seen = 0
+        while (problem := watch.problem()) is None:
+            lines = self._log_text(run).splitlines(keepends=True)
+            if lines and not lines[-1].endswith("\n"):
+                lines.pop()  # still being written
+            for line in lines[seen:]:
+                watch.see(line)
+            seen = len(lines)
             if not run.alive:
                 with self._guard:
                     self.runs.pop(run_id, None)
@@ -696,10 +777,10 @@ class RunManager:
                     log=str(artifacts / "godot.log"),
                     tail=process.tail(self._log_text(run)),
                 )
-            if f"HARNESS CONTROL port={port}" in self._log_text(run):
-                self.godot.ready_clock.record(kind, time.monotonic() - launched)
+            if watch.ready_seconds is not None:
+                self.godot.ready_clock.record(kind, watch.ready_seconds)
                 try:
-                    status = self.request(run_id, {"op": "status"}, timeout=30)
+                    status = self.request(run_id, {"op": "status"})
                 except AaaError:
                     self.stop(run_id)  # never leave a run the caller has no id for
                     raise
@@ -708,7 +789,7 @@ class RunManager:
         self.stop(run_id)
         raise AaaError(
             "not_ready",
-            f"The game did not report ready within {ready_timeout:.0f} s; stopped it.",
+            f"The game {problem}, so it was stopped.",
             log=str(artifacts / "godot.log"),
         )
 
@@ -740,10 +821,10 @@ class RunManager:
                 alive=run.alive,
                 log=str(run.artifacts / "godot.log"),
             ) from None
-        if not buffer:
+        if b"\n" not in buffer:  # nothing, or a reply cut short
             raise AaaError(
                 "disconnected",
-                f"Run {run_id} closed the connection without answering.",
+                f"Run {run_id} closed the connection without {'finishing its' if buffer else 'an'} answer.",
                 run_id=run_id,
                 alive=run.alive,
                 log=str(run.artifacts / "godot.log"),
