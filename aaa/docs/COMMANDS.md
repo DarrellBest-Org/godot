@@ -509,10 +509,14 @@ projects the image along `sun` from the window onto what the light reaches (`pat
 reports `stained_glass.<node>.glass_surfaces`, `patch_position` and `patch_size`. Clay mode leaves it out. The
 pool's is `Lighting/StainedGlass` on the x = -3 south window (`game/textures/glass/pool_stained_glass.png`).
 
-`aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: a damp-darkened patch, nested
-tide lines (dark where the dissolved minerals were left at the drying edge, a pale salt bloom on their dry side),
-and runs below it; leak at the top, alpha zero at every border. `aaa crack --seed 2` (MCP `make_crack_texture`)
-draws a branching crack, dark core and paler chipped margin, any rotation. Both are byte-identical per seed; the
+`aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: broad tongues and thin runs
+from a source along the top, three to five drying cycles overlapping, each a warm-brown damp area with a dark tide
+line (sharp outside, soft inside) and a little salt here and there; `--streaks` sets how many runs; alpha zero at
+every border. Every colour but the salt is darker than a dark concrete wall, so a stain darkens that too. `aaa crack --seed 2` (MCP `make_crack_texture`)
+draws a branching crack, any rotation: a near-black gap that opens and pinches to a hairline, chipped spots with
+paler dust, and a soft band of dirt that keeps it readable in the mipmaps. Use both at `albedo_mix` 1 (the
+scatter's default). Transparent pixels carry the dirt's or damp's colour, because the decal atlas averages colour
+without alpha. Evidence: `docs/images/decals-stain-crack.jpg`. Both are byte-identical per seed; the
 pool's `game/decals/stain_1..4.png` are seeds 1-4 and `crack_1..3.png` seeds 1-3, at the default sizes.
 
 `AaaDecalScatter` (`addons/aaa_dressing/decal_scatter.gd`) places such decals: it reads the triangles of every

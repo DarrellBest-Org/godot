@@ -88,7 +88,7 @@ func _burst() -> Dictionary:
 	await process_frame
 	var out := {
 		"added": added[0], "placed": at_once.size(), "changed": before != at_once,
-		"settled": at_once == scatter.placements(),
+		"settled": at_once == scatter.placements(), "albedo_mix": (scatter.get_child(0, true) as Decal).albedo_mix,
 	}
 	scatter.count = 3  # nobody asks: it still happens by the next frame
 	await process_frame

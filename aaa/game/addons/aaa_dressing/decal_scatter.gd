@@ -69,7 +69,9 @@ enum Surfaces { WALLS, FLOORS, CEILINGS }
 	set(value):
 		depth = value
 		_queue_rebuild()
-@export_range(0.0, 1.0, 0.01) var albedo_mix := 0.85:
+## Strength over the texture's own alpha. Below 1 the wall shows through solid paint, in linear light: at 0.85 a black
+## crack on light plaster comes out mid-grey (about sRGB 85).
+@export_range(0.0, 1.0, 0.01) var albedo_mix := 1.0:
 	set(value):
 		albedo_mix = value
 		_queue_rebuild()
