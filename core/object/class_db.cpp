@@ -942,6 +942,7 @@ void ClassDB::_add_class(GDType &p_class, const GDType *p_inherits) {
 	classes[name] = ClassInfo();
 	ClassInfo &ti = classes[name];
 	ti.gdtype = &p_class;
+	ti.gdtype->class_info = &ti;
 	ti.api = current_api;
 
 	if (p_inherits) {
@@ -1568,11 +1569,7 @@ bool ClassDB::get_property_info(const StringName &p_class, const StringName &p_p
 }
 
 const ClassDB::ClassInfo *ClassDB::_get_object_class_info(const Object *p_object) {
-	// Classes that are not registered at startup are added by the first instance, on any thread.
-	// Only the lookup needs the lock: the info does not move, and is complete once an instance exists.
-	// The callers must not hold the lock while they run setters and getters.
-	Locker::Lock lock(Locker::STATE_READ);
-	return classes.getptr(p_object->get_class_name());
+	return static_cast<const ClassInfo *>(p_object->get_gdtype().class_info);
 }
 
 bool ClassDB::set_property(Object *p_object, const StringName &p_property, const Variant &p_value, bool *r_valid) {
@@ -2330,7 +2327,9 @@ void ClassDB::register_extension_class(ObjectGDExtension *p_extension) {
 
 	c.gdtype = p_extension->gdtype;
 
-	classes[p_extension->class_name] = c;
+	ClassInfo &registered = classes[p_extension->class_name];
+	registered = c;
+	registered.gdtype->class_info = &registered;
 }
 
 void ClassDB::unregister_extension_class(const StringName &p_class, bool p_free_method_binds) {
@@ -2341,6 +2340,7 @@ void ClassDB::unregister_extension_class(const StringName &p_class, bool p_free_
 			memdelete(F.value);
 		}
 	}
+	// The extension frees the type together with its class, on a reload even before this call: leave `gdtype` alone.
 	classes.erase(p_class);
 	default_values_cached.erase(p_class);
 	default_values.erase(p_class);
