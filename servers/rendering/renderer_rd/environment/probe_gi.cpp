@@ -31,6 +31,7 @@
 #include "probe_gi.h"
 
 #include "core/math/math_funcs.h"
+#include "servers/rendering/renderer_rd/environment/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -206,12 +207,24 @@ void ProbeGI::init(SkyRD *p_sky) {
 	rng.seed(0x5eed1234);
 }
 
+void ProbeGI::init_ray_tracing(const String &p_scene_defines) {
+	Vector<String> modes;
+	modes.push_back("\n");
+	trace_rt_shader.initialize(modes, p_scene_defines);
+	trace_rt_shader_version = trace_rt_shader.version_create();
+	trace_rt_pipeline.create_compute_pipeline(trace_rt_shader.version_get_shader(trace_rt_shader_version, 0));
+}
+
 void ProbeGI::free() {
 	for (const RID &rid : volume_owner.get_owned_list()) {
 		volume_free(rid);
 	}
 	for (int i = 0; i < MODE_MAX; i++) {
 		pipelines[i].free();
+	}
+	trace_rt_pipeline.free();
+	if (trace_rt_shader_version.is_valid()) {
+		trace_rt_shader.version_free(trace_rt_shader_version);
 	}
 	if (apply_ubo.is_valid()) {
 		RD::get_singleton()->free_rid(apply_ubo);
@@ -293,11 +306,16 @@ void ProbeGI::volume_set_geometry(RID p_volume, const PackedVector3Array &p_tria
 		volume->triangle_buffer = RID();
 	}
 	volume->node_count = 0;
-	if (tri_count == 0) {
-		return;
-	}
+	volume->geometry_pending = tri_count > 0;
+	volume->pending_triangles = p_triangles;
+	volume->pending_albedo = p_albedo;
+	volume->pending_emission = p_emission;
+	volume->pending_flags = p_flags;
+}
 
-	const Vector3 *v = p_triangles.ptr();
+void ProbeGI::_build_bvh(Volume *p_volume) {
+	const uint32_t tri_count = p_volume->pending_triangles.size() / 3;
+	const Vector3 *v = p_volume->pending_triangles.ptr();
 	LocalVector<BuildPrim> prims;
 	prims.resize(tri_count);
 	for (uint32_t i = 0; i < tri_count; i++) {
@@ -324,15 +342,21 @@ void ProbeGI::volume_set_geometry(RID p_volume, const PackedVector3Array &p_tria
 			t.e1[a] = e1[a];
 			t.e2[a] = e2[a];
 		}
-		t.albedo = pack_unorm4x8(p_albedo[src]);
-		const Color em = p_emission[src];
+		t.albedo = pack_unorm4x8(p_volume->pending_albedo[src]);
+		const Color em = p_volume->pending_emission[src];
 		t.emission_rg = uint32_t(Math::make_half_float(em.r)) | (uint32_t(Math::make_half_float(em.g)) << 16);
-		t.emission_b_flags = uint32_t(Math::make_half_float(em.b)) | (uint32_t(p_flags[src]) << 16);
+		t.emission_b_flags = uint32_t(Math::make_half_float(em.b)) | (uint32_t(p_volume->pending_flags[src]) << 16);
 	}
 
-	volume->node_count = builder.nodes.size();
-	volume->bvh_buffer = RD::get_singleton()->storage_buffer_create(builder.nodes.size() * sizeof(BVHNode), Span<uint8_t>((const uint8_t *)builder.nodes.ptr(), builder.nodes.size() * sizeof(BVHNode)));
-	volume->triangle_buffer = RD::get_singleton()->storage_buffer_create(tris.size() * sizeof(GPUTriangle), Span<uint8_t>((const uint8_t *)tris.ptr(), tris.size() * sizeof(GPUTriangle)));
+	p_volume->node_count = builder.nodes.size();
+	p_volume->bvh_buffer = RD::get_singleton()->storage_buffer_create(builder.nodes.size() * sizeof(BVHNode), Span<uint8_t>((const uint8_t *)builder.nodes.ptr(), builder.nodes.size() * sizeof(BVHNode)));
+	p_volume->triangle_buffer = RD::get_singleton()->storage_buffer_create(tris.size() * sizeof(GPUTriangle), Span<uint8_t>((const uint8_t *)tris.ptr(), tris.size() * sizeof(GPUTriangle)));
+
+	p_volume->geometry_pending = false;
+	p_volume->pending_triangles.clear();
+	p_volume->pending_albedo.clear();
+	p_volume->pending_emission.clear();
+	p_volume->pending_flags.clear();
 }
 
 void ProbeGI::volume_set_lights(RID p_volume, const PackedFloat32Array &p_lights) {
@@ -488,14 +512,44 @@ bool ProbeGI::has_active_volumes() const {
 	return false;
 }
 
+void ProbeGI::get_active_volumes(RID p_scenario, ActiveVolumes &r_volumes) const {
+	struct Entry {
+		const Volume *volume;
+		float size;
+	};
+	LocalVector<Entry> entries;
+	for (const RID &rid : volume_owner.get_owned_list()) {
+		const Volume *volume = volume_owner.get_or_null(rid);
+		if (!volume || !volume->params.enabled || volume->irradiance_atlas.is_null()) {
+			continue;
+		}
+		if (p_scenario.is_valid() && volume->params.scenario != p_scenario) {
+			continue;
+		}
+		const Vector3 s = volume->transform.basis.get_scale() * volume->params.size;
+		entries.push_back({ volume, s.x * s.y * s.z });
+	}
+	for (uint32_t i = 1; i < entries.size(); i++) {
+		for (uint32_t j = i; j > 0 && entries[j].size < entries[j - 1].size; j--) {
+			SWAP(entries[j], entries[j - 1]);
+		}
+	}
+	r_volumes.count = MIN(entries.size(), uint32_t(MAX_VOLUMES));
+	for (uint32_t i = 0; i < r_volumes.count; i++) {
+		const Volume *volume = entries[i].volume;
+		r_volumes.ubos[i] = volume->last_ubo;
+		r_volumes.irradiance[i] = volume->irradiance_atlas;
+		r_volumes.depth[i] = volume->depth_atlas;
+		r_volumes.offsets[i] = volume->probe_offsets;
+	}
+}
+
 /* UPDATE (relight the probes) */
 
-void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky) {
+void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene *p_ray_tracing_scene) {
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
-	if (frame == last_update_frame) {
-		return;
-	}
-	last_update_frame = frame;
+	const bool match_scenario = p_ray_tracing_scene->is_enabled();
+	const bool use_tlas = p_ray_tracing_scene->has_current_tlas();
 
 	RD *rd = RD::get_singleton();
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
@@ -538,10 +592,17 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky) {
 
 	for (const RID &rid : volume_owner.get_owned_list()) {
 		Volume *volume = volume_owner.get_or_null(rid);
-		if (!volume || !volume->params.enabled) {
+		if (!volume || !volume->params.enabled || volume->last_update_frame == frame) {
 			continue;
 		}
+		if (match_scenario && volume->params.scenario != p_ray_tracing_scene->get_current_scenario()) {
+			continue;
+		}
+		volume->last_update_frame = frame;
 		_ensure_textures(volume);
+		if (!use_tlas && volume->geometry_pending) {
+			_build_bvh(volume);
+		}
 
 		VolumeUBO ubo = {};
 		_fill_ubo(volume, ubo);
@@ -569,28 +630,47 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky) {
 		rd->buffer_update(volume->ubo, 0, sizeof(VolumeUBO), &ubo);
 		volume->last_ubo = ubo;
 
-		const RID trace_shader = shader.version_get_shader(shader_version, MODE_TRACE);
-		const RID bvh = volume->bvh_buffer.is_valid() ? volume->bvh_buffer : dummy_buffer;
-		const RID tris = volume->triangle_buffer.is_valid() ? volume->triangle_buffer : dummy_buffer;
 		const RID lights = volume->light_buffer.is_valid() ? volume->light_buffer : dummy_buffer;
 
 		rd->draw_command_begin_label("ProbeGI Update");
 		{
-			RID uniform_set = UniformSetCacheRD::get_singleton()->get_cache(trace_shader, 0,
-					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, bvh),
-					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, tris),
-					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, lights),
-					RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, volume->ubo),
-					RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, volume->ray_data),
-					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, volume->irradiance_atlas),
-					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, volume->depth_atlas),
-					RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, linear_sampler),
-					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, sky_texture),
-					RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, mip_sampler),
-					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, volume->probe_offsets));
+			// The inputs of probe_gi_trace_inc.glsl, shared by both trace passes.
+			LocalVector<RD::Uniform> uniforms;
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, lights));
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, volume->ubo));
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, volume->ray_data));
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, volume->irradiance_atlas));
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, volume->depth_atlas));
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, linear_sampler));
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, sky_texture));
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, mip_sampler));
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, volume->probe_offsets));
+
+			UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+			RID sets[2];
+			uint32_t set_count = 0;
+			RID pipeline;
+			if (use_tlas) {
+				const RID trace_shader = trace_rt_shader.version_get_shader(trace_rt_shader_version, 0);
+				LocalVector<RD::Uniform> scene_uniforms;
+				for (const RD::Uniform &u : p_ray_tracing_scene->get_scene_uniforms(false)) {
+					scene_uniforms.push_back(u);
+				}
+				sets[set_count++] = cache->get_cache_vec(trace_shader, 0, scene_uniforms);
+				sets[set_count++] = cache->get_cache_vec(trace_shader, 1, uniforms);
+				pipeline = trace_rt_pipeline.get_rid();
+			} else {
+				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, volume->bvh_buffer.is_valid() ? volume->bvh_buffer : dummy_buffer));
+				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, volume->triangle_buffer.is_valid() ? volume->triangle_buffer : dummy_buffer));
+				sets[set_count++] = cache->get_cache_vec(shader.version_get_shader(shader_version, MODE_TRACE), 0, uniforms);
+				pipeline = pipelines[MODE_TRACE].get_rid();
+			}
+
 			RD::ComputeListID list = rd->compute_list_begin();
-			rd->compute_list_bind_compute_pipeline(list, pipelines[MODE_TRACE].get_rid());
-			rd->compute_list_bind_uniform_set(list, uniform_set, 0);
+			rd->compute_list_bind_compute_pipeline(list, pipeline);
+			for (uint32_t i = 0; i < set_count; i++) {
+				rd->compute_list_bind_uniform_set(list, sets[i], i);
+			}
 			rd->compute_list_dispatch_threads(list, volume->params.rays_per_probe, per_frame, 1);
 			rd->compute_list_end();
 		}
@@ -639,52 +719,27 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky) {
 /* APPLY (per pixel) */
 
 void ProbeGI::apply(const ApplyTargets &p_targets, const ApplyPushConstant &p_push_constant) {
-	struct Entry {
-		Volume *volume;
-		float size;
-	};
-	LocalVector<Entry> entries;
-	for (const RID &rid : volume_owner.get_owned_list()) {
-		Volume *volume = volume_owner.get_or_null(rid);
-		if (volume && volume->params.enabled && volume->irradiance_atlas.is_valid()) {
-			const Vector3 s = volume->transform.basis.get_scale() * volume->params.size;
-			entries.push_back({ volume, s.x * s.y * s.z });
-		}
-	}
-	if (entries.is_empty()) {
+	ActiveVolumes volumes;
+	get_active_volumes(RID(), volumes);
+	if (volumes.count == 0) {
 		return;
 	}
-	// Smallest first: a room volume wins over the street volume around it.
-	for (uint32_t i = 1; i < entries.size(); i++) {
-		for (uint32_t j = i; j > 0 && entries[j].size < entries[j - 1].size; j--) {
-			SWAP(entries[j], entries[j - 1]);
-		}
-	}
-	const uint32_t count = MIN(entries.size(), uint32_t(MAX_VOLUMES));
 
 	RD *rd = RD::get_singleton();
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
-	VolumeUBO ubos[MAX_VOLUMES] = {};
 	Vector<RID> irradiance;
 	Vector<RID> depth;
 	Vector<RID> offsets;
 	const RID black = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	for (uint32_t i = 0; i < MAX_VOLUMES; i++) {
-		if (i < count) {
-			ubos[i] = entries[i].volume->last_ubo;
-			irradiance.push_back(entries[i].volume->irradiance_atlas);
-			depth.push_back(entries[i].volume->depth_atlas);
-			offsets.push_back(entries[i].volume->probe_offsets);
-		} else {
-			irradiance.push_back(black);
-			depth.push_back(black);
-			offsets.push_back(black);
-		}
+		irradiance.push_back(i < volumes.count ? volumes.irradiance[i] : black);
+		depth.push_back(i < volumes.count ? volumes.depth[i] : black);
+		offsets.push_back(i < volumes.count ? volumes.offsets[i] : black);
 	}
-	rd->buffer_update(apply_ubo, 0, sizeof(VolumeUBO) * MAX_VOLUMES, ubos);
+	rd->buffer_update(apply_ubo, 0, sizeof(VolumeUBO) * MAX_VOLUMES, volumes.ubos);
 
 	ApplyPushConstant push_constant = p_push_constant;
-	push_constant.volume_count = count;
+	push_constant.volume_count = volumes.count;
 
 	const RID apply_shader = shader.version_get_shader(shader_version, MODE_APPLY);
 	const RID linear_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

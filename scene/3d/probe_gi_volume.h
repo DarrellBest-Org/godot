@@ -40,6 +40,8 @@ class MultiMeshInstance3D;
 // A box of irradiance probes relit every frame on the GPU (Forward+ only). The probes trace rays against the static
 // meshes inside the box, so bounce light follows the sun, lights switching on and off, and walls that are rebuilt
 // (call rebuild_geometry() after the meshes change). Visibility per probe stops light leaking through walls.
+// With hardware ray tracing on, the rays use the renderer's own scene, moving meshes included. The geometry is
+// collected all the same: the renderer falls back to it whenever that scene is empty.
 class ProbeGIVolume : public Node3D {
 	GDCLASS(ProbeGIVolume, Node3D);
 
