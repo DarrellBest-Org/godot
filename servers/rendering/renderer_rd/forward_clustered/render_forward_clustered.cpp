@@ -118,8 +118,10 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_SSAO);
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_RT_SUN_SHADOWS);
+		render_buffers->clear_context(RB_SCOPE_RT_GATHER);
 	}
 	sun_shadow_data = SunShadowData();
+	gather_data = GatherData();
 
 	if (cluster_builder) {
 		memdelete(cluster_builder);
@@ -1559,20 +1561,96 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 	ss_effects->screen_space_reflection(p_render_buffers, rb_data->ss_effects_data.ssr, p_normal_slices, environment_get_ssr_max_steps(p_environment), environment_get_ssr_fade_in(p_environment), environment_get_ssr_fade_out(p_environment), environment_get_ssr_depth_tolerance(p_environment), p_projections, reprojections, p_eye_offsets, *copy_effects, p_trace_hook);
 }
 
-int RenderForwardClustered::_find_ray_traced_sun(const RenderDataRD *p_render_data, RID &r_light_instance) const {
+bool RenderForwardClustered::_can_trace_from_screen(const RenderDataRD *p_render_data) const {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
-	if (!ray_tracing_scene.has_current_tlas() || !GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/sun_shadows")) {
-		return -1;
+	if (!ray_tracing_scene.has_current_tlas()) {
+		return false;
 	}
 	if (p_render_data->reflection_probe.is_valid() || rb.is_null() || !rb->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
-		return -1;
+		return false;
 	}
 	if (!scene_state.used_opaque_stencil && !GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/enable")) {
-		return -1; // No depth to trace from before the opaque pass.
+		return false; // No depth to trace from before the opaque pass.
 	}
-	// One shadow value per pixel cannot serve the samples of an MSAA pixel that lie on different surfaces. Multiview
-	// would need the pass to run per view.
-	if (rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || p_render_data->scene_data->view_count > 1) {
+	// One value per pixel cannot serve the samples of an MSAA pixel that lie on different surfaces. Multiview would need
+	// the passes to run per view.
+	return rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && p_render_data->scene_data->view_count == 1;
+}
+
+void RenderForwardClustered::_begin_ray_traced_screen_pass(const RenderDataRD *p_render_data, RID p_normal_roughness, RenderBufferDataForwardClustered::ScreenPassHistory &r_history, RendererRD::RayTracingScene::ScreenPassParams &r_params) const {
+	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+	Projection jitter;
+	jitter.add_jitter_offset(scene_data->taa_jitter);
+
+	r_params.projection = scene_data->get_cam_projection();
+	r_params.cam_transform = scene_data->cam_transform;
+	r_params.orthogonal = scene_data->cam_orthogonal;
+	r_params.prev_projection = jitter * r_history.last_projection;
+	r_params.prev_cam_transform = r_history.last_transform;
+	r_params.frame = r_history.frame & 0xFFF; // Small enough to stay exact in the noise.
+	r_params.size = p_render_data->render_buffers->get_internal_size();
+	r_params.lod_threshold = scene_data->screen_mesh_lod_threshold * r_params.size.x; // It comes as a fraction of the width.
+	r_params.depth = p_render_data->render_buffers->get_depth_texture();
+	r_params.normal_roughness = p_normal_roughness;
+
+	r_history.last_projection = jitter.inverse() * r_params.projection;
+	r_history.last_transform = r_params.cam_transform;
+	r_history.frame++;
+}
+
+void RenderForwardClustered::_process_ray_traced_gather(const RenderDataRD *p_render_data, RID p_normal_roughness) {
+	if (!ray_tracing_scene.has_probe_volumes() || !GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/final_gather") || !_can_trace_from_screen(p_render_data)) {
+		return;
+	}
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (!rb->has_texture(RB_SCOPE_GI, RB_TEX_AMBIENT)) {
+		return;
+	}
+	// The rays do not see the light of these two, which the ambient buffer holds outside of the volumes.
+	if (rb->has_custom_data(RB_SCOPE_SDFGI) || p_render_data->voxel_gi_instances->size() > 0) {
+		return;
+	}
+	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+	RenderBufferDataForwardClustered::GatherData &data = rb_data->gather_data;
+
+	RENDER_TIMESTAMP("Ray Traced Final Gather");
+
+	const StringName light_names[2] = { SNAME("history_0"), SNAME("history_1") };
+	const StringName guide_names[2] = { SNAME("guide_0"), SNAME("guide_1") };
+	const StringName stats_names[2] = { SNAME("stats_0"), SNAME("stats_1") };
+	const uint32_t current = data.frame & 1;
+
+	RendererRD::RayTracingScene::GatherParams params;
+	// The history goes stale while the pass is off, and is of no use in another world.
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	const RID scenario = ray_tracing_scene.get_current_scenario();
+	params.history_valid = rb->has_texture(RB_SCOPE_RT_GATHER, light_names[0]) && frame - data.last_drawn <= 8 && data.last_scenario == scenario;
+	data.last_drawn = frame;
+	data.last_scenario = scenario;
+	_begin_ray_traced_screen_pass(p_render_data, p_normal_roughness, data, params);
+
+	const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+	const Size2i size = (params.size + Size2i(1, 1)) / 2;
+	const auto create = [&](const StringName &p_name, RD::DataFormat p_format) {
+		return rb->create_texture(RB_SCOPE_RT_GATHER, p_name, p_format, usage, RD::TEXTURE_SAMPLES_1, size);
+	};
+	params.trace = create(SNAME("trace"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	params.accumulated = create(SNAME("accumulated"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	params.history = create(light_names[current], RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	params.prev_history = create(light_names[current ^ 1], RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	params.guide = create(guide_names[current], RD::DATA_FORMAT_R16G16_SFLOAT);
+	params.prev_guide = create(guide_names[current ^ 1], RD::DATA_FORMAT_R16G16_SFLOAT);
+	params.stats = create(stats_names[current], RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	params.prev_stats = create(stats_names[current ^ 1], RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	params.filtered = create(SNAME("filtered"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	params.ambient = rb->get_texture_slice(RB_SCOPE_GI, RB_TEX_AMBIENT, 0, 0);
+	params.ambient_half_size = int(rb->get_texture_format(RB_SCOPE_GI, RB_TEX_AMBIENT).width) < params.size.x;
+
+	ray_tracing_scene.trace_gather(params);
+}
+
+int RenderForwardClustered::_find_ray_traced_sun(const RenderDataRD *p_render_data, RID &r_light_instance) const {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/sun_shadows") || !_can_trace_from_screen(p_render_data)) {
 		return -1;
 	}
 
@@ -1615,23 +1693,12 @@ void RenderForwardClustered::_process_ray_traced_sun_shadows(const RenderDataRD 
 	RENDER_TIMESTAMP("Ray Traced Sun Shadows");
 
 	const RID light = light_storage->light_instance_get_base_light(light_instance);
-	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
-
-	Projection jitter;
-	jitter.add_jitter_offset(scene_data->taa_jitter);
+	const uint32_t current = data.frame & 1;
 
 	RendererRD::RayTracingScene::SunShadowParams params;
-	params.projection = scene_data->get_cam_projection();
-	params.cam_transform = scene_data->cam_transform;
-	params.orthogonal = scene_data->cam_orthogonal;
-	params.prev_projection = jitter * data.last_projection;
-	params.prev_cam_transform = data.last_transform;
+	_begin_ray_traced_screen_pass(p_render_data, p_normal_roughness, data, params);
 	params.sun_direction = light_storage->light_instance_get_base_transform(light_instance).basis.get_column(Vector3::AXIS_Z).normalized();
 	params.sun_tan_radius = Math::tan(Math::deg_to_rad(light_storage->light_get_param(light, RSE::LIGHT_PARAM_SIZE) * 0.5f)); // The size is the sun's angular diameter.
-	params.size = rb->get_internal_size();
-	params.lod_threshold = scene_data->screen_mesh_lod_threshold * params.size.x; // It comes as a fraction of the width.
-	params.depth = rb->get_depth_texture();
-	params.normal_roughness = p_normal_roughness;
 
 	const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 	params.trace = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, SNAME("trace"), RD::DATA_FORMAT_R16G16_SFLOAT, usage);
@@ -1641,16 +1708,12 @@ void RenderForwardClustered::_process_ray_traced_sun_shadows(const RenderDataRD 
 		// A changed sun size changes every penumbra. An animated one changes little per frame, and may keep its history.
 		const bool same_sun = data.last_light == light && Math::abs(params.sun_tan_radius - data.last_sun_tan_radius) <= data.last_sun_tan_radius * 0.1f;
 		params.history_valid = same_sun && rb->has_texture(RB_SCOPE_RT_SUN_SHADOWS, history_names[0]);
-		params.frame = data.frame & 0xFFF; // Small enough to stay exact in the noise.
-		params.history = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, history_names[data.frame & 1], RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
-		params.prev_history = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, history_names[(data.frame & 1) ^ 1], RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
+		params.history = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, history_names[current], RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
+		params.prev_history = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, history_names[current ^ 1], RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
 		params.filtered = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, SNAME("filtered"), RD::DATA_FORMAT_R8_UNORM, usage);
 		data.texture = params.filtered;
 		data.last_light = light;
 		data.last_sun_tan_radius = params.sun_tan_radius;
-		data.last_projection = jitter.inverse() * params.projection;
-		data.last_transform = params.cam_transform;
-		data.frame++;
 	} else {
 		data.last_light = RID(); // No history is written.
 	}
@@ -1763,6 +1826,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	}
 
 	if (rb_data.is_valid()) {
+		if (render_gi) {
+			_process_ray_traced_gather(p_render_data, p_normal_roughness_slices[0]);
+		}
 		_process_ray_traced_sun_shadows(p_render_data, p_normal_roughness_slices[0]);
 	}
 

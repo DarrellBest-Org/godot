@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/environment/ray_tracing_surface_cache.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_debug.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_gather.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_sun_shadows.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -133,6 +134,7 @@ public:
 		bool sun_baked = false; // Static bake mode: lightmapped hits already hold the sun.
 		Vector3 sun_direction; // Towards the sun.
 		Color sun_color; // Linear, energy applied.
+		float sun_indirect_energy = 1.0; // Scales its bounced light. 0.0 if it is left out of global illumination.
 		// For hits without baked light or probes, as the scene shader mixes them.
 		Color ambient_color; // Linear, energy applied.
 		RID sky_radiance; // The sky's radiance octmap, or null.
@@ -169,8 +171,8 @@ public:
 		uint32_t mipmaps = 1;
 	};
 
-	// One view of the directional light's shadows; textures at the render buffers' internal size.
-	struct SunShadowParams {
+	// One view, for the passes that trace from visible surfaces and accumulate over frames.
+	struct ScreenPassParams {
 		Projection projection; // As the prepass used it: with depth correction and jitter.
 		Transform3D cam_transform;
 		bool orthogonal = false;
@@ -178,12 +180,31 @@ public:
 		Transform3D prev_cam_transform;
 		bool history_valid = false;
 		uint32_t frame = 0; // Varies the noise.
-		Vector3 sun_direction; // World space, towards the sun.
-		float sun_tan_radius = 0.0; // Tangent of the sun's angular radius. 0.0 is a hard shadow, which only needs the trace.
 		float lod_threshold = 1.0; // Mesh LOD threshold in pixels.
-		Size2i size;
+		Size2i size; // The render buffers' internal size.
 		RID depth;
 		RID normal_roughness;
+	};
+
+	// The final gather. Its own textures are half the internal size, rounded up.
+	struct GatherParams : ScreenPassParams {
+		RID trace; // RGBA16F storage, like the lights below.
+		RID accumulated;
+		RID prev_history;
+		RID history;
+		RID prev_guide; // RG16F storage.
+		RID guide;
+		RID prev_stats; // RGBA16F storage.
+		RID stats;
+		RID filtered;
+		RID ambient; // The GI ambient buffer, which holds the probes' light and gets the result.
+		bool ambient_half_size = false;
+	};
+
+	// The directional light's shadows; textures at the internal size.
+	struct SunShadowParams : ScreenPassParams {
+		Vector3 sun_direction; // World space, towards the sun.
+		float sun_tan_radius = 0.0; // Tangent of the sun's angular radius. 0.0 is a hard shadow, which only needs the trace.
 		RID trace; // RG16F storage. Its red channel is the shadow if the sun is hard.
 		RID prev_history; // RGBA16F storage, these three only for a soft sun.
 		RID history;
@@ -233,7 +254,7 @@ private:
 		float sun_direction[4];
 		float sun_color[4];
 		float ambient_color[4]; // w: sky mix.
-		float to_sky[3][4]; // Rows; w: energy, border size, unused.
+		float to_sky[3][4]; // Rows; w: energy, border size, the sun's indirect energy.
 		struct Lightmap {
 			float to_lightmap[3][4];
 			float params[4];
@@ -258,6 +279,40 @@ private:
 		float max_distance;
 		float mipmaps;
 		float projection_scale[2]; // Clip units per view unit at distance 1.
+	};
+
+	// Matches Params in ray_tracing_gather.glsl (std140).
+	struct GatherUBO {
+		float projection[16];
+		float inv_projection[16];
+		float cam_to_world[16];
+		float view_to_prev_view[16];
+		float prev_projection[16];
+		int32_t size[2];
+		int32_t gather_size[2];
+		uint32_t frame;
+		uint32_t orthogonal;
+		float pixel_size;
+		float lod_threshold;
+		uint32_t history_valid;
+		int32_t output_shift;
+		uint32_t pad[2];
+	};
+	static_assert(sizeof(GatherUBO) == 368);
+
+	struct GatherBlurPushConstant {
+		float min_radius;
+		float frames_falloff;
+		float rotation;
+		float pad;
+	};
+
+	enum GatherMode {
+		GATHER_MODE_TRACE,
+		GATHER_MODE_TEMPORAL,
+		GATHER_MODE_BLUR,
+		GATHER_MODE_RESOLVE,
+		GATHER_MODE_MAX,
 	};
 
 	// Matches Params in ray_tracing_sun_shadows.glsl (std140).
@@ -331,11 +386,17 @@ private:
 	String shader_defines;
 	ProbeGI::ActiveVolumes probe_volumes;
 	RID probe_volumes_ubo;
+	RID probe_lights_buffer; // ProbeGI::MAX_LIGHTS per volume.
 
 	RayTracingReflectionsShaderRD reflections_shader;
 	RID reflections_shader_version;
 	PipelineDeferredRD reflections_pipeline;
 	RID reflections_ubo;
+
+	RayTracingGatherShaderRD gather_shader;
+	RID gather_shader_version;
+	PipelineDeferredRD gather_pipelines[GATHER_MODE_MAX];
+	RID gather_ubo;
 
 	RayTracingSunShadowsShaderRD sun_shadows_shader;
 	RID sun_shadows_shader_version;
@@ -384,7 +445,7 @@ public:
 	// be gone by the next).
 	void set_probe_volumes(const ProbeGI::ActiveVolumes &p_volumes);
 
-	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario: bindings 0 to 17, or 0 to 13 without probe
+	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario: bindings 0 to 20, or 0 to 13 without probe
 	// volumes (RT_NO_PROBE_VOLUMES).
 	Vector<RD::Uniform> get_scene_uniforms(bool p_probe_volumes = true) const;
 	// What a shader that includes ray_tracing_scene_inc.glsl must be compiled with.
@@ -398,6 +459,11 @@ public:
 
 	// Traces the sun's shadow for every pixel of the prepass and, if the sun is soft, denoises it.
 	void trace_sun_shadows(const SunShadowParams &p_params);
+
+	// Whether this view's scenario has probe volumes, which the final gather reads.
+	bool has_probe_volumes() const { return probe_volumes.count > 0; }
+	// Replaces the probes' light in the GI ambient buffer with light gathered per pixel.
+	void trace_gather(const GatherParams &p_params);
 
 	Stats get_stats() const;
 };

@@ -5,6 +5,7 @@
 #VERSION_DEFINES
 
 #extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
 
 // Ray tracing debug view: one primary ray per pixel through the scenario's TLAS. Hits are shaded exactly as the
 // ray traced passes shade them (rt_shade_surface: materials from the surface cache, the sun with a ray traced

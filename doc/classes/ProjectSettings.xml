@@ -3253,6 +3253,12 @@
 			[MultiMesh] items are traced at the transforms last set from the CPU; indirect multimeshes and buffers written by compute shaders are not followed. At most 131,072 instances are traced per scenario. Materials with transparency are traced through a small capture of their alpha over UV 0 to 1, so alpha that depends on vertex colors, world position or time is approximated.
 			[b]Note:[/b] Only supported when using the Forward+ rendering method. This property is only read when the project starts.
 		</member>
+		<member name="rendering/ray_tracing/final_gather" type="bool" setter="" getter="" default="true">
+			If [code]true[/code] and [member rendering/ray_tracing/enabled] is active, surfaces gather their indirect diffuse light with rays of their own instead of reading it from the [ProbeGIVolume] around them. The rays read the probes where they land. This adds the fine detail that the probe grid is too coarse for: darker corners and gaps, and color bleeding between small objects. Each group of 2×2 pixels follows one path of up to three rays per frame, plus a shadow ray per light at every surface it meets, denoised over several frames.
+			This needs a [ProbeGIVolume] in the world, and applies to everything on screen that receives global illumination, also outside of the volumes. Lightmapped surfaces keep their lightmap. The probes are used on their own in viewports that use MSAA or XR, in cameras with SDFGI or a visible [VoxelGI], and if there is no depth prepass (see [member rendering/driver/depth_prepass/enable]).
+			[b]Note:[/b] The gathered light already contains what [member Environment.ssao_enabled] and [member Environment.ssil_enabled] approximate. Using them as well makes corners too dark, or counts nearby bounced light twice.
+			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
+		</member>
 		<member name="rendering/ray_tracing/reflections" type="bool" setter="" getter="" default="true">
 			If [code]true[/code] and [member rendering/ray_tracing/enabled] is active, screen-space reflections are completed with ray traced reflections: every pixel that SSR could not resolve on screen traces a ray against the scene, and the hit is shaded with its material from the surface cache, the sun (with a ray traced shadow) and its lightmap, the lightmap probes, the [ProbeGIVolume]s around it or the environment ambient. Requires [member Environment.ssr_enabled]; rays that hit nothing still show the sky or reflection probes.
 		</member>

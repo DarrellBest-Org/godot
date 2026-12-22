@@ -5,6 +5,7 @@
 #VERSION_DEFINES
 
 #extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
 
 // Ray traced reflections (R6, R7 step 2), hybrid with screen space reflections like Lumen: SSR has already traced
 // every pixel against the depth buffer and found what is on screen. This pass traces the remainder (whatever SSR

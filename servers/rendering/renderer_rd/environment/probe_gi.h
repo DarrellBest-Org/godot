@@ -137,6 +137,8 @@ public:
 		RID irradiance[MAX_VOLUMES];
 		RID depth[MAX_VOLUMES];
 		RID offsets[MAX_VOLUMES];
+		LocalVector<float> lights[MAX_VOLUMES]; // LIGHT_FLOATS each.
+		RID sky; // The radiance octmap that rays leaving the scene see, null if there is none.
 	};
 
 	// Inputs for the per-pixel pass; GI::process_gi owns the buffers.
@@ -185,6 +187,8 @@ private:
 		uint32_t node_count = 0;
 		RID light_buffer;
 		uint32_t light_count = 0;
+		RID sky; // The radiance octmap of the last relight.
+		LocalVector<float> lights; // What light_buffer holds, for the passes that light ray hits.
 		RID ubo;
 
 		uint32_t probe_offset = 0;

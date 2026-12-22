@@ -98,7 +98,7 @@ layout(set = RT_SCENE_SET, binding = 11, std140) uniform RTFrame {
 	vec4 sun_direction; // xyz: towards the sun, w: 1.0 if there is a sun.
 	vec4 sun_color; // rgb * energy, w: 1.0 if the sun is baked into lightmaps (static bake mode).
 	vec4 ambient_color; // Environment ambient (rgb * energy), used by hits without baked light or probes. w: share from the sky.
-	vec4 to_sky[3]; // Rows of the world to sky basis; w: sky energy, radiance border size, unused.
+	vec4 to_sky[3]; // Rows of the world to sky basis; w: sky energy, radiance border size, the sun's indirect energy.
 	RTLightmap lightmaps[RT_MAX_LIGHTMAPS];
 }
 rt_frame;
@@ -134,6 +134,20 @@ rt_probe_volumes;
 layout(set = RT_SCENE_SET, binding = 15) uniform texture2D rt_probe_irradiance[PROBE_GI_MAX_VOLUMES];
 layout(set = RT_SCENE_SET, binding = 16) uniform texture2D rt_probe_depth[PROBE_GI_MAX_VOLUMES];
 layout(set = RT_SCENE_SET, binding = 17) uniform texture2D rt_probe_offsets[PROBE_GI_MAX_VOLUMES];
+
+// The lights of each volume, PROBE_GI_MAX_LIGHTS apart.
+layout(set = RT_SCENE_SET, binding = 18, std430) restrict readonly buffer RTProbeLights {
+	ProbeLight data[];
+}
+rt_probe_lights;
+
+// The sky as the probes see it. Not always the one of the ambient light above.
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+layout(set = RT_SCENE_SET, binding = 19) uniform texture2DArray rt_probe_sky;
+#else
+layout(set = RT_SCENE_SET, binding = 19) uniform texture2D rt_probe_sky;
+#endif
+layout(set = RT_SCENE_SET, binding = 20) uniform sampler rt_linear_mipmap_clamp;
 #endif
 
 struct RTSurface {
@@ -294,6 +308,21 @@ bool rt_trace(vec3 p_origin, vec3 p_dir, float p_max_t, uint p_cull_mask, out RT
 	return true;
 }
 
+// Whether a ray in world space direction p_dir hit the back of a one-sided surface. Front faces are clockwise, as
+// everywhere in Godot. Worked out from the winding because rayQueryGetIntersectionFrontFaceEXT reports the opposite side
+// for Godot's meshes. In object space the result also holds for mirrored instances.
+bool rt_hit_backface(RTHit p_hit, vec3 p_dir) {
+	RTInstance inst = rt_instances.data[p_hit.instance];
+	if ((inst.flags & RT_INSTANCE_FLAG_TWO_SIDED) != 0u) {
+		return false;
+	}
+	uint base = inst.index_offset + p_hit.primitive * 3u;
+	vec3 p0 = rt_fetch_position(rt_indices.data[base + 0u] + inst.vertex_offset);
+	vec3 p1 = rt_fetch_position(rt_indices.data[base + 1u] + inst.vertex_offset);
+	vec3 p2 = rt_fetch_position(rt_indices.data[base + 2u] + inst.vertex_offset);
+	return dot(cross(p2 - p0, p1 - p0), inverse(mat3(p_hit.object_to_world)) * p_dir) > 0.0;
+}
+
 // Rebuilds the surface at a hit of rt_trace.
 RTSurface rt_surface_from_hit(RTHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
 	RTInstance inst = rt_instances.data[p_hit.instance];
@@ -362,26 +391,33 @@ bool rt_visible(vec3 p_origin, vec3 p_dir, float p_max_t) {
 	return rt_shadow_ray(p_origin, p_dir, p_max_t, gl_RayFlagsTerminateOnFirstHitEXT) < 0.0;
 }
 
-// The environment's ambient light for a world space normal, as the scene shader mixes it.
-vec3 rt_environment_ambient(vec3 p_normal) {
+// The environment's light from a world space direction, as the scene shader mixes it for ambient light. p_lod is the
+// roughness level of the sky.
+vec3 rt_environment_light(vec3 p_normal, float p_lod) {
 	vec3 ambient = rt_frame.ambient_color.rgb;
 	if (rt_frame.ambient_color.w > 0.0) {
 		vec3 dir = vec3(dot(rt_frame.to_sky[0].xyz, p_normal), dot(rt_frame.to_sky[1].xyz, p_normal), dot(rt_frame.to_sky[2].xyz, p_normal));
 		float border = rt_frame.to_sky[1].w;
 		vec2 uv = vec3_to_oct_with_border(normalize(dir), vec2(border, 1.0 - border * 2.0));
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
-		vec3 sky = textureLod(rt_sky_radiance, vec3(uv, RT_MAX_ROUGHNESS_LOD), 0.0).rgb;
+		vec3 sky = textureLod(rt_sky_radiance, vec3(uv, p_lod), 0.0).rgb;
 #else
-		vec3 sky = textureLod(rt_sky_radiance, uv, RT_MAX_ROUGHNESS_LOD).rgb;
+		vec3 sky = textureLod(rt_sky_radiance, uv, p_lod).rgb;
 #endif
 		ambient = mix(ambient, sky * rt_frame.to_sky[0].w, rt_frame.ambient_color.w);
 	}
 	return ambient;
 }
 
+// The environment's ambient light for a world space normal.
+vec3 rt_environment_ambient(vec3 p_normal) {
+	return rt_environment_light(p_normal, RT_MAX_ROUGHNESS_LOD);
+}
+
 // Ambient light of a surface without a lightmap, as the scene shader ends up with it: the probe GI volumes blended
-// over the environment's ambient light (the same walk over the volumes as probe_gi.glsl's MODE_APPLY).
-vec3 rt_surface_ambient(RTSurface s) {
+// over the environment's ambient light (the same walk over the volumes as probe_gi.glsl's MODE_APPLY). With p_bounce, the volumes' share is what the probes
+// bounce on, before the energy setting that scales what is seen.
+vec3 rt_surface_ambient(RTSurface s, bool p_bounce) {
 	vec3 light = vec3(0.0);
 	float coverage = 0.0;
 #ifndef RT_NO_PROBE_VOLUMES
@@ -396,7 +432,7 @@ vec3 rt_surface_ambient(RTSurface s) {
 			continue;
 		}
 		float weight = fade * (1.0 - coverage);
-		light += irradiance.rgb * v.energy * weight;
+		light += irradiance.rgb * (p_bounce ? v.bounce : v.energy) * weight;
 		coverage += weight;
 	}
 #endif
@@ -405,7 +441,8 @@ vec3 rt_surface_ambient(RTSurface s) {
 
 // Irradiance arriving at the surface from everything but real-time lights: the instance's lightmap (as the scene
 // shader reads it) or its lightmap probes, else the probe GI volumes around it, else the environment's ambient light.
-vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmapped) {
+// p_bounce: see rt_surface_ambient.
+vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, bool p_bounce, out bool r_lightmapped) {
 	uint slot = p_instance.lightmap & 0xFFu;
 	r_lightmapped = slot < uint(RT_MAX_LIGHTMAPS);
 	if (slot == RT_LIGHTMAP_CAPTURE) {
@@ -414,9 +451,12 @@ vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmap
 		return rt_unpack_half4(p_instance.lightmap_uv_scale).rgb * max(1.0 + dot(direction, s.normal), 0.0);
 	}
 	if (!r_lightmapped) {
-		return rt_surface_ambient(s);
+		return rt_surface_ambient(s, p_bounce);
 	}
 
+	// Rays next to each other hit objects of different lightmaps. The clamp is for the invocations that are not lightmapped:
+	// some drivers read the descriptor for them too.
+	slot = min(slot, uint(RT_MAX_LIGHTMAPS - 1));
 	RTLightmap lm = rt_frame.lightmaps[slot];
 	vec4 uv_scale = rt_unpack_half4(p_instance.lightmap_uv_scale);
 	vec3 uvw = vec3(s.uv2 * uv_scale.zw + uv_scale.xy, float(p_instance.lightmap >> 16u));
@@ -424,10 +464,10 @@ vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmap
 
 	if (lm.params.y > 0.5) {
 		uvw.z *= 4.0; // SH lightmaps use four layers per slice.
-		vec3 l0 = textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw, 0.0).rgb;
-		vec3 l1n1 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 1.0), 0.0).rgb - vec3(0.5)) * 2.0;
-		vec3 l1_0 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 2.0), 0.0).rgb - vec3(0.5)) * 2.0;
-		vec3 l1p1 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 3.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 l0 = textureLod(sampler2DArray(rt_lightmap_textures[nonuniformEXT(slot)], rt_linear_clamp), uvw, 0.0).rgb;
+		vec3 l1n1 = (textureLod(sampler2DArray(rt_lightmap_textures[nonuniformEXT(slot)], rt_linear_clamp), uvw + vec3(0.0, 0.0, 1.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 l1_0 = (textureLod(sampler2DArray(rt_lightmap_textures[nonuniformEXT(slot)], rt_linear_clamp), uvw + vec3(0.0, 0.0, 2.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 l1p1 = (textureLod(sampler2DArray(rt_lightmap_textures[nonuniformEXT(slot)], rt_linear_clamp), uvw + vec3(0.0, 0.0, 3.0), 0.0).rgb - vec3(0.5)) * 2.0;
 		vec3 n = normalize(vec3(dot(lm.to_lightmap[0].xyz, s.normal), dot(lm.to_lightmap[1].xyz, s.normal), dot(lm.to_lightmap[2].xyz, s.normal)));
 		vec3 irradiance = l0 * exposure;
 		irradiance += l1n1 * n.y * (l0 * exposure * 4.0);
@@ -435,7 +475,16 @@ vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmap
 		irradiance += l1p1 * n.x * (l0 * exposure * 4.0);
 		return max(irradiance, vec3(0.0));
 	}
-	return textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw, 0.0).rgb * exposure;
+	return textureLod(sampler2DArray(rt_lightmap_textures[nonuniformEXT(slot)], rt_linear_clamp), uvw, 0.0).rgb * exposure;
+}
+
+// The sun's light on a surface, with a ray traced shadow.
+vec3 rt_surface_sun(RTSurface s) {
+	float n_dot_l = dot(s.normal, rt_frame.sun_direction.xyz);
+	if (rt_frame.sun_direction.w > 0.0 && n_dot_l > 0.0 && rt_visible(s.position + s.geometric_normal * 0.01, rt_frame.sun_direction.xyz, 1e5)) {
+		return rt_frame.sun_color.rgb * n_dot_l;
+	}
+	return vec3(0.0);
 }
 
 // Outgoing diffuse radiance of a hit: the sun (with a ray traced shadow, unless the lightmap already holds it),
@@ -443,14 +492,11 @@ vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmap
 vec3 rt_shade_surface(RTSurface s, uint p_instance) {
 	RTInstance inst = rt_instances.data[p_instance];
 	bool lightmapped;
-	vec3 light = rt_surface_indirect(s, inst, lightmapped);
+	vec3 light = rt_surface_indirect(s, inst, false, lightmapped);
 
 	bool sun_baked = lightmapped && rt_frame.sun_color.w > 0.5;
-	if (rt_frame.sun_direction.w > 0.0 && !sun_baked) {
-		float n_dot_l = dot(s.normal, rt_frame.sun_direction.xyz);
-		if (n_dot_l > 0.0 && rt_visible(s.position + s.geometric_normal * 0.01, rt_frame.sun_direction.xyz, 1e5)) {
-			light += rt_frame.sun_color.rgb * n_dot_l;
-		}
+	if (!sun_baked) {
+		light += rt_surface_sun(s);
 	}
 	return s.albedo * light + s.emission;
 }

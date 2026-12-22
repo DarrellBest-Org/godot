@@ -5,6 +5,7 @@
 #VERSION_DEFINES
 
 #extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
 
 // Probe GI trace pass on the hardware ray tracing scene: the same job as probe_gi.glsl's MODE_TRACE, but the rays go
 // through the scenario's TLAS and materials come from the surface cache. So probes also see moving objects and
@@ -32,17 +33,6 @@ bool light_blocked(vec3 origin, vec3 dir, float max_t) {
 	return !rt_visible(origin + dir * RAY_OFFSET, dir, max_t - RAY_OFFSET);
 }
 
-// Whether the ray hit the back of a triangle. Front faces are clockwise, as everywhere in Godot. Worked out from the
-// winding because rayQueryGetIntersectionFrontFaceEXT reports the opposite side for Godot's meshes. In object
-// space the result also holds for mirrored instances.
-bool hit_backface(RTInstance p_instance, uint p_primitive, vec3 p_object_dir) {
-	uint base = p_instance.index_offset + p_primitive * 3u;
-	vec3 p0 = rt_fetch_position(rt_indices.data[base + 0u] + p_instance.vertex_offset);
-	vec3 p1 = rt_fetch_position(rt_indices.data[base + 1u] + p_instance.vertex_offset);
-	vec3 p2 = rt_fetch_position(rt_indices.data[base + 2u] + p_instance.vertex_offset);
-	return dot(cross(p2 - p0, p1 - p0), p_object_dir) > 0.0;
-}
-
 void main() {
 	vec3 origin;
 	vec3 dir;
@@ -57,10 +47,7 @@ void main() {
 		return;
 	}
 
-	RTInstance instance = rt_instances.data[hit.instance];
-	bool two_sided = (instance.flags & RT_INSTANCE_FLAG_TWO_SIDED) != 0u;
-	// The inverse of the 3x3 part is enough: only the direction matters.
-	if (!two_sided && hit_backface(instance, hit.primitive, inverse(mat3(hit.object_to_world)) * dir)) {
+	if (rt_hit_backface(hit, dir)) {
 		store_backface(hit.t);
 		return;
 	}
