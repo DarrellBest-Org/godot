@@ -33,7 +33,6 @@
 #include "core/config/project_settings.h"
 #include "core/io/image.h"
 #include "core/object/worker_thread_pool.h"
-
 #include "tests/test_macros.h"
 
 namespace TestBetsy {
