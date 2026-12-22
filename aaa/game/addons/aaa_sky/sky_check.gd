@@ -3,10 +3,11 @@ extends SceneTree
 ##
 ##     godot --path game --script res://addons/aaa_sky/sky_check.gd -- <spec.json> <out dir>
 ##
-## The spec is {"shots": [{"name", "size": [w, h], "fov", "look": [elevation, bearing], "set": {AaaSky property:
-## value}, "ground": bool, "exposure": float, "hdr": bool}]}. Each shot is saved as <name>.png (AgX) or, with "hdr",
+## The spec is {"shots": [{"name", "size": [w, h], "fov", "look": [elevation, bearing], "eye": metres up, "set": {AaaSky property:
+## value}, "ground": bool, "places": [[x, z]], "exposure": float, "hdr": bool}]}. Each shot is saved as <name>.png (AgX) or, with "hdr",
 ## instead <name>.f32 (linear RGB floats, row by row). Prints "BUILD SKY {json}" with, per shot, the sun above the clouds
-## ("sun"), the light node's energy under them and the shares the clouds leave.
+## ("sun"), the light node's energy under them, the shares the clouds leave (also at each of "places" on the ground) and
+## whether they cast shadows.
 
 const HILLS := [[0.6, 60.0], [2.0, 160.0], [6.0, 420.0], [14.0, 900.0], [28.0, 1700.0]]  # distance km, height m
 
@@ -54,7 +55,8 @@ func _run() -> void:
 		environment.tonemap_exposure = shot.get("exposure", 1.0)
 		_camera.fov = shot.fov
 		var look := AaaSunClock.from_angles(shot.look[0], shot.look[1])
-		_camera.look_at_from_position(Vector3(0.0, 2.0, 0.0), Vector3(0.0, 2.0, 0.0) + look,
+		var eye := Vector3(0.0, shot.get("eye", 2.0), 0.0)
+		_camera.look_at_from_position(eye, eye + look,
 			Vector3.UP if absf(look.y) < 0.99 else Vector3.FORWARD)
 		await process_frame
 		node._wind_shift = Vector2.ZERO
@@ -77,7 +79,10 @@ func _run() -> void:
 			image.save_png(args[1].path_join(shot.name + ".png"))
 		var light := node.sun_colour.srgb_to_linear() * node.sun_energy
 		report.shots[shot.name] = {"sun": [light.r, light.g, light.b],
-			"light": node.sun_light.light_energy, "shade": node.sun_share(Vector3.ZERO, 150.0), "open": _open_share(node), "direction": [node.sun_direction.x, node.sun_direction.y, node.sun_direction.z]}
+			"light": node.sun_light.light_energy, "shade": node.sun_share(Vector3.ZERO, 150.0), "open": _open_share(node),
+			"casts": AaaSky.can_cast_shadows(), "places": shot.get("places", []).map(
+				func(at: Array) -> float: return node.sun_share(Vector3(at[0], 0.0, at[1]), 0.0)),
+			"direction": [node.sun_direction.x, node.sun_direction.y, node.sun_direction.z]}
 	print("BUILD SKY " + JSON.stringify(report))
 	quit(0)
 

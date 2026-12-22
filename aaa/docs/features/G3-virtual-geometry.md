@@ -1,6 +1,6 @@
 # G3 Virtual geometry
 
-**Rating: 42 / 100.** Goal: 100. Cluster-based LOD that renders film-quality meshes at any count.
+**Rating: 46 / 100.** Goal: 100. Cluster-based LOD that renders film-quality meshes at any count.
 
 **Rating basis:** 0 to 20 (2026-12-22, engine PR 72 on `aaa/4.7`): sub-feature 1 is in: `modules/virtual_geometry` builds a Nanite-style cluster DAG (128-triangle clusters, groups of about 8 simplified to half with locked borders, monotonic errors and spheres) and `VirtualMeshInstance3D` draws a crack-free cut at 1 px error each frame. A 1.26M-triangle scan builds in 2.7 s (target 1M in 10 s) and draws 558k / 427k triangles close up and mid-range where stock auto-LOD draws all 1.26M, within 0.004 SSIM of the full mesh. Held at 20 by the reviewer: the cut is picked on the CPU with no culling, each instance copies the vertices, no GPU numbers.
 
@@ -9,6 +9,8 @@
 30 to 38 (2026-12-22, engine PR 107 on `aaa/4.7`, reviewed by a second agent who rebuilt and re-ran it): sub-feature 2 is in except timings. Two-phase GPU occlusion culling: the early pass tests clusters against the frustum and last frame's Hi-Z pyramid, the late pass retests rejects against the current depth prepass and draws them, so camera cuts and moving occluders cannot lose geometry. Level changes use 1/6-octave steps with hysteresis. Shadows, probes and other viewports draw the full cut. The reviewer compared culling on against off on software Vulkan: a wall hiding the rocks (987k drawn triangles visible, 59k hidden), rocks racing out from behind a wall, a camera spinning every frame, the author's jump script, a second viewport, and MSAA with render scale 0.6 all gave 0 differing pixels. Held at 38: no GPU timings (Thor's card is out until a reboot), Direct3D 12 and Compatibility draw the root cut, Mobile culls to the frustum only, 32,767 copies per node, no compute raster, no streaming.
 
 38 to 42 (2026-12-22, engine PR 118 on `aaa/4.7`, reviewed by a second agent who rebuilt and re-ran it): virtual geometry is usable from import. A checkbox in the 3D scene import settings (`Meshes > Virtual Geometry`, off by default, minimum 10,000 triangles) turns detailed static meshes into `VirtualMultiMeshInstance3D` nodes, one per surface for models with several materials, with vertices shared between surfaces locked so surfaces do not crack. Skinned, blend-shape, scripted and animated meshes stay ordinary. The reviewer imported quiver_tree_01 (150k triangles, 2 materials) both ways: stock 150,124 triangles, virtual 9,131 / 52,041 / 20,697 at near / mid / far, SSIM 0.996 / 0.986 / 0.989, no cracks. Held at 42: the author's jacaranda near view (3.86M triangles, 3 materials) reaches only SSIM 0.922 against stock (leaves under a pixel; the target is 0.99), the converted scene file grows from 119 MB to 157 MB and loads in 1.7 to 1.9 s instead of 1.2 s, no GPU timings, no compute raster for micro-triangles (step 3b), no streaming, no skinned clusters, Direct3D 12 and Compatibility draw the root cut, light bakes leave these nodes out.
+
+42 to 46 (2026-12-22, engine PR 130 on `aaa/4.7`, reviewed by a second agent who rebuilt and re-ran it): sub-feature 5 is partly in. `VirtualMultiMeshInstance3D.streaming_memory_mb` keeps only the clusters the camera needs in video memory. Clusters are packed into pages of up to 4,096 vertices, the GPU cut reports how much each page is wanted, and coarser clusters stand in for a missing page, so nothing cracks. The 1.26M-triangle scan takes 17.6 MB instead of 47.8 MB with identical far and mid views and SSIM 0.996 close up. The reviewer's own scenes at a 12 MB limit matched everything loaded in 19 of 20 views, culling on against off was identical with streaming on, and 40 random changes under heap checking were clean. Held at 46: the limit is per node with no shared budget; it is not a hard cap (13.6 MB in use at a 12 MB limit); pages come from system memory, which holds the mesh twice; the 3.86M-triangle jacaranda falls to SSIM 0.70 close up at 64 MB per material (the author's number, not reproduced); the 100 million triangle target is not measured; no GPU timings.
 
 ## What 100 looks like
 
@@ -45,8 +47,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** cluster DAG builder, `VirtualMesh`, `VirtualMeshInstance3D` with a CPU cut by screen error, `RenderingServer.mesh_surface_set_index_draw_count` (engine PR 72 on `aaa/4.7`); `VirtualMultiMeshInstance3D`, a GPU cut per copy with frustum culling, a triangle budget, multi-draw indirect and a writable index buffer (engine PR 82). Evidence: project files `godot-aaa/virtual-geometry/`.
-- **Gap to 100:** Hi-Z occlusion and copy-level culling, GPU timings, Direct3D 12 and Compatibility paths, software raster for micro-triangles, visibility buffer, streaming, skinned clusters, foliage, VSM and ray tracing integration, mesh-shader path, GPU numbers.
+- **Ours:** cluster DAG builder, `VirtualMesh`, `VirtualMeshInstance3D` with a CPU cut by screen error, `RenderingServer.mesh_surface_set_index_draw_count` (engine PR 72 on `aaa/4.7`); `VirtualMultiMeshInstance3D`, a GPU cut per copy with frustum culling, a triangle budget, multi-draw indirect and a writable index buffer (engine PR 82); two-phase occlusion culling (PR 107); import option and several materials (PR 118); page streaming within a memory limit per node (PR 130). Evidence: project files `godot-aaa/virtual-geometry/`.
+- **Gap to 100:** GPU timings, a streaming budget shared by all nodes and pages from disk, Direct3D 12 and Compatibility paths, software raster for micro-triangles, visibility buffer, skinned clusters, foliage, VSM and ray tracing integration, mesh-shader path, GPU numbers.
 
 ## How it gets built
 
@@ -55,6 +57,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Hi-Z occlusion culling and copy-level culling (the cost is copies times clusters today), with GPU pass times on Thor; a flythrough with frame-to-frame difference (POP) across level changes, ideally with hysteresis; per-camera culling that stays safe for reflection probes; say in the docs that `Viewport` render info overstates this node
-2. Compute rasterizer for micro-triangles
-3. Cluster page streaming by screen error
+1. One streaming budget for all nodes, and pages loaded from disk, so a large scene opens without reading every mesh
+2. GPU pass times on Thor
+3. Compute rasterizer for micro-triangles, once Thor can time it
