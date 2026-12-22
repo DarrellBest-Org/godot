@@ -159,6 +159,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ghost.add_argument("--alpha", action="store_true", help="a transparent bar (no motion vectors)")
     ghost.add_argument("--out", help="folder for the frames (default: artifacts/ghost_trail)")
+    tile_wear = commands.add_parser(
+        "tile-wear", help="worn ceramic tile for tile_surface.gdshaderinc: 64 tiles from sound to gone, and a grime map"
+    )
+    tile_wear.add_argument("prefix", help="res:// or file prefix; writes <prefix>_shape.png, _look.png and _grime.png")
+    tile_wear.add_argument("--seed", type=int, default=0)
+    tile_wear.add_argument("--tile-pixels", type=int, default=256, help="pixels per tile: 64, 128, 256 or 512")
+    tile_wear.add_argument("--grime-pixels", type=int, default=2048, help="side of the grime map, 256 to 4096")
+
     wear = commands.add_parser(
         "wear", help="bake a scene's geometry-driven wear volume (crevices, run-off, rust, sky) for its shaders"
     )
@@ -333,6 +341,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
+        "tile-wear": lambda: platform.tile_wear(args.prefix, args.seed, args.tile_pixels, args.grime_pixels),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),

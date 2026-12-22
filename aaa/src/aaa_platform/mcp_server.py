@@ -177,6 +177,18 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 
 @server.tool()
+async def make_tile_wear(
+    prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048
+) -> dict[str, Any]:
+    """Makes the textures a worn ceramic tile material needs (aaa_render's tile_surface.gdshaderinc): two texture
+    arrays of 64 tiles running from sound through chipped, cracked and broken to the bare mortar bed (slope, height,
+    glaze; cracks, tone, ceramic, roughness), and a tileable grime map (dirt film, run-off streaks, settlement cracks,
+    pitting). Writes <prefix>_shape.png, _look.png and _grime.png with import settings. Same seed, same bytes; about
+    a minute at the default size."""
+    return await _call(lambda: platform().tile_wear(prefix, seed, tile_pixels, grime_pixels))
+
+
+@server.tool()
 async def bake_wear(scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
     """Bakes a scene's geometry-driven wear volume: its triangles on a voxel grid give, per point near a surface,
     how many surfaces are close (crevices, edges), water run-off from openings and see-through roofs, rust

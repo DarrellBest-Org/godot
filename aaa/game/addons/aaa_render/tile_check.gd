@@ -1,0 +1,98 @@
+extends SceneTree
+## Renders the worn-tile test wall for tests/test_tilewear.py to measure:
+##
+##     godot --path game --script res://addons/aaa_render/tile_check.gd -- <out dir>
+##
+## (Needs a renderer.) An unshaded wall, 6 x 6 m, seen straight on by an orthographic camera at SIZE x SIZE pixels:
+## green glaze, red mortar and clay, no dirt, so a pixel's colour says what is there. Frames: whole (tile_damage 0),
+## some, much (more damage), wet (a wear volume whose left half has full run-off), dirty (that volume with grime,
+## streaks and no missing tiles) and dusty (the same without the volume). Prints "BUILD TILE {json}" with the file names.
+
+const SIZE := 512
+const EXTENT := 6.0
+const TILES := "res://materials/tiles/worn_%s.png"
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() != 1:
+		push_error("usage: tile_check.gd -- <out dir>")
+		quit(1)
+		return
+	quit(await _render(args[0]))
+
+
+## A 2 x 1 x 1 volume: run-off on the left half of the wall only, no corners, rust or sky.
+func _half_wet() -> ImageTexture3D:
+	var slice := Image.create_empty(2, 1, false, Image.FORMAT_RGBA8)
+	slice.set_pixel(0, 0, Color(0.25, 1.0, 0.0, 0.0))
+	slice.set_pixel(1, 0, Color(0.25, 0.0, 0.0, 0.0))
+	var slices: Array[Image] = [slice, slice]
+	var volume := ImageTexture3D.new()
+	volume.create(Image.FORMAT_RGBA8, 2, 1, 2, false, slices)
+	return volume
+
+
+func _render(out_dir: String) -> int:
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode unshaded;
+#include "res://addons/aaa_render/shaders/tile_surface.gdshaderinc"
+varying vec3 world_pos;
+void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() { ALBEDO = tile_surface(world_pos, vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, 1.0)).albedo; }
+"""
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter(&"tile_shape_layers", load(TILES % "shape"))
+	material.set_shader_parameter(&"tile_look_layers", load(TILES % "look"))
+	material.set_shader_parameter(&"tile_grime_map", load(TILES % "grime"))
+	for name: StringName in [&"tile_color_a", &"tile_color_b", &"grout_color"]:
+		material.set_shader_parameter(name, Color(0.0, 0.8, 0.0))
+	for name: StringName in [&"tile_body_color", &"tile_bed_color"]:
+		material.set_shader_parameter(name, Color(0.8, 0.0, 0.0))
+	material.set_shader_parameter(&"tile_settlement", 0.0)
+	material.set_shader_parameter(&"wear_origin", Vector3(-EXTENT, -EXTENT, -1.0))
+	material.set_shader_parameter(&"wear_extent", Vector3(2.0 * EXTENT, 2.0 * EXTENT, 2.0))
+	material.set_shader_parameter(&"wear_volume", _half_wet())
+
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(SIZE, SIZE)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.own_world_3d = true
+	var wall := MeshInstance3D.new()
+	wall.mesh = QuadMesh.new()
+	(wall.mesh as QuadMesh).size = Vector2(EXTENT, EXTENT)
+	wall.material_override = material
+	viewport.add_child(wall)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = EXTENT
+	camera.position = Vector3(0.0, 0.0, 5.0)
+	viewport.add_child(camera)
+	root.add_child(viewport)
+
+	# name: [tile_damage, grime and streaks, wear_strength]
+	var frames := {
+		"whole": [0.0, 0.0, 0.0], "some": [0.1, 0.0, 0.0], "much": [0.4, 0.0, 0.0],
+		"wet": [0.1, 0.0, 1.0], "dirty": [0.0, 0.7, 1.0], "dusty": [0.0, 0.7, 0.0],
+	}
+	var files: Array[String] = []
+	for frame: String in frames:
+		var values: Array = frames[frame]
+		material.set_shader_parameter(&"tile_damage", values[0])
+		material.set_shader_parameter(&"grime", values[1])
+		material.set_shader_parameter(&"tile_streaks", 1.0 if values[1] > 0.0 else 0.0)
+		material.set_shader_parameter(&"wear_strength", values[2])
+		for i in 3:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		viewport.get_texture().get_image().save_png(out_dir.path_join(frame + ".png"))
+		files.append(frame + ".png")
+	print("BUILD TILE %s" % JSON.stringify({"files": files}))
+	return 0

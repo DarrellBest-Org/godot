@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, impostors, posefit, wear
+from aaa_platform import assets, decals, impostors, posefit, tilewear, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -240,6 +240,11 @@ class Platform:
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
+
+    def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
+        """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
+        ``<prefix>_look.png`` (texture arrays of 64 tiles, sound to gone) and ``<prefix>_grime.png``."""
+        return tilewear.generate(self._path(prefix, write=True), seed, tile_pixels, grime_pixels)
 
     def wear(self, scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
         """Bakes a scene's geometry-driven wear volume (wear.py) to ``out`` (res:// prefix, default the scene's
