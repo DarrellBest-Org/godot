@@ -16,15 +16,15 @@
     127,
     129
   ],
-  "triangles": 544516,
+  "triangles": 1302793,
   "per_class": {
-    "metal": 145514,
-    "see_through": 123995,
-    "solid": 275007
+    "metal": 488809,
+    "see_through": 128588,
+    "solid": 685396
   },
-  "near_surface_voxels": 503932,
-  "mean_runoff_near_surfaces": 0.2428,
-  "mean_rust_near_surfaces": 0.2162,
-  "mean_sky_near_surfaces": 0.1809,
-  "crevice_share": 0.2372
+  "near_surface_voxels": 633000,
+  "mean_runoff_near_surfaces": 0.287,
+  "mean_rust_near_surfaces": 0.2652,
+  "mean_sky_near_surfaces": 0.1915,
+  "crevice_share": 0.4035
 }
