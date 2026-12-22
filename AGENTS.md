@@ -236,7 +236,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 12. G18 and G16: cinematics and VFX.
 13. R24 and T16: scans and splats.
 
-### Rendering and lighting (average 28)
+### Rendering and lighting (average 29)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -283,7 +283,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | P12 | [Variable rate shading](aaa/docs/features/P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](aaa/docs/features/P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 30)
+### Geometry, worlds, content and gameplay systems (average 31)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -297,8 +297,8 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 62 | Add-on |
 | G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 46 | Add-on |
 | G10 | [Animation](aaa/docs/features/G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 22 | Engine C++ and add-ons; RigLogic is MIT |
-| G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 14 | Engine C++ or GDExtension |
+| G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 15 | Engine C++ and add-ons; RigLogic is MIT |
+| G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](aaa/docs/features/G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 8 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 35 | Add-on |
