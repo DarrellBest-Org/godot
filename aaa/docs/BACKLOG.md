@@ -243,3 +243,11 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 3. Production toolkit: started (addons are game-agnostic; extract into a reusable addon pack).
 4. World expansion: open (driven by CONA).
 5. Engine research: open (first candidate: script-bound lightmap bake).
+
+## Owed or small, from the R7 step 1 review (PR 76)
+
+- Owed on Thor: GPU timings of the BLAS builds, TLAS build and debug pass (PASS-MS); a card without ray query support must start with RT enabled and print the "no ray query support" notice.
+- `tlas_build` skips the hit-SBT-range check whenever the device supports ray query; key it on the caller instead so ray tracing pipeline users keep validation.
+- Ray tracing heaps only grow; add shrink or compaction for levels that peaked high.
+- `mesh_create_arrays_from_surface_data` runs on the render thread for every surface added with RT on; time it for big streamed meshes.
+- Add a scene-level test (add/free 600 meshes: stats return to 0, heap capacity stable, no errors).
