@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, tilewear, wear
+from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, scan, tilewear, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -265,6 +265,42 @@ class Platform:
         path = self._path(prefix, write=True)
         self.settings.writable(path.with_name(path.name + "_shape.png"))
         return tilewear.generate(path, seed, tile_pixels, grime_pixels)
+
+    def scan_material(
+        self,
+        albedo: str,
+        out: str,
+        *,
+        source: str,
+        author: str,
+        licence: str,
+        normal: str | None = None,
+        height: str | None = None,
+        roughness: str | None = None,
+        max_clamp: float = scan.DEFAULT_MAX_CLAMP,
+        tile: bool = True,
+    ) -> dict[str, Any]:
+        """Turns a photo-scanned material (scan.py) into de-lit, range-checked, tileable PNGs and a provenance
+        JSON record at ``out`` (a res:// or file prefix)."""
+        albedo_path = self._path(albedo)
+        normal_path = self._path(normal) if normal else None
+        height_path = self._path(height) if height else None
+        roughness_path = self._path(roughness) if roughness else None
+        prefix = self._path(out, write=True)
+        # The files land beside the prefix, so their folder and sibling names must stay inside writable scope.
+        self.settings.writable(prefix.with_name(prefix.name + "_albedo.png"))
+        return scan.ingest(
+            albedo_path,
+            prefix,
+            source=source,
+            author=author,
+            licence=licence,
+            normal=normal_path,
+            height=height_path,
+            roughness=roughness_path,
+            max_clamp=max_clamp,
+            tile=tile,
+        )
 
     def foliage_reduce(
         self,

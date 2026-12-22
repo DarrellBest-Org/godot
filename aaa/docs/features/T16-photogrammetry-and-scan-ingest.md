@@ -1,8 +1,8 @@
 # T16 Photogrammetry and scan ingest (added 2026-12-21)
 
-**Rating: 0 / 100.** Goal: 100. Turning photos and scans of real places and objects into game assets.
+**Rating: 18 / 100.** Goal: 100. Turning photos and scans of real places and objects into game assets.
 
-**Rating basis:** Nothing in stock Godot or ours.
+**Rating basis:** Step 1: `aaa scan-material` removes baked sun, sky and vignette from a scanned texture, checks its albedo range, makes it tile and records its licence. On three real scans relit with a known sun it removes 80% and 94% of the error on two walls and 24% on a gravel scan that already has light baked in. No photo-to-mesh step, no retopology.
 
 ## What 100 looks like
 
@@ -33,8 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing.
-- **Gap to 100:** Everything.
+- **Ours:** `aaa scan-material` (de-lighting, range check, seamless tiling of all maps together, licence record).
+- **Gap to 100:** Photo set to mesh and textures, retopology and LODs for scanned props, material capture, a scan-against-photo check, the splat path (R24).
 
 ## How it gets built
 
@@ -43,4 +43,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Meshroom (open source) pipeline test
+1. Meshroom (open source) pipeline test: photo set to mesh and textures
+2. Retopology and LODs for a scanned prop
+3. The scan-against-photo check (SSIM 0.85)
