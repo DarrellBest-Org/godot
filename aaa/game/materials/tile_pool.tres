@@ -20,7 +20,6 @@ shader_parameter/tile_shape_layers = ExtResource("3")
 shader_parameter/tile_look_layers = ExtResource("4")
 shader_parameter/tile_grime_map = ExtResource("5")
 shader_parameter/grime = 0.7
-shader_parameter/wetness = 0.62
 shader_parameter/waterline = -0.35
 shader_parameter/stain_map = ExtResource("2")
 shader_parameter/use_stain_map = true

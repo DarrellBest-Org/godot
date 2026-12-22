@@ -48,6 +48,7 @@ func _initialize() -> void:
 	load("res://slices/pool/pool_vines.gd").build(_root)
 	_build_lighting()
 	_build_wear()
+	_build_wetness()
 	_build_gameplay()
 	load("res://slices/pool/pool_trees.gd").build(_root)
 	_build_audio()
@@ -122,13 +123,13 @@ func _build_basin() -> void:
 	_place(basin, "ladder", Vector3(4, 0, -BASIN_Z))
 	_place(basin, "ladder", Vector3(-3, 0, BASIN_Z), 180)
 
-	# Drained: the basin floor holds puddles (tile_pool's wetness), not a water sheet. They mirror the hall.
+	# Drained: the basin floor holds puddles (the wetness map below), not a water sheet. They mirror the hall.
 	var mirror := AaaPlanarReflection.new()
 	mirror.name = "PuddleMirror"
 	mirror.position = Vector3(0.0, -DEPTH, 0.0)
 	mirror.materials = [load("res://materials/tile_pool.tres")]
 	mirror.receiver_layer = MIRROR_LAYER
-	mirror.strength = 1.5
+	mirror.strength = 1.0
 	mirror.mirror_layers = MIRRORED_LAYERS
 	_add(basin, mirror)
 
@@ -605,6 +606,38 @@ func _build_wear() -> void:
 	if ResourceLoader.exists(WEAR):
 		volume.set(&"volume", load(WEAR))
 	_add(_root, volume)
+
+
+# --- water ---------------------------------------------------------------------------------------------
+
+## Rain water on the two floors (addons/aaa_water/wetness_map.gd): solved from the built scene into its low spots by
+## `aaa wetness res://slices/pool/pool.tscn`; rebuild, then solve again, after moving geometry.
+func _build_wetness() -> void:
+	_wetness("WetDeck", Vector3.ZERO, Vector2(2.0 * HALF_X, 2.0 * HALF_Z), "tile_floor", 0.9, 1.0)
+	var basin := _wetness("WetBasin", Vector3(0.0, -DEPTH, 0.0), Vector2(2.0 * BASIN_X, 2.0 * BASIN_Z), "tile_pool", 0.8, 1.0)
+	basin.fall = Vector2(0.0012, 0.0)  # laid to the old drain at the east end
+
+
+func _wetness(label: String, at: Vector3, size: Vector2, material: String, rainfall: float, strength: float) -> AaaWetnessMap:
+	var wetness := AaaWetnessMap.new()
+	wetness.name = label
+	wetness.position = at
+	wetness.size = size
+	wetness.rainfall = rainfall
+	wetness.strength = strength
+	wetness.seed = SEED
+	wetness.materials = [load("res://materials/%s.tres" % material)]
+	var map := "res://slices/pool/pool_wetness_%s.png" % label.to_snake_case()
+	if ResourceLoader.exists(map):
+		wetness.map = load(map)
+	_add(_root, wetness)
+	var leaves := AaaFloatingDebris.new()
+	leaves.name = label + "Floating"
+	leaves.wetness = NodePath("../" + label)
+	leaves.density = 9.0
+	leaves.seed = SEED
+	_add(_root, leaves)
+	return wetness
 
 
 # --- light ---------------------------------------------------------------------------------------------

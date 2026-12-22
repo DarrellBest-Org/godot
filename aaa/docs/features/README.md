@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 36 of 100** (rendering and lighting 32, post 41, geometry 34, tools 40).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 37 of 100** (rendering and lighting 33, post 41, geometry 34, tools 41).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -24,7 +24,7 @@ The first catalog had 52 features at 40. 29 features were added at the 2026 bar,
 | R5 | 50 | 48 |
 | R6 | 52 | 48 |
 | R7 | 5 | 3 |
-| R9 | 30 | 58 |
+| R9 | 30 | 60 |
 | R10 | 52 | 50 |
 | R12 | 25 | 20 |
 | R13 | 22 | 15 |
@@ -118,7 +118,7 @@ is part of the first feature that needs it.
 
 ## Index
 
-### Rendering and lighting (average 32)
+### Rendering and lighting (average 33)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -130,7 +130,7 @@ is part of the first feature that needs it.
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 29 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
-| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 58 | Add-on (sky shader and compute) first |
+| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 60 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
@@ -139,7 +139,7 @@ is part of the first feature that needs it.
 | R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
 | R16 | [Many lights](R16-many-lights.md) (new) | 25 | Engine C++ |
 | R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 30 | Engine C++ |
-| R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 15 | Add-on |
+| R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 36 | Add-on |
 | R19 | [Real-time path tracing](R19-real-time-path-tracing.md) (new) | 0 | Engine C++ |
 | R20 | [Neural rendering](R20-neural-rendering.md) (new) | 0 | Engine C++ plus vendor SDKs |
 | R21 | [Tessellation and displacement](R21-tessellation-and-displacement.md) (new) | 0 | Engine C++ |
@@ -198,7 +198,7 @@ is part of the first feature that needs it.
 | G27 | [ML animation and deformers](G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 
-### Tools, pipeline and the agent platform (average 40)
+### Tools, pipeline and the agent platform (average 41)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
