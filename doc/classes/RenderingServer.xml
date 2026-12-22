@@ -4019,6 +4019,14 @@
 				[param srgb] should be [code]true[/code] when the texture uses nonlinear sRGB encoding and [code]false[/code] when the texture uses linear encoding.
 			</description>
 		</method>
+		<method name="texture_get_streaming_info" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="texture" type="RID" />
+			<description>
+				Returns the texture streaming state of [param texture], or an empty [Dictionary] if the texture is not streamed. Mipmap levels are given as the first level in video memory, where [code]0[/code] is the full resolution. See [member ProjectSettings.rendering/textures/streaming/enabled].
+				[b]Note:[/b] This waits for the rendering thread, so it is meant for debugging.
+			</description>
+		</method>
 		<method name="texture_proxy_create" deprecated="ProxyTexture was removed in Godot 4.">
 			<return type="RID" />
 			<param index="0" name="base" type="RID" />
@@ -4076,6 +4084,21 @@
 			<param index="2" name="height" type="int" />
 			<description>
 				Sets the size at which the texture should be [i]displayed[/i] in 2D, ignoring its original size. This does not rescale the texture data itself, only how it is drawn in 2D. Set [param width] and [param height] to 0 to disable the size override.
+			</description>
+		</method>
+		<method name="texture_set_streaming_pinned">
+			<return type="void" />
+			<param index="0" name="texture" type="RID" />
+			<param index="1" name="pinned" type="bool" />
+			<description>
+				If [param pinned] is [code]true[/code], a streamed texture is kept at its full resolution whatever its distance to the camera or the streaming budget. Does nothing if the texture is not streamed.
+			</description>
+		</method>
+		<method name="texture_streaming_set_budget">
+			<return type="void" />
+			<param index="0" name="bytes" type="int" />
+			<description>
+				Sets the video memory that streamed textures may use together, in bytes. Overrides [member ProjectSettings.rendering/textures/streaming/budget_mb].
 			</description>
 		</method>
 		<method name="viewport_attach_camera">
@@ -6261,6 +6284,18 @@
 		</constant>
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION" value="10" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered to optimize the current scene. These compilations are done in the background and should not cause any stutters whatsoever.
+		</constant>
+		<constant name="RENDERING_INFO_TEXTURE_STREAMING_BUDGET" value="11" enum="RenderingInfo">
+			Video memory that streamed textures may use together (in bytes), or [code]0[/code] if texture streaming is not active. See [member ProjectSettings.rendering/textures/streaming/enabled].
+		</constant>
+		<constant name="RENDERING_INFO_TEXTURE_STREAMING_MEM_USED" value="12" enum="RenderingInfo">
+			Video memory used by streamed textures (in bytes).
+		</constant>
+		<constant name="RENDERING_INFO_TEXTURE_STREAMING_MEM_WANTED" value="13" enum="RenderingInfo">
+			Video memory that streamed textures would use without a budget to show the current view at full detail (in bytes). When this is larger than [constant RENDERING_INFO_TEXTURE_STREAMING_BUDGET], some textures are shown with less detail.
+		</constant>
+		<constant name="RENDERING_INFO_TEXTURE_STREAMING_PENDING" value="14" enum="RenderingInfo">
+			Number of streamed textures whose mipmaps are still being loaded or removed. [code]0[/code] means that the current view is settled.
 		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.

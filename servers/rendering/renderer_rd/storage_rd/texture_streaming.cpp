@@ -1,0 +1,368 @@
+/**************************************************************************/
+/*  texture_streaming.cpp                                                   */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "texture_streaming.h"
+
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
+#include "core/templates/sort_array.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+
+using namespace RendererRD;
+
+// A surface that was visible this recently still counts, so that viewports which don't update every frame
+// don't make its textures come and go.
+static constexpr uint64_t VISIBLE_FRAMES = 8;
+// Each swap makes the materials that use the texture rebuild their uniform sets. Spread them out.
+static constexpr uint32_t MAX_SWAPS_PER_FRAME = 16;
+
+TextureStreaming::Entry *TextureStreaming::_get(Handle p_handle) {
+	const uint32_t index = p_handle & 0xFFFFFFFF;
+	const uint32_t generation = p_handle >> 32;
+	if (generation == 0 || index >= entries.size()) {
+		return nullptr;
+	}
+	Entry &entry = entries[index];
+	return entry.used && entry.generation == generation ? &entry : nullptr;
+}
+
+TextureStreaming::Handle TextureStreaming::register_texture(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source, Image::Format p_gpu_format, int p_resident_mip) {
+	ERR_FAIL_COND_V(!enabled, INVALID_HANDLE);
+	ERR_FAIL_NULL_V(p_source.load, INVALID_HANDLE);
+	ERR_FAIL_COND_V(p_source.mipmaps < 1 || p_source.mipmaps > (int)TextureStreamingSolver::MAX_MIPS, INVALID_HANDLE);
+	ERR_FAIL_INDEX_V(p_resident_mip, p_source.mipmaps, INVALID_HANDLE);
+
+	uint32_t index;
+	if (free_entries.is_empty()) {
+		index = entries.size();
+		entries.push_back(Entry());
+	} else {
+		index = free_entries[free_entries.size() - 1];
+		free_entries.resize(free_entries.size() - 1);
+	}
+
+	Entry &entry = entries[index];
+	const uint32_t generation = entry.generation;
+	entry = Entry();
+	entry.generation = generation;
+	entry.used = true;
+	entry.texture = p_texture;
+	entry.source = p_source;
+	entry.tail_mip = p_resident_mip;
+	entry.resident_mip = p_resident_mip;
+	entry.wanted_mip = p_resident_mip;
+	entry.target_mip = p_resident_mip;
+	entry.texels_per_uv = Math::sqrt((float)p_source.width * (float)p_source.height);
+	for (int i = 0; i < p_source.mipmaps; i++) {
+		const int width = MAX(p_source.width >> i, 1);
+		const int height = MAX(p_source.height >> i, 1);
+		entry.chain_bytes[i] = Image::get_image_data_size(width, height, p_gpu_format, i < p_source.mipmaps - 1);
+	}
+
+	resident_bytes += entry.chain_bytes[entry.resident_mip];
+	dirty = true;
+	return (uint64_t(generation) << 32) | index;
+}
+
+void TextureStreaming::unregister_texture(Handle p_handle) {
+	Entry *entry = _get(p_handle);
+	if (!entry) {
+		return;
+	}
+	resident_bytes -= entry->chain_bytes[entry->resident_mip];
+	// A running job finds out that its handle is gone when it finishes.
+	entry->job = nullptr;
+	entry->used = false;
+	entry->source = RenderingServerTypes::TextureStreamingSource();
+	entry->generation = MAX(entry->generation + 1, 1u);
+	free_entries.push_back(p_handle & 0xFFFFFFFF);
+	dirty = true;
+}
+
+void TextureStreaming::set_texture(Handle p_handle, RID p_texture) {
+	Entry *entry = _get(p_handle);
+	if (entry) {
+		entry->texture = p_texture;
+	}
+}
+
+void TextureStreaming::set_pinned(Handle p_handle, bool p_pinned) {
+	Entry *entry = _get(p_handle);
+	if (entry && entry->pinned != p_pinned) {
+		entry->pinned = p_pinned;
+		dirty = true;
+	}
+}
+
+Ref<Image> TextureStreaming::load_full_image(Handle p_handle) const {
+	const Entry *entry = _get(p_handle);
+	ERR_FAIL_NULL_V(entry, Ref<Image>());
+	return entry->source.load(entry->source.path, 0);
+}
+
+void TextureStreaming::set_budget(uint64_t p_bytes) {
+	if (budget != p_bytes) {
+		budget = p_bytes;
+		dirty = true;
+	}
+}
+
+Dictionary TextureStreaming::get_texture_info(Handle p_handle) const {
+	Dictionary info;
+	const Entry *entry = _get(p_handle);
+	if (!entry) {
+		return info;
+	}
+	info["width"] = entry->source.width;
+	info["height"] = entry->source.height;
+	info["mipmaps"] = entry->source.mipmaps;
+	info["tail_mip"] = entry->tail_mip;
+	info["resident_mip"] = entry->resident_mip;
+	info["wanted_mip"] = entry->pinned ? 0 : entry->wanted_mip;
+	info["target_mip"] = entry->target_mip;
+	info["pinned"] = entry->pinned;
+	info["resident_bytes"] = entry->chain_bytes[entry->resident_mip];
+	info["full_bytes"] = entry->chain_bytes[0];
+	return info;
+}
+
+void TextureStreaming::_load_job(void *p_job) {
+	Job *job = static_cast<Job *>(p_job);
+
+	Ref<Image> image = job->source.load(job->source.path, job->mip);
+	if (image.is_valid() && !image->is_empty()) {
+		TextureStorage *texture_storage = TextureStorage::get_singleton();
+		job->loaded = texture_storage->texture_allocate();
+		texture_storage->texture_2d_initialize(job->loaded, image);
+	}
+
+	MutexLock lock(job->owner->finished_mutex);
+	job->owner->finished.push_back(job);
+}
+
+void TextureStreaming::_free_job(Job *p_job) {
+	WorkerThreadPool::get_singleton()->wait_for_task_completion(p_job->task);
+	running.erase(p_job);
+	memdelete(p_job);
+}
+
+void TextureStreaming::_apply_finished_jobs() {
+	LocalVector<Job *> ready;
+	{
+		MutexLock lock(finished_mutex);
+		const uint32_t count = MIN(finished.size(), MAX_SWAPS_PER_FRAME);
+		for (uint32_t i = 0; i < count; i++) {
+			ready.push_back(finished[i]);
+		}
+		for (uint32_t i = count; i < finished.size(); i++) {
+			finished[i - count] = finished[i];
+		}
+		finished.resize(finished.size() - count);
+	}
+
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	for (Job *job : ready) {
+		const TextureStorage::Texture *loaded = texture_storage->get_texture(job->loaded);
+		Entry *entry = _get(job->handle);
+		if (entry) {
+			entry->job = nullptr;
+			dirty = true;
+			if (loaded) {
+				resident_bytes += entry->chain_bytes[job->mip];
+				resident_bytes -= entry->chain_bytes[entry->resident_mip];
+				entry->resident_mip = job->mip;
+				texture_storage->texture_streaming_swap_mips(entry->texture, job->loaded);
+			} else {
+				// Don't try again every frame. What is already loaded stays in use.
+				ERR_PRINT(vformat("Texture streaming: could not load \"%s\". It keeps its current resolution.", job->source.path));
+				entry->failed = true;
+			}
+		} else if (loaded) {
+			texture_storage->texture_free(job->loaded);
+		}
+		_free_job(job);
+	}
+}
+
+bool TextureStreaming::_is_visible(const Entry &p_entry) const {
+	return p_entry.last_used_frame > 0 && p_entry.last_used_frame + VISIBLE_FRAMES >= frame;
+}
+
+void TextureStreaming::_update_wanted() {
+	for (Entry &entry : entries) {
+		if (!entry.used || entry.pixels_per_uv <= 0.0f) {
+			continue;
+		}
+		const float lod = TextureStreamingSolver::compute_lod(entry.texels_per_uv, entry.pixels_per_uv) + mip_bias;
+		const uint8_t mip = TextureStreamingSolver::lod_to_mip(lod, entry.wanted_mip, entry.tail_mip);
+		if (mip != entry.wanted_mip) {
+			entry.wanted_mip = mip;
+			dirty = true;
+		}
+		entry.importance = entry.pixels_per_uv;
+		entry.pixels_per_uv = 0.0f;
+	}
+}
+
+void TextureStreaming::_update_targets() {
+	LocalVector<TextureStreamingSolver::Item> items;
+	LocalVector<uint32_t> indices;
+	for (uint32_t i = 0; i < entries.size(); i++) {
+		const Entry &entry = entries[i];
+		if (!entry.used) {
+			continue;
+		}
+		TextureStreamingSolver::Item item;
+		memcpy(item.chain_bytes, entry.chain_bytes, sizeof(item.chain_bytes));
+		item.tail_mip = entry.failed ? entry.resident_mip : entry.tail_mip;
+		item.resident_mip = entry.resident_mip;
+		item.wanted_mip = entry.failed ? entry.resident_mip : entry.wanted_mip;
+		item.visible = _is_visible(entry);
+		item.pinned = entry.pinned && !entry.failed;
+		item.importance = entry.importance;
+		item.last_used_frame = entry.last_used_frame;
+		items.push_back(item);
+		indices.push_back(i);
+	}
+
+	wanted_bytes = TextureStreamingSolver::solve(items, budget).wanted_bytes;
+	for (uint32_t i = 0; i < items.size(); i++) {
+		entries[indices[i]].target_mip = items[i].target_mip;
+	}
+}
+
+void TextureStreaming::_start_job(uint32_t p_index) {
+	Entry &entry = entries[p_index];
+	Job *job = memnew(Job);
+	job->owner = this;
+	job->handle = (uint64_t(entry.generation) << 32) | p_index;
+	job->source = entry.source;
+	job->mip = entry.target_mip;
+	entry.job = job;
+	running.push_back(job);
+	job->task = WorkerThreadPool::get_singleton()->add_native_task(&TextureStreaming::_load_job, job, false, "TextureStreaming");
+}
+
+void TextureStreaming::_start_jobs() {
+	struct Candidate {
+		uint32_t index = 0;
+		int missing_mips = 0; // Negative when the texture has more than it should.
+		float importance = 0.0f;
+		bool operator<(const Candidate &p_other) const {
+			// Evictions first, as they make room. Then the blurriest textures, then the largest on screen.
+			const bool evicts = missing_mips < 0;
+			if (evicts != (p_other.missing_mips < 0)) {
+				return evicts;
+			}
+			if (missing_mips != p_other.missing_mips) {
+				return evicts ? missing_mips < p_other.missing_mips : missing_mips > p_other.missing_mips;
+			}
+			if (importance != p_other.importance) {
+				return evicts ? importance < p_other.importance : importance > p_other.importance;
+			}
+			return index < p_other.index;
+		}
+	};
+
+	LocalVector<Candidate> candidates;
+	uint64_t committed = 0; // What will be resident once the running jobs are done, counting evictions as not done yet.
+	pending = 0;
+	for (uint32_t i = 0; i < entries.size(); i++) {
+		const Entry &entry = entries[i];
+		if (!entry.used) {
+			continue;
+		}
+		uint64_t bytes = entry.chain_bytes[entry.resident_mip];
+		if (entry.job) {
+			bytes = MAX(bytes, entry.chain_bytes[entry.job->mip]);
+			pending++;
+		} else if (entry.target_mip != entry.resident_mip) {
+			candidates.push_back({ i, (int)entry.resident_mip - (int)entry.target_mip, entry.importance });
+			pending++;
+		}
+		committed += bytes;
+	}
+	if (candidates.is_empty() || running.size() >= max_jobs) {
+		return;
+	}
+	candidates.sort();
+
+	for (const Candidate &candidate : candidates) {
+		const Entry &entry = entries[candidate.index];
+		if (candidate.missing_mips > 0) {
+			const uint64_t extra = entry.chain_bytes[entry.target_mip] - entry.chain_bytes[entry.resident_mip];
+			if (!entry.pinned && committed + extra > budget) {
+				continue; // Wait for the evictions.
+			}
+			committed += extra;
+		}
+		_start_job(candidate.index);
+		if (running.size() >= max_jobs) {
+			break;
+		}
+	}
+}
+
+void TextureStreaming::begin_frame() {
+	if (!enabled) {
+		return;
+	}
+
+	_apply_finished_jobs();
+	_update_wanted();
+
+	// Textures that went out of view don't report anything, so look again from time to time.
+	if (dirty || frame % VISIBLE_FRAMES == 0) {
+		dirty = false;
+		_update_targets();
+		_start_jobs();
+	}
+	frame++;
+}
+
+TextureStreaming::TextureStreaming() {
+	// The editor shows and saves textures in many ways that expect all of the data.
+	enabled = GLOBAL_GET("rendering/textures/streaming/enabled") && !Engine::get_singleton()->is_editor_hint();
+	tail_size = MAX(1, (int)GLOBAL_GET("rendering/textures/streaming/always_resident_size"));
+	mip_bias = GLOBAL_GET("rendering/textures/streaming/mipmap_bias");
+	max_jobs = MAX(1, (int)GLOBAL_GET("rendering/textures/streaming/max_concurrent_loads"));
+	unknown_uv_size = GLOBAL_GET("rendering/textures/streaming/custom_shader_uv_size");
+	set_budget(uint64_t(MAX(0, (int)GLOBAL_GET("rendering/textures/streaming/budget_mb"))) * 1024 * 1024);
+}
+
+TextureStreaming::~TextureStreaming() {
+	for (Job *job : running) {
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(job->task);
+		if (job->loaded.is_valid()) {
+			TextureStorage::get_singleton()->texture_free(job->loaded);
+		}
+		memdelete(job);
+	}
+}

@@ -312,6 +312,17 @@ uint64_t Utilities::get_rendering_info(RSE::RenderingInfo p_info) {
 	} else if (p_info == RSE::RENDERING_INFO_VIDEO_MEM_USED) {
 		return total_mem_cache;
 	}
+
+	const TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
+	if (p_info == RSE::RENDERING_INFO_TEXTURE_STREAMING_BUDGET) {
+		return texture_streaming->get_budget();
+	} else if (p_info == RSE::RENDERING_INFO_TEXTURE_STREAMING_MEM_USED) {
+		return texture_streaming->get_resident_bytes();
+	} else if (p_info == RSE::RENDERING_INFO_TEXTURE_STREAMING_MEM_WANTED) {
+		return texture_streaming->get_wanted_bytes();
+	} else if (p_info == RSE::RENDERING_INFO_TEXTURE_STREAMING_PENDING) {
+		return texture_streaming->get_pending();
+	}
 	return 0;
 }
 

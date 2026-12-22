@@ -72,6 +72,8 @@ public:
 			ShaderLanguage::TextureRepeat repeat = ShaderLanguage::TextureRepeat::REPEAT_DEFAULT;
 			bool global = false;
 			int array_size = 0;
+			bool depends_on_size = false; // Read with functions that see the real mip chain (textureSize(), texelFetch(), textureLod()...).
+			bool uses_uv2 = false; // Sampled with the second UV channel of the mesh.
 		};
 
 		Vector<Texture> texture_uniforms;
@@ -120,8 +122,10 @@ private:
 	const ShaderLanguage::ShaderNode *shader = nullptr;
 	const ShaderLanguage::FunctionNode *function = nullptr;
 	StringName current_func_name;
+	void _record_texture_usage(const ShaderLanguage::OperatorNode *p_call, const StringName &p_func_name, bool p_is_texture_func, GeneratedCode &r_gen_code) const;
 	StringName time_name;
 	HashSet<StringName> texture_functions;
+	HashSet<StringName> size_dependent_texture_functions;
 
 	HashSet<StringName> used_name_defines;
 	HashSet<StringName> used_flag_pointers;

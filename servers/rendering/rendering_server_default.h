@@ -255,6 +255,13 @@ public:
 	FUNC3(texture_set_detect_normal_callback, RID, RenderingServerTypes::TextureDetectCallback, void *)
 	FUNC3(texture_set_detect_roughness_callback, RID, RenderingServerTypes::TextureDetectRoughnessCallback, void *)
 
+	// Constant after startup, so resource loader threads can ask without a round trip to the render thread.
+	virtual int texture_streaming_get_tail_size() const override { return RSG::texture_storage->texture_streaming_get_tail_size(); }
+	FUNC1(texture_streaming_set_budget, uint64_t)
+	FUNC2(texture_set_streaming_source, RID, const RenderingServerTypes::TextureStreamingSource &)
+	FUNC2(texture_set_streaming_pinned, RID, bool)
+	FUNC1RC(Dictionary, texture_get_streaming_info, RID)
+
 	FUNC2(texture_set_path, RID, const String &)
 	FUNC1RC(String, texture_get_path, RID)
 

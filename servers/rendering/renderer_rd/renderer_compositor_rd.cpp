@@ -130,6 +130,8 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
+
+	texture_storage->get_texture_streaming()->begin_frame();
 }
 
 void RendererCompositorRD::end_frame(bool p_present) {

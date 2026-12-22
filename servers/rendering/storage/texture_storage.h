@@ -96,6 +96,13 @@ public:
 	virtual void texture_replace(RID p_texture, RID p_by_texture) = 0;
 	virtual void texture_set_size_override(RID p_texture, int p_width, int p_height) = 0;
 
+	// Texture streaming. Storages that don't implement it keep every texture fully resident.
+	virtual int texture_streaming_get_tail_size() const { return 0; }
+	virtual void texture_streaming_set_budget(uint64_t p_bytes) {}
+	virtual void texture_set_streaming_source(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source) {}
+	virtual void texture_set_streaming_pinned(RID p_texture, bool p_pinned) {}
+	virtual Dictionary texture_get_streaming_info(RID p_texture) const { return Dictionary(); }
+
 	virtual void texture_set_path(RID p_texture, const String &p_path) = 0;
 	virtual String texture_get_path(RID p_texture) const = 0;
 

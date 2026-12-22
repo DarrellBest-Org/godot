@@ -2193,6 +2193,9 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 		}
 	}
 
+	// Shadow and other secondary passes don't need more detail than what the camera sees.
+	const RendererRD::TextureStreamingDemand streaming_demand = p_render_list == RENDER_LIST_OPAQUE ? RendererRD::TextureStreamingDemand(p_render_data) : RendererRD::TextureStreamingDemand();
+
 	//fill list
 
 	for (int i = 0; i < (int)p_render_data->instances->size(); i++) {
@@ -2278,6 +2281,14 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 
 		while (surf) {
 			surf->sort.uses_lightmap = 0;
+
+			if (streaming_demand.is_enabled() && surf->material->has_streamed_textures()) {
+				float model_scale = inst->lod_model_scale;
+				if (inst->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) {
+					model_scale *= RendererRD::TextureStreamingDemand::UNKNOWN_INSTANCE_SCALE;
+				}
+				streaming_demand.request(surf->material, inst->transformed_aabb, model_scale, mesh_storage->mesh_surface_get_uv_size(surf->surface), mesh_storage->mesh_surface_get_uv2_size(surf->surface));
+			}
 
 			// LOD
 

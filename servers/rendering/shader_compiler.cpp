@@ -447,6 +447,65 @@ static String _get_global_shader_uniform_from_type_and_index(const String &p_buf
 	}
 }
 
+static StringName _get_variable_or_array_name(const SL::Node *p_node) {
+	switch (p_node->type) {
+		case SL::Node::NODE_TYPE_VARIABLE:
+			return static_cast<const SL::VariableNode *>(p_node)->name;
+		case SL::Node::NODE_TYPE_ARRAY:
+			return static_cast<const SL::ArrayNode *>(p_node)->name;
+		default:
+			return StringName();
+	}
+}
+
+void ShaderCompiler::_record_texture_usage(const SL::OperatorNode *p_call, const StringName &p_func_name, bool p_is_texture_func, GeneratedCode &r_gen_code) const {
+	const bool depends_on_size = p_is_texture_func && size_dependent_texture_functions.has(p_func_name);
+
+	// UV2 can be used directly, or through the variables that BaseMaterial3D copies it to.
+	bool uses_uv2 = false;
+	for (int i = 1; i < p_call->arguments.size(); i++) {
+		const StringName name = _get_variable_or_array_name(p_call->arguments[i]);
+		if (name == SNAME("UV2") || name == SNAME("base_uv2") || name == SNAME("uv2_triplanar_pos")) {
+			uses_uv2 = true;
+			break;
+		}
+	}
+
+	if (!depends_on_size && !uses_uv2) {
+		return;
+	}
+
+	for (int i = 1; i < p_call->arguments.size(); i++) {
+		if (!SL::is_sampler_type(p_call->arguments[i]->get_datatype())) {
+			continue;
+		}
+		const StringName name = _get_variable_or_array_name(p_call->arguments[i]);
+		HashMap<StringName, SL::ShaderNode::Uniform>::ConstIterator U = shader->uniforms.find(name);
+		if (U) {
+			if (U->value.texture_order >= 0 && U->value.texture_order < r_gen_code.texture_uniforms.size() && r_gen_code.texture_uniforms[U->value.texture_order].name == name) {
+				GeneratedCode::Texture &texture = r_gen_code.texture_uniforms.write[U->value.texture_order];
+				texture.depends_on_size |= depends_on_size;
+				texture.uses_uv2 |= uses_uv2;
+			}
+			continue;
+		}
+
+		// A sampler passed as a function argument. Any texture of the shader could end up here.
+		bool is_argument = false;
+		if (function) {
+			for (int j = 0; j < function->arguments.size(); j++) {
+				is_argument |= function->arguments[j].name == name;
+			}
+		}
+		if (is_argument) {
+			for (GeneratedCode::Texture &texture : r_gen_code.texture_uniforms) {
+				texture.depends_on_size |= depends_on_size;
+				texture.uses_uv2 |= uses_uv2;
+			}
+		}
+	}
+}
+
 String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions, bool p_assigning, bool p_use_scope) {
 	String code;
 
@@ -1231,6 +1290,10 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						}
 					}
 
+					if (onode->op == SL::OP_CALL) {
+						_record_texture_usage(onode, vnode->name, is_texture_func, r_gen_code);
+					}
+
 					code += "(";
 
 					// if color backbuffer, depth backbuffer or normal roughness texture is used,
@@ -1681,6 +1744,13 @@ void ShaderCompiler::initialize(DefaultIdentifierActions p_actions) {
 	texture_functions.insert("textureQueryLod");
 	texture_functions.insert("textureQueryLevels");
 	texture_functions.insert("texelFetch");
+
+	size_dependent_texture_functions.insert("textureLod");
+	size_dependent_texture_functions.insert("textureProjLod");
+	size_dependent_texture_functions.insert("textureSize");
+	size_dependent_texture_functions.insert("textureQueryLod");
+	size_dependent_texture_functions.insert("textureQueryLevels");
+	size_dependent_texture_functions.insert("texelFetch");
 }
 
 ShaderCompiler::ShaderCompiler() {
