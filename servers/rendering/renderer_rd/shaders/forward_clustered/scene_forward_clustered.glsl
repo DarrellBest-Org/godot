@@ -883,6 +883,8 @@ void main() {
 
 #ifdef MODE_RENDER_STREAMING_FEEDBACK
 #define STREAMING_FEEDBACK_RECORD
+#elif defined(STREAMING_FADES_USED)
+#define STREAMING_FADE
 #endif
 #include "../streaming_feedback_inc.glsl"
 

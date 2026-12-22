@@ -1262,6 +1262,34 @@ uint32_t MaterialStorage::MaterialData::get_streaming_feedback_material() {
 	return feedback_material;
 }
 
+void MaterialStorage::MaterialData::update_streaming_min_lods() {
+	// Only surfaces in 3D have them, and those always use linear colors.
+	Vector<uint8_t> &data = ubo_data[1];
+	const uint32_t size = sizeof(float) * ShaderCompiler::MAX_STREAMING_SLOTS;
+	if (streaming_min_lods_offset < 0 || data.size() <= streaming_min_lods_offset || uniform_buffer[1].is_null()) {
+		return;
+	}
+
+	const uint32_t used_size = MIN(size, uint32_t(data.size() - streaming_min_lods_offset));
+	float min_lods[ShaderCompiler::MAX_STREAMING_SLOTS] = {};
+	const TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
+	for (uint32_t slot = 0; slot < used_size / sizeof(float); slot++) {
+		if (feedback_slots & (1U << slot)) {
+			min_lods[slot] = texture_streaming->get_min_lod(feedback_handles[slot]);
+		}
+	}
+	if (memcmp(data.ptr() + streaming_min_lods_offset, min_lods, used_size) != 0) {
+		memcpy(data.ptrw() + streaming_min_lods_offset, min_lods, used_size);
+		RD::get_singleton()->buffer_update(uniform_buffer[1], streaming_min_lods_offset, used_size, min_lods);
+	}
+}
+
+void MaterialStorage::update_streaming_min_lods() {
+	for (SelfList<MaterialData> *E = streaming_fade_materials.first(); E; E = E->next()) {
+		E->self()->update_streaming_min_lods();
+	}
+}
+
 TextureStreamingDemand::TextureStreamingDemand(const RenderDataRD *p_render_data, bool p_feedback) {
 	feedback = p_feedback;
 	enabled = TextureStorage::get_singleton()->texture_streaming_get_tail_size() > 0 && p_render_data->render_buffers.is_valid();
@@ -1352,6 +1380,16 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 
 	if (p_textures_dirty && tex_uniform_count) {
 		update_textures(p_parameters, p_default_texture_params, p_texture_uniforms, texture_cache.ptrw(), p_use_linear_color, p_3d_material);
+	}
+
+	if (p_textures_dirty) {
+		const bool fades = streaming_min_lods_offset >= 0 && feedback_slots != 0;
+		if (fades && !streaming_fade_element.in_list()) {
+			MaterialStorage::get_singleton()->streaming_fade_materials.add(&streaming_fade_element);
+		} else if (!fades && streaming_fade_element.in_list()) {
+			streaming_fade_element.remove_from_list();
+		}
+		update_streaming_min_lods();
 	}
 
 	if (has_streamed_textures() && (p_uniform_dirty || p_textures_dirty)) {
@@ -2630,6 +2668,12 @@ void MaterialStorage::material_free(RID p_rid) {
 
 	material_set_shader(p_rid, RID()); //clean up shader
 	material->dependency.deleted_notify(p_rid);
+
+	{
+		// Materials can be queued by another thread at the same time.
+		MutexLock lock(material_update_list_mutex);
+		material->update_element.remove_from_list();
+	}
 
 	material_owner.free(p_rid);
 }
