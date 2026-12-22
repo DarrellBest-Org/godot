@@ -43,12 +43,13 @@ func _initialize() -> void:
 	_build_graffiti()
 	_build_posters()
 	_build_decals()
-	_build_ivy()
+	load("res://slices/pool/pool_vines.gd").build(_root)
 	_build_lighting()
 	_build_wear()
 	_build_gameplay()
-	_build_trees()
+	load("res://slices/pool/pool_trees.gd").build(_root)
 	_build_audio()
+	load("res://slices/pool/pool_ground_cover.gd").build(_root)
 	var packed := PackedScene.new()
 	var error := packed.pack(_root)
 	if error == OK:
@@ -203,12 +204,6 @@ const DRESSING := [
 	["fern_02", Vector3(-9.0, 0.0, 5.6), 0.0],
 	["fern_02", Vector3(1.1, 0.0, 5.65), 120.0],
 	["fern_02", Vector3(7.3, -DEPTH, 2.75), 40.0],
-	["weed_plant_02", Vector3(-3.1, 0.0, 5.6), 0.0],
-	["weed_plant_02", Vector3(5.2, 0.0, 5.65), 200.0],
-	["weed_plant_02", Vector3(-7.6, -DEPTH, 2.8), 90.0],
-	["weed_plant_02", Vector3(2.2, -DEPTH, -2.8), 300.0],
-	["moss_01", Vector3(-10.5, 0.0, 5.4), 0.0],
-	["moss_01", Vector3(9.5, -DEPTH, -2.6), 160.0],
 	["SchoolChair_01", Vector3(-4.2, -DEPTH, 0.9), 200.0, Vector2(0.0, 82.0)],
 	["SchoolChair_01", Vector3(-9.9, 0.0, -4.4), 65.0],
 	["dirty_football", Vector3(1.9, -DEPTH, 1.3), 0.0],
@@ -323,36 +318,6 @@ func _build_decals() -> void:
 		scatter.min_face_area = entry[11]
 		_add(group, scatter)
 		scatter.target = NodePath("../../%s" % entry[2])  # Pool/Decals/<scatter> to Pool/<group>
-
-
-## Ivy that got in: [foot of the wall area (centre of its base), wall normal into the room, size (w, h),
-## stems, reach, trailing down from the top, seed].
-const IVY := [
-	[Vector3(-HALF_X + 0.02, 0.0, -3.6), Vector3(1, 0, 0), Vector2(3.4, 6.5), 14, 0.8, false, 31],
-	[Vector3(-7.0, 0.0, HALF_Z - 0.02), Vector3(0, 0, -1), Vector2(4.0, 7.0), 16, 0.65, true, 32],
-	[Vector3(5.0, 0.0, HALF_Z - 0.02), Vector3(0, 0, -1), Vector2(3.0, 7.0), 12, 0.55, true, 33],
-	[Vector3(-1.5, -DEPTH, BASIN_Z - 0.02), Vector3(0, 0, -1), Vector2(4.5, DEPTH), 18, 0.95, true, 34],
-	[Vector3(HALF_X - 0.02, 0.0, 3.0), Vector3(-1, 0, 0), Vector2(2.6, 5.0), 12, 0.7, false, 35],
-]
-
-
-func _build_ivy() -> void:
-	var group := _group("Ivy")
-	var leaf: Texture2D = load("res://foliage/ivy_leaf.png")
-	for entry: Array in IVY:
-		var ivy := AaaIvy.new()
-		ivy.name = "ivy_%02d" % group.get_child_count()
-		var normal: Vector3 = entry[1]
-		ivy.transform = Transform3D(Basis(Vector3.UP.cross(normal).normalized(), Vector3.UP, normal), entry[0])
-		ivy.wall_size = entry[2]
-		ivy.stems = entry[3]
-		ivy.reach = entry[4]
-		ivy.trailing = entry[5]
-		ivy.ivy_seed = entry[6]
-		ivy.leaf_texture = leaf
-		ivy.leaf_density = 70.0
-		ivy.leaf_size = 0.15
-		_add(group, ivy)
 
 
 func _build_bunting() -> void:
@@ -889,33 +854,6 @@ func _checkpoint(route: Node3D, checkpoint_name: String, at: Vector3) -> Marker3
 	marker.position = at
 	_add(route, marker)
 	return marker
-
-
-# --- trees -----------------------------------------------------------------------------------------------
-
-## Jacaranda trees (Poly Haven `jacaranda_tree`, 18 m, 312k triangles) seen through the north windows, as
-## impostors (`aaa impostor`, res://impostors/): [x, z, yaw degrees, scale]. North, so the sun (south) never
-## puts their shadows into the hall; 25 m and more from the north wall (z = -6), where the player (inside) never gets close enough to
-## see a flat card. Explicit, not seeded, so pool.tscn can be edited by hand to match.
-const TREES := [
-	[-14.0, -34.0, 0.0, 0.75], [-4.0, -42.0, 70.0, 0.9], [6.0, -31.0, 150.0, 0.7], [16.0, -46.0, 220.0, 0.85],
-	[-24.0, -50.0, 290.0, 0.8], [26.0, -36.0, 40.0, 0.75], [0.0, -58.0, 180.0, 0.95],
-]
-const TREE := "res://impostors/jacaranda_tree.tscn"
-
-
-func _build_trees() -> void:
-	var group := _group("Trees")
-	var scene: PackedScene = load(TREE)
-	for entry: Array in TREES:
-		# Edit-state instance: pool.tscn then stores only what differs, not a copy of the impostor's mesh.
-		var tree: MeshInstance3D = scene.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE)
-		tree.position = Vector3(entry[0], 0.0, entry[1])
-		tree.rotation_degrees.y = entry[2]
-		tree.scale = Vector3.ONE * entry[3]
-		tree.gi_mode = GeometryInstance3D.GI_MODE_DISABLED  # outside the lightmap; the bake must not change
-		_add(group, tree)
-		tree.name = "jacaranda_%d" % group.get_child_count()
 
 
 # --- audio -------------------------------------------------------------------------------------------------

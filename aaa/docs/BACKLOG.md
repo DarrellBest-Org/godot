@@ -269,3 +269,10 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
   TAA and FSR2; a run on the Mobile renderer.
 - `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
   passed since. Cause unknown.
+
+## Owed or small, from the first photoreal head (G11, R12, G12)
+
+- **open, P1** GPU times on Thor for `AaaSkinScatter`, 72,000 strands and the eye shader at 1440p (R12 wants 0.5 ms).
+- **open, P1** Look at it moving: TAA and FSR 2 on skin and strands, and lamps that sweep across the face.
+- **open, P2** Scalp hair is 0.6 stops darker than Cycles: light passed between strands is a guess (`scatter`).
+- **open, P2** Strands ignore the add-on's quality level: `hair_density` is set by hand, with no distance steps.

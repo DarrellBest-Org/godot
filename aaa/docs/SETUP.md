@@ -86,8 +86,11 @@ Check everything with `aaa doctor` (prints what is found and what is missing).
 
 A fresh clone has no `.godot/` import cache. Every command that runs Godot imports first when the cache is
 missing or a source asset (`.glb`, textures, audio, fonts) changed since the last `aaa import`, so a first
-run takes about 10 s longer. A game whose test harness never reports ready is stopped after 240 s with
-`not_ready` and its log, instead of idling until the run timeout.
+run takes about 10 s longer. A game that hangs while starting is stopped with `not_ready` and its log,
+instead of idling until the run timeout: the harness prints `HARNESS STARTING ...` when it loads, when the scene is up
+and as the warm-up frames are drawn, and the watchdog stops a game that prints none of these for 240 s (60 to 240 s once
+the machine's start time is known). A slow start is not a hang: a software renderer can take minutes over the pool's
+first frames. The start as a whole may take 900 s.
 
 ## Scope: what the tools may touch
 

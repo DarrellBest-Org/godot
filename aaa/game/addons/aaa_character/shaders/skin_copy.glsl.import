@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://mcfao25n3gc3"
+path="res://.godot/imported/skin_copy.glsl-def4e5572537c4599a44586c27ddc1eb.res"
+
+[deps]
+
+source_file="res://addons/aaa_character/shaders/skin_copy.glsl"
+dest_files=["res://.godot/imported/skin_copy.glsl-def4e5572537c4599a44586c27ddc1eb.res"]
+
+[params]
+

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://c3cggbrmalmen"
+path="res://.godot/imported/skin_scatter.glsl-5de7693029468afd5c24f127964854e2.res"
+
+[deps]
+
+source_file="res://addons/aaa_character/shaders/skin_scatter.glsl"
+dest_files=["res://.godot/imported/skin_scatter.glsl-5de7693029468afd5c24f127964854e2.res"]
+
+[params]
+
