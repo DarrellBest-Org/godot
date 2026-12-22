@@ -29,6 +29,7 @@ review), 2 usage error or missing tool.
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
+| `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot. Place it with `AaaTreeStand` |
@@ -85,6 +86,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
+| `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
@@ -946,3 +948,36 @@ transparent bar (`--alpha`) still trails 73 px (no motion vectors) and the test 
 Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolved depth is empty at 2x, stock too):
 both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
 in the P1 spec (125, 245, 445) need re-measuring on the new engine.
+
+## Gaussian splats (`addons/aaa_splats`)
+
+`aaa splats scan.ply --out res://splats/scan.splat --source URL --author NAME --licence "CC0 1.0"` (MCP
+`import_splats`) validates a standard 3DGS binary little-endian PLY (degrees 0 to 3, logit opacity, log scales, wxyz
+quaternions, channel-major `f_rest_*`), drops splats below `--min-opacity` (default 0.005), converts axes from 3DGS
+(+X right, +Y down, +Z forward) to Godot (+X right, +Y up, -Z forward) by rotating positions, quaternions AND
+spherical harmonics via `diag(1, -1, -1)` (parity sign flips on odd `y + z` SH bases), computes 3-sigma ellipsoid
+bounds and writes the compact `ASP1` binary file with embedded provenance metadata.
+
+`AaaSplatCloud` (`addons/aaa_splats/splat_cloud.gd`, extends `MultiMeshInstance3D`) loads an `ASP1` file into static
+GPU attribute textures and draws camera-facing 3-sigma quads projected through the perspective Jacobian
+(`shaders/splat.gdshader`), depth-tested against ordinary meshes with no depth writes. Back-to-front view-depth
+sorting runs on a `WorkerThreadPool` thread (stable 2-pass 11-bit radix sort) whenever the camera turns past
+`sort_angle_degrees` or moves past `sort_distance_m`, writing into an inactive double-buffered order texture before
+swapping the shader uniform atomically. Because 3DGS spherical harmonics are trained in sRGB, the shader evaluates SH
+in sRGB and converts to linear light (IEC 61966-2-1) before outputting `ALBEDO`. **This blends in linear light**
+(Godot's HDR framebuffer) while standard 3DGS captures are trained for sRGB blending, so soft semi-transparent edges
+differ a little from the reference rasterizer while opaque colours, tonemapping and ordinary meshes stay consistent.
+**CPU sort limit:** one 150,000-splat GDScript radix sort took 35.5 to 43.9 ms on one `WorkerThreadPool` thread on an
+AMD Ryzen 9 9950X3D (16-core). In practice, the CPU sort stays inside one 60 fps frame (~16.7 ms) up to roughly
+50,000–65,000 splats and remains usable up to about 150,000 splats with 2–3 frames of async double-buffered lag on
+camera turns; larger scans (towards R24's 3 million splat bar) need GPU compute sorting. Exports should include
+`*.splat` in non-resource filters.
+
+Checks (`tests/test_splats.py`, `addons/aaa_splats/splat_check.gd`): pure-Python round trip across degrees 0..3,
+anisotropic axis and SH conversion, error cases and determinism; render-marked checks for the analytical isotropic
+Gaussian profile (within 5 %), sRGB-to-linear mid-grey, 30-degree anisotropic principal axes straight and from the
+side (within 2 degrees), back-to-front overlap compositing from front and behind, depth occlusion by opaque meshes,
+SH view-dependence, a 50,000-splat draw without engine errors, and a textured Poly Haven scan (`Barrel_02`, 150,000
+flat surface Gaussians vs the unshaded textured mesh at 1280 x 720 on llvmpipe: SSIM 0.8787 / 0.8800 against a 0.85
+bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` to a folder to keep `view1/mesh.png`,
+`view1/splats.png`, `view2/mesh.png`, `view2/splats.png` and `closeup.png`).

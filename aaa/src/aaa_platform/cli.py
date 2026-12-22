@@ -193,6 +193,16 @@ def build_parser() -> argparse.ArgumentParser:
     wear.add_argument("--out", help="res:// prefix (default: the scene's path + _wear)")
     wear.add_argument("--voxel", type=float, help="voxel edge in meters (default: the volume node's)")
 
+    splat = commands.add_parser(
+        "splats", help="convert a 3DGS binary PLY to a compact Godot-space .splat file for AaaSplatCloud (R24)"
+    )
+    splat.add_argument("ply", help="binary little-endian 3DGS .ply file")
+    splat.add_argument("--out", help="res:// or file path (default: artifacts/splats/<name>.splat)")
+    splat.add_argument("--min-opacity", type=float, default=0.005, help="drop splats below this opacity (0..1)")
+    splat.add_argument("--source", default="", help="source URL or pack name recorded in metadata")
+    splat.add_argument("--author", default="", help="author credit recorded in metadata")
+    splat.add_argument("--licence", default="", help="licence string (e.g. 'CC0 1.0', 'CC BY 4.0') in metadata")
+
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
     swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
@@ -370,6 +380,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
+        "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
