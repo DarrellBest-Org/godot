@@ -65,6 +65,9 @@ def test_skin_scatters_by_its_profile(settings: Settings, tmp_path: Path) -> Non
     assert np.abs(rows["step"][at < -0.2]).max() < 0.004, "no light jumps a 3 cm gap in depth"
     lit = frames["texture"][:, at > 6.0, 1]
     assert lit.max() / max(lit.min(), 1e-6) > 2.5, "light is blurred, the skin's own texture is not"
+    lit = frames["hues"][:, at > 6.0]
+    redness = lit[..., 0] / lit[..., 1]
+    assert redness.max() / redness.min() > 1.9, "nor are its blotches: 2.0 in the paint"
 
 
 def _strands(count: int = 40) -> groom.Strands:
@@ -179,6 +182,8 @@ def test_head_is_put_together(settings: Settings, tmp_path: Path) -> None:
     assert 3 <= starts <= 12 and blinks.max() == 1.0, "20 s of life: some blinks, each a full one"
     assert np.mean(blinks > 0.01) < 0.25, "the eyes are open most of the time"
     assert face["at_rest"] == {}
+    assert face["neck_still"] is False
+    assert face["neck_turned"] == [True, *(pytest.approx(v, abs=1e-5) for v in (0.025, -0.1, 0.05 * 3**0.5 / 2))]
 
 
 @pytest.mark.godot

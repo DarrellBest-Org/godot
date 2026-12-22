@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://duppfob4qhtmv"
+path="res://.godot/imported/dof_gather.glsl-19c3607cd9e9d833d7d487cae4489915.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/dof_gather.glsl"
+dest_files=["res://.godot/imported/dof_gather.glsl-19c3607cd9e9d833d7d487cae4489915.res"]
+
+[params]
+

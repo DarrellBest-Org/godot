@@ -35,7 +35,8 @@ review), 2 usage error or missing tool.
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
-| `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot. Place it with `AaaTreeStand` |
+| `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
+| `aaa grow-tree RECIPE.json --out OUT.glb [--seed N]` | Grows a tree of a species nobody has scanned: branches that compete for light, a bark scan, leaves cut from photographs. See "Grown trees" |
 | `aaa leaf-atlas RECIPE.json --out PREFIX` | Leaf atlas (albedo with alpha, normal) cut from scanned plant sheets by a recipe: `sources/foliage/*.json` |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
@@ -43,10 +44,11 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
-| `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
+| `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
+| `aaa stability [--view V] [--frames N] [--dolly M] [--region L,T,R,B] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. `mean_change` = mean luminance change a frame (8-bit levels), `sharpness` = mean luminance gradient of the first frame; SSIM divides by the local contrast, so TSTAB alone hides shimmer in a busy picture. `--region` (shares of the frame) repeats the three for a part of it: on a dolly the floor at the feet sets the whole frame's TSTAB, a band over the far floor shows its moire. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
@@ -96,6 +98,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
+| `grow_tree` | service (`tests/test_treegrow.py`, a small recipe grown and read back; the shipped recipes' skeletons) | CLI `aaa grow-tree`; see "Grown trees" |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `import_ies` | service, CLI and MCP (`tests/test_ies.py`) | see "IES profiles" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
@@ -202,7 +205,7 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 
 ## Comparison modes
 
-- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports every score per view; its verdict is on `--metric` (SSIM by default).
+- **pixel**: same viewpoint. SSIM, PSNR (null for identical frames), mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports every score per view; its verdict is on `--metric` (SSIM by default).
   `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
   `review`: the camera probably differs, so the score is not a verdict.
 - **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
@@ -215,7 +218,8 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
 camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
-it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed). Look
+it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed);
+a run that itself failed (errors, a crash) fails, whatever its frames look like (`run_failed`). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
 
 ## Reality survey
@@ -237,6 +241,11 @@ marked on its first line and removed afterwards (a marked file left by a killed 
 machine can run the build, it is smoked: a debug build through the harness smoke step (`SMOKE OK`), a release
 build by running for the same time and quitting cleanly, because release builds carry no test interface.
 `smoke.status` is pass, fail, blocked (another OS's build) or skipped.
+
+Godot packs resources only; a file it has no loader for (`.bin`, `.hair`) is left out unless the preset's include
+filter lists it, and the game finds nothing there. `left_out` names each such file that an exported script or scene
+names, with that script (`{"file": "data/level.bin", "named_in": "main.gd"}`), and `ok` is then false. Files matched by
+the preset's exclude filter do not count. A name put together from pieces without the file's extension is not seen.
 
 ## Motion recordings
 
@@ -294,7 +303,7 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 | `unreadable_image` | error | Python: an image Pillow cannot open (`.hdr`/`.exr` it cannot read are skipped) |
 | `texture_not_block_aligned` | warning | Python: VRAM compressed (`compress/mode=2` in its `.import`) with a side not a multiple of 4 |
 | `stale_import` | warning | Python: a `.import` file whose source is gone |
-| `no_lods` | warning | Python: a mesh import (scene or OBJ) with LODs off (`meshes/generate_lods=false` for a scene, `generate_lods=false` for an OBJ mesh; meshes overriding it to Enable are named), or meshes whose `generate/lods` override is Disable (named) |
+| `no_lods` | warning | Python: a mesh import (scene or OBJ) with LODs off (`meshes/generate_lods=false` for a scene, `generate_lods=false` for an OBJ mesh; meshes overriding it to Enable are named), or meshes whose `generate/lods` override is Disable (named). A `.glb` in which every mesh has a `_mid` and a `_far` version beside it brings its own and is not reported |
 | `unused` | warning | Both: an imported file under the folders that no scene or resource anywhere in the project depends on (Godot's dependency lists, `.lmbake` included) and that no other file in the project names by its exact `res://` path or uid (any text: code in any language, data, `project.godot`, `.cfg`, other assets' `.import`; its own `.import` does not count). A folder set as a property in a `.tscn` or `.tres` counts as using the files directly in it. A `csv_translation` source is never flagged (`project.godot` lists the `.translation` files made from it). A warning, not an error: a script may build a path at run time, and a source the platform reads outside Godot (the impostor baker's model) is used without Godot knowing |
 | `material_range` | warning | Python: a StandardMaterial3D or ORMMaterial3D (in a `.tres`, or a scene's sub-resource) that no real surface matches, one warning per file naming each material: lit albedo above 1; `metallic` between 0.05 and 0.95 without a metallic texture; a flat (untextured, not vertex-coloured) metal with linear albedo luminance under 0.3; a flat non-metal under 0.01 (charcoal is 0.02-0.04) or over 0.95 (snow is 0.8-0.9, so Godot's default white warns). Unshaded materials are skipped; transparent, refracting, emissive, detail-mapped and vertex-coloured ones are not judged on brightness; an ORMMaterial3D (its metal is in `orm_texture`) only on albedo above 1 |
 
@@ -326,6 +335,54 @@ surfaces count as glass (light passes, rain does not); nodes in the group `aaa_n
 On few cores a render of a scene with many new shaders can hang after its first frame (seen on 4 cores with
 llvmpipe); `threading/worker_pool/max_threads=16` in an untracked `game/override.cfg` got past it.
 
+## Grown trees (`aaa grow-tree`, `treegrow.py`, `sprigs.py`)
+
+For a species nobody has scanned. A JSON recipe (`sources/trees/*.json`) gives the trunk and its leaders, the crown's
+envelope, how branches compete for light (space colonisation: Runions, Lane and Prusinkiewicz, "Modeling Trees with a Space
+Colonization Algorithm", 2007), the sprigs, a Poly Haven bark scan and photographs of the species' own leaves with their
+outlines in pixels. Girth follows the pipe rule; limbs swell into their forks and the trunk into its roots. Leaves are set
+along twigs in an atlas of sprigs, their photographs' light evened out, and shaded by the bunch they sit in. The same recipe
+and seed give the same bytes; another seed is another tree. Then:
+
+    aaa grow-tree sources/trees/white_alder.json --out game/foliage/trees/white_alder.glb
+    aaa import
+    aaa impostor res://foliage/trees/white_alder.glb --out res://foliage/trees/white_alder_far --frames 8 --frame-size 256
+
+In the new `.glb.import` set `meshes/light_baking=0`, `import_script/path=""` and `gltf/embedded_image_handling=2`, as the
+other trees have: no lightmap coordinates for leaves, and no second copy of the textures. Knobs that matter most for a
+crown's look: `crown.clumped` and `clump_radius` (billows and gaps), `sprigs.length`, `spacing` and `most` with `leaves.spacing` and `side_twigs` (grain and cost: a sprig whose leaves touch blurs into one big leaf from 20 m, so leave gaps a few leaves wide),
+`sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m.
+
+Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the three kinds in dry grass with 34 more behind,
+six views.
+
+## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
+
+`AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce` or `aaa grow-tree`) over a rectangle, seeded and spaced.
+Give it `far_models` (each model's impostor, from `aaa impostor`) and every tree hands over to its stand-in at `far_radii`
+times its own bounding sphere. The handover is a per-pixel dissolve over 10 % of the distance either side
+(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike: Godot's own range fades multiply alpha, so
+cut-out leaves vanish half way in one frame. `viewers` (a box, world space) says where cameras can be; stand-ins nobody
+in it can see are not built. `slices/pool/pool_trees.gd` is the example. Placement check, headless:
+`godot --headless --path game --script res://addons/aaa_foliage/tree_stand_check.gd`. Film of one handover, and the same
+move with the mesh all the way (what the second film does not show is the handover's own):
+`... tree_stand_check.gd -- swap <model.glb> <model_far.tscn> <dir> <radii> <sun yaw>`.
+
+## Quality presets and plants (`addons/aaa_render/quality_presets.gd`)
+
+`AaaQuality.apply("low" | "medium" | "high", viewport, environment)`. A node that scales its own cost joins the group
+`AaaQuality.QUALITY_GROUP` and has `quality_changed()`, called after each apply; it reads its settings with
+`AaaQuality.value(name)`. Before any apply, everything is as authored (HIGH).
+
+| Setting | low | medium | high |
+|---|---|---|---|
+| `foliage_density`: share of vine leaves, litter, weeds and moss drawn (vine leaves grow a little to make up) | 0.45 | 0.75 | 1 |
+| `foliage_distance`: times a tree stand's `far_radii` | 0.17 | 0.33 | 1 |
+| `ground_cover_shadows`: 0 none, 1 plants, 2 dead leaves too | 0 | 1 | 2 |
+
+`apply` also sets the project's MSAA setting at run time: Godot compiles pipelines ahead of time for that setting, not
+for the viewport's, so a preset with another MSAA compiled every surface twice (on llvmpipe about 1 GB on LOW).
+
 ## Rubble (`addons/aaa_rubble`)
 
 `rubble_field.gd` on a Node3D makes a heap from `fragment_count` fragments (up to millions) when the scene
@@ -339,7 +396,32 @@ shades each face by what it was (paint over plaster, glaze over biscuit, brick s
 dust on up faces and buried pieces darker; colours are `paint_colors`, `glaze_colors`, `brick_color`, `concrete_color`.
 The concrete lumps come from photogrammetry scans when `scan_scenes` names some (one model each, simplified to
 `scan_triangles` at load, recoloured from `concrete_color` by `rubble_scan.gdshader`). `lumpiness` makes the heap an
-irregular slump instead of a dome. Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
+irregular slump instead of a dome.
+
+**Scanned pieces.** `piece_sets` takes sets of broken pieces modelled from CC0 scans, used instead of the cut boxes of their
+kind: `res://addons/aaa_rubble/pieces/brick.tres` (whole, half and chipped bricks, mortared lumps of 3 to 12),
+`stucco.tres` (cement stucco up to 0.9 m with its wire, and plaster on wood lath), `concrete.tres` (chips, chunks, slabs
+up to 1.9 m, two with bent bars, and whole and broken block), `timber.tres` (splinters, broken studs, joists up to 2.4 m,
+boards, plywood and a piece of framing) and `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
+stack). Timber and roof tile have no cut shape: give them the fifth and sixth entries of `kind_shares`, which count only with
+those sets. From code: `field.piece_sets = [load(...)]`,
+before `prepare_offline_data()` where that is used. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
+block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
+`paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
+`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
+(`pieces/fines_*.jpg`) that small pieces lie on; the threaded path has no body, as before. Each piece holds three levels
+of detail that the engine picks by distance per cell, so `triangles` in the state (all of them near) is far above what a
+frame draws. All shapes of a set about as long are one draw a cell: the mesh only counts corners and
+`rubble_piece.gdshader` looks them up in a texture, so another material on those multimeshes shows nothing. A 40 x 60 m field
+of three sets takes 119 multimeshes. Large pieces, and medium ones within about 12 m, cast shadows from their far version.
+A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material of
+that shader. The sets are made by `blender/rubble_brick.py`, `rubble_stucco.py`, `rubble_concrete.py`,
+`rubble_timber.py` and `rubble_rooftile.py`; sources are in
+`pieces/SOURCES_*.md`. Godot 4.7.2 counts the triangles of a multimesh with levels of detail for one instance only, so
+do not measure heaps by its primitive counter.
+`piece_check.gd` checks them headless.
+
+Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
 `soil_color`, `soiling`, `dust`, `grime`), and pieces on the floor get a soft dark contact blot (`contact_min_size`).
 Thin litter: `rectangular` spreads it into the corners, and `soil` (a node with `cover_at`/`height_at`, such as
 `addons/aaa_drift`) makes it lie in the banked soil at walls and corners, all but `open_share` of it.
@@ -406,7 +488,8 @@ On a Node3D: electrical cable with perished black, grey and white jackets (`cabl
 thicker), tangles of thin rusty tie wire (`tangle_count`, `wire_*`, `tangle_radius`) and flexible metal conduit
 (`conduit_*`). Set `heap` to a `rubble_field.gd` that shares its transform and comes before it in the tree, and cables come
 out of the heap and lie over its pieces as drawn (`heap_top.gd` reads them back from its MultiMeshes); leave it empty for a
-flat floor or street at Y = 0. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
+flat floor or street at Y = 0. `soil` names a soil bank (`addons/aaa_drift`, anywhere in the scene), and the strands lie on it
+where it is higher; without it a bank buries them. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
 
 Cables keep the curl of their reel (`coil_radius`). Each strand is laid over the ones before it and over its own turns with
 real height at the crossing, and comes down again over a length set by its stiffness (`wire_settle.gd`).
@@ -420,7 +503,7 @@ draw calls. The defaults make 20,000 to 42,000 triangles; bends get points, stra
 12, wire 5, copper strands 3. The shader (`rubble_wire.gdshader`) never draws a strand thinner than `min_pixels` (1.2):
 it widens far ones, shades them flat and dissolves them when they would be 4 to 8 times too wide. At 720p and a 45 degree
 lens that is about 5 to 11 m for 1.6 mm wire and 24 to 48 m for 8 mm cable, further at higher resolutions; `draw_range`
-(35 m) ends them all. No collision. State: `loose_wire.<node name>`. Check it headless:
+(35 m) ends them all. `shadows` off keeps lying strands out of the shadow passes. No collision. State: `loose_wire.<node name>`. Check it headless:
 `godot --headless --path game --script res://addons/aaa_rubble/wire_check.gd -- 7`.
 
 ## Litter (`addons/aaa_litter`)
@@ -438,7 +521,8 @@ already lies there, so pieces overlap without passing through each other; one th
 `wetness` (0 dry, 1 soaked) leaves more sheets sodden on the floor and darkens paper and card; `dirt`, `soil_color`,
 `paper_colors`, `newspaper_color`, `card_colors` and `bag_colors` set the look (dark bag colours are black sacks, pale ones
 clear film that shows what is in it). `solid_bags` gives each bag a convex hull; paper and card never collide. Same `seed`,
-same litter. State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
+same litter. `flat_shadows` off spares sheets, newspapers and card in every shadow pass, for places with many shadowed lights.
+State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
 fingerprint, seconds). Print is drawn in code and says nothing.
 **Cost.** One MultiMesh per mesh variant whatever the counts (at most 32, and one for contact shade); the defaults are about
 90,000 triangles, 13,800 a bag at full detail, so lower `bag_count` first. Not drawn past `draw_range`, scraps past a third of it. Large
@@ -493,20 +577,57 @@ and cross-cell moves appear once in their destination cell. Check headless:
 ## Destruction (`addons/aaa_destruction`)
 
 `voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
-cluster)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex `Mesh`) by neighbouring
-bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs, volume (m^3) and centre
-of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut faces go to surface 1
-(inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an impact point and larger
-slabs farther away. Same seed, byte-identical output (`chunks_digest`).
+cluster, relief, parallel)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex
+`Mesh`) by neighbouring bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs,
+volume (m^3) and centre of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut
+faces go to surface 1 (inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an
+impact point and larger slabs farther away. Passing `relief` (`amplitude`, `step`) subdivides and displaces interior cut
+faces with a deterministic 3D noise field that is identical on both sides of every cut and zero on the solid's outer
+edges (so neighbours fit without gaps before breaking), while keeping `hull_points` as the simple convex hull for
+collision. When `parallel` is true (default) and called from the main thread, per-chunk clipping and relief run over
+`WorkerThreadPool.add_group_task` into pre-sized slots (falling back serially inside pool tasks so concurrent prepares
+never deadlock), producing byte-identical geometry to a single-threaded run (`chunks_digest`).
 
-`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`, prepares the Voronoi
-fracture ahead of time on `WorkerThreadPool` (or synchronously in `_ready` when `prepare_in_thread = false`), and on
-`break_at(point, impulse)` swaps it for `RigidBody3D` chunks with `ConvexPolygonShape3D` collision, mass equal to
-`volume * density`, and an outward impulse falling off with `impulse_falloff`. Chunks farther than `hold_radius` stay
-fixed until hit directly and never count against the live cap; pieces smaller than `small_piece_size` are freed after
-`small_piece_lifetime` seconds; a static `max_live_bodies` cap bounds loose dynamic chunks across every
-`AaaFractureBody` (oldest first), and reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound
-and VFX hooks. Check headless and rendered (`tests/test_fracture.py`):
+`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`. By default
+(`prepare_on_ready = false`), untouched walls hold no pieces until the first `break_at(point, impulse)`, which spreads
+Voronoi fracture and cut relief over `WorkerThreadPool.add_group_task`, shows an immediate crack decal and dust puff,
+and spreads chunk mesh, `RigidBody3D` and `ConvexPolygonShape3D` building across frames (`build_chunks_per_frame`,
+`build_budget_ms`). Set `prepare_on_ready = true` for walls that must break on the exact frame of `break_at()`. Call
+`await AaaFractureBody.prewarm(parent = null)` during scene loading to build shared textures, fragment meshes and
+materials and render each concrete, decal, rubble MultiMesh and `GPUParticles3D` pipeline once in a 16x16 `SubViewport`
+(freeing everything it adds), so the first break costs the same as later breaks.
+
+Cut faces default to the rubble kit's concrete shader (`fracture_concrete.gdshader` on
+`addons/aaa_rubble/rubble_common.gdshaderinc`) with chipped edges and exposed aggregate; `fracture_fx.gd` emits a light
+concrete dust and crumb burst (`GPUParticles3D`, off headless) when loose chunks break, lighter dust puffs where big
+pieces land, and prepares wall-foot small concrete rubble from `aaa_rubble` off the main thread before applying its
+MultiMeshes, dust bed and collision across frames. Fallen pieces rest on any `RubbleField` heap via `surface_at` and
+freeze static after `settle_time` seconds of stillness. Global caps bound both loose (`max_live_bodies`, default 256)
+and settled (`max_settled_bodies` / exported `settled_body_cap`, default 512, 0 unbounded) chunks across all walls,
+retiring the oldest first; retiring a chunk (by small-piece expiry or either cap) transitively wakes any settled pieces
+resting on or stacked above it so nothing stays frozen in mid-air. Chunks farther than `hold_radius` stay fixed until
+hit directly and never count against either cap; pieces smaller than `small_piece_size` expire after
+`small_piece_lifetime` seconds; reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound and
+VFX hooks.
+
+**Measured timing** (4 x 3 x 0.3 m concrete wall, all defaults on — relief, dust, crumbs, foot rubble, lazy thread —
+Godot 4.7.2-stable Forward+ with Jolt Physics on Ubuntu 24.04.5 LTS, AMD Ryzen 9 9950X3D 16-core / 32-thread; rendered
+runs at 1280x720 with sky, directional shadows and textured floor on llvmpipe software Vulkan 1.4.318):
+
+- Cutting (headless): 40 pieces flat ~3.9 ms / with relief ~38.0 ms; 120 pieces flat ~18.1 ms / with relief ~78.3 ms.
+- Headless break (4 s window, ~6.9 ms idle frame): 40 pieces appear in ~76-83 ms, worst frames <= 10.7 ms; 120 pieces
+  appear in ~159-160 ms, worst frames <= 11.2 ms.
+- Rendered break on llvmpipe after `prewarm()` (~1.19 s once at load): first and later breaks match (~213-217 ms to
+  40 pieces, worst frames ~76-82 ms over a ~48-57 ms software-rasterised median; ~388-394 ms to 120 pieces, worst
+  frames ~93-110 ms over a ~56-58 ms median).
+- Rendered on that processor's small built-in GPU (RADV Raphael/Mendocino, 1280x720, ~9-11 ms median) after `prewarm()`:
+  40 pieces in ~96-100 ms, 120 in ~195 ms; worst frame of the first break 20 ms, of later ones 18-22 ms, but for one
+  138 ms frame in one of four runs that was not explained. The machine was busy with other work.
+
+**Determinism and networking.** Only the cut is the same on every machine (same seed, same pieces); the rigid-body
+physics after it is not. For co-op, the server must own the pieces, or they are for show only.
+
+Check headless and rendered (`tests/test_fracture.py`):
 `godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
 `godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
 
@@ -579,6 +700,16 @@ the example). `relief` is the surface's height off its face in meters, so water 
 Dials per material: `wet_mud`, `wet_silt`, `wet_dust_film`, `wet_absorption`, `wet_drips`. An `AaaPlanarReflection` that
 names the material gives sharp reflections. `AaaFloatingDebris` puts dead leaves on the water of a map.
 
+## Deeper water
+
+`AaaWaterSurface` (`addons/aaa_water/water_surface.gd`) is a level rectangle of still or slow water: pools, tanks,
+flooded rooms, ponds. Place it at the surface over any opaque geometry and pick a `preset` (clear, green, muddy), or set
+`absorption` and `scattering` per metre. For caustics, set `sun` and list the submerged materials in
+`caustic_receivers`; their shaders include `res://addons/aaa_water/shaders/caustics.gdshaderinc`, which says how. Puddles
+a few millimetres deep are the wetness maps above, not this. `slices/water_test` is the example scene, and
+`tests/test_water.py` measures the shader against its formulas. It reads the depth buffer, so capture on llvmpipe with
+quality low or high: 2x MSAA there leaves the depth texture empty.
+
 ## Worn tile
 
 `aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material
@@ -620,6 +751,61 @@ streaks; the film uses `grime_color`, not `wear_grime_color`.
 4. **Seamless tiling.** Crops an overlap band (~25 % of each side, kept a multiple of 4 for sides >= 32 px) in X and Y with one shared Efros & Freeman minimum-error boundary cut (periodic along the second pass). For albedo, height and roughness, a two-band split blends only low frequencies across the overlap band with a linear ramp while high frequencies keep the sharp cut, hiding large-area tone steps without blurring detail. Normals keep the sharp cut and are renormalised. Pass `--no-tile` to de-light and range-check without tiling.
 5. **Provenance.** Requires non-empty `--source` and `--author`, accepts only `CC0` and unrestricted `CC BY` (refusing SA, NC, ND and all other licences with `bad_licence`), and writes `<out>.json` beside the textures with `id`, `maps`, `resolution`, `format`, `source`, `author`, `licence` and `files`. Deterministic: identical inputs produce byte-identical outputs.
 
+## Displacement (`pom.gdshaderinc`)
+
+Relief on flat geometry by parallax occlusion mapping: `materials/cobble_street.tres` (38 mm deep), `brick_wall.tres`
+(11 mm) and `gravel_ground.tres` (33 mm) are ready to use on any mesh. They lay a Poly Haven scan in world space with
+`materials/shaders/surface_displaced.gdshader`; the depths were fitted from each scan's normal map against its height map,
+so they are the stones' real depth, not a taste setting. Example scene: `slices/displacement/displacement.tscn`
+(`aaa build res://slices/displacement/build_displacement.gd` writes it).
+
+Any shader can feed its own height, a texture or a pattern. Name the function before the include:
+
+```glsl
+float my_height(vec2 uv, float footprint) { ... }  // uv in meters; footprint = meters a pixel; 1 = mesh surface, 0 = bottom
+#define POM_HEIGHT(uv, footprint) my_height(uv, footprint)
+#include "res://addons/aaa_render/shaders/pom_surface.gdshaderinc"
+```
+
+`pom_surface.gdshaderinc` brings uniforms, `vertex()` and `light()`; its header shows the `fragment()` to write.
+`pom.gdshaderinc` alone has only functions: `pom_box_frame` (dominant axis), `pom_plane_frame` (any axis pair, one call
+per axis for triplanar), `pom_uv_frame` (mesh UVs), `pom_march`, `pom_shadow`, `pom_height_normal`, `pom_map_normal`.
+
+| Uniform | Does |
+|---|---|
+| `pom_depth_m` | Depth of the relief below the mesh surface |
+| `pom_max_steps` (32), `pom_min_steps` (6) | The cost knob; 0 = plain normal mapping. Steps used = sideways travel of the ray / `pom_feature_m` (or the pixel's size when that is bigger), so few straight on and more at shallow angles; then 5 halvings and a secant |
+| `pom_fade_start_m`, `pom_fade_end_m` (12, 20) | Flattens with distance |
+| `pom_graze_flat`, `pom_graze_full` (0.02, 0.07) | Flattens between 4 and 1 degrees above the surface (sines): the mesh outline stays flat, so relief there gives itself away |
+| `pom_shadow_steps` (24), `pom_sun_softness` (0.02) | The relief's own shadow from directional lights; `pom_lamp_shadows` adds every lamp, one march each |
+
+It writes `DEPTH` (props meet the stones, SSAO sees them) and `LIGHT_VERTEX` (other things' shadows land on the relief).
+Rules and limits:
+
+- Godot 4.7 ignores `DEPTH` in the depth prepass and shadow maps of a shader that has no `discard` (or another reason for its
+  own depth pass): the flat mesh hides the relief. `light()` in `pom_surface.gdshaderinc` has a never-taken `discard`
+  for this; a shader using `pom.gdshaderinc` alone needs one too.
+- `light()` replaces Godot's: Lambert and GGX at `SPECULAR` 0.5. No clearcoat, rim, anisotropy, and area lights are untested.
+- The outline and mesh edges stay flat, and collisions do not know the relief. Motion vectors are the flat mesh's.
+- Forward+ only so far; Mobile and Compatibility are untested. Curved meshes switch projection axis with a hard seam.
+- Every pixel marches twice (depth prepass and color) and loses early depth rejection. PASS-MS is unmeasured (no GPU).
+
+Check: `addons/aaa_render/pom_check.gd` and `tests/test_displacement.py` (`AAA_DISPLACEMENT_OUT=DIR` keeps the frames).
+The truth is a 2-million-triangle grid displaced by the same height function (procedural setts, 40 mm deep), lit by Godot's
+own light and shadow map. Mean absolute error in 8-bit steps at 512x512 on llvmpipe, 2026-12-22:
+
+| View | Normal mapping | POM (32 steps) | SSIM normal mapping / POM |
+|---|---|---|---|
+| Head-on | 14.5 | 2.3 | 0.756 / 0.970 |
+| 45 degrees | 30.7 | 1.6 | 0.425 / 0.981 |
+| 15 degrees above the floor | 37.2 | 1.1 | 0.262 / 0.977 |
+| Floor leaning 30 degrees against its projection plane | 28.4 | 1.8 | 0.467 / 0.976 |
+
+Error at 15 degrees by step cap: 2: 9.9, 4: 3.8, 8: 2.2, 16: 1.4, 32: 1.1, 128: 1.1. A dot 40 mm down moves 15.25 px
+against the surface between two cameras 0.3 m apart (15.33 by projection; the mesh reference 15.25). A 40 mm wall under a
+45 degree sun shades 38 mm of the groove's floor. In a slow drift the picture changes per frame as much as the real mesh's
+(8.92 and 8.99; normal mapping 11.3); inside the grazing fade, 3 degrees up, the error rises to 8.6 (39.1 for normal mapping).
+
 ## Room damage
 
 Broken rooms for any shader with its own coordinates: plain functions in `addons/aaa_render/shaders/`, no uniforms, no
@@ -642,10 +828,22 @@ octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' met
 `impostor_bake.gd` renders the model from `--frames` x `--frames` directions over the upper hemisphere
 (hemi-octahedral layout), orthographic, into three passes: albedo with alpha (the renderer's unshaded draw),
 normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
-bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
-`<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
+turns the albedo to sRGB, bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
+`<prefix>_normal.png` (with lossless, mipmapped import settings), for a model with cut-out surfaces `<prefix>_leaf.png` (half size: which
+texels are leaves, so the shader can tint them and let light through; `leaf_tint`, `leaf_transmission`), and `<prefix>.tscn`: a MeshInstance3D with a quad
 and `addons/aaa_render/shaders/impostor_lit.gdshader`, the model's bounds as its cull box and its mean roughness. Default prefix
 `res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
+
+Each frame is drawn at 4 x its size and averaged down in linear light, with the model's textures read without
+mipmaps. Godot's importer averages a mipmap's sRGB bytes, and mixes in what lies between the leaves: on the jacaranda's
+leaf cards (a JPEG with no alpha, black between the leaflets) mip 8 is 1.95 stops darker than the leaves, mip 9 2.70.
+Averaging the frames' own sRGB bytes darkens the same way. Reading no mipmaps alone won back 0.36 stops of that tree's
+atlas, averaging in linear light alone 0.09, both together 1.16. A bake of a 4-million-triangle tree takes up to an hour on llvmpipe.
+The committed jacaranda is an older bake (one sample a texel, no mipmaps then). A rebake of 2026-12-22 against it, stops from
+the mesh (its textures read without mipmaps, light over coverage, sun behind or beside, 20 radii off): 400 px both within
+0.05; 128 px -0.10..+0.04 against -0.35..-0.25; 128 px past the shadow distance +0.14..+0.23 against -0.06..0.00; ambient
+light alone, 400 px, +0.26 against +0.17..+0.20. Coverage is the same (7 % over the mesh at 400 px, 13-14 % at 128). Better
+in some, worse in others, and smoother close up, so the old one stayed.
 
 The shader blends the four frames around the view direction. It reads each frame where that frame's view ray
 meets the stored depth, in three steps, so parallax between frames lines up. It scales alpha with the mip level
@@ -658,9 +856,7 @@ distance too (`self_shadow`, 0 to turn off; `self_shadow_bias` in radii). Within
 that and the shadow map counts. Impostors baked before 2026-12-22 use `impostor.gdshader` and look as they did; the atlases are the same, so
 point the material at `impostor_lit.gdshader` to change one over (and set `roughness`). An orthographic camera, such as a directional
 light's shadow cascade, is followed along its axis, not toward its position. Swap a model for it beyond a distance with
-`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: the baker reads the
-model's textures with their mipmaps, so a leaf texture on a black background bakes dark (the jacaranda's committed
-atlas predates its mipmapped imports; a rebake today comes out about 2.3 stops darker); glints of leaves with the sun behind them are too dim (below); the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
+`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: glints of leaves with the sun behind them are too dim (below); the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
 MeshInstance3D parts only (no MultiMesh, no skinning). It reads the alpha cut-out of standard materials: a
 A ShaderMaterial (wind foliage) is read through its shader parameters, by their usual names (albedo: `albedo_texture`, `texture_albedo`, `albedo_tex`, `albedo`, `base_color_texture`, `main_texture`; normal: `normal_texture`, `texture_normal`, `normal_tex`, `normal_map`, `normalmap`; colour: `albedo_color`, `albedo`, `base_color`, `color`, `tint`; cut-off: `alpha_scissor_threshold`, `alpha_scissor`, `alpha_cutoff`, `cutoff`, `alpha_threshold`, else 0.5 when there is an albedo texture); what the material sets wins, then the shader's own default. The cut-off only applies when the shader's code (its includes too) writes `ALPHA` or `ALPHA_SCISSOR_THRESHOLD` or discards: alpha in an opaque shader's texture is data. A parameter that is not there is skipped, and a shader with no albedo texture bakes as one colour (the bake warns, and `shader_surfaces` in its report counts them). Non-uniform scale on a copy bends
 its normals. Triplanar materials bake normals and depth from plain UVs (the baker warns). A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
@@ -713,6 +909,75 @@ median 5.39/5.30 ms without, 5.54/5.44 ms with (two runs each, about +0.15 ms), 
 (the three buffers account for 25 MB; the other 10 MB is not traced). Forward+ only so far (Mobile untested); both
 eyes share one grain pattern in stereo.
 
+## Glass and refracting water (`glass_surface.gdshader`)
+
+`addons/aaa_render/shaders/glass_surface.gdshader` shades a pane from what it is made of: index of refraction,
+thickness in metres, colour after a given length of glass, roughness, dispersion and dirt. Ready materials in
+`materials/`: `glass_window`, `glass_frosted`, `glass_dirty`, `glass_bottle` and `water_clear`
+(`water_refractive.gdshader`, a basin seen from above). `glass.tres` and `water.tres` (plain alpha) are unchanged, and
+no kit uses the new ones yet. The light a stained window throws is `AaaStainedGlass`, not this.
+
+| Parameter | Does |
+|---|---|
+| `ior` | Bending and reflection. Window glass 1.52, water 1.33; 1.0 turns both off |
+| `thickness`, `thickness_map` | Metres of glass (times the map's red). The mesh does not set it: a quad can be a 4 mm pane |
+| `absorption_color`, `absorption_distance` | What is left of white light after that many metres (Beer-Lambert) |
+| `roughness`, `roughness_map` | Frosting, one face ground. The blur grows with the distance to what is behind |
+| `dispersion` | Colour fringes: 20 / Abbe number, as in glTF. Window glass 0.34 |
+| `waviness`, `wave_size`, `normal_map`, `normal_strength` | Front face not parallel to the back: old drawn glass, relief |
+| `dust`, `streaks`, `cracks`, `crack_spacing`, `grime_seed` | Procedural dirt in real metres on the pane, no textures or UVs |
+| `closed_mesh` | On (default): draws only the near side of a box or bottle. Off for a single quad |
+| `show_behind` | 1 (default) keeps transparent surfaces behind the pane; 0 drops them (see limits) |
+
+`AaaGlass.set_screen_reads(node, false)` (`addons/aaa_render/glass.gd`) swaps every such material at or below a node
+to `glass_surface_plain.gdshader`: the same parameters, dirt, reflection and opacity as sorted alpha, with no screen or
+depth read. No quality preset calls it.
+
+How it works: the view ray is bent in at the front face, carried through the thickness and bent out at the back; the
+depth texture says where it meets the scene (three steps), and that point of Godot's copy of the screen is shown. A ray
+that lands on something in front of the pane falls back to the unbent pixel. The blur is a mip level plus 8 taps. The
+transmitted and reflected shares count both faces and the bounces between them. Godot copies the screen once, before
+all transparent surfaces, so a pane adds only the difference it makes to that copy (premultiplied blending, may be
+negative): panes behind it stay visible and nothing is refracted twice. Needs a float colour buffer: Forward+ only.
+
+Check (`addons/aaa_render/glass_check.gd`, `tests/test_glass.py`; llvmpipe, linear light, 256 x 256):
+
+| Measured | Result | Expected |
+|---|---|---|
+| Shift of the picture, pane at 45 degrees, 2 / 5 / 10 / 20 cm thick, ior 1.5 | 1.686 / 4.212 / 8.426 / 16.851 px | Snell: 1.685 / 4.213 / 8.426 / 16.852 |
+| The same, 10 cm, ior 1.2 / 1.33 / 1.8 | 4.900 / 6.740 / 10.368 px | 4.900 / 6.739 / 10.369 |
+| Left through 2.5 / 5 / 10 / 20 cm (red, 0.3 per 10 cm) | 0.683 / 0.505 / 0.276 / 0.083 | Beer-Lambert and two faces: the same to 0.0005 |
+| Blur (standard deviation) 0.5 m behind, roughness 0.2 / 0.3 / 0.4 | 2.12 / 4.68 / 8.51 px | GGX model: 2.18 / 4.89 / 8.70 |
+| Red to blue, 20 cm at 60 degrees, dispersion 0 / 0.5 / 2 | 0 / 0.230 / 0.934 px | 0 / 0.226 / 0.906 |
+| Reflectance at 0 / 45 / 60 / 80 degrees | 0.077 / 0.096 / 0.164 / 0.561 | Fresnel, two faces: 0.077 / 0.096 / 0.164 / 0.559 |
+| ior 1 and grey, against StandardMaterial3D alpha | identical | |
+| Screen reads off, thin dirty pane, against on | 0.0005 at most | |
+| SSIM against Cycles: clear 8 cm / roughness 0.2 / 0.4 / two thin tinted panes | 0.992 / 0.945 / 0.930 / 0.963 | R17 asks 0.9 for rough glass |
+
+The Cycles frames come from `blender/glass_reference.py`, a real slab with the same shots file. `AAA_GLASS_OUT=DIR`
+keeps the side by side (bare, ours, Cycles). Pictures: `docs/images/glass-vs-cycles.jpg`, `docs/images/glass-slice.jpg`
+(old materials left, new right).
+
+Limits:
+
+- Two thick panes one behind the other double the hard edges of the picture, because each knows only the opaque scene
+  (SSIM 0.53 against Cycles, worse than no pane). Thin panes are fine. `show_behind` 0 trades that for losing the pane behind.
+- Two deeply coloured panes one behind the other mix wrongly, since blending has one opacity for three channels:
+  green behind amber gave (0.74, 0.26, -0.06) where the product of the two is (0.20, 0.18, 0.01).
+- Glass shows other transparent things (particles, alpha labels, decal cards) unrefracted. Use alpha scissor for print.
+- What is off the screen or hidden by something in front cannot be shown; the frame's edge is repeated.
+- Frosted blur bleeds colours from objects in front of the pane, which are in the mips.
+- Fog is off on the pane: what it shows is already fogged, but its own reflection is not.
+- Reflection probes and the sky only, as for every transparent surface (no SSR).
+- llvmpipe has no 2x multisampling and Godot then resolves the depth texture wrongly (half the value, so everything
+  looks twice as far). On a software renderer, look at glass and water at quality `low` or `high`, not `medium`.
+- PASS-MS is unmeasured: no GPU here. The costs to measure are the screen copy with mips (once a frame when any
+  such pane is in view) and, a pixel, 4 depth reads plus 1 colour read, 8 more with frosting, three times that with dispersion.
+
+Slice: `slices/glass/` (`aaa build res://slices/glass/build_glass.gd`, then
+`aaa playtest --scene res://slices/glass/glass.tscn --quality high`), six views; build with
+`-- res://slices/glass/before.tscn before` for the same scene in the old materials.
+
 ## Sky, clouds and haze (`addons/aaa_sky`)
 
 `AaaSky` (`addons/aaa_sky/sky.gd`) is one node for the outdoors: the sun's colour and strength, the sky, volumetric
@@ -737,7 +1002,7 @@ add_child(sky)
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
-| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the haze reads the cloud shadow map, for the sun and the moon. Strongest looking toward the lamp, 8 to 30 degrees up, with `visibility_km` 15 to 30 and `haze_height_km` 1.5 or more. They reach as far as the map (`shadow_side_km`, fading out over its outer third) |
+| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the clouds' shadows show in the air, for the sun and the moon. Many small clouds give a fan of fine rays, a few big ones broad beams: try `cloud_base_km` 2.8, `cloud_thickness_km` 0.5, `cloud_size_km` 1, `cloud_detail_km` 0.4, `weather_size_km` 9 with the sun 5 to 10 degrees up, `visibility_km` 30 and `haze_height_km` 2.2. `shaft_strength` is their contrast (2; 1 is what perfectly even haze gives, 0 none) |
 | Glass, water or smoke with the haze of its own distance | `#include "res://addons/aaa_sky/haze_material.gdshaderinc"`, `FOG = aaa_haze(VERTEX, SCREEN_UV, INV_PROJECTION_MATRIX);` in `fragment()`, and once `sky.haze.feed(material)` (again after turning the haze on or off). Without it a transparent surface gets the haze of what is behind it: fine up to some hundred metres, wrong for far smoke |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
 
@@ -795,7 +1060,7 @@ Resource, so a game can change a copy or save its own.
 | Its own easing | `change_weather(mixed, 0.0)` redraws everything, so rather set the sky's properties each frame |
 
 `AaaWeather` has `altocumulus` and `storminess` as well, and its `rain` now also drives the shafts. `BROKEN` and `WIND` come with
-some altocumulus, `RAIN` with a little storminess, `STORM` with all of it. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
+some altocumulus, `RAIN` with a little storminess, `STORM` with all of it under a high veil. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
 
 While a weather eases it owns the cloud, air and wind properties; the sun, the night and the rest stay the game's.
 
@@ -856,7 +1121,7 @@ sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, whi
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
 narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
-dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the shadow map leaves it, at four fixed places a cell, so nothing flickers. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the clouds' shadow map for the air leaves it, at four fixed places a cell, so nothing flickers; that map is 64 km long toward the lamp and 24 km across, and knows both cloud layers. The sky takes them from a finer layer of its own, 384 x 216 rays of 96 steps. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
 
 Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
 
@@ -869,10 +1134,12 @@ Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 
 | star map against the stars in four night photos (Poly Haven) | found in all four, 14 to 22 standard deviations above chance, 0 to 12 minutes from the camera's clock |
 | sky over a city against Bortle's scale, straight up, 30 km visibility | within 10 % at levels 3, 5, 7 and 9 (the test's limit) |
 | dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
+| how uneven the storm is, mean of three views (blurred log2 light, standard deviation) | 0.67 stops; quarry_cloudy 0.64 |
 | overcast, fog, rain and storm against overcast, misty and cloudy photos, red/green and blue/green of the sky | 1.02 to 1.05 and 1.01 to 1.08 (photos: 0.90 to 1.00 and 1.01 to 1.14) |
 | clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
 | POP over a day of 60 minutes, limit 0.02 | 0.0006 (28 October 2026) and 0.0005 (22 October), largest step 0.08 levels |
 | hills all in haze against the sky behind them | 0.023 stops without clouds, 0.032 under broken ones |
+| rays round a sun 5 degrees up, small clouds, 10 to 20 degrees from it | 15 of them, 0.43 stops between brightest and darkest direction |
 | shafts while the camera turns 0.7 to 2.1 degrees | 99 % of the smooth sky changes less than 0.03 stops |
 | half transparent pane 3 km off against half a solid one | 0.0004 stops with `aaa_haze`, 0.19 without |
 | planets against PyEphem, 200 places and dates from 1950 to 2080 | worst 0.08 degrees |
@@ -906,11 +1173,23 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
 Not done: GPU cost is unmeasured, and only Forward+ was run; cloud shadows are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the
-ground gets their average; beams in haze are fewer and softer than in photos; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
+ground gets their average; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
 drops on the lens, and splashes fall on anything level, also on water; the clouds' pattern in a flash is noise, not their own shape, and bolts strike level
 ground at `origin_height_m`; a city's distance is fixed; the moon's glare shows beside a hill that hides the moon; no eclipses of the sun; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
+
+## Crowds (`addons/aaa_crowd`)
+
+Hundreds of walkers from one skinned person, drawn as instances. Three parts:
+
+- `AaaVatBake.bake(...)` samples a skinned mesh's clips into two half-float textures (positions and normals), all surfaces in one table; at most 16,384 vertices and 4,096 pixels a side, and it says which limit was broken.
+- `AaaCrowdSim` moves the walkers: goals, stepping aside before a collision, circles and wall segments to walk round, and no walker standing in another. Narrow doorways (gaps of 0.7 to 2.3 m between wall ends with a wall on both sides, detected when `add_segment_obstacle` is called, or added explicitly with `add_door(a, b)`) hold one side at a time while the other side waits beside the opening clear of the exit lane, hand over when empty or after 5 walkers or 8 s, and funnel walkers single-file through openings down to 0.9 m. Everything lives in arrays, including door state, so the same seed gives the same `state_hash()` whether stepped directly or on a worker thread, and dropping an `AaaCrowdSim` while a step is queued cancels and waits cleanly. A walker outside a door that gets nowhere for 45 steps walks off to one side for 45 more, so two queues cannot lock each other at a corner.
+- `AaaCrowd` (a `Node3D`) draws them: `add_body_type(mesh, vat)` gives each surface its own material with the albedo, roughness, metallic and normal map of the original. Steps run on `WorkerThreadPool` and the picture blends between the last two (`threaded`, on by default). Walkers past `slow_distance` refresh less often and past `cull_distance` are not drawn. `hand_over(id, actor)` swaps a walker for a full character at the same place and heading, `take_back(id)` returns it. Calls that change the simulation (goals, new walkers, obstacles, doors, hand-over) wait for the running step first.
+
+Check: `tests/test_crowd.py`. 1,000 walkers in two head-on streams with pillars and walls: 0.09 % of walker-steps overlap by 5 cm or more, none enters an obstacle, 7 are behind their start after 600 steps and all are through by 1,800. Doorways of 0.9, 1.2 and 1.6 m over 5 seeds each (10 one-way, 1v1, 5v5, 20v20), two doors in one wall (20v20) and a room with one door (25 leaving while 25 enter): every walker gets through with 0 wall penetrations and under 0.01 % 5 cm overlaps. A 1,000-walker step is about 19 to 22 ms of one worker thread; the main thread spends about 2 to 4 ms a frame (7 to 9 ms when it steps itself). Ryzen 9950X3D, not timed on a GPU.
+
+Not yet: general paths round large obstacles and mazes (narrow doorways in walls are handled directly; multi-room routes still need waypoints from a navigation path), height from the ground (`heights` is the caller's), sitting, talking or standing groups, a distant sprite level.
 
 ## People (`addons/aaa_character`)
 
@@ -920,7 +1199,7 @@ behind them.
 The parts also work alone, on any mesh:
 
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
-  real millimetres. `profiles` holds four (light skin, dark skin, lips, wax) as millimetres for red, green and blue;
+  real millimetres. `profiles` holds four (light skin, dark skin, the white of an eye, wax) as millimetres for red, green and blue;
   `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
 - `skin.gdshader`: `profile`, `transmission` and `transmission_tint` (light through ears and nose), maps for albedo, normal and roughness/oil/cavity.
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
@@ -935,17 +1214,28 @@ The face moves:
 - `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
   also a property, `expression/<name>`, for an AnimationPlayer or a face-capture stream.
 - `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
+- `mount`, `follow_neck` and `neck_movement`: for a head on another body's neck, see `--neck` below.
 - `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
 
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
 that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
-Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
-tongue.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement.
+
+`mouth.gdshader` tells tongue, gums, lining and teeth apart by the kit's polygon numbers and follows the lips on the rig:
+they decide how much sky a spot inside the mouth sees and where their shadow falls, as shadow maps are too coarse for it. It
+only works on heads from `build_head.py`. The tongue rests; no expression moves it. Pictures: `docs/images/portrait-mouth.jpg`
+(before, now, path traced).
 
 Wrinkles come with the expression: `face_folds.png` holds every fold fully formed (forehead, frown, nose, crow's feet,
 under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
 them (`folds.py`). `fold_strength` on `skin.gdshader` scales them: about 0.4 for a young face, 0 for none.
+
+A head without a scan gets painted skin (`person_skin.py`) that follows the person file: `melanin`, `redness`, `freckles`,
+`oil` and `age`. With age some folds stay in the resting face (`folds.rest`) and the face itself
+sags (`ageing.py`). The skin
+under hair is shaded (`groom.shade_scalp`), nostrils and ears are darkened by how little they see (`openness.py`), and
+`head.json` says which scatter profile the skin has and how white the eyes are. `skin_profile` -1 takes the head's own.
 
 Exports must include `*.hair`, `*.rig` and `*.json` ("Filters to export non-resource files"; `aaa export` without a
 preset of your own does). Import `head.glb` with
@@ -960,11 +1250,47 @@ cd aaa/blender/character; SCAN=../../sources/character/scan
 python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
 python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
     --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/_e --person people/goatee_45.json --size 2048
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
 python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
 ```
+
+`--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
+nobody's likeness and needs no credit. Six examples are in
+`blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
+`brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men. `--size 4096` needs more
+than 15 GB of memory, 3072 about 9 GB, 2048 about 4 GB. `--light` leaves out the subdivision: 55,000 triangles
+instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
+
+```bash
+godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
+    /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
+```
+
+A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
+around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with
+`--neck body.json`. The head's neck then ends exactly on the ring, with the body's slope and colour, and goes on for 8 mm
+inside. In the game, hide the body's own head above the ring and hang the new one from the head bone:
+
+```gdscript
+var strip := func(pose: Transform3D) -> Transform3D: return Transform3D(pose.basis.orthonormalized(), pose.origin)
+var bone: Transform3D = strip.call(skeleton.global_transform * skeleton.get_bone_global_pose(head_bone))
+head.global_transform = bone * head.mount
+head.follow_neck(neck_now, bone, neck_at_rest, head_at_rest)  # all four stripped of scale the same way
+```
+
+`follow_neck` bends the lower neck with the body's neck bone (in the vertex shader, hair too); call it whenever the pose
+changes. Without it a turned head opens a gap at the ring. Put the ring under the chin and where the body's skin follows
+the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the skin of both parts `skin.gdshader` and the same
+profile. Pictures, at rest and turned, and last a turned head without and with `follow_neck`: `docs/images/portrait-neck.jpg`.
+The bodies in that picture, with their heads replaced by ours, are by [Renderpeople](https://sketchfab.com/renderpeople) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+[Nathan Animated 003 - Walking 3D Man](https://sketchfab.com/3d-models/nathan-animated-003-walking-3d-man-143a2b1ea5eb4385ae90a73657aca3bc),
+[Manuel Animated 001 - 3D Dancing Man](https://sketchfab.com/3d-models/manuel-animated-001-3d-dancing-man-e65e0fef4e0743868c8d5bff36d61116) and
+[Eric Rigged 001 - Rigged 3D Business Man](https://sketchfab.com/3d-models/eric-rigged-001-rigged-3d-business-man-a46bc9f67aaa415bb4f3241eef900e7f).
+The models themselves are not in this repository.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 
@@ -1007,6 +1333,61 @@ error as a share of the unblurred frame's:
 What is left under TAA and FSR 2 is about the size of their own softening (TAA on the unblurred pan is 0.0053 from MSAA;
 the blurred pan under TAA is 0.0047 from the truth), so running the blur after them would gain little. GHOST medians: 0 px,
 FSR 2 -1 px. Pictures: `docs/images/motion-blur-vs-truth.jpg`, `motion-blur-pool.jpg` and `motion-blur-pool-pan.mp4`.
+
+## Depth of field (`AaaDepthOfField`)
+
+`AaaDepthOfField` (`addons/aaa_render/depth_of_field.gd`) is a CompositorEffect that blurs what is out of focus as a
+camera lens does. The blur disc's diameter is the thin lens's: `(f / N) * f / (s - f) * |1 - s / d|` on the sensor, for
+focal length f, f-stop N, focus distance s and subject distance d. Put it on the Compositor after AaaAutoExposure and
+before AaaMotionBlur and AaaLens. Forward+ only; an orthographic camera is left alone.
+
+- The lens: `f_stop`, `focus_distance` (metres along the view), `sensor_height` (24 mm: full frame), `focal_length`
+  (0: from the camera's field of view, so blur and picture fit; else that lens's blur without changing the framing),
+  `strength`. At `f_stop` 0 or `strength` 0 the frame is untouched, bit for bit. A wide lens has little blur: 68 degrees
+  is an 18 mm lens, and at f/2 focused at 5 m the far distance blurs to a disc of 1.4 px
+  in a 1080 line frame.
+- Focus: animate `focus_distance` (an AnimationPlayer track, or code beside a camera path), `focus_on(camera, point)`
+  for a raycast hit, or `autofocus` (median depth of a patch at `autofocus_point`, pulled in dioptres with time
+  constant `autofocus_smoothing`; `cut()` jumps). Camera paths have no focus key yet (G18).
+- Bokeh: `blades` (3 or more: a polygon of the same area), `blade_curvature`, `blade_rotation`, `cat_eye` (lights narrow
+  towards the corners; the frame is not darkened), `highlight_clamp`.
+- Cost: `rings` of taps (5 is 91 taps a half-resolution pixel; AaaQuality takes at most 3 on LOW, 4 on MEDIUM),
+  `max_blur` (largest radius, share of the frame's height). `debug_view` shows near, far and in focus.
+
+Passes: focus (1 pixel) -> setup (half resolution, split into behind, in front and in focus, each premultiplied) ->
+shrink -> near blur per tile, spread across then down -> gather -> composite. A pixel behind the focus collects only from
+what is also behind it, so an object in focus leaves no halo. What is in front of the focus is collected with an opacity
+and laid over the rest. Taps read the shrunken layer that covers the gap between them, so there is no noise. Transparent
+surfaces have no depth and blur as what is behind them.
+
+`aaa dof` at 85 mm, f/1.4, focused at 2 m, 640x360, MSAA 4x, llvmpipe, 2026-12-22. Mean linear error against 256 points on
+the lens (FLIP in brackets):
+
+| Case | No blur | Godot's own | `AaaDepthOfField` |
+|---|---|---|---|
+| cards from 1.2 to 12 m | 0.0836 (0.397) | 0.0133 (0.125) | 0.0082 (0.086) |
+| dark bar in focus, bright wall behind | 0.0689 (0.249) | 0.0058 (0.044) | 0.0034 (0.028) |
+| blurred bar in front of a card in focus | 0.0144 (0.081) | 0.0092 (0.048) | 0.0020 (0.021) |
+| floor through the focus | 0.0501 (0.217) | 0.0092 (0.080) | 0.0059 (0.054) |
+| small bright lamps | 0.0172 (0.025) | 0.0105 (0.027) | 0.0069 (0.020) |
+
+- Disc size: eight lamps from 1.2 to 30 m, 8 to 38 px by the formula, come out within 1.4 px (MSAA) and 2.1 px (no AA).
+  Discs under 15 px have a soft rim (more `rings` sharpen it), so a lamp far over white looks a few pixels wider.
+- Light kept, against the truth: 0.93 to 1.11 without AA, 0.78 to 0.99 with MSAA, 0.74 to 1.02 with TAA. Godot's own keeps
+  0.16 to 0.45 of those within 4 m, because it averages instead of spreading.
+- Halo beside the bar: 0.1 % of the wall's light without AA, 1.5 % with MSAA. Godot's own is 26 % darker in the worst
+  column: it composites the bar's edge from half resolution.
+- Godot's own draws a near object as opaque out to its rim; a lens sees round it. Its circle takes 1024 taps a
+  half-resolution pixel at this quality with the lens-like curve (from its source: radius 32, step 0.5), against at most
+  91 here with 2 to 4 reads each. No GPU time has been measured for either.
+
+What a near object hides was never drawn: its surroundings are smeared in, which is the largest error left in the third
+case. Pictures: `docs/images/depth-of-field-vs-truth.jpg`; `depth-of-field-pool.jpg` (pool views 2 and 5 on LOW, without and
+with a 100 mm f/2 lens's blur and autofocus: the views' own 68 degree lens would show almost none). The scene opens as
+`slices/dof/dof.tscn`.
+
+Under MSAA 2x (the project's default and MEDIUM) llvmpipe hands compute shaders an empty depth buffer: the effect then
+leaves the frame sharp, and Godot's own blurs all of it. Use LOW or MSAA 4x there. `--mode msaa2` checks a real GPU.
 
 ## Film grade and local exposure (`AaaGrade`)
 
@@ -1233,7 +1614,9 @@ changes nothing; contrast 1.0 instead of 1.26 only gets 65%). Exposure alone onl
 the walls stay black and the doorway burns out (clamp sweep near-black 90.8, 80.1, 56.9, 35.2, 17.0, 9.5% at +1.5 to
 +6.5, doorway blown-out share 0.24% to 1.75% at +4.5). The pool now sets `max_brighten = 2.5` and gives the corridor its
 own light: a warm shadowed omni at the doorway (the hall's bounce spilling in, energy 1.6, range 5, attenuation 2.0).
-The spill is a stand-in (group `stand_in_light`): delete it when the baked bounce lands, or the corridor is lit twice. Dynamic lights were used because the corridor is not rebaked.
+The spill is a stand-in (group `stand_in_light`). The 2026-12-22 rebake does light the corridor, but too weakly to drop it:
+without the spill view_1 is 30 to 38% near-black instead of 8 to 18%, and the doorway burns out (blown share 1.0 to 1.3%, not 0.2%).
+Evidence `docs/images/pool-rebake-vs-afterlight.jpg` (all views) and `pool-rebake-window-wall.jpg`.
 llvmpipe LOW 1280x720: view_1 mean luma 0.035 to 0.279, near-black 91% to 14%; views 2 to 7 mean luma unchanged to three
 places. Article passage: mean 0.27, 30% near-black. Evidence `docs/images/entrance-vs-afterlight.jpg` (article, before,
 after). Still far from the article: it has signage, wear and a baked bounce, ours is a clean tile box. Exposure easing
@@ -1255,6 +1638,34 @@ Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolv
 both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
 in the P1 spec (125, 245, 445) need re-measuring on the new engine.
 
+### Moire and shimmer on tile and debris
+
+`slices/shimmer/shimmer.tscn` (`aaa build res://slices/shimmer/build_shimmer.gd`) is a small floor to measure them on: the
+pool's deck tile to the horizon, a wet patch in the sun's glare and a field of thin litter; no bake, no fog. Its views turn
+a hair as they creep forward. The scene root's `surface_filter`, `anisotropy`, `mipmap_bias`, `msaa` and
+`roughness_limiter` can be set with the harness's `set` op, to compare settings inside one run:
+
+    aaa stability --scene res://slices/shimmer/shimmer.tscn --view view_1_floor --dolly 0.002 --resolution 640x360 --region 0,0.22,1,0.5
+
+The tile is laid in the shader, so only its images (`aaa tile-wear`) have mipmaps; the joints, the choice of tile and the
+puddles have none, and MSAA, anisotropy and the roughness limiter hardly touch their moire.
+`addons/aaa_render/shaders/surface_filter.gdshaderinc` averages them over the pixel instead: joints by their exact share,
+tiles (shade, wear, holes, tilt) by the share of each, noise octaves fading to their mean, puddles from four looks along
+the stretched direction, the grime map behind the damage at the pixel's own level of detail; debris shrinks away between
+2.5 and 1 pixels across. `surface_filter = 0` on a material is the look before it, pixel for pixel. The filter is also a quality setting: AaaQuality sets the global `aaa_surface_filter` (0 on LOW, 1 on MEDIUM and HIGH), so LOW pays nothing for it and renders as before. The puddles are not filtered: wet floors now come from `aaa_water`'s own map-based shader, which has its own fine noise. Joints are no longer
+widened by the pixel, so distant floors are a little lighter and their grid fainter.
+
+Medium preset (MSAA 2x + FXAA), llvmpipe, 640x360, 2 mm a frame, off to on; the region is `0,0.22,1,0.5`, the floor from
+about 5 m:
+
+| View | TSTAB, frame | TSTAB, region | Change a frame, region | Sharpness, region |
+|---|---|---|---|---|
+| view_1_floor | 0.9899 to 0.9921 | 0.9917 to 0.9964 | 1.07 to 0.61 | 0.0495 to 0.0436 |
+| view_2_debris | 0.9713 to 0.9795 | 0.9622 to 0.9799 | 2.61 to 1.61 | 0.0673 to 0.0590 |
+| view_3_wet | 0.9872 to 0.9910 | 0.9828 to 0.9929 | 1.66 to 0.86 | 0.0578 to 0.0489 |
+
+What still changes is the outlines of the debris pieces over 2.5 pixels, which are geometry, and the floor moving. Checked by
+`tests/test_shimmer.py`; before and after in `docs/images/shimmer-before-after.png`.
 ## IES profiles
 
 `aaa ies FILE [--kind spot|omni] [--out PNG] [--spot-angle DEG] [--size PX]` (MCP `import_ies`, `ies.py`) parses

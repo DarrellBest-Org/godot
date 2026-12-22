@@ -16,6 +16,10 @@ const FRAMES := 40
 ## Still frames before settled.png: a multiple of Godot's 16 TAA jitter phases, so the settled frame has the moving
 ## frame's jitter offset; floor.png comes 16 frames later again (same phase) and gives the noise floor.
 const SETTLE := 64
+## Frames after floor.png, so a mode takes a multiple of 16 and each starts at the same jitter phase. Just uncovered pixels
+## have few samples yet, and how far the stripes behind the bar are off then depends on the phase: with TAA second it
+## read as 14 pixels of trail, with TAA first as 0.
+const REST := 8
 
 
 func _initialize() -> void:
@@ -57,6 +61,8 @@ func _run() -> void:
 		for i in 16:
 			await RenderingServer.frame_post_draw
 		viewport.get_texture().get_image().save_png(folder.path_join("floor.png"))
+		for i in REST:
+			await RenderingServer.frame_post_draw
 		var centre := float(SIZE.x) / 2.0 + bar.position.x * PIXELS_PER_METRE
 		results[mode] = {"moving": folder.path_join("moving.png"), "settled": folder.path_join("settled.png"),
 				"floor": folder.path_join("floor.png"), "start_px": float(SIZE.x) / 2.0 + start * PIXELS_PER_METRE,

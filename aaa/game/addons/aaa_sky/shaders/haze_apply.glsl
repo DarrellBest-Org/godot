@@ -10,6 +10,7 @@ layout(set = 0, binding = 4, rgba16f) uniform restrict image2D colour;
 layout(set = 0, binding = 1) uniform sampler2D depth_buffer;
 layout(set = 0, binding = 2) uniform sampler3D added;
 layout(set = 0, binding = 3) uniform sampler3D kept;
+layout(set = 0, binding = 5) uniform sampler2D sky_shafts;
 layout(push_constant, std430) uniform Push {
 	mat4 unproject; // from the screen and its depth to the camera's space
 	vec4 frame; // width, height, range in km, km per unit of the world
@@ -32,15 +33,14 @@ void main() {
 	if (depth <= 0.0) {
 		// Sky: it carries its own air, evenly lit. Only the clouds' shadows in it are missing.
 		if (push.lamp.w > 0.0) {
-			vec3 shafts = textureLod(added, vec3((uv * (grid.xy - 1.0) + 0.5) / grid.xy, 1.0), 0.0).rgb;
+			vec3 shafts = textureLod(sky_shafts, uv, 0.0).rgb;
 			shafts *= aerosol_phase(dot(normalize(view.xyz), push.lamp.xyz));
 			imageStore(colour, at, vec4(max(value.rgb + shafts, vec3(0.0)), value.a));
 		}
 		return;
 	}
 	float away = length(view.xyz) * push.frame.w;
-	// The last slice is the sky's.
-	vec3 at_grid = (vec3(uv, sqrt(clamp(away / push.frame.z, 0.0, 1.0))) * (grid - vec3(1.0, 1.0, 2.0)) + 0.5) / grid;
+	vec3 at_grid = (vec3(uv, sqrt(clamp(away / push.frame.z, 0.0, 1.0))) * (grid - 1.0) + 0.5) / grid;
 	value.rgb = value.rgb * textureLod(kept, at_grid, 0.0).rgb + textureLod(added, at_grid, 0.0).rgb;
 	imageStore(colour, at, value);
 }

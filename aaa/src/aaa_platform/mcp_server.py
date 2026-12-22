@@ -10,6 +10,8 @@ what the game rendered. Everything runs locally; the server opens no network por
 from __future__ import annotations
 
 import json
+import os
+import signal
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -20,6 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from aaa_platform import process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
 
@@ -228,6 +231,15 @@ async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
     past the edge, optionally dried to brown. The JSON recipe names the sheets and each leaf's tip, stalk and cell
     (format in foliage.py, examples in sources/foliage/). Writes <out>_albedo.png and <out>_normal.png."""
     return await _call(lambda: platform().leaf_atlas(recipe, out))
+
+
+@server.tool()
+async def grow_tree(recipe: str, out: str, seed: int = 0) -> dict[str, Any]:
+    """Grows a tree of a species nobody has scanned and writes it as a .glb. The JSON recipe (format in treegrow.py,
+    examples in sources/trees/) gives the trunk, the crown's envelope, how branches compete for light, a Poly Haven
+    bark scan and photographs of the leaves with their outlines. Another seed is another tree of the species. Place it
+    with AaaTreeStand; make its distance version with the impostor tool."""
+    return await _call(lambda: platform().grow_tree(recipe, out, seed))
 
 
 @server.tool()
@@ -731,11 +743,17 @@ async def run_capture_at(
 
 
 @server.tool()
-async def measure_stability(run_id: str, view: str = "", frames: int = 30, dolly: float = 0.0) -> dict[str, Any]:
+async def measure_stability(
+    run_id: str, view: str = "", frames: int = 30, dolly: float = 0.0, region: list[float] | None = None
+) -> dict[str, Any]:
     """Temporal stability of a view in a rendered live run: `frames` consecutive frames, still or moving `dolly`
     metres a frame. Returns TSTAB (mean SSIM of each frame against the next; 1 = no flicker) and POP (the worst
-    pair's drop below the median pair: a LOD swap, light switch or hitch), with the worst pair's side by side."""
-    return await _call(lambda: platform().stability(run_id, view, frames=frames, dolly=dolly), _run_lock(run_id))
+    pair's drop below the median pair: a LOD swap, light switch or hitch), with the worst pair's side by side.
+    `region` (left, top, right, bottom, 0 to 1) measures a part of the frame as well."""
+    box = tuple(region) if region else None
+    return await _call(
+        lambda: platform().stability(run_id, view, frames=frames, dolly=dolly, region=box), _run_lock(run_id)
+    )
 
 
 @server.tool()
@@ -818,7 +836,18 @@ async def run_stop(run_id: str) -> dict[str, Any]:
     return await _call(lambda: platform().runs.stop(run_id))
 
 
+def _terminated(signum: int, _frame: object) -> None:
+    """A client that quits closes stdin, waits about 2 s and terminates the server, which may still be waiting for a
+    playtest or a bake: end every game it started, at once (a polite stop takes longer than the client waits)."""
+    process.stop_running()
+    if _platform is not None:
+        _platform.runs.kill_all()
+    os._exit(128 + signum)
+
+
 def main() -> None:
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, _terminated)
     server.run("stdio")
 
 

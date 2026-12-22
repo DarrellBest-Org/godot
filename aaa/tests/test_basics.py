@@ -298,10 +298,41 @@ def test_files_git_lfs_never_filled_in_are_named(
 
     pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 123\n"
     (project / "pool" / "pool.exr").write_text(pointer, encoding="utf-8")
+    monkeypatch.delenv("AAA_ALLOW_LFS_POINTERS", raising=False)  # conftest sets it: this is the early check's test
+    started: list[bool] = []
+    monkeypatch.setattr(process, "run", lambda *_, **__: started.append(True) or process.Completed(0, output[0], 1.0))
+    # Before the import starts, not after it: an import of the pool takes 11 minutes.
+    with pytest.raises(AaaError, match=r"pool/pool\.exr.*git lfs pull.*Nothing was imported") as early:
+        Godot(fake).import_assets()
+    assert early.value.code == "lfs_pointers" and early.value.details["files"] == ["pool/pool.exr"]
+    with pytest.raises(AaaError, match="git lfs pull"):
+        Platform(fake).import_assets()
+    with pytest.raises(AaaError, match="git lfs pull"):
+        Godot(fake).ensure_imported()
+    assert not started
+    assert Platform(fake).doctor()["checks"]["git_lfs"]["code"] == "lfs_pointers"
+
+    # A pointer of a type Godot does not import breaks nothing: no early stop (a document, a nested project's file).
+    (project / "pool" / "pool.exr").write_bytes(b"v/1\x01")
+    (project / "notes.pdf").write_text(pointer, encoding="utf-8")
+    (project / "other").mkdir()
+    (project / "other" / "project.godot").write_text("", encoding="utf-8")
+    (project / "other" / "x.png").write_text(pointer, encoding="utf-8")
+    errors = output[0]
+    output[0] = "fine\n"
+    assert Godot(fake).import_assets()["ok"] is True
+    output[0] = errors
+    (project / "pool" / "pool.lmbake").write_text(pointer, encoding="utf-8")  # the baked light does count
+    with pytest.raises(AaaError, match=r"pool/pool\.lmbake"):
+        Godot(fake).import_assets()
+    (project / "pool" / "pool.lmbake").unlink()
+    (project / "pool" / "pool.exr").write_text(pointer, encoding="utf-8")
+
+    # AAA_ALLOW_LFS_POINTERS=1 skips the check: a failure still names the pointers, a success warns.
+    monkeypatch.setenv("AAA_ALLOW_LFS_POINTERS", "1")
     with pytest.raises(AaaError, match=r"pool/pool\.exr.*git lfs pull.*Error importing") as failed:
         Godot(fake).import_assets()
     assert failed.value.code == "lfs_pointers" and failed.value.details["files"] == ["pool/pool.exr"]
-    assert Platform(fake).doctor()["checks"]["git_lfs"]["code"] == "lfs_pointers"
     output[0] = "fine\n"
     assert "pool/pool.exr" in Godot(fake).import_assets()["lfs_warning"]
 
@@ -315,6 +346,25 @@ def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
         process.run([sys.executable, "-c", child], timeout=50, quiet_timeout=2, log=tmp_path / "child.log")
     assert error.value.code == "stalled" and time.monotonic() - started < 20
     assert "working" in (tmp_path / "child.log").read_text(encoding="utf-8")
+
+
+def test_a_tool_that_is_not_a_program_is_reported(settings: Settings, tmp_path: Path) -> None:
+    """AAA_GODOT set to a folder, as macOS's Godot.app is, ended even `aaa doctor` in a traceback."""
+    from aaa_platform.service import Platform
+
+    (tmp_path / "Godot.app").mkdir()
+    (tmp_path / "project.godot").touch()
+    broken = dataclasses.replace(
+        settings, godot=tmp_path / "Godot.app", project=tmp_path, artifacts=tmp_path / "out", display="native"
+    )
+    checked = Platform(broken).doctor()["checks"]
+    assert checked["godot"]["code"] == "cannot_start" and "Godot.app" in checked["godot"]["message"]
+    assert "blender" in checked, "doctor goes on to the other checks"
+    runs = RunManager(broken)
+    runs.godot.needs_import = lambda: False  # type: ignore[method-assign]
+    with pytest.raises(AaaError) as error:
+        runs.start()
+    assert error.value.code == "cannot_start"
 
 
 # A stand-in for a game: prints each line after its delay, as harness.gd does while it starts.
@@ -438,9 +488,13 @@ def test_imports_elsewhere_have_no_quiet_timeout() -> None:
     assert (godot.IMPORT_QUIET_SECONDS is None) is (not process.WINDOWS)
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc and sends SIGINT")
-def test_ctrl_c_stops_the_game_a_command_was_waiting_for(tmp_path: Path) -> None:
-    """The child has a session of its own, so the terminal's Ctrl-C reaches only the command."""
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc and sends signals")
+@pytest.mark.parametrize(("sent", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_a_stopped_command_stops_the_game_it_was_waiting_for(
+    tmp_path: Path, sent: signal.Signals, exit_code: int
+) -> None:
+    """The child has a session of its own, so the terminal's Ctrl-C, or the SIGTERM of `timeout 100 aaa ...`,
+    reaches only the command."""
     pid_file = tmp_path / "pid"
     godot = tmp_path / "godot"
     godot.write_text(f"#!/bin/sh\necho $$ > {pid_file}.part; mv {pid_file}.part {pid_file}\nexec sleep 25\n")
@@ -452,8 +506,8 @@ def test_ctrl_c_stops_the_game_a_command_was_waiting_for(tmp_path: Path) -> None
         time.sleep(0.05)
     child = Path("/proc") / pid_file.read_text().strip()
     assert child.is_dir()
-    command.send_signal(signal.SIGINT)
-    assert command.wait(timeout=20) == 130
+    command.send_signal(sent)
+    assert command.wait(timeout=20) == exit_code
     assert not child.is_dir() or ") Z " in (child / "stat").read_text(), "the game outlived the command"
 
 
