@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/variant/typed_array.h"
 #include "scene/3d/node_3d.h"
 #include "servers/rendering/rendering_server_types.h"
 
@@ -50,11 +51,22 @@ class ProbeGIVolume : public Node3D {
 	LocalVector<ObjectID> lights;
 	double light_refresh_timer = 0.0;
 	int triangle_count = 0;
+	int light_count = 0;
 	bool geometry_dirty = true;
 	int rebuild_delay_frames = 0;
 	// Automatic rebuilds (the volume moved or resized) run at most this often, in seconds; rebuild_geometry() is immediate.
 	static constexpr double REBUILD_INTERVAL = 0.5;
 	double rebuild_cooldown = 0.0;
+
+	// Set by set_custom_geometry(): traced instead of the meshes under scene_root. In the volume's local space.
+	bool custom_geometry = false;
+	PackedVector3Array custom_triangles;
+	PackedColorArray custom_albedo;
+	PackedColorArray custom_emission;
+	PackedByteArray custom_two_sided;
+	// Set by set_custom_lights(): used instead of the lights under scene_root (kept in `lights`).
+	bool custom_lights = false;
+	bool force_light_shadows = false;
 
 	bool debug_draw_probes = false;
 	MultiMeshInstance3D *debug_instance = nullptr;
@@ -111,6 +123,17 @@ public:
 	// Forgets what the probes learned (after a teleport or a large change, so the history does not lag).
 	void reset();
 	void refresh_lights();
+	// The game's own triangles and lights instead of a walk over scene_root: for worlds too large to walk, or proxies.
+	void set_custom_geometry(const PackedVector3Array &p_triangles, const PackedColorArray &p_albedo, const PackedColorArray &p_emission = PackedColorArray(), const PackedByteArray &p_two_sided = PackedByteArray());
+	void clear_custom_geometry();
+	bool has_custom_geometry() const;
+	void set_custom_lights(const TypedArray<Light3D> &p_lights);
+	void clear_custom_lights();
+	bool has_custom_lights() const;
+	// Trace a shadow ray for every light, also for those that draw no shadow map.
+	void set_force_light_shadows(bool p_force);
+	bool is_force_light_shadows() const;
+	int get_light_count() const;
 	int get_triangle_count() const;
 	int get_probe_count() const;
 	// Grid position plus the relocation offset the GPU chose (reads back from the GPU: slow).

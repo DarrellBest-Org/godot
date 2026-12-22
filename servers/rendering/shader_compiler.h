@@ -74,6 +74,8 @@ public:
 			int array_size = 0;
 			bool depends_on_size = false; // Read with functions that see the real mip chain (textureSize(), texelFetch(), textureLod()...).
 			bool uses_uv2 = false; // Sampled with the second UV channel of the mesh.
+			bool used_by_light = false; // Sampled in light(), which only runs in the color pass.
+			int first_streaming_slot = -1; // Identifies the texture in the streaming feedback pass. Array elements follow. -1 if not tracked.
 		};
 
 		Vector<Texture> texture_uniforms;
@@ -109,7 +111,11 @@ public:
 		uint32_t base_varying_index = 0;
 		bool apply_luminance_multiplier = false;
 		bool check_multiview_samplers = false;
+		bool streaming_feedback = false; // Wrap texture coordinates in the macros of streaming_feedback_inc.glsl.
 	};
+
+	// The number of textures one shader can report in the streaming feedback pass.
+	static constexpr int MAX_STREAMING_SLOTS = 32;
 
 private:
 	ShaderLanguage parser;
@@ -122,7 +128,10 @@ private:
 	const ShaderLanguage::ShaderNode *shader = nullptr;
 	const ShaderLanguage::FunctionNode *function = nullptr;
 	StringName current_func_name;
-	bool _is_used_by_vertex(const StringName &p_function) const;
+	bool _is_used_by(const StringName &p_entry_point, const StringName &p_function) const;
+	void _assign_streaming_slots(GeneratedCode &r_gen_code) const;
+	String _get_streaming_slot(const ShaderLanguage::Node *p_sampler, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions);
+	static String _wrap_streaming_argument(const StringName &p_func_name, int p_argument, const String &p_slot, const String &p_sampler, const String &p_code);
 	void _record_texture_usage(const ShaderLanguage::OperatorNode *p_call, const StringName &p_func_name, bool p_is_texture_func, GeneratedCode &r_gen_code) const;
 	StringName time_name;
 	HashSet<StringName> texture_functions;

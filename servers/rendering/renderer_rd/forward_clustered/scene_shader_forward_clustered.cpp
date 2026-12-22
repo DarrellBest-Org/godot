@@ -298,6 +298,8 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_MATERIAL + ubershader_base;
 		case PIPELINE_VERSION_DEPTH_PASS_WITH_SDF:
 			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_SDF + ubershader_base;
+		case PIPELINE_VERSION_STREAMING_FEEDBACK:
+			return SHADER_VERSION_STREAMING_FEEDBACK;
 		case PIPELINE_VERSION_COLOR_PASS: {
 			int shader_flags = 0;
 
@@ -472,6 +474,9 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 			case PIPELINE_VERSION_DEPTH_PASS_WITH_MATERIAL:
 				// Writes to normal and roughness in opaque way.
 				blend_state = RD::PipelineColorBlendState::create_disabled(5);
+				break;
+			case PIPELINE_VERSION_STREAMING_FEEDBACK:
+				blend_state = RD::PipelineColorBlendState::create_disabled(1);
 				break;
 			case PIPELINE_VERSION_DEPTH_PASS:
 			case PIPELINE_VERSION_DEPTH_PASS_DP:
@@ -691,12 +696,17 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			shader_versions.push_back(ShaderRD::VariantDefine(group, version, false));
 		}
 
+		shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_STREAMING_FEEDBACK, "\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_STREAMING_FEEDBACK\n", false)); // SHADER_VERSION_STREAMING_FEEDBACK
+
 		Vector<uint64_t> dynamic_buffers;
 		dynamic_buffers.push_back(ShaderRD::DynamicBuffer::encode(RenderForwardClustered::RENDER_PASS_UNIFORM_SET, 2));
 		shader.initialize(shader_versions, p_defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
 
 		if (RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			shader.enable_group(SHADER_GROUP_MULTIVIEW);
+		}
+		if (RendererRD::TextureStorage::get_singleton()->get_texture_streaming()->is_feedback_enabled()) {
+			shader.enable_group(SHADER_GROUP_STREAMING_FEEDBACK);
 		}
 	}
 
@@ -913,6 +923,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.instance_uniform_index_variable = "instances.data[instance_index_interp].instance_uniforms_ofs";
 
 		actions.check_multiview_samplers = true;
+		actions.streaming_feedback = RendererRD::TextureStreaming::is_feedback_in_project();
 
 		compiler.initialize(actions);
 	}
@@ -1026,6 +1037,10 @@ void SceneShaderForwardClustered::set_default_specialization(const ShaderSpecial
 
 void SceneShaderForwardClustered::enable_multiview_shader_group() {
 	shader.enable_group(SHADER_GROUP_MULTIVIEW);
+}
+
+void SceneShaderForwardClustered::enable_streaming_feedback_shader_group() {
+	shader.enable_group(SHADER_GROUP_STREAMING_FEEDBACK);
 }
 
 void SceneShaderForwardClustered::enable_advanced_shader_group(bool p_needs_multiview) {

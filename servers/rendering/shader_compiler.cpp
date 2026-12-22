@@ -301,6 +301,11 @@ String ShaderCompiler::_get_sampler_name(ShaderLanguage::TextureFilter p_filter,
 	return String(name_mapping[p_filter + (p_repeat == ShaderLanguage::REPEAT_ENABLE ? ShaderLanguage::FILTER_DEFAULT : 0)]);
 }
 
+// User identifiers start with "m_", so this can't be one of them.
+static String _get_streaming_slot_param(const StringName &p_argument) {
+	return "streaming_slot_" + _mkid(p_argument);
+}
+
 void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const StringName &p_for_func, const HashMap<StringName, String> &p_func_code, String &r_to_add, HashSet<StringName> &added) {
 	int fidx = -1;
 
@@ -371,6 +376,9 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 				header += "[";
 				header += itos(fnode->arguments[i].array_size);
 				header += "]";
+			}
+			if (actions.streaming_feedback && fnode->arguments[i].type == SL::TYPE_SAMPLER2D) {
+				header += " STREAMING_SLOT_PARAM(" + _get_streaming_slot_param(fnode->arguments[i].name) + ")";
 			}
 		}
 
@@ -458,10 +466,10 @@ static StringName _get_variable_or_array_name(const SL::Node *p_node) {
 	}
 }
 
-bool ShaderCompiler::_is_used_by_vertex(const StringName &p_function) const {
+bool ShaderCompiler::_is_used_by(const StringName &p_entry_point, const StringName &p_function) const {
 	LocalVector<StringName> stack;
 	HashSet<StringName> visited;
-	stack.push_back(SNAME("vertex"));
+	stack.push_back(p_entry_point);
 	while (!stack.is_empty()) {
 		const StringName name = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
@@ -485,7 +493,8 @@ bool ShaderCompiler::_is_used_by_vertex(const StringName &p_function) const {
 
 void ShaderCompiler::_record_texture_usage(const SL::OperatorNode *p_call, const StringName &p_func_name, bool p_is_texture_func, GeneratedCode &r_gen_code) const {
 	// There are no derivatives outside of the fragment stage, so any lookup there reads the first mip.
-	const bool depends_on_size = p_is_texture_func && (size_dependent_texture_functions.has(p_func_name) || (function && _is_used_by_vertex(function->name)));
+	const bool depends_on_size = p_is_texture_func && (size_dependent_texture_functions.has(p_func_name) || (function && _is_used_by(SNAME("vertex"), function->name)));
+	const bool used_by_light = p_is_texture_func && function && _is_used_by(SNAME("light"), function->name);
 
 	// UV2 can be used directly, or through the variables that BaseMaterial3D copies it to.
 	bool uses_uv2 = false;
@@ -497,7 +506,7 @@ void ShaderCompiler::_record_texture_usage(const SL::OperatorNode *p_call, const
 		}
 	}
 
-	if (!depends_on_size && !uses_uv2) {
+	if (!depends_on_size && !uses_uv2 && !used_by_light) {
 		return;
 	}
 
@@ -512,6 +521,7 @@ void ShaderCompiler::_record_texture_usage(const SL::OperatorNode *p_call, const
 				GeneratedCode::Texture &texture = r_gen_code.texture_uniforms.write[U->value.texture_order];
 				texture.depends_on_size |= depends_on_size;
 				texture.uses_uv2 |= uses_uv2;
+				texture.used_by_light |= used_by_light;
 			}
 			continue;
 		}
@@ -527,9 +537,63 @@ void ShaderCompiler::_record_texture_usage(const SL::OperatorNode *p_call, const
 			for (GeneratedCode::Texture &texture : r_gen_code.texture_uniforms) {
 				texture.depends_on_size |= depends_on_size;
 				texture.uses_uv2 |= uses_uv2;
+				texture.used_by_light |= used_by_light;
 			}
 		}
 	}
+}
+
+void ShaderCompiler::_assign_streaming_slots(GeneratedCode &r_gen_code) const {
+	int slot_count = 0;
+	for (GeneratedCode::Texture &texture : r_gen_code.texture_uniforms) {
+		const int size = MAX(texture.array_size, 1);
+		if (texture.type == SL::TYPE_SAMPLER2D && slot_count + size <= MAX_STREAMING_SLOTS) {
+			texture.first_streaming_slot = slot_count;
+			slot_count += size;
+		}
+	}
+	r_gen_code.defines.push_back("#define STREAMING_FEEDBACK_SLOTS " + itos(MAX(slot_count, 1)) + "\n");
+}
+
+String ShaderCompiler::_get_streaming_slot(const SL::Node *p_sampler, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions) {
+	const StringName name = _get_variable_or_array_name(p_sampler);
+	String slot = "-1024"; // Not tracked, even with an array index added to it.
+	bool is_argument = false;
+	if (function) {
+		for (const SL::FunctionNode::Argument &argument : function->arguments) {
+			if (argument.name == name) {
+				slot = _get_streaming_slot_param(name);
+				is_argument = true;
+			}
+		}
+	}
+	if (!is_argument) {
+		for (const GeneratedCode::Texture &texture : r_gen_code.texture_uniforms) {
+			if (texture.name == name && texture.first_streaming_slot >= 0) {
+				slot = itos(texture.first_streaming_slot);
+			}
+		}
+	}
+	const SL::Node *index = p_sampler->type == SL::Node::NODE_TYPE_ARRAY ? static_cast<const SL::ArrayNode *>(p_sampler)->index_expression : nullptr;
+	if (index) {
+		slot = "(" + slot + " + int(" + _dump_node_code(index, 0, r_gen_code, p_actions, p_default_actions, false) + "))";
+	}
+	return slot;
+}
+
+String ShaderCompiler::_wrap_streaming_argument(const StringName &p_func_name, int p_argument, const String &p_slot, const String &p_sampler, const String &p_code) {
+	const bool projective = p_func_name == SNAME("textureProj");
+	const bool explicit_gradients = p_func_name == SNAME("textureGrad") || p_func_name == SNAME("textureProjGrad");
+	const char *macro = nullptr;
+	if (p_func_name == SNAME("texture") || projective) {
+		macro = p_argument == 2 ? (projective ? "STREAMING_PROJ" : "STREAMING_UV") : "STREAMING_BIAS";
+	} else if (explicit_gradients && p_argument >= 3) {
+		macro = p_argument == 3 ? "STREAMING_DX" : "STREAMING_DY";
+	}
+	if (!macro) {
+		return p_code; // The other functions keep the texture at full resolution.
+	}
+	return String(macro) + "(" + p_slot + ", " + (p_sampler.contains("ANISOTROPIC") ? "true" : "false") + ", " + p_sampler + ", " + p_code + ")";
 }
 
 String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions, bool p_assigning, bool p_use_scope) {
@@ -854,6 +918,10 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				for (int j = 0; j < STAGE_MAX; j++) {
 					r_gen_code.stage_globals[j] += gcode;
 				}
+			}
+
+			if (p_default_actions.streaming_feedback) {
+				_assign_streaming_slots(r_gen_code);
 			}
 
 			HashMap<StringName, String> function_code;
@@ -1292,6 +1360,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 					bool texture_func_no_uv = false;
 					bool texture_func_returns_data = false;
 					bool texture_func_simple = false;
+					String streaming_slot; // Set while the arguments of a function that samples a 2D texture are written.
+					String streaming_sampler;
 
 					if (onode->op == SL::OP_STRUCT) {
 						code += _mkid(vnode->name);
@@ -1371,6 +1441,14 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						}
 
 						String node_code = _dump_node_code(onode->arguments[i], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+						if (p_default_actions.streaming_feedback && onode->op == SL::OP_CALL && onode->arguments[i]->get_datatype() == SL::TYPE_SAMPLER2D) {
+							const String slot = _get_streaming_slot(onode->arguments[i], r_gen_code, p_actions, p_default_actions);
+							if (is_texture_func) {
+								streaming_slot = slot;
+							} else if (!is_internal_func) {
+								node_code += " STREAMING_SLOT_ARG(" + slot + ")";
+							}
+						}
 						if (is_texture_func && i == 1) {
 							// If we're doing a texture lookup we need to check our texture argument
 							StringName texture_uniform;
@@ -1459,7 +1537,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 									data_type_name = ShaderLanguage::get_datatype_name(onode->arguments[i]->get_datatype());
 								}
 
-								code += data_type_name + "(" + node_code + ", " + sampler_name + ")";
+								streaming_sampler = data_type_name + "(" + node_code + ", " + sampler_name + ")";
+								code += streaming_sampler;
 							} else if (correct_texture_uniform && RS::get_singleton()->is_low_end()) {
 								// Texture function on low end hardware (i.e. OpenGL).
 
@@ -1497,6 +1576,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 							}
 
 							code += node_code;
+						} else if (i >= 2 && !streaming_slot.is_empty()) {
+							code += _wrap_streaming_argument(vnode->name, i, streaming_slot, streaming_sampler, node_code);
 						} else {
 							code += node_code;
 						}

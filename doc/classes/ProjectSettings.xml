@@ -3500,13 +3500,19 @@
 		</member>
 		<member name="rendering/textures/streaming/custom_shader_uv_size" type="float" setter="" getter="" default="4.0">
 			The size in meters that one unit of UV is assumed to cover, at least, on surfaces drawn with a custom shader. The renderer can't tell how such a shader computes its texture coordinates. Raise this if textures in custom shaders look blurry up close. Higher values use more memory.
+			With [member rendering/textures/streaming/gpu_feedback], this only matters until the GPU has reported the detail that is really used, and in the Mobile renderer, which has no such feedback.
 		</member>
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], imported textures that have mipmaps only keep in video memory the mipmaps that the visible 3D surfaces need, within [member rendering/textures/streaming/budget_mb]. The others are read from disk in the background when the camera gets closer. Textures don't need to be imported again.
 			Textures without mipmaps, [CompressedTextureLayered] and [CompressedTexture3D] textures, and textures imported as Basis Universal are always fully loaded.
-			[b]Note:[/b] A texture keeps its full resolution from its first use on when the renderer can't tell how much detail that use needs: 2D and UI, decals, light projectors, sky, fog and particle process materials, and shaders that sample it in [code]vertex()[/code], call functions such as [code]textureSize()[/code], [code]textureLod()[/code] or [code]texelFetch()[/code] on it, or read [code]PROJECTION_MATRIX[/code]. It still appears at a low resolution for the first few frames.
+			[b]Note:[/b] A texture keeps its full resolution from its first use on when the renderer can't tell how much detail that use needs: 2D and UI, materials that use a texture filter without mipmaps, decals, light projectors, sky, fog and particle process materials, and shaders that sample it in [code]vertex()[/code], call functions such as [code]textureSize()[/code], [code]textureLod()[/code] or [code]texelFetch()[/code] on it, or read [code]PROJECTION_MATRIX[/code]. It still appears at a low resolution for the first few frames.
 			[b]Note:[/b] For scenes that are rendered only once, such as a [SubViewport] with [constant SubViewport.UPDATE_ONCE], wait until [constant RenderingServer.RENDERING_INFO_TEXTURE_STREAMING_PENDING] is [code]0[/code] and render again.
 			[b]Note:[/b] Texture streaming is only supported in the Forward+ and Mobile renderers, not Compatibility. It is not active in the editor.
+		</member>
+		<member name="rendering/textures/streaming/gpu_feedback" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the scene is also drawn at an eighth of the resolution in about every fourth frame, to find out which mipmaps the materials really sample. This makes texture streaming exact for custom shaders, [MultiMesh] and particles, and surfaces that are hidden behind others lose their detail first when memory is short. The result arrives a few frames later. Until then, and for surfaces too small to show up in it, the detail is estimated from the distance and the texture coordinates of the mesh.
+			If [code]false[/code], only the estimate is used, which saves the cost of the additional pass.
+			[b]Note:[/b] Only supported in the Forward+ renderer. Stereo rendering and reflection probes always use the estimate.
 		</member>
 		<member name="rendering/textures/streaming/max_concurrent_loads" type="int" setter="" getter="" default="4">
 			The number of textures that can be read from disk at the same time for texture streaming.

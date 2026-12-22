@@ -32,8 +32,10 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/object/callable_mp.h"
 #include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/shader_compiler.h"
 
 using namespace RendererRD;
 
@@ -43,6 +45,9 @@ static constexpr uint64_t VISIBLE_FRAMES = 8;
 // Each swap makes the materials that use the texture rebuild their uniform sets. Spread them out.
 static constexpr uint32_t MAX_SWAPS_PER_FRAME = 16;
 static constexpr float IMPORTANCE_HYSTERESIS = 1.4f;
+// The feedback sees a different set of pixels each time. A finer mip is loaded as soon as one of them asks for it, a
+// coarser one is only used once a whole measuring period went by without.
+static constexpr uint64_t MEASURING_PERIOD = 16;
 
 TextureStreaming::Entry *TextureStreaming::_get(Handle p_handle) {
 	const uint32_t index = p_handle & 0xFFFFFFFF;
@@ -149,6 +154,7 @@ Dictionary TextureStreaming::get_texture_info(Handle p_handle) const {
 	info["wanted_mip"] = entry->pinned ? 0 : entry->wanted_mip;
 	info["target_mip"] = entry->target_mip;
 	info["pinned"] = entry->pinned;
+	info["measured"] = MAX(entry->measured_pixels_per_uv[0], entry->measured_pixels_per_uv[1]) > 0.0f;
 	info["resident_bytes"] = entry->chain_bytes[entry->resident_mip];
 	info["full_bytes"] = entry->chain_bytes[0];
 	return info;
@@ -218,10 +224,102 @@ bool TextureStreaming::_is_visible(const Entry &p_entry) const {
 	return p_entry.last_used_frame > 0 && p_entry.last_used_frame + VISIBLE_FRAMES >= frame;
 }
 
+void TextureStreaming::begin_feedback() {
+	feedback_pass = FeedbackReadback();
+	feedback_pass.id = ++last_feedback_id;
+}
+
+static_assert(TextureStreamingFeedback::SLOT_COUNT == ShaderCompiler::MAX_STREAMING_SLOTS);
+
+uint32_t TextureStreaming::add_feedback_material(const Handle *p_handles) {
+	ERR_FAIL_COND_V(feedback_pass.material_count >= TextureStreamingFeedback::MAX_MATERIALS, 0);
+	for (uint32_t i = 0; i < TextureStreamingFeedback::SLOT_COUNT; i++) {
+		feedback_pass.handles.push_back(p_handles[i]);
+	}
+	return feedback_pass.material_count++;
+}
+
+uint32_t TextureStreaming::get_feedback_params(int p_anisotropy_level, bool p_transparent) const {
+	return uint32_t(feedback_pass.id & 0xFF) << 16 | uint32_t(CLAMP(p_anisotropy_level, 0, 7)) << 24 | uint32_t(p_transparent) << 31;
+}
+
+void TextureStreaming::read_feedback(RID p_rd_texture, float p_scale) {
+	if (feedback_pass.material_count == 0) {
+		return;
+	}
+	feedback_pass.scale = p_scale;
+	const uint64_t id = feedback_pass.id;
+	feedback_readbacks.push_back(feedback_pass);
+	if (RD::get_singleton()->texture_get_data_async(p_rd_texture, 0, callable_mp_static(&TextureStreaming::_feedback_arrived).bind(id)) != OK) {
+		// Making room for the data can run the callbacks of earlier passes, so it may not be the last one anymore.
+		for (uint32_t i = 0; i < feedback_readbacks.size(); i++) {
+			if (feedback_readbacks[i].id == id) {
+				feedback_readbacks.remove_at_unordered(i);
+				break;
+			}
+		}
+	}
+}
+
+void TextureStreaming::_feedback_arrived(const Vector<uint8_t> &p_data, uint64_t p_id) {
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	TextureStreaming *self = texture_storage ? texture_storage->get_texture_streaming() : nullptr;
+	if (!self) {
+		return; // Shutting down.
+	}
+	for (uint32_t i = 0; i < self->feedback_readbacks.size(); i++) {
+		const FeedbackReadback &readback = self->feedback_readbacks[i];
+		if (readback.id != p_id) {
+			continue;
+		}
+		LocalVector<float> pixels_per_uv;
+		const uint32_t pixel_count = p_data.size() / sizeof(TextureStreamingFeedback::Pixel);
+		TextureStreamingFeedback::reduce(reinterpret_cast<const TextureStreamingFeedback::Pixel *>(p_data.ptr()), pixel_count, readback.material_count, readback.scale, pixels_per_uv);
+		for (uint32_t j = 0; j < pixels_per_uv.size(); j++) {
+			Entry *entry = pixels_per_uv[j] > 0.0f ? self->_get(readback.handles[j]) : nullptr;
+			if (entry) {
+				entry->measured_pixels_per_uv[0] = MAX(entry->measured_pixels_per_uv[0], pixels_per_uv[j]);
+			}
+		}
+		self->feedback_readbacks.remove_at_unordered(i);
+		return;
+	}
+}
+
 void TextureStreaming::_update_wanted() {
 	for (Entry &entry : entries) {
-		if (!entry.used || entry.pixels_per_uv <= 0.0f) {
+		if (!entry.used) {
 			continue;
+		}
+		const float measured = MAX(entry.measured_pixels_per_uv[0], entry.measured_pixels_per_uv[1]);
+		if (frame % MEASURING_PERIOD == 0) {
+			entry.measured_pixels_per_uv[1] = entry.measured_pixels_per_uv[0];
+			entry.measured_pixels_per_uv[0] = 0.0f;
+		}
+
+		bool confirmed = true;
+		if (entry.estimated_pixels_per_uv > 0.0f) {
+			if (measured > 0.0f) {
+				entry.estimated_since = 0;
+				entry.pixels_per_uv = MAX(entry.pixels_per_uv, measured);
+			} else {
+				if (entry.estimated_since == 0) {
+					entry.estimated_since = frame;
+				}
+				// Not seen by the feedback: hidden, tiny, or not drawn yet. Load it if there is room.
+				confirmed = entry.pixels_per_uv > 0.0f || frame < entry.estimated_since + MEASURING_PERIOD;
+				entry.pixels_per_uv = MAX(entry.pixels_per_uv, entry.estimated_pixels_per_uv);
+			}
+			entry.estimated_pixels_per_uv = 0.0f;
+		} else if (!_is_visible(entry)) {
+			entry.estimated_since = 0;
+		}
+		if (entry.pixels_per_uv <= 0.0f) {
+			continue;
+		}
+		if (confirmed != entry.confirmed) {
+			entry.confirmed = confirmed;
+			dirty = true;
 		}
 		const float lod = TextureStreamingSolver::compute_lod(entry.texels_per_uv, entry.pixels_per_uv) + mip_bias;
 		const uint8_t mip = TextureStreamingSolver::lod_to_mip(lod, entry.wanted_mip, entry.tail_mip);
@@ -252,6 +350,7 @@ void TextureStreaming::_update_targets() {
 		item.resident_mip = entry.resident_mip;
 		item.wanted_mip = entry.failed ? entry.resident_mip : entry.wanted_mip;
 		item.visible = _is_visible(entry);
+		item.confirmed = entry.confirmed;
 		item.pinned = entry.pinned && !entry.failed;
 		item.importance = entry.importance;
 		item.last_used_frame = entry.last_used_frame;
@@ -259,7 +358,11 @@ void TextureStreaming::_update_targets() {
 		indices.push_back(i);
 	}
 
-	wanted_bytes = TextureStreamingSolver::solve(items, budget).wanted_bytes;
+	const TextureStreamingSolver::Result result = TextureStreamingSolver::solve(items, budget);
+	wanted_bytes = result.wanted_bytes;
+	if (result.required_bytes > budget) {
+		WARN_PRINT_ONCE(vformat("Texture streaming: the budget of %d MiB is too small. %d MiB are always in use, by textures that must keep their full resolution and by the smallest mipmaps of the others. Raise \"rendering/textures/streaming/budget_mb\", or lower \"rendering/textures/streaming/always_resident_size\".", budget / (1024 * 1024), Math::division_round_up(result.required_bytes, uint64_t(1024 * 1024))));
+	}
 	for (uint32_t i = 0; i < items.size(); i++) {
 		entries[indices[i]].target_mip = items[i].target_mip;
 	}
@@ -354,9 +457,14 @@ void TextureStreaming::begin_frame() {
 	frame++;
 }
 
+bool TextureStreaming::is_feedback_in_project() {
+	return GLOBAL_GET("rendering/textures/streaming/enabled") && GLOBAL_GET("rendering/textures/streaming/gpu_feedback");
+}
+
 TextureStreaming::TextureStreaming() {
 	// The editor shows and saves textures in many ways that expect all of the data.
 	enabled = GLOBAL_GET("rendering/textures/streaming/enabled") && !Engine::get_singleton()->is_editor_hint();
+	feedback_enabled = enabled && is_feedback_in_project();
 	tail_size = MAX(1, (int)GLOBAL_GET("rendering/textures/streaming/always_resident_size"));
 	mip_bias = GLOBAL_GET("rendering/textures/streaming/mipmap_bias");
 	max_jobs = MAX(1, (int)GLOBAL_GET("rendering/textures/streaming/max_concurrent_loads"));

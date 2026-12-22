@@ -103,7 +103,11 @@ public:
 		_FORCE_INLINE_ bool has_streamed_textures() const { return !streamed_textures.is_empty(); }
 		// p_pixels_per_meter is measured where the surface is closest to the camera, p_model_scale is the
 		// scale of the instance, and the UV sizes are the ones of the mesh (0 if unknown).
-		void request_streamed_textures(float p_pixels_per_meter, float p_model_scale, float p_uv_size, float p_uv2_size) const;
+		// With p_feedback, the view also draws the feedback pass.
+		void request_streamed_textures(float p_pixels_per_meter, float p_model_scale, float p_uv_size, float p_uv2_size, bool p_feedback) const;
+		// Registers the material with the current feedback pass, if it isn't yet, and returns its number.
+		uint32_t get_streaming_feedback_material();
+		_FORCE_INLINE_ uint32_t get_streaming_feedback_slots() const { return feedback_slots; }
 
 		void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_use_linear_color);
 		void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color, bool p_3d_material);
@@ -131,6 +135,7 @@ public:
 		struct StreamedTexture {
 			TextureStreaming::Handle handle = TextureStreaming::INVALID_HANDLE;
 			bool uses_uv2 = false;
+			bool has_feedback = false; // The feedback pass sees every use.
 		};
 
 		struct UVMapping {
@@ -139,6 +144,10 @@ public:
 		};
 
 		LocalVector<StreamedTexture> streamed_textures;
+		TextureStreaming::Handle feedback_handles[ShaderCompiler::MAX_STREAMING_SLOTS] = {};
+		uint32_t feedback_slots = 0; // Bit mask of the slots that have a handle.
+		uint64_t feedback_pass = 0;
+		uint32_t feedback_material = 0;
 		UVMapping uv_mapping[2];
 		bool uv_mapping_known = false; // False for custom shaders, which can do anything with the coordinates.
 
@@ -558,6 +567,7 @@ public:
 // Reports to TextureStreaming how large the textures of the visible surfaces appear from one camera.
 class TextureStreamingDemand {
 	bool enabled = false;
+	bool feedback = false;
 	bool orthogonal = false;
 	float pixels_per_meter = 0.0f; // At a distance of one meter.
 	float z_near = 0.0f;
@@ -575,7 +585,7 @@ public:
 	void request(const MaterialStorage::MaterialData *p_material, const AABB &p_bounds, float p_model_scale, float p_uv_size, float p_uv2_size) const;
 
 	TextureStreamingDemand() {}
-	explicit TextureStreamingDemand(const RenderDataRD *p_render_data);
+	explicit TextureStreamingDemand(const RenderDataRD *p_render_data, bool p_feedback = false);
 };
 
 } // namespace RendererRD
