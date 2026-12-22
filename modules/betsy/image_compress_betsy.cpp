@@ -38,7 +38,6 @@
 #include "rgb_to_rgba.glsl.gen.h"
 
 #include "core/config/project_settings.h"
-#include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_context_driver.h"
@@ -53,7 +52,8 @@
 #include "drivers/metal/rendering_context_driver_metal.h"
 #endif
 
-static Mutex betsy_mutex;
+// Held while an image is compressed and while the compressor is made or freed.
+static BinaryMutex betsy_mutex;
 static BetsyCompressor *betsy = nullptr;
 
 static const BetsyShaderType FORMAT_TO_TYPE[BETSY_FORMAT_MAX] = {
@@ -273,30 +273,7 @@ void BetsyCompressor::_init() {
 	}
 }
 
-void BetsyCompressor::init() {
-	WorkerThreadPool::TaskID tid = WorkerThreadPool::get_singleton()->add_task(callable_mp(this, &BetsyCompressor::_thread_loop), true, "Betsy pump task", true);
-	command_queue.set_pump_task_id(tid);
-	command_queue.push(this, &BetsyCompressor::_assign_mt_ids, tid);
-	command_queue.push_and_sync(this, &BetsyCompressor::_init);
-	DEV_ASSERT(task_id == tid);
-}
-
-void BetsyCompressor::_assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id) {
-	task_id = p_pump_task_id;
-}
-
-// Yield thread to WTP so other tasks can be done on it.
-// Automatically regains control as soon a task is pushed to the command queue.
-void BetsyCompressor::_thread_loop() {
-	while (!exit) {
-		WorkerThreadPool::get_singleton()->yield();
-		command_queue.flush_all();
-	}
-}
-
-void BetsyCompressor::_thread_exit() {
-	exit = true;
-
+void BetsyCompressor::_finish() {
 	if (compress_rd != nullptr) {
 		if (dxt1_encoding_table_buffer.is_valid()) {
 			compress_rd->free_rid(dxt1_encoding_table_buffer);
@@ -321,12 +298,53 @@ void BetsyCompressor::_thread_exit() {
 	}
 }
 
-void BetsyCompressor::finish() {
-	command_queue.push(this, &BetsyCompressor::_thread_exit);
-	if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
-		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
-		task_id = WorkerThreadPool::INVALID_TASK_ID;
+void BetsyCompressor::_thread_loop() {
+	_init();
+
+	while (true) {
+		request_posted.wait();
+		if (exit) {
+			break;
+		}
+		request.result = _compress(request.format, request.image);
+		request_done.post();
 	}
+
+	_finish();
+}
+
+void BetsyCompressor::_thread_function(void *p_compressor) {
+	static_cast<BetsyCompressor *>(p_compressor)->_thread_loop();
+}
+
+Error BetsyCompressor::compress(BetsyFormat p_format, Image *r_img) {
+#ifdef THREADS_ENABLED
+	request.format = p_format;
+	request.image = r_img;
+	request_posted.post();
+	request_done.wait();
+	return request.result;
+#else
+	return _compress(p_format, r_img);
+#endif
+}
+
+BetsyCompressor::BetsyCompressor() {
+#ifdef THREADS_ENABLED
+	thread.start(_thread_function, this);
+#else
+	_init();
+#endif
+}
+
+BetsyCompressor::~BetsyCompressor() {
+#ifdef THREADS_ENABLED
+	exit = true;
+	request_posted.post();
+	thread.wait_to_finish();
+#else
+	_finish();
+#endif
 }
 
 // Helper functions.
@@ -855,72 +873,62 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 	return OK;
 }
 
-void ensure_betsy_exists() {
-	betsy_mutex.lock();
+static void _free_compressor() {
+	if (betsy != nullptr) {
+		memdelete(betsy);
+		betsy = nullptr;
+	}
+}
+
+static Error _compress_on_gpu(BetsyFormat p_format, Image *r_img) {
+	MutexLock lock(betsy_mutex);
+
 	if (betsy == nullptr) {
 		betsy = memnew(BetsyCompressor);
-		betsy->init();
 	}
-	betsy_mutex.unlock();
+	const Error result = betsy->compress(p_format, r_img);
+
+	if (!GLOBAL_GET("rendering/textures/vram_compression/cache_gpu_compressor")) {
+		_free_compressor();
+	}
+
+	return result;
 }
 
 Error _betsy_compress_bptc(Image *r_img, Image::UsedChannels p_channels, Image::BPTCFormat p_bptc_format) {
-	ensure_betsy_exists();
-	Image::Format format = r_img->get_format();
-	Error result = ERR_UNAVAILABLE;
-
-	if (format >= Image::FORMAT_RF && format <= Image::FORMAT_RGBE9995) {
-		if ((p_bptc_format == Image::BPTC_DETECT && r_img->detect_signed()) || p_bptc_format == Image::BPTC_FORCE_SIGNED) {
-			result = betsy->compress(BETSY_FORMAT_BC6_SIGNED, r_img);
-		} else {
-			result = betsy->compress(BETSY_FORMAT_BC6_UNSIGNED, r_img);
-		}
+	const Image::Format format = r_img->get_format();
+	if (format < Image::FORMAT_RF || format > Image::FORMAT_RGBE9995) {
+		return ERR_UNAVAILABLE;
 	}
 
-	if (!GLOBAL_GET("rendering/textures/vram_compression/cache_gpu_compressor")) {
-		free_device();
+	if ((p_bptc_format == Image::BPTC_DETECT && r_img->detect_signed()) || p_bptc_format == Image::BPTC_FORCE_SIGNED) {
+		return _compress_on_gpu(BETSY_FORMAT_BC6_SIGNED, r_img);
 	}
-
-	return result;
+	return _compress_on_gpu(BETSY_FORMAT_BC6_UNSIGNED, r_img);
 }
 
 Error _betsy_compress_s3tc(Image *r_img, Image::UsedChannels p_channels) {
-	ensure_betsy_exists();
-	Error result = ERR_UNAVAILABLE;
-
 	switch (p_channels) {
 		case Image::USED_CHANNELS_RGB:
 		case Image::USED_CHANNELS_L:
-			result = betsy->compress(BETSY_FORMAT_BC1, r_img);
-			break;
+			return _compress_on_gpu(BETSY_FORMAT_BC1, r_img);
 
 		case Image::USED_CHANNELS_RGBA:
 		case Image::USED_CHANNELS_LA:
-			result = betsy->compress(BETSY_FORMAT_BC3, r_img);
-			break;
+			return _compress_on_gpu(BETSY_FORMAT_BC3, r_img);
 
 		case Image::USED_CHANNELS_R:
-			result = betsy->compress(BETSY_FORMAT_BC4_UNSIGNED, r_img);
-			break;
+			return _compress_on_gpu(BETSY_FORMAT_BC4_UNSIGNED, r_img);
 
 		case Image::USED_CHANNELS_RG:
-			result = betsy->compress(BETSY_FORMAT_BC5_UNSIGNED, r_img);
-			break;
+			return _compress_on_gpu(BETSY_FORMAT_BC5_UNSIGNED, r_img);
 
 		default:
-			break;
+			return ERR_UNAVAILABLE;
 	}
-
-	if (!GLOBAL_GET("rendering/textures/vram_compression/cache_gpu_compressor")) {
-		free_device();
-	}
-
-	return result;
 }
 
 void free_device() {
-	if (betsy != nullptr) {
-		betsy->finish();
-		memdelete(betsy);
-	}
+	MutexLock lock(betsy_mutex);
+	_free_compressor();
 }
