@@ -9,7 +9,7 @@
 
 #include "res://addons/aaa_render/shaders/room_damage.gdshaderinc"
 
-const float TORN_CELL = 1.4;    // at most one tear starts in each square of this size
+const float TORN_CELL = 1.7;    // at most one tear starts in each square of this size
 const float TORN_VINYL = 0.003; // thickness, meters
 const float TORN_CARPET = 0.010;
 const float TORN_BOARD = 0.089; // width of a floor board
@@ -28,6 +28,11 @@ float torn_floor_ragged(vec2 uv, float seed, bool carpet) {
 	return r + (carpet ? (room_noise(uv * 130.0) - 0.5) * 0.016 : room_facets(uv * 19.0) * 0.006);
 }
 
+// Distance from the middle of a tear that is `narrow` times longer along `axis` than its radius, and that much thinner.
+float torn_floor_blob(vec2 off, vec2 axis, float narrow) {
+	return length(vec2(dot(off, axis) / narrow, dot(off, vec2(-axis.y, axis.x)) * narrow));
+}
+
 TornFloorHit torn_floor_hit(vec2 uv, float wear, float seed, bool carpet) {
 	TornFloorHit hit = TornFloorHit(10.0, vec2(0.0, 1.0), -10.0, vec2(1.0, 0.0), 10.0, uv);
 	vec2 base = floor(uv / TORN_CELL);
@@ -41,12 +46,15 @@ TornFloorHit torn_floor_hit(vec2 uv, float wear, float seed, bool carpet) {
 			}
 			vec2 middle = (cell + 0.2 + 0.6 * vec2(room_hash(key), room_hash(key + 31.1))) * TORN_CELL;
 			float luck = room_hash(key + 77.7);
-			float radius = mix(0.12, 0.65, pow(luck, 1.5)) * mix(0.6, 1.0, wear);
+			float radius = mix(0.34, 0.72, luck * luck) * mix(0.85, 1.0, wear);
 			float angle = room_hash(key + 12.9) * TAU;
 			vec2 u = vec2(cos(angle), sin(angle));
 			vec2 off = uv - middle;
-			float scale = min(1.0, radius / 0.25);
-			float blob = length(off) - radius + ragged * scale;
+			// Longer than wide, or a small one reads as a puddle.
+			float lie = angle + 0.7 + 1.7 * room_hash(key + 9.4);
+			vec2 axis = vec2(cos(lie), sin(lie));
+			float narrow = mix(1.25, 1.7, room_hash(key + 88.3));
+			float blob = torn_floor_blob(off, axis, narrow) - radius + ragged;
 			vec2 away = normalize(off + vec2(1e-5, 0.0));
 			if (room_hash(key + 61.7) > 0.7) { // torn away and gone
 				if (blob < hit.open) {
@@ -65,7 +73,14 @@ TornFloorHit torn_floor_hit(vec2 uv, float wear, float seed, bool carpet) {
 			}
 			if (along > fold) {
 				vec2 before = uv - u * 2.0 * (along - fold);
-				float flap = radius - length(before - middle) - torn_floor_ragged(before, seed, carpet) * scale;
+				float flap = radius - torn_floor_blob(before - middle, axis, narrow) - torn_floor_ragged(before, seed, carpet);
+				// Only part of the piece still hangs on: the rest tore off and is gone.
+				vec2 from = before - middle;
+				float hangs = radius * mix(0.35, 0.8, room_hash(key + 51.2));
+				float side = radius * mix(-0.35, 0.35, room_hash(key + 19.6));
+				float torn_off = 0.9 * torn_floor_ragged(before.yx + 3.7, seed, carpet);
+				flap = min(flap, hangs - (along - fold) - torn_off);
+				flap = min(flap, 0.62 * radius - abs(dot(from, vec2(-u.y, u.x)) - side) - 0.5 * (along - fold) - torn_off);
 				if (flap > hit.flap) {
 					hit.flap = flap;
 					hit.fold = u;
