@@ -60,11 +60,12 @@ struct GroupKey {
 
 struct Group {
 	LocalVector<uint32_t> clusters;
+	Vector3 center;
 	uint32_t level = 0;
 	uint32_t order = 0; // Along a curve through space.
 	uint32_t vertex_count = 0;
 	uint32_t index_count = 0;
-	uint32_t page = 0;
+	uint32_t page = UINT32_MAX;
 	bool root = false;
 
 	bool operator<(const Group &p_other) const {
@@ -91,6 +92,138 @@ uint32_t morton_order(const Vector3 &p_position, const AABB &p_bounds) {
 	}
 	return order;
 }
+
+// Puts groups into pages. Every vertex is stored once per page and most of them
+// belong to one or two groups, so what a page has room for depends on which
+// groups are in it.
+struct PagePacker {
+	static constexpr uint32_t WINDOW = 64; // How many groups to look at that share nothing with the page.
+	static constexpr float DISTANCE_WEIGHT = 2.0f;
+	static constexpr float GAP_WEIGHT = 0.5f;
+
+	LocalVector<Group> &groups;
+	const LocalVector<uint32_t> &vertices; // Of the groups, one after the other.
+	const LocalVector<uint32_t> &vertices_offset;
+	uint32_t page_vertices = 0;
+	uint32_t page_indices = 0;
+	float size = 1.0f; // Of the mesh.
+	uint32_t page_count = 0;
+	LocalVector<uint32_t> order; // The groups by page.
+
+private:
+	static constexpr uint32_t NONE = UINT32_MAX;
+
+	LocalVector<uint32_t> last_page; // Of each vertex.
+	LocalVector<uint32_t> last_use; // Of each vertex, into vertices.
+	LocalVector<uint32_t> previous_use; // Of the same vertex.
+	LocalVector<uint32_t> user; // Of each use: the group.
+	LocalVector<uint32_t> shared; // Vertices of each group that the page has already.
+	LocalVector<uint32_t> next; // Group that is in no page yet, one further on for each.
+	LocalVector<uint32_t> previous;
+
+public:
+	PagePacker(LocalVector<Group> &r_groups, const LocalVector<uint32_t> &p_vertices, const LocalVector<uint32_t> &p_vertices_offset, uint32_t p_vertex_count) :
+			groups(r_groups), vertices(p_vertices), vertices_offset(p_vertices_offset) {
+		last_page.resize(p_vertex_count);
+		last_use.resize(p_vertex_count);
+		for (uint32_t v = 0; v < p_vertex_count; v++) {
+			last_page[v] = NONE;
+			last_use[v] = NONE;
+		}
+		previous_use.resize(vertices.size());
+		user.resize(vertices.size());
+		shared.resize_initialized(groups.size());
+		next.resize(groups.size() + 1);
+		previous.resize(groups.size() + 1);
+	}
+
+	// Starts new pages for the groups from p_from to p_to - 1, which are sorted along a curve.
+	void pack(uint32_t p_from, uint32_t p_to) {
+		const uint32_t first_use = vertices_offset[p_from];
+		for (uint32_t g = p_from; g < p_to; g++) {
+			for (uint32_t i = vertices_offset[g]; i < vertices_offset[g + 1]; i++) {
+				const uint32_t last = last_use[vertices[i]];
+				previous_use[i] = last != NONE && last >= first_use ? last : NONE;
+				last_use[vertices[i]] = i;
+				user[i] = g;
+			}
+			next[g] = g + 1;
+			previous[g] = g > p_from ? g - 1 : NONE;
+		}
+		const float average_vertices = float(vertices.size()) / groups.size();
+		uint32_t first = p_from;
+		LocalVector<uint32_t> neighbours;
+		while (first < p_to) {
+			const uint32_t page = page_count++;
+			uint32_t used_vertices = 0;
+			uint32_t used_indices = 0;
+			uint32_t used_groups = 0;
+			Vector3 center;
+			neighbours.clear();
+			uint32_t best = first;
+			while (best != NONE) {
+				Group &added = groups[best];
+				added.page = page;
+				order.push_back(best);
+				if (previous[best] == NONE) {
+					first = next[best];
+				} else {
+					next[previous[best]] = next[best];
+				}
+				if (next[best] < p_to) {
+					previous[next[best]] = previous[best];
+				}
+				used_vertices += added.vertex_count - shared[best];
+				used_indices += added.index_count;
+				center = (center * used_groups + added.center) / (used_groups + 1);
+				used_groups++;
+				for (uint32_t i = vertices_offset[best]; i < vertices_offset[best + 1]; i++) {
+					const uint32_t v = vertices[i];
+					if (last_page[v] == page) {
+						continue;
+					}
+					last_page[v] = page;
+					for (uint32_t use = last_use[v]; use != NONE; use = previous_use[use]) {
+						const uint32_t g = user[use];
+						if (groups[g].page == NONE && shared[g]++ == 0) {
+							neighbours.push_back(g);
+						}
+					}
+				}
+
+				best = NONE;
+				float best_score = 0.0f;
+				auto consider = [&](uint32_t p_group) {
+					const Group &group = groups[p_group];
+					const uint32_t vertices_after = used_vertices + group.vertex_count - shared[p_group];
+					if (group.page != NONE || vertices_after > page_vertices || used_indices + group.index_count > page_indices) {
+						return;
+					}
+					// Prefer what shares vertices and is close, and don't leave a gap that no group fits in.
+					float score = float(shared[p_group]) / MAX(group.vertex_count, 1u) - DISTANCE_WEIGHT * float(group.center.distance_to(center)) / size;
+					const float gap = page_vertices - vertices_after;
+					if (gap < average_vertices) {
+						score -= GAP_WEIGHT * gap / average_vertices;
+					}
+					if (best == NONE || score > best_score) {
+						best = p_group;
+						best_score = score;
+					}
+				};
+				for (uint32_t g : neighbours) {
+					consider(g);
+				}
+				uint32_t g = first;
+				for (uint32_t i = 0; i < WINDOW && g < p_to; i++, g = next[g]) {
+					consider(g);
+				}
+			}
+			for (uint32_t g : neighbours) {
+				shared[g] = 0;
+			}
+		}
+	}
+};
 
 // Picks vertices by p_source, which may repeat them, from every vertex array.
 Array gather_vertices(const Array &p_arrays, const LocalVector<uint32_t> &p_source, uint32_t p_vertex_count) {
@@ -177,7 +310,8 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 	for (uint32_t g = 0; g < groups.size(); g++) {
 		Group &group = groups[g];
 		const float *parent = lod + group.clusters[0] * VirtualMesh::LOD_STRIDE + 5;
-		group.order = morton_order(Vector3(parent[0], parent[1], parent[2]), bounds);
+		group.center = Vector3(parent[0], parent[1], parent[2]);
+		group.order = morton_order(group.center, bounds);
 		for (uint32_t c : group.clusters) {
 			const int32_t *range = ranges + c * VirtualMesh::RANGE_STRIDE;
 			ERR_FAIL_COND_V(range[0] < 0 || range[1] < 0 || int64_t(range[0]) + range[1] > p_indices.size(), false);
@@ -208,25 +342,44 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 
 	groups.sort();
 
-	// Fill the pages in order. A page never mixes levels, except for the roots.
-	page_count = 0;
-	uint32_t used_vertices = 0;
-	uint32_t used_indices = 0;
+	LocalVector<uint32_t> group_vertices;
+	LocalVector<uint32_t> group_vertices_offset;
+	group_vertices.reserve(total_vertices);
+	for (uint32_t &user : last_user) {
+		user = UINT32_MAX;
+	}
 	for (uint32_t g = 0; g < groups.size(); g++) {
-		Group &group = groups[g];
-		const bool same_kind = g > 0 && group.root == groups[g - 1].root && (group.root || group.level == groups[g - 1].level);
-		if (!same_kind || used_vertices + group.vertex_count > page_vertices || used_indices + group.index_count > page_indices) {
-			page_count++;
-			used_vertices = 0;
-			used_indices = 0;
-		}
-		group.page = page_count - 1;
-		used_vertices += group.vertex_count; // Too many if groups share some.
-		used_indices += group.index_count;
-		if (group.root) {
-			root_page_count = page_count;
+		group_vertices_offset.push_back(group_vertices.size());
+		for (uint32_t c : groups[g].clusters) {
+			const int32_t *range = ranges + c * VirtualMesh::RANGE_STRIDE;
+			for (int32_t i = 0; i < range[1]; i++) {
+				const uint32_t v = p_indices[range[0] + i];
+				if (last_user[v] != g) {
+					last_user[v] = g;
+					group_vertices.push_back(v);
+				}
+			}
 		}
 	}
+	group_vertices_offset.push_back(group_vertices.size());
+
+	// A page never mixes levels, except for the roots.
+	PagePacker packer(groups, group_vertices, group_vertices_offset, p_vertex_count);
+	packer.page_vertices = page_vertices;
+	packer.page_indices = page_indices;
+	packer.size = MAX(float(bounds.get_longest_axis_size()), 1e-20f);
+	for (uint32_t from = 0; from < groups.size();) {
+		uint32_t to = from + 1;
+		while (to < groups.size() && groups[to].root == groups[from].root && (groups[to].root || groups[to].level == groups[from].level)) {
+			to++;
+		}
+		packer.pack(from, to);
+		if (groups[from].root) {
+			root_page_count = packer.page_count;
+		}
+		from = to;
+	}
+	page_count = packer.page_count;
 
 	cluster_pages.resize(cluster_count);
 	cluster_ranges = p_ranges;
@@ -238,11 +391,13 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 	for (uint32_t &user : last_user) {
 		user = UINT32_MAX;
 	}
-	used_vertices = 0;
-	used_indices = 0;
-	for (uint32_t g = 0; g < groups.size(); g++) {
+	uint32_t used_vertices = 0;
+	uint32_t used_indices = 0;
+	uint32_t last_page = UINT32_MAX;
+	for (uint32_t g : packer.order) {
 		const Group &group = groups[g];
-		if (g > 0 && group.page != groups[g - 1].page) {
+		if (group.page != last_page) {
+			last_page = group.page;
 			used_vertices = 0;
 			used_indices = 0;
 		}
