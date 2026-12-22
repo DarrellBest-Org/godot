@@ -2,14 +2,20 @@
 class_name AaaHead
 extends Node3D
 ## A person's head and shoulders from a folder that aaa/blender/character/build_head.py wrote: its mesh, skin maps,
-## grooms and eye measures, put together with this add-on's skin, eye, cloth and hair shaders.
+## grooms, eye measures and face rig, put together with this add-on's skin, eye, cloth and hair shaders.
+##
+## The face moves by expressions, 55 with ARKit's names ("jawOpen", "mouthSmile_L", ...; `expressions()` lists them): call
+## `set_expression`, or animate the properties expression/<name>. `gaze` or `look_at_point` turns the eyes, and the lids go
+## with them. `alive` adds blinks and the small movements of a face at rest.
 ##
 ## The camera or world needs a Compositor with an AaaSkinScatter effect: without it Godot's own, much wider scattering blurs
-## the skin. Exported games must include *.hair and *.json files (export preset, "Filters to export non-resource files").
+## the skin. Exported games must include *.hair, *.rig and *.json files (export preset, "Filters to export non-resource files").
 
 const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
 ## Root thickness of each groom's strands, in metres.
 const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
+## Degrees of gaze at which the lids' look expressions are at full strength, and the farthest an eye turns.
+const LOOK := 35.0
 
 ## The folder with head.glb and head.json.
 @export_dir var folder := "":
@@ -23,10 +29,85 @@ const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0
 @export_range(0, 3) var skin_profile := 0
 ## Share of the strands to build, for heads that are never seen up close.
 @export_range(0.0, 1.0, 0.01) var hair_density := 1.0
+## Where the eyes look, in degrees to the wearer's left and up from straight ahead.
+@export var gaze := Vector2.ZERO:
+	set(value):
+		gaze = value
+		_stale = true
+## How much the face lives by itself: 0 is a mask, 1 a person at rest.
+@export_range(0.0, 1.0, 0.01) var alive := 0.0
+## Two heads with the same number blink together.
+@export var alive_seed := 1
+
+var _rig: AaaFaceRig
+var _names: PackedStringArray = []
+var _strengths := {}
+var _idle: AaaFaceIdle
+var _eyes: Array[MeshInstance3D] = []
+var _eye_measures: Array = []
+var _stale := false
 
 
 func _ready() -> void:
 	rebuild()
+
+
+func _process(delta: float) -> void:
+	if alive > 0.0 and not Engine.is_editor_hint():
+		if _idle == null:
+			_idle = AaaFaceIdle.new(alive_seed)
+		_idle.advance(delta)
+		_stale = true
+	elif _idle != null:
+		_idle = null
+		_stale = true
+	if _stale:
+		_show()
+
+
+## The names of this head's expressions.
+func expressions() -> PackedStringArray:
+	return _names
+
+
+## Sets an expression's strength: 0 none, 1 full. False (with an error) if the head has no such expression.
+func set_expression(expression: StringName, strength: float) -> bool:
+	if not _names.is_empty() and not _names.has(expression):
+		push_error("AaaHead: no expression %s" % expression)
+		return false
+	_strengths[str(expression)] = strength
+	_stale = true
+	return true
+
+
+func get_expression(expression: StringName) -> float:
+	return _strengths.get(str(expression), 0.0)
+
+
+## Turns the eyes to a point in the world, as far as eyes go.
+func look_at_point(point: Vector3) -> void:
+	if _eye_measures.is_empty():
+		return
+	var between := (_centre(0) + _centre(1)) * 0.5
+	gaze = _angles(to_local(point) - between)
+
+
+func _get_property_list() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for expression in _names:
+		out.append({
+			"name": "expression/" + expression, "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,1,0.01",
+			"usage": PROPERTY_USAGE_DEFAULT if get_expression(expression) != 0.0 else PROPERTY_USAGE_EDITOR,
+		})
+	return out
+
+
+func _get(property: StringName) -> Variant:
+	return get_expression(property.trim_prefix("expression/")) if property.begins_with("expression/") else null
+
+
+func _set(property: StringName, value: Variant) -> bool:
+	return property.begins_with("expression/") and set_expression(property.trim_prefix("expression/"), value)
 
 
 ## Builds the head again, after a change to any property but `folder` (which does it itself). True if it worked.
@@ -42,13 +123,25 @@ func rebuild() -> bool:
 	if measures is not Dictionary or packed == null:
 		push_error("AaaHead: %s has no head.glb and head.json" % folder)
 		return false
+	_rig = AaaFaceRig.load_file(folder.path_join("head.rig"))
+	if _rig == null:
+		return false
+	_names = PackedStringArray(measures["expressions"])
+	_eye_measures = measures["eyes"]
+	_eyes.clear()
+	notify_property_list_changed()
 	var model := packed.instantiate() as Node3D
 	model.set_meta(&"aaa_head", true)
 	add_child(model, false, Node.INTERNAL_MODE_FRONT)
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		for surface in mesh.mesh.get_surface_count():
 			var slot := mesh.mesh.surface_get_material(surface).resource_name
-			mesh.set_surface_override_material(surface, _material(slot, str(mesh.name), measures))
+			var material := _material(slot, str(mesh.name), measures)
+			mesh.set_surface_override_material(surface, material)
+			if slot != "cloth" and slot != "eye":
+				_rig.drive(material)
+	for eye in ["EyeL", "EyeR"]:
+		_eyes.append(model.find_child(eye, true, false) as MeshInstance3D)
 	for groom: String in WIDTHS:
 		var path := folder.path_join(groom + ".hair")
 		if hair_density <= 0.0 or not FileAccess.file_exists(path):
@@ -64,10 +157,65 @@ func rebuild() -> bool:
 		if groom == "fuzz":
 			hair.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		model.add_child(hair)
+		_rig.drive(hair.material_override)
+	_show()
 	return true
 
 
-func _material(slot: String, mesh_name: String, measures: Dictionary) -> Material:
+## Puts the current expressions, gaze and idle life on the face.
+func _show() -> void:
+	_stale = false
+	if _rig == null:
+		return
+	var strengths := _strengths.duplicate()
+	var look := gaze
+	if _idle != null:
+		look += _idle.drift * alive
+		for expression: String in _idle.play:
+			_add(strengths, expression, _idle.play[expression] * alive)
+		for side in ["L", "R"]:
+			var lid: String = "eyeBlink_" + side
+			strengths[lid] = maxf(strengths.get(lid, 0.0), _idle.blink)
+	look = look.clampf(-LOOK, LOOK)
+	for side in ["L", "R"]:
+		_add(strengths, "eyeLookUp_" + side, maxf(look.y, 0.0) / LOOK)
+		_add(strengths, "eyeLookDown_" + side, maxf(-look.y, 0.0) / LOOK)
+		var out := look.x if side == "L" else -look.x
+		_add(strengths, "eyeLookOut_" + side, maxf(out, 0.0) / LOOK)
+		_add(strengths, "eyeLookIn_" + side, maxf(-out, 0.0) / LOOK)
+	var ordered := PackedFloat32Array()
+	for side in ["L", "R"]:  # lids already down have less way to go
+		var shut: float = clampf(strengths.get("eyeBlink_" + side, 0.0), 0.0, 1.0)
+		for expression in ["eyeSquint_", "eyeLookDown_", "eyeLookUp_", "eyeWide_"]:
+			strengths[expression + side] = strengths.get(expression + side, 0.0) * (1.0 - shut)
+	for expression in _names:
+		ordered.append(strengths.get(expression, 0.0))
+	_rig.pose(ordered)
+	for i in _eyes.size():
+		_eyes[i].basis = Basis.from_euler(Vector3(deg_to_rad(-look.y), deg_to_rad(look.x), 0.0))
+		# The shade the lids throw closes with them: the upper one comes down most of the way. In the turned eye's axes.
+		var side: String = "LR"[i]
+		var shut: float = strengths.get("eyeBlink_" + side, 0.0) + 0.4 * strengths.get("eyeSquint_" + side, 0.0)
+		var lids: Array = _eye_measures[i]["lids"]
+		var half: float = lids[1] * maxf(1.0 - shut, 0.1)
+		var shade := Vector3(0.75, lids[0] - 0.8 * (lids[1] - half) - sin(deg_to_rad(look.y)), half)
+		(_eyes[i].get_surface_override_material(0) as ShaderMaterial).set_shader_parameter("lid_shade", shade)
+
+
+static func _add(strengths: Dictionary, expression: String, amount: float) -> void:
+	strengths[expression] = strengths.get(expression, 0.0) + amount
+
+
+func _centre(eye: int) -> Vector3:
+	var at: Array = _eye_measures[eye]["centre"]
+	return Vector3(at[0], at[1], at[2])
+
+
+static func _angles(way: Vector3) -> Vector2:
+	return Vector2(rad_to_deg(atan2(way.x, way.z)), rad_to_deg(atan2(way.y, Vector2(way.x, way.z).length())))
+
+
+func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderMaterial:
 	if slot.begins_with("skin_"):
 		var part := folder.path_join(slot.trim_prefix("skin_"))
 		return _shader("skin", {
@@ -76,6 +224,8 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> Materia
 			"surface_texture": load(part + "_surface.jpg"),
 			"use_surface_texture": true,
 			"profile": skin_profile,
+			# The neck ends under the collar: its open rim looks as thin as an ear to a lamp behind it.
+			"transmission": 4.0 if slot == "skin_face" else 0.0,
 		})
 	match slot:
 		"eye":
@@ -96,10 +246,10 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> Materia
 				"weave_normal": load("res://addons/aaa_character/textures/knit_normal.png"),
 				"weave_height": load("res://addons/aaa_character/textures/knit_height.png"),
 			})
-	var inside := StandardMaterial3D.new()  # teeth and gums
-	inside.albedo_color = Color(0.8, 0.75, 0.65) if slot == "teeth" else Color(0.35, 0.1, 0.08)
-	inside.roughness = 0.3
-	return inside
+	return _shader("mouth", {
+		"colour": Color(0.8, 0.75, 0.65) if slot == "teeth" else Color(0.35, 0.1, 0.08),
+		"front": float(measures["teeth_front"]),
+	})
 
 
 func _shader(shader: String, parameters: Dictionary) -> ShaderMaterial:

@@ -17,6 +17,7 @@ from aaa_platform.service import Platform
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender" / "character"))
 
+import expressions  # noqa: E402
 import groom  # noqa: E402
 import scan_maps  # noqa: E402
 
@@ -76,22 +77,65 @@ def _strands(count: int = 40) -> groom.Strands:
 
 def test_groom_file_round_trip(tmp_path: Path) -> None:
     strands = _strands()
-    groom.write(tmp_path / "a.hair", strands)
-    points, normals, colours = groom.read(tmp_path / "a.hair")
+    ties = np.arange(40) * 1300  # more than 16 bits in the last ones would show a cut
+    groom.write(tmp_path / "a.hair", strands, ties)
+    points, normals, colours, tied = groom.read(tmp_path / "a.hair")
     assert np.abs(points - strands.points * 0.01).max() < 5e-6  # centimetres in, metres out, 16 bits
     assert np.abs(normals - strands.normals).max() < 0.005
     assert np.abs(colours - strands.colours).max() < 0.01
+    assert (tied == ties).all()
+
+
+@pytest.fixture(scope="module")
+def face() -> tuple[Path, list[str]]:
+    folder = ROOT / "game" / "slices" / "portrait" / "head"
+    return folder, json.loads((folder / "head.json").read_text(encoding="utf-8"))["expressions"]
+
+
+def _lid_gap(rig: tuple[np.ndarray, np.ndarray, np.ndarray], folder: Path, side: int) -> float:
+    """How far open (m) the middle of an eye is, from the kit vertices nearest its lid landmarks."""
+    marks = np.array(json.loads((folder / "head.json").read_text(encoding="utf-8"))["landmarks"])
+    _, rest, moved = rig
+    at = [int(np.linalg.norm(rest - marks[n], axis=1).argmin()) for n in ((37, 38, 41, 40), (43, 44, 47, 46))[side]]
+    return float(moved[at[:2], 1].mean() - moved[at[2:], 1].mean())
+
+
+def test_a_blink_closes_the_eye_and_only_that_one(face: tuple[Path, list[str]]) -> None:
+    folder, names = face
+    opened = expressions.read(folder / "head.rig", {}, names)
+    blink = expressions.read(folder / "head.rig", {"eyeBlink_L": 1.0}, names)
+    assert _lid_gap(opened, folder, 1) > 0.003
+    assert abs(_lid_gap(blink, folder, 1)) < 0.0004, "shut, and the lids do not cross"
+    assert _lid_gap(blink, folder, 0) == pytest.approx(_lid_gap(opened, folder, 0), abs=1e-5)
+    for eye in json.loads((folder / "head.json").read_text(encoding="utf-8"))["eyes"]:
+        away = np.linalg.norm(blink[2] - eye["centre"], axis=1)[np.abs(blink[2] - blink[1]).max(axis=1) > 0.002]
+        assert away.min() > 0.9 * eye["tip"], "no lid goes through the eyeball"
+
+
+def test_beard_goes_with_the_jaw(face: tuple[Path, list[str]]) -> None:
+    folder, names = face
+    corners, rest, moved = expressions.read(folder / "head.rig", {"jawOpen": 0.7}, names)
+    points, _, _, ties = groom.read(folder / "beard.hair")
+    carried = expressions.follow(points, rest[corners[ties]], moved[corners[ties]])
+    patch = np.linalg.norm(moved[corners[ties]] - rest[corners[ties]], axis=2)
+    root = np.linalg.norm(carried[:, 0] - points[:, 0], axis=1)
+    assert root.max() > 0.01, "the chin drops"
+    outside = np.maximum(root - patch.max(axis=1), patch.min(axis=1) - root)
+    assert outside.max() < 0.0005, "roots move with the corners of their patch of skin"
+    lengths = [np.linalg.norm(np.diff(p, axis=1), axis=2).sum(axis=1) for p in (points, carried)]
+    assert np.allclose(lengths[0], lengths[1], rtol=1e-6), "hair does not stretch"
 
 
 @pytest.mark.godot
 def test_head_is_put_together(settings: Settings, tmp_path: Path) -> None:
     good = tmp_path / "good.hair"
-    groom.write(good, _strands(40))
+    groom.write(good, _strands(40), np.zeros(40, int))
     result = Platform(settings).build("res://addons/aaa_character/head_check.gd", [HEAD, str(good)])
     line = next(line for line in result["lines"] if line.startswith("BUILD HEAD "))
     report = json.loads(line[len("BUILD HEAD ") :])
 
     assert report["meshes"]["Skin"] == ["skin.gdshader", "skin.gdshader"]
+    assert set(report["meshes"]["Teeth"] + report["meshes"]["Mouth"]) == {"mouth.gdshader"}
     assert report["meshes"]["EyeL"] == report["meshes"]["EyeR"] == ["eye.gdshader"]
     assert report["meshes"]["Garment"] == ["cloth.gdshader"]
     assert set(report["hair"]) == {"Scalp", "Beard", "Brows", "Fuzz", "Lashes"}
@@ -104,12 +148,40 @@ def test_head_is_put_together(settings: Settings, tmp_path: Path) -> None:
     whole = 40 * (groom.POINTS - 1) * 2
     assert report["grooms"] == [[whole, whole // 2]]
 
+    face = report["face"]
+    assert len(face["expressions"]) == 55
+    assert face["smile"] == {"mouthSmile_L": 0.75}
+    assert face["by_property"] == 0.5
+    assert face["gaze_at_point"][0] == pytest.approx(45.0, abs=6.0)
+    assert face["eye_turned"] == pytest.approx([20.0, 10.0], abs=0.1)
+    follow = {f"eyeLook{way}": strength for way, strength in
+              (("Out_L", 20 / 35), ("In_R", 20 / 35), ("Up_L", 10 / 35), ("Up_R", 10 / 35))}  # fmt: skip
+    assert face["lids_follow"] == pytest.approx(follow, abs=1e-3)
+    blinks = np.array(face["blinks"])
+    starts = int(np.sum((blinks[1:] > 0.5) & (blinks[:-1] <= 0.5)))
+    assert 3 <= starts <= 12 and blinks.max() == 1.0, "20 s of life: some blinks, each a full one"
+    assert np.mean(blinks > 0.01) < 0.25, "the eyes are open most of the time"
+    assert face["at_rest"] == {}
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize(("damage", "complaint"), [("short", "is damaged"), ("alien", "is not a face rig")])
+def test_bad_rigs_are_refused(
+    settings: Settings, tmp_path: Path, face: tuple[Path, list[str]], damage: str, complaint: str
+) -> None:
+    path = tmp_path / "bad.rig"
+    data = (face[0] / "head.rig").read_bytes()
+    path.write_bytes(data[:-5000] if damage == "short" else b"NOPE" + data[4:])
+    with pytest.raises(AaaError) as refused:
+        Platform(settings).build("res://addons/aaa_character/head_check.gd", [HEAD, str(path)])
+    assert complaint in json.dumps(refused.value.to_dict())
+
 
 @pytest.mark.godot
 @pytest.mark.parametrize(("damage", "complaint"), [("short", "is damaged"), ("alien", "is not a groom")])
 def test_bad_grooms_are_refused(settings: Settings, tmp_path: Path, damage: str, complaint: str) -> None:
     path = tmp_path / "bad.hair"
-    groom.write(path, _strands(40))
+    groom.write(path, _strands(40), np.zeros(40, int))
     data = path.read_bytes()
     path.write_bytes(data[:-6] if damage == "short" else b"NOPE" + data[4:])
     with pytest.raises(AaaError) as refused:

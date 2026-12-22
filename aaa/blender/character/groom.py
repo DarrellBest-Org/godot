@@ -57,28 +57,31 @@ class Skin:
         return position, self.atlas.normal[at], self.colour[at]
 
 
-def write(path: Path, strands: Strands) -> None:
+def write(path: Path, strands: Strands, ties: np.ndarray) -> None:
+    """``ties``: the rig triangle each strand follows (its low byte in byte 3, its high byte in byte 7)."""
     points = strands.points * 0.01
     low = points.min((0, 1))
     size = np.maximum(points.max((0, 1)) - low, 1e-6)
     head = np.zeros((len(points), 8), np.uint8)
     head[:, :3] = skin_maps._srgb(strands.colours)
+    head[:, 3], head[:, 7] = ties & 255, ties >> 8
     head[:, 4:7] = (strands.normals * 127).round().astype(np.int8).view(np.uint8)
     body = ((points - low) / size * 65535 + 0.5).astype("<u2")
     path.write_bytes(
-        b"AHR1" + struct.pack("<II6f", len(points), points.shape[1], *low, *size) + head.tobytes() + body.tobytes()
+        b"AHR2" + struct.pack("<II6f", len(points), points.shape[1], *low, *size) + head.tobytes() + body.tobytes()
     )
 
 
-def read(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Points (metres, glTF axes), root normals and linear colours of a .hair file."""
+def read(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Points (metres, glTF axes), root normals, linear colours and rig triangles of a .hair file."""
     data = path.read_bytes()
     count, per, *bounds = struct.unpack_from("<II6f", data, 4)
     head = np.frombuffer(data, np.uint8, count * 8, 36).reshape(-1, 8)
     body = np.frombuffer(data, "<u2", count * per * 3, 36 + count * 8).reshape(count, per, 3)
     colour = head[:, :3] / 255.0
     linear = np.where(colour <= 0.04045, colour / 12.92, ((colour + 0.055) / 1.055) ** 2.4)
-    return body / 65535.0 * np.array(bounds[3:]) + np.array(bounds[:3]), head[:, 4:7].view(np.int8) / 127.0, linear
+    points = body / 65535.0 * np.array(bounds[3:]) + np.array(bounds[:3])
+    return points, head[:, 4:7].view(np.int8) / 127.0, linear, head[:, 3] + 256 * head[:, 7].astype(np.int64)
 
 
 def _unit(v: np.ndarray) -> np.ndarray:

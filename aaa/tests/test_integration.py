@@ -567,6 +567,16 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert (big["wreck_timbers"], big["wreck_slabs"], big["wreck_shapes"]) == (12, 8, 20)
     assert big["wreck_timber_volume"] > 0 and big["wreck_flipped_faces"] == 0
     assert big["wreck_deepest"] < 0.08 and big["wreck_outside"] <= 0
+    # Steel: bars and sections are closed and face outwards, nothing passes its bounds by more than a section's width
+    # (the line down its middle is what is held inside), and on a bare floor it lies on it.
+    assert big["metal"]["bars"] >= 6 and big["metal"]["sections"] >= 2 and big["metal"]["sheets"] >= 1
+    assert big["metal_volume"] > 0 and big["metal_flipped_faces"] == 0
+    assert big["metal_outside"] < 0.06 and big["metal_repeats"] and big["metal_nodes_when_empty"] == 0
+    assert -0.08 < big["metal_lowest_on_floor"] < 0.02
+    # A bank lies against its wall, highest there, and never inside it; wetting it leaves a shared material dry.
+    assert big["bank_into_wall"] < 1e-4 and big["bank_collision_behind"] < 1e-4
+    assert big["bank_heights"] == pytest.approx([0.4, 0.0]) and big["bank_collision_facing_down"] == 0
+    assert big["bank_wetness"] == pytest.approx(0.8) and not big["bank_shared_material_wetness"]
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
     # A tall pile is climbable: a surface over its footprint, a hull per loose large piece, nothing for the rest.
@@ -593,10 +603,15 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     finally:
         platform.runs.stop(run_id)
     rubble, wrecks = state["rubble"], state["large_debris"]
-    assert set(wrecks) == {"WreckDeck", "WreckBasin"}
+    banks = {f"Bank{i}" for i in range(1, 4)}
+    assert set(wrecks) == {"WreckDeck", "WreckBasin"} | {f"Wreck{bank}" for bank in banks}
     assert all(wreck["timbers"] > 0 and wreck["slabs"] > 0 for wreck in wrecks.values())
-    assert set(rubble) == {"RubbleDeck", "RubbleBasin", "LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
-    piles = {name: rubble[name] for name in ("RubbleDeck", "RubbleBasin")}
+    steel = state["metal_debris"]
+    assert set(steel) == {name.replace("Wreck", "Steel") for name in wrecks}
+    assert all(metal["bars"] > 0 for metal in steel.values())
+    litter_names = {"LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
+    assert set(rubble) == {"RubbleDeck", "RubbleBasin"} | banks | litter_names
+    piles = {name: rubble[name] for name in {"RubbleDeck", "RubbleBasin"} | banks}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
     assert all(0 < pile["drawn"] <= pile["requested"] for pile in rubble.values())
     litter = [rubble[name]["kinds"] for name in rubble if name.startswith("Litter")]

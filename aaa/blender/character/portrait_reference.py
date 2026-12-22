@@ -1,6 +1,7 @@
 """Path-traces the portrait slice in Cycles: the same head, strands, maps, camera, lamps and sky as portrait.tscn.
 
     python portrait_reference.py <aaa/game> <out.png> [--view view_1_portrait] [--size 1000] [--samples 64] [--linear]
+        [--face mouthSmile_L=0.8,mouthSmile_R=0.8]
 
 It is the yardstick for the aaa_character shaders. Skin is a random walk, hair a Principled Hair curve per strand, the
 cornea refracts to a real iris disc. Only the inputs are shared with Godot. The lamps match: a Godot spot of energy E
@@ -21,6 +22,7 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import expressions
 import groom
 
 VIEWS = {
@@ -192,8 +194,31 @@ def add_iris(textures: Path, ball: Any, tip: float, iris: float) -> None:
     bpy.context.scene.collection.objects.link(disc)
 
 
-def add_hair(path: Path, width: float) -> None:
-    points, _, colours = groom.read(path)
+def pose(thing: Any, corners: np.ndarray, rest: np.ndarray, moved: np.ndarray) -> None:
+    """Moves a mesh with the face rig, as rig_mesh in rig.gdshaderinc does; its UV layers say where it is tied."""
+    mesh = thing.data
+    vertices = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", vertices)
+    tie = np.zeros((len(mesh.vertices), 4), np.float32)
+    for n, layer in enumerate(mesh.uv_layers[1:3]):
+        uv = np.empty(len(mesh.loops) * 2, np.float32)
+        layer.data.foreach_get("uv", uv)
+        uv = uv.reshape(-1, 2)
+        tie[vertices, 2 * n], tie[vertices, 2 * n + 1] = uv[:, 0], 1.0 - uv[:, 1]
+    second, third = tie[:, 1], tie[:, 2]
+    share = np.stack([1.0 - second - third, second, third], 1)
+    step = np.einsum("nc,ncx->nx", share, (moved - rest)[corners[np.round(tie[:, 0]).astype(int)]])
+    points = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", points)
+    points += np.stack([step[:, 0], -step[:, 2], step[:, 1]], 1).astype(np.float32).ravel()
+    mesh.vertices.foreach_set("co", points)
+    mesh.normals_split_custom_set([(0.0, 0.0, 0.0)] * len(mesh.loops))  # worked out again from the moved surface
+
+
+def add_hair(path: Path, width: float, rig: tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
+    points, _, colours, ties = groom.read(path)
+    corners, rest, moved = rig
+    points = expressions.follow(points, rest[corners[ties]], moved[corners[ties]])
     strands, per = points.shape[:2]
     curves = bpy.data.hair_curves.new(path.stem)
     curves.add_curves([per] * strands)
@@ -250,7 +275,9 @@ def main(argv: list[str]) -> None:
     parser.add_argument("--size", type=int, default=1000)
     parser.add_argument("--samples", type=int, default=64)
     parser.add_argument("--linear", action="store_true", help="no AgX, for measuring against a linear Godot frame")
+    parser.add_argument("--face", default="", help="expressions, as jawOpen=0.5,mouthSmile_L=1")
     options = parser.parse_args(argv)
+    face = {name: float(value) for name, value in (part.split("=") for part in options.face.split(",") if part)}
     slice_folder = options.game / "slices" / "portrait"
     textures = options.game / "addons" / "aaa_character" / "textures"
     head = slice_folder / "head"
@@ -266,17 +293,20 @@ def main(argv: list[str]) -> None:
         "teeth": plain("teeth", (0.8, 0.75, 0.65)),
         "gums": plain("gums", (0.35, 0.1, 0.08)),
     }
+    measures = json.loads((head / "head.json").read_text(encoding="utf-8"))
+    rig = expressions.read(head / "head.rig", face, measures["expressions"])
+    for name in ("Skin", "Mouth", "Teeth", "Tears") if face else ():
+        pose(bpy.data.objects[name], *rig)
     for thing in [o for o in scene.objects if o.type == "MESH"]:
         for slot in thing.material_slots:
             slot.material = looks.get(slot.material.name.split(".")[0], slot.material)
-    eyes = json.loads((head / "head.json").read_text(encoding="utf-8"))["eyes"]
-    for name, eye in zip(("EyeL", "EyeR"), eyes, strict=True):
+    for name, eye in zip(("EyeL", "EyeR"), measures["eyes"], strict=True):
         ball = bpy.data.objects[name]
         ball.data.materials.clear()
         ball.data.materials.append(eyeball(textures, eye["tip"], eye["iris"]))
         add_iris(textures, ball, eye["tip"], eye["iris"])
     for name, width in WIDTHS.items():
-        add_hair(head / f"{name}.hair", width)
+        add_hair(head / f"{name}.hair", width, rig)
     add_sky(slice_folder / "studio.hdr")
     for at, energy, colour in LAMPS:
         lamp = bpy.data.lights.new("lamp", "SPOT")

@@ -9,6 +9,8 @@ render_mode cull_disabled, skip_vertex_transform, diffuse_lambert, specular_schl
 // Strands thinner than a pixel would crawl. They are widened to `min_pixels` and the same share of them is dropped,
 // so the hair covers the same area with fewer, steadier strands the farther it is.
 
+#include "res://addons/aaa_character/shaders/rig.gdshaderinc"
+
 /** Scales every strand's colour; the strands carry their own in vertex colour. */
 uniform vec4 tint : source_color = vec4(1.0);
 /** Thickness at the root, in metres. A scalp hair is 0.00005 to 0.0001. */
@@ -27,18 +29,26 @@ uniform float backlight : hint_range(0.0, 2.0) = 1.0;
 /** Light passed between strands: high for thick pale hair. */
 uniform float scatter : hint_range(0.0, 2.0) = 1.0;
 /** Darkens the roots, where the hair shades itself. */
-uniform float root_shade : hint_range(0.0, 1.0) = 0.5;
+uniform float root_shade : hint_range(0.0, 1.0) = 0.3;
+/** Share of the strands that cast shadows. Light goes through real hair; solid strands would shade each other too much. */
+uniform float shadow_share : hint_range(0.0, 1.0) = 0.25;
+/** How far light from the sky is passed on between strands: 0 a single strand's colour, 1 its square root. */
+uniform float sky_scatter : hint_range(0.0, 1.0) = 0.9;
 
 varying vec3 along;  // view-space direction root to tip
 varying float rise;  // 0 root, 1 tip
 varying flat float strand;
 varying flat vec3 pigment;
+varying vec3 skin;  // view-space normal of the skin under the strand
 
 void vertex() {
-	// UV.x: -1 or 1, side of the ribbon. UV.y: 0 root to 1 tip. UV2.x: random per strand. NORMAL: the skin's under it.
+	// UV.x: -1 or 1, side of the ribbon. UV.y: 0 root to 1 tip. UV2.x: random per strand,
+	// UV2.y: the rig triangle it stands on. NORMAL: the skin's under it. CUSTOM0: from the root here.
 	// TANGENT: the strand's direction.
+	vec3 direction = TANGENT;
+	rig_strand(UV2.y, CUSTOM0.xyz, VERTEX, direction, NORMAL);
 	vec3 centre = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	along = normalize((MODELVIEW_MATRIX * vec4(TANGENT, 0.0)).xyz);
+	along = normalize((MODELVIEW_MATRIX * vec4(direction, 0.0)).xyz);
 	rise = UV.y;
 	strand = UV2.x;
 	bool orthogonal = PROJECTION_MATRIX[3][3] > 0.5;
@@ -53,9 +63,13 @@ void vertex() {
 	// Dropped strands shrink away over a band instead of vanishing at once.
 	float kept = smoothstep(0.0, 0.08, share * 1.08 - UV2.x);
 	kept *= hide_below > 0.0 ? smoothstep(hide_below, 2.0 * hide_below, wanted / metres_per_pixel) : 1.0;
+	if (IN_SHADOW_PASS) {
+		kept *= step(fract(UV2.x * 97.0), shadow_share);
+	}
 	centre += side * UV.x * 0.5 * drawn * mix(1.0, taper, UV.y * UV.y) * kept;
 	VERTEX = centre;
 	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	skin = NORMAL;
 	pigment = pow(COLOR.rgb, vec3(2.2)) * tint.rgb;  // kept in sRGB so 8 bits are enough for black hair
 }
 
@@ -64,7 +78,7 @@ void fragment() {
 	vec3 round = normalize(VIEW - t * dot(VIEW, t));
 	vec3 colour = pigment * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, rise));
 	// Only the light from the sky uses ALBEDO; it comes from all sides and is passed on from strand to strand.
-	ALBEDO = mix(colour, sqrt(colour), 0.3 * min(scatter, 1.0));
+	ALBEDO = mix(colour, sqrt(colour), sky_scatter);
 	NORMAL = normalize(mix(round, NORMAL, 0.6));
 	ROUGHNESS = 0.75;
 	SPECULAR = 0.2;
@@ -114,5 +128,7 @@ void light() {
 	float grey = max(dot(colour, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
 	fibre += scatter * sqrt(colour) * wrapped / PI * pow(colour / grey, vec3(1.0 - clamp(ATTENUATION, 0.0, 1.0)));
 
-	SPECULAR_LIGHT += max(fibre, vec3(0.0)) * ATTENUATION * LIGHT_COLOR;
+	// The body hides a light behind it; so close to the skin the shadow map cannot tell.
+	float risen = smoothstep(-0.35, 0.15, dot(normalize(skin), LIGHT));
+	SPECULAR_LIGHT += max(fibre, vec3(0.0)) * risen * ATTENUATION * LIGHT_COLOR;
 }

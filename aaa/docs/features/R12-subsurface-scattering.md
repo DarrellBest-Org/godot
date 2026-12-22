@@ -2,7 +2,7 @@
 
 **Rating: 48 / 100.** Goal: 100. Light passing through skin, leaves, wax and marble.
 
-**Rating basis:** AaaSkinScatter spreads light by Burley profiles in real millimetres, within 1.5% RMS of the profile in an automatic test, at any distance and with no leak across depth gaps. Against Cycles random-walk skin under the same light, bare skin scores SSIM 0.94 (cheeks and nose) and 0.98 (forehead). Four profiles. Missing: leaves (with the plants work), a check under TAA and upscalers, ray-traced SSS, and any GPU time (capped at 70 until then).
+**Rating basis:** AaaSkinScatter spreads light by Burley profiles in real millimetres, within 1.5% RMS of the profile in an automatic test, at any distance and with no leak across depth gaps. Against Cycles random-walk skin under the same light, bare skin scores SSIM 0.95 (cheeks and nose) and 0.99 (forehead). Four profiles. Missing: leaves (with the plants work), a check under TAA and upscalers, ray-traced SSS, and any GPU time (capped at 70 until then).
 
 ## What 100 looks like
 

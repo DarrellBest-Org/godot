@@ -15,7 +15,7 @@ import pytest
 from aaa_platform import cli, process
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.godot import RunManager, engine_errors, spot_arg
+from aaa_platform.godot import Godot, RunManager, engine_errors, spot_arg
 
 ROOT_BLENDER = Path(__file__).resolve().parents[1] / "blender"
 
@@ -237,6 +237,73 @@ def test_an_import_that_crashes_on_exit_is_run_again(
             godot.import_assets()
         assert error.value.code == "import_failed" and len(runs) == len(codes)
         assert ("crashed" in error.value.message) is (codes[0] == 0xC0000005)
+
+
+def test_a_failed_import_says_why(settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from aaa_platform.godot import Godot
+
+    project = tmp_path / "game"
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path))
+    log = "ERROR: Error importing 'res://moss.jpg'.\n   at: reimport (editor/file_system.cpp:1)\n"
+    monkeypatch.setattr(process, "run", lambda *args, **kwargs: process.Completed(0, log, 1.0))
+    with pytest.raises(AaaError, match=r"moss\.jpg"):
+        godot.import_assets()
+
+
+def test_an_import_that_fails_only_as_the_editor_quits_is_run_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project = tmp_path / "game"
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    fake = dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path)
+    at_quit = 'ERROR: Parameter "singleton" is null.\n   at: is_cmdline_mode (editor/editor_node.cpp:6618)\n'
+    runs: list[process.Completed] = []
+    monkeypatch.setattr(process, "run", lambda *_, **__: runs.pop(0))
+
+    runs[:] = [process.Completed(-6, at_quit, 1.0), process.Completed(0, "fine\n", 1.0)]
+    report = Godot(fake).import_assets()
+    assert report["ok"] and not runs and "as it quit" in report["engine_warnings"][0]
+
+    broken = "ERROR: Error importing 'res://pool/pool.exr'.\n   at: x\n"
+    runs[:] = [process.Completed(-6, broken + at_quit, 1.0)]  # a real failure is not run again, it might not repeat
+    with pytest.raises(AaaError, match="Error importing"):
+        Godot(fake).import_assets()
+
+    runs[:] = [process.Completed(-6, at_quit, 1.0) for _ in range(3)]  # and it gives up after two more runs
+    with pytest.raises(AaaError, match="singleton"):
+        Godot(fake).import_assets()
+    assert not runs
+
+
+def test_files_git_lfs_never_filled_in_are_named(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A clone without Git LFS failed the pool's import with an error about pool.exr that said nothing of LFS."""
+    project = tmp_path / "game"
+    (project / "pool").mkdir(parents=True)
+    (project / ".godot").mkdir()
+    (project / "project.godot").write_text("", encoding="utf-8")
+    (project / "pool" / "real.exr").write_bytes(b"v/1\x01")
+    from aaa_platform.service import Platform
+
+    fake = dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path)
+    output = ["ERROR: Error importing 'res://pool/pool.exr'.\n   at: x\n"]
+    monkeypatch.setattr(process, "run", lambda *_, **__: process.Completed(0, output[0], 1.0))
+    with pytest.raises(AaaError) as other:
+        Godot(fake).import_assets()
+    assert other.value.code == "import_failed"  # no pointer: an ordinary failure
+
+    pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 123\n"
+    (project / "pool" / "pool.exr").write_text(pointer, encoding="utf-8")
+    with pytest.raises(AaaError, match=r"pool/pool\.exr.*git lfs pull.*Error importing") as failed:
+        Godot(fake).import_assets()
+    assert failed.value.code == "lfs_pointers" and failed.value.details["files"] == ["pool/pool.exr"]
+    assert Platform(fake).doctor()["checks"]["git_lfs"]["code"] == "lfs_pointers"
+    output[0] = "fine\n"
+    assert "pool/pool.exr" in Godot(fake).import_assets()["lfs_warning"]
 
 
 def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:

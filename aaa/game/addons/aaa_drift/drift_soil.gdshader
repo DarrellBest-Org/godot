@@ -24,7 +24,7 @@ void fragment() {
 		discard;
 	}
 	float broad = drift_noise(p * 1.4 + 5.0) * 0.6 + drift_noise(p * 4.3) * 0.4;
-	float dry = clamp(smoothstep(0.1, 1.0, UV.y / dry_height + (broad - 0.5) * 1.1) * dryness, 0.0, 1.0);
+	float dry = clamp(smoothstep(0.1, 1.0, UV.y / dry_height + (broad - 0.5) * 1.1) * dryness * (1.0 - 0.8 * wetness), 0.0, 1.0);
 
 	vec3 albedo;
 	float rough = 0.93;
@@ -49,6 +49,11 @@ void fragment() {
 	float damp = smoothstep(0.35, 0.0, edge) * (1.0 - dry);
 	albedo *= mix(1.0, 0.75, damp);
 	rough = mix(rough, 0.6, damp * 0.7);
+	albedo *= mix(1.0, 0.4, wetness);
+	// Water stands in the hollows and levels them; the grit above it only darkens.
+	float standing = wetness * smoothstep(0.4, 0.3, silt);
+	rough = mix(rough, 0.25, standing);
+	tilt.xy *= 1.0 - 0.9 * standing;
 
 	// The scan's normal (OpenGL, V along +Z) on the bank's own slope.
 	vec3 up = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -56,7 +61,7 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	ALBEDO = albedo * mix(0.55, 1.0, cavity);
 	ROUGHNESS = rough;
-	SPECULAR = 0.25;
+	SPECULAR = mix(0.25, 0.4, standing);
 	AO = cavity;
 	AO_LIGHT_AFFECT = 0.4;
 }
