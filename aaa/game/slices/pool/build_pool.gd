@@ -47,6 +47,7 @@ func _initialize() -> void:
 	_build_decals()
 	_build_ivy()
 	_build_lighting()
+	_build_wear()
 	_build_gameplay()
 	_build_trees()
 	_build_audio()
@@ -479,6 +480,25 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 		Color(0.92, 0.62, 0.52), Color(0.72, 0.9, 0.82)]))
 	field.set(&"material", load("res://materials/rubble.tres"))
 	_add(parent, field)
+
+
+# --- wear ----------------------------------------------------------------------------------------------
+
+const WEAR := "res://slices/pool/pool_wear.png"
+
+
+## Geometry-driven wear (addons/aaa_render/wear_volume.gd) over the hall, the corridor and the basin: grime in
+## the junctions, run-off below the windows and the skylight, rust below the trusses. The volume is baked from
+## the built scene (`aaa wear res://slices/pool/pool.tscn`); rebuild, then rebake, after moving geometry.
+func _build_wear() -> void:
+	var volume: Node3D = load("res://addons/aaa_render/wear_volume.gd").new()
+	volume.name = "Wear"
+	volume.position = Vector3(-2.1, 4.3, 0.0)
+	volume.set(&"size", Vector3(29.0, 12.6, 12.8))
+	volume.set(&"voxel_size", 0.1)
+	if ResourceLoader.exists(WEAR):
+		volume.set(&"volume", load(WEAR))
+	_add(_root, volume)
 
 
 # --- light ---------------------------------------------------------------------------------------------
