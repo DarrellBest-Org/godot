@@ -251,4 +251,31 @@ public:
 	void apply(const ApplyTargets &p_targets, const ApplyPushConstant &p_push_constant);
 };
 
+// The volumes around one view as probe_gi_volumes_inc.glsl reads them, for shaders that sample the probes at any position.
+// There whether or not ray tracing is, so that every pass that shades with the probes binds the same buffers.
+class ProbeVolumeUniforms {
+	// Matches RTProbeVolumes in probe_gi_volumes_inc.glsl (std140).
+	struct UBO {
+		ProbeGI::VolumeUBO volumes[ProbeGI::MAX_VOLUMES];
+		uint32_t count;
+		uint32_t pad[3];
+	};
+
+	ProbeGI::ActiveVolumes volumes;
+	bool radiance_array = false;
+	RID ubo;
+	RID lights_buffer; // ProbeGI::MAX_LIGHTS per volume.
+
+public:
+	void init(bool p_radiance_array);
+	void free();
+
+	// Call once the probes are relit, for every view (the textures may be gone by the next).
+	void set_volumes(const ProbeGI::ActiveVolumes &p_volumes);
+	bool has_volumes() const { return volumes.count > 0; }
+
+	// Bindings 14 to 20.
+	Vector<RD::Uniform> get_uniforms() const;
+};
+
 } // namespace RendererRD

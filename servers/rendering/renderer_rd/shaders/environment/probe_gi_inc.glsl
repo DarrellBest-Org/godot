@@ -89,9 +89,13 @@ vec3 probe_ray_direction(uint ray_index, VolumeData v) {
 	return normalize(vec3(dot(v.ray_rotation[0].xyz, d), dot(v.ray_rotation[1].xyz, d), dot(v.ray_rotation[2].xyz, d)));
 }
 
-// Irradiance at a world point with a world normal, from one volume (DDGI, Majercik et al. 2019).
-// Returns rgb = irradiance / PI (what a white Lambertian surface reflects), a = weight sum > 0 ? 1 : 0.
-vec4 probe_volume_sample(VolumeData v, texture2D irradiance_atlas, texture2D depth_atlas, texture2D probe_offsets, sampler linear_sampler, vec3 world_pos, vec3 world_normal, vec3 view_dir, vec3 lookup_dir) {
+// The probes around a surface, and how much each counts for it.
+struct ProbeWeights {
+	ivec2 tiles[8];
+	float weights[8];
+};
+
+ProbeWeights probe_volume_weights(VolumeData v, texture2D depth_atlas, texture2D probe_offsets, sampler linear_sampler, vec3 world_pos, vec3 world_normal, vec3 view_dir) {
 	// Probe rays are traced in world space, so directions stay in world space; only the grid lookup is local.
 	float min_spacing = min(v.probe_spacing.x, min(v.probe_spacing.y, v.probe_spacing.z));
 	vec3 world_scale = vec3(length(v.to_world[0].xyz), length(v.to_world[1].xyz), length(v.to_world[2].xyz));
@@ -103,26 +107,15 @@ vec4 probe_volume_sample(VolumeData v, texture2D irradiance_atlas, texture2D dep
 	ivec3 base = clamp(ivec3(floor(grid_pos)), ivec3(0), v.probe_counts - 2);
 	vec3 alpha = clamp(grid_pos - vec3(base), vec3(0.0), vec3(1.0));
 
-	vec2 irr_atlas_size = vec2(v.probe_counts.x * v.probe_counts.z, v.probe_counts.y) * float(IRRADIANCE_TILE);
 	vec2 depth_atlas_size = vec2(v.probe_counts.x * v.probe_counts.z, v.probe_counts.y) * float(DEPTH_TILE);
-	vec2 irr_oct = vec3_to_oct(normalize(lookup_dir));
 
-	vec3 sum = vec3(0.0);
-	float weight_sum = 0.0;
-
+	ProbeWeights result;
 	for (int i = 0; i < 8; i++) {
 		ivec3 offset = ivec3(i, i >> 1, i >> 2) & ivec3(1);
 		ivec3 coord = base + offset;
-		int index = probe_index_from_coord(coord, v.probe_counts);
-		ivec2 tile = probe_tile(index, v.probe_counts);
+		ivec2 tile = probe_tile(probe_index_from_coord(coord, v.probe_counts), v.probe_counts);
 
-		vec3 probe_pos = probe_world_position(coord, v) + texelFetch(sampler2D(probe_offsets, linear_sampler), probe_tile(index, v.probe_counts), 0).xyz;
-
-		vec2 irr_uv = (vec2(tile * IRRADIANCE_TILE) + 1.0 + irr_oct * float(IRRADIANCE_INTERIOR)) / irr_atlas_size;
-		vec4 irr = textureLod(sampler2D(irradiance_atlas, linear_sampler), irr_uv, 0.0);
-		if (irr.a < 0.75) {
-			continue; // Never updated (0) or inside geometry (0.5).
-		}
+		vec3 probe_pos = probe_world_position(coord, v) + texelFetch(sampler2D(probe_offsets, linear_sampler), tile, 0).xyz;
 
 		vec3 trilinear = mix(1.0 - alpha, alpha, vec3(offset));
 		float trilinear_weight = trilinear.x * trilinear.y * trilinear.z;
@@ -155,11 +148,28 @@ vec4 probe_volume_sample(VolumeData v, texture2D irradiance_atlas, texture2D dep
 			weight *= weight * weight / (crush * crush);
 		}
 
-		weight *= trilinear_weight;
+		result.tiles[i] = tile;
+		result.weights[i] = weight * trilinear_weight;
+	}
+	return result;
+}
 
+// Irradiance / PI for a world direction (what a white Lambertian surface reflects), a = weight sum > 0 ? 1 : 0.
+vec4 probe_volume_irradiance(VolumeData v, ProbeWeights p_weights, texture2D irradiance_atlas, sampler linear_sampler, vec3 lookup_dir) {
+	vec2 irr_atlas_size = vec2(v.probe_counts.x * v.probe_counts.z, v.probe_counts.y) * float(IRRADIANCE_TILE);
+	vec2 irr_oct = vec3_to_oct(normalize(lookup_dir));
+
+	vec3 sum = vec3(0.0);
+	float weight_sum = 0.0;
+	for (int i = 0; i < 8; i++) {
+		vec2 irr_uv = (vec2(p_weights.tiles[i] * IRRADIANCE_TILE) + 1.0 + irr_oct * float(IRRADIANCE_INTERIOR)) / irr_atlas_size;
+		vec4 irr = textureLod(sampler2D(irradiance_atlas, linear_sampler), irr_uv, 0.0);
+		if (irr.a < 0.75) {
+			continue; // Never updated (0) or inside geometry (0.5).
+		}
 		// Blend in sqrt space (perceptual), as the reference implementation does.
-		sum += weight * sqrt(max(irr.rgb, vec3(0.0)));
-		weight_sum += weight;
+		sum += p_weights.weights[i] * sqrt(max(irr.rgb, vec3(0.0)));
+		weight_sum += p_weights.weights[i];
 	}
 
 	if (weight_sum <= 0.0) {
@@ -167,6 +177,33 @@ vec4 probe_volume_sample(VolumeData v, texture2D irradiance_atlas, texture2D dep
 	}
 	vec3 result = sum / weight_sum;
 	return vec4(result * result, 1.0);
+}
+
+// Irradiance at a world point with a world normal, from one volume (DDGI, Majercik et al. 2019).
+// Returns rgb = irradiance / PI (what a white Lambertian surface reflects), a = weight sum > 0 ? 1 : 0.
+vec4 probe_volume_sample(VolumeData v, texture2D irradiance_atlas, texture2D depth_atlas, texture2D probe_offsets, sampler linear_sampler, vec3 world_pos, vec3 world_normal, vec3 view_dir, vec3 lookup_dir) {
+	ProbeWeights weights = probe_volume_weights(v, depth_atlas, probe_offsets, linear_sampler, world_pos, world_normal, view_dir);
+	return probe_volume_irradiance(v, weights, irradiance_atlas, linear_sampler, lookup_dir);
+}
+
+// Radiance that arrives from a world direction. Irradiance is the light of a whole hemisphere: the cosine lobe has scaled
+// the first two bands of its spherical harmonics by 2/3 and 1/4, which this undoes. Six lookups are enough to tell the bands
+// apart along one axis. a as above.
+vec4 probe_volume_radiance(VolumeData v, ProbeWeights p_weights, texture2D irradiance_atlas, sampler linear_sampler, vec3 dir) {
+	vec3 tangent = normalize(cross(abs(dir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), dir));
+	vec3 bitangent = cross(dir, tangent);
+	vec4 front = probe_volume_irradiance(v, p_weights, irradiance_atlas, linear_sampler, dir);
+	vec3 back = probe_volume_irradiance(v, p_weights, irradiance_atlas, linear_sampler, -dir).rgb;
+	vec3 sides = probe_volume_irradiance(v, p_weights, irradiance_atlas, linear_sampler, tangent).rgb;
+	sides += probe_volume_irradiance(v, p_weights, irradiance_atlas, linear_sampler, -tangent).rgb;
+	sides += probe_volume_irradiance(v, p_weights, irradiance_atlas, linear_sampler, bitangent).rgb;
+	sides += probe_volume_irradiance(v, p_weights, irradiance_atlas, linear_sampler, -bitangent).rgb;
+
+	vec3 band_0 = (front.rgb + back + sides) / 6.0;
+	vec3 band_1 = (front.rgb - back) * 0.5;
+	vec3 band_2 = (front.rgb + back) * 0.5 - band_0;
+	// Two bands ring next to strong light.
+	return vec4(clamp(band_0 + band_1 * 1.5 + band_2 * 4.0, vec3(0.0), front.rgb * 1.5), front.a);
 }
 
 // Full weight inside the box, fading to zero over blend_distance outside it (the probe grid clamps there).

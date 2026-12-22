@@ -1565,9 +1565,6 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 
 bool RenderForwardClustered::_can_trace_from_screen(const RenderDataRD *p_render_data) const {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
-	if (!ray_tracing_scene.has_current_tlas()) {
-		return false;
-	}
 	if (p_render_data->reflection_probe.is_valid() || rb.is_null() || !rb->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
 		return false;
 	}
@@ -1579,7 +1576,7 @@ bool RenderForwardClustered::_can_trace_from_screen(const RenderDataRD *p_render
 	return rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && p_render_data->scene_data->view_count == 1;
 }
 
-void RenderForwardClustered::_begin_ray_traced_screen_pass(const RenderDataRD *p_render_data, RID p_normal_roughness, RenderBufferDataForwardClustered::ScreenPassHistory &r_history, RendererRD::RayTracingScene::ScreenPassParams &r_params) const {
+void RenderForwardClustered::_begin_screen_pass(const RenderDataRD *p_render_data, RID p_normal_roughness, RenderBufferDataForwardClustered::ScreenPassHistory &r_history, RendererRD::ScreenPassParams &r_params) const {
 	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
 	Projection jitter;
 	jitter.add_jitter_offset(scene_data->taa_jitter);
@@ -1600,10 +1597,17 @@ void RenderForwardClustered::_begin_ray_traced_screen_pass(const RenderDataRD *p
 	r_history.frame++;
 }
 
-void RenderForwardClustered::_process_ray_traced_gather(const RenderDataRD *p_render_data, RID p_normal_roughness) {
-	if (!ray_tracing_scene.has_probe_volumes() || !GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/final_gather") || !_can_trace_from_screen(p_render_data)) {
-		return;
+RenderForwardClustered::FinalGatherMode RenderForwardClustered::_get_final_gather_mode(const RenderDataRD *p_render_data) const {
+	if (!probe_volume_uniforms.has_volumes() || !_can_trace_from_screen(p_render_data)) {
+		return FINAL_GATHER_NONE;
 	}
+	if (ray_tracing_scene.is_enabled()) {
+		return ray_tracing_scene.has_current_tlas() && GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/final_gather") ? FINAL_GATHER_SCENE : FINAL_GATHER_NONE;
+	}
+	return GLOBAL_GET_CACHED(bool, "rendering/global_illumination/probe_gi/screen_space_gather") ? FINAL_GATHER_SCREEN : FINAL_GATHER_NONE;
+}
+
+void RenderForwardClustered::_process_final_gather(const RenderDataRD *p_render_data, RID p_normal_roughness, FinalGatherMode p_mode) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	if (!rb->has_texture(RB_SCOPE_GI, RB_TEX_AMBIENT)) {
 		return;
@@ -1615,21 +1619,21 @@ void RenderForwardClustered::_process_ray_traced_gather(const RenderDataRD *p_re
 	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
 	RenderBufferDataForwardClustered::GatherData &data = rb_data->gather_data;
 
-	RENDER_TIMESTAMP("Ray Traced Final Gather");
+	RENDER_TIMESTAMP("Final Gather");
 
 	const StringName light_names[2] = { SNAME("history_0"), SNAME("history_1") };
 	const StringName guide_names[2] = { SNAME("guide_0"), SNAME("guide_1") };
 	const StringName stats_names[2] = { SNAME("stats_0"), SNAME("stats_1") };
 	const uint32_t current = data.frame & 1;
 
-	RendererRD::RayTracingScene::GatherParams params;
+	RendererRD::FinalGather::Params params;
 	// The history goes stale while the pass is off, and is of no use in another world.
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	const RID scenario = gi.probe_gi.get_current_scenario();
 	params.history_valid = rb->has_texture(RB_SCOPE_RT_GATHER, light_names[0]) && frame - data.last_drawn <= 8 && data.last_scenario == scenario;
 	data.last_drawn = frame;
 	data.last_scenario = scenario;
-	_begin_ray_traced_screen_pass(p_render_data, p_normal_roughness, data, params);
+	_begin_screen_pass(p_render_data, p_normal_roughness, data, params);
 
 	const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 	const Size2i size = (params.size + Size2i(1, 1)) / 2;
@@ -1648,11 +1652,19 @@ void RenderForwardClustered::_process_ray_traced_gather(const RenderDataRD *p_re
 	params.ambient = rb->get_texture_slice(RB_SCOPE_GI, RB_TEX_AMBIENT, 0, 0);
 	params.ambient_half_size = int(rb->get_texture_format(RB_SCOPE_GI, RB_TEX_AMBIENT).width) < params.size.x;
 
-	ray_tracing_scene.trace_gather(params);
+	if (p_mode == FINAL_GATHER_SCREEN) {
+		params.last_frame = rb->get_texture_slice(RB_SCOPE_SSLF, RB_LAST_FRAME, 0, 0);
+		// A new texture is black until the end of the frame.
+		const RID last_frame = rb->get_texture(RB_SCOPE_SSLF, RB_LAST_FRAME);
+		params.last_frame_valid = params.history_valid && data.last_frame == last_frame;
+		data.last_frame = last_frame;
+	}
+
+	final_gather.process(params, probe_volume_uniforms, p_mode == FINAL_GATHER_SCENE ? &ray_tracing_scene : nullptr);
 }
 
 int RenderForwardClustered::_find_ray_traced_sun(const RenderDataRD *p_render_data, RID &r_light_instance) const {
-	if (!GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/sun_shadows") || !_can_trace_from_screen(p_render_data)) {
+	if (!ray_tracing_scene.has_current_tlas() || !GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/sun_shadows") || !_can_trace_from_screen(p_render_data)) {
 		return -1;
 	}
 
@@ -1698,7 +1710,7 @@ void RenderForwardClustered::_process_ray_traced_sun_shadows(const RenderDataRD 
 	const uint32_t current = data.frame & 1;
 
 	RendererRD::RayTracingScene::SunShadowParams params;
-	_begin_ray_traced_screen_pass(p_render_data, p_normal_roughness, data, params);
+	_begin_screen_pass(p_render_data, p_normal_roughness, data, params);
 	params.sun_direction = light_storage->light_instance_get_base_transform(light_instance).basis.get_column(Vector3::AXIS_Z).normalized();
 	params.sun_tan_radius = Math::tan(Math::deg_to_rad(light_storage->light_get_param(light, RSE::LIGHT_PARAM_SIZE) * 0.5f)); // The size is the sun's angular diameter.
 
@@ -1827,9 +1839,14 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		_render_shadow_end();
 	}
 
+	const FinalGatherMode gather_mode = render_gi ? _get_final_gather_mode(p_render_data) : FINAL_GATHER_NONE;
+	if (rb_data.is_valid() && ss_effects && (p_use_ssil || p_use_ssr || gather_mode == FINAL_GATHER_SCREEN)) {
+		ss_effects->allocate_last_frame_buffer(rb, p_use_ssil, p_use_ssr);
+	}
+
 	if (rb_data.is_valid()) {
-		if (render_gi) {
-			_process_ray_traced_gather(p_render_data, p_normal_roughness_slices[0]);
+		if (gather_mode != FINAL_GATHER_NONE) {
+			_process_final_gather(p_render_data, p_normal_roughness_slices[0], gather_mode);
 		}
 		_process_ray_traced_sun_shadows(p_render_data, p_normal_roughness_slices[0]);
 	}
@@ -1838,10 +1855,6 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		// Note, in multiview we're allocating buffers for each eye/view we're rendering.
 		// This should allow most of the processing to happen in parallel even if we're doing
 		// drawcalls per eye/view. It will all sync up at the barrier.
-
-		if (p_use_ssil || p_use_ssr) {
-			ss_effects->allocate_last_frame_buffer(rb, p_use_ssil, p_use_ssr);
-		}
 
 		if (p_use_ssao || p_use_ssil) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
@@ -2037,11 +2050,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		return; // No point in continuing, we'll just crash.
 	}
 
-	if (ray_tracing_scene.is_enabled()) {
+	{
 		// After the relight, which may have replaced the textures.
 		RendererRD::ProbeGI::ActiveVolumes probe_volumes;
 		gi.probe_gi.get_active_volumes(probe_volumes);
-		ray_tracing_scene.set_probe_volumes(probe_volumes);
+		probe_volume_uniforms.set_volumes(probe_volumes);
 	}
 
 	ERR_FAIL_NULL(current_cluster_builder);
@@ -2764,9 +2777,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	RD::get_singleton()->draw_command_end_label();
 
-	RD::get_singleton()->draw_command_begin_label("Copy Framebuffer for SSIL/SSR");
-	if (using_ssil || using_ssr) {
-		RENDER_TIMESTAMP("Copy Final Framebuffer (SSIL/SSR)");
+	RD::get_singleton()->draw_command_begin_label("Copy Framebuffer for Screen Space Effects");
+	if (using_ssil || using_ssr || (using_probe_gi && _get_final_gather_mode(p_render_data) == FINAL_GATHER_SCREEN)) {
+		RENDER_TIMESTAMP("Copy Final Framebuffer (Screen Space Effects)");
 		_copy_framebuffer_to_ss_effects(rb, using_ssil, using_ssr);
 	}
 	RD::get_singleton()->draw_command_end_label();

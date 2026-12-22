@@ -3724,6 +3724,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/reflections/specular_occlusion/enabled", true);
 
 	GLOBAL_DEF("rendering/global_illumination/gi/use_half_resolution", false);
+	GLOBAL_DEF("rendering/global_illumination/probe_gi/screen_space_gather", true);
 
 	GLOBAL_DEF_RST("rendering/ray_tracing/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/ray_tracing/debug_view", PROPERTY_HINT_ENUM, "Lit,Albedo,Normals,Instances"), 0);

@@ -1987,9 +1987,13 @@ void RendererSceneRenderRD::init() {
 
 	// Before any mesh exists: it registers for every surface's geometry.
 	ray_tracing_card_capturer.renderer = this;
-	ray_tracing_scene.init(&ray_tracing_card_capturer, get_roughness_layers(), is_using_radiance_octmap_array());
+	probe_volume_uniforms.init(is_using_radiance_octmap_array());
+	ray_tracing_scene.init(&ray_tracing_card_capturer, &probe_volume_uniforms, get_roughness_layers(), is_using_radiance_octmap_array());
 	if (ray_tracing_scene.is_enabled() && is_dynamic_gi_supported()) {
 		gi.probe_gi.init_ray_tracing(ray_tracing_scene.get_shader_defines());
+	}
+	if (is_dynamic_gi_supported()) {
+		final_gather.init(ray_tracing_scene.get_shader_defines(), ray_tracing_scene.is_enabled());
 	}
 
 	{ //decals
@@ -2115,7 +2119,9 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 		gi.free();
 	}
 
+	final_gather.free();
 	ray_tracing_scene.free();
+	probe_volume_uniforms.free();
 
 	if (is_volumetric_supported()) {
 		RendererRD::Fog::get_singleton()->free_fog_shader();

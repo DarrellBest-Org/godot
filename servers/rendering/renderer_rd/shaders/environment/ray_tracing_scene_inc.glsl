@@ -124,30 +124,10 @@ struct RTHit {
 };
 
 #ifndef RT_NO_PROBE_VOLUMES
-// The scenario's active probe GI volumes, smallest first. Slots past the count hold black textures.
-layout(set = RT_SCENE_SET, binding = 14, std140) uniform RTProbeVolumes {
-	VolumeData data[PROBE_GI_MAX_VOLUMES];
-	uint count;
-}
-rt_probe_volumes;
-
-layout(set = RT_SCENE_SET, binding = 15) uniform texture2D rt_probe_irradiance[PROBE_GI_MAX_VOLUMES];
-layout(set = RT_SCENE_SET, binding = 16) uniform texture2D rt_probe_depth[PROBE_GI_MAX_VOLUMES];
-layout(set = RT_SCENE_SET, binding = 17) uniform texture2D rt_probe_offsets[PROBE_GI_MAX_VOLUMES];
-
-// The lights of each volume, PROBE_GI_MAX_LIGHTS apart.
-layout(set = RT_SCENE_SET, binding = 18, std430) restrict readonly buffer RTProbeLights {
-	ProbeLight data[];
-}
-rt_probe_lights;
-
-// The sky as the probes see it. Not always the one of the ambient light above.
-#ifdef USE_RADIANCE_OCTMAP_ARRAY
-layout(set = RT_SCENE_SET, binding = 19) uniform texture2DArray rt_probe_sky;
-#else
-layout(set = RT_SCENE_SET, binding = 19) uniform texture2D rt_probe_sky;
+#ifndef PROBE_VOLUMES_SET
+#define PROBE_VOLUMES_SET RT_SCENE_SET
 #endif
-layout(set = RT_SCENE_SET, binding = 20) uniform sampler rt_linear_mipmap_clamp;
+#include "probe_gi_volumes_inc.glsl"
 #endif
 
 struct RTSurface {
@@ -429,28 +409,14 @@ vec3 rt_environment_ambient(vec3 p_normal) {
 }
 
 // Ambient light of a surface without a lightmap, as the scene shader ends up with it: the probe GI volumes blended
-// over the environment's ambient light (the same walk over the volumes as probe_gi.glsl's MODE_APPLY). With p_bounce, the volumes' share is what the probes
-// bounce on, before the energy setting that scales what is seen.
+// over the environment's ambient light (the same walk over the volumes as probe_gi.glsl's MODE_APPLY). With p_bounce, the
+// volumes' share is what the probes bounce on, before the energy setting that scales what is seen.
 vec3 rt_surface_ambient(RTSurface s, bool p_bounce) {
-	vec3 light = vec3(0.0);
-	float coverage = 0.0;
+	vec4 light = vec4(0.0);
 #ifndef RT_NO_PROBE_VOLUMES
-	for (uint i = 0u; i < rt_probe_volumes.count && coverage < 0.999; i++) {
-		VolumeData v = rt_probe_volumes.data[i];
-		float fade = probe_volume_fade(v, s.position);
-		if (fade <= 0.0) {
-			continue;
-		}
-		vec4 irradiance = probe_volume_sample(v, rt_probe_irradiance[i], rt_probe_depth[i], rt_probe_offsets[i], rt_linear_clamp, s.position, s.normal, s.view_dir, s.normal);
-		if (irradiance.a <= 0.0) {
-			continue;
-		}
-		float weight = fade * (1.0 - coverage);
-		light += irradiance.rgb * (p_bounce ? v.bounce : v.energy) * weight;
-		coverage += weight;
-	}
+	light = probe_volumes_light(s.position, s.normal, s.view_dir, p_bounce);
 #endif
-	return coverage < 0.999 ? light + rt_environment_ambient(s.normal) * (1.0 - coverage) : light;
+	return light.a < 0.999 ? light.rgb + rt_environment_ambient(s.normal) * (1.0 - light.a) : light.rgb;
 }
 
 // Irradiance arriving at the surface from everything but real-time lights: the instance's lightmap (as the scene

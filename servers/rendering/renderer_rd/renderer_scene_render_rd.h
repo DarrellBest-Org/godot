@@ -41,6 +41,7 @@
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/tone_mapper.h"
 #include "servers/rendering/renderer_rd/effects/vrs.h"
+#include "servers/rendering/renderer_rd/environment/final_gather.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
@@ -130,7 +131,9 @@ protected:
 
 	RendererRD::SkyRD sky;
 	RendererRD::GI gi;
+	RendererRD::ProbeVolumeUniforms probe_volume_uniforms;
 	RendererRD::RayTracingScene ray_tracing_scene;
+	RendererRD::FinalGather final_gather;
 
 	// Draws meshes into the surface cache through the material pass.
 	class RayTracingCardCapturer : public RendererRD::RayTracingSurfaceCache::Capturer {
