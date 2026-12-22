@@ -103,6 +103,7 @@ extends Node3D
 ## with no sound set of its own plays the default steps. Without it, steps on a heap in a wet basin sounded as water.
 @export var surface := "rubble"
 
+const HeapFill := preload("res://addons/aaa_rubble/heap_fill.gd")
 const VARIANTS := 3
 ## Render layer of the debris (19), so the dust bed's Decal can leave it out: printed on the pieces, the bed's grain read
 ## as wrinkled cloth over planks and stones. Cameras and lights see every layer unless told otherwise.
@@ -123,8 +124,10 @@ const FAR_CELL := 0.1
 const FAR_STEPS := 48
 ## How far under its highest pieces the heap's body lies (meters).
 const BODY_DEPTH := 0.02
-## With scanned pieces the body is fines, and pieces lie this share of their half height above it.
-const FINES_DEPTH := 0.5
+## With scanned pieces the body is fines (`heap_fill.gd`), this much of the way from their scan's own colour to the pieces'.
+const FINES_TINT := 0.8
+const FINES_SHADE := 1.15  # crushed plaster and cement are paler than the pieces they came from
+const FINES_COLOR := Color(0.576, 0.528, 0.475)  # the mean of the scan
 const FINES_STEPS := 96  # they are seen close, so a wide heap gets a finer grid than FAR_STEPS
 ## The near pieces fade out over this last share of `far_range`; the distant version is there from its start, so the heap
 ## never shows through.
@@ -503,6 +506,13 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 	var covered: Dictionary[Vector3i, int] = {}
 	if skip_covered and peak_height > 0.1:
 		covered = _drop_covered(buffers)
+	var fill: HeapFill = null
+	if peak_height >= 0.1 and not _pieces.is_empty():
+		fill = HeapFill.new(footprint, _surface_with_noise.bind(shape_noise))
+		if bank == null:
+			fill.settle(buffers, _box_of_key)
+		else:  # a bank holds its pieces up
+			fill.add(buffers, _box_of_key)
 	for key: Vector3i in covered:
 		var dropped: int = covered[key]
 		hidden += dropped
@@ -512,7 +522,7 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 		kind_counts[_kind_of(key.z % shapes)] -= dropped
 	return {
 		"count": count, "buffers": buffers, "counts": counts, "kind_counts": kind_counts, "hidden": hidden,
-		"thinned": thinned, "contacts": contacts, "loose_large": loose_large,
+		"thinned": thinned, "contacts": contacts, "loose_large": loose_large, "fill": fill,
 	}
 
 
@@ -541,7 +551,7 @@ func generate() -> Dictionary:
 	var counts: Dictionary = heap["counts"]
 	var kind_counts: PackedInt32Array = heap["kind_counts"]
 	var contacts: PackedFloat32Array = heap["contacts"]
-	var far := _body_mesh(buffers) if far_range > 0.0 and peak_height >= 0.1 else null
+	var far := _body_mesh(buffers, heap["fill"]) if far_range > 0.0 and peak_height >= 0.1 else null
 	var far_triangles := 0
 	if far != null:
 		add_child(_body_node(far))
@@ -719,11 +729,11 @@ func _drop_covered(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> Diction
 
 ## The body of the heap, under its pieces at every distance: it closes the gaps between them near by (no light or sky
 ## comes through a heap) and stands in for the small ones far off. A grid whose points take the colour of the highest piece near them and lie
-## under it, so the biggest pieces stand out of it, in flat facets. It covers the footprint, where the heap has height; the
+## under it, so the biggest pieces stand out of it, in flat facets. With scanned pieces (`fill`) it is the fines they lie in. It covers the footprint, where the heap has height; the
 ## pieces scattered past that lie on bare floor, and the biggest of them are drawn as pieces. Points with no piece lie on the floor, and cells with none are left out.
-func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
+func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array], fill: HeapFill) -> ArrayMesh:
 	var half := footprint * 0.55
-	var fines := not _pieces.is_empty()
+	var fines := fill != null
 	var most := FINES_STEPS if fines else FAR_STEPS
 	var columns := clampi(ceili(2.0 * half.x / FAR_CELL), 2, most)
 	var rows := clampi(ceili(2.0 * half.y / FAR_CELL), 2, most)
@@ -734,7 +744,14 @@ func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
 		for column in columns + 1:
 			points.append(Vector3(column * step.x - half.x, 0.0, row * step.y - half.y))
 			colors.append(soil_tint())
+	if fines:
+		fill.fines(points, colors)
+		for i in colors.size():
+			colors[i] = _fines_tint(colors[i])
+		_lift_crumbs(buffers, points, columns, step, half)
 	for key in buffers:
+		if fines:
+			break
 		var buffer := buffers[key]
 		var box := _box_of(key.z % _shape_count())
 		for at in range(0, buffer.size(), 20):
@@ -744,15 +761,11 @@ func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
 				continue
 			var index := row * (columns + 1) + column
 			var under := _reach(buffer, at, box).y
-			var height := buffer[at + 7] - (FINES_DEPTH * under if fines else under + BODY_DEPTH)
+			var height := buffer[at + 7] - under - BODY_DEPTH
 			if height > points[index].y:
 				points[index].y = height
 				var piece := Color(buffer[at + 12], buffer[at + 13], buffer[at + 14])
-				colors[index] = (Color.WHITE.lerp(piece, 0.15) if fines else piece.lerp(soil_tint(), 0.7)) \
-						.darkened(0.65 * buffer[at + 17])  # gaps between pieces are dark
-	if fines:
-		points = _settled(points, columns + 1)
-		_lift_crumbs(buffers, points, columns, step, half)
+				colors[index] = piece.lerp(soil_tint(), 0.7).darkened(0.65 * buffer[at + 17])  # gaps between pieces are dark
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	tool.set_smooth_group(0 if fines else -1)
@@ -774,21 +787,12 @@ func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
 	return tool.commit()
 
 
-## Loose fines lie smooth: every point of the grid (`columns` wide) at the mean height of itself and its neighbours.
-@warning_ignore("integer_division")
-static func _settled(points: PackedVector3Array, columns: int) -> PackedVector3Array:
-	var out := points.duplicate()
-	var rows := points.size() / columns
-	for row in rows:
-		for column in columns:
-			var sum := 0.0
-			var count := 0
-			for y in range(maxi(row - 1, 0), mini(row + 2, rows)):
-				for x in range(maxi(column - 1, 0), mini(column + 2, columns)):
-					sum += points[y * columns + x].y
-					count += 1
-			out[row * columns + column].y = sum / count
-	return out
+## What the fines' scan is multiplied by, halved to fit a vertex colour, among pieces of this colour.
+static func _fines_tint(piece: Color) -> Color:
+	var scan := FINES_COLOR.srgb_to_linear()
+	var own := piece.srgb_to_linear()
+	var gain := Color.WHITE.lerp(Color(own.r / scan.r, own.g / scan.g, own.b / scan.b), FINES_TINT)
+	return (gain * FINES_SHADE * 0.5).clamp().linear_to_srgb()
 
 
 ## Small pieces the fines would bury lie on them instead: the crumbs and chips that litter the surface of real debris.
@@ -867,6 +871,7 @@ func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
 	skin.roughness = 0.95
 	skin.metallic_specular = 0.05  # it lies in the pieces' shade: any sheen shows as flat grey paper between them
 	if not _pieces.is_empty():
+		skin.albedo_color *= Color(2.0, 2.0, 2.0).linear_to_srgb()
 		skin.uv1_triplanar = true
 		skin.uv1_world_triplanar = true
 		skin.uv1_triplanar_sharpness = 8.0
@@ -1247,6 +1252,10 @@ func _kind_of(shape: int) -> int:
 ## What a shape's mesh fills before it is scaled: the kit's are unit boxes, scanned pieces are in meters.
 func _box_of(shape: int) -> Vector3:
 	return Vector3.ONE if shape < KINDS * VARIANTS else _pieces[shape - KINDS * VARIANTS]["box"]
+
+
+func _box_of_key(key: Vector3i) -> Vector3:
+	return _box_of(key.z % _shape_count())
 
 
 ## The shape number of a scanned piece of this kind about `size` long, or -1 where no set has the kind. Sizes no piece
