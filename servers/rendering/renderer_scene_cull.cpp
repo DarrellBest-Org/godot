@@ -3315,7 +3315,8 @@ void RendererSceneCull::_update_ray_tracing_scenario(Scenario *p_scenario, const
 	ray_tracing_instances.clear();
 	for (uint32_t i = 0; i < p_scenario->instance_data.size(); i++) {
 		const InstanceData &idata = p_scenario->instance_data[i];
-		if ((idata.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH) {
+		const uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+		if (base_type != RSE::INSTANCE_MESH && base_type != RSE::INSTANCE_MULTIMESH) {
 			continue;
 		}
 		if (idata.flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN) {

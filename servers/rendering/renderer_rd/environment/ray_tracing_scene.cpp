@@ -326,6 +326,26 @@ void RayTracingScene::ray_tracing_geometry_free(uint32_t p_geometry) {
 	geometry_version++;
 }
 
+void RayTracingScene::ray_tracing_geometry_update_positions(uint32_t p_geometry, uint32_t p_offset, Span<uint8_t> p_data) {
+	ERR_FAIL_UNSIGNED_INDEX(p_geometry, geometries.size());
+	Geometry &g = geometries[p_geometry];
+	ERR_FAIL_COND(!g.used);
+
+	// Normals and tangents follow the positions in the same buffer. The traced normals keep their first values: they
+	// are interleaved with UVs this update does not carry.
+	const uint32_t positions_size = g.vertex_count * sizeof(float) * 3;
+	if (p_offset >= positions_size) {
+		return;
+	}
+	const uint32_t size = MIN(uint32_t(p_data.size()), positions_size - p_offset);
+	RD::get_singleton()->buffer_update(position_heap, g.vertex_offset * sizeof(float) * 3 + p_offset, size, p_data.ptr());
+	if (g.built) {
+		g.built = false;
+		pending_blas.push_back(p_geometry);
+	}
+	geometry_version++;
+}
+
 void RayTracingScene::_build_pending_blas() {
 	if (pending_blas.is_empty()) {
 		return;
@@ -339,19 +359,23 @@ void RayTracingScene::_build_pending_blas() {
 			continue;
 		}
 
-		RD::AccelerationStructureGeometry geometry;
-		geometry.flags = RD::ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT;
-		geometry.vertex_buffer = position_heap;
-		geometry.vertex_offset = g.vertex_offset * sizeof(float) * 3;
-		geometry.vertex_stride = sizeof(float) * 3;
-		geometry.vertex_count = g.vertex_count;
-		geometry.vertex_format = RD::DATA_FORMAT_R32G32B32_SFLOAT;
-		geometry.index_buffer = index_heap;
-		geometry.index_offset = g.index_offset * sizeof(uint32_t);
-		geometry.index_count = g.index_count;
+		// A geometry whose positions changed keeps its BLAS and is built again in place.
+		if (g.blas.is_null()) {
+			RD::AccelerationStructureGeometry geometry;
+			// Opaque unless the instance says otherwise (materials with an alpha mask).
+			geometry.flags = RD::ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT;
+			geometry.vertex_buffer = position_heap;
+			geometry.vertex_offset = g.vertex_offset * sizeof(float) * 3;
+			geometry.vertex_stride = sizeof(float) * 3;
+			geometry.vertex_count = g.vertex_count;
+			geometry.vertex_format = RD::DATA_FORMAT_R32G32B32_SFLOAT;
+			geometry.index_buffer = index_heap;
+			geometry.index_offset = g.index_offset * sizeof(uint32_t);
+			geometry.index_count = g.index_count;
 
-		g.blas = rd->blas_create(Span<RD::AccelerationStructureGeometry>(&geometry, 1), RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
-		ERR_CONTINUE(g.blas.is_null());
+			g.blas = rd->blas_create(Span<RD::AccelerationStructureGeometry>(&geometry, 1), RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
+			ERR_CONTINUE(g.blas.is_null());
+		}
 		const Error err = rd->blas_build(g.blas);
 		ERR_CONTINUE(err != OK);
 		g.built = true;
@@ -392,6 +416,12 @@ void RayTracingScene::_material_record(RID p_material, InstanceRecord &r_record)
 	record.albedo[1] = _pack_half2(albedo.b, albedo.a);
 	record.emission[0] = _pack_half2(emission.r, emission.g);
 	record.emission[1] = _pack_half2(emission.b, 0.0f);
+	if (p_material.is_valid() && MaterialStorage::get_singleton()->material_has_alpha_coverage(p_material)) {
+		const uint32_t layer = surface_cache.get_alpha_mask(p_material);
+		if (layer != RayTracingSurfaceCache::INVALID) {
+			record.flags = INSTANCE_FLAG_ALPHA_MASK | (layer << INSTANCE_FLAGS_MASK_LAYER_SHIFT);
+		}
+	}
 	material_cache.insert(p_material, record);
 	r_record = record;
 }
@@ -409,6 +439,109 @@ void RayTracingScene::_free_scenario(ScenarioData &p_data) {
 	p_data.tlas_capacity = 0;
 	p_data.instance_capacity = 0;
 	p_data.instance_count = 0;
+}
+
+Transform3D RayTracingScene::multimesh_item_transform(const float *p_item) {
+	Transform3D transform;
+	for (int row = 0; row < 3; row++) {
+		transform.basis.rows[row] = Vector3(p_item[row * 4 + 0], p_item[row * 4 + 1], p_item[row * 4 + 2]);
+		transform.origin[row] = p_item[row * 4 + 3];
+	}
+	return transform;
+}
+
+bool RayTracingScene::is_transform_traceable(const Transform3D &p_transform) {
+	return p_transform.is_finite() && p_transform.basis.determinant() != 0;
+}
+
+void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRender::RayTracingInstance &p_instance, bool p_multimesh) {
+	const RenderGeometryInstanceBase *geometry = static_cast<const RenderGeometryInstanceBase *>(p_instance.geometry);
+	const uint8_t mask = (p_instance.visible ? layers_to_mask(geometry->layer_mask) : 0) | (p_instance.casts_shadows ? MASK_SHADOW_CASTER : 0);
+	if (mask == 0) {
+		return;
+	}
+
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	RID mesh = geometry->data->base;
+	uint32_t item_count = 1;
+	const float *items = nullptr;
+	uint32_t item_stride = 0;
+	if (p_multimesh) {
+		items = mesh_storage->multimesh_get_ray_tracing_items(mesh, item_stride);
+		item_count = mesh_storage->multimesh_get_instances_to_draw(mesh);
+		mesh = mesh_storage->multimesh_get_mesh(mesh);
+		if (!items || item_count == 0 || mesh.is_null()) {
+			return;
+		}
+	}
+	uint32_t surface_count = 0;
+	const RID *surface_materials = mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
+	if (!surface_materials) {
+		return;
+	}
+
+	// One card set per mesh and material set, shared by every instance drawn the same way.
+	const uint32_t card_set = surface_cache.get_card_set(mesh, mesh_storage->mesh_get_aabb(mesh), geometry->data->material_override, geometry->data->surface_materials);
+
+	uint32_t lightmap = NO_LIGHTMAP;
+	uint32_t lightmap_uv_scale[2] = {};
+	if (p_instance.lightmap_instance.is_valid()) {
+		const uint32_t slot = _lightmap_slot(p_data, p_instance.lightmap_instance);
+		if (slot != NO_LIGHTMAP) {
+			lightmap = slot | (uint32_t(MAX(p_instance.lightmap_slice, 0)) << 16);
+			const Rect2 &uv_scale = p_instance.lightmap_uv_scale;
+			lightmap_uv_scale[0] = _pack_half2(uv_scale.position.x, uv_scale.position.y);
+			lightmap_uv_scale[1] = _pack_half2(uv_scale.size.x, uv_scale.size.y);
+		}
+	}
+
+	for (uint32_t i = 0; i < surface_count; i++) {
+		const uint32_t id = mesh_storage->mesh_surface_get_ray_tracing_geometry(mesh_storage->mesh_get_surface(mesh, i));
+		if (id >= geometries.size() || !geometries[id].built) {
+			continue;
+		}
+		const Geometry &g = geometries[id];
+
+		RID material = geometry->data->material_override;
+		if (material.is_null() && i < uint32_t(geometry->data->surface_materials.size())) {
+			material = geometry->data->surface_materials[i];
+		}
+		if (material.is_null()) {
+			material = surface_materials[i];
+		}
+
+		InstanceRecord record;
+		_material_record(material, record);
+		record.vertex_offset = g.vertex_offset;
+		record.index_offset = g.index_offset;
+		record.layer_mask = geometry->layer_mask;
+		record.card_set = card_set;
+		record.lightmap = lightmap;
+		record.lightmap_uv_scale[0] = lightmap_uv_scale[0];
+		record.lightmap_uv_scale[1] = lightmap_uv_scale[1];
+
+		RD::AccelerationStructureInstance as_instance;
+		as_instance.id = instance_records.size();
+		as_instance.mask = mask;
+		as_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
+		if (record.flags & INSTANCE_FLAG_ALPHA_MASK) {
+			as_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
+		}
+		as_instance.blas = g.blas;
+		instance_records.push_back(record);
+
+		for (uint32_t item = 0; item < item_count; item++) {
+			as_instance.transform = items ? geometry->transform * multimesh_item_transform(items + item * item_stride) : geometry->transform;
+			if (!is_transform_traceable(as_instance.transform)) {
+				continue;
+			}
+			if (tlas_instances.size() >= MAX_TLAS_INSTANCES) {
+				WARN_PRINT_ONCE(vformat("Ray tracing: the scene has more than %d mesh and multimesh instances. The rest are not traced.", MAX_TLAS_INSTANCES));
+				return;
+			}
+			tlas_instances.push_back(as_instance);
+		}
+	}
 }
 
 void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances) {
@@ -430,76 +563,17 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 
 	_build_pending_blas();
 
-	MeshStorage *mesh_storage = MeshStorage::get_singleton();
 	material_cache.clear();
 	tlas_instances.clear();
 	instance_records.clear();
 	sd->lightmap_count = 0;
 
-	for (const RendererSceneRender::RayTracingInstance &instance : p_instances) {
-		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(instance.geometry);
-		const uint8_t mask = (instance.visible ? layers_to_mask(geometry->layer_mask) : 0) | (instance.casts_shadows ? MASK_SHADOW_CASTER : 0);
-		if (mask == 0) {
-			continue;
-		}
-		if (geometry->data->base_type != RSE::INSTANCE_MESH) {
-			continue; // MultiMesh, particles and skinned deformation come in a later step.
-		}
-		const RID mesh = geometry->data->base;
-		uint32_t surface_count = 0;
-		const RID *surface_materials = mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
-		if (!surface_materials) {
-			continue;
-		}
-
-		// One card set per mesh and material set, shared by every instance drawn the same way.
-		const uint32_t card_set = surface_cache.get_card_set(mesh, mesh_storage->mesh_get_aabb(mesh), geometry->data->material_override, geometry->data->surface_materials);
-
-		uint32_t lightmap = NO_LIGHTMAP;
-		uint32_t lightmap_uv_scale[2] = {};
-		if (instance.lightmap_instance.is_valid()) {
-			const uint32_t slot = _lightmap_slot(*sd, instance.lightmap_instance);
-			if (slot != NO_LIGHTMAP) {
-				lightmap = slot | (uint32_t(MAX(instance.lightmap_slice, 0)) << 16);
-				const Rect2 &uv_scale = instance.lightmap_uv_scale;
-				lightmap_uv_scale[0] = _pack_half2(uv_scale.position.x, uv_scale.position.y);
-				lightmap_uv_scale[1] = _pack_half2(uv_scale.size.x, uv_scale.size.y);
+	// Multimeshes last: if the scene is over the limit, scattered items go before single meshes do.
+	for (const RSE::InstanceType type : { RSE::INSTANCE_MESH, RSE::INSTANCE_MULTIMESH }) {
+		for (const RendererSceneRender::RayTracingInstance &instance : p_instances) {
+			if (static_cast<RenderGeometryInstanceBase *>(instance.geometry)->data->base_type == type) {
+				_add_instance(*sd, instance, type == RSE::INSTANCE_MULTIMESH);
 			}
-		}
-
-		for (uint32_t i = 0; i < surface_count; i++) {
-			const uint32_t id = mesh_storage->mesh_surface_get_ray_tracing_geometry(mesh_storage->mesh_get_surface(mesh, i));
-			if (id >= geometries.size() || !geometries[id].built) {
-				continue;
-			}
-			const Geometry &g = geometries[id];
-
-			RID material = geometry->data->material_override;
-			if (material.is_null() && i < uint32_t(geometry->data->surface_materials.size())) {
-				material = geometry->data->surface_materials[i];
-			}
-			if (material.is_null()) {
-				material = surface_materials[i];
-			}
-
-			InstanceRecord record;
-			_material_record(material, record);
-			record.vertex_offset = g.vertex_offset;
-			record.index_offset = g.index_offset;
-			record.layer_mask = geometry->layer_mask;
-			record.card_set = card_set;
-			record.lightmap = lightmap;
-			record.lightmap_uv_scale[0] = lightmap_uv_scale[0];
-			record.lightmap_uv_scale[1] = lightmap_uv_scale[1];
-			instance_records.push_back(record);
-
-			RD::AccelerationStructureInstance as_instance;
-			as_instance.transform = geometry->transform;
-			as_instance.id = id & 0xFFFFFF;
-			as_instance.mask = mask;
-			as_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
-			as_instance.blas = g.blas;
-			tlas_instances.push_back(as_instance);
 		}
 	}
 
@@ -520,17 +594,17 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 		sd->tlas_capacity = MAX(Math::next_power_of_2(count), MIN_INSTANCES);
 		sd->tlas = rd->tlas_create(sd->tlas_capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
 	}
-	if (sd->instance_capacity < count) {
+	if (sd->instance_capacity < instance_records.size()) {
 		if (sd->instance_buffer.is_valid()) {
 			rd->free_rid(sd->instance_buffer);
 		}
-		sd->instance_capacity = MAX(Math::next_power_of_2(count), MIN_INSTANCES);
+		sd->instance_capacity = MAX(Math::next_power_of_2(instance_records.size()), MIN_INSTANCES);
 		sd->instance_buffer = rd->storage_buffer_create(sd->instance_capacity * sizeof(InstanceRecord));
 	}
 	ERR_FAIL_COND(sd->tlas.is_null() || sd->instance_buffer.is_null());
 
 	rd->draw_command_begin_label("Ray Tracing TLAS Build");
-	rd->buffer_update(sd->instance_buffer, 0, count * sizeof(InstanceRecord), instance_records.ptr());
+	rd->buffer_update(sd->instance_buffer, 0, instance_records.size() * sizeof(InstanceRecord), instance_records.ptr());
 	const Error err = rd->tlas_build(sd->tlas, Span<RD::AccelerationStructureInstance>(tlas_instances.ptr(), count));
 	rd->draw_command_end_label();
 	if (err != OK) {
@@ -653,6 +727,8 @@ Vector<RD::Uniform> RayTracingScene::get_scene_uniforms() const {
 	uniforms.push_back(lightmap_textures);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, linear));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 11, frame_ubo));
+	const RID linear_repeat = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 12, Vector<RID>{ linear_repeat, surface_cache.get_mask_array() }));
 	return uniforms;
 }
 

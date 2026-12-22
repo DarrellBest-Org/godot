@@ -3250,6 +3250,7 @@
 		</member>
 		<member name="rendering/ray_tracing/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], every triangle mesh surface gets a bottom-level acceleration structure when it is created and each scenario gets a top-level acceleration structure every frame, for hardware ray traced passes (see [constant Viewport.DEBUG_DRAW_RAY_TRACING]). Needs a GPU and driver with ray query support (Vulkan [code]VK_KHR_ray_query[/code]); otherwise this setting does nothing. Costs extra GPU memory for a copy of every mesh's positions, normals, UVs and indices.
+			[MultiMesh] items are traced at the transforms last set from the CPU; indirect multimeshes and buffers written by compute shaders are not followed. At most 131,072 instances are traced per scenario. Materials with transparency are traced through a small capture of their alpha over UV 0 to 1, so alpha that depends on vertex colors, world position or time is approximated.
 			[b]Note:[/b] Only supported when using the Forward+ rendering method. This property is only read when the project starts.
 		</member>
 		<member name="rendering/ray_tracing/reflections" type="bool" setter="" getter="" default="true">

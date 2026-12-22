@@ -1310,6 +1310,7 @@ Dictionary RendererSceneRenderRD::ray_tracing_get_stats() const {
 	d["cards_pending"] = stats.cards.pending;
 	d["card_atlas_full"] = stats.cards.atlas_full;
 	d["card_atlas_used"] = stats.cards.atlas_used;
+	d["alpha_masks"] = stats.cards.alpha_masks;
 	return d;
 }
 

@@ -79,29 +79,19 @@ void main() {
 		dir = normalize(mat3(params.cam_to_world) * vec3(0.0, 0.0, -1.0));
 	}
 
-	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsOpaqueEXT, params.cull_mask, origin, 0.0, dir, 1e6);
-	while (rayQueryProceedEXT(rq)) {
-	}
-
 	vec3 color;
-	if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
-		uint instance = uint(rayQueryGetIntersectionInstanceIdEXT(rq, true));
-		RTSurface s = rt_surface_from_hit(
-				instance,
-				uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true)),
-				rayQueryGetIntersectionBarycentricsEXT(rq, true),
-				rayQueryGetIntersectionObjectToWorldEXT(rq, true),
-				origin, dir, rayQueryGetIntersectionTEXT(rq, true));
+	RTHit hit;
+	if (rt_trace(origin, dir, 1e6, params.cull_mask, hit)) {
+		RTSurface s = rt_surface_from_hit(hit, origin, dir);
 
 		if (params.mode == MODE_ALBEDO) {
 			color = s.albedo;
 		} else if (params.mode == MODE_NORMAL) {
 			color = s.normal * 0.5 + 0.5;
 		} else if (params.mode == MODE_INSTANCE) {
-			color = hash_color(instance);
+			color = hash_color(hit.tlas_instance);
 		} else {
-			color = rt_shade_surface(s, instance);
+			color = rt_shade_surface(s, hit.instance);
 		}
 	} else {
 		color = params.mode == MODE_LIT ? sky(dir) : vec3(0.0);

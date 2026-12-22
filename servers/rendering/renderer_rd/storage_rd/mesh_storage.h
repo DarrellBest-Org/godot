@@ -73,6 +73,8 @@ public:
 		static constexpr uint32_t INVALID_GEOMETRY = UINT32_MAX;
 		virtual uint32_t ray_tracing_geometry_add(const RenderingServerTypes::SurfaceData &p_surface) = 0;
 		virtual void ray_tracing_geometry_free(uint32_t p_geometry) = 0;
+		// Part of the surface's position array (tightly packed float3) changed; p_offset is in bytes.
+		virtual void ray_tracing_geometry_update_positions(uint32_t p_geometry, uint32_t p_offset, Span<uint8_t> p_data) = 0;
 		virtual ~RayTracingGeometryListener() {}
 	};
 
@@ -272,6 +274,9 @@ private:
 		uint32_t custom_data_offset_cache = 0;
 
 		Vector<float> data_cache; //used if individual setting is used
+		// The last buffer set as a whole, while there is no data_cache: ray tracing reads the item transforms on the
+		// CPU, and this reference saves it a GPU readback. Only kept when ray tracing is on.
+		Vector<float> ray_tracing_buffer;
 		bool *data_cache_dirty_regions = nullptr;
 		uint32_t data_cache_dirty_region_count = 0;
 		bool *previous_data_cache_dirty_regions = nullptr;
@@ -817,6 +822,10 @@ public:
 
 		return multimesh->uniform_set_2d;
 	}
+
+	// Items as last set from the CPU (12 floats of transform first, r_stride floats apart), for ray tracing.
+	// nullptr if they only exist on the GPU, are 2D, or are counted by the GPU (indirect).
+	const float *multimesh_get_ray_tracing_items(RID p_multimesh, uint32_t &r_stride) const;
 
 	Dependency *multimesh_get_dependency(RID p_multimesh) const;
 

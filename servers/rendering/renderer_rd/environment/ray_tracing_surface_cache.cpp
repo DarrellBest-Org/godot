@@ -34,6 +34,9 @@
 #include "core/math/transform_3d.h"
 #include "core/templates/hashfuncs.h"
 #include "servers/rendering/renderer_geometry_instance.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/rendering_server.h"
 
 using namespace RendererRD;
 
@@ -147,6 +150,9 @@ void RayTracingSurfaceCache::init(Capturer *p_capturer) {
 	card_buffer_capacity = 256;
 	card_buffer = rd->storage_buffer_create(card_buffer_capacity * sizeof(CardSetGPU));
 
+	_create_mask_quad();
+	_grow_mask_array(MIN_MASKS);
+
 	initialized = true;
 	clear();
 }
@@ -166,16 +172,22 @@ void RayTracingSurfaceCache::free() {
 			t = RID();
 		}
 	}
-	for (RID *t : { &albedo_atlas, &emission_atlas, &depth_atlas, &card_buffer }) {
+	for (RID *t : { &albedo_atlas, &emission_atlas, &depth_atlas, &card_buffer, &mask_array }) {
 		if (t->is_valid()) {
 			rd->free_rid(*t);
 			*t = RID();
 		}
 	}
+	MeshStorage::get_singleton()->mesh_free(mask_quad);
+	mask_quad = RID();
+	mask_capacity = 0;
 	lookup.clear();
 	card_sets.clear();
 	card_sets_gpu.clear();
 	pending.clear();
+	mask_lookup.clear();
+	masks.clear();
+	pending_masks.clear();
 	initialized = false;
 }
 
@@ -184,6 +196,9 @@ void RayTracingSurfaceCache::clear() {
 	card_sets.clear();
 	card_sets_gpu.clear();
 	pending.clear();
+	mask_lookup.clear();
+	masks.clear();
+	pending_masks.clear();
 	atlas_full_count = 0;
 	packer.reset(ATLAS_SIZE);
 	gpu_dirty = true;
@@ -315,9 +330,117 @@ void RayTracingSurfaceCache::_capture(uint32_t p_set) {
 	gpu_dirty = true;
 }
 
+/* ALPHA MASKS */
+
+void RayTracingSurfaceCache::_create_mask_quad() {
+	// V goes up with Y, because the material pass does not flip Y: image rows are V. Both windings, so whatever the
+	// material culls, one side stays.
+	Array arrays;
+	arrays.resize(RSE::ARRAY_MAX);
+	arrays[RSE::ARRAY_VERTEX] = PackedVector3Array{ Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, 0) };
+	arrays[RSE::ARRAY_NORMAL] = PackedVector3Array{ Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1) };
+	arrays[RSE::ARRAY_TANGENT] = PackedFloat32Array{ 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1 };
+	const PackedVector2Array uvs{ Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0) };
+	arrays[RSE::ARRAY_TEX_UV] = uvs;
+	arrays[RSE::ARRAY_TEX_UV2] = uvs;
+	arrays[RSE::ARRAY_INDEX] = PackedInt32Array{ 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 };
+
+	RenderingServerTypes::SurfaceData surface;
+	const Error err = RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, arrays);
+	ERR_FAIL_COND(err != OK);
+
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	mask_quad = mesh_storage->mesh_allocate();
+	mesh_storage->mesh_initialize(mask_quad);
+	mesh_storage->mesh_add_surface(mask_quad, surface);
+}
+
+void RayTracingSurfaceCache::_grow_mask_array(uint32_t p_capacity) {
+	RenderingDevice *rd = RD::get_singleton();
+	RD::TextureFormat tf;
+	tf.width = MASK_SIZE;
+	tf.height = MASK_SIZE;
+	tf.array_layers = p_capacity;
+	tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+	tf.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+	tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+	RID array = rd->texture_create(tf, RD::TextureView());
+	ERR_FAIL_COND(array.is_null());
+	rd->set_resource_name(array, "Ray Tracing Alpha Masks");
+	if (mask_array.is_valid()) {
+		for (uint32_t i = 0; i < mask_capacity; i++) {
+			rd->texture_copy(mask_array, array, Vector3(), Vector3(), Vector3(MASK_SIZE, MASK_SIZE, 1), 0, 0, i, i);
+		}
+		rd->free_rid(mask_array);
+	}
+	mask_array = array;
+	mask_capacity = p_capacity;
+}
+
+uint32_t RayTracingSurfaceCache::get_alpha_mask(RID p_material) {
+	ERR_FAIL_COND_V(!initialized, INVALID);
+	HashMap<RID, uint32_t>::Iterator E = mask_lookup.find(p_material);
+	if (E) {
+		return masks[E->value].captured ? E->value : INVALID;
+	}
+
+	uint32_t layer = masks.size();
+	if (layer < MAX_MASKS) {
+		masks.push_back(Mask());
+	} else {
+		// Full: take over the layer of a material that no longer exists.
+		for (layer = 0; layer < MAX_MASKS; layer++) {
+			if (masks[layer].captured && !MaterialStorage::get_singleton()->owns_material(masks[layer].material)) {
+				break;
+			}
+		}
+		if (layer == MAX_MASKS) {
+			WARN_PRINT_ONCE(vformat("Ray tracing: more than %d materials with transparency in use. The rest are traced as if they were opaque.", MAX_MASKS));
+			return INVALID;
+		}
+		mask_lookup.erase(masks[layer].material);
+	}
+
+	masks[layer].material = p_material;
+	masks[layer].captured = false;
+	mask_lookup.insert(p_material, layer);
+	pending_masks.push_back(layer);
+	return INVALID;
+}
+
+void RayTracingSurfaceCache::_capture_mask(uint32_t p_layer) {
+	Mask &mask = masks[p_layer];
+	mask.captured = true; // Also if it fails below, so the layer of a freed material can be reused.
+	if (!MaterialStorage::get_singleton()->owns_material(mask.material)) {
+		return; // Freed since it was queued.
+	}
+	RenderGeometryInstance *instance = capturer->card_instance_create(mask_quad, mask.material, Vector<RID>());
+	ERR_FAIL_NULL(instance);
+
+	Projection projection;
+	projection.set_orthogonal(-0.5, 0.5, -0.5, 0.5, 0.5, 1.5);
+	const Transform3D cam(Basis(), Vector3(0.5, 0.5, 1.0));
+	capturer->card_render(instance, cam, projection, scratch_framebuffer, Rect2i(0, 0, MASK_SIZE, MASK_SIZE));
+	RD::get_singleton()->texture_copy(scratch_textures[0], mask_array, Vector3(), Vector3(), Vector3(MASK_SIZE, MASK_SIZE, 1), 0, 0, 0, p_layer);
+	capturer->card_instance_free(instance);
+}
+
 void RayTracingSurfaceCache::update() {
 	if (!initialized) {
 		return;
+	}
+
+	if (!pending_masks.is_empty()) {
+		if (mask_capacity < masks.size()) {
+			_grow_mask_array(MIN(Math::next_power_of_2(masks.size()), MAX_MASKS));
+		}
+		RD::get_singleton()->draw_command_begin_label("Ray Tracing Alpha Mask Capture");
+		// All at once: there are few, and until its mask is there a material is traced as solid.
+		for (uint32_t layer : pending_masks) {
+			_capture_mask(layer);
+		}
+		pending_masks.clear();
+		RD::get_singleton()->draw_command_end_label();
 	}
 
 	if (!pending.is_empty()) {
@@ -351,6 +474,7 @@ RayTracingSurfaceCache::Stats RayTracingSurfaceCache::get_stats() const {
 	Stats stats;
 	stats.card_sets = card_sets.size();
 	stats.pending = pending.size();
+	stats.alpha_masks = masks.size();
 	stats.atlas_full = atlas_full_count;
 	stats.atlas_used = float(packer.get_used_height()) / float(ATLAS_SIZE);
 	return stats;

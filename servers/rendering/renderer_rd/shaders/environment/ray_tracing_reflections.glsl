@@ -87,22 +87,13 @@ void main() {
 	float bias = 0.01 + 0.002 * length(view_pos);
 	vec3 origin = world_pos + world_normal * bias;
 
-	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsOpaqueEXT, params.cull_mask, origin, 0.0, world_ray, params.max_distance);
-	while (rayQueryProceedEXT(rq)) {
-	}
-	if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionTriangleEXT) {
+	RTHit hit;
+	if (!rt_trace(origin, world_ray, params.max_distance, params.cull_mask, hit)) {
 		return; // A miss: the sky and reflection probes already hold the right answer.
 	}
 
-	uint instance = uint(rayQueryGetIntersectionInstanceIdEXT(rq, true));
-	RTSurface s = rt_surface_from_hit(
-			instance,
-			uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true)),
-			rayQueryGetIntersectionBarycentricsEXT(rq, true),
-			rayQueryGetIntersectionObjectToWorldEXT(rq, true),
-			origin, world_ray, rayQueryGetIntersectionTEXT(rq, true));
-	vec3 color = rt_shade_surface(s, instance);
+	RTSurface s = rt_surface_from_hit(hit, origin, world_ray);
+	vec3 color = rt_shade_surface(s, hit.instance);
 
 	// The SSR buffer holds colours tone mapped by luminance (resolved by the scene shader), premultiplied by coverage.
 	const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);

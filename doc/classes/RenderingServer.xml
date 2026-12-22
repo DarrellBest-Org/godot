@@ -3435,7 +3435,7 @@
 		<method name="ray_tracing_get_stats" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns the state of the hardware ray tracing scene: [code]enabled[/code] and [code]supported[/code] (bools), [code]geometries[/code] (mesh surfaces with a bottom-level acceleration structure), [code]triangles[/code], [code]pending_blas[/code] (surfaces waiting for their first build), [code]instances[/code] (top-level instances of the last scenario rendered) and [code]heap_bytes[/code] (GPU memory of the geometry copies). See [member ProjectSettings.rendering/ray_tracing/enabled].
+				Returns the state of the hardware ray tracing scene: [code]enabled[/code] and [code]supported[/code] (bools), [code]geometries[/code] (mesh surfaces with a bottom-level acceleration structure), [code]triangles[/code], [code]pending_blas[/code] (surfaces waiting for their first build), [code]instances[/code] (top-level instances of the last scenario rendered, one per surface of each mesh instance and visible [MultiMesh] item), [code]alpha_masks[/code] (materials with transparency whose holes rays can pass through) and [code]heap_bytes[/code] (GPU memory of the geometry copies). See [member ProjectSettings.rendering/ray_tracing/enabled].
 				[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods; returns an empty [Dictionary] otherwise.
 			</description>
 		</method>

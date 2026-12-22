@@ -706,6 +706,13 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	const uint8_t *r = p_data.ptr();
 
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+
+	// Uncompressed surfaces store their positions first, laid out as ray tracing stores them. Compressed ones would have
+	// to be decoded, and stay as they were added.
+	const Mesh::Surface *s = mesh->surfaces[p_surface];
+	if (ray_tracing_listener && s->ray_tracing_geometry != RayTracingGeometryListener::INVALID_GEOMETRY && !(s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
+		ray_tracing_listener->ray_tracing_geometry_update_positions(s->ray_tracing_geometry, p_offset, p_data);
+	}
 }
 
 void MeshStorage::mesh_surface_set_index_draw_count(RID p_mesh, int p_surface, int p_count) {
@@ -1762,6 +1769,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 
 	//print_line("allocate, elements: " + itos(p_instances) + " 2D: " + itos(p_transform_format == RSE::MULTIMESH_TRANSFORM_2D) + " colors " + itos(multimesh->uses_colors) + " data " + itos(multimesh->uses_custom_data) + " stride " + itos(multimesh->stride_cache) + " total size " + itos(multimesh->stride_cache * multimesh->instances));
 	multimesh->data_cache = Vector<float>();
+	multimesh->ray_tracing_buffer = Vector<float>();
 	multimesh->aabb = AABB();
 	multimesh->aabb_dirty = false;
 	multimesh->visible_instances = MIN(multimesh->visible_instances, multimesh->instances);
@@ -1931,6 +1939,7 @@ void MeshStorage::_multimesh_make_local(MultiMesh *multimesh) const {
 			memset(w, 0, buffer_size * sizeof(float));
 		}
 	}
+	multimesh->ray_tracing_buffer = Vector<float>(); // The cache replaces it.
 	uint32_t data_cache_dirty_region_count = Math::division_round_up(multimesh->instances, MULTIMESH_DIRTY_REGION_SIZE);
 	multimesh->data_cache_dirty_regions = memnew_arr(bool, data_cache_dirty_region_count);
 	memset(multimesh->data_cache_dirty_regions, 0, data_cache_dirty_region_count * sizeof(bool));
@@ -2183,6 +2192,19 @@ RID MeshStorage::_multimesh_get_mesh(RID p_multimesh) const {
 	return multimesh->mesh;
 }
 
+const float *MeshStorage::multimesh_get_ray_tracing_items(RID p_multimesh, uint32_t &r_stride) const {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, nullptr);
+	if (multimesh->xform_format != RSE::MULTIMESH_TRANSFORM_3D || multimesh->indirect) {
+		return nullptr;
+	}
+	r_stride = multimesh->stride_cache;
+	if (!multimesh->data_cache.is_empty()) {
+		return multimesh->data_cache.ptr() + multimesh->motion_vectors_current_offset * multimesh->stride_cache;
+	}
+	return multimesh->ray_tracing_buffer.ptr();
+}
+
 Dependency *MeshStorage::multimesh_get_dependency(RID p_multimesh) const {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, nullptr);
@@ -2328,7 +2350,13 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		float *cache_data = multimesh->data_cache.ptrw();
 		memcpy(cache_data + (multimesh->motion_vectors_current_offset * multimesh->stride_cache), p_buffer.ptr(), p_buffer.size() * sizeof(float));
 		_multimesh_mark_all_dirty(multimesh, true, true); //update AABB
-	} else if (multimesh->mesh.is_valid()) {
+		return;
+	}
+
+	if (ray_tracing_listener) {
+		multimesh->ray_tracing_buffer = p_buffer;
+	}
+	if (multimesh->mesh.is_valid()) {
 		//if we have a mesh set, we need to re-generate the AABB from the new data
 		const float *data = p_buffer.ptr();
 

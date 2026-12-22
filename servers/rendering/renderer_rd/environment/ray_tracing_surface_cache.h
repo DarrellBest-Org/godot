@@ -47,6 +47,12 @@ namespace RendererRD {
 // are kept in one atlas. A hit picks the card that faces its normal and checks the stored depth to reject parts of
 // the card that something else covered. Cards are lighting independent and in the mesh's own space, so moving an
 // instance never recaptures it.
+//
+// Materials with holes (alpha scissor, alpha, discard) also get an alpha mask: the material drawn once on a quad that
+// spans UV 0 to 1. Cards cannot tell a ray where the holes are: a tree's card has a texel every few centimetres and
+// only sees the outermost leaves, while leaf textures are shared by every leaf, so a small mask in UV space is both
+// sharper and right for the leaves inside. It is only as good as the UVs: alpha that comes from vertex colours, world
+// position or time is captured as the quad sees it.
 class RayTracingSurfaceCache {
 public:
 	static constexpr uint32_t INVALID = 0xFFFFFFFF;
@@ -56,6 +62,11 @@ public:
 	static constexpr int MIN_CARD = 4;
 	static constexpr float TEXELS_PER_UNIT = 32.0f; // Target density for small meshes (about 3 cm).
 	static constexpr int CAPTURES_PER_FRAME = 16;
+
+	static constexpr int MASK_SIZE = 256;
+	static constexpr uint32_t MIN_MASKS = 8; // Layers the mask array starts with; it doubles up to MAX_MASKS.
+	static constexpr uint32_t MAX_MASKS = 128; // 32 MiB.
+	static_assert(MASK_SIZE <= MAX_CARD * 2, "Masks are drawn in the cards' scratch target.");
 
 	// Matches RTCardSet in ray_tracing_scene_inc.glsl (std430, 80 bytes).
 	struct CardSetGPU {
@@ -104,6 +115,7 @@ public:
 		uint32_t pending = 0;
 		uint32_t atlas_full = 0; // Card sets that found no room and use material constants.
 		float atlas_used = 0.0f; // Fraction of atlas rows in use.
+		uint32_t alpha_masks = 0;
 	};
 
 	// What the cache needs from the scene renderer: a standalone instance of a mesh, and the material pass.
@@ -150,6 +162,17 @@ private:
 
 	Packer packer;
 
+	struct Mask {
+		RID material;
+		bool captured = false;
+	};
+	HashMap<RID, uint32_t> mask_lookup;
+	LocalVector<Mask> masks; // Indexed by layer.
+	LocalVector<uint32_t> pending_masks;
+	RID mask_array; // RGBA8 array, the material's albedo and alpha over UV 0 to 1.
+	uint32_t mask_capacity = 0;
+	RID mask_quad;
+
 	// Atlas (sampled by ray traced passes).
 	RID albedo_atlas; // RGBA8, alpha = coverage.
 	RID emission_atlas; // RGBA16F.
@@ -162,6 +185,9 @@ private:
 	RID scratch_framebuffer;
 
 	void _capture(uint32_t p_set);
+	void _create_mask_quad();
+	void _grow_mask_array(uint32_t p_capacity);
+	void _capture_mask(uint32_t p_layer);
 
 public:
 	void init(Capturer *p_capturer);
@@ -171,7 +197,10 @@ public:
 	// Card set of a mesh drawn with these materials; queues its capture the first time. INVALID if the mesh
 	// has no usable bounds.
 	uint32_t get_card_set(RID p_mesh, const AABB &p_aabb, RID p_material_override, const Vector<RID> &p_surface_materials);
-	// Captures up to CAPTURES_PER_FRAME pending card sets and uploads the card buffer.
+	// Layer of a material's alpha mask; queues its capture the first time. INVALID until it is captured, or if every
+	// layer is taken.
+	uint32_t get_alpha_mask(RID p_material);
+	// Captures pending masks and up to CAPTURES_PER_FRAME pending card sets, and uploads the card buffer.
 	void update();
 	// Forgets every card (the atlas is repacked as meshes come back into view).
 	void clear();
@@ -180,6 +209,7 @@ public:
 	RID get_emission_atlas() const { return emission_atlas; }
 	RID get_depth_atlas() const { return depth_atlas; }
 	RID get_card_buffer() const { return card_buffer; }
+	RID get_mask_array() const { return mask_array; }
 
 	Stats get_stats() const;
 };

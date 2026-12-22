@@ -45,7 +45,7 @@
 namespace RendererRD {
 
 // Hardware ray tracing scene (R7): every triangle mesh surface gets a BLAS when it is created, and each scenario
-// gets a TLAS rebuilt every frame from its visible mesh instances. Ray traced passes (the debug view now; reflections,
+// gets a TLAS rebuilt every frame from its visible mesh and multimesh instances (one per item). Ray traced passes (the debug view now; reflections,
 // shadows and GI next) bind the TLAS together with the geometry heaps through ray_tracing_scene_inc.glsl.
 //
 // Geometry lives in three shared GPU heaps (positions, indices, shading attributes) carved up by
@@ -57,7 +57,16 @@ class RayTracingScene : public MeshStorage::RayTracingGeometryListener {
 public:
 	static constexpr uint32_t NO_LIGHTMAP = 0xFF;
 	static constexpr uint32_t MAX_LIGHTMAPS = 8;
+	// The TLAS is rebuilt from the CPU every frame, so dense scatters (grass) have to stop somewhere. Costs 64 bytes
+	// per instance and frame in flight, plus the TLAS itself. Must fit the 24 bits of a TLAS instance id.
+	static constexpr uint32_t MAX_TLAS_INSTANCES = 128 * 1024;
 
+	// InstanceRecord::flags. Bit 0 is RT_INSTANCE_FLAG_TWO_SIDED in the shader.
+	static constexpr uint32_t INSTANCE_FLAG_ALPHA_MASK = 1 << 1;
+	static constexpr uint32_t INSTANCE_FLAGS_MASK_LAYER_SHIFT = 16; // Bits 16-31: layer in the alpha mask array.
+
+	// What the TLAS instances of one drawn surface share; their id (the custom index in shaders) is its index. A mesh
+	// instance has one per surface, and so has a multimesh, however many items it draws.
 	// Matches RTInstance in ray_tracing_scene_inc.glsl (std430, 48 bytes).
 	struct InstanceRecord {
 		uint32_t vertex_offset = 0;
@@ -82,6 +91,11 @@ public:
 		}
 		return uint8_t(mask);
 	}
+
+	// The transform at the start of a multimesh item (three rows of basis and origin).
+	static Transform3D multimesh_item_transform(const float *p_item);
+	// Vulkan requires invertible instance transforms, and items are commonly hidden by scaling them to zero.
+	static bool is_transform_traceable(const Transform3D &p_transform);
 
 	// Matches the attribute layout in ray_tracing_scene_inc.glsl (one uvec4 per vertex).
 	struct VertexAttributes {
@@ -153,7 +167,7 @@ private:
 		uint32_t index_offset = RayTracingRangeAllocator::INVALID;
 		uint32_t index_count = 0;
 		RID blas;
-		bool built = false;
+		bool built = false; // False while it waits in pending_blas.
 		bool used = false;
 	};
 
@@ -249,6 +263,7 @@ private:
 	void _grow_heaps(uint32_t p_vertex_capacity, uint32_t p_index_capacity);
 	void _build_pending_blas();
 	void _free_scenario(ScenarioData &p_data);
+	void _add_instance(ScenarioData &p_data, const RendererSceneRender::RayTracingInstance &p_instance, bool p_multimesh);
 	void _material_record(RID p_material, InstanceRecord &r_record);
 	uint32_t _lightmap_slot(ScenarioData &p_data, RID p_lightmap_instance);
 	void _update_frame_ubo(const ScenarioData &p_data);
@@ -265,6 +280,7 @@ public:
 	// MeshStorage::RayTracingGeometryListener
 	virtual uint32_t ray_tracing_geometry_add(const RenderingServerTypes::SurfaceData &p_surface) override;
 	virtual void ray_tracing_geometry_free(uint32_t p_geometry) override;
+	virtual void ray_tracing_geometry_update_positions(uint32_t p_geometry, uint32_t p_offset, Span<uint8_t> p_data) override;
 
 	// Builds pending BLASes and this scenario's TLAS (once per frame per scenario) and makes it current.
 	void update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances);
@@ -274,7 +290,7 @@ public:
 	// Lighting for this frame's ray traced passes. Call before tracing.
 	void set_frame_lighting(const FrameLighting &p_lighting);
 
-	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario (bindings 0 to 11).
+	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario (bindings 0 to 12).
 	Vector<RD::Uniform> get_scene_uniforms() const;
 
 	// Traces the debug view into p_output (RGBA16F storage, display-referred sRGB).

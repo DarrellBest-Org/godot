@@ -1,6 +1,9 @@
 // Ray tracing scene: the TLAS of one scenario plus the geometry heaps every BLAS was built from.
 // Include after `#extension GL_EXT_ray_query : require` and after defining RT_SCENE_SET (the descriptor set index).
 // Matches RendererRD::RayTracingScene (ray_tracing_scene.h).
+//
+// Trace with rt_trace (closest hit) or rt_visible (shadow rays) instead of a rayQuery of your own: materials with
+// holes are non-opaque, and a loop that does not confirm their candidates never hits them.
 
 layout(set = RT_SCENE_SET, binding = 0) uniform accelerationStructureEXT rt_tlas;
 
@@ -23,6 +26,7 @@ layout(set = RT_SCENE_SET, binding = 3, std430) restrict readonly buffer RTAttri
 rt_attributes;
 
 #define RT_INSTANCE_FLAG_TWO_SIDED 1u
+#define RT_INSTANCE_FLAG_ALPHA_MASK 2u // Bits 16-31 of the flags are the layer in rt_alpha_masks.
 
 // TLAS instance mask bit of shadow casters (RayTracingScene::MASK_SHADOW_CASTER). Bits 0-6 are visual layers.
 #define RT_MASK_SHADOW_CASTER 0x80u
@@ -42,7 +46,7 @@ struct RTInstance {
 	uvec2 lightmap_uv_scale; // half4: offset xy, scale zw (as the scene shader's lightmap_uv_scale).
 };
 
-// One record per TLAS instance, indexed by rayQueryGet*InstanceIdEXT.
+// One record per drawn surface, indexed by rayQueryGet*InstanceCustomIndexEXT (the items of a multimesh share theirs).
 layout(set = RT_SCENE_SET, binding = 4, std430) restrict readonly buffer RTInstances {
 	RTInstance data[];
 }
@@ -85,6 +89,19 @@ layout(set = RT_SCENE_SET, binding = 11, std140) uniform RTFrame {
 }
 rt_frame;
 
+// Materials with holes, drawn over UV 0 to 1: albedo and alpha (RayTracingSurfaceCache). Linear filtering, repeats.
+layout(set = RT_SCENE_SET, binding = 12) uniform sampler2DArray rt_alpha_masks;
+
+// The closest hit of rt_trace.
+struct RTHit {
+	float t;
+	uint instance; // Index in rt_instances.
+	uint tlas_instance; // Unique per TLAS instance (each item of a multimesh).
+	uint primitive;
+	vec2 barycentrics;
+	mat4x3 object_to_world;
+};
+
 struct RTSurface {
 	vec3 position;
 	vec3 normal; // World space, facing the ray.
@@ -111,6 +128,25 @@ vec3 rt_fetch_position(uint p_vertex) {
 
 vec4 rt_unpack_half4(uvec2 p_packed) {
 	return vec4(unpackHalf2x16(p_packed.x), unpackHalf2x16(p_packed.y));
+}
+
+vec4 rt_alpha_mask_sample(RTInstance p_instance, vec2 p_uv) {
+	return textureLod(rt_alpha_masks, vec3(p_uv, float(p_instance.flags >> 16u)), 0.0);
+}
+
+// Whether a non-opaque candidate triangle covers the ray, or the ray goes through a hole. The material pass writes
+// alpha 0 or 1 for scissor and hash; blended materials (glass) stop a ray from half coverage up.
+bool rt_candidate_covered(uint p_instance, uint p_primitive, vec2 p_barycentrics) {
+	RTInstance inst = rt_instances.data[p_instance];
+	if ((inst.flags & RT_INSTANCE_FLAG_ALPHA_MASK) == 0u) {
+		return true;
+	}
+	uint base = inst.index_offset + p_primitive * 3u;
+	vec2 uv0 = uintBitsToFloat(rt_attributes.data[rt_indices.data[base + 0u] + inst.vertex_offset].zw);
+	vec2 uv1 = uintBitsToFloat(rt_attributes.data[rt_indices.data[base + 1u] + inst.vertex_offset].zw);
+	vec2 uv2 = uintBitsToFloat(rt_attributes.data[rt_indices.data[base + 2u] + inst.vertex_offset].zw);
+	vec2 uv = uv0 * (1.0 - p_barycentrics.x - p_barycentrics.y) + uv1 * p_barycentrics.x + uv2 * p_barycentrics.y;
+	return rt_alpha_mask_sample(inst, uv).a >= 0.5;
 }
 
 // Samples one card of a card set at an object space point. False when the card saw something else there
@@ -155,11 +191,17 @@ bool rt_card_sample(RTCardSet p_set, uint p_card, vec3 p_object_position, out ve
 }
 
 // Fills albedo and emission from the instance's card set, trying the cards that face the surface the most first.
-// Falls back to the material's constants until the mesh is captured (or if no card saw this point).
+// Falls back to the alpha mask (leaves inside a tree, which no card sees), then to the material's constants.
 void rt_surface_material(inout RTSurface s, RTInstance p_instance) {
 	vec4 constant_albedo = rt_unpack_half4(p_instance.albedo);
 	s.albedo = constant_albedo.rgb;
 	s.emission = rt_unpack_half4(p_instance.emission).rgb;
+	if ((p_instance.flags & RT_INSTANCE_FLAG_ALPHA_MASK) != 0u) {
+		vec4 masked = rt_alpha_mask_sample(p_instance, s.uv);
+		if (masked.a >= 0.5) {
+			s.albedo = masked.rgb;
+		}
+	}
 	if (p_instance.card_set == RT_INVALID) {
 		return;
 	}
@@ -189,22 +231,45 @@ void rt_surface_material(inout RTSurface s, RTInstance p_instance) {
 	}
 }
 
-// Rebuilds the surface at a committed triangle hit from the values the ray query reports.
-RTSurface rt_surface_from_hit(uint p_instance, uint p_primitive, vec2 p_barycentrics, mat4x3 p_object_to_world, vec3 p_ray_origin, vec3 p_ray_dir, float p_t) {
-	RTInstance inst = rt_instances.data[p_instance];
+// Finds the closest surface along a ray among the instances of a cull mask. False if there is none.
+bool rt_trace(vec3 p_origin, vec3 p_dir, float p_max_t, uint p_cull_mask, out RTHit r_hit) {
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsNoneEXT, p_cull_mask, p_origin, 0.0, p_dir, p_max_t);
+	// Only non-opaque triangles come back as candidates; opaque ones are committed during traversal.
+	while (rayQueryProceedEXT(rq)) {
+		if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+				rt_candidate_covered(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)), rayQueryGetIntersectionBarycentricsEXT(rq, false))) {
+			rayQueryConfirmIntersectionEXT(rq);
+		}
+	}
+	if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionTriangleEXT) {
+		return false;
+	}
+	r_hit.t = rayQueryGetIntersectionTEXT(rq, true);
+	r_hit.instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true));
+	r_hit.tlas_instance = uint(rayQueryGetIntersectionInstanceIdEXT(rq, true));
+	r_hit.primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
+	r_hit.barycentrics = rayQueryGetIntersectionBarycentricsEXT(rq, true);
+	r_hit.object_to_world = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
+	return true;
+}
 
-	uint base = inst.index_offset + p_primitive * 3u;
+// Rebuilds the surface at a hit of rt_trace.
+RTSurface rt_surface_from_hit(RTHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
+	RTInstance inst = rt_instances.data[p_hit.instance];
+
+	uint base = inst.index_offset + p_hit.primitive * 3u;
 	uint i0 = rt_indices.data[base + 0u] + inst.vertex_offset;
 	uint i1 = rt_indices.data[base + 1u] + inst.vertex_offset;
 	uint i2 = rt_indices.data[base + 2u] + inst.vertex_offset;
 
-	vec3 bary = vec3(1.0 - p_barycentrics.x - p_barycentrics.y, p_barycentrics.x, p_barycentrics.y);
+	vec3 bary = vec3(1.0 - p_hit.barycentrics.x - p_hit.barycentrics.y, p_hit.barycentrics.x, p_hit.barycentrics.y);
 
 	uvec4 a0 = rt_attributes.data[i0];
 	uvec4 a1 = rt_attributes.data[i1];
 	uvec4 a2 = rt_attributes.data[i2];
 
-	mat3 normal_matrix = transpose(inverse(mat3(p_object_to_world)));
+	mat3 normal_matrix = transpose(inverse(mat3(p_hit.object_to_world)));
 
 	vec3 p0 = rt_fetch_position(i0);
 	vec3 p1 = rt_fetch_position(i1);
@@ -226,7 +291,7 @@ RTSurface rt_surface_from_hit(uint p_instance, uint p_primitive, vec2 p_barycent
 	}
 
 	RTSurface s;
-	s.position = p_ray_origin + p_ray_dir * p_t;
+	s.position = p_ray_origin + p_ray_dir * p_hit.t;
 	s.normal = n;
 	s.geometric_normal = geometric;
 	s.uv = uintBitsToFloat(a0.zw) * bary.x + uintBitsToFloat(a1.zw) * bary.y + uintBitsToFloat(a2.zw) * bary.z;
@@ -240,8 +305,12 @@ RTSurface rt_surface_from_hit(uint p_instance, uint p_primitive, vec2 p_barycent
 // True if nothing that casts shadows lies between p_origin and p_origin + p_dir * p_max_t.
 bool rt_visible(vec3 p_origin, vec3 p_dir, float p_max_t) {
 	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, RT_MASK_SHADOW_CASTER, p_origin, 0.0, p_dir, p_max_t);
+	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsTerminateOnFirstHitEXT, RT_MASK_SHADOW_CASTER, p_origin, 0.0, p_dir, p_max_t);
 	while (rayQueryProceedEXT(rq)) {
+		if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+				rt_candidate_covered(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)), rayQueryGetIntersectionBarycentricsEXT(rq, false))) {
+			rayQueryConfirmIntersectionEXT(rq);
+		}
 	}
 	return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
 }
