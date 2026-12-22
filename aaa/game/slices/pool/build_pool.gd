@@ -209,6 +209,8 @@ func _build_props() -> void:
 	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.2, 2.5), 0.6, 60000, 12, 0.24)
 	_large_debris(props, "WreckDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.2, 2.0), Rect2(-4.6, -1.25, 9.2, 2.55), 9, 6, 31)
 	_large_debris(props, "WreckBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.4, 2.4), Rect2(-4.9, -1.2, 9.8, 5.0), 13, 9, 32)
+	_metal_debris(props, "SteelDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.0, 1.9), Rect2(-4.6, -1.2, 9.2, 2.5), [3, 3, 1], 71)
+	_metal_debris(props, "SteelBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(3.8, 2.2), Rect2(-4.9, -1.15, 9.8, 4.9), [4, 5, 2], 72)
 	# Banks of fallen wall at the foot of the walls, between the ladders and columns and clear of the walking route.
 	for bank: Array in [
 		# wall's foot (middle of the bank), length, depth, height, the way the wall faces, planks, slabs
@@ -465,6 +467,19 @@ func _large_debris(parent: Node3D, node_name: String, heap: NodePath, at: Vector
 	_add(parent, wreck)
 
 
+## Rebar, twisted sections and sheet on a heap (addons/aaa_rubble/metal_debris.gd): `counts` = bunches of bars, sections,
+## sheets. The roof's steel was painted green, the balustrades cream.
+func _metal_debris(parent: Node3D, node_name: String, heap: NodePath, at: Vector3, footprint: Vector2, bounds: Rect2,
+		counts: Array, debris_seed: int) -> void:
+	var steel: Node3D = load("res://addons/aaa_rubble/metal_debris.gd").new()
+	steel.name = node_name
+	steel.position = at
+	for entry: Array in [["heap", heap], ["footprint", footprint], ["bounds", bounds], ["rebar_bunches", counts[0]],
+			["section_count", counts[1]], ["sheet_count", counts[2]], ["seed", debris_seed], ["wetness", DEBRIS_WETNESS]]:
+		steel.set(entry[0], entry[1])
+	_add(parent, steel)
+
+
 ## A bank of rubble against a wall, with its planks and slabs: [middle of the wall's foot, length, depth, height, turn
 ## (degrees; 0 for a wall on the -Z side), planks, slabs].
 func _bank(parent: Node3D, bank: Array) -> void:
@@ -479,7 +494,9 @@ func _bank(parent: Node3D, bank: Array) -> void:
 	_large_debris(parent, "Wreck%s" % name, NodePath("../" + name), at, size * Vector2(0.8, 0.8),
 			Rect2(-size.x * 0.7, -size.y * 0.5 + 0.02, size.x * 1.4, size.y * 1.6), bank[5], bank[6], 60 + index)
 	parent.get_node("Wreck" + name).set(&"timber_length", Vector2(0.6, 2.2))
-	for node: Node3D in [parent.get_node(name), parent.get_node("Wreck" + name)]:
+	_metal_debris(parent, "Steel%s" % name, NodePath("../" + name), at, size * Vector2(0.8, 0.7),
+			Rect2(-size.x * 0.7, -size.y * 0.5 + 0.02, size.x * 1.4, size.y * 1.6), [bank[5] / 2, bank[5] / 2, 1], 80 + index)
+	for node: Node3D in [parent.get_node(name), parent.get_node("Wreck" + name), parent.get_node("Steel" + name)]:
 		node.rotation.y = turn
 	parent.get_node(name).set(&"banked", true)
 

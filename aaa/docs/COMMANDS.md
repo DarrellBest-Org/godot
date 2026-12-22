@@ -346,6 +346,16 @@ about 15,000 triangles. The body is one simple mesh that lies under the pieces a
 their dust to mud and films their tops with water. It works on a copy of `material`, so a shared material stays as it
 was. The soil has the same setting as a parameter of its material.
 
+**Steel.** `metal_debris.gd` adds rebar torn out of the concrete, twisted angle sections and strips, and crumpled corrugated
+sheet to the heap named by `heap` (put the node at the same transform), or to bare floor when it is empty. Set how many with
+`rebar_bunches`, `section_count` and `sheet_count`, and keep it out of walls with `bounds`. It is one mesh and one draw
+call plus shadows, five to eight thousand triangles for the default counts, with no collision and not drawn past `draw_range`. Paint, zinc and
+`rust` are parameters of `rubble_metal.gdshader`; it takes `wetness` like the rest.
+
+**Concrete.** Close up (a pixel under about 6 mm), a break shows crushed stone and grit in its paste and a cast face
+shows water stains and pinholes. It is worked out in the shader from the piece's `concrete_color`, with no textures, on
+the scanned lumps and the cut pieces alike. Farther off that detail is skipped.
+
 **Banks.** `banked` piles a field against a wall along the footprint's -Z edge, highest at the wall, `footprint.y` deep.
 Turn the node so its -Z points at the wall. No piece reaches into the wall.
 
@@ -610,7 +620,8 @@ behind them.
 
 ## People (`addons/aaa_character`)
 
-`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, skin maps and `*.hair` grooms),
+`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
+`*.hair` grooms),
 `iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
 The parts also work alone, on any mesh:
 
@@ -625,8 +636,22 @@ The parts also work alone, on any mesh:
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
-Exports must include `*.hair` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with light
-baking set to Dynamic: the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears.
+The face moves:
+
+- `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
+  also a property, `expression/<name>`, for an AnimationPlayer or a face-capture stream.
+- `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
+- `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
+
+The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
+its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
+that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
+tongue; no wrinkles appear beyond what the shapes move; the closed lids show the scan's crease stretched.
+
+Exports must include `*.hair`, `*.rig` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with
+light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
+and mesh compression off (it rounds the triangle numbers in UV2).
 
 Make a head (Blender's Python with scipy, Pillow and numpy; a clone of
 [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT, for the topology). Same inputs give the same files:
@@ -639,6 +664,7 @@ python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
+python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
 ```
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
@@ -651,7 +677,8 @@ cheek +0.04, forehead +0.05, scalp hair -0.04, beard +0.14, neck +0.11, shaded c
 Lighting a person: a spot's shadow edge is much sharper than its `light_size` should give; `shadow_blur` 5 matches the
 path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
 the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
-to sky light (0.45 gives 0.2). Picture: `docs/images/portrait-vs-cycles.jpg`.
+to sky light (0.45 gives 0.2). Pictures: `docs/images/portrait-vs-cycles.jpg`,
+`docs/images/portrait-expressions.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 
@@ -788,7 +815,8 @@ and has its own roughness (albedo alone left the grout and the tile's gloss show
 `aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: irises on
 sword leaves against pale streaky glass, a border of small panes, lead wherever two panes meet, mirrored left to
 right. Alpha is opacity (lead 255, glass 240). The seed picks the flowers' colours, heights and the streaks; same
-seed, byte-identical image. Give `--size` the window's own shape. Default path
+seed, byte-identical image. The pale glass adds up to a warm white and the leaves are dark, so the light in the room is
+nearly neutral with colour in it. Give `--size` the window's own shape. Default path
 `artifacts/decals/stained_glass_<seed>.png`.
 
 `AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) lets sunlight through `windows` in the colours of

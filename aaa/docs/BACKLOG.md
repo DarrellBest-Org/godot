@@ -256,6 +256,12 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Skip the sun's shadow map for opaque surfaces when nothing else needs it; until then the traced shadow is extra cost.
 - The pool takes 200 to 270 s to load on a software renderer with a cold shader cache and ray tracing on.
 
+## Owed or small, from the R7 step 5 review (PR 134)
+
+- Owed on Thor: GPU time of the traced probe update, and settle time after the sun moves.
+- The nearest pool columns come out darker with traced probes than in the bake. Their albedo is about 3 %; the cause is not proven. Try a wider or taller volume first.
+- Measure what the any-hit test of non-opaque instances (alpha cutouts, glass, GI mode Disabled) costs the other ray traced passes.
+
 ## Owed or small, from the G5 reviews (PRs 83, 93, 115 and 125)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
@@ -267,6 +273,7 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 ## Owed, from the G8 debris review (PR 73)
 
 - Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
+- The pool's lightmap was baked with the old, greener stained glass: rebake it, so the bounce light matches the new panes.
 - Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice, plus its clods and chips) and of the rubble's multimeshes (one per kind, shape, size class and cell).
 - Owed on Thor: look at the wet debris (`wetness`) in sun and shade, and time the pool's three banks (0.46 M triangles near by, on top of 1.3 M for the rest of the debris and soil).
 
