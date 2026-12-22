@@ -1,8 +1,8 @@
 # G11 Characters and digital humans
 
-**Rating: 3 / 100.** Goal: 100. Believable people.
+**Rating: 22 / 100.** Goal: 100. Believable people.
 
-**Rating basis:** Stock skinning and blend shapes only. Nothing built.
+**Rating basis:** One still head, built from a CC BY scan by a repeatable pipeline: skin (R12), refracting eyes, strand hair, beard, brows and lashes, knit cloth. The face scores SSIM 0.89 against a path-traced render of the same head under the same light. No facial rig, no animation, no body, one person, and no GPU time.
 
 ## What 100 looks like
 
@@ -33,8 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Skinning and blend shapes.
-- **Ours:** Nothing.
-- **Gap to 100:** Everything.
+- **Ours:** `AaaHead` and `blender/character/` (see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): a photogrammetry head refitted to ICT-FaceKit topology, its photo unlit, hair grown where the photo has hair. Slice: `slices/portrait/`.
+- **Gap to 100:** Rig and expressions (the kit's blend shapes fit this topology), body, variety, level of detail, GPU cost.
 
 ## How it gets built
 
@@ -43,4 +43,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Evaluate OpenRigLogic in Godot
+1. The kit's expression shapes on the fitted head: blinks, gaze, visemes
+2. Bodies and more people from the same pipeline
+3. Evaluate OpenRigLogic in Godot

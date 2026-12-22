@@ -43,6 +43,8 @@ MARKER = "BUILD DEPENDENCIES "
 GODOT_LISTED = frozenset({".tscn", ".scn", ".tres", ".res", ".material", ".lmbake", ".bin"})
 # A res:// path or uid named in any file: ends at a quote, space, bracket or comma.
 TOKEN = re.compile(r"(?:res|uid)://[^\s\"'<>()\[\],;]+")
+# A folder set on a node or resource (`folder = "res://people/ada"`): the node loads what is in it, by name.
+FOLDER = re.compile(r'^\w+ = "(res://[^"]+)"$', re.MULTILINE)
 UID = re.compile(r'^uid="(uid://[^"]+)"', re.MULTILINE)
 # Material ranges. Values are linear luminance of the albedo (Godot stores albedo_color in sRGB). Charcoal and
 # fresh asphalt reflect about 0.02-0.04, fresh snow about 0.8-0.9; the darkest common metals (titanium, iron)
@@ -226,7 +228,14 @@ class AssetValidator:
         # data, settings, other imports' settings), read once: exact tokens, so a.png is not named by a.png.bak.
         named: set[str] = set()
         for path in everything:
-            if path in sources or path.suffix in GODOT_LISTED:
+            if path in sources:
+                continue
+            if path.suffix in (".tscn", ".tres"):
+                for value in FOLDER.findall(path.read_text(encoding="utf-8", errors="replace")):
+                    folder = project / value.removeprefix("res://")
+                    if folder.is_dir():
+                        named |= {f"{value.rstrip('/')}/{child.name}" for child in folder.iterdir()}
+            if path.suffix in GODOT_LISTED:
                 continue
             tokens = set(TOKEN.findall(path.read_text(encoding="utf-8", errors="replace")))
             if path.suffix == ".import":  # an import names its own source and uid: that is not a use

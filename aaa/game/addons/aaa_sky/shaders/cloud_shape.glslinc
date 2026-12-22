@@ -8,6 +8,9 @@ float remap01(float v, float a, float b) {
 	return clamp((v - a) / (b - a), 0.0, 1.0);
 }
 
+// Top of the cloud over the last place cloud_at() looked at, as a share of the layer.
+float cloud_top = 0.0;
+
 // Cloud density, 0 to 1, at `ground` (x, z, km) and `height` km. `fine` adds the frayed edges.
 float cloud_at(vec2 ground, float height, bool fine) {
 	float up = (height - p.clouds.x) / p.clouds.y;
@@ -15,29 +18,35 @@ float cloud_at(vec2 ground, float height, bool fine) {
 		return 0.0;
 	}
 	vec2 place = ground - p.cloud_shift.xy;
-	vec4 weather = textureLod(cloud_weather, vec3(place / p.cloud_look.x, 0.5), 0.0);
-	float cover = clamp(p.clouds.z * 1.15 + (weather.x - 0.5) * 0.9 * (1.0 - abs(p.clouds.z * 2.0 - 1.0) * 0.6), 0.0, 1.0);
-	if (cover <= 0.02) {
+	float gather = textureLod(cloud_weather, vec3(place / p.cloud_look.x, 0.5), 0.0).x;
+	float hill = textureLod(cloud_weather, vec3(place / (p.cloud_look.y * 8.0), 0.5), 0.0).y;
+	// A cloud stands where its hill rises above the cut; wide ones grow tall, narrow ones stay low.
+	float lift = hill - 1.0 + p.clouds.z * 1.3 + (gather - 0.5) * 0.5 * (1.0 - p.clouds.z);
+	if (lift <= 0.0) {
 		return 0.0;
 	}
-	// Flat bases, rounded tops, and every column its own height.
-	float tall = mix(1.0, mix(0.3, 1.0, weather.y), p.cirrus.w) * mix(0.55, 1.0, cover);
-	float rise = up / tall;
-	if (rise >= 1.0) {
+	float tall = sqrt(min(lift * 3.0, 1.0));
+	cloud_top = mix(0.75, tall, p.cirrus.w);
+	float rise = up / cloud_top;
+	if (rise >= 1.25) {
 		return 0.0;
 	}
-	float profile = remap01(rise, 0.0, 0.07) * (1.0 - rise * rise * rise);
+	// Inside a dome on a flat base, pushed in and out by billows. The push is worth more on a small dome, so
+	// what is too small to be a cloud is gone.
 	vec3 at = vec3(place.x, height * 1.1, place.y) / p.cloud_look.y;
 	vec4 noise = textureLod(cloud_noise, at, 0.0);
-	float shape = noise.x * (0.66 + 0.34 * noise.y);
-	float edge = mix(0.84, 0.16, cover) + 0.35 * (1.0 - profile);
-	float body = remap01(shape, edge, edge + 0.2);
+	float billow = noise.x * 0.85 + noise.y * 0.15;
+	float body = 1.0 - rise * rise - (0.74 - billow) * 2.2 / (0.35 + tall) - 0.12 / tall;
+	float base = remap01(rise, 0.0, 0.1);
 	if (body <= 0.0 || !fine) {
-		return body;
+		return remap01(body, 0.0, 0.9) * base;
 	}
+	// The edge frays into the air it mixes with: wisps below, cauliflower above, over about 100 m.
 	vec3 grain = vec3(place.x, height, place.y) / p.cloud_look.z;
-	float detail = textureLod(cloud_detail, grain, 0.0).x * 0.5 + textureLod(cloud_detail, grain * 4.7 + 0.4, 0.0).x * 0.5;
-	// Wisps where the cloud is thin at its base, cauliflower at its top.
-	float cut = mix(detail, 1.0 - detail, remap01(rise, 0.05, 0.3));
-	return remap01(body, cut * p.cloud_look.w, 1.0);
+	float coarse = textureLod(cloud_detail, grain, 0.0).x;
+	float small = textureLod(cloud_detail, grain * 3.1 + 0.4, 0.0).x;
+	float detail = coarse * 0.6 + small * 0.4;
+	float cut = remap01(mix(detail, 1.0 - detail, remap01(rise, 0.1, 0.4)), 0.2, 0.8);
+	body = remap01(body - cut * p.cloud_look.w * 1.2, 0.0, 1.0);
+	return body * (0.25 + 0.75 * body) * base;
 }
