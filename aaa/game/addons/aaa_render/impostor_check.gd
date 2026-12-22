@@ -8,6 +8,13 @@ extends SceneTree
 ##         (with a renderer) draws both from far off, from directions between the baked frames, under the same sun,
 ##         and prints "BUILD IMPOSTORCHECK {json}": per view, how well the silhouettes overlap (intersection over
 ##         union) and the mean colour difference where both cover; pictures (model | impostor) go to <dir>.
+##     godot --headless --path game --script res://addons/aaa_render/impostor_check.gd -- canopy res://<dir>/c.tscn
+##         saves a leafy test tree: a trunk and CANOPY_CARDS alpha-cut leaf cards filling an ellipsoid (it shades itself)
+##     godot --path game --script res://addons/aaa_render/impostor_check.gd -- light <model> <impostor> <dir>
+##         (with a renderer) both under a shadow-casting sun behind the camera, to its side, against it and high up,
+##         with the shadows on, with them off and with the ambient light alone; prints "BUILD IMPOSTORLIGHT {json}":
+##         each one's mean luminance over the pixels it covers, the difference in stops (above 0: the impostor is
+##         brighter; "stops_past_shadows": the unshadowed impostor against the shadowed model) and the contrast (stops from its 15th to its 85th percentile block); pictures go to <dir>.
 ##     godot --path game --script res://addons/aaa_render/impostor_check.gd -- swap <model> <impostor> <dir> <fade>
 ##         (with a renderer) the model drawn up to a swap distance and the impostor beyond it (visibility ranges,
 ##         fade "off" = hard swap, "self" = dithered crossfade over the margin), the camera dollying from 0.8 to 1.2
@@ -44,6 +51,10 @@ func _run() -> void:
 		quit(_save_model(args[1]))
 	elif args.size() == 2 and args[0] == "shader-model":
 		quit(_save_shader_model(args[1]))
+	elif args.size() == 2 and args[0] == "canopy":
+		quit(_save_canopy(args[1]))
+	elif args.size() == 4 and args[0] == "light":
+		quit(await _light(args[1], args[2], args[3]))
 	elif args.size() == 4 and args[0] == "compare":
 		quit(await _compare(args[1], args[2], args[3]))
 	elif args.size() == 5 and args[0] == "swap":
@@ -157,6 +168,59 @@ void fragment() {
 	return 0 if error == OK else 1
 
 
+const CANOPY_CARDS := 1600
+const CANOPY_RADII := Vector3(2.0, 1.5, 2.0)
+
+
+## A trunk and a canopy of leaf cards (one mesh, seeded), dense enough that most of its leaves are in its own shade.
+func _save_canopy(path: String) -> int:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	# Four leaves on a clear card.
+	var leaves := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var at := Vector2((x % 32) - 15.5, (y % 32) - 15.5)
+			var inside := (at / Vector2(9.0, 15.0)).length() < 1.0
+			leaves.set_pixel(x, y, Color(0.32, 0.46, 0.16, 1.0 if inside else 0.0))
+	leaves.generate_mipmaps()
+	var leaf := StandardMaterial3D.new()
+	leaf.albedo_texture = ImageTexture.create_from_image(leaves)
+	leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	leaf.cull_mode = BaseMaterial3D.CULL_DISABLED
+	leaf.roughness = 0.9
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for _i in CANOPY_CARDS:
+		var at := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized() * pow(rng.randf(), 1.0 / 3.0)
+		var turn := Basis.from_euler(Vector3(rng.randf(), rng.randf(), rng.randf()) * TAU)
+		var middle := Vector3(0.0, 3.2, 0.0) + at * CANOPY_RADII
+		for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
+			tool.set_uv(corner)
+			tool.set_normal(turn.z)
+			tool.add_vertex(middle + turn * Vector3(corner.x - 0.5, 0.5 - corner.y, 0.0) * 0.4)
+	var canopy := MeshInstance3D.new()
+	canopy.name = "Canopy"
+	canopy.mesh = tool.commit()
+	(canopy.mesh as ArrayMesh).surface_set_material(0, leaf)
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.12
+	trunk.bottom_radius = 0.2
+	trunk.height = 3.0
+	var model := Node3D.new()
+	model.name = "ImpostorTestCanopy"
+	for part: MeshInstance3D in [canopy, _part(trunk, Color(0.3, 0.22, 0.16), Vector3(0.0, 1.5, 0.0))]:
+		model.add_child(part)
+		part.owner = model
+	var packed := PackedScene.new()
+	packed.pack(model)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	var error := ResourceSaver.save(packed, path)
+	model.free()
+	print("BUILD IMPOSTORMODEL " + path)
+	return 0 if error == OK else 1
+
+
 func _viewport(subject: Node3D) -> SubViewport:
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(SIZE, SIZE)
@@ -253,6 +317,113 @@ func _compare(model_path: String, impostor_path: String, out_dir: String) -> int
 		viewport.queue_free()
 	await process_frame
 	return 0
+
+
+## The camera's [yaw, pitch] for the lighting check, between the baked frames, and the sun's [name, yaw, pitch]
+## relative to the camera's yaw.
+const LIGHT_VIEWS := [[20.0, 8.0], [205.0, 14.0]]
+const LIGHT_SUNS := [["behind_camera", 15.0, 35.0], ["side", 100.0, 30.0], ["against", 165.0, 35.0], ["high", 60.0, 70.0]]
+
+
+func _light(model_path: String, impostor_path: String, out_dir: String) -> int:
+	var impostor := (load(impostor_path) as PackedScene).instantiate() as Node3D
+	var material := ((impostor as MeshInstance3D).mesh as QuadMesh).material as ShaderMaterial
+	var center: Vector3 = material.get_shader_parameter("center")
+	var radius: float = material.get_shader_parameter("radius")
+	var distance := radius / sin(deg_to_rad(FOV / 2.0)) * 1.05
+	var model := (load(model_path) as PackedScene).instantiate() as Node3D
+	_read_textures_unfiltered(model)
+	var viewports := [_viewport(model), _viewport(impostor)]
+	var suns: Array[DirectionalLight3D] = []
+	for viewport: SubViewport in viewports:
+		viewport.use_hdr_2d = true  # linear, unclipped pixels
+		viewport.get_camera_3d().far = distance * 2.0
+		var sun := viewport.find_children("*", "DirectionalLight3D", false, false)[0] as DirectionalLight3D
+		sun.light_energy = 3.0
+		# One cascade that reaches past the model, however far off it is, and does not fade out over it.
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun.directional_shadow_max_distance = distance + radius * 2.0
+		sun.directional_shadow_fade_start = 1.0
+		suns.append(sun)
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var results := []
+	for view: Array in LIGHT_VIEWS:
+		var direction := Basis.from_euler(Vector3(deg_to_rad(-view[1]), deg_to_rad(view[0]), 0.0)) * Vector3.BACK
+		for viewport: SubViewport in viewports:
+			viewport.get_camera_3d().look_at_from_position(center + direction * distance, center)
+		var shaded_model := 0.0
+		for sun_case: Array in LIGHT_SUNS + [["none", 0.0, 0.0]]:
+			for shadows: bool in ([true, false] if sun_case[0] != "none" else [false]):
+				for sun in suns:
+					sun.visible = sun_case[0] != "none"
+					sun.shadow_enabled = shadows
+					sun.rotation_degrees = Vector3(-sun_case[2], view[0] + sun_case[1], 0.0)
+				for _i in 3:
+					await RenderingServer.frame_post_draw
+				var name := "%d_%s%s" % [int(view[0]), sun_case[0], "" if shadows else "_unshadowed"]
+				var result := {"yaw": view[0], "sun": sun_case[0], "shadows": shadows}
+				var stats := []
+				for i in 2:
+					var picture := (viewports[i] as SubViewport).get_texture().get_image()
+					stats.append(_luminance(picture))
+					for y in SIZE:
+						for x in SIZE:
+							picture.set_pixel(x, y, picture.get_pixel(x, y).clamp().linear_to_srgb())
+					picture.convert(Image.FORMAT_RGBA8)
+					picture.save_png(out_dir.path_join("%s_%s.png" % [name, ["model", "impostor"][i]]))
+				result["model"] = stats[0]
+				result["impostor"] = stats[1]
+				result["stops"] = log(maxf(stats[1]["mean"], 1e-6) / maxf(stats[0]["mean"], 1e-6)) / log(2.0)
+				# Past the sun's shadow distance the impostor has only its own shade: it against the shaded model.
+				if shadows:
+					shaded_model = stats[0]["mean"]
+				elif sun_case[0] != "none":
+					result["stops_past_shadows"] = log(maxf(stats[1]["mean"], 1e-6) / maxf(shaded_model, 1e-6)) / log(2.0)
+				results.append(result)
+	print("BUILD IMPOSTORLIGHT " + JSON.stringify({"views": results}))
+	for viewport: SubViewport in viewports:
+		viewport.queue_free()
+	await process_frame
+	return 0
+
+
+## The model this far off reads the small mips of its textures, and a leaf texture on a black background (Poly Haven's
+## glTF leaves) goes dark there. Read without mipmaps, a pixel is one true sample of the surface: noisy, but its mean
+## over the picture is the model's.
+func _read_textures_unfiltered(model: Node3D) -> void:
+	for node: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		for surface in node.mesh.get_surface_count():
+			var material := node.get_active_material(surface)
+			if material is BaseMaterial3D:
+				(material as BaseMaterial3D).texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+
+
+## Mean linear luminance over the covered pixels, how many there are, and the contrast: stops between the 15th and
+## the 85th percentile of BLOCK x BLOCK averages (blocks at least half covered).
+func _luminance(picture: Image) -> Dictionary:
+	var total := 0.0
+	var covered := 0
+	var blocks := PackedFloat64Array()
+	for by in range(0, SIZE, BLOCK):
+		for bx in range(0, SIZE, BLOCK):
+			var sum := 0.0
+			var count := 0
+			for y in range(by, by + BLOCK):
+				for x in range(bx, bx + BLOCK):
+					var c := picture.get_pixel(x, y)
+					if c.a > 0.5:
+						sum += c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
+						count += 1
+			total += sum
+			covered += count
+			if count * 2 >= BLOCK * BLOCK:
+				blocks.append(sum / count)
+	blocks.sort()
+	var contrast := 0.0
+	if blocks.size() > 0:
+		var low := blocks[int(blocks.size() * 0.15)]
+		contrast = log(maxf(blocks[int(blocks.size() * 0.85)], 1e-6) / maxf(low, 1e-6)) / log(2.0)
+	return {"mean": total / maxi(covered, 1), "pixels": covered, "contrast": contrast}
 
 
 ## Frames of the swap dolly, and how far it runs either side of the swap distance.
