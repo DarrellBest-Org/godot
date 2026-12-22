@@ -256,6 +256,12 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Skip the sun's shadow map for opaque surfaces when nothing else needs it; until then the traced shadow is extra cost.
 - The pool takes 200 to 270 s to load on a software renderer with a cold shader cache and ray tracing on.
 
+## Owed or small, from the R7 step 5 review (PR 134)
+
+- Owed on Thor: GPU time of the traced probe update, and settle time after the sun moves.
+- The nearest pool columns come out darker with traced probes than in the bake. Their albedo is about 3 %; the cause is not proven. Try a wider or taller volume first.
+- Measure what the any-hit test of non-opaque instances (alpha cutouts, glass, GI mode Disabled) costs the other ray traced passes.
+
 ## Owed or small, from the G5 reviews (PRs 83, 93, 115 and 125)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
