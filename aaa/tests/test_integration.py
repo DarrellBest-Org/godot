@@ -208,6 +208,9 @@ def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the
     assert glass["decals"] == len(blur) + 1 and glass["has_halo"] and glass["bounce"]
     assert blur[0] < blur[-1] and all(b >= a for a, b in itertools.pairwise(blur)), blur
     assert max(glass["bounce_color"]) == pytest.approx(1.0)
+    # The blur must not grey the glass (review on PR 67): every layer keeps most of the image's saturation.
+    sharp_saturation, *layer_saturation = glass["saturation"]
+    assert min(layer_saturation) > 0.85 * sharp_saturation, glass["saturation"]
     assert glass["glass_surfaces"] > 0, "the x = -3 window's glass took the image"
     x, _, z = glass["patch_position"]
     # Through the x = -3 window along the late sun (toward +x, -z): the patch lands in the basin (|z| < 3).
@@ -236,6 +239,8 @@ def test_stained_glass_softness_can_be_turned_off_for_one_sharp_patch(settings: 
         platform.runs.stop(run_id)
     print("sharp stained glass:", glass)
     assert glass["decals"] == 1 and not glass["has_halo"] and not glass["bounce"]
+    # Exactly the original decal: Godot's default fades, not the layers' linear ones.
+    assert glass["first_fades"] == [pytest.approx(0.3), pytest.approx(0.3)]
 
 
 @pytest.mark.godot

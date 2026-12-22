@@ -57,12 +57,14 @@ extends Node3D
 	set(value):
 		bounce = value
 		_queue_rebuild()
-## How many decals the patch is cut into along the light (1 = one, as sharp as the image).
-@export_range(1, 8, 1) var layers := 5:
+## How many decals the patch is cut into along the light, from just before its nearest landing to just past its
+## farthest (4 or more when `penumbra_degrees` is above 0; 0 degrees is always the one original decal).
+@export_range(1, 12, 1) var layers := 7:
 	set(value):
 		layers = value
 		_queue_rebuild()
 
+const MAX_RESATURATE := 4.0  # most a blurred layer's colour is pulled back up by
 const WORK_WIDTH := 256  # the light image is blurred at about this many texels across
 
 var _decals: Array[Decal] = []
@@ -70,11 +72,14 @@ var _bounce_light: OmniLight3D
 var _sun_node: Node3D
 var _glass_surfaces := 0
 var _placed := false
+var _builds := 0  # patch builds under way (each waits a physics frame)
+var _dirty := false
 var _generation := 0
 var _light_tint := Color.WHITE
 var _centre := Vector3.ZERO  # the middle of the patch's reach, as the single decal used to be centred
 var _landing := Vector3.ZERO  # where the ray through the window's middle lands
 var _sigmas: PackedFloat32Array = PackedFloat32Array()  # meters, per layer, for the state report
+var _saturations: PackedFloat32Array = PackedFloat32Array()  # the light image's, then each layer's (for the state report)
 
 
 func _ready() -> void:
@@ -88,6 +93,8 @@ func _queue_rebuild() -> void:
 	if _placed:
 		_placed = false
 		_place_patch.call_deferred()
+	elif _builds > 0:
+		_dirty = true  # asked for while a patch is being built: build again once it is
 
 
 ## Gives the window's glass surfaces the image, mapped over the glass's world rectangle. Returns the rectangle's
@@ -152,6 +159,15 @@ func apply_glass() -> PackedVector3Array:
 ## Projects the image along the sun from the window onto the first surfaces the light reaches: rays through the
 ## glass's corners and middle find how far that is, and decals span those distances.
 func _place_patch() -> void:
+	_builds += 1
+	await _build_patch()
+	_builds -= 1
+	if _dirty and _builds == 0:
+		_dirty = false
+		_place_patch()
+
+
+func _build_patch() -> void:
 	if _in_clay_mode():
 		return
 	_clear_patch()
@@ -192,47 +208,57 @@ func _place_patch() -> void:
 	var x_axis := y_axis.cross(z_axis).normalized()
 	var frame := Basis(x_axis, y_axis, z_axis)
 
-	# How far each layer is from the window, and how much that blurs it.
-	var count := maxi(layers, 1) if penumbra_degrees > 0.0 else 1
-	var centres := PackedFloat32Array()
-	var half := (far - near + 2.0) * 0.5  # one layer's half thickness (a lone layer spans everything, 1 m past each end)
-	if count > 1:
-		half = (far - near) / float(count - 1)
-		for i in count:
-			centres.append(near + half * i)
-	else:
-		centres.append((near + far) * 0.5)
+	var window_width := flat_right.length()
+	var window_height := flat_down.length()
 	var spread := tan(deg_to_rad(penumbra_degrees))
-	var sigmas := PackedFloat32Array()  # meters
-	for centre in centres:
-		sigmas.append(maxf(centre, 0.0) * spread)
-	var halo_sigma := halo_spread * flat_right.length()
-	var widest := halo_sigma if halo > 0.0 else 0.0
-	for sigma in sigmas:
-		widest = maxf(widest, sigma)
-	# Margin around the window's outline so blurred light is not cut at the decal's edge.
-	var margin := minf(widest * 3.5, flat_right.length() * 2.0)
-	var width := flat_right.length() + 2.0 * margin
-	var depth_size := flat_down.length() + 2.0 * margin
-
-	var source := _padded_light_image(margin / flat_right.length(), margin / flat_down.length())
-	_light_tint = _average_tint(source)
-	var px_per_meter := float(source.get_width()) / width
-	for i in count:
-		var layer_image := source if sigmas[i] * px_per_meter < 0.5 else _blurred(source, sigmas[i] * px_per_meter)
-		var layer := _make_decal("StainedGlassPatch" if i == 0 else "StainedGlassPatch%d" % i, layer_image,
-				patch_energy * _refocus(source, layer_image, 4.0))
-		layer.size = Vector3(width, half * 2.0 if count > 1 else far - near + 2.0, depth_size)
-		layer.global_transform = Transform3D(frame, middle + along * centres[i])
-		# Neighbouring layers are triangular windows that add to one, so the blur grades smoothly with depth.
-		layer.upper_fade = 1.0
-		layer.lower_fade = 1.0
+	var sigmas := PackedFloat32Array()  # meters, per layer
+	var tail := 0.0  # how far past the first and last landing depths the layers reach (meters)
+	if penumbra_degrees <= 0.0:
+		# Exactly the original patch: the image itself in one decal with Godot's default fades.
+		var single := _make_decal("StainedGlassPatch", image, patch_energy)
+		single.size = Vector3(window_width, far - near + 2.0, window_height)
+		single.global_transform = Transform3D(frame, middle + along * (near + far) * 0.5)
+	else:
+		# Layers are triangular windows that add to one, so the blur grades smoothly with depth. The first and last
+		# sit one spacing beyond the nearest and farthest depth the window's light was seen to land at, so a pillar
+		# or wall a little off that range is still lit and no layer ends in an edge on a surface.
+		var count := maxi(layers, 4)
+		var spacing := maxf((far - near) / float(count - 3), 0.5)
+		tail = spacing
+		var centres := PackedFloat32Array()
+		for i in count:
+			centres.append(near - spacing + spacing * i)
+		for centre in centres:
+			sigmas.append(maxf(centre, 0.0) * spread)
+		var widest := maxf(sigmas[count - 1], halo_spread * window_width if halo > 0.0 else 0.0)
+		# Margin round the window's outline so blurred light is not cut at the decals' sides.
+		var margin := minf(widest * 3.5, window_width * 2.0)
+		var source := _padded_light_image(margin / window_width, margin / window_height)
+		_light_tint = _average_tint(source)
+		var px_per_meter := float(source.get_width()) / (window_width + 2.0 * margin)
+		var source_saturation := _saturation(source)
+		_saturations = PackedFloat32Array([source_saturation])
+		for i in count:
+			var layer_image := _blurred(source, sigmas[i] * px_per_meter, source_saturation)
+			_saturations.append(_saturation(layer_image))
+			var layer := _make_decal("StainedGlassPatch" if i == 0 else "StainedGlassPatch%d" % i, ImageTexture.create_from_image(layer_image),
+					patch_energy * _refocus(source, layer_image, 3.0))
+			layer.size = Vector3(window_width + 2.0 * margin, spacing * 2.0, window_height + 2.0 * margin)
+			layer.global_transform = Transform3D(frame, middle + along * centres[i])
+			layer.upper_fade = 1.0
+			layer.lower_fade = 1.0
 	if halo > 0.0 and patch_energy > 0.0:
-		var scattered_image := _blurred(source, halo_sigma * px_per_meter)
-		var scattered := _make_decal("StainedGlassHalo", scattered_image,
-				patch_energy * halo * _refocus(source, scattered_image, 8.0))
-		scattered.size = Vector3(width, far - near + 2.0, depth_size)
-		scattered.global_transform = Transform3D(frame, middle + along * (near + far) * 0.5)
+		# Light scattered by the air and the sky: a wide, faint, tinted copy over the whole reach and some past it.
+		var halo_sigma := halo_spread * window_width
+		var halo_margin := minf(halo_sigma * 3.5, window_width * 2.0)
+		var halo_source := _padded_light_image(halo_margin / window_width, halo_margin / window_height)
+		var halo_scale := float(halo_source.get_width()) / (window_width + 2.0 * halo_margin)
+		var scattered_image := _blurred(halo_source, halo_sigma * halo_scale, _saturation(halo_source))
+		var scattered := _make_decal("StainedGlassHalo", ImageTexture.create_from_image(scattered_image),
+				patch_energy * halo * _refocus(halo_source, scattered_image, 4.0))
+		var reach_end := (far - near) + 2.0 * maxf(tail, 2.0)
+		scattered.size = Vector3(window_width + 2.0 * halo_margin, reach_end + 4.0, window_height + 2.0 * halo_margin)
+		scattered.global_transform = Transform3D(frame, middle + along * (near + reach_end * 0.5 - maxf(tail, 2.0)))
 	_sigmas = sigmas
 	_centre = middle + along * (near + far) * 0.5
 	_landing = middle_hit.get("position", Vector3.ZERO)
@@ -245,7 +271,7 @@ func _place_patch() -> void:
 		_bounce_light.light_specular = 0.0
 		_bounce_light.shadow_enabled = false
 		_bounce_light.light_bake_mode = Light3D.BAKE_DISABLED
-		_bounce_light.omni_range = maxf(width, depth_size) * 1.5
+		_bounce_light.omni_range = maxf(window_width, window_height) * 3.0
 		add_child(_bounce_light)
 		# Just off the surface the middle of the patch lands on.
 		_bounce_light.global_position = (middle_hit["position"] as Vector3) + (middle_hit["normal"] as Vector3) * 0.6
@@ -256,11 +282,11 @@ func _place_patch() -> void:
 	_placed = true
 
 
-func _make_decal(decal_name: String, texture: Image, energy: float) -> Decal:
+func _make_decal(decal_name: String, texture: Texture2D, energy: float) -> Decal:
 	var decal := Decal.new()
 	decal.name = decal_name
 	decal.add_to_group(&"aaa_no_reference")
-	decal.texture_emission = ImageTexture.create_from_image(texture)
+	decal.texture_emission = texture
 	decal.emission_energy = energy
 	decal.albedo_mix = 0.0
 	decal.normal_fade = 0.3  # only surfaces facing the light
@@ -307,9 +333,11 @@ func _padded_light_image(margin_x: float, margin_y: float) -> Image:
 	return canvas
 
 
-## Gaussian-like blur (three box passes) of an RGBA8 image, `sigma` texels, edges treated as black. Done on a
-## shrunken copy when the blur is wide, so it stays cheap in script.
-func _blurred(source: Image, sigma: float) -> Image:
+## Gaussian-like blur (three box passes) of an RGBA8 image, `sigma` texels, edges treated as black, done in linear
+## light. Mixing neighbouring panes greys the colour, so the result's saturation is raised back to `saturation` (what
+## the unblurred image had; see `_saturation`) by pulling each pixel away from its own grey, keeping its brightness.
+## Done on a shrunken copy when the blur is wide, so it stays cheap in script.
+func _blurred(source: Image, sigma: float, saturation: float) -> Image:
 	var shrink := maxi(int(sigma / 3.0), 1)
 	var small := source.duplicate() as Image
 	var w := maxi(source.get_width() / shrink, 4)
@@ -323,21 +351,68 @@ func _blurred(source: Image, sigma: float) -> Image:
 	values.resize(w * h * 3)
 	for i in w * h:
 		# Light adds up in linear space; the decal reads the texture as sRGB, so blur the decoded values.
-		values[i * 3] = pow(bytes[i * 4] / 255.0, 2.2)
-		values[i * 3 + 1] = pow(bytes[i * 4 + 1] / 255.0, 2.2)
-		values[i * 3 + 2] = pow(bytes[i * 4 + 2] / 255.0, 2.2)
-	for _pass in 3:
-		values = _box(values, w, h, radius, true)
-		values = _box(values, w, h, radius, false)
+		values[i * 3] = _to_linear(bytes[i * 4] / 255.0)
+		values[i * 3 + 1] = _to_linear(bytes[i * 4 + 1] / 255.0)
+		values[i * 3 + 2] = _to_linear(bytes[i * 4 + 2] / 255.0)
+	if sigma >= 0.5:
+		for _pass in 3:
+			values = _box(values, w, h, radius, true)
+			values = _box(values, w, h, radius, false)
+	if sigma >= 0.5:
+		# Pulling a colour away from grey can push a channel below 0 (clamped), so go round until it is near.
+		for _round in 4:
+			var boost := clampf(saturation / maxf(_saturation_of(values), 0.001), 1.0, MAX_RESATURATE)
+			if boost < 1.01:
+				break
+			for i in w * h:
+				var grey := 0.2126 * values[i * 3] + 0.7152 * values[i * 3 + 1] + 0.0722 * values[i * 3 + 2]
+				for c in 3:
+					values[i * 3 + c] = maxf(grey + (values[i * 3 + c] - grey) * boost, 0.0)
 	for i in w * h:
-		bytes[i * 4] = clampi(int(round(pow(values[i * 3], 1.0 / 2.2) * 255.0)), 0, 255)
-		bytes[i * 4 + 1] = clampi(int(round(pow(values[i * 3 + 1], 1.0 / 2.2) * 255.0)), 0, 255)
-		bytes[i * 4 + 2] = clampi(int(round(pow(values[i * 3 + 2], 1.0 / 2.2) * 255.0)), 0, 255)
+		bytes[i * 4] = clampi(int(round(_to_srgb(values[i * 3]) * 255.0)), 0, 255)
+		bytes[i * 4 + 1] = clampi(int(round(_to_srgb(values[i * 3 + 1]) * 255.0)), 0, 255)
+		bytes[i * 4 + 2] = clampi(int(round(_to_srgb(values[i * 3 + 2]) * 255.0)), 0, 255)
 		bytes[i * 4 + 3] = 255
 	var out := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, bytes)
 	if shrink > 1:
 		out.resize(source.get_width(), source.get_height(), Image.INTERPOLATE_BILINEAR)
 	return out
+
+
+static func _to_linear(v: float) -> float:
+	return v / 12.92 if v <= 0.04045 else pow((v + 0.055) / 1.055, 2.4)
+
+
+static func _to_srgb(v: float) -> float:
+	v = clampf(v, 0.0, 1.0)
+	return v * 12.92 if v <= 0.0031308 else 1.055 * pow(v, 1.0 / 2.4) - 0.055
+
+
+## How coloured a light image is: the brightness-weighted mean of (largest - smallest channel) / largest, in linear
+## light (0 = grey, 1 = a pure colour). Used to keep blurring from greying the glass.
+func _saturation(light_image: Image) -> float:
+	var small := light_image.duplicate() as Image
+	if small.get_width() > 128:
+		small.resize(128, maxi(small.get_height() * 128 / small.get_width(), 1), Image.INTERPOLATE_BILINEAR)
+	var bytes := small.get_data()
+	var values := PackedFloat32Array()
+	values.resize(small.get_width() * small.get_height() * 3)
+	for i in values.size() / 3:
+		values[i * 3] = _to_linear(bytes[i * 4] / 255.0)
+		values[i * 3 + 1] = _to_linear(bytes[i * 4 + 1] / 255.0)
+		values[i * 3 + 2] = _to_linear(bytes[i * 4 + 2] / 255.0)
+	return _saturation_of(values)
+
+
+static func _saturation_of(values: PackedFloat32Array) -> float:
+	var chroma := 0.0
+	var peak := 0.0
+	for i in values.size() / 3:
+		var hi := maxf(values[i * 3], maxf(values[i * 3 + 1], values[i * 3 + 2]))
+		var lo := minf(values[i * 3], minf(values[i * 3 + 1], values[i * 3 + 2]))
+		chroma += hi - lo
+		peak += hi
+	return chroma / maxf(peak, 0.0001)
 
 
 ## One box-blur pass over interleaved RGB floats, window 2 * radius + 1, zero beyond the edges.
@@ -382,7 +457,7 @@ func _peak(light_image: Image) -> float:
 	for y in grid.get_height():
 		for x in grid.get_width():
 			var c := grid.get_pixel(x, y)
-			peak = maxf(peak, pow(maxf(c.r, maxf(c.g, c.b)), 2.2))  # linear light
+			peak = maxf(peak, _to_linear(maxf(c.r, maxf(c.g, c.b))))  # linear light
 	return peak
 
 
@@ -427,7 +502,9 @@ func aaa_get_state() -> Dictionary:
 		"patch_size": [first.size.x, first.size.y, first.size.z],
 		"landing": [_landing.x, _landing.y, _landing.z],
 		"decals": _decals.size(),
+		"first_fades": [first.upper_fade, first.lower_fade],
 		"blur_meters": Array(_sigmas),
+		"saturation": Array(_saturations),  # the unblurred light image first, then each layer
 		"has_halo": _decals.any(func(decal: Decal) -> bool: return decal.name == &"StainedGlassHalo"),
 		"bounce": _bounce_light != null,
 		"bounce_visible": _bounce_light != null and _bounce_light.visible,
