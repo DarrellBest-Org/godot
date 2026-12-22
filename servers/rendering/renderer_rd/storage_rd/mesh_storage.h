@@ -66,8 +66,20 @@ public:
 		INDIRECT_MULTIMESH_COMMAND_STRIDE = 5
 	};
 
+	// Gets the CPU data of each triangle surface as it is added, so ray tracing can keep its own copy of the
+	// geometry (the draw buffers are not built for acceleration structures and the CPU data is gone afterwards).
+	class RayTracingGeometryListener {
+	public:
+		static constexpr uint32_t INVALID_GEOMETRY = UINT32_MAX;
+		virtual uint32_t ray_tracing_geometry_add(const RenderingServerTypes::SurfaceData &p_surface) = 0;
+		virtual void ray_tracing_geometry_free(uint32_t p_geometry) = 0;
+		virtual ~RayTracingGeometryListener() {}
+	};
+
 private:
 	static MeshStorage *singleton;
+
+	RayTracingGeometryListener *ray_tracing_listener = nullptr;
 
 	RID default_rd_storage_buffer;
 
@@ -118,6 +130,9 @@ private:
 			RID index_array;
 			uint32_t index_count = 0;
 			uint32_t index_draw_count = 0; // 0 = index_count; set by mesh_surface_set_index_draw_count.
+
+			// Handle of this surface's geometry in the ray tracing scene (INVALID_GEOMETRY when not traced).
+			uint32_t ray_tracing_geometry = RayTracingGeometryListener::INVALID_GEOMETRY;
 
 			struct LOD {
 				float edge_length = 0.0;
@@ -455,6 +470,14 @@ public:
 		Mesh::Surface *surface = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return surface->primitive;
 	}
+
+	_FORCE_INLINE_ uint32_t mesh_surface_get_ray_tracing_geometry(void *p_surface) const {
+		const Mesh::Surface *surface = reinterpret_cast<const Mesh::Surface *>(p_surface);
+		return surface->ray_tracing_geometry;
+	}
+
+	// Set once at startup, before any mesh exists, when ray tracing is enabled and supported.
+	void set_ray_tracing_geometry_listener(RayTracingGeometryListener *p_listener) { ray_tracing_listener = p_listener; }
 
 	_FORCE_INLINE_ uint32_t mesh_surface_get_vertex_count(void *p_surface) {
 		Mesh::Surface *surface = reinterpret_cast<Mesh::Surface *>(p_surface);

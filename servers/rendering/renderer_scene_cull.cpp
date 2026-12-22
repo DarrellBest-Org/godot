@@ -3311,6 +3311,34 @@ void RendererSceneCull::_scene_particles_set_view_axis(RID p_particles, const Ve
 	RSG::particles_storage->particles_set_view_axis(p_particles, p_axis, p_up_axis);
 }
 
+void RendererSceneCull::_update_ray_tracing_scenario(Scenario *p_scenario, const Vector3 &p_camera_position) {
+	ray_tracing_instances.clear();
+	for (uint32_t i = 0; i < p_scenario->instance_data.size(); i++) {
+		const InstanceData &idata = p_scenario->instance_data[i];
+		if ((idata.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH) {
+			continue;
+		}
+		if (idata.flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN) {
+			continue;
+		}
+		if (idata.visibility_index != -1) {
+			// Keep only the level of a visibility-range (HLOD) chain that this camera would draw, so the levels
+			// do not stack up in the ray tracing scene. Margins and fades are ignored.
+			const InstanceVisibilityData &vis = p_scenario->instance_visibility[idata.visibility_index];
+			const float distance = p_camera_position.distance_to(vis.position);
+			if ((vis.range_end > 0.0f && distance > vis.range_end) || (vis.range_begin > 0.0f && distance < vis.range_begin)) {
+				continue;
+			}
+		}
+		RendererSceneRender::RayTracingInstance rt_instance;
+		rt_instance.geometry = idata.instance_geometry;
+		rt_instance.visible = !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY);
+		rt_instance.casts_shadows = idata.flags & InstanceData::FLAG_CAST_SHADOWS;
+		ray_tracing_instances.push_back(rt_instance);
+	}
+	scene_render->ray_tracing_update_scenario(p_scenario->self, Span<RendererSceneRender::RayTracingInstance>(ray_tracing_instances.ptr(), ray_tracing_instances.size()));
+}
+
 void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows, RenderingServerTypes::RenderInfo *r_render_info) {
 	Instance *render_reflection_probe = instance_owner.get_or_null(p_reflection_probe); //if null, not rendering to it
 
@@ -3717,6 +3745,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	if (p_viewport.is_valid()) {
 		occluders_tex = RSG::viewport->viewport_get_occluder_debug_texture(p_viewport);
 		prev_camera_data = RSG::viewport->viewport_get_prev_camera_data(p_viewport);
+	}
+
+	if (scene_render->ray_tracing_is_enabled()) {
+		RENDER_TIMESTAMP("Update Ray Tracing Scene");
+		_update_ray_tracing_scenario(scenario, p_camera_data->main_transform.origin);
 	}
 
 	RENDER_TIMESTAMP("Render 3D Scene");
@@ -4420,6 +4453,7 @@ bool RendererSceneCull::free(RID p_rid) {
 
 		RSG::light_storage->shadow_atlas_free(scenario->reflection_probe_shadow_atlas);
 		RSG::light_storage->reflection_atlas_free(scenario->reflection_atlas);
+		scene_render->ray_tracing_scenario_free(p_rid);
 		scenario_owner.free(p_rid);
 		RendererSceneOcclusionCull::get_singleton()->remove_scenario(p_rid);
 

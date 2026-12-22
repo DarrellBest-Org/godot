@@ -3410,6 +3410,13 @@
 				Sets the filter quality for omni and spot light shadows in 3D. See also [member ProjectSettings.rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]. This parameter is global and cannot be set on a per-viewport basis.
 			</description>
 		</method>
+		<method name="ray_tracing_get_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the state of the hardware ray tracing scene: [code]enabled[/code] and [code]supported[/code] (bools), [code]geometries[/code] (mesh surfaces with a bottom-level acceleration structure), [code]triangles[/code], [code]pending_blas[/code] (surfaces waiting for their first build), [code]instances[/code] (top-level instances of the last scenario rendered) and [code]heap_bytes[/code] (GPU memory of the geometry copies). See [member ProjectSettings.rendering/ray_tracing/enabled].
+				[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods; returns an empty [Dictionary] otherwise.
+			</description>
+		</method>
 		<method name="reflection_probe_create">
 			<return type="RID" />
 			<description>
@@ -5661,6 +5668,10 @@
 		<constant name="VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER" value="26" enum="ViewportDebugDraw">
 			Internal buffer is drawn instead of regular scene so you can see the per-pixel output that will be used by post-processing effects.
 			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
+		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_RAY_TRACING" value="29" enum="ViewportDebugDraw">
+			Traces one ray per pixel through the hardware ray tracing scene and shows the hit surfaces lit by the first directional light with a ray-traced shadow.
+			[b]Note:[/b] Only supported when using the Forward+ rendering method, with [member ProjectSettings.rendering/ray_tracing/enabled] on a GPU with ray query support.
 		</constant>
 		<constant name="VIEWPORT_VRS_DISABLED" value="0" enum="ViewportVRSMode">
 			Variable rate shading is disabled.
