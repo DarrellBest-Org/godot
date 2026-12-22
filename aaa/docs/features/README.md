@@ -188,7 +188,7 @@ is part of the first feature that needs it.
 | G17 | [Audio](G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](G18-cinematics.md) | 30 | Add-on |
 | G19 | [Networking](G19-networking.md) | 25 | Add-on |
-| G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
+| G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
 | G21 | [Save and world state](G21-save-and-world-state.md) (new) | 20 | Add-on |
 | G22 | [Localization and accessibility](G22-localization-and-accessibility.md) (new) | 45 | Add-on |
 | G23 | [UI framework](G23-ui-framework.md) (new) | 55 | Add-on |

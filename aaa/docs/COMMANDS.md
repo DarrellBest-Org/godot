@@ -609,6 +609,18 @@ Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no bro
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
 
+## Crowds (`addons/aaa_crowd`)
+
+Hundreds of walkers from one skinned person, drawn as instances. Three parts:
+
+- `AaaVatBake.bake(...)` samples a skinned mesh's clips into two half-float textures (positions and normals), all surfaces in one table; at most 16,384 vertices and 4,096 pixels a side, and it says which limit was broken.
+- `AaaCrowdSim` moves the walkers: goals, stepping aside before a collision, circles and wall segments to walk round, and no walker standing in another. It uses arrays only, so the same seed gives the same `state_hash()`, stepped directly or on a worker thread. A walker that gets nowhere for 45 steps walks off to one side for 45 more, so two queues cannot lock each other at a corner.
+- `AaaCrowd` (a `Node3D`) draws them: `add_body_type(mesh, vat)` gives each surface its own material with the albedo, roughness, metallic and normal map of the original. Steps run on `WorkerThreadPool` and the picture blends between the last two (`threaded`, on by default). Walkers past `slow_distance` refresh less often and past `cull_distance` are not drawn. `hand_over(id, actor)` swaps a walker for a full character at the same place and heading, `take_back(id)` returns it. Calls that change the simulation (goals, new walkers, obstacles, hand-over) wait for the running step first.
+
+Check: `tests/test_crowd.py`. 1,000 walkers in two head-on streams with pillars and walls: 0.09 % of walker-steps overlap by 5 cm or more, none enters an obstacle, 7 are behind their start after 600 steps and all are through by 1,800. A step is about 19 ms of one worker thread; the main thread spends 1.9 ms a frame (9.1 ms when it steps itself). Ryzen 9950X3D, not timed on a GPU.
+
+Not yet: paths round large obstacles (walkers head straight for their goal; feed them goals from a navigation path), height from the ground (`heights` is the caller's), sitting, talking or standing groups, a distant sprite level.
+
 ## People (`addons/aaa_character`)
 
 `AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
