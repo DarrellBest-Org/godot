@@ -161,3 +161,13 @@ def test_effects_free_their_gpu_objects_with_a_separate_render_thread(
     assert tagged(run.lines_with("EFFECT_LIFETIME "), "EFFECT_LIFETIME") == {"effects": 6}
     leaks = [line for line in run.output.splitlines() if "free_rid" in line or "RID allocations" in line]
     assert not leaks, leaks[:6]
+
+
+@pytest.mark.godot
+def test_a_quality_preset_does_not_keep_the_environment_alive(rooms: Platform) -> None:
+    rooms.godot.import_assets()
+    settings = rooms.settings
+    command = [str(settings.require_godot()), "--headless", "--path", str(settings.require_project()), "--script"]
+    run = process.run([*command, str(SCRIPTS / "quality_release.gd")], timeout=120)
+    result = tagged(run.lines_with("QUALITY_RELEASE "), "QUALITY_RELEASE")
+    assert result == {"off": True, "restored": True, "held": False}, run.output[-2000:]
