@@ -230,7 +230,7 @@ def _bleed(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
         fresh = (known < 0.5) & (weight > 0.02)
         out = np.where(fresh[..., None], spread, out)
         known = np.maximum(known, fresh.astype(np.float32))
-    mean = (rgb * solid[..., None]).sum((0, 1)) / max(solid.sum(), 1)
+    mean = (rgb * solid[..., None]).sum((0, 1)) / max(float(solid.sum()), 1.0)
     filled: np.ndarray = np.where(known[..., None] > 0.5, out, mean)
     return filled
 
