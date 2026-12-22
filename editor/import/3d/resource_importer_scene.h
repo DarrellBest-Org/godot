@@ -118,6 +118,7 @@ public:
 private:
 	mutable const HashMap<StringName, Variant> *current_options = nullptr;
 	mutable const Dictionary *current_options_dict = nullptr;
+	String scene_import_type = "PackedScene";
 	List<ResourceImporter::ImportOption> *current_option_list = nullptr;
 
 protected:
@@ -145,6 +146,10 @@ public:
 
 	virtual void get_import_options(const String &p_path, List<ResourceImporter::ImportOption> *r_options);
 	virtual Variant get_option_visibility(const String &p_path, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) const;
+
+	// What the scene is imported as; set before pre_process().
+	void set_scene_import_type(const String &p_type) { scene_import_type = p_type; }
+	const String &get_scene_import_type() const { return scene_import_type; }
 
 	virtual void pre_process(Node *p_scene, const HashMap<StringName, Variant> &p_options);
 	virtual void post_process(Node *p_scene, const HashMap<StringName, Variant> &p_options);

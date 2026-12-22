@@ -5,6 +5,8 @@
 	</brief_description>
 	<description>
 		Draws one copy of a [VirtualMesh] for each transform in [member instance_transforms]. Every frame a compute shader tests every cluster of every copy and keeps the cut whose simplification error projects to at most [member lod_error_pixels] pixels, so near copies get the source detail and far copies get coarse clusters, with no cracks inside a copy. The chosen triangles of all copies are packed into one index buffer of fixed size, see [member triangle_budget], and drawn with one indirect draw command per copy. All copies share one vertex buffer and one material.
+		The import option [b]Meshes &gt; Virtual Geometry[/b] of a 3D scene uses this node for its detailed static meshes, with one node per surface. Meshes that are skinned or have blend shapes, a script, or an animated material stay ordinary meshes.
+		[b]Note:[/b] [LightmapGI] and [VoxelGI] leave this node out of their bakes.
 		For a single copy, or when the cut has to be frozen and inspected, use [VirtualMeshInstance3D].
 		The camera of the viewport the node is in, normally the main viewport, picks the cut and draws only the clusters it can see, see [member frustum_culling] and [member occlusion_culling]. Everything else that draws the node, such as shadows, reflection probes and other viewports, uses the same cut and draws all of it.
 		In the editor, the cut follows the camera of the first 3D viewport. Without a camera, the root cut is drawn.
@@ -64,7 +66,7 @@
 			If [code]true[/code], reads the triangle and cluster counts of the previous frame back from the GPU every frame, for [method get_drawn_triangle_count], [method get_cut_triangle_count], [method get_cut_cluster_count] and [method get_drawn_error_pixels]. The readback stalls until the GPU has finished, so use it only for debugging. Changing it rebuilds the GPU buffers.
 		</member>
 		<member name="triangle_budget" type="int" setter="set_triangle_budget" getter="get_triangle_budget" default="4000000">
-			The largest number of triangles in the cuts of all copies, before culling. It sets the size of the index buffer the cut is written to, which takes 12 bytes of video memory per triangle whether or not it is full, so the default takes 48 MB. A view that needs more triangles gets a coarser cut in the same frame, with no holes. Values are clamped between [code]1024[/code] and [code]11000000[/code], and the buffer always has room for the root cut of every copy. Changing it rebuilds the GPU buffers.
+			The largest number of triangles in the cuts of all copies, before culling. It sets the size of the index buffer the cut is written to, which takes 12 bytes of video memory per triangle whether or not it is full, so the default takes 48 MB. It is no larger than the source triangles of all copies need. A view that needs more triangles gets a coarser cut in the same frame, with no holes. Values are clamped between [code]1024[/code] and [code]11000000[/code], and the buffer always has room for the root cut of every copy. Changing it rebuilds the GPU buffers.
 		</member>
 		<member name="virtual_mesh" type="VirtualMesh" setter="set_virtual_mesh" getter="get_virtual_mesh">
 			The [VirtualMesh] to draw.

@@ -36,7 +36,24 @@
 
 #include "core/object/class_db.h"
 
+#ifdef TOOLS_ENABLED
+#include "editor/editor_node.h"
+#include "editor/virtual_geometry_import_plugin.h"
+
+static void _editor_init() {
+	Ref<VirtualGeometryImportPlugin> plugin;
+	plugin.instantiate();
+	ResourceImporterScene::add_post_importer_plugin(plugin);
+}
+#endif
+
 void initialize_virtual_geometry_module(ModuleInitializationLevel p_level) {
+#ifdef TOOLS_ENABLED
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		EditorNode::add_init_callback(_editor_init);
+		return;
+	}
+#endif
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}

@@ -44,6 +44,16 @@
 #include "scene/resources/mesh.h"
 #include "tests/test_macros.h"
 
+#ifdef TOOLS_ENABLED
+#include "../editor/virtual_geometry_import_plugin.h"
+
+#include "scene/3d/importer_mesh_instance_3d.h"
+#include "scene/3d/mesh_instance_3d.h"
+#include "scene/animation/animation_player.h"
+#include "scene/resources/3d/importer_mesh.h"
+#include "scene/resources/material.h"
+#endif
+
 #include <cfloat>
 
 namespace TestVirtualGeometry {
@@ -413,6 +423,198 @@ TEST_CASE("[VirtualGeometry] Chunk bounds never hide a cluster of the cut") {
 	CHECK(broken == 0);
 	CHECK(skippable > 0);
 }
+
+// Splits the grid's triangles in two along a wavy line, each half with its own vertices.
+inline void split_grid(int p_cells, Array r_halves[2]) {
+	const Array grid = make_grid_arrays(p_cells);
+	const PackedVector3Array vertices = grid[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array indices = grid[Mesh::ARRAY_INDEX];
+	for (int half = 0; half < 2; half++) {
+		PackedVector3Array v;
+		PackedInt32Array idx;
+		HashMap<int, int> map;
+		for (int i = 0; i < indices.size(); i += 6) { // Whole cells.
+			const int cell = i / 6;
+			const int x = cell % p_cells;
+			const int z = cell / p_cells;
+			const bool second = x > p_cells / 2 + int(p_cells * 0.2f * Math::sin(z * 0.3f));
+			if (second != (half == 1)) {
+				continue;
+			}
+			for (int k = 0; k < 6; k++) {
+				const int g = indices[i + k];
+				if (!map.has(g)) {
+					map[g] = v.size();
+					v.push_back(vertices[g]);
+				}
+				idx.push_back(map[g]);
+			}
+		}
+		r_halves[half].resize(Mesh::ARRAY_MAX);
+		r_halves[half][Mesh::ARRAY_VERTEX] = v;
+		r_halves[half][Mesh::ARRAY_INDEX] = idx;
+	}
+}
+
+// Cracks between two halves drawn at the cuts for two different distances.
+inline int seam_cracks(const Ref<VirtualMesh> &p_a, const Ref<VirtualMesh> &p_b, float p_error_a, float p_error_b) {
+	PackedVector3Array vertices = p_a->get_arrays()[Mesh::ARRAY_VERTEX];
+	const int offset = vertices.size();
+	vertices.append_array(p_b->get_arrays()[Mesh::ARRAY_VERTEX]);
+	PackedInt32Array indices = p_a->get_cut_indices(Vector3(5, 20, 5), 500.0f, p_error_a);
+	for (const int32_t i : p_b->get_cut_indices(Vector3(5, 20, 5), 500.0f, p_error_b)) {
+		indices.push_back(i + offset);
+	}
+	return crack_edges(vertices, indices, 10.0f);
+}
+
+TEST_CASE("[VirtualGeometry] Surfaces of one mesh stay connected at any two cuts") {
+	Array halves[2];
+	split_grid(64, halves);
+	Ref<ArrayMesh> mesh;
+	mesh.instantiate();
+	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, halves[0]);
+	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, halves[1]);
+	Ref<VirtualMesh> locked[2];
+	Ref<VirtualMesh> loose[2];
+	for (int i = 0; i < 2; i++) {
+		locked[i].instantiate();
+		REQUIRE(locked[i]->create_from_mesh(mesh, i) == OK); // Finds the seam itself.
+		loose[i].instantiate();
+		REQUIRE(loose[i]->create_from_arrays(halves[i]) == OK);
+		CHECK(locked[i]->get_root_triangle_count() < locked[i]->get_source_triangle_count() / 2);
+	}
+	CHECK(seam_cracks(locked[0], locked[1], 0.0f, 0.0f) == 0);
+	CHECK(seam_cracks(locked[0], locked[1], 1e6f, 0.0f) == 0);
+	CHECK(seam_cracks(locked[0], locked[1], 1e6f, 1e6f) == 0);
+	// Without the seam positions there are cracks, so the checks above mean something.
+	CHECK(seam_cracks(loose[0], loose[1], 1e6f, 0.0f) > 0);
+}
+
+#ifdef TOOLS_ENABLED
+TEST_CASE("[SceneTree][VirtualGeometry] The import option replaces detailed meshes") {
+	Array halves[2];
+	split_grid(64, halves);
+	Ref<ArrayMesh> detailed;
+	detailed.instantiate();
+	Ref<StandardMaterial3D> materials[2];
+	for (int i = 0; i < 2; i++) {
+		materials[i].instantiate();
+		detailed->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, halves[i]);
+		detailed->surface_set_material(i, materials[i]);
+	}
+	Ref<ArrayMesh> simple;
+	simple.instantiate();
+	simple->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, make_grid_arrays(4));
+
+	Node3D *scene = memnew(Node3D);
+	const auto add = [&](const String &p_name, const Ref<ArrayMesh> &p_mesh) {
+		MeshInstance3D *instance = memnew(MeshInstance3D);
+		instance->set_name(p_name);
+		instance->set_mesh(p_mesh);
+		scene->add_child(instance);
+		instance->set_owner(scene);
+		return instance;
+	};
+	MeshInstance3D *rock = add("Rock", detailed);
+	rock->set_position(Vector3(1, 2, 3));
+	rock->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	Node3D *child = memnew(Node3D);
+	child->set_name("Child");
+	rock->add_child(child);
+	child->set_owner(scene);
+	rock->hide();
+	add("Twin", detailed);
+	add("Animated", detailed);
+	Ref<Animation> animation;
+	animation.instantiate();
+	animation->track_set_path(animation->add_track(Animation::TYPE_VALUE), NodePath("Animated:mesh:surface_0/material:albedo_color"));
+	animation->track_set_path(animation->add_track(Animation::TYPE_VALUE), NodePath("Twin:visible"));
+	Ref<AnimationLibrary> library;
+	library.instantiate();
+	library->add_animation("glow", animation);
+	AnimationPlayer *player = memnew(AnimationPlayer);
+	scene->add_child(player);
+	player->set_owner(scene);
+	player->add_animation_library("", library);
+	add("Simple", simple);
+
+	Ref<VirtualGeometryImportPlugin> plugin;
+	plugin.instantiate();
+	HashMap<StringName, Variant> options;
+	options["meshes/virtual_geometry"] = false;
+	options["meshes/virtual_geometry_min_triangles"] = 1000;
+	plugin->pre_process(scene, options);
+	plugin->post_process(scene, options);
+	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Rock"))) != nullptr);
+
+	// On, but imported as something that needs the meshes.
+	options["meshes/virtual_geometry"] = true;
+	plugin->set_scene_import_type("MeshLibrary");
+	plugin->pre_process(scene, options);
+	plugin->post_process(scene, options);
+	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Rock"))) != nullptr);
+
+	plugin->set_scene_import_type("PackedScene");
+	plugin->pre_process(scene, options);
+	plugin->post_process(scene, options);
+	const VirtualMultiMeshInstance3D *first = Object::cast_to<VirtualMultiMeshInstance3D>(scene->get_node(NodePath("Rock")));
+	const VirtualMultiMeshInstance3D *second = Object::cast_to<VirtualMultiMeshInstance3D>(scene->get_node(NodePath("Rock/Rock_surface_1")));
+	const VirtualMultiMeshInstance3D *twin = Object::cast_to<VirtualMultiMeshInstance3D>(scene->get_node(NodePath("Twin")));
+	REQUIRE(first != nullptr);
+	REQUIRE(second != nullptr);
+	REQUIRE(twin != nullptr);
+	CHECK(first->get_position() == Vector3(1, 2, 3));
+	CHECK(second->get_position() == Vector3());
+	CHECK_FALSE(first->is_visible());
+	CHECK(second->is_visible()); // Hidden by its parent only.
+	CHECK(second->get_owner() == scene);
+	CHECK(second->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	CHECK(first->get_virtual_mesh()->get_material() == materials[0]);
+	CHECK(second->get_virtual_mesh()->get_material() == materials[1]);
+	CHECK(first->get_virtual_mesh()->get_source_triangle_count() + second->get_virtual_mesh()->get_source_triangle_count() == 64 * 64 * 2);
+	CHECK(twin->get_virtual_mesh() == first->get_virtual_mesh()); // Built once.
+	CHECK(scene->has_node(NodePath("Rock/Child")));
+	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Simple"))) != nullptr);
+	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Animated"))) != nullptr);
+	memdelete(scene);
+}
+
+TEST_CASE("[SceneTree][VirtualGeometry] The import option builds from uncompressed positions") {
+	Array halves[2];
+	split_grid(64, halves);
+	Ref<ImporterMesh> importer_mesh;
+	importer_mesh.instantiate();
+	for (int i = 0; i < 2; i++) {
+		importer_mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, halves[i], TypedArray<Array>(), Dictionary(), Ref<Material>(), "", Mesh::ARRAY_FLAG_COMPRESS_ATTRIBUTES);
+	}
+	Node3D *scene = memnew(Node3D);
+	ImporterMeshInstance3D *importer_instance = memnew(ImporterMeshInstance3D);
+	importer_instance->set_mesh(importer_mesh);
+	scene->add_child(importer_instance);
+
+	Ref<VirtualGeometryImportPlugin> plugin;
+	plugin.instantiate();
+	HashMap<StringName, Variant> options;
+	options["meshes/virtual_geometry"] = true;
+	plugin->pre_process(scene, options);
+
+	// What the scene importer does in between.
+	MeshInstance3D *instance = memnew(MeshInstance3D);
+	instance->set_name("Rock");
+	instance->set_mesh(importer_mesh->get_mesh());
+	scene->remove_child(importer_instance);
+	memdelete(importer_instance);
+	scene->add_child(instance);
+	instance->set_owner(scene);
+	plugin->post_process(scene, options);
+
+	const VirtualMultiMeshInstance3D *node = Object::cast_to<VirtualMultiMeshInstance3D>(scene->get_node(NodePath("Rock")));
+	REQUIRE(node != nullptr);
+	CHECK(PackedVector3Array(node->get_virtual_mesh()->get_arrays()[Mesh::ARRAY_VERTEX]) == PackedVector3Array(halves[0][Mesh::ARRAY_VERTEX]));
+	memdelete(scene);
+}
+#endif
 
 TEST_CASE("[VirtualGeometry] Culling spheres cover skewed copies") {
 	const Basis turned(Vector3(0, 0, 1), Math::PI / 4);

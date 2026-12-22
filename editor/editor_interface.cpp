@@ -112,16 +112,16 @@ EditorUndoRedoManager *EditorInterface::get_editor_undo_redo() const {
 }
 
 AABB EditorInterface::_calculate_aabb_for_scene(Node *p_node, AABB &p_scene_aabb) {
-	MeshInstance3D *mesh_node = Object::cast_to<MeshInstance3D>(p_node);
-	if (mesh_node && mesh_node->get_mesh().is_valid()) {
+	GeometryInstance3D *geometry_node = Object::cast_to<GeometryInstance3D>(p_node);
+	if (geometry_node && geometry_node->get_aabb().has_surface()) {
 		Transform3D accum_xform;
-		Node3D *base = mesh_node;
+		Node3D *base = geometry_node;
 		while (base) {
 			accum_xform = base->get_transform() * accum_xform;
 			base = Object::cast_to<Node3D>(base->get_parent());
 		}
 
-		AABB aabb = accum_xform.xform(mesh_node->get_mesh()->get_aabb());
+		AABB aabb = accum_xform.xform(geometry_node->get_aabb());
 		p_scene_aabb.merge_with(aabb);
 	}
 
