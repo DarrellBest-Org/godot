@@ -31,8 +31,8 @@ void fragment() {
 		albedo = mix(finish * (0.55 + 0.35 * fine), soil, 0.25 + 0.65 * dirty);
 		rough = mix(0.7, 0.95, dirty);
 	}
-	ALBEDO = albedo;
-	ROUGHNESS = rough;
+	ALBEDO = albedo * mix(1.0, 0.4, wetness);
+	ROUGHNESS = mix(rough, 0.65, wetness);
 	SPECULAR = 0.25;
 	// The sunken side sits in the soil's shadow.
 	AO = smoothstep(-0.5, 0.3, local_pos.y) * 0.6 + 0.4;

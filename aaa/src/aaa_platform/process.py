@@ -40,19 +40,35 @@ def display_prefix(display: str, size: tuple[int, int] = (1920, 1080)) -> list[s
     return ["xvfb-run", "-a", "-s", f"-screen 0 {size[0]}x{size[1]}x24"]
 
 
+_running: set[subprocess.Popen[str]] = set()  # the children run() is waiting for
+
+
+def stop_running() -> None:
+    """Stops whatever ``run`` was still waiting for when it was interrupted. A child has a session of its own, so
+    a Ctrl-C in the terminal never reaches it and the game would play on without a parent."""
+    for process in tuple(_running):
+        kill_group(process)
+        _running.discard(process)
+
+
 class ReadyWatch:
     """Tells a game that is slow to start from one that hangs. Fed the game's output line by line, ``problem()``
     says why to stop it: no sign of life for ``window`` seconds, or not ready ``limit`` seconds after the start.
     Signs of life are the start itself and each line with ``PROGRESS`` (harness.gd prints one when it loads, when
     the scene is up and as warm-up frames are drawn). Other output does not count: a game whose harness failed to
-    load may print on and never get ready. Once ``marker`` was seen there is no problem any more."""
+    load may print on and never get ready. After the first sign of life the silence may last ``frame_window`` seconds,
+    if given: nothing can be printed while one frame is drawn, and the first compiles every shader. Once ``marker``
+    was seen there is no problem any more."""
 
     PROGRESS = "HARNESS STARTING"
 
-    def __init__(self, marker: str, window: float, limit: float = math.inf) -> None:
+    def __init__(
+        self, marker: str, window: float, limit: float = math.inf, *, frame_window: float | None = None
+    ) -> None:
         self.marker = marker
         self.window = window
         self.limit = limit
+        self.frame_window = window if frame_window is None else frame_window
         self.started = self._alive = time.monotonic()
         self.ready_seconds: float | None = None
         self._last = ""
@@ -72,10 +88,10 @@ class ReadyWatch:
         now = time.monotonic()
         if now - self.started > self.limit:
             return f"was still starting after {self.limit:.0f} s (last: {self._last or 'no sign of the test harness'})"
-        if now - self._alive <= self.window:
+        if now - self._alive <= (self.frame_window if self._last else self.window):
             return None
         if self._last:
-            return f"hung while starting: nothing for {self.window:.0f} s after {self._last!r}"
+            return f"hung while starting: nothing for {self.frame_window:.0f} s after {self._last!r}"
         return (
             f"never printed {self.marker!r} and gave no sign of the test harness within {self.window:.0f} s (did it "
             "fail to load? see the log)"
@@ -91,6 +107,7 @@ def run(
     env: dict[str, str] | None = None,
     ready_marker: str | None = None,
     ready_timeout: float = 240.0,
+    frame_timeout: float | None = None,
     start_limit: float | None = None,
     offscreen: bool = False,
     quiet_timeout: float | None = None,
@@ -99,7 +116,8 @@ def run(
 
     With ``ready_marker``, the run is stopped early with ``not_ready`` when it shows no progress towards that
     text for ``ready_timeout`` seconds (``ReadyWatch``): a game whose test harness failed to load would otherwise
-    idle until the full timeout. With ``start_limit``, getting ready may take that long and ``timeout`` counts from
+    idle until the full timeout. ``frame_timeout`` is the silence allowed once the harness is up and frames are drawn
+    (default: the same). With ``start_limit``, getting ready may take that long and ``timeout`` counts from
     then on, so a slow start does not eat the time for the work.
     ``offscreen`` keeps the child's windows hidden (``start_hidden``, ``keep_hidden``). With
     ``quiet_timeout``, a run that prints nothing for that long is stopped with ``stalled`` (a hung program).
@@ -117,8 +135,11 @@ def run(
         **(start_hidden() if offscreen else {}),
         encoding="utf-8",
     )
+    _running.add(process)
     lines: list[str] = []
-    watch = ReadyWatch(ready_marker, ready_timeout, start_limit or math.inf) if ready_marker is not None else None
+    watch = None
+    if ready_marker is not None:
+        watch = ReadyWatch(ready_marker, ready_timeout, start_limit or math.inf, frame_window=frame_timeout)
     last_output = [started]  # when the last line came, for quiet_timeout
 
     def read() -> None:
@@ -157,6 +178,7 @@ def run(
         kill_group(process)
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=10)
+    _running.discard(process)
     reader.join(timeout=10)
     output = "".join(lines)
     if log is not None:

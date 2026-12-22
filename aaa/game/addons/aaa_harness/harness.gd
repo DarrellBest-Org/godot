@@ -431,7 +431,7 @@ func seams() -> Array[Dictionary]:
 		var angles := marker.global_rotation_degrees
 		var forward := -marker.global_basis.z.normalized()
 		found.append({
-			"name": String(marker.name), "position": [at.x, at.y, at.z],
+			"name": String(marker.name), "node": String(marker.get_path()), "position": [at.x, at.y, at.z],
 			"rotation_degrees": [angles.x, angles.y, angles.z], "direction": [forward.x, forward.y, forward.z],
 		})
 	return found
@@ -953,6 +953,8 @@ func set_value(kind: String, target: String, key: String, value_text: String) ->
 		var material := load(target) as ShaderMaterial
 		if material == null:
 			return "%s is not a ShaderMaterial" % target
+		if not ("shader_parameter/" + key) in material:
+			return "%s has no shader parameter %s" % [target, key]
 		material.set_shader_parameter(key, value)
 		return ""
 	var scene := get_tree().current_scene

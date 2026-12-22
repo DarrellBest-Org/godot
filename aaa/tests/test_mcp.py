@@ -31,13 +31,18 @@ EXPECTED = {
     "make_leaf_atlas",
     "bake_impostor",
     "bake_wear",
+    "import_splats",
+    "make_tile_wear",
+    "scan_material",
     "make_stained_glass",
+    "import_ies",
     "reduce_foliage",
     "make_stain_texture",
     "measure_ghost_trail",
     "measure_motion_blur",
     "measure_impostor_swap",
     "measure_lod_pop",
+    "measure_sky_day",
     "make_poster_texture",
     "make_crack_texture",
     "playtest",
@@ -126,3 +131,31 @@ async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: st
     assert result.is_error
     text = result.content[0].text
     assert json.loads(text[text.index("{") :])["error"]["code"] == code
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "method"),
+    [
+        ("bake_wear", {"scene": "res://a.tscn"}, "wear"),
+        ("bake_impostor", {"model": "res://a.tscn"}, "impostor"),
+        ("measure_lod_pop", {"model": "res://a.tscn"}, "lod_pop"),
+        ("measure_sky_day", {}, "sky_day"),
+        ("measure_impostor_swap", {"model": "res://a.tscn", "impostor": "res://b.tscn"}, "impostor_swap"),
+        ("measure_ghost_trail", {}, "ghost_trail"),
+        ("measure_motion_blur", {}, "motion_blur"),
+    ],
+)
+async def test_tools_that_run_godot_on_the_project_take_turns(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, str], method: str
+) -> None:
+    held: list[bool] = []
+
+    class Fake:
+        def __getattr__(self, name: str) -> object:
+            assert name == method
+            return lambda *_: held.append(mcp_server._project_lock.locked()) or {}
+
+    monkeypatch.setattr(mcp_server, "platform", Fake)
+    async with Client(mcp_server.server) as client:
+        await client.call_tool(tool, arguments)
+    assert held == [True], "two at once would import and write the same project"

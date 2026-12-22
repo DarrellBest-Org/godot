@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from aaa_platform import sky_spectral
 from aaa_platform.config import Settings
@@ -97,7 +98,7 @@ def _white(kelvin: float) -> np.ndarray:
 @pytest.mark.godot
 @pytest.mark.render
 def test_the_rendered_sky_and_sun_match_the_spectral_model(settings: Settings, tmp_path: Path) -> None:
-    clear = {"cloud_cover": 0.0, "cirrus": 0.0}
+    clear = {"cloud_cover": 0.0, "cirrus": 0.0, "night_brightness": 1.0}  # no adapting to a low sun
     shots = [
         {"name": f"sun{sun}", "size": [160, 160], "fov": 90, "look": [35, 240], "hdr": True,
          "set": {**clear, "sun_elevation": sun, "sun_bearing": 200.0, "visibility_km": visibility}}
@@ -134,7 +135,8 @@ def test_cloud_cover_hides_that_share_of_the_sky_and_shades_the_sun(settings: Se
         assert 1.0 - report[f"cover{cover}"]["open"] == pytest.approx(cover, abs=0.04)
     # Overcast: next to nothing of the direct sun is left.
     assert report["cover1.0"]["shade"] < 0.12
-    assert report["cover1.0"]["light"] < 0.12
+    # The fork's engine casts the clouds' shadows; any other dims the light itself.
+    assert report["cover1.0"]["casts"] or report["cover1.0"]["light"] < 0.12
 
 
 @pytest.mark.godot
@@ -151,6 +153,36 @@ def test_drifting_clouds_end_up_where_a_fresh_drawing_puts_them(settings: Settin
     start, drifted, redrawn = (_frame(tmp_path, shot) @ LUMINANCE for shot in shots)
     moved = np.abs(start - redrawn).mean()
     assert np.abs(drifted - redrawn).mean() < 0.4 * moved
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_clouds_shade_the_ground_they_stand_before(settings: Settings, tmp_path: Path) -> None:
+    """The plain from above, under two suns and from sea level and 900 m: it must be lit where the sky says that the
+    sun gets through, and dark where it does not. Needs the fork's engine."""
+    size, fov, height = 128, 110.0, 800.0
+    pixels = np.arange(4, size, 8)
+    metres = ((pixels + 0.5) / size * 2 - 1) * np.tan(np.radians(fov / 2)) * height
+    places = [[float(x), float(z)] for z in metres for x in metres]
+    shot: dict[str, Any] = {"size": [size, size], "fov": fov, "look": [-90, 0], "eye": height, "ground": True}
+    shot |= {"hdr": True, "places": places}
+    sky = {"cloud_cover": 0.45, "cirrus": 0.0, "visibility_km": 150.0}
+    shots = [
+        shot | {"name": "high", "set": sky | {"sun_elevation": 50, "cloud_offset_km": [2.1, 3.0]}},
+        shot | {"name": "low", "set": sky | {"sun_elevation": 28, "sun_bearing": 60, "origin_height_m": 900}},
+    ]
+    report = _shots(settings, tmp_path, shots)
+    if not report["high"]["casts"]:
+        pytest.skip("this engine has no DirectionalLight3D.projector_area")
+    for shot in shots:
+        share = np.array(report[shot["name"]]["places"])
+        ground = (_frame(tmp_path, shot) @ LUMINANCE)[np.ix_(pixels, pixels)].ravel()
+        lit, dark = share > 0.9, share < 0.1
+        assert min(lit.sum(), dark.sum()) >= 12, (shot["name"], lit.sum(), dark.sum())
+        # Hills and posts stand on a little of the plain, so a few places may differ.
+        between = np.sqrt(np.median(ground[lit]) * np.median(ground[dark]))
+        assert np.median(ground[lit]) > 2 * np.median(ground[dark])
+        assert (ground[lit] > between).mean() > 0.95 and (ground[dark] < between).mean() > 0.95, shot["name"]
 
 
 @pytest.mark.godot
@@ -197,3 +229,177 @@ def test_the_clock_puts_the_sun_where_it_stands(settings: Settings, tmp_path: Pa
     # Six hours either side of noon: sin(elevation) = sin(latitude) sin(declination).
     expected = np.degrees(np.arcsin(np.sin(np.radians(34.05)) * np.sin(np.radians(23.44))))
     assert np.degrees(np.arcsin(morning[1])) == pytest.approx(expected, abs=0.05)
+
+
+# Year, month, day, hour, hours from UTC, latitude, longitude; then the moon's height and bearing without refraction and
+# the share of it that is lit, by PyEphem 4 (libastro). The second is an eclipse, which this moon does not have.
+MOONS = [
+    ((1969, 7, 20, 21.0, -4, 40.71, -74.01), 23.64, 237.82, 0.349),
+    ((2000, 1, 21, 4.0, 0, 51.5, 0.0), 34.48, 257.10, 1.000),
+    ((2026, 9, 26, 23.0, -7, 34.05, -118.25), 50.40, 125.62, 0.995),
+    ((2026, 9, 14, 19.7, -7, 34.05, -118.25), 10.81, 236.29, 0.169),
+    ((2046, 3, 3, 2.5, -8, 34.05, -118.25), -19.39, 105.06, 0.159),
+    ((2015, 9, 27, 19.4, 2, -25.03, 31.14), 25.84, 76.80, 0.998),
+]
+WHEN = ("year", "month", "day", "hour", "utc_offset", "latitude", "longitude")
+NEW_MOON = dict(zip(WHEN, (2026, 8, 12, 22.5, -7, 34.05, -118.25), strict=True))
+CLEAR = {"sun_from": 1, "cloud_cover": 0.0, "cirrus": 0.0}
+
+
+def _toward(elevation: float, bearing: float) -> np.ndarray:
+    up, turn = np.radians([elevation, bearing])
+    return np.array([np.cos(up) * np.sin(turn), np.sin(up), -np.cos(up) * np.cos(turn)])
+
+
+def _apart(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.degrees(np.arccos(np.clip(a @ b / np.linalg.norm(a) / np.linalg.norm(b), -1, 1))))
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_moon_stands_and_shines_as_it_does_that_night(settings: Settings, tmp_path: Path) -> None:
+    shots = [
+        {"name": str(i), "size": [16, 16], "fov": 60, "look": [40, 20], "frames": 1,
+         "set": {**CLEAR, **dict(zip(WHEN, when, strict=True)), "night_brightness": 1.0}}
+        for i, (when, _, _, _) in enumerate(MOONS)
+    ]  # fmt: skip
+    report = _shots(settings, tmp_path, shots)
+    for i, (when, elevation, bearing, lit) in enumerate(MOONS):
+        shot = report[str(i)]
+        assert _apart(np.array(shot["moon"]), _toward(elevation, bearing)) < 0.1, when
+        assert shot["moon_lit"] == pytest.approx(lit, abs=0.015), when
+    # The full moon is 400,000 times weaker than the sun; the air at 50 degrees of height leaves about 0.8 of it.
+    assert report["2"]["moonlight"] == pytest.approx(2.49e-6 * 0.8, rel=0.25)
+    # A sixth of the disc gives far less than a sixth of the light: at a low angle its ground lies in its own shadows.
+    assert report["3"]["moonlight"] < report["2"]["moonlight"] * 0.05
+    assert report["4"]["moonlight"] == pytest.approx(0.0, abs=1e-12)  # it is down
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_stars_stand_where_they_do_and_keep_their_light(settings: Settings, tmp_path: Path) -> None:
+    vega = (82.96, 314.36)  # PyEphem 4, as above
+    common = {"size": [240, 240], "look": list(vega), "hdr": True, "set": {**CLEAR, **NEW_MOON, "light_pollution": 1.0}}
+    shots = [{**common, "name": str(fov), "fov": fov} for fov in (4, 12)]
+    report = _shots(settings, tmp_path, shots)
+    light = []
+    for shot in shots:
+        frame, rays = _frame(tmp_path, shot) @ LUMINANCE, _directions(shot)
+        row, column = np.unravel_index(frame.argmax(), frame.shape)
+        assert _apart(rays[row, column], _toward(*vega)) < 0.1
+        near = frame[row - 4 : row + 5, column - 4 : column + 5]
+        pixel = (2 * np.tan(np.radians(shot["fov"] / 2)) / 240) ** 2
+        light.append(float((near - np.median(frame)).sum() * pixel) / report[shot["name"]]["brighter"])
+    # Magnitude 0.03, a tenth of its light kept (AaaStars.light), a little lost in the air; in units of the sun's.
+    assert light[0] == pytest.approx(2.54e-6 * 0.11 * np.pi / 128000 * 0.85, rel=0.2)
+    assert light[1] == pytest.approx(light[0], rel=0.1)  # however wide the lens
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_light_pollution_follows_bortles_scale(settings: Settings, tmp_path: Path) -> None:
+    added = {3: 0.00005, 5: 0.0005, 7: 0.003, 9: 0.017}  # cd/m2, straight up
+    shots = [
+        {"name": str(level), "size": [32, 32], "fov": 10, "look": [89.5, 0], "hdr": True,
+         "set": {**CLEAR, **NEW_MOON, "visibility_km": 30.0, "light_pollution": level, "star_strength": 0.0}}
+        for level in (1, *added)
+    ]  # fmt: skip
+    report = _shots(settings, tmp_path, shots)
+    zenith = {
+        int(s["name"]): float(np.median(_frame(tmp_path, s) @ LUMINANCE))
+        / report[s["name"]]["brighter"]
+        / (np.pi / 128000)
+        for s in shots
+    }
+    assert 0.0001 < zenith[1] < 0.0003  # a natural sky, 0.00017 by Bortle's best
+    for level, expected in added.items():
+        assert zenith[level] - zenith[1] == pytest.approx(expected, rel=0.1), level
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_dusk_only_gets_darker(settings: Settings, tmp_path: Path) -> None:
+    """The picture adapts as night falls, but never so fast that the sky gets brighter again. No moon, no city."""
+    heights = list(range(10, -20, -2))
+    shots = [
+        {"name": str(i), "size": [32, 32], "fov": 20, "look": [80, 90], "hdr": True,
+         "set": {"cloud_cover": 0.0, "cirrus": 0.0, "sun_elevation": float(height), "light_pollution": 1.0,
+                 "moon_from": 1, "moon_elevation": -30.0, "star_strength": 0.0}}
+        for i, height in enumerate(heights)
+    ]  # fmt: skip
+    _shots(settings, tmp_path, shots)
+    sky = np.array([np.median(_frame(tmp_path, shot) @ LUMINANCE) for shot in shots])
+    after_sunset = sky[heights.index(0) :]
+    assert (after_sunset[1:] < after_sunset[:-1] * 1.03).all(), sky
+    assert after_sunset[-1] > 1e-4, "stars and hills need something to stand against"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_moon_up_by_day_leaves_the_ground_alone(settings: Settings, tmp_path: Path) -> None:
+    """The moon lights the haze in a second pass, which once blackened everything behind it."""
+    common = {"size": [160, 90], "fov": 70, "look": [0, 275], "hdr": True, "ground": True, "frames": 4}
+    day = {**CLEAR, "year": 2026, "month": 8, "day": 14, "hour": 16.0}  # the moon is 40 degrees up
+    shots = [
+        {**common, "name": "with", "set": day},
+        {**common, "name": "again", "set": day},
+        {**common, "name": "without", "set": {**day, "night": False}},
+    ]
+    _shots(settings, tmp_path, shots)
+    ground = {shot["name"]: _frame(tmp_path, shot)[-20:].mean(axis=(0, 1)) for shot in shots}
+    np.testing.assert_allclose(ground["again"], ground["with"], rtol=0.01)
+    np.testing.assert_allclose(ground["with"], ground["without"], rtol=0.02)
+
+
+WEATHERS = ("clear", "fair", "broken", "overcast", "fog", "wind", "rain", "storm")
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_each_weather_has_its_light(settings: Settings, tmp_path: Path) -> None:
+    """Measured in nine overcast, misty and stormy sky photos: grey air and cloud, not blue; brighter up than along."""
+    common = {"size": [160, 90], "fov": 75, "look": [18, 250], "hdr": True, "ground": True}
+    small = {"sun_elevation": 45.0, "sun_bearing": 190.0, "cloud_resolution": 1024, "cloud_steps": 48}
+    shots = [{**common, "name": name, "weather": i, "set": small} for i, name in enumerate(WEATHERS)]
+    _shots(settings, tmp_path, shots)
+    frames = {name: _frame(tmp_path, shot) for name, shot in zip(WEATHERS, shots, strict=True)}
+    sky = {name: np.median(frame[:50].reshape(-1, 3), axis=0) for name, frame in frames.items()}
+    ground = {name: float(np.median(frame[-20:] @ LUMINANCE)) for name, frame in frames.items()}
+    for name in ("overcast", "fog", "rain", "storm"):
+        red, green, blue = sky[name]
+        assert 0.9 < red / green < 1.1, (name, sky[name])
+        assert 0.9 < blue / green < 1.2, (name, sky[name])  # the photos: 1.0 to 1.2
+    assert sky["clear"][2] / sky["clear"][1] > 1.4
+    assert ground["clear"] > 2.0 * ground["overcast"] > 2.0 * ground["rain"] > 2.0 * ground["storm"]
+    # Hills 28 km away stand out in clear air; fog hides even those 2 km away.
+    detail = {name: float(np.log2(frames[name][56:63] @ LUMINANCE).std()) for name in ("clear", "fog")}
+    assert detail["fog"] < 0.3 * detail["clear"], detail
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_weather_changes_without_a_jump(settings: Settings, tmp_path: Path) -> None:
+    """Clear to storm, every frame, four times as fast as `change_weather` does by itself."""
+    pictures = 330
+    small = {"sun_elevation": 45.0, "sun_bearing": 190.0, "cloud_resolution": 1024, "cloud_steps": 32}
+    film = {"to": WEATHERS.index("storm"), "seconds": 5.0, "pictures": pictures, "steps": 1}
+    shot = {"name": "film", "size": [96, 54], "fov": 75, "look": [18, 250], "ground": True, "frames": 1,
+            "weather": 0, "set": small, "film": film}  # fmt: skip
+    report = _shots(settings, tmp_path, [shot])["film"]
+    levels = np.array(
+        [np.asarray(Image.open(tmp_path / f"film_{i:04d}.png"), float).mean(axis=2) for i in range(pictures)]
+    )
+    whole = levels.mean(axis=(1, 2))
+    assert whole[0] - whole[-1] > 25.0, "it should have got darker"
+    assert np.abs(np.diff(whole)).max() < 2.5, "levels of 255; the shadow of a cloud once came in one frame"
+    # 11 s at 5 s to a step of 1/e: all but a tenth of the way.
+    assert report["weather"][0] == pytest.approx(0.97 * (1.0 - np.exp(-pictures / 30.0 / 5.0)), abs=0.02)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_weather_can_be_set_at_once(settings: Settings, tmp_path: Path) -> None:
+    shot = {"name": "now", "size": [16, 16], "fov": 60, "look": [40, 20], "weather": WEATHERS.index("fog"),
+            "set": {"cloud_resolution": 1024, "cloud_steps": 32}}  # fmt: skip
+    cover, base, _, _, _, _, visibility, *_ = _shots(settings, tmp_path, [shot])["now"]["weather"]
+    assert (cover, base, visibility) == (1.0, 0.5, 1.0)

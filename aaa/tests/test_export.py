@@ -74,6 +74,7 @@ def test_the_temporary_preset_names_its_platform_and_keeps_the_pck_beside_the_bi
     text = preset_text(TARGETS["linux"], tmp_path / "game.x86_64")
     assert preset_names(text) == ["Linux"]
     assert 'platform="Linux"' in text and "embed_pck=false" in text
+    assert 'include_filter="*.hair, *.rig, *.json"' in text
     assert "bundle_identifier" in preset_text(TARGETS["macos"], tmp_path / "game.zip")
     assert preset_names(preset_text(TARGETS["windows"], tmp_path / "game.exe")) == ["Windows Desktop"]
 
@@ -169,6 +170,24 @@ def test_a_linux_export_runs(mode: str, kind: str) -> None:
     assert report["smoke"]["status"] == "pass" and report["smoke"]["kind"] == kind
     if kind == "harness":
         assert any(line.startswith("SMOKE OK") for line in report["smoke"]["lines"])
+
+
+def test_a_preset_for_another_platform_is_refused(settings: Settings, tmp_path: Path) -> None:
+    # Godot exports for the preset's platform: a Linux binary came back as a good "windows" export.
+    fake = _fake_install(tmp_path, settings, ["windows_release_x86_64.exe"])
+    presets = fake.project / exporting.PRESETS_FILE
+    own = '[preset.0]\n\nname="{}"\nplatform="{}"\n\n[preset.0.options]\n\nx=1\n'
+    presets.write_text(
+        own.format("Steam Deck", "Linux") + own.replace("preset.0", "preset.1").format("Steam", "Windows Desktop"),
+        encoding="utf-8",
+    )
+    try:
+        with pytest.raises(AaaError) as error:
+            Exporter(fake, _FakeGodot("4.7.2.stable.mono")).export("windows", preset="Steam Deck")  # type: ignore[arg-type]
+        assert error.value.code == "wrong_preset" and error.value.details["platform"] == "Linux"
+        assert exporting.preset_platform(presets.read_text(encoding="utf-8"), "Steam") == "Windows Desktop"
+    finally:
+        presets.unlink()
 
 
 def test_a_stale_temporary_preset_from_a_killed_export_is_replaced(

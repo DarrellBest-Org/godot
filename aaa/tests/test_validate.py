@@ -12,6 +12,7 @@ from aaa_platform import cli
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
+from aaa_platform.validate import AssetValidator
 
 GOOD_SCENE = '[gd_scene format=3]\n\n[node name="Root" type="Node3D"]\n'
 BROKEN_SCENE = """[gd_scene format=3]
@@ -129,12 +130,23 @@ def test_the_reference_project_validates_clean(settings: Settings) -> None:
         *(
             f"{kit}{piece}.glb"
             for piece in (
+                # what the civic hall kit (hall_*) replaced, still a kit for a plainer building
+                "arch_bay_a",
+                "arch_bay_b",
+                "arch_bay_c",
                 "beam_12",
                 "ceiling_2x2_broken",
                 "column",
+                "column_tall",
+                "gable",
                 "glass_pane_broken_a",
                 "glass_pane_broken_b",
                 "glass_pane_whole",
+                "truss",
+                "vault_4_a",
+                "vault_4_b",
+                "wall_door_2x4",
+                "wall_upper_2x3",
                 "wall_upper_window_2x3",
                 "wall_window_2x4",
             )
@@ -142,6 +154,8 @@ def test_the_reference_project_validates_clean(settings: Settings) -> None:
         "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_arm_2k.jpg",
         "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_nor_gl_2k.jpg",
         f"{tree}jacaranda_tree_1k.gltf",
+        *(f"res://decals/{name}.png" for name in ("enamel_orm", "poster_no_diving", "poster_rules")),
+        *(f"res://kit/hall/hall_drain_grate_2{kind}.glb" for kind in ("", "_open")),
         *maps,
     }, sorted(unused)
     assert result["scanned"]["loaded_by_godot"] > 20, "scenes, resources and scripts are all loaded"
@@ -190,6 +204,18 @@ def test_a_switched_off_import_warns_even_when_one_mesh_is_enabled(tmp_path: Pat
     issues = AssetValidator._lod_issues(settings, "res://plant.glb")
     assert [issue.kind for issue in issues] == ["no_lods"], issues
     assert "meshes/generate_lods=false" in issues[0].detail and "Stem" in issues[0].detail, issues
+
+
+def test_a_texture_over_pillows_pixel_limit_is_reported_not_a_crash(tmp_path: Path) -> None:
+    path = tmp_path / "atlas.png"
+    Image.new("1", (16384, 16384)).save(path)
+    limit = Image.MAX_IMAGE_PIXELS
+    issues = AssetValidator._texture_issues(path, "res://atlas.png", 4096)
+    assert [(issue.kind, issue.detail) for issue in issues] == [
+        ("texture_too_large", "16384x16384 is over the 4096 px budget")
+    ]
+    assert AssetValidator._texture_issues(path, "res://atlas.png", 16384) == []
+    assert limit == Image.MAX_IMAGE_PIXELS, "other readers keep the limit"
 
 
 def test_validation_refuses_paths_outside_the_project(settings: Settings) -> None:

@@ -275,7 +275,7 @@ def test_a_live_set_loads_a_resource_instead_of_clearing_it(settings: Settings) 
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True)["run_id"]
     try:
-        node = "Roof/gable_012/pool_gable"
+        node = "Corridor/wall_solid_2x4_009/pool_wall_solid_2x4"
         platform.runs.request(
             run_id,
             {"op": "set", "node": node, "property": "material_override", "value": "res://materials/concrete.tres"},
@@ -544,8 +544,9 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert small > medium > large > 0, "a power law: many small pieces, few large (covered pieces included)"
     assert 0.2 < big["covered_share"] < 0.9, "pieces under others are left out"
     assert min(big["small"], big["medium"], big["large"]) > 0
-    # Four kinds x three shapes per size class and cell: about 650 multimeshes for this 12 x 8 m pile.
-    assert big["seconds"] < 120 and big["multimeshes"] < 800, "generous: slow CI machines vary"
+    # Four kinds x three shapes x three size classes, in cells sized by their triangles. In cells of 4 m it was 531.
+    assert big["seconds"] < 120, "generous: slow CI machines vary"
+    assert big["multimeshes"] < 250
     kinds = big["kinds"]
     assert sum(kinds.values()) == big["drawn"] and min(kinds.values()) > 0, "every kind of debris in the heap"
     assert kinds["concrete"] > kinds["brick"], "the default mix: concrete, plaster and tile, a fifth brick"
@@ -567,6 +568,16 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert (big["wreck_timbers"], big["wreck_slabs"], big["wreck_shapes"]) == (12, 8, 20)
     assert big["wreck_timber_volume"] > 0 and big["wreck_flipped_faces"] == 0
     assert big["wreck_deepest"] < 0.08 and big["wreck_outside"] <= 0
+    # Steel: bars and sections are closed and face outwards, nothing passes its bounds by more than a section's width
+    # (the line down its middle is what is held inside), and on a bare floor it lies on it.
+    assert big["metal"]["bars"] >= 6 and big["metal"]["sections"] >= 2 and big["metal"]["sheets"] >= 1
+    assert big["metal_volume"] > 0 and big["metal_flipped_faces"] == 0
+    assert big["metal_outside"] < 0.06 and big["metal_repeats"] and big["metal_nodes_when_empty"] == 0
+    assert -0.08 < big["metal_lowest_on_floor"] < 0.02
+    # A bank lies against its wall, highest there, and never inside it; wetting it leaves a shared material dry.
+    assert big["bank_into_wall"] < 1e-4 and big["bank_collision_behind"] < 1e-4
+    assert big["bank_heights"] == pytest.approx([0.4, 0.0]) and big["bank_collision_facing_down"] == 0
+    assert big["bank_wetness"] == pytest.approx(0.8) and not big["bank_shared_material_wetness"]
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
     # A tall pile is climbable: a surface over its footprint, a hull per loose large piece, nothing for the rest.
@@ -579,9 +590,21 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     def same_seed_part(stats: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in stats.items() if key != "seconds"}
 
+    # Distant versions of timbers, slabs and steel: a fraction of the triangles in nearly the same outline.
+    near, far = big["wreck_triangles"]
+    assert 0 < far < near / 5 and big["wreck_far_gap"] < 0.1
+    assert 0 < big["metal"]["far_triangles"] < big["metal"]["triangles"] / 4 and big["metal_far_gap"] < 0.03
+
     first, again, other = pile(100_000, 7), pile(100_000, 7), pile(100_000, 8)
     assert same_seed_part(first) == same_seed_part(again), "a seed gives the same pile, buffers included"
     assert first["fingerprint"] != other["fingerprint"], "another seed gives another pile"
+    # Cells only group the pieces: the same ones, bit for bit, as in 4 m cells, and the same collision.
+    assert first["placement"] == first["placement_in_4_m_cells"]
+    assert first["cells"][0] < first["cells"][1] / 4
+    # What seed 7 gave before cells were sized by content.
+    assert first["placement"]["pieces"] == 17073
+    assert first["placement"]["sum"] == pytest.approx([2598.762, 4489.089, 849.455], abs=0.5)
+    assert first["scatter_multimeshes"] <= 36, "a thin scatter is one cell, however wide (it was over 100 draw calls)"
 
 
 @pytest.mark.godot
@@ -593,10 +616,15 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     finally:
         platform.runs.stop(run_id)
     rubble, wrecks = state["rubble"], state["large_debris"]
-    assert set(wrecks) == {"WreckDeck", "WreckBasin"}
+    banks = {f"Bank{i}" for i in range(1, 4)}
+    assert set(wrecks) == {"WreckDeck", "WreckBasin"} | {f"Wreck{bank}" for bank in banks}
     assert all(wreck["timbers"] > 0 and wreck["slabs"] > 0 for wreck in wrecks.values())
-    assert set(rubble) == {"RubbleDeck", "RubbleBasin", "LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
-    piles = {name: rubble[name] for name in ("RubbleDeck", "RubbleBasin")}
+    steel = state["metal_debris"]
+    assert set(steel) == {name.replace("Wreck", "Steel") for name in wrecks}
+    assert all(metal["bars"] > 0 for metal in steel.values())
+    litter_names = {f"{kind}{floor}" for kind in ("Litter", "Scatter") for floor in ("Basin", "DeckSouth", "DeckNorth")}
+    assert set(rubble) == {"RubbleDeck", "RubbleBasin"} | banks | litter_names
+    piles = {name: rubble[name] for name in {"RubbleDeck", "RubbleBasin"} | banks}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
     assert all(0 < pile["drawn"] <= pile["requested"] for pile in rubble.values())
     litter = [rubble[name]["kinds"] for name in rubble if name.startswith("Litter")]
@@ -744,3 +772,107 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
         "view_ssr": False,
         "view_auto_exposure": False,
     }
+
+
+@pytest.mark.godot
+def test_reparenting_in_a_scene_file_keeps_the_node_where_it_was(settings: Settings) -> None:
+    def node(op: str, **values: Any) -> dict[str, Any]:
+        return {"op": op, **values}
+
+    build = [
+        node("add_node", parent=".", type="Node3D", name="From"),
+        node("add_node", parent=".", type="Node3D", name="To"),
+        node("add_node", parent="From", type="Node3D", name="Lamp"),
+        node("set", node="From", property="position", value=[5, 0, 0]),
+        node("set", node="To", property="position", value=[0, 0, 7]),
+        node("set", node="Lamp", property="position", value=[1, 2, 3]),
+    ]
+    build[-1]["node"] = "From/Lamp"
+    get = node("get", node="To/Lamp", property="position")
+    for keep, expected in ((True, "Vector3(6, 2, -4)"), (False, "Vector3(1, 2, 3)")):
+        move = node("reparent_node", node="From/Lamp", parent="To", keep_global_transform=keep)
+        report = Platform(settings).edit_scene("res://.aaa_never/x.tscn", [*build, move, get], save=False, create=True)
+        assert report["results"][-1]["value"] == expected
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize(
+    ("property", "value"),
+    [
+        ("position", {"value_text": "Vector3(1, 2"}),
+        ("position", {"value": {"x": 1, "y": 2, "z": 3}}),
+        ("position", {}),
+        ("visible", {"value": "False"}),
+        ("gizmo_extents", {"value": "wide"}),
+    ],
+)
+def test_a_value_that_does_not_fit_the_property_is_refused_not_zeroed(
+    settings: Settings, property: str, value: dict[str, Any]
+) -> None:
+    ops = [
+        {"op": "add_node", "parent": ".", "type": "Marker3D", "name": "A"},
+        {"op": "set", "node": "A", "property": property, **value},
+    ]
+    with pytest.raises(AaaError) as error:
+        Platform(settings).edit_scene("res://.aaa_never/x.tscn", ops, save=False, create=True)
+    assert error.value.code == "set_failed" and property in error.value.message
+
+
+@pytest.mark.godot
+def test_values_that_do_fit_still_convert(settings: Settings) -> None:
+    def put(property: str, **value: Any) -> dict[str, Any]:
+        return {"op": "set", "node": "A", "property": property, **value}
+
+    ops = [
+        {"op": "add_node", "parent": ".", "type": "Label3D", "name": "A"},
+        put("position", value=[1, 2, 3]),
+        put("visible", value=0),
+        put("pixel_size", value="0.25"),
+        put("font_size", value=12.0),
+        put("text", value="wet floor"),
+        put("name", value="A"),
+        put("modulate", value_text="Color(1, 0, 0, 1)"),
+        put("material_override", value=None),
+        put("position:x", value=4),
+        put("offset", value_text="Vector2i(3, 4)"),
+    ]
+    results = Platform(settings).edit_scene("res://.aaa_never/x.tscn", ops, save=False, create=True)["results"]
+    values = [result["value"] for result in results[1:]]
+    assert values[:5] == ["Vector3(1, 2, 3)", "false", "0.25", "12", '"wet floor"'], values
+    assert values[6:] == ["Color(1, 0, 0, 1)", "null", "4.0", "Vector2(3, 4)"], values
+
+
+@pytest.mark.godot
+def test_a_live_request_that_changed_nothing_is_not_ok(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    tile = {"op": "set_shader", "resource": "res://materials/tile_wall.tres"}
+    try:
+        good = {**tile, "parameter": "tile_color_a", "value": "Color(1, 0, 1, 1)"}
+        assert platform.runs.request(run_id, good) == {"set": "tile_color_a"}
+        for request, code in (
+            ({**tile, "parameter": "tile_colour_a", "value": "Color(1, 0, 1, 1)"}, "set_failed"),  # no such uniform
+            ({"op": "place", "position": ["1", 0, 0]}, "op_failed"),  # a script error inside the op
+            ({"op": "look", "yaw_degrees": None}, "op_failed"),
+        ):
+            with pytest.raises(AaaError) as error:
+                platform.runs.request(run_id, request)
+            assert error.value.code == code, request
+        assert "player" in platform.runs.request(run_id, {"op": "state"})  # and the run still answers
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_a_route_does_not_pass_from_a_floor_below_its_checkpoints(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        # The checkpoints a storey up, as for a player who fell through the floor: right under one is not there.
+        lift = {"op": "set", "node": "walkthrough", "property": "position", "value": "Vector3(0, 4, 0)"}
+        platform.runs.request(run_id, lift)
+        result = platform.runs.request(run_id, {"op": "route"})
+    finally:
+        platform.runs.stop(run_id)
+    assert not result["ok"], result
+    assert result["checkpoints"] == [] and "4.0 m below" in result["reason"], result

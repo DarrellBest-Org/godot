@@ -24,7 +24,7 @@ import pytest
 from PIL import Image
 
 from aaa_platform.config import Settings
-from aaa_platform.godot import Godot
+from aaa_platform.godot import Godot, engine_errors
 
 ADDON = Path(__file__).resolve().parents[1] / "game" / "addons" / "aaa_bake"
 TEXTURES = 30  # enough reimport work (2048 px each, mipmaps and VRAM compression) to outlast a tiny bake
@@ -166,3 +166,42 @@ def test_a_bake_saves_its_own_scene_when_the_editor_reopens_another(
     printed = next(line for line in lines if line.startswith("BUILD DEPENDENCIES "))
     assert "res://level.lmbake" in printed, f"bake not saved: {printed}"
     assert (project / "other.tscn").read_bytes() == other, "the bake saved another scene"
+
+
+def _room(name: str, lamp: str) -> str:
+    """A box and a lamp of its own colour under a parent, with a LightmapGI that bakes just that parent."""
+    return (
+        f'[node name="{name}" type="Node3D" parent="."]\n\n'
+        f'[node name="Box" type="MeshInstance3D" parent="{name}"]\nmesh = SubResource("b")\n\n'
+        f'[node name="Lamp" type="OmniLight3D" parent="{name}"]\n'
+        f"transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)\nlight_color = {lamp}\nlight_bake_mode = 1\n\n"
+        f'[node name="LightmapGI" type="LightmapGI" parent="{name}"]\nquality = 0\nbounces = 1\n\n'
+    )
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_every_lightmap_of_a_scene_is_baked_to_its_own_file(settings: Settings, tmp_path: Path) -> None:
+    """Only the first LightmapGI used to be baked, and the bake said OK."""
+    project = _project(tmp_path, count=0)
+    box = '[sub_resource type="BoxMesh" id="b"]\nadd_uv2 = true\n\n'
+    root = '[node name="Level" type="Node3D"]\n\n'
+    red, blue = "Color(1, 0, 0, 1)", "Color(0, 0, 1, 1)"
+    (project / "annex.tscn").write_text(f"[gd_scene format=3]\n\n{box}{root}{_room('Shed', red)}", encoding="utf-8")
+    instanced = '[ext_resource type="PackedScene" path="res://annex.tscn" id="1"]\n\n'
+    (project / "level.tscn").write_text(
+        f"[gd_scene format=3]\n\n{instanced}{box}{root}{_room('East', red)}{_room('West', blue)}"
+        '[node name="Annex" parent="." instance=ExtResource("1")]\n',
+        encoding="utf-8",
+    )
+    godot = Godot(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    godot.import_assets()
+    report = godot.bake("res://level.tscn", quality="low")
+    baked = sorted(path.name for path in project.glob("*.lmbake"))
+    assert baked == ["level.east_lightmapgi.lmbake", "level.west_lightmapgi.lmbake"], report
+    assert any(line.startswith("BAKE WARNING Annex/Shed/LightmapGI") for line in report["lines"]), report
+    saved = (project / "level.tscn").read_text(encoding="utf-8")
+    assert all(f"res://{name}" in saved for name in baked), saved
+    east, west = ({p.name for p in project.glob(f"level.{side}*.exr")} for side in ("east", "west"))
+    assert east and west
+    assert engine_errors(Path(report["log"]).read_text(encoding="utf-8")) == []

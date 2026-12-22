@@ -77,6 +77,10 @@ def templates_root(editor: Path, env: dict[str, str] | None = None) -> Path:
     return data / "godot" / "export_templates"
 
 
+# Files add-ons read themselves, which Godot does not count as resources: grooms and face rigs, and their measures.
+RAW_FILES = "*.hair, *.rig, *.json"
+
+
 def preset_text(target: Target, export_path: Path) -> str:
     """A minimal preset: every resource, the .pck beside the binary (so the binary stays the stock
     template, which the check below relies on)."""
@@ -88,7 +92,7 @@ def preset_text(target: Target, export_path: Path) -> str:
         f'platform="{target.godot_platform}"',
         "runnable=true",
         'export_filter="all_resources"',
-        'include_filter=""',
+        f'include_filter="{RAW_FILES}"',
         'exclude_filter=""',
         f'export_path="{export_path.as_posix()}"',
         "",
@@ -104,6 +108,15 @@ def preset_text(target: Target, export_path: Path) -> str:
 
 def preset_names(text: str) -> list[str]:
     return re.findall(r'^name="([^"]*)"', text, re.MULTILINE)
+
+
+def preset_platform(text: str, name: str) -> str | None:
+    """The Godot platform of the preset called ``name``, or None when its block has none."""
+    for block in re.split(r"^\[preset\.\d+\]", text, flags=re.MULTILINE)[1:]:
+        if name in preset_names(block):
+            platform = re.search(r'^platform="([^"]*)"', block, re.MULTILINE)
+            return platform.group(1) if platform else None
+    return None
 
 
 def host_can_run(target: Target) -> bool:
@@ -172,13 +185,18 @@ class Exporter:
         if stale:
             presets.unlink()
         if presets.is_file():
-            names = preset_names(presets.read_text(encoding="utf-8"))
+            text = presets.read_text(encoding="utf-8")
+            names = preset_names(text)
             if preset is None or preset not in names:
                 raise AaaError(
                     "no_preset",
                     f"{PRESETS_FILE} has no preset {preset!r}; name one of: {', '.join(names) or 'none'}.",
                     presets=names,
                 )
+            # Godot exports for the preset's platform whatever the output file is called.
+            platform = preset_platform(text, preset)
+            if platform != spec.godot_platform:
+                raise AaaError("wrong_preset", f"Preset {preset!r} is for {platform}, not {target}.", platform=platform)
             preset_name = preset
         else:
             if preset is not None:

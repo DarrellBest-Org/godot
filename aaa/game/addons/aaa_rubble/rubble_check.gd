@@ -6,6 +6,7 @@ extends SceneTree
 ## Arguments: fragment count (default 100000), seed (default 1).
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
+const MetalDebris := preload("res://addons/aaa_rubble/metal_debris.gd")
 const LargeDebris := preload("res://addons/aaa_rubble/large_debris.gd")
 
 
@@ -53,12 +54,70 @@ func _initialize() -> void:
 	field.skip_covered = true
 	stats["whole_sizes"] = [whole["small"], whole["medium"], whole["large"]]
 	stats["covered_share"] = 1.0 - float(field.generate()["drawn"]) / maxf(1.0, whole["drawn"])
+	_check_cells(stats, field)
 	_check_meshes(stats)
 	_check_litter(stats)
 	_check_large_debris(stats)
+	_check_metal(stats)
+	_check_bank(stats)
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
 	quit(0)
+
+
+## How the pieces are shared out over multimeshes must not move any of them: the pile in cells it sized itself (as
+## `field` was just generated) against the same pile in cells of 4 m, then a thin scatter wider than any cell.
+func _check_cells(stats: Dictionary, field: Node3D) -> void:
+	stats["placement"] = _placement(field)
+	stats["cells"] = [field.stats["multimeshes"]]
+	field.cell_size = 4.0
+	stats["cells"].append(field.generate()["multimeshes"])
+	stats["placement_in_4_m_cells"] = _placement(field)
+	field.cell_size = 0.0
+	var scatter := RubbleField.new()
+	scatter.rectangular = true
+	scatter.footprint = Vector2(24.0, 10.0)
+	scatter.peak_height = 0.01
+	scatter.size_min = 0.02
+	scatter.size_max = 0.2
+	scatter.fragment_count = 1700
+	scatter.dust_bed = false
+	stats["scatter_multimeshes"] = scatter.generate()["multimeshes"]
+	scatter.free()
+
+
+## Every piece and the collision, whatever cells the pieces are in: a count, a hash of all their data that no order
+## changes, the sums of their places, and a hash of the collision shapes.
+func _placement(field: Node3D) -> Dictionary:
+	var out := {"pieces": 0, "sum": [0.0, 0.0, 0.0]}
+	var mixed := 0
+	for child in field.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null or cell.name == &"Contacts" or String(cell.name).begins_with("Far"):
+			continue
+		var buffer := cell.multimesh.buffer
+		for i in range(0, buffer.size(), 20):
+			out["pieces"] += 1
+			mixed += hash(buffer.slice(i, i + 20))
+			for axis in 3:
+				out["sum"][axis] += buffer[i + 3 + 4 * axis]
+	var solid := 0
+	for shape: CollisionShape3D in field.get_node(^"Collision").get_children():
+		var points: PackedVector3Array = (shape.shape as ConcavePolygonShape3D).get_faces() \
+				if shape.shape is ConcavePolygonShape3D else (shape.shape as ConvexPolygonShape3D).points
+		solid = hash([solid, points])
+	out["hash"] = str(mixed)
+	out["collision"] = str(solid)
+	return out
+
+
+## How far apart the boxes round a near mesh and its distant version are, at most (meters).
+static func _box_gap(near: Node, far: Node) -> float:
+	var a := (near as MeshInstance3D).mesh.get_aabb()
+	var b := (far as MeshInstance3D).mesh.get_aabb()
+	var low := (a.position - b.position).abs()
+	var high := (a.end - b.end).abs()
+	return maxf(low[low.max_axis_index()], high[high.max_axis_index()])
 
 
 ## The fragment kit's shapes: every mesh closed (its outward face areas cancel), every one broken somewhere, and
@@ -159,6 +218,44 @@ func _check_litter(stats: Dictionary) -> void:
 	floor_node.free()
 
 
+## A wet bank against a wall along -Z: how far its pieces reach into the wall, its height at the wall's foot and at its
+## front, its collision surface, and the wetness of its materials next to that of the material they were made from.
+func _check_bank(stats: Dictionary) -> void:
+	var shared := RubbleField._kit_material() as ShaderMaterial
+	var bank := RubbleField.new()
+	bank.banked = true
+	bank.wetness = 0.8
+	bank.material = shared
+	bank.fragment_count = 5000
+	bank.footprint = Vector2(4.0, 1.2)
+	bank.peak_height = 0.4
+	bank.size_max = 0.2
+	bank.generate()
+	var into_wall := 0.0
+	var driest := INF
+	for child in bank.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null or cell.name == &"Contacts":
+			continue
+		var buffer := cell.multimesh.buffer
+		for i in range(0, buffer.size(), 20):
+			into_wall = maxf(into_wall, -0.6 - (buffer[i + 11] - RubbleField._reach(buffer, i).z))
+		driest = minf(driest, (cell.material_override as ShaderMaterial).get_shader_parameter(&"wetness"))
+	var faces := ((bank.get_node(^"Collision/Surface") as CollisionShape3D).shape as ConcavePolygonShape3D).get_faces()
+	var facing_down := 0
+	var behind := 0.0
+	for i in range(0, faces.size(), 3):
+		facing_down += 1 if Plane(faces[i], faces[i + 1], faces[i + 2]).normal.y < 0.0 else 0
+		behind = maxf(behind, -0.6 - faces[i].z)
+	stats["bank_into_wall"] = into_wall
+	stats["bank_heights"] = [bank.surface_at(0.0, -0.6), bank.surface_at(0.0, 0.6)]
+	stats["bank_collision_facing_down"] = facing_down
+	stats["bank_collision_behind"] = behind
+	stats["bank_wetness"] = driest
+	stats["bank_shared_material_wetness"] = shared.get_shader_parameter(&"wetness")
+	bank.free()
+
+
 ## Timbers and slabs on a heap: counts, whether every timber face looks outwards (the mesh encloses a positive volume and
 ## its normals match its winding), how deep the boxes reach into the heap and how far they stray out of `bounds`.
 func _check_large_debris(stats: Dictionary) -> void:
@@ -196,6 +293,8 @@ func _check_large_debris(stats: Dictionary) -> void:
 				var p := shape.transform * Vector3((i / 8.0 - 1.0) * half.x, -half.y, side * half.z)
 				deepest = maxf(deepest, pile.surface_at(p.x, p.z) - p.y)
 				outside = maxf(outside, maxf(absf(p.x) - 3.0, absf(p.z) - 1.2))
+	stats["wreck_triangles"] = [made["triangles"], made["far_triangles"]]
+	stats["wreck_far_gap"] = _box_gap(wreck.get_node(^"Timbers"), wreck.get_node(^"FarTimbers"))
 	stats["wreck_timbers"] = made["timbers"]
 	stats["wreck_slabs"] = made["slabs"]
 	stats["wreck_shapes"] = made["shapes"]
@@ -204,3 +303,58 @@ func _check_large_debris(stats: Dictionary) -> void:
 	stats["wreck_deepest"] = deepest
 	stats["wreck_outside"] = outside
 	floor_node.free()
+
+
+## Steel on a heap and on a bare floor: counts, faces looking outwards (bars and sections alone, which are closed), how far
+## it strays out of `bounds`, whether anything hangs in the air, and that a seed repeats it.
+func _check_metal(stats: Dictionary) -> void:
+	var floor_node := Node3D.new()
+	var pile := RubbleField.new()
+	pile.name = "Heap"
+	pile.fragment_count = 100
+	pile.footprint = Vector2(4.0, 2.4)
+	pile.peak_height = 0.6
+	floor_node.add_child(pile)
+	pile.generate()
+	var steel := MetalDebris.new()
+	floor_node.add_child(steel)
+	steel.heap = ^"../Heap"
+	steel.bounds = Rect2(-2.5, -1.2, 5.0, 2.4)
+	steel.sheet_count = 0
+	stats["metal_closed"] = steel.generate()
+	var closed := _steel_faces(steel)
+	stats["metal_volume"] = closed["volume"]
+	stats["metal_flipped_faces"] = closed["flipped"]
+	steel.sheet_count = 3
+	stats["metal"] = steel.generate()
+	var first := _steel_faces(steel)
+	stats["metal_outside"] = first["outside"]
+	stats["metal_far_gap"] = _box_gap(steel.get_node(^"Steel"), steel.get_node(^"FarSteel"))
+	steel.generate()
+	stats["metal_repeats"] = _steel_faces(steel)["points"] == first["points"]
+	steel.heap = NodePath()
+	steel.rebar_bunches = 0
+	steel.generate()
+	stats["metal_lowest_on_floor"] = _steel_faces(steel)["lowest"]
+	steel.section_count = 0
+	steel.sheet_count = 0
+	steel.generate()
+	stats["metal_nodes_when_empty"] = steel.get_child_count()
+	floor_node.free()
+
+
+func _steel_faces(steel: Node3D) -> Dictionary:
+	var arrays := (steel.get_node(^"Steel") as MeshInstance3D).mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var limits: Rect2 = steel.get(&"bounds")
+	var out := {"volume": 0.0, "flipped": 0, "outside": 0.0, "lowest": INF, "points": points}
+	for i in range(0, points.size(), 3):
+		var outward := (points[i + 2] - points[i]).cross(points[i + 1] - points[i])
+		out["volume"] += points[i].dot(outward) / 6.0
+		out["flipped"] += 1 if outward.length() > 1e-9 and outward.dot(normals[i]) < 0.0 else 0
+	for point in points:
+		out["outside"] = maxf(out["outside"], maxf(maxf(limits.position.x - point.x, point.x - limits.end.x),
+				maxf(limits.position.y - point.z, point.z - limits.end.y)))
+		out["lowest"] = minf(out["lowest"], point.y)
+	return out

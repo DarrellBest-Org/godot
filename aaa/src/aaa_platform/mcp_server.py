@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import SKY_DAY, Platform
 
 T = TypeVar("T")
 
@@ -177,6 +177,51 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 
 @server.tool()
+async def make_tile_wear(
+    prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048
+) -> dict[str, Any]:
+    """Makes the textures a worn ceramic tile material needs (aaa_render's tile_surface.gdshaderinc): two texture
+    arrays of 64 tiles running from sound through chipped, cracked and broken to the bare mortar bed (slope, height,
+    glaze; cracks, tone, ceramic, roughness), and a tileable grime map (dirt film, run-off streaks, settlement cracks,
+    pitting). Writes <prefix>_shape.png, _look.png and _grime.png with import settings. Same seed, same bytes; about
+    a minute at the default size."""
+    return await _call(lambda: platform().tile_wear(prefix, seed, tile_pixels, grime_pixels))
+
+
+@server.tool()
+async def scan_material(
+    albedo: str,
+    out: str,
+    source: str,
+    author: str,
+    licence: str,
+    normal: str | None = None,
+    height: str | None = None,
+    roughness: str | None = None,
+    max_clamp: float = 0.15,
+    tile: bool = True,
+) -> dict[str, Any]:
+    """Turns a photo-scanned material (albedo, plus optional normal, height and roughness maps of the same size)
+    into a de-lit, albedo-range-checked, seamlessly tiled material at `out` (res:// or file prefix): writes
+    `<out>_albedo.png`, any provided maps through the same minimum-error cut (normals renormalised, roughness
+    never invented) and `<out>.json` with provenance. Only CC0 and CC BY licences are accepted."""
+    return await _call(
+        lambda: platform().scan_material(
+            albedo,
+            out,
+            source=source,
+            author=author,
+            licence=licence,
+            normal=normal,
+            height=height,
+            roughness=roughness,
+            max_clamp=max_clamp,
+            tile=tile,
+        )
+    )
+
+
+@server.tool()
 async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
     """Cuts leaves out of scanned plant texture sheets (Poly Haven ids or local files) into an atlas for foliage
     cards: each leaf turned stalk down in its own cell, neighbours removed, its normals turned with it, colour bled
@@ -192,7 +237,23 @@ async def bake_wear(scene: str, out: str | None = None, voxel: float | None = No
     run-off below metal and sky exposure. Writes <out>.png (a lossless Texture3D), its .import and <out>.json;
     the scene's AaaWearVolume hands it to every shader that includes the aaa_render wear.gdshaderinc. Headless,
     seconds. Default prefix: the scene's path + _wear."""
-    return await _call(lambda: platform().wear(scene, out, voxel))
+    return await _call(lambda: platform().wear(scene, out, voxel), _project_lock)
+
+
+@server.tool()
+async def import_splats(
+    ply: str,
+    out: str | None = None,
+    min_opacity: float = 0.005,
+    source: str = "",
+    author: str = "",
+    licence: str = "",
+) -> dict[str, Any]:
+    """Converts a standard 3DGS binary little-endian .ply file to a compact Godot-space .splat (ASP1) binary for
+    AaaSplatCloud: validates fields and finiteness, rotates positions, quaternions and spherical harmonics (degrees
+    0..3) from 3DGS (+Y down, +Z forward) to Godot (+Y up, -Z forward), drops splats under min_opacity, writes
+    3-sigma bounds and embeds source/author/licence metadata. Default out: artifacts/splats/<name>.splat."""
+    return await _call(lambda: platform().splats(ply, out, min_opacity, source, author, licence))
 
 
 @server.tool()
@@ -201,7 +262,7 @@ async def bake_impostor(model: str, out: str | None = None, frames: int = 12, fr
     hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with
     the aaa_render addon's impostor shader, shadows included. For trees and props seen only far off, or as the
     far level of detail. Needs a renderer. Default prefix: res://impostors/<model name>."""
-    return await _call(lambda: platform().impostor(model, out, frames, frame_size))
+    return await _call(lambda: platform().impostor(model, out, frames, frame_size), _project_lock)
 
 
 @server.tool()
@@ -234,13 +295,28 @@ async def make_stained_glass(
 
 
 @server.tool()
+async def import_ies(
+    source: str,
+    kind: Literal["spot", "omni"] = "spot",
+    out: str | None = None,
+    spot_angle: float | None = None,
+    size: int = 256,
+) -> dict[str, Any]:
+    """Imports an IESNA LM-63 Type C photometric profile (.ies) into an sRGB-encoded projector PNG for Godot's
+    SpotLight3D (square perspective cone) or OmniLight3D (2:1 equirectangular panorama) and a JSON sidecar with
+    peak_candela, total_lumens, beam_angle_deg, field_angle_deg and spot_angle_deg for AaaIesLight. Default path:
+    artifacts/ies/<name>_<kind>.png."""
+    return await _call(lambda: platform().ies(source, kind, out, spot_angle, size))
+
+
+@server.tool()
 async def measure_ghost_trail(
     speed: float = 8.0, modes: list[str] | None = None, alpha: bool = False, out: str | None = None
 ) -> dict[str, Any]:
     """GHOST in pixels: a thin bar slides over a striped board at speed pixels a frame, once per anti-aliasing mode
     (off, taa, fxaa, smaa; default all); trail_px is how far behind the bar its last moving frame differs from the
     same pose once history settled. alpha makes the bar transparent (no motion vectors). Needs a renderer."""
-    return await _call(lambda: platform().ghost_trail(speed, modes, alpha, out))
+    return await _call(lambda: platform().ghost_trail(speed, modes, alpha, out), _project_lock)
 
 
 @server.tool()
@@ -256,7 +332,7 @@ async def measure_motion_blur(
     foreground, still and cut, modes off, msaa, taa and fsr2 (default all), at speed pixels a frame. error_ratio
     below 1 means the blur is closer to the truth than the sharp frame; ghost is pixels past the true smear's end
     (2 or less is the bar); max_change must be 0 where nothing moves. Needs a renderer."""
-    return await _call(lambda: platform().motion_blur(cases, modes, speed, shutter, samples, out))
+    return await _call(lambda: platform().motion_blur(cases, modes, speed, shutter, samples, out), _project_lock)
 
 
 @server.tool()
@@ -264,7 +340,17 @@ async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = 
     """POP at a mesh's automatic LOD switches: the camera dollies away from the model at the LOD threshold (pixels,
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
     the SSIM a switch loses against the same frames at full detail. Needs a renderer."""
-    return await _call(lambda: platform().lod_pop(model, threshold, out))
+    return await _call(lambda: platform().lod_pop(model, threshold, out), _project_lock)
+
+
+@server.tool()
+async def measure_sky_day(
+    date: str = SKY_DAY, day_seconds: float = 3600.0, frames: int = 160, cover: float = 0.35, out: str | None = None
+) -> dict[str, Any]:
+    """POP of the physical sky (addons/aaa_sky) over a whole day that lasts day_seconds, filmed at 30 fps round sunrise,
+    noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon; the budget is 0.02. step is
+    the largest jump of the picture's mean (levels of 255). Needs a renderer."""
+    return await _call(lambda: platform().sky_day(date, day_seconds, frames, cover, out), _project_lock)
 
 
 @server.tool()
@@ -272,7 +358,7 @@ async def measure_impostor_swap(model: str, impostor: str, fade: str = "off", ou
     """POP where a model hands over to its impostor (visibility ranges): the camera dollies through the swap
     distance and each frame pair is scored with SSIM; POP is the worst pair's drop below the median, swap_window
     the frames where Godot swaps (fade "off") or crossfades (fade "self"). Needs a renderer."""
-    return await _call(lambda: platform().impostor_swap(model, impostor, fade, out))
+    return await _call(lambda: platform().impostor_swap(model, impostor, fade, out), _project_lock)
 
 
 @server.tool()

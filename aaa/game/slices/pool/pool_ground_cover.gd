@@ -68,7 +68,9 @@ static func build(root: Node3D) -> void:
 	deck.weed_clumps = 110
 	deck.moss = 1.05
 	deck.sprigs = 6000
-	deck.exclude = [_box(deck, Vector3(7.0, 0.0, -4.7), Vector3(3.3, 3.0, 2.3))]
+	# Heaps and banks of debris: the boxes stop short of their thin rims, where leaves and weeds do lie.
+	deck.exclude = [_box(deck, Vector3(7.0, 0.0, -4.7), Vector3(3.3, 3.0, 2.3)),
+			_box(deck, Vector3(2.0, 0.0, 5.5), Vector3(2.8, 3.0, 0.9))]
 
 	var basin := _cover("basin", Vector3(0.0, -1.25, 0.0), Vector3(15.95, 1.2, 5.95), 42)
 	basin.joint_spacing = 0.25
@@ -76,7 +78,9 @@ static func build(root: Node3D) -> void:
 	basin.weed_clumps = 44
 	basin.moss = 1.15
 	basin.sprigs = 6000
-	basin.exclude = [_box(basin, Vector3(-3.0, -DEPTH, -1.0), Vector3(2.9, 3.0, 2.5))]
+	basin.exclude = [_box(basin, Vector3(-3.0, -DEPTH, -2.0), Vector3(2.9, 3.0, 1.6)),
+			_box(basin, Vector3(-1.7, -DEPTH, 2.4), Vector3(4.4, 3.0, 1.2)),
+			_box(basin, Vector3(3.2, -DEPTH, -2.5), Vector3(3.6, 3.0, 1.0))]
 
 	for cover: AaaGroundCover in [deck, basin]:
 		group.add_child(cover)

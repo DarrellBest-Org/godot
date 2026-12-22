@@ -1,8 +1,8 @@
 # R10 Materials and shaders
 
-**Rating: 55 / 100.** Goal: 100. How surfaces are described and shaded.
+**Rating: 60 / 100.** Goal: 100. How surfaces are described and shaded.
 
-**Rating basis:** Stock PBR and visual shaders, plus our procedural templates, Poly Haven scans and anti-tiling (merged). Geometry-driven wear (`aaa wear` volume: crevice grime, run-off from openings, rust below metal, sky-fed puddles) in every pool surface shader (PR "wear volume", 50 to 55). Masks are per scene at 0.1 m, not per asset; no layering yet.
+**Rating basis:** Stock PBR and visual shaders, plus our procedural templates, Poly Haven scans and anti-tiling (merged). Geometry-driven wear (`aaa wear` volume: crevice grime, run-off from openings, rust below metal, sky-fed puddles) in every pool surface shader (PR "wear volume", 50 to 55). Worn ceramic tile with whole-tile states (chipped, cracked, broken, gone over mortar) that the wear volume drives, readable in wide shots (`aaa tile-wear`, `tile_surface.gdshaderinc`, PR "worn tile", 55 to 58). Room damage as plain functions any shader can include: broken drywall and lath with parallax depth, worn tile, torn vinyl and carpet, cracks and damp marks (PR "room damage", 58 to 60; seen on a test wall only so far). Masks are per scene at 0.1 m, not per asset; plaster still reads clean; no GPU cost measured; no layering yet.
 
 ## What 100 looks like
 
@@ -36,7 +36,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** StandardMaterial3D, ORMMaterial3D, visual shaders, stencil, bent normals; improved clearcoat in 4.7.
-- **Ours:** Procedural PBR templates, Poly Haven materials, anti-tiling projection, geometry-driven wear volume (`aaa wear`, `AaaWearVolume`, `wear.gdshaderinc`).
+- **Ours:** Procedural PBR templates, Poly Haven materials, anti-tiling projection, geometry-driven wear volume (`aaa wear`, `AaaWearVolume`, `wear.gdshaderinc`), worn ceramic tile (`aaa tile-wear`, `tile_surface.gdshaderinc`).
 - **Gap to 100:** Layering, per-asset wear masks, photo-matched SSIM, cost on a GPU.
 
 ## How it gets built

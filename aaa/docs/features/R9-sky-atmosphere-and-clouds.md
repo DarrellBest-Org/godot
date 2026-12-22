@@ -1,8 +1,8 @@
 # R9 Sky, atmosphere and clouds
 
-**Rating: 45 / 100.** Goal: 100. The sky, sun, atmosphere and clouds.
+**Rating: 60 / 100.** Goal: 100. The sky, sun, atmosphere and clouds.
 
-**Rating basis:** `aaa_sky` (add-on): physical sky at four wavelengths, 0.10 to 0.23 stops from six measured clear skies (target 1); volumetric cumulus as whole clouds on flat dark bases with sunset light, close beside a photo at the same sun height, their brightness close to two measured cloudy skies; a clock; sky light into ambient and reflections every change. Held at 45 until these are done: there are no GPU timings (the 1 ms target is untested), cloud shadows dim the whole sun instead of moving over the ground, no moon or stars, no weather link, no POP measure over a day.
+**Rating basis:** `aaa_sky` (add-on): physical sky at four wavelengths, 0.10 to 0.23 stops from six measured clear skies (target 1); volumetric cumulus as whole clouds on flat dark bases with sunset light, close beside a photo at the same sun height, their brightness close to two measured cloudy skies; a clock for sun, moon and stars (moon within 0.04 degrees; stars found where they are in four night photos), moonlight through the same air and clouds, light pollution on Bortle's scale, the Milky Way from Gaia's star counts; cloud shadows that move over the ground (fork engine, Forward+; other engines dim the whole sun); eight weathers that ease into each other (POP 0.007 from clear to storm), grey air under closed cloud; sky light into ambient and reflections every change. Altocumulus, storm towers and rain shafts; the planets, twinkling and lunar eclipses; light shafts in haze; POP 0.0006 over a day (target 0.02). Held near 60 until the 1 ms target is tested: there are no GPU timings.
 
 ## What 100 looks like
 
@@ -24,7 +24,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 "(to build)" needs its tool added first; building it is part of the feature.
 
 - Clouds PASS-MS 1 ms or less at 1440p on RTX 3080.
-- POP 0.02 or less across a full day cycle (to build).
+- POP 0.02 or less across a full day cycle (`aaa sky-day`; 0.0006).
 - STOPS 1.0 or less vs a sky photo (`aaa compare`).
 
 ## Evidence that proves it
@@ -35,8 +35,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Physical and procedural sky shaders, panoramas.
-- **Ours:** `aaa_sky`: atmosphere tables, sun colour, cumulus and cirrus, clock, distance haze, `sun_share()` (see [COMMANDS](../COMMANDS.md)).
-- **Gap to 100:** Moving cloud shadows, GPU timings, moon and stars, weather link, storm clouds, POP over a day.
+- **Ours:** `aaa_sky`: atmosphere tables, sun colour, cumulus and cirrus, clock, moon, stars, Milky Way and city glow, distance haze, weathers, moving cloud shadows through `DirectionalLight3D.light_projector` (`aaa/4.7`), `sun_share()` (see [COMMANDS](../COMMANDS.md)).
+- **Gap to 100:** GPU timings, anvils, sharper beams.
 
 ## How it gets built
 
@@ -45,7 +45,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Moving cloud shadows on the ground and in the haze (a mask on DirectionalLight3D, engine C++)
-2. PASS-MS on a real GPU
-3. Moon, stars and city glow
-4. Weather states (R18), more cloud types
+1. PASS-MS on a real GPU
+2. Anvils, shafts that follow the wind
