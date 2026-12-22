@@ -52,8 +52,8 @@ SOURCE_ASSETS = frozenset(
 )
 BAKE_QUALITIES = ("low", "medium", "high", "ultra")
 TOOL_SCRIPTS = Path(__file__).resolve().parent / "gdscripts"
-# How long a scripted run's steps may take.
-RUN_SECONDS = 900.0
+# How long a scripted run's steps may take: one picture of the pool took 3 minutes on a software renderer (2026-12-22).
+RUN_SECONDS = 1800.0
 # How long any game may take to start while it shows progress: the pool's 30 warm-up frames took over 7 minutes at 720p
 # on a software renderer, after minutes of compiling shaders.
 START_SECONDS = 1800.0
