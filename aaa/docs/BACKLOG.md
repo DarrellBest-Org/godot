@@ -82,6 +82,8 @@ need the owner's yes before they merge.
   made on any of them (`--metric`, #59); FLIP and LPIPS need a measured default threshold (part of T2).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
+- **Motion blur on a real GPU** (P6): PASS-MS of `AaaMotionBlur` at 1440p on Thor or the RTX 3080 (budget 0.5 ms), and a look
+  at a fast turn in play. Owed.
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
   real key, pad button, stick and mouse events through the project's bindings and report binding coverage.
   Still engine-level (Input.parse_input_event); a true OS adapter (uinput, a virtual pad) is open (P1).

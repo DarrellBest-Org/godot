@@ -35,7 +35,7 @@ GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it 
 # light stripe the trail crosses can match by chance).
 GHOST_PERIOD = 6
 GHOST_LEVEL = 0.02
-MOTION_BLUR_CASES = ("object", "cross", "pan", "foreground", "still", "cut")
+MOTION_BLUR_CASES = ("object", "cross", "pan", "foreground", "still", "cut", "camera_off", "object_off")
 MOTION_BLUR_MODES = ("off", "msaa", "taa", "fsr2")
 
 

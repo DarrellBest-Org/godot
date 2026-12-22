@@ -123,9 +123,9 @@ def test_halo_sees_an_objects_colour_leaking_into_the_background() -> None:
 def test_the_blur_matches_the_true_exposure(settings: Settings, tmp_path: Path) -> None:
     report = Platform(settings).motion_blur(out=str(tmp_path / "blur"))["cases"]  # every case and mode
     print("MOTIONBLUR", json.dumps(report))
-    for case in ("still", "cut"):
+    for case in ("still", "cut", "camera_off", "object_off"):
         for mode, run in report[case]["modes"].items():
-            assert run["max_change"] == 0, (case, mode, "nothing moved, or the camera jumped: the frame stands")
+            assert run["max_change"] == 0, (case, mode, "nothing that may blur moved: the frame stands")
     for case in ("object", "cross", "pan", "foreground"):
         for mode, run in report[case]["modes"].items():
             # Measured 0.06 to 0.11 with no history and 0.17 to 0.36 with TAA or FSR 2, whose own softening of the

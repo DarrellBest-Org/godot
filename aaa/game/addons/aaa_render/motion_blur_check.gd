@@ -9,7 +9,8 @@ extends SceneTree
 ## Cases: object (a box slides over a still board), cross (the box slides sideways over a board sliding down), pan (the
 ## camera yaws past boards at two depths and a patterned sky), foreground (the same pan with a plate fixed to the
 ## camera, which must stay sharp), still (nothing moves: no pixel may change), cut (the camera jumps: that frame must
-## not smear). Modes: off, msaa (4x), taa, fsr2 (scale 0.67).
+## not smear), camera_off (foreground with camera_amount 0) and object_off (object with object_amount 0): neither may
+## change a pixel. Modes: off, msaa (4x), taa, fsr2 (scale 0.67).
 ##
 ## Two viewports share one world and are posed together, so the only difference between their pictures is the effect.
 ## Prints "BUILD MOTIONBLUR {json}": per case the truth's poses (raw RGB8 frames in one file; "background" is the same
@@ -18,7 +19,9 @@ extends SceneTree
 const EFFECT := "res://addons/aaa_render/motion_blur.gd"
 const SIZE := Vector2i(640, 360)
 const FOV := 50.0
-const CASES: PackedStringArray = ["object", "cross", "pan", "foreground", "still", "cut"]
+const CASES: PackedStringArray = ["object", "cross", "pan", "foreground", "still", "cut", "camera_off", "object_off"]
+## Where the effect may not change a pixel, so there is no truth to draw.
+const UNCHANGED: PackedStringArray = ["still", "cut", "camera_off", "object_off"]
 const MODES: PackedStringArray = ["off", "msaa", "taa", "fsr2"]
 ## Frames of constant motion before the picture: enough for the effect's pipelines, and for TAA's and FSR 2's history.
 const FRAMES := {"off": 8, "msaa": 8, "taa": 20, "fsr2": 24}
@@ -84,16 +87,18 @@ func _run() -> void:
 	for case in cases:
 		var folder := args[0].path_join(case)
 		DirAccess.make_dir_recursive_absolute(folder)
-		var ring := case in ["pan", "foreground"]
+		effect.set("camera_amount", 0.0 if case == "camera_off" else 1.0)
+		effect.set("object_amount", 0.0 if case == "object_off" else 1.0)
+		var ring := case in ["pan", "foreground", "camera_off"]
 		_flat.visible = not ring
 		_ring.visible = ring
-		_box.visible = case in ["object", "cross"]
+		_box.visible = case in ["object", "cross", "object_off"]
 		for plate in _plates:
-			plate.visible = case == "foreground"
+			plate.visible = case in ["foreground", "camera_off"]
 		var result := {"modes": {}, "rect": _rect(case)}
 		for mode in modes:
 			result["modes"][mode] = await _pictures(case, mode, folder.path_join(mode))
-		if case not in ["still", "cut"]:
+		if case not in UNCHANGED:
 			var open := shutter / 360.0
 			result["truth"] = await _poses(case, open, folder.path_join("truth.rgb"))
 			if case in ["object", "cross"]:
@@ -144,11 +149,11 @@ func _pose(case: String, time: float) -> void:
 	var at := Vector3.ZERO
 	_board.position = Vector3(0, 0, -BOARD_DISTANCE)
 	match case:
-		"object", "cross":
+		"object", "cross", "object_off":
 			_box.position = Vector3(time * _speed * BOX_DISTANCE / _focal, 0, -BOX_DISTANCE)
 			if case == "cross":
 				_board.position.y = -time * _speed * 0.6 * BOARD_DISTANCE / _focal
-		"pan", "foreground":
+		"pan", "foreground", "camera_off":
 			yaw = -time * atan(_speed / _focal)
 		"cut":
 			if time < 0.0:
