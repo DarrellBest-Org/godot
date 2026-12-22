@@ -4800,7 +4800,7 @@ speed = 0.6
 seconds = 5.0
 
 [node name="a_window_side" type="Node3D" parent="Views/trailer/s4_sunlight" unique_id=1273640561]
-transform = Transform3D(-0.61887223, -0.032691197, -0.78481109, 0, 0.99913356, -0.04161877, 0.78549167, -0.025756701, -0.61833601, -10.2, 1.9, -4.4)
+transform = Transform3D(-0.5458805, -0.037191346, -0.83703721, 0, 0.99901438, -0.044388331, 0.83786309, -0.024230724, -0.54534245, -10.2, 1.9, -2.6)
 metadata/fov = 55.0
 
 [node name="b_over_deck" type="Node3D" parent="Views/trailer/s4_sunlight" unique_id=1273640562]
@@ -4813,11 +4813,11 @@ speed = 0.6
 seconds = 4.85
 
 [node name="a_far_corner" type="Node3D" parent="Views/trailer/s5_shadows" unique_id=1273640564]
-transform = Transform3D(0.70371544, -0.014419446, 0.7103356, 0, 0.99979403, 0.020295303, -0.71048193, -0.014282118, 0.7035705, 7.5, 1.9, 4.4)
+transform = Transform3D(0.81109035, -0.013681554, 0.5847609, 0, 0.99972641, 0.023390433, -0.58492094, -0.018971754, 0.81086838, 4.5, 1.9, 4.4)
 metadata/fov = 45.0
 
 [node name="b_to_basin" type="Node3D" parent="Views/trailer/s5_shadows" unique_id=1273640565]
-transform = Transform3D(0.63650372, 0.033780818, 0.7705335, 0, 0.99904037, -0.043798746, -0.77127363, 0.027878065, 0.63589291, 6.5, 1.06, 1.84)
+transform = Transform3D(0.76982862, 0.033795081, 0.63735539, 0, 0.99859726, -0.052949533, -0.63825077, 0.040762067, 0.76874864, 3.5, 1.06, 1.84)
 metadata/fov = 45.0
 
 [node name="s6_pull_back" type="Node3D" parent="Views/trailer" unique_id=1273640566]
