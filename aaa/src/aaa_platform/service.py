@@ -15,6 +15,7 @@ import numpy as np
 
 from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, splats, tilewear, wear
 from aaa_platform import compare as image_compare
+from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
@@ -530,6 +531,25 @@ class Platform:
         name = f"stained_glass_{seed}.png"
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / name
         return glass.stained_glass(seed, destination, size)
+
+    def ies(
+        self,
+        source: str,
+        kind: str = "spot",
+        out: str | None = None,
+        spot_angle: float | None = None,
+        size: int = ies_profiles.DEFAULT_SIZE,
+    ) -> dict[str, Any]:
+        """Converts an IESNA LM-63 Type C profile into a Godot SpotLight3D or OmniLight3D projector PNG and JSON
+        sidecar (see ies.export)."""
+        source_path = self._path(source)
+        if kind not in ("spot", "omni"):
+            raise AaaError("bad_request", f"kind must be 'spot' or 'omni', got {kind!r}.")
+        destination = (
+            self._path(out, write=True) if out else self.settings.artifacts / "ies" / f"{source_path.stem}_{kind}.png"
+        )
+        self.settings.writable(destination.with_suffix(".json"))
+        return ies_profiles.export(source_path, destination, kind=kind, spot_angle_deg=spot_angle, size=size)
 
     def stain(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 768), streaks: float = 0.5

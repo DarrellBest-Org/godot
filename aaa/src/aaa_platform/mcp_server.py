@@ -262,6 +262,21 @@ async def make_stained_glass(
 
 
 @server.tool()
+async def import_ies(
+    source: str,
+    kind: Literal["spot", "omni"] = "spot",
+    out: str | None = None,
+    spot_angle: float | None = None,
+    size: int = 256,
+) -> dict[str, Any]:
+    """Imports an IESNA LM-63 Type C photometric profile (.ies) into an sRGB-encoded projector PNG for Godot's
+    SpotLight3D (square perspective cone) or OmniLight3D (2:1 equirectangular panorama) and a JSON sidecar with
+    peak_candela, total_lumens, beam_angle_deg, field_angle_deg and spot_angle_deg for AaaIesLight. Default path:
+    artifacts/ies/<name>_<kind>.png."""
+    return await _call(lambda: platform().ies(source, kind, out, spot_angle, size))
+
+
+@server.tool()
 async def measure_ghost_trail(
     speed: float = 8.0, modes: list[str] | None = None, alpha: bool = False, out: str | None = None
 ) -> dict[str, Any]:
