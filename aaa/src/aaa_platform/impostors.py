@@ -25,6 +25,8 @@ from aaa_platform.godot import Godot
 SHADER = "res://addons/aaa_render/shaders/impostor_lit.gdshader"
 DEFAULT_FRAMES = 12
 DEFAULT_FRAME_SIZE = 256
+# Alpha (of 255) below which a texel has too little of the model in it to take its colour from.
+MIN_COVER = 24
 # With mipmaps: the atlases are read at a distance. The albedo is VRAM-compressed (S3TC/BC3, 1 byte a pixel: a
 # 12-frame 256 px atlas is 12.6 MB on the GPU, not 50); the jacaranda tree measured the same either way (IoU
 # 0.808-0.940, block colour 0.044-0.071 lossless, 0.044-0.072 compressed). The normal atlas stays lossless: its
@@ -70,15 +72,26 @@ def bake(
     depth_path = target.with_name(target.name + "_depth.png")
     depth = np.asarray(Image.open(depth_path).convert("RGBA"))
     depth_path.unlink()
-    covered = albedo[..., 3] > 127
-    Image.fromarray(np.dstack([bleed(albedo[..., :3], covered), albedo[..., 3]])).save(albedo_path)
+    # The baker's averages are premultiplied. A texel with any of the model in it has a colour worth keeping.
+    alpha = albedo[..., 3]
+    covered = alpha > MIN_COVER
+    albedo, normal, depth = (_unpremultiply(atlas, atlas[..., 3]) for atlas in (albedo, normal, depth))
+    Image.fromarray(np.dstack([bleed(albedo, covered), alpha])).save(albedo_path)
     # Depth rides in the normal atlas's alpha (the shader's parallax step reads it with the normal).
-    Image.fromarray(np.dstack([bleed(normal[..., :3], covered), bleed(depth[..., :1], covered)])).save(normal_path)
-    for path, mode in ((albedo_path, 2), (normal_path, 0)):  # 2: VRAM compressed, 0: lossless
+    Image.fromarray(np.dstack([bleed(normal, covered), bleed(depth[..., :1], covered)])).save(normal_path)
+    images = [(albedo_path, 2), (normal_path, 0)]
+    if report["leaves"]:
+        # Which texels are leaves, for the shader's leaf tint and light: soft data, so half the size is plenty.
+        leaf_path = target.with_name(target.name + "_leaf.png")
+        mask = np.asarray(Image.open(leaf_path).convert("RGBA"))
+        leaf = Image.fromarray(bleed(_unpremultiply(mask, mask[..., 3])[..., :1], covered)[..., 0])
+        leaf.resize((leaf.width // 2, leaf.height // 2), Image.Resampling.BOX).save(leaf_path)
+        images.append((leaf_path, 2))
+    for path, mode in images:  # 2: VRAM compressed, 0: lossless
         path.with_name(path.name + ".import").write_text(IMPORT.format(mode=mode), encoding="utf-8")
     scene_path = target.with_name(target.name + ".tscn")
     scene_path.write_text(scene(out, report), encoding="utf-8")
-    per_frame: np.ndarray = covered.reshape(frames, frame_size, frames, frame_size).mean(axis=(1, 3))
+    per_frame: np.ndarray = (alpha > 127).reshape(frames, frame_size, frames, frame_size).mean(axis=(1, 3))
     report.update(
         scene=out + ".tscn",
         albedo=out + "_albedo.png",
@@ -88,6 +101,13 @@ def bake(
         log=result["log"],
     )
     return report
+
+
+def _unpremultiply(atlas: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """The RGB of a premultiplied RGBA picture."""
+    colour = atlas[..., :3].astype(np.float32) * 255.0 / np.maximum(alpha, 1)[..., None]
+    out: np.ndarray = np.clip(np.rint(colour), 0, 255).astype(np.uint8)
+    return out
 
 
 def bleed(rgb: np.ndarray, covered: np.ndarray) -> np.ndarray:
@@ -103,19 +123,21 @@ def scene(out: str, report: dict[str, Any]) -> str:
     """The impostor scene: a size-2 quad (the shader places and turns it) with the model's own bounds for culling."""
     name = Path(out[len("res://") :]).name
     x, y, z = report["center"]
+    leaf_file = f'[ext_resource type="Texture2D" path="{out}_leaf.png" id="4_leaf"]\n' if report["leaves"] else ""
+    leaf_use = 'shader_parameter/leaf_atlas = ExtResource("4_leaf")\n' if report["leaves"] else ""
     box = ", ".join(f"{value:.6g}" for value in report["aabb"])
     return f"""[gd_scene format=3]
 
 [ext_resource type="Shader" path="{SHADER}" id="1_shader"]
 [ext_resource type="Texture2D" path="{out}_albedo.png" id="2_albedo"]
 [ext_resource type="Texture2D" path="{out}_normal.png" id="3_normal"]
-
+{leaf_file}
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_impostor"]
 render_priority = 0
 shader = ExtResource("1_shader")
 shader_parameter/albedo_atlas = ExtResource("2_albedo")
 shader_parameter/normal_atlas = ExtResource("3_normal")
-shader_parameter/frames = {report["frames"]}
+{leaf_use}shader_parameter/frames = {report["frames"]}
 shader_parameter/center = Vector3({x:.6g}, {y:.6g}, {z:.6g})
 shader_parameter/radius = {report["radius"]:.6g}
 shader_parameter/roughness = {report["roughness"]:.3g}

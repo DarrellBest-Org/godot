@@ -4,18 +4,20 @@ extends RefCounted
 ## Nothing here is baked, and nothing casts a shadow: the hall's sun patches and its lightmap stay as they are.
 
 const MODELS := "res://foliage/trees/%s.glb"
+const FAR_MODELS := "res://foliage/trees/%s_far.tscn"
 const GROUND := "res://assets/polyhaven/forest_leaves_02/"
 ## Below the deck, so the drained basin (which ends inside the walls) never meets it.
 const GROUND_Y := -0.25
 const WALL_Z := 6.4
-## [name, models, centre (x, z), region, count, spacing, scale range, seed]
+## [name, models, centre (x, z), region, count, spacing, scale range, seed, far_radii]. The last keeps every plant a mesh
+## on HIGH from anywhere in the hall; bushes are small, so theirs is more of their own sizes.
 const STANDS := [
-	["SouthNear", ["tree_small_02", "island_tree_01"], Vector2(0.0, 14.0), Vector2(34.0, 9.0), 6, 4.5, Vector2(1.5, 2.1), 4],
-	["SouthFar", ["tree_small_02", "island_tree_01"], Vector2(2.0, 29.0), Vector2(60.0, 16.0), 7, 5.0, Vector2(2.0, 2.9), 9],
-	["SouthBrush", ["searsia_lucida_a"], Vector2(0.0, 16.0), Vector2(44.0, 16.0), 26, 1.7, Vector2(0.7, 1.5), 13],
-	["NorthNear", ["tree_small_02", "island_tree_01"], Vector2(0.0, -14.0), Vector2(30.0, 9.0), 4, 4.2, Vector2(1.5, 2.1), 21],
-	["NorthFar", ["tree_small_02", "island_tree_01"], Vector2(0.0, -28.0), Vector2(56.0, 14.0), 4, 5.0, Vector2(2.0, 2.8), 22],
-	["NorthBrush", ["searsia_lucida_a"], Vector2(0.0, -15.0), Vector2(36.0, 14.0), 10, 1.8, Vector2(0.7, 1.5), 23],
+	["SouthNear", ["tree_small_02", "island_tree_01"], Vector2(0.0, 14.0), Vector2(34.0, 9.0), 6, 4.5, Vector2(1.5, 2.1), 4, 12.0],
+	["SouthFar", ["tree_small_02", "island_tree_01"], Vector2(2.0, 29.0), Vector2(60.0, 16.0), 7, 5.0, Vector2(2.0, 2.9), 9, 12.0],
+	["SouthBrush", ["searsia_lucida_a"], Vector2(0.0, 16.0), Vector2(44.0, 16.0), 26, 1.7, Vector2(0.7, 1.5), 13, 50.0],
+	["NorthNear", ["tree_small_02", "island_tree_01"], Vector2(0.0, -14.0), Vector2(30.0, 9.0), 4, 4.2, Vector2(1.5, 2.1), 21, 12.0],
+	["NorthFar", ["tree_small_02", "island_tree_01"], Vector2(0.0, -28.0), Vector2(56.0, 14.0), 4, 5.0, Vector2(2.0, 2.8), 22, 12.0],
+	["NorthBrush", ["searsia_lucida_a"], Vector2(0.0, -15.0), Vector2(36.0, 14.0), 10, 1.8, Vector2(0.7, 1.5), 23, 50.0],
 ]
 
 
@@ -27,15 +29,19 @@ static func build(root: Node3D) -> Node3D:
 		var stand := AaaTreeStand.new()
 		stand.name = entry[0]
 		var models: Array[PackedScene] = []
+		var far_models: Array[PackedScene] = []
 		for model: String in entry[1]:
 			models.append(load(MODELS % model))
+			far_models.append(load(FAR_MODELS % model))
 		stand.models = models
+		stand.far_models = far_models
 		stand.position = Vector3(entry[2].x, GROUND_Y, entry[2].y)
 		stand.region = entry[3]
 		stand.count = entry[4]
 		stand.spacing = entry[5]
 		stand.scale_range = entry[6]
 		stand.stand_seed = entry[7]
+		stand.far_radii = entry[8]
 		stand.cast_shadows = false
 		# Seen from a room exposed for its shade: crowns must stay darker than the sky between them.
 		stand.transmission = 0.95

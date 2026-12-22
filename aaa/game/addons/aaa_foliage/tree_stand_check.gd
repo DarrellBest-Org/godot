@@ -2,6 +2,18 @@ extends SceneTree
 ## Places tree stands headless and prints where the trees stand as one JSON line, for tests:
 ##
 ##     godot --headless --path game --script res://addons/aaa_foliage/tree_stand_check.gd
+##
+## Or films one tree of a stand handing over to its impostor (needs a renderer):
+##
+##     godot --path game --script res://addons/aaa_foliage/tree_stand_check.gd -- swap <model> <impostor> <dir> <radii> <sun yaw>
+##
+## The camera backs away through the swap distance (`radii` times the tree's size; the tree fills the picture there), one
+## picture a frame, with the sun `sun yaw` degrees round from behind the camera (180: the leaves are lit from behind),
+## then does it again with the mesh all the way: what the second film does not show is the handover's own.
+## Then the mesh and the impostor from the same place, at the swap distance. Prints "BUILD STANDSWAP {json}".
+
+const SWAP_FRAMES := 60
+const SWAP_SPAN := 0.2
 
 
 func _initialize() -> void:
@@ -9,6 +21,11 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() == 6 and args[0] == "swap":
+		await _swap(args[1], args[2], args[3], float(args[4]), float(args[5]))
+		quit(0)
+		return
 	var stats := {}
 	for name: String in ["a", "b", "other", "crowded"]:
 		var stand := AaaTreeStand.new()
@@ -33,6 +50,76 @@ func _run() -> void:
 		stats[name] = {"trees": trees, "built": stand.get_child_count(true), "leafy": leafy, "shadows": shadows}
 	print("BUILD STAND " + JSON.stringify(stats))
 	quit(0)
+
+
+func _swap(model: String, impostor: String, folder: String, radii: float, sun_yaw: float) -> void:
+	DirAccess.make_dir_recursive_absolute(folder)
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.62, 0.68, 0.75)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.45, 0.5, 0.6)
+	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
+	var world := WorldEnvironment.new()
+	world.environment = environment
+	root.add_child(world)
+	root.size = Vector2i(640, 360)
+	root.msaa_3d = Viewport.MSAA_4X
+	var stand := AaaTreeStand.new()
+	stand.models = [load(model)] as Array[PackedScene]
+	stand.far_models = [load(impostor)] as Array[PackedScene]
+	stand.region = Vector2.ZERO
+	stand.count = 1
+	stand.far_radii = radii
+	stand.cast_shadows = false
+	stand.wind_amplitude = 0.0
+	stand.tint_a = Color(0.58, 0.74, 0.50)
+	stand.tint_b = Color(0.76, 0.70, 0.42)
+	stand.transmission = 0.95
+	root.add_child(stand)
+	var distance := stand.swap_distance(0)
+	var middle := stand.swap_point(0)
+	var direction := Vector3(0.6, 0.12, 1.0).normalized()
+	var sun := DirectionalLight3D.new()
+	sun.light_energy = 2.0
+	sun.rotation_degrees = Vector3(-30.0, rad_to_deg(atan2(direction.x, direction.z)) + sun_yaw, 0.0)
+	root.add_child(sun)
+	var camera := Camera3D.new()
+	camera.fov = 2.0 * rad_to_deg(atan(1.0 / radii))
+	camera.far = distance * 4.0
+	root.add_child(camera)
+	camera.make_current()
+	var frames := {"swap": [], "mesh": []}
+	var distances: Array[float] = []
+	var triangles: Array[int] = []
+	for i in SWAP_FRAMES * 2 + 20:
+		var film: String = "swap" if i < SWAP_FRAMES + 10 else "mesh"
+		if film == "mesh":
+			stand.far_radii = 60.0
+			i -= SWAP_FRAMES + 10
+		# Ten still frames come first: shaders.
+		var t := clampf(float(i - 10) / float(SWAP_FRAMES - 1), 0.0, 1.0)
+		var away := distance * lerpf(1.0 - SWAP_SPAN, 1.0 + SWAP_SPAN, t)
+		camera.look_at_from_position(middle + direction * away, middle)
+		await RenderingServer.frame_post_draw
+		if i < 10:
+			continue
+		frames[film].append(folder.path_join("%s_%04d.png" % [film, i - 10]))
+		root.get_texture().get_image().save_png(frames[film][-1])
+		if film == "mesh":
+			continue
+		distances.append(away)
+		triangles.append(root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME))
+	camera.look_at_from_position(middle + direction * distance, middle)
+	var pair := {}
+	for kind: String in ["mesh", "impostor"]:
+		stand.far_radii = 60.0 if kind == "mesh" else 1.0
+		for _i in 4:
+			await RenderingServer.frame_post_draw
+		pair[kind] = folder.path_join(kind + ".png")
+		root.get_texture().get_image().save_png(pair[kind])
+	print("BUILD STANDSWAP " + JSON.stringify({"frames": frames, "distance": distances, "triangles": triangles,
+			"swap_distance": distance, "margin": distance * AaaTreeStand.FAR_MARGIN, "pair": pair}))
 
 
 func _model(material_name: String) -> PackedScene:

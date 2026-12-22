@@ -14,7 +14,7 @@ extends Node3D
 const LEAF_SHADER := "res://addons/aaa_foliage/shaders/leaf.gdshader"
 const PLANT_SHADER := "res://addons/aaa_foliage/shaders/plant.gdshader"
 const FILM_SHADER := "res://addons/aaa_foliage/shaders/moss_film.gdshader"
-const STRIDE := 20
+const STRIDE := AaaCoverData.STRIDE
 const LEAF_VARIANTS := 4
 const FILM_LIFT := 0.0025
 const CHUNK := 3.0
@@ -80,9 +80,19 @@ static func weed_set(scene: String, pattern: String, plants: Vector2i, radius: f
 	return {"scene": scene, "pattern": pattern, "plants": plants, "radius": radius, "size": size, "albedo": albedo,
 			"alpha": alpha, "normal": normal, "lean": lean}
 
+var _shown_density := -1.0
+var _shown_shadows := 2
+
 
 func _ready() -> void:
+	add_to_group(AaaQuality.QUALITY_GROUP)
 	_show()
+
+
+## AaaQuality calls this when a preset is applied.
+func quality_changed() -> void:
+	if _shown_density != AaaQuality.value("foliage_density") or _shown_shadows != AaaQuality.value("ground_cover_shadows"):
+		_show()
 
 
 ## Instances drawn per kind ("leaves", "plants", "moss"), for tests and reports.
@@ -469,9 +479,14 @@ func _show() -> void:
 			child.free()
 	if cover == null:
 		return
+	_shown_density = AaaQuality.value("foliage_density")
+	_shown_shadows = AaaQuality.value("ground_cover_shadows")
 	var materials := {}
 	var meshes := {}
 	for i in cover.keys.size():
+		var buffer := cover.thinned(i, _shown_density)
+		if buffer.is_empty():
+			continue
 		var parts := cover.keys[i].get_slice("@", 0).split("|")
 		var multi := MultiMesh.new()
 		multi.transform_format = MultiMesh.TRANSFORM_3D
@@ -493,11 +508,13 @@ func _show() -> void:
 		if multi.mesh == null:
 			push_warning("%s: %s has no mesh %s any more; bake the cover again" % [get_path(), parts[1], parts[2]])
 			continue
-		multi.instance_count = cover.buffers[i].size() / STRIDE
-		multi.buffer = cover.buffers[i]
+		multi.instance_count = buffer.size() / STRIDE
+		multi.buffer = buffer
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = multi
 		node.material_override = materials["leaf" if parts[0] == "leaf" else parts[1]]
+		if _shown_shadows < (2 if parts[0] == "leaf" else 1):
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_add(node, cover.keys[i].get_file())
 	for film in cover.film:
 		var node := MeshInstance3D.new()

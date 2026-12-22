@@ -17,6 +17,7 @@ from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
 LEAVES = 400
+BARK_UV = [(i % 4 / 4, i // 4) for i in range(8)]
 
 
 def _plant(folder: Path) -> Path:
@@ -60,6 +61,8 @@ def _plant(folder: Path) -> Path:
         }
 
     primitives = [part(trunk, np.zeros((8, 2)), trunk_faces, 0), part(leaf_points, leaf_uv, leaf_faces, 1)]
+    # The bark reads its picture through the second UV set, as some scans do.
+    primitives[0]["attributes"]["TEXCOORD_1"] = add(np.asarray(BARK_UV, np.float32), "VEC2", 5126)
     Image.new("RGB", (32, 32), (60, 120, 40)).save(folder / "leaf.png")
     Image.new("L", (32, 32), 255).save(folder / "alpha.png")
     (folder / "plant.bin").write_bytes(blob)
@@ -70,7 +73,7 @@ def _plant(folder: Path) -> Path:
         "nodes": [{"mesh": 0, "name": "plant"}],
         "meshes": [{"primitives": primitives}],
         "materials": [
-            {"name": "bark"},
+            {"name": "bark", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1}}},
             {"name": "plant_leaves", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
         ],
         "textures": [{"source": 0}],
@@ -89,6 +92,15 @@ def _document(glb: Path) -> dict[str, Any]:
     length = struct.unpack_from("<I", data, 12)[0]
     parsed: dict[str, Any] = json.loads(data[20 : 20 + length])
     return parsed
+
+
+def _floats(glb: Path, accessor: int, width: int) -> np.ndarray:
+    data, document = glb.read_bytes(), _document(glb)
+    start = 28 + struct.unpack_from("<I", data, 12)[0]
+    entry = document["accessors"][accessor]
+    view = document["bufferViews"][entry["bufferView"]]
+    offset = start + view.get("byteOffset", 0) + entry.get("byteOffset", 0)
+    return np.frombuffer(data, np.float32, entry["count"] * width, offset).reshape(-1, width)
 
 
 @pytest.mark.blender
@@ -113,6 +125,13 @@ def test_a_reduced_plant_is_light_grounded_and_the_same_for_one_seed(settings: S
     bark = by_name["bark"]
     assert np.allclose(bark["min"], [-0.1, 0.0, -0.1], atol=1e-3), "origin on the ground, mid trunk"
     assert np.allclose(bark["max"], [0.1, 2.0, 0.1], atol=1e-3)
+    for primitive in document["meshes"][0]["primitives"]:
+        assert "TEXCOORD_1" not in primitive["attributes"], "Godot reads the first UV set, whatever the material says"
+    assert '"texCoord": 1' not in json.dumps(document["materials"])
+    trunk = next(p for p in document["meshes"][0]["primitives"] if document["materials"][p["material"]]["name"] == "bark")
+    assert np.ptp(_floats(Path(made["a"]["model"]), trunk["attributes"]["TEXCOORD_0"], 2), axis=0).min() > 0.5, (
+        "the bark's own coordinates moved into the first set"
+    )
     assert "plant_leaves" in by_name, "the leaf material keeps its name, which AaaTreeStand looks for"
 
 

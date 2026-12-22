@@ -5,14 +5,32 @@ extends Node3D
 ## minimum spacing, outside the `keep_out` boxes. Every surface whose material name contains `leaf_material` gets the
 ## foliage add-on's leaf shader (alpha cut, light through the blade, wind) with the model's own textures. Instances are
 ## built at _ready and when a property changes, and are not saved with the scene. Models come from `aaa foliage-reduce`.
+##
+## With `far_models` (impostors from `aaa impostor`), a tree hands over to its impostor at `far_radii` times its own
+## size, so big trees keep their mesh for longer than bushes. AaaQuality shortens that distance on lower presets.
 
 const LEAF_SHADER := preload("res://addons/aaa_foliage/shaders/leaf.gdshader")
+const BARK_SHADER := preload("res://addons/aaa_foliage/shaders/bark.gdshader")
+const TWIGS_SHADER := preload("res://addons/aaa_foliage/shaders/twigs.gdshader")
+## What the bark shaders read from the imported material, by the same names.
+const BARK_PARAMETERS: Array[StringName] = [&"albedo_texture", &"normal_texture", &"normal_scale", &"roughness",
+	&"uv1_scale", &"uv1_offset"]
 const TRIES_PER_TREE := 40
 
 @export var models: Array[PackedScene] = []:
 	set(value):
 		models = value
 		_queue()
+## The impostor scene of each model, in the same order (`aaa impostor`); empty: the mesh at every distance.
+@export var far_models: Array[PackedScene] = []:
+	set(value):
+		far_models = value
+		_queue()
+## Where a tree becomes its impostor, in radii of its own bounding sphere, on the highest quality preset.
+@export_range(1.0, 60.0, 0.5) var far_radii := 12.0:
+	set(value):
+		far_radii = value
+		quality_changed()
 @export var stand_seed := 1:
 	set(value):
 		stand_seed = value
@@ -71,14 +89,57 @@ const TRIES_PER_TREE := 40
 		_queue()
 
 const TINT_STEPS := 4
+## The handover is a dissolve over this share of the distance, either side (lod_dissolve.gdshaderinc).
+const FAR_MARGIN := 0.1
+## The leaf shader's own.
+const LEAF_ROUGHNESS := 0.62
+const LEAF_SPECULAR := 0.25
+## Lone leaves blend away between an impostor's four pictures; cutting it here, not at half, keeps the crown's cover.
+const FAR_CUT := 0.3
 
 var _trees: Array[Node3D] = []
+var _far: Array[MeshInstance3D] = []
+var _gates: Array[MeshInstance3D] = []  # hides tree i's mesh past its swap distance
 var _materials: Dictionary[String, ShaderMaterial] = {}
 var _queued := false
 
 
 func _ready() -> void:
+	add_to_group(AaaQuality.QUALITY_GROUP)
+	set_notify_transform(true)
 	_build()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED:
+		quality_changed()  # the shaders hold each tree's middle in world space
+
+
+## How far from the camera tree `index` of placements() becomes its impostor, metres; INF without one.
+func swap_distance(index: int) -> float:
+	if index >= _far.size() or _far[index] == null:
+		return INF
+	var radius: float = _far[index].get_meta(&"radius")
+	return radius * _far[index].basis.get_scale().x * far_radii * float(AaaQuality.value("foliage_distance"))
+
+
+## The point swap_distance() is measured to, in world space: the middle of the tree, not its foot.
+func swap_point(index: int) -> Vector3:
+	return _gates[index].global_position
+
+
+## AaaQuality calls this when a preset is applied.
+func quality_changed() -> void:
+	for i in _far.size():
+		if _far[i] != null:
+			var distance := swap_distance(i)
+			var radius := distance / (far_radii * float(AaaQuality.value("foliage_distance")))
+			var center := swap_point(i)
+			# Godot measures to the nearest point of a node's box, up to a radius short of its middle.
+			_far[i].visibility_range_begin = maxf(distance * (1.0 - FAR_MARGIN) - radius, 0.01)
+			_gates[i].visibility_range_begin = distance * (1.0 + FAR_MARGIN)
+			for part: GeometryInstance3D in _parts(_trees[i]) + [_far[i]]:
+				part.set_instance_shader_parameter(&"dissolve", Vector4(center.x, center.y, center.z, distance))
 
 
 ## Local transform and model index of every tree: [[Transform3D, int, tint step], ...]. Same settings, same list.
@@ -129,24 +190,85 @@ func _rebuild_later() -> void:
 func _build() -> void:
 	for tree in _trees:
 		tree.queue_free()
+	for far in _far:
+		if far != null:
+			far.queue_free()
+	for gate in _gates:
+		if gate != null:
+			gate.queue_free()
 	_trees.clear()
+	_gates.clear()
+	_far.clear()
 	_materials.clear()
 	for entry in placements():
 		var tree := models[entry[1]].instantiate() as Node3D
 		add_child(tree, false, Node.INTERNAL_MODE_FRONT)
 		tree.transform = entry[0]
 		_trees.append(tree)
-		var parts: Array[Node] = tree.find_children("*", "MeshInstance3D", true, false)
-		if tree is MeshInstance3D:
-			parts.append(tree)
-		for part: MeshInstance3D in parts:
+		var far := _add_far(entry)
+		_far.append(far)
+		_gates.append(_add_gate(far) if far != null else null)
+		for part: MeshInstance3D in _parts(tree):
 			part.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 			part.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+			if far != null:
+				part.visibility_parent = part.get_path_to(_gates[-1])
 			for surface in part.mesh.get_surface_count():
 				var material := part.mesh.surface_get_material(surface)
-				if material is BaseMaterial3D and leaf_material in material.resource_name:
+				if material is not BaseMaterial3D:
+					continue
+				if leaf_material in material.resource_name:
 					part.set_surface_override_material(surface, _leaves(material, entry[2]))
+				elif far != null:
+					part.set_surface_override_material(surface, _bark(material))
+	quality_changed()
+
+
+func _parts(tree: Node3D) -> Array[Node]:
+	var parts: Array[Node] = tree.find_children("*", "MeshInstance3D", true, false)
+	if tree is MeshInstance3D:
+		parts.append(tree)
+	return parts
+
+
+## A node that draws nothing, in the middle of an impostor: the mesh's parts have it as their visibility parent, so
+## they all go at one distance, measured to one point, whatever their own boxes are.
+func _add_gate(far: MeshInstance3D) -> MeshInstance3D:
+	var gate := MeshInstance3D.new()
+	gate.mesh = ArrayMesh.new()
+	gate.custom_aabb = AABB(Vector3.ONE * -0.005, Vector3.ONE * 0.01)
+	add_child(gate, false, Node.INTERNAL_MODE_FRONT)
+	gate.position = far.transform * (far.get_meta(&"center") as Vector3)
+	return gate
+
+
+## The impostor of one placed tree, or null. It is lit, tinted and shadowed like the leaves of the mesh it replaces.
+func _add_far(entry: Array) -> MeshInstance3D:
+	if entry[1] >= far_models.size() or far_models[entry[1]] == null:
+		return null
+	var far := far_models[entry[1]].instantiate() as MeshInstance3D
+	var source := far.mesh.surface_get_material(0) as ShaderMaterial
+	var key := "far_%d_%d" % [entry[1], entry[2]]
+	if not _materials.has(key):
+		var material := source.duplicate() as ShaderMaterial
+		material.set_shader_parameter(&"leaf_tint", tint_a.lerp(tint_b, float(entry[2]) / float(TINT_STEPS - 1)))
+		material.set_shader_parameter(&"leaf_transmission", transmission)
+		material.set_shader_parameter(&"alpha_scissor", FAR_CUT)
+		material.set_shader_parameter(&"roughness", LEAF_ROUGHNESS)
+		material.set_shader_parameter(&"specular", LEAF_SPECULAR)
+		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
+		material.set_shader_parameter(&"self_shadow", 1.0 if cast_shadows else 0.0)
+		_materials[key] = material
+	far.set_meta(&"center", source.get_shader_parameter(&"center"))
+	far.set_meta(&"radius", source.get_shader_parameter(&"radius"))
+	far.material_override = _materials[key]
+	far.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	far.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	add_child(far, false, Node.INTERNAL_MODE_FRONT)
+	far.transform = entry[0]
+	return far
 
 
 func _leaves(source: BaseMaterial3D, step: int) -> ShaderMaterial:
@@ -160,5 +282,21 @@ func _leaves(source: BaseMaterial3D, step: int) -> ShaderMaterial:
 		material.set_shader_parameter(&"tint", tint_a.lerp(tint_b, float(step) / float(TINT_STEPS - 1)))
 		material.set_shader_parameter(&"transmission", transmission)
 		material.set_shader_parameter(&"wind_amplitude", wind_amplitude)
+		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
+		_materials[key] = material
+	return _materials[key]
+
+
+## The model's own bark or twigs, able to dissolve into the impostor.
+func _bark(source: BaseMaterial3D) -> ShaderMaterial:
+	var key := "bark_%d" % source.get_instance_id()
+	if not _materials.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = BARK_SHADER if source.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED else TWIGS_SHADER
+		for parameter in BARK_PARAMETERS:
+			material.set_shader_parameter(parameter, source.get(parameter))
+		material.set_shader_parameter(&"albedo", source.albedo_color)
+		material.set_shader_parameter(&"specular", source.metallic_specular)
+		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
 		_materials[key] = material
 	return _materials[key]

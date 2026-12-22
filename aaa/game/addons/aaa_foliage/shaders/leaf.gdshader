@@ -8,6 +8,8 @@ shader_type spatial;
 //   INSTANCE_CUSTOM  x atlas cell, y wind phase 0..1, z dryness 0..1, w wind strength 0..1
 render_mode cull_disabled, depth_draw_opaque, diffuse_burley, specular_schlick_ggx, alpha_to_coverage;
 
+#include "res://addons/aaa_render/shaders/lod_dissolve.gdshaderinc"
+
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform ivec2 atlas_grid = ivec2(1, 1);
@@ -56,6 +58,10 @@ void vertex() {
 }
 
 void fragment() {
+	// Shadows are drawn from the light, which knows nothing of the camera's distance: both versions cast them.
+	if (!IN_SHADOW_PASS && lod_dissolved(dissolve, CAMERA_POSITION_WORLD, FRAGCOORD.xy, false)) {
+		discard;
+	}
 	vec4 leaf = texture(albedo_texture, UV);
 	// Mips average alpha down and far leaves would thin out: sharpen about the cut by the texel footprint.
 	vec2 texel = UV * vec2(textureSize(albedo_texture, 0));
