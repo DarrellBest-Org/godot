@@ -1,8 +1,8 @@
 # G6 Large worlds and streaming
 
-**Rating: 20 / 100.** Goal: 100. Worlds bigger than memory, loaded as you move.
+**Rating: 36 / 100.** Goal: 100. Worlds bigger than memory, loaded as you move.
 
-**Rating basis:** Stock double-precision builds and threaded loading only. CONA's streamer is game code. Nothing in the fork.
+**Rating basis:** Stock double-precision builds and threaded loading. Built `aaa_world`: a grid streamer (threaded load, instantiation in a per-frame budget, hysteresis, priority by travel, unload) and a floating origin, measured by `aaa world-stream` on a synthetic 1,600-tile city: instantiation p99 1.9 ms under a 2 ms budget (naive 4.1), 0 thrash with hysteresis (79 without), object count back within 0.2% after unloading, float32 error at 40 km 0.02 mm with the origin vs 11.7 mm without. Limits: each origin shift is a 17 to 27 ms hitch, tiles at 300 m/s outrun a 2 ms budget, concurrent threaded scene loads corrupt RIDs on the headless renderer (limited to one load at a time), no real tiles or GPU numbers.
 
 ## What 100 looks like
 
