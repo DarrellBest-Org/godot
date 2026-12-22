@@ -302,3 +302,30 @@ def test_ctrl_c_stops_the_game_a_command_was_waiting_for(tmp_path: Path) -> None
     command.send_signal(signal.SIGINT)
     assert command.wait(timeout=20) == 130
     assert not child.is_dir() or ") Z " in (child / "stat").read_text(), "the game outlived the command"
+
+
+def test_names_an_agent_gives_cannot_move_a_report_out_of_the_artifacts(settings: Settings, tmp_path: Path) -> None:
+    import dataclasses
+
+    from PIL import Image
+
+    from aaa_platform.service import Platform
+
+    settings = dataclasses.replace(settings, artifacts=tmp_path / "artifacts", godot=None)
+    platform = Platform(settings)
+    escape = "x/../../../outside"
+    camera = {"position": [0, 0, 0], "rotation_degrees": [0, 0, 0]}
+    photo = settings.artifacts / "photo.png"
+    photo.parent.mkdir(parents=True)
+    Image.new("RGB", (32, 32)).save(photo)
+    manifest = settings.artifacts / "spots.json"
+    manifest.write_text(json.dumps({"spots": [{"id": "a", "reference": "photo.png", "camera": camera}]}))
+    for call in (
+        lambda: platform.fit_camera(escape, str(photo), camera),
+        lambda: platform.survey(escape, str(manifest)),
+        lambda: platform.reference("res://slices/pool/pool.tscn", escape),
+    ):
+        with pytest.raises(AaaError) as error:
+            call()
+        assert error.value.code == "bad_path", error.value.message
+    assert [p.name for p in tmp_path.iterdir()] == ["artifacts"]
