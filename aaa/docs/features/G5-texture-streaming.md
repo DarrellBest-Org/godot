@@ -1,11 +1,13 @@
 # G5 Texture streaming
 
-**Rating: 25 / 100.** Goal: 100. Loading only the mip levels the camera needs.
+**Rating: 40 / 100.** Goal: 100. Loading only the mip levels the camera needs.
 
-**Rating basis:** Step 1 (PR #83, merged into `aaa/4.7`): mip streaming within a fixed budget, background loads and
-budget reporting work and are tested. In a yard of 99 4K textures, texture memory fell from 2,144 MiB to 835-1,037 MiB
-with no pixel more than 4/255 off full resolution. Held at 25 because the needed mip is estimated on the CPU, there are
-no virtual textures, and every number comes from software Vulkan.
+**Rating basis:** Steps 1 and 2 (PRs #83 and #93, merged into `aaa/4.7`): mip streaming within a fixed budget,
+background loads, budget reporting and GPU feedback work and are tested. Shaders report the detail they really sample, so
+a shader that magnifies its texture is now identical to full resolution (SSIM 0.739 with the estimate). In a yard of 99 4K
+textures, texture memory fell from 2,144 MiB to 836-964 MiB on a walk, with no pixel in six still views more than 3/255 off
+full resolution. Held at 40 because texture arrays, lightmaps and virtual textures are missing, mips change without a fade,
+and every number comes from software Vulkan.
 
 ## What 100 looks like
 
@@ -37,8 +39,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** None; every texture fully resident.
 - **Ours:** 2D imported textures stream (Forward+ and Mobile, off by default). Settings are under
-  `rendering/textures/streaming/`.
-- **Gap to 100:** GPU feedback, texture arrays and lightmaps, mip fades, virtual textures, and proof on a real GPU
+  `rendering/textures/streaming/`. Forward+ measures what it needs on the GPU; Mobile, XR and reflection probes estimate it.
+- **Gap to 100:** Texture arrays and lightmaps, mip fades, virtual textures, and proof on a real GPU
   (settle time, frame cost, CONA's 4 GB target).
 
 ## How it gets built
@@ -48,6 +50,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. GPU sampler feedback in place of the CPU estimate
-2. Texture arrays, lightmaps, mip fades, evictions by GPU copy
-3. Virtual textures
+1. Texture arrays, lightmaps, mip fades, evictions by GPU copy
+2. Virtual textures
