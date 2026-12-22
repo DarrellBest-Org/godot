@@ -301,7 +301,7 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 | `unreadable_image` | error | Python: an image Pillow cannot open (`.hdr`/`.exr` it cannot read are skipped) |
 | `texture_not_block_aligned` | warning | Python: VRAM compressed (`compress/mode=2` in its `.import`) with a side not a multiple of 4 |
 | `stale_import` | warning | Python: a `.import` file whose source is gone |
-| `no_lods` | warning | Python: a mesh import (scene or OBJ) with LODs off (`meshes/generate_lods=false` for a scene, `generate_lods=false` for an OBJ mesh; meshes overriding it to Enable are named), or meshes whose `generate/lods` override is Disable (named) |
+| `no_lods` | warning | Python: a mesh import (scene or OBJ) with LODs off (`meshes/generate_lods=false` for a scene, `generate_lods=false` for an OBJ mesh; meshes overriding it to Enable are named), or meshes whose `generate/lods` override is Disable (named). A `.glb` in which every mesh has a `_mid` and a `_far` version beside it brings its own and is not reported |
 | `unused` | warning | Both: an imported file under the folders that no scene or resource anywhere in the project depends on (Godot's dependency lists, `.lmbake` included) and that no other file in the project names by its exact `res://` path or uid (any text: code in any language, data, `project.godot`, `.cfg`, other assets' `.import`; its own `.import` does not count). A folder set as a property in a `.tscn` or `.tres` counts as using the files directly in it. A `csv_translation` source is never flagged (`project.godot` lists the `.translation` files made from it). A warning, not an error: a script may build a path at run time, and a source the platform reads outside Godot (the impostor baker's model) is used without Godot knowing |
 | `material_range` | warning | Python: a StandardMaterial3D or ORMMaterial3D (in a `.tres`, or a scene's sub-resource) that no real surface matches, one warning per file naming each material: lit albedo above 1; `metallic` between 0.05 and 0.95 without a metallic texture; a flat (untextured, not vertex-coloured) metal with linear albedo luminance under 0.3; a flat non-metal under 0.01 (charcoal is 0.02-0.04) or over 0.95 (snow is 0.8-0.9, so Godot's default white warns). Unshaded materials are skipped; transparent, refracting, emissive, detail-mapped and vertex-coloured ones are not judged on brightness; an ORMMaterial3D (its metal is in `orm_texture`) only on albedo above 1 |
 
@@ -397,16 +397,26 @@ The concrete lumps come from photogrammetry scans when `scan_scenes` names some 
 irregular slump instead of a dome.
 
 **Scanned pieces.** `piece_sets` takes sets of broken pieces modelled from CC0 scans, used instead of the cut boxes of their
-kind: `res://addons/aaa_rubble/pieces/brick.tres` (whole, half and chipped bricks, mortared lumps of 3 to 12) and
-`stucco.tres` (cement stucco up to 0.9 m with its wire, and plaster on wood lath). From code: `field.piece_sets = [load(...)]`,
+kind: `res://addons/aaa_rubble/pieces/brick.tres` (whole, half and chipped bricks, mortared lumps of 3 to 12),
+`stucco.tres` (cement stucco up to 0.9 m with its wire, and plaster on wood lath), `concrete.tres` (chips, chunks, slabs
+up to 1.9 m, two with bent bars, and whole and broken block), `timber.tres` (splinters, broken studs, joists up to 2.4 m,
+boards, plywood and a piece of framing) and `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
+stack). Timber and roof tile have no cut shape: give them the fifth and sixth entries of `kind_shares`, which count only with
+those sets. From code: `field.piece_sets = [load(...)]`,
 before `prepare_offline_data()` where that is used. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
-stucco slabs stretch to 2 times (about 1.8 m) without getting thicker. `paint_colors` colours the stucco's painted face and
-`brick_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
+block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
+`paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
+`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
 (`pieces/fines_*.jpg`) that small pieces lie on; the threaded path has no body, as before. Each piece holds three levels
 of detail that the engine picks by distance per cell, so `triangles` in the state (all of them near) is far above what a
-frame draws. More shapes mean more draw calls: a 40 x 60 m field takes 349 multimeshes against 144 for the boxes.
-A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material.
-The sets are made by `blender/rubble_brick.py` and `blender/rubble_stucco.py`; sources are in `pieces/SOURCES_*.md`.
+frame draws. All shapes of a set about as long are one draw a cell: the mesh only counts corners and
+`rubble_piece.gdshader` looks them up in a texture, so another material on those multimeshes shows nothing. A 40 x 60 m field
+of three sets takes 119 multimeshes. Large pieces, and medium ones within about 12 m, cast shadows from their far version.
+A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material of
+that shader. The sets are made by `blender/rubble_brick.py`, `rubble_stucco.py`, `rubble_concrete.py`,
+`rubble_timber.py` and `rubble_rooftile.py`; sources are in
+`pieces/SOURCES_*.md`. Godot 4.7.2 counts the triangles of a multimesh with levels of detail for one instance only, so
+do not measure heaps by its primitive counter.
 `piece_check.gd` checks them headless.
 
 Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
@@ -1605,7 +1615,9 @@ changes nothing; contrast 1.0 instead of 1.26 only gets 65%). Exposure alone onl
 the walls stay black and the doorway burns out (clamp sweep near-black 90.8, 80.1, 56.9, 35.2, 17.0, 9.5% at +1.5 to
 +6.5, doorway blown-out share 0.24% to 1.75% at +4.5). The pool now sets `max_brighten = 2.5` and gives the corridor its
 own light: a warm shadowed omni at the doorway (the hall's bounce spilling in, energy 1.6, range 5, attenuation 2.0).
-The spill is a stand-in (group `stand_in_light`): delete it when the baked bounce lands, or the corridor is lit twice. Dynamic lights were used because the corridor is not rebaked.
+The spill is a stand-in (group `stand_in_light`). The 2026-12-22 rebake does light the corridor, but too weakly to drop it:
+without the spill view_1 is 30 to 38% near-black instead of 8 to 18%, and the doorway burns out (blown share 1.0 to 1.3%, not 0.2%).
+Evidence `docs/images/pool-rebake-vs-afterlight.jpg` (all views) and `pool-rebake-window-wall.jpg`.
 llvmpipe LOW 1280x720: view_1 mean luma 0.035 to 0.279, near-black 91% to 14%; views 2 to 7 mean luma unchanged to three
 places. Article passage: mean 0.27, 30% near-black. Evidence `docs/images/entrance-vs-afterlight.jpg` (article, before,
 after). Still far from the article: it has signage, wear and a baked bounce, ours is a clean tile box. Exposure easing

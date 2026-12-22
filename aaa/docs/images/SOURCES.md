@@ -10,5 +10,9 @@ cover older sheets.
 | `grown-trees-vs-photos.jpg`, middle left | White alders | Garth Harwood, iNaturalist [photo 56497673](https://www.inaturalist.org/photos/56497673), cropped and resized | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `grown-trees-vs-photos.jpg`, bottom left | Western sycamore bark | Dan Horowitz, iNaturalist [photo 6150078](https://www.inaturalist.org/photos/6150078) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `grown-trees-vs-photos.jpg`, right; `grown-trees-grove.jpg`; `grown-trees-distance.jpg` | Our renders, no photographs. The alder's leaves come from Zack Abbey's (see `sources/trees/SOURCES.md`) | This repository | As the repository; the alder CC BY 4.0 |
+| `scanned-rubble.jpg`, the photo | Collapsed brick houses, Iran, 1990 | M. Mehrain, Dames and Moore, NOAA/NGDC [hazard image 284](http://www.ngdc.noaa.gov/hazardimages/picture/show/284) | Public domain (released by NOAA/NGDC) |
+| `scanned-concrete.jpg`, top row | Collapsed concrete building, Haiti, January 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/usgs-rapid-response-haiti-1), cropped and resized | Public domain (USGS) |
+| `scanned-timber.jpg`, top row | Collapsed buildings, Concepcion, Chile, 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/collapsed-building-12), cropped and resized | Public domain (USGS) |
+| `scanned-rooftile.jpg`, top row | Collapsed adobe house, Cauquenes, Chile, 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/standing-outside-destroyed-home), cropped so that nobody is in it | Public domain (USGS) |
 
-Photographer and licence were read from iNaturalist's open data set (`photos` and `observers` tables, 2026-12-22).
+iNaturalist rows: photographer and licence were read from iNaturalist's open data set (`photos` and `observers` tables, 2026-12-22).
