@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, impostors, posefit, wear, wetness
+from aaa_platform import assets, decals, impostors, motion_blur, posefit, wear, wetness
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -35,6 +35,8 @@ GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it 
 # light stripe the trail crosses can match by chance).
 GHOST_PERIOD = 6
 GHOST_LEVEL = 0.02
+MOTION_BLUR_CASES = ("object", "cross", "pan", "foreground", "still", "cut", "camera_off", "object_off")
+MOTION_BLUR_MODES = ("off", "msaa", "taa", "fsr2")
 
 
 def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
@@ -304,6 +306,42 @@ class Platform:
                 "settled": run["settled"],
             }
         return report
+
+    def motion_blur(
+        self,
+        cases: list[str] | None = None,
+        modes: list[str] | None = None,
+        speed: float = 32.0,
+        shutter: float = 180.0,
+        samples: int | None = None,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """AaaMotionBlur against the truth (P6): test scenes moving at ``speed`` pixels a frame (motion_blur_check.gd),
+        drawn with and without the effect and as the mean of 32 poses over the open shutter (motion_blur.py). Per case
+        and mode: how much closer to the truth the blur brings the frame, GHOST in pixels past the true smear's end,
+        and, where nothing may change, the largest change."""
+        cases = cases or list(MOTION_BLUR_CASES)
+        modes = modes or list(MOTION_BLUR_MODES)
+        for asked, known, what in ((cases, MOTION_BLUR_CASES, "cases"), (modes, MOTION_BLUR_MODES, "modes")):
+            if any(name not in known for name in asked) or len(set(asked)) < len(asked):
+                raise AaaError("bad_request", f"{what} are {', '.join(known)}, each once.")
+        if not math.isfinite(speed) or not 0 < speed <= 64:
+            raise AaaError("bad_request", "speed is 0 to 64 pixels a frame.")
+        if not math.isfinite(shutter) or not 0 <= shutter <= 360:
+            raise AaaError("bad_request", "shutter is 0 to 360 degrees.")
+        if samples is not None and not 1 <= samples <= 64:
+            raise AaaError("bad_request", "samples is 1 to 64.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "motion_blur"
+        args = [str(folder), ",".join(cases), ",".join(modes), str(speed), str(shutter)]
+        if samples is not None:
+            args.append(str(samples))
+        lines = self.build("res://addons/aaa_render/motion_blur_check.gd", args, rendered=True)["lines"]
+        marker = "BUILD MOTIONBLUR "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("motion_blur_failed", "motion_blur_check.gd printed no result.", tail=lines[-20:])
+        measured = motion_blur.measure(json.loads(found[len(marker) :]), folder)
+        return {"ok": True, "speed": speed, "shutter": shutter, "cases": measured, "folder": str(folder)}
 
     def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,

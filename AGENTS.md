@@ -216,7 +216,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 32 of 100** (rendering and lighting 27, post 38, geometry 29, tools 40).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 32 of 100** (rendering and lighting 27, post 41, geometry 29, tools 40).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -265,7 +265,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R23 | [GPU work graphs](aaa/docs/features/R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
 | R24 | [Gaussian splats and radiance fields](aaa/docs/features/R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
 
-### Post, camera and image quality (average 38)
+### Post, camera and image quality (average 41)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -274,7 +274,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 60 | Add-on |
 | P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 61 | Add-on |
 | P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 50 | Add-on first |
-| P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 25 | Add-on |
+| P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 62 | Add-on |
 | P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](aaa/docs/features/P8-hdr-display-output.md) | 30 | Add-on |
 | P9 | [High resolution and 4K](aaa/docs/features/P9-high-resolution-and-4k.md) | 58 | Add-on |
@@ -294,7 +294,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 25 | Engine C++ |
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 55 | Add-on and tools |
-| G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 53 | Add-on |
+| G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 58 | Add-on |
 | G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 32 | Add-on |
 | G10 | [Animation](aaa/docs/features/G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 3 | Engine C++ and add-ons; RigLogic is MIT |
