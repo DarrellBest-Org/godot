@@ -54,6 +54,9 @@ BAKE_QUALITIES = ("low", "medium", "high", "ultra")
 TOOL_SCRIPTS = Path(__file__).resolve().parent / "gdscripts"
 # How long a scripted run's steps may take, and how long any game may take to start while it shows progress.
 RUN_SECONDS = 900.0
+# The same for the steps of a recorded run, which draws every frame of the route however long each one takes: the
+# pool's walkthrough at 30 fps was 679 frames in when 900 s ended it (llvmpipe, 2026-12-22).
+RECORD_SECONDS = 3600.0
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
@@ -468,7 +471,8 @@ class Godot:
         ``record_fps`` records the whole run with Movie Maker at that fixed rate: ``recording`` in the result
         has the clip (mp4 with the game's audio) and a contact sheet; frames are kept with ``keep_frames``.
         A recording steps the game by exact frame times, so it cannot be combined with perf.
-        ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each.
+        ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
+        (RECORD_SECONDS for the steps of a recording).
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
         """
         if record_fps is not None:
@@ -507,10 +511,11 @@ class Godot:
         # Godot's per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second.
         timestamps = ["--gpu-profile"] if perf_seconds is not None and not headless else []
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
+        steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
         try:
             result = process.run(
                 command,
-                timeout=RUN_SECONDS if timeout is None else timeout,
+                timeout=steps_limit if timeout is None else timeout,
                 log=artifacts / "godot.log",
                 ready_marker="HARNESS READY",
                 ready_timeout=ready_timeout,
