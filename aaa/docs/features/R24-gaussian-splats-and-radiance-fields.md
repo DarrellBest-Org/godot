@@ -1,8 +1,8 @@
 # R24 Gaussian splats and radiance fields (added 2026-12-21)
 
-**Rating: 0 / 100.** Goal: 100. Rendering scanned scenes as 3D Gaussian splats or neural radiance fields.
+**Rating: 18 / 100.** Goal: 100. Rendering scanned scenes as 3D Gaussian splats or neural radiance fields.
 
-**Rating basis:** Not in stock Godot or ours.
+**Rating basis:** Step 1: standard 3DGS files import and draw as sorted splats that mix correctly with meshes. A textured scan turned into 150,000 splats matches its mesh at SSIM 0.88. No real capture has been tried, and sorting is on the CPU.
 
 ## What 100 looks like
 
@@ -32,8 +32,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing.
-- **Gap to 100:** Everything.
+- **Ours:** `aaa splats` (PLY import with licence record) and `AaaSplatCloud` (sorted, depth-tested splats, colour by view direction).
+- **Gap to 100:** A real capture against its photos, compute sorting for millions of splats, LOD and streaming, relighting, collision.
 
 ## How it gets built
 
@@ -42,4 +42,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Splat renderer add-on
+1. A real capture with a licence that allows shipping, against its photos
+2. Compute sorting, timed with 3 million splats on the RTX 3080
+3. LOD and streaming

@@ -90,7 +90,8 @@ run takes about 10 s longer. A game that hangs while starting is stopped with `n
 instead of idling until the run timeout: the harness prints `HARNESS STARTING ...` when it loads, when the scene is up
 and as the warm-up frames are drawn, and the watchdog stops a game that prints none of these for 240 s (60 to 240 s once
 the machine's start time is known). A slow start is not a hang: a software renderer can take minutes over the pool's
-first frames. The start as a whole may take 900 s.
+first frames. So where 240 s apply, the silence after the harness has loaded may last 600 s (one frame with a cold shader
+cache). The start as a whole may take 1800 s.
 
 ## Scope: what the tools may touch
 

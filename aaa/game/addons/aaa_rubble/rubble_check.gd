@@ -54,6 +54,7 @@ func _initialize() -> void:
 	field.skip_covered = true
 	stats["whole_sizes"] = [whole["small"], whole["medium"], whole["large"]]
 	stats["covered_share"] = 1.0 - float(field.generate()["drawn"]) / maxf(1.0, whole["drawn"])
+	_check_cells(stats, field)
 	_check_meshes(stats)
 	_check_litter(stats)
 	_check_large_debris(stats)
@@ -62,6 +63,61 @@ func _initialize() -> void:
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
 	quit(0)
+
+
+## How the pieces are shared out over multimeshes must not move any of them: the pile in cells it sized itself (as
+## `field` was just generated) against the same pile in cells of 4 m, then a thin scatter wider than any cell.
+func _check_cells(stats: Dictionary, field: Node3D) -> void:
+	stats["placement"] = _placement(field)
+	stats["cells"] = [field.stats["multimeshes"]]
+	field.cell_size = 4.0
+	stats["cells"].append(field.generate()["multimeshes"])
+	stats["placement_in_4_m_cells"] = _placement(field)
+	field.cell_size = 0.0
+	var scatter := RubbleField.new()
+	scatter.rectangular = true
+	scatter.footprint = Vector2(24.0, 10.0)
+	scatter.peak_height = 0.01
+	scatter.size_min = 0.02
+	scatter.size_max = 0.2
+	scatter.fragment_count = 1700
+	scatter.dust_bed = false
+	stats["scatter_multimeshes"] = scatter.generate()["multimeshes"]
+	scatter.free()
+
+
+## Every piece and the collision, whatever cells the pieces are in: a count, a hash of all their data that no order
+## changes, the sums of their places, and a hash of the collision shapes.
+func _placement(field: Node3D) -> Dictionary:
+	var out := {"pieces": 0, "sum": [0.0, 0.0, 0.0]}
+	var mixed := 0
+	for child in field.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null or cell.name == &"Contacts" or String(cell.name).begins_with("Far"):
+			continue
+		var buffer := cell.multimesh.buffer
+		for i in range(0, buffer.size(), 20):
+			out["pieces"] += 1
+			mixed += hash(buffer.slice(i, i + 20))
+			for axis in 3:
+				out["sum"][axis] += buffer[i + 3 + 4 * axis]
+	var solid := 0
+	for shape: CollisionShape3D in field.get_node(^"Collision").get_children():
+		var points: PackedVector3Array = (shape.shape as ConcavePolygonShape3D).get_faces() \
+				if shape.shape is ConcavePolygonShape3D else (shape.shape as ConvexPolygonShape3D).points
+		solid = hash([solid, points])
+	out["hash"] = str(mixed)
+	out["collision"] = str(solid)
+	return out
+
+
+## How far apart the boxes round a near mesh and its distant version are, at most (meters).
+static func _box_gap(near: Node, far: Node) -> float:
+	var a := (near as MeshInstance3D).mesh.get_aabb()
+	var b := (far as MeshInstance3D).mesh.get_aabb()
+	var low := (a.position - b.position).abs()
+	var high := (a.end - b.end).abs()
+	return maxf(low[low.max_axis_index()], high[high.max_axis_index()])
 
 
 ## The fragment kit's shapes: every mesh closed (its outward face areas cancel), every one broken somewhere, and
@@ -237,6 +293,8 @@ func _check_large_debris(stats: Dictionary) -> void:
 				var p := shape.transform * Vector3((i / 8.0 - 1.0) * half.x, -half.y, side * half.z)
 				deepest = maxf(deepest, pile.surface_at(p.x, p.z) - p.y)
 				outside = maxf(outside, maxf(absf(p.x) - 3.0, absf(p.z) - 1.2))
+	stats["wreck_triangles"] = [made["triangles"], made["far_triangles"]]
+	stats["wreck_far_gap"] = _box_gap(wreck.get_node(^"Timbers"), wreck.get_node(^"FarTimbers"))
 	stats["wreck_timbers"] = made["timbers"]
 	stats["wreck_slabs"] = made["slabs"]
 	stats["wreck_shapes"] = made["shapes"]
@@ -271,6 +329,7 @@ func _check_metal(stats: Dictionary) -> void:
 	stats["metal"] = steel.generate()
 	var first := _steel_faces(steel)
 	stats["metal_outside"] = first["outside"]
+	stats["metal_far_gap"] = _box_gap(steel.get_node(^"Steel"), steel.get_node(^"FarSteel"))
 	steel.generate()
 	stats["metal_repeats"] = _steel_faces(steel)["points"] == first["points"]
 	steel.heap = NodePath()

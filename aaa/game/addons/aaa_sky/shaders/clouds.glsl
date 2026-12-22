@@ -4,15 +4,16 @@
 // already behind the haze in front of them) and how much sky shows through. The dome is an octahedral map of the
 // upper half of the world, centred on the eye; a frame draws a few tiles, so the cost is spread out.
 
-// air.glslinc b2539786b3dd
+// air.glslinc 24f96049c831
 #include "air.glslinc"
-// cloud_shape.glslinc 4e127f7f4aa7
+// cloud_shape.glslinc 0acfd687b051
 #include "cloud_shape.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 1) uniform sampler2D transmittance;
 layout(set = 0, binding = 2) uniform sampler2D multiple;
 layout(set = 0, binding = 3) uniform sampler2D sky_view;
+layout(set = 0, binding = 5) uniform sampler2D other_view; // the sky by the other lamp: the moon by day, the sun at night
 layout(set = 0, binding = 4, rgba16f) uniform restrict writeonly image2D result;
 layout(push_constant, std430) uniform Push {
 	ivec2 origin;
@@ -37,7 +38,8 @@ float lobe(float nu, float g) {
 	return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * nu, 1.5));
 }
 
-// Mean light of the sky's upper half.
+// Mean light of the sky's upper half, by both lamps (the other one's map is only turned the wrong way round, which
+// a mean does not mind).
 vec4 sky_mean() {
 	vec2 size = vec2(textureSize(sky_view, 0));
 	vec4 sum = vec4(0.0);
@@ -45,9 +47,51 @@ vec4 sky_mean() {
 		float up = (float(i) + 0.5) / 12.0;
 		float turn = float(i) * 2.399963;
 		float side = sqrt(1.0 - up * up);
-		sum += textureLod(sky_view, sky_uv(vec3(side * cos(turn), up, side * sin(turn)), size), 0.0);
+		vec2 uv = sky_uv(vec3(side * cos(turn), up, side * sin(turn)), size);
+		sum += textureLod(sky_view, uv, 0.0) + textureLod(other_view, uv, 0.0);
 	}
 	return sum / 12.0;
+}
+
+// Rain falling out of a storm's towers, seen from outside it: grey streaks from the base to the ground. The first
+// kilometres are left to the game's own rain and to the haze.
+void rain_shafts(vec3 eye, float height, float base, vec4 sky, inout vec4 light, inout float clear, inout float depth,
+		inout float seen) {
+	const int STEPS = 20;
+	const float NEAR = 1.2;
+	const float REACH = 40.0;
+	// Under the clouds there is only the light their undersides send down.
+	float thick = 0.5 * p.clouds.w * p.clouds.y;
+	vec4 under = 0.2 * sun_through(transmittance, p.clouds.x + p.clouds.y, p.sun.y) * max(p.sun.y, 0.0) * p.solar + sky;
+	under *= mix(0.24, 0.24 / (1.0 + 0.012 * thick), p.clouds.z);
+	under += p.city * p.air.z * 0.5;
+	for (int i = 0; i < STEPS; i++) {
+		// The same distances in every direction, so that a streak stays one streak from top to bottom.
+		float a = float(i) / float(STEPS);
+		float b = float(i + 1) / float(STEPS);
+		float from = NEAR + (REACH - NEAR) * a * a;
+		float to = NEAR + (REACH - NEAR) * b * b;
+		if (from >= base || clear < 0.02) {
+			break;
+		}
+		float t = 0.5 * (from + to);
+		float fallen = p.clouds.x - height_at(height, eye.y, min(t, base));
+		// Drops trail behind the cloud that lets them go.
+		vec2 place = p.cloud_shift.zw + eye.xz * t - p.cloud_shift.xy - vec2(0.45, 0.18) * fallen;
+		float gather = textureLod(cloud_weather, vec3(place / p.cloud_look.x, 0.5), 0.0).x;
+		float hill = textureLod(cloud_weather, vec3(place / (p.cloud_look.y * 8.0), 0.5), 0.0).y;
+		float heavy = remap01(tower_at(gather, hill), 0.95 - 0.4 * p.mid.w, 1.2 - 0.3 * p.mid.w);
+		if (heavy > 0.0) {
+			float streak = textureLod(cloud_detail, vec3(place / 1.9, 0.3), 0.0).x;
+			float loss = 1.5 * heavy * p.mid.w * (0.1 + 2.4 * remap01(streak, 0.4, 0.8)) * smoothstep(NEAR, 4.0, t);
+			float left = exp(-loss * (min(to, base) - from));
+			float gain = clear * (1.0 - left);
+			light += under * (1.0 - 0.4 * heavy) * gain;
+			depth += t * gain;
+			seen += gain;
+			clear *= left;
+		}
+	}
 }
 
 void main() {
@@ -65,6 +109,7 @@ void main() {
 	float sun_height = max(p.sun.y, 0.0);
 	vec4 ground_sun = p.solar * sun_through(transmittance, 0.0, p.sun.y) * sun_height * (1.0 - 0.6 * p.clouds.z);
 	vec4 ground = p.air.z * (ground_sun / PI + sky * (1.0 - 0.5 * p.clouds.z));
+	city_ahead = toward_city(eye);
 
 	vec4 light = vec4(0.0);
 	float clear = 1.0;
@@ -75,6 +120,9 @@ void main() {
 	float end = min(to_shell(height, mu, p.clouds.x + p.clouds.y), FAR);
 	// A fixed pattern hides the slices; one per texel, so the dome never crawls.
 	float dither = fract(sin(dot(vec2(at), vec2(12.9898, 78.233))) * 43758.5453);
+	if (p.clouds.z > 0.0 && p.mid.w > 0.0) {
+		rain_shafts(eye, height, to_shell(height, mu, p.clouds.x + 0.15), sky, light, clear, depth, seen);
+	}
 	if (p.clouds.z > 0.0 && begin < end) {
 		// How sharp the sun's glow through thin cloud is: a strong forward lobe over a weak backward one.
 		float single = mix(lobe(nu, -0.2), lobe(nu, 0.82), 0.65);
@@ -124,10 +172,11 @@ void main() {
 				// Light scattered once, then the diffuse glow it builds up inside: brightest a little way in,
 				// falling off slowly with depth (two-stream diffusion with cloud droplets' forward scattering).
 				float glow = 2.5 * (1.0 - 0.6 * exp(-0.5 * shade)) / (1.0 + 0.2 * shade) / (4.0 * PI);
-				vec4 source = sun_here * (single * exp(-shade) + 0.8 * lobe(nu, 0.55) * exp(-0.3 * shade) + glow);
+				vec4 source = sun_here * (single * exp(-shade) + 0.8 * lobe(nu, 0.55) * exp(-0.3 * shade) + glow * exp(-WATER * shade));
 				float up = clamp((here - p.clouds.x) / p.clouds.y, 0.0, 1.0);
 				float over = max(top - up, 0.0) * p.clouds.y * p.clouds.w * 0.5;
-				source += sky * 0.7 / (1.0 + 0.2 * over) + ground * (1.0 - up) * (1.0 - up) * 0.5;
+				vec4 below = ground + p.city * city_at(t * sqrt(1.0 - mu * mu), t * city_ahead, 0.0, 1.0);
+				source += sky * 0.7 / (1.0 + 0.2 * over) + below * (1.0 - up) * (1.0 - up) * 0.5;
 				float left = exp(-loss * fine);
 				float gain = clear * (1.0 - left);
 				light += source * gain;
@@ -140,6 +189,31 @@ void main() {
 	}
 
 	clear = max(clear - 0.005, 0.0) / 0.995; // the march stops there; nothing of the sun may shine through
+
+	float middle = to_shell(height, mu, p.mid.x);
+	if (p.mid.y > 0.0 && middle < 160.0 && clear > 0.0) {
+		vec2 place = p.cloud_shift.zw + eye.xz * middle;
+		// A texel covers this much of the sheet; its cloudlets are about 0.35 km wide.
+		float texel = 2.5 * middle / (float(imageSize(result).x) * max(mu, 0.02));
+		float blur = smoothstep(0.1, 0.5, texel);
+		float thick = mid_cloud(place, blur);
+		if (thick > 0.0) {
+			float sun_mu = (r * p.sun.y + middle * nu) / (GROUND + p.mid.x);
+			// The side of a cloudlet that faces the sun is in front of less cloud.
+			float toward = mid_cloud(place + p.sun.xz / max(sun_mu, 0.3) * 0.1, blur);
+			float shade = 0.25 * thick + 0.6 * toward / max(sun_mu, 0.2);
+			float left = exp(-thick * min(1.0 / max(mu, 0.08), 6.0));
+			float glow = 2.5 * (1.0 - 0.6 * exp(-0.5 * shade)) / (1.0 + 0.2 * shade) / (4.0 * PI);
+			vec4 source = p.solar * sun_through(transmittance, p.mid.x, sun_mu) *
+					(0.65 * lobe(nu, 0.82) * exp(-shade) + 0.8 * lobe(nu, 0.55) * exp(-0.3 * shade) + glow);
+			source += sky * 0.7 / (1.0 + 0.1 * thick) + ground * 0.25;
+			float gain = clear * (1.0 - left);
+			light += source * gain;
+			depth += middle * gain;
+			seen += gain;
+			clear *= left;
+		}
+	}
 
 	// High ice cloud: one thin sheet, combed into streaks by the wind.
 	float sheet = to_shell(height, mu, p.cirrus.x);

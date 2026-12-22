@@ -218,7 +218,7 @@ static func _angles(way: Vector3) -> Vector2:
 func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderMaterial:
 	if slot.begins_with("skin_"):
 		var part := folder.path_join(slot.trim_prefix("skin_"))
-		return _shader("skin", {
+		var skin := _shader("skin", {
 			"albedo_texture": load(part + "_albedo.jpg"),
 			"normal_texture": load(part + "_normal.png"),
 			"surface_texture": load(part + "_surface.jpg"),
@@ -227,6 +227,10 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderM
 			# The neck ends under the collar: its open rim looks as thin as an ear to a lamp behind it.
 			"transmission": 4.0 if slot == "skin_face" else 0.0,
 		})
+		if ResourceLoader.exists(part + "_folds.png"):
+			skin.set_shader_parameter("fold_texture", load(part + "_folds.png"))
+			skin.set_shader_parameter("fold_strength", 1.0)
+		return skin
 	match slot:
 		"eye":
 			var eye: Dictionary = measures["eyes"][0 if mesh_name.begins_with("EyeL") else 1]
@@ -249,6 +253,8 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderM
 	return _shader("mouth", {
 		"colour": Color(0.8, 0.75, 0.65) if slot == "teeth" else Color(0.35, 0.1, 0.08),
 		"front": float(measures["teeth_front"]),
+		# Red flesh hands light on into the dark; between the teeth there is less of it.
+		"falloff": 0.012 if slot == "teeth" else 0.02,
 	})
 
 

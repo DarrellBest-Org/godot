@@ -1,0 +1,12 @@
+[gd_resource type="ORMMaterial3D" load_steps=3 format=3]
+
+[ext_resource type="Texture2D" path="res://textures/signs/sign_depth_deep.png" id="1"]
+[ext_resource type="Texture2D" path="res://textures/signs/sign_depth_deep_orm.png" id="2"]
+
+[resource]
+resource_name = "sign_depth_deep"
+albedo_texture = ExtResource("1")
+orm_texture = ExtResource("2")
+texture_filter = 5
+texture_repeat = false
+metadata/aaa_wear_class = "metal"

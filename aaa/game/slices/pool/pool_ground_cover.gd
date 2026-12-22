@@ -78,9 +78,9 @@ static func build(root: Node3D) -> void:
 	basin.weed_clumps = 44
 	basin.moss = 1.15
 	basin.sprigs = 6000
-	basin.exclude = [_box(basin, Vector3(-3.0, -DEPTH, -1.0), Vector3(2.9, 3.0, 2.5)),
-			_box(basin, Vector3(-1.7, -DEPTH, 2.2), Vector3(5.6, 3.0, 1.6)),
-			_box(basin, Vector3(3.2, -DEPTH, -2.35), Vector3(4.6, 3.0, 1.3))]
+	basin.exclude = [_box(basin, Vector3(-3.0, -DEPTH, -2.0), Vector3(2.9, 3.0, 1.6)),
+			_box(basin, Vector3(-1.7, -DEPTH, 2.4), Vector3(4.4, 3.0, 1.2)),
+			_box(basin, Vector3(3.2, -DEPTH, -2.5), Vector3(3.6, 3.0, 1.0))]
 
 	for cover: AaaGroundCover in [deck, basin]:
 		group.add_child(cover)

@@ -140,11 +140,11 @@ float tile_wear_level(vec2 centre, vec3 world_centre, vec3 n, vec4 rnd, float sc
 	float field = broad * 0.62 + local * 0.38;
 	Wear w = wear_at(world_centre, n);
 	float wall = 1.0 - smoothstep(0.5, 0.8, abs(n.y));
-	float attack = 1.0 + 0.9 * w.runoff * wall + 0.7 * w.crevice + 1.2 * w.edge + 1.5 * tile_waterline_band(world_centre.y) * wall;
+	float attack = 1.0 + 0.6 * w.runoff * wall + mix(0.7, 0.3, wall) * w.crevice + 1.2 * w.edge + 1.5 * tile_waterline_band(world_centre.y) * wall;
 	float amount = tile_damage * attack;
 	// The sum of two uniform fields: this maps "amount" to about that share of the tiles. Capped: a wall keeps
 	// enough of them to read as tiled.
-	float level = field - (1.0 - min(0.72 * sqrt(amount), 0.52));
+	float level = field - (1.0 - min(0.72 * sqrt(amount), 0.42));
 	return level + (rnd.x - 0.5) * 0.10 * scatter + step(rnd.y, 0.10 * amount) * 0.3 * scatter;
 }
 
@@ -338,11 +338,14 @@ TileSurface tile_surface(vec3 world_pos, vec3 world_normal, vec3 to_eye) {
 	float low = clamp(0.55 * joint + 0.9 * s.look.r * ceramic + 0.5 * s.cavity + 0.15 * (1.0 - ceramic) * s.face, 0.0, 1.0);
 	float film_field = map.r * 0.55 + wide.r * 0.45 + (pits - 0.5) * 0.10 + (s.rnd.x - 0.5) * 0.05;
 	float film_amount = grime * (0.34 + 0.75 * w.crevice + 0.35 * w.runoff * wall) + 0.30 * grime * low;
+	// A glazed wall sheds most of it: the film thins out and never closes over, however sheltered the wall is.
+	float sheds = wall * glaze;
+	film_amount = min(film_amount, mix(1.0, 0.38, sheds));
 	float film = tile_cover(film_field, film_amount, 0.035);
 	float haze = tile_cover(film_field, film_amount + 0.22 * smoothstep(0.0, 0.1, grime), 0.20);
 	vec3 dirt = grime_color * mix(0.55, 1.25, wide.a * 0.5 + pits * 0.5);
-	o.albedo = mix(o.albedo, o.albedo * mix(vec3(1.0), soiled * 0.32, 0.8), haze * 0.75);
-	o.albedo = mix(o.albedo, dirt, film * mix(0.72, 0.88, low));
+	o.albedo = mix(o.albedo, o.albedo * mix(vec3(1.0), soiled * 0.32, 0.8), haze * mix(0.75, 0.5, sheds));
+	o.albedo = mix(o.albedo, dirt, film * mix(0.72, 0.88, low) * mix(1.0, 0.7, sheds));
 	// On floors the film thickens to soil: banked against walls, thin and broken in the open.
 	float soil = 0.0;
 	vec2 soil_slope = vec2(0.0);

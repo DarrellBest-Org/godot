@@ -1,0 +1,35 @@
+[gd_resource type="ShaderMaterial" load_steps=8 format=3]
+
+[ext_resource type="Shader" path="res://materials/shaders/surface_layered.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/white_plaster_02/white_plaster_02_diff_2k.jpg" id="2"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/white_plaster_02/white_plaster_02_nor_gl_2k.jpg" id="3"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/white_plaster_02/white_plaster_02_arm_2k.jpg" id="4"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_007/concrete_wall_007_diff_2k.jpg" id="5"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_007/concrete_wall_007_nor_gl_2k.jpg" id="6"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_007/concrete_wall_007_arm_2k.jpg" id="7"]
+
+[resource]
+resource_name = "hall_stone"
+shader = ExtResource("1")
+shader_parameter/under_albedo = ExtResource("2")
+shader_parameter/under_normal = ExtResource("3")
+shader_parameter/under_arm = ExtResource("4")
+shader_parameter/coat_albedo = ExtResource("5")
+shader_parameter/coat_normal = ExtResource("6")
+shader_parameter/coat_arm = ExtResource("7")
+shader_parameter/under_size_m = 1.6
+shader_parameter/under_tint = Color(0.78, 0.72, 0.62, 1)
+shader_parameter/under_brightness = 2.0
+shader_parameter/under_normal_strength = 1.4
+shader_parameter/coat_size_m = 2.0
+shader_parameter/coat_color = Color(0.7, 0.66, 0.56, 1)
+shader_parameter/coat_contrast = 0.6
+shader_parameter/coat_normal_strength = 0.5
+shader_parameter/coat_roughness = 0.8
+shader_parameter/coat_thickness_mm = 0.8
+shader_parameter/loss = 0.26
+shader_parameter/loss_scale = 2.4
+shader_parameter/halo_color = Color(0.4, 0.34, 0.24, 1)
+shader_parameter/halo = 0.3
+shader_parameter/dirt = 0.55
+shader_parameter/porosity = 0.85

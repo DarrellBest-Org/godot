@@ -1,8 +1,8 @@
 # R15 Light cookies and IES profiles (added 2026-12-21)
 
-**Rating: 20 / 100.** Goal: 100. Light patterns: a flashlight's rings, a street lamp's real distribution.
+**Rating: 40 / 100.** Goal: 100. Light patterns: a flashlight's rings, a street lamp's real distribution.
 
-**Rating basis:** Stock projector textures on spot and omni lights; no IES. Nothing built in the fork.
+**Rating basis:** IES files (LM-63, Type C, every header year and symmetry) become projector images for spot and omni lights, and the lit floor matches the candela values within 10% at 9 points for both light types, on software Vulkan. No area lights, no fixture library, no profiles in the bake, no GPU cost measured.
 
 ## What 100 looks like
 
@@ -21,7 +21,7 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- Lit floor pattern within 10% of the IES candela values at 9 sample points (harness probe, to build).
+- Lit floor pattern within 10% of the IES candela values at 9 sample points (`tests/test_ies.py`).
 - PASS-MS increase 0.1 ms or less per 100 lights.
 
 ## Evidence that proves it
@@ -31,8 +31,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Projector textures on spot and omni lights.
-- **Ours:** Nothing (CONA's flashlight has a cookie).
-- **Gap to 100:** IES import, fixture library.
+- **Ours:** `aaa ies` (importer, lumens, beam and field angle, projector images) and `AaaIesLight` (applies a profile to a SpotLight3D or OmniLight3D).
+- **Gap to 100:** Fixture library of real files with licences, area lights, profiles in the bake (R2), pass cost for 100 lights on the reference GPU, photometry types A and B.
 
 ## How it gets built
 
@@ -41,5 +41,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. IES importer
-2. Fixture library
+1. Fixture library: real manufacturers' files with their licences (street, office, wall, flood)
+2. Pass cost for 100 lights with profiles on the RTX 3080
+3. Profiles in the lightmap bake
