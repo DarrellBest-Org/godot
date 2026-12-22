@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cxf7ix1tf5rye"
+path="res://.godot/imported/motion_blur_neighbours.glsl-b29a08268d75291a72fb3ed14efe445e.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/motion_blur_neighbours.glsl"
+dest_files=["res://.godot/imported/motion_blur_neighbours.glsl-b29a08268d75291a72fb3ed14efe445e.res"]
+
+[params]
+
