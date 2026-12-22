@@ -26,6 +26,7 @@ from scipy.spatial import cKDTree
 import bmesh  # isort: skip  (part of bpy: it only exists once bpy is loaded)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ageing
 import expressions
 import fit_scan
 import folds
@@ -33,6 +34,7 @@ import godot_import
 import groom
 import ict_face
 import person
+import person_skin
 import scan_maps
 import skin_maps
 
@@ -380,10 +382,13 @@ def main(argv: list[str]) -> None:
         tuck(head, garment[0])
     else:
         head = ict_face.load(options.kit, who.seed, who.spread)
+        ageing.age(head, who)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     shapes = expressions.load(options.kit, head)
     rig = expressions.Rig(head, shapes, who.seed)
+    if source is None:
+        folds.spare_temples(rig.gathers, rig.names, rig.vertices, skin_maps.Regions(head.landmarks), who.seed)
     parts: list[tuple[str, list[tuple[int, int]], list[str], int]] = [
         ("Skin", [ict_face.FACE, ict_face.HEAD_AND_NECK], ["skin_face", "skin_body"], 1),
         ("Mouth", [ict_face.MOUTH, ict_face.SOCKETS], ["gums", "gums"], 1),
@@ -412,7 +417,10 @@ def main(argv: list[str]) -> None:
         if source is not None:
             photo, light = scan_photo(atlas, source, regions, light)
             photo.trust *= 1.0 - tucked_away(atlas, head, shapes)
-        maps = skin_maps.paint(atlas, regions, who, photo=photo)
+        if photo is not None:
+            maps = skin_maps.paint(atlas, regions, who, photo=photo)
+        else:
+            maps = person_skin.paint(atlas, regions, who)
         if name == "face":
             maps["folds"] = folds.paint(atlas, regions, who.seed)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo.hair if photo else None))

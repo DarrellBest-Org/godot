@@ -959,6 +959,10 @@ Wrinkles come with the expression: `face_folds.png` holds every fold fully forme
 under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
 them (`folds.py`). `fold_strength` on `skin.gdshader` scales them: about 0.4 for a young face, 0 for none.
 
+A head without a scan gets painted skin (`person_skin.py`) that follows the person file: `melanin`, `redness`, `freckles`,
+`oil`, `beard` (shadow) and `age`. With age some folds stay in the resting face (`folds.rest`) and the face itself
+sags (`ageing.py`). Give people with `melanin` over about 0.6 `skin_profile` 1.
+
 Exports must include `*.hair`, `*.rig` and `*.json` ("Filters to export non-resource files"; `aaa export` without a
 preset of your own does). Import `head.glb` with
 light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
