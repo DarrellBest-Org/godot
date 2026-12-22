@@ -289,6 +289,7 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		settings.read_stats = stats_enabled;
 		settings.pages = pages;
 		settings.slot_count = slot_count;
+		settings.min_slot_count = slot_count;
 		settings.max_slot_count = max_slot_count;
 		gpu_cut = VirtualGeometryCuller::cut_create(settings);
 
@@ -550,6 +551,10 @@ int VirtualMultiMeshInstance3D::get_loaded_page_count() const {
 	return gpu_cut == nullptr ? 0 : int(VirtualGeometryCuller::cut_get_stats(gpu_cut).loaded_pages.get());
 }
 
+bool VirtualMultiMeshInstance3D::is_detail_loaded() const {
+	return gpu_cut == nullptr || page_count == 0 || VirtualGeometryCuller::cut_get_stats(gpu_cut).settled.is_set();
+}
+
 bool VirtualMultiMeshInstance3D::is_gpu_driven() const {
 	return gpu;
 }
@@ -611,6 +616,7 @@ void VirtualMultiMeshInstance3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_geometry_memory"), &VirtualMultiMeshInstance3D::get_geometry_memory);
 	ClassDB::bind_method(D_METHOD("get_page_count"), &VirtualMultiMeshInstance3D::get_page_count);
 	ClassDB::bind_method(D_METHOD("get_loaded_page_count"), &VirtualMultiMeshInstance3D::get_loaded_page_count);
+	ClassDB::bind_method(D_METHOD("is_detail_loaded"), &VirtualMultiMeshInstance3D::is_detail_loaded);
 	ClassDB::bind_method(D_METHOD("is_gpu_driven"), &VirtualMultiMeshInstance3D::is_gpu_driven);
 	ClassDB::bind_method(D_METHOD("get_drawn_triangle_count"), &VirtualMultiMeshInstance3D::get_drawn_triangle_count);
 	ClassDB::bind_method(D_METHOD("get_cut_triangle_count"), &VirtualMultiMeshInstance3D::get_cut_triangle_count);

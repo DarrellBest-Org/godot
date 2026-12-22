@@ -30,6 +30,7 @@
 
 #include "virtual_geometry_culler.h"
 
+#include "virtual_geometry_budget.h"
 #include "virtual_geometry_residency.h"
 #include "virtual_mesh.h"
 
@@ -137,7 +138,13 @@ struct Cut {
 	uint64_t id = 0; // Tells cuts apart after one was freed.
 	VirtualGeometryResidency residency;
 	bool requests_pending = false; // On their way from the GPU.
-	Vector<uint8_t> requests; // Arrived, waiting for the next update.
+	Vector<uint8_t> arrived; // Until the memory is shared the next time.
+	Vector<uint8_t> requests; // For the next pages to load.
+	LocalVector<uint32_t> wanted; // Pages in each level of VirtualGeometryBudget, in the last requests.
+	uint32_t wanted_count = 0; // Of all levels.
+	uint64_t last_share = 0; // The share_count it was last updated at.
+	bool waiting = false; // Gets more slots once another cut has given up some.
+	bool failed = false; // Its file can't be read any more.
 	PageRead *read = nullptr; // One at a time.
 #endif
 };
@@ -216,6 +223,9 @@ struct PageBuffers {
 	}
 };
 
+// A cut that was not updated while others were, this many times, is hidden and wants no pages.
+constexpr uint64_t IDLE_SHARES = 60;
+
 // Shaders and depth pyramids, shared by every cut. Exists while there are cuts.
 class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	// Depth of the last frame drawn to a render target, and its camera.
@@ -239,6 +249,7 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	HashMap<RID, View> views;
 	LocalVector<Cut *> cuts;
 	static uint64_t next_id; // Never starts over: a request can outlive the culler.
+	uint64_t share_count = 0;
 	uint64_t upload_frame = 0;
 	uint32_t uploaded = 0; // Bytes of pages, in upload_frame.
 	// Not of the culler: a read goes on when the last cut is freed.
@@ -254,6 +265,9 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	void _build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samples);
 	void _update_occlusion(const Cut *p_cut, const View &p_view, bool p_complete) const;
 	void _read_stats(Cut *p_cut) const;
+	void _share_memory();
+	bool _remove_slots(Cut *p_cut, uint32_t p_slot_count);
+	bool _finish_read(Cut *p_cut);
 	void _load_pages(Cut *p_cut);
 	static void _upload_pages(Cut *p_cut, const LocalVector<uint32_t> &p_dropped, const LocalVector<VirtualGeometryResidency::Load> &p_loaded, const uint8_t *p_bytes);
 	static void _read_pages(void *p_read);
@@ -329,6 +343,7 @@ Culler *Culler::acquire(Cut *p_cut) {
 		mesh_storage->set_indirect_view_culler(singleton);
 	}
 	p_cut->id = next_id++;
+	p_cut->last_share = singleton->share_count;
 	singleton->cuts.push_back(p_cut);
 	return singleton;
 }
@@ -534,6 +549,15 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 		_read_stats(p_cut); // Of the frame before, whose late pass has run by now.
 	}
 
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (frame != upload_frame) {
+		upload_frame = frame;
+		uploaded = 0;
+		free_abandoned_reads(false);
+		_share_memory(); // Can replace buffers.
+	}
+	p_cut->last_share = share_count;
+
 	memcpy(&p_cut->push, p_data, sizeof(PushConstant));
 	const bool occlusion = late_supported && p_render_target.is_valid() && (p_cut->push.flags & FLAG_OCCLUSION);
 	if (!occlusion && (p_cut->push.flags & FLAG_CAMERA_GUESSED)) {
@@ -547,7 +571,7 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 
 	const bool ask = settings.pages.is_valid() && !p_cut->requests_pending;
 	if (settings.pages.is_valid()) {
-		_load_pages(p_cut); // Can replace buffers.
+		_load_pages(p_cut);
 	}
 	const View *view = views.getptr(p_render_target);
 	if (!_bind(p_cut, view != nullptr ? view->pyramid : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK))) {
@@ -592,7 +616,7 @@ void Culler::_requests_arrived(const Vector<uint8_t> &p_requests, uint64_t p_id)
 	}
 	for (Cut *cut : singleton->cuts) {
 		if (cut->id == p_id) {
-			cut->requests = p_requests;
+			cut->arrived = p_requests;
 			cut->requests_pending = false;
 			return;
 		}
@@ -634,51 +658,136 @@ void Culler::free_abandoned_reads(bool p_wait) {
 	}
 }
 
-void Culler::_load_pages(Cut *p_cut) {
-	const uint32_t page_size = p_cut->settings.pages->get_page_size();
-	// All cuts share what may be sent in a frame.
-	const uint64_t frame = RSG::rasterizer->get_frame_number();
-	if (frame != upload_frame) {
-		upload_frame = frame;
-		uploaded = 0;
-		free_abandoned_reads(false);
+// Sends the pages that were read to the GPU. False if they aren't there yet.
+bool Culler::_finish_read(Cut *p_cut) {
+	PageRead *read = p_cut->read;
+	if (read == nullptr) {
+		return true;
 	}
-
-	if (p_cut->read != nullptr) {
-		PageRead *read = p_cut->read;
-		if (read->task == WorkerThreadPool::INVALID_TASK_ID) {
-			return; // Failed: stay with the pages there are.
-		}
-		if (!WorkerThreadPool::get_singleton()->is_task_completed(read->task) || (uploaded > 0 && uploaded + read->size > UPLOAD_LIMIT)) {
-			return;
-		}
-		WorkerThreadPool::get_singleton()->wait_for_task_completion(read->task);
-		read->task = WorkerThreadPool::INVALID_TASK_ID;
-		if (read->error != OK) {
-			read->bytes.reset();
-			WARN_PRINT(vformat("Can't read more virtual geometry from \"%s\": what is drawn from it stays as detailed as it is.", read->pages->get_file_path()));
-			return;
-		}
-		_upload_pages(p_cut, read->dropped, read->loaded, read->bytes.ptr());
-		uploaded += read->size;
+	if (!WorkerThreadPool::get_singleton()->is_task_completed(read->task) || (uploaded > 0 && uploaded + read->size > UPLOAD_LIMIT)) {
+		return false;
+	}
+	WorkerThreadPool::get_singleton()->wait_for_task_completion(read->task);
+	read->task = WorkerThreadPool::INVALID_TASK_ID;
+	if (read->error != OK) {
+		// Stay with the pages there are. Those that were to be dropped have lost their slots.
+		p_cut->residency.cancel(read->loaded);
+		_upload_pages(p_cut, read->dropped, LocalVector<VirtualGeometryResidency::Load>(), nullptr);
+		p_cut->failed = true;
+		p_cut->stats.settled.set();
+		WARN_PRINT(vformat("Can't read more virtual geometry from \"%s\": what is drawn from it stays as detailed as it is.", read->pages->get_file_path()));
 		memdelete(read);
 		p_cut->read = nullptr;
+		return true;
 	}
+	_upload_pages(p_cut, read->dropped, read->loaded, read->bytes.ptr());
+	uploaded += read->size;
+	memdelete(read);
+	p_cut->read = nullptr;
+	return true;
+}
 
-	if (p_cut->requests.is_empty()) {
-		return; // Nothing new.
+// Gives each cut the slots its share of the memory is good for. Only between
+// frames: a cut that was updated already has indices into the slots of before.
+void Culler::_share_memory() {
+	const uint64_t limit_mb = MAX(0, int(GLOBAL_GET_CACHED(int, "rendering/virtual_geometry/streaming/budget_mb")));
+	const uint64_t limit = limit_mb > 0 ? limit_mb * 1024 * 1024 : UINT64_MAX;
+	share_count++;
+	LocalVector<Cut *> sharing;
+	LocalVector<VirtualGeometryBudget::Consumer> consumers;
+	uint64_t used = 0;
+	uint64_t least = 0;
+	for (Cut *cut : cuts) {
+		const CutSettings &settings = cut->settings;
+		if (settings.pages.is_null() || !cut->ready) {
+			continue;
+		}
+		if (!cut->arrived.is_empty()) {
+			cut->requests = cut->arrived;
+			cut->arrived.clear();
+			cut->wanted_count = cut->residency.count_wanted(reinterpret_cast<const uint32_t *>(cut->requests.ptr()), cut->wanted);
+		}
+		VirtualGeometryBudget::Consumer consumer;
+		consumer.page_size = settings.pages->get_page_size();
+		consumer.min_slots = settings.min_slot_count;
+		// Without its file, a cut has no use for more than it has.
+		consumer.max_slots = cut->failed ? MAX(settings.min_slot_count, cut->residency.get_loaded_count()) : settings.max_slot_count;
+		consumer.always_loaded = settings.pages->root_page_count;
+		if (share_count - cut->last_share <= IDLE_SHARES && !cut->wanted.is_empty()) {
+			consumer.wanted = &cut->wanted;
+			consumer.wanted_count = cut->wanted_count;
+		}
+		used += uint64_t(settings.slot_count) * consumer.page_size;
+		least += uint64_t(consumer.min_slots) * consumer.page_size;
+		sharing.push_back(cut);
+		consumers.push_back(consumer);
 	}
-	const uint32_t *priorities = reinterpret_cast<const uint32_t *>(p_cut->requests.ptr());
-	const CutSettings &settings = p_cut->settings;
-	if (settings.slot_count < settings.max_slot_count) {
-		const uint32_t wanted = p_cut->residency.count_wanted(priorities);
-		if (wanted > settings.slot_count) {
-			// In large steps: the pages there are have to be copied each time.
-			if (!add_slots(p_cut, MIN(MAX(wanted, settings.slot_count * 3 / 2), settings.max_slot_count))) {
-				p_cut->settings.max_slot_count = settings.slot_count; // Make do with these.
+	if (least > limit / 2) {
+		WARN_PRINT_ONCE(vformat("The coarsest pages of all VirtualMultiMeshInstance3D nodes take %d MiB, which leaves little of the %d MiB in \"rendering/virtual_geometry/streaming/budget_mb\" for detail. Raise it, or draw copies of a mesh with one node.", least / (1024 * 1024), limit_mb));
+	}
+	VirtualGeometryBudget::share(consumers, limit);
+
+	// Memory nobody else needs stays where it is, as a view often comes back.
+	uint64_t missing = 0;
+	for (uint32_t i = 0; i < sharing.size(); i++) {
+		missing += uint64_t(consumers[i].slots - MIN(consumers[i].slots, sharing[i]->settings.slot_count)) * consumers[i].page_size;
+	}
+	bool waiting = false; // For a cut that can't give up its memory yet.
+	for (const bool exact : { false, true }) {
+		if (exact && used <= limit && missing - MIN(missing, limit - used) <= limit / 32) {
+			break; // A few pages too many here and there are not worth the copies.
+		}
+		for (uint32_t i = 0; i < sharing.size() && used > limit - MIN(missing, limit); i++) {
+			const uint32_t slots = consumers[i].slots;
+			const uint32_t before = sharing[i]->settings.slot_count;
+			if (before <= slots + (exact ? 0 : MAX(slots / 16, 2u))) {
+				continue;
+			}
+			if (_remove_slots(sharing[i], slots)) {
+				used -= uint64_t(before - slots) * consumers[i].page_size;
+			} else if (sharing[i]->read != nullptr) {
+				waiting = true;
 			}
 		}
 	}
+	for (uint32_t i = 0; i < sharing.size(); i++) {
+		Cut *cut = sharing[i];
+		CutSettings &settings = cut->settings;
+		const uint32_t page_size = consumers[i].page_size;
+		cut->waiting = false;
+		if (consumers[i].slots <= settings.slot_count) {
+			continue;
+		}
+		const uint64_t room = (limit - MIN(used, limit)) / page_size;
+		const uint32_t needed = consumers[i].slots - settings.slot_count;
+		missing -= uint64_t(needed) * page_size;
+		if (needed > room) {
+			cut->waiting = waiting;
+		}
+		if (room == 0) {
+			continue;
+		}
+		// In large steps if there is room, as the pages there are have to be copied each time.
+		const uint64_t spare = (limit - MIN(used + missing, limit)) / page_size;
+		const uint32_t step = MIN(uint64_t(settings.slot_count / 2), spare);
+		const uint32_t added = MIN(uint64_t(MIN(MAX(needed, step), consumers[i].max_slots - settings.slot_count)), room);
+		if (add_slots(cut, settings.slot_count + added)) {
+			used += uint64_t(added) * page_size;
+		} else {
+			settings.max_slot_count = settings.slot_count; // Make do with these.
+		}
+	}
+}
+
+void Culler::_load_pages(Cut *p_cut) {
+	const uint32_t page_size = p_cut->settings.pages->get_page_size();
+	if (!_finish_read(p_cut)) {
+		return;
+	}
+	if (p_cut->requests.is_empty() || p_cut->failed) {
+		return; // Nothing new.
+	}
+	const uint32_t *priorities = reinterpret_cast<const uint32_t *>(p_cut->requests.ptr());
 	// A cut that comes too late keeps its requests.
 	const bool in_file = p_cut->settings.pages->is_in_file();
 	const uint32_t limit = in_file ? READ_LIMIT : UPLOAD_LIMIT;
@@ -694,6 +803,7 @@ void Culler::_load_pages(Cut *p_cut) {
 	LocalVector<VirtualGeometryResidency::Load> loaded;
 	p_cut->residency.update(priorities, max_loads, dropped, loaded);
 	p_cut->requests.clear();
+	p_cut->stats.settled.set_to(loaded.is_empty() && !p_cut->waiting);
 	if (loaded.is_empty()) {
 		return; // Then none are dropped either.
 	}
@@ -759,6 +869,68 @@ bool Culler::add_slots(Cut *p_cut, uint32_t p_slot_count) {
 	return true;
 }
 
+// Down to p_slot_count, which keeps the most wanted pages. False if it can't be done now.
+bool Culler::_remove_slots(Cut *p_cut, uint32_t p_slot_count) {
+	if (!_finish_read(p_cut)) {
+		return false; // The pages on their way have slots already.
+	}
+	RenderingDevice *rd = RD::get_singleton();
+	CutSettings &settings = p_cut->settings;
+	const VirtualGeometryPages &pages = *settings.pages.ptr();
+	const uint32_t index_size = pages.page_indices * sizeof(uint16_t);
+	const uint32_t page_size = pages.get_page_size();
+	RID indices = rd->storage_buffer_create(p_slot_count * index_size);
+	// Pages that move go through another buffer, as one can't be copied to itself.
+	RID between = rd->storage_buffer_create((settings.slot_count - p_slot_count) * page_size);
+	if (indices.is_null() || between.is_null()) {
+		free_if_valid(indices);
+		free_if_valid(between);
+		return false;
+	}
+	LocalVector<uint32_t> dropped;
+	LocalVector<VirtualGeometryResidency::Move> moved;
+	p_cut->residency.remove_slots(settings.slot_count - p_slot_count, dropped, moved);
+	const uint32_t none = 0;
+	for (uint32_t page : dropped) {
+		rd->buffer_update(p_cut->page_slots, page * sizeof(uint32_t), sizeof(none), &none);
+	}
+	if (!moved.is_empty()) {
+		const PageBuffers in(p_cut);
+		for (const bool there : { true, false }) {
+			uint32_t at = 0;
+			for (const VirtualGeometryResidency::Move &move : moved) {
+				for (const PageBuffers::Part &part : in.parts) {
+					if (part.size > 0) {
+						if (there) {
+							rd->buffer_copy(part.buffer, between, part.offset + move.from * part.size, at, part.size);
+						} else {
+							rd->buffer_copy(between, part.buffer, at, part.offset + move.to * part.size, part.size);
+						}
+						at += part.size;
+					}
+				}
+			}
+		}
+		for (const VirtualGeometryResidency::Move &move : moved) {
+			const uint32_t slot = move.to + 1;
+			rd->buffer_update(p_cut->page_slots, move.page * sizeof(uint32_t), sizeof(slot), &slot);
+		}
+	}
+	rd->free_rid(between);
+	p_cut->stats.loaded_pages.set(p_cut->residency.get_loaded_count());
+	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, get_paged_vertex_count(pages, p_slot_count))) {
+		rd->free_rid(indices);
+		p_cut->residency.add_slots(settings.slot_count - p_slot_count); // They are still there.
+		return false;
+	}
+	rd->buffer_copy(p_cut->indices, indices, 0, 0, p_slot_count * index_size);
+	rd->free_rid(p_cut->indices); // Frees the uniform sets too.
+	p_cut->indices = indices;
+	settings.slot_count = p_slot_count;
+	p_cut->stats.slots.set(p_slot_count);
+	return true;
+}
+
 // Goes on with the pages another cut of the same mesh has loaded, or a change to
 // the node would show for a while.
 void Culler::take_over_pages(Cut *p_cut, const Cut *p_previous) {
@@ -768,6 +940,9 @@ void Culler::take_over_pages(Cut *p_cut, const Cut *p_previous) {
 		add_slots(p_cut, slot_count);
 	}
 	LocalVector<uint32_t> priorities;
+	p_cut->wanted = p_previous->wanted; // Or they would be given up before the first requests arrive.
+	p_cut->wanted_count = p_previous->wanted_count;
+	p_cut->last_share = p_previous->last_share;
 	for (uint32_t i = 0; i < p_cut->settings.pages->page_count; i++) {
 		priorities.push_back(p_previous->residency.is_loaded(i) ? 1 : 0);
 	}
@@ -872,6 +1047,7 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 	Cut *cut = reinterpret_cast<Cut *>(p_cut);
 	RenderingDevice *rd = RD::get_singleton();
 	if (rd == nullptr || Culler::acquire(cut) == nullptr) {
+		cut->stats.settled.set(); // There won't be more.
 		return;
 	}
 	const CutSettings &settings = cut->settings;

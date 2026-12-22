@@ -30,6 +30,8 @@
 
 #include "virtual_geometry_residency.h"
 
+#include "virtual_geometry_budget.h"
+
 #include "core/error/error_macros.h"
 
 void VirtualGeometryResidency::setup(uint32_t p_page_count, uint32_t p_root_page_count, uint32_t p_slot_count, const LocalVector<uint32_t> &p_needs, const LocalVector<uint32_t> &p_needs_offset) {
@@ -76,13 +78,70 @@ void VirtualGeometryResidency::_set_priorities(const uint32_t *p_priorities) {
 	}
 }
 
-uint32_t VirtualGeometryResidency::count_wanted(const uint32_t *p_priorities) {
+uint32_t VirtualGeometryResidency::count_wanted(const uint32_t *p_priorities, LocalVector<uint32_t> &r_levels) {
 	_set_priorities(p_priorities);
-	uint32_t wanted = root_page_count;
+	r_levels.clear();
+	r_levels.resize_initialized(VirtualGeometryBudget::LEVEL_COUNT);
+	uint32_t count = 0;
 	for (uint32_t i = root_page_count; i < pages.size(); i++) {
-		wanted += pages[i].priority > 0 ? 1 : 0;
+		if (pages[i].priority > 0) {
+			r_levels[VirtualGeometryBudget::get_level(pages[i].priority)]++;
+			count++;
+		}
 	}
-	return wanted;
+	return count;
+}
+
+void VirtualGeometryResidency::cancel(const LocalVector<Load> &p_loads) {
+	for (const Load &load : p_loads) {
+		pages[load.page].slot = NO_SLOT;
+		free_slots.push_back(load.slot);
+		loaded_count--;
+	}
+}
+
+void VirtualGeometryResidency::remove_slots(uint32_t p_count, LocalVector<uint32_t> &r_dropped, LocalVector<Move> &r_moved) {
+	r_dropped.clear();
+	r_moved.clear();
+	ERR_FAIL_COND(p_count > slot_count - root_page_count);
+	slot_count -= p_count;
+	LocalVector<Entry> loaded;
+	for (uint32_t i = root_page_count; i < pages.size(); i++) {
+		if (pages[i].slot != NO_SLOT) {
+			loaded.push_back({ i, pages[i].priority, pages[i].last_wanted });
+		}
+	}
+	loaded.sort_custom<LeastWanted>();
+	for (uint32_t i = 0; loaded_count > slot_count; i++) {
+		Page &page = pages[loaded[i].page];
+		free_slots.push_back(page.slot);
+		page.slot = NO_SLOT;
+		loaded_count--;
+		r_dropped.push_back(loaded[i].page);
+	}
+	for (uint32_t i = 0; i < free_slots.size();) {
+		if (free_slots[i] >= slot_count) {
+			free_slots.remove_at_unordered(i);
+		} else {
+			i++;
+		}
+	}
+	for (uint32_t i = root_page_count; i < pages.size(); i++) {
+		Page &page = pages[i];
+		if (page.slot != NO_SLOT && page.slot >= slot_count) {
+			const uint32_t to = free_slots[free_slots.size() - 1];
+			free_slots.resize(free_slots.size() - 1);
+			r_moved.push_back({ i, page.slot, to });
+			page.slot = to;
+		}
+	}
+}
+
+bool VirtualGeometryResidency::LeastWanted::operator()(const Entry &p_a, const Entry &p_b) const {
+	if (p_a.priority != p_b.priority) {
+		return p_a.priority < p_b.priority;
+	}
+	return p_a.last_wanted != p_b.last_wanted ? p_a.last_wanted < p_b.last_wanted : p_a.page > p_b.page;
 }
 
 void VirtualGeometryResidency::update(const uint32_t *p_priorities, uint32_t p_max_loads, LocalVector<uint32_t> &r_dropped, LocalVector<Load> &r_loaded) {
@@ -91,22 +150,9 @@ void VirtualGeometryResidency::update(const uint32_t *p_priorities, uint32_t p_m
 	updates++;
 	_set_priorities(p_priorities);
 
-	struct Entry {
-		uint32_t page = 0;
-		uint32_t priority = 0;
-		uint64_t last_wanted = 0;
-	};
 	struct MostWanted {
 		bool operator()(const Entry &p_a, const Entry &p_b) const {
 			return p_a.priority != p_b.priority ? p_a.priority > p_b.priority : p_a.page < p_b.page;
-		}
-	};
-	struct LeastWanted {
-		bool operator()(const Entry &p_a, const Entry &p_b) const {
-			if (p_a.priority != p_b.priority) {
-				return p_a.priority < p_b.priority;
-			}
-			return p_a.last_wanted != p_b.last_wanted ? p_a.last_wanted < p_b.last_wanted : p_a.page > p_b.page;
 		}
 	};
 	// Both orders put a page and those it needs the right way around.

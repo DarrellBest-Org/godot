@@ -45,6 +45,15 @@ public:
 	};
 
 private:
+	struct Entry {
+		uint32_t page = 0;
+		uint32_t priority = 0;
+		uint64_t last_wanted = 0;
+	};
+	struct LeastWanted {
+		bool operator()(const Entry &p_a, const Entry &p_b) const;
+	};
+
 	void _set_priorities(const uint32_t *p_priorities);
 
 	static constexpr uint32_t NO_SLOT = 0xFFFFFFFF;
@@ -73,8 +82,19 @@ public:
 	void setup(uint32_t p_page_count, uint32_t p_root_page_count, uint32_t p_slot_count, const LocalVector<uint32_t> &p_needs, const LocalVector<uint32_t> &p_needs_offset);
 
 	void add_slots(uint32_t p_count);
-	// How many slots it would take to load all pages that are wanted.
-	uint32_t count_wanted(const uint32_t *p_priorities);
+	struct Move {
+		uint32_t page = 0;
+		uint32_t from = 0;
+		uint32_t to = 0;
+	};
+	// Gives up the last slots. The least wanted pages are dropped to fit, and those
+	// left in the slots that go are moved to free ones. The roots have to fit.
+	void remove_slots(uint32_t p_count, LocalVector<uint32_t> &r_dropped, LocalVector<Move> &r_moved);
+	// Takes back loads that failed: the last ones update() returned.
+	void cancel(const LocalVector<Load> &p_loads);
+	// Counts the pages that are wanted, besides the roots, in each level of VirtualGeometryBudget.
+	// Returns their number.
+	uint32_t count_wanted(const uint32_t *p_priorities, LocalVector<uint32_t> &r_levels);
 
 	// p_priorities says how much each page is wanted, 0 for not at all. Fills
 	// r_dropped before r_loaded: a slot can go from one to the other.
@@ -82,5 +102,6 @@ public:
 
 	bool is_loaded(uint32_t p_page) const { return pages[p_page].slot != NO_SLOT; }
 	uint32_t get_slot(uint32_t p_page) const { return pages[p_page].slot; }
+	uint32_t get_slot_count() const { return slot_count; }
 	uint32_t get_loaded_count() const { return loaded_count; }
 };

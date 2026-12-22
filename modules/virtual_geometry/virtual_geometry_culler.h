@@ -87,6 +87,7 @@ struct Stats {
 	SafeNumeric<uint32_t> error_bits; // A float.
 	SafeNumeric<uint32_t> loaded_pages; // This and the next are kept up to date without stats too.
 	SafeNumeric<uint32_t> slots; // Pages there is room for.
+	SafeFlag settled; // The last requests asked for nothing that is still to be loaded.
 };
 
 // Smallest surface that has 32-bit indices, which the compute passes write.
@@ -101,7 +102,8 @@ struct CutSettings {
 	uint32_t max_visible = 0; // Clusters.
 	bool read_stats = false;
 	Ref<VirtualGeometryPages> pages; // Null without streaming.
-	uint32_t slot_count = 0; // Pages the mesh has room for. Grows when more are wanted, up to:
+	uint32_t slot_count = 0; // Pages the mesh has room for. Follows what is wanted, between:
+	uint32_t min_slot_count = 0;
 	uint32_t max_slot_count = 0;
 };
 

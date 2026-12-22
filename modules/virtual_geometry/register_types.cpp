@@ -36,6 +36,7 @@
 #include "virtual_mesh_pages.h"
 #include "virtual_multi_mesh_instance_3d.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 
 static Ref<ResourceFormatLoaderVirtualMeshPages> pages_loader;
@@ -62,6 +63,8 @@ void initialize_virtual_geometry_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/streaming/budget_mb", PROPERTY_HINT_RANGE, "0,16384,1,or_greater,suffix:MiB"), 1024);
+
 	GDREGISTER_CLASS(VirtualMesh);
 	GDREGISTER_CLASS(VirtualMeshPages);
 	GDREGISTER_CLASS(VirtualMeshInstance3D);

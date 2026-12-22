@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "../virtual_geometry_budget.h"
 #include "../virtual_geometry_builder.h"
 #include "../virtual_geometry_culler.h"
 #include "../virtual_geometry_pages.h"
@@ -348,7 +349,7 @@ TEST_CASE("[VirtualGeometry] Any set of loaded pages gives a cut without cracks"
 TEST_CASE("[VirtualGeometry] Pages are loaded after those they need, and settle") {
 	const PagedGrid grid(96);
 	const VirtualGeometryPages &pages = grid.pages;
-	const uint32_t slot_count = pages.page_count / 3;
+	uint32_t slot_count = pages.page_count / 3;
 	VirtualGeometryResidency residency;
 	residency.setup(pages.page_count, pages.root_page_count, slot_count, pages.needs, pages.needs_offset);
 	LocalVector<uint32_t> priorities;
@@ -394,6 +395,61 @@ TEST_CASE("[VirtualGeometry] Pages are loaded after those they need, and settle"
 	CHECK(always_consistent);
 	CHECK(never_too_many);
 
+	// Loads that failed leave no trace.
+	for (int step = 0; step < 50; step++) {
+		for (uint32_t &priority : priorities) {
+			priority = random.rand() % 4 == 0 ? random.rand() % 1000 : 0;
+		}
+		residency.update(priorities.ptr(), 3, dropped, loaded);
+		residency.cancel(loaded);
+		always_consistent = always_consistent && consistent();
+	}
+	CHECK(always_consistent);
+
+	// Slots that come and go don't mix up the pages.
+	const uint32_t third = slot_count;
+	LocalVector<VirtualGeometryResidency::Move> moved;
+	uint32_t total_moved = 0;
+	for (int step = 0; step < 300; step++) {
+		for (uint32_t &priority : priorities) {
+			priority = random.rand() % 4 == 0 ? random.rand() % 1000 : 0;
+		}
+		residency.update(priorities.ptr(), 3, dropped, loaded);
+		const uint32_t count = pages.root_page_count + random.rand() % (pages.page_count - pages.root_page_count);
+		if (count > slot_count) {
+			residency.add_slots(count - slot_count);
+		} else if (count < slot_count) {
+			LocalVector<uint32_t> before;
+			for (uint32_t i = 0; i < pages.page_count; i++) {
+				before.push_back(residency.is_loaded(i) ? residency.get_slot(i) : pages.page_count);
+			}
+			residency.remove_slots(slot_count - count, dropped, moved);
+			for (uint32_t page : dropped) {
+				always_consistent = always_consistent && !residency.is_loaded(page) && before[page] < pages.page_count;
+				before[page] = pages.page_count;
+			}
+			for (const VirtualGeometryResidency::Move &move : moved) {
+				always_consistent = always_consistent && before[move.page] == move.from && residency.get_slot(move.page) == move.to;
+				before[move.page] = move.to;
+			}
+			total_moved += moved.size();
+			for (uint32_t i = 0; i < pages.page_count; i++) {
+				always_consistent = always_consistent && before[i] == (residency.is_loaded(i) ? residency.get_slot(i) : pages.page_count);
+			}
+		}
+		slot_count = count;
+		always_consistent = always_consistent && consistent();
+	}
+	CHECK(always_consistent);
+	CHECK(total_moved > 0);
+	if (slot_count > third) {
+		residency.remove_slots(slot_count - third, dropped, moved);
+	} else {
+		residency.add_slots(third - slot_count);
+	}
+	slot_count = third;
+	CHECK(consistent());
+
 	// Wanting the same pages again and again ends with nothing left to do.
 	for (uint32_t step = 0; step < pages.page_count; step++) {
 		residency.update(priorities.ptr(), 3, dropped, loaded);
@@ -419,7 +475,9 @@ TEST_CASE("[VirtualGeometry] Pages are loaded after those they need, and settle"
 	for (uint32_t &priority : priorities) {
 		priority = 1;
 	}
-	CHECK(residency.count_wanted(priorities.ptr()) == pages.page_count);
+	LocalVector<uint32_t> levels;
+	residency.count_wanted(priorities.ptr(), levels);
+	CHECK(levels[0] == pages.page_count - pages.root_page_count);
 	const uint32_t last_slot = residency.get_slot(last);
 	residency.add_slots(pages.page_count - slot_count);
 	residency.update(priorities.ptr(), pages.page_count, dropped, loaded);
@@ -431,6 +489,68 @@ TEST_CASE("[VirtualGeometry] Pages are loaded after those they need, and settle"
 		slots.insert(residency.get_slot(i));
 	}
 	CHECK(slots.size() == pages.page_count);
+}
+
+TEST_CASE("[VirtualGeometry] The memory budget goes to the pages that matter most") {
+	auto make = [](uint32_t p_page_size, uint32_t p_max_slots) {
+		VirtualGeometryBudget::Consumer consumer;
+		consumer.page_size = p_page_size;
+		consumer.min_slots = 4;
+		consumer.max_slots = p_max_slots;
+		consumer.always_loaded = 2;
+		return consumer;
+	};
+	LocalVector<uint32_t> wanted[3];
+	for (LocalVector<uint32_t> &levels : wanted) {
+		levels.resize_initialized(VirtualGeometryBudget::LEVEL_COUNT);
+	}
+	wanted[0][50] = 40;
+	wanted[0][3] = 20;
+	wanted[1][3] = 20;
+	wanted[2][60] = 50;
+	LocalVector<VirtualGeometryBudget::Consumer> consumers;
+	consumers.push_back(make(10, 100)); // Close by.
+	consumers.push_back(make(20, 100)); // Far away.
+	consumers.push_back(make(10, 100)); // Hidden.
+	consumers.push_back(make(10, 10)); // With a limit of its own.
+
+	const uint32_t of[] = { 0, 1, 3 };
+	const uint32_t counts[] = { 60, 20, 50 };
+	for (int i = 0; i < 3; i++) {
+		consumers[of[i]].wanted = &wanted[i];
+		consumers[of[i]].wanted_count = counts[i];
+	}
+
+	CHECK(VirtualGeometryBudget::share(consumers, UINT64_MAX));
+	CHECK(consumers[0].slots == 62);
+	CHECK(consumers[1].slots == 22);
+	CHECK(consumers[2].slots == 4);
+	CHECK(consumers[3].slots == 10);
+
+	// 420 + 80 + 40 + 100 without the last level, which would take 560 more.
+	CHECK_FALSE(VirtualGeometryBudget::share(consumers, 640 + 280));
+	CHECK(consumers[0].slots == 52);
+	CHECK(consumers[1].slots == 13);
+	CHECK(consumers[2].slots == 4);
+	CHECK(consumers[3].slots == 10);
+
+	// What is always loaded is granted even if it is too much.
+	CHECK_FALSE(VirtualGeometryBudget::share(consumers, 10));
+	for (const VirtualGeometryBudget::Consumer &consumer : consumers) {
+		CHECK(consumer.slots == 4);
+	}
+	bool within = true;
+	uint32_t last = 0;
+	for (uint64_t bytes = 200; bytes < 1300; bytes += 7) {
+		VirtualGeometryBudget::share(consumers, bytes);
+		uint64_t used = 0;
+		for (const VirtualGeometryBudget::Consumer &consumer : consumers) {
+			used += uint64_t(consumer.slots) * consumer.page_size;
+		}
+		within = within && used <= bytes && consumers[0].slots >= last;
+		last = consumers[0].slots;
+	}
+	CHECK(within);
 }
 
 TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
