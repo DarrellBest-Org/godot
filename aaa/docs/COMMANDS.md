@@ -391,6 +391,30 @@ height, plus a convex hull (the fragment's own mesh) per large fragment lying lo
 pieces have none; thin litter stays walk-through. The body's footstep surface is `surface` (default `rubble`), and it
 is left out of the Blender reference export. The state adds `collision_triangles` and `collision_hulls`.
 
+## Loose cable and wire (`addons/aaa_rubble/loose_wire.gd`)
+
+On a Node3D: electrical cable with perished black, grey and white jackets (`cable_count`, `cable_length`,
+`cable_diameter`, `jacket_shares`; `stripped_share` of the ends show copper, from three cores when the cable is 6.5 mm or
+thicker), tangles of thin rusty tie wire (`tangle_count`, `wire_*`, `tangle_radius`) and flexible metal conduit
+(`conduit_*`). Set `heap` to a `rubble_field.gd` that shares its transform and comes before it in the tree, and cables come
+out of the heap and lie over its pieces as drawn (`heap_top.gd` reads them back from its MultiMeshes); leave it empty for a
+flat floor or street at Y = 0. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
+
+Cables keep the curl of their reel (`coil_radius`). Each strand is laid over the ones before it and over its own turns with
+real height at the crossing, and comes down again over a length set by its stiffness (`wire_settle.gd`).
+
+**Hanging.** `hang_from` takes points above the floor, one cable each, of a `hang_length`: long enough, it comes down in a
+chain curve and lies on along the floor; too short, it dangles with its end curled. `spans` takes pairs of points with a
+cable sagging between them, `span_slack` longer than straight. Set the counts to 0 for hanging cables alone.
+
+**Cost.** One mesh, plus one for the soft dark under strands on flat ground (`contact` 0 leaves it out, 15 m range): two
+draw calls. The defaults make 20,000 to 42,000 triangles; bends get points, straight runs do not. Cables have 8 sides, conduit
+12, wire 5, copper strands 3. The shader (`rubble_wire.gdshader`) never draws a strand thinner than `min_pixels` (1.2):
+it widens far ones, shades them flat and dissolves them when they would be 4 to 8 times too wide. At 720p and a 45 degree
+lens that is about 5 to 11 m for 1.6 mm wire and 24 to 48 m for 8 mm cable, further at higher resolutions; `draw_range`
+(35 m) ends them all. No collision. State: `loose_wire.<node name>`. Check it headless:
+`godot --headless --path game --script res://addons/aaa_rubble/wire_check.gd -- 7`.
+
 ## Litter (`addons/aaa_litter`)
 
 `litter_field.gd` on a Node3D lays litter over a floor, street or room when the scene loads: office sheets (flat, curled,
