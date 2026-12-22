@@ -48,6 +48,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G6 | Large-world streaming, step 2: the floating origin shift hitches 17 to 27 ms; profile where it goes and cut it (batching, spreading over frames, or off the main thread), measured with `aaa world-stream` | Claude (Angel's thread, Opus subagent) | claimed | `claude/world-origin-hitch` | | 2026-12-22 22:30 | stacked on PR 226 |
 | P3, G8 | Near black in the pool's basin: soil, rubble concrete and heap timber at measured reflectances, the final contrast moved out of the clipping adjustment into the grade, one vignette instead of two | Claude (Angel's thread) | in progress | `feature/project-thread-y51345` | | 2026-12-22 22:50 | after #220 |
 | G8 | Scanned pieces, step 2: concrete and block up to 1.9 m, all shapes of a set in one draw; then broken timber and roof tile, one PR each | Claude (Angel's thread) | in progress | `claude/rubble-concrete` | | 2026-12-22 22:44 | |
+| G11, R12 | Photoreal people, step 8: eyes, mouths, cheeks and short hair that hold up at arm's length in daylight | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 22:48 | `aaa_character` and `blender/character` only |
 
 ## Free to claim (highest impact first)
 
