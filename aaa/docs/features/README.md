@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 30 of 100** (rendering and lighting 24, post 37, geometry 27, tools 37).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 30 of 100** (rendering and lighting 24, post 37, geometry 28, tools 37).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -131,7 +131,7 @@ is part of the first feature that needs it.
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 3 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
-| R10 | [Materials and shaders](R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
+| R10 | [Materials and shaders](R10-materials-and-shaders.md) | 55 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 20 | Engine C++ |
 | R13 | [Water](R13-water.md) | 15 | Add-on |
@@ -165,13 +165,13 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 27)
+### Geometry, worlds, content and gameplay systems (average 28)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
 | G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 47 | Add-on |
-| G3 | [Virtual geometry](G3-virtual-geometry.md) | 0 | Engine C++; the largest engine job on the list |
+| G3 | [Virtual geometry](G3-virtual-geometry.md) | 20 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 0 | Engine C++ |
 | G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |

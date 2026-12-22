@@ -1,8 +1,8 @@
 # G3 Virtual geometry
 
-**Rating: 0 / 100.** Goal: 100. Cluster-based LOD that renders film-quality meshes at any count.
+**Rating: 20 / 100.** Goal: 100. Cluster-based LOD that renders film-quality meshes at any count.
 
-**Rating basis:** Nothing in stock Godot or ours.
+**Rating basis:** 0 to 20 (2026-12-22, engine PR 72 on `aaa/4.7`): sub-feature 1 is in: `modules/virtual_geometry` builds a Nanite-style cluster DAG (128-triangle clusters, groups of about 8 simplified to half with locked borders, monotonic errors and spheres) and `VirtualMeshInstance3D` draws a crack-free cut at 1 px error each frame. A 1.26M-triangle scan builds in 2.7 s (target 1M in 10 s) and draws 558k / 427k triangles close up and mid-range where stock auto-LOD draws all 1.26M, within 0.004 SSIM of the full mesh. Held at 20 by the reviewer: the cut is picked on the CPU with no culling, each instance copies the vertices, no GPU numbers.
 
 ## What 100 looks like
 
@@ -39,8 +39,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing.
-- **Gap to 100:** Everything.
+- **Ours:** cluster DAG builder, `VirtualMesh`, `VirtualMeshInstance3D` with a CPU cut by screen error, `RenderingServer.mesh_surface_set_index_draw_count` (engine PR 72 on `aaa/4.7`). Evidence: project files `godot-aaa/virtual-geometry/`.
+- **Gap to 100:** GPU culling (frustum, Hi-Z) and compaction with shared vertex buffers per mesh, software raster for micro-triangles, visibility buffer, streaming, skinned clusters, foliage, VSM and ray tracing integration, mesh-shader path, GPU numbers.
 
 ## How it gets built
 
@@ -49,4 +49,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. After GPU-driven rendering (R1)
+1. GPU cluster culling and index compaction in compute (indirect draw, one vertex buffer per VirtualMesh), with a moving-camera update and upload cost, a test above 65,536 vertices and one with UV/normal seams, and a cut per camera (today the main viewport camera only)
+2. Compute rasterizer for micro-triangles
+3. Cluster page streaming by screen error

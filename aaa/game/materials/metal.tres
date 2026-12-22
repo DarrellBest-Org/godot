@@ -7,3 +7,4 @@ resource_name = "metal"
 shader = ExtResource("1")
 shader_parameter/rust_amount = 0.35
 shader_parameter/polish_roughness = 0.28
+metadata/aaa_wear_class = "metal"

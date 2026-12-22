@@ -7,3 +7,4 @@ resource_name = "metal_painted"
 shader = ExtResource("1")
 shader_parameter/paint_amount = 1.0
 shader_parameter/rust_amount = 0.55
+metadata/aaa_wear_class = "metal"

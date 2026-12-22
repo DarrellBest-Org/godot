@@ -3,6 +3,7 @@
 shader_type spatial;
 
 #include "surface_common.gdshaderinc"
+#include "res://addons/aaa_render/shaders/wear.gdshaderinc"
 
 uniform float tile_size = 0.15;
 uniform float grout_width = 0.006;
@@ -71,11 +72,18 @@ void fragment() {
 	float aa = max(fwidth(uv.x), fwidth(uv.y)) * size;
 	float on_tile = smoothstep(grout_width * 0.5, grout_width * 0.5 + aa + 0.0008, edge);
 
+	// Wear at the tile's centre, so a whole tile falls or stays: tiles let go where water runs and in corners.
+	vec2 to_centre = (cell + 0.5 - uv) * size;
+	vec3 an = abs(wn);
+	vec3 centre = world_pos + ((an.y >= an.x && an.y >= an.z) ? vec3(to_centre.x, 0.0, to_centre.y)
+			: (an.x >= an.z ? vec3(0.0, to_centre.y, to_centre.x) : vec3(to_centre.x, to_centre.y, 0.0)));
+	Wear tile_wear = wear_at(centre, wn);
 	float rnd = hash21(cell);
 	vec2 rnd2 = hash22(cell + 7.0);
 	// Tiles fall off in patches, not one by one: a low-frequency field raises the odds locally.
 	float patch = smoothstep(0.55, 0.8, fbm2(cell * 0.11 + 4.0, 3));
-	float missing = step(rnd2.x, missing_chance * (0.4 + 6.0 * patch));
+	float damage = 1.0 + 5.0 * tile_wear.runoff + 3.0 * tile_wear.crevice + 2.0 * tile_wear.edge;
+	float missing = step(rnd2.x, missing_chance * (0.4 + 6.0 * patch) * damage);
 	on_tile *= 1.0 - missing;
 
 	vec3 tile = floor_face ? mix(floor_color_a, floor_color_b, smoothstep(0.3, 0.7, rnd))
@@ -115,7 +123,15 @@ void fragment() {
 		rough = mix(rough, 0.85, dark * stain_strength);
 	}
 
-	vec2 wet = puddles(world_pos, wn, wetness);
+	Wear wear = wear_at(world_pos, wn);
+	wear_apply(wear, world_pos, wn, mix(0.9, 0.15, on_tile), albedo, rough);
+	// Glaze crazes and chips on outside edges and corners, showing the pale body under it.
+	float chip = wear.edge * smoothstep(0.55, 0.75, fbm3(world_pos * 40.0, 2)) * on_tile;
+	albedo = mix(albedo, vec3(0.62, 0.6, 0.55) * (0.8 + 0.4 * fine), chip);
+	rough = mix(rough, 0.85, chip);
+
+	// Standing water collects where the sky (leaks, open roof) reaches the floor.
+	vec2 wet = puddles(world_pos, wn, clamp(wetness + 0.7 * wear.sky, 0.0, 1.0));
 	apply_wetness(wet, mix(0.9, 0.15, on_tile), albedo, rough);
 
 	// Height: tiles stand 1.5 mm proud of the grout with a soft bevel, each slightly tilted; dry only.
