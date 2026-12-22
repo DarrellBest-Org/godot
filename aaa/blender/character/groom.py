@@ -179,11 +179,14 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
     if who.hair_style != "bald":
         rng = streams["scalp"]
         root, normal = roots(hairdo.CUTS[who.hair_style].per_cm2, lambda p: hairdo.growth(p, skull, who), rng)
+        long = who.hair_style == "long"
         points, lock, tall = hairdo.comb_scalp(root, normal, skull, surface, who, rng)
         # Grey starts at the temples. Locks differ a little, as the sun and age leave them.
         temple = smooth(95.0, 55.0, skull.angles(root)[0]) * smooth(45.0, 20.0, skull.angles(root)[1])
-        colour = _pigment(len(root), base, _share(who.grey, 0.5 * temple), rng, 0.22)
-        colour *= rng.lognormal(0.0, 0.12, lock.max() + 1)[lock, None] * (0.55 + 0.45 * tall)[:, None]
+        colour = _pigment(len(root), base, _share(who.grey, 0.5 * temple), rng, 0.32 if long else 0.22)
+        colour *= rng.lognormal(0.0, 0.20 if long else 0.12, lock.max() + 1)[lock, None]
+        deep = 0.5 if long else 0.55  # little light comes to the hair that lies under a long head of it
+        colour *= (deep + (1.0 - deep) * tall)[:, None]
         out["scalp"] = Strands(points, normal, colour)
 
     if who.beard > 0.0:
@@ -228,6 +231,11 @@ def widths(who: Person) -> dict[str, float]:
     return {"scalp": 0.00014 if who.hair_style == "coily" else 0.00012, "beard": 0.00011, "brows": 0.00008}
 
 
+def scatter(who: Person) -> dict[str, float]:
+    """Share of the light each groom's strands pass on to each other, where it is not the usual one."""
+    return {"beard": round(float(np.interp(who.beard_length, [0.4, 1.5], [0.3, 1.0])), 3)}
+
+
 def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: float, who: Person) -> np.ndarray:
     """Skin (8-bit sRGB) as it shows through hair: darker from the hairs' own roots in it and from the shade under them.
     ``top`` is the height of the crown."""
@@ -237,10 +245,12 @@ def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: fl
     cover = np.zeros(p.shape[:2]).ravel()
     if who.hair_style != "bald":
         cover = 0.75 * hairdo.growth(p.reshape(-1, 3), skull, who)
+        if who.hair_style == "long":  # it hangs over its own thin edge
+            cover = 0.95 * np.sqrt(cover / 0.75)
     if who.beard > 0.0:
-        beard = hairdo.beard_growth(p.reshape(-1, 3), skull, Regions(landmarks), who)
+        beard = hairdo.beard_growth(p.reshape(-1, 3), skull, Regions(landmarks), who, lips=(0.45, 0.10))
         # A beard hides the skin the more the longer it is.
-        cover = np.maximum(cover, float(np.interp(who.beard_length, [0.1, 0.5], [0.55, 0.95])) * np.sqrt(beard))
+        cover = np.maximum(cover, float(np.interp(who.beard_length, [0.1, 0.5], [0.55, 0.95])) * beard)
     if who.brows > 0.0:
         brows = _brow_growth(p.reshape(-1, 3), Regions(landmarks).brows(), who)
         cover = np.maximum(cover, 0.55 * brows)
@@ -291,7 +301,7 @@ def _brow_growth(p: np.ndarray, lines: list[np.ndarray], who: Person) -> np.ndar
 def _along_brow(p: np.ndarray, line: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Where points are on a brow: 0 by the nose to 1 at the tail (and past both ends), centimetres above its line, and
     the line's direction there."""
-    line = line + np.array([0.0, -0.15, 0.0])
+    line = line + np.array([0.0, -0.25, 0.0])
     forward = _unit(np.gradient(line, axis=0))
     index = np.linalg.norm(p[:, None] - line[None], axis=-1).argmin(1)
     off = p - line[index]

@@ -17,7 +17,9 @@ extends Node3D
 const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
 ## Root thickness of each groom's strands, in metres; head.json's "widths" goes before it.
 const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
-const SPARSE := ["beard", "brows", "lashes"]
+## Share of the light that strands pass on to each other: all of it in a thick head of hair, little in thin growth, where
+## it is lost to the skin. head.json's "scatter" goes before it.
+const SCATTER := {"lashes": 0.3}
 ## Degrees of gaze at which the lids' look expressions are at full strength, and the farthest an eye turns.
 const LOOK := 35.0
 
@@ -172,10 +174,12 @@ func rebuild() -> bool:
 	for eye in ["EyeL", "EyeR"]:
 		_eyes.append(model.find_child(eye, true, false) as MeshInstance3D)
 	var widths: Dictionary = WIDTHS.merged(measures.get("widths", {}), true)
+	var scatter: Dictionary = SCATTER.merged(measures.get("scatter", {}), true)
 	for groom: String in WIDTHS:
 		var path := folder.path_join(groom + ".hair")
 		if hair_density <= 0.0 or not FileAccess.file_exists(path):
 			continue
+		var passed: float = scatter.get(groom, 1.0)
 		var hair := AaaHair.new()
 		hair.name = groom.capitalize()
 		hair.density = hair_density
@@ -183,9 +187,10 @@ func rebuild() -> bool:
 		hair.material_override = _shader("hair", {
 			"width": widths[groom],
 			"hide_below": 0.12 if groom == "fuzz" else 0.0,
-			# Light passes from hair to hair in a thick head of them; in thin growth it is lost to the skin.
-			"scatter": 0.3 if groom in SPARSE else 1.0,
-			"sky_scatter": 0.3 if groom in SPARSE else 0.9,
+			"scatter": passed,
+			"sky_scatter": 0.9 * passed,
+			# Short hairs lie bent every way, so they never line up into one bright streak.
+			"specular": 1.0 if groom == "scalp" else 0.45,
 		})
 		if groom == "fuzz":
 			hair.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

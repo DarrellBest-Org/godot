@@ -13,7 +13,7 @@ from pathlib import Path
 HAIR_STYLES = ("bald", "buzz", "crop", "short", "long", "tied", "curly", "coily")
 BEARD_SHAPES = ("full", "stubble", "moustache", "goatee")
 # Share of these: 0 none, 1 most.
-SHARES = ("melanin", "redness", "freckles", "grey", "beard", "brows", "oil", "receding")
+SHARES = ("melanin", "redness", "freckles", "grey", "beard", "brows", "brow_ridge", "oil", "receding")
 
 
 @dataclass(frozen=True)

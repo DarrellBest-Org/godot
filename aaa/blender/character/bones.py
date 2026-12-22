@@ -17,7 +17,8 @@ def set_brow(head: ict_face.Head, who: Person) -> None:
         order = brow[np.argsort(np.abs(brow[:, 0] - m[27, 0]))]
         inner_part = order[0], order[3]  # it runs out towards the temple
         ridge = 0.5 * (brow[1:4].mean(0) + brow.mean(0)) + [0.0, -0.35, 0.0]
-        move += near(p, np.linspace(*inner_part, 24) + [0.0, -0.25, 0.0], 1.35)[:, None] * [0.0, -0.32, 0.30]
+        bone = np.linspace(*inner_part, 24) + np.array([0.0, -0.25, 0.0])
+        move += near(p, bone, 1.35)[:, None] * [0.0, -0.32, 0.30]
         move += near(p, ridge[None], 1.5)[:, None] * [side * 0.04, -0.14, 0.12]
         # The hollow between the nose and the inner corner of the eye.
         inner = eye[np.abs(eye[:, 0] - m[27, 0]).argmin()]

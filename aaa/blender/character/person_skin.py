@@ -318,9 +318,9 @@ def _spots_of_blood(p: np.ndarray, at: Places, who: Person, noise: QuickNoise) -
     away, dice = Scatter(who.seed + 61)(p, 1.5)
     radius = 0.07 + 0.16 * dice[..., 1]
     sore = (dice[..., 0] < 0.10 + 0.35 * who.oil) * (1.0 - smooth(0.1, 1.2, away / radius + 0.4 * noise(p, 5.0, 5.0)))
-    out = sore * (0.15 + 0.45 * dice[..., 2]) * (1.0 - at.lips)
+    out = 1.7 * sore * (0.15 + 0.45 * dice[..., 2]) * (1.0 - at.lips)
     threads = np.exp(-((noise.octaves(p, 2.7, 2) / 0.035) ** 2)) * smooth(-0.1, 0.4, noise(p, 1.1, 23.0))
-    return 1.7 * out + 0.75 * who.redness * min(years(who) * 1.4, 1.0) * threads * np.clip(at.wings + 0.8 * at.cheeks, 0, 1)
+    return out + 0.75 * who.redness * min(years(who) * 1.4, 1.0) * threads * np.clip(at.wings + 0.8 * at.cheeks, 0, 1)
 
 
 def _roots(p: np.ndarray, beard: np.ndarray, who: Person) -> np.ndarray:
@@ -337,7 +337,8 @@ def _lip_colour(
     at: Places, who: Person, old: float, mid: np.ndarray, small: np.ndarray, patches: np.ndarray
 ) -> np.ndarray:
     """Linear albedo of the red of the lips. On dark skin its outside is as brown as the face and its inside pink."""
-    pale, dark = np.array([0.29, 0.081, 0.073]), np.array([0.105, 0.048, 0.040])
+    fair, tan, dark = np.array([0.40, 0.140, 0.125]), np.array([0.29, 0.081, 0.073]), np.array([0.105, 0.048, 0.040])
+    pale = fair + (tan - fair) * min(who.melanin / 0.3, 1.0)
     inside = np.array([0.33, 0.105, 0.090]) * (1.0 - 0.45 * who.melanin)
     share = smooth(0.15, 1.0, np.array(who.melanin))
     colour = np.exp(np.log(pale) * (1.0 - share) + np.log(dark) * share) * (

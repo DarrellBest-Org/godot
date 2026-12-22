@@ -43,7 +43,6 @@ import scan_maps
 import skin_maps
 
 GARMENT_TRIANGLES = 40000
-REST_LIDS = 0.2  # share of a blink the lids of a calm face are down
 IRIS_SIZE = 1.25  # scans of people in daylight squint: their eyes open less wide than the average the ratio comes from
 COLLAR = -7.0  # nothing above this height (cm in kit space, the chin is at about -9) is clothing
 EYE_RINGS, EYE_SEGMENTS = 48, 64
@@ -441,7 +440,7 @@ def main(argv: list[str]) -> None:
         bones.set_brow(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
-        expressions.rest_lids(options.kit, head, REST_LIDS)
+        expressions.rest_lids(options.kit, head)
         if options.neck:
             join = neck.Neck(options.neck, head)
             join.fit(head, skin_triangles(head))
@@ -557,6 +556,7 @@ def main(argv: list[str]) -> None:
     }
     if source is None:
         sidecar["widths"] = groom.widths(who)
+        sidecar["scatter"] = groom.scatter(who)
         sidecar["sclera_tint"] = person_skin.eye_white(who)
         sidecar["skin_profile"] = person_skin.scatter_profile(who)
     if join is not None:
