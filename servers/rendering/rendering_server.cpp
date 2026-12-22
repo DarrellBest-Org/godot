@@ -3795,6 +3795,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/budget_mb", PROPERTY_HINT_RANGE, "16,16384,1,or_greater,suffix:MiB"), 1024);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/textures/streaming/always_resident_size", PROPERTY_HINT_ENUM, "32:32,64:64,128:128,256:256,512:512"), 128);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.01"), 0.0f);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/textures/streaming/gpu_feedback"), true);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/textures/streaming/max_concurrent_loads", PROPERTY_HINT_RANGE, "1,16,1"), 4);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/custom_shader_uv_size", PROPERTY_HINT_RANGE, "0.1,64,0.1,suffix:m"), 4.0f);
 

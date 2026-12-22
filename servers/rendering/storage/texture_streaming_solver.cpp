@@ -58,6 +58,7 @@ TextureStreamingSolver::Result TextureStreamingSolver::solve(LocalVector<Item> &
 			cached.push_back(i);
 		}
 		total += item.chain_bytes[item.target_mip];
+		result.required_bytes += item.chain_bytes[item.pinned ? 0 : item.tail_mip];
 	}
 	result.wanted_bytes = total;
 
@@ -76,12 +77,14 @@ TextureStreamingSolver::Result TextureStreamingSolver::solve(LocalVector<Item> &
 		sorter.compare.items = r_items.ptr();
 		sorter.sort(visible.ptr(), visible.size());
 
+		bool only_unconfirmed = true; // These give up everything before the others lose anything.
 		bool dropped = true;
-		while (total > p_budget_bytes && dropped) {
+		while (total > p_budget_bytes && (dropped || only_unconfirmed)) {
+			only_unconfirmed = only_unconfirmed && dropped;
 			dropped = false;
 			for (uint32_t index : visible) {
 				Item &item = r_items[index];
-				if (item.target_mip >= item.tail_mip) {
+				if (item.target_mip >= item.tail_mip || (only_unconfirmed && item.confirmed)) {
 					continue;
 				}
 				total -= item.chain_bytes[item.target_mip] - item.chain_bytes[item.target_mip + 1];

@@ -122,6 +122,7 @@ public:
 		};
 
 		RID render_sdfgi_uniform_set;
+		uint64_t streaming_feedback_frame = 0; // When the feedback pass was last drawn.
 
 		void ensure_specular();
 		bool has_specular() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR); }
@@ -206,6 +207,7 @@ private:
 		PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI,
 		PASS_MODE_DEPTH_MATERIAL,
 		PASS_MODE_SDF,
+		PASS_MODE_STREAMING_FEEDBACK,
 		PASS_MODE_MAX
 	};
 
@@ -231,6 +233,7 @@ private:
 		RID render_pass_uniform_set;
 		bool force_wireframe = false;
 		Vector2 uv_offset;
+		uint32_t streaming_feedback_params = 0;
 		float lod_distance_multiplier = 0.0;
 		float screen_mesh_lod_threshold = 0.0;
 		RD::FramebufferFormatID framebuffer_format = 0;
@@ -257,6 +260,10 @@ private:
 			base_specialization = p_base_specialization;
 		}
 	};
+
+	// Whether the feedback pass of texture streaming covers the current view.
+	bool using_streaming_feedback = false;
+	void _render_streaming_feedback(RenderDataRD *p_render_data, bool p_reverse_cull, const RendererRD::MaterialStorage::Samplers &p_samplers);
 
 	struct LightmapData {
 		float normal_xform[12];

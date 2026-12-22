@@ -34,6 +34,7 @@
 #include "core/os/mutex.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/storage/texture_streaming_feedback.h"
 #include "servers/rendering/storage/texture_streaming_solver.h"
 
 namespace RendererRD {
@@ -44,6 +45,11 @@ namespace RendererRD {
 // reports how large each material's textures appear on screen (request()). Once per frame begin_frame()
 // turns that into a target mip per texture, reads the missing data on worker threads and swaps in what has
 // arrived. The TextureStorage RID never changes, only the RenderingDevice texture behind it.
+//
+// The size on screen is an estimate: it can't tell what a custom shader does with the coordinates, or that
+// a surface is hidden behind another. Renderers that support it also draw the scene into a small image where each
+// pixel tells which texture it samples and how densely (add_feedback_material(), read_feedback()). That arrives a few
+// frames later and then replaces the estimate.
 //
 // Everything here runs on the render thread, except _load_job().
 class TextureStreaming {
@@ -69,7 +75,12 @@ private:
 		bool pinned = false;
 		bool failed = false; // The file could not be read.
 		float texels_per_uv = 0.0f;
-		float pixels_per_uv = 0.0f; // Largest request since the last begin_frame().
+		// Lengths in screen pixels of one unit of UV. The largest one reported since the last begin_frame().
+		float pixels_per_uv = 0.0f; // By views without feedback.
+		float estimated_pixels_per_uv = 0.0f; // By views with feedback.
+		float measured_pixels_per_uv[2] = {}; // By the feedback, in the current and the previous measuring period.
+		uint64_t estimated_since = 0; // Frame from which on there were estimates but no feedback, 0 if there is feedback.
+		bool confirmed = true;
 		float importance = 0.0f;
 		uint64_t last_used_frame = 0;
 		Job *job = nullptr;
@@ -84,7 +95,19 @@ private:
 		RID loaded; // Temporary TextureStorage texture, null if loading failed.
 	};
 
+	// What the pixels of a feedback image that is on its way from the GPU refer to.
+	struct FeedbackReadback {
+		uint64_t id = 0;
+		float scale = 1.0f; // Size of its pixels in screen pixels.
+		uint32_t material_count = 0;
+		LocalVector<Handle> handles; // Indexed like the result of TextureStreamingFeedback::reduce().
+	};
+
 	bool enabled = false;
+	bool feedback_enabled = false;
+	FeedbackReadback feedback_pass; // Being drawn.
+	LocalVector<FeedbackReadback> feedback_readbacks;
+	uint64_t last_feedback_id = 0;
 	uint64_t budget = 0;
 	uint32_t tail_size = 128;
 	float mip_bias = 0.0f;
@@ -109,6 +132,7 @@ private:
 	static void _load_job(void *p_job);
 	void _apply_finished_jobs();
 	bool _is_visible(const Entry &p_entry) const;
+	static void _feedback_arrived(const Vector<uint8_t> &p_data, uint64_t p_id);
 	void _update_wanted();
 	void _update_targets();
 	void _start_jobs();
@@ -132,6 +156,36 @@ public:
 			entry->last_used_frame = frame;
 		}
 	}
+
+	// The same for a view that also draws the feedback pass. Only counts until the feedback has seen the texture.
+	_FORCE_INLINE_ void request_estimate(Handle p_handle, float p_pixels_per_uv) {
+		Entry *entry = _get(p_handle);
+		if (entry) {
+			entry->estimated_pixels_per_uv = MAX(entry->estimated_pixels_per_uv, p_pixels_per_uv);
+			entry->last_used_frame = frame;
+		}
+	}
+
+	bool is_feedback_enabled() const { return feedback_enabled; }
+	// Whether games run with this project draw the feedback pass. Also true in the editor, so that it can bake their shaders.
+	static bool is_feedback_in_project();
+	// The pass isn't drawn in every frame. Each view keeps the frame in which it last did, 0 if never.
+	bool is_feedback_due(uint64_t p_last_frame) const { return feedback_enabled && frame >= p_last_frame + FEEDBACK_INTERVAL && feedback_readbacks.size() < MAX_FEEDBACK_READBACKS; }
+	// A view that rarely draws the pass, for example because it isn't updated in every frame, can't rely on it.
+	bool is_feedback_recent(uint64_t p_last_frame) const { return feedback_enabled && p_last_frame > 0 && frame <= p_last_frame + 2 * FEEDBACK_INTERVAL; }
+	uint64_t get_frame() const { return frame; }
+	static constexpr int FEEDBACK_DOWNSCALE = 8;
+	static constexpr uint64_t FEEDBACK_INTERVAL = 4;
+	static constexpr uint32_t MAX_FEEDBACK_READBACKS = 16;
+
+	void begin_feedback();
+	uint64_t get_feedback_pass() const { return feedback_pass.id; }
+	// Returns the number of the material in this pass. p_handles has one entry for each slot.
+	uint32_t add_feedback_material(const Handle *p_handles);
+	// What the draw calls pass to streaming_feedback_inc.glsl, together with the number of the material.
+	uint32_t get_feedback_params(int p_anisotropy_level, bool p_transparent) const;
+	// Ends the pass and reads the image back once the GPU is done. p_scale is the size of its pixels in screen pixels.
+	void read_feedback(RID p_rd_texture, float p_scale);
 
 	// Always keep the full resolution, for uses that can't report what they need (UI, decals, sky, code that reads it back).
 	void set_pinned(Handle p_handle, bool p_pinned);

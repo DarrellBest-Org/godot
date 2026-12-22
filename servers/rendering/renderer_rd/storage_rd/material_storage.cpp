@@ -880,6 +880,9 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	global_textures_pass++;
 
 	streamed_textures.clear();
+	memset(feedback_handles, 0, sizeof(feedback_handles));
+	feedback_slots = 0;
+	feedback_pass = 0;
 
 	for (int i = 0, k = 0; i < p_texture_uniforms.size(); i++) {
 		const StringName &uniform_name = p_texture_uniforms[i].name;
@@ -1005,8 +1008,15 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 					}
 #endif // TOOLS_ENABLED
 					if (tex->streaming != TextureStreaming::INVALID_HANDLE) {
-						if (can_stream_textures && p_3d_material && !p_texture_uniforms[i].depends_on_size) {
-							streamed_textures.push_back({ tex->streaming, p_texture_uniforms[i].uses_uv2 });
+						// Without mipmaps, the sampler always reads the first mip.
+						const bool uses_mipmaps = p_texture_uniforms[i].filter != ShaderLanguage::FILTER_NEAREST && p_texture_uniforms[i].filter != ShaderLanguage::FILTER_LINEAR;
+						if (can_stream_textures && p_3d_material && uses_mipmaps && !p_texture_uniforms[i].depends_on_size) {
+							const int slot = p_texture_uniforms[i].first_streaming_slot < 0 ? -1 : p_texture_uniforms[i].first_streaming_slot + j;
+							streamed_textures.push_back({ tex->streaming, p_texture_uniforms[i].uses_uv2, slot >= 0 && !p_texture_uniforms[i].used_by_light });
+							if (slot >= 0) {
+								feedback_handles[slot] = tex->streaming;
+								feedback_slots |= 1U << slot;
+							}
 						} else {
 							TextureStorage::get_singleton()->texture_streaming_pin(tex);
 						}
@@ -1208,7 +1218,7 @@ void MaterialStorage::MaterialData::_update_uv_mapping(const HashMap<StringName,
 	}
 }
 
-void MaterialStorage::MaterialData::request_streamed_textures(float p_pixels_per_meter, float p_model_scale, float p_uv_size, float p_uv2_size) const {
+void MaterialStorage::MaterialData::request_streamed_textures(float p_pixels_per_meter, float p_model_scale, float p_uv_size, float p_uv2_size, bool p_feedback) const {
 	TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
 
 	const float mesh_uv_size[2] = { p_uv_size, p_uv2_size };
@@ -1234,11 +1244,26 @@ void MaterialStorage::MaterialData::request_streamed_textures(float p_pixels_per
 	for (const StreamedTexture &texture : streamed_textures) {
 		// The same texture can be sampled with both channels, so UV2 only ever adds to the request. A custom shader
 		// can also pass UV2 on through a varying, which isn't detected.
-		texture_streaming->request(texture.handle, (texture.uses_uv2 || !uv_mapping_known) ? MAX(pixels_per_uv[0], pixels_per_uv[1]) : pixels_per_uv[0]);
+		const float pixels = (texture.uses_uv2 || !uv_mapping_known) ? MAX(pixels_per_uv[0], pixels_per_uv[1]) : pixels_per_uv[0];
+		if (p_feedback && texture.has_feedback) {
+			texture_streaming->request_estimate(texture.handle, pixels);
+		} else {
+			texture_streaming->request(texture.handle, pixels);
+		}
 	}
 }
 
-TextureStreamingDemand::TextureStreamingDemand(const RenderDataRD *p_render_data) {
+uint32_t MaterialStorage::MaterialData::get_streaming_feedback_material() {
+	TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
+	if (feedback_pass != texture_streaming->get_feedback_pass()) {
+		feedback_pass = texture_streaming->get_feedback_pass();
+		feedback_material = texture_streaming->add_feedback_material(feedback_handles);
+	}
+	return feedback_material;
+}
+
+TextureStreamingDemand::TextureStreamingDemand(const RenderDataRD *p_render_data, bool p_feedback) {
+	feedback = p_feedback;
 	enabled = TextureStorage::get_singleton()->texture_streaming_get_tail_size() > 0 && p_render_data->render_buffers.is_valid();
 	if (!enabled) {
 		return;
@@ -1276,7 +1301,7 @@ void TextureStreamingDemand::request(const MaterialStorage::MaterialData *p_mate
 		const float distance = camera_position.distance_to(closest);
 		pixels /= MAX(MAX(depth, distance * edge_cosine), z_near);
 	}
-	p_material->request_streamed_textures(pixels, p_model_scale, p_uv_size, p_uv2_size);
+	p_material->request_streamed_textures(pixels, p_model_scale, p_uv_size, p_uv2_size, feedback);
 }
 
 bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, RID &uniform_set, RID p_shader, uint32_t p_shader_uniform_set, bool p_use_linear_color, bool p_3d_material) {

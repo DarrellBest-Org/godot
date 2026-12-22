@@ -364,13 +364,13 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		} else {
 #ifdef DEBUG_ENABLED
-			if (unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_LIGHTING)) {
+			if (p_pass_mode != PASS_MODE_STREAMING_FEEDBACK && unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_LIGHTING)) {
 				material_uniform_set = scene_shader.default_material_uniform_set;
 				shader = scene_shader.default_material_shader_ptr;
-			} else if (unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW)) {
+			} else if (p_pass_mode != PASS_MODE_STREAMING_FEEDBACK && unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW)) {
 				material_uniform_set = scene_shader.overdraw_material_uniform_set;
 				shader = scene_shader.overdraw_material_shader_ptr;
-			} else if (unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_PSSM_SPLITS)) {
+			} else if (p_pass_mode != PASS_MODE_STREAMING_FEEDBACK && unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_PSSM_SPLITS)) {
 				material_uniform_set = scene_shader.debug_shadow_splits_material_uniform_set;
 				shader = scene_shader.debug_shadow_splits_material_shader_ptr;
 			} else {
@@ -481,6 +481,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for SDF pass");
 				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_SDF;
 			} break;
+			case PASS_MODE_STREAMING_FEEDBACK: {
+				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for the streaming feedback pass");
+				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_STREAMING_FEEDBACK;
+			} break;
 		}
 
 		pipeline_key.framebuffer_format_id = framebuffer_format;
@@ -493,7 +497,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		RID vertex_array_rd;
 		RID index_array_rd;
 		RID pipeline_rd;
-		const uint32_t ubershader_iterations = 2;
+		const uint32_t ubershader_iterations = p_pass_mode == PASS_MODE_STREAMING_FEEDBACK ? 1 : 2;
 		bool pipeline_valid = false;
 		while (pipeline_key.ubershader < ubershader_iterations) {
 			// Skeleton and blend shape.
@@ -581,6 +585,12 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			} else {
 				push_constant.multimesh_motion_vectors_current_offset = 0;
 				push_constant.multimesh_motion_vectors_previous_offset = 0;
+			}
+
+			if constexpr (p_pass_mode == PASS_MODE_STREAMING_FEEDBACK) {
+				// Neither is used for its original purpose without motion vectors.
+				push_constant.uv_offset = p_params->streaming_feedback_params | surf->material->get_streaming_feedback_material();
+				push_constant.multimesh_motion_vectors_previous_offset = surf->material->get_streaming_feedback_slots();
 			}
 
 			size_t push_constant_size = 0;
@@ -677,6 +687,9 @@ void RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_lis
 		} break;
 		case PASS_MODE_SDF: {
 			_render_list_template<PASS_MODE_SDF>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+		} break;
+		case PASS_MODE_STREAMING_FEEDBACK: {
+			_render_list_template<PASS_MODE_STREAMING_FEEDBACK>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
 		} break;
 		default: {
 			// Unknown pass mode.
@@ -954,7 +967,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	}
 
 	// Shadow and other secondary passes don't need more detail than what the camera sees.
-	const RendererRD::TextureStreamingDemand streaming_demand = p_render_list == RENDER_LIST_OPAQUE ? RendererRD::TextureStreamingDemand(p_render_data) : RendererRD::TextureStreamingDemand();
+	const RendererRD::TextureStreamingDemand streaming_demand = p_render_list == RENDER_LIST_OPAQUE ? RendererRD::TextureStreamingDemand(p_render_data, using_streaming_feedback) : RendererRD::TextureStreamingDemand();
 
 	//fill list
 
@@ -1717,6 +1730,47 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 	}
 }
 
+void RenderForwardClustered::_render_streaming_feedback(RenderDataRD *p_render_data, bool p_reverse_cull, const RendererRD::MaterialStorage::Samplers &p_samplers) {
+	using RendererRD::TextureStreaming;
+	TextureStreaming *texture_streaming = RendererRD::TextureStorage::get_singleton()->get_texture_streaming();
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	RenderSceneDataRD *scene_data = p_render_data->scene_data;
+
+	RENDER_TIMESTAMP("Render Texture Streaming Feedback");
+	RD::get_singleton()->draw_command_begin_label("Render Texture Streaming Feedback");
+
+	const Size2i screen_size = rb->get_internal_size();
+	const Size2i size = Size2i(Math::division_round_up(screen_size.x, TextureStreaming::FEEDBACK_DOWNSCALE), Math::division_round_up(screen_size.y, TextureStreaming::FEEDBACK_DOWNSCALE));
+	const RID color = rb->create_texture(RB_SCOPE_FORWARD_CLUSTERED, SNAME("streaming_feedback"), RD::DATA_FORMAT_R32G32_UINT, RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT, RD::TEXTURE_SAMPLES_1, size, 1);
+	const RID depth = rb->create_texture(RB_SCOPE_FORWARD_CLUSTERED, SNAME("streaming_feedback_depth"), RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, size, 1);
+	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(color, depth);
+
+	texture_streaming->begin_feedback();
+
+	// Look through another point of the large pixels each time.
+	const Vector2 taa_jitter = scene_data->taa_jitter;
+	const uint32_t phase = texture_streaming->get_feedback_pass() % 16;
+	const Vector2 offset((phase * 5 % 16 + 0.5f) / 16.0f - 0.5f, (phase * 3 % 16 + 0.5f) / 16.0f - 0.5f);
+	scene_data->taa_jitter = offset * 2.0f / Vector2(size);
+	const uint32_t uniform_buffer_index = _setup_environment(p_render_data, true, size, size, Color());
+	scene_data->taa_jitter = taa_jitter;
+
+	const Vector<Color> clear_color = { Color(0, 0, 0, 0) };
+	for (const RenderListType list : { RENDER_LIST_OPAQUE, RENDER_LIST_ALPHA }) {
+		RID uniform_set = _setup_render_pass_uniform_set(list, nullptr, RID(), p_samplers, uniform_buffer_index);
+		RenderListParameters params(render_list[list].elements.ptr(), render_list[list].element_info.ptr(), render_list[list].elements.size(), p_reverse_cull, PASS_MODE_STREAMING_FEEDBACK, 0, true, false, uniform_set);
+		params.base_specialization = scene_shader.default_specialization;
+		params.streaming_feedback_params = texture_streaming->get_feedback_params(p_samplers.anisotropic_filtering_level, list == RENDER_LIST_ALPHA);
+		_render_list_with_draw_list(&params, framebuffer, list == RENDER_LIST_OPAQUE ? RD::DRAW_CLEAR_ALL : RD::DRAW_DEFAULT_ALL, clear_color, 0.0f);
+	}
+
+	// Upscalers sample finer mips than the internal resolution calls for.
+	const float scale = MAX(float(screen_size.x) / size.x, float(screen_size.y) / size.y) * Math::pow(2.0f, MAX(-p_samplers.mipmap_bias, 0.0f));
+	texture_streaming->read_feedback(color, scale);
+
+	RD::get_singleton()->draw_command_end_label();
+}
+
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
 	scene_state.used_uniform_buffer_count = 0;
 
@@ -1937,6 +1991,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// May have changed due to the above (light buffer enlarged, as an example).
 	_update_render_base_uniform_set();
 
+	RendererRD::TextureStreaming *texture_streaming = RendererRD::TextureStorage::get_singleton()->get_texture_streaming();
+	const bool can_use_streaming_feedback = rb_data.is_valid() && !is_reflection_probe && p_render_data->scene_data->view_count == 1 && !p_render_data->render_region.has_area();
+	using_streaming_feedback = can_use_streaming_feedback && texture_streaming->is_feedback_recent(rb_data->streaming_feedback_frame);
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi || using_probe_gi, using_motion_pass);
 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
 	render_list[RENDER_LIST_MOTION].sort_by_key();
@@ -2457,6 +2514,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	RD::get_singleton()->draw_command_end_label();
+
+	if (can_use_streaming_feedback && texture_streaming->is_feedback_due(rb_data->streaming_feedback_frame)) {
+		_render_streaming_feedback(p_render_data, reverse_cull, samplers);
+		rb_data->streaming_feedback_frame = texture_streaming->get_frame();
+	}
 
 	RENDER_TIMESTAMP("Resolve");
 
@@ -5076,6 +5138,10 @@ void RenderForwardClustered::enable_features(BitField<FeatureBits> p_feature_bit
 
 	if (p_feature_bits.has_flag(FEATURE_ADVANCED_BIT)) {
 		scene_shader.enable_advanced_shader_group(p_feature_bits.has_flag(FEATURE_MULTIVIEW_BIT));
+	}
+
+	if (RendererRD::TextureStreaming::is_feedback_in_project()) {
+		scene_shader.enable_streaming_feedback_shader_group();
 	}
 
 	if (p_feature_bits.has_flag(FEATURE_VRS_BIT)) {
