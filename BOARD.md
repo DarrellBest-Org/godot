@@ -34,6 +34,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P3, P4, R8 | Contrast pass vs the Afterlight article: haze, shadow depth and exposure (ours mean luma 0.36-0.39 vs article 0.30-0.31) | Claude (Angel's thread) | claimed | `claude/contrast-pass` | | 2026-12-22 01:00 | wet floors (#69) merged; stained glass is another row |
 | R10, R11 | Geometry-driven wear: `aaa wear` bakes a wear volume from the scene (crevice occlusion, drip streaks below ledges and openings, rust run-off under metal) that every surface shader reads for grime, streaks and missing tiles; pool before/after | Claude (Angel's thread) | claimed | `claude/wear-volume` | | 2026-12-22 02:55 | stained glass and contrast pass are other rows |
 | G8, R10 | Film-grade rubble: fractured brick, concrete, plaster and tile-shard fragments with scanned faces and broken cores, a dust and soil bed, contact darkening | Claude (Angel's thread) | claimed | `claude/rubble-kit` | | 2026-12-22 02:55 | after the wear volume |
+| R7, R6, R3 | Lumen-class RT lighting, step 1 of 6: scene BVH in the engine (BLAS per mesh surface, TLAS per frame, ray-query capability, RT debug view). Next: RT reflections with hit lighting, RT sun shadows, screen-probe GI over the ProbeGIVolume radiance cache, ProbeGI traced on the TLAS, denoiser | Claude (Angel's thread) | claimed | `feature/project-thread-da1fd0` | | 2026-12-22 03:05 | engine C++, base `aaa/4.7`; GPU evidence needs Thor's driver fixed (reboot) |
 
 
 ## Free to claim (highest impact first)
