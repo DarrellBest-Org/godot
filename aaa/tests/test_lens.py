@@ -93,3 +93,40 @@ def test_lens_streaks_fringes_and_grain(settings: Settings, tmp_path: Path) -> N
     assert not np.array_equal(frames["grain_a"], frames["grain_b"]), "animated grain changes every frame"
     assert np.array_equal(frames["still_a"], frames["still_b"]), "held grain does not"
     assert not np.array_equal(frames["still_a"], off)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_lens_film_look(settings: Settings, tmp_path: Path) -> None:
+    """Halation glows red-orange around the lamp, both ways (the streaks only go sideways); the vignette darkens the
+    corners and leaves the centre; split toning moves hue only (the grey background keeps its brightness, the white bar turns warm)."""
+    lines = Platform(settings).build("res://addons/aaa_render/lens_check.gd", [str(tmp_path)], rendered=True)["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD LENS "))[len("BUILD LENS ") :])
+    frames = {
+        Path(name).stem: np.asarray(Image.open(tmp_path / name).convert("RGB"), np.float64) for name in report["files"]
+    }
+    off = frames["off"]
+    row, column = LAMP
+
+    glow = frames["halation"] - off
+    near = [glow[row + dy, column] for dy in (-30, 30)] + [glow[row, column + dx] for dx in (-30, 30)]
+    assert all(v[0] > 3.0 for v in near), near
+    assert all(v[0] > v[2] * 1.5 for v in near), "halation is red-orange, not white"
+    assert glow[row - 30, column].mean() > 3.0, "it glows up and down too"
+    assert np.abs(glow[SKY]).max() <= 1.0, "far from any light nothing changes"
+    print(json.dumps({"halation_30px_rgb": [float(v) for v in glow[row, column + 30]]}))
+
+    vignette = frames["vignette"]
+    assert abs(vignette[128, 128].mean() - off[128, 128].mean()) <= 1.0, "the centre is untouched"
+    assert vignette[3, 3].mean() < off[3, 3].mean() * 0.6, "the corner loses most of its light"
+
+    tone = frames["tone"]
+    grey = off[SKY].mean(axis=(0, 1))
+    toned = tone[SKY].mean(axis=(0, 1))
+    # The background (linear 0.21) is a touch over middle grey (0.18): about 55 % highlight tint, so slightly warm.
+    assert toned[0] >= toned[2], "mid grey leans a touch to the highlight colour"
+    bar_tone = tone[BAR_ROW, 230]
+    assert bar_tone[0] - bar_tone[2] >= 10.0, "the white bar (2.5 stops over grey) takes the warm highlight tint"
+    assert abs(off[BAR_ROW, 230][0] - off[BAR_ROW, 230][2]) < 1.0
+    assert abs(toned.mean() - grey.mean()) <= 0.06 * grey.mean() + 1.0, "luminance stays"
+    assert abs(grey[0] - grey[2]) < 1.0

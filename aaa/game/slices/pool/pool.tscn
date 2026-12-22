@@ -2855,6 +2855,10 @@ script = ExtResource("172_jum28")
 streak_intensity = 0.3
 streak_threshold = 6.0
 aberration = 0.0015
+halation_intensity = 0.35
+halation_threshold = 2.0
+vignette = 0.8
+split_tone = 0.3
 grain = 0.04
 
 [sub_resource type="Compositor" id="Compositor_pcdq3"]
