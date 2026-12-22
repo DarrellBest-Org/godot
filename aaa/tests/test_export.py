@@ -14,7 +14,16 @@ from aaa_platform import export as exporting
 from aaa_platform import process
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.export import TARGETS, Exporter, preset_names, preset_text, template_version, templates_root
+from aaa_platform.export import (
+    TARGETS,
+    Exporter,
+    left_out,
+    names_file,
+    preset_names,
+    preset_text,
+    template_version,
+    templates_root,
+)
 from aaa_platform.godot import Godot
 from aaa_platform.service import Platform
 
@@ -204,6 +213,64 @@ def test_a_scene_that_lost_a_file_fails_every_export(settings: Settings, tmp_pat
             Exporter(small, Godot(small)).export("linux", smoke_seconds=None)
         assert error.value.code == "export_failed"
         assert any("gone.gd" in line for line in error.value.details["errors"])
+
+
+@pytest.mark.parametrize(
+    ("text", "file", "named"),
+    [
+        ("res://data/level.bin", "data/level.bin", True),
+        ("res://data/level.bin", "old/data/level.bin", False),
+        ("level.bin", "data/level.bin", True),
+        ("my_level.bin", "data/level.bin", False),
+        ("res://data/%s.bin", "data/level.bin", True),
+        ("*.hair", "head/beard.hair", True),
+        (".hair", "head/beard.hair", True),
+        ("user://level.bin", "data/level.bin", False),
+        ("AaaHead: %s has no head.glb and head.rig", "head/head.rig", False),
+        ("res://notes/%s.txt", "notes/intro.txt", True),
+        ("%s.txt", "readme.txt", False),  # a report the game writes, not the readme
+        ("%s", "data/level.bin", False),
+    ],
+)
+def test_a_string_names_a_project_file(text: str, file: str, named: bool) -> None:
+    assert names_file(text, file) is named
+
+
+def test_only_exported_game_scripts_count_and_the_exclude_filter_is_deliberate(tmp_path: Path) -> None:
+    for name, text in {
+        "game.gd": '# reads "comment.bin"\nvar a := "res://used.bin"  # and "comment.bin"\n',
+        "tool.gd": 'extends SceneTree\nvar a := "tool.bin"\n',
+        "unpacked.gd": 'var a := "unpacked.bin"\n',
+        **dict.fromkeys(("used.bin", "comment.bin", "tool.bin", "unpacked.bin"), "x"),
+    }.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    log = "\x1b[1msavepack\x1b[22m | Storing File: res://game.gd.remap\x1b[39m\nStoring File: res://tool.gd\n"
+    assert left_out(tmp_path, log) == [{"file": "used.bin", "named_in": "game.gd"}]
+    assert left_out(tmp_path, log + "Storing File: res://used.bin\n") == []
+    assert left_out(tmp_path, log, "docs/*, *.bin") == []
+
+
+@pytest.mark.godot
+@pytest.mark.templates
+def test_an_export_without_a_file_the_game_reads_is_not_ok(settings: Settings, tmp_path: Path) -> None:
+    # Godot packs only what it has a loader for. The game found 0 bytes, and the export and its smoke were ok.
+    script = (
+        "extends Node\n\n\nfunc _ready() -> void:\n"
+        '\tprint("READ ", FileAccess.get_file_as_bytes("res://level.{}").size())\n'
+    )
+    small = _small_project(tmp_path, settings, script.format("bin"))
+    (small.project / "level.bin").write_bytes(b"level")
+    report = Exporter(small, Godot(small)).export("linux", smoke_seconds=0.1)
+    assert "READ 0" in Path(report["smoke"]["log"]).read_text(encoding="utf-8")
+    assert report["ok"] is False
+    assert report["left_out"] == [{"file": "level.bin", "named_in": "main.gd"}]
+
+    (small.project / "level.bin").rename(small.project / "level.json")  # a kind Godot packs
+    (small.project / "main.gd").write_text(script.format("json"), encoding="utf-8")
+    (small.project / "level.json").write_text("[1]", encoding="utf-8")
+    report = Exporter(small, Godot(small)).export("linux", smoke_seconds=0.1)
+    assert "READ 3" in Path(report["smoke"]["log"]).read_text(encoding="utf-8")
+    assert report["ok"] is True and "left_out" not in report
 
 
 def test_a_preset_for_another_platform_is_refused(settings: Settings, tmp_path: Path) -> None:
