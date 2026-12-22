@@ -282,6 +282,14 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - One run with `--render-thread separate` aborted with `munmap_chunk(): invalid pointer` before PR 125 was finished. It didn't come
   back in about 65 runs. PR 125 locks two stock lists that could explain it, unproven. A thread sanitizer build would tell.
 
+## Owed, from the T8 loading and import fixes (PRs 194 and 211)
+
+- Owed on a real GPU: loading ray traced meshes on threads (PR 194). Before the fix, 24 meshes gave 74 errors and a crash on
+  the software renderer. The reviewer's software run never finished a frame, so nobody else has seen it fail or work. Also
+  time the upload, which now happens in the frame after the load.
+- Owed on Thor: importing VRAM compressed textures from an empty cache (PR 211). Before the fix about half the runs hung on the
+  author's 4 cores, and none of 8 on the reviewer's. Run it several times on 32 threads.
+
 ## Owed, from the G8 debris review (PR 73)
 
 - Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
