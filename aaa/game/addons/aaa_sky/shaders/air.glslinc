@@ -13,17 +13,18 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	vec4 aerosol; // scattering per km at sea level
 	vec4 aerosol_loss; // extinction per km at sea level
 	vec4 ozone; // absorption per km at 25 km
-	vec4 solar; // the sun above the air
+	vec4 solar; // the lamp above the air
 	vec4 rgb_r; // the rows of the matrix to linear sRGB, in Godot light units, white balance and energy included
 	vec4 rgb_g;
 	vec4 rgb_b;
 	vec4 air; // aerosol scale height, aerosol g, ground albedo, eye height
-	vec4 sun; // direction to the sun, share of its light that gets below the clouds
+	vec4 sun; // direction to the lamp, the sun or the moon, share of its light that gets below the clouds
 	vec4 clouds; // base, thickness, cover 0 to 1, extinction per km
 	vec4 cloud_shift; // how far the wind has carried the clouds (x, z) and the eye's place in the world (x, z)
 	vec4 cloud_look; // weather size, shape size, detail size, how deep detail cuts
 	vec4 cirrus; // height, amount, streak size, cumulus height variation
 	vec4 shadow; // centre x, z and side of the shadow map, unused
+	vec4 city; // light the ground sends up by itself (street lamps), in the units of `solar`
 }
 p;
 
@@ -79,8 +80,9 @@ vec2 transmittance_uv(float height, float mu, vec2 size) {
 	return (unit * (size - 1.0) + 0.5) / size;
 }
 
+// Finest where the sun is at the horizon: there its light changes tenfold within a few degrees.
 vec2 multiple_uv(float height, float mu, vec2 size) {
-	vec2 unit = vec2(0.5 + 0.5 * mu, sqrt(clamp(height / (TOP - GROUND), 0.0, 1.0)));
+	vec2 unit = vec2(0.5 + 0.5 * sign(mu) * sqrt(abs(mu)), sqrt(clamp(height / (TOP - GROUND), 0.0, 1.0)));
 	return (unit * (size - 1.0) + 0.5) / size;
 }
 
@@ -118,6 +120,7 @@ void march_air(sampler2D transmittance, sampler2D multiple, float height, float 
 	vec4 near = p.rayleigh * rayleigh_phase(nu);
 	vec4 forward = p.aerosol * aerosol_phase(nu);
 	vec2 multiple_size = vec2(textureSize(multiple, 0));
+	vec4 city = 0.5 * p.city / max(p.solar, vec4(1e-20));
 	for (int i = 0; i < steps; i++) {
 		float a = float(i) / float(steps);
 		float b = float(i + 1) / float(steps);
@@ -136,6 +139,9 @@ void march_air(sampler2D transmittance, sampler2D multiple, float height, float 
 		vec4 source = (near * density.x + forward * density.y) * sun_through(transmittance, here, sun_mu) * under;
 		source += (p.rayleigh * density.x + p.aerosol * density.y) *
 				textureLod(multiple, multiple_uv(here, sun_mu, multiple_size), 0.0) * (0.4 + 0.6 * under);
+		// The glow over a city: its light fills the air from below, less so high up and far outside it.
+		float reach = (1.0 + here * here / 400.0) * (1.0 + t * t / 1600.0);
+		source += (p.rayleigh * density.x + p.aerosol * density.y) * city / reach;
 		vec4 left = exp(-loss * dt);
 		light += through * source * (1.0 - left) / loss;
 		through *= left;

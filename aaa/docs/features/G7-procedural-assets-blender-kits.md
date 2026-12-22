@@ -1,8 +1,10 @@
 # G7 Procedural assets (Blender kits)
 
-**Rating: 55 / 100.** Goal: 100. Seeded kits that build models outside the engine.
+**Rating: 62 / 100.** Goal: 100. Seeded kits that build models outside the engine.
 
-**Rating basis:** Our seeded Blender kit (merged), byte-identical per seed; only one kit.
+**Rating basis:** Five seeded kits (pool, rubble, and the civic hall's shell, gallery and props: 39 modules with real
+plaster thickness, broken rims, joints and rounded edges) on one shared library, byte-identical per seed, with
+triangle budgets and material slots checked by test. No LOD or UV checks and no rigged parts yet.
 
 ## What 100 looks like
 
@@ -32,8 +34,10 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** One seeded Blender kit to GLB (merged).
-- **Gap to 100:** More kits and checks.
+- **Ours:** Five seeded kits. `arch_core.py` holds what an architectural kit needs: swept mouldings, lathed and worn
+  solids, plaster coats with holes and rims, colliders. The import keeps the slots in `aaa/assets/probe_lit_slots`
+  (carved stone, ironwork) out of the lightmap: 104k baked triangles in the pool, not 643k.
+- **Gap to 100:** LOD and UV checks, rigged parts, a preview sheet command.
 
 ## How it gets built
 
@@ -42,4 +46,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Second kit
+1. Keep mesh LODs when the import splits a piece: `kit_post_import.gd` rebuilds the parts (glass, fine detail) from
+   their full-detail arrays, so the split pieces have none
+2. UV and overlap checks for each piece, a preview sheet command

@@ -31,12 +31,10 @@ const SUN_ELEVATION := 21.4
 const SUN_AZIMUTH := 28.0
 
 var _root: Node3D
-var _rng := RandomNumberGenerator.new()
 var _kit: Dictionary[String, PackedScene] = {}
 
 
 func _initialize() -> void:
-	_rng.seed = SEED
 	_root = Node3D.new()
 	_root.name = "Pool"
 	_root.set_script(load("res://slices/pool/pool.gd"))
@@ -93,37 +91,8 @@ func _build_shell() -> void:
 		for z in [-BASIN_Z - 0.5, BASIN_Z + 0.5]:
 			_place(floors, "floor_2x1", Vector3(x, 0, z))
 
-	# Long walls: tall round-headed windows on the sun side (+Z) and four on the north side; solid bays at
-	# the corners. Each bay is the full 7 m to the vault's springing.
-	var walls := _group("Walls")
-	var bays := ["arch_bay_a", "arch_bay_b", "arch_bay_c"]
-	for x in range(-11, 12, 2):
-		var edge := absi(x) == 11
-		if edge:
-			_place(walls, "wall_solid_2x4", Vector3(x, 0, HALF_Z + WALL_OFFSET))
-			_place(walls, "wall_upper_2x3", Vector3(x, 4, HALF_Z + WALL_OFFSET))
-		else:
-			_place(walls, bays[_rng.randi() % bays.size()], Vector3(x, 0, HALF_Z + WALL_OFFSET))
-		if absi(x) == 5 or absi(x) == 1:
-			_place(walls, bays[_rng.randi() % bays.size()], Vector3(x, 0, -HALF_Z - WALL_OFFSET), 180)
-		else:
-			_place(walls, "wall_solid_2x4", Vector3(x, 0, -HALF_Z - WALL_OFFSET))
-			_place(walls, "wall_upper_2x3", Vector3(x, 4, -HALF_Z - WALL_OFFSET))
-	for z in range(-5, 6, 2):
-		_place(walls, "wall_solid_2x4", Vector3(HALF_X + WALL_OFFSET, 0, z), 90)
-		_place(walls, "wall_upper_2x3", Vector3(HALF_X + WALL_OFFSET, 4, z), 90)
-		_place(walls, "wall_door_2x4" if z == -1 else "wall_solid_2x4", Vector3(-HALF_X - WALL_OFFSET, 0, z), 90)
-		_place(walls, "wall_upper_2x3", Vector3(-HALF_X - WALL_OFFSET, 4, z), 90)
-
-	# The roof: a barrel vault in 4 m lengths with a skylight along the crown, steel trusses on the piers,
-	# plaster gables closing both ends.
-	var roof := _group("Roof")
-	for x in range(-10, 11, 4):
-		_place(roof, "vault_4_a" if _rng.randf() < 0.5 else "vault_4_b", Vector3(x, 7, 0))
-	for x in range(-8, 9, 4):
-		_place(roof, "truss", Vector3(x, 7, 0))
-	_place(roof, "gable", Vector3(HALF_X + WALL_OFFSET, 7, 0), 90)
-	_place(roof, "gable", Vector3(-HALF_X - WALL_OFFSET, 7, 0), 90)
+	# Walls, roof, gallery and fittings are a scene of their own (build_hall.gd, built before this).
+	_add(_root, (load("res://slices/pool/pool_hall.tscn") as PackedScene).instantiate())
 
 	# The entrance corridor: a dark 4 x 2 m stub behind the door, so the hall is first seen from shade.
 	var corridor := _group("Corridor")
@@ -133,11 +102,6 @@ func _build_shell() -> void:
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, -2 - WALL_OFFSET))
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, WALL_OFFSET))
 	_place(corridor, "wall_solid_2x4", Vector3(-16.3 - WALL_OFFSET, 0, -1), 90)
-
-	var structure := _group("Structure")
-	for x in range(-8, 9, 4):
-		_place(structure, "column_tall", Vector3(x, 0, HALF_Z - 0.25))
-		_place(structure, "column_tall", Vector3(x, 0, -HALF_Z + 0.25))
 
 
 func _build_basin() -> void:
@@ -192,10 +156,8 @@ func _edge(parent: Node3D, at: Vector3, yaw: float, broken: bool, coping: bool =
 func _build_props() -> void:
 	var props := _group("Props")
 	_place(props, "bench_2", Vector3(-3, 0, -5.45))
-	_place(props, "bench_2", Vector3(3, 0, -5.45), 4)
-	_place(props, "bench_2", Vector3(11.3, 0, 2.5), 96)
-	for z in range(-2, 3, 2):
-		_place(props, "starting_block", Vector3(8.75, 0, z))
+	_place(props, "bench_2", Vector3(9.6, 0, 5.3), 3)
+	_place(props, "starting_block", Vector3(8.75, 0, -2))
 	for z in range(-5, 6, 2):
 		_place(props, "pipe_run_2", Vector3(HALF_X - 0.012, 2.6, z), -90)
 	_place(props, "debris_a", Vector3(-3, -DEPTH, -1.75), 20)
@@ -295,8 +257,6 @@ const GRAFFITI := [
 const POSTERS := [
 	["gala", Vector3(10.4, 1.75, -HALF_Z), Vector3(0, 0, 1), Vector2(0.55, 0.78), false],
 	["lessons", Vector3(-3.4, 1.75, -HALF_Z), Vector3(0, 0, 1), Vector2(0.55, 0.78), false],
-	["no_diving", Vector3(HALF_X, 1.7, 0.5), Vector3(-1, 0, 0), Vector2(0.8, 0.5), true],
-	["rules", Vector3(HALF_X, 1.7, -2.0), Vector3(-1, 0, 0), Vector2(0.6, 0.8), true],
 ]
 
 
@@ -346,9 +306,9 @@ func _build_graffiti() -> void:
 ## The box stops just past the inner wall faces (6.0 and 12.0 from the centre), so the outside stays clean.
 const DECALS := [
 	# Leaks under the windows and the roof, running down the wall.
-	["stains", ["stain_1", "stain_2", "stain_3", "stain_4"], "Walls", AaaDecalScatter.Surfaces.WALLS,
+	["stains", ["stain_1", "stain_2", "stain_3", "stain_4"], "Hall/Walls", AaaDecalScatter.Surfaces.WALLS,
 		Vector3(0, 3.5, 0), Vector3(24.1, 2.0, 12.1), 10, Vector2(1.2, 2.2), 2.5, true, 41, 0.72],
-	["wall_cracks", ["crack_1", "crack_2", "crack_3"], "Walls", AaaDecalScatter.Surfaces.WALLS,
+	["wall_cracks", ["crack_1", "crack_2", "crack_3"], "Hall/Walls", AaaDecalScatter.Surfaces.WALLS,
 		Vector3(0, 1.6, 0), Vector3(24.1, 2.6, 12.1), 12, Vector2(0.6, 1.4), 1.5, false, 42, 0.18],
 	["floor_cracks", ["crack_1", "crack_2", "crack_3"], "Floors", AaaDecalScatter.Surfaces.FLOORS,
 		Vector3(0, 0, 0), Vector3(24.1, 0.4, 12.1), 10, Vector2(0.8, 1.8), 1.5, false, 43, 0.32],
@@ -768,8 +728,8 @@ func _build_lighting() -> void:
 	stained.name = "StainedGlass"
 	_add(lighting, stained)
 	var windows: Array[NodePath] = []
-	for bay: Node3D in _root.get_node("Walls").get_children():
-		if String(bay.name).begins_with("arch_bay") and is_equal_approx(bay.position.z, HALF_Z + WALL_OFFSET):
+	for bay: Node3D in _root.get_node("Hall/Walls").get_children():
+		if String(bay.name).begins_with("window") and is_equal_approx(bay.position.z, HALF_Z):
 			windows.append(stained.get_path_to(bay))
 	stained.set(&"windows", windows)
 	stained.set(&"sun", stained.get_path_to(sun))
@@ -876,8 +836,8 @@ func _build_gameplay() -> void:
 
 	var views := _group("Views")
 	_view(views, "view_1_entrance", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5))
-	_view(views, "view_2_sunlight", Vector3(-10.2, 1.7, -4.6), Vector3(3, 2.6, 6))
-	_view(views, "view_3_shadows", Vector3(7.5, 1.7, 4.6), Vector3(-3, 1.6, -6))
+	_view(views, "view_2_sunlight", Vector3(-10.9, 1.75, -2.7), Vector3(4, 2.3, 1.6))
+	_view(views, "view_3_shadows", Vector3(5.8, 1.75, 4.2), Vector3(-6, 1.9, -4.2))
 	_view(views, "view_4_wet_tile", Vector3(-5.0, 0.55, 4.0), Vector3(6, 0.0, 5.2))
 	_view(views, "view_5_reflections", Vector3(-5.5, -0.75, -1.6), Vector3(6, -0.6, 2.6))
 	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
@@ -898,9 +858,9 @@ func _build_gameplay() -> void:
 	at_breaker.set_meta(&"aaa_action", &"interact")
 	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true, "breaker.lamps_lit": 2})
 	_checkpoint(route, "c04_north_deck", Vector3(-9.6, 0, -4.4))
-	_checkpoint(route, "c05_north_east", Vector3(10.2, 0, -4.4))
-	_checkpoint(route, "c06_south_east", Vector3(10.2, 0, 4.4))
-	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 4.4))
+	_checkpoint(route, "c05_north_east", Vector3(11.2, 0, -4.4))
+	_checkpoint(route, "c06_south_east", Vector3(11.2, 0, 3.75))
+	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 3.75))
 	_checkpoint(route, "c08_steps_top", Vector3(-9.2, 0, -2))
 	_checkpoint(route, "c09_basin_west", Vector3(-4.6, -DEPTH, -2))
 	_checkpoint(route, "c10_basin_middle", Vector3(1.5, -DEPTH, 0.6))
@@ -962,7 +922,8 @@ func _build_audio() -> void:
 			"res://audio/ambience/hull_resonance_wind_loop.ogg", -16.0, [0.9, 0.25, 0.35])
 	_zone(audio, "Corridor", Vector3(-14.2, 2, -1), Vector3(4.2, 4, 2), "tile",
 			"res://audio/ambience/ventilation_shaft_loop.ogg", -20.0, [0.3, 0.7, 0.12])
-	var puddle := _zone(audio, "BasinWater", Vector3(0, -DEPTH + 0.2, 0), Vector3(2 * BASIN_X, 0.6, 2 * BASIN_Z),
+	# Its top stays under the lowest stair, which is dry.
+	var puddle := _zone(audio, "BasinWater", Vector3(0, -DEPTH + 0.05, 0), Vector3(2 * BASIN_X, 0.5, 2 * BASIN_Z),
 			"water", "", 0.0, [0.0, 0.0, 0.0])
 	puddle.set(&"priority", 1)
 	puddle.set(&"for_listener", false)
