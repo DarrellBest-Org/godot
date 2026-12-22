@@ -28,6 +28,7 @@ review), 2 usage error or missing tool.
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
+| `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
@@ -80,6 +81,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
+| `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
@@ -327,6 +329,39 @@ tiles where water runs, the metal shader rusts there). Per-material dials: `wear
 and the three colours. The node finds every ShaderMaterial under its parent that declares `wear_volume` and sets
 the box and texture on it; `strength` 0 (or no texture) leaves every surface as it was. Re-run `aaa wear` after
 moving geometry, as with a lightmap.
+
+## Wetness maps
+
+`aaa wetness res://SCENE [--out res://PREFIX]` (MCP `bake_wetness`) solves where rain water stands on a scene's level
+floors, so puddles sit in real low spots. Each `AaaWetnessMap` node (`addons/aaa_water/wetness_map.gd`) is one floor
+area centred on the node, its origin on the floor plane, not rotated; a scene may hold several (a deck, a basin
+floor). `wear_dump.gd` (shared with `aaa wear`) gives the triangles, then `wetness.py`:
+
+1. **Floor**: near-level surfaces within 0.15 m of the plane, plus seeded settlement (`settlement_mm`, about peak to
+   peak; `settlement_scale_m`, the longest wavelength) and `fall` (meters of drop per meter along X and Z). Solid
+   geometry crossing 5 cm above the plane is wall; where there is no floor (a pool's edge) water runs off.
+2. **Rain**: the sky each cell sees through roof openings and windows, plus a small base.
+3. **Water**: every cell drains to its depression; each fills, then spills over its lowest saddle into the next one or
+   off an open edge. Volume is conserved. `rainfall` 1 brings as much water as all low spots hold. Floor enclosed by
+   walls on all sides gets an outlet at its median height, so it never floods.
+
+| Channel | Field |
+|---|---|
+| R | fine clearance: water level minus floor height, -8..+8 mm as 0..1 |
+| G | coarse clearance: the same, -40..+120 mm as 0..1 |
+| B | soak: rain and splash, standing water or not |
+| A | silt: where water stands deepest, and along walls and obstacles |
+
+Clearance is positive under water and at most 0 on dry floor, where it follows the nearest puddle's level and falls off
+with distance. Columns are world X, rows world Z. Output per node: `<prefix>_<node_name>.png` and its `.import`
+(lossless, mipmaps, linear; an existing one is kept), and one `<prefix>.json` with settings and statistics. Default
+prefix: the scene's path + `_wetness`. Assign the PNG to the node's `map`. MultiMesh scatter (rubble, litter) and nodes in
+`aaa_no_wear` or `aaa_no_reference` are left out, as in the wear bake.
+
+The node sets `wetness_map`, `wetness_origin` (min corner x, floor y, min corner z), `wetness_extent` (X, Z meters) and
+`wetness_strength` (0 with no map) on its `materials`; a material belongs to one map, a second claimant reports an
+error. `clearance_at(world)` reads the map on the CPU (meters; `OUTSIDE`, -1000, beyond the area) to place floating
+debris. Re-run `aaa wetness` after moving geometry or changing the node's bake settings.
 
 ## Impostors
 

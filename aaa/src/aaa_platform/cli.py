@@ -165,6 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
     wear.add_argument("scene", help="res:// scene (its AaaWearVolume gives the box and voxel)")
     wear.add_argument("--out", help="res:// prefix (default: the scene's path + _wear)")
     wear.add_argument("--voxel", type=float, help="voxel edge in meters (default: the volume node's)")
+    wetness = commands.add_parser(
+        "wetness", help="solve where rain water stands on a scene's level floors (puddles, damp, silt) for its shaders"
+    )
+    wetness.add_argument("scene", help="res:// scene (its AaaWetnessMap nodes give the floors and the rainfall)")
+    wetness.add_argument("--out", help="res:// prefix (default: the scene's path + _wetness)")
 
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
@@ -334,6 +339,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
+        "wetness": lambda: platform.wetness(args.scene, args.out),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
