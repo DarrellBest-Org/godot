@@ -28,6 +28,7 @@ import bmesh  # isort: skip  (part of bpy: it only exists once bpy is loaded)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ageing
+import bones
 import expressions
 import fit_scan
 import folds
@@ -42,6 +43,7 @@ import scan_maps
 import skin_maps
 
 GARMENT_TRIANGLES = 40000
+REST_LIDS = 0.2  # share of a blink the lids of a calm face are down
 IRIS_SIZE = 1.25  # scans of people in daylight squint: their eyes open less wide than the average the ratio comes from
 COLLAR = -7.0  # nothing above this height (cm in kit space, the chin is at about -9) is clothing
 EYE_RINGS, EYE_SEGMENTS = 48, 64
@@ -436,8 +438,10 @@ def main(argv: list[str]) -> None:
         tuck(head, garment[0])
     else:
         head = ict_face.load(options.kit, who.seed, who.spread)
+        bones.set_brow(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
+        expressions.rest_lids(options.kit, head, REST_LIDS)
         if options.neck:
             join = neck.Neck(options.neck, head)
             join.fit(head, skin_triangles(head))

@@ -45,6 +45,17 @@ def load(kit: Path, head: ict_face.Head) -> dict[str, np.ndarray]:
     return shapes
 
 
+def rest_lids(kit: Path, head: ict_face.Head, share: float) -> None:
+    """Lowers the lids to where a calm person holds them: the kit's faces stare, with the whole iris bare."""
+    neutral = ict_face._vertices(kit / "generic_neutral_mesh.obj")
+    moved = np.zeros_like(head.vertices)
+    for (side, columns), eye in zip(LID_COLUMNS.items(), ict_face.eyeballs(head), strict=True):
+        blink = ict_face._vertices(kit / f"eyeBlink_{side}.obj") - neutral
+        blink *= share * _lid_travel(head.vertices, neutral, blink, columns)[:, None]
+        moved += _clear_of_eye(head.vertices, blink, *eye)
+    head.vertices = head.vertices + moved
+
+
 def _lid_travel(
     vertices: np.ndarray, neutral: np.ndarray, blink: np.ndarray, columns: tuple[tuple[int, int], ...]
 ) -> np.ndarray:

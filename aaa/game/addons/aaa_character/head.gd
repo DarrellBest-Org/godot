@@ -17,6 +17,7 @@ extends Node3D
 const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
 ## Root thickness of each groom's strands, in metres; head.json's "widths" goes before it.
 const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
+const SPARSE := ["beard", "brows", "lashes"]
 ## Degrees of gaze at which the lids' look expressions are at full strength, and the farthest an eye turns.
 const LOOK := 35.0
 
@@ -182,6 +183,9 @@ func rebuild() -> bool:
 		hair.material_override = _shader("hair", {
 			"width": widths[groom],
 			"hide_below": 0.12 if groom == "fuzz" else 0.0,
+			# Light passes from hair to hair in a thick head of them; in thin growth it is lost to the skin.
+			"scatter": 0.3 if groom in SPARSE else 1.0,
+			"sky_scatter": 0.3 if groom in SPARSE else 0.9,
 		})
 		if groom == "fuzz":
 			hair.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

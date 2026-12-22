@@ -107,8 +107,8 @@ def growth(p: np.ndarray, skull: Skull, who: Person) -> np.ndarray:
     inside = hairline(p, skull, who)
     round_, up = skull.angles(p)
     noise = Noise(who.seed + 12)
-    soft = 0.55 + 0.55 * smooth(100.0, 60.0, round_)  # the forehead's edge thins out over a centimetre
-    ragged = inside + 0.35 * noise(p, 2.6) + 0.20 * noise(p, 6.0)
+    soft = 0.55 + 0.95 * smooth(100.0, 60.0, round_)  # the forehead's edge thins out over a centimetre
+    ragged = inside + 0.50 * noise(p, 1.3) + 0.35 * noise(p, 2.6) + 0.25 * noise(p, 6.0)
     dense = smooth(-0.15 * soft, soft, ragged) ** 1.3
     # The crown thins with the temples.
     away = np.linalg.norm(p - skull.whorl, axis=-1)
@@ -421,14 +421,14 @@ def beard_growth(p: np.ndarray, skull: Skull, regions: Regions, who: Person) -> 
     lip *= 1.0 - 0.75 * smooth(0.28, 0.08, side) * smooth(nose - 0.9, nose - 0.5, p[:, 1])  # the groove under the nose
     # A goatee narrows to the chin, and its edge is a trimmed one, not a cut.
     wide = corner + 0.35 - 0.55 * smooth(mouth - 1.0, chin, p[:, 1])
-    chins = smooth(wide + 0.45, wide - 0.45, side + 1.6 * ragged) * (p[:, 1] < mouth + 0.8) * above * front
+    chins = smooth(wide + 0.75, wide - 0.45, side + 2.4 * ragged) * (p[:, 1] < mouth + 0.8) * above * front
     grows = {"moustache": lip, "goatee": np.maximum(lip, chins)}.get(who.beard_shape, np.maximum(jaws, lip))
     # Bare beside the tuft under the lip.
     low_lip = m[57]
     bare = np.exp(-(((side - 0.95) / 0.42) ** 2) - ((p[:, 1] - low_lip[1] + 0.45) / 0.38) ** 2)
     grows = grows * (1.0 - 0.85 * bare)
     red = regions.lips(p[:, None])[:, 0]
-    grows = grows * smooth(0.12, 0.02, red) * (p[:, 2] > m[48:60, 2].min() - 14.0)
+    grows = grows * smooth(0.45, 0.10, red) * (p[:, 2] > m[48:60, 2].min() - 14.0)
     # A thin beard is thin on the cheeks first, and in patches.
     cheeks = smooth(corner + 0.8, corner + 2.6, side) * smooth(chin, mouth, p[:, 1])
     patchy = 0.5 + 0.5 * noise(p, 1.3, 9.0)

@@ -34,6 +34,7 @@ class Person:
     hair_length: float = 0.0  # cm on top of the head; 0 is the style's own
     parting: float = 0.45  # short and long hair: -1 far on the wearer's right, 0 in the middle, 1 far on the left
     receding: float = 0.0  # 0 a full hairline, 0.4 bare temples, 1 a wreath above the ears
+    brow_ridge: float = 0.4  # how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men
     grey: float = 0.1  # share of hairs that have lost their colour
     brows: float = 0.6  # how full
     beard: float = 0.0  # how dense: 0 clean shaven

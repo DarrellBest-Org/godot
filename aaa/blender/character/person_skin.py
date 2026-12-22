@@ -31,14 +31,14 @@ from skin_maps import (
 
 # Skin with little blood in it, sRGB, by melanin. The last is darker than anyone: spots on the darkest skin reach it.
 TONES = (
-    (0.0, (216, 178, 156)),
-    (0.25, (191, 147, 120)),
-    (0.5, (151, 109, 85)),
+    (0.0, (214, 173, 156)),
+    (0.25, (189, 142, 123)),
+    (0.5, (151, 107, 88)),
     (0.75, (106, 74, 59)),
     (1.0, (67, 45, 36)),
     (1.5, (30, 20, 16)),
 )
-BLOOD = np.array([-0.07, -0.44, -0.38])  # log of what one unit of extra blood does to pale skin
+BLOOD = np.array([-0.07, -0.46, -0.30])  # log of what one unit of extra blood does to pale skin
 YELLOW = np.array([0.0, -0.06, -0.40])  # and of fat and carotene under it
 SHADOW = np.array([-0.32, -0.26, -0.16])  # and of dark hair roots, seen blue through skin
 
@@ -50,7 +50,7 @@ def scatter_profile(who: Person) -> int:
 
 def eye_white(who: Person) -> list[float]:
     """Tint (sRGB) of the white of the eye: never white, yellower with age, and browner in dark-skinned people."""
-    tint = np.array([0.90, 0.885, 0.87]) - who.melanin * np.array([0.06, 0.08, 0.11])
+    tint = np.array([0.83, 0.80, 0.77]) - who.melanin * np.array([0.06, 0.08, 0.11])
     return (tint - years(who) * np.array([0.02, 0.04, 0.08])).round(3).tolist()
 
 
@@ -192,7 +192,7 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     uneven = 1.0 + 0.7 * old
     melanin = who.melanin + uneven * (0.035 * wide + 0.02 * mid + 0.01 * small + 0.02 * grain + 0.03 * dust)
     melanin += 0.05 * pale * (sun - 0.3) - 0.03 * at.neck
-    melanin += 0.05 * at.lids + (0.035 + 0.03 * old) * at.under_eyes
+    melanin += 0.15 * at.lids + (0.09 + 0.03 * old) * at.under_eyes
     # Dark skin is unevenly dark: more around the eyes and mouth and at the edges of the face, less on the cheeks.
     ring = np.maximum(at.lids, 0.9 * at.under_eyes)
     deep = 4.0 * who.melanin * (1.15 - who.melanin)
@@ -202,19 +202,21 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
 
     # Blood.
     patchy = 0.30 + 0.95 * smooth(-0.35, 0.40, patches + 0.5 * mid)
-    flush = 0.75 * at.cheeks * patchy + 0.65 * at.nose + 0.45 * at.wings + 0.85 * at.ears + 0.12 * at.neck
-    flush += 0.20 * at.mouth * patchy - 0.10 * at.forehead
-    blood = 0.10 + who.redness * (0.25 + flush) + 0.22 * at.lids + 0.35 * at.rims + 0.18 * at.under_eyes
+    flush = 0.85 * at.cheeks * patchy + 1.05 * at.nose + 0.55 * at.wings + 1.30 * at.ears + 0.12 * at.neck
+    flush += 0.25 * at.mouth * patchy - 0.10 * at.forehead
+    # Even a face that never flushes has a redder nose, ears and cheeks than forehead.
+    blood = 0.10 + 0.25 * who.redness + (0.25 + who.redness) * flush
+    blood += 0.60 * at.lids + 0.55 * at.rims + 0.45 * at.under_eyes
     # Skin is mottled from a millimetre up, where blood pools in the small vessels: photographs of cheeks have as much
     # contrast in red as in light at 1 to 3 mm.
     mottled = 0.22 * noise.octaves(p, 3.1, 2) + 0.24 * noise.octaves(p, 6.3, 2) + 0.16 * noise(p, 13.0, 7.0)
-    blood += 0.20 * other + 0.16 * mid + 0.18 * patches + (0.7 + 0.8 * who.redness) * mottled + 0.12 * grain
+    blood += 0.26 * other + 0.22 * mid + 0.24 * patches + (1.0 + 0.9 * who.redness) * mottled + 0.12 * grain
     blood += _spots_of_blood(p, at, who, noise)
 
     # The middle of the face is pink to lilac, its rim yellow.
     yellow = 0.22 * wide + 0.24 * other + 0.18 * mid - 0.16 * patches + 0.06 * small + 0.10 * grain + 0.08 * dust
     yellow += 0.12 * noise.octaves(p, 4.7, 2)
-    yellow += 0.12 + 0.12 * at.lids - 0.20 * at.under_eyes - 0.20 * at.nose - 0.14 * at.cheeks * patchy + 0.15 * old
+    yellow += 0.02 + 0.06 * at.lids - 0.20 * at.under_eyes - 0.20 * at.nose - 0.14 * at.cheeks * patchy + 0.15 * old
 
     # Relief, in millimetres.
     pores = _pores(p, at, who)
@@ -318,7 +320,7 @@ def _spots_of_blood(p: np.ndarray, at: Places, who: Person, noise: QuickNoise) -
     sore = (dice[..., 0] < 0.10 + 0.35 * who.oil) * (1.0 - smooth(0.1, 1.2, away / radius + 0.4 * noise(p, 5.0, 5.0)))
     out = sore * (0.15 + 0.45 * dice[..., 2]) * (1.0 - at.lips)
     threads = np.exp(-((noise.octaves(p, 2.7, 2) / 0.035) ** 2)) * smooth(-0.1, 0.4, noise(p, 1.1, 23.0))
-    return out + 0.75 * who.redness * min(years(who) * 1.4, 1.0) * threads * np.clip(at.wings + 0.8 * at.cheeks, 0, 1)
+    return 1.7 * out + 0.75 * who.redness * min(years(who) * 1.4, 1.0) * threads * np.clip(at.wings + 0.8 * at.cheeks, 0, 1)
 
 
 def _roots(p: np.ndarray, beard: np.ndarray, who: Person) -> np.ndarray:
@@ -328,15 +330,15 @@ def _roots(p: np.ndarray, beard: np.ndarray, who: Person) -> np.ndarray:
     dots = np.exp(-((away / 0.013) ** 2)) * (0.4 + 0.9 * dice[..., 0])
     dark = 1.0 - smooth(0.0, 0.35, float(np.dot(who.hair_colour, LUMINANCE)))
     dark = dark * (1.0 - 0.6 * who.grey)
-    return beard * dark * 0.10 * (0.55 + 1.1 * dots)
+    return beard * dark * (0.10 + 0.16 * smooth(0.0, 0.5, np.array(who.beard))) * (0.55 + 1.1 * dots)
 
 
 def _lip_colour(
     at: Places, who: Person, old: float, mid: np.ndarray, small: np.ndarray, patches: np.ndarray
 ) -> np.ndarray:
     """Linear albedo of the red of the lips. On dark skin its outside is as brown as the face and its inside pink."""
-    pale, dark = np.array([0.45, 0.193, 0.157]), np.array([0.105, 0.048, 0.040])
-    inside = np.array([0.39, 0.155, 0.122]) * (1.0 - 0.45 * who.melanin)
+    pale, dark = np.array([0.29, 0.081, 0.073]), np.array([0.105, 0.048, 0.040])
+    inside = np.array([0.33, 0.105, 0.090]) * (1.0 - 0.45 * who.melanin)
     share = smooth(0.15, 1.0, np.array(who.melanin))
     colour = np.exp(np.log(pale) * (1.0 - share) + np.log(dark) * share) * (
         1.0 + 0.10 * old * np.array([0.0, 1.0, 1.0])
