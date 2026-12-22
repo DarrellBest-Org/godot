@@ -318,7 +318,7 @@ llvmpipe); `threading/worker_pool/max_threads=16` in an untracked `game/override
 
 `rubble_field.gd` on a Node3D makes a heap from `fragment_count` fragments (up to millions) when the scene
 loads: the elliptical pile (`footprint`, `peak_height`) is filled as a volume, every fragment buried deeper
-than its own size is dropped, and the rest is drawn with MultiMesh per `cell_size` cell and size class.
+than its own size is dropped, and the rest is drawn with MultiMesh per cell and size class.
 Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Each piece is one of four kinds, mixed by
 `kind_shares` (concrete, plaster, tile, brick): a fragment kit of convex pieces cut from a box by planes (three shapes a
 kind; plaster and tile are flat with cuts spread round them, bricks keep their size and lose an end, concrete is a
@@ -349,7 +349,7 @@ was. The soil has the same setting as a parameter of its material.
 **Steel.** `metal_debris.gd` adds rebar torn out of the concrete, twisted angle sections and strips, and crumpled corrugated
 sheet to the heap named by `heap` (put the node at the same transform), or to bare floor when it is empty. Set how many with
 `rebar_bunches`, `section_count` and `sheet_count`, and keep it out of walls with `bounds`. It is one mesh and one draw
-call plus shadows, five to eight thousand triangles for the default counts, with no collision and not drawn past `draw_range`. Paint, zinc and
+call plus shadows, five to eight thousand triangles for the default counts (about a sixth of that from `far_range` on), with no collision and not drawn past `draw_range`. Paint, zinc and
 `rust` are parameters of `rubble_metal.gdshader`; it takes `wetness` like the rest.
 
 **Concrete.** Close up (a pixel under about 6 mm), a break shows crushed stone and grit in its paste and a cast face
@@ -362,7 +362,17 @@ Turn the node so its -Z points at the wall. No piece reaches into the wall.
 **Mirrors.** Small pieces are on render layer 18 (`CRUMB_LAYER`), the rest on 19. Leave 18 out of a mirror's `mirror_layers`
 to skip them there.
 
-**Draw calls.** Cells are centred on the node, so a heap smaller than `cell_size` is one cell: 36 multimeshes at most.
+**Draw calls.** Pieces are drawn in one multimesh per size class, kind, shape and cell: 36 for one cell. With `cell_size` 0
+(the default) each of those 36 batches sizes its own cells: it is halved while it has more than `CELL_TRIANGLES` (8,000) or is wider
+than `CELL_WIDEST` (24 m), never into cells under `CELL_NARROWEST` (4 m). A 12 x 8 m pile of 100,000 fragments is 74 multimeshes
+instead of 496 with cells of 4 m, a scatter of 1,700 pieces over 24 x 10 m is 24. Wide cells add their extra reach to
+`small_range` and `medium_range`, so no piece goes sooner than it did; crumbs at the far side stay a few meters longer.
+A `cell_size` above 0 gives square cells of that size, centred on the node. Cells never change where the pieces lie.
+
+**Distant planks, slabs and steel.** `large_debris.gd` and `metal_debris.gd` have a `far_range` (20 m; 0: never) like the heap's:
+from there a timber is one plank between its mean ends, all slabs share one shape, bars have three sides, sections and
+sheets lose their thickness and corrugations are zigzags, about a sixth of the triangles. The near version fades out over
+the distant one. `stats.triangles` and `stats.far_triangles` give both.
 
 **Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the
 heap named by `heap`: propped on the highest points under them, inside `bounds`. `solid` gives each a collision box (off by default: the heap is solid, and loose
