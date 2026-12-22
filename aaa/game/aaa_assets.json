@@ -39,7 +39,6 @@
     {
       "id": "concrete_debris",
       "maps": [
-        "Diffuse",
         "nor_gl",
         "arm"
       ],

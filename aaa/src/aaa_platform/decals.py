@@ -13,11 +13,13 @@ from __future__ import annotations
 import os
 import random
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from scipy.ndimage import distance_transform_edt
 
 from aaa_platform.errors import AaaError
 
@@ -262,12 +264,36 @@ def _edge_fade(height: int, width: int, margin: float = 0.08) -> np.ndarray:
     return np.clip(np.minimum.outer(ys, xs), 0.0, 1.0) ** 1.5
 
 
+def _over(rgb: np.ndarray, alpha: np.ndarray, colour: tuple[int, int, int], cover: np.ndarray) -> np.ndarray:
+    """Lays a colour over a straight-alpha layer; returns the new alpha and writes the colour into rgb."""
+    total = cover + alpha * (1.0 - cover)
+    share = np.where(total > 1e-4, cover / np.maximum(total, 1e-4), 0.0)[..., None]
+    rgb += (np.array(colour, np.float32) - rgb) * share
+    return np.asarray(total)
+
+
+def _save_decal(rgb: np.ndarray, alpha: np.ndarray, out: Path) -> None:
+    pixels = np.dstack([rgb, alpha * 255.0])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.clip(pixels + 0.5, 0, 255).astype(np.uint8), "RGBA").save(out)
+
+
+#: Damp plaster dries to a warm brown; the tide line is darker (iron and dirt carried to the edge); salt is pale.
+#: The renderer blends towards these in linear light, so each is darker than a dark concrete wall (sRGB 65-85):
+#: a lighter damp or tide colour would brighten that wall instead of staining it.
+STAIN_DAMP = ((44, 33, 17), (41, 32, 19), (46, 33, 16))
+STAIN_TIDE = (26, 17, 9)
+STAIN_SALT = (134, 125, 108)
+
+
 def stain(seed: int, out: Path, size: tuple[int, int] = (512, 768), streaks: float = 0.5) -> dict[str, Any]:
     """A water stain from a leak as an RGBA PNG for a wall Decal, leak at the top, running down.
 
-    Dried water leaves its dissolved minerals at the edge, where it evaporates fastest (the "coffee ring"), and
-    every wet-dry cycle leaves one more edge: the stain is a damp-darkened patch with darker nested tide lines,
-    plus streaks that ran down from it. Alpha fades to zero before the border. ``streaks`` 0..1 sets how many."""
+    Water seeps in along the top and runs down as a few broad tongues and thinner runs (``streaks`` 0..1 sets how
+    many). It dries at its edge first and leaves what it dissolved there (the "coffee ring"), so every wet-dry cycle
+    is a damp-darkened area with a dark tide line, sharp on the dry side and soft on the wet one; three to five
+    cycles that reached differently overlap. Here and there salts crystallised just outside a line, a little paler.
+    Transparent pixels keep the damp colour: mipmaps average colour without alpha, and a pale one would bleed in."""
     width, height = size
     if not (64 <= width <= 4096 and 64 <= height <= 4096):
         raise AaaError("bad_request", "size must be within 64..4096 on each side.")
@@ -275,55 +301,70 @@ def stain(seed: int, out: Path, size: tuple[int, int] = (512, 768), streaks: flo
         raise AaaError("bad_request", "streaks must be within 0..1.")
     rng = random.Random(seed)
     noise_rng = np.random.default_rng(seed)
+    shape = (height, width)
     ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
-    # The wet area: an upright blob, widest near the top where the water came in, ragged by noise.
-    cx, top = width * rng.uniform(0.42, 0.58), height * 0.12
-    reach = height * rng.uniform(0.5, 0.62)
-    across = width * rng.uniform(0.28, 0.38)
-    down = np.clip((ys - top) / reach, 0.0, None)
-    shape = 1.0 - np.hypot((xs - cx) / (across * (1.0 - 0.45 * np.clip(down, 0, 1))), down)
-    wet = shape + 0.45 * _fbm(noise_rng, (height, width), 3)
-    mottle = 0.5 + 0.5 * _fbm(noise_rng, (height, width), 10, 3)
-    stain_a = np.clip(wet * 2.5, 0.0, 1.0) * (0.35 + 0.35 * mottle)
-    # Tide lines: thin dark bands where the wet edge stopped; one per drying cycle, the oldest outermost. Each
-    # cycle reached a little differently, so each line wanders on its own and fades in and out along its length.
-    rings = np.zeros_like(wet)
-    bloom = np.zeros_like(wet)
-    for level in sorted(rng.uniform(0.0, 0.4) for _ in range(rng.randint(2, 4))):
-        edge = wet + 0.08 * _fbm(noise_rng, (height, width), 6)
-        strength = np.clip(0.6 + 0.8 * _fbm(noise_rng, (height, width), 4), 0.0, 1.0)
-        rings = np.maximum(rings, np.exp(-(((edge - level) / 0.015) ** 2)) * strength * rng.uniform(0.6, 0.9))
-        # Salts that crystallised as the edge dried: a pale band on the dry side of the line (efflorescence).
-        bloom = np.maximum(bloom, np.exp(-(((edge - level + 0.035) / 0.025) ** 2)) * strength * rng.uniform(0.3, 0.6))
-    # Streaks: water that ran down from the wet area's lower edge, fading and thinning as it went.
-    runs = Image.new("L", (width, height), 0)
-    draw = ImageDraw.Draw(runs)
-    for _ in range(round(streaks * rng.randint(4, 9))):
-        x = cx + across * rng.uniform(-0.6, 0.6)
-        y = top + reach * rng.uniform(0.4, 0.8)
-        length = height * rng.uniform(0.15, 0.4)
-        thick = rng.uniform(0.006, 0.02) * width
-        drift = rng.uniform(-1.0, 1.0)
-        for step in range(24):
-            t = step / 24
-            drift += rng.uniform(-0.8, 0.8)
-            nx, ny = x + drift, y + length / 24
-            draw.line((x, y, nx, ny), fill=int(200 * (1.0 - t)), width=max(1, int(thick * (1.0 - 0.7 * t))))
-            x, y = nx, ny
-    run_a = np.asarray(runs.filter(ImageFilter.GaussianBlur(width * 0.004)), np.float32) / 255 * 0.6
-    alpha = np.clip(np.maximum(stain_a, run_a) + rings * 0.7 + bloom * 0.6, 0.0, 1.0) * _edge_fade(height, width)
-    alpha *= np.clip(ys / (height * 0.2), 0.0, 1.0) ** 1.5  # soft at the top too: no straight box edge on the wall
-    # Colour: damp grey-brown, tide lines a darker rust-brown (iron and lime carried out of plaster).
-    damp = np.array(rng.choice([(52, 46, 38), (46, 43, 40), (56, 46, 34)]), np.float32)
-    tide = np.array((40, 28, 18), np.float32)
-    salt = np.array((196, 190, 176), np.float32)
-    mix = np.clip(rings * 1.5, 0.0, 1.0)[..., None]
-    pale = np.clip(bloom * 1.5 - rings, 0.0, 1.0)[..., None]
-    rgb = (damp * (1.0 - mix) + tide * mix) * (1.0 - pale) + salt * pale
-    rgb *= (0.88 + 0.24 * mottle)[..., None]
-    image = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    image.save(out)
+    ys = ys / height
+    aspect = height / width
+    # Everything below is in image widths. The noise bends the paths: water follows the wall's bumps.
+    xs = xs / width + 0.035 * _fbm(noise_rng, shape, 3, 2) + 0.007 * _fbm(noise_rng, shape, 16, 3)
+    ragged = 0.03 * _fbm(noise_rng, shape, 7, 3) + 0.008 * _fbm(noise_rng, shape, 40, 3)
+    top = 0.07
+    centre = rng.uniform(0.44, 0.56)
+    # [x, half width, length as a share of the height, how much of the width is left at the tip]
+    tongues = [
+        [centre + rng.uniform(-0.2, 0.2), rng.uniform(0.06, 0.17), rng.uniform(0.12, 0.5), rng.uniform(0.4, 0.8)]
+        for _ in range(rng.randint(3, 5))
+    ]
+    runs = [
+        [centre + rng.uniform(-0.25, 0.25), rng.uniform(0.009, 0.024), rng.uniform(0.35, 0.85), rng.uniform(0.15, 0.4)]
+        for _ in range(round(streaks * rng.randint(6, 12)))
+    ]
+
+    dry = np.ones(shape, np.float32)  # what still shows of the wall under the damp of all cycles
+    clean = np.ones(shape, np.float32)  # and under their tide lines
+    salt = np.zeros(shape, np.float32)
+    # Blotchy, and combed downwards by the running water.
+    comb = np.asarray(
+        Image.fromarray((noise_rng.random((5, 56)) * 255).astype(np.uint8)).resize(
+            (width, height), Image.Resampling.BICUBIC
+        ),
+        np.float32,
+    )
+    blotch = _fbm(noise_rng, shape, 6, 5)
+    uneven = np.clip(0.55 + 0.5 * comb / 255 + 0.75 * blotch, 0.25, 1.3)
+    cycles = rng.randint(3, 5)
+    for cycle in range(cycles):
+        reach = 1.0 - 0.6 * cycle / cycles  # the first soaking went furthest
+        inside = np.full(shape, -1.0, np.float32)  # distance in from the wet edge, about
+        room = np.zeros(shape, np.float32)  # how ragged the edge may be: less on a thin run, or it falls apart
+        for x, half, length, tip in tongues + [r for r in runs if rng.random() < 0.75]:
+            long = length * reach * rng.uniform(0.85, 1.1)
+            wide = half * (0.55 + 0.45 * reach) * rng.uniform(0.85, 1.15)
+            along = np.clip((ys - top) / long, 0.0, 1.0)
+            edge = wide * (1.0 - (1.0 - tip) * along**0.7)
+            past = np.maximum(np.maximum(top - ys, ys - (top + long)), 0.0) * aspect
+            finger = edge - np.hypot(xs - x - 0.02 * (cycle - 1) * along, past)
+            blend = np.clip(0.5 + 0.5 * (finger - inside) / 0.03, 0.0, 1.0)  # neighbours run together smoothly
+            room = room * (1.0 - blend) + np.clip(edge / 0.07, 0.1, 1.0) * blend
+            inside = inside * (1.0 - blend) + finger * blend + 0.03 * blend * (1.0 - blend)
+        inside += room * (ragged + 0.045 * _fbm(noise_rng, shape, 6, 4))
+        wet = np.clip(inside * width / 2.0 + 0.5, 0.0, 1.0)  # a two pixel edge
+        depth = np.maximum(inside, 0.0)
+        low = np.clip((ys - top) / 0.45, 0.0, 1.0)  # the front rests lowest, so the line there is strongest
+        patchy = np.clip(0.75 + 1.1 * _fbm(noise_rng, shape, 5, 3), 0.12, 1.2) * (0.45 + 0.55 * low)
+        dry *= 1.0 - wet * uneven * (0.27 + 0.22 * np.exp(-depth / 0.045)) * rng.uniform(0.8, 1.2)
+        clean *= 1.0 - np.clip(wet * patchy * np.exp(-depth / 0.0055) * rng.uniform(0.45, 0.75), 0.0, 1.0)
+        crystals = np.clip(3.0 * _fbm(noise_rng, shape, 13, 4) - 0.75, 0.0, 1.0)
+        salt = np.maximum(salt, crystals * np.exp(-(((inside + 0.007) / 0.008) ** 2)) * 0.13)
+    # Fades in under the source, ends before every border, and gets thinner as the water ran out.
+    seep = np.clip((ys - 0.02 + 0.05 * blotch) / 0.14, 0.0, 1.0)
+    fade = seep * seep * (3.0 - 2.0 * seep) * _edge_fade(height, width, 0.05) * (1.0 - 0.35 * ys)
+
+    rgb = np.zeros((*shape, 3), np.float32) + np.array(rng.choice(STAIN_DAMP), np.float32)
+    alpha = (1.0 - dry) * fade
+    alpha = _over(rgb, alpha, STAIN_SALT, salt * fade)
+    alpha = _over(rgb, alpha, STAIN_TIDE, (1.0 - clean) * fade)
+    _save_decal(rgb, alpha, out)
     return {
         "ok": True,
         "path": str(out),
@@ -333,63 +374,111 @@ def stain(seed: int, out: Path, size: tuple[int, int] = (512, 768), streaks: flo
     }
 
 
+CRACK_CORE = (13, 11, 9)
+CRACK_SOIL = (50, 39, 28)
+CRACK_DUST = (116, 108, 95)
+
+
 def crack(seed: int, out: Path, size: int = 512, branches: int = 3) -> dict[str, Any]:
-    """A plaster or concrete crack as an RGBA PNG for a Decal: a main crack wandering across, finer branches off
-    it, a dark core with a lighter chipped margin, alpha fading out before the border. Any rotation fits."""
+    """A plaster or concrete crack as an RGBA PNG for a Decal: any rotation fits, alpha is zero at the border.
+
+    The path breaks at angles at every scale (midpoint displacement); its two edges are ragged on their own, so the
+    near-black gap opens and pinches to a hairline; ``branches`` leave it at 35-80 degrees, thinner than the main
+    crack there, some fork again. Bits chipped off one side show paler dust, and dirt that washed into the
+    crack darkens a soft band along it. That band also carries it at a distance: the gap is a few millimetres, so
+    mipmaps average it away. Transparent pixels hold the dirt's colour, never a pale one that would bleed in."""
     if not 64 <= size <= 4096:
         raise AaaError("bad_request", "size must be within 64..4096.")
     if not 0 <= branches <= 12:
         raise AaaError("bad_request", "branches must be within 0..12.")
     rng = random.Random(seed)
-    scale = 2
+    noise_rng = np.random.default_rng(seed)
+    scale = 4 if size <= 1024 else 2
     big = size * scale
-    core = Image.new("L", (big, big), 0)
-    draw = ImageDraw.Draw(core)
+    gap = Image.new("L", (big, big), 0)
+    chips = Image.new("L", (big, big), 0)
+    draw, chip_draw = ImageDraw.Draw(gap), ImageDraw.Draw(chips)
 
-    def walk(x: float, y: float, heading: float, length: float, width: float) -> list[tuple[float, float]]:
-        points = [(x, y)]
-        steps = max(4, int(length / (big * 0.02)))
-        for i in range(steps):
-            heading += rng.gauss(0.0, 0.35)
-            x += np.cos(heading) * length / steps
-            y += np.sin(heading) * length / steps
-            points.append((x, y))
-            taper = 1.0 - 0.8 * i / steps
-            draw.line((*points[-2], x, y), fill=255, width=max(scale + 1, int(width * taper)))
-        return points
+    def path(start: np.ndarray, end: np.ndarray) -> np.ndarray:
+        points = [start, end]
+        while float(np.hypot(*(points[1] - points[0]))) > big * 0.004:
+            finer = [points[0]]
+            for p, q in pairwise(points):
+                across = np.array([p[1] - q[1], q[0] - p[0]])
+                finer += [p + (q - p) * rng.uniform(0.35, 0.65) + across * rng.triangular(-0.24, 0.24), q]
+            points = finer
+        return np.array(points)
+
+    def split(points: np.ndarray, widest: float, open_start: bool) -> np.ndarray:
+        """Draws one crack along points and returns its width at each."""
+        count = len(points)
+        share = np.linspace(0.0, 1.0, count)
+        taper = np.minimum(1.0, (1.0 - share) / 0.7) ** 0.8
+        if not open_start:
+            taper *= np.minimum(1.0, share / 0.25 + 0.15)
+        knots = max(4, count // 14)
+        pinch = np.interp(share * knots, np.arange(knots + 1), [rng.uniform(0.3, 1.25) for _ in range(knots + 1)])
+        widths = np.maximum(widest * taper * pinch, scale * 0.55)
+        tangent = np.gradient(points, axis=0)
+        normal = np.column_stack([-tangent[:, 1], tangent[:, 0]]) / np.maximum(np.hypot(*tangent.T), 1e-6)[:, None]
+        left, right = (
+            points + side * normal * (widths * [rng.uniform(0.25, 0.75) for _ in range(count)])[:, None]
+            for side in (1.0, -1.0)
+        )
+        for i in range(count - 1):
+            draw.polygon([tuple(p) for p in (left[i], left[i + 1], right[i + 1], right[i])], fill=255)
+        for i in range(1, count - 1):
+            if widths[i] < widest * 0.35 or rng.random() > 0.11:
+                continue
+            side = rng.choice([-1.0, 1.0])
+            radius = widths[i] * rng.uniform(0.7, 2.2)
+            spin = rng.uniform(0, 2 * np.pi)
+            corners = [
+                points[i]
+                + side * normal[i] * (widths[i] * 0.4 + radius * 0.4)
+                + radius * rng.uniform(0.45, 1.0) * np.array([np.cos(spin + k), np.sin(spin + k)])
+                for k in np.linspace(0, 2 * np.pi, rng.randint(5, 8), endpoint=False)
+            ]
+            (draw if radius < widths[i] * 1.1 else chip_draw).polygon([tuple(p) for p in corners], fill=255)
+        return widths
+
+    def grow(points: np.ndarray, widths: np.ndarray, number: int, level: int) -> None:
+        for k in range(number):
+            # Spread along the crack, so branches do not leave it in one bunch.
+            at = int(len(points) * (0.12 + 0.7 * (k + rng.uniform(0.1, 0.9)) / number))
+            ahead = points[min(at + 12, len(points) - 1)] - points[max(at - 12, 0)]
+            angle = np.arctan2(ahead[1], ahead[0]) + rng.choice([-1, 1]) * np.radians(rng.uniform(35, 80))
+            length = big * rng.uniform(0.13, 0.34) * 0.6**level
+            child = path(points[at], points[at] + length * np.array([np.cos(angle), np.sin(angle)]))
+            child_widths = split(child, max(widths[at] * rng.uniform(0.5, 0.85), scale * 0.8), True)
+            if level == 0 and rng.random() < 0.55:
+                grow(child, child_widths, 1, 1)
 
     heading = rng.uniform(0, 2 * np.pi)
-    start = (big / 2 - np.cos(heading) * big * 0.38, big / 2 - np.sin(heading) * big * 0.38)
-    main = walk(*start, heading, big * 0.76, big * 0.014)
-    for _ in range(branches):
-        x, y = main[rng.randint(len(main) // 5, len(main) - 2)]
-        walk(x, y, heading + rng.choice([-1, 1]) * rng.uniform(0.5, 1.2), big * rng.uniform(0.12, 0.3), big * 0.007)
-    core_a = np.asarray(core.filter(ImageFilter.GaussianBlur(scale * 0.6)), np.float32) / 255
-    margin = (
-        np.asarray(
-            core.filter(ImageFilter.MaxFilter(scale * 4 + 1)).filter(ImageFilter.GaussianBlur(scale * 2)), np.float32
-        )
-        / 255
-    )
-    margin = np.clip(margin - core_a, 0.0, 1.0)
-    rgb: np.ndarray = np.zeros((big, big, 3), np.float32) + np.array(
-        (200, 196, 186), np.float32
-    )  # chipped edge: paler dust
-    rgb = rgb * (1.0 - core_a[..., None]) + np.array((22, 20, 18), np.float32) * core_a[..., None]
-    alpha = np.clip(core_a * 1.4 + 0.12 * margin, 0.0, 1.0)
-    image = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
-    image = image.resize((size, size), Image.Resampling.LANCZOS)
-    pixels = np.asarray(image, np.float32)
-    pixels[..., 3] *= _edge_fade(size, size, 0.06)
-    image = Image.fromarray(pixels.astype(np.uint8), "RGBA")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    image.save(out)
+    half = big * 0.44 * np.array([np.cos(heading), np.sin(heading)])
+    middle = big / 2 + big * np.array([rng.uniform(-0.04, 0.04), rng.uniform(-0.04, 0.04)])
+    main = path(middle - half, middle + half)
+    grow(main, split(main, big * 0.0095, False), branches, 0)
+
+    shape = (size, size)
+    core, chipped = (np.asarray(m.resize(shape, Image.Resampling.BOX), np.float32) / 255 for m in (gap, chips))
+    away = distance_transform_edt(core < 0.2).astype(np.float32) / size
+    patchy = np.clip(0.6 + 1.3 * _fbm(noise_rng, shape, 7, 4), 0.1, 1.3)
+    rgb = np.zeros((*shape, 3), np.float32) + np.array(CRACK_SOIL, np.float32)
+    alpha = patchy * (0.34 * np.exp(-away / 0.006) + 0.12 * np.exp(-away / 0.026))
+    alpha[away > 0.12] = 0.0
+    grain = np.clip(0.7 + 0.8 * _fbm(noise_rng, shape, 60, 2), 0.0, 1.0)
+    worn = np.clip(4.0 * _fbm(noise_rng, shape, 12, 3) - 0.6, 0.0, 1.0) * np.exp(-((away * size / 1.6) ** 2))
+    alpha = _over(rgb, alpha, CRACK_DUST, np.maximum(chipped * 0.45, worn * 0.35) * grain)
+    alpha = _over(rgb, alpha, CRACK_CORE, core)
+    alpha = alpha * _edge_fade(size, size, 0.06)
+    _save_decal(rgb, alpha, out)
     return {
         "ok": True,
         "path": str(out),
         "seed": seed,
         "size": [size, size],
-        "coverage": round(float(pixels[..., 3].mean() / 255), 4),
+        "coverage": round(float(alpha.mean()), 4),
     }
 
 

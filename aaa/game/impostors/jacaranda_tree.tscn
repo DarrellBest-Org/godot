@@ -1,6 +1,6 @@
 [gd_scene format=3]
 
-[ext_resource type="Shader" path="res://addons/aaa_render/shaders/impostor.gdshader" id="1_shader"]
+[ext_resource type="Shader" path="res://addons/aaa_render/shaders/impostor_lit.gdshader" id="1_shader"]
 [ext_resource type="Texture2D" path="res://impostors/jacaranda_tree_albedo.png" id="2_albedo"]
 [ext_resource type="Texture2D" path="res://impostors/jacaranda_tree_normal.png" id="3_normal"]
 
@@ -12,6 +12,7 @@ shader_parameter/normal_atlas = ExtResource("3_normal")
 shader_parameter/frames = 12
 shader_parameter/center = Vector3(-0.711726, 9.58782, -0.376526)
 shader_parameter/radius = 18.3175
+shader_parameter/roughness = 0.555
 
 [sub_resource type="QuadMesh" id="QuadMesh_impostor"]
 material = SubResource("ShaderMaterial_impostor")

@@ -4,8 +4,39 @@ extends RefCounted
 ## in pool_ground_<name>.res, so the scene holds two nodes and no instances.
 
 const OUT := "res://slices/pool/pool_ground_%s.res"
-const PLANTS := "res://assets/polyhaven/%s/%s_1k.gltf"
-const MAPS := "res://assets/polyhaven/%s/textures/%s_%s_1k.jpg"
+## Written out in full so the validator and the export see that they are used: [scene, albedo, alpha, normal].
+const PLANTS := {
+	"grass_bermuda_01": [
+		"res://assets/polyhaven/grass_bermuda_01/grass_bermuda_01_1k.gltf",
+		"res://assets/polyhaven/grass_bermuda_01/textures/grass_bermuda_01_diff_1k.jpg",
+		"res://assets/polyhaven/grass_bermuda_01/grass_bermuda_01_alpha_1k.jpg",
+		"res://assets/polyhaven/grass_bermuda_01/textures/grass_bermuda_01_nor_gl_1k.jpg",
+	],
+	"weed_plant_02": [
+		"res://assets/polyhaven/weed_plant_02/weed_plant_02_1k.gltf",
+		"res://assets/polyhaven/weed_plant_02/textures/weed_plant_02_diff_1k.jpg",
+		"res://assets/polyhaven/weed_plant_02/weed_plant_02_alpha_1k.jpg",
+		"res://assets/polyhaven/weed_plant_02/textures/weed_plant_02_nor_gl_1k.jpg",
+	],
+	"dandelion_01": [
+		"res://assets/polyhaven/dandelion_01/dandelion_01_1k.gltf",
+		"res://assets/polyhaven/dandelion_01/textures/dandelion_01_diff_1k.jpg",
+		"res://assets/polyhaven/dandelion_01/dandelion_01_alpha_1k.jpg",
+		"res://assets/polyhaven/dandelion_01/textures/dandelion_01_nor_gl_1k.jpg",
+	],
+	"nettle_plant": [
+		"res://assets/polyhaven/nettle_plant/nettle_plant_1k.gltf",
+		"res://assets/polyhaven/nettle_plant/textures/nettle_plant_diff_1k.jpg",
+		"res://assets/polyhaven/nettle_plant/nettle_plant_alpha_1k.jpg",
+		"res://assets/polyhaven/nettle_plant/textures/nettle_plant_nor_gl_1k.jpg",
+	],
+	"moss_01": [
+		"res://assets/polyhaven/moss_01/moss_01_1k.gltf",
+		"res://assets/polyhaven/moss_01/textures/moss_01_diff_1k.jpg",
+		"res://assets/polyhaven/moss_01/moss_01_alpha_1k.jpg",
+		"res://assets/polyhaven/moss_01/textures/moss_01_nor_gl_1k.jpg",
+	],
+}
 const DEPTH := 1.8
 ## Where vines hang and panes are out: leaves come down here (world xyz, reach).
 const LEAF_FALL: Array[Vector4] = [
@@ -92,8 +123,8 @@ static func _cover(label: String, centre: Vector3, size: Vector3, cover_seed: in
 
 
 static func _plants(id: String, pattern: String, count: Vector2i, radius: float, size: Vector2, lean: float) -> Dictionary:
-	return AaaGroundCover.weed_set(PLANTS % [id, id], pattern, count, radius, size, MAPS % [id, id, "diff"],
-			"res://assets/polyhaven/%s/%s_alpha_1k.jpg" % [id, id], MAPS % [id, id, "nor_gl"], lean)
+	var files: Array = PLANTS[id]
+	return AaaGroundCover.weed_set(files[0], pattern, count, radius, size, files[1], files[2], files[3], lean)
 
 
 static func _local(points: Array[Vector4], centre: Vector3) -> Array[Vector4]:
