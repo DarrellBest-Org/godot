@@ -4,6 +4,7 @@
 shader_type spatial;
 
 #include "surface_common.gdshaderinc"
+#include "res://addons/aaa_render/shaders/wear.gdshaderinc"
 
 uniform sampler2D albedo_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -47,16 +48,24 @@ void fragment() {
 	float patch = smoothstep(0.5, 0.75, fbm3(world_pos * 0.35 + 2.0, 4) + 0.25 * low);
 	albedo = mix(albedo, albedo * stain_color * 2.2, stain * patch * 0.8);
 
-	// Run-off from above: narrow dark streaks on walls.
+	// Run-off from above: narrow dark streaks on walls. Inside a wear volume the baked run-off decides where
+	// they go (wear_apply below), so the noise-placed streaks fade out there.
+	Wear wear = wear_at(world_pos, wn);
 	vec2 side = box_project(world_pos, wn);
-	float run = smoothstep(0.58, 0.82, fbm2(vec2(side.x * 7.0, side.y * 0.3), 4)) * wall;
+	float run = smoothstep(0.58, 0.82, fbm2(vec2(side.x * 7.0, side.y * 0.3), 4)) * wall * (1.0 - 0.8 * wear.present);
 	albedo *= 1.0 - streaks * 0.5 * run;
 	rough = mix(rough, 0.95, streaks * run * 0.5);
 
 	float below = smoothstep(waterline + 0.02, waterline - 0.03, world_pos.y);
 	albedo = mix(albedo, albedo * vec3(0.55, 0.6, 0.45), below * 0.6);
 
-	vec2 wet = puddles(world_pos, wn, wetness);
+	wear_apply(wear, world_pos, wn, 0.9, albedo, rough);
+	// Paint and plaster wear back on outside edges: a lighter, rougher, slightly broken rim.
+	float worn = wear.edge * smoothstep(0.45, 0.7, fbm3(world_pos * 18.0, 3));
+	albedo = mix(albedo, albedo * 1.25 + 0.04, worn * 0.6);
+	rough = mix(rough, 0.95, worn);
+
+	vec2 wet = puddles(world_pos, wn, clamp(wetness + 0.7 * wear.sky, 0.0, 1.0));
 	apply_wetness(wet, 0.85, albedo, rough);
 
 	vec3 n = scan_world_normal(normal_map, frame, wn, normal_strength * (1.0 - wet.x));
