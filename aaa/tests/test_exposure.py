@@ -117,9 +117,9 @@ def test_exposure_eases_across_a_threshold_without_pops_or_oscillation(
     move up to 2.4. The slack of 0.005 stops is for the meter (its fixed-point log sums) and the clock's rounding.
     """
     slack = 0.005
-    lines = Platform(settings).build(
-        "res://addons/aaa_render/exposure_check.gd", [str(tmp_path), mode], rendered=True
-    )["lines"]
+    lines = Platform(settings).build("res://addons/aaa_render/exposure_check.gd", [str(tmp_path), mode], rendered=True)[
+        "lines"
+    ]
     report = json.loads(next(line for line in lines if line.startswith("BUILD THRESHOLD "))[len("BUILD THRESHOLD ") :])
     frames, speed, gap = report["frames"], report["speed"], report["gap"]
     start, end = report["start"], report["end"]
