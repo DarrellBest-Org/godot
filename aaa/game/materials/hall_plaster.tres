@@ -32,5 +32,5 @@ shader_parameter/loss = 0.33
 shader_parameter/loss_scale = 1.7
 shader_parameter/halo_color = Color(0.42, 0.33, 0.2, 1)
 shader_parameter/halo = 0.35
-shader_parameter/dirt = 0.5
-shader_parameter/porosity = 0.9
+shader_parameter/dirt = 0.35
+shader_parameter/porosity = 0.55
