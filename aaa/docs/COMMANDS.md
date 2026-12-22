@@ -285,7 +285,15 @@ which ships with the platform rather than the game, so it runs on any project. E
 `rubble_field.gd` on a Node3D makes a heap from `fragment_count` fragments (up to millions) when the scene
 loads: the elliptical pile (`footprint`, `peak_height`) is filled as a volume, every fragment buried deeper
 than its own size is dropped, and the rest is drawn with MultiMesh per `cell_size` cell and size class.
-Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Large pieces (`large_size` and up) cast
+Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Each piece is one of four kinds, mixed by
+`kind_shares` (concrete, plaster, tile, brick): a fragment kit of convex pieces cut from a box by planes (three shapes a
+kind; plaster and tile are flat with cuts spread round them, bricks keep their size and lose an end, concrete is a
+lump). Pieces lie at rest on their broad side, turned at random and tilted with the heap's slope. `rubble_kit.gdshader`
+shades each face by what it was (paint over plaster, glaze over biscuit, brick skin over clay, concrete paste), with
+dust on up faces and buried pieces darker; colours are `paint_colors`, `glaze_colors`, `brick_color`, `concrete_color`.
+`dust_bed` adds a decal of settled dust (`dust_color`, optional `dust_normal`/`dust_orm`) round the heap. The state
+adds `kinds` (drawn per kind); `rubble_check.gd` also checks the kit (`kit_worst_closure`, `kit_unbroken`,
+`kit_flat_min_aspect`). Large pieces (`large_size` and up) cast
 shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
 `seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.

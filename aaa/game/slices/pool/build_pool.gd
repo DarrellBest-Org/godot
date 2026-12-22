@@ -473,11 +473,24 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	field.set(&"size_max", size_max)
 	field.set(&"size_min", minf(0.02, size_max * 0.5))
 	field.set(&"thickness", thickness)
-	# Fallen plaster (cream), concrete (grey), brick from behind the plaster (red) and glazed tile (green).
-	field.set(&"palette", PackedColorArray([
-		Color(1.05, 1.0, 0.92), Color(1.0, 0.97, 0.9), Color(0.85, 0.85, 0.85), Color(0.72, 0.72, 0.74),
-		Color(0.92, 0.62, 0.52), Color(0.72, 0.9, 0.82)]))
-	field.set(&"material", load("res://materials/rubble.tres"))
+	# Fallen plaster (cream and pale green paint), the hall's green and white tile, brick from behind the plaster and
+	# concrete from the deck: each piece cut from its stock, with its finished face and its breaks.
+	field.set(&"paint_colors", PackedColorArray([Color(0.86, 0.82, 0.72), Color(0.8, 0.83, 0.74), Color(0.9, 0.88, 0.82)]))
+	field.set(&"glaze_colors", PackedColorArray([
+		Color(0.56, 0.74, 0.6), Color(0.44, 0.64, 0.56), Color(0.82, 0.83, 0.79), Color(0.74, 0.76, 0.72)]))
+	var litter := peak < 0.05
+	field.set(&"kind_shares", PackedFloat32Array([0.35, 0.35, 0.25, 0.05] if litter else [0.3, 0.3, 0.2, 0.2]))
+	# Heaps sit in a bed of their own dust and grit; thin litter is the bed.
+	field.set(&"dust_bed", not litter)
+	var debris := "res://assets/polyhaven/concrete_debris/concrete_debris_%s_2k.jpg"
+	if ResourceLoader.exists(debris % "nor_gl"):
+		field.set(&"dust_normal", load(debris % "nor_gl"))
+		field.set(&"dust_orm", load(debris % "arm"))
+		var kit := ShaderMaterial.new()
+		kit.shader = load("res://addons/aaa_rubble/rubble_kit.gdshader")
+		kit.set_shader_parameter(&"grain_normal", load(debris % "nor_gl"))
+		kit.set_shader_parameter(&"use_grain_normal", true)
+		field.set(&"material", kit)
 	_add(parent, field)
 
 

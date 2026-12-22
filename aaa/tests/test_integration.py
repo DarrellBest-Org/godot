@@ -576,7 +576,16 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["requested"] == 1_000_000 and big["drawn"] + big["hidden"] == 1_000_000
     assert big["hidden"] > big["drawn"], "most of a pile's volume is buried"
     assert big["small"] > big["medium"] > big["large"] > 0, "a power law: many small pieces, few large"
-    assert big["seconds"] < 120 and big["multimeshes"] < 400, "generous: slow CI machines vary"
+    # Four kinds x three shapes per size class and cell: about 650 multimeshes for this 12 x 8 m pile.
+    assert big["seconds"] < 120 and big["multimeshes"] < 800, "generous: slow CI machines vary"
+    kinds = big["kinds"]
+    assert sum(kinds.values()) == big["drawn"] and min(kinds.values()) > 0, "every kind of debris in the heap"
+    assert kinds["concrete"] > kinds["brick"], "the default mix: concrete, plaster and tile, a fifth brick"
+    # The fragment kit: closed convex pieces, each broken somewhere, and no flat piece narrower than half its
+    # width (deep cuts from opposite sides once made needles that read as bristles on the heap).
+    assert big["kit_meshes"] == 12 and big["kit_unbroken"] == 0
+    assert big["kit_worst_closure"] < 1e-4
+    assert big["kit_flat_min_aspect"] > 0.5
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
     # A tall pile is climbable: a surface over its footprint, a hull per loose large piece, nothing for the rest.
@@ -606,6 +615,8 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     piles = {name: rubble[name] for name in ("RubbleDeck", "RubbleBasin")}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
     assert all(0 < pile["drawn"] <= pile["requested"] for pile in rubble.values())
+    litter = [rubble[name]["kinds"] for name in rubble if name.startswith("Litter")]
+    assert all(kinds["brick"] < 0.1 * sum(kinds.values()) for kinds in litter), "thin litter is mostly plaster"
     assert rubble["RubbleDeck"]["requested"] == 6_000, "AAA_RUBBLE_SCALE=0.1 (conftest) scales a 60000 pile"
     assert all(pile["collision_triangles"] > 0 for pile in piles.values()), "the heaps are solid"
     assert all(rubble[name]["collision_triangles"] == 0 for name in rubble if name.startswith("Litter")), (

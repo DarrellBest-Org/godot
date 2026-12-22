@@ -37,6 +37,15 @@
       "resolution": "2k"
     },
     {
+      "id": "concrete_debris",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
       "id": "jacaranda_tree",
       "maps": [
         "gltf"

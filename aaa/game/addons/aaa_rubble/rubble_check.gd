@@ -45,6 +45,50 @@ func _initialize() -> void:
 			facing_down += 1 if Plane(faces[i], faces[i + 1], faces[i + 2]).normal.y < 0.0 else 0
 	stats["collision_smallest_triangle"] = smallest if body != null else 0.0
 	stats["collision_facing_down"] = facing_down
+	_check_meshes(stats)
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
 	quit(0)
+
+
+## The fragment kit's shapes: every mesh closed (its outward face areas cancel), every one broken somewhere, and
+## no flat piece (plaster, tile) a needle: its narrowest width across the face against its widest.
+func _check_meshes(stats: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1
+	var meshes := RubbleField._fragment_meshes(rng)
+	var worst_closure := 0.0
+	var unbroken := 0
+	var flat_aspect := INF
+	for index in meshes.size():
+		var arrays := meshes[index].surface_get_arrays(0)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var sum := Vector3.ZERO
+		var area := 0.0
+		var broken := false
+		for i in range(0, points.size(), 3):
+			var cross := (points[i + 2] - points[i]).cross(points[i + 1] - points[i])
+			sum += cross
+			area += cross.length()
+			broken = broken or uvs[i].x == RubbleField.BROKEN
+		worst_closure = maxf(worst_closure, sum.length() / maxf(area, 1e-9))
+		unbroken += 0 if broken else 1
+		var stock := index / RubbleField.VARIANTS
+		if stock == RubbleField.Kind.PLASTER or stock == RubbleField.Kind.TILE:
+			var narrow := INF
+			var wide := 0.0
+			for step in 36:
+				var axis := Vector3(cos(PI * step / 36.0), 0.0, sin(PI * step / 36.0))
+				var low := INF
+				var high := -INF
+				for p in points:
+					low = minf(low, p.dot(axis))
+					high = maxf(high, p.dot(axis))
+				narrow = minf(narrow, high - low)
+				wide = maxf(wide, high - low)
+			flat_aspect = minf(flat_aspect, narrow / wide)
+	stats["kit_meshes"] = meshes.size()
+	stats["kit_worst_closure"] = worst_closure
+	stats["kit_unbroken"] = unbroken
+	stats["kit_flat_min_aspect"] = flat_aspect
