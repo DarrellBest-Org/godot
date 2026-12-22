@@ -174,4 +174,54 @@ TEST_CASE("[WorkerThreadPool] Run a yielding daemon as the only hope for other t
 	CHECK_MESSAGE(all_needed_yield, "All legit tasks should have needed the daemon yielding to run.");
 }
 
+static void static_slow_task(void *p_arg) {
+	OS::get_singleton()->delay_usec(20'000);
+	((SafeNumeric<int> *)p_arg)->increment();
+}
+
+struct PoolQuit {
+	WorkerThreadPool *pool = nullptr;
+	SafeFlag done;
+};
+
+static void static_quit_pool(void *p_arg) {
+	PoolQuit *quit = (PoolQuit *)p_arg;
+	quit->pool->exit_languages_threads();
+	quit->done.set();
+}
+
+TEST_CASE("[WorkerThreadPool] Quit with low priority tasks still queued") {
+	const int task_count = 6;
+	SafeNumeric<int> tasks_run;
+
+	// Four threads, only one of which may run low priority tasks: the others find nothing to do but the queue not empty.
+	WorkerThreadPool *pool = memnew(WorkerThreadPool(false));
+	pool->init(4, 0.25);
+	for (int i = 0; i < task_count; i++) {
+		pool->add_native_task(static_slow_task, &tasks_run, false);
+	}
+
+	PoolQuit quit;
+	quit.pool = pool;
+	Thread quitter;
+	quitter.start(static_quit_pool, &quit);
+
+	const uint64_t deadline = OS::get_singleton()->get_ticks_msec() + 10'000;
+	while (!quit.done.is_set() && OS::get_singleton()->get_ticks_msec() < deadline) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK_MESSAGE(quit.done.is_set(), "The pool should quit once its queued tasks are done.");
+	CHECK_MESSAGE(tasks_run.get() == task_count, "Every queued task should have run.");
+
+	// If it is stuck, new tasks wake the sleeping threads, so that a failure does not hang the test run.
+	SafeNumeric<int> wake_ups;
+	while (!quit.done.is_set()) {
+		pool->add_native_task(static_slow_task, &wake_ups, true);
+		OS::get_singleton()->delay_usec(50'000);
+	}
+	quitter.wait_to_finish();
+	pool->finish();
+	memdelete(pool);
+}
+
 } // namespace TestWorkerThreadPool

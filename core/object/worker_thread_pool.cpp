@@ -593,6 +593,14 @@ bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<Bin
 					p_thread_data->pre_exited_languages = true;
 					runlevel_data.pre_exit_languages.num_idle_threads++;
 					control_cond_var.notify_all();
+					// Threads that looked while low priority tasks were still queued went back to sleep without
+					// reporting idle, and nothing else wakes them once the queues are empty.
+					for (ThreadData &data : threads) {
+						if (!data.pre_exited_languages) {
+							data.signaled = true;
+							data.cond_var.notify_one();
+						}
+					}
 				}
 			}
 		} break;
