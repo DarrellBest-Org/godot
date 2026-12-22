@@ -253,3 +253,76 @@ def test_the_swap_to_the_impostor_pops_where_godot_swaps_and_stays_under_the_bud
     for fade in ("self", "dependencies"):  # crossfades: their worst pair falls inside their window
         first, last = runs[fade]["swap_window"]
         assert first - 1 <= runs[fade]["worst_pair"][0] <= last, runs[fade]
+
+
+# A card whose big texture is one green texel in four on black, with the mipmaps an import makes: seen from as far as
+# the baker's camera, a leaf card on a black background.
+SPECKLED_CARD = """[gd_scene format=3]
+
+[sub_resource type="QuadMesh" id="quad"]
+
+[sub_resource type="GDScript" id="script"]
+script/source = "extends MeshInstance3D
+func _ready() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var image := Image.create_empty(1024, 1024, false, Image.FORMAT_RGBA8)
+	image.fill(Color.BLACK)
+	for y in 1024:
+		for x in 1024:
+			if rng.randf() < 0.25:
+				image.set_pixel(x, y, Color(0.4, 0.8, 0.2))
+	image.generate_mipmaps()
+	var texture := ImageTexture.create_from_image(image)
+	if %s:
+		var shader := Shader.new()
+		shader.code = \\"shader_type spatial; uniform sampler2D albedo_texture : source_color;\\"
+		shader.code += \\"void fragment() { ALBEDO = texture(albedo_texture, UV).rgb; }\\"
+		var made := ShaderMaterial.new()
+		made.shader = shader
+		made.set_shader_parameter(&\\"albedo_texture\\", texture)
+		(mesh as QuadMesh).material = made
+	else:
+		var plain := StandardMaterial3D.new()
+		plain.albedo_texture = texture
+		(mesh as QuadMesh).material = plain
+"
+
+[node name="Card" type="MeshInstance3D"]
+mesh = SubResource("quad")
+script = SubResource("script")
+"""
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.parametrize("shader", ["false", "true"])
+def test_leaves_on_black_bake_as_bright_as_they_are(settings: Settings, shader: str) -> None:
+    """The jacaranda's leaf cards are opaque, black between the leaflets. The baker read its texture's mipmaps, and
+    averaged its supersamples, as sRGB bytes: both make a mix of green and black darker than its light is."""
+    from PIL import Image
+
+    folder = settings.inside_project(FOLDER)
+    folder.mkdir(parents=True)
+    try:
+        (folder / "card.tscn").write_text(SPECKLED_CARD % shader, encoding="utf-8")
+        Platform(settings).impostor(f"{FOLDER}/card.tscn", f"{FOLDER}/card_impostor", frames=4, frame_size=64)
+        assert not (folder / "card_impostor_albedo.raw").exists()
+        atlas = np.asarray(Image.open(folder / "card_impostor_albedo.png").convert("RGBA")).astype(float) / 255
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    front = atlas[:64, 192:]  # column 3, row 0 of 4 x 4: from +Z
+    green = front[..., 1][front[..., 3] > 0.99]
+    light = float((((green + 0.055) / 1.055) ** 2.4).mean())
+    true = 0.25 * ((0.8 + 0.055) / 1.055) ** 2.4
+    stops = float(np.log2(light / true))
+    print("stops:", round(stops, 2))
+    assert abs(stops) < 0.15, stops
+
+
+def test_a_half_covered_texel_keeps_its_colour() -> None:
+    linear = np.zeros((1, 2, 4), np.float16)
+    linear[0, 0] = (0.25, 0.125, 0.0, 0.5)  # linear 0.5, 0.25, 0 over half the texel
+    colour, alpha = impostors._albedo(linear)
+    assert tuple(colour[0, 0]) == (188, 137, 0) and alpha[0, 0] == 128
+    assert not colour[0, 1].any() and alpha[0, 1] == 0

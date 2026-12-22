@@ -406,10 +406,21 @@ octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' met
 `impostor_bake.gd` renders the model from `--frames` x `--frames` directions over the upper hemisphere
 (hemi-octahedral layout), orthographic, into three passes: albedo with alpha (the renderer's unshaded draw),
 normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
-bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
+turns the albedo to sRGB, bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
 `<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
 and `addons/aaa_render/shaders/impostor_lit.gdshader`, the model's bounds as its cull box and its mean roughness. Default prefix
 `res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
+
+Each frame is drawn at 4 x its size and averaged down in linear light, with the model's textures read without
+mipmaps. Godot's importer averages a mipmap's sRGB bytes, and mixes in what lies between the leaves: on the jacaranda's
+leaf cards (a JPEG with no alpha, black between the leaflets) mip 8 is 1.95 stops darker than the leaves, mip 9 2.70.
+Averaging the frames' own sRGB bytes darkens the same way. Reading no mipmaps alone won back 0.36 stops of that tree's
+atlas, averaging in linear light alone 0.09, both together 1.16. A bake of a 4-million-triangle tree takes up to an hour on llvmpipe.
+The committed jacaranda is an older bake (one sample a texel, no mipmaps then). A rebake of 2026-12-22 against it, stops from
+the mesh (its textures read without mipmaps, light over coverage, sun behind or beside, 20 radii off): 400 px both within
+0.05; 128 px -0.10..+0.04 against -0.35..-0.25; 128 px past the shadow distance +0.14..+0.23 against -0.06..0.00; ambient
+light alone, 400 px, +0.26 against +0.17..+0.20. Coverage is the same (7 % over the mesh at 400 px, 13-14 % at 128). Better
+in some, worse in others, and smoother close up, so the old one stayed.
 
 The shader blends the four frames around the view direction. It reads each frame where that frame's view ray
 meets the stored depth, in three steps, so parallax between frames lines up. It scales alpha with the mip level
@@ -422,9 +433,7 @@ distance too (`self_shadow`, 0 to turn off; `self_shadow_bias` in radii). Within
 that and the shadow map counts. Impostors baked before 2026-12-22 use `impostor.gdshader` and look as they did; the atlases are the same, so
 point the material at `impostor_lit.gdshader` to change one over (and set `roughness`). An orthographic camera, such as a directional
 light's shadow cascade, is followed along its axis, not toward its position. Swap a model for it beyond a distance with
-`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: the baker reads the
-model's textures with their mipmaps, so a leaf texture on a black background bakes dark (the jacaranda's committed
-atlas predates its mipmapped imports; a rebake today comes out about 2.3 stops darker); glints of leaves with the sun behind them are too dim (below); the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
+`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: glints of leaves with the sun behind them are too dim (below); the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
 MeshInstance3D parts only (no MultiMesh, no skinning). It reads the alpha cut-out of standard materials: a
 A ShaderMaterial (wind foliage) is read through its shader parameters, by their usual names (albedo: `albedo_texture`, `texture_albedo`, `albedo_tex`, `albedo`, `base_color_texture`, `main_texture`; normal: `normal_texture`, `texture_normal`, `normal_tex`, `normal_map`, `normalmap`; colour: `albedo_color`, `albedo`, `base_color`, `color`, `tint`; cut-off: `alpha_scissor_threshold`, `alpha_scissor`, `alpha_cutoff`, `cutoff`, `alpha_threshold`, else 0.5 when there is an albedo texture); what the material sets wins, then the shader's own default. The cut-off only applies when the shader's code (its includes too) writes `ALPHA` or `ALPHA_SCISSOR_THRESHOLD` or discards: alpha in an opaque shader's texture is data. A parameter that is not there is skipped, and a shader with no albedo texture bakes as one colour (the bake warns, and `shader_surfaces` in its report counts them). Non-uniform scale on a copy bends
 its normals. Triplanar materials bake normals and depth from plain UVs (the baker warns). A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
