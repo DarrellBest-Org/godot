@@ -103,6 +103,54 @@ TEST_CASE("[RayTracingSurfaceCache] The packer refuses what does not fit, and st
 	CHECK(packer.allocate(1, 1, rect));
 }
 
+TEST_CASE("[RayTracingSurfaceCache] Released rects make room for rects of any size") {
+	const int size = 256;
+	RayTracingSurfaceCache::Packer packer;
+	packer.reset(size);
+	LocalVector<Rect> rects;
+	Rect rect;
+	const auto fill = [&](Size2i p_first, Size2i p_second) {
+		rects.clear();
+		for (int i = 0; packer.allocate(i % 2 ? p_second.x : p_first.x, i % 2 ? p_second.y : p_first.y, rect); i++) {
+			rects.push_back(rect);
+		}
+		return rects.size();
+	};
+
+	const uint32_t small = fill(Size2i(14, 14), Size2i(30, 9));
+	// A hole takes a rect of the same size again.
+	const Rect hole = rects[small / 2];
+	packer.release(hole);
+	CHECK(packer.allocate(hole.w, hole.h, rect));
+	CHECK(rect.x == hole.x);
+	CHECK(rect.y == hole.y);
+	CHECK_FALSE(packer.allocate(hole.w, hole.h, rect));
+
+	// Released in an order that leaves holes on every shelf first.
+	for (uint32_t start = 0; start < 3; start++) {
+		for (uint32_t i = start; i < rects.size(); i += 3) {
+			packer.release(rects[i]);
+		}
+	}
+	CHECK_MESSAGE(packer.get_used_height() == 0, "Everything released is an empty atlas.");
+	CHECK(packer.allocate(size - 2, size - 2, rect));
+	packer.release(rect);
+	CHECK(fill(Size2i(14, 14), Size2i(30, 9)) == small);
+
+	// Emptying the middle of a full atlas leaves room for something taller than any shelf was.
+	for (const Rect &r : rects) {
+		if (r.y > 60 && r.y < 180) {
+			packer.release(r);
+		}
+	}
+	CHECK(packer.allocate(size - 2, 80, rect));
+	for (const Rect &r : rects) {
+		if (r.y <= 60 || r.y >= 180) {
+			CHECK_FALSE(Rect2i(r.x, r.y, r.w, r.h).intersects(Rect2i(rect.x, rect.y, rect.w, rect.h)));
+		}
+	}
+}
+
 TEST_CASE("[RayTracingSurfaceCache] Card sizes follow the box's extent along each card's axes") {
 	Size2i sizes[RayTracingSurfaceCache::CARD_COUNT];
 

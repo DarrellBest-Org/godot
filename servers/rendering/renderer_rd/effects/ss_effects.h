@@ -151,9 +151,10 @@ public:
 
 	// Runs after the SSR trace of each view, before the roughness filter, to fill pixels SSR left uncovered
 	// (ray traced reflections). p_depth is the raw depth and p_ssr the RGBA16F trace output, both at p_size.
+	// p_mip_level (R8, level / 14) picks the roughness blur of each pixel.
 	class SSRTraceHook {
 	public:
-		virtual void ssr_trace_view(uint32_t p_view, const Size2i &p_size, RID p_depth, RID p_normal_roughness, RID p_ssr, const Projection &p_projection, const Vector3 &p_eye_offset) = 0;
+		virtual void ssr_trace_view(uint32_t p_view, const Size2i &p_size, RID p_depth, RID p_normal_roughness, RID p_ssr, RID p_mip_level, uint32_t p_mipmaps, const Projection &p_projection, const Vector3 &p_eye_offset) = 0;
 		virtual ~SSRTraceHook() {}
 	};
 

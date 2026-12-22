@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  ray_tracing_surface_cache.h                                            */
+/*  ray_tracing_surface_cache.h                                           */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -62,6 +62,7 @@ public:
 	static constexpr int MIN_CARD = 4;
 	static constexpr float TEXELS_PER_UNIT = 32.0f; // Target density for small meshes (about 3 cm).
 	static constexpr int CAPTURES_PER_FRAME = 16;
+	static constexpr uint64_t KEEP_FRAMES = 60; // Cards unseen for this long give up their room when the atlas is full.
 
 	static constexpr int MASK_SIZE = 256;
 	static constexpr uint32_t MIN_MASKS = 8; // Layers the mask array starts with; it doubles up to MAX_MASKS.
@@ -90,20 +91,28 @@ public:
 		int h = 0;
 	};
 
-	// Shelf packer for card rects (1 texel of padding around each).
+	// Shelf packer for card rects (1 texel of padding around each). Shelves are sorted by y and leave no gaps.
 	class Packer {
+		struct Span {
+			int x = 0;
+			int w = 0;
+		};
 		struct Shelf {
 			int y = 0;
 			int height = 0;
-			int x = 0;
+			LocalVector<Span> free_spans; // Sorted by x, never adjacent.
 		};
 		LocalVector<Shelf> shelves;
 		int size = 0;
 		int next_y = 0;
 
+		bool _is_empty(const Shelf &p_shelf) const { return p_shelf.free_spans.size() == 1 && p_shelf.free_spans[0].w == size; }
+		bool _place(Shelf &p_shelf, int p_w, int p_h, Rect &r_rect);
+
 	public:
 		void reset(int p_size);
 		bool allocate(int p_w, int p_h, Rect &r_rect);
+		void release(const Rect &p_rect);
 		int get_used_height() const { return next_y; }
 	};
 
@@ -147,7 +156,9 @@ private:
 		AABB aabb;
 		Rect rects[CARD_COUNT];
 		bool allocated = false;
-		bool captured = false;
+		bool in_use = false; // False for the slot of an evicted set.
+		uint64_t last_used = 0; // Frame.
+		uint64_t last_attempt = 0; // Frame it last asked for room.
 	};
 
 	Capturer *capturer = nullptr;
@@ -156,6 +167,8 @@ private:
 	HashMap<Key, uint32_t, KeyHasher> lookup;
 	LocalVector<CardSet> card_sets;
 	LocalVector<CardSetGPU> card_sets_gpu;
+	LocalVector<uint32_t> free_card_sets;
+	uint64_t last_eviction = 0;
 	LocalVector<uint32_t> pending;
 	uint32_t atlas_full_count = 0;
 	bool gpu_dirty = false;
@@ -184,6 +197,9 @@ private:
 	RID scratch_textures[6];
 	RID scratch_framebuffer;
 
+	bool _allocate_rects(uint32_t p_set);
+	void _place_card_set(uint32_t p_set, uint64_t p_frame);
+	void _evict(uint64_t p_frame);
 	void _capture(uint32_t p_set);
 	void _create_mask_quad();
 	void _grow_mask_array(uint32_t p_capacity);
@@ -195,7 +211,7 @@ public:
 	bool is_initialized() const { return initialized; }
 
 	// Card set of a mesh drawn with these materials; queues its capture the first time. INVALID if the mesh
-	// has no usable bounds.
+	// has no usable bounds. Asking keeps the cards alive: see KEEP_FRAMES.
 	uint32_t get_card_set(RID p_mesh, const AABB &p_aabb, RID p_material_override, const Vector<RID> &p_surface_materials);
 	// Layer of a material's alpha mask; queues its capture the first time. INVALID until it is captured, or if every
 	// layer is taken.

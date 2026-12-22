@@ -147,7 +147,7 @@ protected:
 		Transform3D cam_transform;
 		bool orthogonal = false;
 		uint32_t cull_mask = 0xFF;
-		virtual void ssr_trace_view(uint32_t p_view, const Size2i &p_size, RID p_depth, RID p_normal_roughness, RID p_ssr, const Projection &p_projection, const Vector3 &p_eye_offset) override;
+		virtual void ssr_trace_view(uint32_t p_view, const Size2i &p_size, RID p_depth, RID p_normal_roughness, RID p_ssr, RID p_mip_level, uint32_t p_mipmaps, const Projection &p_projection, const Vector3 &p_eye_offset) override;
 	} ray_traced_reflections_hook;
 
 	virtual void _update_shader_quality_settings() {}

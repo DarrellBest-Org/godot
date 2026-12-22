@@ -21,6 +21,8 @@ layout(set = 1, binding = 0) uniform sampler2D source_depth; // The SSR buffer's
 layout(set = 1, binding = 1) uniform sampler2D source_normal_roughness;
 layout(rgba16f, set = 1, binding = 2) uniform restrict image2D ssr_image;
 
+layout(r8, set = 1, binding = 4) uniform restrict writeonly image2D mip_level_image;
+
 layout(set = 1, binding = 3, std140) uniform Params {
 	mat4 inv_projection; // Depth-corrected, as the SSR pass uses it.
 	mat4 cam_to_world;
@@ -31,15 +33,28 @@ layout(set = 1, binding = 3, std140) uniform Params {
 	uint orthogonal;
 
 	float max_distance;
-	float pad0;
-	float pad1;
-	float pad2;
+	float mipmaps;
+	vec2 projection_scale; // Clip units per view unit at distance 1.
 }
 params;
 
 vec3 compute_view_pos(vec2 p_uv, float p_depth) {
 	vec4 pos = params.inv_projection * vec4(p_uv * 2.0 - 1.0, p_depth, 1.0);
 	return pos.xyz / pos.w;
+}
+
+// The roughness blur of a hit as an SSR mip level. Same cone fit as the SSR pass, but from the real ray length: SSR
+// only knows how far its ray ran on screen, which says nothing about a hit it never found.
+float reflection_mip_level(float p_roughness, float p_view_distance, float p_ray_length) {
+	if (p_roughness <= 0.001) {
+		return 0.0;
+	}
+	// Length of the reflected ray on screen, seen from the camera through the mirror (fraction of the screen).
+	float seen_from = params.orthogonal != 0u ? 1.0 : p_view_distance + p_ray_length;
+	float len = p_ray_length / max(seen_from, 0.0001) * max(params.projection_scale.x, params.projection_scale.y) * 0.5;
+	float opposite = 2.0 * tan(min(p_roughness, 0.999) * 3.14159265359 * 0.5) * len;
+	float radius = opposite * (sqrt(opposite * opposite + 4.0 * len * len) - opposite) / max(4.0 * len, 0.000001);
+	return clamp(log2(radius * float(max(params.size.x, params.size.y)) / 16.0 + 1.0), 0.0, params.mipmaps - 1.0);
 }
 
 void main() {
@@ -98,5 +113,8 @@ void main() {
 	// The SSR buffer holds colours tone mapped by luminance (resolved by the scene shader), premultiplied by coverage.
 	const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 	color /= 1.0 + dot(color, rec709_luminance_weights);
+	if (ssr.a < 0.5) {
+		imageStore(mip_level_image, pixel, vec4(reflection_mip_level(roughness, length(view_pos), hit.t) / 14.0));
+	}
 	imageStore(ssr_image, pixel, vec4(ssr.rgb + color * (1.0 - ssr.a), 1.0));
 }

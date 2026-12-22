@@ -1233,7 +1233,27 @@ void RendererSceneRenderRD::_ray_tracing_set_frame_lighting(const RenderDataRD *
 
 	const RID env = p_render_data->environment;
 	if (env.is_valid()) {
-		lighting.ambient_color = environment_get_ambient_light(env).srgb_to_linear() * environment_get_ambient_light_energy(env);
+		// The same choice of sources as RenderSceneDataRD::update_ubo.
+		const RSE::EnvironmentBG bg = environment_get_background(env);
+		const RSE::EnvironmentAmbientSource source = environment_get_ambient_source(env);
+		const float bg_energy = environment_get_bg_energy_multiplier(env);
+		if (source == RSE::ENV_AMBIENT_SOURCE_BG && (bg == RSE::ENV_BG_CLEAR_COLOR || bg == RSE::ENV_BG_COLOR)) {
+			const Color color = bg == RSE::ENV_BG_COLOR ? environment_get_bg_color(env) : RSG::texture_storage->get_default_clear_color();
+			lighting.ambient_color = color.srgb_to_linear() * bg_energy;
+		} else if (source != RSE::ENV_AMBIENT_SOURCE_DISABLED) {
+			const RID sky_rid = environment_get_sky(env);
+			const bool sky_ambient = source == RSE::ENV_AMBIENT_SOURCE_SKY || (source == RSE::ENV_AMBIENT_SOURCE_BG && bg == RSE::ENV_BG_SKY);
+			if (sky_ambient || source == RSE::ENV_AMBIENT_SOURCE_COLOR) {
+				lighting.ambient_color = environment_get_ambient_light(env).srgb_to_linear() * environment_get_ambient_light_energy(env);
+			}
+			if (sky_ambient && sky_rid.is_valid()) {
+				lighting.sky_radiance = sky.sky_get_radiance_texture_rd(sky_rid);
+				lighting.sky_orientation = environment_get_sky_orientation(env);
+				lighting.sky_mix = environment_get_ambient_sky_contribution(env);
+				lighting.sky_energy = bg_energy;
+				lighting.sky_border_size = sky.sky_get_uv_border_size(sky_rid);
+			}
+		}
 	}
 	ray_tracing_scene.set_frame_lighting(lighting);
 }
@@ -1249,7 +1269,7 @@ RendererRD::SSEffects::SSRTraceHook *RendererSceneRenderRD::_ray_traced_reflecti
 	return &ray_traced_reflections_hook;
 }
 
-void RendererSceneRenderRD::RayTracedReflectionsHook::ssr_trace_view(uint32_t p_view, const Size2i &p_size, RID p_depth, RID p_normal_roughness, RID p_ssr, const Projection &p_projection, const Vector3 &p_eye_offset) {
+void RendererSceneRenderRD::RayTracedReflectionsHook::ssr_trace_view(uint32_t p_view, const Size2i &p_size, RID p_depth, RID p_normal_roughness, RID p_ssr, RID p_mip_level, uint32_t p_mipmaps, const Projection &p_projection, const Vector3 &p_eye_offset) {
 	RendererRD::RayTracingScene::ReflectionParams params;
 	params.projection = p_projection;
 	params.cam_transform = cam_transform;
@@ -1260,6 +1280,8 @@ void RendererSceneRenderRD::RayTracedReflectionsHook::ssr_trace_view(uint32_t p_
 	params.depth = p_depth;
 	params.normal_roughness = p_normal_roughness;
 	params.ssr = p_ssr;
+	params.mip_level = p_mip_level;
+	params.mipmaps = p_mipmaps;
 	scene->trace_reflections(params);
 }
 
@@ -1960,7 +1982,7 @@ void RendererSceneRenderRD::init() {
 
 	// Before any mesh exists: it registers for every surface's geometry.
 	ray_tracing_card_capturer.renderer = this;
-	ray_tracing_scene.init(&ray_tracing_card_capturer);
+	ray_tracing_scene.init(&ray_tracing_card_capturer, get_roughness_layers(), is_using_radiance_octmap_array());
 
 	{ //decals
 		RendererRD::TextureStorage::get_singleton()->set_max_decals(max_cluster_elements);

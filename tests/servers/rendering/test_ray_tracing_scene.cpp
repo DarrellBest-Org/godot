@@ -67,4 +67,35 @@ TEST_CASE("[RayTracingScene] Visual layers fold into the instance mask") {
 	CHECK_MESSAGE((RayTracingScene::layers_to_mask(UINT32_MAX) & RayTracingScene::MASK_SHADOW_CASTER) == 0, "Layers never set the shadow caster bit.");
 }
 
+TEST_CASE("[RayTracingScene] Lightmap captures keep their brightness and direction") {
+	const auto direction_byte = [](const RayTracingScene::InstanceRecord &p_record, int p_axis) {
+		return int(int8_t((p_record.lightmap >> (8 + p_axis * 8)) & 0xFF));
+	};
+	Color sh[9];
+	sh[0] = Color(1, 1, 1);
+	RayTracingScene::InstanceRecord record;
+	RayTracingScene::pack_lightmap_capture(sh, record);
+	CHECK((record.lightmap & 0xFF) == RayTracingScene::LIGHTMAP_CAPTURE);
+	CHECK(Math::half_to_float(record.lightmap_uv_scale[0] & 0xFFFF) == doctest::Approx(0.886f).epsilon(0.01));
+	CHECK_MESSAGE((record.lightmap >> 8) == 0, "Uniform light has no direction.");
+
+	// The second band is stored as y, z, x.
+	sh[1] = Color(0.5, 0.5, 0.5);
+	RayTracingScene::pack_lightmap_capture(sh, record);
+	CHECK(direction_byte(record, 0) == 0);
+	CHECK(direction_byte(record, 1) > 0);
+	CHECK(direction_byte(record, 2) == 0);
+	sh[1] = Color();
+	sh[3] = Color(-0.5, -0.5, -0.5);
+	RayTracingScene::pack_lightmap_capture(sh, record);
+	CHECK(direction_byte(record, 0) < 0);
+	CHECK(direction_byte(record, 1) == 0);
+
+	for (Color &coefficient : sh) {
+		coefficient = Color();
+	}
+	RayTracingScene::pack_lightmap_capture(sh, record);
+	CHECK_MESSAGE((record.lightmap >> 8) == 0, "Darkness packs without dividing by zero.");
+}
+
 } // namespace TestRayTracingScene

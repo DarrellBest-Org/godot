@@ -5,6 +5,8 @@
 // Trace with rt_trace (closest hit) or rt_visible (shadow rays) instead of a rayQuery of your own: materials with
 // holes are non-opaque, and a loop that does not confirm their candidates never hits them.
 
+#include "../oct_inc.glsl"
+
 layout(set = RT_SCENE_SET, binding = 0) uniform accelerationStructureEXT rt_tlas;
 
 // Positions, tightly packed float3 (the BLAS build input).
@@ -33,6 +35,7 @@ rt_attributes;
 
 #define RT_INVALID 0xFFFFFFFFu
 #define RT_NO_LIGHTMAP 0xFFu
+#define RT_LIGHTMAP_CAPTURE 0xFEu
 
 struct RTInstance {
 	uint vertex_offset;
@@ -84,13 +87,21 @@ struct RTLightmap {
 layout(set = RT_SCENE_SET, binding = 11, std140) uniform RTFrame {
 	vec4 sun_direction; // xyz: towards the sun, w: 1.0 if there is a sun.
 	vec4 sun_color; // rgb * energy, w: 1.0 if the sun is baked into lightmaps (static bake mode).
-	vec4 ambient_color; // Environment ambient (rgb * energy), used by hits without a lightmap.
+	vec4 ambient_color; // Environment ambient (rgb * energy), used by hits without baked light. w: share from the sky.
+	vec4 to_sky[3]; // Rows of the world to sky basis; w: sky energy, radiance border size, unused.
 	RTLightmap lightmaps[RT_MAX_LIGHTMAPS];
 }
 rt_frame;
 
 // Materials with holes, drawn over UV 0 to 1: albedo and alpha (RayTracingSurfaceCache). Linear filtering, repeats.
 layout(set = RT_SCENE_SET, binding = 12) uniform sampler2DArray rt_alpha_masks;
+
+// The sky's radiance octmap; its roughest level is the ambient light.
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+layout(set = RT_SCENE_SET, binding = 13) uniform sampler2DArray rt_sky_radiance;
+#else
+layout(set = RT_SCENE_SET, binding = 13) uniform sampler2D rt_sky_radiance;
+#endif
 
 // The closest hit of rt_trace.
 struct RTHit {
@@ -150,8 +161,8 @@ bool rt_candidate_covered(uint p_instance, uint p_primitive, vec2 p_barycentrics
 }
 
 // Samples one card of a card set at an object space point. False when the card saw something else there
-// (its depth disagrees) or nothing at all.
-bool rt_card_sample(RTCardSet p_set, uint p_card, vec3 p_object_position, out vec3 r_albedo, out vec3 r_emission) {
+// (its depth disagrees, unless p_any_depth) or nothing at all.
+bool rt_card_sample(RTCardSet p_set, uint p_card, vec3 p_object_position, bool p_any_depth, out vec3 r_albedo, out vec3 r_emission) {
 	uint a = p_card / 2u;
 	bool positive = (p_card & 1u) == 0u;
 	uint ua = (a + 1u) % 3u;
@@ -174,7 +185,7 @@ bool rt_card_sample(RTCardSet p_set, uint p_card, vec3 p_object_position, out ve
 	float expected = (positive ? (p_set.aabb_size[a] - rel[a]) : rel[a]) + p_set.margin;
 	// A card texel spans this much of the box; slanted surfaces move that much in depth across it.
 	float texel_size = max(p_set.aabb_size[ua] / size.x, p_set.aabb_size[va] / size.y);
-	if (abs(depth - expected) > texel_size * 2.0 + p_set.aabb_size[a] * 0.01) {
+	if (!p_any_depth && abs(depth - expected) > texel_size * 2.0 + p_set.aabb_size[a] * 0.01) {
 		return false;
 	}
 
@@ -215,15 +226,17 @@ void rt_surface_material(inout RTSurface s, RTInstance p_instance) {
 	// Axes ordered by how much the surface faces them.
 	uvec3 order = an.x >= an.y ? (an.y >= an.z ? uvec3(0u, 1u, 2u) : (an.x >= an.z ? uvec3(0u, 2u, 1u) : uvec3(2u, 0u, 1u)))
 							   : (an.x >= an.z ? uvec3(1u, 0u, 2u) : (an.y >= an.z ? uvec3(1u, 2u, 0u) : uvec3(2u, 1u, 0u)));
-	for (uint i = 0u; i < 3u; i++) {
-		uint axis = order[i];
-		if (an[axis] < 0.05 && i > 0u) {
-			break; // Seen edge-on from this side: the card holds nothing useful.
+	// Surfaces no card sees (the inside of a fold, a rail behind another) take the colour of what covers them:
+	// the material's constants are white for anything textured.
+	for (uint i = 0u; i < 6u; i++) {
+		uint axis = order[i % 3u];
+		if (an[axis] < 0.05 && i % 3u > 0u) {
+			continue; // Seen edge-on from this side: the card holds nothing useful.
 		}
 		uint card = axis * 2u + (n[axis] >= 0.0 ? 0u : 1u);
 		vec3 albedo;
 		vec3 emission;
-		if (rt_card_sample(set, card, s.object_position, albedo, emission)) {
+		if (rt_card_sample(set, card, s.object_position, i >= 3u, albedo, emission)) {
 			s.albedo = albedo;
 			s.emission = emission;
 			return;
@@ -315,13 +328,35 @@ bool rt_visible(vec3 p_origin, vec3 p_dir, float p_max_t) {
 	return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
+// The environment's ambient light for a world space normal, as the scene shader mixes it.
+vec3 rt_environment_ambient(vec3 p_normal) {
+	vec3 ambient = rt_frame.ambient_color.rgb;
+	if (rt_frame.ambient_color.w > 0.0) {
+		vec3 dir = vec3(dot(rt_frame.to_sky[0].xyz, p_normal), dot(rt_frame.to_sky[1].xyz, p_normal), dot(rt_frame.to_sky[2].xyz, p_normal));
+		float border = rt_frame.to_sky[1].w;
+		vec2 uv = vec3_to_oct_with_border(normalize(dir), vec2(border, 1.0 - border * 2.0));
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+		vec3 sky = textureLod(rt_sky_radiance, vec3(uv, RT_MAX_ROUGHNESS_LOD), 0.0).rgb;
+#else
+		vec3 sky = textureLod(rt_sky_radiance, uv, RT_MAX_ROUGHNESS_LOD).rgb;
+#endif
+		ambient = mix(ambient, sky * rt_frame.to_sky[0].w, rt_frame.ambient_color.w);
+	}
+	return ambient;
+}
+
 // Irradiance arriving at the surface from everything but real-time lights: the instance's lightmap (as the scene
 // shader reads it), else the environment's ambient colour.
 vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmapped) {
 	uint slot = p_instance.lightmap & 0xFFu;
 	r_lightmapped = slot < uint(RT_MAX_LIGHTMAPS);
+	if (slot == RT_LIGHTMAP_CAPTURE) {
+		// Light probes baked with the lightmap, folded into irradiance and a direction when the record was written.
+		vec3 direction = vec3(bitfieldExtract(int(p_instance.lightmap), 8, 8), bitfieldExtract(int(p_instance.lightmap), 16, 8), bitfieldExtract(int(p_instance.lightmap), 24, 8)) * (2.0 / 127.0);
+		return rt_unpack_half4(p_instance.lightmap_uv_scale).rgb * max(1.0 + dot(direction, s.normal), 0.0);
+	}
 	if (!r_lightmapped) {
-		return rt_frame.ambient_color.rgb;
+		return rt_environment_ambient(s.normal);
 	}
 
 	RTLightmap lm = rt_frame.lightmaps[slot];

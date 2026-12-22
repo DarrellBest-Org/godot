@@ -1662,7 +1662,7 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 			RID depth = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_HIZ, v, 0);
 			RID normal_roughness = ssr_half_size ? p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
 			RID ssr_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR, v, 0);
-			p_trace_hook->ssr_trace_view(v, p_ssr_buffers.size, depth, normal_roughness, ssr_texture, correction * p_projections[v], p_eye_offsets[v]);
+			p_trace_hook->ssr_trace_view(v, p_ssr_buffers.size, depth, normal_roughness, ssr_texture, p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_MIP_LEVEL, v, 0), p_ssr_buffers.mipmaps, correction * p_projections[v], p_eye_offsets[v]);
 		}
 	}
 

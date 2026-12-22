@@ -57,7 +57,7 @@ bool RayTracingScene::is_supported() {
 	return rd != nullptr && rd->has_feature(RD::SUPPORTS_RAY_QUERY) && rd->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS);
 }
 
-void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer) {
+void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_roughness_layers, bool p_radiance_array) {
 	if (!GLOBAL_GET("rendering/ray_tracing/enabled")) {
 		return;
 	}
@@ -69,12 +69,17 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer) {
 
 	Vector<String> modes;
 	modes.push_back("\n");
-	debug_shader.initialize(modes);
+	radiance_array = p_radiance_array;
+	String defines = "\n#define RT_MAX_ROUGHNESS_LOD " + itos(p_roughness_layers - 1) + ".0\n";
+	if (radiance_array) {
+		defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
+	}
+	debug_shader.initialize(modes, defines);
 	debug_shader_version = debug_shader.version_create();
 	debug_pipeline.create_compute_pipeline(debug_shader.version_get_shader(debug_shader_version, 0));
 	debug_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(DebugUBO));
 
-	reflections_shader.initialize(modes);
+	reflections_shader.initialize(modes, defines);
 	reflections_shader_version = reflections_shader.version_create();
 	reflections_pipeline.create_compute_pipeline(reflections_shader.version_get_shader(reflections_shader_version, 0));
 	reflections_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ReflectionUBO));
@@ -454,6 +459,26 @@ bool RayTracingScene::is_transform_traceable(const Transform3D &p_transform) {
 	return p_transform.is_finite() && p_transform.basis.determinant() != 0;
 }
 
+void RayTracingScene::pack_lightmap_capture(const Color *p_sh, InstanceRecord &r_record) {
+	// Cosine convolution of the first two SH bands, as the scene shader evaluates captures.
+	constexpr float C0 = 0.886227f;
+	constexpr float C1 = 1.023327f;
+	const Color irradiance = p_sh[0] * C0;
+	const float luminance = irradiance.get_luminance();
+	Vector3 direction;
+	if (luminance > 1e-6f) {
+		// SH order: y, z, x. At most 2, reached by light from a single direction.
+		direction = Vector3(p_sh[3].get_luminance(), p_sh[1].get_luminance(), p_sh[2].get_luminance()) * (C1 / luminance);
+		direction = direction.limit_length(2.0f) * 0.5f;
+	}
+	r_record.lightmap_uv_scale[0] = _pack_half2(MAX(irradiance.r, 0.0f), MAX(irradiance.g, 0.0f));
+	r_record.lightmap_uv_scale[1] = _pack_half2(MAX(irradiance.b, 0.0f), 0.0f);
+	r_record.lightmap = LIGHTMAP_CAPTURE;
+	for (int i = 0; i < 3; i++) {
+		r_record.lightmap |= (uint32_t(int32_t(Math::round(direction[i] * 127.0f))) & 0xFF) << (8 + i * 8);
+	}
+}
+
 void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRender::RayTracingInstance &p_instance, bool p_multimesh) {
 	const RenderGeometryInstanceBase *geometry = static_cast<const RenderGeometryInstanceBase *>(p_instance.geometry);
 	const uint8_t mask = (p_instance.visible ? layers_to_mask(geometry->layer_mask) : 0) | (p_instance.casts_shadows ? MASK_SHADOW_CASTER : 0);
@@ -493,6 +518,12 @@ void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRen
 			lightmap_uv_scale[0] = _pack_half2(uv_scale.position.x, uv_scale.position.y);
 			lightmap_uv_scale[1] = _pack_half2(uv_scale.size.x, uv_scale.size.y);
 		}
+	} else if (p_instance.lightmap_capture_sh) {
+		InstanceRecord capture;
+		pack_lightmap_capture(p_instance.lightmap_capture_sh, capture);
+		lightmap = capture.lightmap;
+		lightmap_uv_scale[0] = capture.lightmap_uv_scale[0];
+		lightmap_uv_scale[1] = capture.lightmap_uv_scale[1];
 	}
 
 	for (uint32_t i = 0; i < surface_count; i++) {
@@ -605,7 +636,7 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 
 	rd->draw_command_begin_label("Ray Tracing TLAS Build");
 	rd->buffer_update(sd->instance_buffer, 0, instance_records.size() * sizeof(InstanceRecord), instance_records.ptr());
-	const Error err = rd->tlas_build(sd->tlas, Span<RD::AccelerationStructureInstance>(tlas_instances.ptr(), count));
+	const Error err = rd->tlas_build(sd->tlas, Span<RD::AccelerationStructureInstance>(tlas_instances.ptr(), count), true);
 	rd->draw_command_end_label();
 	if (err != OK) {
 		sd->instance_count = 0;
@@ -644,6 +675,15 @@ void RayTracingScene::_update_frame_ubo(const ScenarioData &p_data) {
 	ubo.ambient_color[0] = frame_lighting.ambient_color.r;
 	ubo.ambient_color[1] = frame_lighting.ambient_color.g;
 	ubo.ambient_color[2] = frame_lighting.ambient_color.b;
+	ubo.ambient_color[3] = frame_lighting.sky_radiance.is_valid() ? frame_lighting.sky_mix : 0.0f;
+	const Basis to_sky = frame_lighting.sky_orientation.inverse();
+	for (int row = 0; row < 3; row++) {
+		ubo.to_sky[row][0] = to_sky.rows[row].x;
+		ubo.to_sky[row][1] = to_sky.rows[row].y;
+		ubo.to_sky[row][2] = to_sky.rows[row].z;
+	}
+	ubo.to_sky[0][3] = frame_lighting.sky_energy;
+	ubo.to_sky[1][3] = frame_lighting.sky_border_size;
 
 	LightStorage *light_storage = LightStorage::get_singleton();
 	for (uint32_t i = 0; i < p_data.lightmap_count; i++) {
@@ -729,6 +769,11 @@ Vector<RD::Uniform> RayTracingScene::get_scene_uniforms() const {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 11, frame_ubo));
 	const RID linear_repeat = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 12, Vector<RID>{ linear_repeat, surface_cache.get_mask_array() }));
+	RID sky = frame_lighting.sky_radiance;
+	if (sky.is_null()) {
+		sky = TextureStorage::get_singleton()->texture_rd_get_default(radiance_array ? TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 13, Vector<RID>{ material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED), sky }));
 	return uniforms;
 }
 
@@ -796,6 +841,9 @@ void RayTracingScene::trace_reflections(const ReflectionParams &p_params) {
 	ubo.cull_mask = p_params.cull_mask;
 	ubo.orthogonal = p_params.orthogonal ? 1 : 0;
 	ubo.max_distance = p_params.max_distance;
+	ubo.mipmaps = float(p_params.mipmaps);
+	ubo.projection_scale[0] = Math::abs(p_params.projection.columns[0][0]);
+	ubo.projection_scale[1] = Math::abs(p_params.projection.columns[1][1]);
 	rd->buffer_update(reflections_ubo, 0, sizeof(ReflectionUBO), &ubo);
 
 	const RID shader = reflections_shader.version_get_shader(reflections_shader_version, 0);
@@ -811,7 +859,8 @@ void RayTracingScene::trace_reflections(const ReflectionParams &p_params) {
 			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ nearest, p_params.depth }),
 			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ nearest, p_params.normal_roughness }),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, p_params.ssr),
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, reflections_ubo));
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, reflections_ubo),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_params.mip_level));
 
 	rd->draw_command_begin_label("Ray Traced Reflections");
 	RD::ComputeListID compute_list = rd->compute_list_begin();

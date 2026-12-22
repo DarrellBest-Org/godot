@@ -56,6 +56,7 @@ namespace RendererRD {
 class RayTracingScene : public MeshStorage::RayTracingGeometryListener {
 public:
 	static constexpr uint32_t NO_LIGHTMAP = 0xFF;
+	static constexpr uint32_t LIGHTMAP_CAPTURE = 0xFE;
 	static constexpr uint32_t MAX_LIGHTMAPS = 8;
 	// The TLAS is rebuilt from the CPU every frame, so dense scatters (grass) have to stop somewhere. Costs 64 bytes
 	// per instance and frame in flight, plus the TLAS itself. Must fit the 24 bits of a TLAS instance id.
@@ -78,12 +79,17 @@ public:
 		uint32_t card_set = RayTracingSurfaceCache::INVALID;
 		uint32_t lightmap = NO_LIGHTMAP; // Bits 0-7: lightmap slot, bits 16-31: slice.
 		uint32_t lightmap_uv_scale[2] = {}; // half4: offset xy, scale zw.
+		// For LIGHTMAP_CAPTURE instead: lightmap_uv_scale is half4 irradiance rgb, and bits 8-31 of lightmap are
+		// the direction it comes from (see pack_lightmap_capture).
 	};
 	static_assert(sizeof(InstanceRecord) == 48);
 
 	// TLAS instance mask: bits 0-6 are visual layers 1-7 (layers 8-20 share bit 6), bit 7 marks shadow casters.
 	// Camera and reflection rays use layers_to_mask(cull layers); shadow rays use MASK_SHADOW_CASTER.
 	static constexpr uint8_t MASK_SHADOW_CASTER = 0x80;
+	// Folds a lightmap capture (L2 SH) into irradiance plus one dominant direction, which fit the record.
+	static void pack_lightmap_capture(const Color *p_sh, InstanceRecord &r_record);
+
 	static uint8_t layers_to_mask(uint32_t p_layers) {
 		uint32_t mask = p_layers & 0x7F;
 		if (p_layers & ~0x7Fu) {
@@ -118,7 +124,13 @@ public:
 		bool sun_baked = false; // Static bake mode: lightmapped hits already hold the sun.
 		Vector3 sun_direction; // Towards the sun.
 		Color sun_color; // Linear, energy applied.
-		Color ambient_color; // Linear, energy applied; hits without a lightmap.
+		// For hits without baked light, as the scene shader mixes them.
+		Color ambient_color; // Linear, energy applied.
+		RID sky_radiance; // The sky's radiance octmap, or null.
+		Basis sky_orientation;
+		float sky_mix = 0.0f; // Share of the ambient that comes from the sky.
+		float sky_energy = 0.0f;
+		float sky_border_size = 0.0f;
 	};
 
 	struct DebugParams {
@@ -144,6 +156,8 @@ public:
 		RID depth; // Raw depth (the SSR Hi-Z level 0).
 		RID normal_roughness;
 		RID ssr; // RGBA16F storage, read and written.
+		RID mip_level; // R8 storage: roughness blur level / 14.
+		uint32_t mipmaps = 1;
 	};
 
 	struct Stats {
@@ -188,13 +202,14 @@ private:
 	struct FrameUBO {
 		float sun_direction[4];
 		float sun_color[4];
-		float ambient_color[4];
+		float ambient_color[4]; // w: sky mix.
+		float to_sky[3][4]; // Rows; w: energy, border size, unused.
 		struct Lightmap {
 			float to_lightmap[3][4];
 			float params[4];
 		} lightmaps[MAX_LIGHTMAPS];
 	};
-	static_assert(sizeof(FrameUBO) == 48 + 64 * MAX_LIGHTMAPS);
+	static_assert(sizeof(FrameUBO) == 96 + 64 * MAX_LIGHTMAPS);
 
 	struct ReflectionUBO {
 		float inv_projection[16];
@@ -204,7 +219,8 @@ private:
 		uint32_t cull_mask;
 		uint32_t orthogonal;
 		float max_distance;
-		float pad[3];
+		float mipmaps;
+		float projection_scale[2]; // Clip units per view unit at distance 1.
 	};
 
 	struct DebugUBO {
@@ -248,6 +264,7 @@ private:
 	RayTracingSurfaceCache surface_cache;
 	FrameLighting frame_lighting;
 	RID frame_ubo;
+	bool radiance_array = false;
 
 	RayTracingReflectionsShaderRD reflections_shader;
 	RID reflections_shader_version;
@@ -274,7 +291,8 @@ public:
 	bool is_enabled() const { return enabled; }
 
 	// p_capturer draws meshes for the surface cache (the scene renderer).
-	void init(RayTracingSurfaceCache::Capturer *p_capturer);
+	// p_roughness_layers and p_radiance_array describe the sky's radiance octmaps.
+	void init(RayTracingSurfaceCache::Capturer *p_capturer, int p_roughness_layers, bool p_radiance_array);
 	void free();
 
 	// MeshStorage::RayTracingGeometryListener

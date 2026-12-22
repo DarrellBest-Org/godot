@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  ray_tracing_surface_cache.cpp                                          */
+/*  ray_tracing_surface_cache.cpp                                         */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 using namespace RendererRD;
 
@@ -48,6 +49,26 @@ void RayTracingSurfaceCache::Packer::reset(int p_size) {
 	next_y = 0;
 }
 
+bool RayTracingSurfaceCache::Packer::_place(Shelf &p_shelf, int p_w, int p_h, Rect &r_rect) {
+	for (uint32_t i = 0; i < p_shelf.free_spans.size(); i++) {
+		Span &span = p_shelf.free_spans[i];
+		if (span.w < p_w + 2) {
+			continue;
+		}
+		r_rect.x = span.x + 1;
+		r_rect.y = p_shelf.y + 1;
+		r_rect.w = p_w;
+		r_rect.h = p_h;
+		span.x += p_w + 2;
+		span.w -= p_w + 2;
+		if (span.w == 0) {
+			p_shelf.free_spans.remove_at(i);
+		}
+		return true;
+	}
+	return false;
+}
+
 bool RayTracingSurfaceCache::Packer::allocate(int p_w, int p_h, Rect &r_rect) {
 	const int w = p_w + 2;
 	const int h = p_h + 2;
@@ -55,15 +76,41 @@ bool RayTracingSurfaceCache::Packer::allocate(int p_w, int p_h, Rect &r_rect) {
 		return false;
 	}
 
-	// Best shelf: tall enough, wastes the least height, has room left.
+	// Best shelf in use: tall enough, wastes the least height, has room left.
 	int best = -1;
+	int best_empty = -1;
 	for (uint32_t i = 0; i < shelves.size(); i++) {
 		const Shelf &s = shelves[i];
-		if (s.height < h || s.x + w > size || s.height > h * 2) {
+		if (s.height < h) {
 			continue;
 		}
-		if (best < 0 || s.height < shelves[best].height) {
-			best = i;
+		if (_is_empty(s)) {
+			if (best_empty < 0 || s.height < shelves[best_empty].height) {
+				best_empty = i;
+			}
+			continue;
+		}
+		if (s.height > h * 2 || (best >= 0 && s.height >= shelves[best].height)) {
+			continue;
+		}
+		for (const Span &span : s.free_spans) {
+			if (span.w >= w) {
+				best = i;
+				break;
+			}
+		}
+	}
+
+	if (best < 0 && best_empty >= 0) {
+		// An emptied shelf: take the height that is needed and leave the rest as another empty shelf.
+		best = best_empty;
+		if (shelves[best].height > h) {
+			Shelf rest;
+			rest.y = shelves[best].y + h;
+			rest.height = shelves[best].height - h;
+			rest.free_spans.push_back({ 0, size });
+			shelves[best].height = h;
+			shelves.insert(best + 1, rest);
 		}
 	}
 	if (best < 0) {
@@ -73,18 +120,55 @@ bool RayTracingSurfaceCache::Packer::allocate(int p_w, int p_h, Rect &r_rect) {
 		Shelf s;
 		s.y = next_y;
 		s.height = h;
+		s.free_spans.push_back({ 0, size });
 		shelves.push_back(s);
 		next_y += h;
 		best = shelves.size() - 1;
 	}
+	return _place(shelves[best], p_w, p_h, r_rect);
+}
 
-	Shelf &s = shelves[best];
-	r_rect.x = s.x + 1;
-	r_rect.y = s.y + 1;
-	r_rect.w = p_w;
-	r_rect.h = p_h;
-	s.x += w;
-	return true;
+void RayTracingSurfaceCache::Packer::release(const Rect &p_rect) {
+	uint32_t index = 0;
+	while (index < shelves.size() && shelves[index].y != p_rect.y - 1) {
+		index++;
+	}
+	ERR_FAIL_COND(index == shelves.size());
+
+	// Give the span back, joined with free neighbours.
+	LocalVector<Span> &spans = shelves[index].free_spans;
+	const Span span = { p_rect.x - 1, p_rect.w + 2 };
+	uint32_t at = 0;
+	while (at < spans.size() && spans[at].x < span.x) {
+		at++;
+	}
+	spans.insert(at, span);
+	if (at + 1 < spans.size() && spans[at].x + spans[at].w == spans[at + 1].x) {
+		spans[at].w += spans[at + 1].w;
+		spans.remove_at(at + 1);
+	}
+	if (at > 0 && spans[at - 1].x + spans[at - 1].w == spans[at].x) {
+		spans[at - 1].w += spans[at].w;
+		spans.remove_at(at);
+	}
+	if (!_is_empty(shelves[index])) {
+		return;
+	}
+
+	// Join empty shelves, so their height can be used for anything again.
+	if (index + 1 < shelves.size() && _is_empty(shelves[index + 1])) {
+		shelves[index].height += shelves[index + 1].height;
+		shelves.remove_at(index + 1);
+	}
+	if (index > 0 && _is_empty(shelves[index - 1])) {
+		shelves[index - 1].height += shelves[index].height;
+		shelves.remove_at(index);
+		index--;
+	}
+	if (index == shelves.size() - 1) {
+		next_y = shelves[index].y;
+		shelves.remove_at(index);
+	}
 }
 
 /* CARDS */
@@ -150,7 +234,6 @@ void RayTracingSurfaceCache::init(Capturer *p_capturer) {
 	card_buffer_capacity = 256;
 	card_buffer = rd->storage_buffer_create(card_buffer_capacity * sizeof(CardSetGPU));
 
-	_create_mask_quad();
 	_grow_mask_array(MIN_MASKS);
 
 	initialized = true;
@@ -178,8 +261,10 @@ void RayTracingSurfaceCache::free() {
 			*t = RID();
 		}
 	}
-	MeshStorage::get_singleton()->mesh_free(mask_quad);
-	mask_quad = RID();
+	if (mask_quad.is_valid()) {
+		MeshStorage::get_singleton()->mesh_free(mask_quad);
+		mask_quad = RID();
+	}
 	mask_capacity = 0;
 	lookup.clear();
 	card_sets.clear();
@@ -195,11 +280,13 @@ void RayTracingSurfaceCache::clear() {
 	lookup.clear();
 	card_sets.clear();
 	card_sets_gpu.clear();
+	free_card_sets.clear();
 	pending.clear();
 	mask_lookup.clear();
 	masks.clear();
 	pending_masks.clear();
 	atlas_full_count = 0;
+	last_eviction = 0;
 	packer.reset(ATLAS_SIZE);
 	gpu_dirty = true;
 	if (initialized) {
@@ -218,7 +305,14 @@ uint32_t RayTracingSurfaceCache::get_card_set(RID p_mesh, const AABB &p_aabb, RI
 	key.material_override = p_material_override;
 	key.surface_materials = p_surface_materials;
 	HashMap<Key, uint32_t, KeyHasher>::Iterator E = lookup.find(key);
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	if (E) {
+		CardSet &set = card_sets[E->value];
+		set.last_used = frame;
+		if (!set.allocated && frame - set.last_attempt >= KEEP_FRAMES) {
+			atlas_full_count--;
+			_place_card_set(E->value, frame);
+		}
 		return E->value;
 	}
 
@@ -241,21 +335,8 @@ uint32_t RayTracingSurfaceCache::get_card_set(RID p_mesh, const AABB &p_aabb, RI
 	set.key = key;
 	set.aabb = box;
 
-	Size2i sizes[CARD_COUNT];
-	card_sizes(box.size, sizes);
-	set.allocated = true;
-	for (int card = 0; card < CARD_COUNT; card++) {
-		if (!packer.allocate(sizes[card].x, sizes[card].y, set.rects[card])) {
-			set.allocated = false;
-			break;
-		}
-	}
-	if (!set.allocated) {
-		atlas_full_count++;
-	}
-
-	const uint32_t id = card_sets.size();
-	card_sets.push_back(set);
+	set.in_use = true;
+	set.last_used = frame;
 
 	CardSetGPU gpu;
 	for (int i = 0; i < 3; i++) {
@@ -263,25 +344,93 @@ uint32_t RayTracingSurfaceCache::get_card_set(RID p_mesh, const AABB &p_aabb, RI
 		gpu.aabb_size[i] = box.size[i];
 	}
 	gpu.margin = box.get_longest_axis_size() * 0.05f;
-	gpu.ready = 0;
+
+	uint32_t id;
+	if (free_card_sets.is_empty()) {
+		id = card_sets.size();
+		card_sets.push_back(set);
+		card_sets_gpu.push_back(gpu);
+	} else {
+		id = free_card_sets[free_card_sets.size() - 1];
+		free_card_sets.resize(free_card_sets.size() - 1);
+		card_sets[id] = set;
+		card_sets_gpu[id] = gpu;
+	}
+	lookup.insert(key, id);
+	gpu_dirty = true;
+	_place_card_set(id, frame);
+	return id;
+}
+
+// Finds room for all six cards, or for none.
+bool RayTracingSurfaceCache::_allocate_rects(uint32_t p_set) {
+	CardSet &set = card_sets[p_set];
+	Size2i sizes[CARD_COUNT];
+	card_sizes(set.aabb.size, sizes);
+	for (int card = 0; card < CARD_COUNT; card++) {
+		if (!packer.allocate(sizes[card].x, sizes[card].y, set.rects[card])) {
+			for (int placed = 0; placed < card; placed++) {
+				packer.release(set.rects[placed]);
+			}
+			return false;
+		}
+	}
+	return true;
+}
+
+void RayTracingSurfaceCache::_place_card_set(uint32_t p_set, uint64_t p_frame) {
+	CardSet &set = card_sets[p_set];
+	set.last_attempt = p_frame;
+	set.allocated = _allocate_rects(p_set);
+	if (!set.allocated && p_frame - last_eviction >= KEEP_FRAMES) {
+		_evict(p_frame);
+		set.allocated = _allocate_rects(p_set);
+	}
+	if (!set.allocated) {
+		atlas_full_count++;
+		return;
+	}
+
+	CardSetGPU &gpu = card_sets_gpu[p_set];
 	for (int card = 0; card < CARD_COUNT; card++) {
 		const Rect &r = set.rects[card];
 		gpu.rects[card][0] = uint32_t(r.x) | (uint32_t(r.y) << 16);
 		gpu.rects[card][1] = uint32_t(r.w) | (uint32_t(r.h) << 16);
 	}
-	card_sets_gpu.push_back(gpu);
 	gpu_dirty = true;
+	pending.push_back(p_set);
+}
 
-	lookup.insert(key, id);
-	if (set.allocated) {
-		pending.push_back(id);
+// Drops the card sets nothing has asked for lately: their meshes were freed, hidden or streamed out.
+void RayTracingSurfaceCache::_evict(uint64_t p_frame) {
+	last_eviction = p_frame;
+	for (uint32_t i = 0; i < card_sets.size(); i++) {
+		CardSet &set = card_sets[i];
+		if (!set.in_use || p_frame - set.last_used < KEEP_FRAMES) {
+			continue;
+		}
+		if (set.allocated) {
+			for (const Rect &rect : set.rects) {
+				packer.release(rect);
+			}
+			pending.erase(i);
+		} else {
+			atlas_full_count--;
+		}
+		lookup.erase(set.key);
+		set = CardSet();
+		card_sets_gpu[i] = CardSetGPU();
+		free_card_sets.push_back(i);
 	}
-	return id;
+	gpu_dirty = true;
 }
 
 void RayTracingSurfaceCache::_capture(uint32_t p_set) {
 	CardSet &set = card_sets[p_set];
 	CardSetGPU &gpu = card_sets_gpu[p_set];
+	if (!MeshStorage::get_singleton()->owns_mesh(set.key.mesh)) {
+		return; // Freed since it was queued.
+	}
 	RenderGeometryInstance *instance = capturer->card_instance_create(set.key.mesh, set.key.material_override, set.key.surface_materials);
 	if (!instance) {
 		return;
@@ -325,7 +474,6 @@ void RayTracingSurfaceCache::_capture(uint32_t p_set) {
 	}
 
 	capturer->card_instance_free(instance);
-	set.captured = true;
 	gpu.ready = 1;
 	gpu_dirty = true;
 }
@@ -431,6 +579,9 @@ void RayTracingSurfaceCache::update() {
 	}
 
 	if (!pending_masks.is_empty()) {
+		if (mask_quad.is_null()) {
+			_create_mask_quad(); // Not in init(): adding a mesh surface needs every storage to be up.
+		}
 		if (mask_capacity < masks.size()) {
 			_grow_mask_array(MIN(Math::next_power_of_2(masks.size()), MAX_MASKS));
 		}
@@ -472,7 +623,7 @@ void RayTracingSurfaceCache::update() {
 
 RayTracingSurfaceCache::Stats RayTracingSurfaceCache::get_stats() const {
 	Stats stats;
-	stats.card_sets = card_sets.size();
+	stats.card_sets = card_sets.size() - free_card_sets.size();
 	stats.pending = pending.size();
 	stats.alpha_masks = masks.size();
 	stats.atlas_full = atlas_full_count;
