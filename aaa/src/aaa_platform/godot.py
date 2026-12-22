@@ -609,6 +609,8 @@ def request_timeout(payload: dict[str, Any]) -> float:
         return duration + 120.0
     if op in ("reset", "capture", "capture_at", "report"):
         return 300.0
+    if op == "lighting":  # ten frames with every reflection probe drawn again: over 120 s for the pool on llvmpipe
+        return 600.0
     if op == "frames":  # a few seconds a frame on a software renderer
         frames = [payload.get("count", 30), payload.get("settle", 0)]
         return 300.0 + 5.0 * sum(float(n) if isinstance(n, int | float) else 30.0 for n in frames)
