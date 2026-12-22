@@ -37,6 +37,10 @@ need the owner's yes before they merge.
   pipe, an asset include like `/etc/passwd` no longer lands on the drive root, a warning when a window was shrunk to
   fit the screen, an import that Godot crashes at the end of or hangs in is run again, Windows twins of Linux-only
   tests.
+- **in review** (branch `claude/windows-engine-build`) `aaa/engine/build.sh` on a Windows machine: MSVC cannot
+  write an object path past 259 characters (C1083 with an empty file name), so `build.sh` refuses a checkout too
+  deep before downloading anything (`check_windows_paths.py`); it no longer needs a real `python3` or a `scons` on
+  PATH. Needs the owner's yes before merge.
 - **done** (merged as PR 8, 2026-12-21) Bake race: a fast GPU bake ended while
   the editor was still reimporting textures, could not import its own lightmap ("reimport_files() recursively") and
   still printed BAKE OK. The bake now waits for an idle filesystem, reimports and checks the imported md5.
