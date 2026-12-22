@@ -1525,6 +1525,7 @@ void ClassDB::get_property_list(const StringName &p_class, List<PropertyInfo> *p
 
 void ClassDB::get_linked_properties_info(const StringName &p_class, const StringName &p_property, List<StringName> *r_properties, bool p_no_inheritance) {
 #ifdef TOOLS_ENABLED
+	Locker::Lock lock(Locker::STATE_READ);
 	ClassInfo *check = classes.getptr(p_class);
 	while (check) {
 		if (!check->linked_properties.has(p_property)) {
@@ -1566,11 +1567,18 @@ bool ClassDB::get_property_info(const StringName &p_class, const StringName &p_p
 	return false;
 }
 
+const ClassDB::ClassInfo *ClassDB::_get_object_class_info(const Object *p_object) {
+	// Classes that are not registered at startup are added by the first instance, on any thread.
+	// Only the lookup needs the lock: the info does not move, and is complete once an instance exists.
+	// The callers must not hold the lock while they run setters and getters.
+	Locker::Lock lock(Locker::STATE_READ);
+	return classes.getptr(p_object->get_class_name());
+}
+
 bool ClassDB::set_property(Object *p_object, const StringName &p_property, const Variant &p_value, bool *r_valid) {
 	ERR_FAIL_NULL_V(p_object, false);
 
-	ClassInfo *type = classes.getptr(p_object->get_class_name());
-	ClassInfo *check = type;
+	const ClassInfo *check = _get_object_class_info(p_object);
 	while (check) {
 		const PropertySetGet *psg = check->property_setget.getptr(p_property);
 		if (psg) {
@@ -1618,8 +1626,7 @@ bool ClassDB::set_property(Object *p_object, const StringName &p_property, const
 bool ClassDB::get_property(Object *p_object, const StringName &p_property, Variant &r_value) {
 	ERR_FAIL_NULL_V(p_object, false);
 
-	ClassInfo *type = classes.getptr(p_object->get_class_name());
-	ClassInfo *check = type;
+	const ClassInfo *check = _get_object_class_info(p_object);
 	while (check) {
 		const PropertySetGet *psg = check->property_setget.getptr(p_property);
 		if (psg) {
@@ -1675,6 +1682,8 @@ bool ClassDB::get_property(Object *p_object, const StringName &p_property, Varia
 }
 
 int ClassDB::get_property_index(const StringName &p_class, const StringName &p_property, bool *r_is_valid) {
+	Locker::Lock lock(Locker::STATE_READ);
+
 	ClassInfo *type = classes.getptr(p_class);
 	ClassInfo *check = type;
 	while (check) {
@@ -1697,6 +1706,8 @@ int ClassDB::get_property_index(const StringName &p_class, const StringName &p_p
 }
 
 Variant::Type ClassDB::get_property_type(const StringName &p_class, const StringName &p_property, bool *r_is_valid) {
+	Locker::Lock lock(Locker::STATE_READ);
+
 	ClassInfo *type = classes.getptr(p_class);
 	ClassInfo *check = type;
 	while (check) {
@@ -1719,6 +1730,8 @@ Variant::Type ClassDB::get_property_type(const StringName &p_class, const String
 }
 
 StringName ClassDB::get_property_setter(const StringName &p_class, const StringName &p_property) {
+	Locker::Lock lock(Locker::STATE_READ);
+
 	ClassInfo *type = classes.getptr(p_class);
 	ClassInfo *check = type;
 	while (check) {
@@ -1734,6 +1747,8 @@ StringName ClassDB::get_property_setter(const StringName &p_class, const StringN
 }
 
 StringName ClassDB::get_property_getter(const StringName &p_class, const StringName &p_property) {
+	Locker::Lock lock(Locker::STATE_READ);
+
 	ClassInfo *type = classes.getptr(p_class);
 	ClassInfo *check = type;
 	while (check) {
@@ -1749,6 +1764,8 @@ StringName ClassDB::get_property_getter(const StringName &p_class, const StringN
 }
 
 bool ClassDB::has_property(const StringName &p_class, const StringName &p_property, bool p_no_inheritance) {
+	Locker::Lock lock(Locker::STATE_READ);
+
 	ClassInfo *type = classes.getptr(p_class);
 	ClassInfo *check = type;
 	while (check) {
@@ -1775,6 +1792,8 @@ void ClassDB::set_method_flags(const StringName &p_class, const StringName &p_me
 }
 
 bool ClassDB::has_method(const StringName &p_class, const StringName &p_method, bool p_no_inheritance) {
+	Locker::Lock lock(Locker::STATE_READ);
+
 	ClassInfo *type = classes.getptr(p_class);
 	ClassInfo *check = type;
 	while (check) {
@@ -2010,6 +2029,8 @@ void ClassDB::add_virtual_compatibility_method(const StringName &p_class, const 
 }
 
 void ClassDB::get_virtual_methods(const StringName &p_class, List<MethodInfo> *p_methods, bool p_no_inheritance) {
+	Locker::Lock lock(Locker::STATE_READ);
+
 	ERR_FAIL_COND_MSG(!classes.has(p_class), vformat("Request for nonexistent class '%s'.", p_class));
 
 #ifdef DEBUG_ENABLED
@@ -2169,42 +2190,8 @@ void ClassDB::get_extensions_for_type(const StringName &p_class, List<String> *p
 HashMap<StringName, HashMap<StringName, Variant>> ClassDB::default_values;
 HashSet<StringName> ClassDB::default_values_cached;
 
-Variant ClassDB::class_get_default_property_value(const StringName &p_class, const StringName &p_property, bool *r_valid) {
-	if (!default_values_cached.has(p_class)) {
-		if (!default_values.has(p_class)) {
-			default_values[p_class] = HashMap<StringName, Variant>();
-		}
-
-		Object *c = nullptr;
-		bool cleanup_c = false;
-
-		if (Engine::get_singleton()->has_singleton(p_class)) {
-			c = Engine::get_singleton()->get_singleton_object(p_class);
-			cleanup_c = false;
-		} else if (ClassDB::can_instantiate(p_class) && !ClassDB::is_virtual(p_class)) { // Keep this condition in sync with doc_tools.cpp get_documentation_default_value.
-			c = ClassDB::instantiate_no_placeholders(p_class);
-			cleanup_c = true;
-		}
-
-		if (c) {
-			List<PropertyInfo> plist;
-			c->get_property_list(&plist);
-			for (const PropertyInfo &E : plist) {
-				if (E.usage & (PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_EDITOR)) {
-					if (!default_values[p_class].has(E.name)) {
-						Variant v = c->get(E.name);
-						default_values[p_class][E.name] = v;
-					}
-				}
-			}
-
-			if (cleanup_c) {
-				memdelete(c);
-			}
-		}
-
-		default_values_cached.insert(p_class);
-	}
+Variant ClassDB::_class_get_cached_default_property_value(const StringName &p_class, const StringName &p_property, bool *r_valid) {
+	Locker::Lock lock(Locker::STATE_READ);
 
 	if (!default_values.has(p_class)) {
 		if (r_valid != nullptr) {
@@ -2241,6 +2228,61 @@ Variant ClassDB::class_get_default_property_value(const StringName &p_class, con
 #endif // DEBUG_ENABLED
 
 	return var;
+}
+
+Variant ClassDB::class_get_default_property_value(const StringName &p_class, const StringName &p_property, bool *r_valid) {
+	{
+		Locker::Lock lock(Locker::STATE_READ);
+		if (default_values_cached.has(p_class)) {
+			return _class_get_cached_default_property_value(p_class, p_property, r_valid);
+		}
+	}
+	// Do NOT hold the ClassDB lock while instantiating the class or calling get_property_list()/get():
+	// that is arbitrary code which can block on other threads (e.g. RenderingServer calls that sync
+	// with the main thread's command queue), while those threads may be waiting on this lock.
+	HashMap<StringName, Variant> new_values;
+
+	Object *c = nullptr;
+	bool cleanup_c = false;
+
+	if (Engine::get_singleton()->has_singleton(p_class)) {
+		c = Engine::get_singleton()->get_singleton_object(p_class);
+		cleanup_c = false;
+	} else if (ClassDB::can_instantiate(p_class) && !ClassDB::is_virtual(p_class)) { // Keep this condition in sync with doc_tools.cpp get_documentation_default_value.
+		c = ClassDB::instantiate_no_placeholders(p_class);
+		cleanup_c = true;
+	}
+
+	if (c) {
+		List<PropertyInfo> plist;
+		c->get_property_list(&plist);
+		for (const PropertyInfo &E : plist) {
+			if (E.usage & (PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_EDITOR)) {
+				if (!new_values.has(E.name)) {
+					Variant v = c->get(E.name);
+					new_values[E.name] = v;
+				}
+			}
+		}
+
+		if (cleanup_c) {
+			memdelete(c);
+		}
+	}
+
+	Locker::Lock lock(Locker::STATE_WRITE);
+	// Another thread may have computed this concurrently; the first one wins.
+	if (!default_values_cached.has(p_class)) {
+		HashMap<StringName, Variant> &dst = default_values[p_class];
+		for (const KeyValue<StringName, Variant> &kv : new_values) {
+			if (!dst.has(kv.key)) {
+				dst[kv.key] = kv.value;
+			}
+		}
+		default_values_cached.insert(p_class);
+	}
+	// Safe to call while holding the write lock since it only read locks and doesn't call arbitrary code.
+	return _class_get_cached_default_property_value(p_class, p_property, r_valid);
 }
 
 void ClassDB::register_extension_class(ObjectGDExtension *p_extension) {

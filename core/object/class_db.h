@@ -213,6 +213,9 @@ public:
 	static HashMap<StringName, HashMap<StringName, Variant>> default_values;
 	static HashSet<StringName> default_values_cached;
 
+	// Read-lock-only variant of class_get_default_property_value.
+	static Variant _class_get_cached_default_property_value(const StringName &p_class, const StringName &p_property, bool *r_valid = nullptr);
+
 	// Native structs, used by binder
 	struct NativeStruct {
 		String ccode; // C code to create the native struct, fields separated by ; Arrays accepted (even containing other structs), also function pointers. All types must be Godot types.
@@ -231,6 +234,7 @@ private:
 	// Non-locking variants of get_parent_class and is_parent_class.
 	static StringName _get_parent_class(const StringName &p_class);
 	static bool _is_parent_class(const StringName &p_class, const StringName &p_inherits);
+	static const ClassInfo *_get_object_class_info(const Object *p_object);
 	static void _bind_compatibility(ClassInfo *type, MethodBind *p_method);
 	static MethodBind *_bind_vararg_method(MethodBind *p_bind, const StringName &p_name, const Vector<Variant> &p_default_args, bool p_compatibility);
 	static void _bind_method_custom(const StringName &p_class, MethodBind *p_method, bool p_compatibility);

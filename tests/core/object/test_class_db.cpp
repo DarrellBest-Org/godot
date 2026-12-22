@@ -35,6 +35,8 @@ TEST_FORCE_LINK(test_class_db)
 #include "core/config/engine.h"
 #include "core/core_constants.h"
 #include "core/object/class_db.h"
+#include "core/os/semaphore.h"
+#include "core/os/thread.h"
 
 namespace TestClassDB {
 
@@ -885,6 +887,51 @@ TEST_SUITE("[ClassDB]") {
 				validate_class(context, E.value);
 			}
 		}
+	}
+
+	// Importing resources saves them on many threads at once, and saving looks up the default values.
+	TEST_CASE("[ClassDB] Default property values can be looked up on several threads") {
+		struct Lookup {
+			LocalVector<StringName> classes;
+			Semaphore start;
+			SafeNumeric<uint32_t> missing;
+
+			static void run(void *p_lookup) {
+				Lookup *lookup = static_cast<Lookup *>(p_lookup);
+				lookup->start.wait();
+				for (const StringName &class_name : lookup->classes) {
+					bool valid = false;
+					ClassDB::class_get_default_property_value(class_name, "resource_name", &valid);
+					if (!valid) {
+						lookup->missing.increment();
+					}
+				}
+			}
+		};
+
+		Lookup lookup;
+		for (const char *base : { "AnimationNode", "InputEvent", "StyleBox", "VisualShaderNode" }) {
+			LocalVector<StringName> inheriters;
+			ClassDB::get_inheriters_from_class(base, inheriters);
+			for (const StringName &class_name : inheriters) {
+				if (ClassDB::can_instantiate(class_name) && !ClassDB::is_virtual(class_name)) {
+					lookup.classes.push_back(class_name);
+				}
+			}
+		}
+		REQUIRE_FALSE(lookup.classes.is_empty());
+
+		constexpr int THREAD_COUNT = 8;
+		Thread threads[THREAD_COUNT];
+		for (Thread &thread : threads) {
+			thread.start(&Lookup::run, &lookup);
+		}
+		lookup.start.post(THREAD_COUNT);
+		for (Thread &thread : threads) {
+			thread.wait_to_finish();
+		}
+
+		CHECK(lookup.missing.get() == 0);
 	}
 }
 
