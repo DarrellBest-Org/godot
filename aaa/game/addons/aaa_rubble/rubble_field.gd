@@ -47,7 +47,8 @@ extends Node3D
 ## sweeping, water and falling put it, at walls and in corners.
 @export_range(0.0, 1.0, 0.01) var open_share := 0.12
 ## Scenes with one photogrammetry model each, used for the concrete lumps instead of the cut boxes (colour from
-## `concrete_color`). Simplified to `scan_triangles` when the field generates.
+## `concrete_color`). Simplified when the field generates: large pieces to `scan_triangles`, the smaller classes to
+## the shares of it in SCAN_DETAIL (a 1 cm crumb covers a few pixels; full detail there cost most of a frame's triangles).
 @export var scan_scenes: Array[PackedScene] = []
 @export_range(20, 5000) var scan_triangles := 260
 ## A soft dark blot under each piece from this size (meters) that lies on the floor. 0: none.
@@ -82,6 +83,8 @@ const VARIANTS := 3
 const CLASSES: Array[String] = ["large", "medium", "small"]
 enum Kind { CONCRETE, PLASTER, TILE, BRICK }
 const KINDS := 4
+## Detail of the scanned lumps per class (CLASSES), as a share of `scan_triangles`.
+const SCAN_DETAIL: Array[float] = [1.0, 0.4, 0.12]
 ## Face tags in the meshes' UV.x: broken (a fracture), finished front, back, finished side.
 const BROKEN := 0.0
 const FRONT := 1.0
@@ -123,7 +126,8 @@ func generate() -> Dictionary:
 	var count := maxi(0, roundi(fragment_count * clampf(share, 0.0, 1.0)))
 	var meshes := _fragment_meshes(rng)  # KINDS * VARIANTS, kind-major
 	var fill := material if material != null else _kit_material()
-	var scan_fills := _use_scans(meshes)  # mesh index: its material
+	var coarse: Dictionary[Vector2i, Mesh] = {}  # (class, mesh index): the scanned lump in less detail
+	var scan_fills := _use_scans(meshes, coarse)  # mesh index: its material
 	_shape_noise = _heap_noise()
 	var bank := get_node_or_null(soil) if not soil.is_empty() else null
 	var contacts := PackedFloat32Array()
@@ -224,14 +228,20 @@ func generate() -> Dictionary:
 			float(stock), rng.randf(), maxf(0.0, surface - y), above,
 		]))
 	var instances := 0
+	var triangles := 0
 	var keys := buffers.keys()
 	keys.sort()
 	var fingerprint := 0
 	for key: Vector3i in keys:
 		instances += 1
 		fingerprint = hash([fingerprint, key, hash(buffers[key])])
-		add_child(_cell(key, buffers[key], meshes[key.z % (KINDS * VARIANTS)],
-				scan_fills.get(key.z % (KINDS * VARIANTS), fill)))
+		@warning_ignore("integer_division")
+		var size_class: int = key.z / (KINDS * VARIANTS)
+		var piece: int = key.z % (KINDS * VARIANTS)
+		var mesh: Mesh = coarse.get(Vector2i(size_class, piece), meshes[piece])
+		@warning_ignore("integer_division")
+		triangles += (mesh as ArrayMesh).surface_get_array_len(0) / 3 * (buffers[key].size() / 20)
+		add_child(_cell(key, buffers[key], mesh, scan_fills.get(piece, fill)))
 	if not contacts.is_empty():
 		add_child(_contact_blots(contacts))
 	if dust_bed:
@@ -249,6 +259,7 @@ func generate() -> Dictionary:
 		"medium": counts["medium"],
 		"small": counts["small"],
 		"multimeshes": instances,
+		"triangles": triangles,
 		"contacts": contacts.size() / 16,
 		"scans": scan_fills.size(),
 		"kinds": {
@@ -561,8 +572,9 @@ func _slope_at(at: Vector2) -> Vector2:
 			surface_at(at.x, at.y + STEP) - surface_at(at.x, at.y - STEP)) / (2.0 * STEP)
 
 
-## Puts the scans in place of the concrete lumps' cut boxes. Returns their materials by mesh index.
-func _use_scans(meshes: Array[Mesh]) -> Dictionary[int, Material]:
+## Puts the scans in place of the concrete lumps' cut boxes, and their coarser versions for the smaller classes in
+## `coarse`. Returns their materials by mesh index.
+func _use_scans(meshes: Array[Mesh], coarse: Dictionary[Vector2i, Mesh]) -> Dictionary[int, Material]:
 	var fills: Dictionary[int, Material] = {}
 	for i in mini(scan_scenes.size(), VARIANTS):
 		if scan_scenes[i] == null:
@@ -573,6 +585,9 @@ func _use_scans(meshes: Array[Mesh]) -> Dictionary[int, Material]:
 			var source := (found[0] as MeshInstance3D).mesh
 			var index := Kind.CONCRETE * VARIANTS + i
 			meshes[index] = _simplified_unit_mesh(source, scan_triangles)
+			for size_class in range(1, CLASSES.size()):
+				coarse[Vector2i(size_class, index)] = _simplified_unit_mesh(source,
+						maxi(20, roundi(scan_triangles * SCAN_DETAIL[size_class])))
 			fills[index] = _scan_material(source.surface_get_material(0) as BaseMaterial3D)
 		scene.free()
 	return fills

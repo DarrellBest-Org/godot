@@ -593,6 +593,11 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["litter_lowest_on_soil"] > 0.02, "on the 5 cm of soil, not under it"
     assert big["litter_in_corners"] > 0 and big["litter_pegs"] == 0
     assert 0 < big["litter_contacts"] <= big["litter_drawn"], "a contact blot under each piece on the floor"
+    # Broken timbers and slabs lie on the heap (sunk 3 cm at most, plus what a hump between the probed points adds),
+    # inside their bounds, each with a collision shape; a timber once came out inside out (negative volume).
+    assert (big["wreck_timbers"], big["wreck_slabs"], big["wreck_shapes"]) == (12, 8, 20)
+    assert big["wreck_timber_volume"] > 0 and big["wreck_flipped_faces"] == 0
+    assert big["wreck_deepest"] < 0.08 and big["wreck_outside"] <= 0
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
     # A tall pile is climbable: a surface over its footprint, a hull per loose large piece, nothing for the rest.
@@ -615,9 +620,12 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True)["run_id"]
     try:
-        rubble = platform.runs.request(run_id, {"op": "state"})["rubble"]
+        state = platform.runs.request(run_id, {"op": "state"})
     finally:
         platform.runs.stop(run_id)
+    rubble, wrecks = state["rubble"], state["large_debris"]
+    assert set(wrecks) == {"WreckDeck", "WreckBasin"}
+    assert all(wreck["timbers"] > 0 and wreck["slabs"] > 0 for wreck in wrecks.values())
     assert set(rubble) == {"RubbleDeck", "RubbleBasin", "LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
     piles = {name: rubble[name] for name in ("RubbleDeck", "RubbleBasin")}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"

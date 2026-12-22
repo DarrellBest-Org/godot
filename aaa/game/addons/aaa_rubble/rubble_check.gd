@@ -6,6 +6,7 @@ extends SceneTree
 ## Arguments: fragment count (default 100000), seed (default 1).
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
+const LargeDebris := preload("res://addons/aaa_rubble/large_debris.gd")
 
 
 func _initialize() -> void:
@@ -47,6 +48,7 @@ func _initialize() -> void:
 	stats["collision_facing_down"] = facing_down
 	_check_meshes(stats)
 	_check_litter(stats)
+	_check_large_debris(stats)
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
 	quit(0)
@@ -147,4 +149,50 @@ func _check_litter(stats: Dictionary) -> void:
 	stats["litter_in_corners"] = corner
 	stats["litter_pegs"] = pegs
 	stats["litter_contacts"] = made["contacts"]
+	floor_node.free()
+
+
+## Timbers and slabs on a heap: counts, whether every timber face looks outwards (the mesh encloses a positive volume and
+## its normals match its winding), how deep the boxes reach into the heap and how far they stray out of `bounds`.
+func _check_large_debris(stats: Dictionary) -> void:
+	var floor_node := Node3D.new()
+	var pile := RubbleField.new()
+	pile.name = "Heap"
+	pile.fragment_count = 100
+	pile.footprint = Vector2(4.0, 2.4)
+	pile.peak_height = 0.6
+	floor_node.add_child(pile)
+	pile.generate()
+	var wreck := LargeDebris.new()
+	floor_node.add_child(wreck)
+	wreck.heap = ^"../Heap"
+	wreck.bounds = Rect2(-3.0, -1.2, 6.0, 2.4)
+	wreck.timber_count = 12
+	wreck.slab_count = 8
+	var made := wreck.generate()
+	var arrays := (wreck.get_node(^"Timbers") as MeshInstance3D).mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var volume := 0.0
+	var flipped := 0
+	for i in range(0, points.size(), 3):
+		var outward := (points[i + 2] - points[i]).cross(points[i + 1] - points[i])
+		volume += points[i].dot(outward) / 6.0
+		flipped += 1 if outward.length() > 1e-9 and outward.dot(normals[i]) < 0.0 else 0
+	var deepest := 0.0
+	var outside := 0.0
+	for shape: CollisionShape3D in wreck.get_node(^"Collision").get_children():
+		var half := (shape.shape as BoxShape3D).size * 0.5
+		for i in 17:
+			for side: float in [-1.0, 0.0, 1.0]:
+				var p := shape.transform * Vector3((i / 8.0 - 1.0) * half.x, -half.y, side * half.z)
+				deepest = maxf(deepest, pile.surface_at(p.x, p.z) - p.y)
+				outside = maxf(outside, maxf(absf(p.x) - 3.0, absf(p.z) - 1.2))
+	stats["wreck_timbers"] = made["timbers"]
+	stats["wreck_slabs"] = made["slabs"]
+	stats["wreck_shapes"] = made["shapes"]
+	stats["wreck_timber_volume"] = volume
+	stats["wreck_flipped_faces"] = flipped
+	stats["wreck_deepest"] = deepest
+	stats["wreck_outside"] = outside
 	floor_node.free()
