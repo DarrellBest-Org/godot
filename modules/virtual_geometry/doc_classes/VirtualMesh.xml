@@ -6,6 +6,7 @@
 	<description>
 		A mesh stored as a hierarchy of triangle clusters, drawn by [VirtualMeshInstance3D]. [method create_from_mesh] splits the mesh into clusters of up to 128 triangles, then repeatedly groups about 8 neighbouring clusters, simplifies each group to half its triangles with the group's outer border locked, and splits the result into new clusters, until a few coarse root clusters remain. Each cluster stores the error made to produce it and the error of the group that replaces it, with bounding spheres that only grow towards the roots, so any cut that draws each cluster whose own error is small enough on screen and whose parent's is not covers the mesh exactly once with no cracks.
 		Simplification never moves vertices: every level indexes the source vertex buffer, so normals, UVs, bone weights and other attributes stay exact.
+		Simplification takes many small, loose parts like the leaves of a tree apart, or away altogether, so a crown gets thin at a distance. The [code]preserve_area[/code] parameter of [method create_from_mesh] and [method create_from_arrays] prevents that: the parts that are left grow, so that together they stay as large as before. Only parts with an open border that are a small share of the mesh grow; closed and large surfaces are not changed. The grown parts need vertices of their own, which are added after the source vertices in [member arrays]: about half as many again for a detailed tree. Files with [member pages] barely grow, as every page has its own vertices anyway. It has no effect on skinned meshes. For imported scenes, turn on [b]Meshes &gt; Virtual Geometry Preserve Area[/b] in the import options.
 		Skinned meshes are clustered in their bind pose. Changes to the bone weights count as error too, and each cluster knows the bones that move it, so [VirtualMeshInstance3D] can pick a cut that fits the current pose of a [Skeleton3D] and has no cracks in any pose. Skinned meshes can't be saved to [member pages] yet, and [VirtualMultiMeshInstance3D] draws them in their bind pose. Blend shapes are not supported.
 		A 1.26 million triangle scan builds in under 3 seconds on 4 cores.
 	</description>
@@ -16,17 +17,21 @@
 			<return type="int" enum="Error" />
 			<param index="0" name="arrays" type="Array" />
 			<param index="1" name="seam_positions" type="PackedVector3Array" default="PackedVector3Array()" />
+			<param index="2" name="preserve_area" type="bool" default="false" />
 			<description>
 				Builds the cluster hierarchy from a triangle surface's arrays, in [enum Mesh.ArrayType] order. The index array is optional. Bones and weights are optional, with 4 or 8 of them per vertex. Custom vertex data is left out, with a warning. Returns an error if the arrays are not a triangle list.
 				Vertices at one of [param seam_positions] are kept at every level of detail. Pass the vertices of the surfaces this one touches, so no gap opens between them. The positions have to match exactly.
+				If [param preserve_area] is [code]true[/code], small loose parts like leaves grow as others disappear. Use it for foliage.
 			</description>
 		</method>
 		<method name="create_from_mesh">
 			<return type="int" enum="Error" />
 			<param index="0" name="mesh" type="Mesh" />
 			<param index="1" name="surface" type="int" default="0" />
+			<param index="2" name="preserve_area" type="bool" default="false" />
 			<description>
 				Builds the cluster hierarchy from [param surface] of [param mesh] and copies its material. Returns an error if the mesh has blend shapes. For a mesh with several surfaces, make one [VirtualMesh] of each: the vertices they share are kept at every level of detail, so no gap opens between them. Surfaces with compressed vertices may not match exactly, see [constant Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES].
+				If [param preserve_area] is [code]true[/code], small loose parts like leaves grow as others disappear. Use it for foliage.
 			</description>
 		</method>
 		<method name="get_cluster_count" qualifiers="const">

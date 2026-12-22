@@ -50,7 +50,9 @@
 // clusters always agree on the shared, locked border.
 //
 // Simplification never moves vertices, so every level indexes into the
-// source vertex buffer and attributes stay exact.
+// source vertex buffer and attributes stay exact. Only Settings::preserve_area
+// adds vertices: copies of source vertices at other places. It moves parts that
+// lie inside one group as a whole, so the borders of groups stay the same.
 //
 // Skinned meshes are clustered in their bind pose. The bone weights count in the
 // simplifier's error as the distance they can move the surface: the weight times
@@ -111,6 +113,15 @@ public:
 		// Weights of the normal and UV attributes in the simplifier's error.
 		float normal_weight = 0.5f;
 		float uv_weight = 1.0f;
+		// Grows small, loose, open parts, like leaves, to make up for those that
+		// simplification takes away. Not for skinned meshes.
+		bool preserve_area = false;
+	};
+
+	// A copy of a source vertex at another place.
+	struct MovedVertex {
+		uint32_t source = 0;
+		Vector3 position;
 	};
 
 	struct Result {
@@ -118,6 +129,7 @@ public:
 		LocalVector<Cluster> clusters;
 		LocalVector<uint32_t> skin_lists;
 		LocalVector<BonePair> bone_pairs;
+		LocalVector<MovedVertex> moved_vertices; // Indices from the source's vertex count on.
 		uint32_t level_count = 0;
 		uint32_t source_triangles = 0;
 		uint32_t root_triangles = 0; // Triangles in the coarsest possible cut.

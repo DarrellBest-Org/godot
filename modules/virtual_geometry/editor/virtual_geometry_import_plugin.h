@@ -55,6 +55,7 @@ class VirtualGeometryImportPlugin : public EditorScenePostImportPlugin {
 	HashMap<Key, Ref<VirtualMesh>> built; // Shared by nodes with the same mesh.
 
 	HashSet<ObjectID> animated; // Nodes with an animated mesh or material.
+	bool preserve_area = false;
 
 	bool _is_enabled(const HashMap<StringName, Variant> &p_options) const;
 	void _clear();

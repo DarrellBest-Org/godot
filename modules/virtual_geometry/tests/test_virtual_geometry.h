@@ -877,6 +877,133 @@ TEST_CASE("[VirtualGeometry] UV and normal seams stay closed at every cut") {
 	CHECK(vm->get_cut_triangle_count(Vector3(5, 2000, 5), ppu, 1.0f) == vm->get_root_triangle_count());
 }
 
+// Square leaves of p_cells squares a side, scattered in a crown of 10 units. Closed
+// ones have a second side. The color tells which vertices are on a leaf's outline.
+inline Array make_leaves_arrays(int p_leaves, int p_cells, bool p_closed) {
+	PackedVector3Array vertices;
+	PackedColorArray colors;
+	PackedInt32Array indices;
+	RandomPCG rng(11);
+	const int n = p_cells + 1;
+	for (int leaf = 0; leaf < p_leaves; leaf++) {
+		const Vector3 center(rng.random(-5.0, 5.0), rng.random(-5.0, 5.0), rng.random(-5.0, 5.0));
+		const Basis basis = Basis::from_euler(Vector3(rng.random(-3.0, 3.0), rng.random(-3.0, 3.0), 0.0f));
+		for (int side = 0; side < (p_closed ? 2 : 1); side++) {
+			const int from = vertices.size();
+			for (int i = 0; i < n * n; i++) {
+				const int x = i % n;
+				const int z = i / n;
+				const bool outline = x == 0 || z == 0 || x == p_cells || z == p_cells;
+				const float height = outline ? 0.0f : (side == 0 ? 0.02f : -0.02f);
+				vertices.push_back(center + basis.xform(Vector3(float(x) / p_cells - 0.5f, height, float(z) / p_cells - 0.5f) * 0.4f));
+				colors.push_back(outline ? Color(1, 0, 0) : Color(0, 1, 0));
+			}
+			for (int z = 0; z < p_cells; z++) {
+				for (int x = 0; x < p_cells; x++) {
+					const int a = from + z * n + x;
+					for (int offset : { 0, side == 0 ? n : 1, side == 0 ? 1 : n, 1, side == 0 ? n : n + 1, side == 0 ? n + 1 : n }) {
+						indices.push_back(a + offset);
+					}
+				}
+			}
+		}
+	}
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = vertices;
+	arrays[Mesh::ARRAY_COLOR] = colors;
+	arrays[Mesh::ARRAY_INDEX] = indices;
+	return arrays;
+}
+
+inline double measure_area(const PackedVector3Array &p_vertices, const PackedInt32Array &p_indices) {
+	double area = 0.0;
+	for (int i = 0; i < p_indices.size(); i += 3) {
+		area += Face3(p_vertices[p_indices[i]], p_vertices[p_indices[i + 1]], p_vertices[p_indices[i + 2]]).get_area();
+	}
+	return area;
+}
+
+TEST_CASE("[VirtualGeometry] Leaves keep their area when others disappear") {
+	const Array arrays = make_leaves_arrays(1500, 5, false);
+	const double source_area = measure_area(arrays[Mesh::ARRAY_VERTEX], arrays[Mesh::ARRAY_INDEX]);
+	Ref<VirtualMesh> plain;
+	plain.instantiate();
+	REQUIRE(plain->create_from_arrays(arrays) == OK);
+	Ref<VirtualMesh> grown;
+	grown.instantiate();
+	REQUIRE(grown->create_from_arrays(arrays, PackedVector3Array(), true) == OK);
+
+	const PackedVector3Array source_vertices = arrays[Mesh::ARRAY_VERTEX];
+	const Array grown_arrays = grown->get_arrays();
+	const PackedVector3Array vertices = grown_arrays[Mesh::ARRAY_VERTEX];
+	const PackedColorArray colors = grown_arrays[Mesh::ARRAY_COLOR];
+	CHECK(plain->get_vertex_count() == source_vertices.size());
+	REQUIRE(vertices.size() > source_vertices.size());
+	REQUIRE(colors.size() == vertices.size());
+	CHECK_MESSAGE(vertices.slice(0, source_vertices.size()) == source_vertices, "The source vertices stay as they are.");
+	bool inside = true;
+	for (const Vector3 &vertex : vertices) {
+		inside = inside && grown->get_aabb().grow(1e-4f).has_point(vertex);
+	}
+	CHECK(inside);
+
+	// Cuts of one level, and cuts with several of them.
+	const float ppu = 1000.0f;
+	bool coarse = false;
+	for (float distance : { 0.0f, 6.0f, 20.0f, 100.0f }) {
+		for (float pixels : { 1.0f, 4.0f, 16.0f, 40.0f }) {
+			const Vector3 camera(0, 0, distance);
+			const PackedInt32Array cut = grown->get_cut_indices(camera, ppu, pixels);
+			// An open edge that isn't on an outline is a crack.
+			HashMap<Pair<Vector3, Vector3>, int> uses;
+			HashSet<Pair<Vector3, Vector3>> inner;
+			for (int i = 0; i < cut.size(); i++) {
+				const int other = i % 3 == 2 ? i - 2 : i + 1;
+				Pair<Vector3, Vector3> edge(vertices[cut[i]], vertices[cut[other]]);
+				if (edge.second < edge.first) {
+					SWAP(edge.first, edge.second);
+				}
+				uses[edge]++;
+				if (colors[cut[i]].r < 0.5f || colors[cut[other]].r < 0.5f) {
+					inner.insert(edge);
+				}
+			}
+			int cracks = 0;
+			for (const Pair<Vector3, Vector3> &edge : inner) {
+				cracks += uses[edge] == 1 ? 1 : 0;
+			}
+			CHECK(cracks == 0);
+			if (cut.size() / 3 * 40 < grown->get_source_triangle_count() && cut.size() / 3 > grown->get_root_triangle_count()) {
+				coarse = true;
+				const double area = measure_area(vertices, cut) / source_area;
+				CHECK_MESSAGE((area > 0.85 && area < 1.05), vformat("%f of the area is left.", area));
+				const double plain_area = measure_area(source_vertices, plain->get_cut_indices(camera, ppu, pixels)) / source_area;
+				CHECK(plain_area < 0.7);
+			}
+		}
+	}
+	CHECK(coarse);
+
+	// Every page takes the vertices it needs, as from any other mesh.
+	VirtualGeometryPages pages;
+	CHECK(pages.build_layout(grown->get_cluster_lod(), grown->get_cluster_ranges(), grown->get_cluster_indices(), grown->get_vertex_count(), 512));
+}
+
+TEST_CASE("[VirtualGeometry] Solid and large surfaces don't grow") {
+	for (const Array &arrays : { make_leaves_arrays(300, 5, true), make_grid_arrays(96) }) {
+		Ref<VirtualMesh> plain;
+		plain.instantiate();
+		REQUIRE(plain->create_from_arrays(arrays) == OK);
+		Ref<VirtualMesh> grown;
+		grown.instantiate();
+		REQUIRE(grown->create_from_arrays(arrays, PackedVector3Array(), true) == OK);
+		CHECK(grown->get_vertex_count() == plain->get_vertex_count());
+		CHECK(grown->get_cluster_indices() == plain->get_cluster_indices());
+		CHECK(grown->get_cluster_lod() == plain->get_cluster_lod());
+	}
+}
+
 TEST_CASE("[SceneTree][VirtualGeometry] VirtualMeshInstance3D follows the camera") {
 	Ref<VirtualMesh> vm;
 	vm.instantiate();
@@ -1428,6 +1555,35 @@ TEST_CASE("[SceneTree][VirtualGeometry] The import option replaces detailed mesh
 	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Simple"))) != nullptr);
 	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Animated"))) != nullptr);
 	memdelete(scene);
+}
+
+TEST_CASE("[SceneTree][VirtualGeometry] The import option for leaves grows them") {
+	const Array arrays = make_leaves_arrays(600, 4, false);
+	int vertex_counts[2] = {};
+	for (int i = 0; i < 2; i++) {
+		Ref<ArrayMesh> mesh;
+		mesh.instantiate();
+		mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+		Node3D *scene = memnew(Node3D);
+		MeshInstance3D *instance = memnew(MeshInstance3D);
+		instance->set_name("Tree");
+		instance->set_mesh(mesh);
+		scene->add_child(instance);
+		instance->set_owner(scene);
+		Ref<VirtualGeometryImportPlugin> plugin;
+		plugin.instantiate();
+		plugin->set_scene_import_type("PackedScene");
+		HashMap<StringName, Variant> options;
+		options["meshes/virtual_geometry"] = true;
+		options["meshes/virtual_geometry_preserve_area"] = i == 1;
+		plugin->pre_process(scene, options);
+		plugin->post_process(scene, options);
+		const VirtualMultiMeshInstance3D *tree = Object::cast_to<VirtualMultiMeshInstance3D>(scene->get_node(NodePath("Tree")));
+		REQUIRE(tree != nullptr);
+		vertex_counts[i] = tree->get_virtual_mesh()->get_vertex_count();
+		memdelete(scene);
+	}
+	CHECK(vertex_counts[1] > vertex_counts[0]);
 }
 
 TEST_CASE("[SceneTree][VirtualGeometry] The import option builds from uncompressed positions") {

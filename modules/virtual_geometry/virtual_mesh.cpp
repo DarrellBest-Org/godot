@@ -42,7 +42,50 @@
 
 #include <cfloat>
 
-Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3Array &p_seam_positions) {
+// Copies the arrays without the indices, and adds the vertices that the builder made.
+static Array append_moved_vertices(const Array &p_arrays, uint32_t p_vertex_count, const LocalVector<VirtualGeometryBuilder::MovedVertex> &p_moved) {
+	Array arrays = p_arrays.duplicate();
+	arrays[Mesh::ARRAY_INDEX] = Variant();
+	if (p_moved.is_empty()) {
+		return arrays;
+	}
+	for (int a = 0; a < Mesh::ARRAY_MAX; a++) {
+		switch (arrays[a].get_type()) {
+#define VG_APPEND(m_enum, m_type) \
+	case Variant::m_enum: { \
+		m_type to = arrays[a]; \
+		arrays[a] = Variant(); \
+		const uint32_t per = to.size() / p_vertex_count; \
+		to.resize((p_vertex_count + p_moved.size()) * per); \
+		auto *w = to.ptrw(); \
+		for (uint32_t i = 0; i < p_moved.size(); i++) { \
+			for (uint32_t k = 0; k < per; k++) { \
+				w[(p_vertex_count + i) * per + k] = w[p_moved[i].source * per + k]; \
+			} \
+		} \
+		arrays[a] = to; \
+	} break;
+			VG_APPEND(PACKED_VECTOR3_ARRAY, PackedVector3Array)
+			VG_APPEND(PACKED_VECTOR2_ARRAY, PackedVector2Array)
+			VG_APPEND(PACKED_FLOAT32_ARRAY, PackedFloat32Array)
+			VG_APPEND(PACKED_FLOAT64_ARRAY, PackedFloat64Array)
+			VG_APPEND(PACKED_COLOR_ARRAY, PackedColorArray)
+			VG_APPEND(PACKED_INT32_ARRAY, PackedInt32Array)
+			VG_APPEND(PACKED_BYTE_ARRAY, PackedByteArray)
+#undef VG_APPEND
+			default:
+				break;
+		}
+	}
+	PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+	for (uint32_t i = 0; i < p_moved.size(); i++) {
+		vertices.write[p_vertex_count + i] = p_moved[i].position;
+	}
+	arrays[Mesh::ARRAY_VERTEX] = vertices;
+	return arrays;
+}
+
+Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3Array &p_seam_positions, bool p_preserve_area) {
 	ERR_FAIL_COND_V(p_arrays.size() != Mesh::ARRAY_MAX, ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_arrays[Mesh::ARRAY_VERTEX].get_type() != Variant::PACKED_VECTOR3_ARRAY, ERR_INVALID_PARAMETER, "VirtualMesh needs a PackedVector3Array of vertices.");
 
@@ -101,12 +144,13 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 		}
 	}
 
+	VirtualGeometryBuilder::Settings settings;
+	settings.preserve_area = p_preserve_area;
 	VirtualGeometryBuilder::Result result;
-	const bool ok = VirtualGeometryBuilder::build(vertices.ptr(), vertices.size(), normals.is_empty() ? nullptr : normals.ptr(), uvs.is_empty() ? nullptr : uvs.ptr(), indices.ptr(), indices.size(), VirtualGeometryBuilder::Settings(), result, locked.is_empty() ? nullptr : locked.ptr(), has_bones ? &skinning : nullptr);
+	const bool ok = VirtualGeometryBuilder::build(vertices.ptr(), vertices.size(), normals.is_empty() ? nullptr : normals.ptr(), uvs.is_empty() ? nullptr : uvs.ptr(), indices.ptr(), indices.size(), settings, result, locked.is_empty() ? nullptr : locked.ptr(), has_bones ? &skinning : nullptr);
 	ERR_FAIL_COND_V(!ok, ERR_CANT_CREATE);
 
-	arrays = p_arrays.duplicate();
-	arrays[Mesh::ARRAY_INDEX] = Variant();
+	arrays = append_moved_vertices(p_arrays, vertices.size(), result.moved_vertices);
 	for (int custom = Mesh::ARRAY_CUSTOM0; custom <= Mesh::ARRAY_CUSTOM3; custom++) {
 		if (arrays[custom].get_type() != Variant::NIL) {
 			WARN_PRINT("VirtualMesh leaves out custom vertex data, such as a third UV set.");
@@ -188,6 +232,9 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 	for (const Vector3 &v : vertices) {
 		aabb.expand_to(v);
 	}
+	for (const VirtualGeometryBuilder::MovedVertex &v : result.moved_vertices) {
+		aabb.expand_to(v.position);
+	}
 	_clusters_changed();
 	return OK;
 }
@@ -210,7 +257,7 @@ PackedVector3Array VirtualMesh::find_seam_positions(const Vector<PackedVector3Ar
 	return seam;
 }
 
-Error VirtualMesh::create_from_mesh(const Ref<Mesh> &p_mesh, int p_surface) {
+Error VirtualMesh::create_from_mesh(const Ref<Mesh> &p_mesh, int p_surface, bool p_preserve_area) {
 	ERR_FAIL_COND_V(p_mesh.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_INDEX_V(p_surface, p_mesh->get_surface_count(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_mesh->surface_get_primitive_type(p_surface) != Mesh::PRIMITIVE_TRIANGLES, ERR_INVALID_PARAMETER, "VirtualMesh needs a triangle surface.");
@@ -221,7 +268,7 @@ Error VirtualMesh::create_from_mesh(const Ref<Mesh> &p_mesh, int p_surface) {
 			surfaces.push_back(p_mesh->surface_get_arrays(i)[Mesh::ARRAY_VERTEX]);
 		}
 	}
-	const Error err = create_from_arrays(p_mesh->surface_get_arrays(p_surface), find_seam_positions(surfaces));
+	const Error err = create_from_arrays(p_mesh->surface_get_arrays(p_surface), find_seam_positions(surfaces), p_preserve_area);
 	if (err == OK) {
 		material = p_mesh->surface_get_material(p_surface);
 	}
@@ -743,8 +790,8 @@ bool VirtualMesh::is_empty() const {
 }
 
 void VirtualMesh::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("create_from_arrays", "arrays", "seam_positions"), &VirtualMesh::create_from_arrays, DEFVAL(PackedVector3Array()));
-	ClassDB::bind_method(D_METHOD("create_from_mesh", "mesh", "surface"), &VirtualMesh::create_from_mesh, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("create_from_arrays", "arrays", "seam_positions", "preserve_area"), &VirtualMesh::create_from_arrays, DEFVAL(PackedVector3Array()), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("create_from_mesh", "mesh", "surface", "preserve_area"), &VirtualMesh::create_from_mesh, DEFVAL(0), DEFVAL(false));
 
 	ClassDB::bind_method(D_METHOD("set_arrays", "arrays"), &VirtualMesh::set_arrays);
 	ClassDB::bind_method(D_METHOD("get_arrays"), &VirtualMesh::get_arrays);
