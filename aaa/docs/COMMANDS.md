@@ -400,7 +400,8 @@ On a Node3D: electrical cable with perished black, grey and white jackets (`cabl
 thicker), tangles of thin rusty tie wire (`tangle_count`, `wire_*`, `tangle_radius`) and flexible metal conduit
 (`conduit_*`). Set `heap` to a `rubble_field.gd` that shares its transform and comes before it in the tree, and cables come
 out of the heap and lie over its pieces as drawn (`heap_top.gd` reads them back from its MultiMeshes); leave it empty for a
-flat floor or street at Y = 0. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
+flat floor or street at Y = 0. `soil` names a soil bank (`addons/aaa_drift`, anywhere in the scene), and the strands lie on it
+where it is higher; without it a bank buries them. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
 
 Cables keep the curl of their reel (`coil_radius`). Each strand is laid over the ones before it and over its own turns with
 real height at the crossing, and comes down again over a length set by its stiffness (`wire_settle.gd`).
@@ -414,7 +415,7 @@ draw calls. The defaults make 20,000 to 42,000 triangles; bends get points, stra
 12, wire 5, copper strands 3. The shader (`rubble_wire.gdshader`) never draws a strand thinner than `min_pixels` (1.2):
 it widens far ones, shades them flat and dissolves them when they would be 4 to 8 times too wide. At 720p and a 45 degree
 lens that is about 5 to 11 m for 1.6 mm wire and 24 to 48 m for 8 mm cable, further at higher resolutions; `draw_range`
-(35 m) ends them all. No collision. State: `loose_wire.<node name>`. Check it headless:
+(35 m) ends them all. `shadows` off keeps lying strands out of the shadow passes. No collision. State: `loose_wire.<node name>`. Check it headless:
 `godot --headless --path game --script res://addons/aaa_rubble/wire_check.gd -- 7`.
 
 ## Litter (`addons/aaa_litter`)
@@ -432,7 +433,8 @@ already lies there, so pieces overlap without passing through each other; one th
 `wetness` (0 dry, 1 soaked) leaves more sheets sodden on the floor and darkens paper and card; `dirt`, `soil_color`,
 `paper_colors`, `newspaper_color`, `card_colors` and `bag_colors` set the look (dark bag colours are black sacks, pale ones
 clear film that shows what is in it). `solid_bags` gives each bag a convex hull; paper and card never collide. Same `seed`,
-same litter. State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
+same litter. `flat_shadows` off spares sheets, newspapers and card in every shadow pass, for places with many shadowed lights.
+State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
 fingerprint, seconds). Print is drawn in code and says nothing.
 **Cost.** One MultiMesh per mesh variant whatever the counts (at most 32, and one for contact shade); the defaults are about
 90,000 triangles, 13,800 a bag at full detail, so lower `bag_count` first. Not drawn past `draw_range`, scraps past a third of it. Large

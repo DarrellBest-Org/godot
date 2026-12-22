@@ -190,6 +190,7 @@ func _build_props() -> void:
 	_loose_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.4, 2.3), 1700, 25)
 	_loose_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.4, 2.3), 1700, 26)
 	_drifts(props)
+	load("res://slices/pool/pool_litter.gd").build(props, _add, DEBRIS_WETNESS, DRESSING)
 	_dress()
 
 
@@ -525,7 +526,7 @@ func _loose_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2
 	field.set(&"kind_shares", PackedFloat32Array([0.12, 0.26, 0.44, 0.18]))
 	field.set(&"glaze_colors", PackedColorArray([Color(0.5, 0.66, 0.54), Color(0.8, 0.8, 0.74), Color(0.74, 0.73, 0.66)]))
 	field.set(&"patchiness", 0.45)
-	field.set(&"cell_size", 24.0)  # one cell: few pieces, and each cell is up to 36 draw calls
+	field.set(&"cell_size", 0.0)  # a few dozen draw calls however wide the floor
 	field.set(&"wetness", DEBRIS_WETNESS * 0.5)
 
 

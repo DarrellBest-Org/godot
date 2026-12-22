@@ -32,13 +32,14 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 - Broken concrete close up, and the pool without its green light, before and after: [sheet](../images/broken-concrete.jpg)
 - Open basin floor: [Afterlight, before and after in three views of the new hall](../images/open-basin.jpg)
 - Rebar, sections and sheet: [in the pool and on a bare floor](../images/metal-debris.jpg)
+- Paper, card, bags and cable in the pool: [Afterlight, before and after](../images/pool-litter.jpg)
 - Cost table
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
 - **Ours:** `aaa_rubble` (merged); collision (PR 23, merged); fragment kit, scanned lumps, dust bed and soil banks (`claude/rubble-kit`).
-- **Gap to 100:** Bake, GPU numbers, scanned brick, plaster and tile (only concrete is scanned), wire, planks and slabs without a distant version, wet pieces that reflect what is round them, about 650 multimeshes per 12 x 8 m pile (one per kind, shape, size class and cell).
+- **Gap to 100:** Bake, GPU numbers, scanned brick, plaster and tile (only concrete is scanned), more bag and box shapes (4 and 2), wet pieces that reflect what is round them.
 
 ## How it gets built
 

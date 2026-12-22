@@ -14,6 +14,14 @@ const LIMITS := Rect2(-1.8, -1.2, 3.6, 2.4)
 const TOUCHING := 0.004
 ## On a heap it bridges the hollows between the pieces: this deep counts as lying on it.
 const HOLLOW := 0.02
+## Where the wire stands when it is laid on a bank: moved and turned, so soil heights are read in the world.
+const BANK_PLACE := Transform3D(Basis(Vector3(0, 0, -1), Vector3.UP, Vector3(1, 0, 0)), Vector3(4.0, -1.8, 2.0))
+
+
+## Soil in the world's space, as drift_bank.gd gives it: 10 cm deep under the wire's middle and sloping.
+class Bank extends Node3D:
+	func height_at_global(at: Vector3) -> float:
+		return BANK_PLACE.origin.y + 0.1 + 0.05 * (at.x - BANK_PLACE.origin.x)
 
 
 func _initialize() -> void:
@@ -44,6 +52,7 @@ func _initialize() -> void:
 	wire.seed = chosen + 1
 	wire.generate()
 	out["seed_matters"] = _points(wire) != first
+	out["bank_gaps"] = _bank_gaps(scene, wire)
 	wire.cable_count = 0
 	wire.tangle_count = 0
 	wire.conduit_count = 0
@@ -67,6 +76,25 @@ func _initialize() -> void:
 	print("BUILD WIRE %s" % JSON.stringify(out))
 	scene.free()
 	quit(0)
+
+
+## The lowest a strand's underside lies over the soil, and the middle one of all of them (meters).
+func _bank_gaps(scene: Node3D, wire: LooseWire) -> Array:
+	var bank := Bank.new()
+	bank.name = "Bank"
+	scene.add_child(bank)
+	wire.transform = BANK_PLACE
+	wire.soil = ^"../Bank"
+	wire.generate()
+	var gaps := PackedFloat32Array()
+	for strand in wire.strands():
+		for point: Vector3 in strand["points"]:
+			var world := wire.transform * point
+			gaps.append(world.y - (strand["radius"] as float) - bank.height_at_global(world))
+	gaps.sort()
+	wire.soil = NodePath()
+	wire.transform = Transform3D.IDENTITY
+	return [gaps[0], gaps[gaps.size() / 2]]
 
 
 func _points(wire: Node3D) -> PackedVector3Array:

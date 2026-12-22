@@ -31,6 +31,9 @@ def test_loose_wire_lies_on_what_is_under_it(settings: Settings, monkeypatch: py
     # On a floor: nothing under it, and a cable leaves it only to climb over another one.
     assert -1e-5 < wire["floor"]["lowest"] < 0.001
     assert wire["floor"]["longest_free"] < 0.25 and wire["floor"]["highest_above_ground"] < 0.08
+    # On soil that slopes, under a node that is moved and turned: never buried in it, and mostly lying on it.
+    lowest, middle = wire["bank_gaps"]
+    assert lowest > -0.002 and middle < 0.01
     # On a heap it bridges the hollows between pieces up to 25 cm big, and no more.
     assert wire["heap"]["longest_free"] < 0.6 and wire["heap"]["highest_above_ground"] < 0.26
     assert wire["heap"]["lowest"] > -0.1, "roots are dug in, not under the floor by more than that"
