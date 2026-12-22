@@ -65,3 +65,9 @@ lightmapping/bake_quality/medium_quality_ray_count=256
 lightmapping/bake_quality/high_quality_ray_count=1024
 anti_aliasing/quality/screen_space_aa=1
 environment/screen_space_reflection/roughness_quality=2
+
+[threading]
+
+; Godot before fork PR #141 can freeze on load: every worker waits for a shader that the main thread is still compiling.
+; Its default is one worker per core, which a 4-core machine fills. More workers than that leaves one free to finish it.
+worker_pool/max_threads=32
