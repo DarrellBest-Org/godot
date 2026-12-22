@@ -54,6 +54,7 @@ class VirtualGeometryPages : public RefCounted {
 
 public:
 	static constexpr uint32_t NO_PAGE = 0xFFFFFFFF;
+	static constexpr uint32_t FILE_VERSION = 2; // Raise it when what is in the files changes.
 	static constexpr uint32_t TARGET_VERTICES = 4096; // Per page, more if one group needs it.
 
 	struct ClusterPage {
@@ -77,7 +78,7 @@ public:
 	LocalVector<uint32_t> needs;
 	LocalVector<uint32_t> needs_offset;
 
-	// Only between build_layout() and build_vertices().
+	// Only after build_layout().
 	LocalVector<uint16_t> indices; // page_indices per page, relative to the page's vertices.
 	LocalVector<uint32_t> source_vertices; // page_vertices per page.
 
@@ -106,9 +107,9 @@ private:
 	bool _decode_page(const LocalVector<uint8_t> &p_packed, LocalVector<uint8_t> &r_buffer, uint8_t *r_page) const;
 
 public:
-	// Returns false if the clusters don't form groups, as in hand-made data.
+	// Both return false if the clusters don't form groups, as in hand-made data.
+	bool build(const Array &p_arrays, uint32_t p_vertex_count, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices);
 	bool build_layout(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices, uint32_t p_vertex_count, uint32_t p_target_vertices = TARGET_VERTICES);
-	bool build_vertices(const Array &p_arrays, uint32_t p_vertex_count);
 
 	// In bytes, of a vertex with these arrays.
 	static uint32_t measure_vertex_size(const Array &p_arrays, uint32_t p_vertex_count);
@@ -124,6 +125,7 @@ public:
 
 	Error save(const String &p_path) const;
 	Error open(const String &p_path); // Reads all but the pages that are not roots.
+	static bool is_file_current(const String &p_path); // Of this version of the engine.
 	bool is_file_replaced() const; // By another mesh, after open().
 	Error read_pages(const LocalVector<uint32_t> &p_pages, uint8_t *r_data) const;
 

@@ -744,40 +744,49 @@ RID MeshStorage::mesh_surface_get_writable_index_buffer_rd_rid(RID p_mesh, int p
 	ERR_FAIL_COND_V_MSG(s->lod_count > 0, RID(), "Surfaces with automatic LODs can't have a writable index buffer.");
 
 	if (!s->index_buffer_writable) {
-		_mesh_surface_make_indices_writable(s, s->index_count);
+		_mesh_surface_make_indices_writable(s);
 	}
 	return s->index_buffer;
 }
 
-void MeshStorage::mesh_surface_extend_index_buffer(RID p_mesh, int p_surface, uint32_t p_index_count) {
+bool MeshStorage::mesh_surface_replace_index_buffer(RID p_mesh, int p_surface, uint32_t p_index_count) {
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
-	ERR_FAIL_NULL(mesh);
-	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	ERR_FAIL_NULL_V(mesh, false);
+	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, false);
 	Mesh::Surface *s = mesh->surfaces[p_surface];
-	ERR_FAIL_COND_MSG(s->index_buffer.is_null(), "Surface has no index array.");
-	ERR_FAIL_COND_MSG(s->lod_count > 0, "Surfaces with automatic LODs can't have a writable index buffer.");
-	ERR_FAIL_COND(p_index_count < s->index_count);
-	ERR_FAIL_COND_MSG(s->index_buffer_size != s->index_count * sizeof(uint32_t), "Only surfaces with 32-bit indices can be extended.");
-	_mesh_surface_make_indices_writable(s, p_index_count);
-}
+	ERR_FAIL_COND_V_MSG(s->index_buffer.is_null(), false, "Surface has no index array.");
+	ERR_FAIL_COND_V_MSG(s->lod_count > 0, false, "Surfaces with automatic LODs can't have a writable index buffer.");
+	ERR_FAIL_COND_V(p_index_count == 0, false);
 
-// Recreates the index buffer so compute shaders can write it, keeping its contents.
-void MeshStorage::_mesh_surface_make_indices_writable(Mesh::Surface *p_surface, uint32_t p_index_count) {
 	RenderingDevice *rd = RD::get_singleton();
-	Mesh::Surface *s = p_surface;
-	const uint32_t index_size = s->index_buffer_size / s->index_count;
-	const uint32_t size = p_index_count * index_size;
-	const RID writable = rd->index_buffer_create(p_index_count, index_size == sizeof(uint16_t) ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>(), false, RD::BUFFER_CREATION_AS_STORAGE_BIT);
-	ERR_FAIL_COND(writable.is_null());
-	rd->buffer_copy(s->index_buffer, writable, 0, 0, s->index_buffer_size);
-	if (size > s->index_buffer_size) {
-		rd->buffer_clear(writable, s->index_buffer_size, size - s->index_buffer_size);
+	const RID writable = rd->index_buffer_create(p_index_count, RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>(), false, RD::BUFFER_CREATION_AS_STORAGE_BIT);
+	if (writable.is_null()) {
+		return false;
 	}
+	const uint32_t size = p_index_count * sizeof(uint32_t);
+	rd->buffer_clear(writable, 0, size);
 	rd->free_rid(s->index_array);
 	rd->free_rid(s->index_buffer);
 	s->index_buffer = writable;
 	s->index_buffer_size = size;
 	s->index_count = p_index_count;
+	s->index_draw_count = 0;
+	s->index_array = rd->index_array_create(writable, 0, p_index_count);
+	s->index_buffer_writable = true;
+	return true;
+}
+
+// Recreates the index buffer so compute shaders can write it, keeping its contents.
+void MeshStorage::_mesh_surface_make_indices_writable(Mesh::Surface *p_surface) {
+	RenderingDevice *rd = RD::get_singleton();
+	Mesh::Surface *s = p_surface;
+	const bool is_index_16 = s->index_buffer_size == s->index_count * sizeof(uint16_t);
+	const RID writable = rd->index_buffer_create(s->index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>(), false, RD::BUFFER_CREATION_AS_STORAGE_BIT);
+	ERR_FAIL_COND(writable.is_null());
+	rd->buffer_copy(s->index_buffer, writable, 0, 0, s->index_buffer_size);
+	rd->free_rid(s->index_array);
+	rd->free_rid(s->index_buffer);
+	s->index_buffer = writable;
 	s->index_array = rd->index_array_create(writable, 0, s->index_draw_count ? s->index_draw_count : s->index_count);
 	s->index_buffer_writable = true;
 }
@@ -803,7 +812,8 @@ bool MeshStorage::mesh_surface_resize_vertices(RID p_mesh, int p_surface, uint32
 	Mesh::Surface *s = mesh->surfaces[p_surface];
 	ERR_FAIL_COND_V(p_vertex_count == 0 || s->vertex_buffer.is_null(), false);
 	ERR_FAIL_COND_V_MSG(mesh->blend_shape_count > 0 || s->skin_buffer.is_valid(), false, "Surfaces with blend shapes or bones can't be resized.");
-	ERR_FAIL_COND_V_MSG((p_vertex_count <= 65536) != (s->vertex_count <= 65536), false, "Resizing the surface would change the size of its indices.");
+	const bool is_index_16 = s->index_count > 0 && s->index_buffer_size == s->index_count * sizeof(uint16_t);
+	ERR_FAIL_COND_V_MSG(is_index_16 && p_vertex_count > 65536, false, "The surface would need 32-bit indices.");
 
 	uint32_t offsets[RSE::ARRAY_MAX];
 	uint32_t position_stride = 0;
@@ -945,6 +955,17 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 
 	if (sd.index_count) {
 		sd.index_data = RD::get_singleton()->buffer_get_data(s.index_buffer);
+		if (s.vertex_count > 0 && s.vertex_count <= 65536 && s.index_buffer_size == s.index_count * sizeof(uint32_t)) {
+			// The number of vertices tells the size of indices in the data, but not in a replaced buffer.
+			Vector<uint8_t> narrow;
+			narrow.resize(s.index_count * sizeof(uint16_t));
+			const uint32_t *from = reinterpret_cast<const uint32_t *>(sd.index_data.ptr());
+			uint16_t *to = reinterpret_cast<uint16_t *>(narrow.ptrw());
+			for (uint32_t i = 0; i < s.index_count; i++) {
+				to[i] = uint16_t(from[i]);
+			}
+			sd.index_data = narrow;
+		}
 	}
 	sd.aabb = s.aabb;
 	sd.uv_scale = s.uv_scale;

@@ -1,9 +1,3 @@
-#[versions]
-
-first = "#define MODE_FIRST";
-first_msaa = "#define MODE_FIRST\n#define MSAA";
-reduce = "";
-
 #[compute]
 
 #version 450

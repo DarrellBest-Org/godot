@@ -3579,7 +3579,7 @@
 		<member name="rendering/virtual_geometry/streaming/budget_mb" type="int" setter="" getter="" default="1024">
 			The video memory that the streamed pages of all [VirtualMultiMeshInstance3D] nodes may use together, in mebibytes. When the camera asks for more than this, the pages that would add the least on screen are left out, whichever node they belong to, and coarser clusters are drawn in their place. Nodes keep pages they no longer need until others need the memory. Set it to [code]0[/code] for no limit. Can be changed while the game runs.
 			Only meshes that are streamed count: those with a file, see [member VirtualMesh.pages], and those over the [member VirtualMultiMeshInstance3D.streaming_memory_mb] of their node. The tables of their clusters and the index buffer of [member VirtualMultiMeshInstance3D.triangle_budget] come on top of it.
-			[b]Note:[/b] Every node keeps room for the coarsest pages and for at least 65,537 vertices, 2 to 3 MB for a typical mesh, even if that exceeds the budget. While the room of a node changes, its old and new buffers exist at the same time for a few frames.
+			[b]Note:[/b] Every node keeps room for the coarsest pages, less than 1 MB for a typical mesh, even if that exceeds the budget. While the room of a node changes, its old and new buffers exist at the same time for a few frames.
 		</member>
 		<member name="rendering/vrs/mode" type="int" setter="" getter="" default="0">
 			Set the default Variable Rate Shading (VRS) mode for the main viewport. See [member Viewport.vrs_mode] to change this at runtime, and [enum Viewport.VRSMode] for possible values.

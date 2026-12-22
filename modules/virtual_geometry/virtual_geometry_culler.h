@@ -33,6 +33,7 @@
 #include "virtual_geometry_pages.h"
 
 #include "core/math/transform_3d.h"
+#include "core/templates/hashfuncs.h"
 #include "core/templates/safe_refcount.h"
 #include "core/templates/vector.h"
 #include "core/variant/variant.h"
@@ -49,7 +50,7 @@ struct PushConstant {
 	uint32_t cluster_count = 0;
 	uint32_t chunk_count = 0;
 	uint32_t max_chunks = 0;
-	uint32_t max_visible = 0;
+	uint32_t max_visible = 0; // Set by the culler, as the next one.
 	uint32_t pool_capacity = 0;
 	float pixels_per_unit = 0.0f; // 0 selects the root cut.
 	uint32_t orthogonal = 0;
@@ -57,8 +58,12 @@ struct PushConstant {
 	uint32_t late = 0;
 	uint32_t page_vertices = 0; // 0 without streaming.
 	uint32_t page_indices = 0;
+	uint32_t max_pool_capacity = 0; // The culler sets the rest too.
+	uint32_t max_max_visible = 0;
+	uint32_t triangles_per_cluster = 0;
+	uint32_t pad = 0;
 };
-static_assert(sizeof(PushConstant) == 48);
+static_assert(sizeof(PushConstant) == 64);
 
 enum CullFlags {
 	FLAG_FRUSTUM = 1,
@@ -87,30 +92,50 @@ struct Stats {
 	SafeNumeric<uint32_t> error_bits; // A float.
 	SafeNumeric<uint32_t> loaded_pages; // This and the next are kept up to date without stats too.
 	SafeNumeric<uint32_t> slots; // Pages there is room for.
-	SafeFlag settled; // The last requests asked for nothing that is still to be loaded.
+	SafeFlag settled; // Nothing is still to be loaded, and the pool has the size the cut needs.
 };
 
-// Smallest surface that has 32-bit indices, which the compute passes write.
-constexpr uint32_t MIN_VERTICES = (1 << 16) + 1;
+// Clusters that are replaced together; the same layout is in the shader. Many
+// clusters share one, which takes far less than a copy for each.
+struct Group {
+	float sphere[4] = {}; // Center and radius, where the error is seen from.
+	float error = 0.0f; // Of what replaces them.
+	uint32_t page = VirtualGeometryPages::NO_PAGE;
+
+	uint32_t hash() const { return hash_murmur3_buffer(this, sizeof(Group)); }
+	bool operator==(const Group &p_other) const { return memcmp(this, &p_other, sizeof(Group)) == 0; }
+};
+static_assert(sizeof(Group) == 24);
+
+// What the GPU has to know of the clusters.
+struct Tables {
+	PackedByteArray groups;
+	PackedInt32Array clusters; // For each the group it replaces, its own, index offset and count.
+	PackedFloat32Array spheres; // Around the vertices of each: center and radius.
+	PackedFloat32Array chunks; // See build_chunks().
+
+	uint64_t get_size() const { return groups.size() + (clusters.size() + spheres.size() + chunks.size()) * sizeof(float); } // In bytes.
+};
+constexpr uint32_t CLUSTER_STRIDE = 4;
+
+// From the tables of a VirtualMesh. p_pages is null without streaming, else p_ranges are its ranges.
+Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const VirtualGeometryPages *p_pages);
 
 struct CutSettings {
 	RID mesh;
 	RID multimesh;
 	uint32_t cluster_count = 0;
 	uint32_t instance_count = 0;
-	uint32_t pool_capacity = 0; // Indices.
-	uint32_t max_visible = 0; // Clusters.
+	uint32_t min_triangles = 0; // Of the cut. The pool has room for these always,
+	uint32_t max_triangles = 0; // and for up to these when they are wanted.
+	uint32_t min_visible = 0; // Clusters of the cut, the same way.
+	uint32_t max_visible = 0;
 	bool read_stats = false;
 	Ref<VirtualGeometryPages> pages; // Null without streaming.
 	uint32_t slot_count = 0; // Pages the mesh has room for. Follows what is wanted, between:
 	uint32_t min_slot_count = 0;
 	uint32_t max_slot_count = 0;
 };
-
-// Vertices of a surface with room for that many pages.
-inline uint32_t get_paged_vertex_count(const VirtualGeometryPages &p_pages, uint32_t p_slot_count) {
-	return MAX(p_slot_count * p_pages.page_vertices, MIN_VERTICES);
-}
 
 struct Cut;
 
@@ -124,13 +149,20 @@ constexpr uint32_t READ_LIMIT = 4 * UPLOAD_LIMIT;
 
 // The cut is passed as an integer to fit in a Callable's bound arguments.
 // p_previous is the cut this one replaces, or 0. Its mesh has to be there still.
-void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
+void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_groups, const PackedInt32Array &p_clusters, const PackedFloat32Array &p_spheres, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
 // p_frame_data is a PushConstant, the frustum planes, the thresholds and the
 // instances, all relative to p_eye. p_viewport is the only one culled for.
 void cut_update(uint64_t p_cut, const PackedByteArray &p_frame_data, const Vector3 &p_eye, RID p_viewport);
 void cut_free(uint64_t p_cut);
 // Waits for the files still being read for cuts that are freed.
 void finish_reads();
+
+#ifdef TOOLS_ENABLED
+// The shader baker packs the shaders that exist when it starts. These keep ours
+// around for the time of an export, without compiling them.
+void begin_export();
+void end_export();
+#endif
 
 // For every CHUNK_SIZE clusters, the sphere around the LOD spheres of their
 // parents and the largest error of those: an upper bound for all of them.

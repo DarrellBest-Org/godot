@@ -55,36 +55,6 @@ static constexpr int VG_MAX_BUDGET = 11000000;
 // Tests of 64 clusters each that one node may need, if nothing can be skipped.
 static constexpr int64_t VG_MAX_CHUNKS = 1 << 21;
 
-// Repeats the last vertex until the surface has p_count vertices.
-static void pad_vertices(Array &r_arrays, int p_from, int p_count) {
-	for (int a = 0; a < Mesh::ARRAY_MAX; a++) {
-		Variant &v = r_arrays[a];
-		switch (v.get_type()) {
-#define VG_PAD(m_enum, m_type) \
-	case Variant::m_enum: { \
-		m_type arr = v; \
-		const int per = arr.size() / p_from; \
-		const int old_size = arr.size(); \
-		arr.resize(per * p_count); \
-		for (int i = old_size; i < arr.size(); i++) { \
-			arr.set(i, arr[old_size - per + (i - old_size) % per]); \
-		} \
-		v = arr; \
-	} break;
-			VG_PAD(PACKED_VECTOR3_ARRAY, PackedVector3Array)
-			VG_PAD(PACKED_VECTOR2_ARRAY, PackedVector2Array)
-			VG_PAD(PACKED_FLOAT32_ARRAY, PackedFloat32Array)
-			VG_PAD(PACKED_FLOAT64_ARRAY, PackedFloat64Array)
-			VG_PAD(PACKED_COLOR_ARRAY, PackedColorArray)
-			VG_PAD(PACKED_INT32_ARRAY, PackedInt32Array)
-			VG_PAD(PACKED_BYTE_ARRAY, PackedByteArray)
-#undef VG_PAD
-			default:
-				break;
-		}
-	}
-}
-
 void VirtualMultiMeshInstance3D::_free() {
 	RS *rs = RS::get_singleton();
 	if (gpu_cut != nullptr) {
@@ -129,7 +99,7 @@ void VirtualMultiMeshInstance3D::_create_paged_surface(const VirtualGeometryPage
 	RenderingServerTypes::SurfaceData surface;
 	surface.primitive = RSE::PRIMITIVE_TRIANGLES;
 	surface.format = p_pages.format | RSE::ARRAY_FORMAT_INDEX;
-	surface.vertex_count = VirtualGeometryCuller::get_paged_vertex_count(p_pages, p_slot_count);
+	surface.vertex_count = p_slot_count * p_pages.page_vertices;
 	surface.aabb = virtual_mesh->get_aabb();
 	surface.vertex_data.resize_initialized(uint64_t(surface.vertex_count) * (p_pages.position_stride + p_pages.normal_stride));
 	surface.attribute_data.resize_initialized(uint64_t(surface.vertex_count) * p_pages.attribute_stride);
@@ -150,7 +120,15 @@ void VirtualMultiMeshInstance3D::_create_paged_surface(const VirtualGeometryPage
 		}
 	}
 	surface.index_count = p_indices.size();
-	surface.index_data = p_indices.to_byte_array();
+	if (surface.vertex_count > (1 << 16)) {
+		surface.index_data = p_indices.to_byte_array();
+	} else {
+		surface.index_data.resize(p_indices.size() * sizeof(uint16_t));
+		uint16_t *w = reinterpret_cast<uint16_t *>(surface.index_data.ptrw());
+		for (int i = 0; i < p_indices.size(); i++) {
+			w[i] = uint16_t(p_indices[i]);
+		}
+	}
 	RS::get_singleton()->mesh_add_surface(mesh, surface);
 	geometry_memory = gpu ? 0 : surface.vertex_data.size() + surface.attribute_data.size(); // With slots it follows from them.
 	page_size = p_pages.get_page_size();
@@ -214,8 +192,8 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		}
 	}
 	const uint32_t max_slot_count = _pick_max_slot_count(pages);
-	// Starts out as small as a surface with 32-bit indices can be, and grows.
-	const uint32_t slot_count = pages.is_valid() ? MIN(MAX(VirtualGeometryCuller::MIN_VERTICES / pages->page_vertices, pages->root_page_count), max_slot_count) : 0;
+	// Starts out with the pages that always stay, and grows.
+	const uint32_t slot_count = pages.is_valid() ? pages->root_page_count : 0;
 	PackedInt32Array root;
 	if (pages.is_valid()) {
 		const VirtualGeometryPages &p = *pages.ptr();
@@ -234,17 +212,15 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 	if (pages.is_null()) {
 		arrays = virtual_mesh->get_arrays().duplicate();
 	}
-	uint32_t pool_capacity = 0;
+	int64_t max_triangles = 0;
+	const int64_t root_triangles = int64_t(virtual_mesh->get_root_triangle_count()) * instance_count;
 	if (gpu) {
-		// The index pool: every instance's cut, written by the compute pass as uint32.
-		if (pages.is_null() && vertex_count < int(VirtualGeometryCuller::MIN_VERTICES)) {
-			pad_vertices(arrays, vertex_count, int(VirtualGeometryCuller::MIN_VERTICES));
-		}
+		// The index pool holds every instance's cut, written by the compute pass as uint32.
 		// It always has room for the root cut of every instance, the coarsest one there
 		// is, and never for more than their source triangles, the finest. The surface
 		// gets that room on the GPU; ray tracing keeps the root cut it is created with.
 		const int64_t finest = MAX(int64_t(virtual_mesh->get_source_triangle_count()) * instance_count, 1024);
-		pool_capacity = MAX(MIN(int64_t(triangle_budget), finest), int64_t(virtual_mesh->get_root_triangle_count()) * instance_count) * 3;
+		max_triangles = MAX(MIN(int64_t(triangle_budget), finest), root_triangles);
 	}
 
 	mesh = rs->mesh_create();
@@ -263,10 +239,6 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		rs->mesh_surface_set_material(mesh, 0, material->get_rid());
 	}
 
-	if (gpu) {
-		geometry_memory += uint64_t(virtual_mesh->get_cluster_count()) * (VirtualMesh::LOD_STRIDE + VirtualMesh::RANGE_STRIDE + VirtualMesh::CULL_STRIDE) * sizeof(float);
-	}
-
 	multimesh = rs->multimesh_create();
 	rs->multimesh_allocate_data(multimesh, instance_count, RSE::MULTIMESH_TRANSFORM_3D, false, false, gpu);
 	rs->multimesh_set_mesh(multimesh, mesh);
@@ -282,10 +254,10 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		settings.multimesh = multimesh;
 		settings.cluster_count = virtual_mesh->get_cluster_count();
 		settings.instance_count = instance_count;
-		settings.pool_capacity = pool_capacity;
-		// Clusters hold up to 128 triangles and nearly always over 16, so the pool fills first.
-		const int64_t wanted = MAX(int64_t(pool_capacity / 3 / 16), int64_t(root_clusters.size()) * instance_count);
-		settings.max_visible = uint32_t(MIN(int64_t(settings.cluster_count) * instance_count, wanted));
+		settings.min_triangles = root_triangles;
+		settings.max_triangles = max_triangles;
+		settings.min_visible = root_clusters.size() * instance_count;
+		settings.max_visible = uint32_t(MIN(int64_t(settings.cluster_count) * instance_count, int64_t(UINT32_MAX)));
 		settings.read_stats = stats_enabled;
 		settings.pages = pages;
 		settings.slot_count = slot_count;
@@ -298,13 +270,12 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		push.cluster_count = settings.cluster_count;
 		push.chunk_count = chunk_count;
 		push.max_chunks = chunk_count * instance_count;
-		push.max_visible = settings.max_visible;
-		push.pool_capacity = settings.pool_capacity;
 		push.page_vertices = pages.is_valid() ? pages->page_vertices : 0;
 		push.page_indices = pages.is_valid() ? pages->page_indices : 0;
 
-		const PackedFloat32Array lod = virtual_mesh->get_cluster_lod();
-		rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init).bind(uint64_t(gpu_cut), uint64_t(p_previous), lod, pages.is_valid() ? pages->cluster_ranges : virtual_mesh->get_cluster_ranges(), virtual_mesh->get_cluster_cull(), VirtualGeometryCuller::build_chunks(lod), pages.is_valid() ? PackedInt32Array() : virtual_mesh->get_cluster_indices()));
+		const VirtualGeometryCuller::Tables tables = VirtualGeometryCuller::build_tables(virtual_mesh->get_cluster_lod(), pages.is_valid() ? pages->cluster_ranges : virtual_mesh->get_cluster_ranges(), virtual_mesh->get_cluster_cull(), pages.ptr());
+		geometry_memory += tables.get_size();
+		rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init).bind(uint64_t(gpu_cut), uint64_t(p_previous), tables.groups, tables.clusters, tables.spheres, tables.chunks, pages.is_valid() ? PackedInt32Array() : virtual_mesh->get_cluster_indices()));
 	}
 	update_gizmos();
 }
@@ -552,7 +523,7 @@ int VirtualMultiMeshInstance3D::get_loaded_page_count() const {
 }
 
 bool VirtualMultiMeshInstance3D::is_detail_loaded() const {
-	return gpu_cut == nullptr || page_count == 0 || VirtualGeometryCuller::cut_get_stats(gpu_cut).settled.is_set();
+	return gpu_cut == nullptr || VirtualGeometryCuller::cut_get_stats(gpu_cut).settled.is_set();
 }
 
 bool VirtualMultiMeshInstance3D::is_gpu_driven() const {

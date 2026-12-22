@@ -48,11 +48,11 @@
 #include "core/config/project_settings.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device.h"
-#include "servers/rendering/rendering_device_binds.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
 #endif
@@ -63,6 +63,9 @@ static constexpr uint32_t BUDGET_HEADER_SIZE = 16; // Kept from frame to frame.
 static constexpr uint32_t BUDGET_SIZE = BUDGET_HEADER_SIZE + 2 * (THRESHOLDS + 1) * sizeof(int32_t);
 static constexpr uint32_t COUNT_STRIDE = 4 * sizeof(uint32_t); // Early, rejected, late, hidden triangles.
 static constexpr uint32_t VISIBLE_HEADER_SIZE = 16;
+static constexpr uint32_t VISIBLE_STRIDE = 4 * sizeof(uint32_t);
+static constexpr uint32_t COMMAND_STRIDE = 5 * sizeof(uint32_t);
+static constexpr uint32_t REQUESTS_HEADER = 4; // Integers before the pages: triangles wanted, padding.
 static constexpr uint32_t WORK_HEADER_SIZE = 8;
 static constexpr uint32_t LATE_ARGS_OFFSET = 3 * sizeof(uint32_t);
 
@@ -113,9 +116,9 @@ struct Cut {
 	bool late_done = false;
 	Vector3 eye;
 
-	RID lod;
-	RID ranges;
-	RID cull;
+	RID groups;
+	RID clusters;
+	RID spheres;
 	RID chunks;
 	RID indices;
 	RID instances;
@@ -127,13 +130,20 @@ struct Cut {
 	RID view;
 	RID occlusion;
 	RID budget;
-	RID cluster_pages;
 	RID page_slots;
 	RID page_requests;
 	RID pool; // Owned by the mesh.
 	RID commands; // Owned by the multimesh.
 	RID pyramid; // Owned by the culler.
 	RID sets[PASS_MAX];
+
+	uint32_t pool_triangles = 0; // Room for the cut.
+	uint32_t wanted_triangles = 0; // Room it needed when it was last heard of.
+	uint32_t most_triangles = 0; // Room it needed at most, since most_since.
+	uint64_t most_since = 0; // A share_count.
+	bool pool_grew = false; // Since the last requests.
+	bool pages_changed = false; // Since requests were last asked for,
+	bool requests_outdated = false; // or since those that arrived were.
 
 	uint64_t id = 0; // Tells cuts apart after one was freed.
 	VirtualGeometryResidency residency;
@@ -217,14 +227,71 @@ struct PageBuffers {
 		const VirtualGeometryPages &pages = *settings.pages.ptr();
 		const RID vertices = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(settings.mesh, 0);
 		parts[0] = { vertices, 0, pages.page_vertices * pages.position_stride };
-		parts[1] = { vertices, get_paged_vertex_count(pages, settings.slot_count) * pages.position_stride, pages.page_vertices * pages.normal_stride };
+		parts[1] = { vertices, settings.slot_count * pages.page_vertices * pages.position_stride, pages.page_vertices * pages.normal_stride };
 		parts[2] = { mesh_storage->mesh_surface_get_attribute_buffer_rd_rid(settings.mesh, 0), 0, pages.page_vertices * pages.attribute_stride };
 		parts[3] = { p_cut->indices, 0, pages.page_indices * uint32_t(sizeof(uint16_t)) };
 	}
 };
 
+// Both shader files. Making this is cheap: a version is compiled, or loaded from
+// the shader cache, when the first of its shaders is asked for.
+struct Shaders {
+	VirtualGeometryCullShaderRD cull;
+	VirtualGeometryHizShaderRD hiz;
+	RID cull_version;
+	RID hiz_version;
+
+	Shaders() {
+		cull.initialize(Vector<String>({
+				"\n#define MODE_CHUNKS\n",
+				"\n#define MODE_CHUNK_ARGS\n",
+				"\n#define MODE_MEASURE\n",
+				"\n#define MODE_BUDGET\n",
+				"\n#define MODE_SELECT\n",
+				"\n#define MODE_COMMANDS\n",
+				"\n#define MODE_COPY\n",
+				"\n#define MODE_LATE\n",
+				"\n#define MODE_LATE_COMMANDS\n",
+		})); // In the order of CullPass.
+		hiz.initialize(Vector<String>({
+				"\n#define MODE_FIRST\n",
+				"\n#define MODE_FIRST\n#define MSAA\n",
+				"\n",
+		})); // In the order of HiZPass.
+		cull_version = cull.version_create();
+		hiz_version = hiz.version_create();
+	}
+
+	~Shaders() {
+		cull.version_free(cull_version);
+		hiz.version_free(hiz_version);
+	}
+};
+
+#ifdef TOOLS_ENABLED
+Shaders *export_shaders = nullptr;
+#endif
+
 // A cut that was not updated while others were, this many times, is hidden and wants no pages.
 constexpr uint64_t IDLE_SHARES = 60;
+
+// The pool gives up room that was not needed for this many times.
+constexpr uint64_t POOL_IDLE_SHARES = 600;
+constexpr uint32_t POOL_MIN_TRIANGLES = 4096; // 48 KiB.
+// Clusters hold up to 128 triangles and nearly always over 16, so the pool fills
+// before the list of visible clusters.
+constexpr uint32_t TRIANGLES_PER_CLUSTER = 16;
+
+// Entries in the list of visible clusters, for a pool with room for that many triangles.
+uint32_t get_visible_room(const CutSettings &p_settings, uint32_t p_triangles) {
+	return MIN(p_settings.max_visible, MAX(p_triangles / TRIANGLES_PER_CLUSTER, p_settings.min_visible));
+}
+
+// Room for a cut of that many triangles, with some to spare for the next ones.
+uint32_t get_pool_room(const CutSettings &p_settings, uint32_t p_triangles) {
+	const uint32_t least = MAX(p_settings.min_triangles, POOL_MIN_TRIANGLES);
+	return MIN(p_settings.max_triangles, MAX(p_triangles + p_triangles / 2, least));
+}
 
 // Shaders and depth pyramids, shared by every cut. Exists while there are cuts.
 class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
@@ -240,10 +307,11 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 		Transform3D camera;
 	};
 
-	RID shader[PASS_MAX];
-	RID pipeline[PASS_MAX];
+	Shaders shaders;
+	RID shader[PASS_MAX]; // These belong to the shaders above.
 	RID hiz_shader[HIZ_MAX];
-	RID hiz_pipeline[HIZ_MAX];
+	PipelineDeferredRD pipeline[PASS_MAX]; // Made on worker threads; the first use waits.
+	PipelineDeferredRD hiz_pipeline[HIZ_MAX];
 	RID sampler;
 	bool late_supported = false;
 	HashMap<RID, View> views;
@@ -258,14 +326,15 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 
 	bool _create();
 	bool _bind(Cut *p_cut, RID p_pyramid);
-	void _dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) const;
-	void _dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) const;
+	void _dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y);
+	void _dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset);
 	void _set_target(Cut *p_cut, RID p_render_target);
 	void _resize_pyramid(View &r_view, const Size2i &p_size);
 	void _build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samples);
 	void _update_occlusion(const Cut *p_cut, const View &p_view, bool p_complete) const;
 	void _read_stats(Cut *p_cut) const;
 	void _share_memory();
+	void _fit_pool(Cut *p_cut);
 	bool _remove_slots(Cut *p_cut, uint32_t p_slot_count);
 	bool _finish_read(Cut *p_cut);
 	void _load_pages(Cut *p_cut);
@@ -281,6 +350,7 @@ public:
 	void update(Cut *p_cut, const uint8_t *p_data, RID p_render_target);
 	static void abandon_read(PageRead *p_read);
 	static void free_abandoned_reads(bool p_wait);
+	static bool resize_pool(Cut *p_cut, uint32_t p_triangles);
 	static bool add_slots(Cut *p_cut, uint32_t p_slot_count);
 	static void take_over_pages(Cut *p_cut, const Cut *p_previous);
 
@@ -297,31 +367,15 @@ LocalVector<PageRead *> Culler::abandoned;
 
 bool Culler::_create() {
 	RenderingDevice *rd = RD::get_singleton();
-	static const char *names[PASS_MAX] = { "chunks", "chunk_args", "measure", "budget", "select", "commands", "copy", "late", "late_commands" };
-	static const char *hiz_names[HIZ_MAX] = { "first", "first_msaa", "reduce" };
-
-	Ref<RDShaderFile> file;
-	file.instantiate();
-	if (file->parse_versions_from_text(virtual_geometry_cull_shader_glsl) != OK) {
-		file->print_errors("virtual_geometry_cull");
-		return false;
-	}
 	for (int i = 0; i < PASS_MAX; i++) {
-		shader[i] = rd->shader_create_from_spirv(file->get_spirv_stages(names[i]), String("VirtualGeometryCull:") + names[i]);
+		shader[i] = shaders.cull.version_get_shader(shaders.cull_version, i);
 		ERR_FAIL_COND_V(shader[i].is_null(), false);
-		pipeline[i] = rd->compute_pipeline_create(shader[i]);
-	}
-
-	Ref<RDShaderFile> hiz_file;
-	hiz_file.instantiate();
-	if (hiz_file->parse_versions_from_text(virtual_geometry_hiz_shader_glsl) != OK) {
-		hiz_file->print_errors("virtual_geometry_hiz");
-		return false;
+		pipeline[i].create_compute_pipeline(shader[i]);
 	}
 	for (int i = 0; i < HIZ_MAX; i++) {
-		hiz_shader[i] = rd->shader_create_from_spirv(hiz_file->get_spirv_stages(hiz_names[i]), String("VirtualGeometryHiZ:") + hiz_names[i]);
+		hiz_shader[i] = shaders.hiz.version_get_shader(shaders.hiz_version, i);
 		ERR_FAIL_COND_V(hiz_shader[i].is_null(), false);
-		hiz_pipeline[i] = rd->compute_pipeline_create(hiz_shader[i]);
+		hiz_pipeline[i].create_compute_pipeline(hiz_shader[i]);
 	}
 
 	sampler = rd->sampler_create(RD::SamplerState());
@@ -344,6 +398,7 @@ Culler *Culler::acquire(Cut *p_cut) {
 	}
 	p_cut->id = next_id++;
 	p_cut->last_share = singleton->share_count;
+	p_cut->most_since = singleton->share_count;
 	singleton->cuts.push_back(p_cut);
 	return singleton;
 }
@@ -365,12 +420,12 @@ Culler::~Culler() {
 	for (KeyValue<RID, View> &E : views) {
 		free_if_valid(E.value.pyramid);
 	}
-	// Freeing a shader frees its pipelines too.
-	for (RID &rid : shader) {
-		free_if_valid(rid);
+	// Before their shaders.
+	for (PipelineDeferredRD &deferred : pipeline) {
+		deferred.free();
 	}
-	for (RID &rid : hiz_shader) {
-		free_if_valid(rid);
+	for (PipelineDeferredRD &deferred : hiz_pipeline) {
+		deferred.free();
 	}
 	free_if_valid(sampler);
 }
@@ -433,7 +488,7 @@ void Culler::_build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samp
 			rd->compute_list_add_barrier(list);
 		}
 		const HiZPushConstant push = { { source_size.x, source_size.y }, { dest_size.x, dest_size.y }, 1 << int(p_samples), {} };
-		rd->compute_list_bind_compute_pipeline(list, hiz_pipeline[version]);
+		rd->compute_list_bind_compute_pipeline(list, hiz_pipeline[version].get_rid());
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache(hiz_shader[version], 0, make_sampled(0, sampler, source), make_uniform(RD::UNIFORM_TYPE_IMAGE, 1, r_view.mips[i])), 0);
 		rd->compute_list_set_push_constant(list, &push, sizeof(push));
 		rd->compute_list_dispatch_threads(list, dest_size.x, dest_size.y, 1);
@@ -493,9 +548,9 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 	p_cut->pyramid = p_pyramid;
 
 	const Vector<RD::Uniform> uniforms = {
-		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_cut->lod),
-		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_cut->ranges),
-		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_cut->cull),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_cut->groups),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_cut->clusters),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_cut->spheres),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_cut->indices),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_cut->instances),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_cut->counts),
@@ -510,7 +565,6 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, p_cut->chunks),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 15, p_cut->work),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, p_cut->work_args),
-		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 17, p_cut->cluster_pages),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, p_cut->page_slots),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 19, p_cut->page_requests),
 	};
@@ -522,18 +576,18 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 	return true;
 }
 
-void Culler::_dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) const {
+void Culler::_dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) {
 	RenderingDevice *rd = RD::get_singleton();
-	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass]);
+	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass].get_rid());
 	rd->compute_list_bind_uniform_set(p_list, p_cut->sets[p_pass], 0);
 	rd->compute_list_set_push_constant(p_list, &p_cut->push, sizeof(PushConstant));
 	rd->compute_list_dispatch(p_list, p_x, p_y, 1);
 	rd->compute_list_add_barrier(p_list);
 }
 
-void Culler::_dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) const {
+void Culler::_dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) {
 	RenderingDevice *rd = RD::get_singleton();
-	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass]);
+	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass].get_rid());
 	rd->compute_list_bind_uniform_set(p_list, p_cut->sets[p_pass], 0);
 	rd->compute_list_set_push_constant(p_list, &p_cut->push, sizeof(PushConstant));
 	rd->compute_list_dispatch_indirect(p_list, p_args, p_offset);
@@ -559,6 +613,11 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 	p_cut->last_share = share_count;
 
 	memcpy(&p_cut->push, p_data, sizeof(PushConstant));
+	p_cut->push.pool_capacity = p_cut->pool_triangles;
+	p_cut->push.max_visible = get_visible_room(settings, p_cut->pool_triangles);
+	p_cut->push.max_pool_capacity = settings.max_triangles;
+	p_cut->push.max_max_visible = get_visible_room(settings, settings.max_triangles);
+	p_cut->push.triangles_per_cluster = TRIANGLES_PER_CLUSTER;
 	const bool occlusion = late_supported && p_render_target.is_valid() && (p_cut->push.flags & FLAG_OCCLUSION);
 	if (!occlusion && (p_cut->push.flags & FLAG_CAMERA_GUESSED)) {
 		p_render_target = RID(); // Only the late pass knows the camera that really draws.
@@ -569,7 +628,7 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 	p_cut->late = occlusion;
 	p_cut->late_done = false;
 
-	const bool ask = settings.pages.is_valid() && !p_cut->requests_pending;
+	const bool ask = !p_cut->requests_pending;
 	if (settings.pages.is_valid()) {
 		_load_pages(p_cut);
 	}
@@ -583,9 +642,7 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 		p_cut->push.flags &= ~FLAG_OCCLUSION; // Nothing to test against yet.
 	}
 
-	if (settings.pages.is_valid()) {
-		rd->buffer_clear(p_cut->page_requests, 0, settings.pages->page_count * sizeof(uint32_t));
-	}
+	rd->buffer_clear(p_cut->page_requests, 0, (REQUESTS_HEADER + (settings.pages.is_valid() ? settings.pages->page_count : 1)) * sizeof(uint32_t));
 	rd->buffer_update(p_cut->view, 0, VIEW_SIZE, p_data + sizeof(PushConstant));
 	rd->buffer_update(p_cut->instances, 0, settings.instance_count * INSTANCE_STRIDE * sizeof(float), p_data + HEADER_SIZE);
 	rd->buffer_clear(p_cut->counts, 0, settings.instance_count * COUNT_STRIDE);
@@ -607,6 +664,7 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 	if (ask) {
 		// Arrives a few frames later, without waiting for the GPU.
 		p_cut->requests_pending = rd->buffer_get_data_async(p_cut->page_requests, callable_mp_static(&Culler::_requests_arrived).bind(p_cut->id)) == OK;
+		p_cut->pages_changed = false;
 	}
 }
 
@@ -687,6 +745,62 @@ bool Culler::_finish_read(Cut *p_cut) {
 	return true;
 }
 
+// False if there is no memory for it.
+bool Culler::resize_pool(Cut *p_cut, uint32_t p_triangles) {
+	RenderingDevice *rd = RD::get_singleton();
+	const CutSettings &settings = p_cut->settings;
+	const RID visible = rd->storage_buffer_create(VISIBLE_HEADER_SIZE + get_visible_room(settings, p_triangles) * VISIBLE_STRIDE);
+	if (visible.is_null()) {
+		return false;
+	}
+	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_replace_index_buffer(settings.mesh, 0, p_triangles * 3)) {
+		rd->free_rid(visible);
+		return false;
+	}
+	free_if_valid(p_cut->visible); // Frees the uniform sets too.
+	p_cut->visible = visible;
+	p_cut->pool_triangles = p_triangles;
+	rd->buffer_clear(visible, 0, VISIBLE_HEADER_SIZE);
+	p_cut->late = false; // A late pass that never ran would read the new list with the old limits.
+	if (p_cut->updated) {
+		// They are for the old pool, and a hidden cut doesn't get new ones.
+		rd->buffer_clear(RS::get_singleton()->multimesh_get_command_buffer_rd_rid(settings.multimesh), 0, 3 * settings.instance_count * COMMAND_STRIDE);
+		p_cut->updated = false;
+	}
+	return true;
+}
+
+// Follows the size of the cut. Only between frames, like _share_memory().
+void Culler::_fit_pool(Cut *p_cut) {
+	CutSettings &settings = p_cut->settings;
+	const uint32_t room = p_cut->pool_triangles;
+	const uint64_t idle = share_count - p_cut->last_share;
+	if (idle > 1) {
+		const uint32_t least = get_pool_room(settings, 0);
+		if (idle > POOL_IDLE_SHARES && room > least && resize_pool(p_cut, least)) {
+			p_cut->stats.settled.clear(); // When it is seen again, it knows what it wanted.
+		}
+		return;
+	}
+	const uint32_t wanted = p_cut->wanted_triangles;
+	if (room < settings.max_triangles && wanted > room - room / 8) {
+		if (resize_pool(p_cut, get_pool_room(settings, wanted))) {
+			p_cut->pool_grew = true;
+			p_cut->stats.settled.clear();
+		} else {
+			settings.max_visible = get_visible_room(settings, room); // Make do with this.
+			settings.max_triangles = room;
+		}
+	} else if (share_count - p_cut->most_since > POOL_IDLE_SHARES) {
+		const uint32_t enough = get_pool_room(settings, p_cut->most_triangles);
+		if (enough < room / 2) {
+			resize_pool(p_cut, enough);
+		}
+		p_cut->most_triangles = wanted;
+		p_cut->most_since = share_count;
+	}
+}
+
 // Gives each cut the slots its share of the memory is good for. Only between
 // frames: a cut that was updated already has indices into the slots of before.
 void Culler::_share_memory() {
@@ -699,13 +813,27 @@ void Culler::_share_memory() {
 	uint64_t least = 0;
 	for (Cut *cut : cuts) {
 		const CutSettings &settings = cut->settings;
-		if (settings.pages.is_null() || !cut->ready) {
+		if (!cut->ready) {
 			continue;
 		}
-		if (!cut->arrived.is_empty()) {
+		const bool arrived = !cut->arrived.is_empty();
+		if (arrived) {
 			cut->requests = cut->arrived;
 			cut->arrived.clear();
-			cut->wanted_count = cut->residency.count_wanted(reinterpret_cast<const uint32_t *>(cut->requests.ptr()), cut->wanted);
+			cut->requests_outdated = cut->pages_changed;
+			cut->wanted_triangles = MIN(reinterpret_cast<const uint32_t *>(cut->requests.ptr())[0], settings.max_triangles);
+			cut->most_triangles = MAX(cut->most_triangles, cut->wanted_triangles);
+			cut->pool_grew = false;
+		}
+		_fit_pool(cut);
+		if (arrived && (settings.pages.is_null() || cut->failed)) {
+			cut->stats.settled.set_to(!cut->pool_grew); // No pages are on their way.
+		}
+		if (settings.pages.is_null()) {
+			continue;
+		}
+		if (arrived) {
+			cut->wanted_count = cut->residency.count_wanted(reinterpret_cast<const uint32_t *>(cut->requests.ptr()) + REQUESTS_HEADER, cut->wanted);
 		}
 		VirtualGeometryBudget::Consumer consumer;
 		consumer.page_size = settings.pages->get_page_size();
@@ -787,7 +915,7 @@ void Culler::_load_pages(Cut *p_cut) {
 	if (p_cut->requests.is_empty() || p_cut->failed) {
 		return; // Nothing new.
 	}
-	const uint32_t *priorities = reinterpret_cast<const uint32_t *>(p_cut->requests.ptr());
+	const uint32_t *priorities = reinterpret_cast<const uint32_t *>(p_cut->requests.ptr()) + REQUESTS_HEADER;
 	// A cut that comes too late keeps its requests.
 	const bool in_file = p_cut->settings.pages->is_in_file();
 	const uint32_t limit = in_file ? READ_LIMIT : UPLOAD_LIMIT;
@@ -803,7 +931,8 @@ void Culler::_load_pages(Cut *p_cut) {
 	LocalVector<VirtualGeometryResidency::Load> loaded;
 	p_cut->residency.update(priorities, max_loads, dropped, loaded);
 	p_cut->requests.clear();
-	p_cut->stats.settled.set_to(loaded.is_empty() && !p_cut->waiting);
+	// The cut gets larger with every page, so the pool fits only if it did with all of them.
+	p_cut->stats.settled.set_to(loaded.is_empty() && !p_cut->waiting && !p_cut->pool_grew && !p_cut->requests_outdated);
 	if (loaded.is_empty()) {
 		return; // Then none are dropped either.
 	}
@@ -827,6 +956,8 @@ void Culler::_upload_pages(Cut *p_cut, const LocalVector<uint32_t> &p_dropped, c
 	RenderingDevice *rd = RD::get_singleton();
 	const VirtualGeometryPages &pages = *p_cut->settings.pages.ptr();
 	const PageBuffers to(p_cut);
+	p_cut->pages_changed = true;
+	p_cut->requests_outdated = true;
 	const uint32_t none = 0;
 	for (uint32_t page : p_dropped) {
 		rd->buffer_update(p_cut->page_slots, page * sizeof(uint32_t), sizeof(none), &none);
@@ -856,7 +987,7 @@ bool Culler::add_slots(Cut *p_cut, uint32_t p_slot_count) {
 	if (indices.is_null()) {
 		return false;
 	}
-	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, get_paged_vertex_count(pages, p_slot_count))) {
+	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, p_slot_count * pages.page_vertices)) {
 		rd->free_rid(indices);
 		return false;
 	}
@@ -918,7 +1049,7 @@ bool Culler::_remove_slots(Cut *p_cut, uint32_t p_slot_count) {
 	}
 	rd->free_rid(between);
 	p_cut->stats.loaded_pages.set(p_cut->residency.get_loaded_count());
-	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, get_paged_vertex_count(pages, p_slot_count))) {
+	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, p_slot_count * pages.page_vertices)) {
 		rd->free_rid(indices);
 		p_cut->residency.add_slots(settings.slot_count - p_slot_count); // They are still there.
 		return false;
@@ -1024,7 +1155,7 @@ void Culler::_read_stats(Cut *p_cut) const {
 	}
 	p_cut->stats.triangles.set(uint32_t(drawn));
 	p_cut->stats.cut_triangles.set(uint32_t(cut_triangles));
-	p_cut->stats.clusters.set(MIN(*reinterpret_cast<const uint32_t *>(visible.ptr()), p_cut->settings.max_visible));
+	p_cut->stats.clusters.set(MIN(*reinterpret_cast<const uint32_t *>(visible.ptr()), p_cut->push.max_visible));
 	p_cut->stats.error_bits.set(*reinterpret_cast<const uint32_t *>(budget.ptr()));
 }
 
@@ -1042,7 +1173,7 @@ const Stats &cut_get_stats(const Cut *p_cut) {
 	return p_cut->stats;
 }
 
-void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices) {
+void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_groups, const PackedInt32Array &p_clusters, const PackedFloat32Array &p_spheres, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices) {
 #ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
 	Cut *cut = reinterpret_cast<Cut *>(p_cut);
 	RenderingDevice *rd = RD::get_singleton();
@@ -1051,19 +1182,30 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 		return;
 	}
 	const CutSettings &settings = cut->settings;
-	RendererRD::MeshStorage::get_singleton()->mesh_surface_extend_index_buffer(settings.mesh, 0, settings.pool_capacity);
+	const Cut *previous = reinterpret_cast<const Cut *>(p_previous);
+	if (previous != nullptr && !previous->ready) {
+		previous = nullptr;
+	}
+	if (previous != nullptr) {
+		cut->wanted_triangles = previous->wanted_triangles; // Or a change to the node would show for a while.
+		cut->most_triangles = previous->wanted_triangles;
+	}
+	if (!Culler::resize_pool(cut, get_pool_room(settings, cut->wanted_triangles)) && !Culler::resize_pool(cut, get_pool_room(settings, 0))) {
+		Culler::singleton->release(cut);
+		cut->stats.settled.set();
+		ERR_FAIL_MSG("Not enough video memory for the triangles of a VirtualMultiMeshInstance3D: it is not drawn.");
+	}
 	const uint32_t max_chunks = p_chunks.size() / CHUNK_STRIDE * settings.instance_count;
-	cut->lod = storage_from(p_lod);
-	cut->ranges = storage_from(p_ranges);
-	cut->cull = storage_from(p_cull);
+	cut->groups = storage_from(p_groups);
+	cut->clusters = storage_from(p_clusters);
+	cut->spheres = storage_from(p_spheres);
 	cut->chunks = storage_from(p_chunks);
 	const VirtualGeometryPages *pages = settings.pages.ptr();
 	const uint32_t page_count = pages != nullptr ? pages->page_count : 1;
 	cut->page_slots = rd->storage_buffer_create(page_count * sizeof(uint32_t));
-	cut->page_requests = rd->storage_buffer_create(page_count * sizeof(uint32_t));
+	cut->page_requests = rd->storage_buffer_create((REQUESTS_HEADER + page_count) * sizeof(uint32_t));
 	rd->buffer_clear(cut->page_slots, 0, page_count * sizeof(uint32_t));
 	if (pages != nullptr) {
-		cut->cluster_pages = rd->storage_buffer_create(pages->cluster_pages.size() * sizeof(VirtualGeometryPages::ClusterPage), pages->cluster_pages.span().reinterpret<uint8_t>());
 		const uint32_t index_size = pages->page_indices * sizeof(uint16_t);
 		cut->indices = rd->storage_buffer_create(settings.slot_count * index_size);
 		LocalVector<uint32_t> slots; // The roots are in the mesh from the start.
@@ -1075,17 +1217,14 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 		cut->residency.setup(page_count, pages->root_page_count, settings.slot_count, pages->needs, pages->needs_offset);
 		cut->stats.loaded_pages.set(pages->root_page_count);
 		cut->stats.slots.set(settings.slot_count);
-		const Cut *previous = reinterpret_cast<const Cut *>(p_previous);
-		if (previous != nullptr && previous->ready && previous->settings.pages == settings.pages) {
+		if (previous != nullptr && previous->settings.pages == settings.pages) {
 			Culler::take_over_pages(cut, previous);
 		}
 	} else {
-		cut->cluster_pages = rd->storage_buffer_create(sizeof(VirtualGeometryPages::ClusterPage));
 		cut->indices = storage_from(p_indices);
 	}
 	cut->instances = rd->storage_buffer_create(settings.instance_count * INSTANCE_STRIDE * sizeof(float));
 	cut->counts = rd->storage_buffer_create(settings.instance_count * COUNT_STRIDE);
-	cut->visible = rd->storage_buffer_create(VISIBLE_HEADER_SIZE + settings.max_visible * 4 * sizeof(uint32_t));
 	cut->visible_args = rd->storage_buffer_create(6 * sizeof(uint32_t), Span<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	cut->work = rd->storage_buffer_create(WORK_HEADER_SIZE + max_chunks * 2 * sizeof(uint32_t));
 	cut->work_args = rd->storage_buffer_create(3 * sizeof(uint32_t), Span<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
@@ -1119,7 +1258,7 @@ void cut_free(uint64_t p_cut) {
 				RD::get_singleton()->free_rid(set);
 			}
 		}
-		for (RID *buffer : { &cut->lod, &cut->ranges, &cut->cull, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->cluster_pages, &cut->page_slots, &cut->page_requests }) {
+		for (RID *buffer : { &cut->groups, &cut->clusters, &cut->spheres, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->page_slots, &cut->page_requests }) {
 			free_if_valid(*buffer);
 		}
 		if (cut->read != nullptr) {
@@ -1136,6 +1275,70 @@ void finish_reads() {
 	Culler::free_abandoned_reads(true);
 #endif
 }
+
+Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const VirtualGeometryPages *p_pages) {
+	const uint32_t cluster_count = p_lod.size() / VirtualMesh::LOD_STRIDE;
+	Tables tables;
+	tables.clusters.resize(cluster_count * CLUSTER_STRIDE);
+	tables.spheres.resize(cluster_count * 4);
+	int32_t *w = tables.clusters.ptrw();
+	float *spheres = tables.spheres.ptrw();
+	const float *lod = p_lod.ptr();
+	const int32_t *ranges = p_ranges.ptr();
+	const float *cull = p_cull.ptr();
+	LocalVector<Group> groups;
+	HashMap<Group, uint32_t> numbers;
+	for (uint32_t c = 0; c < cluster_count; c++) {
+		for (uint32_t i = 0; i < 2; i++) { // The group it replaces, then its own.
+			const float *from = lod + c * VirtualMesh::LOD_STRIDE + i * 5;
+			Group group;
+			group.error = from[4];
+			if (group.error > 0.0f && group.error < FLT_MAX) { // Else it is the same from anywhere.
+				memcpy(group.sphere, from, sizeof(group.sphere));
+			}
+			if (p_pages != nullptr) {
+				group.page = i == 0 ? p_pages->cluster_pages[c].child_page : p_pages->cluster_pages[c].page;
+			}
+			// Mostly the same as for the cluster before.
+			if (c > 0 && groups[w[(c - 1) * CLUSTER_STRIDE + i]] == group) {
+				w[c * CLUSTER_STRIDE + i] = w[(c - 1) * CLUSTER_STRIDE + i];
+				continue;
+			}
+			HashMap<Group, uint32_t>::Iterator known = numbers.find(group);
+			if (!known) {
+				known = numbers.insert(group, groups.size());
+				groups.push_back(group);
+			}
+			w[c * CLUSTER_STRIDE + i] = known->value;
+		}
+		w[c * CLUSTER_STRIDE + 2] = ranges[c * VirtualMesh::RANGE_STRIDE];
+		w[c * CLUSTER_STRIDE + 3] = ranges[c * VirtualMesh::RANGE_STRIDE + 1];
+		memcpy(spheres + c * 4, cull + c * VirtualMesh::CULL_STRIDE, 4 * sizeof(float));
+	}
+	tables.groups.resize(groups.size() * sizeof(Group));
+	memcpy(tables.groups.ptrw(), groups.ptr(), tables.groups.size());
+	tables.chunks = build_chunks(p_lod);
+	return tables;
+}
+
+#ifdef TOOLS_ENABLED
+void begin_export() {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	if (RD::get_singleton() != nullptr && export_shaders == nullptr) {
+		export_shaders = memnew(Shaders);
+	}
+#endif
+}
+
+void end_export() {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	if (export_shaders != nullptr) {
+		memdelete(export_shaders);
+		export_shaders = nullptr;
+	}
+#endif
+}
+#endif // TOOLS_ENABLED
 
 PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod) {
 	const uint32_t cluster_count = p_lod.size() / VirtualMesh::LOD_STRIDE;

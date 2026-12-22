@@ -292,6 +292,48 @@ TEST_CASE("[VirtualGeometry] Pages hold every cluster and whole groups") {
 	CHECK_MESSAGE(children_match, "Every cluster knows, and is needed by, the page it stands in for.");
 }
 
+TEST_CASE("[VirtualGeometry] Pages merge equal vertices") {
+	Array arrays = make_grid_arrays(64);
+	Ref<VirtualMesh> mesh;
+	mesh.instantiate();
+	REQUIRE(mesh->create_from_arrays(arrays) == OK);
+	// The same clusters, but no two corners share a vertex.
+	const PackedInt32Array cluster_indices = mesh->get_cluster_indices();
+	const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+	PackedVector3Array split_vertices;
+	PackedInt32Array split_indices;
+	for (int i = 0; i < cluster_indices.size(); i++) {
+		split_vertices.push_back(vertices[cluster_indices[i]]);
+		split_indices.push_back(i);
+	}
+	Array shared_arrays;
+	shared_arrays.resize(Mesh::ARRAY_MAX);
+	shared_arrays[Mesh::ARRAY_VERTEX] = vertices;
+	Array split_arrays;
+	split_arrays.resize(Mesh::ARRAY_MAX);
+	split_arrays[Mesh::ARRAY_VERTEX] = split_vertices;
+
+	VirtualGeometryPages shared;
+	VirtualGeometryPages split;
+	REQUIRE(shared.build(shared_arrays, vertices.size(), mesh->get_cluster_lod(), mesh->get_cluster_ranges(), cluster_indices));
+	REQUIRE(split.build(split_arrays, split_vertices.size(), mesh->get_cluster_lod(), mesh->get_cluster_ranges(), split_indices));
+	REQUIRE(split.page_count == shared.page_count);
+	REQUIRE(split.get_page_size() == shared.get_page_size());
+	bool same = true;
+	for (uint32_t i = 0; i < shared.page_count; i++) {
+		const uint8_t *a = shared.get_page(i);
+		const uint8_t *b = split.get_page(i);
+		const uint32_t vertices_size = shared.page_vertices * shared.get_vertex_size();
+		const uint16_t *a_indices = reinterpret_cast<const uint16_t *>(a + vertices_size);
+		const uint16_t *b_indices = reinterpret_cast<const uint16_t *>(b + vertices_size);
+		for (uint32_t k = 0; k < shared.page_indices; k++) {
+			same = same && a_indices[k] == b_indices[k];
+			same = same && memcmp(a + a_indices[k] * shared.position_stride, b + b_indices[k] * split.position_stride, shared.position_stride) == 0;
+		}
+	}
+	CHECK(same);
+}
+
 TEST_CASE("[VirtualGeometry] Any set of loaded pages gives a cut without cracks") {
 	const PagedGrid grid(64);
 	const VirtualGeometryPages &pages = grid.pages;
@@ -649,6 +691,15 @@ TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
 		broken.instantiate();
 		CHECK(broken->open(broken_path) == ERR_FILE_CORRUPT);
 	}
+	CHECK_FALSE(VirtualGeometryPages::is_file_current(broken_path + ".missing"));
+	CHECK(VirtualGeometryPages::is_file_current(path));
+	PackedByteArray older = good;
+	older.write[4] = VirtualGeometryPages::FILE_VERSION - 1;
+	{
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(older);
+	}
+	CHECK_FALSE(VirtualGeometryPages::is_file_current(broken_path));
 	// Opens, as only a page that is read later is broken.
 	PackedByteArray torn = good;
 	memset(torn.ptrw() + torn.size() - 256, 0xff, 256);
@@ -674,6 +725,26 @@ TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
 		Ref<VirtualGeometryPages> broken;
 		broken.instantiate();
 		broken->open(broken_path); // Must not crash; not every change can be noticed.
+	}
+	// Nor must reading a page that was changed.
+	for (int i = 0; i < 300; i++) {
+		PackedByteArray bad = good;
+		for (int k = 0; k < 4; k++) {
+			bad.write[good.size() / 4 + random.rand() % (good.size() * 3 / 4)] = random.rand();
+		}
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(bad.ptr(), bad.size());
+		f.unref();
+		Ref<VirtualGeometryPages> broken;
+		broken.instantiate();
+		if (broken->open(broken_path) == OK) {
+			LocalVector<uint32_t> all;
+			for (uint32_t page = 0; page < broken->page_count; page++) {
+				all.push_back(page);
+			}
+			bytes.resize(broken->page_count * broken->get_page_size());
+			broken->read_pages(all, bytes.ptr());
+		}
 	}
 	ERR_PRINT_ON;
 }
@@ -872,6 +943,41 @@ TEST_CASE("[VirtualGeometry] Chunk bounds never hide a cluster of the cut") {
 	}
 	CHECK(broken == 0);
 	CHECK(skippable > 0);
+}
+
+TEST_CASE("[VirtualGeometry] The tables for the GPU say the same of every cluster") {
+	const PagedGrid grid(128);
+	const PackedFloat32Array lod = grid.mesh->get_cluster_lod();
+	const PackedFloat32Array cull = grid.mesh->get_cluster_cull();
+	const int cluster_count = grid.mesh->get_cluster_count();
+	for (const VirtualGeometryPages *pages : { (const VirtualGeometryPages *)nullptr, &grid.pages }) {
+		const PackedInt32Array ranges = pages != nullptr ? pages->cluster_ranges : grid.mesh->get_cluster_ranges();
+		const VirtualGeometryCuller::Tables tables = VirtualGeometryCuller::build_tables(lod, ranges, cull, pages);
+		const VirtualGeometryCuller::Group *groups = reinterpret_cast<const VirtualGeometryCuller::Group *>(tables.groups.ptr());
+		const int group_count = tables.groups.size() / sizeof(VirtualGeometryCuller::Group);
+		CHECK(group_count < cluster_count / 2);
+		REQUIRE(tables.clusters.size() == cluster_count * 4);
+		REQUIRE(tables.spheres.size() == cluster_count * 4);
+		int wrong = 0;
+		for (int c = 0; c < cluster_count; c++) {
+			const int32_t *cluster = tables.clusters.ptr() + c * 4;
+			for (int i = 0; i < 2; i++) {
+				REQUIRE(cluster[i] < group_count);
+				const VirtualGeometryCuller::Group &group = groups[cluster[i]];
+				const float *from = lod.ptr() + c * VirtualMesh::LOD_STRIDE + i * 5;
+				wrong += group.error != from[4] ? 1 : 0;
+				if (from[4] > 0.0f && from[4] < FLT_MAX) {
+					wrong += memcmp(group.sphere, from, sizeof(group.sphere)) != 0 ? 1 : 0;
+				}
+				if (pages != nullptr) {
+					wrong += group.page != (i == 0 ? pages->cluster_pages[c].child_page : pages->cluster_pages[c].page) ? 1 : 0;
+				}
+			}
+			wrong += memcmp(cluster + 2, ranges.ptr() + c * VirtualMesh::RANGE_STRIDE, 2 * sizeof(int32_t)) != 0 ? 1 : 0;
+			wrong += memcmp(tables.spheres.ptr() + c * 4, cull.ptr() + c * VirtualMesh::CULL_STRIDE, 4 * sizeof(float)) != 0 ? 1 : 0;
+		}
+		CHECK(wrong == 0);
+	}
 }
 
 // Splits the grid's triangles in two along a wavy line, each half with its own vertices.

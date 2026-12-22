@@ -60,11 +60,12 @@ struct GroupKey {
 
 struct Group {
 	LocalVector<uint32_t> clusters;
+	Vector3 center;
 	uint32_t level = 0;
 	uint32_t order = 0; // Along a curve through space.
 	uint32_t vertex_count = 0;
 	uint32_t index_count = 0;
-	uint32_t page = 0;
+	uint32_t page = UINT32_MAX;
 	bool root = false;
 
 	bool operator<(const Group &p_other) const {
@@ -91,6 +92,143 @@ uint32_t morton_order(const Vector3 &p_position, const AABB &p_bounds) {
 	}
 	return order;
 }
+
+// Puts groups into pages. Every vertex is stored once per page and most of them
+// belong to one or two groups, so what a page has room for depends on which
+// groups are in it.
+struct PagePacker {
+	static constexpr uint32_t WINDOW = 64; // How many groups to look at that share nothing with the page.
+	static constexpr uint32_t MAX_NEIGHBOURS = 256; // How many that do. More only if many share the same vertex.
+	static constexpr float DISTANCE_WEIGHT = 2.0f;
+	static constexpr float GAP_WEIGHT = 0.5f;
+
+	LocalVector<Group> &groups;
+	const LocalVector<uint32_t> &vertices; // Of the groups, one after the other.
+	const LocalVector<uint32_t> &vertices_offset;
+	uint32_t page_vertices = 0;
+	uint32_t page_indices = 0;
+	float size = 1.0f; // Of the mesh.
+	uint32_t page_count = 0;
+	LocalVector<uint32_t> order; // The groups by page.
+
+private:
+	static constexpr uint32_t NONE = UINT32_MAX;
+
+	LocalVector<uint32_t> last_page; // Of each vertex.
+	LocalVector<uint32_t> last_use; // Of each vertex, into vertices.
+	LocalVector<uint32_t> previous_use; // Of the same vertex.
+	LocalVector<uint32_t> user; // Of each use: the group.
+	LocalVector<uint32_t> shared; // Vertices of each group that the page has already.
+	LocalVector<uint32_t> next; // Group that is in no page yet, one further on for each.
+	LocalVector<uint32_t> previous;
+
+public:
+	PagePacker(LocalVector<Group> &r_groups, const LocalVector<uint32_t> &p_vertices, const LocalVector<uint32_t> &p_vertices_offset, uint32_t p_vertex_count) :
+			groups(r_groups), vertices(p_vertices), vertices_offset(p_vertices_offset) {
+		last_page.resize(p_vertex_count);
+		last_use.resize(p_vertex_count);
+		for (uint32_t v = 0; v < p_vertex_count; v++) {
+			last_page[v] = NONE;
+			last_use[v] = NONE;
+		}
+		previous_use.resize(vertices.size());
+		user.resize(vertices.size());
+		shared.resize_initialized(groups.size());
+		next.resize(groups.size() + 1);
+		previous.resize(groups.size() + 1);
+	}
+
+	// Starts new pages for the groups from p_from to p_to - 1, which are sorted along a curve.
+	void pack(uint32_t p_from, uint32_t p_to) {
+		const uint32_t first_use = vertices_offset[p_from];
+		for (uint32_t g = p_from; g < p_to; g++) {
+			for (uint32_t i = vertices_offset[g]; i < vertices_offset[g + 1]; i++) {
+				const uint32_t last = last_use[vertices[i]];
+				previous_use[i] = last != NONE && last >= first_use ? last : NONE;
+				last_use[vertices[i]] = i;
+				user[i] = g;
+			}
+			next[g] = g + 1;
+			previous[g] = g > p_from ? g - 1 : NONE;
+		}
+		const float average_vertices = float(vertices.size()) / groups.size();
+		uint32_t first = p_from;
+		LocalVector<uint32_t> neighbours;
+		while (first < p_to) {
+			const uint32_t page = page_count++;
+			uint32_t used_vertices = 0;
+			uint32_t used_indices = 0;
+			uint32_t used_groups = 0;
+			Vector3 center;
+			neighbours.clear();
+			uint32_t best = first;
+			while (best != NONE) {
+				Group &added = groups[best];
+				added.page = page;
+				order.push_back(best);
+				if (previous[best] == NONE) {
+					first = next[best];
+				} else {
+					next[previous[best]] = next[best];
+				}
+				if (next[best] < p_to) {
+					previous[next[best]] = previous[best];
+				}
+				used_vertices += added.vertex_count - shared[best];
+				used_indices += added.index_count;
+				center = (center * used_groups + added.center) / (used_groups + 1);
+				used_groups++;
+				for (uint32_t i = vertices_offset[best]; i < vertices_offset[best + 1]; i++) {
+					const uint32_t v = vertices[i];
+					if (last_page[v] == page) {
+						continue;
+					}
+					last_page[v] = page;
+					for (uint32_t use = last_use[v]; use != NONE; use = previous_use[use]) {
+						const uint32_t g = user[use];
+						if (groups[g].page == NONE && shared[g]++ == 0) {
+							neighbours.push_back(g);
+						}
+					}
+				}
+
+				best = NONE;
+				float best_score = 0.0f;
+				auto consider = [&](uint32_t p_group) {
+					const Group &group = groups[p_group];
+					const uint32_t vertices_after = used_vertices + group.vertex_count - shared[p_group];
+					if (group.page != NONE || vertices_after > page_vertices || used_indices + group.index_count > page_indices) {
+						return;
+					}
+					// Prefer what shares vertices and is close, and don't leave a gap that no group fits in.
+					float score = float(shared[p_group]) / MAX(group.vertex_count, 1u) - DISTANCE_WEIGHT * float(group.center.distance_to(center)) / size;
+					const float gap = page_vertices - vertices_after;
+					if (gap < average_vertices) {
+						score -= GAP_WEIGHT * gap / average_vertices;
+					}
+					if (best == NONE || score > best_score) {
+						best = p_group;
+						best_score = score;
+					}
+				};
+				for (uint32_t i = 0; i < neighbours.size() && i < MAX_NEIGHBOURS;) {
+					if (groups[neighbours[i]].page != NONE) {
+						neighbours.remove_at_unordered(i);
+					} else {
+						consider(neighbours[i++]);
+					}
+				}
+				uint32_t g = first;
+				for (uint32_t i = 0; i < WINDOW && g < p_to; i++, g = next[g]) {
+					consider(g);
+				}
+			}
+			for (uint32_t g : neighbours) {
+				shared[g] = 0;
+			}
+		}
+	}
+};
 
 // Picks vertices by p_source, which may repeat them, from every vertex array.
 Array gather_vertices(const Array &p_arrays, const LocalVector<uint32_t> &p_source, uint32_t p_vertex_count) {
@@ -177,7 +315,8 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 	for (uint32_t g = 0; g < groups.size(); g++) {
 		Group &group = groups[g];
 		const float *parent = lod + group.clusters[0] * VirtualMesh::LOD_STRIDE + 5;
-		group.order = morton_order(Vector3(parent[0], parent[1], parent[2]), bounds);
+		group.center = Vector3(parent[0], parent[1], parent[2]);
+		group.order = morton_order(group.center, bounds);
 		for (uint32_t c : group.clusters) {
 			const int32_t *range = ranges + c * VirtualMesh::RANGE_STRIDE;
 			ERR_FAIL_COND_V(range[0] < 0 || range[1] < 0 || int64_t(range[0]) + range[1] > p_indices.size(), false);
@@ -195,7 +334,7 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 		total_vertices += group.vertex_count;
 		total_indices += group.index_count;
 	}
-	if (largest_vertices > 65536) {
+	if (largest_vertices > 65536 || total_vertices == 0) {
 		return false;
 	}
 	page_vertices = largest_vertices;
@@ -208,25 +347,44 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 
 	groups.sort();
 
-	// Fill the pages in order. A page never mixes levels, except for the roots.
-	page_count = 0;
-	uint32_t used_vertices = 0;
-	uint32_t used_indices = 0;
+	LocalVector<uint32_t> group_vertices;
+	LocalVector<uint32_t> group_vertices_offset;
+	group_vertices.reserve(total_vertices);
+	for (uint32_t &user : last_user) {
+		user = UINT32_MAX;
+	}
 	for (uint32_t g = 0; g < groups.size(); g++) {
-		Group &group = groups[g];
-		const bool same_kind = g > 0 && group.root == groups[g - 1].root && (group.root || group.level == groups[g - 1].level);
-		if (!same_kind || used_vertices + group.vertex_count > page_vertices || used_indices + group.index_count > page_indices) {
-			page_count++;
-			used_vertices = 0;
-			used_indices = 0;
-		}
-		group.page = page_count - 1;
-		used_vertices += group.vertex_count; // Too many if groups share some.
-		used_indices += group.index_count;
-		if (group.root) {
-			root_page_count = page_count;
+		group_vertices_offset.push_back(group_vertices.size());
+		for (uint32_t c : groups[g].clusters) {
+			const int32_t *range = ranges + c * VirtualMesh::RANGE_STRIDE;
+			for (int32_t i = 0; i < range[1]; i++) {
+				const uint32_t v = p_indices[range[0] + i];
+				if (last_user[v] != g) {
+					last_user[v] = g;
+					group_vertices.push_back(v);
+				}
+			}
 		}
 	}
+	group_vertices_offset.push_back(group_vertices.size());
+
+	// A page never mixes levels, except for the roots.
+	PagePacker packer(groups, group_vertices, group_vertices_offset, p_vertex_count);
+	packer.page_vertices = page_vertices;
+	packer.page_indices = page_indices;
+	packer.size = MAX(float(bounds.get_longest_axis_size()), 1e-20f);
+	for (uint32_t from = 0; from < groups.size();) {
+		uint32_t to = from + 1;
+		while (to < groups.size() && groups[to].root == groups[from].root && (groups[to].root || groups[to].level == groups[from].level)) {
+			to++;
+		}
+		packer.pack(from, to);
+		if (groups[from].root) {
+			root_page_count = packer.page_count;
+		}
+		from = to;
+	}
+	page_count = packer.page_count;
 
 	cluster_pages.resize(cluster_count);
 	cluster_ranges = p_ranges;
@@ -238,11 +396,13 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 	for (uint32_t &user : last_user) {
 		user = UINT32_MAX;
 	}
-	used_vertices = 0;
-	used_indices = 0;
-	for (uint32_t g = 0; g < groups.size(); g++) {
+	uint32_t used_vertices = 0;
+	uint32_t used_indices = 0;
+	uint32_t last_page = UINT32_MAX;
+	for (uint32_t g : packer.order) {
 		const Group &group = groups[g];
-		if (g > 0 && group.page != groups[g - 1].page) {
+		if (group.page != last_page) {
+			last_page = group.page;
 			used_vertices = 0;
 			used_indices = 0;
 		}
@@ -305,34 +465,62 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 	return true;
 }
 
-bool VirtualGeometryPages::build_vertices(const Array &p_arrays, uint32_t p_vertex_count) {
+bool VirtualGeometryPages::build(const Array &p_arrays, uint32_t p_vertex_count, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices) {
+	if (uint64_t(p_vertex_count) * measure_vertex_size(p_arrays, p_vertex_count) > INT32_MAX) {
+		return false; // The renderer can't convert that many at once.
+	}
+	Array arrays = p_arrays.duplicate();
+	arrays[Mesh::ARRAY_INDEX] = Variant();
+	RenderingServerTypes::SurfaceData surface;
 	const RenderingServer *rs = RenderingServer::get_singleton();
-	ERR_FAIL_COND_V(source_vertices.size() != size_t(page_count) * page_vertices, false);
-	LocalVector<uint32_t> source;
-	source.resize(page_vertices);
-	for (uint32_t page = 0; page < page_count; page++) {
-		memcpy(source.ptr(), &source_vertices[size_t(page) * page_vertices], page_vertices * sizeof(uint32_t));
-		RenderingServerTypes::SurfaceData surface;
-		ERR_FAIL_COND_V(RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, gather_vertices(p_arrays, source, p_vertex_count)) != OK, false);
-		if (page == 0) {
-			format = surface.format;
-			uint32_t offsets[RSE::ARRAY_MAX];
-			uint32_t skin_stride = 0;
-			rs->mesh_surface_make_offsets_from_format(format, page_vertices, 0, offsets, position_stride, normal_stride, attribute_stride, skin_stride);
-			if (uint64_t(page_count) * get_page_size() > UINT32_MAX) {
-				return false;
-			}
-			data.resize(page_count * get_page_size());
+	ERR_FAIL_COND_V(RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, arrays) != OK, false);
+	format = surface.format;
+	uint32_t offsets[RSE::ARRAY_MAX];
+	uint32_t skin_stride = 0;
+	rs->mesh_surface_make_offsets_from_format(format, p_vertex_count, 0, offsets, position_stride, normal_stride, attribute_stride, skin_stride);
+	ERR_FAIL_COND_V(uint64_t(surface.vertex_data.size()) != uint64_t(p_vertex_count) * (position_stride + normal_stride) || uint64_t(surface.attribute_data.size()) != uint64_t(p_vertex_count) * attribute_stride, false);
+
+	// Vertices can differ in the arrays and still be the same for the renderer.
+	const uint32_t strides[] = { position_stride, normal_stride, attribute_stride };
+	const uint8_t *parts[] = { surface.vertex_data.ptr(), surface.vertex_data.ptr() + uint64_t(p_vertex_count) * position_stride, surface.attribute_data.ptr() };
+	LocalVector<meshopt_Stream> streams;
+	for (uint32_t i = 0; i < std_size(strides); i++) {
+		if (strides[i] > 0) {
+			streams.push_back({ parts[i], strides[i], strides[i] });
 		}
-		ERR_FAIL_COND_V(surface.format != format || uint32_t(surface.vertex_data.size()) != page_vertices * (position_stride + normal_stride) || uint32_t(surface.attribute_data.size()) != page_vertices * attribute_stride, false);
-		uint8_t *out = &data[page * get_page_size()];
-		memcpy(out, surface.vertex_data.ptr(), surface.vertex_data.size());
-		out += surface.vertex_data.size();
-		if (attribute_stride > 0) {
-			memcpy(out, surface.attribute_data.ptr(), surface.attribute_data.size());
-			out += surface.attribute_data.size();
+	}
+	LocalVector<uint32_t> number_of; // Each vertex, equal ones have the same.
+	number_of.resize(p_vertex_count);
+	LocalVector<uint32_t> first_of; // The first vertex with a number.
+	first_of.reserve(meshopt_generateVertexRemapMulti(number_of.ptr(), nullptr, p_vertex_count, p_vertex_count, streams.ptr(), streams.size()));
+	for (uint32_t v = 0; v < p_vertex_count; v++) {
+		if (number_of[v] == first_of.size()) {
+			first_of.push_back(v);
+		}
+	}
+	PackedInt32Array merged = p_indices;
+	int32_t *w_merged = merged.ptrw();
+	for (int64_t i = 0; i < merged.size(); i++) {
+		ERR_FAIL_COND_V(w_merged[i] < 0 || uint32_t(w_merged[i]) >= p_vertex_count, false);
+		w_merged[i] = first_of[number_of[w_merged[i]]];
+	}
+
+	if (!build_layout(p_lod, p_ranges, merged, p_vertex_count) || uint64_t(page_count) * get_page_size() > UINT32_MAX) {
+		return false;
+	}
+	data.resize(page_count * get_page_size());
+	uint8_t *out = data.ptr();
+	for (uint32_t page = 0; page < page_count; page++) {
+		const uint32_t *source = &source_vertices[size_t(page) * page_vertices];
+		for (uint32_t i = 0; i < std_size(strides); i++) {
+			const uint32_t stride = strides[i];
+			for (uint32_t v = 0; stride > 0 && v < page_vertices; v++) {
+				memcpy(out, parts[i] + uint64_t(source[v]) * stride, stride);
+				out += stride;
+			}
 		}
 		memcpy(out, &indices[size_t(page) * page_indices], page_indices * sizeof(uint16_t));
+		out += page_indices * sizeof(uint16_t);
 	}
 	source_vertices.reset(); // Only needed to get here.
 	indices.reset();
@@ -370,16 +558,18 @@ void VirtualGeometryPages::_update_stamp() {
 
 // The file: a Header, the tables, and each page compressed by itself. The parts
 // of a page go through the codecs of meshoptimizer first, which bring out what
-// neighbouring vertices and triangles have in common.
+// neighbouring vertices and triangles have in common. They hide from the
+// compression that whole values repeat, as they do along the seams of the other
+// parts, so each different value is stored only once.
 namespace {
 
-constexpr uint32_t FILE_VERSION = 1;
 constexpr uint32_t MAX_PAGE_SIZE = 1 << 30;
 constexpr uint32_t MAX_ROOT_DATA = 1 << 30;
+constexpr uint32_t MAX_TABLE_DATA = 1 << 30;
 
 struct Header {
 	char magic[4] = { 'G', 'D', 'V', 'P' };
-	uint32_t version = FILE_VERSION;
+	uint32_t version = VirtualGeometryPages::FILE_VERSION;
 	uint64_t stamp = 0;
 	uint64_t format = 0;
 	uint32_t page_vertices = 0;
@@ -391,9 +581,9 @@ struct Header {
 	uint32_t position_stride = 0;
 	uint32_t normal_stride = 0;
 	uint32_t attribute_stride = 0;
-	uint32_t pad = 0;
+	uint32_t packed_table_size = 0;
 
-	bool is_known() const { return memcmp(magic, Header().magic, sizeof(magic)) == 0 && version == FILE_VERSION; }
+	bool is_known() const { return memcmp(magic, Header().magic, sizeof(magic)) == 0 && version == VirtualGeometryPages::FILE_VERSION; }
 	uint64_t get_table_size() const {
 		return uint64_t(cluster_count) * (VirtualMesh::LOD_STRIDE + VirtualMesh::CULL_STRIDE + VirtualMesh::RANGE_STRIDE) * 4 + uint64_t(cluster_count) * sizeof(VirtualGeometryPages::ClusterPage) + uint64_t(needs_count) * 4 + (uint64_t(page_count) + 1) * (4 + 8);
 	}
@@ -401,8 +591,21 @@ struct Header {
 static_assert(sizeof(Header) == 64);
 
 template <typename T>
-void store_table(const Ref<FileAccess> &p_file, const T &p_table) {
-	p_file->store_buffer(reinterpret_cast<const uint8_t *>(p_table.ptr()), uint64_t(p_table.size()) * sizeof(p_table[0]));
+void add_table(LocalVector<uint8_t> &r_tables, const T &p_table) {
+	const uint32_t size = uint32_t(p_table.size()) * sizeof(p_table[0]);
+	if (size > 0) {
+		const uint32_t at = r_tables.size();
+		r_tables.resize(at + size);
+		memcpy(&r_tables[at], p_table.ptr(), size);
+	}
+}
+
+template <typename T>
+void take_table(const uint8_t *&r_from, T *r_table, uint32_t p_count) {
+	if (p_count > 0) {
+		memcpy(r_table, r_from, p_count * sizeof(T));
+		r_from += p_count * sizeof(T);
+	}
 }
 
 template <typename T>
@@ -410,31 +613,95 @@ bool read_table(const Ref<FileAccess> &p_file, T *r_table, uint64_t p_count) {
 	return p_file->get_buffer(reinterpret_cast<uint8_t *>(r_table), p_count * sizeof(T)) == p_count * sizeof(T);
 }
 
+struct PackedPart {
+	uint32_t size = 0;
+	uint32_t value_count = 0; // Different ones. If not all are, a reference for each vertex follows.
+};
+
+// A vertex refers to its value by how many different values came before it, less
+// the number of its own. 0 is the next new one. All low bytes come first.
+void encode_references(const LocalVector<uint32_t> &p_value_of, uint8_t *r_references) {
+	const uint32_t count = p_value_of.size();
+	uint32_t values = 0;
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t reference = 0;
+		if (p_value_of[i] == values) {
+			values++;
+		} else {
+			reference = values - p_value_of[i];
+		}
+		r_references[i] = reference & 0xFF;
+		r_references[count + i] = reference >> 8;
+	}
+}
+
+// Moves the values at the start of r_values to every vertex that has them. From the
+// last vertex on: no value is needed after its place was taken.
+template <uint32_t STRIDE>
+bool spread_values(const uint8_t *p_references, uint32_t p_count, uint32_t p_stride, uint32_t p_value_count, uint8_t *r_values) {
+	const uint32_t stride = STRIDE > 0 ? STRIDE : p_stride;
+	uint32_t values = p_value_count;
+	for (uint32_t i = p_count; i-- > 0;) {
+		const uint32_t reference = p_references[i] | uint32_t(p_references[p_count + i]) << 8;
+		if (reference > values || values == 0) {
+			return false;
+		}
+		const uint32_t value = reference == 0 ? --values : values - reference;
+		if (value != i) {
+			memcpy(r_values + i * stride, r_values + value * stride, stride);
+		}
+	}
+	return values == 0;
+}
+
+bool decode_references(const uint8_t *p_references, uint32_t p_count, uint32_t p_stride, uint32_t p_value_count, uint8_t *r_values) {
+	switch (p_stride) {
+		case 4:
+			return spread_values<4>(p_references, p_count, p_stride, p_value_count, r_values);
+		case 8:
+			return spread_values<8>(p_references, p_count, p_stride, p_value_count, r_values);
+		case 12:
+			return spread_values<12>(p_references, p_count, p_stride, p_value_count, r_values);
+		default:
+			return spread_values<0>(p_references, p_count, p_stride, p_value_count, r_values);
+	}
+}
+
 } // namespace
 
 LocalVector<uint8_t> VirtualGeometryPages::_encode_page(const uint8_t *p_page) const {
-	LocalVector<uint8_t> encoded; // The size of each part, then the parts.
-	encoded.resize(PART_MAX * sizeof(uint32_t));
+	LocalVector<uint8_t> encoded; // A PackedPart for each part, then the parts.
+	encoded.resize(PART_MAX * sizeof(PackedPart));
 	LocalVector<uint8_t> part;
+	LocalVector<uint32_t> value_of; // Each vertex.
+	value_of.resize(page_vertices);
+	LocalVector<uint8_t> values;
 	for (uint32_t i = 0; i < PART_MAX; i++) {
-		uint32_t size = 0;
+		PackedPart info;
 		const uint32_t stride = _get_part_stride(i);
 		if (i == PART_INDICES) {
 			const uint16_t *part_indices = reinterpret_cast<const uint16_t *>(p_page);
 			part.resize(meshopt_encodeIndexSequenceBound(page_indices, page_vertices));
-			size = meshopt_encodeIndexSequence(part.ptr(), part.size(), part_indices, page_indices);
+			info.size = meshopt_encodeIndexSequence(part.ptr(), part.size(), part_indices, page_indices);
 		} else if (stride > 0) {
-			part.resize(meshopt_encodeVertexBufferBound(page_vertices, stride));
-			size = meshopt_encodeVertexBuffer(part.ptr(), part.size(), p_page, page_vertices, stride);
+			info.value_count = meshopt_generateVertexRemap(value_of.ptr(), nullptr, page_vertices, p_page, page_vertices, stride);
+			values.resize(info.value_count * stride);
+			meshopt_remapVertexBuffer(values.ptr(), p_page, page_vertices, stride, value_of.ptr());
+			part.resize(meshopt_encodeVertexBufferBound(info.value_count, stride));
+			info.size = meshopt_encodeVertexBuffer(part.ptr(), part.size(), values.ptr(), info.value_count, stride);
 			p_page += page_vertices * stride;
 		} else {
 			continue;
 		}
-		ERR_FAIL_COND_V(size == 0, LocalVector<uint8_t>());
-		memcpy(&encoded[i * sizeof(uint32_t)], &size, sizeof(size));
+		ERR_FAIL_COND_V(info.size == 0, LocalVector<uint8_t>());
+		memcpy(&encoded[i * sizeof(PackedPart)], &info, sizeof(info));
 		const uint32_t at = encoded.size();
-		encoded.resize(at + size);
-		memcpy(&encoded[at], part.ptr(), size);
+		const bool has_references = i != PART_INDICES && info.value_count < page_vertices;
+		encoded.resize(at + info.size + (has_references ? page_vertices * 2 : 0));
+		memcpy(&encoded[at], part.ptr(), info.size);
+		if (has_references) {
+			encode_references(value_of, &encoded[at + info.size]);
+		}
 	}
 	LocalVector<uint8_t> packed; // The size before, then the rest.
 	const uint32_t encoded_size = encoded.size();
@@ -453,25 +720,28 @@ bool VirtualGeometryPages::_decode_page(const LocalVector<uint8_t> &p_packed, Lo
 	}
 	memcpy(&encoded_size, p_packed.ptr(), sizeof(encoded_size));
 	// No codec makes a page more than a little larger.
-	if (encoded_size < PART_MAX * sizeof(uint32_t) || encoded_size > 2 * get_page_size() + 4096) {
+	if (encoded_size < PART_MAX * sizeof(PackedPart) || encoded_size > 2 * get_page_size() + 4096) {
 		return false;
 	}
 	r_buffer.resize(encoded_size);
 	if (Compression::decompress(r_buffer.ptr(), encoded_size, p_packed.ptr() + sizeof(uint32_t), p_packed.size() - sizeof(uint32_t)) != encoded_size) {
 		return false;
 	}
-	uint32_t sizes[PART_MAX];
-	memcpy(sizes, r_buffer.ptr(), sizeof(sizes));
-	const uint8_t *from = r_buffer.ptr() + sizeof(sizes);
-	uint32_t left = encoded_size - sizeof(sizes);
+	PackedPart parts[PART_MAX];
+	memcpy(parts, r_buffer.ptr(), sizeof(parts));
+	const uint8_t *from = r_buffer.ptr() + sizeof(parts);
+	uint32_t left = encoded_size - sizeof(parts);
 	for (uint32_t i = 0; i < PART_MAX; i++) {
-		if (sizes[i] > left) {
+		const uint32_t size = parts[i].size;
+		const uint32_t value_count = parts[i].value_count;
+		if (size > left) {
 			return false;
 		}
+		left -= size;
 		const uint32_t stride = _get_part_stride(i);
 		if (i == PART_INDICES) {
 			uint16_t *part_indices = reinterpret_cast<uint16_t *>(r_page);
-			if (meshopt_decodeIndexSequence(part_indices, page_indices, from, sizes[i]) != 0) {
+			if (meshopt_decodeIndexSequence(part_indices, page_indices, from, size) != 0) {
 				return false;
 			}
 			for (uint32_t k = 0; k < page_indices; k++) {
@@ -480,13 +750,19 @@ bool VirtualGeometryPages::_decode_page(const LocalVector<uint8_t> &p_packed, Lo
 				}
 			}
 		} else if (stride > 0) {
-			if (meshopt_decodeVertexBuffer(r_page, page_vertices, stride, from, sizes[i]) != 0) {
+			if (value_count == 0 || value_count > page_vertices || meshopt_decodeVertexBuffer(r_page, value_count, stride, from, size) != 0) {
 				return false;
+			}
+			if (value_count < page_vertices) {
+				if (left < page_vertices * 2 || !decode_references(from + size, page_vertices, stride, value_count, r_page)) {
+					return false;
+				}
+				from += page_vertices * 2;
+				left -= page_vertices * 2;
 			}
 			r_page += page_vertices * stride;
 		}
-		from += sizes[i];
-		left -= sizes[i];
+		from += size;
 	}
 	return true;
 }
@@ -512,31 +788,48 @@ Error VirtualGeometryPages::save(const String &p_path) const {
 	header.normal_stride = normal_stride;
 	header.attribute_stride = attribute_stride;
 
+	ERR_FAIL_COND_V(header.get_table_size() > MAX_TABLE_DATA, ERR_CANT_CREATE);
+
 	LocalVector<LocalVector<uint8_t>> packed;
 	packed.resize(page_count);
-	LocalVector<uint64_t> offsets;
-	offsets.push_back(sizeof(Header) + header.get_table_size());
+	LocalVector<uint64_t> offsets; // From the end of the tables.
+	offsets.push_back(0);
 	for (uint32_t i = 0; i < page_count; i++) {
 		packed[i] = _encode_page(get_page(i));
 		ERR_FAIL_COND_V(packed[i].is_empty(), ERR_CANT_CREATE);
 		offsets.push_back(offsets[i] + packed[i].size());
 	}
 
+	LocalVector<uint8_t> tables;
+	tables.reserve(header.get_table_size());
+	add_table(tables, cluster_lod);
+	add_table(tables, cluster_cull);
+	add_table(tables, cluster_ranges);
+	add_table(tables, cluster_pages);
+	add_table(tables, needs);
+	add_table(tables, needs_offset);
+	add_table(tables, offsets);
+	LocalVector<uint8_t> packed_tables;
+	packed_tables.resize(Compression::get_max_compressed_buffer_size(tables.size()));
+	const int64_t packed_table_size = Compression::compress(packed_tables.ptr(), tables.ptr(), tables.size());
+	ERR_FAIL_COND_V(packed_table_size <= 0, ERR_CANT_CREATE);
+	header.packed_table_size = packed_table_size;
+
 	Error err = OK;
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
 	ERR_FAIL_COND_V_MSG(f.is_null(), err, vformat("Can't write \"%s\".", p_path));
 	f->store_buffer(reinterpret_cast<const uint8_t *>(&header), sizeof(header));
-	store_table(f, cluster_lod);
-	store_table(f, cluster_cull);
-	store_table(f, cluster_ranges);
-	store_table(f, cluster_pages);
-	store_table(f, needs);
-	store_table(f, needs_offset);
-	store_table(f, offsets);
+	f->store_buffer(packed_tables.ptr(), packed_table_size);
 	for (const LocalVector<uint8_t> &page : packed) {
-		store_table(f, page);
+		f->store_buffer(page.ptr(), page.size());
 	}
 	return f->get_error();
+}
+
+bool VirtualGeometryPages::is_file_current(const String &p_path) {
+	const Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	Header header;
+	return f.is_valid() && read_table(f, &header, 1) && header.is_known();
 }
 
 Error VirtualGeometryPages::open(const String &p_path) {
@@ -550,7 +843,7 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	const uint64_t length = f->get_length();
 	const uint64_t page_size = uint64_t(header.page_vertices) * (uint64_t(header.position_stride) + header.normal_stride + header.attribute_stride) + uint64_t(header.page_indices) * sizeof(uint16_t);
 	ERR_FAIL_COND_V(header.page_vertices == 0 || header.page_vertices > 65536 || page_size > MAX_PAGE_SIZE || header.position_stride == 0 || header.page_indices == 0 || header.page_indices % 6 != 0, ERR_FILE_CORRUPT);
-	ERR_FAIL_COND_V(header.cluster_count == 0 || header.root_page_count == 0 || header.root_page_count > header.page_count || sizeof(Header) + header.get_table_size() > length, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(header.cluster_count == 0 || header.root_page_count == 0 || header.root_page_count > header.page_count || sizeof(Header) + uint64_t(header.packed_table_size) > length || header.get_table_size() > MAX_TABLE_DATA, ERR_FILE_CORRUPT);
 	ERR_FAIL_COND_V(header.root_page_count * page_size > MAX_ROOT_DATA, ERR_FILE_CORRUPT);
 	// The decoder and the renderer take these on trust.
 	ERR_FAIL_COND_V((header.format & RSE::ARRAY_FORMAT_VERTEX) == 0 || (header.format & (RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS | RSE::ARRAY_FLAG_USE_2D_VERTICES)) != 0, ERR_FILE_CORRUPT);
@@ -576,9 +869,26 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	needed.resize(header.needs_count);
 	needed_offset.resize(header.page_count + 1);
 	offsets.resize(header.page_count + 1);
-	const bool complete = read_table(f, lod.ptrw(), lod.size()) && read_table(f, cull.ptrw(), cull.size()) && read_table(f, ranges.ptrw(), ranges.size()) && read_table(f, in_pages.ptr(), in_pages.size()) && read_table(f, needed.ptr(), needed.size()) && read_table(f, needed_offset.ptr(), needed_offset.size()) && read_table(f, offsets.ptr(), offsets.size());
-	ERR_FAIL_COND_V(!complete, ERR_FILE_CORRUPT);
+	LocalVector<uint8_t> packed_tables;
+	LocalVector<uint8_t> tables;
+	packed_tables.resize(header.packed_table_size);
+	tables.resize(header.get_table_size());
+	ERR_FAIL_COND_V(!read_table(f, packed_tables.ptr(), packed_tables.size()) || Compression::decompress(tables.ptr(), tables.size(), packed_tables.ptr(), packed_tables.size()) != tables.size(), ERR_FILE_CORRUPT);
+	const uint8_t *from = tables.ptr();
+	take_table(from, lod.ptrw(), lod.size());
+	take_table(from, cull.ptrw(), cull.size());
+	take_table(from, ranges.ptrw(), ranges.size());
+	take_table(from, in_pages.ptr(), in_pages.size());
+	take_table(from, needed.ptr(), needed.size());
+	take_table(from, needed_offset.ptr(), needed_offset.size());
+	take_table(from, offsets.ptr(), offsets.size());
 
+	for (const float &value : lod) {
+		ERR_FAIL_COND_V(!Math::is_finite(value), ERR_FILE_CORRUPT);
+	}
+	for (const float &value : cull) {
+		ERR_FAIL_COND_V(!Math::is_finite(value), ERR_FILE_CORRUPT);
+	}
 	const int32_t *range = ranges.ptr();
 	const float *sphere = lod.ptr();
 	for (uint32_t c = 0; c < clusters; c++, range += VirtualMesh::RANGE_STRIDE, sphere += VirtualMesh::LOD_STRIDE) {
@@ -587,12 +897,15 @@ Error VirtualGeometryPages::open(const String &p_path) {
 		ERR_FAIL_COND_V(sphere[VirtualMesh::LOD_STRIDE - 1] == FLT_MAX && cp.page >= header.root_page_count, ERR_FILE_CORRUPT); // Roots are always loaded.
 		ERR_FAIL_COND_V(range[0] < 0 || range[1] < 0 || int64_t(range[0]) + range[1] > header.page_indices, ERR_FILE_CORRUPT);
 	}
-	ERR_FAIL_COND_V(needed_offset[0] != 0 || needed_offset[header.page_count] != header.needs_count || offsets[header.page_count] > length, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(needed_offset[0] != 0 || needed_offset[header.page_count] != header.needs_count || offsets[header.page_count] > length - sizeof(Header) - header.packed_table_size, ERR_FILE_CORRUPT);
 	for (uint32_t i = 0; i < header.page_count; i++) {
 		ERR_FAIL_COND_V(needed_offset[i] > needed_offset[i + 1] || needed_offset[i + 1] > header.needs_count || offsets[i] >= offsets[i + 1], ERR_FILE_CORRUPT);
 		for (uint32_t n = needed_offset[i]; n < needed_offset[i + 1]; n++) {
 			ERR_FAIL_COND_V(needed[n] >= i, ERR_FILE_CORRUPT);
 		}
+	}
+	for (uint64_t &offset : offsets) {
+		offset += sizeof(Header) + header.packed_table_size;
 	}
 
 	stamp = header.stamp;
