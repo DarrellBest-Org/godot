@@ -4703,7 +4703,9 @@ mesh = SubResource("SphereMesh_63wrv")
 
 [node name="LightmapGI" type="LightmapGI" parent="." unique_id=1137575188]
 bounces = 4
+texel_scale = 0.5
 max_texture_size = 4096
+generate_probes_subdiv = 3
 light_data = ExtResource("189_v7d3y")
 
 [node name="Wear" type="Node3D" parent="." unique_id=1354176394]
