@@ -10,10 +10,11 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from aaa_platform import cli
+from aaa_platform import cli, process
 from aaa_platform.baselines import BaselineStore, profile
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
+from aaa_platform.godot import Godot
 
 CAMERA = {"position": [0, 1, 2], "rotation_degrees": [0, 90, 0], "fov": 68}
 RUN = {
@@ -197,3 +198,18 @@ def test_a_run_that_lost_an_approved_view_does_not_pass(settings: Settings, stor
     report = store.check("run-b")
     assert report["baselines_without_shot"] == ["pool"]
     assert report["status"] == "review", "the missing view was never compared, so the run cannot pass"
+
+
+def test_a_run_that_failed_neither_passes_nor_becomes_a_baseline(settings: Settings, store: BaselineStore) -> None:
+    """Its frames can match all the same: an autoload's error before the harness listens, a crash on quit."""
+    store.approve(make_run(settings, "run-a", {"hall": picture()}))
+    folder = settings.artifacts / "runs" / make_run(settings, "run-b", {"hall": picture()})
+    output = "ERROR: no save folder\nHARNESS READY run=run-b\n"
+    assert Godot(settings)._result(folder, process.Completed(0, output, 1.0))["status"] == "fail"
+    checked = store.check("run-b")
+    assert checked["views"][0]["status"] == "pass" and checked["run_failed"]
+    assert checked["status"] == "fail"
+    assert "The run itself failed" in Path(checked["review"]).read_text(encoding="utf-8")
+    with pytest.raises(AaaError) as error:
+        store.approve("run-b")
+    assert error.value.code == "run_has_errors"
