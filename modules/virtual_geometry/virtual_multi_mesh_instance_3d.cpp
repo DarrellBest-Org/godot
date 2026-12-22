@@ -268,6 +268,7 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		settings.slot_count = slot_count;
 		settings.min_slot_count = slot_count;
 		settings.max_slot_count = max_slot_count;
+		settings.mesh_size = geometry_memory; // The tables are added to it below.
 		gpu_cut = VirtualGeometryCuller::cut_create(settings);
 
 		push = VirtualGeometryCuller::PushConstant();
@@ -519,6 +520,16 @@ int64_t VirtualMultiMeshInstance3D::get_geometry_memory() const {
 	return geometry_memory + uint64_t(VirtualGeometryCuller::cut_get_stats(gpu_cut).slots.get()) * page_size;
 }
 
+Dictionary VirtualMultiMeshInstance3D::get_memory_usage() {
+	const VirtualGeometryCuller::MemoryUsage &usage = VirtualGeometryCuller::get_memory_usage();
+	Dictionary out;
+	out["pages"] = usage.pages.get();
+	out["cluster_tables"] = usage.tables.get();
+	out["index_buffers"] = usage.pools.get();
+	out["other"] = usage.other.get();
+	return out;
+}
+
 int VirtualMultiMeshInstance3D::get_page_count() const {
 	return page_count;
 }
@@ -590,6 +601,7 @@ void VirtualMultiMeshInstance3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_streaming_memory_mb", "megabytes"), &VirtualMultiMeshInstance3D::set_streaming_memory_mb);
 	ClassDB::bind_method(D_METHOD("get_streaming_memory_mb"), &VirtualMultiMeshInstance3D::get_streaming_memory_mb);
 	ClassDB::bind_method(D_METHOD("get_geometry_memory"), &VirtualMultiMeshInstance3D::get_geometry_memory);
+	ClassDB::bind_static_method("VirtualMultiMeshInstance3D", D_METHOD("get_memory_usage"), &VirtualMultiMeshInstance3D::get_memory_usage);
 	ClassDB::bind_method(D_METHOD("get_page_count"), &VirtualMultiMeshInstance3D::get_page_count);
 	ClassDB::bind_method(D_METHOD("get_loaded_page_count"), &VirtualMultiMeshInstance3D::get_loaded_page_count);
 	ClassDB::bind_method(D_METHOD("is_detail_loaded"), &VirtualMultiMeshInstance3D::is_detail_loaded);

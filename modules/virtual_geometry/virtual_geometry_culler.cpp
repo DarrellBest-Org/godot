@@ -69,6 +69,8 @@ static constexpr uint32_t REQUESTS_HEADER = 4; // Integers before the pages: tri
 static constexpr uint32_t WORK_HEADER_SIZE = 8;
 static constexpr uint32_t LATE_ARGS_OFFSET = 3 * sizeof(uint32_t);
 
+static MemoryUsage memory_usage;
+
 enum HiZPass {
 	HIZ_FIRST,
 	HIZ_FIRST_MSAA,
@@ -138,10 +140,13 @@ struct Cut {
 	RID sets[PASS_MAX];
 
 	uint32_t pool_triangles = 0; // Room for the cut.
+	uint32_t next_pool_triangles = 0; // Room it should get now.
 	uint32_t wanted_triangles = 0; // Room it needed when it was last heard of.
 	uint32_t most_triangles = 0; // Room it needed at most, since most_since.
 	uint64_t most_since = 0; // A share_count.
-	bool pool_grew = false; // Since the last requests.
+	bool pool_grew = false; // Since the last requests, or it has to wait for memory.
+	uint64_t table_size = 0; // Bytes that never change: of the tables of the clusters,
+	uint64_t other_size = 0; // and of the rest.
 	bool pages_changed = false; // Since requests were last asked for,
 	bool requests_outdated = false; // or since those that arrived were.
 
@@ -287,10 +292,20 @@ uint32_t get_visible_room(const CutSettings &p_settings, uint32_t p_triangles) {
 	return MIN(p_settings.max_visible, MAX(p_triangles / TRIANGLES_PER_CLUSTER, p_settings.min_visible));
 }
 
+// Bytes of a pool with room for that many triangles, and of the list that goes with it.
+uint64_t get_pool_size(const CutSettings &p_settings, uint32_t p_triangles) {
+	return uint64_t(p_triangles) * 3 * sizeof(uint32_t) + VISIBLE_HEADER_SIZE + uint64_t(get_visible_room(p_settings, p_triangles)) * VISIBLE_STRIDE;
+}
+
 // Room for a cut of that many triangles, with some to spare for the next ones.
 uint32_t get_pool_room(const CutSettings &p_settings, uint32_t p_triangles) {
 	const uint32_t least = MAX(p_settings.min_triangles, POOL_MIN_TRIANGLES);
 	return MIN(p_settings.max_triangles, MAX(p_triangles + p_triangles / 2, least));
+}
+
+// The least room for it that doesn't have to grow, see Culler::_pick_pool().
+uint32_t get_enough_pool_room(const CutSettings &p_settings, uint32_t p_triangles) {
+	return MIN(get_pool_room(p_settings, p_triangles), MAX(p_triangles + p_triangles / 7 + 8, get_pool_room(p_settings, 0)));
 }
 
 // Shaders and depth pyramids, shared by every cut. Exists while there are cuts.
@@ -334,7 +349,8 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	void _update_occlusion(const Cut *p_cut, const View &p_view, bool p_complete) const;
 	void _read_stats(Cut *p_cut) const;
 	void _share_memory();
-	void _fit_pool(Cut *p_cut);
+	uint32_t _pick_pool(Cut *p_cut) const;
+	uint64_t _limit_pools(uint64_t p_limit, uint64_t p_page_bytes);
 	bool _remove_slots(Cut *p_cut, uint32_t p_slot_count);
 	bool _finish_read(Cut *p_cut);
 	void _load_pages(Cut *p_cut);
@@ -412,6 +428,9 @@ void Culler::release(Cut *p_cut) {
 			mesh_storage->set_indirect_view_culler(nullptr);
 		}
 		singleton = nullptr;
+		for (SafeNumeric<uint64_t> *part : { &memory_usage.pages, &memory_usage.tables, &memory_usage.pools, &memory_usage.other }) {
+			part->set(0);
+		}
 		memdelete(this);
 	}
 }
@@ -770,47 +789,118 @@ bool Culler::resize_pool(Cut *p_cut, uint32_t p_triangles) {
 	return true;
 }
 
-// Follows the size of the cut. Only between frames, like _share_memory().
-void Culler::_fit_pool(Cut *p_cut) {
-	CutSettings &settings = p_cut->settings;
+// Room for triangles that follows the size of the cut, if there is memory for it.
+uint32_t Culler::_pick_pool(Cut *p_cut) const {
+	const CutSettings &settings = p_cut->settings;
 	const uint32_t room = p_cut->pool_triangles;
 	const uint64_t idle = share_count - p_cut->last_share;
 	if (idle > 1) {
-		const uint32_t least = get_pool_room(settings, 0);
-		if (idle > POOL_IDLE_SHARES && room > least && resize_pool(p_cut, least)) {
-			p_cut->stats.settled.clear(); // When it is seen again, it knows what it wanted.
-		}
-		return;
+		return idle > POOL_IDLE_SHARES ? MIN(room, get_pool_room(settings, 0)) : room;
 	}
 	const uint32_t wanted = p_cut->wanted_triangles;
 	if (room < settings.max_triangles && wanted > room - room / 8) {
-		if (resize_pool(p_cut, get_pool_room(settings, wanted))) {
-			p_cut->pool_grew = true;
-			p_cut->stats.settled.clear();
-		} else {
-			settings.max_visible = get_visible_room(settings, room); // Make do with this.
-			settings.max_triangles = room;
-		}
-	} else if (share_count - p_cut->most_since > POOL_IDLE_SHARES) {
+		return get_pool_room(settings, wanted);
+	}
+	if (share_count - p_cut->most_since > POOL_IDLE_SHARES) {
 		const uint32_t enough = get_pool_room(settings, p_cut->most_triangles);
-		if (enough < room / 2) {
-			resize_pool(p_cut, enough);
-		}
 		p_cut->most_triangles = wanted;
 		p_cut->most_since = share_count;
+		return enough < room / 2 ? enough : room;
 	}
+	return room;
 }
 
-// Gives each cut the slots its share of the memory is good for. Only between
-// frames: a cut that was updated already has indices into the slots of before.
+// Makes the pools smaller if they and the pages that are wanted don't fit together.
+// Returns the bytes the pools should have.
+uint64_t Culler::_limit_pools(uint64_t p_limit, uint64_t p_page_bytes) {
+	uint64_t all = 0;
+	for (const Cut *cut : cuts) {
+		all += cut->ready ? get_pool_size(cut->settings, cut->next_pool_triangles) : 0;
+	}
+	if (p_page_bytes <= p_limit && all <= p_limit - p_page_bytes) {
+		return all;
+	}
+	// Then the sizes follow only from what is wanted, not from those of before, or cuts
+	// would take room from each other in turns.
+	uint64_t least = 0;
+	uint64_t enough = 0;
+	all = 0;
+	for (Cut *cut : cuts) {
+		if (!cut->ready) {
+			continue;
+		}
+		const CutSettings &settings = cut->settings;
+		const uint32_t wanted = share_count - cut->last_share > IDLE_SHARES ? 0 : cut->wanted_triangles;
+		cut->next_pool_triangles = get_pool_room(settings, wanted);
+		least += get_pool_size(settings, get_pool_room(settings, 0));
+		enough += get_pool_size(settings, get_enough_pool_room(settings, wanted));
+		all += get_pool_size(settings, cut->next_pool_triangles);
+	}
+	// The pages leave the pools half of the memory. If that isn't enough, the room to
+	// spare goes first. Then all cuts lose the same part of their triangles, which makes
+	// them coarser by about the same.
+	const uint64_t limit = MAX(p_limit / 2, p_limit - MIN(p_page_bytes, p_limit));
+	const bool fits = all <= limit;
+	const bool enough_fits = enough <= limit;
+	double part = 1.0;
+	if (!fits) {
+		const uint64_t from = enough_fits ? enough : least;
+		const uint64_t to = enough_fits ? all : enough;
+		part = to > from ? double(limit - MIN(from, limit)) / double(to - from) : 0.0;
+	}
+	all = 0;
+	LocalVector<Pair<Cut *, uint32_t>> kept; // With more room than they should have.
+	for (Cut *cut : cuts) {
+		if (!cut->ready) {
+			continue;
+		}
+		const CutSettings &settings = cut->settings;
+		const uint32_t wanted = share_count - cut->last_share > IDLE_SHARES ? 0 : cut->wanted_triangles;
+		const uint32_t room = cut->pool_triangles;
+		uint32_t next = cut->next_pool_triangles;
+		// Pools that nearly have the right size stay, as making new ones each frame isn't free.
+		uint32_t smallest = get_enough_pool_room(settings, wanted);
+		uint32_t largest = next + next / 3;
+		if (!fits) {
+			const uint32_t from = enough_fits ? smallest : get_pool_room(settings, 0);
+			const uint32_t to = enough_fits ? next : smallest;
+			next = from + uint32_t(double(to - MIN(from, to)) * part);
+			smallest = next - next / 8;
+			largest = next;
+		}
+		cut->next_pool_triangles = room >= smallest && room <= largest ? room : next;
+		if (cut->next_pool_triangles > next) {
+			kept.push_back({ cut, next });
+		}
+		all += get_pool_size(settings, cut->next_pool_triangles);
+	}
+	// Unless that takes room from the pages.
+	for (uint32_t i = 0; i < kept.size() && all > limit; i++) {
+		Cut *cut = kept[i].first;
+		all -= get_pool_size(cut->settings, cut->next_pool_triangles);
+		cut->next_pool_triangles = kept[i].second;
+		all += get_pool_size(cut->settings, cut->next_pool_triangles);
+	}
+	return all;
+}
+
+// Divides the memory between all cuts: first what can't get smaller, then the pools,
+// then the pages. Only between frames: a cut that was updated already has indices
+// into the slots of before.
 void Culler::_share_memory() {
 	const uint64_t limit_mb = MAX(0, int(GLOBAL_GET_CACHED(int, "rendering/virtual_geometry/streaming/budget_mb")));
-	const uint64_t limit = limit_mb > 0 ? limit_mb * 1024 * 1024 : UINT64_MAX;
+	uint64_t limit = limit_mb > 0 ? limit_mb * 1024 * 1024 : UINT64_MAX;
 	share_count++;
 	LocalVector<Cut *> sharing;
 	LocalVector<VirtualGeometryBudget::Consumer> consumers;
 	uint64_t used = 0;
-	uint64_t least = 0;
+	uint64_t table_bytes = 0;
+	uint64_t other_bytes = 0;
+	uint64_t least_bytes = 0; // Of pools and pages.
+	uint64_t wanted_bytes = 0; // Of pages.
+	for (const KeyValue<RID, View> &E : views) {
+		other_bytes += uint64_t(E.value.pyramid_size.x) * E.value.pyramid_size.y * sizeof(float) * 4 / 3;
+	}
 	for (Cut *cut : cuts) {
 		const CutSettings &settings = cut->settings;
 		if (!cut->ready) {
@@ -825,9 +915,12 @@ void Culler::_share_memory() {
 			cut->most_triangles = MAX(cut->most_triangles, cut->wanted_triangles);
 			cut->pool_grew = false;
 		}
-		_fit_pool(cut);
+		table_bytes += cut->table_size;
+		other_bytes += cut->other_size;
+		least_bytes += get_pool_size(settings, get_pool_room(settings, 0));
+		cut->next_pool_triangles = _pick_pool(cut);
 		if (arrived && (settings.pages.is_null() || cut->failed)) {
-			cut->stats.settled.set_to(!cut->pool_grew); // No pages are on their way.
+			cut->stats.settled.set(); // No pages are on their way. The pool can still clear it.
 		}
 		if (settings.pages.is_null()) {
 			continue;
@@ -846,14 +939,37 @@ void Culler::_share_memory() {
 			consumer.wanted_count = cut->wanted_count;
 		}
 		used += uint64_t(settings.slot_count) * consumer.page_size;
-		least += uint64_t(consumer.min_slots) * consumer.page_size;
+		least_bytes += uint64_t(consumer.min_slots) * consumer.page_size;
+		wanted_bytes += uint64_t(CLAMP(consumer.always_loaded + consumer.wanted_count, consumer.min_slots, consumer.max_slots)) * consumer.page_size;
 		sharing.push_back(cut);
 		consumers.push_back(consumer);
 	}
-	if (least > limit / 2) {
-		WARN_PRINT_ONCE(vformat("The coarsest pages of all VirtualMultiMeshInstance3D nodes take %d MiB, which leaves little of the %d MiB in \"rendering/virtual_geometry/streaming/budget_mb\" for detail. Raise it, or draw copies of a mesh with one node.", least / (1024 * 1024), limit_mb));
+	if (limit_mb > 0) {
+		const uint64_t fixed = table_bytes + other_bytes;
+		if (fixed + least_bytes > limit / 2) {
+			WARN_PRINT_ONCE(vformat("All VirtualMultiMeshInstance3D nodes together always need %d MiB: %d for cluster tables, %d for meshes that are not streamed and buffers, and %d for the coarsest detail. That leaves little of the %d MiB in \"rendering/virtual_geometry/streaming/budget_mb\" for more detail. Raise it, stream the meshes from files, or draw copies of a mesh with one node.", (fixed + least_bytes) / (1024 * 1024), table_bytes / (1024 * 1024), other_bytes / (1024 * 1024), least_bytes / (1024 * 1024), limit_mb));
+		}
+		// Better a little over the limit than to draw everything at its coarsest.
+		limit = MAX(limit - MIN(fixed, limit), limit / 8);
 	}
-	VirtualGeometryBudget::share(consumers, limit);
+
+	uint64_t pool_bytes = 0; // As they are now.
+	const uint64_t next_pool_bytes = _limit_pools(limit, wanted_bytes);
+	for (Cut *cut : cuts) {
+		if (!cut->ready) {
+			continue;
+		}
+		if (cut->next_pool_triangles < cut->pool_triangles) {
+			resize_pool(cut, cut->next_pool_triangles);
+			if (share_count - cut->last_share > 1) {
+				cut->stats.settled.clear(); // When it is seen again, it knows what it wanted.
+			}
+		}
+		pool_bytes += get_pool_size(cut->settings, cut->pool_triangles);
+	}
+
+	const uint64_t page_limit = limit - MIN(MAX(next_pool_bytes, pool_bytes), limit);
+	VirtualGeometryBudget::share(consumers, page_limit);
 
 	// Memory nobody else needs stays where it is, as a view often comes back.
 	uint64_t missing = 0;
@@ -862,10 +978,10 @@ void Culler::_share_memory() {
 	}
 	bool waiting = false; // For a cut that can't give up its memory yet.
 	for (const bool exact : { false, true }) {
-		if (exact && used <= limit && missing - MIN(missing, limit - used) <= limit / 32) {
+		if (exact && used <= page_limit && missing - MIN(missing, page_limit - used) <= page_limit / 32) {
 			break; // A few pages too many here and there are not worth the copies.
 		}
-		for (uint32_t i = 0; i < sharing.size() && used > limit - MIN(missing, limit); i++) {
+		for (uint32_t i = 0; i < sharing.size() && used > page_limit - MIN(missing, page_limit); i++) {
 			const uint32_t slots = consumers[i].slots;
 			const uint32_t before = sharing[i]->settings.slot_count;
 			if (before <= slots + (exact ? 0 : MAX(slots / 16, 2u))) {
@@ -878,6 +994,31 @@ void Culler::_share_memory() {
 			}
 		}
 	}
+
+	for (Cut *cut : cuts) {
+		if (!cut->ready || cut->next_pool_triangles <= cut->pool_triangles) {
+			continue;
+		}
+		CutSettings &settings = cut->settings;
+		const uint64_t before = get_pool_size(settings, cut->pool_triangles);
+		const uint64_t added = get_pool_size(settings, cut->next_pool_triangles) - before;
+		if (added > limit - MIN(used + pool_bytes, limit)) {
+			if (waiting) {
+				cut->pool_grew = true;
+				cut->stats.settled.clear();
+			}
+			continue;
+		}
+		if (resize_pool(cut, cut->next_pool_triangles)) {
+			pool_bytes += added;
+			cut->pool_grew = true;
+			cut->stats.settled.clear();
+		} else {
+			settings.max_visible = get_visible_room(settings, cut->pool_triangles); // Make do with this.
+			settings.max_triangles = cut->pool_triangles;
+		}
+	}
+
 	for (uint32_t i = 0; i < sharing.size(); i++) {
 		Cut *cut = sharing[i];
 		CutSettings &settings = cut->settings;
@@ -886,7 +1027,7 @@ void Culler::_share_memory() {
 		if (consumers[i].slots <= settings.slot_count) {
 			continue;
 		}
-		const uint64_t room = (limit - MIN(used, limit)) / page_size;
+		const uint64_t room = (page_limit - MIN(used, page_limit)) / page_size;
 		const uint32_t needed = consumers[i].slots - settings.slot_count;
 		missing -= uint64_t(needed) * page_size;
 		if (needed > room) {
@@ -896,7 +1037,7 @@ void Culler::_share_memory() {
 			continue;
 		}
 		// In large steps if there is room, as the pages there are have to be copied each time.
-		const uint64_t spare = (limit - MIN(used + missing, limit)) / page_size;
+		const uint64_t spare = (page_limit - MIN(used + missing, page_limit)) / page_size;
 		const uint32_t step = MIN(uint64_t(settings.slot_count / 2), spare);
 		const uint32_t added = MIN(uint64_t(MIN(MAX(needed, step), consumers[i].max_slots - settings.slot_count)), room);
 		if (add_slots(cut, settings.slot_count + added)) {
@@ -905,6 +1046,10 @@ void Culler::_share_memory() {
 			settings.max_slot_count = settings.slot_count; // Make do with these.
 		}
 	}
+	memory_usage.pages.set(used);
+	memory_usage.tables.set(table_bytes);
+	memory_usage.pools.set(pool_bytes);
+	memory_usage.other.set(other_bytes);
 }
 
 void Culler::_load_pages(Cut *p_cut) {
@@ -1169,6 +1314,10 @@ Cut *cut_create(const CutSettings &p_settings) {
 	return cut;
 }
 
+const MemoryUsage &get_memory_usage() {
+	return memory_usage;
+}
+
 const Stats &cut_get_stats(const Cut *p_cut) {
 	return p_cut->stats;
 }
@@ -1232,6 +1381,11 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_grou
 	cut->occlusion = rd->uniform_buffer_create(sizeof(OcclusionData));
 	cut->budget = rd->storage_buffer_create(BUDGET_SIZE);
 	rd->buffer_clear(cut->budget, 0, BUDGET_SIZE);
+
+	cut->table_size = uint64_t(p_groups.size()) + uint64_t(p_clusters.size() + p_spheres.size() + p_chunks.size()) * sizeof(uint32_t);
+	// The multimesh has a transform and three draws for each instance.
+	const uint64_t instance_size = (INSTANCE_STRIDE + 12) * sizeof(float) + COUNT_STRIDE + 3 * COMMAND_STRIDE;
+	cut->other_size = settings.mesh_size + settings.instance_count * instance_size + uint64_t(page_count) * 2 * sizeof(uint32_t) + uint64_t(max_chunks) * 2 * sizeof(uint32_t) + VIEW_SIZE + sizeof(OcclusionData) + BUDGET_SIZE;
 	cut->ready = true;
 #endif
 }

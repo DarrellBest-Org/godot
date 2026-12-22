@@ -53,6 +53,16 @@
 				Returns how many of the [method get_page_count] pages are loaded. Returns [code]0[/code] if nothing is streamed. Does not need [member stats_enabled].
 			</description>
 		</method>
+		<method name="get_memory_usage" qualifiers="static">
+			<return type="Dictionary" />
+			<description>
+				Returns the video memory that all nodes of this class use together, in bytes. This is what [member ProjectSettings.rendering/virtual_geometry/streaming/budget_mb] limits. It is measured at the start of each rendered frame in which a node is drawn. The [Dictionary] has these keys:
+				- [code]pages[/code]: room for the pages of streamed meshes, whether they are loaded or not.
+				- [code]cluster_tables[/code]: what the GPU has to know of every cluster to pick the cut. Always loaded.
+				- [code]index_buffers[/code]: the triangles of the cuts, see [member triangle_budget], and the lists of their clusters.
+				- [code]other[/code]: meshes that are not streamed, depth buffers for [member occlusion_culling] and small buffers.
+			</description>
+		</method>
 		<method name="get_page_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -96,7 +106,7 @@
 			The limit is for this node alone, also if others draw the same mesh. All nodes together are limited by [member ProjectSettings.rendering/virtual_geometry/streaming/budget_mb]. Pages come from the file, or from system memory if there is none; that then holds the whole mesh and a second, larger copy of it in pages. At least the root cut and four pages are always given room. Changing it rebuilds the GPU buffers.
 		</member>
 		<member name="triangle_budget" type="int" setter="set_triangle_budget" getter="get_triangle_budget" default="4000000">
-			The largest number of triangles in the cuts of all copies, before culling. It limits the size of the index buffer the cut is written to, which takes 12 bytes of video memory per triangle, so at most 48 MB by default. The buffer starts small and follows what the view needs, with some room to spare: it grows within a few frames, during which the cut is coarser, and shrinks once most of it has not been needed for 600 frames, also while the node is hidden, as long as another virtual geometry node is shown. See [method is_detail_loaded]. A view that needs more triangles than this limit gets a coarser cut in the same frame, with no holes. Values are clamped between [code]1024[/code] and [code]11000000[/code], and the buffer always has room for the root cut of every copy. Changing it rebuilds the GPU buffers.
+			The largest number of triangles in the cuts of all copies, before culling. It limits the size of the index buffer the cut is written to, which takes 12 bytes of video memory per triangle, so at most 48 MB by default. The buffer starts small and follows what the view needs, with some room to spare: it grows within a few frames, during which the cut is coarser, and shrinks once most of it has not been needed for 600 frames, also while the node is hidden, as long as another virtual geometry node is shown. See [method is_detail_loaded]. The buffer also stays smaller if [member ProjectSettings.rendering/virtual_geometry/streaming/budget_mb] leaves no room for it. A view that needs more triangles than there is room for gets a coarser cut in the same frame, with no holes. Values are clamped between [code]1024[/code] and [code]11000000[/code], and the buffer always has room for the root cut of every copy. Changing it rebuilds the GPU buffers.
 		</member>
 		<member name="virtual_mesh" type="VirtualMesh" setter="set_virtual_mesh" getter="get_virtual_mesh">
 			The [VirtualMesh] to draw.

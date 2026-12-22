@@ -108,6 +108,8 @@ public:
 	float get_drawn_error_pixels() const;
 	// In bytes, without the pool of triangle_budget.
 	int64_t get_geometry_memory() const;
+	// Of all nodes together, in bytes: what the budget in the project settings limits.
+	static Dictionary get_memory_usage();
 	int get_page_count() const;
 	int get_loaded_page_count() const;
 	bool is_detail_loaded() const;
