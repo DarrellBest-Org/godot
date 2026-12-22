@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://addons/aaa_render/shaders/water_refractive.gdshader" id="1"]
+
+[resource]
+resource_name = "water_clear"
+shader = ExtResource("1")
+shader_parameter/ior = 1.33
+shader_parameter/absorption_color = Color(0.72, 0.95, 0.97, 1)
+shader_parameter/absorption_distance = 3.0
