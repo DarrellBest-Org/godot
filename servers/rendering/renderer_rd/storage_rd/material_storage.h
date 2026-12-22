@@ -101,6 +101,7 @@ public:
 		// Set by the materials of 3D surfaces, for which the renderer reports how large the textures appear
 		// on screen. Streamed textures used by any other material are kept at full resolution.
 		bool can_stream_textures = false;
+		int streaming_min_lods_offset = -1; // In the uniform buffer, see ShaderCompiler::GeneratedCode.
 
 		_FORCE_INLINE_ bool has_streamed_textures() const { return !streamed_textures.is_empty(); }
 		// p_pixels_per_meter is measured where the surface is closest to the camera, p_model_scale is the
@@ -110,6 +111,9 @@ public:
 		// Registers the material with the current feedback pass, if it isn't yet, and returns its number.
 		uint32_t get_streaming_feedback_material();
 		_FORCE_INLINE_ uint32_t get_streaming_feedback_slots() const { return feedback_slots; }
+
+		// Tells the shader the finest mip to show of each streamed texture, while they fade.
+		void update_streaming_min_lods();
 
 		void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_use_linear_color);
 		void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color, bool p_3d_material);
@@ -148,6 +152,7 @@ public:
 		LocalVector<StreamedTexture> streamed_textures;
 		TextureStreaming::Handle feedback_handles[ShaderCompiler::MAX_STREAMING_SLOTS] = {};
 		uint32_t feedback_slots = 0; // Bit mask of the slots that have a handle.
+		SelfList<MaterialData> streaming_fade_element{ this };
 		uint64_t feedback_pass = 0;
 		uint32_t feedback_material = 0;
 		UVMapping uv_mapping[2];
@@ -354,9 +359,13 @@ private:
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
 
+	SelfList<MaterialData>::List streaming_fade_materials; // All that have room for it in their uniform buffer.
+
 	static void _material_uniform_set_erased(void *p_material);
 
 public:
+	void update_streaming_min_lods();
+
 	static MaterialStorage *get_singleton();
 
 	MaterialStorage();

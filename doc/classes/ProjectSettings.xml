@@ -3513,6 +3513,11 @@
 			[b]Note:[/b] For scenes that are rendered only once, such as a [SubViewport] with [constant SubViewport.UPDATE_ONCE], wait until [constant RenderingServer.RENDERING_INFO_TEXTURE_STREAMING_PENDING] is [code]0[/code] and render again.
 			[b]Note:[/b] Texture streaming is only supported in the Forward+ and Mobile renderers, not Compatibility. It is not active in the editor.
 		</member>
+		<member name="rendering/textures/streaming/fade_time" type="float" setter="" getter="" default="0.2">
+			The time in seconds, regardless of [member Engine.time_scale], over which mipmaps that have just been loaded fade in, instead of appearing at once. Mipmaps that can still be seen when a tight budget takes them away fade out in the same time before their memory is freed. [code]0[/code] disables both, and saves the cost of a check in each texture lookup of materials.
+			Lookups with an explicit level of detail don't fade, but textures used that way always keep their full resolution.
+			[b]Note:[/b] Only supported in the Forward+ renderer.
+		</member>
 		<member name="rendering/textures/streaming/gpu_feedback" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the scene is also drawn at an eighth of the resolution in about every fourth frame, to find out which mipmaps the materials really sample. This makes texture streaming exact for custom shaders, [MultiMesh] and particles, and surfaces that are hidden behind others lose their detail first when memory is short. The result arrives a few frames later. Until then, and for surfaces too small to show up in it, the detail is estimated from the distance and the texture coordinates of the mesh.
 			If [code]false[/code], only the estimate is used, which saves the cost of the additional pass.

@@ -72,6 +72,12 @@ private:
 		uint8_t resident_mip = 0;
 		uint8_t wanted_mip = 0;
 		uint8_t target_mip = 0;
+		// Finest mip that shaders show. Moves to its goal over the fade time: the finest one that is loaded, or the
+		// one that will be the finest after an eviction that waits for the fade.
+		float shown_mip = 0.0f;
+		float fade_speed = 0.0f; // In mips per second.
+		uint8_t fade_goal = 0;
+		bool fading_out = false;
 		bool pinned = false;
 		bool failed = false; // The file could not be read.
 		float texels_per_uv = 0.0f;
@@ -113,6 +119,7 @@ private:
 	float mip_bias = 0.0f;
 	uint32_t max_jobs = 4;
 	float unknown_uv_size = 4.0f;
+	float fade_time = 0.0f; // In seconds. 0 if mips appear and disappear at once.
 
 	LocalVector<Entry> entries;
 	LocalVector<uint32_t> free_entries;
@@ -126,6 +133,7 @@ private:
 	uint64_t resident_bytes = 0;
 	uint64_t wanted_bytes = 0;
 	uint32_t pending = 0;
+	uint32_t fading_in = 0;
 
 	Entry *_get(Handle p_handle);
 	const Entry *_get(Handle p_handle) const { return const_cast<TextureStreaming *>(this)->_get(p_handle); }
@@ -137,6 +145,7 @@ private:
 	void _update_wanted();
 	void _update_targets();
 	void _start_jobs();
+	void _update_fades(float p_step);
 	void _start_job(uint32_t p_index);
 	void _free_job(Job *p_job);
 
@@ -175,6 +184,15 @@ public:
 	// A view that rarely draws the pass, for example because it isn't updated in every frame, can't rely on it.
 	bool is_feedback_recent(uint64_t p_last_frame) const { return feedback_enabled && p_last_frame > 0 && frame <= p_last_frame + 2 * FEEDBACK_INTERVAL; }
 	uint64_t get_frame() const { return frame; }
+
+	// Whether the shaders of this project can fade mips. Also true in the editor, like is_feedback_in_project().
+	static bool is_fade_in_project();
+	// The finest mip that shaders may show, counted from the finest one that is loaded.
+	float get_min_lod(Handle p_handle) const {
+		const Entry *entry = _get(p_handle);
+		return entry ? MAX(entry->shown_mip - entry->resident_mip, 0.0f) : 0.0f;
+	}
+
 	static constexpr int FEEDBACK_DOWNSCALE = 8;
 	static constexpr uint64_t FEEDBACK_INTERVAL = 4;
 	static constexpr uint32_t MAX_FEEDBACK_READBACKS = 16;
@@ -196,13 +214,14 @@ public:
 	// Size in meters assumed for one unit of UV when neither the mesh nor the material tells.
 	float get_unknown_uv_size() const { return unknown_uv_size; }
 
-	void begin_frame();
+	// p_step is the real time since the last frame in seconds.
+	void begin_frame(float p_step);
 
 	void set_budget(uint64_t p_bytes);
 	uint64_t get_budget() const { return enabled ? budget : 0; }
 	uint64_t get_resident_bytes() const { return resident_bytes; }
 	uint64_t get_wanted_bytes() const { return wanted_bytes; }
-	uint32_t get_pending() const { return pending; }
+	uint32_t get_pending() const { return pending + fading_in; }
 	Dictionary get_texture_info(Handle p_handle) const;
 
 	TextureStreaming();

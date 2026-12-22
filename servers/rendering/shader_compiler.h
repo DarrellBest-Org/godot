@@ -75,13 +75,14 @@ public:
 			bool depends_on_size = false; // Read with functions that see the real mip chain (textureSize(), texelFetch(), textureLod()...).
 			bool uses_uv2 = false; // Sampled with the second UV channel of the mesh.
 			bool used_by_light = false; // Sampled in light(), which only runs in the color pass.
-			int first_streaming_slot = -1; // Identifies the texture in the streaming feedback pass. Array elements follow. -1 if not tracked.
+			int first_streaming_slot = -1; // Identifies the texture for texture streaming. Array elements follow. -1 if not tracked.
 		};
 
 		Vector<Texture> texture_uniforms;
 
 		Vector<uint32_t> uniform_offsets;
 		uint32_t uniform_total_size = 0;
+		int streaming_min_lods_offset = -1; // Where the uniform buffer has the finest mip to show for each streaming slot, -1 if it hasn't.
 		String uniforms;
 		String stage_globals[STAGE_MAX];
 
@@ -111,10 +112,11 @@ public:
 		uint32_t base_varying_index = 0;
 		bool apply_luminance_multiplier = false;
 		bool check_multiview_samplers = false;
-		bool streaming_feedback = false; // Wrap texture coordinates in the macros of streaming_feedback_inc.glsl.
+		bool streaming_feedback = false; // Wrap texture lookups in the macros of streaming_feedback_inc.glsl.
+		bool streaming_fades = false; // The same, and let those macros limit how fine a mip each lookup shows.
 	};
 
-	// The number of textures one shader can report in the streaming feedback pass.
+	// The number of textures that one shader can report in the streaming feedback pass, and fade.
 	static constexpr int MAX_STREAMING_SLOTS = 32;
 
 private:
@@ -129,9 +131,9 @@ private:
 	const ShaderLanguage::FunctionNode *function = nullptr;
 	StringName current_func_name;
 	bool _is_used_by(const StringName &p_entry_point, const StringName &p_function) const;
-	void _assign_streaming_slots(GeneratedCode &r_gen_code) const;
+	void _assign_streaming_slots(GeneratedCode &r_gen_code, bool p_fades) const;
 	String _get_streaming_slot(const ShaderLanguage::Node *p_sampler, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions);
-	static String _wrap_streaming_argument(const StringName &p_func_name, int p_argument, const String &p_slot, const String &p_sampler, const String &p_code);
+	static String _wrap_streaming_argument(const StringName &p_func_name, int p_argument, const String &p_slot, const String &p_sampler, const String &p_code, const String &p_next_code);
 	void _record_texture_usage(const ShaderLanguage::OperatorNode *p_call, const StringName &p_func_name, bool p_is_texture_func, GeneratedCode &r_gen_code) const;
 	StringName time_name;
 	HashSet<StringName> texture_functions;

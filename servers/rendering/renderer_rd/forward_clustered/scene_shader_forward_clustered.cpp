@@ -236,6 +236,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	SceneShaderForwardClustered::singleton->shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 
 	ubo_size = gen_code.uniform_total_size;
+	streaming_min_lods_offset = gen_code.streaming_min_lods_offset;
 	ubo_offsets = gen_code.uniform_offsets;
 	texture_uniforms = gen_code.texture_uniforms;
 
@@ -601,6 +602,7 @@ void SceneShaderForwardClustered::MaterialData::set_next_pass(RID p_pass) {
 bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
 	// Shaders that look at the projection can keep a constant size on screen, whatever the distance.
 	can_stream_textures = !shader_data->uses_projection_matrix;
+	streaming_min_lods_offset = shader_data->streaming_min_lods_offset;
 	if (shader_data->version.is_valid()) {
 		RID shader_rid = SceneShaderForwardClustered::singleton->shader.version_get_shader(shader_data->version, 0);
 
@@ -924,6 +926,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		actions.check_multiview_samplers = true;
 		actions.streaming_feedback = RendererRD::TextureStreaming::is_feedback_in_project();
+		actions.streaming_fades = RendererRD::TextureStreaming::is_fade_in_project();
 
 		compiler.initialize(actions);
 	}

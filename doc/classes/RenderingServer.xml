@@ -4052,7 +4052,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="texture" type="RID" />
 			<description>
-				Returns the texture streaming state of [param texture], or an empty [Dictionary] if the texture is not streamed. The keys are [code]width[/code] and [code]height[/code] (of the full resolution), [code]mipmaps[/code], [code]layers[/code], [code]tail_mip[/code] (always resident), [code]resident_mip[/code], [code]wanted_mip[/code] (what the visible surfaces need), [code]target_mip[/code] (what the budget allows), [code]pinned[/code], [code]measured[/code] (whether [code]wanted_mip[/code] comes from [member ProjectSettings.rendering/textures/streaming/gpu_feedback] instead of an estimate), [code]resident_bytes[/code] and [code]full_bytes[/code]. Mipmap levels are given as the first level in video memory, where [code]0[/code] is the full resolution. See [member ProjectSettings.rendering/textures/streaming/enabled].
+				Returns the texture streaming state of [param texture], or an empty [Dictionary] if the texture is not streamed. The keys are [code]width[/code] and [code]height[/code] (of the full resolution), [code]mipmaps[/code], [code]layers[/code], [code]tail_mip[/code] (always resident), [code]resident_mip[/code], [code]wanted_mip[/code] (what the visible surfaces need), [code]target_mip[/code] (what the budget allows), [code]shown_mip[/code] (a [float], what shaders show while mipmaps fade, see [member ProjectSettings.rendering/textures/streaming/fade_time]), [code]pinned[/code], [code]measured[/code] (whether [code]wanted_mip[/code] comes from [member ProjectSettings.rendering/textures/streaming/gpu_feedback] instead of an estimate), [code]resident_bytes[/code] and [code]full_bytes[/code]. Mipmap levels are given as the first level in video memory, where [code]0[/code] is the full resolution. See [member ProjectSettings.rendering/textures/streaming/enabled].
 				[b]Note:[/b] This waits for the rendering thread, so it is meant for debugging.
 			</description>
 		</method>
@@ -6328,7 +6328,7 @@
 			Video memory that streamed textures would use without a budget to show the current view at full detail (in bytes). When this is larger than [constant RENDERING_INFO_TEXTURE_STREAMING_BUDGET], some textures are shown with less detail.
 		</constant>
 		<constant name="RENDERING_INFO_TEXTURE_STREAMING_PENDING" value="14" enum="RenderingInfo">
-			Number of streamed textures whose mipmaps are still being loaded or removed. [code]0[/code] means that the current view is settled.
+			Number of streamed textures whose mipmaps are still being loaded, removed or faded in. [code]0[/code] means that the current view is settled.
 		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.
