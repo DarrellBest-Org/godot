@@ -307,7 +307,10 @@ void fragment() {
 			ScanFrame soil_frame = scan_frame(world_pos, wn, silt_map_size_m);
 			vec3 photo = scan_texture(silt_map, soil_frame.uv).rgb;
 			soil = photo / silt_map_mean * silt_color;
-			soil_normal = scan_world_normal(silt_normal_map, soil_frame, wn, 1.0);
+			// Z is rebuilt: a map imported as a normal map keeps only red and green (scan_world_normal reads blue).
+			vec2 slope = scan_texture(silt_normal_map, soil_frame.uv).xy * 2.0 - 1.0;
+			float rise = sqrt(max(1.0 - dot(slope, slope), 0.05));
+			soil_normal = normalize(soil_frame.tangent * slope.x - soil_frame.bitangent * slope.y + wn * rise);
 		}
 		// Thin silt is a smear the tile shows through; thick silt hides it.
 		albedo = mix(albedo, mix(albedo * 0.45, silt_color, 0.45), thin * 0.45);
