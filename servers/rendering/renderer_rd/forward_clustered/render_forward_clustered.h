@@ -47,6 +47,7 @@
 #endif
 
 #define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
+#define RB_SCOPE_RT_SUN_SHADOWS SNAME("rt_sun_shadows")
 
 #define RB_TEX_SPECULAR SNAME("specular")
 #define RB_TEX_SPECULAR_MSAA SNAME("specular_msaa")
@@ -114,6 +115,16 @@ public:
 			RendererRD::SSEffects::SSAORenderBuffers ssao;
 			RendererRD::SSEffects::SSRRenderBuffers ssr;
 		} ss_effects_data;
+
+		struct SunShadowData {
+			int light_index = -1; // The directional light that uses the ray traced shadow this frame, or -1.
+			RID texture; // Its shadow.
+			RID last_light;
+			float last_sun_tan_radius = 0.0;
+			Projection last_projection; // Without jitter.
+			Transform3D last_transform;
+			uint32_t frame = 0;
+		} sun_shadow_data;
 
 		enum DepthFrameBufferType {
 			DEPTH_FB,
@@ -783,6 +794,9 @@ private:
 	/* Render Scene */
 	void _process_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections);
 	void _process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform);
+	// Index in the light buffer of the directional light whose shadow is ray traced in this view, or -1 to use shadow maps.
+	int _find_ray_traced_sun(const RenderDataRD *p_render_data, RID &r_light_instance) const;
+	void _process_ray_traced_sun_shadows(const RenderDataRD *p_render_data, RID p_normal_roughness);
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, RendererRD::SSEffects::SSRTraceHook *p_trace_hook);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer);
