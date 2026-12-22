@@ -7,7 +7,9 @@ project can use it by pointing `AAA_PROJECT` at it and adding the harness autolo
 
 ```
 aaa/
-  blender/        asset scripts (pool_kit.py: 26 modules on a 2 m grid); tools may run but never write here
+  blender/        asset scripts: pool_kit.py (26 modules on a 2 m grid), rubble, and the civic hall in three kits
+                  (hall_shell_kit, hall_gallery_kit, hall_props_kit: 39 modules on arch_core.py, signs painted
+                  by hall_signs.py); tools may run but never write here
   sources/        editable asset sources the tools write (pool_kit.blend)
   game/           the reference Godot project (pool slice) and the reusable addons:
     addons/aaa_harness/   runtime harness: views, routes, perf, smoke, control port
@@ -18,6 +20,9 @@ aaa/
     addons/aaa_character/ people: skin scattering, eyes, strand hair, cloth (slice: slices/portrait/)
     addons/aaa_audio/     footsteps from real movement, room tone and reverb zones
     addons/aaa_crowd/     crowds: animation baked to textures, a walking simulation on a worker thread, instanced bodies
+
+    addons/aaa_pcg/       rule-based procedural placement graph (sources, filters, transforms, pruning, edits)
+    addons/aaa_destruction/ Voronoi fracture and breakable physics bodies (`AaaFractureBody`)
   engine/         build.sh and install.sh: the .NET editor and templates from a pinned engine ref (docs/ENGINE.md)
   src/aaa_platform/  Python: service layer, CLI, MCP server, Godot and Blender bridges, comparison, the
                      platform's own Godot (gdscripts/) and Blender (blender_scripts/) scripts

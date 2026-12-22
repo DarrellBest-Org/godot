@@ -19,6 +19,8 @@ const WAVE := 0.076
 const WAVE_DEPTH := 0.011
 const WAVE_POINTS := 5
 const SHEET_STEP := 0.07
+## How far the distant version may leave the line of a bar, section or sheet (meters): half a pixel at 20 m.
+const FAR_TOLERANCE := 0.01
 
 ## The rubble field the steel lies on; this node must share its transform. Empty: a flat floor at Y = 0.
 @export var heap: NodePath
@@ -42,12 +44,16 @@ const SHEET_STEP := 0.07
 @export var material: Material
 ## 0 dry, 1 soaked, as on the heap.
 @export_range(0.0, 1.0, 0.01) var wetness := 0.0
+## From this distance (meters) bars have three sides, sections and sheets are thin and corrugations are zigzags: about a
+## sixth of the triangles, still one draw call. 0: never.
+@export_range(0.0, 200.0, 0.5, "or_greater") var far_range := 20.0
 ## Not drawn past this distance (meters). 0: always.
 @export_range(0.0, 500.0, 0.5, "or_greater") var draw_range := 45.0
 
 var stats: Dictionary = {}
 var _resting: Resting
 var _tool: SurfaceTool
+var _far: SurfaceTool
 
 
 func _ready() -> void:
@@ -68,9 +74,11 @@ func generate() -> Dictionary:
 	_resting.sink = 0.02
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	stats = {"bars": 0, "sections": 0, "sheets": 0, "triangles": 0}
+	stats = {"bars": 0, "sections": 0, "sheets": 0, "triangles": 0, "far_triangles": 0}
 	_tool = SurfaceTool.new()
 	_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_far = SurfaceTool.new()
+	_far.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in rebar_bunches:
 		_add_bunch(rng)
 	for i in section_count:
@@ -78,8 +86,18 @@ func generate() -> Dictionary:
 	for i in sheet_count:
 		_add_sheet(rng)
 	if stats["bars"] + stats["sections"] + stats["sheets"] > 0:
-		add_child(_node(_tool.commit()))
+		var fill := material
+		if fill == null:
+			fill = ShaderMaterial.new()
+			(fill as ShaderMaterial).shader = load(SHADER)
+		fill = RubbleField.wetted(fill, wetness)
+		var near := _node("Steel", _tool.commit(), fill)
+		if far_range > 0.0 and (draw_range <= 0.0 or far_range < draw_range):
+			var far := _node("FarSteel", _far.commit(), fill)
+			far.visibility_range_begin = far_range * (1.0 - RubbleField.FAR_FADE)
+			RubbleField.fade_out(near, far_range)
 	_tool = null
+	_far = null
 	return stats
 
 
@@ -87,21 +105,18 @@ func aaa_get_state() -> Dictionary:
 	return {"metal_debris": {String(name): stats}}
 
 
-func _node(mesh: ArrayMesh) -> MeshInstance3D:
+func _node(node_name: String, mesh: ArrayMesh, fill: Material) -> MeshInstance3D:
 	@warning_ignore("integer_division")
-	stats["triangles"] = mesh.surface_get_array_len(0) / 3
+	stats["triangles" if node_name == "Steel" else "far_triangles"] = mesh.surface_get_array_len(0) / 3
 	var node := MeshInstance3D.new()
-	node.name = "Steel"
+	node.name = node_name
 	node.set_meta(&"aaa_rubble", true)
 	node.mesh = mesh
-	var fill := material
-	if fill == null:
-		fill = ShaderMaterial.new()
-		(fill as ShaderMaterial).shader = load(SHADER)
-	node.material_override = RubbleField.wetted(fill, wetness)
+	node.material_override = fill
 	node.layers = RubbleField.DEBRIS_LAYER
 	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	node.visibility_range_end = draw_range
+	add_child(node)
 	return node
 
 
@@ -118,7 +133,7 @@ func _add_bunch(rng: RandomNumberGenerator) -> void:
 			var path := _bent_bar(rng, from, common, rng.randf_range(rebar_length.x, rebar_length.y))
 			if _inside(path):
 				_sweep(path, _circle(rng.randf_range(rebar_diameter.x, rebar_diameter.y) * 0.5), 0.0, 0.0, true,
-						Color(rng.randf(), Part.REBAR * PART_STEP, 0.0), rng)
+						Color(rng.randf(), Part.REBAR * PART_STEP, 0.0), rng, PackedInt32Array([0, 2, 4, 0]))
 				stats["bars"] += 1
 				break
 
@@ -168,10 +183,12 @@ func _add_section(rng: RandomNumberGenerator) -> void:
 	var w := width * 0.5
 	var outline := PackedVector2Array([Vector2(-w, -w), Vector2(w, -w), Vector2(w, thick - w), Vector2(thick - w, thick - w),
 			Vector2(thick - w, w), Vector2(-w, w)])
+	var far_strip := PackedInt32Array([5, 0, 1])  # the legs without their thickness
 	if rng.randf() < 0.15:
 		outline = PackedVector2Array([Vector2(-w, 0.0), Vector2(w, 0.0), Vector2(w, thick), Vector2(-w, thick)])
+		far_strip = PackedInt32Array([0, 1])
 	_sweep(path, outline, rng.randf_range(0.0, TAU), rng.randf_range(-1.6, 1.6), false,
-			Color(rng.randf(), Part.SECTION * PART_STEP, _paint_index(rng)), rng)
+			Color(rng.randf(), Part.SECTION * PART_STEP, _paint_index(rng)), rng, far_strip)
 	stats["sections"] += 1
 
 
@@ -224,8 +241,58 @@ func _add_sheet(rng: RandomNumberGenerator) -> void:
 		for k in 3:
 			normals[triangles[i + k]] += facet
 	for index in triangles:
-		_add_vertex(points[index], normals[index].normalized(), uvs[index], tint)
+		_add_vertex(_tool, points[index], normals[index].normalized(), uvs[index], tint)
+	_add_far_sheet(points, uvs, columns, tint)
 	stats["sheets"] += 1
+
+
+## The sheet again from its crests and troughs alone, and from the rows its folds need. Its facets are shaded flat: they
+## tilt about as much as the waves they stand for, which smooth normals would iron out.
+func _add_far_sheet(points: PackedVector3Array, uvs: PackedVector2Array, columns: int, tint: Color) -> void:
+	var across := PackedInt32Array()
+	for column in columns + 1:
+		if column % WAVE_POINTS == 0 or column % WAVE_POINTS == WAVE_POINTS / 2:
+			across.append(column)
+	var lines: Array[PackedVector3Array] = []
+	for column in across:
+		var line := PackedVector3Array()
+		for at in range(column, points.size(), columns + 1):
+			line.append(points[at])
+		lines.append(line)
+	var rows := _key_steps(lines)
+	for i in rows.size() - 1:
+		for k in across.size() - 1:
+			var a := rows[i] * (columns + 1) + across[k]
+			var b := rows[i] * (columns + 1) + across[k + 1]
+			var c := rows[i + 1] * (columns + 1) + across[k + 1]
+			var d := rows[i + 1] * (columns + 1) + across[k]
+			var facet := (points[c] - points[a]).cross(points[d] - points[b]).normalized()
+			if facet.dot((points[c] - points[a]).cross(points[d] - points[a])) < 0.0:
+				facet = -facet
+			for index: int in [a, d, c, a, c, b]:
+				_add_vertex(_far, points[index], facet, uvs[index], tint)
+
+
+## The steps that lines of equal length need so that none leaves its original by more than FAR_TOLERANCE, both ends
+## included (Douglas-Peucker over all of them at once).
+static func _key_steps(lines: Array[PackedVector3Array]) -> PackedInt32Array:
+	var keys := PackedInt32Array([0, lines[0].size() - 1])
+	var at := 0
+	while at < keys.size() - 1:
+		var worst := FAR_TOLERANCE
+		var split := -1
+		for step in range(keys[at] + 1, keys[at + 1]):
+			for line in lines:
+				var nearest := Geometry3D.get_closest_point_to_segment(line[step], line[keys[at]], line[keys[at + 1]])
+				var off := nearest.distance_to(line[step])
+				if off > worst:
+					worst = off
+					split = step
+		if split < 0:
+			at += 1
+		else:
+			keys.insert(at + 1, split)
+	return keys
 
 
 func _inside(points: PackedVector3Array) -> bool:
@@ -252,9 +319,10 @@ static func _random_direction(rng: RandomNumberGenerator) -> Vector3:
 
 
 ## Carries a counterclockwise outline along a path, turned by `turn` and twisted by `twist` over its length (radians), with
-## both ends closed. `is_round` shades it as a cylinder.
+## both ends closed. `is_round` shades it as a cylinder. The distant version joins only the outline points in `far_strip`,
+## in order, and is open at its ends.
 func _sweep(path: PackedVector3Array, outline: PackedVector2Array, turn: float, twist: float, is_round: bool, tint: Color,
-		rng: RandomNumberGenerator) -> void:
+		rng: RandomNumberGenerator, far_strip: PackedInt32Array) -> void:
 	var count := outline.size()
 	var rings: Array[PackedVector3Array] = []
 	var middles := PackedVector3Array()
@@ -289,8 +357,9 @@ func _sweep(path: PackedVector3Array, outline: PackedVector2Array, turn: float, 
 			var facet := (corners[2] - corners[0]).cross(corners[1] - corners[0]).normalized()
 			for index: int in [0, 1, 2, 0, 2, 3]:
 				var normal := (corners[index] - middle[index]).normalized() if is_round else facet
-				_add_vertex(corners[index], normal, uvs[index] + Vector2(start, 0.0), tint)
+				_add_vertex(_tool, corners[index], normal, uvs[index] + Vector2(start, 0.0), tint)
 			around += across
+	_add_far_sweep(rings, middles, travelled, outline, far_strip, is_round, start, tint)
 	var fan := Geometry2D.triangulate_polygon(outline)
 	for end in 2:
 		var ring := rings[0] if end == 0 else rings[-1]
@@ -304,12 +373,46 @@ func _sweep(path: PackedVector3Array, outline: PackedVector2Array, turn: float, 
 				b = c
 				c = swap
 			for corner: Vector3 in [a, b, c]:
-				_add_vertex(corner, outward, Vector2(start, 0.0), tint)
+				_add_vertex(_tool, corner, outward, Vector2(start, 0.0), tint)
 
 
-func _add_vertex(at: Vector3, normal: Vector3, uv: Vector2, tint: Color) -> void:
-	_tool.set_normal(normal)
-	_tool.set_uv(uv)
-	_tool.set_uv2(Vector2(maxf(0.0, at.y - _resting.ground(at.x, at.z)), 0.0))
-	_tool.set_color(tint)
-	_tool.add_vertex(at)
+func _add_far_sweep(rings: Array[PackedVector3Array], middles: PackedVector3Array, travelled: PackedFloat32Array,
+		outline: PackedVector2Array, strip: PackedInt32Array, is_round: bool, start: float, tint: Color) -> void:
+	# A bar's three corners stand out so that it looks as wide as its six sides did.
+	var grow := 2.0 / sqrt(3.0) if is_round else 1.0
+	var lines: Array[PackedVector3Array] = []
+	if is_round:
+		lines.append(middles)
+	else:
+		for corner in strip:
+			var line := PackedVector3Array()
+			for ring in rings:
+				line.append(ring[corner])
+			lines.append(line)
+	var keys := _key_steps(lines)
+	for k in strip.size() - 1:
+		var around := 0.0
+		for i in strip[k]:
+			around += outline[i].distance_to(outline[i + 1])
+		var across := outline[strip[k]].distance_to(outline[strip[k + 1]])
+		for i in keys.size() - 1:
+			var a := keys[i]
+			var b := keys[i + 1]
+			var middle: Array[Vector3] = [middles[a], middles[a], middles[b], middles[b]]
+			var corners: Array[Vector3] = [rings[a][strip[k]], rings[a][strip[k + 1]], rings[b][strip[k + 1]], rings[b][strip[k]]]
+			for j in 4:
+				corners[j] = middle[j] + (corners[j] - middle[j]) * grow
+			var uvs: Array[Vector2] = [Vector2(travelled[a], around), Vector2(travelled[a], around + across),
+					Vector2(travelled[b], around + across), Vector2(travelled[b], around)]
+			var facet := (corners[2] - corners[0]).cross(corners[1] - corners[0]).normalized()
+			for index: int in [0, 1, 2, 0, 2, 3]:
+				var normal := (corners[index] - middle[index]).normalized() if is_round else facet
+				_add_vertex(_far, corners[index], normal, uvs[index] + Vector2(start, 0.0), tint)
+
+
+func _add_vertex(tool: SurfaceTool, at: Vector3, normal: Vector3, uv: Vector2, tint: Color) -> void:
+	tool.set_normal(normal)
+	tool.set_uv(uv)
+	tool.set_uv2(Vector2(maxf(0.0, at.y - _resting.ground(at.x, at.z)), 0.0))
+	tool.set_color(tint)
+	tool.add_vertex(at)

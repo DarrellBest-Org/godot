@@ -1,13 +1,16 @@
 extends SceneTree
-## Dumps a scene's triangles for the wear bake (`aaa wear`, wear.py): every visible mesh surface in world space,
-## each triangle tagged with what it is made of, plus the box the wear volume covers.
+## Dumps a scene's triangles for the wear and wetness bakes (`aaa wear`, wear.py; `aaa wetness`, wetness.py): every
+## visible mesh surface in world space, each triangle tagged with what it is made of, plus the box the wear volume
+## covers and the floor areas of the scene's AaaWetnessMap nodes.
 ##
 ##     godot --headless --path <project> --script wear_dump.gd -- <res:// scene> <out dir>
 ##
 ## Writes <out dir>/triangles.f32 (9 float32 per triangle: three world-space corners) and <out dir>/classes.u8
-## (one byte per triangle: 0 solid, 1 see-through, 2 metal). Prints "BUILD WEAR <json>" with the counts and the
+## (one byte per triangle: 0 solid, 1 see-through, 2 metal) and <out dir>/mirrored.u8 (1 where the node's transform
+## mirrors the mesh, so the corners run counter-clockwise seen from the front instead of clockwise). Prints "BUILD WEAR <json>" with the counts and the
 ## volume: the first AaaWearVolume in the scene gives the box (its transform's origin is the box centre, `size` in
-## meters) and the voxel size; with none, the box is every mesh's bounds and the voxel 0.1 m.
+## meters) and the voxel size; with none, the box is every mesh's bounds and the voxel 0.1 m. `wetness_maps` lists
+## every node in the "aaa_wetness_map" group with its settings.
 ##
 ## A material's class: its `aaa_wear_class` meta ("solid", "see_through" or "metal") when set; otherwise
 ## see-through if it blends alpha (the same rule as the clay override) or is cut out with alpha scissor (leaf and
@@ -47,6 +50,7 @@ func _run() -> void:
 
 	var corners := PackedFloat32Array()
 	var classes := PackedByteArray()
+	var mirrored := PackedByteArray()
 	var bounds := AABB()
 	var first := true
 	var per_class := {"solid": 0, "see_through": 0, "metal": 0}
@@ -54,6 +58,7 @@ func _run() -> void:
 		if mesh_instance.mesh == null or not mesh_instance.is_visible_in_tree() or _skipped(mesh_instance):
 			continue
 		var to_world := mesh_instance.global_transform
+		var flips := 1 if to_world.basis.determinant() < 0.0 else 0
 		for surface in mesh_instance.mesh.get_surface_count():
 			var kind := _class_of(mesh_instance.get_active_material(surface), clay)
 			var arrays := mesh_instance.mesh.surface_get_arrays(surface)
@@ -70,6 +75,7 @@ func _run() -> void:
 					else:
 						bounds = bounds.expand(p)
 				classes.append(kind)
+				mirrored.append(flips)
 				per_class[CLASSES.find_key(kind)] += 1
 
 	var origin := bounds.position
@@ -85,13 +91,36 @@ func _run() -> void:
 	file = FileAccess.open(out_dir.path_join("classes.u8"), FileAccess.WRITE)
 	file.store_buffer(classes)
 	file.close()
+	file = FileAccess.open(out_dir.path_join("mirrored.u8"), FileAccess.WRITE)
+	file.store_buffer(mirrored)
+	file.close()
 	var report := {
 		"ok": classes.size() > 0, "triangles": classes.size(), "per_class": per_class,
 		"origin": [origin.x, origin.y, origin.z], "size": [size.x, size.y, size.z], "voxel": voxel,
 		"volume_node": String(instance.get_path_to(volume)) if volume != null else "",
+		"wetness_maps": _wetness_maps(instance),
 	}
 	print("BUILD WEAR " + JSON.stringify(report))
 	quit(0 if report["ok"] else 1)
+
+
+## The floor areas for the wetness bake: name, centre (on the floor plane) and the bake's settings.
+func _wetness_maps(instance: Node) -> Array[Dictionary]:
+	var maps: Array[Dictionary] = []
+	for node: Node3D in instance.find_children("*", "Node3D", true, false):
+		if not node.is_in_group(&"aaa_wetness_map"):
+			continue
+		var at := node.global_position
+		var size: Vector2 = node.get(&"size")
+		var fall: Vector2 = node.get(&"fall")
+		maps.append({
+			"name": String(node.name), "node": String(instance.get_path_to(node)),
+			"centre": [at.x, at.y, at.z], "level": node.global_basis.is_equal_approx(Basis.IDENTITY),
+			"size": [size.x, size.y], "cell": node.get(&"cell"),
+			"settlement_mm": node.get(&"settlement_mm"), "settlement_scale_m": node.get(&"settlement_scale_m"),
+			"fall": [fall.x, fall.y], "rainfall": node.get(&"rainfall"), "seed": node.get(&"seed"),
+		})
+	return maps
 
 
 func _skipped(node: Node) -> bool:
