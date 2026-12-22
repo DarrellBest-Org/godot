@@ -37,9 +37,8 @@
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_debug.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_device.h"
-
-class RenderGeometryInstance;
 
 namespace RendererRD {
 
@@ -64,6 +63,17 @@ public:
 		uint32_t emission[2] = {};
 	};
 	static_assert(sizeof(InstanceRecord) == 32);
+
+	// TLAS instance mask: bits 0-6 are visual layers 1-7 (layers 8-20 share bit 6), bit 7 marks shadow casters.
+	// Camera and reflection rays use layers_to_mask(cull layers); shadow rays use MASK_SHADOW_CASTER.
+	static constexpr uint8_t MASK_SHADOW_CASTER = 0x80;
+	static uint8_t layers_to_mask(uint32_t p_layers) {
+		uint32_t mask = p_layers & 0x7F;
+		if (p_layers & ~0x7Fu) {
+			mask |= 0x40;
+		}
+		return uint8_t(mask);
+	}
 
 	// Matches the attribute layout in ray_tracing_scene_inc.glsl (one uvec4 per vertex).
 	struct VertexAttributes {
@@ -189,7 +199,7 @@ public:
 	virtual void ray_tracing_geometry_free(uint32_t p_geometry) override;
 
 	// Builds pending BLASes and this scenario's TLAS (once per frame per scenario) and makes it current.
-	void update_scenario(RID p_scenario, Span<RenderGeometryInstance *> p_instances);
+	void update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances);
 	void scenario_free(RID p_scenario);
 	bool has_current_tlas() const;
 

@@ -24,6 +24,9 @@ rt_attributes;
 
 #define RT_INSTANCE_FLAG_TWO_SIDED 1u
 
+// TLAS instance mask bit of shadow casters (RayTracingScene::MASK_SHADOW_CASTER). Bits 0-6 are visual layers.
+#define RT_MASK_SHADOW_CASTER 0x80u
+
 struct RTInstance {
 	uint vertex_offset;
 	uint index_offset;

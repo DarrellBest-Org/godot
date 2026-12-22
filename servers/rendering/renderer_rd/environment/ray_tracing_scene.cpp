@@ -50,15 +50,6 @@ static uint32_t _pack_snorm16x2(float p_a, float p_b) {
 	return (uint32_t(a) & 0xFFFF) | ((uint32_t(b) & 0xFFFF) << 16);
 }
 
-// Visual layers 1-8 map to the 8 instance mask bits; layers 9-20 all share bit 8.
-static uint8_t _layers_to_mask(uint32_t p_layers) {
-	uint32_t mask = p_layers & 0xFF;
-	if (p_layers & ~0xFFu) {
-		mask |= 0x80;
-	}
-	return uint8_t(mask);
-}
-
 bool RayTracingScene::is_supported() {
 	RenderingDevice *rd = RD::get_singleton();
 	return rd != nullptr && rd->has_feature(RD::SUPPORTS_RAY_QUERY) && rd->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS);
@@ -392,7 +383,7 @@ void RayTracingScene::_free_scenario(ScenarioData &p_data) {
 	p_data.instance_count = 0;
 }
 
-void RayTracingScene::update_scenario(RID p_scenario, Span<RenderGeometryInstance *> p_instances) {
+void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances) {
 	if (!enabled) {
 		return;
 	}
@@ -416,8 +407,12 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RenderGeometryInstanc
 	tlas_instances.clear();
 	instance_records.clear();
 
-	for (RenderGeometryInstance *instance : p_instances) {
-		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(instance);
+	for (const RendererSceneRender::RayTracingInstance &instance : p_instances) {
+		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(instance.geometry);
+		const uint8_t mask = (instance.visible ? layers_to_mask(geometry->layer_mask) : 0) | (instance.casts_shadows ? MASK_SHADOW_CASTER : 0);
+		if (mask == 0) {
+			continue;
+		}
 		if (geometry->data->base_type != RSE::INSTANCE_MESH) {
 			continue; // MultiMesh, particles and skinned deformation come in a later step.
 		}
@@ -453,7 +448,7 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RenderGeometryInstanc
 			RD::AccelerationStructureInstance as_instance;
 			as_instance.transform = geometry->transform;
 			as_instance.id = id & 0xFFFFFF;
-			as_instance.mask = _layers_to_mask(geometry->layer_mask);
+			as_instance.mask = mask;
 			as_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
 			as_instance.blas = g.blas;
 			tlas_instances.push_back(as_instance);

@@ -249,7 +249,7 @@ public:
 	virtual void gi_set_use_half_resolution(bool p_enable) override;
 
 	virtual bool ray_tracing_is_enabled() const override { return ray_tracing_scene.is_enabled(); }
-	virtual void ray_tracing_update_scenario(RID p_scenario, Span<RenderGeometryInstance *> p_instances) override;
+	virtual void ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances) override;
 	virtual void ray_tracing_scenario_free(RID p_scenario) override;
 	virtual Dictionary ray_tracing_get_stats() const override;
 

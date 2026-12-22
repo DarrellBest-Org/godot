@@ -1196,8 +1196,7 @@ void RendererSceneRenderRD::_render_ray_tracing_debug(const RenderDataRD *p_rend
 	params.projection = p_render_data->scene_data->cam_projection;
 	params.cam_transform = p_render_data->scene_data->cam_transform;
 	params.orthogonal = p_render_data->scene_data->cam_orthogonal;
-	const uint32_t layers = p_render_data->scene_data->camera_visible_layers;
-	params.cull_mask = (layers & 0xFF) | ((layers & ~0xFFu) ? 0x80 : 0);
+	params.cull_mask = RendererRD::RayTracingScene::layers_to_mask(p_render_data->scene_data->camera_visible_layers);
 	params.mode = RendererRD::RayTracingScene::DebugMode(CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/ray_tracing/debug_view")), 0, 3));
 
 	for (uint32_t i = 0; i < (uint32_t)p_render_data->lights->size(); i++) {
@@ -1228,7 +1227,7 @@ void RendererSceneRenderRD::_render_ray_tracing_debug(const RenderDataRD *p_rend
 	copy_effects->copy_to_fb_rect(output, texture_storage->render_target_get_rd_framebuffer(rb->get_render_target()), Rect2(Vector2(), rtsize), false, false);
 }
 
-void RendererSceneRenderRD::ray_tracing_update_scenario(RID p_scenario, Span<RenderGeometryInstance *> p_instances) {
+void RendererSceneRenderRD::ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances) {
 	ray_tracing_scene.update_scenario(p_scenario, p_instances);
 }
 

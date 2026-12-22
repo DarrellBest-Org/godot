@@ -106,7 +106,7 @@ void main() {
 				if (n_dot_l > 0.0) {
 					// Shadow ray, offset along the geometric normal to leave the surface.
 					rayQueryEXT shadow;
-					rayQueryInitializeEXT(shadow, rt_tlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, params.cull_mask, s.position + s.geometric_normal * 0.01, 0.0, params.sun_direction.xyz, 1e5);
+					rayQueryInitializeEXT(shadow, rt_tlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, RT_MASK_SHADOW_CASTER, s.position + s.geometric_normal * 0.01, 0.0, params.sun_direction.xyz, 1e5);
 					while (rayQueryProceedEXT(shadow)) {
 					}
 					if (rayQueryGetIntersectionTypeEXT(shadow, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
