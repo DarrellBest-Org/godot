@@ -97,7 +97,7 @@ class Platform:
         check("godot", self.godot.version)
         check("blender", self.blender.version)
         check("project", lambda: str(self.settings.require_project()))
-        if checks["project"]["ok"] and (pointers := lfs_pointers(self.settings.require_project())):
+        if checks["project"]["ok"] and (pointers := lfs_pointers(self.settings.require_project(), needed_only=True)):
             checks["git_lfs"] = {"ok": False, "code": "lfs_pointers", "message": lfs_message(pointers)}
         checks["display"] = {
             "ok": self.settings.display == "native" or shutil.which("xvfb-run") is not None,
