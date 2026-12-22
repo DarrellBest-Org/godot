@@ -728,3 +728,50 @@ def test_reparenting_in_a_scene_file_keeps_the_node_where_it_was(settings: Setti
         move = node("reparent_node", node="From/Lamp", parent="To", keep_global_transform=keep)
         report = Platform(settings).edit_scene("res://.aaa_never/x.tscn", [*build, move, get], save=False, create=True)
         assert report["results"][-1]["value"] == expected
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize(
+    ("property", "value"),
+    [
+        ("position", {"value_text": "Vector3(1, 2"}),
+        ("position", {"value": {"x": 1, "y": 2, "z": 3}}),
+        ("position", {}),
+        ("visible", {"value": "False"}),
+        ("gizmo_extents", {"value": "wide"}),
+    ],
+)
+def test_a_value_that_does_not_fit_the_property_is_refused_not_zeroed(
+    settings: Settings, property: str, value: dict[str, Any]
+) -> None:
+    ops = [
+        {"op": "add_node", "parent": ".", "type": "Marker3D", "name": "A"},
+        {"op": "set", "node": "A", "property": property, **value},
+    ]
+    with pytest.raises(AaaError) as error:
+        Platform(settings).edit_scene("res://.aaa_never/x.tscn", ops, save=False, create=True)
+    assert error.value.code == "set_failed" and property in error.value.message
+
+
+@pytest.mark.godot
+def test_values_that_do_fit_still_convert(settings: Settings) -> None:
+    def put(property: str, **value: Any) -> dict[str, Any]:
+        return {"op": "set", "node": "A", "property": property, **value}
+
+    ops = [
+        {"op": "add_node", "parent": ".", "type": "Label3D", "name": "A"},
+        put("position", value=[1, 2, 3]),
+        put("visible", value=0),
+        put("pixel_size", value="0.25"),
+        put("font_size", value=12.0),
+        put("text", value="wet floor"),
+        put("name", value="A"),
+        put("modulate", value_text="Color(1, 0, 0, 1)"),
+        put("material_override", value=None),
+        put("position:x", value=4),
+        put("offset", value_text="Vector2i(3, 4)"),
+    ]
+    results = Platform(settings).edit_scene("res://.aaa_never/x.tscn", ops, save=False, create=True)["results"]
+    values = [result["value"] for result in results[1:]]
+    assert values[:5] == ["Vector3(1, 2, 3)", "false", "0.25", "12", '"wet floor"'], values
+    assert values[6:] == ["Color(1, 0, 0, 1)", "null", "4.0", "Vector2(3, 4)"], values
