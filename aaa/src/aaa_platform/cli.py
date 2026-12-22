@@ -35,7 +35,15 @@ from typing import Any
 
 from aaa_platform import __version__, process
 from aaa_platform.errors import AaaError
-from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, SKY_DAY, Platform, check_stability_args
+from aaa_platform.service import (
+    DOF_CASES,
+    DOF_MODES,
+    MOTION_BLUR_CASES,
+    MOTION_BLUR_MODES,
+    SKY_DAY,
+    Platform,
+    check_stability_args,
+)
 
 USAGE_CODES = {
     "godot_not_found",
@@ -69,6 +77,13 @@ def _resolution(text: str) -> tuple[int, int]:
     if width < 16 or height < 16:
         raise argparse.ArgumentTypeError("resolution too small")
     return width, height
+
+
+def _region(text: str) -> tuple[float, ...]:
+    try:
+        return tuple(float(part) for part in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected LEFT,TOP,RIGHT,BOTTOM (0 to 1), got {text!r}") from None
 
 
 def _json_file(text: str) -> Any:
@@ -182,6 +197,11 @@ def build_parser() -> argparse.ArgumentParser:
     atlas.add_argument("recipe", help="JSON recipe (see foliage.py), e.g. sources/foliage/vine_leaves.json")
     atlas.add_argument("--out", required=True, help="path prefix; writes <out>_albedo.png and <out>_normal.png")
 
+    grown = commands.add_parser("grow-tree", help="grow a tree of a species nobody has scanned from a JSON recipe")
+    grown.add_argument("recipe", help="JSON recipe (see treegrow.py), e.g. sources/trees/white_alder.json")
+    grown.add_argument("--out", required=True, help="the .glb to write")
+    grown.add_argument("--seed", type=int, default=0, help="another seed is another tree of the species")
+
     ghost = commands.add_parser("ghost-trail", help="GHOST in pixels: a moving bar's trail per AA mode (P1)")
     ghost.add_argument("--speed", type=float, default=8.0, help="pixels a frame (0-16, default 8)")
     ghost.add_argument(
@@ -223,6 +243,12 @@ def build_parser() -> argparse.ArgumentParser:
     blur.add_argument("--shutter", type=float, default=180.0, help="shutter angle in degrees (0-360, default 180)")
     blur.add_argument("--samples", type=int, help="the effect's samples (default: the effect's own)")
     blur.add_argument("--out", help="folder for the frames (default: artifacts/motion_blur)")
+    dof = commands.add_parser("dof", help="AaaDepthOfField against the mean of many points on the lens (P5)")
+    dof.add_argument("--case", action="append", choices=DOF_CASES, help="repeatable (default all)")
+    dof.add_argument("--mode", action="append", choices=DOF_MODES, help="repeatable (default all but msaa2)")
+    dof.add_argument("--f-stop", type=float, default=1.4, help="aperture (1-32, default 1.4)")
+    dof.add_argument("--points", type=int, default=256, help="points on the lens in the truth (16-1024, default 256)")
+    dof.add_argument("--out", help="folder for the pictures (default: artifacts/dof)")
     wear = commands.add_parser(
         "wear", help="bake a scene's geometry-driven wear volume (crevices, run-off, rust, sky) for its shaders"
     )
@@ -353,6 +379,9 @@ def build_parser() -> argparse.ArgumentParser:
     stability.add_argument("--view", default="", help="harness view (default: the game camera)")
     stability.add_argument("--frames", type=int, default=30)
     stability.add_argument("--dolly", type=float, default=0.0, help="metres a frame along the view (0: still)")
+    stability.add_argument(
+        "--region", type=_region, help="also measure this part of the frame: LEFT,TOP,RIGHT,BOTTOM, 0 to 1"
+    )
     stability.add_argument("--scene", help="res:// scene to run instead of the main scene")
     stability.add_argument("--resolution", type=_resolution, default=(1280, 720))
     stability.add_argument("--quality", default="medium")
@@ -428,6 +457,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
+        "grow-tree": lambda: platform.grow_tree(args.recipe, args.out, args.seed),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "foliage-reduce": lambda: platform.foliage_reduce(
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
@@ -451,6 +481,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "motion-blur": lambda: platform.motion_blur(
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
+        "dof": lambda: platform.dof(args.case, args.mode, args.f_stop, args.points, args.out),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "wetness": lambda: platform.wetness(args.scene, args.out),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
@@ -545,10 +576,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             out=args.out,
         )
     if args.command == "stability":
-        check_stability_args(args.frames, args.dolly)
+        check_stability_args(args.frames, args.dolly, args.region)
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         try:
-            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly)
+            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly, region=args.region)
         finally:
             platform.runs.stop(run_id)
     if args.command == "seams":

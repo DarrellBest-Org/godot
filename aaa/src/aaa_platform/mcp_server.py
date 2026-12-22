@@ -234,6 +234,15 @@ async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
 
 
 @server.tool()
+async def grow_tree(recipe: str, out: str, seed: int = 0) -> dict[str, Any]:
+    """Grows a tree of a species nobody has scanned and writes it as a .glb. The JSON recipe (format in treegrow.py,
+    examples in sources/trees/) gives the trunk, the crown's envelope, how branches compete for light, a Poly Haven
+    bark scan and photographs of the leaves with their outlines. Another seed is another tree of the species. Place it
+    with AaaTreeStand; make its distance version with the impostor tool."""
+    return await _call(lambda: platform().grow_tree(recipe, out, seed))
+
+
+@server.tool()
 async def bake_wear(scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
     """Bakes a scene's geometry-driven wear volume: its triangles on a voxel grid give, per point near a surface,
     how many surfaces are close (crevices, edges), water run-off from openings and see-through roofs, rust
@@ -730,11 +739,17 @@ async def run_capture_at(
 
 
 @server.tool()
-async def measure_stability(run_id: str, view: str = "", frames: int = 30, dolly: float = 0.0) -> dict[str, Any]:
+async def measure_stability(
+    run_id: str, view: str = "", frames: int = 30, dolly: float = 0.0, region: list[float] | None = None
+) -> dict[str, Any]:
     """Temporal stability of a view in a rendered live run: `frames` consecutive frames, still or moving `dolly`
     metres a frame. Returns TSTAB (mean SSIM of each frame against the next; 1 = no flicker) and POP (the worst
-    pair's drop below the median pair: a LOD swap, light switch or hitch), with the worst pair's side by side."""
-    return await _call(lambda: platform().stability(run_id, view, frames=frames, dolly=dolly), _run_lock(run_id))
+    pair's drop below the median pair: a LOD swap, light switch or hitch), with the worst pair's side by side.
+    `region` (left, top, right, bottom, 0 to 1) measures a part of the frame as well."""
+    box = tuple(region) if region else None
+    return await _call(
+        lambda: platform().stability(run_id, view, frames=frames, dolly=dolly, region=box), _run_lock(run_id)
+    )
 
 
 @server.tool()

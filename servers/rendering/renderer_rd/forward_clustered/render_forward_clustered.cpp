@@ -1551,7 +1551,8 @@ void RenderForwardClustered::_process_sscs(Ref<RenderSceneBuffersRD> p_render_bu
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 
 	RendererRD::SSEffects::SSCSSettings settings;
-	settings.quality = RSE::ScreenSpaceContactShadowsLength(GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/contact_shadow/shadow_length"));
+	// The length picks one of the pipelines, and the project setting's hint doesn't stop a script or `override.cfg` from going out of range.
+	settings.quality = RSE::ScreenSpaceContactShadowsLength(CLAMP(GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/contact_shadow/shadow_length"), 0, RSE::SCREEN_SPACE_CONTACT_SHADOWS_LENGTH_MAX - 1));
 	settings.surface_thickness = GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/contact_shadow/surface_thickness");
 
 	Transform3D inverse_transform = p_transform.affine_inverse();

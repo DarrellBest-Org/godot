@@ -1,8 +1,8 @@
 # G2 Impostors and far detail
 
-**Rating: 47 / 100.** Goal: 100. Cheap stand-ins for distant objects and districts.
+**Rating: 51 / 100.** Goal: 100. Cheap stand-ins for distant objects and districts.
 
-**Rating basis:** No stock impostors. Our octahedral baker and impostor trees are merged (PRs 14, 15). Re-scored 40 to 44 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 44 to 47 (2026-12-21): POP at the model-to-impostor swap measured (`aaa impostor-swap`, RTX 3080, the test model as the impostor's visibility children, its bounding sphere filling the frame height at the swap): hard swap 0.0164, Godot's `self` fade 0.0144, `dependencies` crossfade 0.0148, all within the 0.02 budget; the hard swap's pop is the frame after the camera passes distance + margin (the margin is hysteresis). In the fades the worst pair is where the fade starts, when the impostor's card shadow appears.
+**Rating basis:** 2026-12-22, score unchanged: `frame_focus` and `cut_spread` keep a leafy crown's gaps and grain (neighbouring-pixel contrast at the swap, stand-in over mesh: alder 0.64 to 0.82, oak 0.49 to 0.74, sycamore 0.60 to 0.79, `island_tree_01` 0.69 to 0.92; llvmpipe, five views each); brightness over the covered pixels is within 3 % of the mesh on the first three, `island_tree_01` is still 15 % dark (was 19 %). Before that: 47 to 51 (2026-12-22): scanned trees swap by a dissolve within budget, stand-ins know their leaves (tint, light through), the baker averages in linear light. No stock impostors. Our octahedral baker and impostor trees are merged (PRs 14, 15). Re-scored 40 to 44 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 44 to 47 (2026-12-21): POP at the model-to-impostor swap measured (`aaa impostor-swap`, RTX 3080, the test model as the impostor's visibility children, its bounding sphere filling the frame height at the swap): hard swap 0.0164, Godot's `self` fade 0.0144, `dependencies` crossfade 0.0148, all within the 0.02 budget; the hard swap's pop is the frame after the camera passes distance + margin (the margin is hysteresis). In the fades the worst pair is where the fade starts, when the impostor's card shadow appears.
 
 ## What 100 looks like
 
@@ -41,7 +41,11 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   test tree is within 0.33 stops of its shadowed mesh from four sun directions, 0.19 past the sun's shadow distance
   (was 0.53 and 0.95). The jacaranda is within 0.34 past the shadow distance and 0.64 inside it, but 1.0-1.5 too dark
   with the sun in front, where its leaves glint.
-- **Gap to 100:** HLOD, city scale, swap POP on real models.
+- Handover on real models (2026-12-22, llvmpipe, `tree_stand_check.gd swap`): two scanned trees and a bush, two suns, LOW
+  and MEDIUM distances; the worst frame pair is 0.003 SSIM beyond the same pair with the mesh all the way. The plain POP
+  (median less worst pair) is not usable there: the camera's own move past thin leaves scores 0.03 to 0.05 with no swap.
+  Light over coverage against the mesh: +0.04..+0.26 stops with the sun behind or beside the camera, +0.26..+0.45 against.
+- **Gap to 100:** HLOD, city scale, the backlit stand-ins' brightness.
 
 ## How it gets built
 
@@ -50,6 +54,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. POP on real models (the pool's trees are impostor-only; a tree with its mesh), and the impostor's card shadow, which appears in one frame where a fade starts
+1. The impostor's card shadow, which appears in one frame where a fade starts
 2. STOPS 0.5 for the jacaranda with the sun in front (leaf glints) and inside the shadow distance; the light's GPU cost
 3. HLOD per cell

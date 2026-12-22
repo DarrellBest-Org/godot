@@ -20,6 +20,7 @@ import bmesh
 import numpy as np
 
 COLUMNS, ROWS = 1, 2  # quads across and along one leaf card: 4 triangles
+UV_NAME = "UVMap"
 WELD = 1e-5  # metres: vertices split at UV seams join again when leaves are told apart
 
 
@@ -113,7 +114,7 @@ def card_object(
 ) -> bpy.types.Object:
     mesh = bpy.data.meshes.new("leaves")
     mesh.from_pydata(points.tolist(), [], faces.tolist())
-    layer = mesh.uv_layers.new(name="UVMap")
+    layer = mesh.uv_layers.new(name=UV_NAME)
     layer.uv.foreach_set("vector", uvs[faces.reshape(-1)].astype(np.float32).reshape(-1))
     mesh.materials.append(material)
     mesh.shade_smooth()
@@ -180,6 +181,37 @@ def plain_roughness(material: bpy.types.Material) -> None:
                 node.inputs[name].default_value = value
 
 
+def one_uv_set(obj: bpy.types.Object) -> None:
+    """Leaves one UV set, holding for each face the one its material reads. A model may keep a material's coordinates in
+    a second set (glTF's texCoord 1); Godot reads the first whatever the material says, and an unused set costs memory
+    and a shader variant of its own."""
+    layers = obj.data.uv_layers
+    if not layers:
+        return
+    count = len(obj.data.loops)
+    sets = {}
+    for layer in layers:
+        values = np.empty(count * 2, np.float32)
+        layer.uv.foreach_get("vector", values)
+        sets[layer.name] = values.reshape(-1, 2)
+    first = layers[0].name
+    slots = np.empty(len(obj.data.polygons), int)
+    sizes = np.empty(len(obj.data.polygons), int)
+    obj.data.polygons.foreach_get("material_index", slots)
+    obj.data.polygons.foreach_get("loop_total", sizes)
+    corner_slot = np.repeat(slots, sizes)
+    merged = sets[first].copy()
+    for index, slot in enumerate(obj.material_slots):
+        nodes = slot.material.node_tree.nodes if slot.material and slot.material.node_tree else []
+        named = [node.uv_map for node in nodes if node.type == "UVMAP" and node.uv_map in sets]
+        if named:
+            mine = corner_slot == index
+            merged[mine] = sets[named[0]][mine]
+    while layers:
+        layers.remove(layers[0])
+    layers.new(name=UV_NAME).uv.foreach_set("vector", merged.reshape(-1))
+
+
 def main() -> None:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
     parser = argparse.ArgumentParser()
@@ -227,6 +259,12 @@ def main() -> None:
     for obj in every:
         if obj not in wood:
             bpy.data.objects.remove(obj)
+    for obj in wood:
+        one_uv_set(obj)
+    for material in {slot.material for obj in wood for slot in obj.material_slots if slot.material}:
+        for node in material.node_tree.nodes:
+            if node.type == "UVMAP":
+                node.uv_map = UV_NAME
     for obj in wood:
         ratio = min(1.0, args.wood_triangles / max(before["wood"], 1))
         if ratio < 1.0:

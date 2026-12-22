@@ -7,6 +7,7 @@
 // volume the damage falls in patches from the grime map alone.
 
 #include "res://addons/aaa_render/shaders/wear.gdshaderinc"
+#include "res://addons/aaa_render/shaders/surface_filter.gdshaderinc"
 
 // Layers per state, in order (tilewear.STATES; tests/test_tilewear.py holds the two equal).
 const int TILE_SOUND = 20;
@@ -94,7 +95,9 @@ struct TileSample {
 	float gone;      // 1 where the whole tile has fallen
 	float cavity;    // how far this point sits below its surroundings, 0..1
 	vec4 rnd;
-	vec2 cell;
+	float lot;       // 0..1: which box this part of the wall came from
+	float lane;      // 1 on a lane line (floors)
+	float odd;       // 1 on a tile replaced from another box
 };
 
 vec4 tile_hash(vec2 cell) {
@@ -131,12 +134,26 @@ float tile_waterline_band(float y) {
 	return exp(-from * from / 0.02);
 }
 
+// The grime map's broad field at a fixed level of detail, or averaged over the pixel where that is wider: a far floor
+// reads a level too fine for it as noise. `dx` and `dy`: how far uv moves across a pixel.
+float tile_grime_over(vec2 uv, vec2 dx, vec2 dy, float lod) {
+	dx *= surface_filter;
+	dy *= surface_filter;
+	float texel = exp2(lod) / float(textureSize(tile_grime_map, 0).x);
+	float wide = max(length(dx), length(dy));
+	if (wide <= texel) {
+		return textureLod(tile_grime_map, uv, lod).r;
+	}
+	return textureGrad(tile_grime_map, uv, dx * max(1.0, texel / max(length(dx), 1e-6)), dy * max(1.0, texel / max(length(dy), 1e-6))).r;
+}
+
 // How worn a whole tile is: above 0 it has fallen, just below 0 it is broken, further below cracked, then sound.
 // Smooth over several tiles, so holes are patches with ragged, broken rims.
 // `rnd` 0.5 and `scatter` 0 give the place's own level, without this tile's luck.
-float tile_wear_level(vec2 centre, vec3 world_centre, vec3 n, vec4 rnd, float scatter) {
-	float broad = textureLod(tile_grime_map, centre / (tile_grime_map_size * 2.7) + 0.37, 3.0).r;
-	float local = textureLod(tile_grime_map, centre.yx / (tile_grime_map_size * 0.8) + 0.71, 2.0).r;
+// `dx` and `dy` are the pixel's reach on the plane where the level is asked for the place under the pixel; 0 for a tile.
+float tile_wear_level(vec2 centre, vec3 world_centre, vec3 n, vec4 rnd, float scatter, vec2 dx, vec2 dy) {
+	float broad = tile_grime_over(centre / (tile_grime_map_size * 2.7) + 0.37, dx / (tile_grime_map_size * 2.7), dy / (tile_grime_map_size * 2.7), 3.0);
+	float local = tile_grime_over(centre.yx / (tile_grime_map_size * 0.8) + 0.71, dx.yx / (tile_grime_map_size * 0.8), dy.yx / (tile_grime_map_size * 0.8), 2.0);
 	float field = broad * 0.62 + local * 0.38;
 	Wear w = wear_at(world_centre, n);
 	float wall = 1.0 - smoothstep(0.5, 0.8, abs(n.y));
@@ -168,15 +185,25 @@ int tile_layer(float level, vec4 rnd, float stray) {
 	return int(rnd.z * float(TILE_SOUND) * 0.999);
 }
 
-TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float size, vec2 dx, vec2 dy, float footprint) {
+// The tile laid in `cell`, as seen at `p` (its nearest edge, if p lies outside it).
+TileSample tile_laid(vec2 cell, vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float size, vec2 dx, vec2 dy, float footprint) {
 	TileSample s;
-	s.cell = floor(p / size);
 	vec2 own = floor(plane.shift * 7.0);
-	s.rnd = tile_hash(s.cell + own);
-	vec2 centre = (s.cell + 0.5) * size;
+	s.rnd = tile_hash(cell + own);
+	s.odd = step(s.rnd.y, 0.035);
+	// Tiles from one box sit together, so the shade drifts over a wall and only a little from tile to tile.
+	s.lot = textureLod(tile_grime_map, (cell * size + plane.shift) / (tile_grime_map_size * 1.9) + 0.11, 4.0).r;
+	s.lane = 0.0;
+	if (lane_spacing > 0.0) {
+		// Whole tiles only: test the tile's centre, so a stripe follows the grout lines.
+		float centre_z = (cell.y + 0.5) * size;
+		float from_lane = abs(fract(centre_z / lane_spacing + 0.5) - 0.5) * lane_spacing;
+		s.lane = step(from_lane, lane_width * 0.5);
+	}
+	vec2 centre = (cell + 0.5) * size;
 	vec3 world_centre = world_pos + plane.u * (centre.x - plane.p.x) + plane.v * (centre.y - plane.p.y);
-	float level = tile_wear_level(centre + plane.shift, world_centre, n, s.rnd, 1.0);
-	int layer = tile_layer(level, s.rnd, wear_hash((s.cell + own) * 1.17 + 63.9));
+	float level = tile_wear_level(centre + plane.shift, world_centre, n, s.rnd, 1.0, vec2(0.0), vec2(0.0));
+	int layer = tile_layer(level, s.rnd, wear_hash((cell + own) * 1.17 + 63.9));
 	s.gone = step(float(TILE_SOUND + TILE_CHIPPED + TILE_CRACKED + TILE_BROKEN), float(layer));
 
 	// Position on the tile's own face: a little off its grid, a little turned, smaller by the joint.
@@ -188,10 +215,6 @@ TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float si
 	vec2 inside = (0.5 - abs(t - 0.5)) * width;
 	float soft = max(0.0003, footprint * 0.6);
 	s.face = smoothstep(-soft, soft, min(inside.x, inside.y));
-	// Joints thinner than a pixel become the average they cover, instead of a moire.
-	float covered = (width / size) * (width / size);
-	s.far = smoothstep(0.35, 0.9, footprint / size);
-	s.face = mix(s.face, covered, s.far);
 
 	// One of eight ways to lay the same layer; slopes turn with it.
 	vec2 c = clamp(t, 0.0, 1.0) - 0.5;
@@ -229,22 +252,90 @@ TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float si
 	if (s.gone > 0.5) {
 		// A hole is deepest-looking along the tiles still standing round it: they shade its rim.
 		vec2 side = abs(q.x) > abs(q.y) ? vec2(sign(q.x), 0.0) : vec2(0.0, sign(q.y));
-		vec2 next = s.cell + side;
+		vec2 next = cell + side;
 		vec4 next_rnd = tile_hash(next + own);
 		vec2 next_centre = (next + 0.5) * size;
 		vec3 next_world = world_centre + (plane.u * side.x + plane.v * side.y) * size;
-		float standing = 1.0 - smoothstep(-0.01, 0.0, tile_wear_level(next_centre + plane.shift, next_world, n, next_rnd, 1.0));
+		float standing = 1.0 - smoothstep(-0.01, 0.0, tile_wear_level(next_centre + plane.shift, next_world, n, next_rnd, 1.0, vec2(0.0), vec2(0.0)));
 		float rim = size * 0.5 - max(abs(q.x), abs(q.y));
 		s.cavity = max(s.cavity, standing * exp(-max(rim, 0.0) / 0.007));
 	}
+	return s;
+}
+
+// The tiles under the pixel round `p`.
+TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float size, vec2 dx, vec2 dy, float footprint) {
+	vec2 home = floor(p / size);
+	TileSample s = tile_laid(home, p, plane, world_pos, n, size, dx, dy, footprint);
+	s.far = smoothstep(0.35, 0.9, footprint / size);
+	vec2 reach = sqrt(dx * dx + dy * dy) * surface_filter / size;  // tiles a pixel covers, per axis
+	if (surface_filter > 0.0) {
+		// The joints' true share of the pixel. The step in tile_laid widens every joint by the pixel's longer side, so
+		// far floors went dark and beat against the pixel grid. Up close the tile's own crooked edge stays.
+		vec2 joints = vec2(line_coverage(p.x / size, grout_width / size, reach.x), line_coverage(p.y / size, grout_width / size, reach.y));
+		s.face = mix(s.face, (1.0 - joints.x) * (1.0 - joints.y), smoothstep(0.001, 0.004, footprint * surface_filter));
+		// Every tile has its own shade, damage and tilt. A pixel over a joint lies on up to two tiles each way: average
+		// those by the share it has of each.
+		vec2 low = floor(p / size - 0.5 * reach);
+		vec2 high = floor(p / size + 0.5 * reach);
+		if (s.far < 1.0 && any(notEqual(low, high))) {
+			vec2 share = clamp((p / size + 0.5 * reach - high) / max(reach, vec2(1e-5)), 0.0, 1.0) * step(low + 0.5, high);
+			TileSample sum = s;
+			sum.shape = vec4(0.0);
+			sum.look = vec4(0.0);
+			sum.rnd = vec4(0.0);
+			sum.gone = 0.0;
+			sum.cavity = 0.0;
+			sum.lot = 0.0;
+			sum.lane = 0.0;
+			sum.odd = 0.0;
+			for (int i = 0; i < 4; i++) {
+				vec2 pick = vec2(float(i & 1), float(i >> 1));
+				vec2 part = mix(1.0 - share, share, pick);
+				float weight = part.x * part.y;
+				if (weight <= 0.0) {
+					continue;
+				}
+				vec2 cell = mix(low, high, pick);
+				TileSample one = s;
+				if (any(notEqual(cell, home))) {
+					one = tile_laid(cell, p, plane, world_pos, n, size, dx, dy, footprint);
+				}
+				sum.shape += weight * one.shape;
+				sum.look += weight * one.look;
+				sum.rnd += weight * one.rnd;
+				sum.gone += weight * one.gone;
+				sum.cavity += weight * one.cavity;
+				sum.lot += weight * one.lot;
+				sum.lane += weight * one.lane;
+				sum.odd += weight * one.odd;
+			}
+			s = sum;
+		}
+	} else {
+		// Joints thinner than a pixel become the average they cover, instead of a moire.
+		float covered = (size - grout_width) / size;
+		s.face = mix(s.face, covered * covered, s.far);
+	}
 	if (s.far > 0.0) {
 		// Too far to tell tiles apart: what this place holds on average, or whole tiles flicker as pixels cross them.
-		float lost = tile_damage > 0.0 ? smoothstep(-0.10, 0.05, tile_wear_level(p + plane.shift, world_pos, n, vec4(0.5), 0.0)) : 0.0;
+		float lost = tile_damage > 0.0 ? smoothstep(-0.10, 0.05, tile_wear_level(p + plane.shift, world_pos, n, vec4(0.5), 0.0, dx, dy)) : 0.0;
 		s.shape = mix(s.shape, vec4(0.0, 0.0, TILE_FACE * mix(1.0, 0.25, lost), 1.0 - lost), s.far);
 		s.look = mix(s.look, vec4(0.05, 0.5, 1.0 - lost, 0.5), s.far);
 		s.rnd = mix(s.rnd, vec4(0.5), s.far);
 		s.gone = mix(s.gone, lost, s.far);
 		s.cavity *= 1.0 - s.far;
+		if (surface_filter > 0.0) {
+			// The shade and the lane lines of whole tiles are steps too: here the place's own instead.
+			float drift = tile_grime_map_size * 1.9;
+			s.lot = mix(s.lot, tile_grime_over((p - 0.5 * size + plane.shift) / drift + 0.11, dx / drift, dy / drift, 4.0), s.far);
+			if (lane_spacing > 0.0) {
+				s.lane = mix(s.lane, line_coverage(p.y / lane_spacing, lane_width / lane_spacing, reach.y * size / lane_spacing), s.far);
+			}
+			s.odd *= 1.0 - s.far;
+		} else {
+			s.odd = step(s.rnd.y, 0.035);
+		}
 	}
 	s.below = max(TILE_FACE - s.shape.b, 0.0) / TILE_FACE * TILE_BED_DEPTH;
 	return s;
@@ -289,19 +380,14 @@ TileSurface tile_surface(vec3 world_pos, vec3 world_normal, vec3 to_eye) {
 	vec4 wide = texture(tile_grime_map, map_uv.yx * 0.39 + 0.23);
 	float pits = map.a;
 
-	// Tiles from one box sit together, so the shade drifts over a wall and only a little from tile to tile.
-	float lot = textureLod(tile_grime_map, (s.cell * size + plane.shift) / (tile_grime_map_size * 1.9) + 0.11, 4.0).r;
-	float shade = clamp(lot * 0.65 + s.rnd.z * 0.35, 0.0, 1.0);
+	float shade = clamp(s.lot * 0.65 + s.rnd.z * 0.35, 0.0, 1.0);
 	vec3 tint = floor_face ? mix(floor_color_a, floor_color_b, shade) : mix(tile_color_a, tile_color_b, shade);
-	if (floor_face && lane_spacing > 0.0) {
-		// Whole tiles only: test the tile's centre, so a stripe follows the grout lines.
-		float centre_z = (s.cell.y + 0.5) * size;
-		float from_lane = abs(fract(centre_z / lane_spacing + 0.5) - 0.5) * lane_spacing;
-		tint = mix(tint, lane_color, step(from_lane, lane_width * 0.5));
+	if (floor_face) {
+		tint = mix(tint, lane_color, s.lane);
 	}
 	// The odd tile was replaced from another box, and the glaze is never one flat colour.
 	tint *= 1.0 + (s.rnd.w - 0.5) * 2.0 * color_jitter;
-	tint = mix(tint, vec3(dot(tint, vec3(0.3, 0.6, 0.1))) * vec3(1.12, 1.04, 0.86), step(s.rnd.y, 0.035) * 0.6);
+	tint = mix(tint, vec3(dot(tint, vec3(0.3, 0.6, 0.1))) * vec3(1.12, 1.04, 0.86), s.odd * 0.6);
 	tint *= mix(0.72, 1.24, s.look.g);
 	vec3 body = tile_body_color * mix(0.7, 1.2, s.look.g);
 	vec3 mortar = tile_bed_color * mix(0.35, 1.7, s.look.g) * mix(0.8, 1.15, pits);

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://df7raqglq4ihi"
+path="res://.godot/imported/dof_shrink.glsl-471c6e0a240dd2de871e2e04b4ebb3fd.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/dof_shrink.glsl"
+dest_files=["res://.godot/imported/dof_shrink.glsl-471c6e0a240dd2de871e2e04b4ebb3fd.res"]
+
+[params]
+
