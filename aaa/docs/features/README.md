@@ -21,7 +21,7 @@ The first catalog had 52 features at 40. 29 features were added at the 2026 bar,
 | R1 | 68 | 60 |
 | R3 | 30 | 25 |
 | R4 | 22 | 15 |
-| R5 | 50 | 46 |
+| R5 | 50 | 48 |
 | R6 | 52 | 48 |
 | R7 | 5 | 3 |
 | R9 | 30 | 45 |
@@ -126,7 +126,7 @@ is part of the first feature that needs it.
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 66 | Both |
 | R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 30 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 40 | Engine C++ for runtime relight; placement tooling as an add-on |
-| R5 | [Shadows](R5-shadows.md) | 46 | Engine C++ |
+| R5 | [Shadows](R5-shadows.md) | 48 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 20 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
