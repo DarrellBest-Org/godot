@@ -87,6 +87,7 @@ class RenderForwardClustered : public RendererSceneRenderRD {
 	/* Scene Shader */
 
 	SceneShaderForwardClustered scene_shader;
+	bool use_ubershaders = true; // Off: a surface waits for the pipelines it draws with, and no other is made.
 
 public:
 	/* Framebuffer */
