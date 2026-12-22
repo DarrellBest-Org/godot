@@ -12,6 +12,8 @@ uniform float buried_darkening : hint_range(0.0, 1.0) = 0.65;
 // instead of lying clean on top of it.
 uniform vec3 soil_color : source_color = vec3(0.27, 0.22, 0.17);
 uniform float soiling : hint_range(0.0, 1.0) = 0.85;
+// 0 dry, 1 soaked: the debris turns darker and deeper in colour, its dust turns to mud, and water films the tops.
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 
 float h21(vec2 p) {
 	vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -47,7 +49,7 @@ vec3 to_linear(vec3 c) {
 float weather(inout vec3 albedo, inout float rough, vec3 wn, vec3 at, float broad, float fine, float piece,
 		float buried, float above, float holds) {
 	// Settled dust on whatever faces up, patchy.
-	float settles = smoothstep(0.2, 0.85, wn.y) * dust * smoothstep(0.35, 0.65, broad + 0.25 * fine) * holds;
+	float settles = smoothstep(0.2, 0.85, wn.y) * dust * (1.0 - 0.9 * wetness) * smoothstep(0.35, 0.65, broad + 0.25 * fine) * holds;
 	albedo = mix(albedo, dust_color * (0.9 + 0.2 * fine), settles);
 	rough = mix(rough, 0.97, settles);
 	albedo *= 1.0 - grime * piece * (0.7 + 0.3 * broad);
@@ -58,6 +60,16 @@ float weather(inout vec3 albedo, inout float rough, vec3 wn, vec3 at, float broa
 	float soil = soiling * max(foot, film * mix(0.6, 1.0, holds));
 	albedo = mix(albedo, soil_color * (0.7 + 0.6 * fine), soil);
 	rough = mix(rough, 0.95, soil);
+	if (wetness > 0.0) {
+		// Water in the pores of a rough material darkens it and deepens its colour; glaze takes none in. It dries in
+		// patches half a meter across, the pieces on top first.
+		float damp = wetness * mix(0.6, 1.0, smoothstep(0.3, 0.6, n3(at * 2.1 + 3.0))) * mix(1.0, 0.8, smoothstep(0.5, 1.0, wn.y));
+		float porous = damp * max(holds, soil);
+		albedo *= mix(vec3(1.0), 0.14 + 0.5 * albedo, porous);
+		// A film of water lies on what faces up, broken by the grain.
+		float film_of_water = damp * smoothstep(0.1, 0.8, wn.y) * smoothstep(0.5, 0.36, broad + 0.2 * fine);
+		rough = min(rough, mix(1.0, mix(0.8, 0.25, film_of_water), damp));
+	}
 	// Pieces deep in a heap sit in each other's shade; undersides and the crease at the ground are darker still.
 	float under = smoothstep(0.02, 0.3, buried) * buried_darkening;
 	float below = smoothstep(0.1, -0.7, wn.y) * 0.5;

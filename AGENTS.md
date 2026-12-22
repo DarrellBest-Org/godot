@@ -294,7 +294,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 40 | Engine C++ |
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 55 | Add-on and tools |
-| G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 62 | Add-on |
+| G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 66 | Add-on |
 | G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 32 | Add-on |
 | G10 | [Animation](aaa/docs/features/G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 3 | Engine C++ and add-ons; RigLogic is MIT |

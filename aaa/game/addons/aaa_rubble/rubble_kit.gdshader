@@ -126,7 +126,7 @@ void fragment() {
 	NORMAL = n;
 	ALBEDO = albedo;
 	ROUGHNESS = clamp(rough, 0.04, 1.0);
-	SPECULAR = spec;
+	SPECULAR = mix(spec, 0.35, wetness);  // water levels rough stone and glaze alike
 	METALLIC = 0.0;
 	AO = occlusion;
 	AO_LIGHT_AFFECT = 0.6;
