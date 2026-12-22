@@ -511,3 +511,16 @@ The pool's grade was washed out against the Afterlight article (mean luma 0.36 t
 1.26, saturation 1.12 to 1.0. llvmpipe LOW, 1280x720, mean luma (0 to 1) 0.373 to 0.358 (view_2), 0.367 to 0.347
 (view_3), 0.364 to 0.347 (view_4), 0.388 to 0.365 (view_5); near-black share (below 0.05) 0.05 to 0.09 on view_3. The
 entrance stays 90% near-black on this software renderer (auto exposure is tuned on the RTX 3080). The yellow-green patch on the sunlit basin floor is not from this pass: master already has it since the soft stained-glass light (R5, 98b5c35f1e), and the haze, fog ambient, sky ambient and SSAO values, put back one at a time, leave this view unchanged. Before is the current master. Evidence `docs/images/contrast-before-after.jpg`.
+
+### Film look (AaaLens)
+
+`AaaLens` also does halation (`halation_intensity`, `_threshold`, `_cap`, `_radius`, `halation_tint`: light above the
+threshold is blurred wide both ways in three stride pairs and added back red-orange, like colour negative), a vignette
+(`vignette` in stops lost at the corner, `vignette_start`) and split toning (`split_tone`, `shadow_tint`,
+`highlight_tint`: only the hue moves, blended by stops around middle grey). All are off at 0 and skipped, so the
+streak, aberration and grain frames are unchanged. `tests/test_lens.py::test_lens_film_look`: the lamp's halation at
+30 px is (+9, +4, +2) of 255 both sideways and up and down and nothing shows far from it; the vignette leaves the
+centre alone and takes the corner below 60 % of its light; split toning keeps the grey background's brightness and turns
+the white bar warm. The pool uses halation 0.35 (threshold 2), vignette 0.8 stops and split tone 0.3: corner luma on
+the pool views 38 to 23, 12 to 5, 46 to 28 of 255, centre within 2. Evidence `docs/images/film-look.jpg` (llvmpipe LOW,
+1280x720). GPU cost is owed on Thor: halation adds a bright pass and six half-resolution blur passes.
