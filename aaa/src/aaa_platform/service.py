@@ -16,6 +16,7 @@ import numpy as np
 from aaa_platform import (
     assets,
     decals,
+    depth_of_field,
     foliage,
     glass,
     impostors,
@@ -61,6 +62,8 @@ GHOST_LEVEL = 0.02
 SKY_DAY = "2026-10-28"  # two days after full moon: it is up at dawn and rises in the evening, so the lamps switch twice
 MOTION_BLUR_CASES = ("object", "cross", "pan", "foreground", "still", "cut", "camera_off", "object_off")
 MOTION_BLUR_MODES = ("off", "msaa", "taa", "fsr2")
+DOF_CASES = ("ramp", "lamps", "bar", "near", "ground")
+DOF_MODES = ("off", "msaa2", "msaa", "taa")
 
 
 def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
@@ -479,6 +482,41 @@ class Platform:
         measured = motion_blur.measure(json.loads(found[len(marker) :]), folder)
         return {"ok": True, "speed": speed, "shutter": shutter, "cases": measured, "folder": str(folder)}
 
+    def dof(
+        self,
+        cases: list[str] | None = None,
+        modes: list[str] | None = None,
+        f_stop: float = 1.4,
+        points: int = 256,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """AaaDepthOfField against the truth (P5): the scene in slices/dof drawn sharp, with the effect, with Godot's
+        own depth of field and as the mean of ``points`` sharp pictures from all over the lens (dof_check.gd), then
+        measured (depth_of_field.py): error, disc diameter and light, halo beside a sharp edge, what stays sharp."""
+        cases = cases or list(DOF_CASES)
+        # 2x is asked for by name: software Vulkan (llvmpipe) hands shaders an empty 2x depth buffer.
+        modes = modes or [mode for mode in DOF_MODES if mode != "msaa2"]
+        for asked, known, what in ((cases, DOF_CASES, "cases"), (modes, DOF_MODES, "modes")):
+            if any(name not in known for name in asked) or len(set(asked)) < len(asked):
+                raise AaaError("bad_request", f"{what} are {', '.join(known)}, each once.")
+        if not math.isfinite(f_stop) or not 1.0 <= f_stop <= 32.0:
+            raise AaaError("bad_request", "f_stop is 1 to 32.")
+        if not 16 <= points <= 1024:
+            raise AaaError("bad_request", "points is 16 to 1024.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "dof"
+        args = [str(folder), ",".join(cases), ",".join(modes), str(f_stop), str(points)]
+        lines = self.build("res://slices/dof/dof_check.gd", args, rendered=True)["lines"]
+        marker = "BUILD DOF "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("dof_failed", "dof_check.gd printed no result.", tail=lines[-20:])
+        run = json.loads(found[len(marker) :])
+        measured = depth_of_field.measure(run, folder)
+        extras = depth_of_field.extras(run, folder)
+        report = {"ok": True, "f_stop": f_stop, "points": points, "cases": measured, "extras": extras}
+        (folder / "report.json").write_text(json.dumps(report, indent=1))
+        return {**report, "folder": str(folder)}
+
     def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
         the camera dollying through it (impostor_check.gd swap); POP is the worst frame pair's SSIM drop below the
@@ -856,9 +894,11 @@ class Platform:
         rendering in a live run. Give the result's camera to a survey manifest."""
         photo = self._path(reference)
         destination = (
-            self._path(out, write=True) if out else self.settings.writable(self.settings.artifacts / "fits" / run_id)
+            self._path(out, write=True)
+            if out
+            # A folder for each fit: one live run may match several photos, and each keeps its own report.
+            else self.settings.writable(self.settings.artifacts / "fits" / run_id / new_run_id(photo.stem))
         )
-
         destination.mkdir(parents=True, exist_ok=True)
 
         def capture(pose: dict[str, Any], name: str) -> Path:

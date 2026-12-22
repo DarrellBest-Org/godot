@@ -120,3 +120,25 @@ def test_the_search_crosses_a_diagonal_valley(tmp_path: Path) -> None:
     start = posefit.Pose.from_camera({"position": [0, 0, 0], "rotation_degrees": [-5.0, 38.0, 0.0], "fov": 78.0})
     best, _, _ = search.run(start)
     assert abs(best.yaw - 30.0) <= 1.0 and abs(best.fov - 70.0) <= 1.0 and abs(best.pitch + 5.0) <= 1.0
+
+
+def test_a_second_photo_in_the_same_run_keeps_the_first_fit(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """run_fit_camera has no folder argument, so the second fit replaced the first one's renders and report."""
+    platform = Platform(settings)
+    drawn = tmp_path / "game.png"
+
+    def capture(_run: str, _request: dict[str, Any]) -> dict[str, Any]:
+        Image.new("RGB", (64, 36), "gray").save(drawn)
+        return {"path": str(drawn)}
+
+    monkeypatch.setattr(platform.runs, "request", capture)
+    reports = []
+    for name in ("hall", "door"):
+        photo = tmp_path / f"{name}.png"
+        Image.new("RGB", (64, 36), "white").save(photo)
+        camera = {"position": [0, 0, 0], "rotation_degrees": [0, 0, 0]}
+        reports.append(platform.fit_camera("live-1", str(photo), camera, budget=2))
+    assert reports[0]["side_by_side"] != reports[1]["side_by_side"]
+    assert reports[0]["render"] != reports[1]["render"] and Path(reports[0]["render"]).is_file()
