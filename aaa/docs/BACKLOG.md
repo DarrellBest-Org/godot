@@ -250,12 +250,11 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - `aaa playtest` waits 240 s for `HARNESS READY`; with RT on the pool can miss that on a software renderer. Allow a longer first run.
 - With texture streaming on, check whether a card can keep a low mip of a texture that was not resident when it was captured.
 
-## Owed or small, from the G5 reviews (PRs 83 and 93)
+## Owed or small, from the G5 reviews (PRs 83, 93 and 115)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
   the cost of the feedback pass of texture streaming.
-- `add_feedback_material` returns material 0 past 65,536 materials in one view. Return a value that is ignored, and
-  note in a comment that id 0 is a real material (reports are told apart by their nonzero UV rate).
+- The D3D12 copy of compressed mips smaller than one block (PR 115) was never compiled or run. Check it on a Windows build.
 
 ## Owed, from the G8 debris review (PR 73)
 
