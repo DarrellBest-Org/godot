@@ -38,7 +38,8 @@ VERDICT_METRICS: dict[str, tuple[bool, float | None]] = {
 def profile(run: dict[str, Any]) -> str:
     """The comparison profile of a run: renderer, GPU model, quality and resolution, as a folder name. Version
     numbers and parenthesised details (driver, LLVM build) are dropped."""
-    width, height = run.get("resolution", [0, 0])
+    # What the frames hold: "resolution" is the stretch base size in a stretching project, the same at every size.
+    width, height = run.get("render_size") or run.get("resolution", [0, 0])
     renderer = re.sub(r"\([^)]*\)", " ", str(run.get("renderer", "")))
     renderer = re.sub(r"\b\d+(?:\.\d+)+\b", " ", renderer)
     parts = [renderer, str(run.get("quality", "")), f"{width}x{height}"]
@@ -124,7 +125,8 @@ class BaselineStore:
         """Compares a run's shots with the approved baselines of its scene and profile. Each view is pass,
         fail, review (the frames may show different viewpoints) or new (nothing approved yet), judged on
         ``metric`` (ssim, dinov2, flip or lpips; see VERDICT_METRICS) against ``threshold``. The run passes
-        only when every view passes and every approved view was shot (else review). A review page lists every view
+        only when every view passes and every approved view was shot (else review), and fails when the run itself
+        failed (``run_failed``). A review page lists every view
         with its side-by-side and heat map."""
         if metric not in VERDICT_METRICS:
             raise AaaError("bad_request", f"metric must be one of {', '.join(VERDICT_METRICS)}, not {metric!r}.")
@@ -185,12 +187,19 @@ class BaselineStore:
             status = "review"
         if status == "pass" and stale:  # a view that was never compared (camera deleted, renamed, not captured)
             status = "review"
+        # A run that failed (errors logged, a crash) does not pass because the frames it took before that look right.
+        run_failed = run.get("status", "pass") != "pass"
+        if run_failed:
+            status = "fail"
         page = out / "REVIEW.md"
         out.mkdir(parents=True, exist_ok=True)
-        page.write_text(_review_page(run_id, profile(run["run"]), views, stale, threshold, metric), encoding="utf-8")
+        page.write_text(
+            _review_page(run_id, profile(run["run"]), views, stale, threshold, metric, run_failed), encoding="utf-8"
+        )
         return {
             "ok": True,
             "status": status,
+            "run_failed": run_failed,
             "run_id": run_id,
             "profile": profile(run["run"]),
             "metric": metric,
@@ -254,7 +263,13 @@ def _camera_moved(approved_record: Path, shot_record: Path, tolerance: float = 1
 
 
 def _review_page(
-    run_id: str, profile_name: str, views: list[dict[str, Any]], stale: list[str], threshold: float, metric: str
+    run_id: str,
+    profile_name: str,
+    views: list[dict[str, Any]],
+    stale: list[str],
+    threshold: float,
+    metric: str,
+    run_failed: bool,
 ) -> str:
     lines = [
         f"# Baseline review: {run_id}",
@@ -264,6 +279,8 @@ def _review_page(
         f"`aaa baseline approve {run_id} [--view NAME]`.",
         "",
     ]
+    if run_failed:
+        lines += ["**The run itself failed** (see its result.json), whatever its frames look like.", ""]
     for view in views:
         lines.append(f"## {view['view']}: {view['status']}")
         if view["status"] == "new":

@@ -691,6 +691,8 @@ class Godot:
                 if early
                 else f"the game ended with exit code {result.returncode} after its harness passed (a crash on quit)"
             )
+            if early:  # counted like the ones the harness heard: such a run cannot become a baseline
+                report.setdefault("log", {})["error_count"] = len(early)
             result_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
         report["exit_code"] = result.returncode
         lines = result.lines_with(*HARNESS_LINES)
