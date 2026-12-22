@@ -262,10 +262,12 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - The nearest pool columns come out darker with traced probes than in the bake. Their albedo is about 3 %; the cause is not proven. Try a wider or taller volume first.
 - Measure what the any-hit test of non-opaque instances (alpha cutouts, glass, GI mode Disabled) costs the other ray traced passes.
 
-## Owed or small, from the G5 reviews (PRs 83, 93, 115 and 125)
+## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125 and 142)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
   the cost of the feedback pass and of fades (one more uniform check per lookup) of texture streaming.
+- Owed on a real GPU: frame cost of virtual texture lookups, and slanted virtual surfaces with anisotropic filtering against
+  normal ones (the software renderer ignores anisotropy there, PR 142).
 - The D3D12 copy of compressed mips smaller than one block (PR 115) was never compiled or run. Check it on a Windows build.
 - One run with `--render-thread separate` aborted with `munmap_chunk(): invalid pointer` before PR 125 was finished. It didn't come
   back in about 65 runs. PR 125 locks two stock lists that could explain it, unproven. A thread sanitizer build would tell.

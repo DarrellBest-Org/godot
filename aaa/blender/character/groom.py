@@ -14,6 +14,7 @@ from pathlib import Path
 import ict_face
 import numpy as np
 import skin_maps
+from person import Person
 from scipy.interpolate import LinearNDInterpolator
 from skin_maps import Atlas, Noise, Regions, near, smooth
 
@@ -142,15 +143,14 @@ def grow(
     face: Skin,
     body: Skin,
     head: ict_face.Head,
-    seed: int,
-    *,
-    colour: tuple[float, float, float] = (0.085, 0.052, 0.034),
+    who: Person,
 ) -> dict[str, Strands]:
     """``scalp``, ``beard``, ``brows``, ``lashes`` and ``fuzz`` for one head."""
+    seed = who.seed
     rng = np.random.default_rng(seed)
     regions = Regions(head.landmarks)
     m = regions.marks
-    base = np.array(colour)
+    base = np.array(who.hair_colour)
     scanned = face.hair is not None
     brow_line = m[17:27, 1].mean()
     ears = m[[0, 16]].mean(0)
