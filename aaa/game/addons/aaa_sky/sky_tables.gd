@@ -3,7 +3,14 @@ extends RefCounted
 ## The GPU side of AaaSky: the tables its sky shader, haze and clouds read, and the compute passes that fill them.
 ## AaaSky asks for passes on the main thread; they run on the render thread. Nothing is read back.
 
-const FOLDER := "res://addons/aaa_sky/shaders/"
+const SHADERS: Dictionary[StringName, String] = {
+	&"transmittance": "res://addons/aaa_sky/shaders/transmittance.glsl",
+	&"multiple": "res://addons/aaa_sky/shaders/multiple.glsl",
+	&"sky_view": "res://addons/aaa_sky/shaders/sky_view.glsl",
+	&"cloud_noise": "res://addons/aaa_sky/shaders/cloud_noise.glsl",
+	&"clouds": "res://addons/aaa_sky/shaders/clouds.glsl",
+	&"cloud_shadow": "res://addons/aaa_sky/shaders/cloud_shadow.glsl",
+}
 const TRANSMITTANCE_SIZE := Vector2i(256, 64)
 const MULTIPLE_SIZE := Vector2i(32, 32)
 const SKY_SIZE := Vector2i(256, 256)
@@ -116,8 +123,8 @@ func read_shadow(done: Callable, now: bool) -> void:
 
 
 func _create() -> void:
-	for shader: StringName in [&"transmittance", &"multiple", &"sky_view", &"cloud_noise", &"clouds", &"cloud_shadow"]:
-		_shaders[shader] = compile(_rd, FOLDER + shader + ".glsl")
+	for shader: StringName in SHADERS:
+		_shaders[shader] = compile(_rd, SHADERS[shader])
 		if not _shaders[shader].is_valid():
 			failed = true
 			return

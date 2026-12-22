@@ -64,12 +64,14 @@ func _surfaces(scene: Node) -> Dictionary:
 	return counts
 
 
+## Left out: what the reference leaves out too (a stained-glass window's sun blockers, which clay mode has none of).
 func _running_meshes(packed: PackedScene) -> int:
 	var scene := packed.instantiate()
 	root.add_child(scene)
 	for frame in 4:
 		await process_frame
-	var count := scene.find_children("*", "MeshInstance3D", true, false).size()
+	var count := scene.find_children("*", "MeshInstance3D", true, false).filter(
+			func(node: Node) -> bool: return not node.is_in_group(&"aaa_no_reference")).size()
 	scene.queue_free()
 	await process_frame
 	return count

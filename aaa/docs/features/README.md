@@ -21,10 +21,10 @@ The first catalog had 52 features at 40. 29 features were added at the 2026 bar,
 | R1 | 68 | 60 |
 | R3 | 30 | 25 |
 | R4 | 22 | 15 |
-| R5 | 50 | 46 |
+| R5 | 50 | 48 |
 | R6 | 52 | 48 |
 | R7 | 5 | 3 |
-| R9 | 30 | 25 |
+| R9 | 30 | 45 |
 | R10 | 52 | 50 |
 | R12 | 25 | 20 |
 | R13 | 22 | 15 |
@@ -126,11 +126,11 @@ is part of the first feature that needs it.
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 66 | Both |
 | R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 30 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 40 | Engine C++ for runtime relight; placement tooling as an add-on |
-| R5 | [Shadows](R5-shadows.md) | 46 | Engine C++ |
-| R6 | [Reflections](R6-reflections.md) | 54 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
-| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 12 | Engine C++ |
+| R5 | [Shadows](R5-shadows.md) | 48 | Engine C++ |
+| R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
+| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 20 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
-| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 52 | Add-on (sky shader and compute) first |
+| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 45 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 55 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
@@ -176,7 +176,7 @@ is part of the first feature that needs it.
 | G5 | [Texture streaming](G5-texture-streaming.md) | 40 | Engine C++ |
 | G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 55 | Add-on and tools |
-| G8 | [Rubble and debris](G8-rubble-and-debris.md) | 58 | Add-on |
+| G8 | [Rubble and debris](G8-rubble-and-debris.md) | 62 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 32 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 22 | Engine C++ and add-ons; RigLogic is MIT |
