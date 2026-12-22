@@ -2655,6 +2655,17 @@
 				Returns a mesh's surface's material.
 			</description>
 		</method>
+		<method name="mesh_surface_get_writable_index_buffer_rd_rid">
+			<return type="RID" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<description>
+				Returns the [RenderingDevice] [RID] handle of the surface's index buffer, as a buffer that compute shaders can write when it is bound as a storage buffer. The first call for a surface recreates its index buffer with storage usage and copies the contents over. Later calls return the same buffer. The buffer belongs to the mesh, so do not free it.
+				Indices keep the format the surface was created with: 16-bit for surfaces of up to 65536 vertices, 32-bit above that.
+				Fails and returns an empty [RID] if the surface has no index array or has automatic LODs. Also returns an empty [RID] if the renderer does not use [RenderingDevice], as with the Compatibility renderer.
+				See also [method multimesh_set_indirect_draw_count].
+			</description>
+		</method>
 		<method name="mesh_surface_remove">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />
@@ -2946,6 +2957,17 @@
 			<param index="1" name="aabb" type="AABB" />
 			<description>
 				Sets the custom AABB for this MultiMesh resource.
+			</description>
+		</method>
+		<method name="multimesh_set_indirect_draw_count">
+			<return type="void" />
+			<param index="0" name="multimesh" type="RID" />
+			<param index="1" name="count" type="int" />
+			<description>
+				Sets how many indirect draw commands the multimesh has for each surface of its mesh. The default is [code]1[/code]. The multimesh must have been allocated with [code]use_indirect[/code] set to [code]true[/code] in [method multimesh_allocate_data], and [param count] must be at least [code]1[/code].
+				The command buffer holds [param count] commands in a row for the first surface, then [param count] for the second, and so on. Each command is 5 unsigned 32-bit integers, laid out as in [method multimesh_get_command_buffer_rd_rid]. With more than one command per surface, all commands start at zero, which draws nothing, and the caller has to fill them, for example from a compute shader. [method multimesh_set_visible_instances] no longer changes them. To draw a given instance with its own transform, set the command's [code]instanceCount[/code] to [code]1[/code] and its [code]firstInstance[/code] to the index of the instance.
+				Changing the count recreates the command buffer, as do [method multimesh_set_mesh] and [method multimesh_allocate_data]. Call [method multimesh_get_command_buffer_rd_rid] again and refill the commands afterwards.
+				[b]Note:[/b] Has no effect if the renderer does not use [RenderingDevice], as with the Compatibility renderer.
 			</description>
 		</method>
 		<method name="multimesh_set_mesh">

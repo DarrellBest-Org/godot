@@ -33,6 +33,7 @@
 #include "../virtual_geometry_builder.h"
 #include "../virtual_mesh.h"
 #include "../virtual_mesh_instance_3d.h"
+#include "../virtual_multi_mesh_instance_3d.h"
 
 #include "core/templates/hash_map.h"
 #include "core/templates/pair.h"
@@ -230,6 +231,108 @@ TEST_CASE("[VirtualGeometry] Bad input is refused") {
 	CHECK(vm->is_empty());
 }
 
+TEST_CASE("[VirtualGeometry] Meshes over 65,536 vertices use 32-bit indices") {
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	// 261 x 261 = 68,121 vertices: past the 16-bit index range.
+	const Array arrays = make_grid_arrays(260);
+	REQUIRE(vm->create_from_arrays(arrays) == OK);
+	REQUIRE(vm->get_vertex_count() > (1 << 16));
+	const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+
+	const float ppu = 0.5f * 1080.0f / Math::tan(Math::deg_to_rad(30.0f));
+	const Vector3 near_corner(9.8f, 0.4f, 9.8f); // The last rows hold the vertices past 65,535.
+	LocalVector<uint32_t> clusters;
+	VirtualMesh::CameraState camera;
+	camera.position = near_corner;
+	camera.pixels_per_unit = ppu;
+	const uint32_t triangles = vm->select_clusters(camera, clusters);
+	Vector<uint8_t> bytes;
+	vm->write_cut_indices(clusters, false, bytes);
+	REQUIRE(bytes.size() == int(triangles * 3 * sizeof(uint32_t)));
+
+	const uint32_t *idx = reinterpret_cast<const uint32_t *>(bytes.ptr());
+	uint32_t largest = 0;
+	bool in_range = true;
+	for (uint32_t i = 0; i < triangles * 3; i++) {
+		largest = MAX(largest, idx[i]);
+		in_range = in_range && idx[i] < uint32_t(vertices.size());
+	}
+	CHECK(in_range);
+	CHECK_MESSAGE(largest > 0xFFFF, "The cut near the far corner reaches vertices a 16-bit buffer can't address.");
+	CHECK(crack_edges(vertices, vm->get_cut_indices(near_corner, ppu, 1.0f), 10.0f) == 0);
+}
+
+// The grid split down the middle into two halves that share positions but
+// not vertices along the split, as an unwrapped UV seam or a hard edge does.
+inline Array make_seam_grid_arrays(int p_cells, float p_size = 10.0f) {
+	const Array grid = make_grid_arrays(p_cells, p_size);
+	const PackedVector3Array vertices = grid[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = grid[Mesh::ARRAY_NORMAL];
+	const PackedVector2Array uvs = grid[Mesh::ARRAY_TEX_UV];
+	PackedInt32Array indices = grid[Mesh::ARRAY_INDEX];
+
+	PackedVector3Array out_vertices = vertices;
+	PackedVector3Array out_normals = normals;
+	PackedVector2Array out_uvs = uvs;
+	const int n = p_cells + 1;
+	const int seam = p_cells / 2;
+	HashMap<int, int> twin;
+	for (int z = 0; z < n; z++) {
+		const int v = z * n + seam;
+		twin[v] = out_vertices.size();
+		out_vertices.push_back(vertices[v]);
+		out_normals.push_back(Vector3(1, 0, 0)); // A hard edge...
+		out_uvs.push_back(uvs[v] + Vector2(0.5f, 0.0f)); // ...and a UV island break.
+	}
+	// Triangles right of the seam use the twins.
+	for (int t = 0; t < indices.size(); t += 3) {
+		float cx = 0.0f;
+		for (int e = 0; e < 3; e++) {
+			cx += vertices[indices[t + e]].x;
+		}
+		if (cx / 3.0f <= p_size * seam / p_cells) {
+			continue;
+		}
+		for (int e = 0; e < 3; e++) {
+			if (twin.has(indices[t + e])) {
+				indices.set(t + e, twin[indices[t + e]]);
+			}
+		}
+	}
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = out_vertices;
+	arrays[Mesh::ARRAY_NORMAL] = out_normals;
+	arrays[Mesh::ARRAY_TEX_UV] = out_uvs;
+	arrays[Mesh::ARRAY_INDEX] = indices;
+	return arrays;
+}
+
+TEST_CASE("[VirtualGeometry] UV and normal seams stay closed at every cut") {
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	const Array arrays = make_seam_grid_arrays(96);
+	REQUIRE(vm->create_from_arrays(arrays) == OK);
+	const PackedVector3Array vertices = vm->get_arrays()[Mesh::ARRAY_VERTEX];
+	// Matched by position, the split source mesh is closed along the seam.
+	CHECK(crack_edges(arrays[Mesh::ARRAY_VERTEX], arrays[Mesh::ARRAY_INDEX], 10.0f) == 0);
+
+	const float ppu = 0.5f * 1080.0f / Math::tan(Math::deg_to_rad(30.0f));
+	const Vector3 positions[] = {
+		Vector3(5.0f, 0.5f, 5.0f), // On the seam.
+		Vector3(5.0f, 3.0f, 0.0f),
+		Vector3(5.0f, 40.0f, 5.0f),
+		Vector3(-20.0f, 5.0f, 5.0f),
+	};
+	for (const Vector3 &p : positions) {
+		const PackedInt32Array cut = vm->get_cut_indices(p, ppu, 1.0f);
+		const int cracks = crack_edges(vertices, cut, 10.0f);
+		CHECK_MESSAGE(cracks == 0, vformat("The cut from %s keeps the seam closed; found %d open edges.", String(p), cracks));
+	}
+	CHECK(vm->get_cut_triangle_count(Vector3(5, 2000, 5), ppu, 1.0f) == vm->get_root_triangle_count());
+}
+
 TEST_CASE("[SceneTree][VirtualGeometry] VirtualMeshInstance3D follows the camera") {
 	Ref<VirtualMesh> vm;
 	vm.instantiate();
@@ -273,6 +376,36 @@ TEST_CASE("[SceneTree][VirtualGeometry] VirtualMeshInstance3D follows the camera
 
 	memdelete(camera);
 	memdelete(instance);
+}
+
+TEST_CASE("[SceneTree][VirtualGeometry] VirtualMultiMeshInstance3D draws many instances") {
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	REQUIRE(vm->create_from_arrays(make_grid_arrays(32)) == OK);
+
+	VirtualMultiMeshInstance3D *field = memnew(VirtualMultiMeshInstance3D);
+	SceneTree::get_singleton()->get_root()->add_child(field);
+	TypedArray<Transform3D> transforms;
+	for (int i = 0; i < 5; i++) {
+		transforms.push_back(Transform3D(Basis(), Vector3(20.0f * i, 0, 0)));
+	}
+	field->set_instance_transforms(transforms);
+	field->set_virtual_mesh(vm);
+
+	// Tests run without a RenderingDevice: every instance draws the root cut.
+	CHECK_FALSE(field->is_gpu_driven());
+	CHECK(field->get_drawn_triangle_count() == 5 * vm->get_root_triangle_count());
+	const AABB aabb = field->get_aabb();
+	CHECK(aabb.has_point(Vector3(1, 0, 1)));
+	CHECK(aabb.has_point(Vector3(89, 0, 9)));
+	CHECK(field->get_instance_transforms().size() == 5);
+
+	transforms.resize(2);
+	field->set_instance_transforms(transforms);
+	CHECK(field->get_drawn_triangle_count() == 2 * vm->get_root_triangle_count());
+	CHECK_FALSE(field->get_aabb().has_point(Vector3(89, 0, 9)));
+
+	memdelete(field);
 }
 
 } // namespace TestVirtualGeometry

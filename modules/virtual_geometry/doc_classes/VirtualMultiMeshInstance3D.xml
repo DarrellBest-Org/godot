@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="VirtualMultiMeshInstance3D" inherits="GeometryInstance3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Draws many copies of a [VirtualMesh], each with its own level of detail picked per cluster on the GPU.
+	</brief_description>
+	<description>
+		Draws one copy of a [VirtualMesh] for each transform in [member instance_transforms]. Every frame a compute shader tests every cluster of every copy and keeps the cut whose simplification error projects to at most [member lod_error_pixels] pixels, so near copies get the source detail and far copies get coarse clusters, with no cracks inside a copy. The chosen triangles of all copies are packed into one index buffer of fixed size, see [member triangle_budget], and drawn with one indirect draw command per copy. All copies share one vertex buffer and one material.
+		For a single copy, or when the cut has to be frozen and inspected, use [VirtualMeshInstance3D].
+		[b]Note:[/b] The cut follows only the current camera of the viewport the node is in, normally the main viewport. Every pass and every other viewport that draws the node uses that same cut, shadows included.
+		[b]Note:[/b] Clusters are culled against the camera frustum only when [member GeometryInstance3D.cast_shadow] is [constant GeometryInstance3D.SHADOW_CASTING_SETTING_OFF], because a copy outside the view can still cast a shadow into it. There is no occlusion culling of clusters.
+		In the editor, the cut follows the camera of the first 3D viewport and is not culled. Without a camera, the root cut is drawn.
+		[b]Note:[/b] The GPU cut needs the Forward+ or Mobile renderer on a device with [constant RenderingDevice.SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE], which leaves out Direct3D 12, and at most 65535 copies. Otherwise every copy is drawn at the root cut, the coarsest level, whatever the camera does. See [method is_gpu_driven].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_drawn_cluster_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of clusters drawn over all copies in the last frame that was read back. Returns [code]0[/code] if [member stats_enabled] is [code]false[/code] or the cut is not picked on the GPU.
+			</description>
+		</method>
+		<method name="get_drawn_error_pixels" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the error in pixels that the cut was made with in the last frame that was read back. It is [member lod_error_pixels] while the view fits in [member triangle_budget] and larger when the cut had to get coarser to fit. Returns [code]0.0[/code] if [member stats_enabled] is [code]false[/code] or the cut is not picked on the GPU.
+			</description>
+		</method>
+		<method name="get_drawn_triangle_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of triangles drawn over all copies in the last frame that was read back. Returns [code]0[/code] if the cut is picked on the GPU and [member stats_enabled] is [code]false[/code]. If the cut is not picked on the GPU, returns the triangle count of the root cut times the number of copies, with no need for [member stats_enabled].
+			</description>
+		</method>
+		<method name="is_gpu_driven" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the cut is picked on the GPU. Returns [code]false[/code] where the renderer or device does not support it, and while there is nothing to draw because [member virtual_mesh] or [member instance_transforms] is empty.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="frustum_culling" type="bool" setter="set_frustum_culling" getter="is_frustum_culling_enabled" default="true">
+			If [code]true[/code], clusters outside the camera frustum are left out of the cut. Only applies when [member GeometryInstance3D.cast_shadow] is [constant GeometryInstance3D.SHADOW_CASTING_SETTING_OFF]. With any other setting nothing is culled, because the shadow passes draw the same cut. Turn it off if another camera also draws the node, or parts outside the first camera's view will be missing.
+		</member>
+		<member name="instance_transforms" type="Transform3D[]" setter="set_instance_transforms" getter="get_instance_transforms" default="[]">
+			The transform of each copy, relative to this node. Setting an array of the same size only uploads the new transforms. Setting one of a different size rebuilds the GPU buffers. The getter returns a copy, so assign the whole array again to change an element.
+		</member>
+		<member name="lod_error_pixels" type="float" setter="set_lod_error_pixels" getter="get_lod_error_pixels" default="1.0">
+			The largest simplification error allowed on screen, in pixels. Lower is more detailed and more expensive. Values below [code]0.01[/code] are raised to [code]0.01[/code]. A view that needs more triangles than [member triangle_budget] is drawn with a larger error than this.
+		</member>
+		<member name="stats_enabled" type="bool" setter="set_stats_enabled" getter="is_stats_enabled" default="false">
+			If [code]true[/code], reads the drawn triangle and cluster counts back from the GPU every frame, for [method get_drawn_triangle_count], [method get_drawn_cluster_count] and [method get_drawn_error_pixels]. The readback stalls until the GPU has finished, so use it only for debugging. Changing it rebuilds the GPU buffers.
+		</member>
+		<member name="triangle_budget" type="int" setter="set_triangle_budget" getter="get_triangle_budget" default="4000000">
+			The largest number of triangles drawn over all copies. It sets the size of the index buffer the cut is written to, which takes 12 bytes of video memory per triangle whether or not it is full, so the default takes 48 MB. A view that needs more triangles gets a coarser cut in the same frame, with no holes. Values are clamped between [code]1024[/code] and [code]11000000[/code], and the buffer always has room for the root cut of every copy. Changing it rebuilds the GPU buffers.
+		</member>
+		<member name="virtual_mesh" type="VirtualMesh" setter="set_virtual_mesh" getter="get_virtual_mesh">
+			The [VirtualMesh] to draw.
+		</member>
+	</members>
+</class>

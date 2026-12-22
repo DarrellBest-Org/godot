@@ -32,6 +32,7 @@
 
 #include "virtual_mesh.h"
 #include "virtual_mesh_instance_3d.h"
+#include "virtual_multi_mesh_instance_3d.h"
 
 #include "core/object/class_db.h"
 
@@ -41,6 +42,7 @@ void initialize_virtual_geometry_module(ModuleInitializationLevel p_level) {
 	}
 	GDREGISTER_CLASS(VirtualMesh);
 	GDREGISTER_CLASS(VirtualMeshInstance3D);
+	GDREGISTER_CLASS(VirtualMultiMeshInstance3D);
 }
 
 void uninitialize_virtual_geometry_module(ModuleInitializationLevel p_level) {

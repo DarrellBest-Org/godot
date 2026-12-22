@@ -2847,6 +2847,11 @@
 		<constant name="SUPPORTS_HDR_OUTPUT" value="13" enum="Features">
 			Support for high dynamic range (HDR) output.
 		</constant>
+		<constant name="SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE" value="14" enum="Features">
+			Support for several indirect draws in one call, where each draw's first instance is visible to the vertex shader through [code]gl_InstanceIndex[/code].
+
+			[b]Note:[/b] This is currently only supported when using Vulkan (on GPUs that support it) and Metal.
+		</constant>
 		<constant name="LIMIT_MAX_BOUND_UNIFORM_SETS" value="0" enum="Limit">
 			Maximum number of uniform sets that can be bound at a given time.
 		</constant>
