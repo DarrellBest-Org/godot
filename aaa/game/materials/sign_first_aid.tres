@@ -1,0 +1,12 @@
+[gd_resource type="ORMMaterial3D" load_steps=3 format=3]
+
+[ext_resource type="Texture2D" path="res://textures/signs/sign_first_aid.png" id="1"]
+[ext_resource type="Texture2D" path="res://textures/signs/sign_first_aid_orm.png" id="2"]
+
+[resource]
+resource_name = "sign_first_aid"
+albedo_texture = ExtResource("1")
+orm_texture = ExtResource("2")
+texture_filter = 5
+texture_repeat = false
+metadata/aaa_wear_class = "metal"
