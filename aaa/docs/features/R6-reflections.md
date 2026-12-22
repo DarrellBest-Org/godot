@@ -1,8 +1,8 @@
 # R6 Reflections
 
-**Rating: 54 / 100.** Goal: 100. Mirror and glossy reflections on floors, water, glass and metal.
+**Rating: 56 / 100.** Goal: 100. Mirror and glossy reflections on floors, water, glass and metal.
 
-**Rating basis:** Stock SSR and probes, plus our planar puddle mirror (merged) that clips at its plane with the fork engine's oblique near plane (PR #56). The pool now has a second mirror on the deck (sub-feature 3 shown in the scene: window, pillar and truss reflections in the deck puddles, llvmpipe LOW, no GPU numbers). No RT, probes leak sun indoors.
+**Rating basis:** Stock SSR and probes, plus our planar puddle mirror (merged) that clips at its plane with the fork engine's oblique near plane (PR #56). The pool now has a second mirror on the deck (sub-feature 3 shown in the scene: window, pillar and truss reflections in the deck puddles, llvmpipe LOW, no GPU numbers). Ray traced reflections (fork PR 91) fill the pixels SSR cannot resolve, shown in test rooms only: a mirror wall shows a box behind the camera that SSR misses ([off vs on](../images/rt-step2-mirror-wall-review.jpg)). The pool's own views do not change with them, there is no comparison with Cycles and no GPU timing, so sub-feature 1 is partial and worth 2 points. Probes leak sun indoors.
 
 ## What 100 looks like
 
@@ -39,8 +39,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SSR, reflection probes (box projection), sky.
-- **Ours:** `AaaPlanarReflection` for puddles (merged), on the pool's basin floor and its deck; on the fork engine it clips at the plane with Camera3D's oblique near plane, on stock Godot the receiver must sit on a layer the mirror skips.
-- **Gap to 100:** RT reflections, probe blending without leaks, PASS-MS and TSTAB numbers on the RTX 3080 for the two mirrors (each is a second scene render).
+- **Ours:** `AaaPlanarReflection` for puddles (merged), on the pool's basin floor and its deck; on the fork engine it clips at the plane with Camera3D's oblique near plane, on stock Godot the receiver must sit on a layer the mirror skips. For a game that uses it as it is (City of no Angels' streets) it follows the scene's environment as the day and weather change, keeps its own neutral exposure, and takes `mirror_layers` and `far_limit`.
+- **Ours (PR 91, engine):** with `rendering/ray_tracing/enabled` and `ssr_enabled`, pixels SSR leaves uncovered trace a ray. The hit is lit by the sun (ray traced shadow) and by its lightmap, the lightmap probes or the sky, and blurred by ray length with SSR's own filter.
+- **Gap to 100:** A denoiser for RT reflections (P11), STOPS against Cycles on a mirror, decals and skinned meshes in reflections, probe blending without leaks, PASS-MS and TSTAB numbers on the RTX 3080 for the two mirrors (each is a second scene render).
 
 ## How it gets built
 
@@ -50,5 +51,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Probe blending without leaks
-2. RT reflections
+2. RT reflections: Cycles mirror comparison, temporal denoiser, GPU cost
 3. Mirror PASS-MS and TSTAB on Thor

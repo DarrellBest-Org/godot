@@ -82,6 +82,8 @@ need the owner's yes before they merge.
   made on any of them (`--metric`, #59); FLIP and LPIPS need a measured default threshold (part of T2).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
+- **Motion blur on a real GPU** (P6): PASS-MS of `AaaMotionBlur` at 1440p on Thor or the RTX 3080 (budget 0.5 ms), and a look
+  at a fast turn in play. Owed.
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
   real key, pad button, stick and mouse events through the project's bindings and report binding coverage.
   Still engine-level (Input.parse_input_event); a true OS adapter (uinput, a virtual pad) is open (P1).
@@ -140,20 +142,13 @@ Next (in order)
      (the basin edge is off the 2 m grid). Closed with a 2 x 1 m deck piece (`pool_floor_2x1`); view_2's wall
      +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 504 holes before, 0 after.
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
-   - **measured 2026-12-21, engine bug: not turned twice, offset about 180 degrees in azimuth**
-     (`tests/test_bake_sky.py`, xfail strict, five yaws). A sphere under a sky bright in one quarter of its
-     azimuth, baked and drawn from above with and without its lightmap: at sky yaws 0, 45, 90, 180 and 270 the baked
-     bright side follows the yaw (the rotation is applied once) but sits -174 +/- 1.5 degrees in azimuth from the
-     real-time bright side. Elevation is not measured. The visible sky agrees with the real-time sphere (a one-off
-     run at yaw 0 looking along +X, -X, +Z, -Z: bright toward +X and -Z only).
-     Where it comes from, so far: `RenderingServer.environment_bake_panorama` (the image the lightmapper gets) has
-     the sky's bright quarter at u 0.75-1.0, where the sky's own panorama has it at u 0-0.25, and the image does not
-     change with the yaw (the lightmapper's `environment_transform` applies the yaw, once). `copy.glsl`
-     MODE_OCTMAP_TO_PANORAMA and `lm_compute.glsl` `trace_environment_color` use the same mapping as each other.
-     Next: compare that mapping with PanoramaSkyMaterial's, then report it upstream.
-     **The pool is likely affected (not measured).** A stopgap would be to bake with the sky turned a further 180
-     degrees (`aaa_bake`); that changes the pool's look, so it is Darrell's call. With `bounces` 0 the test
-     sphere's lightmap was all zeros: sky light reached the bake only with `bounces` 1 or more.
+   - **done** (2026-12-22, `aaa_bake`) Baked sky light came from the wrong side: Godot 4.7's lightmapper samples the
+     sky 180 degrees off about its Y axis (fixed upstream in 4.8, commit `1333bd6012`; no 4.7.x nor our `aaa/4.7` has it). The bake
+     plugin now turns the sky by the other half for the bake only, on engines with the bug.
+     `tests/test_bake_sky.py`: the baked bright side was -174 degrees from the real-time one, now 2 to 3 degrees at
+     five yaws and 1.5 with a tilted sky. A LightmapGI's custom sky (`environment_mode` Custom Sky) is not
+     corrected; the bake prints a warning. Baking by hand in a 4.7 editor still has the bug.
+     Owed: the pool's rebaked lightmap (Git LFS), then new RTX 3080 baselines and Cycles numbers.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
@@ -175,9 +170,9 @@ Next (in order)
    `claude/rubble-collision`): the pile's surface plus a hull per loose large piece; the player now stands on the
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (see `BOARD.md`) (branch `claude/stained-glass`): `aaa glass` and
-   `AaaStainedGlass`; the pool's x = -3 south window. The bake only dims that window's sky light (no colour seen
-   in the lightmap); the coloured floor patch is a Decal, soft since 2026-12-22 (layered penumbra decals, halo, bounce light; R5). Open: a light-cookie-style tinted sun through the glass
-   (Godot's DirectionalLight3D has no projector), so the patch is added colour, not filtered sunlight.
+   `AaaStainedGlass`. Real coloured light since 2026-12-22 (R5): shadowed lights carrying a photograph of the windows,
+   in place of the decals, on all ten sun-side windows. Owed: its GPU cost on real hardware; the pool's lightmap was
+   baked with one stained window, so the bounce light on the walls lacks the other nine windows' colour until the rebake.
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (see `BOARD.md`) (branch `claude/native-4k`): a run renders and captures the
    `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
    the pool's route at 4K is measured. Open: HDR output; a native-resolution (fullscreen at the display's size)
@@ -241,3 +236,36 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 3. Production toolkit: started (addons are game-agnostic; extract into a reusable addon pack).
 4. World expansion: open (driven by CONA).
 5. Engine research: open (first candidate: script-bound lightmap bake).
+
+## Owed or small, from the R7 step 1 review (PR 76)
+
+- Owed on Thor: GPU timings of the BLAS builds, TLAS build and debug pass (PASS-MS); a card without ray query support must start with RT enabled and print the "no ray query support" notice.
+- Ray tracing heaps only grow; add shrink or compaction for levels that peaked high.
+- `mesh_create_arrays_from_surface_data` runs on the render thread for every surface added with RT on; time it for big streamed meshes.
+- Add a scene-level test (add/free 600 meshes: stats return to 0, heap capacity stable, no errors).
+
+## Owed or small, from the R7 step 2 review (PR 91)
+
+- Owed on Thor: GPU time and memory of the card captures and the reflection pass; whether the real driver prints `OpTypeRayQueryKHR is not supported yet.` at startup, as lavapipe does twice.
+- `aaa playtest` waits 240 s for `HARNESS READY`; with RT on the pool can miss that on a software renderer. Allow a longer first run.
+- With texture streaming on, check whether a card can keep a low mip of a texture that was not resident when it was captured.
+
+## Owed or small, from the G5 reviews (PRs 83 and 93)
+
+- Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
+  the cost of the feedback pass of texture streaming.
+- `add_feedback_material` returns material 0 past 65,536 materials in one view. Return a value that is ignored, and
+  note in a comment that id 0 is a real material (reports are told apart by their nonzero UV rate).
+
+## Owed, from the G8 debris review (PR 73)
+
+- Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
+- Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice, plus its clods and chips) and of the rubble's multimeshes (one per kind, shape, size class and cell).
+- Owed on Thor: the crest of the basin heap is near white in direct sun at LOW on llvmpipe (view_5); check it on a real GPU.
+
+## Owed or small, from the R9 sky work
+
+- Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
+  TAA and FSR2; a run on the Mobile renderer.
+- `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
+  passed since. Cause unknown.

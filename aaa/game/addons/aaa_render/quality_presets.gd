@@ -9,14 +9,17 @@ const PRESETS: Dictionary[String, Dictionary] = {
 	"low": {
 		"scale": 0.75, "msaa": Viewport.MSAA_DISABLED, "shadow_size": 2048,
 		"ssao": false, "ssil": false, "ssr": false, "volumetric_fog": false, "glow": true,
+		"motion_blur_samples": 8,
 	},
 	"medium": {
 		"scale": 1.0, "msaa": Viewport.MSAA_2X, "shadow_size": 4096,
 		"ssao": true, "ssil": false, "ssr": false, "volumetric_fog": true, "glow": true,
+		"motion_blur_samples": 16,
 	},
 	"high": {
 		"scale": 1.0, "msaa": Viewport.MSAA_4X, "shadow_size": 8192,
 		"ssao": true, "ssil": true, "ssr": true, "volumetric_fog": true, "glow": true,
+		"motion_blur_samples": 0,  # as authored
 	},
 }
 const DEFAULT := "medium"
@@ -36,6 +39,7 @@ static func apply(preset: String, viewport: Viewport, environment: Environment) 
 	var p: Dictionary = PRESETS[preset]
 	viewport.scaling_3d_scale = p["scale"]
 	viewport.msaa_3d = p["msaa"]
+	AaaMotionBlur.sample_limit = p["motion_blur_samples"]
 	RenderingServer.directional_shadow_atlas_set_size(p["shadow_size"], true)
 	if environment != null:
 		if not _authored.has(environment):
