@@ -69,6 +69,9 @@ const HULL_DIRECTIONS := 40
 @export_group("Cost")
 ## Not drawn past this distance (meters); scraps go at a third of it. 0: always.
 @export_range(0.0, 500.0, 0.5, "or_greater") var draw_range := 45.0
+## Off: what lies flat (sheets, newspapers, card) casts no shadow, which saves its triangles in every light's shadow
+## pass. Boxes and bags always do.
+@export var flat_shadows := true
 ## A convex hull for each bag. Paper and card never have collision.
 @export var solid_bags := false
 ## Footstep surface of the bags' collision.
@@ -301,7 +304,7 @@ func _draw(label: StringName, shapes: Array, buffers: Array[PackedFloat32Array],
 		node.visibility_range_end = reach
 		# The bags' simpler shapes cut across their folds: keep the full one longer.
 		node.lod_bias = 4.0
-		if layer == RubbleField.CRUMB_LAYER:
+		if layer == RubbleField.CRUMB_LAYER or (not flat_shadows and label in [&"Sheet", &"News", &"Card"]):
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 		stats["triangles"] += multimesh.instance_count * (shapes[i] as Mesh).get_faces().size() / 3

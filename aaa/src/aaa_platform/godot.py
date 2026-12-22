@@ -177,10 +177,18 @@ class ReadyClock:
 LFS_POINTER = b"version https://git-lfs.github.com/spec/"
 
 
-def lfs_pointers(project: Path) -> list[str]:
-    """Files Git LFS never filled in: a clone without it has a few lines of text where the asset should be."""
+# What a missing LFS file breaks: the files Godot imports (it fails on each pointer) and the pool's baked light.
+LFS_NEEDED = SOURCE_ASSETS | {".lmbake"}
+
+
+def lfs_pointers(project: Path, *, needed_only: bool = False) -> list[str]:
+    """Files Git LFS never filled in: a clone without it has a few lines of text where the asset should be.
+    ``needed_only`` lists only those of a type Godot imports (or ``.lmbake``): a pointer of another type, such as a
+    document, breaks nothing."""
     found = []
     for path in project_files(project):
+        if needed_only and path.suffix.lower() not in LFS_NEEDED:
+            continue
         try:
             if path.stat().st_size > 1024:  # the LFS specification's limit for a pointer
                 continue
@@ -198,6 +206,26 @@ def lfs_message(pointers: list[str]) -> str:
         f"{len(pointers)} file(s) are still Git LFS pointers, not the real content: {', '.join(pointers[:5])}{more}. "
         "Install Git LFS and run `git lfs pull`."
     )
+
+
+ALLOW_LFS_POINTERS = "AAA_ALLOW_LFS_POINTERS"
+
+
+def require_lfs_files(project: Path) -> None:
+    """Stops before a long import (11 minutes for the pool) when Git LFS files that matter were never pulled: Godot
+    would only fail on each of them, and the report would come after the whole import. Only pointers of the types
+    Godot imports (and ``.lmbake``) count. Set AAA_ALLOW_LFS_POINTERS=1 to skip the check; Godot then fails on each
+    imported pointer, which still ends in ``lfs_pointers`` (naming them), while the pool's lightmap, which is not
+    imported, only gives a warning."""
+    if os.environ.get(ALLOW_LFS_POINTERS) == "1":
+        return
+    pointers = lfs_pointers(project, needed_only=True)
+    if pointers:
+        raise AaaError(
+            "lfs_pointers",
+            f"{lfs_message(pointers)} Nothing was imported. To skip this check, set {ALLOW_LFS_POINTERS}=1.",
+            files=pointers,
+        )
 
 
 def spot_arg(spot: str) -> str:
@@ -225,11 +253,18 @@ def engine_errors(output: str) -> list[str]:
 
 
 def project_files(project: Path) -> Iterator[Path]:
-    """Every file Godot sees in a project: hidden folders (.godot, .git) and folders with a .gdignore are
-    skipped, as Godot skips them; in big projects (CONA's sim and tests) those hold most of the files."""
+    """Every file Godot sees in a project: hidden folders (.godot, .git), folders with a .gdignore and folders
+    that are a project of their own (a project.godot) are skipped, as Godot skips them; in big projects (CONA's
+    sim and tests) those hold most of the files."""
     for folder, subfolders, files in os.walk(project):
         here = Path(folder)
-        subfolders[:] = sorted(n for n in subfolders if not n.startswith(".") and not (here / n / ".gdignore").exists())
+        subfolders[:] = sorted(
+            n
+            for n in subfolders
+            if not n.startswith(".")
+            and not (here / n / ".gdignore").exists()
+            and not (here / n / "project.godot").exists()
+        )
         for name in sorted(files):
             yield here / name
 
@@ -248,6 +283,7 @@ class Godot:
     def import_assets(self, timeout: float = 900) -> dict[str, Any]:
         """Imports new and changed assets. Fails if Godot reported errors while importing."""
         project = self.settings.require_project()
+        require_lfs_files(project)
         crashed: list[str] = []  # logs of the runs that crashed, for the upstream report
         stalled: list[str] = []  # and of those that hung
         help_at_quit: list[str] = []  # and of those that met HELP_AT_QUIT
@@ -287,7 +323,7 @@ class Godot:
                 f"{len(crashed) + len(stalled) + len(help_at_quit)} re-run(s).",
                 logs=[*crashed, *stalled, *help_at_quit, str(log)],
             )
-        pointers = lfs_pointers(project)
+        pointers = lfs_pointers(project, needed_only=True)
         if result.returncode != 0 or errors:
             why = errors[0] if errors else f"it exited with code {result.returncode}"
             message = f"Godot reported errors while importing: {why}"
@@ -335,6 +371,7 @@ class Godot:
         """Fetches the project's third-party assets if any are missing (aaa_assets.json), then imports when
         needed, so a fresh clone runs instead of failing on missing files or imports. Returns whether it
         imported."""
+        require_lfs_files(self.settings.require_project())
         if assets.missing(self.settings.require_project()):
             assets.AssetLibrary(self.settings).fetch()
         if not self.needs_import():
