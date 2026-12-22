@@ -201,10 +201,46 @@ def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the
         platform.runs.stop(run_id)
     print("stained glass:", glass, "without the sun:", sunless["patch_visible"])
     assert glass["patch_visible"] and not sunless["patch_visible"]
+    assert not sunless["bounce_visible"], "no sun, no bounce light either"
+    # Soft light (owner, 2026-12-21: "too sharp on the ground, no diffused at all"): layered decals whose blur grows
+    # with distance from the window, a scattered-light halo and a coloured bounce light.
+    blur = glass["blur_meters"]
+    assert glass["decals"] == len(blur) + 1 and glass["has_halo"] and glass["bounce"]
+    assert blur[0] < blur[-1] and all(b >= a for a, b in itertools.pairwise(blur)), blur
+    assert max(glass["bounce_color"]) == pytest.approx(1.0)
+    # The blur must not grey the glass (review on PR 67): every layer keeps most of the image's saturation.
+    sharp_saturation, *layer_saturation = glass["saturation"]
+    assert min(layer_saturation) > 0.85 * sharp_saturation, glass["saturation"]
     assert glass["glass_surfaces"] > 0, "the x = -3 window's glass took the image"
     x, _, z = glass["patch_position"]
     # Through the x = -3 window along the late sun (toward +x, -z): the patch lands in the basin (|z| < 3).
     assert -3.0 < z < 3.0 and -3.0 < x < 6.0
+
+
+@pytest.mark.godot
+def test_stained_glass_softness_can_be_turned_off_for_one_sharp_patch(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        for _ in range(50):
+            if "patch_position" in platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]:
+                break
+            time.sleep(0.1)
+        for prop, value in [("penumbra_degrees", "0.0"), ("halo", "0.0"), ("bounce", "0.0")]:
+            platform.runs.request(
+                run_id, {"op": "set", "node": "Lighting/StainedGlass", "property": prop, "value": value}
+            )
+        for _ in range(100):
+            glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
+            if glass.get("decals") == 1 and "patch_position" in glass:
+                break
+            time.sleep(0.1)
+    finally:
+        platform.runs.stop(run_id)
+    print("sharp stained glass:", glass)
+    assert glass["decals"] == 1 and not glass["has_halo"] and not glass["bounce"]
+    # Exactly the original decal: Godot's default fades, not the layers' linear ones.
+    assert glass["first_fades"] == [pytest.approx(0.3), pytest.approx(0.3)]
 
 
 @pytest.mark.godot

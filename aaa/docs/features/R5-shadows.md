@@ -1,8 +1,8 @@
 # R5 Shadows
 
-**Rating: 45 / 100.** Goal: 100. Shadows from the sun and local lights.
+**Rating: 46 / 100.** Goal: 100. Shadows from the sun and local lights.
 
-**Rating basis:** Stock credit: cascaded shadow maps, PCSS-style soft shadows and contact shadows are solid; we have built nothing. No virtual or cached shadows, no RT shadows.
+**Rating basis:** Stock credit: cascaded shadow maps, PCSS-style soft shadows and contact shadows are solid; we have built nothing. No virtual or cached shadows, no RT shadows. 45 to 46 (2026-12-22): the stained-glass patch is soft (sub-feature 8 in part): decals stacked along the light, each blurred by the penumbra of its depth, plus a scattered-light halo and a coloured bounce light; the tint is not yet measured against Cycles and the patch is still unshadowed by mullions, so no more credit.
 
 ## What 100 looks like
 
@@ -41,7 +41,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Cascaded shadow maps, soft shadows, contact shadows, AreaLight3D shadows (4.7).
-- **Ours:** Nothing.
+- **Ours:** `AaaStainedGlass`: soft, coloured light through glass (penumbra layers, halo, bounce); nothing else yet.
 - **Gap to 100:** Virtual or cached shadows, RT shadows, dynamic-over-baked.
 
 ## How it gets built
