@@ -272,6 +272,13 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Compare the gather with a reference from another renderer (Cycles). The one used so far is our own path tracer.
 - The TLAS stops at 131072 instances, which the pool with plants exceeds. The rest are not traced.
 
+## Owed or small, from the ray traced characters, upkeep and fallback (PRs 218, 222 and 227)
+
+- Owed on Thor: GPU time of the character refits, the material recaptures and the screen space gather.
+- The pool without ray tracing was rendered only by the author, at half size and without plants. Render it again independently.
+- The screen space gather can leave a thin bright edge where the floor disappears behind a large object.
+- SSAO or SSIL on top of a gather darkens corners, or counts nearby light, twice. Turn them off where it runs.
+
 ## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125, 142 and 196)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
