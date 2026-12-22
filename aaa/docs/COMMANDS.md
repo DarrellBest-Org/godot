@@ -236,6 +236,11 @@ machine can run the build, it is smoked: a debug build through the harness smoke
 build by running for the same time and quitting cleanly, because release builds carry no test interface.
 `smoke.status` is pass, fail, blocked (another OS's build) or skipped.
 
+Godot packs resources only; a file it has no loader for (`.bin`, `.hair`) is left out unless the preset's include
+filter lists it, and the game finds nothing there. `left_out` names each such file that an exported script or scene
+names, with that script (`{"file": "data/level.bin", "named_in": "main.gd"}`), and `ok` is then false. Files matched by
+the preset's exclude filter do not count. A name put together from pieces without the file's extension is not seen.
+
 ## Motion recordings
 
 `playtest --record FPS` runs the game under Godot's Movie Maker (`--write-movie`, `--fixed-fps`): every frame
