@@ -370,6 +370,10 @@ void ProbeGI::volume_set_lights(RID p_volume, const PackedFloat32Array &p_lights
 		RD::get_singleton()->buffer_update(volume->light_buffer, 0, count * LIGHT_FLOATS * sizeof(float), p_lights.ptr());
 	}
 	volume->light_count = count;
+	volume->lights.resize(count * LIGHT_FLOATS);
+	if (count) {
+		memcpy(volume->lights.ptr(), p_lights.ptr(), count * LIGHT_FLOATS * sizeof(float));
+	}
 }
 
 void ProbeGI::volume_reset(RID p_volume) {
@@ -535,12 +539,14 @@ void ProbeGI::get_active_volumes(ActiveVolumes &r_volumes) const {
 		}
 	}
 	r_volumes.count = MIN(entries.size(), uint32_t(MAX_VOLUMES));
+	r_volumes.sky = r_volumes.count ? entries[0].volume->sky : RID();
 	for (uint32_t i = 0; i < r_volumes.count; i++) {
 		const Volume *volume = entries[i].volume;
 		r_volumes.ubos[i] = volume->last_ubo;
 		r_volumes.irradiance[i] = volume->irradiance_atlas;
 		r_volumes.depth[i] = volume->depth_atlas;
 		r_volumes.offsets[i] = volume->probe_offsets;
+		r_volumes.lights[i] = volume->lights;
 	}
 }
 
@@ -609,6 +615,7 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene
 		ubo.probe_offset = volume->probe_offset;
 		ubo.probe_update_count = per_frame;
 		volume->probe_offset = (volume->probe_offset + per_frame) % ubo.probe_count;
+		volume->sky = sky_texture;
 		ubo.sky_mode = sky_mode;
 		ubo.sky_energy = sky_energy * volume->params.sky_energy;
 		for (int i = 0; i < 4; i++) {

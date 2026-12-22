@@ -11,7 +11,12 @@
 #define DEPTH_INTERIOR 14
 #define DEPTH_TILE 16
 
+#define SKY_MODE_NONE 0u
+#define SKY_MODE_COLOR 1u
+#define SKY_MODE_SKY 2u
+
 #define PROBE_GI_MAX_VOLUMES 8
+#define PROBE_GI_MAX_LIGHTS 64
 
 struct VolumeData {
 	mat4 to_world; // Volume local space (a box centered at the origin) to world.
@@ -173,4 +178,68 @@ float probe_volume_fade(VolumeData v, vec3 world_pos) {
 		return 1.0;
 	}
 	return v.blend_distance > 0.0 ? clamp(1.0 - d / v.blend_distance, 0.0, 1.0) : 0.0;
+}
+
+// What rays that leave the scene see. The sky is its radiance octmap, slightly blurred to keep down the noise.
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+vec3 probe_sky_light(VolumeData v, texture2DArray sky_radiance, sampler mipmap_sampler, vec3 dir) {
+#else
+vec3 probe_sky_light(VolumeData v, texture2D sky_radiance, sampler mipmap_sampler, vec3 dir) {
+#endif
+	if (v.sky_mode == SKY_MODE_COLOR) {
+		return v.sky_color_or_orientation.rgb * v.sky_energy;
+	} else if (v.sky_mode == SKY_MODE_SKY) {
+		vec4 q = vec4(v.sky_color_or_orientation.xyz, v.sky_color_or_orientation.w * sqrt(max(0.0, 1.0 - dot(v.sky_color_or_orientation.xyz, v.sky_color_or_orientation.xyz))));
+		vec3 sky_dir = cross(q.xyz, dir);
+		sky_dir = dir + ((sky_dir * q.w) + cross(q.xyz, sky_dir)) * 2.0;
+		vec2 uv = vec3_to_oct_with_border(sky_dir, v.sky_border_size);
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+		return textureLod(sampler2DArray(sky_radiance, mipmap_sampler), vec3(uv, 0.0), 2.0).rgb * v.sky_energy;
+#else
+		return textureLod(sampler2D(sky_radiance, mipmap_sampler), uv, 2.0).rgb * v.sky_energy;
+#endif
+	}
+	return vec3(0.0);
+}
+
+// A real-time light as ProbeGIVolume collects them.
+struct ProbeLight {
+	vec4 position_type; // w: 0 directional, 1 omni, 2 spot
+	vec4 direction_range; // xyz: direction the light travels, w: range
+	vec4 color_attenuation; // rgb: linear color * energy * indirect energy, w: distance attenuation exponent
+	vec4 spot; // x: cos(spot angle), y: spot attenuation, z: casts shadows (0/1)
+};
+
+float probe_light_attenuation(float distance, float inv_range, float decay) {
+	float nd = distance * inv_range;
+	nd *= nd;
+	nd *= nd;
+	nd = max(1.0 - nd, 0.0);
+	nd *= nd;
+	return nd * pow(max(distance, 0.0001), -decay);
+}
+
+// Light arriving at a surface from one light, shadows left out. Shadow rays go dist along to_light.
+vec3 probe_light_irradiance(ProbeLight l, vec3 pos, vec3 normal, out vec3 to_light, out float dist) {
+	uint type = uint(l.position_type.w);
+	float attenuation = 1.0;
+	if (type == 0u) {
+		to_light = -l.direction_range.xyz;
+		dist = 1e5;
+	} else {
+		vec3 rel = l.position_type.xyz - pos;
+		dist = length(rel);
+		to_light = rel / max(dist, 1e-4);
+		if (dist >= l.direction_range.w) {
+			return vec3(0.0);
+		}
+		attenuation = probe_light_attenuation(dist, 1.0 / l.direction_range.w, l.color_attenuation.w);
+		if (type == 2u) {
+			float cutoff = l.spot.x;
+			float scos = max(dot(-to_light, l.direction_range.xyz), cutoff);
+			float rim = max(0.0001, (1.0 - scos) / max(1.0 - cutoff, 1e-6));
+			attenuation *= 1.0 - pow(rim, l.spot.y);
+		}
+	}
+	return l.color_attenuation.rgb * max(dot(normal, to_light), 0.0) * max(attenuation, 0.0);
 }

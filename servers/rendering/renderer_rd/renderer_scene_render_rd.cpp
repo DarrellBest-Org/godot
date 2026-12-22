@@ -1225,6 +1225,7 @@ void RendererSceneRenderRD::_ray_tracing_set_frame_lighting(const RenderDataRD *
 		}
 		const Transform3D xform = light_storage->light_instance_get_base_transform((*p_render_data->lights)[i]);
 		lighting.has_sun = true;
+		lighting.sun_indirect_energy = light_storage->light_get_bake_mode(light) == RSE::LIGHT_BAKE_DISABLED ? 0.0f : light_storage->light_get_param(light, RSE::LIGHT_PARAM_INDIRECT_ENERGY);
 		lighting.sun_baked = light_storage->light_get_bake_mode(light) == RSE::LIGHT_BAKE_STATIC;
 		lighting.sun_direction = xform.basis.get_column(Vector3::AXIS_Z).normalized();
 		lighting.sun_color = light_storage->light_get_color(light).srgb_to_linear() * light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY);

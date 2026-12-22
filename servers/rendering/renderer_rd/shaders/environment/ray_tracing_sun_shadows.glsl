@@ -6,6 +6,7 @@
 
 #ifdef MODE_TRACE
 #extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
 #endif
 
 // Ray traced shadows of the directional light, in three passes over the depth and normal prepass:
@@ -70,61 +71,7 @@ layout(set = PASS_SET, binding = 3) uniform sampler2D source_shadow; // The outp
 layout(r8, set = PASS_SET, binding = 4) uniform restrict writeonly image2D output_image;
 #endif
 
-#define M_TAU 6.28318530718
-#define MAX_HALF_FLOAT 65000.0
-
-// Interleaved gradient noise, as the shadow map filters use it.
-float gradient_noise(vec2 p_pos) {
-	return fract(52.9829189 * fract(dot(p_pos, vec2(0.06711056, 0.00583715))));
-}
-
-vec3 compute_view_pos(ivec2 p_pixel, float p_depth) {
-	vec4 pos = params.inv_projection * vec4((vec2(p_pixel) + 0.5) / vec2(params.size) * 2.0 - 1.0, p_depth, 1.0);
-	return pos.xyz / pos.w;
-}
-
-vec3 fetch_view_pos(ivec2 p_pixel) {
-	return compute_view_pos(p_pixel, texelFetch(source_depth, p_pixel, 0).x);
-}
-
-vec3 fetch_normal(ivec2 p_pixel) {
-	return normalize(texelFetch(source_normal_roughness, p_pixel, 0).xyz * 2.0 - 1.0);
-}
-
-float pixel_size_at(vec3 p_view_pos) {
-	return params.orthogonal ? params.pixel_size : params.pixel_size * -p_view_pos.z;
-}
-
-// The normal of the surface itself, from the depth buffer. The normal buffer holds normal mapped and smoothed normals,
-// which say nothing about where the surface around the pixel lies.
-vec3 compute_geometric_normal(ivec2 p_pixel, float p_depth, vec3 p_view_pos, vec3 p_shading_normal) {
-	// Raw depth is linear in screen space along a plane. So on each axis, the side whose two pixels extrapolate best to the
-	// pixel's own depth is on the same surface. The nearer side in depth would often be the wrong one along creases.
-	vec3 axis[2];
-	for (int i = 0; i < 2; i++) {
-		ivec2 ofs = ivec2(1 - i, i);
-		float prev = p_pixel[i] > 1 ? abs(2.0 * texelFetch(source_depth, p_pixel - ofs, 0).x - texelFetch(source_depth, p_pixel - ofs * 2, 0).x - p_depth) : 2.0;
-		float next = p_pixel[i] < params.size[i] - 2 ? abs(2.0 * texelFetch(source_depth, p_pixel + ofs, 0).x - texelFetch(source_depth, p_pixel + ofs * 2, 0).x - p_depth) : 2.0;
-		axis[i] = prev < next ? p_view_pos - fetch_view_pos(p_pixel - ofs) : fetch_view_pos(p_pixel + ofs) - p_view_pos;
-	}
-	vec3 normal = cross(axis[0], axis[1]);
-	float len = length(normal);
-	if (len < 1e-12) {
-		return p_shading_normal;
-	}
-	normal /= len;
-	if (dot(normal, params.orthogonal ? vec3(0.0, 0.0, 1.0) : -p_view_pos) < 0.0) {
-		normal = -normal;
-	}
-	// Something thinner than a pixel has no neighbor on its own surface.
-	return dot(normal, p_shading_normal) > 0.2 ? normal : p_shading_normal;
-}
-
-// How much a neighbor belongs to the same surface: 1.0 on the plane through p_view_pos, 0.0 well above or below it.
-float surface_weight(vec3 p_view_pos, vec3 p_normal, vec3 p_neighbor_pos, float p_pixel_size) {
-	vec3 ofs = p_neighbor_pos - p_view_pos;
-	return 1.0 - smoothstep(0.1, 0.3, abs(dot(ofs, p_normal)) / (length(ofs) + p_pixel_size));
-}
+#include "ray_tracing_screen_inc.glsl"
 
 #ifdef MODE_TEMPORAL
 // The two sides of an edge that the sun only reaches on one never share history: it would darken the lit side.
@@ -200,14 +147,10 @@ void main() {
 	vec3 normal = compute_geometric_normal(pixel, depth, view_pos, shading_normal);
 	vec3 origin = (params.cam_to_world * vec4(view_pos, 1.0)).xyz;
 
-	// Leave the surface. The rasterized mesh LOD may lie as deep below the full detail mesh in the ray tracing scene as the
-	// LOD threshold allows, and float positions get coarser away from the world's origin.
-	vec3 abs_origin = abs(origin);
-	float bias = 0.002 + pixel_size_at(view_pos) * max(params.lod_threshold, 0.25) + 5e-7 * max(abs_origin.x, max(abs_origin.y, abs_origin.z));
 	// Towards the sun's side: light that shines through a leaf (backlight, transmittance) must not be blocked by the leaf
 	// itself. A ray that starts inside something solid hits its other side.
 	float side = dot(normal, params.sun_direction_view.xyz) < 0.0 ? -1.0 : 1.0;
-	origin += normalize(mat3(params.cam_to_world) * normal) * bias * side;
+	origin += normalize(mat3(params.cam_to_world) * normal) * ray_origin_bias(view_pos, origin) * side;
 
 	vec3 dir = params.sun_direction.xyz;
 	if (params.sun_direction.w > 0.0) {

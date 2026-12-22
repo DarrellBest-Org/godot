@@ -1,0 +1,509 @@
+#[compute]
+
+#version 460
+
+#VERSION_DEFINES
+
+#ifdef MODE_TRACE
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
+
+// Final gather: the indirect diffuse light of every visible surface from its own rays, instead of from the probe grid
+// around it. The rays read the probes where they land, so the probes' coarse grid only shows after a bounce. Corners,
+// gaps under props and small objects get the light that really reaches them.
+//
+// MODE_TRACE     One cosine distributed ray per 2x2 pixels. Writes the light it finds and how far it went.
+// MODE_TEMPORAL  Reprojects the previous frames' result, and accumulates.
+// MODE_BLUR      Blurs along the surface, less where the rays hit something near. Runs twice; the first result is what the
+//                next frame accumulates onto.
+// MODE_RESOLVE   Brings the result to full resolution and writes it over the probes' light in the GI ambient buffer.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#ifdef MODE_TRACE
+// Glass and instances with GI mode Disabled, as the probes see the scene.
+#define RT_IGNORE_INSTANCE_FLAGS RT_INSTANCE_FLAG_NO_PROBE_RAYS
+#define RT_SCENE_SET 0
+#include "ray_tracing_scene_inc.glsl"
+
+#define PASS_SET 1
+#else
+#define PASS_SET 0
+#endif
+
+layout(set = PASS_SET, binding = 0) uniform sampler2D source_depth;
+layout(set = PASS_SET, binding = 1) uniform sampler2D source_normal_roughness;
+
+layout(set = PASS_SET, binding = 2, std140) uniform Params {
+	mat4 projection; // As the prepass used it, with depth correction and jitter.
+	mat4 inv_projection;
+	mat4 cam_to_world;
+	mat4 view_to_prev_view;
+	mat4 prev_projection; // The previous frame's, but with this frame's jitter.
+
+	ivec2 size; // Of the depth and normal buffers.
+	ivec2 gather_size; // Half of that, rounded up. Gather pixel p stands for pixel p * 2.
+
+	uint frame;
+	bool orthogonal;
+	float pixel_size; // World size of a pixel: at distance 1.0, or everywhere if orthogonal.
+	float lod_threshold; // In pixels.
+
+	bool history_valid;
+	int output_shift; // 1 if the GI buffers are half the size of the depth buffer.
+	uvec2 pad;
+}
+params;
+
+// Light: rgb, and in alpha the frames accumulated (0.0 for pixels that have no surface).
+// Guide: linear depth, and the inverse of the rays' hit distance.
+// Stats: of the rays' luminance, never blurred: the mean, the root mean square, and the mean of the last few frames.
+
+#ifdef MODE_TRACE
+layout(rgba16f, set = PASS_SET, binding = 3) uniform restrict writeonly image2D output_light; // a: inverse hit distance, or -1.0.
+#endif
+
+#ifdef MODE_TEMPORAL
+layout(set = PASS_SET, binding = 3) uniform sampler2D source_trace;
+layout(set = PASS_SET, binding = 4) uniform sampler2D source_history;
+layout(set = PASS_SET, binding = 5) uniform sampler2D source_history_guide;
+layout(set = PASS_SET, binding = 6) uniform sampler2D source_history_stats;
+layout(rgba16f, set = PASS_SET, binding = 7) uniform restrict writeonly image2D output_light;
+layout(rg16f, set = PASS_SET, binding = 8) uniform restrict writeonly image2D output_guide;
+layout(rgba16f, set = PASS_SET, binding = 9) uniform restrict writeonly image2D output_stats;
+#endif
+
+#ifdef MODE_BLUR
+layout(set = PASS_SET, binding = 3) uniform sampler2D source_light;
+layout(set = PASS_SET, binding = 4) uniform sampler2D source_guide;
+layout(rgba16f, set = PASS_SET, binding = 5) uniform restrict writeonly image2D output_light;
+
+layout(push_constant, std430) uniform PushConstant {
+	float min_radius; // In gather pixels.
+	float frames_falloff; // How fast the blur shrinks with the frames accumulated.
+	float rotation;
+	float pad;
+}
+push_constant;
+#endif
+
+#ifdef MODE_RESOLVE
+layout(set = PASS_SET, binding = 3) uniform sampler2D source_light;
+layout(rgba16f, set = PASS_SET, binding = 4) uniform restrict writeonly image2D ambient_buffer;
+#endif
+
+#include "ray_tracing_screen_inc.glsl"
+
+#define MAX_PATH_RAYS 3u // Rays that end near where they start go on from there.
+#define MAX_FRAMES 48.0
+#define FAST_FRAMES 4.0 // What the mean of the last few frames covers.
+#define AREA_RADIUS 3 // Of the surface around a pixel that its rays are compared with, in gather pixels.
+// The most a ray may bring, compared to the mean of those around it. Next to a lamp there is no upper limit to the light a ray
+// can find, and one such ray would show as a bright spot for as long as the history lasts.
+#define FIREFLY_LIMIT 16.0
+// Keeps the inverse of the hit distance finite, and so the blur from vanishing next to a wall.
+#define MIN_HIT_DISTANCE 0.02
+
+float luminance(vec3 p_color) {
+	return dot(p_color, vec3(0.2126, 0.7152, 0.0722));
+}
+
+ivec2 gather_to_pixel(ivec2 p_gather_pixel) {
+	return min(p_gather_pixel * 2, params.size - 1);
+}
+
+float normal_weight(vec3 p_a, vec3 p_b) {
+	return smoothstep(0.6, 0.95, dot(p_a, p_b));
+}
+
+#ifdef MODE_TRACE
+// The volume whose lights and sky a surface sees, or PROBE_GI_MAX_VOLUMES outside of them all. Where a volume fades out, the
+// noise picks it as often as it has weight.
+uint pick_volume(vec3 p_position, float p_noise) {
+	uint volume = PROBE_GI_MAX_VOLUMES;
+	for (uint i = 0u; i < rt_probe_volumes.count; i++) {
+		if (probe_volume_fade(rt_probe_volumes.data[i], p_position) > p_noise) {
+			volume = i;
+			break;
+		}
+	}
+	return volume;
+}
+
+// Light that comes straight from light sources. In a volume those are its own lights, as for the probes, sun included.
+vec3 surface_direct(RTSurface s, uint p_volume) {
+	if (p_volume == PROBE_GI_MAX_VOLUMES) {
+		return rt_surface_sun(s) * rt_frame.to_sky[2].w;
+	}
+	vec3 light = vec3(0.0);
+	uint light_count = rt_probe_volumes.data[p_volume].light_count;
+	for (uint i = 0u; i < light_count; i++) {
+		ProbeLight l = rt_probe_lights.data[p_volume * PROBE_GI_MAX_LIGHTS + i];
+		vec3 to_light;
+		float dist;
+		vec3 irradiance = probe_light_irradiance(l, s.position, s.normal, to_light, dist);
+		if (irradiance == vec3(0.0)) {
+			continue;
+		}
+		if (l.spot.z > 0.5 && dist > 0.02 && !rt_visible(s.position + s.geometric_normal * 0.01, to_light, dist - 0.02)) {
+			continue;
+		}
+		light += irradiance;
+	}
+	return light;
+}
+
+// The indirect light at a hit this near to where the ray started is not in the probes: they do not see the gap in between,
+// and would light it as if it were open.
+float near_distance(uint p_volume) {
+	if (p_volume == PROBE_GI_MAX_VOLUMES) {
+		return 1.0;
+	}
+	VolumeData v = rt_probe_volumes.data[p_volume];
+	vec3 spacing = v.probe_spacing * vec3(length(v.to_world[0].xyz), length(v.to_world[1].xyz), length(v.to_world[2].xyz));
+	return min(spacing.x, min(spacing.y, spacing.z));
+}
+
+vec3 cosine_direction(vec3 p_normal, vec3 p_geometric_normal, vec2 p_xi) {
+	vec3 tangent = normalize(cross(abs(p_normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), p_normal));
+	vec3 bitangent = cross(p_normal, tangent);
+	float angle = p_xi.y * M_TAU;
+	vec3 dir = (tangent * cos(angle) + bitangent * sin(angle)) * sqrt(p_xi.x) + p_normal * sqrt(1.0 - p_xi.x);
+	float below = dot(dir, p_geometric_normal);
+	if (below < 0.0) {
+		dir -= 2.0 * below * p_geometric_normal; // A normal map can bend rays into the surface itself.
+	}
+	return normalize(dir);
+}
+
+// PCG 3D (Jarzynski and Olano 2020).
+vec3 hash_noise(uvec3 p_seed) {
+	uvec3 v = p_seed * 1664525u + 1013904223u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	v ^= v >> 16u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	return vec3(v >> 8u) / 16777216.0;
+}
+
+// The volumes' energy setting scales the light that surfaces inside them receive.
+float volume_energy(vec3 p_position) {
+	float energy = 0.0;
+	float coverage = 0.0;
+	for (uint i = 0u; i < rt_probe_volumes.count && coverage < 0.999; i++) {
+		float weight = probe_volume_fade(rt_probe_volumes.data[i], p_position) * (1.0 - coverage);
+		energy += rt_probe_volumes.data[i].energy * weight;
+		coverage += weight;
+	}
+	return energy + 1.0 - coverage;
+}
+#endif
+
+#ifdef MODE_TEMPORAL
+struct History {
+	vec4 light;
+	float inv_hit;
+	vec3 stats; // The mean square in y, unlike in the texture.
+};
+
+vec3 fetch_stats(ivec2 p_gather_pixel) {
+	vec3 stats = texelFetch(source_history_stats, p_gather_pixel, 0).xyz;
+	stats.y *= stats.y;
+	return stats;
+}
+
+bool fetch_history(ivec2 p_gather_pixel, float p_expected_depth, float p_tolerance, out History r_history) {
+	if (any(lessThan(p_gather_pixel, ivec2(0))) || any(greaterThanEqual(p_gather_pixel, params.gather_size))) {
+		return false;
+	}
+	vec2 guide = texelFetch(source_history_guide, p_gather_pixel, 0).xy;
+	r_history = History(texelFetch(source_history, p_gather_pixel, 0), guide.y, fetch_stats(p_gather_pixel));
+	return r_history.light.a > 0.0 && luminance(r_history.light.rgb) >= 0.0 && abs(guide.x - p_expected_depth) <= p_tolerance;
+}
+#endif
+
+void main() {
+	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+
+#ifdef MODE_RESOLVE
+	ivec2 pixel = pos << params.output_shift;
+	if (any(greaterThanEqual(pixel, params.size))) {
+		return;
+	}
+#else
+	if (any(greaterThanEqual(pos, params.gather_size))) {
+		return;
+	}
+	ivec2 pixel = gather_to_pixel(pos);
+#endif
+
+	float depth = texelFetch(source_depth, pixel, 0).x;
+	if (depth == 0.0) {
+#ifdef MODE_TRACE
+		imageStore(output_light, pos, vec4(0.0, 0.0, 0.0, -1.0));
+#endif
+#ifdef MODE_TEMPORAL
+		imageStore(output_light, pos, vec4(0.0));
+		imageStore(output_guide, pos, vec4(0.0));
+		imageStore(output_stats, pos, vec4(0.0));
+#endif
+#ifdef MODE_BLUR
+		imageStore(output_light, pos, vec4(0.0));
+#endif
+		return;
+	}
+
+	vec3 view_pos = compute_view_pos(pixel, depth);
+	vec3 shading_normal = fetch_normal(pixel);
+	vec3 normal = compute_geometric_normal(pixel, depth, view_pos, shading_normal);
+
+#ifdef MODE_TRACE
+	mat3 to_world = mat3(params.cam_to_world);
+	vec3 world_pos = (params.cam_to_world * vec4(view_pos, 1.0)).xyz;
+	vec3 world_normal = normalize(to_world * shading_normal);
+	vec3 world_geometric = normalize(to_world * normal);
+	vec3 origin = world_pos + world_geometric * ray_origin_bias(view_pos, world_pos);
+
+	// Every pixel walks the R2 sequence from its own start, so its rays spread evenly over the frames that are accumulated.
+	vec2 xi = vec2(gradient_noise(vec2(pos)), gradient_noise(vec2(pos.yx) + 47.0));
+	xi = fract(xi + float(params.frame) * vec2(0.7548776662, 0.5698402910));
+	vec3 dir = cosine_direction(world_normal, world_geometric, xi);
+
+	// First of all: Mesa's software driver crashes if the volumes are first read by the lookup or the loop below.
+	vec3 throughput = vec3(volume_energy(world_pos));
+	const uint seed = params.frame * (MAX_PATH_RAYS + 1u);
+	const uint start_volume = pick_volume(world_pos, hash_noise(uvec3(pos, seed)).z);
+	vec3 light = vec3(0.0);
+	float inv_hit = 0.0;
+	for (uint i = 0u; i < MAX_PATH_RAYS; i++) {
+		RTHit hit;
+		if (!rt_trace(origin, dir, 1e5, RT_MASK_VISIBLE, hit)) {
+			light += throughput * (start_volume == PROBE_GI_MAX_VOLUMES ? rt_environment_light(dir, min(2.0, RT_MAX_ROUGHNESS_LOD)) : probe_sky_light(rt_probe_volumes.data[start_volume], rt_probe_sky, rt_linear_mipmap_clamp, dir));
+			break;
+		}
+		if (i == 0u) {
+			inv_hit = 1.0 / max(hit.t, MIN_HIT_DISTANCE);
+		}
+		if (rt_hit_backface(hit, dir)) {
+			break; // Behind a one-sided wall there is no light to find.
+		}
+		RTSurface s = rt_surface_from_hit(hit, origin, dir);
+		RTInstance inst = rt_instances.data[hit.instance];
+		bool lightmapped;
+		if ((inst.lightmap & 0xFFu) < uint(RT_MAX_LIGHTMAPS)) {
+			vec3 irradiance = rt_surface_indirect(s, inst, true, lightmapped);
+			if (rt_frame.sun_color.w < 0.5) { // The lightmap does not hold the sun.
+				irradiance += rt_surface_sun(s) * rt_frame.to_sky[2].w;
+			}
+			light += throughput * (s.albedo * irradiance + s.emission);
+			break;
+		}
+		s.albedo = min(s.albedo, vec3(0.9)); // As for the probes: light must not build up over the bounces.
+		vec3 noise = hash_noise(uvec3(pos, seed + i + 1u));
+		uint volume = pick_volume(s.position, noise.z);
+		light += throughput * (s.albedo * surface_direct(s, volume) + s.emission);
+		throughput *= s.albedo;
+		if (i == MAX_PATH_RAYS - 1u || hit.t > near_distance(volume)) {
+			light += throughput * rt_surface_indirect(s, inst, true, lightmapped);
+			break;
+		}
+		if (volume != PROBE_GI_MAX_VOLUMES) {
+			throughput *= rt_probe_volumes.data[volume].bounce;
+		}
+		origin = s.position + s.geometric_normal * 0.002;
+		dir = cosine_direction(s.normal, s.geometric_normal, noise.xy);
+	}
+	// One value that is not a number would spread through the history to the whole surface.
+	if (!(luminance(light) >= 0.0)) {
+		light = vec3(0.0);
+	}
+	light = min(light, vec3(MAX_HALF_FLOAT));
+	imageStore(output_light, pos, vec4(light, inv_hit));
+#endif
+
+#ifdef MODE_TEMPORAL
+	vec4 current = texelFetch(source_trace, pos, 0);
+	float pixel_size = pixel_size_at(view_pos);
+
+	// Light stays where it is in the world when something moves through it, so reproject by position, without the jitter of
+	// temporal anti-aliasing, which would blur the history every frame.
+	History history = History(vec4(0.0), 0.0, vec3(0.0));
+	float history_weight = 0.0;
+	ivec2 history_ofs = ivec2(0);
+	if (params.history_valid) {
+		vec4 prev_view_pos = params.view_to_prev_view * vec4(view_pos, 1.0);
+		vec4 prev_clip = params.prev_projection * prev_view_pos;
+		if (prev_clip.w > 0.0) {
+			vec2 prev_pos = ((prev_clip.xy / prev_clip.w * 0.5 + 0.5) * vec2(params.size) - 0.5) * 0.5;
+			history_ofs = ivec2(round(prev_pos)) - pos;
+			vec3 view_dir = params.orthogonal ? vec3(0.0, 0.0, 1.0) : normalize(-view_pos);
+			float tolerance = -view_pos.z * 0.005 + 4.0 * pixel_size / max(abs(dot(normal, view_dir)), 0.05);
+			ivec2 base = ivec2(floor(prev_pos));
+			vec2 f = prev_pos - vec2(base);
+			for (int i = 0; i < 4; i++) {
+				ivec2 ofs = ivec2(i & 1, i >> 1);
+				History value;
+				if (fetch_history(base + ofs, -prev_view_pos.z, tolerance, value)) {
+					vec2 w = mix(1.0 - f, f, vec2(ofs));
+					history.light += value.light * w.x * w.y;
+					history.inv_hit += value.inv_hit * w.x * w.y;
+					history.stats += value.stats * w.x * w.y;
+					history_weight += w.x * w.y;
+				}
+			}
+		}
+	}
+
+	bool has_history = history_weight > 0.01;
+	if (has_history) {
+		history.light /= history_weight;
+		history.inv_hit /= history_weight;
+		history.stats /= history_weight;
+	}
+
+	// The surface around the pixel: the mean of its other rays this frame, and its history.
+	vec3 area = has_history ? history.stats : vec3(0.0);
+	float weight_sum = has_history ? 1.0 : 0.0;
+	float rays_around = 0.0;
+	float rays_weight = 0.0;
+	for (int y = -AREA_RADIUS; y <= AREA_RADIUS; y++) {
+		for (int x = -AREA_RADIUS; x <= AREA_RADIUS; x++) {
+			ivec2 neighbor = pos + ivec2(x, y);
+			if (neighbor == pos || any(lessThan(neighbor, ivec2(0))) || any(greaterThanEqual(neighbor, params.gather_size))) {
+				continue;
+			}
+			vec4 ray = texelFetch(source_trace, neighbor, 0);
+			if (ray.a < 0.0) {
+				continue;
+			}
+			float weight = surface_weight(view_pos, normal, fetch_view_pos(gather_to_pixel(neighbor)), pixel_size * 2.0);
+			rays_around += luminance(ray.rgb) * weight;
+			rays_weight += weight;
+
+			ivec2 prev_neighbor = neighbor + history_ofs;
+			if (!has_history || any(lessThan(prev_neighbor, ivec2(0))) || any(greaterThanEqual(prev_neighbor, params.gather_size)) || texelFetch(source_history, prev_neighbor, 0).a <= 0.0) {
+				continue;
+			}
+			area += fetch_stats(prev_neighbor) * weight;
+			weight_sum += weight;
+		}
+	}
+	area /= max(weight_sum, 1e-5);
+
+	vec3 light = current.rgb;
+	float inv_hit = current.a;
+	if (rays_weight + weight_sum > 1.0) { // Otherwise there is nothing to compare with.
+		float usual = max(rays_around / max(rays_weight, 1e-5), area.x);
+		light *= min(FIREFLY_LIMIT * usual / max(luminance(light), 1e-5), 1.0);
+	}
+	float lum = luminance(light);
+	vec3 stats = vec3(lum, lum * lum, lum);
+	float frames = 1.0;
+	if (has_history) {
+		frames = history.light.a;
+
+		// When the light changes, the mean of the last few frames leaves the long one by more than the rays' own spread
+		// explains. Averaged over the surface around the pixel this shows within a few frames, even where few rays bring most
+		// of the light. The blurred light would not do for this: it differs from the rays wherever light changes in space.
+		float variance = max(area.y - area.x * area.x, 0.0) / (weight_sum * FAST_FRAMES);
+		// The probes that the rays read never stand quite still.
+		float deviation = sqrt(variance + 0.0009 * area.x * area.x) + 1e-5;
+		float changed = smoothstep(2.0, 4.0, abs(area.z - area.x) / deviation);
+
+		// Bring the history to the new brightness rather than drop it, and let its color follow soon.
+		float ratio = mix(1.0, clamp(area.z / max(area.x, 1e-5), 0.0, 8.0), changed);
+		history.light.rgb *= ratio;
+		history.stats.xy *= vec2(ratio, ratio * ratio);
+		frames = min(frames, mix(MAX_FRAMES, FAST_FRAMES, changed));
+
+		frames = min(frames + 1.0, MAX_FRAMES);
+		light = mix(history.light.rgb, light, 1.0 / frames);
+		inv_hit = mix(history.inv_hit, inv_hit, 1.0 / frames);
+		stats = mix(history.stats, stats, vec3(1.0 / frames, 1.0 / frames, 1.0 / min(frames, FAST_FRAMES)));
+	}
+	stats.y = sqrt(stats.y);
+	imageStore(output_light, pos, vec4(light, frames));
+	imageStore(output_guide, pos, vec4(min(-view_pos.z, MAX_HALF_FLOAT), inv_hit, 0.0, 0.0));
+	imageStore(output_stats, pos, vec4(min(stats, vec3(MAX_HALF_FLOAT)), 0.0));
+#endif
+
+#ifdef MODE_BLUR
+	vec4 center = texelFetch(source_light, pos, 0);
+	float pixel_size = pixel_size_at(view_pos) * 2.0;
+
+	// Light changes along a surface as fast as what it comes from is near. More frames need less blur.
+	float hit_distance = 1.0 / max(texelFetch(source_guide, pos, 0).y, 1e-3);
+	float frames_scale = 1.0 / (1.0 + push_constant.frames_falloff * (center.a - 1.0));
+	float radius = clamp(hit_distance * 0.35 * frames_scale, pixel_size * push_constant.min_radius, pixel_size * 24.0);
+
+	vec3 tangent = normalize(cross(abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), normal));
+	vec3 bitangent = cross(normal, tangent);
+
+	const int SAMPLES = 12;
+	const float GOLDEN_ANGLE = 2.39996323;
+	float rotation = (gradient_noise(vec2(pos)) + push_constant.rotation) * M_TAU;
+	vec3 sum = center.rgb;
+	float weight_sum = 1.0;
+	for (int i = 0; i < SAMPLES; i++) {
+		// A spiral over a disc lying on the surface, so the filter does not smear across depth at grazing angles.
+		float r = sqrt((float(i) + 0.5) / float(SAMPLES));
+		float angle = float(i) * GOLDEN_ANGLE + rotation;
+		vec4 clip = params.projection * vec4(view_pos + (tangent * cos(angle) + bitangent * sin(angle)) * r * radius, 1.0);
+		if (clip.w <= 0.0) {
+			continue;
+		}
+		// The nearest gather pixel; p stands for the center of pixel p * 2. An uneven rounding would make the history drift.
+		ivec2 tap = ivec2(round(((clip.xy / clip.w * 0.5 + 0.5) * vec2(params.size) - 0.5) * 0.5));
+		if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, params.gather_size))) {
+			continue;
+		}
+		vec4 value = texelFetch(source_light, tap, 0);
+		if (value.a <= 0.0) {
+			continue;
+		}
+		ivec2 tap_pixel = gather_to_pixel(tap);
+		float weight = surface_weight(view_pos, normal, fetch_view_pos(tap_pixel), pixel_size);
+		weight *= normal_weight(shading_normal, fetch_normal(tap_pixel));
+		weight *= exp(-r * r);
+		sum += value.rgb * weight;
+		weight_sum += weight;
+	}
+	imageStore(output_light, pos, vec4(sum / weight_sum, center.a));
+#endif
+
+#ifdef MODE_RESOLVE
+	float pixel_size = pixel_size_at(view_pos) * 2.0;
+	ivec2 base = pixel >> 1;
+	vec2 f = vec2(pixel & 1) * 0.5;
+	vec3 sum = vec3(0.0);
+	float weight_sum = 0.0;
+	// The nearest four first; the ring around them if none is on this surface.
+	for (int ring = 0; ring < 2 && weight_sum < 0.01; ring++) {
+		for (int y = -ring; y <= 1 + ring; y++) {
+			for (int x = -ring; x <= 1 + ring; x++) {
+				ivec2 tap = base + ivec2(x, y);
+				if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, params.gather_size))) {
+					continue;
+				}
+				vec4 value = texelFetch(source_light, tap, 0);
+				if (value.a <= 0.0) {
+					continue;
+				}
+				vec2 w = ring == 0 ? 1.0 - abs(vec2(x, y) - f) : vec2(1.0);
+				ivec2 tap_pixel = gather_to_pixel(tap);
+				float weight = w.x * w.y * surface_weight(view_pos, normal, fetch_view_pos(tap_pixel), pixel_size) * normal_weight(shading_normal, fetch_normal(tap_pixel));
+				sum += value.rgb * weight;
+				weight_sum += weight;
+			}
+		}
+	}
+	// Something thinner than the gather's pixels keeps the light of the probes.
+	if (weight_sum >= 0.01) {
+		imageStore(ambient_buffer, pos, vec4(sum / weight_sum, 1.0));
+	}
+#endif
+}
