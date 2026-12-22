@@ -592,9 +592,35 @@ static func _plant_meshes(scene_path: String) -> Dictionary:
 	var out := {}
 	var scene: Node = (load(scene_path) as PackedScene).instantiate()
 	for node: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
-		out[String(node.name)] = node.mesh
+		out[String(node.name)] = _without_white(node.mesh)
 	scene.free()
 	return out
+
+
+## The mesh without vertex colours when they are all white, which is what a shader reads when there are none: one plant
+## exported with them would have every pipeline of the plant shader compiled again for its vertex format.
+static func _without_white(mesh: ArrayMesh) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	var found := false
+	for i in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(i)
+		var colours: Variant = arrays[Mesh.ARRAY_COLOR]
+		if colours != null and (colours as PackedColorArray).count(Color.WHITE) == (colours as PackedColorArray).size():
+			arrays[Mesh.ARRAY_COLOR] = null
+			found = true
+		var lods := {}
+		var data := RenderingServer.mesh_get_surface(mesh.get_rid(), i)
+		var wide := mesh.surface_get_array_len(i) > 65536
+		for lod: Dictionary in data.get("lods", []):
+			var bytes: PackedByteArray = lod["index_data"]
+			var index := bytes.to_int32_array() if wide else PackedInt32Array()
+			for k in 0 if wide else bytes.size() / 2:
+				index.append(bytes.decode_u16(k * 2))
+			lods[lod["edge_length"]] = index
+		out.add_surface_from_arrays(mesh.surface_get_primitive_type(i), arrays, [], lods,
+				mesh.surface_get_format(i) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+		out.surface_set_material(i, mesh.surface_get_material(i))
+	return out if found else mesh
 
 
 ## A fallen leaf 1 m long, lying on y = 0 about its middle, tip toward -Z: 0 flat, 1 cupped, 2 rolled in from the

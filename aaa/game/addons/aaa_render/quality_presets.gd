@@ -48,6 +48,14 @@ static func names() -> PackedStringArray:
 	return PackedStringArray(PRESETS.keys())
 
 
+## Godot compiles every surface's pipelines ahead of time for the project setting's MSAA, not for the viewport's. When
+## the two differ, all of those are waste (memory and load time) and each surface compiles again, at the right count, in
+## the frame that first draws it. Nothing but new viewports' defaults reads the setting after start.
+static func _prepare_pipelines_for(msaa: Viewport.MSAA) -> void:
+	if not Engine.is_editor_hint():  # there it would be saved into project.godot
+		ProjectSettings.set_setting("rendering/anti_aliasing/quality/msaa_3d", msaa)
+
+
 ## Applies `preset` to `viewport` and `environment` (which may be null). Returns false for an unknown name.
 static func apply(preset: String, viewport: Viewport, environment: Environment) -> bool:
 	if not PRESETS.has(preset):
@@ -55,6 +63,7 @@ static func apply(preset: String, viewport: Viewport, environment: Environment) 
 	var p: Dictionary = PRESETS[preset]
 	viewport.scaling_3d_scale = p["scale"]
 	viewport.msaa_3d = p["msaa"]
+	_prepare_pipelines_for(p["msaa"])
 	AaaMotionBlur.sample_limit = p["motion_blur_samples"]
 	RenderingServer.directional_shadow_atlas_set_size(p["shadow_size"], true)
 	if environment != null:

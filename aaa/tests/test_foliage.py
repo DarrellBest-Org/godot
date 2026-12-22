@@ -156,6 +156,9 @@ def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Sett
     leafy = sum(1 for *_at, model in stats["a"]["trees"] if model == 0)
     assert stats["a"]["leafy"] == leafy > 0, "only the leaf material gets the leaf shader"
     assert stats["a"]["shadows"] == 0
+    # An impostor is built only where some camera position is past the swap distance, whatever preset is applied.
+    assert stats["impostors"] == {"anywhere": 1, "near": 0, "across": 1, "near_low": 1, "near_high_again": 0}
+    assert stats["white"] == [True, False], "all-white vertex colours are dropped, others kept"
 
 
 def test_the_pool_trees_stand_outside_the_hall_and_cast_no_shadow() -> None:
