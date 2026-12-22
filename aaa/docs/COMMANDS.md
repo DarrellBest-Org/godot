@@ -623,9 +623,14 @@ The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, tee
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
 that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
 Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
-tongue; no wrinkles appear beyond what the shapes move; the closed lids show the scan's crease stretched.
+tongue.
 
-Exports must include `*.hair`, `*.rig` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with
+Wrinkles come with the expression: `face_folds.png` holds every fold fully formed (forehead, frown, nose, crow's feet,
+under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
+them (`folds.py`). `fold_strength` on `skin.gdshader` scales them: about 0.4 for a young face, 0 for none.
+
+Exports must include `*.hair`, `*.rig` and `*.json` ("Filters to export non-resource files"; `aaa export` without a
+preset of your own does). Import `head.glb` with
 light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
 and mesh compression off (it rounds the triangle numbers in UV2).
 
@@ -654,7 +659,7 @@ Lighting a person: a spot's shadow edge is much sharper than its `light_size` sh
 path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
 the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
 to sky light (0.45 gives 0.2). Pictures: `docs/images/portrait-vs-cycles.jpg`,
-`docs/images/portrait-expressions.jpg`.
+`docs/images/portrait-expressions.jpg`, `docs/images/portrait-wrinkles.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 
