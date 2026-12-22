@@ -609,7 +609,7 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     steel = state["metal_debris"]
     assert set(steel) == {name.replace("Wreck", "Steel") for name in wrecks}
     assert all(metal["bars"] > 0 for metal in steel.values())
-    litter_names = {"LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
+    litter_names = {f"{kind}{floor}" for kind in ("Litter", "Scatter") for floor in ("Basin", "DeckSouth", "DeckNorth")}
     assert set(rubble) == {"RubbleDeck", "RubbleBasin"} | banks | litter_names
     piles = {name: rubble[name] for name in {"RubbleDeck", "RubbleBasin"} | banks}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
