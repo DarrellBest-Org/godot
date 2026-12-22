@@ -107,7 +107,7 @@ const COVER: Array[Vector2] = [
 @export_range(1.0, 100000.0, 1.0, "exp") var night_brightness := 30000.0
 ## How far the eye makes up for a night with less light than the full moon gives: 0 not at all, so a moonless night is
 ## nearly black, 0.5 half of the missing stops, 1 all of them.
-@export_range(0.0, 1.0, 0.01) var dark_adaptation := 0.5
+@export_range(0.0, 1.0, 0.01) var dark_adaptation := 0.7
 @export var moon_from := MoonFrom.CLOCK
 @export_range(-90.0, 90.0, 0.01) var moon_elevation := 45.0
 @export_range(0.0, 360.0, 0.01) var moon_bearing := 140.0
@@ -430,7 +430,7 @@ func _find_moon() -> void:
 		var most := log(night_brightness * pow(maxf(full / left, 1.0), dark_adaptation)) / log(10.0)
 		# The way there: always a little slower than the light falls, so dusk never gets brighter again.
 		var gain := (TWILIGHT[0] - lux) * 0.93
-		_adapted = pow(10.0, gain / pow(1.0 + pow(gain / most, 8.0), 0.125))
+		_adapted = pow(10.0, gain / pow(1.0 + pow(gain / most, 16.0), 0.0625))
 	moon_lit = 0.5 + 0.5 * cos(phase)
 	var light := FULL_MOON * pow(AaaNightClock.MOON_MEAN_KM / moon.distance_km, 2.0) * moon_strength * _adapted
 	_moon_solar = AaaSkyAir.SOLAR * MOON_TINT * light * AaaNightClock.phase_light(phase) if night else Vector4.ZERO

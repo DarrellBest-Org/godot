@@ -552,7 +552,7 @@ moon's (give `moon_light` a light of its own to keep them apart; with `sun_from 
 | Want | Use |
 |---|---|
 | A darker or brighter night | `night_brightness`: how many times brighter than real a night is drawn. 30000 puts the full moon 4 stops below the sun, 1 leaves everything to the game's own exposure |
-| Darker or brighter without a moon | `dark_adaptation`: 0 nearly black, 0.5 (default) half of the missing stops made up, 1 as bright as under the full moon |
+| Darker or brighter without a moon | `dark_adaptation`: 0 nearly black, 0.7 (default) most of the missing stops made up, 1 as bright as under the full moon |
 | Lamps that keep their place beside the moon | multiply their real strength by `brighter()` |
 | How much light pollution | `light_pollution`, Bortle's scale: 1 wilderness, 4 open country, 6 a suburb, 9 the middle of Los Angeles; `city_light` is its colour. It lights air and clouds from below and drowns the stars |
 | A moon for the story | `moon_from = ANGLES`, `moon_elevation`, `moon_bearing`; `moon_strength`, `moon_size`. Its phase still follows from where the sun is, so set the date for a full one |
