@@ -29,7 +29,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
-| G1 | LOD gate: `aaa lod-gate` runs lod-pop over every LOD model under folders, fails over 0.02; the pool's 62 pass | Claude (walkingcorpses) | in review (draft) | `claude/lod-gate` | #64 | 2026-12-21 23:45 | |
+| G1 | LOD gate: `aaa lod-gate` runs lod-pop over every LOD model under folders, fails over 0.02; the pool's 62 pass | Claude (walkingcorpses) | in review | `claude/lod-gate` | #64 | 2026-12-21 23:45 | |
 | G18 | Camera paths: `playtest --camera-path` plays a fly-through (constant speed, eased ends, no frame inside a wall); the pool's flythrough | Claude (walkingcorpses) | in review | `claude/camera-path` | #63 | 2026-12-21 23:10 | |
 | R5 | Soft stained-glass light: the projected patch gets a penumbra that grows with distance from the window, a broad scattered skylight halo and a coloured bounce (game-agnostic `AaaStainedGlass` addon); fixes owner's "too sharp on the ground" | Claude (Angel's thread) | claimed | `claude/soft-stained-glass` | | 2026-12-21 23:40 | |
 
