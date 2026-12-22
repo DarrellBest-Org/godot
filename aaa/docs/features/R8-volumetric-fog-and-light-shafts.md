@@ -2,7 +2,7 @@
 
 **Rating: 58 / 100.** Goal: 100. Light visible in the air: shafts, haze, halos around lamps.
 
-**Rating basis:** Stock froxel fog plus our screen-space sun shafts (merged). Shafts step at low froxel resolution. Multiple scattering approximation built in the fork engine (`Environment.volumetric_fog_multiple_scattering`, 3 octaves; shadowed fog in the test scene 0.0 to 39.8 of 255 at strength 1, llvmpipe); not yet compared to a Cycles volume, no GPU cost numbers.
+**Rating basis:** Stock froxel fog plus our screen-space sun shafts (merged). Shafts step at low froxel resolution. Multiple scattering approximation built in the fork engine (`Environment.volumetric_fog_multiple_scattering`, the single scattering term plus two octaves; strength 0 bit identical to stock 4.7.2; at strength 1 the shadowed fog in the test scene keeps 59 % of its open-air brightness, llvmpipe); not yet compared to a Cycles volume, no GPU cost numbers.
 
 ## What 100 looks like
 

@@ -395,12 +395,16 @@ the mean absolute error inside the mirror against the layer method is 38.76 of 2
 applied to the rasterised projection, so a mirror camera should keep SSAO, SSR and depth fog off (the node does).
 
 Volumetric fog multiple scattering (fork engine): `Environment.volumetric_fog_multiple_scattering` (0 to 1, default 0 =
-the stock single scattering result). The froxel light loop sums three octaves per light: weight (0.5 s)^n, phase
-eccentricity g * 0.5^n, shadow strength 0.5^n (a cheap stand-in for light that bounced inside the fog reaching shadowed
-fog). `fog_scatter_check.gd` (tests/test_fog_scatter.py): a wall shades half the view of a lamp in fog; the shadowed
-half is 0.0 / 21.9 / 39.8 of 255 at strength 0 / 0.5 / 1, the lit side 5.0 / 22.9 / 36.9 (llvmpipe, 640x360;
-`docs/images/fog-multiple-scattering.jpg`, brightened x3 for display). Not compared to a Cycles volume yet; cost on a
-real GPU is owed.
+the stock single scattering result, bit identical to stock Godot 4.7.2 in the test scene: 0 of 230,400 pixels differ on
+the same llvmpipe, for the wall frame and the open frame, and the phase function is evaluated once per light as in stock).
+The froxel light loop sums the single scattering term plus two extra octaves per light: weight (0.5 s)^n, phase
+eccentricity g * 0.5^n, and 0.5^n of the shadow applies to octave n. It is not energy normalised: it adds up to
+1 + 0.5 s + 0.25 s^2 times the light and fills hard shadows. `fog_scatter_check.gd` (tests/test_fog_scatter.py): a wall
+shades half the view of a lamp in fog. Shadowed half, of 255: 0.0 / 21.3 / 38.8 at strength 0 / 0.5 / 1, which is
+0 / 41 / 59 % of what the same region shows with the wall hidden (65.9 at strength 1 in the open), so shadows are
+filled, not erased. (The lit strip at the left edge reads 4.8 / 22.3 / 36.1; it is a different place from the shadowed
+half, so compare each region with its own open frame, not with each other.) Picture: `docs/images/fog-multiple-scattering.jpg`
+(brightened x3 for display, as labelled). llvmpipe, 640x360. Not compared to a Cycles volume; cost on a real GPU is owed.
 
 ## Decals
 

@@ -7,10 +7,13 @@ extends SceneTree
 ## (Needs a renderer and the fork's engine; prints "BUILD FOGMS {json}" with engine_has_ms false on stock Godot.)
 ## The scene: a shadow-casting omni lamp at (-3, 1.5, -2) and a dark wall at x = -1.5 that puts all the fog to its
 ## right in the lamp's shadow, fog density 0.05, anisotropy 0.6, nothing else lighting it. Frames: ms0 (single scattering, the stock
-## look), ms50 and ms100.
+## look), ms50 and ms100, then the same three with the wall hidden (open_ms0, ...). On an engine without the property only
+## ms0 and open_ms0 are rendered, which is how the strength 0 result is compared with stock Godot.
 
 const SIZE := Vector2i(640, 360)
 const STRENGTHS := {"ms0": 0.0, "ms50": 0.5, "ms100": 1.0}
+## The same three with the wall hidden: the lamp lights the whole view, the reference for how much shadow survives.
+const OPEN_PREFIX := "open_"
 
 
 func _initialize() -> void:
@@ -72,17 +75,20 @@ func _run() -> void:
 	camera.current = true
 
 	var files := []
-	for key: String in STRENGTHS:
-		if has_ms:
-			environment.set(&"volumetric_fog_multiple_scattering", STRENGTHS[key])
-		elif key != "ms0":
-			continue
-		for i in 6:
-			await RenderingServer.frame_post_draw
-		var image := viewport.get_texture().get_image()
-		image.convert(Image.FORMAT_RGB8)
-		image.save_png(args[0].path_join(key + ".png"))
-		files.append(key + ".png")
+	for wall_visible: bool in [true, false]:
+		box.visible = wall_visible
+		for key: String in STRENGTHS:
+			if has_ms:
+				environment.set(&"volumetric_fog_multiple_scattering", STRENGTHS[key])
+			elif key != "ms0":
+				continue
+			for i in 6:
+				await RenderingServer.frame_post_draw
+			var image := viewport.get_texture().get_image()
+			image.convert(Image.FORMAT_RGB8)
+			var file := ("" if wall_visible else OPEN_PREFIX) + key + ".png"
+			image.save_png(args[0].path_join(file))
+			files.append(file)
 	stats["files"] = files
 	print("BUILD FOGMS " + JSON.stringify(stats))
 	quit(0)
