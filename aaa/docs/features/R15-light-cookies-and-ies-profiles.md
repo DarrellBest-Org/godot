@@ -1,6 +1,6 @@
 # R15 Light cookies and IES profiles (added 2026-12-21)
 
-**Rating: 45 / 100.** Goal: 100. Light patterns: a flashlight's rings, a street lamp's real distribution.
+**Rating: 40 / 100.** Goal: 100. Light patterns: a flashlight's rings, a street lamp's real distribution.
 
 **Rating basis:** IES files (LM-63, Type C, every header year and symmetry) become projector images for spot and omni lights, and the lit floor matches the candela values within 10% at 9 points for both light types, on software Vulkan. No area lights, no fixture library, no profiles in the bake, no GPU cost measured.
 
