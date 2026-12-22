@@ -291,7 +291,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 51 | Add-on |
 | G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 56 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
-| G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 58 | Engine C++ |
+| G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 62 | Engine C++ |
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 66 | Add-on |

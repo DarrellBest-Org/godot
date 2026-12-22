@@ -1,6 +1,6 @@
 # G5 Texture streaming
 
-**Rating: 58 / 100.** Goal: 100. Loading only the mip levels the camera needs.
+**Rating: 62 / 100.** Goal: 100. Loading only the mip levels the camera needs.
 
 **Rating basis:** Steps 1, 2 and 3a (PRs #83, #93 and #115, merged into `aaa/4.7`): mip streaming within a fixed budget,
 background loads, budget reporting and GPU feedback work and are tested. Shaders report the detail they really sample, so
@@ -23,6 +23,13 @@ differs from full resolution by 1.9 of 255 on average, whole mips by 7.7. 32 kin
 (67 of 67 checks). The picture is final about 20 frames after a camera jump, counted by the author on a software renderer.
 Held at 58: decals are not virtual, tiled 4K walls gain only 2 to 4 times, no GPU timings, slanted surfaces with anisotropic
 filtering not checked on a GPU, D3D12 and Metal never run, CONA not measured.
+
+58 to 62 (2026-12-22, engine PR 196 on `aaa/4.7`; proposed by the author, for the reviewer to confirm): textures embedded in
+imported models stream too (`PortableCompressedTexture2D`, `gltf/embedded_image_handling=2`), with no new import. Those are 2.0 of
+the 2.7 GB of image textures on a CONA street. CONA at LOW with the detail a 1440p screen needs: a furnished shop holds 1,915
+instead of 3,604 MB of textures, a street 1,950 instead of 3,845, all video memory about 3.5 GB. One frozen frame, streamed and
+at full size, differs by 2 of 255 at most. Pictures taken right after 4 m and 12 m jumps match the settled ones. Held at 62: LOW
+at a low resolution says little about 4 GB at 1440p HIGH, no GPU timings, no virtual decals, D3D12 and Metal never run.
 
 ## What 100 looks like
 
@@ -53,12 +60,12 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None; every texture fully resident.
-- **Ours:** Imported 2D textures and texture arrays stream (Forward+ and Mobile, off by default). Settings are under
+- **Ours:** Imported 2D textures, texture arrays and textures embedded in imported models stream (Forward+ and Mobile, off by default). Settings are under
   `rendering/textures/streaming/`. Forward+ measures what it needs on the GPU and fades mips; Mobile, XR and reflection probes estimate it.
   In Forward+, textures from `virtual_texture_size` pixels up load pages instead of whole mips (0, the default, turns that off).
-- **Not streamed:** textures embedded in imported models as Basis Universal, cubemaps, 3D textures, lightmaps. Texture arrays,
+- **Not streamed:** textures embedded in text scenes, images imported without mipmaps, cubemaps, 3D textures, lightmaps. Texture arrays,
   decals and UI are never virtual.
-- **Gap to 100:** Virtual decals, model textures embedded as Basis Universal, and proof on a real GPU
+- **Gap to 100:** Virtual decals, and proof on a real GPU
   (settle time, frame cost, CONA's 4 GB target).
 
 **Testing with virtual textures on:** `virtual.sh` is the check for them. The older mip checks (`checks.sh`) read which mips are
@@ -72,6 +79,6 @@ below the size of the test yard's 4K textures. Run them with it at 0 or 8192, wh
 
 Next steps, in order:
 
-1. Stream the textures embedded in models: 2.0 of the 2.7 GB of textures on a CONA street (in progress)
-2. GPU timings on Thor
+1. GPU timings on Thor, and CONA at 1440p HIGH
+2. Virtual decals
 3. Lightmaps: measured and put off. The pool's whole lightmap is 4.25 MiB. Worth it once a scene has 4096 atlases (64 MiB each)
