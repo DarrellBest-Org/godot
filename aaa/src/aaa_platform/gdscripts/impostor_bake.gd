@@ -133,7 +133,7 @@ func _run() -> void:
 		var box := instance.global_transform * instance.get_aabb()
 		bounds = box if i == 0 else bounds.merge(box)
 	var center := bounds.get_center()
-	var radius := maxf(_reach(meshes, center, bounds.size.length() / 2.0), 1e-3)
+	var radius := maxf(bounds.size.length() / 2.0, 1e-3)
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = radius * 2.0
@@ -210,20 +210,6 @@ func _run() -> void:
 	viewport.queue_free()
 	await process_frame
 	quit(0)
-
-
-## The farthest any vertex is from `center`: a tree's own sphere is well inside its box's, so its frames are sharper.
-## `box_reach` (the box's) when a mesh gives no vertices.
-func _reach(meshes: Array[Node], center: Vector3, box_reach: float) -> float:
-	var reach := 0.0
-	for instance: MeshInstance3D in meshes:
-		for surface in instance.mesh.get_surface_count():
-			var points: Variant = instance.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
-			if not points is PackedVector3Array:
-				return box_reach
-			for point: Vector3 in points:
-				reach = maxf(reach, (instance.global_transform * point).distance_to(center))
-	return minf(reach * 1.01, box_reach) if reach > 0.0 else box_reach
 
 
 func _instance(resource: Resource) -> Node3D:
