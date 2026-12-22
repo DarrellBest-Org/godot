@@ -29,8 +29,9 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
-| G18 | Camera paths: `playtest --camera-path` plays a fly-through (constant speed, eased ends, no frame inside a wall); the pool's flythrough | Claude (walkingcorpses) | in review (draft) | `claude/camera-path` | #63 | 2026-12-21 23:10 | |
-| R8 | Multiple scattering approximation for volumetric fog (engine C++ on aaa/4.7): octave sum in the froxel shader, `Environment.volumetric_fog_multiple_scattering`; halo test scene | Claude (Angel's thread) | claimed | `claude/fog-multiple-scattering` | | 2026-12-21 23:30 | engine PR targets `aaa/4.7`; companion master PR carries the test, evidence and scores |
+| G1 | LOD gate: `aaa lod-gate` runs lod-pop over every LOD model under folders, fails over 0.02; the pool's 62 pass | Claude (walkingcorpses) | in review | `claude/lod-gate` | #64 | 2026-12-21 23:45 | |
+| G18 | Camera paths: `playtest --camera-path` plays a fly-through (constant speed, eased ends, no frame inside a wall); the pool's flythrough | Claude (walkingcorpses) | in review | `claude/camera-path` | #63 | 2026-12-21 23:10 | |
+| P3, P4, R8 | Contrast pass vs the Afterlight article: haze, shadow depth and exposure (ours mean luma 0.36-0.39 vs article 0.30-0.31) | Claude (Angel's thread) | claimed | `claude/contrast-pass` | | 2026-12-22 01:00 | wet floors (#69) merged; stained glass is another row |
 
 
 ## Free to claim (highest impact first)

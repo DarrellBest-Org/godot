@@ -394,6 +394,31 @@ the mean absolute error inside the mirror against the layer method is 38.76 of 2
 (llvmpipe; `docs/images/oblique-mirror.jpg`). Limits: perspective cameras, Forward+ and Mobile only; the clip is
 applied to the rasterised projection, so a mirror camera should keep SSAO, SSR and depth fog off (the node does).
 
+Volumetric fog multiple scattering (fork engine): `Environment.volumetric_fog_multiple_scattering` (0 to 1, default 0 =
+the stock single scattering result, bit identical to stock Godot 4.7.2 in the test scene: 0 of 230,400 pixels differ on
+the same llvmpipe, for the wall frame and the open frame, and the phase function is evaluated once per light as in stock).
+The froxel light loop sums the single scattering term plus two extra octaves per light: weight (0.5 s)^n, phase
+eccentricity g * 0.5^n, and 0.5^n of the shadow applies to octave n. It is not energy normalised: it adds up to
+1 + 0.5 s + 0.25 s^2 times the light and fills hard shadows. `fog_scatter_check.gd` (tests/test_fog_scatter.py): a wall
+shades half the view of a lamp in fog. Shadowed half, of 255: 0.0 / 21.3 / 38.8 at strength 0 / 0.5 / 1, which is
+0 / 41 / 59 % of what the same region shows with the wall hidden (65.9 at strength 1 in the open), so shadows are
+filled, not erased. (The lit strip at the left edge reads 4.8 / 22.3 / 36.1; it is a different place from the shadowed
+half, so compare each region with its own open frame, not with each other.) Picture: `docs/images/fog-multiple-scattering.jpg`
+(brightened x3 for display, as labelled). llvmpipe, 640x360. Not compared to a Cycles volume; cost on a real GPU is owed.
+
+The pool has two puddle mirrors: the basin floor (`PuddleMirror`) and the deck (`DeckMirror`, receiving `tile_floor`,
+whose puddles were already there but reflected only the sky probe). The deck mirror's camera sits below the deck, so it
+needs the oblique near plane to see past the deck slabs and basin walls; on a stock Godot it would have to put the deck
+on the mirror layer. Evidence `docs/images/wet-deck-before-after.jpg` (llvmpipe LOW, 1280x720, fork engine): view_2 and
+view_4 change (mean abs diff 4.51 and 4.68 of 255, mean luma 91.3 to 91.1 and 88.7 to 88.2: darker where wet and
+mirrored), views 5 and 7 and the entrance are unchanged. Cost on a real GPU is owed: it is a second extra scene render
+each frame while the deck is on screen (half resolution).
+`needs_oblique = true` on a mirror makes it stay off, with a warning, on a stock Godot that lacks the oblique near plane,
+instead of drawing a wrong mirror (`tests/test_pool_mirrors.py` checks the pool has both mirrors, each on its own material).
+The deck tile is wetter and glossier (`tile_floor` wetness 0.62 to 0.8, glaze roughness 0.22 to 0.14): view_4 changes by
+a mean abs diff of 3.76 of 255 and view_2 by 1.53, mean luma unchanged (92.7 vs 92.8). Evidence
+`docs/images/wet-puddle-coverage.jpg`.
+
 ## Decals
 
 `aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's

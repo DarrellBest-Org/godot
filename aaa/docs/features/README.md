@@ -127,9 +127,9 @@ is part of the first feature that needs it.
 | R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 30 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 40 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](R5-shadows.md) | 46 | Engine C++ |
-| R6 | [Reflections](R6-reflections.md) | 51 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
+| R6 | [Reflections](R6-reflections.md) | 54 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 3 | Engine C++ |
-| R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 55 | Engine C++ for froxel changes; add-on for the screen-space path |
+| R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
@@ -209,7 +209,7 @@ is part of the first feature that needs it.
 | T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 50 | Tools |
 | T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 62 | Tools |
 | T7 | [Engine builds and releases](T7-engine-builds-and-releases.md) | 25 | Tools |
-| T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 20 | Engine C++ |
+| T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 25 | Engine C++ |
 | T9 | [Platforms](T9-platforms.md) | 55 | Tools |
 | T10 | [Asset pipeline and interchange](T10-asset-pipeline-and-interchange.md) (new) | 50 | GDExtension |
 | T11 | [Crash reporting and telemetry](T11-crash-reporting-and-telemetry.md) (new) | 10 | Add-on |
