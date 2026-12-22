@@ -290,7 +290,21 @@ which ships with the platform rather than the game, so it runs on any project. E
 `rubble_field.gd` on a Node3D makes a heap from `fragment_count` fragments (up to millions) when the scene
 loads: the elliptical pile (`footprint`, `peak_height`) is filled as a volume, every fragment buried deeper
 than its own size is dropped, and the rest is drawn with MultiMesh per `cell_size` cell and size class.
-Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Large pieces (`large_size` and up) cast
+Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Each piece is one of four kinds, mixed by
+`kind_shares` (concrete, plaster, tile, brick): a fragment kit of convex pieces cut from a box by planes (three shapes a
+kind; plaster and tile are flat with cuts spread round them, bricks keep their size and lose an end, concrete is a
+lump). Pieces lie at rest on their broad side, turned at random and tilted with the heap's slope. `rubble_kit.gdshader`
+shades each face by what it was (paint over plaster, glaze over biscuit, brick skin over clay, concrete paste), with
+dust on up faces and buried pieces darker; colours are `paint_colors`, `glaze_colors`, `brick_color`, `concrete_color`.
+The concrete lumps come from photogrammetry scans when `scan_scenes` names some (one model each, simplified to
+`scan_triangles` at load, recoloured from `concrete_color` by `rubble_scan.gdshader`). `lumpiness` makes the heap an
+irregular slump instead of a dome. Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
+`soil_color`, `soiling`, `dust`, `grime`), and pieces on the floor get a soft dark contact blot (`contact_min_size`).
+Thin litter: `rectangular` spreads it into the corners, and `soil` (a node with `cover_at`/`height_at`, such as
+`addons/aaa_drift`) makes it lie in the banked soil at walls and corners, all but `open_share` of it.
+`dust_bed` adds a decal of settled dust (`dust_color`, optional `dust_normal`/`dust_orm`) round the heap. The state
+adds `kinds` (drawn per kind); `rubble_check.gd` also checks the kit (`kit_worst_closure`, `kit_unbroken`,
+`kit_flat_min_aspect`) and litter on a soil bank (`litter_*`). Large pieces (`large_size` and up) cast
 shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
 `seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
@@ -301,6 +315,24 @@ Fragments take light from the bake's probes, not the lightmap. Collision: a pile
 height, plus a convex hull (the fragment's own mesh) per large fragment lying loose outside it. Medium and small
 pieces have none; thin litter stays walk-through. The body's footstep surface is `surface` (default `rubble`), and it
 is left out of the Blender reference export. The state adds `collision_triangles` and `collision_hulls`.
+
+## Soil drifts (`addons/aaa_drift`)
+
+`drift_bank.gd` on a Node3D banks soil, silt and dust up over a rectangle of floor (`size`, centred on the node) when the
+scene loads: highest along the `walls` (pairs of X, Z points; `wall_weights` for curbs) and more in corners
+(`corner_boost`), round heaps (`mounds`: X, Z, radius, height), skipping `holes`. `reach_min` to `reach_max`, `gaps`,
+`patches` and `raggedness` shape the outline; `peak_height` is the soil's height at a wall (noise and corners take it up
+to about 1.8 times that). The mesh is drawn twice: solid soil (`drift_soil.gdshader`) cut into grit at the rim, and a
+see-through silt film past it (`drift_film.gdshader`). Clods and chips lie half sunk in it (`clods_per_m2`, `chips_per_m2`,
+`chip_colors`), drawn up to `debris_range`. `material` is a ShaderMaterial of `drift_soil.gdshader` with two scans
+(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings. The pool uses Poly Haven `brown_mud_rocks_01` and
+`brown_mud_dry`.
+
+Visual only: no collision and no shadow casting; light comes from the bake's probes. Same `seed`, same soil. To lay debris
+on it: `height_at(x, z)` and `cover_at(x, z)` in the node's space (cover: 0 at the rim, 1 deep in the bank, below 0
+outside), `height_at_global(position)` in the world. They work before the node is ready. State: `drift.<node name>`
+(triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
+`godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
 ## Wear volumes
 
@@ -319,7 +351,7 @@ are dropped because they face no open air), then writes four fields as RGBA8:
 | B | rust run-off | metal surface nearby, carried straight down (also through air, so it drips onto floors), 1/e after 1.6 m |
 | A | sky exposure | share of 17 upward rays (vertical, rings at 35 and 60 degrees) that leave the box without crossing a solid; see-through and thin metal (frames, mullions) do not block |
 
-Output: `<prefix>.png` (Y slices stacked; rows Z, columns X), `<prefix>.png.import` (Godot's 3D texture importer,
+Output: `<prefix>.png` (Y slices in a grid, no side over 4096 px; in a slice rows are Z, columns X), `<prefix>.png.import` (Godot's 3D texture importer,
 lossless; an existing one keeps its uid) and `<prefix>.json` (box, voxel, triangle counts, means). The bake is
 deterministic. The pool's (29 x 12.6 x 12.8 m at 0.1 m, 4.7 M voxels, 545 k triangles) takes about 15 s.
 
@@ -340,29 +372,46 @@ octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' met
 normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
 bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
 `<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
-and `addons/aaa_render/shaders/impostor.gdshader`, the model's bounds as its cull box. Default prefix
+and `addons/aaa_render/shaders/impostor_lit.gdshader`, the model's bounds as its cull box and its mean roughness. Default prefix
 `res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
 
 The shader blends the four frames around the view direction. It reads each frame where that frame's view ray
 meets the stored depth, in three steps, so parallax between frames lines up. It scales alpha with the mip level
 (`mip_coverage`) so thin parts keep their coverage far off. It lights with the baked normals, and casts and
-receives shadows (in the shadow pass the light is the camera). An orthographic camera, such as a directional
+receives shadows (in the shadow pass the light is the camera).
+`impostor_lit.gdshader` has its own light. A far pixel averages leaves that face different ways, so it lights the
+spread of their normals (the averaged normal's length), not one face along the mean (`normal_spread`, 0 to turn off).
+It also finds the model's shade on itself from the stored depth, for directional lights, past the light's shadow
+distance too (`self_shadow`, 0 to turn off; `self_shadow_bias` in radii). Within the shadow distance the darker of
+that and the shadow map counts. Impostors baked before 2026-12-22 use `impostor.gdshader` and look as they did; the atlases are the same, so
+point the material at `impostor_lit.gdshader` to change one over (and set `roughness`). An orthographic camera, such as a directional
 light's shadow cascade, is followed along its axis, not toward its position. Swap a model for it beyond a distance with
-`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: no self-shadowing inside
-the model; the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
+`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: the baker reads the
+model's textures with their mipmaps, so a leaf texture on a black background bakes dark (the jacaranda's committed
+atlas predates its mipmapped imports; a rebake today comes out about 2.3 stops darker); glints of leaves with the sun behind them are too dim (below); the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
 MeshInstance3D parts only (no MultiMesh, no skinning). It reads the alpha cut-out of standard materials: a
-A ShaderMaterial (wind foliage) is read through its shader parameters, by their usual names (albedo: `albedo_texture`, `texture_albedo`, `albedo_tex`, `albedo`, `base_color_texture`, `main_texture`; normal: `normal_texture`, `texture_normal`, `normal_tex`, `normal_map`, `normalmap`; colour: `albedo_color`, `albedo`, `base_color`, `color`, `tint`; cut-off: `alpha_scissor_threshold`, `alpha_scissor`, `alpha_cutoff`, `cutoff`, `alpha_threshold`, else 0.5 when there is an albedo texture); a parameter that is not there is skipped, and a shader with no albedo texture bakes as one colour (the bake warns, and `shader_surfaces` in its report counts them). Non-uniform scale on a copy bends
+A ShaderMaterial (wind foliage) is read through its shader parameters, by their usual names (albedo: `albedo_texture`, `texture_albedo`, `albedo_tex`, `albedo`, `base_color_texture`, `main_texture`; normal: `normal_texture`, `texture_normal`, `normal_tex`, `normal_map`, `normalmap`; colour: `albedo_color`, `albedo`, `base_color`, `color`, `tint`; cut-off: `alpha_scissor_threshold`, `alpha_scissor`, `alpha_cutoff`, `cutoff`, `alpha_threshold`, else 0.5 when there is an albedo texture); what the material sets wins, then the shader's own default. The cut-off only applies when the shader's code (its includes too) writes `ALPHA` or `ALPHA_SCISSOR_THRESHOLD` or discards: alpha in an opaque shader's texture is data. A parameter that is not there is skipped, and a shader with no albedo texture bakes as one colour (the bake warns, and `shader_surfaces` in its report counts them). Non-uniform scale on a copy bends
 its normals. Triplanar materials bake normals and depth from plain UVs (the baker warns). A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
 
 Check (`addons/aaa_render/impostor_check.gd`): `model` saves a test model, `compare` draws model and impostor
 from nine far views between frames (silhouette IoU and colour difference): one near the top (85 degrees) and two
-through an orthographic camera 20 radii off-centre. `bench` times a field of copies.
+through an orthographic camera 20 radii off-centre. `canopy` saves a leafy test tree; `light` compares mean luminance
+(stops) and contrast of model and impostor with the sun behind the camera, beside it, against it and high up, and
+the impostor with no shadow map against the shadowed model (past the shadow distance). `bench` times a field of copies.
 Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
 - Test model: IoU 0.95-0.98, colour 0.010-0.037. Without the depth step, IoU 0.87-0.97. With a frame upside
   down, IoU 0.39-0.50. The off-centre orthographic views scored 0.51-0.60 before the fix above, and 0.97 after.
 - Poly Haven shrub_04: IoU 0.72-0.80, against 0.40-0.62 without the depth step.
 - 400 shrubs with sun shadows at 1280x720: meshes 2.34 ms GPU and 12.5 M triangles, impostors 0.21 ms and 2,046
   triangles.
+
+Canopy light, measured on llvmpipe (2026-12-22, `light`, two views, stops against the shadowed mesh; picture
+`docs/images/impostor-canopy.jpg`), `impostor.gdshader` -> `impostor_lit.gdshader`:
+- Test canopy: shadow map on -0.53..+0.20 -> -0.33..-0.06; past the shadow distance -0.43..+0.95 -> -0.19..+0.15.
+- Jacaranda, sun not in front: shadow map on -0.68..+0.16 -> -0.64..-0.26; past it +0.03..+0.83 -> -0.34..-0.04.
+  Its atlas alone (ambient light only) is 0.16-0.26 darker than the mesh. Sun in front, where the mesh's leaves
+  glint: -2.6..-1.3 -> -1.5..-1.0.
+- The GPU cost of the light (four texture reads per directional light and pixel) is not measured.
 
 Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
 (through xvfb-run where `AAA_DISPLAY=xvfb`, hidden with `AAA_OFFSCREEN=1`).
@@ -510,10 +559,14 @@ projects the image along `sun` from the window onto what the light reaches (`pat
 reports `stained_glass.<node>.glass_surfaces`, `patch_position` and `patch_size`. Clay mode leaves it out. The
 pool's is `Lighting/StainedGlass` on the x = -3 south window (`game/textures/glass/pool_stained_glass.png`).
 
-`aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: a damp-darkened patch, nested
-tide lines (dark where the dissolved minerals were left at the drying edge, a pale salt bloom on their dry side),
-and runs below it; leak at the top, alpha zero at every border. `aaa crack --seed 2` (MCP `make_crack_texture`)
-draws a branching crack, dark core and paler chipped margin, any rotation. Both are byte-identical per seed; the
+`aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: broad tongues and thin runs
+from a source along the top, three to five drying cycles overlapping, each a warm-brown damp area with a dark tide
+line (sharp outside, soft inside) and a little salt here and there; `--streaks` sets how many runs; alpha zero at
+every border. Every colour but the salt is darker than a dark concrete wall, so a stain darkens that too. `aaa crack --seed 2` (MCP `make_crack_texture`)
+draws a branching crack, any rotation: a near-black gap that opens and pinches to a hairline, chipped spots with
+paler dust, and a soft band of dirt that keeps it readable in the mipmaps. Use both at `albedo_mix` 1 (the
+scatter's default). Transparent pixels carry the dirt's or damp's colour, because the decal atlas averages colour
+without alpha. Evidence: `docs/images/decals-stain-crack.jpg`. Both are byte-identical per seed; the
 pool's `game/decals/stain_1..4.png` are seeds 1-4 and `crack_1..3.png` seeds 1-3, at the default sizes.
 
 `AaaDecalScatter` (`addons/aaa_dressing/decal_scatter.gd`) places such decals: it reads the triangles of every
@@ -524,7 +577,20 @@ area with `scatter_seed`, `spacing` metres apart. A face partly outside the box 
 small box over a big floor still fills. Mirrored instances (negative scale) are handled. On walls `upright` keeps
 a texture's top up (a stain runs down). It warns when it places fewer than `count`. The decals are built at
 `_ready` and not saved with the scene, so the triangle scan runs on every load: point `target` at the group that
-holds the surfaces, not a whole level. `placements()` lists them. The pool's three scatters (10 stains, 12 wall
+holds the surfaces, not a whole level. `placements()` lists them.
+
+Following a player is cheap: each mesh's triangles are sorted once into a grid of small cells (cached for every
+scatter and instance that uses the mesh, dropped on `Mesh.changed`, at most `CACHE_TRIANGLES` = 1.5 million
+triangles, least recently used out first), and a re-scatter reads only the cells its box touches. Move the node,
+then call `rebuild()`. Several property changes in a frame scatter once, at the end of the frame or when
+`placements()` asks. `scan` tells what the last rebuild read, `AaaDecalScatter.clear_cache()` frees the grids.
+Placements for a seed are the same as a full walk of the triangles gives. On a hilly ground of 150,152 triangles
+with a 4 x 2 x 4 m box (CPU time in a 4-core cloud container, headless, not a game machine): first
+scatter 44-57 ms (37-53 ms before, without a cache), later ones 1.2-2.3 ms (38-49 ms before), six properties
+changed at once 1.3-1.9 ms (231-305 ms before); the mesh's grid takes 3.8 MB.
+Test: `test_the_scatter_finds_what_a_full_walk_finds_and_reads_only_what_is_near`.
+
+ The pool's three scatters (10 stains, 12 wall
 cracks, 10 floor cracks) are in `build_pool.gd`'s DECALS table; cost on an RTX 3080: about 50 ms load, no
 measurable frame time. Evidence:
 `docs/images/decal-scatter.jpg`. Test: `test_dressing_generators_are_seeded_and_stay_on_their_wall`.

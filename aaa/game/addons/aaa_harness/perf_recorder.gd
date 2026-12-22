@@ -4,6 +4,9 @@ extends RefCounted
 ## With Godot's timestamps on (the game started with --gpu-profile, as `--perf` runs are), also the GPU time of
 ## every render pass (PASS-MS), per viewport: "viewport 0/Render Opaque Pass" and so on.
 
+## A recording lasts at least this many frames, however slow: two or three are lost to the frames in flight.
+const MIN_FRAMES := 5
+
 var frame_ms: PackedFloat32Array = []
 var cpu_ms: PackedFloat32Array = []
 var gpu_ms: PackedFloat32Array = []
@@ -31,6 +34,17 @@ func start(viewport: Viewport) -> void:
 	read_ms.clear()
 	_timestamps_frame = -1
 	_last_usec = 0
+
+
+## Records for ``seconds`` of real time, and past that until MIN_FRAMES frames are in. Not a SceneTree timer: it
+## counts down by the frame's delta, so one frame longer than the window (the first after a load, or any on a
+## software renderer) ended the recording with nothing in it.
+func record(tree: SceneTree, viewport: Viewport, seconds: float) -> void:
+	start(viewport)
+	var until := Time.get_ticks_usec() + int(seconds * 1e6)
+	while Time.get_ticks_usec() < until or frame_ms.size() < MIN_FRAMES:
+		await tree.process_frame
+		sample()
 
 
 ## Call once per rendered frame.
