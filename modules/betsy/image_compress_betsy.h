@@ -31,8 +31,8 @@
 #pragma once
 
 #include "core/io/image.h"
-#include "core/object/worker_thread_pool.h"
-#include "core/templates/command_queue_mt.h"
+#include "core/os/semaphore.h"
+#include "core/os/thread.h"
 
 class RDShaderFile;
 class RenderingDevice;
@@ -93,12 +93,21 @@ void free_device();
 Error _betsy_compress_bptc(Image *r_img, Image::UsedChannels p_channels, Image::BPTCFormat p_bptc_format);
 Error _betsy_compress_s3tc(Image *r_img, Image::UsedChannels p_channels);
 
-class BetsyCompressor : public Object {
-	GDSOFTCLASS(BetsyCompressor, Object);
+// Compresses images on the GPU, on a thread of its own: a RenderingDevice belongs to one thread, and a thread of the
+// WorkerThreadPool could pick up another import that needs this compressor, and then wait for itself.
+// Callers must hold the module's lock, so there is one request at a time.
+class BetsyCompressor {
+	struct Request {
+		BetsyFormat format = BETSY_FORMAT_MAX;
+		Image *image = nullptr;
+		Error result = OK;
+	};
 
-	mutable CommandQueueMT command_queue;
+	Thread thread;
+	Semaphore request_posted;
+	Semaphore request_done;
+	Request request;
 	bool exit = false;
-	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 
 	struct BetsyShader {
 		RID compiled;
@@ -115,20 +124,16 @@ class BetsyCompressor : public Object {
 	RID dxt1_encoding_table_buffer;
 
 	void _init();
-	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
+	void _finish();
 	void _thread_loop();
-	void _thread_exit();
+	static void _thread_function(void *p_compressor);
 
 	Error _get_shader(BetsyFormat p_format, const String &p_version, BetsyShader &r_shader);
 	Error _compress(BetsyFormat p_format, Image *r_img);
 
 public:
-	void init();
-	void finish();
+	Error compress(BetsyFormat p_format, Image *r_img);
 
-	Error compress(BetsyFormat p_format, Image *r_img) {
-		Error err;
-		command_queue.push_and_ret(this, &BetsyCompressor::_compress, &err, p_format, r_img);
-		return err;
-	}
+	BetsyCompressor();
+	~BetsyCompressor();
 };
