@@ -27,8 +27,7 @@ const WEST := -90.0
 
 ## Pieces that take the light bake. Everything else is lit by the bake's probes: small or thin parts would spend
 ## lightmap texels without showing it.
-const BAKED: PackedStringArray = ["window", "clerestory", "blind", "doorway", "gable", "pier", "column", "gallery",
-	"roof", "vault"]
+const BAKED: PackedStringArray = ["window", "clerestory", "blind", "doorway", "gable", "gallery", "vault"]
 
 ## Fittings from the kit: [module, position, yaw, tilt degrees about X then Z (optional)].
 const FITTINGS := [

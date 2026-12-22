@@ -1,0 +1,661 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://kit/hall/hall_window_a.glb" id="1_3rhwl"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_clerestory_a.glb" id="2_tkp3s"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_window_b.glb" id="3_dd0ys"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_clerestory_b.glb" id="4_l6d0m"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_window_c.glb" id="5_7273c"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_blind_4_a.glb" id="6_mrlfn"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_blind_4_b.glb" id="7_5e826"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_doorway_4.glb" id="8_4cvdr"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_gable_a.glb" id="9_a00mh"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_gable_b.glb" id="10_n7jml"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_pier_a.glb" id="11_a7mbu"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_pier_b.glb" id="12_d3a0v"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_vault_4_a.glb" id="13_kxq83"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_vault_4_b.glb" id="14_2hfh1"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_roof_arch.glb" id="15_xcffk"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_gallery_4_a.glb" id="16_rs376"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_railing_4_a.glb" id="17_ps7mm"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_gallery_4_b.glb" id="18_i3gv7"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_railing_4_b.glb" id="19_lvx1f"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_column_a.glb" id="20_dx6g4"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_column_b.glb" id="21_fcee1"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_dive_tower.glb" id="22_hpjmw"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_springboard.glb" id="23_ttou8"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_guard_chair.glb" id="24_dxq4d"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_radiator.glb" id="25_eamtv"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_cubicle_row_3.glb" id="26_wrl2c"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_double_door.glb" id="27_rw5nq"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_wall_lamp.glb" id="28_eljck"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_letters.glb" id="29_pec58"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_clock.glb" id="30_7gmp7"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_sign_depth_deep.glb" id="31_mxq4g"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_sign_rules.glb" id="32_pakwk"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_sign_changing.glb" id="33_a2jy8"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_sign_first_aid.glb" id="34_s02sc"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_sign_depth_shallow.glb" id="35_ga7am"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_sign_no_running.glb" id="36_22khl"]
+[ext_resource type="PackedScene" path="res://kit/hall/hall_sign_hall.glb" id="37_6a4mw"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/metal_office_desk/metal_office_desk_1k.gltf" id="38_t15ky"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/worn_metal_rack/worn_metal_rack_1k.gltf" id="39_68fgh"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/wheelchair_01/wheelchair_01_1k.gltf" id="40_sf6c3"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/korean_fire_extinguisher_01/korean_fire_extinguisher_01_1k.gltf" id="41_3fa7i"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/life_jacket/life_jacket_1k.gltf" id="42_isyj3"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/Megaphone_01/Megaphone_01_1k.gltf" id="43_mgrkc"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/vintage_suitcase/vintage_suitcase_1k.gltf" id="44_4lyns"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/wooden_bucket_01/wooden_bucket_01_1k.gltf" id="45_yscuc"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/folding_wooden_stool/folding_wooden_stool_1k.gltf" id="46_vkkti"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/garden_hose_wall_mounted_01/garden_hose_wall_mounted_01_1k.gltf" id="47_hvaqh"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/wooden_broom/wooden_broom_1k.gltf" id="48_w85s7"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/fire_alarm/fire_alarm_1k.gltf" id="49_cg6gb"]
+
+[node name="Hall" type="Node3D" unique_id=736235955]
+
+[node name="Walls" type="Node3D" parent="." unique_id=16271914]
+
+[node name="window_a_01" parent="Walls" unique_id=1029850855 instance=ExtResource("1_3rhwl")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 0, 6)
+
+[node name="clerestory_a_02" parent="Walls" unique_id=705308215 instance=ExtResource("2_tkp3s")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -10, 0, -6)
+
+[node name="window_b_03" parent="Walls" unique_id=662431537 instance=ExtResource("3_dd0ys")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, 6)
+
+[node name="clerestory_b_04" parent="Walls" unique_id=1983165481 instance=ExtResource("4_l6d0m")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -6, 0, -6)
+
+[node name="window_c_05" parent="Walls" unique_id=997742167 instance=ExtResource("5_7273c")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, 6)
+
+[node name="clerestory_a_06" parent="Walls" unique_id=657880163 instance=ExtResource("2_tkp3s")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -2, 0, -6)
+
+[node name="window_a_07" parent="Walls" unique_id=2134388484 instance=ExtResource("1_3rhwl")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 6)
+
+[node name="clerestory_b_08" parent="Walls" unique_id=1485095319 instance=ExtResource("4_l6d0m")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 2, 0, -6)
+
+[node name="window_c_09" parent="Walls" unique_id=2143345399 instance=ExtResource("5_7273c")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, 6)
+
+[node name="clerestory_b_10" parent="Walls" unique_id=246682248 instance=ExtResource("4_l6d0m")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 6, 0, -6)
+
+[node name="window_b_11" parent="Walls" unique_id=1455300355 instance=ExtResource("3_dd0ys")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, 6)
+
+[node name="clerestory_a_12" parent="Walls" unique_id=1997627732 instance=ExtResource("2_tkp3s")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 10, 0, -6)
+
+[node name="blind_4_a_13" parent="Walls" unique_id=2003675205 instance=ExtResource("6_mrlfn")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 0, -4)
+
+[node name="blind_4_b_14" parent="Walls" unique_id=90411525 instance=ExtResource("7_5e826")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 0, 0)
+
+[node name="blind_4_a_15" parent="Walls" unique_id=674220991 instance=ExtResource("6_mrlfn")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 0, 4)
+
+[node name="blind_4_b_16" parent="Walls" unique_id=2022302361 instance=ExtResource("7_5e826")]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12, 0, -4)
+
+[node name="doorway_4_17" parent="Walls" unique_id=70659049 instance=ExtResource("8_4cvdr")]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12, 0, 0)
+
+[node name="blind_4_a_18" parent="Walls" unique_id=812246087 instance=ExtResource("6_mrlfn")]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12, 0, 4)
+
+[node name="gable_a_19" parent="Walls" unique_id=1952841487 instance=ExtResource("9_a00mh")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 7, 0)
+
+[node name="gable_b_20" parent="Walls" unique_id=1379052354 instance=ExtResource("10_n7jml")]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12, 7, 0)
+
+[node name="pier_a_21" parent="Walls" unique_id=852460348 instance=ExtResource("11_a7mbu")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0, 6)
+
+[node name="hall_pier_a" parent="Walls/pier_a_21" index="0" unique_id=280496853]
+gi_mode = 2
+
+[node name="pier_a_22" parent="Walls" unique_id=559716988 instance=ExtResource("11_a7mbu")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -8, 0, -6)
+
+[node name="hall_pier_a" parent="Walls/pier_a_22" index="0" unique_id=280496853]
+gi_mode = 2
+
+[node name="pier_b_23" parent="Walls" unique_id=80419839 instance=ExtResource("12_d3a0v")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 6)
+
+[node name="hall_pier_b" parent="Walls/pier_b_23" index="0" unique_id=1437042062]
+gi_mode = 2
+
+[node name="pier_b_24" parent="Walls" unique_id=475919705 instance=ExtResource("12_d3a0v")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -4, 0, -6)
+
+[node name="hall_pier_b" parent="Walls/pier_b_24" index="0" unique_id=1437042062]
+gi_mode = 2
+
+[node name="pier_a_25" parent="Walls" unique_id=27031048 instance=ExtResource("11_a7mbu")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 6)
+
+[node name="hall_pier_a" parent="Walls/pier_a_25" index="0" unique_id=280496853]
+gi_mode = 2
+
+[node name="pier_a_26" parent="Walls" unique_id=1134716166 instance=ExtResource("11_a7mbu")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0, -6)
+
+[node name="hall_pier_a" parent="Walls/pier_a_26" index="0" unique_id=280496853]
+gi_mode = 2
+
+[node name="pier_b_27" parent="Walls" unique_id=1062226372 instance=ExtResource("12_d3a0v")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 6)
+
+[node name="hall_pier_b" parent="Walls/pier_b_27" index="0" unique_id=1437042062]
+gi_mode = 2
+
+[node name="pier_b_28" parent="Walls" unique_id=533591029 instance=ExtResource("12_d3a0v")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 4, 0, -6)
+
+[node name="hall_pier_b" parent="Walls/pier_b_28" index="0" unique_id=1437042062]
+gi_mode = 2
+
+[node name="pier_a_29" parent="Walls" unique_id=1542158451 instance=ExtResource("11_a7mbu")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 6)
+
+[node name="hall_pier_a" parent="Walls/pier_a_29" index="0" unique_id=280496853]
+gi_mode = 2
+
+[node name="pier_a_30" parent="Walls" unique_id=1410900883 instance=ExtResource("11_a7mbu")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 8, 0, -6)
+
+[node name="hall_pier_a" parent="Walls/pier_a_30" index="0" unique_id=280496853]
+gi_mode = 2
+
+[node name="pier_b_31" parent="Walls" unique_id=65052889 instance=ExtResource("12_d3a0v")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 0, -2)
+
+[node name="hall_pier_b" parent="Walls/pier_b_31" index="0" unique_id=1437042062]
+gi_mode = 2
+
+[node name="pier_b_32" parent="Walls" unique_id=1346134658 instance=ExtResource("12_d3a0v")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 0, 2)
+
+[node name="hall_pier_b" parent="Walls/pier_b_32" index="0" unique_id=1437042062]
+gi_mode = 2
+
+[node name="pier_a_33" parent="Walls" unique_id=990852566 instance=ExtResource("11_a7mbu")]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12, 0, 2)
+
+[node name="hall_pier_a" parent="Walls/pier_a_33" index="0" unique_id=280496853]
+gi_mode = 2
+
+[node name="Roof" type="Node3D" parent="." unique_id=1646127020]
+
+[node name="vault_4_a_01" parent="Roof" unique_id=1448971097 instance=ExtResource("13_kxq83")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 7, 0)
+
+[node name="vault_4_b_02" parent="Roof" unique_id=1889208420 instance=ExtResource("14_2hfh1")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -6, 7, 0)
+
+[node name="vault_4_a_03" parent="Roof" unique_id=1913581845 instance=ExtResource("13_kxq83")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 7, 0)
+
+[node name="vault_4_a_04" parent="Roof" unique_id=470252656 instance=ExtResource("13_kxq83")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 2, 7, 0)
+
+[node name="vault_4_a_05" parent="Roof" unique_id=803435878 instance=ExtResource("13_kxq83")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 7, 0)
+
+[node name="vault_4_a_06" parent="Roof" unique_id=902738798 instance=ExtResource("13_kxq83")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 10, 7, 0)
+
+[node name="roof_arch_07" parent="Roof" unique_id=613887080 instance=ExtResource("15_xcffk")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 7, 0)
+
+[node name="hall_roof_arch" parent="Roof/roof_arch_07" index="0" unique_id=1933716263]
+gi_mode = 2
+
+[node name="roof_arch_08" parent="Roof" unique_id=634884208 instance=ExtResource("15_xcffk")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 7, 0)
+
+[node name="hall_roof_arch" parent="Roof/roof_arch_08" index="0" unique_id=1933716263]
+gi_mode = 2
+
+[node name="roof_arch_09" parent="Roof" unique_id=1802475221 instance=ExtResource("15_xcffk")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7, 0)
+
+[node name="hall_roof_arch" parent="Roof/roof_arch_09" index="0" unique_id=1933716263]
+gi_mode = 2
+
+[node name="roof_arch_10" parent="Roof" unique_id=1349736305 instance=ExtResource("15_xcffk")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 7, 0)
+
+[node name="hall_roof_arch" parent="Roof/roof_arch_10" index="0" unique_id=1933716263]
+gi_mode = 2
+
+[node name="roof_arch_11" parent="Roof" unique_id=378821426 instance=ExtResource("15_xcffk")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 7, 0)
+
+[node name="hall_roof_arch" parent="Roof/roof_arch_11" index="0" unique_id=1933716263]
+gi_mode = 2
+
+[node name="Gallery" type="Node3D" parent="." unique_id=1387827833]
+
+[node name="gallery_4_a_01" parent="Gallery" unique_id=887831324 instance=ExtResource("16_rs376")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -10, 0, -6)
+
+[node name="railing_4_a_02" parent="Gallery" unique_id=1933488050 instance=ExtResource("17_ps7mm")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -10, 3.85, -3.7)
+
+[node name="hall_railing_4_a" parent="Gallery/railing_4_a_02" index="0" unique_id=2027847038]
+gi_mode = 2
+
+[node name="gallery_4_b_03" parent="Gallery" unique_id=1906531252 instance=ExtResource("18_i3gv7")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -6, 0, -6)
+
+[node name="railing_4_a_04" parent="Gallery" unique_id=1343157431 instance=ExtResource("17_ps7mm")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -6, 3.85, -3.7)
+
+[node name="hall_railing_4_a" parent="Gallery/railing_4_a_04" index="0" unique_id=2027847038]
+gi_mode = 2
+
+[node name="gallery_4_a_05" parent="Gallery" unique_id=1188340033 instance=ExtResource("16_rs376")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -2, 0, -6)
+
+[node name="railing_4_a_06" parent="Gallery" unique_id=364128830 instance=ExtResource("17_ps7mm")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -2, 3.85, -3.7)
+
+[node name="hall_railing_4_a" parent="Gallery/railing_4_a_06" index="0" unique_id=2027847038]
+gi_mode = 2
+
+[node name="gallery_4_b_07" parent="Gallery" unique_id=365201395 instance=ExtResource("18_i3gv7")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 2, 0, -6)
+
+[node name="railing_4_b_08" parent="Gallery" unique_id=768416439 instance=ExtResource("19_lvx1f")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 2, 3.85, -3.7)
+
+[node name="hall_railing_4_b" parent="Gallery/railing_4_b_08" index="0" unique_id=1314944039]
+gi_mode = 2
+
+[node name="gallery_4_b_09" parent="Gallery" unique_id=1745463920 instance=ExtResource("18_i3gv7")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 6, 0, -6)
+
+[node name="railing_4_a_10" parent="Gallery" unique_id=200147736 instance=ExtResource("17_ps7mm")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 6, 3.85, -3.7)
+
+[node name="hall_railing_4_a" parent="Gallery/railing_4_a_10" index="0" unique_id=2027847038]
+gi_mode = 2
+
+[node name="gallery_4_a_11" parent="Gallery" unique_id=1041927418 instance=ExtResource("16_rs376")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 10, 0, -6)
+
+[node name="railing_4_a_12" parent="Gallery" unique_id=815642795 instance=ExtResource("17_ps7mm")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 10, 3.85, -3.7)
+
+[node name="hall_railing_4_a" parent="Gallery/railing_4_a_12" index="0" unique_id=2027847038]
+gi_mode = 2
+
+[node name="column_a_13" parent="Gallery" unique_id=1021158927 instance=ExtResource("20_dx6g4")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0, -3.75)
+
+[node name="hall_column_a" parent="Gallery/column_a_13" index="0" unique_id=918120573]
+gi_mode = 2
+
+[node name="column_b_14" parent="Gallery" unique_id=1705892068 instance=ExtResource("21_fcee1")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -4, 0, -3.75)
+
+[node name="hall_column_b" parent="Gallery/column_b_14" index="0" unique_id=1521302330]
+gi_mode = 2
+
+[node name="column_a_15" parent="Gallery" unique_id=1946962009 instance=ExtResource("20_dx6g4")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0, -3.75)
+
+[node name="hall_column_a" parent="Gallery/column_a_15" index="0" unique_id=918120573]
+gi_mode = 2
+
+[node name="column_a_16" parent="Gallery" unique_id=862064844 instance=ExtResource("20_dx6g4")]
+transform = Transform3D(1.1924881e-08, 0, -1, 0, 1, 0, 1, 0, 1.1924881e-08, 4, 0, -3.75)
+
+[node name="hall_column_a" parent="Gallery/column_a_16" index="0" unique_id=918120573]
+gi_mode = 2
+
+[node name="column_b_17" parent="Gallery" unique_id=246603020 instance=ExtResource("21_fcee1")]
+transform = Transform3D(1, 0, 1.7484555e-07, 0, 1, 0, -1.7484555e-07, 0, 1, 8, 0, -3.75)
+
+[node name="hall_column_b" parent="Gallery/column_b_17" index="0" unique_id=1521302330]
+gi_mode = 2
+
+[node name="column_a_18" parent="Gallery" unique_id=1775122158 instance=ExtResource("20_dx6g4")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11.95, 0, -3.75)
+
+[node name="hall_column_a" parent="Gallery/column_a_18" index="0" unique_id=918120573]
+gi_mode = 2
+
+[node name="column_a_19" parent="Gallery" unique_id=933834771 instance=ExtResource("20_dx6g4")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11.95, 0, -3.75)
+
+[node name="hall_column_a" parent="Gallery/column_a_19" index="0" unique_id=918120573]
+gi_mode = 2
+
+[node name="Fittings" type="Node3D" parent="." unique_id=1410536184]
+
+[node name="dive_tower_01" parent="Fittings" unique_id=874368345 instance=ExtResource("22_hpjmw")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 8.78, 0, 0)
+
+[node name="hall_dive_tower" parent="Fittings/dive_tower_01" index="0" unique_id=1072585513]
+gi_mode = 2
+
+[node name="springboard_02" parent="Fittings" unique_id=984328771 instance=ExtResource("23_ttou8")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 9.05, 0, 2.05)
+
+[node name="hall_springboard" parent="Fittings/springboard_02" index="0" unique_id=1136769567]
+gi_mode = 2
+
+[node name="guard_chair_03" parent="Fittings" unique_id=1453091376 instance=ExtResource("24_dxq4d")]
+transform = Transform3D(-0.9781476, 0, 0.20791161, 0, 1, 0, -0.20791161, 0, -0.9781476, 1.9, 0, 4.75)
+
+[node name="hall_guard_chair" parent="Fittings/guard_chair_03" index="0" unique_id=2695500]
+gi_mode = 2
+
+[node name="radiator_04" parent="Fittings" unique_id=1018799578 instance=ExtResource("25_eamtv")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 0, 5.82)
+
+[node name="hall_radiator" parent="Fittings/radiator_04" index="0" unique_id=71048501]
+gi_mode = 2
+
+[node name="radiator_05" parent="Fittings" unique_id=966667277 instance=ExtResource("25_eamtv")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, 5.82)
+
+[node name="hall_radiator" parent="Fittings/radiator_05" index="0" unique_id=71048501]
+gi_mode = 2
+
+[node name="radiator_06" parent="Fittings" unique_id=84258763 instance=ExtResource("25_eamtv")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 2, 0, 5.82)
+
+[node name="hall_radiator" parent="Fittings/radiator_06" index="0" unique_id=71048501]
+gi_mode = 2
+
+[node name="radiator_07" parent="Fittings" unique_id=2077473727 instance=ExtResource("25_eamtv")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, 5.82)
+
+[node name="hall_radiator" parent="Fittings/radiator_07" index="0" unique_id=71048501]
+gi_mode = 2
+
+[node name="cubicle_row_3_08" parent="Fittings" unique_id=885205401 instance=ExtResource("26_wrl2c")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -6, 0, -5.46)
+
+[node name="hall_cubicle_row_3" parent="Fittings/cubicle_row_3_08" index="0" unique_id=1017684531]
+gi_mode = 2
+
+[node name="double_door_09" parent="Fittings" unique_id=2124816436 instance=ExtResource("27_rw5nq")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 2, 0, -6)
+
+[node name="hall_double_door" parent="Fittings/double_door_09" index="0" unique_id=2032715564]
+gi_mode = 2
+
+[node name="wall_lamp_10" parent="Fittings" unique_id=1774866079 instance=ExtResource("28_eljck")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -2, 2.55, -6)
+
+[node name="hall_wall_lamp" parent="Fittings/wall_lamp_10" index="0" unique_id=1466051611]
+gi_mode = 2
+
+[node name="wall_lamp_11" parent="Fittings" unique_id=1230455786 instance=ExtResource("28_eljck")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 6, 2.55, -6)
+
+[node name="hall_wall_lamp" parent="Fittings/wall_lamp_11" index="0" unique_id=1466051611]
+gi_mode = 2
+
+[node name="letters_12" parent="Fittings" unique_id=676601759 instance=ExtResource("29_pec58")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 7.45, 0)
+
+[node name="hall_letters" parent="Fittings/letters_12" index="0" unique_id=172601787]
+gi_mode = 2
+
+[node name="clock_13" parent="Fittings" unique_id=111711731 instance=ExtResource("30_7gmp7")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 8.95, 0)
+
+[node name="hall_clock" parent="Fittings/clock_13" index="0" unique_id=2032385399]
+gi_mode = 2
+
+[node name="sign_depth_deep_14" parent="Fittings" unique_id=2041425133 instance=ExtResource("31_mxq4g")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12, 1.72, -2.6)
+
+[node name="hall_sign_depth_deep" parent="Fittings/sign_depth_deep_14" index="0" unique_id=740266602]
+gi_mode = 2
+
+[node name="sign_rules_15" parent="Fittings" unique_id=351781558 instance=ExtResource("32_pakwk")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -3.75, 1.65, -6)
+
+[node name="hall_sign_rules" parent="Fittings/sign_rules_15" index="0" unique_id=138018499]
+gi_mode = 2
+
+[node name="sign_changing_16" parent="Fittings" unique_id=1825865560 instance=ExtResource("33_a2jy8")]
+transform = Transform3D(-0.99939084, -0.034899496, -8.742278e-08, -0.034899496, 0.99939084, 0, 8.736952e-08, 3.0510108e-09, -1, 0.25, 2.32, -6)
+
+[node name="hall_sign_changing" parent="Fittings/sign_changing_16" index="0" unique_id=1672380956]
+gi_mode = 2
+
+[node name="sign_first_aid_17" parent="Fittings" unique_id=1542109461 instance=ExtResource("34_s02sc")]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 4.4, 1.72, -6)
+
+[node name="hall_sign_first_aid" parent="Fittings/sign_first_aid_17" index="0" unique_id=528743390]
+gi_mode = 2
+
+[node name="sign_depth_shallow_18" parent="Fittings" unique_id=1867846633 instance=ExtResource("35_ga7am")]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12, 1.72, 1.35)
+
+[node name="hall_sign_depth_shallow" parent="Fittings/sign_depth_shallow_18" index="0" unique_id=185926472]
+gi_mode = 2
+
+[node name="sign_no_running_19" parent="Fittings" unique_id=1991713731 instance=ExtResource("36_22khl")]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12, 1.72, -2.1)
+
+[node name="hall_sign_no_running" parent="Fittings/sign_no_running_19" index="0" unique_id=523024781]
+gi_mode = 2
+
+[node name="sign_hall_20" parent="Fittings" unique_id=473660327 instance=ExtResource("37_6a4mw")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.34, 2.72, -1)
+
+[node name="hall_sign_hall" parent="Fittings/sign_hall_20" index="0" unique_id=1125069242]
+gi_mode = 2
+
+[node name="Furniture" type="Node3D" parent="." unique_id=666449363]
+
+[node name="metal_office_desk_01" parent="Furniture" unique_id=1300243018 instance=ExtResource("38_t15ky")]
+transform = Transform3D(-0.99939084, 0, 0.03489945, 0, 1, 0, -0.03489945, 0, -0.99939084, -9.7, 0, -5.45)
+
+[node name="metal_office_desk_drawer_06" parent="Furniture/metal_office_desk_01" index="0" unique_id=1225353956]
+gi_mode = 2
+
+[node name="metal_office_desk_tray_01" parent="Furniture/metal_office_desk_01" index="1" unique_id=2099037215]
+gi_mode = 2
+
+[node name="metal_office_desk" parent="Furniture/metal_office_desk_01" index="2" unique_id=1215949662]
+gi_mode = 2
+
+[node name="metal_office_desk_drawer_04" parent="Furniture/metal_office_desk_01" index="3" unique_id=257096720]
+gi_mode = 2
+
+[node name="metal_office_desk_drawer_03" parent="Furniture/metal_office_desk_01" index="4" unique_id=191435515]
+gi_mode = 2
+
+[node name="metal_office_desk_drawer_05" parent="Furniture/metal_office_desk_01" index="5" unique_id=216447181]
+gi_mode = 2
+
+[node name="metal_office_desk_drawer_02" parent="Furniture/metal_office_desk_01" index="6" unique_id=1134591026]
+gi_mode = 2
+
+[node name="metal_office_desk_drawer_01" parent="Furniture/metal_office_desk_01" index="7" unique_id=323751963]
+gi_mode = 2
+
+[node name="metal_office_desk_tray_02" parent="Furniture/metal_office_desk_01" index="8" unique_id=564105668]
+gi_mode = 2
+
+[node name="worn_metal_rack_02" parent="Furniture" unique_id=1611642888 instance=ExtResource("39_68fgh")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.1, 0, -5.64)
+
+[node name="worn_metal_rack" parent="Furniture/worn_metal_rack_02" index="0" unique_id=1841133937]
+gi_mode = 2
+
+[node name="wheelchair_01_03" parent="Furniture" unique_id=273155114 instance=ExtResource("40_sf6c3")]
+transform = Transform3D(-0.9063078, 0, -0.42261827, 0, 1, 0, 0.42261827, 0, -0.9063078, -8, 0, 4.7)
+
+[node name="wheelchair_01" parent="Furniture/wheelchair_01_03" index="0" unique_id=691617581]
+gi_mode = 2
+
+[node name="korean_fire_extinguisher_01_04" parent="Furniture" unique_id=1531294213 instance=ExtResource("41_3fa7i")]
+transform = Transform3D(0.9396926, 0, 0.34202012, 0, 1, 0, -0.34202012, 0, 0.9396926, 4.45, 0, -5.72)
+
+[node name="korean_fire_extinguisher_01" parent="Furniture/korean_fire_extinguisher_01_04" index="0" unique_id=1224849744]
+gi_mode = 2
+
+[node name="life_jacket_05" parent="Furniture" unique_id=737230592 instance=ExtResource("42_isyj3")]
+transform = Transform3D(0.34202015, -0.9396926, -4.1075268e-08, 0, -4.371139e-08, 1, -0.9396926, -0.34202015, -1.4950176e-08, -5.2, 0.1, 4.4)
+
+[node name="life_jacket" parent="Furniture/life_jacket_05" index="0" unique_id=1443068697]
+gi_mode = 2
+
+[node name="Megaphone_01_06" parent="Furniture" unique_id=1668115850 instance=ExtResource("43_mgrkc")]
+transform = Transform3D(-0.64278764, 0, 0.76604444, 0, 1, 0, -0.76604444, 0, -0.64278764, -9.45, 0.9, -5.4)
+
+[node name="Megaphone_01" parent="Furniture/Megaphone_01_06" index="0" unique_id=916609680]
+gi_mode = 2
+
+[node name="vintage_suitcase_07" parent="Furniture" unique_id=156743869 instance=ExtResource("44_4lyns")]
+transform = Transform3D(0.34202015, 0, 0.9396926, 0, 1, 0, -0.9396926, 0, 0.34202015, -10.9, 0, 2.6)
+
+[node name="vintage_suitcase_01_bottom" parent="Furniture/vintage_suitcase_07" index="0" unique_id=2061582949]
+gi_mode = 2
+
+[node name="vintage_suitcase_01_clasp" parent="Furniture/vintage_suitcase_07" index="1" unique_id=1180178221]
+gi_mode = 2
+
+[node name="vintage_suitcase_01_handle" parent="Furniture/vintage_suitcase_07" index="2" unique_id=958142532]
+gi_mode = 2
+
+[node name="vintage_suitcase_01_top" parent="Furniture/vintage_suitcase_07" index="3" unique_id=1077304499]
+gi_mode = 2
+
+[node name="vintage_suitcase_02_bottom" parent="Furniture/vintage_suitcase_07" index="4" unique_id=747316137]
+gi_mode = 2
+
+[node name="vintage_suitcase_02_clasp" parent="Furniture/vintage_suitcase_07" index="5" unique_id=528254107]
+gi_mode = 2
+
+[node name="vintage_suitcase_02_handle" parent="Furniture/vintage_suitcase_07" index="6" unique_id=1547295273]
+gi_mode = 2
+
+[node name="vintage_suitcase_02_top" parent="Furniture/vintage_suitcase_07" index="7" unique_id=292630047]
+gi_mode = 2
+
+[node name="wooden_bucket_01_08" parent="Furniture" unique_id=881287288 instance=ExtResource("45_yscuc")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.6, 0, 4.5)
+
+[node name="wooden_bucket_01" parent="Furniture/wooden_bucket_01_08" index="0" unique_id=1261795624]
+gi_mode = 2
+
+[node name="wooden_bucket_01_handle" parent="Furniture/wooden_bucket_01_08" index="1" unique_id=1446102980]
+gi_mode = 2
+
+[node name="folding_wooden_stool_09" parent="Furniture" unique_id=703608015 instance=ExtResource("46_vkkti")]
+transform = Transform3D(0.8660254, 0, 0.5, 0, 1, 0, -0.5, 0, 0.8660254, -1, 0, 5.2)
+
+[node name="folding_wooden_stool" parent="Furniture/folding_wooden_stool_09" index="0" unique_id=193786428]
+gi_mode = 2
+
+[node name="garden_hose_wall_mounted_01_10" parent="Furniture" unique_id=892681756 instance=ExtResource("47_hvaqh")]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12, 1.25, 3.4)
+
+[node name="garden_hose_wall_bracket" parent="Furniture/garden_hose_wall_mounted_01_10" index="0" unique_id=1471089581]
+gi_mode = 2
+
+[node name="garden_hose" parent="Furniture/garden_hose_wall_mounted_01_10" index="1" unique_id=262843488]
+gi_mode = 2
+
+[node name="wooden_broom_11" parent="Furniture" unique_id=651175511 instance=ExtResource("48_w85s7")]
+transform = Transform3D(0.9781476, -0.03252456, 0.20535196, 0, 0.98768836, 0.15643448, -0.2079117, -0.15301602, 0.96610504, 5.1, 0.13, -5.62)
+
+[node name="wooden_broom_bristles" parent="Furniture/wooden_broom_11" index="0" unique_id=1032937051]
+gi_mode = 2
+
+[node name="wooden_broom_handle" parent="Furniture/wooden_broom_11" index="1" unique_id=245927887]
+gi_mode = 2
+
+[node name="wooden_broom" parent="Furniture/wooden_broom_11" index="2" unique_id=611921476]
+gi_mode = 2
+
+[node name="fire_alarm_12" parent="Furniture" unique_id=971336605 instance=ExtResource("49_cg6gb")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.62, 1.6, -5.99)
+
+[node name="fire_alarm" parent="Furniture/fire_alarm_12" index="0" unique_id=440089056]
+gi_mode = 2
+
+[node name="fire_alarm_lever" parent="Furniture/fire_alarm_12" index="1" unique_id=150156909]
+gi_mode = 2
+
+[editable path="Walls/pier_a_21"]
+[editable path="Walls/pier_a_22"]
+[editable path="Walls/pier_b_23"]
+[editable path="Walls/pier_b_24"]
+[editable path="Walls/pier_a_25"]
+[editable path="Walls/pier_a_26"]
+[editable path="Walls/pier_b_27"]
+[editable path="Walls/pier_b_28"]
+[editable path="Walls/pier_a_29"]
+[editable path="Walls/pier_a_30"]
+[editable path="Walls/pier_b_31"]
+[editable path="Walls/pier_b_32"]
+[editable path="Walls/pier_a_33"]
+[editable path="Roof/roof_arch_07"]
+[editable path="Roof/roof_arch_08"]
+[editable path="Roof/roof_arch_09"]
+[editable path="Roof/roof_arch_10"]
+[editable path="Roof/roof_arch_11"]
+[editable path="Gallery/railing_4_a_02"]
+[editable path="Gallery/railing_4_a_04"]
+[editable path="Gallery/railing_4_a_06"]
+[editable path="Gallery/railing_4_b_08"]
+[editable path="Gallery/railing_4_a_10"]
+[editable path="Gallery/railing_4_a_12"]
+[editable path="Gallery/column_a_13"]
+[editable path="Gallery/column_b_14"]
+[editable path="Gallery/column_a_15"]
+[editable path="Gallery/column_a_16"]
+[editable path="Gallery/column_b_17"]
+[editable path="Gallery/column_a_18"]
+[editable path="Gallery/column_a_19"]
+[editable path="Fittings/dive_tower_01"]
+[editable path="Fittings/springboard_02"]
+[editable path="Fittings/guard_chair_03"]
+[editable path="Fittings/radiator_04"]
+[editable path="Fittings/radiator_05"]
+[editable path="Fittings/radiator_06"]
+[editable path="Fittings/radiator_07"]
+[editable path="Fittings/cubicle_row_3_08"]
+[editable path="Fittings/double_door_09"]
+[editable path="Fittings/wall_lamp_10"]
+[editable path="Fittings/wall_lamp_11"]
+[editable path="Fittings/letters_12"]
+[editable path="Fittings/clock_13"]
+[editable path="Fittings/sign_depth_deep_14"]
+[editable path="Fittings/sign_rules_15"]
+[editable path="Fittings/sign_changing_16"]
+[editable path="Fittings/sign_first_aid_17"]
+[editable path="Fittings/sign_depth_shallow_18"]
+[editable path="Fittings/sign_no_running_19"]
+[editable path="Fittings/sign_hall_20"]
+[editable path="Furniture/metal_office_desk_01"]
+[editable path="Furniture/worn_metal_rack_02"]
+[editable path="Furniture/wheelchair_01_03"]
+[editable path="Furniture/korean_fire_extinguisher_01_04"]
+[editable path="Furniture/life_jacket_05"]
+[editable path="Furniture/Megaphone_01_06"]
+[editable path="Furniture/vintage_suitcase_07"]
+[editable path="Furniture/wooden_bucket_01_08"]
+[editable path="Furniture/folding_wooden_stool_09"]
+[editable path="Furniture/garden_hose_wall_mounted_01_10"]
+[editable path="Furniture/wooden_broom_11"]
+[editable path="Furniture/fire_alarm_12"]

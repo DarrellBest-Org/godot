@@ -311,7 +311,7 @@ def test_a_live_set_loads_a_resource_instead_of_clearing_it(settings: Settings) 
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True)["run_id"]
     try:
-        node = "Roof/gable_012/pool_gable"
+        node = "Corridor/wall_solid_2x4_009/pool_wall_solid_2x4"
         platform.runs.request(
             run_id,
             {"op": "set", "node": node, "property": "material_override", "value": "res://materials/concrete.tres"},
