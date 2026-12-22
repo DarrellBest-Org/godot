@@ -245,8 +245,8 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 30 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 40 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 46 | Engine C++ |
-| R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 54 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
-| R7 | [Hardware ray tracing](aaa/docs/features/R7-hardware-ray-tracing.md) | 12 | Engine C++ |
+| R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
+| R7 | [Hardware ray tracing](aaa/docs/features/R7-hardware-ray-tracing.md) | 20 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](aaa/docs/features/R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](aaa/docs/features/R9-sky-atmosphere-and-clouds.md) | 52 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](aaa/docs/features/R10-materials-and-shaders.md) | 55 | Add-on first; engine C++ only for new shading models |

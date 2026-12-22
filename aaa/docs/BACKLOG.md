@@ -240,10 +240,15 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 ## Owed or small, from the R7 step 1 review (PR 76)
 
 - Owed on Thor: GPU timings of the BLAS builds, TLAS build and debug pass (PASS-MS); a card without ray query support must start with RT enabled and print the "no ray query support" notice.
-- `tlas_build` skips the hit-SBT-range check whenever the device supports ray query; key it on the caller instead so ray tracing pipeline users keep validation.
 - Ray tracing heaps only grow; add shrink or compaction for levels that peaked high.
 - `mesh_create_arrays_from_surface_data` runs on the render thread for every surface added with RT on; time it for big streamed meshes.
 - Add a scene-level test (add/free 600 meshes: stats return to 0, heap capacity stable, no errors).
+
+## Owed or small, from the R7 step 2 review (PR 91)
+
+- Owed on Thor: GPU time and memory of the card captures and the reflection pass; whether the real driver prints `OpTypeRayQueryKHR is not supported yet.` at startup, as lavapipe does twice.
+- `aaa playtest` waits 240 s for `HARNESS READY`; with RT on the pool can miss that on a software renderer. Allow a longer first run.
+- With texture streaming on, check whether a card can keep a low mip of a texture that was not resident when it was captured.
 
 ## Owed or small, from the G5 reviews (PRs 83 and 93)
 
