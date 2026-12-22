@@ -543,6 +543,26 @@ add_child(sky)
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
 
+### Night
+
+Moon, stars, Milky Way and city light need nothing but the place and date: the moon stands where it does and is lit as it is that
+night, through the same air and clouds as the sun, and its light casts the clouds' shadows. While the sun is down `sun_light` is the
+moon's (give `moon_light` a light of its own to keep them apart; with `sun_from = LIGHT` it is needed).
+
+| Want | Use |
+|---|---|
+| A darker or brighter night | `night_brightness`: how many times brighter than real a night is drawn. 30000 puts the full moon 4 stops below the sun, 1 leaves everything to the game's own exposure |
+| Darker or brighter without a moon | `dark_adaptation`: 0 nearly black, 0.5 (default) half of the missing stops made up, 1 as bright as under the full moon |
+| Lamps that keep their place beside the moon | multiply their real strength by `brighter()` |
+| How much light pollution | `light_pollution`, Bortle's scale: 1 wilderness, 4 open country, 6 a suburb, 9 the middle of Los Angeles; `city_light` is its colour. It lights air and clouds from below and drowns the stars |
+| A moon for the story | `moon_from = ANGLES`, `moon_elevation`, `moon_bearing`; `moon_strength`, `moon_size`. Its phase still follows from where the sun is, so set the date for a full one |
+| Which lamp now lights the world | `lamp_direction()`; `moon`, `moon_lit`, `moon_colour`, `moon_energy` |
+| None of it | `night = false` |
+
+![Five real night photos and the same place, minute and view from AaaSky](images/sky-night-photos.jpg)
+
+![Sunset to night, the moon by phase, the Milky Way and a city's glow](images/sky-night.jpg)
+
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
 energy; through clear noon air about 0.8 is left. Sky, ambient light and haze follow from the same number, so do
 not add a flat ambient colour or Environment's own distance fog on top; set the picture's brightness with exposure.
@@ -564,6 +584,10 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | light model against 6 measured clear skies (Poly Haven HDRIs, sun at 1 to 50 degrees, 25 directions each) | 0.10 to 0.23 stops mean, each sky with its own exposure and haze |
 | rendered sky and sun against the light model | within 0.02 stops at 45 degrees of sun; at 6 degrees 0.04 in green and 0.12 in blue |
 | four wavelengths against 37 | 0.3 % rms |
+| moon against PyEphem, 300 places and dates from 1950 to 2080 | worst 0.04 degrees, 72 km, 0.9 % of its disc lit |
+| star map against the stars in four night photos (Poly Haven) | found in all four, 14 to 22 standard deviations above chance, 0 to 12 minutes from the camera's clock |
+| sky over a city against Bortle's scale, straight up, 30 km visibility | within 10 % at levels 3, 5, 7 and 9 (the test's limit) |
+| dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
 | `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
 | ground lit where `sun_share()` is above 0.9 and dark where it is below 0.1, seen from above under two suns | over 95 % of places (the test's limit; needs the fork's engine) |
 | brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
@@ -580,7 +604,7 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no moon or stars (`night_colour` is a floor); the camera must stay below the
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no planets, no lunar eclipses, stars do not twinkle, and city light comes evenly from all round, not from a skyline; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
 

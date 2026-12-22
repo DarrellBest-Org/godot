@@ -276,6 +276,8 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Surfaces seen in ray traced reflections, baked light and ProbeGI get the sun without the picture, so no cloud shadows.
 - Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
   TAA and FSR2; a run on the Mobile renderer.
+- Owed on Thor: moonlight casting the clouds' shadows on the fork's engine (it uses the sun's path; only looked at on stock Godot).
+- Night: the five bright planets, twinkling, lunar eclipses, a skyline's glow on one side of the sky.
 - `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
   passed since. Cause unknown.
 
