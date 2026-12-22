@@ -43,17 +43,19 @@
 
 static const char *OPTION_ENABLED = "meshes/virtual_geometry";
 static const char *OPTION_MIN_TRIANGLES = "meshes/virtual_geometry_min_triangles";
+static const char *OPTION_PRESERVE_AREA = "meshes/virtual_geometry_preserve_area";
 
 void VirtualGeometryImportPlugin::get_import_options(const String &p_path, List<ResourceImporter::ImportOption> *r_options) {
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, OPTION_ENABLED, PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), false));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, OPTION_MIN_TRIANGLES, PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 10000));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, OPTION_PRESERVE_AREA), false));
 }
 
 Variant VirtualGeometryImportPlugin::get_option_visibility(const String &p_path, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) const {
 	if (p_option == OPTION_ENABLED) {
 		return p_scene_import_type == "PackedScene";
 	}
-	if (p_option == OPTION_MIN_TRIANGLES) {
+	if (p_option == OPTION_MIN_TRIANGLES || p_option == OPTION_PRESERVE_AREA) {
 		return p_scene_import_type == "PackedScene" && p_options.has(OPTION_ENABLED) && bool(p_options[OPTION_ENABLED]);
 	}
 	return Variant();
@@ -119,6 +121,7 @@ void VirtualGeometryImportPlugin::pre_process(Node *p_scene, const HashMap<Strin
 void VirtualGeometryImportPlugin::post_process(Node *p_scene, const HashMap<StringName, Variant> &p_options) {
 	if (_is_enabled(p_options)) {
 		_collect_animated(p_scene);
+		preserve_area = p_options.has(OPTION_PRESERVE_AREA) && bool(p_options[OPTION_PRESERVE_AREA]);
 		_convert(p_scene, p_scene, p_options.has(OPTION_MIN_TRIANGLES) ? int(p_options[OPTION_MIN_TRIANGLES]) : 0);
 		_save_pages();
 	}
@@ -238,7 +241,7 @@ bool VirtualGeometryImportPlugin::_convert_mesh(Node *p_scene, MeshInstance3D *p
 		if (!built.has(key)) {
 			Ref<VirtualMesh> virtual_mesh;
 			virtual_mesh.instantiate();
-			if (virtual_mesh->create_from_arrays(surfaces[i], seam_positions) != OK) {
+			if (virtual_mesh->create_from_arrays(surfaces[i], seam_positions, preserve_area) != OK) {
 				return false; // Keeps the ordinary mesh; the reason was printed.
 			}
 			virtual_mesh->set_name(surface_count == 1 ? mesh->get_name() : vformat("%s_%d", mesh->get_name(), i));

@@ -49,6 +49,7 @@ struct Mesh {
 	const float *positions = nullptr; // xyz per vertex.
 	const float *attributes = nullptr; // ATTRIBUTE_COUNT per vertex, or null.
 	uint32_t vertex_count = 0;
+	float area = 0.0f; // Of the source triangles.
 	const uint32_t *position_remap = nullptr; // Vertex to first vertex at the same position.
 	const VirtualGeometryBuilder::Skinning *skinning = nullptr;
 	LocalVector<float> bone_reach;
@@ -312,8 +313,10 @@ struct LevelJob {
 	const uint8_t *position_locked = nullptr;
 	const LocalVector<uint32_t> *skin_lists = nullptr;
 	uint32_t level = 0;
+	uint32_t vertex_count = 0; // Before this level. Each group counts its moved vertices on from here.
 
 	// Per group output.
+	LocalVector<LocalVector<VirtualGeometryBuilder::MovedVertex>> moved;
 	LocalVector<SkinList> group_skin;
 	LocalVector<bool> simplified;
 	LocalVector<VirtualGeometryBuilder::Sphere> group_sphere;
@@ -433,8 +436,152 @@ struct LevelJob {
 		group_sphere[p_group] = gs;
 
 		out.resize(out_count);
-		local.indices = out;
+		SWAP(local.indices, out);
+		if (settings->preserve_area && !mesh->skinning) {
+			// Not part of the error: like the simplification itself, it is what keeps the look.
+			group_sphere[p_group].radius += preserve_area(out, local, moved[p_group]);
+		}
 		clusterize(local, *settings, new_clusters[p_group]);
+	}
+
+	// Simplification takes loose parts like leaves apart, or away altogether, and a crown
+	// gets thin. Grows the parts that are left until they are as large as all were before.
+	// Closed parts, parts that reach beyond the group and large ones stay as they are.
+	// Returns how far any vertex moved at most.
+	float preserve_area(const LocalVector<uint32_t> &p_before, LocalGeometry &r_local, LocalVector<VirtualGeometryBuilder::MovedVertex> &r_moved) const {
+		// Per level. Only slivers of a part, or groups with hardly any part left, need more:
+		// better too thin than a few huge leaves.
+		constexpr float MAX_GROWTH = 2.0f;
+		constexpr float MIN_GROWTH = 1.005f; // Less isn't worth new vertices.
+		constexpr float MAX_SHARE = 1.0f / 16.0f; // Of the mesh, for a part to be a loose one.
+
+		const uint32_t count = r_local.global_of_local.size();
+		// Parts are found by position, so seams don't split them.
+		LocalVector<uint32_t> same;
+		LocalVector<uint32_t> joined;
+		same.resize(count);
+		joined.resize(count);
+		HashMap<uint32_t, uint32_t> first;
+		for (uint32_t v = 0; v < count; v++) {
+			const uint32_t position = mesh->position_remap[r_local.global_of_local[v]];
+			const HashMap<uint32_t, uint32_t>::Iterator it = first.find(position);
+			same[v] = it ? it->value : v;
+			joined[v] = v;
+			if (!it) {
+				first.insert(position, v);
+			}
+		}
+		auto part_of = [&](uint32_t p_vertex) {
+			uint32_t v = same[p_vertex];
+			while (joined[v] != v) {
+				joined[v] = joined[joined[v]];
+				v = joined[v];
+			}
+			return v;
+		};
+		HashMap<uint64_t, uint32_t> edges;
+		for (uint32_t t = 0; t < p_before.size(); t += 3) {
+			for (int k = 0; k < 3; k++) {
+				const uint32_t a = same[p_before[t + k]];
+				const uint32_t b = same[p_before[t + (k + 1) % 3]];
+				joined[part_of(a)] = part_of(b);
+				edges[pair_key(a, b)]++;
+			}
+		}
+
+		struct Part {
+			bool open = false;
+			bool fixed = false;
+			float area[2] = {}; // Before and after.
+			Vector3 center[2];
+			float radius[2] = {};
+			float limit = 1.0f; // Of the growth.
+			float growth = 1.0f;
+		};
+		LocalVector<Part> parts; // By their first vertex.
+		parts.resize(count);
+		for (const KeyValue<uint64_t, uint32_t> &edge : edges) {
+			const uint32_t a = uint32_t(edge.key);
+			const uint32_t b = uint32_t(edge.key >> 32);
+			// The border of the group is locked: the part may go on there.
+			if (edge.value == 1 && !(r_local.lock[a] && r_local.lock[b])) {
+				parts[part_of(a)].open = true;
+			}
+		}
+		for (uint32_t v = 0; v < count; v++) {
+			if (r_local.lock[v]) {
+				parts[part_of(v)].fixed = true;
+			}
+		}
+		auto position_of = [&](uint32_t p_vertex) {
+			const float *p = &r_local.positions[p_vertex * 3];
+			return Vector3(p[0], p[1], p[2]);
+		};
+		for (int i = 0; i < 2; i++) {
+			const LocalVector<uint32_t> &indices = i == 0 ? p_before : r_local.indices;
+			for (uint32_t t = 0; t < indices.size(); t += 3) {
+				const Vector3 a = position_of(indices[t]);
+				const Vector3 b = position_of(indices[t + 1]);
+				const Vector3 c = position_of(indices[t + 2]);
+				const float area = (b - a).cross(c - a).length() * 0.5f;
+				Part &part = parts[part_of(indices[t])];
+				part.area[i] += area;
+				part.center[i] += (a + b + c) * (area / 3.0f);
+			}
+			for (Part &part : parts) {
+				if (part.area[i] > 0.0f) {
+					part.center[i] /= part.area[i];
+				}
+			}
+			for (uint32_t index : indices) {
+				Part &part = parts[part_of(index)];
+				part.radius[i] = MAX(part.radius[i], float(part.center[i].distance_to(position_of(index))));
+			}
+		}
+
+		// First each part makes up for its own loss, then all for the parts that are gone.
+		float wanted = 0.0f;
+		float grown = 0.0f;
+		for (Part &part : parts) {
+			if (!part.open || part.area[0] > mesh->area * MAX_SHARE) {
+				part.fixed = true;
+				continue;
+			}
+			wanted += part.area[0];
+			if (part.fixed) {
+				wanted -= part.area[1];
+			} else if (part.area[1] > 0.0f) {
+				// What is left can be long and thin. Don't make a spike of it.
+				part.limit = CLAMP(MAX_GROWTH * part.radius[0] / part.radius[1], 1.0f, MAX_GROWTH);
+				part.growth = CLAMP(Math::sqrt(part.area[0] / part.area[1]), 1.0f, part.limit);
+				grown += part.area[1] * part.growth * part.growth;
+			}
+		}
+		if (grown <= 0.0f) {
+			return 0.0f;
+		}
+		const float growth = wanted > grown ? MIN(Math::sqrt(wanted / grown), MAX_GROWTH) : 1.0f;
+
+		LocalVector<bool> done;
+		done.resize_initialized(count);
+		float farthest = 0.0f;
+		for (uint32_t index : r_local.indices) {
+			const Part &part = parts[part_of(index)];
+			const float factor = MIN(part.growth * growth, part.limit);
+			if (done[index] || part.fixed || part.area[1] <= 0.0f || factor < MIN_GROWTH) {
+				continue;
+			}
+			done[index] = true;
+			const Vector3 from = position_of(index);
+			const Vector3 to = part.center[0] + (from - part.center[1]) * factor;
+			farthest = MAX(farthest, float(from.distance_to(to)));
+			r_moved.push_back({ r_local.global_of_local[index], to });
+			r_local.global_of_local[index] = vertex_count + r_moved.size() - 1;
+			for (int k = 0; k < 3; k++) {
+				r_local.positions[index * 3 + k] = to[k];
+			}
+		}
+		return farthest;
 	}
 
 	static void run_task(void *p_userdata, uint32_t p_index) {
@@ -488,6 +635,10 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 	mesh.attributes = attributes.is_empty() ? nullptr : attributes.ptr();
 	mesh.vertex_count = p_vertex_count;
 	mesh.position_remap = position_remap.ptr();
+	for (uint32_t t = 0; t < p_index_count && p_settings.preserve_area; t += 3) {
+		const Vector3 &a = p_positions[p_indices[t]];
+		mesh.area += (p_positions[p_indices[t + 1]] - a).cross(p_positions[p_indices[t + 2]] - a).length() * 0.5f;
+	}
 
 	r_result.source_triangles = p_index_count / 3;
 
@@ -575,7 +726,7 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 		}
 		LocalVector<uint32_t> partition;
 		partition.resize(pending.size());
-		const size_t group_count = meshopt_partitionClusters(partition.ptr(), all_indices.ptr(), all_indices.size(), counts.ptr(), pending.size(), positions.ptr(), p_vertex_count, sizeof(float) * 3, p_settings.group_size);
+		const size_t group_count = meshopt_partitionClusters(partition.ptr(), all_indices.ptr(), all_indices.size(), counts.ptr(), pending.size(), positions.ptr(), position_remap.size(), sizeof(float) * 3, p_settings.group_size);
 		LocalVector<LocalVector<uint32_t>> groups;
 		groups.resize(group_count);
 		for (uint32_t i = 0; i < pending.size(); i++) {
@@ -584,7 +735,7 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 
 		// Lock every position shared by two groups (and every position of a
 		// retired cluster), so each group's outer border survives simplification.
-		for (uint32_t v = 0; v < p_vertex_count; v++) {
+		for (uint32_t v = 0; v < position_remap.size(); v++) {
 			group_of_position[v] = -1;
 			position_locked[v] = retired_lock[v];
 		}
@@ -608,6 +759,8 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 		job.position_locked = position_locked.ptr();
 		job.skin_lists = &r_result.skin_lists;
 		job.level = level;
+		job.vertex_count = position_remap.size();
+		job.moved.resize(group_count);
 		job.group_skin.resize(group_count);
 		job.simplified.resize(group_count);
 		job.group_sphere.resize(group_count);
@@ -633,6 +786,34 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 				}
 				continue;
 			}
+			// The moved vertices of this group come after those of the groups before it.
+			const uint32_t moved_offset = position_remap.size() - job.vertex_count;
+			HashMap<uint32_t, uint32_t> moved_position;
+			for (MovedVertex vertex : job.moved[g]) {
+				const uint32_t index = position_remap.size();
+				const uint32_t position = position_remap[vertex.source];
+				if (!moved_position.has(position)) {
+					moved_position.insert(position, index);
+				}
+				position_remap.push_back(moved_position[position]);
+				for (int k = 0; k < 3; k++) {
+					positions.push_back(vertex.position[k]);
+				}
+				if (!attributes.is_empty()) {
+					for (uint32_t k = 0; k < ATTRIBUTE_COUNT; k++) {
+						const float value = attributes[vertex.source * ATTRIBUTE_COUNT + k];
+						attributes.push_back(value);
+					}
+				}
+				if (vertex.source >= p_vertex_count) {
+					vertex.source = r_result.moved_vertices[vertex.source - p_vertex_count].source;
+				}
+				r_result.moved_vertices.push_back(vertex);
+			}
+			mesh.positions = positions.ptr(); // Adding to them can move them.
+			mesh.attributes = attributes.is_empty() ? nullptr : attributes.ptr();
+			mesh.position_remap = position_remap.ptr();
+			mesh.vertex_count = position_remap.size();
 			Sphere &gs = job.group_sphere[g];
 			if (mesh.skinning) {
 				job.group_skin[g].store(r_result.skin_lists, gs);
@@ -643,6 +824,9 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 			for (LocalVector<uint32_t> &ci : job.new_clusters[g]) {
 				PendingCluster pc;
 				pc.indices = ci;
+				for (uint32_t &index : pc.indices) {
+					index += index >= job.vertex_count ? moved_offset : 0;
+				}
 				pc.level = level;
 				pc.self = gs;
 				emit(pc);
@@ -653,6 +837,9 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 			break;
 		}
 		pending = next;
+		retired_lock.resize_initialized(position_remap.size());
+		group_of_position.resize(position_remap.size());
+		position_locked.resize(position_remap.size());
 		level++;
 	}
 
