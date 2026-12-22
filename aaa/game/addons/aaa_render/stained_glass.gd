@@ -38,9 +38,16 @@ extends Node3D
 ## Angular blur of the patch's edges (degrees, one standard deviation of the light's spread): the patch is this much
 ## softer for every meter it travels. The sun alone is about 0.27 (nearly sharp); sky light and the glass's own
 ## texture make real patches look softer. 0 keeps one sharp decal.
-@export_range(0.0, 30.0, 0.1) var penumbra_degrees := 2.0:
+@export_range(0.0, 30.0, 0.1) var penumbra_degrees := 1.0:
 	set(value):
 		penumbra_degrees = value
+		_queue_rebuild()
+## How far dim panes (blue, red) are lifted toward the brightness of bright ones (yellow) before the light is blurred.
+## Light through coloured glass adds up by energy, so a window of mostly yellow with thin blue and red panes blurs to
+## one yellow; 0 leaves the panes as they are, 1 makes every pane equally bright so each colour stays readable.
+@export_range(0.0, 1.0, 0.05) var pane_balance := 0.7:
+	set(value):
+		pane_balance = value
 		_queue_rebuild()
 ## Strength of the wide scattered-light copy, as a share of `patch_energy`. 0 for none.
 @export_range(0.0, 2.0, 0.01) var halo := 0.2:
@@ -53,7 +60,7 @@ extends Node3D
 		halo_spread = value
 		_queue_rebuild()
 ## Energy of the coloured bounce light where the patch lands (the glass's average colour, no shadow). 0 for none.
-@export_range(0.0, 16.0, 0.05) var bounce := 0.6:
+@export_range(0.0, 16.0, 0.05) var bounce := 0.25:
 	set(value):
 		bounce = value
 		_queue_rebuild()
@@ -64,6 +71,7 @@ extends Node3D
 		layers = value
 		_queue_rebuild()
 
+const RESATURATE_SHARE := 0.75  # how much of the lost saturation is put back (all of it reads as a flat dye)
 const MAX_RESATURATE := 4.0  # most a blurred layer's colour is pulled back up by
 const WORK_WIDTH := 256  # the light image is blurred at about this many texels across
 
@@ -234,7 +242,7 @@ func _build_patch() -> void:
 		# Margin round the window's outline so blurred light is not cut at the decals' sides.
 		var margin := minf(widest * 3.5, window_width * 2.0)
 		var source := _padded_light_image(margin / window_width, margin / window_height)
-		_light_tint = _average_tint(source)
+		_light_tint = _average_tint(source, light.get(&"light_color") if light.get(&"light_color") != null else Color.WHITE)
 		var px_per_meter := float(source.get_width()) / (window_width + 2.0 * margin)
 		var source_saturation := _saturation(source)
 		_saturations = PackedFloat32Array([source_saturation])
@@ -271,7 +279,8 @@ func _build_patch() -> void:
 		_bounce_light.light_specular = 0.0
 		_bounce_light.shadow_enabled = false
 		_bounce_light.light_bake_mode = Light3D.BAKE_DISABLED
-		_bounce_light.omni_range = maxf(window_width, window_height) * 3.0
+		_bounce_light.omni_range = maxf(window_width, window_height) * 5.0
+		_bounce_light.omni_attenuation = 0.6  # a long, soft falloff: no ring on the rubble it lands on
 		add_child(_bounce_light)
 		# Just off the surface the middle of the patch lands on.
 		_bounce_light.global_position = (middle_hit["position"] as Vector3) + (middle_hit["normal"] as Vector3) * 0.6
@@ -324,6 +333,8 @@ func _padded_light_image(margin_x: float, margin_y: float) -> Image:
 	var factor := float(WORK_WIDTH) / float(picture.get_width())
 	if factor < 1.0:
 		picture.resize(WORK_WIDTH, maxi(int(round(picture.get_height() * factor)), 1), Image.INTERPOLATE_LANCZOS)
+	picture.clear_mipmaps()
+	_balance_panes(picture)
 	var pad_x := int(ceil(margin_x * picture.get_width()))
 	var pad_y := int(ceil(margin_y * picture.get_height()))
 	var canvas := Image.create_empty(picture.get_width() + 2 * pad_x, picture.get_height() + 2 * pad_y, false,
@@ -331,6 +342,31 @@ func _padded_light_image(margin_x: float, margin_y: float) -> Image:
 	canvas.fill(Color.BLACK)
 	canvas.blend_rect(picture, Rect2i(Vector2i.ZERO, picture.get_size()), Vector2i(pad_x, pad_y))
 	return canvas
+
+
+## Lifts dim panes toward the brightest ones' luminance (`pane_balance`; at most 3 times brighter), keeping each
+## pane's hue; lead lines (black) stay black. Works in linear light on an RGBA8 image, in place.
+func _balance_panes(picture: Image) -> void:
+	if pane_balance <= 0.0:
+		return
+	var bytes := picture.get_data()
+	var lum := PackedFloat32Array()
+	lum.resize(bytes.size() / 4)
+	var brightest := 0.0
+	for i in lum.size():
+		var l := 0.2126 * _to_linear(bytes[i * 4] / 255.0) + 0.7152 * _to_linear(bytes[i * 4 + 1] / 255.0) \
+				+ 0.0722 * _to_linear(bytes[i * 4 + 2] / 255.0)
+		lum[i] = l
+		brightest = maxf(brightest, l)
+	# A reference a little under the brightest, so one hot pixel does not set it.
+	var reference := brightest * 0.8
+	for i in lum.size():
+		if lum[i] <= 0.002 or lum[i] >= reference:
+			continue
+		var gain := minf(pow(reference / lum[i], pane_balance), 3.0)
+		for c in 3:
+			bytes[i * 4 + c] = clampi(int(round(_to_srgb(_to_linear(bytes[i * 4 + c] / 255.0) * gain) * 255.0)), 0, 255)
+	picture.set_data(picture.get_width(), picture.get_height(), false, Image.FORMAT_RGBA8, bytes)
 
 
 ## Gaussian-like blur (three box passes) of an RGBA8 image, `sigma` texels, edges treated as black, done in linear
@@ -358,10 +394,12 @@ func _blurred(source: Image, sigma: float, saturation: float) -> Image:
 		for _pass in 3:
 			values = _box(values, w, h, radius, true)
 			values = _box(values, w, h, radius, false)
+	var lost_start := _saturation_of(values)
 	if sigma >= 0.5:
 		# Pulling a colour away from grey can push a channel below 0 (clamped), so go round until it is near.
+		var wanted := lost_start + (saturation - lost_start) * RESATURATE_SHARE
 		for _round in 4:
-			var boost := clampf(saturation / maxf(_saturation_of(values), 0.001), 1.0, MAX_RESATURATE)
+			var boost := clampf(wanted / maxf(_saturation_of(values), 0.001), 1.0, MAX_RESATURATE)
 			if boost < 1.01:
 				break
 			for i in w * h:
@@ -461,18 +499,23 @@ func _peak(light_image: Image) -> float:
 	return peak
 
 
-## The glass's average colour, scaled to full brightness (the bounce light's colour).
-func _average_tint(light_image: Image) -> Color:
+## The bounce light's colour: the glass's brightness-weighted average colour at full brightness, half-way back to the
+## sun's own colour (a stain-coloured light on rubble reads as a stain, not as sunlight through glass).
+func _average_tint(light_image: Image, sun_color: Color) -> Color:
 	var tiny := light_image.duplicate() as Image
 	tiny.resize(8, 16, Image.INTERPOLATE_LANCZOS)
 	var total := Vector3.ZERO
+	var weight := 0.0
 	for y in tiny.get_height():
 		for x in tiny.get_width():
 			var c := tiny.get_pixel(x, y)
-			total += Vector3(c.r, c.g, c.b)
-	total /= float(tiny.get_width() * tiny.get_height())
+			var l := 0.2126 * _to_linear(c.r) + 0.7152 * _to_linear(c.g) + 0.0722 * _to_linear(c.b)
+			total += Vector3(c.r, c.g, c.b) * l
+			weight += l
+	total /= maxf(weight, 0.0001)
 	var peak := maxf(maxf(total.x, total.y), maxf(total.z, 0.001))
-	return Color(total.x / peak, total.y / peak, total.z / peak)
+	var glass := Color(total.x / peak, total.y / peak, total.z / peak)
+	return glass.lerp(sun_color, 0.5)
 
 
 ## Clay mode (`aaa reference`'s variant, which holds a clay_override.gd node) shows the lighting alone: no coloured
@@ -508,5 +551,6 @@ func aaa_get_state() -> Dictionary:
 		"has_halo": _decals.any(func(decal: Decal) -> bool: return decal.name == &"StainedGlassHalo"),
 		"bounce": _bounce_light != null,
 		"bounce_visible": _bounce_light != null and _bounce_light.visible,
+		"pane_balance": pane_balance,
 		"bounce_color": [_light_tint.r, _light_tint.g, _light_tint.b],
 	}}}
