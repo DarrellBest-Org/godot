@@ -224,6 +224,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	var clock := 0.0  # sequence time at the start of the shot being played
 	var length := 0.0
 	var rendered := false  # the very first pose needs no wait: it is set before its frame renders
+	var camera_before := get_viewport().get_camera_3d()  # made current again after: later steps are the player's
 	for shot: Node3D in shots:
 		var total: float = shot.call(&"duration")
 		var camera: Camera3D = shot.call(&"camera")
@@ -263,12 +264,19 @@ func _step_camera_path(path_name: String) -> Dictionary:
 					"pose_forward": [-reached.basis.z.x, -reached.basis.z.y, -reached.basis.z.z],
 					"position": [key.global_position.x, key.global_position.y, key.global_position.z],
 					"forward": [-key.global_basis.z.x, -key.global_basis.z.y, -key.global_basis.z.z],
-					"fov": shot.call(&"lens_at", &"fov", at), "focus": shot.call(&"lens_at", &"focus", at)})
+					"fov": shot.call(&"lens_at", &"fov", at) if shot.call(&"lens_at", &"fov", at) > 0.0 else camera.fov,
+					"focus": shot.call(&"lens_at", &"focus", at)})
 		played.append({"path": String(shot.name), "start": clock, "seconds": total, "length_m": shot.call(&"length"),
 				"speed": shot.get(&"speed"), "ease_seconds": shot.get(&"ease_seconds")})
 		clock += total
 		length += shot.call(&"length")
-	# speed and ease_seconds are the first shot's: one path has no other.
+	for shot: Node3D in shots:
+		shot.call(&"release_camera")  # depth of field from focus keys does not outlive the step
+	if camera_before != null and is_instance_valid(camera_before):
+		camera_before.make_current()
+	# speed and ease_seconds are the first shot's: one path has no other. A frame's time is path time: each shot's
+	# last frame is a partial step, so after a cut the clip runs up to one frame behind per shot (the list index
+	# is the clip frame).
 	write_json("camera_path.json", {"path": String(path.name), "seconds": clock, "length_m": length,
 			"speed": shots[0].get(&"speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
 			"keys": keys, "frames": frames, "blocked": blocked})
@@ -1045,6 +1053,9 @@ func set_value(kind: String, target: String, key: String, value_text: String) ->
 	var node := scene.get_node_or_null(target) if scene != null else null
 	if node == null:
 		return "no node at %s" % target
+	if key.begins_with("metadata/"):  # metadata need not exist yet: a test may add a key's fov or focus
+		node.set(key, value)
+		return ""
 	if not key.get_slice(":", 0) in node:
 		return "%s has no property %s" % [target, key]
 	var converted := Values.coerce(value, node.get_indexed(key))

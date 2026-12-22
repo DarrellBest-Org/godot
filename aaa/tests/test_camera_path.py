@@ -150,6 +150,32 @@ def test_a_key_with_a_bad_fov_fails_with_its_shot_and_key(settings: Settings) ->
     assert report["status"] == "fail" and "shot s3_rise: key b_deck: fov must be 1 to 179" in step["reason"]
 
 
+@pytest.mark.godot
+def test_keys_without_a_value_hold_the_one_before_and_equal_keys_do_not_drift(settings: Settings) -> None:
+    # The 6-key fly-through with fov on four keys only: k1 has none (starts at k2's), k3 has none (holds k2's),
+    # k4 is far wider, so an unclamped cubic would dip under 50 between k2 and k3.
+    keyed = {"k2_doorway": 50.0, "k4_over_basin": 90.0, "k5_shadows": 20.0, "k6_basin_backlit": 20.0}
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        headless=True,
+        camera_path="flythrough",
+        overrides=[f"--aaa-set=Views/flythrough/{key}:metadata/fov={fov}" for key, fov in keyed.items()],
+    )
+    assert report["status"] == "pass", report["steps"]
+    played = _played(report)
+    at = {key["name"]: key["time"] for key in played["keys"]}
+    fov = np.array([frame["fov"] for frame in played["frames"]])
+    times = np.array([frame["time"] for frame in played["frames"]])
+    assert np.allclose(fov[times <= at["k3_sunlight"]], 50.0, atol=1e-4)  # start fill, then the hold: no drift
+    rising = fov[(times >= at["k3_sunlight"]) & (times <= at["k4_over_basin"])]
+    falling = fov[(times >= at["k4_over_basin"]) & (times <= at["k5_shadows"])]
+    assert (np.diff(rising) >= 0).all() and rising[-1] == pytest.approx(90.0, abs=0.5)
+    assert (np.diff(falling) <= 0).all() and falling.min() >= 20.0
+    assert np.allclose(fov[times >= at["k5_shadows"]], 20.0, atol=1e-4)
+    assert [key["fov"] for key in played["keys"]] == pytest.approx([50, 50, 50, 90, 20, 20])
+
+
 def _detail(image: Path, box: tuple[float, float, float, float]) -> float:
     """Mean absolute difference between neighbouring pixels in a box (shares of the frame): high when that part
     is in focus."""

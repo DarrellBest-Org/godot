@@ -13,7 +13,8 @@ extends Node3D
 ## Zooms and focus pulls: a key may carry the metadata `fov` (degrees) and `focus` (metres from the camera to the
 ## sharp plane). Between keys the value follows the same curve parameter as the pose (cubic, so it does not stop
 ## at a key), kept inside the range the keys give. A key without the value holds the one before it; when no key
-## has it the camera's own fov and attributes are left alone. `pose_camera(t)` puts all of it on the camera.
+## has it the camera's own fov and attributes are left alone. `pose_camera(t)` puts all of it on the camera;
+## focus works on a copy of the camera's (or the scene's) CameraAttributesPractical, `release_camera()` undoes it.
 
 const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
 
@@ -27,6 +28,8 @@ var _table_params := PackedFloat64Array()  # the curve parameter (segment index 
 var _positions: Array[Vector3] = []
 var _rotations: Array[Quaternion] = []
 var _built_from: Array[Transform3D] = []  # the key transforms the table was built from
+var _lens: CameraAttributesPractical = null  # this path's own copy of the camera attributes, made at the first focus key
+var _lens_before: CameraAttributes = null  # what the camera had before that
 
 
 func _enter_tree() -> void:
@@ -121,9 +124,8 @@ func lens_at(meta: StringName, seconds: float) -> float:
 	var segment := mini(int(parameter), values.size() - 2)
 	var value := cubic_interpolate(values[segment], values[segment + 1], values[maxi(segment - 1, 0)],
 			values[mini(segment + 2, values.size() - 1)], parameter - segment)
-	var sorted := values.duplicate()
-	sorted.sort()
-	return clampf(value, sorted[0], sorted[-1])  # a cubic overshoots past the widest and tightest key otherwise
+	# Kept between the segment's own two keys: a cubic overshoots otherwise, and two equal keys would not hold.
+	return clampf(value, minf(values[segment], values[segment + 1]), maxf(values[segment], values[segment + 1]))
 
 
 ## Puts the path's camera where it is `seconds` in: pose, and fov and focus when keys carry them.
@@ -136,12 +138,14 @@ func pose_camera(seconds: float) -> void:
 	var focus := lens_at(&"focus", seconds)
 	if focus <= 0.0:
 		return
-	var lens := view.attributes as CameraAttributesPractical
-	if lens == null:
-		# The scene's own attributes (exposure) carry over: a camera's attributes replace the environment's.
-		var shared := view.get_world_3d().camera_attributes as CameraAttributesPractical
-		lens = shared.duplicate() if shared != null else CameraAttributesPractical.new()
-		view.attributes = lens
+	if _lens == null:
+		# A copy of the camera's attributes, else the scene's (a camera's replace the environment's, so exposure
+		# must carry over): the resource may be shared with other cameras, and only this one gets the blur.
+		var source: CameraAttributes = view.attributes if view.attributes != null else view.get_world_3d().camera_attributes
+		_lens = source.duplicate() if source != null else CameraAttributesPractical.new()
+		_lens_before = view.attributes
+	view.attributes = _lens
+	var lens := _lens
 	# Negative transitions: Godot's physically scaled blur, growing with distance from the sharp range.
 	lens.dof_blur_near_enabled = true
 	lens.dof_blur_near_distance = focus * (1.0 - sharp_range)
@@ -149,6 +153,14 @@ func pose_camera(seconds: float) -> void:
 	lens.dof_blur_far_enabled = true
 	lens.dof_blur_far_distance = focus * (1.0 + sharp_range)
 	lens.dof_blur_far_transition = -1.0
+
+
+## Puts back the camera attributes `pose_camera` replaced for a focus key (the harness calls it after playing).
+func release_camera() -> void:
+	if _lens != null:
+		camera().attributes = _lens_before
+		_lens = null
+		_lens_before = null
 
 
 ## Why the path cannot play, or "" when it can.
@@ -164,6 +176,11 @@ func problem() -> String:
 			return "key %s: fov must be 1 to 179 degrees (got %s)" % [key.name, key.get_meta(&"fov")]
 		if key.has_meta(&"focus") and not float(key.get_meta(&"focus")) > 0.0:
 			return "key %s: focus must be above 0 m (got %s)" % [key.name, key.get_meta(&"focus")]
+		if key.has_meta(&"focus") and is_inside_tree():
+			var view := camera()
+			var source: CameraAttributes = view.attributes if view.attributes != null else view.get_world_3d().camera_attributes
+			if source != null and not source is CameraAttributesPractical:
+				return "key %s: focus needs CameraAttributesPractical, the camera has %s" % [key.name, source.get_class()]
 	return ""
 
 

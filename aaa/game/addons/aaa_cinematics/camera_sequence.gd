@@ -28,6 +28,9 @@ func duration() -> float:
 func problem() -> String:
 	if shots().is_empty():
 		return "a sequence needs at least 1 camera path child"
+	for child in get_children():
+		if child.has_method(&"shots"):
+			return "%s is a sequence: a sequence's children must be camera paths" % child.name
 	for shot in shots():
 		var cannot: String = shot.call(&"problem")
 		if not cannot.is_empty():
