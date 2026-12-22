@@ -63,6 +63,9 @@ private:
 		float param[RSE::LIGHT_PARAM_MAX];
 		Color color = Color(1, 1, 1, 1);
 		RID projector;
+		Rect2 projector_area = Rect2(-50, -50, 100, 100); // Directional lights only: world X and Z.
+		float projector_height = 0.0;
+		float projector_outside = 1.0;
 		bool shadow = false;
 		bool negative = false;
 		bool reverse_cull = false;
@@ -222,11 +225,19 @@ private:
 		float uv_scale2[2];
 		float uv_scale3[2];
 		float uv_scale4[2];
+		float projector_u[4]; // View space position to projector U and V.
+		float projector_v[4];
+		float projector_outside;
+		uint32_t projector_mode; // 0 none, 1 color, 2 single channel.
+		uint32_t projector_pad[2];
 	};
 
 	uint32_t max_directional_lights;
 	DirectionalLightData *directional_lights = nullptr;
 	RID directional_light_buffer;
+	RID directional_projector; // RD texture of the first directional light with a projector in the last update.
+
+	void _update_directional_projector(const Light *p_light, const Vector3 &p_direction, const Transform3D &p_camera_transform, DirectionalLightData &r_light_data);
 
 	/* REFLECTION PROBE */
 
@@ -519,6 +530,7 @@ public:
 	virtual void light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) override;
 	virtual void light_directional_set_blend_splits(RID p_light, bool p_enable) override;
 	virtual bool light_directional_get_blend_splits(RID p_light) const override;
+	virtual void light_directional_set_projector_area(RID p_light, const Rect2 &p_area, float p_height, float p_outside) override;
 	virtual void light_directional_set_sky_mode(RID p_light, RSE::LightDirectionalSkyMode p_mode) override;
 	virtual RSE::LightDirectionalSkyMode light_directional_get_sky_mode(RID p_light) const override;
 
@@ -833,6 +845,7 @@ public:
 	RID get_spot_light_buffer() { return spot_light_buffer; }
 	RID get_area_light_buffer() { return area_light_buffer; }
 	RID get_directional_light_buffer() { return directional_light_buffer; }
+	RID get_directional_projector() const { return directional_projector; }
 	uint32_t get_max_directional_lights() { return max_directional_lights; }
 	uint32_t get_directional_light_blend_splits(uint32_t p_directional_light_count) const {
 		uint32_t blend_splits = 0;

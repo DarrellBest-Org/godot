@@ -219,6 +219,7 @@ layout(set = 0, binding = 20) uniform texture2DArray sky_texture;
 #else
 layout(set = 0, binding = 20) uniform texture2D sky_texture;
 #endif
+layout(set = 0, binding = 22) uniform texture2D directional_projector;
 #endif // MODE_COPY
 
 layout(set = 0, binding = 21) uniform texture2D area_light_atlas;
@@ -465,6 +466,12 @@ void main() {
 					shadow = mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, view_pos.z)); //done with negative values for performance
 
 					shadow_attenuation = mix(vec3(1.0 - directional_lights.data[i].shadow_opacity), vec3(1.0), shadow);
+				}
+
+				if (directional_lights.data[i].projector_mode != 0) {
+					vec3 projected;
+					DIRECTIONAL_PROJECTOR(directional_lights.data[i], view_pos, directional_projector, linear_sampler, projected);
+					shadow_attenuation *= projected;
 				}
 
 				total_light += directional_lights.data[i].color * directional_lights.data[i].energy * fog_scatter(fog_phase(dot(safe_normalize(view_pos), safe_normalize(directional_lights.data[i].direction))), shadow_attenuation) * directional_lights.data[i].volumetric_fog_energy;

@@ -89,4 +89,20 @@ struct DirectionalLightData {
 	vec2 uv_scale2;
 	vec2 uv_scale3;
 	vec2 uv_scale4;
+	vec4 projector_u; // View space position to projector U and V.
+	vec4 projector_v;
+	float projector_outside;
+	uint projector_mode; // 0 none, 1 color, 2 single channel.
+	uvec2 projector_pad;
 };
+
+// Light left by a directional light's projector at a view space position. Past the texture's edge it is `projector_outside`.
+#define DIRECTIONAL_PROJECTOR(m_light, m_position, m_texture, m_sampler, m_result)                                            \
+	{                                                                                                                         \
+		vec4 projector_position = vec4(m_position, 1.0);                                                                      \
+		vec2 projector_uv = vec2(dot(m_light.projector_u, projector_position), dot(m_light.projector_v, projector_position)); \
+		vec3 projector_color = textureLod(sampler2D(m_texture, m_sampler), projector_uv, 0.0).rgb;                            \
+		projector_color = m_light.projector_mode == 2 ? projector_color.rrr : projector_color;                                \
+		vec2 projector_edge = smoothstep(vec2(0.45), vec2(0.5), abs(projector_uv - 0.5));                                     \
+		m_result = mix(projector_color, vec3(m_light.projector_outside), max(projector_edge.x, projector_edge.y));            \
+	}

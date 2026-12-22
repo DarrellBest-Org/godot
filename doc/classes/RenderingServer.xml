@@ -2154,6 +2154,16 @@
 				If [code]true[/code], this directional light will blend between shadow map splits resulting in a smoother transition between them. Equivalent to [member DirectionalLight3D.directional_shadow_blend_splits].
 			</description>
 		</method>
+		<method name="light_directional_set_projector_area">
+			<return type="void" />
+			<param index="0" name="light" type="RID" />
+			<param index="1" name="area" type="Rect2" />
+			<param index="2" name="height" type="float" />
+			<param index="3" name="outside" type="float" />
+			<description>
+				Sets where a directional light's projector lies in the world: the X and Z positions it covers, the height of that plane, and the share of the light left outside it. Equivalent to [member DirectionalLight3D.projector_area], [member DirectionalLight3D.projector_height] and [member DirectionalLight3D.projector_outside].
+			</description>
+		</method>
 		<method name="light_directional_set_shadow_mode">
 			<return type="void" />
 			<param index="0" name="light" type="RID" />
