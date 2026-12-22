@@ -307,9 +307,6 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 30 | Add-on |
 | G19 | [Networking](aaa/docs/features/G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
-| G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 20 | Add-on |
-
-| G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
 | G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 40 | Add-on |
 | G22 | [Localization and accessibility](aaa/docs/features/G22-localization-and-accessibility.md) (new) | 45 | Add-on |
 | G23 | [UI framework](aaa/docs/features/G23-ui-framework.md) (new) | 55 | Add-on |

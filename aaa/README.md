@@ -20,7 +20,6 @@ aaa/
     addons/aaa_character/ people: skin scattering, eyes, strand hair, cloth (slice: slices/portrait/)
     addons/aaa_audio/     footsteps from real movement, room tone and reverb zones
     addons/aaa_crowd/     crowds: animation baked to textures, a walking simulation on a worker thread, instanced bodies
-
     addons/aaa_pcg/       rule-based procedural placement graph (sources, filters, transforms, pruning, edits)
     addons/aaa_destruction/ Voronoi fracture and breakable physics bodies (`AaaFractureBody`)
   engine/         build.sh and install.sh: the .NET editor and templates from a pinned engine ref (docs/ENGINE.md)
