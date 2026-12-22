@@ -26,18 +26,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from aaa_platform import __version__, process
 from aaa_platform.errors import AaaError
-from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, SKY_DAY, Platform, check_stability_args
+from aaa_platform.service import (
+    DOF_CASES,
+    DOF_MODES,
+    MOTION_BLUR_CASES,
+    MOTION_BLUR_MODES,
+    SKY_DAY,
+    Platform,
+    check_stability_args,
+)
 
 USAGE_CODES = {
     "godot_not_found",
     "blender_not_found",
+    "cannot_start",
     "project_not_found",
     "bad_path",
     "bad_mode",
@@ -227,6 +238,12 @@ def build_parser() -> argparse.ArgumentParser:
     blur.add_argument("--shutter", type=float, default=180.0, help="shutter angle in degrees (0-360, default 180)")
     blur.add_argument("--samples", type=int, help="the effect's samples (default: the effect's own)")
     blur.add_argument("--out", help="folder for the frames (default: artifacts/motion_blur)")
+    dof = commands.add_parser("dof", help="AaaDepthOfField against the mean of many points on the lens (P5)")
+    dof.add_argument("--case", action="append", choices=DOF_CASES, help="repeatable (default all)")
+    dof.add_argument("--mode", action="append", choices=DOF_MODES, help="repeatable (default all but msaa2)")
+    dof.add_argument("--f-stop", type=float, default=1.4, help="aperture (1-32, default 1.4)")
+    dof.add_argument("--points", type=int, default=256, help="points on the lens in the truth (16-1024, default 256)")
+    dof.add_argument("--out", help="folder for the pictures (default: artifacts/dof)")
     wear = commands.add_parser(
         "wear", help="bake a scene's geometry-driven wear volume (crevices, run-off, rust, sky) for its shaders"
     )
@@ -326,7 +343,9 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--set", action="append", default=[], metavar="NODE:PROPERTY=VALUE")
     play.add_argument("--set-shader", action="append", default=[], metavar="RES:PARAM=VALUE")
     play.add_argument("--headless", action="store_true", help="no rendering: logic only")
-    play.add_argument("--timeout", type=float, help="cap on the whole run, seconds (default: 900 to start, then 900)")
+    play.add_argument(
+        "--timeout", type=float, help="cap on the whole run, seconds (default: 1800 to start, then 1800 + perf + smoke)"
+    )
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
     play.add_argument(
@@ -449,6 +468,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "motion-blur": lambda: platform.motion_blur(
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
+        "dof": lambda: platform.dof(args.case, args.mode, args.f_stop, args.points, args.out),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "wetness": lambda: platform.wetness(args.scene, args.out),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
@@ -558,12 +578,19 @@ def _rest(values: list[str]) -> list[str]:
     return values[1:] if values and values[0] == "--" else values
 
 
+def _terminated(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
         # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
         parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
+    if threading.current_thread() is threading.main_thread():
+        # `timeout 100 aaa ...` or a job runner's stop ends only this process: end what it started too (below).
+        signal.signal(signal.SIGTERM, _terminated)
     platform = Platform()
     try:
         result = dispatch(platform, args)

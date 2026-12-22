@@ -1,0 +1,15 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://addons/aaa_render/shaders/glass_surface.gdshader" id="1"]
+
+[resource]
+resource_name = "glass_dirty"
+shader = ExtResource("1")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/thickness = 0.004
+shader_parameter/waviness = 0.003
+shader_parameter/dust = 0.55
+shader_parameter/streaks = 0.8
+shader_parameter/cracks = 0.35
