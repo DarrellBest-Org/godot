@@ -706,4 +706,14 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
         "texture_set": True,
         "engine_has_oblique": stats["engine_has_oblique"],
         "needs_oblique_claims": 1 if stats["engine_has_oblique"] else 0,
+        # What the mirror shows: its own layers and reach, never the main camera's screen-space passes or auto exposure
+        # (the reflection would be exposed twice), and an environment that follows the scene's as it changes.
+        # On an engine without the oblique near plane the receiving layer (20) is left out; 0xF does not hold it.
+        "view_layers": 0xF,
+        "view_far": 120.0,
+        "view_far_unlimited": 500.0,
+        "view_fog_density": pytest.approx(0.04),
+        "view_background_energy": pytest.approx(0.25),
+        "view_ssr": False,
+        "view_auto_exposure": False,
     }
