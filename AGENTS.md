@@ -289,7 +289,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](aaa/docs/features/G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
 | G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 47 | Add-on |
-| G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 44 | Engine C++; the largest engine job on the list |
+| G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 42 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 46 | Engine C++ |
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
