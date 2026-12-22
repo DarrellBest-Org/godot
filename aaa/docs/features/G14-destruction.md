@@ -1,8 +1,8 @@
 # G14 Destruction
 
-**Rating: 8 / 100.** Goal: 100. Breaking things.
+**Rating: 18 / 100.** Goal: 100. Breaking things.
 
-**Rating basis:** No stock destruction. CONA's block destruction is game code. Nothing in the fork.
+**Rating basis:** Step 1 of the destruction add-on (`aaa_destruction`): Voronoi fracture of boxes and convex solids, clipped off the main thread, and a wall that breaks into rigid pieces round the hit while the rest stands. Not timed on a real GPU, not networked.
 
 ## What 100 looks like
 
@@ -33,8 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing in the fork.
-- **Gap to 100:** Everything.
+- **Ours:** `AaaVoronoiFracture` (deterministic, closed convex pieces, pieces small near the hit) and `AaaFractureBody` (break at a point, held pieces, live-piece cap, expiry).
+- **Gap to 100:** Rough detail on broken faces, a support graph so undercut parts fall, networking, light and navigation updates, sound and dust, frame time on the reference GPU.
 
 ## How it gets built
 
@@ -43,4 +43,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Voronoi fracture add-on
+1. Rough, displaced broken faces and small crumbs, so breaks look like concrete up close
+2. A support graph: pieces cut off from the ground fall
+3. Frame time with 200 pieces on the RTX 3080 (acceptance line 1)

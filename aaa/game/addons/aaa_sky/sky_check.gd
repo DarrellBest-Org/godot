@@ -6,8 +6,8 @@ extends SceneTree
 ## The spec is {"shots": [{"name", "size": [w, h], "fov", "look": [elevation, bearing], "eye": metres up, "set": {AaaSky property:
 ## value}, "ground": bool, "places": [[x, z]], "exposure": float, "hdr": bool}]}. Each shot is saved as <name>.png (AgX) or, with "hdr",
 ## instead <name>.f32 (linear RGB floats, row by row). Prints "BUILD SKY {json}" with, per shot, the sun above the clouds
-## ("sun"), the light node's energy under them, the shares the clouds leave (also at each of "places" on the ground) and
-## whether they cast shadows.
+## ("sun"), the light node's energy under them, the shares the clouds leave (also at each of "places" on the ground),
+## whether they cast shadows, the moon and how many times brighter than real it all is drawn.
 
 const HILLS := [[0.6, 60.0], [2.0, 160.0], [6.0, 420.0], [14.0, 900.0], [28.0, 1700.0]]  # distance km, height m
 
@@ -82,7 +82,9 @@ func _run() -> void:
 			"light": node.sun_light.light_energy, "shade": node.sun_share(Vector3.ZERO, 150.0), "open": _open_share(node),
 			"casts": AaaSky.can_cast_shadows(), "places": shot.get("places", []).map(
 				func(at: Array) -> float: return node.sun_share(Vector3(at[0], 0.0, at[1]), 0.0)),
-			"direction": [node.sun_direction.x, node.sun_direction.y, node.sun_direction.z]}
+			"direction": [node.sun_direction.x, node.sun_direction.y, node.sun_direction.z],
+			"moon": [node.moon.direction.x, node.moon.direction.y, node.moon.direction.z],
+			"moon_lit": node.moon_lit, "moonlight": node.moon_energy, "brighter": node.brighter()}
 	print("BUILD SKY " + JSON.stringify(report))
 	quit(0)
 
