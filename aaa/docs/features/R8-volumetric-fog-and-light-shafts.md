@@ -1,8 +1,8 @@
 # R8 Volumetric fog and light shafts
 
-**Rating: 55 / 100.** Goal: 100. Light visible in the air: shafts, haze, halos around lamps.
+**Rating: 58 / 100.** Goal: 100. Light visible in the air: shafts, haze, halos around lamps.
 
-**Rating basis:** Stock froxel fog plus our screen-space sun shafts (merged). Shafts step at low froxel resolution; no multiple scattering.
+**Rating basis:** Stock froxel fog plus our screen-space sun shafts (merged). Shafts step at low froxel resolution. Multiple scattering approximation built in the fork engine (`Environment.volumetric_fog_multiple_scattering`, the single scattering term plus two octaves; strength 0 bit identical to stock 4.7.2; at strength 1 the shadowed fog in the test scene keeps 59 % of its open-air brightness, llvmpipe); not yet compared to a Cycles volume, no GPU cost numbers.
 
 ## What 100 looks like
 
@@ -39,7 +39,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** Froxel volumetric fog, FogVolume nodes.
 - **Ours:** `AaaSunShafts` screen-space shafts and starburst (merged).
-- **Gap to 100:** Resolution, reprojection, multiple scattering, local shafts.
+- **Gap to 100:** Resolution, reprojection, halo falloff checked against a Cycles volume, PASS-MS cost on the RTX 3080, local shafts.
 
 ## How it gets built
 
@@ -49,5 +49,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Froxel resolution and reprojection (T8)
-2. Multiple scattering
+2. Check the multiple scattering halo against Cycles and measure its cost
 3. GI-lit fog

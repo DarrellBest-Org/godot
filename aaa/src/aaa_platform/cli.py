@@ -159,6 +159,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ghost.add_argument("--alpha", action="store_true", help="a transparent bar (no motion vectors)")
     ghost.add_argument("--out", help="folder for the frames (default: artifacts/ghost_trail)")
+    wear = commands.add_parser(
+        "wear", help="bake a scene's geometry-driven wear volume (crevices, run-off, rust, sky) for its shaders"
+    )
+    wear.add_argument("scene", help="res:// scene (its AaaWearVolume gives the box and voxel)")
+    wear.add_argument("--out", help="res:// prefix (default: the scene's path + _wear)")
+    wear.add_argument("--voxel", type=float, help="voxel edge in meters (default: the volume node's)")
+
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
     swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
@@ -330,6 +337,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
+        "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "lod-gate": lambda: platform.lod_gate(args.paths, args.max_drop, args.threshold),

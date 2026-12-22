@@ -1,8 +1,8 @@
 # R6 Reflections
 
-**Rating: 51 / 100.** Goal: 100. Mirror and glossy reflections on floors, water, glass and metal.
+**Rating: 54 / 100.** Goal: 100. Mirror and glossy reflections on floors, water, glass and metal.
 
-**Rating basis:** Stock SSR and probes, plus our planar puddle mirror (merged) that now clips at its plane with the fork engine's oblique near plane (sub-feature 3 built: error vs the layer method 38.76 unclipped, 0.15 clipped, llvmpipe; no GPU numbers yet). No RT, probes leak sun indoors.
+**Rating basis:** Stock SSR and probes, plus our planar puddle mirror (merged) that clips at its plane with the fork engine's oblique near plane (PR #56). The pool now has a second mirror on the deck (sub-feature 3 shown in the scene: window, pillar and truss reflections in the deck puddles, llvmpipe LOW, no GPU numbers). No RT, probes leak sun indoors.
 
 ## What 100 looks like
 
@@ -39,8 +39,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SSR, reflection probes (box projection), sky.
-- **Ours:** `AaaPlanarReflection` for puddles (merged); on the fork engine it clips at the plane with Camera3D's oblique near plane, on stock Godot the receiver must sit on a layer the mirror skips.
-- **Gap to 100:** RT reflections, probe blending without leaks, PASS-MS and TSTAB numbers on the RTX 3080 for the mirror.
+- **Ours:** `AaaPlanarReflection` for puddles (merged), on the pool's basin floor and its deck; on the fork engine it clips at the plane with Camera3D's oblique near plane, on stock Godot the receiver must sit on a layer the mirror skips.
+- **Gap to 100:** RT reflections, probe blending without leaks, PASS-MS and TSTAB numbers on the RTX 3080 for the two mirrors (each is a second scene render).
 
 ## How it gets built
 

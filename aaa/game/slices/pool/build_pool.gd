@@ -47,6 +47,7 @@ func _initialize() -> void:
 	_build_decals()
 	_build_ivy()
 	_build_lighting()
+	_build_wear()
 	_build_gameplay()
 	_build_trees()
 	_build_audio()
@@ -162,6 +163,18 @@ func _build_basin() -> void:
 	mirror.receiver_layer = MIRROR_LAYER
 	mirror.strength = 1.5
 	_add(basin, mirror)
+
+	# The deck's wet tile mirrors the hall too. This mirror's camera sits below the deck, over the basin, so it
+	# needs the engine's oblique near plane to see past the deck's own slabs and the basin walls (on a stock Godot the
+	# receiving floor would have to sit on the mirror layer instead).
+	var deck_mirror := AaaPlanarReflection.new()
+	deck_mirror.name = "DeckMirror"
+	deck_mirror.position = Vector3.ZERO
+	deck_mirror.materials = [load("res://materials/tile_floor.tres")]
+	deck_mirror.extent = Vector2(24.0, 12.0)
+	deck_mirror.strength = 1.0
+	deck_mirror.needs_oblique = true
+	_add(basin, deck_mirror)
 
 
 ## One 2 m run of the basin's edge: the tiled wall below and the coping stone on the deck.
@@ -469,6 +482,25 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	_add(parent, field)
 
 
+# --- wear ----------------------------------------------------------------------------------------------
+
+const WEAR := "res://slices/pool/pool_wear.png"
+
+
+## Geometry-driven wear (addons/aaa_render/wear_volume.gd) over the hall, the corridor and the basin: grime in
+## the junctions, run-off below the windows and the skylight, rust below the trusses. The volume is baked from
+## the built scene (`aaa wear res://slices/pool/pool.tscn`); rebuild, then rebake, after moving geometry.
+func _build_wear() -> void:
+	var volume: Node3D = load("res://addons/aaa_render/wear_volume.gd").new()
+	volume.name = "Wear"
+	volume.position = Vector3(-2.1, 4.3, 0.0)
+	volume.set(&"size", Vector3(29.0, 12.6, 12.8))
+	volume.set(&"voxel_size", 0.1)
+	if ResourceLoader.exists(WEAR):
+		volume.set(&"volume", load(WEAR))
+	_add(_root, volume)
+
+
 # --- light ---------------------------------------------------------------------------------------------
 
 func _build_lighting() -> void:
@@ -488,17 +520,17 @@ func _build_lighting() -> void:
 	environment.sky = sky
 	environment.sky_rotation = Vector3(0.0, _sky_yaw(), 0.0)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_energy = 1.0
+	environment.ambient_light_energy = 0.8
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
 	environment.tonemap_exposure = 4.0
 	environment.tonemap_white = 8.0
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.22
-	environment.adjustment_saturation = 1.12
+	environment.adjustment_contrast = 1.26
+	environment.adjustment_saturation = 1.0
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.6
-	environment.ssao_intensity = 1.6
+	environment.ssao_intensity = 2.0
 	environment.ssil_enabled = true
 	environment.ssr_enabled = true
 	environment.ssr_max_steps = 48
@@ -509,12 +541,12 @@ func _build_lighting() -> void:
 	environment.glow_bloom = 0.04
 	environment.glow_hdr_threshold = 1.2
 	environment.volumetric_fog_enabled = true
-	environment.volumetric_fog_density = 0.004
+	environment.volumetric_fog_density = 0.0025
 	environment.volumetric_fog_albedo = Color(0.95, 0.90, 0.82)
 	environment.volumetric_fog_anisotropy = 0.35
 	environment.volumetric_fog_length = 40.0
 	environment.volumetric_fog_gi_inject = 0.4
-	environment.volumetric_fog_ambient_inject = 0.15
+	environment.volumetric_fog_ambient_inject = 0.08
 	var world := WorldEnvironment.new()
 	world.name = "WorldEnvironment"
 	world.environment = environment

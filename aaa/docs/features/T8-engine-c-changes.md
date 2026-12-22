@@ -1,8 +1,8 @@
 # T8 Engine (C++) changes
 
-**Rating: 20 / 100.** Goal: 100. Patches on `aaa/4.7` where stock Godot cannot do the job.
+**Rating: 25 / 100.** Goal: 100. Patches on `aaa/4.7` where stock Godot cannot do the job.
 
-**Rating basis:** The branch exists and is approved; two patches on `aaa/4.7` with doctests: ProbeGIVolume (PR #37, merged) and the oblique near plane (Camera3D clip plane, doctests plus a rendered test; on a software renderer only); no GPU-verified engine patch yet, froxel fog and the script-bound bake not started.
+**Rating basis:** The branch exists and is approved; three patches on `aaa/4.7`: ProbeGIVolume (PR #37), the oblique near plane (PR #56) and fog multiple scattering (froxel shader and Environment property, rendered test; software renderer only); no GPU-verified engine patch yet, froxel resolution and the script-bound bake not started.
 
 ## What 100 looks like
 
@@ -31,7 +31,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** n/a.
-- **Ours:** `aaa/4.7` with ProbeGIVolume and the oblique near plane.
+- **Ours:** `aaa/4.7` with ProbeGIVolume, the oblique near plane and fog multiple scattering.
 - **Gap to 100:** Script-bound lightmap bake, froxel fog resolution, GPU verification, upstreaming.
 
 ## How it gets built
