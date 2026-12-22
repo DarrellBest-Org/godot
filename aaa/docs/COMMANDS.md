@@ -33,7 +33,7 @@ review), 2 usage error or missing tool.
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
-| `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot. Place it with `AaaTreeStand` |
+| `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
 | `aaa leaf-atlas RECIPE.json --out PREFIX` | Leaf atlas (albedo with alpha, normal) cut from scanned plant sheets by a recipe: `sources/foliage/*.json` |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
@@ -322,6 +322,33 @@ surfaces count as glass (light passes, rain does not); nodes in the group `aaa_n
 On few cores a render of a scene with many new shaders can hang after its first frame (seen on 4 cores with
 llvmpipe); `threading/worker_pool/max_threads=16` in an untracked `game/override.cfg` got past it.
 
+## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
+
+`AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce`) over a rectangle, seeded and spaced.
+Give it `far_models` (each model's impostor, from `aaa impostor`) and every tree hands over to its stand-in at `far_radii`
+times its own bounding sphere. The handover is a per-pixel dissolve over 10 % of the distance either side
+(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike: Godot's own range fades multiply alpha, so
+cut-out leaves vanish half way in one frame. `viewers` (a box, world space) says where cameras can be; stand-ins nobody
+in it can see are not built. `slices/pool/pool_trees.gd` is the example. Placement check, headless:
+`godot --headless --path game --script res://addons/aaa_foliage/tree_stand_check.gd`. Film of one handover, and the same
+move with the mesh all the way (what the second film does not show is the handover's own):
+`... tree_stand_check.gd -- swap <model.glb> <model_far.tscn> <dir> <radii> <sun yaw>`.
+
+## Quality presets and plants (`addons/aaa_render/quality_presets.gd`)
+
+`AaaQuality.apply("low" | "medium" | "high", viewport, environment)`. A node that scales its own cost joins the group
+`AaaQuality.QUALITY_GROUP` and has `quality_changed()`, called after each apply; it reads its settings with
+`AaaQuality.value(name)`. Before any apply, everything is as authored (HIGH).
+
+| Setting | low | medium | high |
+|---|---|---|---|
+| `foliage_density`: share of vine leaves, litter, weeds and moss drawn (vine leaves grow a little to make up) | 0.45 | 0.75 | 1 |
+| `foliage_distance`: times a tree stand's `far_radii` | 0.17 | 0.33 | 1 |
+| `ground_cover_shadows`: 0 none, 1 plants, 2 dead leaves too | 0 | 1 | 2 |
+
+`apply` also sets the project's MSAA setting at run time: Godot compiles pipelines ahead of time for that setting, not
+for the viewport's, so a preset with another MSAA compiled every surface twice (on llvmpipe about 1 GB on LOW).
+
 ## Rubble (`addons/aaa_rubble`)
 
 `rubble_field.gd` on a Node3D makes a heap from `fragment_count` fragments (up to millions) when the scene
@@ -599,7 +626,8 @@ octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' met
 (hemi-octahedral layout), orthographic, into three passes: albedo with alpha (the renderer's unshaded draw),
 normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
 turns the albedo to sRGB, bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
-`<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
+`<prefix>_normal.png` (with lossless, mipmapped import settings), for a model with cut-out surfaces `<prefix>_leaf.png` (half size: which
+texels are leaves, so the shader can tint them and let light through; `leaf_tint`, `leaf_transmission`), and `<prefix>.tscn`: a MeshInstance3D with a quad
 and `addons/aaa_render/shaders/impostor_lit.gdshader`, the model's bounds as its cull box and its mean roughness. Default prefix
 `res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
 

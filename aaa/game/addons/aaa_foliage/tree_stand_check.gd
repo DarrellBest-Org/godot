@@ -50,6 +50,8 @@ func _run() -> void:
 		stats[name] = {"trees": trees, "built": stand.get_child_count(true), "leafy": leafy, "shadows": shadows}
 	stats["impostors"] = await _impostors_for_viewers()
 	stats["white"] = _white_colours()
+	stats["thinning"] = _thinning()
+	stats["presets"] = await _presets()
 	print("BUILD STAND " + JSON.stringify(stats))
 	quit(0)
 
@@ -101,6 +103,58 @@ func _white_colours() -> Array[bool]:
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		out.append(AaaGroundCover._without_white(mesh).surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR == 0)
+	return out
+
+
+## What AaaCoverData keeps of 1000 instances at three densities, by index (written into each one's position), and
+## whether full density hands back the stored buffer as it is.
+func _thinning() -> Dictionary:
+	var cover := AaaCoverData.new()
+	var buffer := PackedFloat32Array()
+	buffer.resize(1000 * AaaCoverData.STRIDE)
+	for k in 1000:
+		buffer[k * AaaCoverData.STRIDE] = 1.0
+		buffer[k * AaaCoverData.STRIDE + 3] = float(k)
+	cover.keys = ["leaf@0"]
+	cover.buffers = [buffer]
+	var out := {"whole": cover.thinned(0, 1.0, 1.0) == buffer}
+	for density: float in [0.75, 0.45]:
+		var kept := []
+		var thinned := cover.thinned(0, density, 1.5)
+		for k in thinned.size() / AaaCoverData.STRIDE:
+			kept.append(int(thinned[k * AaaCoverData.STRIDE + 3]))
+		out[str(density)] = {"kept": kept, "size": thinned[0]}
+	return out
+
+
+## One tree's swap distance and one vine's drawn leaves under each preset, on nodes already in the scene.
+func _presets() -> Dictionary:
+	var stand := AaaTreeStand.new()
+	stand.models = [load("res://foliage/trees/searsia_lucida_a.glb")] as Array[PackedScene]
+	stand.far_models = [load("res://foliage/trees/searsia_lucida_a_far.tscn")] as Array[PackedScene]
+	stand.region = Vector2.ZERO
+	stand.count = 1
+	root.add_child(stand)
+	var growth := AaaCoverData.new()
+	var buffer := PackedFloat32Array()
+	buffer.resize(1000 * AaaCoverData.STRIDE)
+	growth.keys = ["contact@0"]
+	growth.buffers = [buffer]
+	var vine := AaaVine.new()
+	vine.growth = growth
+	root.add_child(vine)
+	var out := {}
+	for preset: String in ["high", "medium", "low", "high"]:
+		AaaQuality.apply(preset, root, null)
+		await process_frame
+		await process_frame
+		var drawn := 0
+		for node in vine.get_children(true):
+			if node is MultiMeshInstance3D and not node.is_queued_for_deletion():
+				drawn += (node as MultiMeshInstance3D).multimesh.instance_count
+		out[preset] = {"distance": stand.swap_distance(0), "drawn": drawn}
+	stand.queue_free()
+	vine.queue_free()
 	return out
 
 

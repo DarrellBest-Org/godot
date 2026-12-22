@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import struct
 from pathlib import Path
@@ -14,7 +15,7 @@ from PIL import Image
 
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import Platform, pair_ssim
 
 LEAVES = 400
 BARK_UV = [(i % 4 / 4, i // 4) for i in range(8)]
@@ -159,6 +160,34 @@ def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Sett
     # An impostor is built only where some camera position is past the swap distance, whatever preset is applied.
     assert stats["impostors"] == {"anywhere": 1, "near": 0, "across": 1, "near_low": 1, "near_high_again": 0}
     assert stats["white"] == [True, False], "all-white vertex colours are dropped, others kept"
+
+    thinning = stats["thinning"]
+    assert thinning["whole"], "full density draws the stored plants untouched"
+    some, few = thinning["0.75"]["kept"], thinning["0.45"]["kept"]
+    assert abs(len(some) - 750) <= 5 and abs(len(few) - 450) <= 5
+    assert set(few) < set(some), "a lower density only takes away"
+    assert max(b - a for a, b in itertools.pairwise(few)) <= 5, "thinned evenly, no bare patches"
+    assert thinning["0.45"]["size"] == 1.5
+
+    # The presets reach nodes already in the scene, and HIGH after LOW is HIGH again.
+    presets = stats["presets"]
+    assert presets["low"]["distance"] < presets["medium"]["distance"] < presets["high"]["distance"]
+    assert presets["high"]["drawn"] == 1000 and presets["low"]["drawn"] < presets["medium"]["drawn"] < 1000
+
+
+@pytest.mark.render
+def test_a_scanned_bush_hands_over_to_its_impostor_without_a_pop(settings: Settings, tmp_path: Path) -> None:
+    """The camera backs away through LOW's swap distance twice: once with the handover, once with the mesh all the way.
+    No pair of frames may differ more than the 0.02 budget beyond what the camera's own move does to that pair."""
+    tree = "res://foliage/trees/searsia_lucida_a"
+    arguments = ["swap", f"{tree}.glb", f"{tree}_far.tscn", str(tmp_path / "film"), "6.1", "180"]
+    lines = Platform(settings).build("res://addons/aaa_foliage/tree_stand_check.gd", arguments, rendered=True)["lines"]
+    marker = "BUILD STANDSWAP "
+    run = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
+    assert run["triangles"][0] > 10_000 and run["triangles"][-1] == 2, "the film crosses the handover"
+    swap, mesh = (np.array(pair_ssim([Path(frame) for frame in run["frames"][film]])[0]) for film in ("swap", "mesh"))
+    print("DROP", float((mesh - swap).max()))
+    assert (mesh - swap).max() <= 0.02
 
 
 def test_the_pool_trees_stand_outside_the_hall_and_cast_no_shadow() -> None:
