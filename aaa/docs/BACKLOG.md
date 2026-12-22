@@ -250,3 +250,9 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost and swap cost of texture streaming.
 - Warn once when the textures that must stay loaded (full-resolution uses plus the smallest mips) exceed the budget by
   themselves. Today it only shows in the reported numbers.
+
+## Owed, from the G8 debris review (PR 73)
+
+- Pool load time: on cloud llvmpipe it rose from about 99 s to 140-199 s with the soil banks and the new rubble. The cause is unknown (generating them takes about 3 s). Find it, and measure the load on Thor.
+- Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice) and of the rubble's multimeshes (one per kind, shape, size class and cell).
+- Owed on Thor: the crest of the basin heap is near white in direct sun at LOW on llvmpipe (view_5); check it on a real GPU.
