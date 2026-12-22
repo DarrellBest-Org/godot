@@ -17,6 +17,7 @@ SCALES = {
     "stucco": (0.67, 2.07),
     "plaster": (0.67, 2.07),
     "concrete": (0.72, 1.45),
+    "timber": (0.67, 1.3),
 }
 
 
@@ -27,20 +28,21 @@ def test_heaps_of_scanned_pieces(settings: Settings, monkeypatch: pytest.MonkeyP
     line = next(line for line in lines if line.startswith("BUILD PIECES "))
     report: dict[str, Any] = json.loads(line.removeprefix("BUILD PIECES "))
 
-    assert len(report["triangles"]) == 42
+    assert len(report["triangles"]) == 54
     assert all(near > 3 * mid > 3 * far for near, mid, far in report["triangles"].values())
-    assert report["levels"] == [[3, 2, 1]] * 3, "a batch lacks a distant version"
+    assert report["levels"] == [[3, 2, 1]] * 4, "a batch lacks a distant version"
     assert report["off_middle"] < 0.001
 
     heap = report["heap"]
-    assert heap["pieces"] == 42 and heap["kinds"]["brick"] > 50 and heap["kinds"]["plaster"] > 50
+    assert heap["pieces"] == 54 and heap["kinds"]["brick"] > 50 and heap["kinds"]["plaster"] > 50
     assert heap["kinds"]["concrete"] > 0, "concrete comes from its set"
+    assert heap["kinds"]["timber"] > 50, "timber comes only from a set"
     assert heap["kinds"]["tile"] > 0, "kinds without a set keep the kit's shapes"
-    assert heap["multimeshes"] < 30, "the shapes of a set are drawn together"
+    assert heap["multimeshes"] < 40, "the shapes of a set are drawn together"
     for name, (low, high) in report["scales"].items():
         lowest, highest = SCALES[name.split("_")[0]]
         assert high < highest, f"{name} was blown up"
-        if "chip" not in name and "shard" not in name:
+        if not any(crumb in name for crumb in ("chip", "shard", "splinter")):
             assert low > lowest, f"{name} was shrunk"
     assert len(report["scales"]) > 20, "most pieces are used"
 

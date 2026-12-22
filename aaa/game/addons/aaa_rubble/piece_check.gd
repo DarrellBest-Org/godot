@@ -4,7 +4,7 @@ extends SceneTree
 ##     godot --headless --path game --script res://addons/aaa_rubble/piece_check.gd
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
-const SETS: Array[String] = ["brick", "stucco", "concrete"]
+const SETS: Array[String] = ["brick", "stucco", "concrete", "timber"]
 
 
 func _initialize() -> void:
@@ -71,7 +71,7 @@ static func _heap(sets: Array[Resource]) -> Node3D:
 	heap.size_min = 0.02
 	heap.size_max = 1.5
 	heap.size_exponent = 1.4
-	heap.kind_shares = PackedFloat32Array([0.1, 0.4, 0.1, 0.4])
+	heap.kind_shares = PackedFloat32Array([0.1, 0.4, 0.1, 0.4, 0.3])
 	heap.far_range = 0.0  # the threaded path has no distant version
 	return heap
 

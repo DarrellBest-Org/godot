@@ -20,7 +20,7 @@ const SHAPES_WIDTH := 1536  # texels in a row of the shapes' texture: 512 corner
 ## Its shader must be rubble_piece.gdshader, or place the corners as that one does.
 @export var material: ShaderMaterial
 ## Which share of the heap these pieces are (`RubbleField.Kind`).
-@export_enum("Concrete", "Plaster", "Tile", "Brick") var kind := 0
+@export_enum("Concrete", "Plaster", "Tile", "Brick", "Timber") var kind := 0
 ## Names that start with this are crumbs, which may be shrunk to any size.
 @export var crumbs := ""
 ## Names that start with this are clumps, still stuck together. Only `clump_share` of the times one would fit the size is it
@@ -35,6 +35,8 @@ const SHAPES_WIDTH := 1536  # texels in a row of the shapes' texture: 512 corner
 @export var rigid := ""
 ## How far a piece may be scaled from its real size.
 @export var stretch := Vector2(0.9, 1.1)
+## Scale pieces along their length (X) only, as lumber keeps its section.
+@export var lengthwise := false
 ## Share of the pieces that lie with their finished face down.
 @export_range(0.0, 1.0, 0.01) var face_down := 0.0
 
@@ -153,7 +155,7 @@ func _piece(label: String, box: AABB, surfaces: Array[Array]) -> Dictionary:
 	for surface in surfaces:
 		triangles.append((surface[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3)
 	return {
-		"name": label, "kind": kind, "box": box.size, "length": box.get_longest_axis_size(), "painted": painted,
+		"name": label, "kind": kind, "box": box.size, "length": box.get_longest_axis_size(), "painted": painted, "lengthwise": lengthwise,
 		"stretch": Vector2.ONE if rigid != "" and label.begins_with(rigid) else stretch,
 		"face_down": face_down, "crumb": crumbs != "" and label.begins_with(crumbs),
 		"plain": plain != "" and label.begins_with(plain), "clump": clumps != "" and label.begins_with(clumps),
