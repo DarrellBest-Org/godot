@@ -92,10 +92,10 @@ def face() -> tuple[Path, list[str]]:
     return folder, json.loads((folder / "head.json").read_text(encoding="utf-8"))["expressions"]
 
 
-def _lid_gap(rig: tuple[np.ndarray, np.ndarray, np.ndarray], folder: Path, side: int) -> float:
+def _lid_gap(rig: expressions.Face, folder: Path, side: int) -> float:
     """How far open (m) the middle of an eye is, from the kit vertices nearest its lid landmarks."""
     marks = np.array(json.loads((folder / "head.json").read_text(encoding="utf-8"))["landmarks"])
-    _, rest, moved = rig
+    rest, moved = rig.rest, rig.moved
     at = [int(np.linalg.norm(rest - marks[n], axis=1).argmin()) for n in ((37, 38, 41, 40), (43, 44, 47, 46))[side]]
     return float(moved[at[:2], 1].mean() - moved[at[2:], 1].mean())
 
@@ -108,13 +108,30 @@ def test_a_blink_closes_the_eye_and_only_that_one(face: tuple[Path, list[str]]) 
     assert abs(_lid_gap(blink, folder, 1)) < 0.0004, "shut, and the lids do not cross"
     assert _lid_gap(blink, folder, 0) == pytest.approx(_lid_gap(opened, folder, 0), abs=1e-5)
     for eye in json.loads((folder / "head.json").read_text(encoding="utf-8"))["eyes"]:
-        away = np.linalg.norm(blink[2] - eye["centre"], axis=1)[np.abs(blink[2] - blink[1]).max(axis=1) > 0.002]
+        away = np.linalg.norm(blink.moved - eye["centre"], axis=1)[np.abs(blink.moved - blink.rest).max(axis=1) > 0.002]
         assert away.min() > 0.9 * eye["tip"], "no lid goes through the eyeball"
+
+
+def test_folds_follow_the_expression(face: tuple[Path, list[str]]) -> None:
+    folder, names = face
+    marks = np.array(json.loads((folder / "head.json").read_text(encoding="utf-8"))["landmarks"])
+    forehead, frown = marks[[19, 24]].mean(0) + np.array([0.0, 0.028, 0.0]), marks[[21, 22]].mean(0)
+
+    def folded(at: np.ndarray, *shapes: str) -> float:
+        rig = expressions.read(folder / "head.rig", dict.fromkeys(shapes, 1.0), names)
+        flat = np.linalg.norm((rig.rest - at)[:, :2], axis=1)
+        return float(rig.folded[(flat < 0.012) & (rig.rest[:, 2] > at[2] - 0.03)].mean())
+
+    raised, lowered = ("browInnerUp_L", "browInnerUp_R"), ("browDown_L", "browDown_R")
+    assert folded(forehead, *raised) > 0.5, "raised brows crease the forehead"
+    assert folded(frown, *lowered) > 0.5, "lowered ones crease the skin between them"
+    assert folded(forehead, *lowered) < 0.1 and folded(frown, *raised) < 0.1, "and not the other way round"
+    assert folded(forehead) == folded(forehead, "jawOpen") == 0.0
 
 
 def test_beard_goes_with_the_jaw(face: tuple[Path, list[str]]) -> None:
     folder, names = face
-    corners, rest, moved = expressions.read(folder / "head.rig", {"jawOpen": 0.7}, names)
+    corners, rest, moved, _ = expressions.read(folder / "head.rig", {"jawOpen": 0.7}, names)
     points, _, _, ties = groom.read(folder / "beard.hair")
     carried = expressions.follow(points, rest[corners[ties]], moved[corners[ties]])
     patch = np.linalg.norm(moved[corners[ties]] - rest[corners[ties]], axis=2)
