@@ -1,6 +1,6 @@
 # G5 Texture streaming
 
-**Rating: 50 / 100.** Goal: 100. Loading only the mip levels the camera needs.
+**Rating: 58 / 100.** Goal: 100. Loading only the mip levels the camera needs.
 
 **Rating basis:** Steps 1, 2 and 3a (PRs #83, #93 and #115, merged into `aaa/4.7`): mip streaming within a fixed budget,
 background loads, budget reporting and GPU feedback work and are tested. Shaders report the detail they really sample, so
@@ -15,6 +15,14 @@ over 0.2 s instead of popping, and fades out before a tight budget takes it away
 biggest mean change between two frames fell from 7.0 to 1.7 of 255, and the settled picture is identical. An exported game with
 baked shaders compiles no material shaders at start (10 without baking). Held at 50: no virtual textures or lightmaps, no GPU
 timings, D3D12 and Metal never run.
+
+50 to 58 (2026-12-22, engine PR 142 on `aaa/4.7`, reviewed by a second agent who rebuilt and re-ran it): step 4. Virtual
+textures: large textures load only the 128x128 pages on screen, in any material, without a new import. A ground with three 16K
+maps at 1440p: 683 MiB fully loaded, 63 MiB virtual, 43 MiB with whole mips at a 64 MiB budget. In a close-up the virtual ground
+differs from full resolution by 1.9 of 255 on average, whole mips by 7.7. 32 kinds of texture lookups look the same as without it
+(67 of 67 checks). The picture is final about 20 frames after a camera jump, counted by the author on a software renderer.
+Held at 58: decals are not virtual, tiled 4K walls gain only 2 to 4 times, no GPU timings, slanted surfaces with anisotropic
+filtering not checked on a GPU, D3D12 and Metal never run, CONA not measured.
 
 ## What 100 looks like
 
@@ -47,8 +55,15 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 - **Stock Godot 4.7.2:** None; every texture fully resident.
 - **Ours:** Imported 2D textures and texture arrays stream (Forward+ and Mobile, off by default). Settings are under
   `rendering/textures/streaming/`. Forward+ measures what it needs on the GPU and fades mips; Mobile, XR and reflection probes estimate it.
-- **Gap to 100:** Virtual textures, lightmaps, and proof on a real GPU
+  In Forward+, textures from `virtual_texture_size` pixels up load pages instead of whole mips (0, the default, turns that off).
+- **Not streamed:** textures embedded in imported models as Basis Universal, cubemaps, 3D textures, lightmaps. Texture arrays,
+  decals and UI are never virtual.
+- **Gap to 100:** Virtual decals, model textures embedded as Basis Universal, and proof on a real GPU
   (settle time, frame cost, CONA's 4 GB target).
+
+**Testing with virtual textures on:** `virtual.sh` is the check for them. The older mip checks (`checks.sh`) read which mips are
+loaded, and a virtual texture has no such mips, so their mip lines report FAIL by design when `virtual_texture_size` is at or
+below the size of the test yard's 4K textures. Run them with it at 0 or 8192, where all 76 pass.
 
 ## How it gets built
 
@@ -57,5 +72,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Virtual textures
-2. Lightmaps (they are imported without mipmaps today)
+1. Measure CONA's city with streaming off and on, and stream the textures embedded in its models if they are the larger share
+2. GPU timings on Thor
+3. Lightmaps: measured and put off. The pool's whole lightmap is 4.25 MiB. Worth it once a scene has 4096 atlases (64 MiB each)
