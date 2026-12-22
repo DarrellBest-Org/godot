@@ -263,7 +263,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R21 | [Tessellation and displacement](aaa/docs/features/R21-tessellation-and-displacement.md) (new) | 0 | Engine C++ |
 | R22 | [Volumetric effects](aaa/docs/features/R22-volumetric-effects.md) (new) | 5 | Engine C++ |
 | R23 | [GPU work graphs](aaa/docs/features/R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
-| R24 | [Gaussian splats and radiance fields](aaa/docs/features/R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
+| R24 | [Gaussian splats and radiance fields](aaa/docs/features/R24-gaussian-splats-and-radiance-fields.md) (new) | 18 | Add-on (compute) first |
 
 ### Post, camera and image quality (average 41)
 
