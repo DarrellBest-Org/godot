@@ -186,6 +186,7 @@
 [ext_resource type="Script" path="res://addons/aaa_render/sun_shafts.gd" id="184_yjjh2"]
 [ext_resource type="Script" path="res://addons/aaa_render/auto_exposure.gd" id="185_xpcrg"]
 [ext_resource type="Script" path="res://addons/aaa_render/motion_blur.gd" id="186_4hxoh"]
+[ext_resource type="Script" path="res://addons/aaa_render/grade.gd" id="172_grade"]
 [ext_resource type="Script" path="res://addons/aaa_render/lens.gd" id="187_i44rq"]
 [ext_resource type="Shader" path="res://materials/shaders/vignette.gdshader" id="188_pcdq3"]
 [ext_resource type="Script" path="res://addons/aaa_render/stained_glass.gd" id="189_2rle5"]
@@ -2924,18 +2925,17 @@ ssao_enabled = true
 ssao_radius = 0.6
 ssil_enabled = true
 glow_enabled = true
-glow_intensity = 0.35
-glow_bloom = 0.04
+glow_intensity = 0.15
 glow_hdr_threshold = 1.2
 volumetric_fog_enabled = true
-volumetric_fog_density = 0.0025
-volumetric_fog_albedo = Color(0.95, 0.9, 0.82, 1)
+volumetric_fog_density = 0.0016
+volumetric_fog_albedo = Color(0.8, 0.9, 1, 1)
 volumetric_fog_gi_inject = 0.4
 volumetric_fog_anisotropy = 0.35
 volumetric_fog_length = 40.0
 volumetric_fog_ambient_inject = 0.08
 adjustment_enabled = true
-adjustment_contrast = 1.26
+adjustment_contrast = 1.2
 
 [sub_resource type="CompositorEffect" id="CompositorEffect_fd5h2"]
 resource_local_to_scene = false
@@ -2947,7 +2947,7 @@ needs_normal_roughness = false
 script = ExtResource("184_yjjh2")
 sun_direction = Vector3(-0.43710423, 0.36487678, 0.8220735)
 tint = Color(1, 0.84, 0.62, 1)
-intensity = 0.7
+intensity = 0.5
 luminance_threshold = 20.0
 falloff_radius = 0.9
 
@@ -2961,6 +2961,28 @@ needs_normal_roughness = false
 script = ExtResource("185_xpcrg")
 key = -5.55
 max_brighten = 2.5
+
+[sub_resource type="CompositorEffect" id="CompositorEffect_grade"]
+resource_local_to_scene = false
+resource_name = ""
+enabled = true
+effect_callback_type = 4
+needs_motion_vectors = false
+needs_normal_roughness = false
+script = ExtResource("172_grade")
+middle_grey = 0.045
+contrast = 1.15
+shadow_stops = 0.5
+shadow_tint = Color(0.7, 0.9, 1, 1)
+shadow_saturation = 0.55
+midtone_stops = -0.45
+midtone_saturation = 0.9
+highlight_stops = 0.4
+highlight_tint = Color(1, 0.91, 0.67, 1)
+highlight_saturation = 1.15
+local_highlights = 0.35
+local_shadows = 0.1
+local_detail = 1.15
 
 [sub_resource type="CompositorEffect" id="CompositorEffect_hxbtx"]
 resource_local_to_scene = false
@@ -2985,11 +3007,10 @@ aberration = 0.0015
 halation_intensity = 0.35
 halation_threshold = 2.0
 vignette = 0.8
-split_tone = 0.3
 grain = 0.04
 
 [sub_resource type="Compositor" id="Compositor_evov2"]
-compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_fd5h2"), SubResource("CompositorEffect_8ar0g"), SubResource("CompositorEffect_hxbtx"), SubResource("CompositorEffect_014li")])
+compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_fd5h2"), SubResource("CompositorEffect_8ar0g"), SubResource("CompositorEffect_hxbtx"), SubResource("CompositorEffect_grade"), SubResource("CompositorEffect_014li")])
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_64f5c"]
 shader = ExtResource("188_pcdq3")
