@@ -1044,6 +1044,26 @@ TEST_CASE("[VirtualGeometry] Skinned meshes keep their bones in a file") {
 	CHECK(loaded->get_bone_pairs() == vm->get_bone_pairs());
 	CHECK(loaded->get_arrays()[Mesh::ARRAY_WEIGHTS] == arrays[Mesh::ARRAY_WEIGHTS]);
 
+	// The same weights with room for 8 bones per vertex.
+	Array wide = arrays.duplicate();
+	PackedInt32Array wide_bones;
+	PackedFloat32Array wide_weights;
+	const PackedInt32Array narrow_bones = arrays[Mesh::ARRAY_BONES];
+	const PackedFloat32Array narrow_weights = arrays[Mesh::ARRAY_WEIGHTS];
+	for (int i = 0; i < narrow_bones.size(); i += 4) {
+		wide_bones.append_array(narrow_bones.slice(i, i + 4));
+		wide_bones.append_array({ 0, 0, 0, 0 });
+		wide_weights.append_array(narrow_weights.slice(i, i + 4));
+		wide_weights.append_array({ 0.0f, 0.0f, 0.0f, 0.0f });
+	}
+	wide[Mesh::ARRAY_BONES] = wide_bones;
+	wide[Mesh::ARRAY_WEIGHTS] = wide_weights;
+	Ref<VirtualMesh> eight;
+	eight.instantiate();
+	REQUIRE(eight->create_from_arrays(wide) == OK);
+	CHECK(eight->get_cluster_skin() == vm->get_cluster_skin());
+	CHECK(eight->get_cluster_bend() == vm->get_cluster_bend());
+
 	// Lists that point outside are not followed.
 	PackedInt32Array skin = vm->get_cluster_skin();
 	skin.set(0, skin.size());

@@ -6,6 +6,7 @@
 	<description>
 		Draws a [VirtualMesh]. Every frame it picks the cut of the mesh's cluster hierarchy whose simplification error projects to at most [member lod_error_pixels] pixels on the viewport's current camera, and draws only those triangles: parts near the camera get the source detail, far parts get coarse clusters, and the seams between them stay closed. The cut is shared by every pass that draws the instance, shadows included.
 		The cut is picked on the CPU and uploaded with [method RenderingServer.mesh_surface_update_index_region] and [method RenderingServer.mesh_surface_set_index_draw_count], only when it changes. Each instance holds its own copy of the vertex data. There is no frustum or occlusion culling of clusters: parts of the mesh outside the view are still drawn. To draw many copies of one mesh, use [VirtualMultiMeshInstance3D], which picks the cuts on the GPU and shares the vertex data.
+		If the mesh has bones and [member skeleton] is set, it is deformed like in a [MeshInstance3D], and the cut follows the pose: joints that bend get more triangles. Every vertex of the source mesh is still skinned whenever the pose changes, whatever the cut, so only the cost of drawing triangles goes down. The cut is picked for the pose of the last skeleton update, which can be one frame old. The deformation itself never is.
 		[b]Note:[/b] The cut follows only the current camera of the viewport the node is in, normally the main viewport. Other viewports that draw the node get the same cut.
 		[b]Note:[/b] [constant Viewport.DEBUG_DRAW_WIREFRAME] shows the wireframe of the first cut, not the current one.
 	</description>
@@ -30,6 +31,12 @@
 				Returns the number of triangles in the current cut.
 			</description>
 		</method>
+		<method name="get_skin_reference" qualifiers="const">
+			<return type="SkinReference" />
+			<description>
+				Returns the [SkinReference] that connects this node to its [member skeleton], or [code]null[/code] without one.
+			</description>
+		</method>
 		<method name="update_cut_for_camera">
 			<return type="void" />
 			<param index="0" name="camera" type="Camera3D" />
@@ -44,6 +51,12 @@
 		</member>
 		<member name="lod_error_pixels" type="float" setter="set_lod_error_pixels" getter="get_lod_error_pixels" default="1.0">
 			The largest simplification error allowed on screen, in pixels. Lower is more detailed and more expensive; [code]1.0[/code] is visually lossless at the viewport's resolution.
+		</member>
+		<member name="skeleton" type="NodePath" setter="set_skeleton_path" getter="get_skeleton_path" default="NodePath(&quot;&quot;)">
+			The path to the [Skeleton3D] that deforms the mesh. This node should be its child, without a transform of its own.
+		</member>
+		<member name="skin" type="Skin" setter="set_skin" getter="get_skin">
+			The [Skin] that ties the bones of the mesh to those of the [member skeleton]. If [code]null[/code], one is made from the rest pose of the skeleton.
 		</member>
 		<member name="virtual_mesh" type="VirtualMesh" setter="set_virtual_mesh" getter="get_virtual_mesh">
 			The [VirtualMesh] to draw.
