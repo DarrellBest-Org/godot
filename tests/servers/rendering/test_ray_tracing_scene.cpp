@@ -98,4 +98,10 @@ TEST_CASE("[RayTracingScene] Lightmap captures keep their brightness and directi
 	CHECK_MESSAGE((record.lightmap >> 8) == 0, "Darkness packs without dividing by zero.");
 }
 
+TEST_CASE("[RayTracingScene] Which materials probe rays pass through") {
+	CHECK_FALSE_MESSAGE(RayTracingScene::is_see_through(true, 0.0f), "Opaque and alpha-scissor materials stop the ray whatever their alpha.");
+	CHECK_MESSAGE(RayTracingScene::is_see_through(false, 0.3f), "Glass lets it through.");
+	CHECK_FALSE_MESSAGE(RayTracingScene::is_see_through(false, 1.0f), "Blended but opaque by colour, as decals on a wall: the same rule as ProbeGIVolume's geometry.");
+}
+
 } // namespace TestRayTracingScene

@@ -24,180 +24,15 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #endif
 
-#include "../oct_inc.glsl"
-
-#define M_PI 3.14159265359
-
-#define IRRADIANCE_INTERIOR 6
-#define IRRADIANCE_TILE 8
-#define DEPTH_INTERIOR 14
-#define DEPTH_TILE 16
+#include "probe_gi_inc.glsl"
 
 #define FLAG_TWO_SIDED 1u
 
-#define SKY_MODE_NONE 0u
-#define SKY_MODE_COLOR 1u
-#define SKY_MODE_SKY 2u
-
-struct VolumeData {
-	mat4 to_world; // Volume local space (a box centered at the origin) to world.
-	mat4 to_local;
-
-	vec3 half_size;
-	float energy;
-
-	ivec3 probe_counts;
-	int rays_per_probe;
-
-	vec3 probe_spacing;
-	float normal_bias;
-
-	float view_bias;
-	float hysteresis;
-	float max_depth;
-	float blend_distance;
-
-	float bounce;
-	float sky_energy;
-	uint sky_mode;
-	uint light_count;
-
-	vec4 sky_color_or_orientation; // Color for SKY_MODE_COLOR, sky orientation quaternion xyz + sign for SKY_MODE_SKY.
-
-	vec2 sky_border_size;
-	float specular_energy;
-	float specular_roughness_start;
-
-	vec4 ray_rotation[3]; // Random rotation for this update's ray directions (rows).
-
-	uint probe_offset; // First probe updated this frame (round robin).
-	uint probe_update_count;
-	uint probe_count;
-	uint node_count;
-};
-
-// Octahedral helpers (oct_inc.glsl provides vec3_to_oct / oct_to_vec3 in [-1, 1]).
-
-ivec2 probe_tile(int probe_index, ivec3 counts) {
-	int x = probe_index % counts.x;
-	int y = (probe_index / counts.x) % counts.y;
-	int z = probe_index / (counts.x * counts.y);
-	return ivec2(x + z * counts.x, y);
-}
-
-ivec3 probe_coord_from_index(int probe_index, ivec3 counts) {
-	return ivec3(probe_index % counts.x, (probe_index / counts.x) % counts.y, probe_index / (counts.x * counts.y));
-}
-
-int probe_index_from_coord(ivec3 coord, ivec3 counts) {
-	return coord.x + coord.y * counts.x + coord.z * counts.x * counts.y;
-}
-
-vec3 probe_local_position(ivec3 coord, VolumeData v) {
-	return -v.half_size + vec3(coord) * v.probe_spacing;
-}
-
-vec3 probe_world_position(ivec3 coord, VolumeData v) {
-	return (v.to_world * vec4(probe_local_position(coord, v), 1.0)).xyz;
-}
-
-// Spherical Fibonacci directions, rotated per update so the probes see new directions every frame.
-vec3 ray_direction(uint ray_index, VolumeData v) {
-	float n = float(v.rays_per_probe);
-	float i = float(ray_index);
-	float phi = 2.0 * M_PI * fract(i * 0.61803398875);
-	float cos_theta = 1.0 - (2.0 * i + 1.0) / n;
-	float sin_theta = sqrt(clamp(1.0 - cos_theta * cos_theta, 0.0, 1.0));
-	vec3 d = vec3(cos(phi) * sin_theta, sin(phi) * sin_theta, cos_theta);
-	return normalize(vec3(dot(v.ray_rotation[0].xyz, d), dot(v.ray_rotation[1].xyz, d), dot(v.ray_rotation[2].xyz, d)));
-}
-
-#if defined(MODE_TRACE) || defined(MODE_APPLY)
-
-// Irradiance at a world point with a world normal, from one volume (DDGI, Majercik et al. 2019).
-// Returns rgb = irradiance / PI (what a white Lambertian surface reflects), a = weight sum > 0 ? 1 : 0.
-vec4 sample_volume(VolumeData v, texture2D irradiance_atlas, texture2D depth_atlas, texture2D probe_offsets, sampler linear_sampler, vec3 world_pos, vec3 world_normal, vec3 view_dir, vec3 lookup_dir) {
-	// Probe rays are traced in world space, so directions stay in world space; only the grid lookup is local.
-	float min_spacing = min(v.probe_spacing.x, min(v.probe_spacing.y, v.probe_spacing.z));
-	vec3 world_scale = vec3(length(v.to_world[0].xyz), length(v.to_world[1].xyz), length(v.to_world[2].xyz));
-	min_spacing *= min(world_scale.x, min(world_scale.y, world_scale.z));
-	vec3 biased_pos = world_pos + (world_normal * v.normal_bias + view_dir * v.view_bias) * min_spacing;
-	vec3 local_pos = (v.to_local * vec4(biased_pos, 1.0)).xyz;
-
-	vec3 grid_pos = (local_pos + v.half_size) / v.probe_spacing;
-	ivec3 base = clamp(ivec3(floor(grid_pos)), ivec3(0), v.probe_counts - 2);
-	vec3 alpha = clamp(grid_pos - vec3(base), vec3(0.0), vec3(1.0));
-
-	vec2 irr_atlas_size = vec2(v.probe_counts.x * v.probe_counts.z, v.probe_counts.y) * float(IRRADIANCE_TILE);
-	vec2 depth_atlas_size = vec2(v.probe_counts.x * v.probe_counts.z, v.probe_counts.y) * float(DEPTH_TILE);
-	vec2 irr_oct = vec3_to_oct(normalize(lookup_dir));
-
-	vec3 sum = vec3(0.0);
-	float weight_sum = 0.0;
-
-	for (int i = 0; i < 8; i++) {
-		ivec3 offset = ivec3(i, i >> 1, i >> 2) & ivec3(1);
-		ivec3 coord = base + offset;
-		int index = probe_index_from_coord(coord, v.probe_counts);
-		ivec2 tile = probe_tile(index, v.probe_counts);
-
-		vec3 probe_pos = probe_world_position(coord, v) + texelFetch(sampler2D(probe_offsets, linear_sampler), probe_tile(index, v.probe_counts), 0).xyz;
-
-		vec2 irr_uv = (vec2(tile * IRRADIANCE_TILE) + 1.0 + irr_oct * float(IRRADIANCE_INTERIOR)) / irr_atlas_size;
-		vec4 irr = textureLod(sampler2D(irradiance_atlas, linear_sampler), irr_uv, 0.0);
-		if (irr.a < 0.75) {
-			continue; // Never updated (0) or inside geometry (0.5).
-		}
-
-		vec3 trilinear = mix(1.0 - alpha, alpha, vec3(offset));
-		float trilinear_weight = trilinear.x * trilinear.y * trilinear.z;
-
-		// Smooth backface: probes behind the surface count less, never zero.
-		vec3 to_probe = normalize(probe_pos - world_pos);
-		float wrap = (dot(to_probe, world_normal) + 1.0) * 0.5;
-		float weight = wrap * wrap + 0.2;
-
-		// Visibility (Chebyshev on the probe's distance moments): stops light leaking through walls.
-		vec3 probe_to_point = biased_pos - probe_pos;
-		float dist = length(probe_to_point);
-		vec2 depth_oct = vec3_to_oct(probe_to_point / max(dist, 1e-4));
-		vec2 depth_uv = (vec2(tile * DEPTH_TILE) + 1.0 + depth_oct * float(DEPTH_INTERIOR)) / depth_atlas_size;
-		vec2 moments = textureLod(sampler2D(depth_atlas, linear_sampler), depth_uv, 0.0).rg;
-		float mean = moments.x;
-		float variance = abs(mean * mean - moments.y);
-		float chebyshev = 1.0;
-		if (dist > mean) {
-			float d = dist - mean;
-			chebyshev = variance / (variance + d * d);
-			chebyshev = max(chebyshev * chebyshev * chebyshev, 0.0);
-		}
-		weight *= max(0.05, chebyshev);
-		weight = max(1e-6, weight);
-
-		// Crush tiny weights so dark probes behind walls do not tint the result.
-		const float crush = 0.2;
-		if (weight < crush) {
-			weight *= weight * weight / (crush * crush);
-		}
-
-		weight *= trilinear_weight;
-
-		// Blend in sqrt space (perceptual), as the reference implementation does.
-		sum += weight * sqrt(max(irr.rgb, vec3(0.0)));
-		weight_sum += weight;
-	}
-
-	if (weight_sum <= 0.0) {
-		return vec4(0.0);
-	}
-	vec3 result = sum / weight_sum;
-	return vec4(result * result, 1.0);
-}
-
-#endif
-
 /////////////////////////////////////////////////////////////////////////////////
 #ifdef MODE_TRACE
+
+#define PROBE_TRACE_SET 0
+#include "probe_gi_trace_inc.glsl"
 
 struct BVHNode {
 	vec4 min_left; // xyz min, w: right child index (inner) or first triangle (leaf), as uint bits
@@ -210,13 +45,6 @@ struct Triangle {
 	vec4 e2_emission_b_flags; // w: emission b (half) | flags << 16
 };
 
-struct Light {
-	vec4 position_type; // w: 0 directional, 1 omni, 2 spot
-	vec4 direction_range; // xyz: direction the light travels, w: range
-	vec4 color_attenuation; // rgb: linear color * energy * indirect energy, w: distance attenuation exponent
-	vec4 spot; // x: cos(spot angle), y: spot attenuation, z: casts shadows (0/1)
-};
-
 layout(set = 0, binding = 0, std430) restrict readonly buffer BVH {
 	BVHNode data[];
 }
@@ -226,30 +54,6 @@ layout(set = 0, binding = 1, std430) restrict readonly buffer Triangles {
 	Triangle data[];
 }
 triangles;
-
-layout(set = 0, binding = 2, std430) restrict readonly buffer Lights {
-	Light data[];
-}
-lights;
-
-layout(set = 0, binding = 3, std140) uniform Volume {
-	VolumeData data;
-}
-volume;
-
-layout(rgba32f, set = 0, binding = 4) uniform restrict writeonly image2D ray_data;
-
-layout(set = 0, binding = 5) uniform texture2D irradiance_atlas;
-layout(set = 0, binding = 6) uniform texture2D depth_atlas;
-layout(set = 0, binding = 7) uniform sampler linear_sampler;
-
-#ifdef USE_RADIANCE_OCTMAP_ARRAY
-layout(set = 0, binding = 8) uniform texture2DArray sky_radiance;
-#else
-layout(set = 0, binding = 8) uniform texture2D sky_radiance;
-#endif
-layout(set = 0, binding = 9) uniform sampler linear_sampler_mipmaps;
-layout(set = 0, binding = 10) uniform texture2D probe_offsets;
 
 vec3 unpack_rgb_half(vec4 a, vec4 b) {
 	vec2 rg = unpackHalf2x16(floatBitsToUint(a.w));
@@ -339,98 +143,27 @@ bool trace(vec3 origin, vec3 dir, float t_max, bool p_any, out float r_t, out ui
 	return found;
 }
 
-vec3 sky_light(vec3 dir) {
-	VolumeData v = volume.data;
-	if (v.sky_mode == SKY_MODE_COLOR) {
-		return v.sky_color_or_orientation.rgb * v.sky_energy;
-	} else if (v.sky_mode == SKY_MODE_SKY) {
-		vec4 q = vec4(v.sky_color_or_orientation.xyz, v.sky_color_or_orientation.w * sqrt(max(0.0, 1.0 - dot(v.sky_color_or_orientation.xyz, v.sky_color_or_orientation.xyz))));
-		vec3 sky_dir = cross(q.xyz, dir);
-		sky_dir = dir + ((sky_dir * q.w) + cross(q.xyz, sky_dir)) * 2.0;
-#ifdef USE_RADIANCE_OCTMAP_ARRAY
-		vec3 c = textureLod(sampler2DArray(sky_radiance, linear_sampler_mipmaps), vec3(vec3_to_oct_with_border(sky_dir, v.sky_border_size), 0.0), 2.0).rgb;
-#else
-		vec3 c = textureLod(sampler2D(sky_radiance, linear_sampler_mipmaps), vec3_to_oct_with_border(sky_dir, v.sky_border_size), 2.0).rgb;
-#endif
-		return c * v.sky_energy;
-	}
-	return vec3(0.0);
-}
-
-float omni_attenuation(float distance, float inv_range, float decay) {
-	float nd = distance * inv_range;
-	nd *= nd;
-	nd *= nd;
-	nd = max(1.0 - nd, 0.0);
-	nd *= nd;
-	return nd * pow(max(distance, 0.0001), -decay);
-}
-
-vec3 direct_light(vec3 pos, vec3 normal) {
-	vec3 result = vec3(0.0);
-	vec3 shadow_origin = pos + normal * 0.01;
-	for (uint i = 0u; i < volume.data.light_count; i++) {
-		Light l = lights.data[i];
-		uint type = uint(l.position_type.w);
-		vec3 to_light;
-		float dist;
-		float attenuation = 1.0;
-		if (type == 0u) {
-			to_light = -l.direction_range.xyz;
-			dist = 1e5;
-		} else {
-			vec3 rel = l.position_type.xyz - pos;
-			dist = length(rel);
-			if (dist >= l.direction_range.w) {
-				continue;
-			}
-			to_light = rel / max(dist, 1e-4);
-			attenuation = omni_attenuation(dist, 1.0 / l.direction_range.w, l.color_attenuation.w);
-			if (type == 2u) {
-				float cutoff = l.spot.x;
-				float scos = max(dot(-to_light, l.direction_range.xyz), cutoff);
-				float rim = max(0.0001, (1.0 - scos) / (1.0 - cutoff));
-				attenuation *= 1.0 - pow(rim, l.spot.y);
-			}
-		}
-		float n_dot_l = dot(normal, to_light);
-		if (n_dot_l <= 0.0 || attenuation <= 0.0) {
-			continue;
-		}
-		if (l.spot.z > 0.5) {
-			float t;
-			uint tri;
-			bool backface;
-			if (trace(shadow_origin, to_light, dist - 0.02, true, t, tri, backface)) {
-				continue;
-			}
-		}
-		result += l.color_attenuation.rgb * n_dot_l * attenuation;
-	}
-	return result;
+bool light_blocked(vec3 origin, vec3 dir, float max_t) {
+	float t;
+	uint tri;
+	bool backface;
+	return trace(origin, dir, max_t, true, t, tri, backface);
 }
 
 void main() {
-	VolumeData v = volume.data;
-	uint ray_index = gl_GlobalInvocationID.x;
-	uint update_slot = gl_GlobalInvocationID.y;
-	if (ray_index >= uint(v.rays_per_probe) || update_slot >= v.probe_update_count) {
+	vec3 origin;
+	vec3 dir;
+	if (!probe_ray(origin, dir)) {
 		return;
 	}
-	int probe_index = int((v.probe_offset + update_slot) % v.probe_count);
-	ivec3 coord = probe_coord_from_index(probe_index, v.probe_counts);
-	vec3 origin = probe_world_position(coord, v) + texelFetch(sampler2D(probe_offsets, linear_sampler), probe_tile(probe_index, v.probe_counts), 0).xyz;
-	vec3 dir = ray_direction(ray_index, v);
 
 	float t;
 	uint tri_index;
 	bool backface;
-	vec4 result;
 	if (!trace(origin, dir, 1e5, false, t, tri_index, backface)) {
-		result = vec4(sky_light(dir), 1e5);
+		store_miss(dir);
 	} else if (backface) {
-		// Inside geometry: count it, and shorten the distance so the probe does not see past the wall.
-		result = vec4(0.0, 0.0, 0.0, -t * 0.2);
+		store_backface(t);
 	} else {
 		Triangle tri = triangles.data[tri_index];
 		vec3 e1 = tri.e1_emission_rg.xyz;
@@ -439,19 +172,10 @@ void main() {
 		if (dot(normal, dir) > 0.0) {
 			normal = -normal; // Two-sided surface seen from its back.
 		}
-		vec3 pos = origin + dir * t;
 		vec3 albedo = unpackUnorm4x8(floatBitsToUint(tri.v0_albedo.w)).rgb;
 		vec3 emission = unpack_rgb_half(tri.e1_emission_rg, tri.e2_emission_b_flags);
-
-		vec3 radiance = albedo * direct_light(pos, normal) + emission;
-		if (v.bounce > 0.0) {
-			// Infinite bounces: the hit reads the probes as they were last frame.
-			vec4 indirect = sample_volume(v, irradiance_atlas, depth_atlas, probe_offsets, linear_sampler, pos, normal, -dir, normal);
-			radiance += albedo * indirect.rgb * v.bounce;
-		}
-		result = vec4(radiance, t);
+		store_hit(origin + dir * t, normal, normal, dir, t, albedo, emission);
 	}
-	imageStore(ray_data, ivec2(ray_index, update_slot), result);
 }
 
 #endif
@@ -495,7 +219,7 @@ void main() {
 	uint backfaces = 0u;
 	for (int r = 0; r < v.rays_per_probe; r++) {
 		vec4 ray = imageLoad(ray_data, ivec2(r, update_slot));
-		vec3 ray_dir = ray_direction(uint(r), v);
+		vec3 ray_dir = probe_ray_direction(uint(r), v);
 		if (ray.a < 0.0) {
 			backfaces++;
 		}
@@ -520,7 +244,7 @@ void main() {
 	float weight_sum = 0.0;
 	for (int r = 0; r < v.rays_per_probe; r++) {
 		vec4 ray = imageLoad(ray_data, ivec2(r, update_slot));
-		vec3 ray_dir = ray_direction(uint(r), v);
+		vec3 ray_dir = probe_ray_direction(uint(r), v);
 		float w = max(0.0, dot(texel_dir, ray_dir));
 		w = pow(w, 50.0);
 		float d = min(abs(ray.a), v.max_depth);
@@ -575,7 +299,7 @@ void main() {
 	vec3 farthest_front_dir = vec3(0.0);
 	for (int r = 0; r < v.rays_per_probe; r++) {
 		vec4 ray = imageLoad(ray_data, ivec2(r, update_slot));
-		vec3 dir = ray_direction(uint(r), v);
+		vec3 dir = probe_ray_direction(uint(r), v);
 		if (ray.a < 0.0) {
 			backfaces++;
 			float d = -ray.a * 5.0; // Stored shortened by 0.2.
@@ -671,15 +395,13 @@ void main() {
 /////////////////////////////////////////////////////////////////////////////////
 #ifdef MODE_APPLY
 
-#define MAX_VOLUMES 8
-
 layout(set = 0, binding = 0, std140) uniform Volumes {
-	VolumeData data[MAX_VOLUMES];
+	VolumeData data[PROBE_GI_MAX_VOLUMES];
 }
 volumes;
 
-layout(set = 0, binding = 1) uniform texture2D irradiance_atlases[MAX_VOLUMES];
-layout(set = 0, binding = 2) uniform texture2D depth_atlases[MAX_VOLUMES];
+layout(set = 0, binding = 1) uniform texture2D irradiance_atlases[PROBE_GI_MAX_VOLUMES];
+layout(set = 0, binding = 2) uniform texture2D depth_atlases[PROBE_GI_MAX_VOLUMES];
 layout(set = 0, binding = 3) uniform sampler linear_sampler;
 
 layout(set = 0, binding = 4) uniform texture2D depth_buffer;
@@ -688,7 +410,7 @@ layout(set = 0, binding = 5) uniform texture2D normal_roughness_buffer;
 layout(rgba16f, set = 0, binding = 6) uniform restrict image2D ambient_buffer;
 layout(rgba16f, set = 0, binding = 7) uniform restrict image2D reflection_buffer;
 
-layout(set = 0, binding = 9) uniform texture2D probe_offset_textures[MAX_VOLUMES];
+layout(set = 0, binding = 9) uniform texture2D probe_offset_textures[PROBE_GI_MAX_VOLUMES];
 
 layout(set = 0, binding = 8, std140) uniform SceneData {
 	mat4x4 inv_projection[2];
@@ -742,17 +464,6 @@ vec3 reconstruct_position(ivec2 screen_pos) {
 	return pos;
 }
 
-// Full weight inside the box, fading to zero over blend_distance outside it (the probe grid clamps there).
-float volume_fade(VolumeData v, vec3 world_pos) {
-	vec3 local_pos = (v.to_local * vec4(world_pos, 1.0)).xyz;
-	vec3 outside = abs(local_pos) - v.half_size;
-	float d = max(outside.x, max(outside.y, outside.z));
-	if (d <= 0.0) {
-		return 1.0;
-	}
-	return v.blend_distance > 0.0 ? clamp(1.0 - d / v.blend_distance, 0.0, 1.0) : 0.0;
-}
-
 void main() {
 	ivec2 out_pos = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 pos = params.half_res ? out_pos << 1 : out_pos;
@@ -785,11 +496,11 @@ void main() {
 	float spec_coverage = 0.0;
 	for (uint i = 0u; i < params.volume_count && coverage < 0.999; i++) {
 		VolumeData v = volumes.data[i];
-		float fade = volume_fade(v, world_pos);
+		float fade = probe_volume_fade(v, world_pos);
 		if (fade <= 0.0) {
 			continue;
 		}
-		vec4 irr = sample_volume(v, irradiance_atlases[i], depth_atlases[i], probe_offset_textures[i], linear_sampler, world_pos, world_normal, view_dir, world_normal);
+		vec4 irr = probe_volume_sample(v, irradiance_atlases[i], depth_atlases[i], probe_offset_textures[i], linear_sampler, world_pos, world_normal, view_dir, world_normal);
 		if (irr.a <= 0.0) {
 			continue;
 		}
@@ -800,7 +511,7 @@ void main() {
 		// Rough surfaces take their reflection from the probes too, so interiors stop reflecting the sky.
 		float spec_amount = smoothstep(v.specular_roughness_start, 1.0, roughness);
 		if (spec_amount > 0.0 && v.specular_energy > 0.0) {
-			vec4 spec = sample_volume(v, irradiance_atlases[i], depth_atlases[i], probe_offset_textures[i], linear_sampler, world_pos, world_normal, view_dir, reflection);
+			vec4 spec = probe_volume_sample(v, irradiance_atlases[i], depth_atlases[i], probe_offset_textures[i], linear_sampler, world_pos, world_normal, view_dir, reflection);
 			float sw = fade * spec_amount * (1.0 - spec_coverage);
 			specular += spec.rgb * v.energy * v.specular_energy * sw;
 			spec_coverage += sw;

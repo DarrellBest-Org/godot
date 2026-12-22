@@ -36,16 +36,22 @@
 #include "servers/rendering/renderer_rd/environment/sky.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/probe_gi.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/probe_gi_trace_rt.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
 
 namespace RendererRD {
 
+class RayTracingScene;
+
 // Probe GI volumes: boxes filled with a grid of irradiance probes that are relit every frame (DDGI, Majercik et al.
-// 2019). Each probe traces rays in compute against a BVH of the volume's static triangles, lights the hits with the
-// volume's lights (shadow rays included), the sky and last frame's probes (infinite bounces), and keeps octahedral
-// irradiance plus distance moments so surfaces never see probes through walls. A screen pass then writes the result
-// into the GI ambient/reflection buffers that the Forward+ scene shader already reads.
+// 2019). Each probe traces rays in compute, lights the hits with the volume's lights (shadow rays included), the sky
+// and last frame's probes (infinite bounces), and keeps octahedral irradiance plus distance moments so surfaces never
+// see probes through walls. A screen pass then writes the result into the GI ambient/reflection buffers that the
+// Forward+ scene shader already reads, and ray traced passes light their hits from the same probes.
+//
+// The rays go through the scenario's TLAS with ray queries when RayTracingScene has one, else through a BVH of the
+// volume's static triangles.
 class ProbeGI {
 public:
 	static constexpr int MAX_VOLUMES = 8;
@@ -55,7 +61,7 @@ public:
 	static constexpr int MAX_LIGHTS = 64;
 	static constexpr int LIGHT_FLOATS = 16;
 
-	// Matches VolumeData in probe_gi.glsl (std140, 304 bytes).
+	// Matches VolumeData in probe_gi_inc.glsl (std140, 304 bytes).
 	struct VolumeUBO {
 		float to_world[16];
 		float to_local[16];
@@ -124,6 +130,15 @@ public:
 		uint32_t pad;
 	};
 
+	// What a shader needs to sample the probes at any world position (see probe_volume_sample in probe_gi_inc.glsl).
+	struct ActiveVolumes {
+		uint32_t count = 0;
+		VolumeUBO ubos[MAX_VOLUMES] = {};
+		RID irradiance[MAX_VOLUMES];
+		RID depth[MAX_VOLUMES];
+		RID offsets[MAX_VOLUMES];
+	};
+
 	// Inputs for the per-pixel pass; GI::process_gi owns the buffers.
 	struct ApplyTargets {
 		RID depth;
@@ -159,6 +174,12 @@ private:
 		int allocated_ray_height = 0;
 		bool needs_clear = true;
 
+		// Geometry not in the BVH yet: it is built when the software path first traces it, so never if the TLAS is used.
+		bool geometry_pending = false;
+		PackedVector3Array pending_triangles;
+		PackedColorArray pending_albedo;
+		PackedColorArray pending_emission;
+		PackedByteArray pending_flags;
 		RID bvh_buffer;
 		RID triangle_buffer;
 		uint32_t node_count = 0;
@@ -168,6 +189,7 @@ private:
 
 		uint32_t probe_offset = 0;
 		VolumeUBO last_ubo = {};
+		uint64_t last_update_frame = UINT64_MAX;
 	};
 
 	mutable RID_Owner<Volume, true> volume_owner;
@@ -175,19 +197,25 @@ private:
 	ProbeGiShaderRD shader;
 	RID shader_version;
 	PipelineDeferredRD pipelines[MODE_MAX];
+	// Only compiled where ray queries work.
+	ProbeGiTraceRtShaderRD trace_rt_shader;
+	RID trace_rt_shader_version;
+	PipelineDeferredRD trace_rt_pipeline;
 	RID apply_ubo;
 	RID dummy_buffer;
 	RandomPCG rng;
-	uint64_t last_update_frame = UINT64_MAX;
 	bool sky_uses_octmap_array = false;
 
 	void _free_volume_resources(Volume *p_volume);
 	void _ensure_textures(Volume *p_volume);
+	void _build_bvh(Volume *p_volume);
 	void _fill_ubo(Volume *p_volume, VolumeUBO &r_ubo) const;
 	static void _store_matrix(const Transform3D &p_transform, float *r_out);
 
 public:
 	void init(SkyRD *p_sky);
+	// Compiles the ray query trace pass. Only call if RayTracingScene is enabled, with its shader defines.
+	void init_ray_tracing(const String &p_scene_defines);
 	void free();
 
 	bool owns_volume(RID p_rid) const { return volume_owner.owns(p_rid); }
@@ -206,8 +234,12 @@ public:
 	bool has_enabled_volumes() const;
 	// Enabled and updated at least once, so they have something to show.
 	bool has_active_volumes() const;
-	// Relights every enabled volume once per frame (other viewports in the same frame reuse the result).
-	void update(RID p_environment, SkyRD::Sky *p_sky);
+	// The active volumes of a scenario (every scenario's if null), smallest first: a room volume wins over the street
+	// volume around it.
+	void get_active_volumes(RID p_scenario, ActiveVolumes &r_volumes) const;
+	// Relights every enabled volume once per frame (other viewports in the same frame reuse the result). With hardware
+	// ray tracing on, only the volumes of the scenario being rendered: its TLAS is the one at hand.
+	void update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene *p_ray_tracing_scene);
 	// Blends the volumes into the ambient/reflection buffers of one view.
 	void apply(const ApplyTargets &p_targets, const ApplyPushConstant &p_push_constant);
 };

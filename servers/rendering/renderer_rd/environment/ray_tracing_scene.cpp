@@ -70,16 +70,16 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_r
 	Vector<String> modes;
 	modes.push_back("\n");
 	radiance_array = p_radiance_array;
-	String defines = "\n#define RT_MAX_ROUGHNESS_LOD " + itos(p_roughness_layers - 1) + ".0\n";
+	shader_defines = "\n#define RT_MAX_ROUGHNESS_LOD " + itos(p_roughness_layers - 1) + ".0\n";
 	if (radiance_array) {
-		defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
+		shader_defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
 	}
-	debug_shader.initialize(modes, defines);
+	debug_shader.initialize(modes, shader_defines);
 	debug_shader_version = debug_shader.version_create();
 	debug_pipeline.create_compute_pipeline(debug_shader.version_get_shader(debug_shader_version, 0));
 	debug_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(DebugUBO));
 
-	reflections_shader.initialize(modes, defines);
+	reflections_shader.initialize(modes, shader_defines);
 	reflections_shader_version = reflections_shader.version_create();
 	reflections_pipeline.create_compute_pipeline(reflections_shader.version_get_shader(reflections_shader_version, 0));
 	reflections_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ReflectionUBO));
@@ -88,7 +88,7 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_r
 	sun_shadow_modes.push_back("\n#define MODE_TRACE\n");
 	sun_shadow_modes.push_back("\n#define MODE_TEMPORAL\n");
 	sun_shadow_modes.push_back("\n#define MODE_FILTER\n");
-	sun_shadows_shader.initialize(sun_shadow_modes, defines);
+	sun_shadows_shader.initialize(sun_shadow_modes, shader_defines);
 	sun_shadows_shader_version = sun_shadows_shader.version_create();
 	for (int i = 0; i < SUN_SHADOW_MODE_MAX; i++) {
 		sun_shadows_pipelines[i].create_compute_pipeline(sun_shadows_shader.version_get_shader(sun_shadows_shader_version, i));
@@ -96,6 +96,8 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_r
 	sun_shadows_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(SunShadowUBO));
 
 	frame_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(FrameUBO));
+	const ProbeVolumesUBO no_volumes = {};
+	probe_volumes_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ProbeVolumesUBO), Span<uint8_t>((const uint8_t *)&no_volumes, sizeof(ProbeVolumesUBO)));
 	surface_cache.init(p_capturer);
 
 	_grow_heaps(MIN_HEAP_VERTICES, MIN_HEAP_INDICES);
@@ -140,7 +142,7 @@ void RayTracingScene::free() {
 	for (PipelineDeferredRD &pipeline : sun_shadows_pipelines) {
 		pipeline.free();
 	}
-	for (RID *ubo : { &debug_ubo, &reflections_ubo, &sun_shadows_ubo, &frame_ubo }) {
+	for (RID *ubo : { &debug_ubo, &reflections_ubo, &sun_shadows_ubo, &frame_ubo, &probe_volumes_ubo }) {
 		if (ubo->is_valid()) {
 			rd->free_rid(*ubo);
 			*ubo = RID();
@@ -416,6 +418,8 @@ void RayTracingScene::_material_record(RID p_material, InstanceRecord &r_record)
 		return;
 	}
 
+	InstanceRecord record;
+
 	// Constant colours only for now: albedo textures are averaged in later through a material cache (R7 step 2).
 	Color albedo(0.7, 0.7, 0.7, 1.0);
 	Color emission(0, 0, 0, 0);
@@ -431,9 +435,18 @@ void RayTracingScene::_material_record(RID p_material, InstanceRecord &r_record)
 			const float energy = energy_param.get_type() == Variant::FLOAT ? float(energy_param) : 1.0f;
 			emission = Color(emission_param).srgb_to_linear() * energy;
 		}
+		if (material_storage->material_get_cull_mode(p_material) == RSE::CULL_MODE_DISABLED) {
+			record.flags |= INSTANCE_FLAG_TWO_SIDED;
+		}
+		// A shader material without an albedo parameter counts as transparent if it blends.
+		const float alpha = albedo_param.get_type() == Variant::COLOR ? albedo.a : 0.0f;
+		// Not material_casts_shadows(): that also answers true for a blended material without a next pass.
+		const MaterialStorage::ShaderData *shader_data = material_storage->material_get_shader_data(p_material);
+		if (shader_data && is_see_through(shader_data->casts_shadows(), alpha)) {
+			record.flags |= INSTANCE_FLAG_NO_PROBE_RAYS;
+		}
 	}
 
-	InstanceRecord record;
 	record.albedo[0] = _pack_half2(albedo.r, albedo.g);
 	record.albedo[1] = _pack_half2(albedo.b, albedo.a);
 	record.emission[0] = _pack_half2(emission.r, emission.g);
@@ -441,7 +454,7 @@ void RayTracingScene::_material_record(RID p_material, InstanceRecord &r_record)
 	if (p_material.is_valid() && MaterialStorage::get_singleton()->material_has_alpha_coverage(p_material)) {
 		const uint32_t layer = surface_cache.get_alpha_mask(p_material);
 		if (layer != RayTracingSurfaceCache::INVALID) {
-			record.flags = INSTANCE_FLAG_ALPHA_MASK | (layer << INSTANCE_FLAGS_MASK_LAYER_SHIFT);
+			record.flags |= INSTANCE_FLAG_ALPHA_MASK | (layer << INSTANCE_FLAGS_MASK_LAYER_SHIFT);
 		}
 	}
 	material_cache.insert(p_material, record);
@@ -564,6 +577,9 @@ void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRen
 		record.index_offset = g.index_offset;
 		record.layer_mask = geometry->layer_mask;
 		record.card_set = card_set;
+		if (!geometry->data->use_baked_light && !geometry->data->use_dynamic_gi) {
+			record.flags |= INSTANCE_FLAG_NO_PROBE_RAYS;
+		}
 		record.lightmap = lightmap;
 		record.lightmap_uv_scale[0] = lightmap_uv_scale[0];
 		record.lightmap_uv_scale[1] = lightmap_uv_scale[1];
@@ -572,7 +588,8 @@ void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRen
 		as_instance.id = instance_records.size();
 		as_instance.mask = mask;
 		as_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
-		if (record.flags & INSTANCE_FLAG_ALPHA_MASK) {
+		if (record.flags & (INSTANCE_FLAG_ALPHA_MASK | INSTANCE_FLAG_NO_PROBE_RAYS)) {
+			// Rays decide in rt_candidate_covered.
 			as_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
 		}
 		as_instance.blas = g.blas;
@@ -730,6 +747,23 @@ void RayTracingScene::set_frame_lighting(const FrameLighting &p_lighting) {
 	}
 }
 
+void RayTracingScene::set_probe_volumes(const ProbeGI::ActiveVolumes &p_volumes) {
+	if (!enabled) {
+		return;
+	}
+	const bool upload = p_volumes.count > 0 || probe_volumes.count > 0;
+	probe_volumes = p_volumes;
+	if (!upload) {
+		return; // Most scenes have no volumes, and the buffer already says so.
+	}
+	ProbeVolumesUBO ubo = {};
+	for (uint32_t i = 0; i < p_volumes.count; i++) {
+		ubo.volumes[i] = p_volumes.ubos[i];
+	}
+	ubo.count = p_volumes.count;
+	RD::get_singleton()->buffer_update(probe_volumes_ubo, 0, sizeof(ProbeVolumesUBO), &ubo);
+}
+
 void RayTracingScene::scenario_free(RID p_scenario) {
 	ScenarioData *sd = scenarios.getptr(p_scenario);
 	if (!sd) {
@@ -750,7 +784,7 @@ bool RayTracingScene::has_current_tlas() const {
 	return sd && sd->instance_count > 0 && sd->tlas.is_valid();
 }
 
-Vector<RD::Uniform> RayTracingScene::get_scene_uniforms() const {
+Vector<RD::Uniform> RayTracingScene::get_scene_uniforms(bool p_probe_volumes) const {
 	Vector<RD::Uniform> uniforms;
 	const ScenarioData *sd = scenarios.getptr(current_scenario);
 	ERR_FAIL_NULL_V(sd, uniforms);
@@ -791,6 +825,22 @@ Vector<RD::Uniform> RayTracingScene::get_scene_uniforms() const {
 		sky = TextureStorage::get_singleton()->texture_rd_get_default(radiance_array ? TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	}
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 13, Vector<RID>{ material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED), sky }));
+	if (!p_probe_volumes) {
+		return uniforms;
+	}
+
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 14, probe_volumes_ubo));
+	const RID black_2d = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID *probe_textures[3] = { probe_volumes.irradiance, probe_volumes.depth, probe_volumes.offsets };
+	for (uint32_t i = 0; i < 3; i++) {
+		RD::Uniform textures;
+		textures.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		textures.binding = 15 + i;
+		for (uint32_t j = 0; j < ProbeGI::MAX_VOLUMES; j++) {
+			textures.append_id(j < probe_volumes.count ? probe_textures[i][j] : black_2d);
+		}
+		uniforms.push_back(textures);
+	}
 	return uniforms;
 }
 
