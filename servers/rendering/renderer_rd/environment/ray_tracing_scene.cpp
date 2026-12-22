@@ -125,7 +125,9 @@ void RayTracingScene::free() {
 		}
 	}
 	geometries.clear();
+	geometry_uploads.clear();
 	free_geometry_ids.clear();
+	geometry_id_count = 0;
 	pending_blas.clear();
 
 	for (RID *heap : { &position_heap, &index_heap, &attribute_heap }) {
@@ -268,14 +270,10 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 		return INVALID_GEOMETRY;
 	}
 
-	_ensure_heaps(vertex_count, index_count);
-	const uint32_t vertex_offset = vertex_allocator.allocate(vertex_count);
-	const uint32_t index_offset = index_allocator.allocate(index_count);
-	ERR_FAIL_COND_V(vertex_offset == RayTracingRangeAllocator::INVALID || index_offset == RayTracingRangeAllocator::INVALID, INVALID_GEOMETRY);
-
-	LocalVector<float> positions;
+	GeometryUpload upload;
+	LocalVector<float> &positions = upload.positions;
 	positions.resize(vertex_count * 3);
-	LocalVector<VertexAttributes> attributes;
+	LocalVector<VertexAttributes> &attributes = upload.attributes;
 	attributes.resize(vertex_count);
 	const bool has_normals = normals.size() == int(vertex_count);
 	const bool has_uvs = uvs.size() == int(vertex_count);
@@ -298,41 +296,81 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 		a.uv2 = has_uv2s ? _pack_half2(uv2s[i].x, uv2s[i].y) : 0;
 	}
 
-	LocalVector<uint32_t> local_indices;
+	LocalVector<uint32_t> &local_indices = upload.indices;
 	local_indices.resize(index_count);
 	for (uint32_t i = 0; i < index_count; i++) {
 		const int32_t index = indices[i];
 		local_indices[i] = (index >= 0 && uint32_t(index) < vertex_count) ? uint32_t(index) : 0;
 	}
 
-	RenderingDevice *rd = RD::get_singleton();
-	rd->buffer_update(position_heap, vertex_offset * sizeof(float) * 3, vertex_count * sizeof(float) * 3, positions.ptr());
-	rd->buffer_update(attribute_heap, vertex_offset * sizeof(VertexAttributes), vertex_count * sizeof(VertexAttributes), attributes.ptr());
-	rd->buffer_update(index_heap, index_offset * sizeof(uint32_t), index_count * sizeof(uint32_t), local_indices.ptr());
-
+	MutexLock lock(geometry_upload_mutex);
 	uint32_t id;
 	if (free_geometry_ids.size()) {
 		id = free_geometry_ids[free_geometry_ids.size() - 1];
 		free_geometry_ids.resize(free_geometry_ids.size() - 1);
 	} else {
-		id = geometries.size();
-		geometries.push_back(Geometry());
+		id = geometry_id_count++;
+	}
+	geometry_uploads.insert(id, GeometryUpload())->value = std::move(upload);
+	return id;
+}
+
+void RayTracingScene::upload_geometries() {
+	HashMap<uint32_t, GeometryUpload> uploads;
+	{
+		MutexLock lock(geometry_upload_mutex);
+		if (geometry_uploads.is_empty()) {
+			return;
+		}
+		uploads = std::move(geometry_uploads);
+		if (geometries.size() < geometry_id_count) {
+			geometries.resize(geometry_id_count);
+		}
+	}
+	for (const KeyValue<uint32_t, GeometryUpload> &E : uploads) {
+		_upload_geometry(E.key, E.value);
+	}
+	geometry_version++;
+}
+
+void RayTracingScene::_upload_geometry(uint32_t p_geometry, const GeometryUpload &p_upload) {
+	const uint32_t vertex_count = p_upload.attributes.size();
+	const uint32_t index_count = p_upload.indices.size();
+
+	geometries[p_geometry] = Geometry();
+	geometries[p_geometry].used = true;
+
+	_ensure_heaps(vertex_count, index_count);
+	const uint32_t vertex_offset = vertex_allocator.allocate(vertex_count);
+	const uint32_t index_offset = index_allocator.allocate(index_count);
+	if (vertex_offset == RayTracingRangeAllocator::INVALID || index_offset == RayTracingRangeAllocator::INVALID) {
+		vertex_allocator.free(vertex_offset, vertex_count);
+		index_allocator.free(index_offset, index_count);
+		ERR_FAIL_MSG("Ray tracing: no room for a mesh surface. It is not traced.");
 	}
 
-	Geometry &g = geometries[id];
-	g = Geometry();
+	RenderingDevice *rd = RD::get_singleton();
+	rd->buffer_update(position_heap, vertex_offset * sizeof(float) * 3, vertex_count * sizeof(float) * 3, p_upload.positions.ptr());
+	rd->buffer_update(attribute_heap, vertex_offset * sizeof(VertexAttributes), vertex_count * sizeof(VertexAttributes), p_upload.attributes.ptr());
+	rd->buffer_update(index_heap, index_offset * sizeof(uint32_t), index_count * sizeof(uint32_t), p_upload.indices.ptr());
+
+	Geometry &g = geometries[p_geometry];
 	g.vertex_offset = vertex_offset;
 	g.vertex_count = vertex_count;
 	g.index_offset = index_offset;
 	g.index_count = index_count;
-	g.used = true;
-	pending_blas.push_back(id);
+	pending_blas.push_back(p_geometry);
 	triangle_count += index_count / 3;
-	geometry_version++;
-	return id;
 }
 
 void RayTracingScene::ray_tracing_geometry_free(uint32_t p_geometry) {
+	{
+		MutexLock lock(geometry_upload_mutex);
+		if (geometry_uploads.erase(p_geometry)) {
+			free_geometry_ids.push_back(p_geometry);
+			return;
+		}
+	}
 	ERR_FAIL_UNSIGNED_INDEX(p_geometry, geometries.size());
 	Geometry &g = geometries[p_geometry];
 	ERR_FAIL_COND(!g.used);
@@ -346,11 +384,24 @@ void RayTracingScene::ray_tracing_geometry_free(uint32_t p_geometry) {
 
 	pending_blas.erase(p_geometry);
 	g = Geometry();
-	free_geometry_ids.push_back(p_geometry);
 	geometry_version++;
+
+	MutexLock lock(geometry_upload_mutex);
+	free_geometry_ids.push_back(p_geometry);
 }
 
 void RayTracingScene::ray_tracing_geometry_update_positions(uint32_t p_geometry, uint32_t p_offset, Span<uint8_t> p_data) {
+	{
+		MutexLock lock(geometry_upload_mutex);
+		GeometryUpload *upload = geometry_uploads.getptr(p_geometry);
+		if (upload) {
+			const uint32_t positions_size = upload->positions.size() * sizeof(float);
+			if (p_offset < positions_size) {
+				memcpy((uint8_t *)upload->positions.ptr() + p_offset, p_data.ptr(), MIN(uint32_t(p_data.size()), positions_size - p_offset));
+			}
+			return;
+		}
+	}
 	ERR_FAIL_UNSIGNED_INDEX(p_geometry, geometries.size());
 	Geometry &g = geometries[p_geometry];
 	ERR_FAIL_COND(!g.used);
@@ -1011,9 +1062,12 @@ RayTracingScene::Stats RayTracingScene::get_stats() const {
 	if (!enabled) {
 		return stats;
 	}
-	stats.geometries = geometries.size() - free_geometry_ids.size();
+	{
+		MutexLock lock(geometry_upload_mutex);
+		stats.geometries = geometry_id_count - free_geometry_ids.size();
+		stats.pending_blas = pending_blas.size() + geometry_uploads.size();
+	}
 	stats.triangles = triangle_count;
-	stats.pending_blas = pending_blas.size();
 	const ScenarioData *sd = scenarios.getptr(current_scenario);
 	stats.instances = sd ? sd->instance_count : 0;
 	stats.lightmaps = sd ? sd->lightmap_count : 0;

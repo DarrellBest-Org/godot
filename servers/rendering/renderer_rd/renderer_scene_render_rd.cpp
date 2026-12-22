@@ -1728,6 +1728,7 @@ void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_d
 
 void RendererSceneRenderRD::update() {
 	sky.update_dirty_skys();
+	ray_tracing_scene.upload_geometries();
 }
 
 void RendererSceneRenderRD::set_time(double p_time, double p_step) {
