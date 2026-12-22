@@ -399,21 +399,22 @@ irregular slump instead of a dome.
 **Scanned pieces.** `piece_sets` takes sets of broken pieces modelled from CC0 scans, used instead of the cut boxes of their
 kind: `res://addons/aaa_rubble/pieces/brick.tres` (whole, half and chipped bricks, mortared lumps of 3 to 12),
 `stucco.tres` (cement stucco up to 0.9 m with its wire, and plaster on wood lath), `concrete.tres` (chips, chunks, slabs
-up to 1.9 m, two with bent bars, and whole and broken block) and `timber.tres` (splinters, broken studs, joists up to 2.4 m,
-boards, plywood and a piece of framing). Timber has no cut shape: give it the fifth entry of `kind_shares`, which counts only
-with that set. From code: `field.piece_sets = [load(...)]`,
+up to 1.9 m, two with bent bars, and whole and broken block), `timber.tres` (splinters, broken studs, joists up to 2.4 m,
+boards, plywood and a piece of framing) and `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
+stack). Timber and roof tile have no cut shape: give them the fifth and sixth entries of `kind_shares`, which count only with
+those sets. From code: `field.piece_sets = [load(...)]`,
 before `prepare_offline_data()` where that is used. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
 block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
 `paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
-`brick_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
+`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
 (`pieces/fines_*.jpg`) that small pieces lie on; the threaded path has no body, as before. Each piece holds three levels
 of detail that the engine picks by distance per cell, so `triangles` in the state (all of them near) is far above what a
 frame draws. All shapes of a set about as long are one draw a cell: the mesh only counts corners and
 `rubble_piece.gdshader` looks them up in a texture, so another material on those multimeshes shows nothing. A 40 x 60 m field
 of three sets takes 119 multimeshes. Large pieces, and medium ones within about 12 m, cast shadows from their far version.
 A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material of
-that shader. The sets are made by `blender/rubble_brick.py`, `rubble_stucco.py`, `rubble_concrete.py` and
-`rubble_timber.py`; sources are in
+that shader. The sets are made by `blender/rubble_brick.py`, `rubble_stucco.py`, `rubble_concrete.py`,
+`rubble_timber.py` and `rubble_rooftile.py`; sources are in
 `pieces/SOURCES_*.md`. Godot 4.7.2 counts the triangles of a multimesh with levels of detail for one instance only, so
 do not measure heaps by its primitive counter.
 `piece_check.gd` checks them headless.
@@ -1611,7 +1612,9 @@ changes nothing; contrast 1.0 instead of 1.26 only gets 65%). Exposure alone onl
 the walls stay black and the doorway burns out (clamp sweep near-black 90.8, 80.1, 56.9, 35.2, 17.0, 9.5% at +1.5 to
 +6.5, doorway blown-out share 0.24% to 1.75% at +4.5). The pool now sets `max_brighten = 2.5` and gives the corridor its
 own light: a warm shadowed omni at the doorway (the hall's bounce spilling in, energy 1.6, range 5, attenuation 2.0).
-The spill is a stand-in (group `stand_in_light`): delete it when the baked bounce lands, or the corridor is lit twice. Dynamic lights were used because the corridor is not rebaked.
+The spill is a stand-in (group `stand_in_light`). The 2026-12-22 rebake does light the corridor, but too weakly to drop it:
+without the spill view_1 is 30 to 38% near-black instead of 8 to 18%, and the doorway burns out (blown share 1.0 to 1.3%, not 0.2%).
+Evidence `docs/images/pool-rebake-vs-afterlight.jpg` (all views) and `pool-rebake-window-wall.jpg`.
 llvmpipe LOW 1280x720: view_1 mean luma 0.035 to 0.279, near-black 91% to 14%; views 2 to 7 mean luma unchanged to three
 places. Article passage: mean 0.27, 30% near-black. Evidence `docs/images/entrance-vs-afterlight.jpg` (article, before,
 after). Still far from the article: it has signage, wear and a baked bounce, ours is a clean tile box. Exposure easing
