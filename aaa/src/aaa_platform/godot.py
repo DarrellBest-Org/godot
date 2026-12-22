@@ -357,13 +357,14 @@ class Godot:
         return report
 
     def needs_import(self) -> bool:
-        """True on a fresh clone, or when a source asset changed since the last import through this tool."""
+        """True on a fresh clone, or when a source asset or its import settings (``.import``) changed since the last
+        import through this tool. An import writes the settings files itself, before the stamp."""
         stamp = self.settings.require_project() / IMPORT_STAMP
         if not stamp.is_file():
             return True
         imported_at = stamp.stat().st_mtime
         return any(
-            path.suffix.lower() in SOURCE_ASSETS and path.stat().st_mtime > imported_at
+            (path.suffix.lower() in SOURCE_ASSETS or path.suffix == ".import") and path.stat().st_mtime > imported_at
             for path in project_files(self.settings.require_project())
         )
 
@@ -588,7 +589,7 @@ class Godot:
         (RECORD_SECONDS for the steps of a recording).
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
         ``timeout`` caps the whole run. Left out, the start gets START_SECONDS and the steps after it
-        RUN_SECONDS (RECORD_SECONDS in a recording).
+        RUN_SECONDS (RECORD_SECONDS in a recording), and the perf and smoke seconds on top.
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``, which also
         allows more for the first frames).
         """
@@ -635,6 +636,7 @@ class Godot:
         timestamps = ["--gpu-profile"] if perf_seconds is not None and not headless else []
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
+        steps_limit += (perf_seconds or 0.0) + (smoke_seconds or 0.0)  # a long soak is asked for, not a hang
         try:
             result = process.run(
                 command,
@@ -736,6 +738,8 @@ class Godot:
                 if early
                 else f"the game ended with exit code {result.returncode} after its harness passed (a crash on quit)"
             )
+            if early:  # counted like the ones the harness heard: such a run cannot become a baseline
+                report.setdefault("log", {})["error_count"] = len(early)
             result_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
         report["exit_code"] = result.returncode
         lines = result.lines_with(*HARNESS_LINES)
@@ -832,15 +836,18 @@ class RunManager:
         command = [*self.godot._game_command(resolution, headless, scene), "--", *args]
         offscreen = self.settings.offscreen and not headless
         with (artifacts / "godot.log").open("w", encoding="utf-8") as log:  # the child keeps its own handle
-            popen = subprocess.Popen(
-                command,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                text=True,
-                env={**os.environ, CONTROL_TOKEN_VARIABLE: token},
-                **process.own_group(),
-                **(process.start_hidden() if offscreen else {}),
-            )
+            try:
+                popen = subprocess.Popen(
+                    command,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    env={**os.environ, CONTROL_TOKEN_VARIABLE: token},
+                    **process.own_group(),
+                    **(process.start_hidden() if offscreen else {}),
+                )
+            except OSError as error:
+                raise process.cannot_start(command, error) from None
         if offscreen:
             process.keep_hidden(popen)
         run = LiveRun(run_id, port, artifacts, popen, token)
@@ -964,6 +971,11 @@ class RunManager:
         for run_id in run_ids:
             with contextlib.suppress(AaaError):
                 self.stop(run_id)
+
+    def kill_all(self) -> None:
+        """Ends every live run without asking the game first: for a server that is being terminated itself."""
+        for run in self._snapshot():
+            process.kill_group(run.popen)
 
     def list(self) -> list[dict[str, Any]]:
         return [

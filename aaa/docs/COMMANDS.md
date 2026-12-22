@@ -42,7 +42,7 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--camera-path [NAME]] [--camera-preroll FRAMES] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--camera-path` plays a camera path (`aaa_cinematics/camera_path.gd`, group `aaa_camera_path`) or a sequence of them (`camera_sequence.gd`: its path children are shots, a hard cut between them) after the shots; a key's metadata `fov` (degrees) and `focus` (metres to the sharp plane) make zooms and focus pulls, its `hold` (seconds) stops the camera on it, and a path's `seconds` sets the shot's length; a path with the metadata `take_of` is another take of that shot, played with `--set PATH/TO/SHOT:metadata/take=NAME`; every frame's shot, pose, fov, focus and sharp range goes to camera_path.json, and the step fails if a 0.25 m sphere at the camera touches collision geometry (it looked through a wall); with `--record` the clip is the fly-through. `--camera-preroll N` (0 to 600) makes the run a trailer: each shot's first pose is drawn N frames before the shot starts, so exposure, fog and reflections have settled when it does, and with `--record` the clip and the sheet hold the path's own frames only (no warm-up, no pre-roll, nothing after; `recording.frames_recorded` counts all that were drawn). A recording is as large as `--resolution` asks (`recording.size`): Godot's Movie Maker takes its size from the project settings, so the harness sets the window size override in memory before the movie starts. Godot ignores that for a project whose stretch mode is `viewport` (its movie is the base viewport size); `recording.size_warning` says when the size is not the one asked for. A 4K recording writes a PNG of about 3 s a frame: pass `--timeout` (a 30 s trailer at 4K needs more than the 3600 s a recording's steps get by default). `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--camera-path [NAME]] [--camera-preroll FRAMES] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--camera-path` plays a camera path (`aaa_cinematics/camera_path.gd`, group `aaa_camera_path`) or a sequence of them (`camera_sequence.gd`: its path children are shots, a hard cut between them) after the shots; a key's metadata `fov` (degrees) and `focus` (metres to the sharp plane) make zooms and focus pulls, its `hold` (seconds) stops the camera on it, and a path's `seconds` sets the shot's length; a path with the metadata `take_of` is another take of that shot, played with `--set PATH/TO/SHOT:metadata/take=NAME`; every frame's shot, pose, fov, focus and sharp range goes to camera_path.json, and the step fails if a 0.25 m sphere at the camera touches collision geometry (it looked through a wall); with `--record` the clip is the fly-through. `--camera-preroll N` (0 to 600) makes the run a trailer: each shot's first pose is drawn N frames before the shot starts, so exposure, fog and reflections have settled when it does, and with `--record` the clip and the sheet hold the path's own frames only (no warm-up, no pre-roll, nothing after; `recording.frames_recorded` counts all that were drawn). A recording is as large as `--resolution` asks (`recording.size`): Godot's Movie Maker takes its size from the project settings, so the harness sets the window size override in memory before the movie starts. Godot ignores that for a project whose stretch mode is `viewport` (its movie is the base viewport size); `recording.size_warning` says when the size is not the one asked for. A 4K recording writes a PNG of about 3 s a frame: pass `--timeout` (a 30 s trailer at 4K needs more than the 3600 s a recording's steps get by default). `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
@@ -200,7 +200,7 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 
 ## Comparison modes
 
-- **pixel**: same viewpoint. SSIM, PSNR, mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports every score per view; its verdict is on `--metric` (SSIM by default).
+- **pixel**: same viewpoint. SSIM, PSNR (null for identical frames), mean error, changed fraction, NVIDIA FLIP (`flip`: mean perceived difference, 0 = identical, 1 = maximal; `flip_p99`; `flip_ppd`; LDR, sRGB, 67 pixels per degree whatever the size, so compare FLIP scores only between frames of one resolution; about 1.8 s per 4K pair on the CPU; for scale: a 1/255 dither 0.014, a whole frame one stop darker 0.63), LPIPS (`lpips`: learned perceptual distance, AlexNet v0.1, 0 = same; needs `pip install -e .[perceptual]` (torch CPU is enough), else None; the AlexNet backbone downloads once into `TORCH_HOME`; 0.3 s at 720p, 2.2 s at 4K on the CPU; it shrugs off exposure shifts that FLIP flags and catches lost detail), DINOv2 (`dinov2`: cosine similarity of the frames' ViT-S/14 features, 1 = same content; same extra, else None; the weights (85 MB, Apache-2.0) download once into `HF_HOME`; 0.2 s per 720p pair, 0.6 s at 4K on the CPU; the whole frame is resized to 224 px high; on a pool view one stop darker reads 0.997, a grey box over 1/16 of it 0.964, another view 0.74: it tracks content, not pixels), worst 5 tiles, heat maps (`heatmap`, `flip_heatmap`), side by side. `aaa baseline check` reports every score per view; its verdict is on `--metric` (SSIM by default).
   `edge_agreement` below 0.5 or an alignment shift above 5 % sets `alignment_review` and the verdict
   `review`: the camera probably differs, so the score is not a verdict.
 - **look**: a photo against a render of the same place. Brightness, contrast, shadows, highlights,
@@ -213,7 +213,8 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
 camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
-it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed). Look
+it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed);
+a run that itself failed (errors, a crash) fails, whatever its frames look like (`run_failed`). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
 
 ## Reality survey
@@ -235,6 +236,11 @@ marked on its first line and removed afterwards (a marked file left by a killed 
 machine can run the build, it is smoked: a debug build through the harness smoke step (`SMOKE OK`), a release
 build by running for the same time and quitting cleanly, because release builds carry no test interface.
 `smoke.status` is pass, fail, blocked (another OS's build) or skipped.
+
+Godot packs resources only; a file it has no loader for (`.bin`, `.hair`) is left out unless the preset's include
+filter lists it, and the game finds nothing there. `left_out` names each such file that an exported script or scene
+names, with that script (`{"file": "data/level.bin", "named_in": "main.gd"}`), and `ok` is then false. Files matched by
+the preset's exclude filter do not count. A name put together from pieces without the file's extension is not seen.
 
 ## Motion recordings
 
@@ -784,7 +790,7 @@ add_child(sky)
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
-| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the haze reads the cloud shadow map, for the sun and the moon. Strongest looking toward the lamp, 8 to 30 degrees up, with `visibility_km` 15 to 30 and `haze_height_km` 1.5 or more. They reach as far as the map (`shadow_side_km`, fading out over its outer third) |
+| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the clouds' shadows show in the air, for the sun and the moon. Many small clouds give a fan of fine rays, a few big ones broad beams: try `cloud_base_km` 2.8, `cloud_thickness_km` 0.5, `cloud_size_km` 1, `cloud_detail_km` 0.4, `weather_size_km` 9 with the sun 5 to 10 degrees up, `visibility_km` 30 and `haze_height_km` 2.2. `shaft_strength` is their contrast (2; 1 is what perfectly even haze gives, 0 none) |
 | Glass, water or smoke with the haze of its own distance | `#include "res://addons/aaa_sky/haze_material.gdshaderinc"`, `FOG = aaa_haze(VERTEX, SCREEN_UV, INV_PROJECTION_MATRIX);` in `fragment()`, and once `sky.haze.feed(material)` (again after turning the haze on or off). Without it a transparent surface gets the haze of what is behind it: fine up to some hundred metres, wrong for far smoke |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
 
@@ -842,7 +848,7 @@ Resource, so a game can change a copy or save its own.
 | Its own easing | `change_weather(mixed, 0.0)` redraws everything, so rather set the sky's properties each frame |
 
 `AaaWeather` has `altocumulus` and `storminess` as well, and its `rain` now also drives the shafts. `BROKEN` and `WIND` come with
-some altocumulus, `RAIN` with a little storminess, `STORM` with all of it. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
+some altocumulus, `RAIN` with a little storminess, `STORM` with all of it under a high veil. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
 
 While a weather eases it owns the cloud, air and wind properties; the sun, the night and the rest stay the game's.
 
@@ -903,7 +909,7 @@ sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, whi
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
 narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
-dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the shadow map leaves it, at four fixed places a cell, so nothing flickers. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the clouds' shadow map for the air leaves it, at four fixed places a cell, so nothing flickers; that map is 64 km long toward the lamp and 24 km across, and knows both cloud layers. The sky takes them from a finer layer of its own, 384 x 216 rays of 96 steps. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
 
 Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
 
@@ -916,10 +922,12 @@ Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 
 | star map against the stars in four night photos (Poly Haven) | found in all four, 14 to 22 standard deviations above chance, 0 to 12 minutes from the camera's clock |
 | sky over a city against Bortle's scale, straight up, 30 km visibility | within 10 % at levels 3, 5, 7 and 9 (the test's limit) |
 | dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
+| how uneven the storm is, mean of three views (blurred log2 light, standard deviation) | 0.67 stops; quarry_cloudy 0.64 |
 | overcast, fog, rain and storm against overcast, misty and cloudy photos, red/green and blue/green of the sky | 1.02 to 1.05 and 1.01 to 1.08 (photos: 0.90 to 1.00 and 1.01 to 1.14) |
 | clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
 | POP over a day of 60 minutes, limit 0.02 | 0.0006 (28 October 2026) and 0.0005 (22 October), largest step 0.08 levels |
 | hills all in haze against the sky behind them | 0.023 stops without clouds, 0.032 under broken ones |
+| rays round a sun 5 degrees up, small clouds, 10 to 20 degrees from it | 15 of them, 0.43 stops between brightest and darkest direction |
 | shafts while the camera turns 0.7 to 2.1 degrees | 99 % of the smooth sky changes less than 0.03 stops |
 | half transparent pane 3 km off against half a solid one | 0.0004 stops with `aaa_haze`, 0.19 without |
 | planets against PyEphem, 200 places and dates from 1950 to 2080 | worst 0.08 degrees |
@@ -953,7 +961,7 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
 Not done: GPU cost is unmeasured, and only Forward+ was run; cloud shadows are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the
-ground gets their average; beams in haze are fewer and softer than in photos; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
+ground gets their average; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
 drops on the lens, and splashes fall on anything level, also on water; the clouds' pattern in a flash is noise, not their own shape, and bolts strike level
 ground at `origin_height_m`; a city's distance is fixed; the moon's glare shows beside a hill that hides the moon; no eclipses of the sun; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
@@ -979,7 +987,7 @@ Not yet: general paths round large obstacles and mazes (narrow doorways in walls
 The parts also work alone, on any mesh:
 
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
-  real millimetres. `profiles` holds four (light skin, dark skin, lips, wax) as millimetres for red, green and blue;
+  real millimetres. `profiles` holds four (light skin, dark skin, the white of an eye, wax) as millimetres for red, green and blue;
   `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
 - `skin.gdshader`: `profile`, `transmission` and `transmission_tint` (light through ears and nose), maps for albedo, normal and roughness/oil/cavity.
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
@@ -994,6 +1002,7 @@ The face moves:
 - `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
   also a property, `expression/<name>`, for an AnimationPlayer or a face-capture stream.
 - `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
+- `mount`, `follow_neck` and `neck_movement`: for a head on another body's neck, see `--neck` below.
 - `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
 
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
@@ -1010,6 +1019,12 @@ Wrinkles come with the expression: `face_folds.png` holds every fold fully forme
 under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
 them (`folds.py`). `fold_strength` on `skin.gdshader` scales them: about 0.4 for a young face, 0 for none.
 
+A head without a scan gets painted skin (`person_skin.py`) that follows the person file: `melanin`, `redness`, `freckles`,
+`oil` and `age`. With age some folds stay in the resting face (`folds.rest`) and the face itself
+sags (`ageing.py`). The skin
+under hair is shaded (`groom.shade_scalp`), nostrils and ears are darkened by how little they see (`openness.py`), and
+`head.json` says which scatter profile the skin has and how white the eyes are. `skin_profile` -1 takes the head's own.
+
 Exports must include `*.hair`, `*.rig` and `*.json` ("Filters to export non-resource files"; `aaa export` without a
 preset of your own does). Import `head.glb` with
 light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
@@ -1023,7 +1038,7 @@ cd aaa/blender/character; SCAN=../../sources/character/scan
 python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
 python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
     --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
-python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/_ann --person ann.json --size 2048
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/_e --person people/goatee_45.json --size 2048
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
@@ -1031,12 +1046,37 @@ python portrait_reference.py ../../game smile.png --view view_2_close --face mou
 ```
 
 `--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
-nobody's likeness and needs no credit. Skin and hair of made-up people are still rough. To look at heads and expressions:
+nobody's likeness and needs no credit. Six examples are in
+`blender/character/people/` (`docs/images/portrait-people.jpg`). `--light` leaves out the subdivision: 55,000 triangles
+instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
 
 ```bash
 godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
     /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
 ```
+
+A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
+around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with
+`--neck body.json`. The head's neck then ends exactly on the ring, with the body's slope and colour, and goes on for 8 mm
+inside. In the game, hide the body's own head above the ring and hang the new one from the head bone:
+
+```gdscript
+var strip := func(pose: Transform3D) -> Transform3D: return Transform3D(pose.basis.orthonormalized(), pose.origin)
+var bone: Transform3D = strip.call(skeleton.global_transform * skeleton.get_bone_global_pose(head_bone))
+head.global_transform = bone * head.mount
+head.follow_neck(neck_now, bone, neck_at_rest, head_at_rest)  # all four stripped of scale the same way
+```
+
+`follow_neck` bends the lower neck with the body's neck bone (in the vertex shader, hair too); call it whenever the pose
+changes. Without it a turned head opens a gap at the ring. Put the ring under the chin and where the body's skin follows
+the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the skin of both parts `skin.gdshader` and the same
+profile. Pictures, at rest and turned, and last a turned head without and with `follow_neck`: `docs/images/portrait-neck.jpg`.
+The bodies in that picture, with their heads replaced by ours, are by [Renderpeople](https://sketchfab.com/renderpeople) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+[Nathan Animated 003 - Walking 3D Man](https://sketchfab.com/3d-models/nathan-animated-003-walking-3d-man-143a2b1ea5eb4385ae90a73657aca3bc),
+[Manuel Animated 001 - 3D Dancing Man](https://sketchfab.com/3d-models/manuel-animated-001-3d-dancing-man-e65e0fef4e0743868c8d5bff36d61116) and
+[Eric Rigged 001 - Rigged 3D Business Man](https://sketchfab.com/3d-models/eric-rigged-001-rigged-3d-business-man-a46bc9f67aaa415bb4f3241eef900e7f).
+The models themselves are not in this repository.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 

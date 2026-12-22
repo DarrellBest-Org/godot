@@ -10,6 +10,8 @@ what the game rendered. Everything runs locally; the server opens no network por
 from __future__ import annotations
 
 import json
+import os
+import signal
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -20,6 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from aaa_platform import process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
 
@@ -819,7 +822,18 @@ async def run_stop(run_id: str) -> dict[str, Any]:
     return await _call(lambda: platform().runs.stop(run_id))
 
 
+def _terminated(signum: int, _frame: object) -> None:
+    """A client that quits closes stdin, waits about 2 s and terminates the server, which may still be waiting for a
+    playtest or a bake: end every game it started, at once (a polite stop takes longer than the client waits)."""
+    process.stop_running()
+    if _platform is not None:
+        _platform.runs.kill_all()
+    os._exit(128 + signum)
+
+
 def main() -> None:
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, _terminated)
     server.run("stdio")
 
 

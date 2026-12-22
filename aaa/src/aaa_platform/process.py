@@ -98,6 +98,11 @@ class ReadyWatch:
         )
 
 
+def cannot_start(command: list[str], error: OSError) -> AaaError:
+    """For a program that is there but is not one: a folder (macOS's Godot.app), a file that may not run."""
+    return AaaError("cannot_start", f"Cannot run {command[0]}: {error.strerror or error}. Check the path to the tool.")
+
+
 def run(
     command: list[str],
     *,
@@ -123,18 +128,21 @@ def run(
     ``quiet_timeout``, a run that prints nothing for that long is stopped with ``stalled`` (a hung program).
     """
     started = time.monotonic()
-    process = subprocess.Popen(
-        command,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-        env={**os.environ, **(env or {})},
-        **own_group(),
-        **(start_hidden() if offscreen else {}),
-        encoding="utf-8",
-    )
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            env={**os.environ, **(env or {})},
+            **own_group(),
+            **(start_hidden() if offscreen else {}),
+            encoding="utf-8",
+        )
+    except OSError as error:
+        raise cannot_start(command, error) from None
     _running.add(process)
     lines: list[str] = []
     watch = None
