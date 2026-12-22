@@ -15,14 +15,14 @@ import pytest
 
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.godot import LiveRun, RunManager
+from aaa_platform.godot import LiveRun, RunManager, request_timeout
 
-Answer = Callable[[dict[str, Any]], dict[str, Any] | None]
+Answer = Callable[[dict[str, Any]], dict[str, Any] | str | None]
 
 
 @pytest.fixture
 def fake_game(settings: Settings, tmp_path: Path) -> Iterator[Callable[[Answer], tuple[RunManager, str]]]:
-    """A loopback server that answers each request with ``answer(request)`` (None: hang up)."""
+    """A loopback server that answers each request with ``answer(request)`` (None: hang up; text: sent as it is)."""
     listeners: list[socket.socket] = []
     sleepers: list[subprocess.Popen[str]] = []
 
@@ -39,7 +39,9 @@ def fake_game(settings: Settings, tmp_path: Path) -> Iterator[Callable[[Answer],
                 with connection:
                     request = json.loads(connection.makefile().readline())
                     reply = answer(request)
-                    if reply is not None:
+                    if isinstance(reply, str):
+                        connection.sendall(reply.encode())
+                    elif reply is not None:
                         connection.sendall((json.dumps(reply) + "\n").encode())
 
         threading.Thread(target=serve, daemon=True).start()
@@ -87,7 +89,19 @@ def test_a_hang_up_is_reported_as_disconnected(fake_game: Callable[[Answer], tup
     assert error.value.code == "disconnected"
 
 
+def test_a_reply_cut_short_is_reported_as_disconnected(fake_game: Callable[[Answer], tuple[RunManager, str]]) -> None:
+    manager, run = fake_game(lambda r: '{"id": 1, "ok": tr')
+    with pytest.raises(AaaError) as error:
+        manager.request(run, {"op": "state"})
+    assert error.value.code == "disconnected"
+
+
 def test_an_unknown_run_lists_the_live_ones(settings: Settings) -> None:
     with pytest.raises(AaaError) as error:
         RunManager(settings).request("nope", {"op": "state"})
     assert error.value.code == "no_run"
+
+
+def test_a_lighting_switch_may_take_longer_than_a_plain_request() -> None:
+    """It draws ten frames and every reflection probe again: the pool took over 120 s on a software renderer."""
+    assert request_timeout({"op": "lighting", "mode": "sky_only"}) >= 600 > request_timeout({"op": "state"})

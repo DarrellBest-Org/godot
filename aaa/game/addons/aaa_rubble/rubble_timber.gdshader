@@ -29,12 +29,13 @@ void fragment() {
 	float split = COLOR.g * smoothstep(0.3, 0.6, fine + 0.3 * COLOR.g);
 	albedo = mix(albedo, split_color * (0.4 + dot(wood, vec3(1.0))), split * 0.6);
 	float rough = clamp(arm.g, 0.6, 1.0);
-	float occlusion = weather(albedo, rough, normalize(world_normal), world_pos, broad, fine, COLOR.r, 0.0, UV2.x, 0.7);
+	float water;
+	float occlusion = weather(albedo, rough, normalize(world_normal), world_pos, broad, fine, COLOR.r, 0.0, UV2.x, 0.7, water);
 	ALBEDO = albedo;
 	ROUGHNESS = rough;
-	SPECULAR = 0.3;
+	SPECULAR = mix(0.3 * (1.0 - 0.7 * wetness), 0.5, water);
 	NORMAL_MAP = texture(wood_normal, UV).rgb;
-	NORMAL_MAP_DEPTH = 1.3;
+	NORMAL_MAP_DEPTH = mix(1.3, 0.5, water);
 	AO = occlusion * arm.r;
 	AO_LIGHT_AFFECT = 0.6;
 }

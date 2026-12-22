@@ -19,6 +19,9 @@ extends Node3D
 @export var peak_height := 1.2
 ## Spread over the whole rectangle of `footprint` instead of the ellipse in it: for thin litter on a floor.
 @export var rectangular := false
+## Banked against a wall along the footprint's -Z edge: highest at the wall and falling away from it, `footprint.y` deep.
+## Turn the node so its -Z points at the wall.
+@export var banked := false
 ## How far the heap departs from a smooth dome: lobes in its outline, humps and hollows on top.
 @export_range(0.0, 1.0, 0.01) var lumpiness := 0.5
 @export var seed := 1
@@ -74,6 +77,8 @@ extends Node3D
 ## Material of the fragments. Empty: the add-on's own (rubble_kit.gdshader), which reads each piece's kind, its
 ## finished and broken faces and how deep it lies in the heap.
 @export var material: Material
+## 0 dry, 1 soaked: darker, glossier pieces and mud instead of pale dust.
+@export_range(0.0, 1.0, 0.01) var wetness := 0.0
 ## A bed of dust and grit under the pile and a little past it (a Decal), so the heap sits in its own debris instead
 ## of on a clean floor. Optional textures: a normal map (a gravel or debris scan) and an ORM map for its grain.
 @export var dust_bed := true
@@ -90,6 +95,8 @@ const VARIANTS := 3
 ## Render layer of the debris (19), so the dust bed's Decal can leave it out: printed on the pieces, the bed's grain read
 ## as wrinkled cloth over planks and stones. Cameras and lights see every layer unless told otherwise.
 const DEBRIS_LAYER := 1 << 18
+## Render layer of the small pieces (18), so a floor's mirror can leave them out (`mirror_layers` of planar_reflection.gd).
+const CRUMB_LAYER := 1 << 17
 ## A heap's piece is left out when others cover it everywhere by this much (meters), on a grid of COVER_CELL.
 const COVER_MARGIN := 0.02
 const COVER_CELL := 0.02
@@ -147,9 +154,11 @@ func generate() -> Dictionary:
 	var share := float(OS.get_environment("AAA_RUBBLE_SCALE")) if OS.has_environment("AAA_RUBBLE_SCALE") else 1.0
 	var count := maxi(0, roundi(fragment_count * clampf(share, 0.0, 1.0)))
 	var meshes := _fragment_meshes(rng)  # KINDS * VARIANTS, kind-major
-	var fill := material if material != null else _kit_material()
+	var fill := wetted(material if material != null else _kit_material(), wetness)
 	var coarse: Dictionary[Vector2i, Mesh] = {}  # (class, mesh index): the scanned lump in less detail
 	var scan_fills := _use_scans(meshes, coarse)  # mesh index: its material
+	for index in scan_fills:
+		scan_fills[index] = wetted(scan_fills[index], wetness)
 	_shape_noise = _heap_noise()
 	var bank := get_node_or_null(soil) if not soil.is_empty() else null
 	var contacts := PackedFloat32Array()
@@ -180,6 +189,8 @@ func generate() -> Dictionary:
 		if rectangular:
 			x = rng.randf_range(-half.x, half.x)
 			z = rng.randf_range(-half.y, half.y)
+		elif banked:
+			z = absf(sin(angle)) * radius * footprint.y - half.y
 		var pick := low + rng.randf() * (high - low)
 		var size := exp(pick) if log_uniform else pow(pick, 1.0 / power)
 		var surface := surface_at(x, z)
@@ -221,6 +232,8 @@ func generate() -> Dictionary:
 		basis = Basis(Quaternion(Vector3.UP, Vector3(-slope.x, 1.0, -slope.y).normalized())) \
 				* Basis.from_euler(tilt) * basis
 		basis = basis.scaled_local(extent)
+		if banked:  # nothing sticks into the wall
+			z = maxf(z, 0.5 * (absf(basis.x.z) + absf(basis.y.z) + absf(basis.z.z)) - half.y)
 		var lift := extent.y * 0.5
 		# Pieces on soil lie a little sunk in it.
 		var above := lift - (minf(extent.y * 0.35, 0.03) if ground > 0.004 else 0.0)
@@ -234,7 +247,7 @@ func generate() -> Dictionary:
 				1.0, 1.0, 1.0, clampf(extent.y / 0.03, 0.35, 1.0)]))
 		var variant := rng.randi() % VARIANTS
 		var mesh_index := stock * VARIANTS + variant
-		var key := Vector3i(floori(x / cell), floori(z / cell), kind * KINDS * VARIANTS + mesh_index)
+		var key := Vector3i(roundi(x / cell), roundi(z / cell), kind * KINDS * VARIANTS + mesh_index)
 		if kind == 0 and loose:
 			loose_large.append([mesh_index, Transform3D(basis, origin)])
 		if not buffers.has(key):
@@ -465,7 +478,20 @@ func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
 	var skin := StandardMaterial3D.new()
 	skin.vertex_color_use_as_albedo = true
 	skin.vertex_color_is_srgb = true
+	skin.albedo_color = Color.WHITE.darkened(0.75 * wetness)
 	skin.roughness = 0.95
+	skin.metallic_specular = 0.05  # it lies in the pieces' shade: any sheen shows as flat grey paper between them
+	if dust_normal != null:  # grit, like the bed the heap lies on
+		skin.uv1_triplanar = true
+		skin.uv1_world_triplanar = true
+		skin.uv1_scale = Vector3.ONE * 1.5
+		skin.normal_enabled = true
+		skin.normal_texture = dust_normal
+		skin.normal_scale = 1.6
+	if dust_orm != null:
+		skin.ao_enabled = true
+		skin.ao_texture = dust_orm
+		skin.ao_light_affect = 0.8
 	var node := MeshInstance3D.new()
 	node.name = "Body"
 	node.set_meta(&"aaa_rubble", true)
@@ -477,17 +503,22 @@ func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
 
 
 ## The pile's surface height at a point (meters, from its middle): a dome with a wandering outline, humps and hollows.
-## Its middle is always `peak_height`.
+## Its middle is always `peak_height`; a `banked` pile has it at the middle of the wall's foot.
 func surface_at(x: float, z: float) -> float:
 	var half := footprint * 0.5
 	if rectangular:
 		return peak_height
-	var radius := Vector2(x / maxf(half.x, 0.01), z / maxf(half.y, 0.01)).length()
+	var at := Vector2(x / maxf(half.x, 0.01), z / maxf(half.y, 0.01))
+	var humps := at
+	if banked:
+		at.y = maxf(z + half.y, 0.0) / maxf(footprint.y, 0.01)
+		humps = Vector2(x / maxf(footprint.y, 0.01), at.y)  # as long as they are deep, however long the bank
+	var radius := at.length()
 	if radius >= 1.0:
 		return 0.0
 	var away := smoothstep(0.0, 0.45, radius) * lumpiness
-	var broad := _shape_noise.get_noise_2d(x / half.x, z / half.y) * away
-	var lobes := _shape_noise.get_noise_2d(x / half.x * 0.6 + 40.0, z / half.y * 0.6) * away
+	var broad := _shape_noise.get_noise_2d(humps.x, humps.y) * away
+	var lobes := _shape_noise.get_noise_2d(humps.x * 0.6 + 40.0, humps.y * 0.6) * away
 	var reach := minf(radius * (1.0 + 0.9 * maxf(lobes + 0.15 * away, 0.0)), 1.0)
 	return peak_height * pow(1.0 - reach * reach, 1.5) * (1.0 + 1.1 * broad)
 
@@ -512,9 +543,9 @@ func _collision(meshes: Array[Mesh], loose_large: Array) -> Dictionary:
 	var half := footprint * 0.5
 	var point := func(ring: int, segment: int) -> Vector3:
 		var radius := float(ring) / SURFACE_RINGS
-		var angle := TAU * segment / SURFACE_SEGMENTS
+		var angle := (PI if banked else TAU) * segment / SURFACE_SEGMENTS
 		var x := cos(angle) * radius * half.x
-		var z := sin(angle) * radius * half.y
+		var z := sin(angle) * radius * half.y if not banked else sin(angle) * radius * footprint.y - half.y
 		return Vector3(x, surface_at(x, z), z)
 	var faces := PackedVector3Array()
 	for ring in SURFACE_RINGS:
@@ -563,7 +594,7 @@ func _cell(key: Vector3i, buffer: PackedFloat32Array, mesh: Mesh, fill: Material
 			piece % VARIANTS]
 	node.set_meta(&"aaa_rubble", true)
 	node.multimesh = multimesh
-	node.layers = DEBRIS_LAYER
+	node.layers = DEBRIS_LAYER if kind < 2 else CRUMB_LAYER
 	node.material_override = fill
 	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	node.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if kind == 0
@@ -894,6 +925,7 @@ func _dust_bed() -> Decal:
 	var grain := FastNoiseLite.new()
 	grain.seed = seed + 1
 	grain.frequency = 0.25
+	var bed := dust_color.lerp(soil_tint().darkened(0.35), wetness)
 	var image := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
 	for py in size:
 		for px in size:
@@ -905,20 +937,33 @@ func _dust_bed() -> Decal:
 			var cover := clampf(smoothstep(1.35, 0.6, r + (n - 0.5) * 0.6), 0.0, 1.0)
 			cover *= lerpf(0.75, 1.0, g)
 			var shade := lerpf(0.8, 1.12, n) * lerpf(0.9, 1.05, g)
-			image.set_pixel(px, py, Color(dust_color.r * shade, dust_color.g * shade, dust_color.b * shade, cover))
+			image.set_pixel(px, py, Color(bed.r * shade, bed.g * shade, bed.b * shade, cover))
 	var decal := Decal.new()
 	decal.name = "DustBed"
 	decal.set_meta(&"aaa_rubble", true)
 	decal.texture_albedo = ImageTexture.create_from_image(image)
 	decal.texture_normal = dust_normal
 	decal.texture_orm = dust_orm
-	decal.cull_mask &= ~DEBRIS_LAYER
+	decal.cull_mask &= ~(DEBRIS_LAYER | CRUMB_LAYER)
 	var reach := footprint * 1.35
+	if banked:  # half of it lies in the wall
+		reach.y *= 2.0
+		decal.position.z = -footprint.y * 0.5
 	decal.size = Vector3(reach.x, maxf(peak_height, 0.1) * 2.0 + 0.6, reach.y)
 	decal.normal_fade = 0.35
 	decal.upper_fade = 0.15
 	decal.lower_fade = 0.15
 	return decal
+
+
+## `fill` with its shader's `wetness` set, as a copy, so fields that share a material can differ. Materials of other
+## shaders and dry fields keep theirs.
+static func wetted(fill: Material, amount: float) -> Material:
+	if amount <= 0.0 or not fill is ShaderMaterial:
+		return fill
+	var wet := fill.duplicate() as ShaderMaterial
+	wet.set_shader_parameter(&"wetness", amount)
+	return wet
 
 
 static func _kit_material() -> Material:
