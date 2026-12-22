@@ -196,6 +196,24 @@ def lfs_message(pointers: list[str]) -> str:
     )
 
 
+ALLOW_LFS_POINTERS = "AAA_ALLOW_LFS_POINTERS"
+
+
+def require_lfs_files(project: Path) -> None:
+    """Stops before a long import (11 minutes for the pool) when Git LFS files were never pulled: Godot would
+    only fail on each of them, and the report would come after the whole import. Set AAA_ALLOW_LFS_POINTERS=1 to
+    import anyway (a project whose pointers are optional, such as the pool's lightmap); they are then a warning."""
+    if os.environ.get(ALLOW_LFS_POINTERS) == "1":
+        return
+    pointers = lfs_pointers(project)
+    if pointers:
+        raise AaaError(
+            "lfs_pointers",
+            f"{lfs_message(pointers)} Nothing was imported. To import anyway, set {ALLOW_LFS_POINTERS}=1.",
+            files=pointers,
+        )
+
+
 def spot_arg(spot: str) -> str:
     """The --aaa-spot argument for a spot "x,y,z,yaw[,pitch]" (meters, degrees), checked before Godot starts."""
     parts = [part.strip() for part in spot.split(",")]
@@ -244,6 +262,7 @@ class Godot:
     def import_assets(self, timeout: float = 900) -> dict[str, Any]:
         """Imports new and changed assets. Fails if Godot reported errors while importing."""
         project = self.settings.require_project()
+        require_lfs_files(project)
         crashed: list[str] = []  # logs of the runs that crashed, for the upstream report
         stalled: list[str] = []  # and of those that hung
         help_at_quit: list[str] = []  # and of those that met HELP_AT_QUIT
@@ -331,6 +350,7 @@ class Godot:
         """Fetches the project's third-party assets if any are missing (aaa_assets.json), then imports when
         needed, so a fresh clone runs instead of failing on missing files or imports. Returns whether it
         imported."""
+        require_lfs_files(self.settings.require_project())
         if assets.missing(self.settings.require_project()):
             assets.AssetLibrary(self.settings).fetch()
         if not self.needs_import():

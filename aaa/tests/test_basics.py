@@ -298,10 +298,24 @@ def test_files_git_lfs_never_filled_in_are_named(
 
     pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 123\n"
     (project / "pool" / "pool.exr").write_text(pointer, encoding="utf-8")
+    started: list[bool] = []
+    monkeypatch.setattr(process, "run", lambda *_, **__: started.append(True) or process.Completed(0, output[0], 1.0))
+    # Before the import starts, not after it: an import of the pool takes 11 minutes.
+    with pytest.raises(AaaError, match=r"pool/pool\.exr.*git lfs pull.*Nothing was imported") as early:
+        Godot(fake).import_assets()
+    assert early.value.code == "lfs_pointers" and early.value.details["files"] == ["pool/pool.exr"]
+    with pytest.raises(AaaError, match="git lfs pull"):
+        Platform(fake).import_assets()
+    with pytest.raises(AaaError, match="git lfs pull"):
+        Godot(fake).ensure_imported()
+    assert not started
+    assert Platform(fake).doctor()["checks"]["git_lfs"]["code"] == "lfs_pointers"
+
+    # AAA_ALLOW_LFS_POINTERS=1 imports anyway: a failure still names the pointers, a success warns.
+    monkeypatch.setenv("AAA_ALLOW_LFS_POINTERS", "1")
     with pytest.raises(AaaError, match=r"pool/pool\.exr.*git lfs pull.*Error importing") as failed:
         Godot(fake).import_assets()
     assert failed.value.code == "lfs_pointers" and failed.value.details["files"] == ["pool/pool.exr"]
-    assert Platform(fake).doctor()["checks"]["git_lfs"]["code"] == "lfs_pointers"
     output[0] = "fine\n"
     assert "pool/pool.exr" in Godot(fake).import_assets()["lfs_warning"]
 
