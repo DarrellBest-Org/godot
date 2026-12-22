@@ -599,7 +599,10 @@ static func _plant_meshes(scene_path: String) -> Dictionary:
 
 ## The mesh without vertex colours when they are all white, which is what a shader reads when there are none: one plant
 ## exported with them would have every pipeline of the plant shader compiled again for its vertex format.
-static func _without_white(mesh: ArrayMesh) -> ArrayMesh:
+static func _without_white(source: Mesh) -> Mesh:
+	var mesh := source as ArrayMesh
+	if mesh == null:  # a primitive: no vertex colours
+		return source
 	var out := ArrayMesh.new()
 	var found := false
 	for i in mesh.get_surface_count():

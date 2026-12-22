@@ -22,7 +22,6 @@ enum DebugView {
 	BLUR,  ## Blue: blurred behind the focus; red: in front of it; green: in focus.
 }
 
-const SHADERS := "res://addons/aaa_render/shaders/"
 const CONTEXT := &"aaa_dof"
 ## The lens lives in a context of its own, so remaking the layers does not lose where autofocus was.
 const LENS_CONTEXT := &"aaa_dof_lens"
@@ -106,15 +105,15 @@ static func circle_of_confusion(distance: float, focus_metres: float, focal_mm: 
 
 func _shaders() -> Dictionary[StringName, Array]:
 	return {
-		&"focus": [SHADERS + "dof_focus.glsl", &"single"],
-		&"focus_msaa": [SHADERS + "dof_focus.glsl", &"msaa"],
-		&"setup": [SHADERS + "dof_setup.glsl", &"single"],
-		&"setup_msaa": [SHADERS + "dof_setup.glsl", &"msaa"],
-		&"shrink": [SHADERS + "dof_shrink.glsl", &""],
-		&"tiles": [SHADERS + "dof_tiles.glsl", &""],
-		&"gather": [SHADERS + "dof_gather.glsl", &""],
-		&"composite": [SHADERS + "dof_composite.glsl", &"single"],
-		&"composite_msaa": [SHADERS + "dof_composite.glsl", &"msaa"],
+		&"focus": ["res://addons/aaa_render/shaders/dof_focus.glsl", &"single"],
+		&"focus_msaa": ["res://addons/aaa_render/shaders/dof_focus.glsl", &"msaa"],
+		&"setup": ["res://addons/aaa_render/shaders/dof_setup.glsl", &"single"],
+		&"setup_msaa": ["res://addons/aaa_render/shaders/dof_setup.glsl", &"msaa"],
+		&"shrink": ["res://addons/aaa_render/shaders/dof_shrink.glsl", &""],
+		&"tiles": ["res://addons/aaa_render/shaders/dof_tiles.glsl", &""],
+		&"gather": ["res://addons/aaa_render/shaders/dof_gather.glsl", &""],
+		&"composite": ["res://addons/aaa_render/shaders/dof_composite.glsl", &"single"],
+		&"composite_msaa": ["res://addons/aaa_render/shaders/dof_composite.glsl", &"msaa"],
 	}
 
 

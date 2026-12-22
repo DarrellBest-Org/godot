@@ -107,6 +107,10 @@ func _arrive(point: Node3D) -> void:
 	if point.has_meta(&"aaa_action"):
 		var action: StringName = point.get_meta(&"aaa_action")
 		entry["action"] = String(action)
+		if not InputMap.has_action(action):  # Godot takes the press without a word, and nothing happens
+			_report.append(entry.merged({"ok": false}, true))
+			_finish(false, "checkpoint %s: no input action '%s'" % [point.name, action])
+			return
 		await _harness.tap_action(action, 0.1)
 		await get_tree().create_timer(0.3).timeout
 	if point.has_meta(&"aaa_expect"):
