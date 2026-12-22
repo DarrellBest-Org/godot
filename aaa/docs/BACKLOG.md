@@ -291,5 +291,4 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - **open, P1** GPU times on Thor for `AaaSkinScatter`, 72,000 strands and the eye shader at 1440p (R12 wants 0.5 ms).
 - **open, P1** Look at it moving: TAA and FSR 2 on skin and strands, and lamps that sweep across the face.
 - **open, P2** Light through the ear rim and nose is still weaker than in Cycles (nose 0.4 stops of red in the side view).
-- **open, P2** Engine (`aaa/4.7`): `background_energy_multiplier` counts twice for sky light behind a plain colour background.
 - **open, P2** Strands ignore the add-on's quality level: `hair_density` is set by hand, with no distance steps.
