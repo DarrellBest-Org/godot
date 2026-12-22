@@ -534,6 +534,9 @@ runs at 1280x720 with sky, directional shadows and textured floor on llvmpipe so
 - Rendered break on llvmpipe after `prewarm()` (~1.19 s once at load): first and later breaks match (~213-217 ms to
   40 pieces, worst frames ~76-82 ms over a ~48-57 ms software-rasterised median; ~388-394 ms to 120 pieces, worst
   frames ~93-110 ms over a ~56-58 ms median).
+- Rendered on that processor's small built-in GPU (RADV Raphael/Mendocino, 1280x720, ~9-11 ms median) after `prewarm()`:
+  40 pieces in ~96-100 ms, 120 in ~195 ms; worst frame of the first break 20 ms, of later ones 18-22 ms, but for one
+  138 ms frame in one of four runs that was not explained. The machine was busy with other work.
 
 **Determinism and networking.** Only the cut is the same on every machine (same seed, same pieces); the rigid-body
 physics after it is not. For co-op, the server must own the pieces, or they are for show only.
