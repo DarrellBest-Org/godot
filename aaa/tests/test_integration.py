@@ -744,3 +744,107 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
         "view_ssr": False,
         "view_auto_exposure": False,
     }
+
+
+@pytest.mark.godot
+def test_reparenting_in_a_scene_file_keeps_the_node_where_it_was(settings: Settings) -> None:
+    def node(op: str, **values: Any) -> dict[str, Any]:
+        return {"op": op, **values}
+
+    build = [
+        node("add_node", parent=".", type="Node3D", name="From"),
+        node("add_node", parent=".", type="Node3D", name="To"),
+        node("add_node", parent="From", type="Node3D", name="Lamp"),
+        node("set", node="From", property="position", value=[5, 0, 0]),
+        node("set", node="To", property="position", value=[0, 0, 7]),
+        node("set", node="Lamp", property="position", value=[1, 2, 3]),
+    ]
+    build[-1]["node"] = "From/Lamp"
+    get = node("get", node="To/Lamp", property="position")
+    for keep, expected in ((True, "Vector3(6, 2, -4)"), (False, "Vector3(1, 2, 3)")):
+        move = node("reparent_node", node="From/Lamp", parent="To", keep_global_transform=keep)
+        report = Platform(settings).edit_scene("res://.aaa_never/x.tscn", [*build, move, get], save=False, create=True)
+        assert report["results"][-1]["value"] == expected
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize(
+    ("property", "value"),
+    [
+        ("position", {"value_text": "Vector3(1, 2"}),
+        ("position", {"value": {"x": 1, "y": 2, "z": 3}}),
+        ("position", {}),
+        ("visible", {"value": "False"}),
+        ("gizmo_extents", {"value": "wide"}),
+    ],
+)
+def test_a_value_that_does_not_fit_the_property_is_refused_not_zeroed(
+    settings: Settings, property: str, value: dict[str, Any]
+) -> None:
+    ops = [
+        {"op": "add_node", "parent": ".", "type": "Marker3D", "name": "A"},
+        {"op": "set", "node": "A", "property": property, **value},
+    ]
+    with pytest.raises(AaaError) as error:
+        Platform(settings).edit_scene("res://.aaa_never/x.tscn", ops, save=False, create=True)
+    assert error.value.code == "set_failed" and property in error.value.message
+
+
+@pytest.mark.godot
+def test_values_that_do_fit_still_convert(settings: Settings) -> None:
+    def put(property: str, **value: Any) -> dict[str, Any]:
+        return {"op": "set", "node": "A", "property": property, **value}
+
+    ops = [
+        {"op": "add_node", "parent": ".", "type": "Label3D", "name": "A"},
+        put("position", value=[1, 2, 3]),
+        put("visible", value=0),
+        put("pixel_size", value="0.25"),
+        put("font_size", value=12.0),
+        put("text", value="wet floor"),
+        put("name", value="A"),
+        put("modulate", value_text="Color(1, 0, 0, 1)"),
+        put("material_override", value=None),
+        put("position:x", value=4),
+        put("offset", value_text="Vector2i(3, 4)"),
+    ]
+    results = Platform(settings).edit_scene("res://.aaa_never/x.tscn", ops, save=False, create=True)["results"]
+    values = [result["value"] for result in results[1:]]
+    assert values[:5] == ["Vector3(1, 2, 3)", "false", "0.25", "12", '"wet floor"'], values
+    assert values[6:] == ["Color(1, 0, 0, 1)", "null", "4.0", "Vector2(3, 4)"], values
+
+
+@pytest.mark.godot
+def test_a_live_request_that_changed_nothing_is_not_ok(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    tile = {"op": "set_shader", "resource": "res://materials/tile_wall.tres"}
+    try:
+        good = {**tile, "parameter": "tile_color_a", "value": "Color(1, 0, 1, 1)"}
+        assert platform.runs.request(run_id, good) == {"set": "tile_color_a"}
+        for request, code in (
+            ({**tile, "parameter": "tile_colour_a", "value": "Color(1, 0, 1, 1)"}, "set_failed"),  # no such uniform
+            ({"op": "place", "position": ["1", 0, 0]}, "op_failed"),  # a script error inside the op
+            ({"op": "look", "yaw_degrees": None}, "op_failed"),
+        ):
+            with pytest.raises(AaaError) as error:
+                platform.runs.request(run_id, request)
+            assert error.value.code == code, request
+        assert "player" in platform.runs.request(run_id, {"op": "state"})  # and the run still answers
+    finally:
+        platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_a_route_does_not_pass_from_a_floor_below_its_checkpoints(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        # The checkpoints a storey up, as for a player who fell through the floor: right under one is not there.
+        lift = {"op": "set", "node": "walkthrough", "property": "position", "value": "Vector3(0, 4, 0)"}
+        platform.runs.request(run_id, lift)
+        result = platform.runs.request(run_id, {"op": "route"})
+    finally:
+        platform.runs.stop(run_id)
+    assert not result["ok"], result
+    assert result["checkpoints"] == [] and "4.0 m below" in result["reason"], result

@@ -30,7 +30,7 @@ extends Node3D
 @export_range(0.0, 0.1, 0.001, "suffix:m") var clip_bias := 0.005
 ## The mirror only works with the engine's oblique near plane (its camera sits under geometry that would hide the
 ## reflection, and no layer separates that geometry). On a stock Godot it then stays off and claims nothing: the
-## receivers keep their probe reflections, and an error says why.
+## receivers keep their probe reflections, and a warning says why.
 @export var needs_oblique := false
 ## Size of the reflecting area (X, Z) around this node. The mirror renders only while it is on screen.
 @export var extent := Vector2(16.0, 6.0)

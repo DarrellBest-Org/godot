@@ -185,7 +185,17 @@ func _op_reparent_node(op: Dictionary) -> Dictionary:
 	var parent := _node(op, "parent")
 	if node == null or parent == null or node == _root or parent == node or node.is_ancestor_of(parent):
 		return {"error": "reparent needs a node and a parent that is not inside it"}
-	node.reparent(parent, bool(op.get("keep_global_transform", true)))
+	var keep := bool(op.get("keep_global_transform", true))
+	var spatial := node as Node3D
+	if spatial != null and keep:
+		# reparent() reads global transforms, which a Node3D only has inside the tree: this scene is not in it, and
+		# the node came out at the identity.
+		var world := _world_transform(spatial)
+		node.reparent(parent, false)
+		var above := parent as Node3D
+		spatial.transform = world if above == null or spatial.top_level else _world_transform(above).affine_inverse() * world
+	else:
+		node.reparent(parent, keep)
 	_own(node)
 	return {"node": str(_root.get_path_to(node))}
 
@@ -232,6 +242,12 @@ func _op_add_to_group(op: Dictionary) -> Dictionary:
 
 func _node(op: Dictionary, key: String = "node") -> Node:
 	return _root.get_node_or_null(str(op.get(key, ".")))
+
+
+## Where `node` is from the scene root down, without needing it in the tree.
+func _world_transform(node: Node3D) -> Transform3D:
+	var above := node.get_parent() as Node3D
+	return node.transform if above == null or node.top_level else _world_transform(above) * node.transform
 
 
 func _missing(op: Dictionary, key: String = "node") -> Dictionary:
