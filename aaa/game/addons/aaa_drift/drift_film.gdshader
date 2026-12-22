@@ -27,8 +27,8 @@ void fragment() {
 	if (use_scans) {
 		albedo *= mix(vec3(1.0), drift_scan(grit_albedo, drift_uv(p)).rgb / max(grit_mean, vec3(0.005)), 0.5);
 	}
-	ALBEDO = albedo;
-	ROUGHNESS = 0.8;
+	ALBEDO = albedo * mix(1.0, 0.4, wetness);
+	ROUGHNESS = mix(0.8, 0.6, wetness);
 	SPECULAR = 0.25;
 	ALPHA = cover * film_strength;
 }

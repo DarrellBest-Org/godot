@@ -56,6 +56,7 @@ func _initialize() -> void:
 	_check_meshes(stats)
 	_check_litter(stats)
 	_check_large_debris(stats)
+	_check_bank(stats)
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
 	quit(0)
@@ -157,6 +158,44 @@ func _check_litter(stats: Dictionary) -> void:
 	stats["litter_pegs"] = pegs
 	stats["litter_contacts"] = made["contacts"]
 	floor_node.free()
+
+
+## A wet bank against a wall along -Z: how far its pieces reach into the wall, its height at the wall's foot and at its
+## front, its collision surface, and the wetness of its materials next to that of the material they were made from.
+func _check_bank(stats: Dictionary) -> void:
+	var shared := RubbleField._kit_material() as ShaderMaterial
+	var bank := RubbleField.new()
+	bank.banked = true
+	bank.wetness = 0.8
+	bank.material = shared
+	bank.fragment_count = 5000
+	bank.footprint = Vector2(4.0, 1.2)
+	bank.peak_height = 0.4
+	bank.size_max = 0.2
+	bank.generate()
+	var into_wall := 0.0
+	var driest := INF
+	for child in bank.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null or cell.name == &"Contacts":
+			continue
+		var buffer := cell.multimesh.buffer
+		for i in range(0, buffer.size(), 20):
+			into_wall = maxf(into_wall, -0.6 - (buffer[i + 11] - RubbleField._reach(buffer, i).z))
+		driest = minf(driest, (cell.material_override as ShaderMaterial).get_shader_parameter(&"wetness"))
+	var faces := ((bank.get_node(^"Collision/Surface") as CollisionShape3D).shape as ConcavePolygonShape3D).get_faces()
+	var facing_down := 0
+	var behind := 0.0
+	for i in range(0, faces.size(), 3):
+		facing_down += 1 if Plane(faces[i], faces[i + 1], faces[i + 2]).normal.y < 0.0 else 0
+		behind = maxf(behind, -0.6 - faces[i].z)
+	stats["bank_into_wall"] = into_wall
+	stats["bank_heights"] = [bank.surface_at(0.0, -0.6), bank.surface_at(0.0, 0.6)]
+	stats["bank_collision_facing_down"] = facing_down
+	stats["bank_collision_behind"] = behind
+	stats["bank_wetness"] = driest
+	stats["bank_shared_material_wetness"] = shared.get_shader_parameter(&"wetness")
+	bank.free()
 
 
 ## Timbers and slabs on a heap: counts, whether every timber face looks outwards (the mesh encloses a positive volume and

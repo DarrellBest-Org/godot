@@ -37,15 +37,13 @@ need the owner's yes before they merge.
   pipe, an asset include like `/etc/passwd` no longer lands on the drive root, a warning when a window was shrunk to
   fit the screen, an import that Godot crashes at the end of or hangs in is run again, Windows twins of Linux-only
   tests.
-- **in review** (PR 8, walkingcorpses; see `BOARD.md`) Bake race: a fast GPU bake ended while
+- **done** (merged as PR 8, 2026-12-21) Bake race: a fast GPU bake ended while
   the editor was still reimporting textures, could not import its own lightmap ("reimport_files() recursively") and
-  still printed BAKE OK. A fix (wait for an idle filesystem, reimport, check the imported md5) and a MEDIUM bake
-  (13.5 s on the RTX 3080) exist on the contributor's machine; they touch `aaa_bake/plugin.gd` and the pool, which
-  PR 4 changed, so they come as their own PR, rebuilt on top of it.
-- **in review** (PR 9, walkingcorpses; see `BOARD.md`) Fresh clones imported the Poly Haven textures as 2D (no
+  still printed BAKE OK. The bake now waits for an idle filesystem, reimports and checks the imported md5.
+- **done** (merged as PR 9, 2026-12-21) Fresh clones imported the Poly Haven textures as 2D (no
   mipmaps, no VRAM compression) until an editor opened a scene, so a game run from a clone looked different from
   the author's: their `.import` files are now in git.
-- **in review** (PR 10, walkingcorpses; see `BOARD.md`) Pool MEDIUM lightmap and the first GPU baselines (RTX
+- **done** (merged as PR 10, 2026-12-21) Pool MEDIUM lightmap and the first GPU baselines (RTX
   3080, medium, 1280x720). `pool.exr` and `pool.lmbake` are in Git LFS from here on (Angel's condition, 2026-12-21).
 - **triaged 2026-12-21, upstream editor, not ours** Editor prints "Can't use get_node() with absolute paths from
   outside the active scene tree" (`node.cpp:1910`) when it quits. It happens when the reopened scene has a selected
@@ -149,6 +147,8 @@ Next (in order)
      five yaws and 1.5 with a tilted sky. A LightmapGI's custom sky (`environment_mode` Custom Sky) is not
      corrected; the bake prints a warning. Baking by hand in a 4.7 editor still has the bug.
      Owed: the pool's rebaked lightmap (Git LFS), then new RTX 3080 baselines and Cycles numbers.
+   - **owed** (PR 94, Thor) Move to Git LFS: `materials/tiles/worn_{grime,look,shape}.png` (21.5 MB, 2048 px, regenerable with
+     `aaa tile-wear`) and `slices/pool/pool_wear.png` (2.9 MB); the cloud cannot push LFS. Then re-measure the pool on a GPU.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
@@ -250,18 +250,25 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - `aaa playtest` waits 240 s for `HARNESS READY`; with RT on the pool can miss that on a software renderer. Allow a longer first run.
 - With texture streaming on, check whether a card can keep a low mip of a texture that was not resident when it was captured.
 
-## Owed or small, from the G5 reviews (PRs 83 and 93)
+## Owed or small, from the R7 step 3 review (PR 120)
+
+- Owed on Thor: GPU time of the sun shadow passes, and a clip with a moving camera (motion is the weak spot).
+- Skip the sun's shadow map for opaque surfaces when nothing else needs it; until then the traced shadow is extra cost.
+- The pool takes 200 to 270 s to load on a software renderer with a cold shader cache and ray tracing on.
+
+## Owed or small, from the G5 reviews (PRs 83, 93, 115 and 125)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
-  the cost of the feedback pass of texture streaming.
-- `add_feedback_material` returns material 0 past 65,536 materials in one view. Return a value that is ignored, and
-  note in a comment that id 0 is a real material (reports are told apart by their nonzero UV rate).
+  the cost of the feedback pass and of fades (one more uniform check per lookup) of texture streaming.
+- The D3D12 copy of compressed mips smaller than one block (PR 115) was never compiled or run. Check it on a Windows build.
+- One run with `--render-thread separate` aborted with `munmap_chunk(): invalid pointer` before PR 125 was finished. It didn't come
+  back in about 65 runs. PR 125 locks two stock lists that could explain it, unproven. A thread sanitizer build would tell.
 
 ## Owed, from the G8 debris review (PR 73)
 
 - Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
 - Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice, plus its clods and chips) and of the rubble's multimeshes (one per kind, shape, size class and cell).
-- Owed on Thor: the crest of the basin heap is near white in direct sun at LOW on llvmpipe (view_5); check it on a real GPU.
+- Owed on Thor: look at the wet debris (`wetness`) in sun and shade, and time the pool's three banks (0.46 M triangles near by, on top of 1.3 M for the rest of the debris and soil).
 
 ## Owed or small, from the R9 sky work
 

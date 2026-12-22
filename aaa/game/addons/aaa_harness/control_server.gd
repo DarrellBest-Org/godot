@@ -79,7 +79,9 @@ func _handle(line: String) -> void:
 	_busy = false
 	if result.has("replied"):
 		return
-	if result.has("error"):
+	if result.is_empty():  # a script error ends an op early and hands back nothing; every op answers something
+		_reply(id, false, _error("op_failed", "'%s' stopped on a script error: check its arguments, see `log`" % request["op"]))
+	elif result.has("error"):
 		_reply(id, false, result["error"])
 	else:
 		_reply(id, true, result)
