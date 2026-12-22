@@ -228,6 +228,22 @@ async def measure_ghost_trail(
 
 
 @server.tool()
+async def measure_motion_blur(
+    cases: list[str] | None = None,
+    modes: list[str] | None = None,
+    speed: float = 32.0,
+    shutter: float = 180.0,
+    samples: int | None = None,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """AaaMotionBlur against the true exposure (32 poses averaged over the open shutter): cases object, cross, pan,
+    foreground, still and cut, modes off, msaa, taa and fsr2 (default all), at speed pixels a frame. error_ratio
+    below 1 means the blur is closer to the truth than the sharp frame; ghost is pixels past the true smear's end
+    (2 or less is the bar); max_change must be 0 where nothing moves. Needs a renderer."""
+    return await _call(lambda: platform().motion_blur(cases, modes, speed, shutter, samples, out))
+
+
+@server.tool()
 async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
     """POP at a mesh's automatic LOD switches: the camera dollies away from the model at the LOD threshold (pixels,
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is

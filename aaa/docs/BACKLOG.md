@@ -82,6 +82,8 @@ need the owner's yes before they merge.
   made on any of them (`--metric`, #59); FLIP and LPIPS need a measured default threshold (part of T2).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
+- **Motion blur on a real GPU** (P6): PASS-MS of `AaaMotionBlur` at 1440p on Thor or the RTX 3080 (budget 0.5 ms), and a look
+  at a fast turn in play. Owed.
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
   real key, pad button, stick and mouse events through the project's bindings and report binding coverage.
   Still engine-level (Input.parse_input_event); a true OS adapter (uinput, a virtual pad) is open (P1).
@@ -140,20 +142,13 @@ Next (in order)
      (the basin edge is off the 2 m grid). Closed with a 2 x 1 m deck piece (`pool_floor_2x1`); view_2's wall
      +1.61 -> +0.76. `tests/test_pool_deck.py` casts rays over the deck: 504 holes before, 0 after.
    - **open** Auto exposure key (PR 17) was calibrated under the old sky: re-measure it once both are merged.
-   - **measured 2026-12-21, engine bug: not turned twice, offset about 180 degrees in azimuth**
-     (`tests/test_bake_sky.py`, xfail strict, five yaws). A sphere under a sky bright in one quarter of its
-     azimuth, baked and drawn from above with and without its lightmap: at sky yaws 0, 45, 90, 180 and 270 the baked
-     bright side follows the yaw (the rotation is applied once) but sits -174 +/- 1.5 degrees in azimuth from the
-     real-time bright side. Elevation is not measured. The visible sky agrees with the real-time sphere (a one-off
-     run at yaw 0 looking along +X, -X, +Z, -Z: bright toward +X and -Z only).
-     Where it comes from, so far: `RenderingServer.environment_bake_panorama` (the image the lightmapper gets) has
-     the sky's bright quarter at u 0.75-1.0, where the sky's own panorama has it at u 0-0.25, and the image does not
-     change with the yaw (the lightmapper's `environment_transform` applies the yaw, once). `copy.glsl`
-     MODE_OCTMAP_TO_PANORAMA and `lm_compute.glsl` `trace_environment_color` use the same mapping as each other.
-     Next: compare that mapping with PanoramaSkyMaterial's, then report it upstream.
-     **The pool is likely affected (not measured).** A stopgap would be to bake with the sky turned a further 180
-     degrees (`aaa_bake`); that changes the pool's look, so it is Darrell's call. With `bounces` 0 the test
-     sphere's lightmap was all zeros: sky light reached the bake only with `bounces` 1 or more.
+   - **done** (2026-12-22, `aaa_bake`) Baked sky light came from the wrong side: Godot 4.7's lightmapper samples the
+     sky 180 degrees off about its Y axis (fixed upstream in 4.8, commit `1333bd6012`; no 4.7.x nor our `aaa/4.7` has it). The bake
+     plugin now turns the sky by the other half for the bake only, on engines with the bug.
+     `tests/test_bake_sky.py`: the baked bright side was -174 degrees from the real-time one, now 2 to 3 degrees at
+     five yaws and 1.5 with a tilted sky. A LightmapGI's custom sky (`environment_mode` Custom Sky) is not
+     corrected; the bake prints a warning. Baking by hand in a 4.7 editor still has the bug.
+     Owed: the pool's rebaked lightmap (Git LFS), then new RTX 3080 baselines and Cycles numbers.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs

@@ -172,6 +172,7 @@
 [ext_resource type="Script" path="res://addons/aaa_render/sun_shafts.gd" id="170_jum28"]
 [ext_resource type="Script" path="res://addons/aaa_render/auto_exposure.gd" id="171_7spt7"]
 [ext_resource type="Script" path="res://addons/aaa_render/lens.gd" id="172_gi1ti"]
+[ext_resource type="Script" path="res://addons/aaa_render/motion_blur.gd" id="172_mblur"]
 [ext_resource type="Shader" path="res://materials/shaders/vignette.gdshader" id="173_o81nu"]
 [ext_resource type="Script" path="res://addons/aaa_render/stained_glass.gd" id="174_a86o6"]
 [ext_resource type="Texture2D" path="res://textures/glass/pool_stained_glass.png" id="175_eqj0t"]
@@ -2845,6 +2846,15 @@ script = ExtResource("171_7spt7")
 key = -5.55
 max_brighten = 2.5
 
+[sub_resource type="CompositorEffect" id="CompositorEffect_mblur"]
+resource_local_to_scene = false
+resource_name = ""
+enabled = true
+effect_callback_type = 4
+needs_motion_vectors = true
+needs_normal_roughness = false
+script = ExtResource("172_mblur")
+
 [sub_resource type="CompositorEffect" id="CompositorEffect_t16jn"]
 resource_local_to_scene = false
 resource_name = ""
@@ -2863,7 +2873,7 @@ split_tone = 0.3
 grain = 0.04
 
 [sub_resource type="Compositor" id="Compositor_8spgr"]
-compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_2rle5"), SubResource("CompositorEffect_kcveu"), SubResource("CompositorEffect_t16jn")])
+compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_2rle5"), SubResource("CompositorEffect_kcveu"), SubResource("CompositorEffect_mblur"), SubResource("CompositorEffect_t16jn")])
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_jf4jw"]
 shader = ExtResource("173_o81nu")
