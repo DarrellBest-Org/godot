@@ -751,15 +751,18 @@ class RunManager:
         command = [*self.godot._game_command(resolution, headless, scene), "--", *args]
         offscreen = self.settings.offscreen and not headless
         with (artifacts / "godot.log").open("w", encoding="utf-8") as log:  # the child keeps its own handle
-            popen = subprocess.Popen(
-                command,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                text=True,
-                env={**os.environ, CONTROL_TOKEN_VARIABLE: token},
-                **process.own_group(),
-                **(process.start_hidden() if offscreen else {}),
-            )
+            try:
+                popen = subprocess.Popen(
+                    command,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    env={**os.environ, CONTROL_TOKEN_VARIABLE: token},
+                    **process.own_group(),
+                    **(process.start_hidden() if offscreen else {}),
+                )
+            except OSError as error:
+                raise process.cannot_start(command, error) from None
         if offscreen:
             process.keep_hidden(popen)
         run = LiveRun(run_id, port, artifacts, popen, token)

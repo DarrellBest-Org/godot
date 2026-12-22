@@ -40,6 +40,7 @@ from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, SKY_DAY, 
 USAGE_CODES = {
     "godot_not_found",
     "blender_not_found",
+    "cannot_start",
     "project_not_found",
     "bad_path",
     "bad_mode",

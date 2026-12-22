@@ -317,6 +317,25 @@ def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
     assert "working" in (tmp_path / "child.log").read_text(encoding="utf-8")
 
 
+def test_a_tool_that_is_not_a_program_is_reported(settings: Settings, tmp_path: Path) -> None:
+    """AAA_GODOT set to a folder, as macOS's Godot.app is, ended even `aaa doctor` in a traceback."""
+    from aaa_platform.service import Platform
+
+    (tmp_path / "Godot.app").mkdir()
+    (tmp_path / "project.godot").touch()
+    broken = dataclasses.replace(
+        settings, godot=tmp_path / "Godot.app", project=tmp_path, artifacts=tmp_path / "out", display="native"
+    )
+    checked = Platform(broken).doctor()["checks"]
+    assert checked["godot"]["code"] == "cannot_start" and "Godot.app" in checked["godot"]["message"]
+    assert "blender" in checked, "doctor goes on to the other checks"
+    runs = RunManager(broken)
+    runs.godot.needs_import = lambda: False  # type: ignore[method-assign]
+    with pytest.raises(AaaError) as error:
+        runs.start()
+    assert error.value.code == "cannot_start"
+
+
 # A stand-in for a game: prints each line after its delay, as harness.gd does while it starts.
 FAKE_GAME = """
 import sys, time
