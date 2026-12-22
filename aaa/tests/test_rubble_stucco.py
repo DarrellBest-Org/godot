@@ -13,6 +13,7 @@ from PIL import Image
 
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
+from glb_compare import glb_differences
 
 ROOT = Path(__file__).resolve().parents[1]
 PIECES = ROOT / "game" / "addons" / "aaa_rubble" / "pieces"
@@ -132,4 +133,4 @@ def test_the_atlas_is_2048_neutral_where_painted_and_in_measured_range() -> None
 def test_the_meshes_are_repeatable(settings: Settings, tmp_path: Path) -> None:
     script = ROOT / "blender" / "rubble_stucco.py"
     Platform(settings).blender_script(str(script), ["--out", str(tmp_path), "--skip-textures"])
-    assert (tmp_path / "stucco.glb").read_bytes() == (PIECES / "stucco.glb").read_bytes()
+    assert glb_differences(PIECES / "stucco.glb", tmp_path / "stucco.glb") == []

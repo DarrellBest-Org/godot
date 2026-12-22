@@ -299,3 +299,10 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - **open, P1** Look at it moving: TAA and FSR 2 on skin and strands, and lamps that sweep across the face.
 - **open, P2** Light through the ear rim and nose is still weaker than in Cycles (nose 0.4 stops of red in the side view).
 - **open, P2** Strands ignore the add-on's quality level: `hair_density` is set by hand, with no distance steps.
+
+## Owed or small, from the tree distance versions (G9, G2)
+
+- Owed on Thor: GPU time of the pool on each preset, plants shown and hidden; what the dissolve's overdraw costs.
+- Owed on Thor (the cloud cannot push Git LFS): move `foliage/trees/tree_small_02.glb` back to LFS, with its line in `aaa/.gitattributes`.
+- Small: the ground cover and vines rebuild their MultiMeshes when a preset changes, a hitch in a settings screen (not timed).
+- Small: about 50 pipelines on HIGH still compile in the first frames, probably the mirrors' (no MSAA); not isolated.
