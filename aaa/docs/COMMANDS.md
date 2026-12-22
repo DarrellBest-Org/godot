@@ -850,6 +850,58 @@ the sky with its material's `energy_multiplier`, not `background_energy_multipli
 twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/portrait-vs-cycles.jpg`,
 `docs/images/portrait-expressions.jpg`, `docs/images/portrait-wrinkles.jpg`.
 
+## Contact shadows (`AaaContactShadows`)
+
+`AaaContactShadows` (`addons/aaa_render/contact_shadows.gd`) is a CompositorEffect that shades the gap a shadow map leaves
+where a thing meets the ground: a short ray from every pixel towards one light through the depth buffer. Put it first on
+the Compositor (before AaaAutoExposure), one effect per light. `follow(light)` takes a directional, omni or spot light's
+place, colour, energy, size and range (call it again when the light changes); `fill_from(environment)` takes the other
+light from a plain ambient colour, else set `fill_color` and `fill_energy` by hand: the bounce and sky light on a
+surface, in `light_energy` units. `strength` 0 is off: the frame is untouched bit for bit and the renderer is not asked
+for normals. `length` (metres), `thickness` (how far behind a visible surface a ray still counts as inside it), `bias`
+and `bias_pixels`, `steps`, `blur` (pixels), `show_shadow` (the mask instead of the frame). Forward+ only.
+
+Passes: trace (jittered ray; a hit must stand above the pixel's own plane, worked out from the depth buffer, so a flat
+floor never shades itself at any slope) -> blur across and down, stopped at depth edges -> apply. Under MSAA the first
+sample's depth is read at its known place, since the resolved depth is some other sample's and left blotches beside
+props.
+
+**What a post effect cannot know.** Godot hands an effect the finished frame, not each light's part. The light's share is
+worked out as `energy * N.L` against the fill, in which the surface's colour cancels, and how much of it the shadow map
+has already taken is read off the brightest like surface within 4 pixels. So:
+
+- a wrong fill makes the shadow too dark (fill too low) or too weak (too high);
+- a dark detail beside a bright one (grout beside tile) reads as part shaded and is shaded less;
+- a glowing surface (a backlit pane) counts as lit by the light and is darkened too, as are the pool's door panes;
+- transparent surfaces, fog and highlights in front of a shaded pixel are darkened with it;
+- only what is on screen casts a shadow, and a wide thing whose near side is hidden casts none (the shadow map has it).
+
+Per-light contact shadows without these limits are in the engine: this fork's master has
+`rendering/lights_and_shadows/contact_shadow/enabled`, which 4.7.2 and `aaa/4.7` do not. Use one or the other.
+
+`AaaShadowTuning.tighten(sun)` (`shadow_tuning.gd`) sets a directional light's bias, normal bias and blur (0.06, 0.6,
+0.6). Nothing calls it by itself.
+
+Measured on the test scene (`slices/contact`: box, stair of 2 cm slats, stones, capsule on feet; the pool sun's shadow
+settings, 4096 atlas, props 11.8 m off in the third cascade, 960x540, llvmpipe, 2026-12-22) as mean linear luminance
+error against a 16384 shadow map fitted to the view:
+
+| Patch | Authored | + contact | Tuned | Tuned + contact |
+|---|---|---|---|---|
+| slats | 0.0914 | 0.0416 | 0.0444 | 0.0338 |
+| stones | 0.0168 | 0.0134 | 0.0098 | 0.0100 |
+| feet | 0.0103 | 0.0104 | 0.0062 | 0.0064 |
+| box edge | 0.0013 | 0.0013 | 0.0008 | 0.0008 |
+
+Close up (3.9 m, first cascade) the shadow map already does stones and feet (0.0084 and 0.0051, unchanged by the effect
+within 0.0002); slats go from 0.0544 to 0.0224. What did not help: a `thickness` of 0.2 or more (false shadow on lit
+floor behind props, feet 0.0103 to 0.0173), `light_angular_distance` 0 (slats 0.1333), blended splits (0.1102), a normal
+bias of 0.6 without the extra depth bias (acne on open floor). GPU cost is not measured. Picture:
+`docs/images/contact-shadows.jpg`. Reproduce: `pytest -s tests/test_contact_shadows.py`; to try settings, pass
+`contact_check.gd` a JSON list of cases. `slices/contact/pool_contact.tscn` is the pool with a switch for the effect
+(`set` `ContactSwitch` `strength`); at 640x360 LOW the effect changes about 1 % of the pixels of views 2 and 3 and
+almost none of view 6, which has little sun.
+
 ## Motion blur (`AaaMotionBlur`)
 
 `AaaMotionBlur` (`addons/aaa_render/motion_blur.gd`) is a CompositorEffect that blurs each pixel along its own path on

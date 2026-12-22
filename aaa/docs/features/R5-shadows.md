@@ -40,10 +40,11 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 ## Where we are
 
-- **Stock Godot 4.7.2:** Cascaded shadow maps, soft shadows, contact shadows, AreaLight3D shadows (4.7).
+- **Stock Godot 4.7.2:** Cascaded shadow maps, soft shadows, AreaLight3D shadows (4.7). No contact shadows: screen-space ones for directional lights are on this fork's master (`rendering/lights_and_shadows/contact_shadow/enabled`), not in 4.7.2 or `aaa/4.7`.
 - **Ours:** `AaaStainedGlass`: coloured, shadowed sunlight through stained glass (lights carrying a photograph of the windows).
 - **Ours (PR 120):** `rendering/ray_tracing/sun_shadows` (on by default when ray tracing is on): one ray per pixel towards the sun disc (`light_angular_distance`), denoised over 32 frames and a spatial filter. Shadow maps are still drawn for transparent surfaces, fog, reflection probes and other lights, so its cost comes on top of theirs for now. [Pool, shadow map vs ray traced](../images/rt-step3-pool-view3.jpg), [close up](../images/rt-step3-pool-view3-crop.jpg).
-- **Gap to 100:** Virtual or cached shadows, ray traced shadows for spot, point and area lights, steady shadows in motion, dynamic-over-baked, GPU timings.
+- **Ours:** `AaaContactShadows` (sub-feature 5, partial): screen-space contact shadows for a directional, omni or spot light as a post effect, and `AaaShadowTuning` for the sun's bias and blur. On the contact test scene, 11.8 m away, the error under 2 cm slats against a 16384 shadow map falls from 0.091 to 0.042 (0.034 with both); stones and feet gain little or nothing from the effect and more from the tuning. One light per effect, the light's share of a pixel is estimated, no Cycles comparison, no GPU timings. [Side by side](../images/contact-shadows.jpg), [limits and numbers](../COMMANDS.md#contact-shadows-aaacontactshadows).
+- **Gap to 100:** Contact shadows inside the lighting pass for every light (backport master's), virtual or cached shadows, ray traced shadows for spot, point and area lights, steady shadows in motion, dynamic-over-baked, GPU timings.
 
 ## How it gets built
 

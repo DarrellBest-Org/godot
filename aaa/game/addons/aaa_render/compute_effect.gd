@@ -121,6 +121,7 @@ func _dispatch(pass_name: StringName, uniforms: Array, push: PackedByteArray, ex
 	var list := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(list, _pipelines[pass_name])
 	_rd.compute_list_bind_uniform_set(list, uniform_set, 0)
-	_rd.compute_list_set_push_constant(list, push, push.size())
+	if not push.is_empty():
+		_rd.compute_list_set_push_constant(list, push, push.size())
 	_rd.compute_list_dispatch(list, ceili(extent.x / float(GROUP)), ceili(extent.y / float(GROUP)), 1)
 	_rd.compute_list_end()

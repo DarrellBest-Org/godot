@@ -1,0 +1,76 @@
+// AaaContactShadows: what its passes share (the frame's constants and the way back from depth to view space).
+
+#define LIGHT_DIRECTIONAL 0
+#define LIGHT_OMNI 1
+#define LIGHT_SPOT 2
+
+layout(set = 0, binding = 0, std140) uniform Frame {
+	mat4 projection; // view space to clip space, depth reversed: 1 near, 0 far
+	mat4 unprojection;
+	vec4 light; // directional: xyz direction towards it; omni and spot: xyz its place (view space); w its kind
+	vec4 spot; // xyz the way a spot shines (view space), w the cosine of its half angle
+	vec4 energy; // rgb linear light on a surface facing it, w 1 / range
+	vec4 fill; // rgb linear light on the surface from everything else, w strength
+	vec2 size;
+	float reach; // longest shadow, metres
+	float thickness; // how far behind a visible surface a ray still counts as inside it, metres
+	float bias; // metres
+	float bias_pixels;
+	float spread; // tangent of the light disc's angular radius, or the radius of an omni or spot in metres
+	float steps;
+	float phase; // moves the noise each frame under TAA
+	float attenuation;
+	float spot_attenuation;
+	float debug;
+	vec2 sample_at; // where in a pixel its depth was taken: the centre, or MSAA's first sample
+	vec2 pad;
+} frame;
+
+// Under MSAA the resolved depth is some sample's, at an unknown place in the pixel, which on a steep face is
+// centimetres off. The first sample is read instead, and its place is known.
+#ifdef MSAA
+#define SCENE_SAMPLER sampler2DMS
+#else
+#define SCENE_SAMPLER sampler2D
+#endif
+
+float luminance(vec3 color) {
+	return dot(color, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// `pixel` as an integer pixel, plus any shift from where its depth was taken.
+vec3 view_position(vec2 pixel, float depth) {
+	vec4 view = frame.unprojection * vec4((pixel + frame.sample_at) / frame.size * 2.0 - 1.0, depth, 1.0);
+	return view.xyz / view.w;
+}
+
+// The direction towards the light, and in w how far it is (metres).
+vec4 towards_light(vec3 position) {
+	if (int(frame.light.w) == LIGHT_DIRECTIONAL) {
+		return vec4(frame.light.xyz, 1e6);
+	}
+	vec3 away = frame.light.xyz - position;
+	float metres = max(length(away), 1e-4);
+	return vec4(away / metres, metres);
+}
+
+// The light's fall-off with distance and angle, as Godot's own lights have it.
+float falloff(vec4 to_light) {
+	if (int(frame.light.w) == LIGHT_DIRECTIONAL) {
+		return 1.0;
+	}
+	float share = to_light.w * frame.energy.w;
+	share *= share;
+	share *= share;
+	share = max(1.0 - share, 0.0);
+	float result = share * share * pow(max(to_light.w, 1e-4), -frame.attenuation);
+	if (int(frame.light.w) == LIGHT_SPOT) {
+		float cosine = dot(-to_light.xyz, frame.spot.xyz);
+		if (cosine <= frame.spot.w) {
+			return 0.0;
+		}
+		float rim = max(1e-4, (1.0 - cosine) / (1.0 - frame.spot.w));
+		result *= 1.0 - pow(rim, frame.spot_attenuation);
+	}
+	return result;
+}
