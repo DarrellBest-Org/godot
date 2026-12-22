@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, wear
+from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, tilewear, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -247,6 +247,14 @@ class Platform:
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
+
+    def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
+        """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
+        ``<prefix>_look.png`` (texture arrays of 64 tiles, sound to gone) and ``<prefix>_grime.png``."""
+        # The files land beside the prefix, so it is their folder and names that must be in scope, not only the prefix.
+        path = self._path(prefix, write=True)
+        self.settings.writable(path.with_name(path.name + "_shape.png"))
+        return tilewear.generate(path, seed, tile_pixels, grime_pixels)
 
     def foliage_reduce(
         self,
@@ -578,7 +586,9 @@ class Platform:
         destination = (
             self._path(out, write=True)
             if out
-            else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
+            else self.settings.writable(
+                self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
+            )
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
         return runner.run(scene, view, destination, size, samples, grid, bake, keep_glass)
@@ -619,7 +629,9 @@ class Platform:
             {**spot, "reference": str(self.settings.readable(manifest_path.parent / spot["reference"]))}
             for spot in reality.load_manifest(manifest_path)
         ]
-        destination = self._path(out, write=True) if out else self.settings.artifacts / "surveys" / run_id
+        destination = (
+            self._path(out, write=True) if out else self.settings.writable(self.settings.artifacts / "surveys" / run_id)
+        )
 
         def capture(camera: dict[str, Any], name: str) -> Path:
             request = {
@@ -646,7 +658,9 @@ class Platform:
         """Searches around ``camera`` for the game view that matches a reference photo's structure (posefit.py),
         rendering in a live run. Give the result's camera to a survey manifest."""
         photo = self._path(reference)
-        destination = self._path(out, write=True) if out else self.settings.artifacts / "fits" / run_id
+        destination = (
+            self._path(out, write=True) if out else self.settings.writable(self.settings.artifacts / "fits" / run_id)
+        )
 
         destination.mkdir(parents=True, exist_ok=True)
 

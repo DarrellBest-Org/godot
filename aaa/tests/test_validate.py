@@ -12,6 +12,7 @@ from aaa_platform import cli
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
+from aaa_platform.validate import AssetValidator
 
 GOOD_SCENE = '[gd_scene format=3]\n\n[node name="Root" type="Node3D"]\n'
 BROKEN_SCENE = """[gd_scene format=3]
@@ -190,6 +191,18 @@ def test_a_switched_off_import_warns_even_when_one_mesh_is_enabled(tmp_path: Pat
     issues = AssetValidator._lod_issues(settings, "res://plant.glb")
     assert [issue.kind for issue in issues] == ["no_lods"], issues
     assert "meshes/generate_lods=false" in issues[0].detail and "Stem" in issues[0].detail, issues
+
+
+def test_a_texture_over_pillows_pixel_limit_is_reported_not_a_crash(tmp_path: Path) -> None:
+    path = tmp_path / "atlas.png"
+    Image.new("1", (16384, 16384)).save(path)
+    limit = Image.MAX_IMAGE_PIXELS
+    issues = AssetValidator._texture_issues(path, "res://atlas.png", 4096)
+    assert [(issue.kind, issue.detail) for issue in issues] == [
+        ("texture_too_large", "16384x16384 is over the 4096 px budget")
+    ]
+    assert AssetValidator._texture_issues(path, "res://atlas.png", 16384) == []
+    assert limit == Image.MAX_IMAGE_PIXELS, "other readers keep the limit"
 
 
 def test_validation_refuses_paths_outside_the_project(settings: Settings) -> None:

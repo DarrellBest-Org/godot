@@ -106,6 +106,15 @@ def preset_names(text: str) -> list[str]:
     return re.findall(r'^name="([^"]*)"', text, re.MULTILINE)
 
 
+def preset_platform(text: str, name: str) -> str | None:
+    """The Godot platform of the preset called ``name``, or None when its block has none."""
+    for block in re.split(r"^\[preset\.\d+\]", text, flags=re.MULTILINE)[1:]:
+        if name in preset_names(block):
+            platform = re.search(r'^platform="([^"]*)"', block, re.MULTILINE)
+            return platform.group(1) if platform else None
+    return None
+
+
 def host_can_run(target: Target) -> bool:
     return sys.platform.startswith(target.host) and (
         target.name != "linux" or host_platform.machine() in ("x86_64", "AMD64")
@@ -172,13 +181,18 @@ class Exporter:
         if stale:
             presets.unlink()
         if presets.is_file():
-            names = preset_names(presets.read_text(encoding="utf-8"))
+            text = presets.read_text(encoding="utf-8")
+            names = preset_names(text)
             if preset is None or preset not in names:
                 raise AaaError(
                     "no_preset",
                     f"{PRESETS_FILE} has no preset {preset!r}; name one of: {', '.join(names) or 'none'}.",
                     presets=names,
                 )
+            # Godot exports for the preset's platform whatever the output file is called.
+            platform = preset_platform(text, preset)
+            if platform != spec.godot_platform:
+                raise AaaError("wrong_preset", f"Preset {preset!r} is for {platform}, not {target}.", platform=platform)
             preset_name = preset
         else:
             if preset is not None:

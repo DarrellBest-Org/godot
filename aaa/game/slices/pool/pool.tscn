@@ -2586,180 +2586,180 @@ size = Vector2(90, 45)
 material = SubResource("StandardMaterial3D_h6qpf")
 size = Vector2(90, 45)
 
-[node name="Pool" type="Node3D" unique_id=685230968]
+[node name="Pool" type="Node3D" unique_id=1726315446]
 script = ExtResource("1_1ligr")
 
-[node name="Floors" type="Node3D" parent="." unique_id=1992111935]
+[node name="Floors" type="Node3D" parent="." unique_id=1756471723]
 
 [node name="floor_2x2_001" type="Node3D" parent="Floors" unique_id=498996030 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, -5)
 
-[node name="floor_2x2_002" type="Node3D" parent="Floors" unique_id=545342151 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_002" type="Node3D" parent="Floors" unique_id=1192737218 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, -3)
 
-[node name="floor_2x2_003" type="Node3D" parent="Floors" unique_id=532726774 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_003" type="Node3D" parent="Floors" unique_id=1045950111 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, -1)
 
-[node name="floor_2x2_004" type="Node3D" parent="Floors" unique_id=1624318678 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_004" type="Node3D" parent="Floors" unique_id=24631855 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, 1)
 
-[node name="floor_2x2_005" type="Node3D" parent="Floors" unique_id=423871422 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_005" type="Node3D" parent="Floors" unique_id=1616252038 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, 3)
 
-[node name="floor_2x2_006" type="Node3D" parent="Floors" unique_id=1116112622 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_006" type="Node3D" parent="Floors" unique_id=1084929636 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, 5)
 
-[node name="floor_2x2_007" type="Node3D" parent="Floors" unique_id=472099524 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_007" type="Node3D" parent="Floors" unique_id=870406949 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, -5)
 
-[node name="floor_2x2_008" type="Node3D" parent="Floors" unique_id=387156305 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_008" type="Node3D" parent="Floors" unique_id=1050412360 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, -3)
 
-[node name="floor_2x2_009" type="Node3D" parent="Floors" unique_id=1918930789 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_009" type="Node3D" parent="Floors" unique_id=85075993 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, -1)
 
-[node name="floor_2x2_010" type="Node3D" parent="Floors" unique_id=1801586144 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_010" type="Node3D" parent="Floors" unique_id=2123819721 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, 1)
 
-[node name="floor_2x2_011" type="Node3D" parent="Floors" unique_id=1268061421 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_011" type="Node3D" parent="Floors" unique_id=1882874545 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, 3)
 
-[node name="floor_2x2_012" type="Node3D" parent="Floors" unique_id=1230616328 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_012" type="Node3D" parent="Floors" unique_id=1991393075 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, 5)
 
-[node name="floor_2x2_013" type="Node3D" parent="Floors" unique_id=665430847 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_013" type="Node3D" parent="Floors" unique_id=2071170755 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, -5)
 
-[node name="floor_2x2_014" type="Node3D" parent="Floors" unique_id=703205331 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_014" type="Node3D" parent="Floors" unique_id=1816918263 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, 5)
 
-[node name="floor_2x2_015" type="Node3D" parent="Floors" unique_id=300048460 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_015" type="Node3D" parent="Floors" unique_id=1511874431 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, -5)
 
-[node name="floor_2x2_016" type="Node3D" parent="Floors" unique_id=1907687711 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_016" type="Node3D" parent="Floors" unique_id=260125050 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 5)
 
-[node name="floor_2x2_017" type="Node3D" parent="Floors" unique_id=811074463 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_017" type="Node3D" parent="Floors" unique_id=761469944 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -5)
 
-[node name="floor_2x2_018" type="Node3D" parent="Floors" unique_id=1458928780 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_018" type="Node3D" parent="Floors" unique_id=662071993 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 5)
 
-[node name="floor_2x2_019" type="Node3D" parent="Floors" unique_id=1803548008 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_019" type="Node3D" parent="Floors" unique_id=1249232313 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, -5)
 
-[node name="floor_2x2_020" type="Node3D" parent="Floors" unique_id=674933646 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_020" type="Node3D" parent="Floors" unique_id=88236018 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 5)
 
-[node name="floor_2x2_021" type="Node3D" parent="Floors" unique_id=238119578 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_021" type="Node3D" parent="Floors" unique_id=984973186 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, -5)
 
-[node name="floor_2x2_022" type="Node3D" parent="Floors" unique_id=1435766161 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_022" type="Node3D" parent="Floors" unique_id=1194695014 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 5)
 
-[node name="floor_2x2_023" type="Node3D" parent="Floors" unique_id=1684078085 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_023" type="Node3D" parent="Floors" unique_id=2142222098 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -5)
 
-[node name="floor_2x2_024" type="Node3D" parent="Floors" unique_id=470345660 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_024" type="Node3D" parent="Floors" unique_id=523990543 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 5)
 
-[node name="floor_2x2_025" type="Node3D" parent="Floors" unique_id=885346611 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_025" type="Node3D" parent="Floors" unique_id=1888562350 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, -5)
 
-[node name="floor_2x2_026" type="Node3D" parent="Floors" unique_id=668335377 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_026" type="Node3D" parent="Floors" unique_id=1386880244 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 5)
 
-[node name="floor_2x2_027" type="Node3D" parent="Floors" unique_id=1219405433 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_027" type="Node3D" parent="Floors" unique_id=884191085 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -5)
 
-[node name="floor_2x2_028" type="Node3D" parent="Floors" unique_id=1533992442 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_028" type="Node3D" parent="Floors" unique_id=1776584051 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 5)
 
-[node name="floor_2x2_029" type="Node3D" parent="Floors" unique_id=2027203145 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_029" type="Node3D" parent="Floors" unique_id=1260651896 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, -5)
 
-[node name="floor_2x2_030" type="Node3D" parent="Floors" unique_id=633058844 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_030" type="Node3D" parent="Floors" unique_id=615793833 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, -3)
 
-[node name="floor_2x2_031" type="Node3D" parent="Floors" unique_id=74180427 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_031" type="Node3D" parent="Floors" unique_id=2109969411 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, -1)
 
-[node name="floor_2x2_032" type="Node3D" parent="Floors" unique_id=2097691528 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_032" type="Node3D" parent="Floors" unique_id=1814947721 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 1)
 
-[node name="floor_2x2_033" type="Node3D" parent="Floors" unique_id=615225472 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_033" type="Node3D" parent="Floors" unique_id=1204624456 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 3)
 
-[node name="floor_2x2_034" type="Node3D" parent="Floors" unique_id=217907343 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_034" type="Node3D" parent="Floors" unique_id=1949934070 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 5)
 
-[node name="floor_2x2_035" type="Node3D" parent="Floors" unique_id=492119619 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_035" type="Node3D" parent="Floors" unique_id=1435531084 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, -5)
 
-[node name="floor_2x2_036" type="Node3D" parent="Floors" unique_id=26069874 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_036" type="Node3D" parent="Floors" unique_id=144613436 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, -3)
 
-[node name="floor_2x2_037" type="Node3D" parent="Floors" unique_id=131761302 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_037" type="Node3D" parent="Floors" unique_id=2147127631 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, -1)
 
-[node name="floor_2x2_038" type="Node3D" parent="Floors" unique_id=1061328425 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_038" type="Node3D" parent="Floors" unique_id=984321497 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, 1)
 
-[node name="floor_2x2_039" type="Node3D" parent="Floors" unique_id=915585025 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_039" type="Node3D" parent="Floors" unique_id=1898500815 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, 3)
 
-[node name="floor_2x2_040" type="Node3D" parent="Floors" unique_id=152866912 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_040" type="Node3D" parent="Floors" unique_id=1178870253 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, 5)
 
 [node name="floor_2x1_041" type="Node3D" parent="Floors" unique_id=1768071614 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, -3.5)
 
-[node name="floor_2x1_042" type="Node3D" parent="Floors" unique_id=624829580 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_042" type="Node3D" parent="Floors" unique_id=53827575 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, 3.5)
 
-[node name="floor_2x1_043" type="Node3D" parent="Floors" unique_id=1769629187 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_043" type="Node3D" parent="Floors" unique_id=1168499426 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, -3.5)
 
-[node name="floor_2x1_044" type="Node3D" parent="Floors" unique_id=1104763307 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_044" type="Node3D" parent="Floors" unique_id=1422233135 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 3.5)
 
-[node name="floor_2x1_045" type="Node3D" parent="Floors" unique_id=1157229687 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_045" type="Node3D" parent="Floors" unique_id=2044802505 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -3.5)
 
-[node name="floor_2x1_046" type="Node3D" parent="Floors" unique_id=1765993324 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_046" type="Node3D" parent="Floors" unique_id=583193651 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 3.5)
 
-[node name="floor_2x1_047" type="Node3D" parent="Floors" unique_id=1353261966 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_047" type="Node3D" parent="Floors" unique_id=1681191167 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, -3.5)
 
-[node name="floor_2x1_048" type="Node3D" parent="Floors" unique_id=1776540176 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_048" type="Node3D" parent="Floors" unique_id=96499974 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 3.5)
 
-[node name="floor_2x1_049" type="Node3D" parent="Floors" unique_id=1595369472 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_049" type="Node3D" parent="Floors" unique_id=1074104698 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, -3.5)
 
-[node name="floor_2x1_050" type="Node3D" parent="Floors" unique_id=2066702317 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_050" type="Node3D" parent="Floors" unique_id=762468043 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 3.5)
 
-[node name="floor_2x1_051" type="Node3D" parent="Floors" unique_id=291015011 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_051" type="Node3D" parent="Floors" unique_id=1729669678 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -3.5)
 
-[node name="floor_2x1_052" type="Node3D" parent="Floors" unique_id=1311288233 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_052" type="Node3D" parent="Floors" unique_id=1931581391 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 3.5)
 
-[node name="floor_2x1_053" type="Node3D" parent="Floors" unique_id=259846863 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_053" type="Node3D" parent="Floors" unique_id=1049974908 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, -3.5)
 
-[node name="floor_2x1_054" type="Node3D" parent="Floors" unique_id=795607145 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_054" type="Node3D" parent="Floors" unique_id=804121720 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 3.5)
 
-[node name="floor_2x1_055" type="Node3D" parent="Floors" unique_id=1462146380 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_055" type="Node3D" parent="Floors" unique_id=1144970103 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -3.5)
 
-[node name="floor_2x1_056" type="Node3D" parent="Floors" unique_id=693174866 instance=ExtResource("3_uhpm7")]
+[node name="floor_2x1_056" type="Node3D" parent="Floors" unique_id=1653466322 instance=ExtResource("3_uhpm7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 3.5)
 
-[node name="Walls" type="Node3D" parent="." unique_id=227345135]
+[node name="Walls" type="Node3D" parent="." unique_id=1615993683]
 
 [node name="wall_solid_2x4_001" type="Node3D" parent="Walls" unique_id=724490428 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, 6.15)
@@ -2767,175 +2767,175 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, 6.15)
 [node name="wall_upper_2x3_002" type="Node3D" parent="Walls" unique_id=1535723723 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 4, 6.15)
 
-[node name="wall_solid_2x4_003" type="Node3D" parent="Walls" unique_id=979415426 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_003" type="Node3D" parent="Walls" unique_id=1489374432 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 0, -6.15)
 
-[node name="wall_upper_2x3_004" type="Node3D" parent="Walls" unique_id=1685084021 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_004" type="Node3D" parent="Walls" unique_id=1842614481 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 4, -6.15)
 
 [node name="arch_bay_c_005" type="Node3D" parent="Walls" unique_id=1842934902 instance=ExtResource("6_sujlt")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, 6.15)
 
-[node name="wall_solid_2x4_006" type="Node3D" parent="Walls" unique_id=1272262639 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_006" type="Node3D" parent="Walls" unique_id=812163434 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, -6.15)
 
-[node name="wall_upper_2x3_007" type="Node3D" parent="Walls" unique_id=1916148042 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_007" type="Node3D" parent="Walls" unique_id=2061130308 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 4, -6.15)
 
 [node name="arch_bay_b_008" type="Node3D" parent="Walls" unique_id=1570380046 instance=ExtResource("7_e5us1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, 6.15)
 
-[node name="wall_solid_2x4_009" type="Node3D" parent="Walls" unique_id=1239607439 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_009" type="Node3D" parent="Walls" unique_id=802098213 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, -6.15)
 
-[node name="wall_upper_2x3_010" type="Node3D" parent="Walls" unique_id=848001407 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_010" type="Node3D" parent="Walls" unique_id=2010428953 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 4, -6.15)
 
-[node name="arch_bay_b_011" type="Node3D" parent="Walls" unique_id=285435683 instance=ExtResource("7_e5us1")]
+[node name="arch_bay_b_011" type="Node3D" parent="Walls" unique_id=1445445635 instance=ExtResource("7_e5us1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 6.15)
 
-[node name="arch_bay_c_012" type="Node3D" parent="Walls" unique_id=243177079 instance=ExtResource("6_sujlt")]
+[node name="arch_bay_c_012" type="Node3D" parent="Walls" unique_id=810331276 instance=ExtResource("6_sujlt")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -5, 0, -6.15)
 
 [node name="arch_bay_a_013" type="Node3D" parent="Walls" unique_id=1799087108 instance=ExtResource("8_d6jh2")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 6.15)
 
-[node name="wall_solid_2x4_014" type="Node3D" parent="Walls" unique_id=1924186982 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_014" type="Node3D" parent="Walls" unique_id=1973982564 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -6.15)
 
-[node name="wall_upper_2x3_015" type="Node3D" parent="Walls" unique_id=1820543474 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_015" type="Node3D" parent="Walls" unique_id=1958507420 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 4, -6.15)
 
-[node name="arch_bay_c_016" type="Node3D" parent="Walls" unique_id=2077027873 instance=ExtResource("6_sujlt")]
+[node name="arch_bay_c_016" type="Node3D" parent="Walls" unique_id=1733905176 instance=ExtResource("6_sujlt")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 6.15)
 
-[node name="arch_bay_a_017" type="Node3D" parent="Walls" unique_id=286480821 instance=ExtResource("8_d6jh2")]
+[node name="arch_bay_a_017" type="Node3D" parent="Walls" unique_id=1823491123 instance=ExtResource("8_d6jh2")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -1, 0, -6.15)
 
-[node name="arch_bay_c_018" type="Node3D" parent="Walls" unique_id=289368052 instance=ExtResource("6_sujlt")]
+[node name="arch_bay_c_018" type="Node3D" parent="Walls" unique_id=1757390856 instance=ExtResource("6_sujlt")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 6.15)
 
-[node name="arch_bay_b_019" type="Node3D" parent="Walls" unique_id=192477704 instance=ExtResource("7_e5us1")]
+[node name="arch_bay_b_019" type="Node3D" parent="Walls" unique_id=1977281388 instance=ExtResource("7_e5us1")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 1, 0, -6.15)
 
-[node name="arch_bay_a_020" type="Node3D" parent="Walls" unique_id=2094906982 instance=ExtResource("8_d6jh2")]
+[node name="arch_bay_a_020" type="Node3D" parent="Walls" unique_id=253191832 instance=ExtResource("8_d6jh2")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 6.15)
 
-[node name="wall_solid_2x4_021" type="Node3D" parent="Walls" unique_id=254999926 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_021" type="Node3D" parent="Walls" unique_id=1210004425 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -6.15)
 
-[node name="wall_upper_2x3_022" type="Node3D" parent="Walls" unique_id=2021759783 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_022" type="Node3D" parent="Walls" unique_id=1817098406 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 4, -6.15)
 
-[node name="arch_bay_b_023" type="Node3D" parent="Walls" unique_id=145283737 instance=ExtResource("7_e5us1")]
+[node name="arch_bay_b_023" type="Node3D" parent="Walls" unique_id=763318041 instance=ExtResource("7_e5us1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 6.15)
 
-[node name="arch_bay_b_024" type="Node3D" parent="Walls" unique_id=427303299 instance=ExtResource("7_e5us1")]
+[node name="arch_bay_b_024" type="Node3D" parent="Walls" unique_id=1148651429 instance=ExtResource("7_e5us1")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 5, 0, -6.15)
 
-[node name="arch_bay_b_025" type="Node3D" parent="Walls" unique_id=1916741204 instance=ExtResource("7_e5us1")]
+[node name="arch_bay_b_025" type="Node3D" parent="Walls" unique_id=955647585 instance=ExtResource("7_e5us1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 6.15)
 
-[node name="wall_solid_2x4_026" type="Node3D" parent="Walls" unique_id=546229888 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_026" type="Node3D" parent="Walls" unique_id=164751149 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -6.15)
 
-[node name="wall_upper_2x3_027" type="Node3D" parent="Walls" unique_id=797931299 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_027" type="Node3D" parent="Walls" unique_id=24886745 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 4, -6.15)
 
-[node name="arch_bay_a_028" type="Node3D" parent="Walls" unique_id=976563733 instance=ExtResource("8_d6jh2")]
+[node name="arch_bay_a_028" type="Node3D" parent="Walls" unique_id=1271924139 instance=ExtResource("8_d6jh2")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 6.15)
 
-[node name="wall_solid_2x4_029" type="Node3D" parent="Walls" unique_id=1427543133 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_029" type="Node3D" parent="Walls" unique_id=1345145815 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, -6.15)
 
-[node name="wall_upper_2x3_030" type="Node3D" parent="Walls" unique_id=2008889439 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_030" type="Node3D" parent="Walls" unique_id=308654854 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 4, -6.15)
 
-[node name="wall_solid_2x4_031" type="Node3D" parent="Walls" unique_id=1125035550 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_031" type="Node3D" parent="Walls" unique_id=1115549706 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, 6.15)
 
-[node name="wall_upper_2x3_032" type="Node3D" parent="Walls" unique_id=552987292 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_032" type="Node3D" parent="Walls" unique_id=1030886488 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 4, 6.15)
 
-[node name="wall_solid_2x4_033" type="Node3D" parent="Walls" unique_id=897268169 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_033" type="Node3D" parent="Walls" unique_id=2012520170 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, -6.15)
 
-[node name="wall_upper_2x3_034" type="Node3D" parent="Walls" unique_id=1041611111 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_034" type="Node3D" parent="Walls" unique_id=241538364 instance=ExtResource("5_el2kh")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 4, -6.15)
 
-[node name="wall_solid_2x4_035" type="Node3D" parent="Walls" unique_id=1591278945 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_035" type="Node3D" parent="Walls" unique_id=1799745712 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 0, -5)
 
-[node name="wall_upper_2x3_036" type="Node3D" parent="Walls" unique_id=1076070747 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_036" type="Node3D" parent="Walls" unique_id=1719531021 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 4, -5)
 
-[node name="wall_solid_2x4_037" type="Node3D" parent="Walls" unique_id=1977417368 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_037" type="Node3D" parent="Walls" unique_id=2000371862 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 0, -5)
 
-[node name="wall_upper_2x3_038" type="Node3D" parent="Walls" unique_id=323526234 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_038" type="Node3D" parent="Walls" unique_id=1745382449 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 4, -5)
 
-[node name="wall_solid_2x4_039" type="Node3D" parent="Walls" unique_id=117282890 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_039" type="Node3D" parent="Walls" unique_id=869944697 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 0, -3)
 
-[node name="wall_upper_2x3_040" type="Node3D" parent="Walls" unique_id=340829146 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_040" type="Node3D" parent="Walls" unique_id=2053332807 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 4, -3)
 
-[node name="wall_solid_2x4_041" type="Node3D" parent="Walls" unique_id=461074318 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_041" type="Node3D" parent="Walls" unique_id=345153826 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 0, -3)
 
-[node name="wall_upper_2x3_042" type="Node3D" parent="Walls" unique_id=552482753 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_042" type="Node3D" parent="Walls" unique_id=2062217684 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 4, -3)
 
-[node name="wall_solid_2x4_043" type="Node3D" parent="Walls" unique_id=1118009716 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_043" type="Node3D" parent="Walls" unique_id=1392829900 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 0, -1)
 
-[node name="wall_upper_2x3_044" type="Node3D" parent="Walls" unique_id=143224484 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_044" type="Node3D" parent="Walls" unique_id=230574878 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 4, -1)
 
 [node name="wall_door_2x4_045" type="Node3D" parent="Walls" unique_id=714023592 instance=ExtResource("9_52ys1")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 0, -1)
 
-[node name="wall_upper_2x3_046" type="Node3D" parent="Walls" unique_id=426646209 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_046" type="Node3D" parent="Walls" unique_id=1272523002 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 4, -1)
 
-[node name="wall_solid_2x4_047" type="Node3D" parent="Walls" unique_id=438841586 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_047" type="Node3D" parent="Walls" unique_id=488825861 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 0, 1)
 
-[node name="wall_upper_2x3_048" type="Node3D" parent="Walls" unique_id=2140646538 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_048" type="Node3D" parent="Walls" unique_id=1573702484 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 4, 1)
 
-[node name="wall_solid_2x4_049" type="Node3D" parent="Walls" unique_id=182003357 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_049" type="Node3D" parent="Walls" unique_id=1517759739 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 0, 1)
 
-[node name="wall_upper_2x3_050" type="Node3D" parent="Walls" unique_id=1686845170 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_050" type="Node3D" parent="Walls" unique_id=1114545931 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 4, 1)
 
-[node name="wall_solid_2x4_051" type="Node3D" parent="Walls" unique_id=1702876717 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_051" type="Node3D" parent="Walls" unique_id=728328326 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 0, 3)
 
-[node name="wall_upper_2x3_052" type="Node3D" parent="Walls" unique_id=1967452985 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_052" type="Node3D" parent="Walls" unique_id=1417548640 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 4, 3)
 
-[node name="wall_solid_2x4_053" type="Node3D" parent="Walls" unique_id=31442074 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_053" type="Node3D" parent="Walls" unique_id=46938937 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 0, 3)
 
-[node name="wall_upper_2x3_054" type="Node3D" parent="Walls" unique_id=644748721 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_054" type="Node3D" parent="Walls" unique_id=269114507 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 4, 3)
 
-[node name="wall_solid_2x4_055" type="Node3D" parent="Walls" unique_id=1787008903 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_055" type="Node3D" parent="Walls" unique_id=1646121486 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 0, 5)
 
-[node name="wall_upper_2x3_056" type="Node3D" parent="Walls" unique_id=1004838174 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_056" type="Node3D" parent="Walls" unique_id=2026904097 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 4, 5)
 
-[node name="wall_solid_2x4_057" type="Node3D" parent="Walls" unique_id=1414630276 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_057" type="Node3D" parent="Walls" unique_id=999366270 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 0, 5)
 
-[node name="wall_upper_2x3_058" type="Node3D" parent="Walls" unique_id=628177227 instance=ExtResource("5_el2kh")]
+[node name="wall_upper_2x3_058" type="Node3D" parent="Walls" unique_id=2113022483 instance=ExtResource("5_el2kh")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 4, 5)
 
-[node name="Roof" type="Node3D" parent="." unique_id=520222964]
+[node name="Roof" type="Node3D" parent="." unique_id=911544293]
 
 [node name="vault_4_a_001" type="Node3D" parent="Roof" unique_id=808714888 instance=ExtResource("10_y1gom")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 7, 0)
@@ -2943,101 +2943,101 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 7, 0)
 [node name="vault_4_b_002" type="Node3D" parent="Roof" unique_id=2013855383 instance=ExtResource("11_lu5i4")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 7, 0)
 
-[node name="vault_4_a_003" type="Node3D" parent="Roof" unique_id=1121657770 instance=ExtResource("10_y1gom")]
+[node name="vault_4_a_003" type="Node3D" parent="Roof" unique_id=882889827 instance=ExtResource("10_y1gom")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 7, 0)
 
-[node name="vault_4_a_004" type="Node3D" parent="Roof" unique_id=1506542065 instance=ExtResource("10_y1gom")]
+[node name="vault_4_a_004" type="Node3D" parent="Roof" unique_id=1585605399 instance=ExtResource("10_y1gom")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 7, 0)
 
-[node name="vault_4_a_005" type="Node3D" parent="Roof" unique_id=1733018394 instance=ExtResource("10_y1gom")]
+[node name="vault_4_a_005" type="Node3D" parent="Roof" unique_id=1877896203 instance=ExtResource("10_y1gom")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 7, 0)
 
-[node name="vault_4_a_006" type="Node3D" parent="Roof" unique_id=1439137244 instance=ExtResource("10_y1gom")]
+[node name="vault_4_a_006" type="Node3D" parent="Roof" unique_id=587778145 instance=ExtResource("10_y1gom")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 7, 0)
 
 [node name="truss_007" type="Node3D" parent="Roof" unique_id=859053144 instance=ExtResource("12_kjvta")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 7, 0)
 
-[node name="truss_008" type="Node3D" parent="Roof" unique_id=721668952 instance=ExtResource("12_kjvta")]
+[node name="truss_008" type="Node3D" parent="Roof" unique_id=1337238357 instance=ExtResource("12_kjvta")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 7, 0)
 
-[node name="truss_009" type="Node3D" parent="Roof" unique_id=409713601 instance=ExtResource("12_kjvta")]
+[node name="truss_009" type="Node3D" parent="Roof" unique_id=1265437021 instance=ExtResource("12_kjvta")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7, 0)
 
-[node name="truss_010" type="Node3D" parent="Roof" unique_id=989373639 instance=ExtResource("12_kjvta")]
+[node name="truss_010" type="Node3D" parent="Roof" unique_id=1964047085 instance=ExtResource("12_kjvta")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 7, 0)
 
-[node name="truss_011" type="Node3D" parent="Roof" unique_id=1185158724 instance=ExtResource("12_kjvta")]
+[node name="truss_011" type="Node3D" parent="Roof" unique_id=2091129820 instance=ExtResource("12_kjvta")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 7, 0)
 
 [node name="gable_012" type="Node3D" parent="Roof" unique_id=1486383492 instance=ExtResource("13_vlsma")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 12.15, 7, 0)
 
-[node name="gable_013" type="Node3D" parent="Roof" unique_id=759885729 instance=ExtResource("13_vlsma")]
+[node name="gable_013" type="Node3D" parent="Roof" unique_id=1022846521 instance=ExtResource("13_vlsma")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.15, 7, 0)
 
-[node name="Corridor" type="Node3D" parent="." unique_id=378523376]
+[node name="Corridor" type="Node3D" parent="." unique_id=1910151546]
 
-[node name="floor_2x2_001" type="Node3D" parent="Corridor" unique_id=851260546 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_001" type="Node3D" parent="Corridor" unique_id=1216186439 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.3, 0, -1)
 
 [node name="ceiling_2x2_002" type="Node3D" parent="Corridor" unique_id=1398174256 instance=ExtResource("14_wo706")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.3, 4, -1)
 
-[node name="wall_solid_2x4_003" type="Node3D" parent="Corridor" unique_id=714149824 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_003" type="Node3D" parent="Corridor" unique_id=1446486196 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.3, 0, -2.15)
 
-[node name="wall_solid_2x4_004" type="Node3D" parent="Corridor" unique_id=1112342667 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_004" type="Node3D" parent="Corridor" unique_id=1494482280 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.3, 0, 0.15)
 
-[node name="floor_2x2_005" type="Node3D" parent="Corridor" unique_id=1577989678 instance=ExtResource("2_jg4y8")]
+[node name="floor_2x2_005" type="Node3D" parent="Corridor" unique_id=1440336542 instance=ExtResource("2_jg4y8")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.3, 0, -1)
 
-[node name="ceiling_2x2_006" type="Node3D" parent="Corridor" unique_id=546616605 instance=ExtResource("14_wo706")]
+[node name="ceiling_2x2_006" type="Node3D" parent="Corridor" unique_id=71361857 instance=ExtResource("14_wo706")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.3, 4, -1)
 
-[node name="wall_solid_2x4_007" type="Node3D" parent="Corridor" unique_id=1858471472 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_007" type="Node3D" parent="Corridor" unique_id=548505701 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.3, 0, -2.15)
 
-[node name="wall_solid_2x4_008" type="Node3D" parent="Corridor" unique_id=1186937345 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_008" type="Node3D" parent="Corridor" unique_id=1777960938 instance=ExtResource("4_80swq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.3, 0, 0.15)
 
-[node name="wall_solid_2x4_009" type="Node3D" parent="Corridor" unique_id=1877969739 instance=ExtResource("4_80swq")]
+[node name="wall_solid_2x4_009" type="Node3D" parent="Corridor" unique_id=453472565 instance=ExtResource("4_80swq")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -16.45, 0, -1)
 
-[node name="Structure" type="Node3D" parent="." unique_id=355456360]
+[node name="Structure" type="Node3D" parent="." unique_id=331457494]
 
 [node name="column_tall_001" type="Node3D" parent="Structure" unique_id=911048967 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0, 5.75)
 
-[node name="column_tall_002" type="Node3D" parent="Structure" unique_id=1812370258 instance=ExtResource("15_k7ari")]
+[node name="column_tall_002" type="Node3D" parent="Structure" unique_id=79323174 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0, -5.75)
 
-[node name="column_tall_003" type="Node3D" parent="Structure" unique_id=558242501 instance=ExtResource("15_k7ari")]
+[node name="column_tall_003" type="Node3D" parent="Structure" unique_id=430216669 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 5.75)
 
-[node name="column_tall_004" type="Node3D" parent="Structure" unique_id=1487290787 instance=ExtResource("15_k7ari")]
+[node name="column_tall_004" type="Node3D" parent="Structure" unique_id=1474526598 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, -5.75)
 
-[node name="column_tall_005" type="Node3D" parent="Structure" unique_id=1504767715 instance=ExtResource("15_k7ari")]
+[node name="column_tall_005" type="Node3D" parent="Structure" unique_id=1209581114 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 5.75)
 
-[node name="column_tall_006" type="Node3D" parent="Structure" unique_id=87046090 instance=ExtResource("15_k7ari")]
+[node name="column_tall_006" type="Node3D" parent="Structure" unique_id=765282136 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -5.75)
 
-[node name="column_tall_007" type="Node3D" parent="Structure" unique_id=2040272889 instance=ExtResource("15_k7ari")]
+[node name="column_tall_007" type="Node3D" parent="Structure" unique_id=683898929 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 5.75)
 
-[node name="column_tall_008" type="Node3D" parent="Structure" unique_id=1416938171 instance=ExtResource("15_k7ari")]
+[node name="column_tall_008" type="Node3D" parent="Structure" unique_id=386605279 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -5.75)
 
-[node name="column_tall_009" type="Node3D" parent="Structure" unique_id=1076610595 instance=ExtResource("15_k7ari")]
+[node name="column_tall_009" type="Node3D" parent="Structure" unique_id=1211461130 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 5.75)
 
-[node name="column_tall_010" type="Node3D" parent="Structure" unique_id=152193032 instance=ExtResource("15_k7ari")]
+[node name="column_tall_010" type="Node3D" parent="Structure" unique_id=145602409 instance=ExtResource("15_k7ari")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, -5.75)
 
-[node name="Basin" type="Node3D" parent="." unique_id=533977845]
+[node name="Basin" type="Node3D" parent="." unique_id=1168817988]
 
 [node name="basin_floor_2x2_001" parent="Basin" unique_id=417129189 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, -1.8, -2)
@@ -3049,24 +3049,24 @@ mesh = SubResource("ArrayMesh_t85bl")
 [node name="CollisionShape3D" parent="Basin/basin_floor_2x2_001/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(417129189, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_002" parent="Basin" unique_id=443604629 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_002" parent="Basin" unique_id=1984079665 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, -1.8, 0)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_002" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_002/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(443604629, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_002/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1984079665, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_003" parent="Basin" unique_id=296218918 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_003" parent="Basin" unique_id=1343359517 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, -1.8, 2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_003" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_003/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(296218918, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_003/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1343359517, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
 [node name="basin_wall_2_004" type="Node3D" parent="Basin" unique_id=1098804284 instance=ExtResource("18_b3wmu")]
@@ -3075,337 +3075,337 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, -3)
 [node name="coping_2_005" type="Node3D" parent="Basin" unique_id=1402846622 instance=ExtResource("19_gxm52")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, -3)
 
-[node name="basin_wall_2_006" type="Node3D" parent="Basin" unique_id=1271695523 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_006" type="Node3D" parent="Basin" unique_id=183018843 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -7, 0, 3)
 
-[node name="coping_2_007" type="Node3D" parent="Basin" unique_id=451946594 instance=ExtResource("19_gxm52")]
+[node name="coping_2_007" type="Node3D" parent="Basin" unique_id=1018124939 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -7, 0, 3)
 
-[node name="basin_floor_2x2_008" parent="Basin" unique_id=1603055179 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_008" parent="Basin" unique_id=1540427919 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, -1.8, -2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_008" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_008/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1603055179, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_008/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1540427919, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_009" parent="Basin" unique_id=519613781 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_009" parent="Basin" unique_id=2073252569 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, -1.8, 0)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_009" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_009/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(519613781, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_009/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(2073252569, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_010" parent="Basin" unique_id=1464690605 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_010" parent="Basin" unique_id=357306984 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, -1.8, 2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_010" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_010/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1464690605, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_010/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(357306984, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_wall_2_011" type="Node3D" parent="Basin" unique_id=1974049849 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_011" type="Node3D" parent="Basin" unique_id=1172848327 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, -3)
 
-[node name="coping_2_012" type="Node3D" parent="Basin" unique_id=1395826760 instance=ExtResource("19_gxm52")]
+[node name="coping_2_012" type="Node3D" parent="Basin" unique_id=1351002280 instance=ExtResource("19_gxm52")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, -3)
 
-[node name="basin_wall_2_013" type="Node3D" parent="Basin" unique_id=823784157 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_013" type="Node3D" parent="Basin" unique_id=53294749 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -5, 0, 3)
 
 [node name="coping_2_broken_014" type="Node3D" parent="Basin" unique_id=1982529263 instance=ExtResource("20_hm00o")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -5, 0, 3)
 
-[node name="basin_floor_2x2_015" parent="Basin" unique_id=805303039 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_015" parent="Basin" unique_id=1089675174 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, -1.8, -2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_015" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_015/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(805303039, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_015/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1089675174, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_016" parent="Basin" unique_id=248100860 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_016" parent="Basin" unique_id=332089861 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, -1.8, 0)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_016" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_016/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(248100860, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_016/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(332089861, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_017" parent="Basin" unique_id=1584256800 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_017" parent="Basin" unique_id=1140880562 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, -1.8, 2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_017" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_017/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1584256800, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_017/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1140880562, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_wall_2_018" type="Node3D" parent="Basin" unique_id=548076201 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_018" type="Node3D" parent="Basin" unique_id=1615837187 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -3)
 
-[node name="coping_2_019" type="Node3D" parent="Basin" unique_id=64609502 instance=ExtResource("19_gxm52")]
+[node name="coping_2_019" type="Node3D" parent="Basin" unique_id=2012431559 instance=ExtResource("19_gxm52")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -3)
 
-[node name="basin_wall_2_020" type="Node3D" parent="Basin" unique_id=1601685084 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_020" type="Node3D" parent="Basin" unique_id=1803940344 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -3, 0, 3)
 
-[node name="coping_2_021" type="Node3D" parent="Basin" unique_id=399393678 instance=ExtResource("19_gxm52")]
+[node name="coping_2_021" type="Node3D" parent="Basin" unique_id=1585128318 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -3, 0, 3)
 
-[node name="basin_floor_2x2_022" parent="Basin" unique_id=2087390104 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_022" parent="Basin" unique_id=800264227 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, -1.8, -2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_022" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_022/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(2087390104, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_022/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(800264227, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_023" parent="Basin" unique_id=158933745 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_023" parent="Basin" unique_id=91448538 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, -1.8, 0)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_023" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_023/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(158933745, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_023/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(91448538, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_024" parent="Basin" unique_id=345382526 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_024" parent="Basin" unique_id=293077354 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, -1.8, 2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_024" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_024/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(345382526, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_024/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(293077354, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_wall_2_025" type="Node3D" parent="Basin" unique_id=1621825170 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_025" type="Node3D" parent="Basin" unique_id=178852145 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, -3)
 
-[node name="coping_2_026" type="Node3D" parent="Basin" unique_id=2119099295 instance=ExtResource("19_gxm52")]
+[node name="coping_2_026" type="Node3D" parent="Basin" unique_id=887904455 instance=ExtResource("19_gxm52")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, -3)
 
-[node name="basin_wall_2_027" type="Node3D" parent="Basin" unique_id=1792444224 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_027" type="Node3D" parent="Basin" unique_id=474426398 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -1, 0, 3)
 
-[node name="coping_2_028" type="Node3D" parent="Basin" unique_id=1189481838 instance=ExtResource("19_gxm52")]
+[node name="coping_2_028" type="Node3D" parent="Basin" unique_id=825012925 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -1, 0, 3)
 
-[node name="basin_floor_2x2_029" parent="Basin" unique_id=506300189 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_029" parent="Basin" unique_id=318104310 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, -1.8, -2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_029" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_029/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(506300189, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_029/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(318104310, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_030" parent="Basin" unique_id=1519127264 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_030" parent="Basin" unique_id=206359758 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, -1.8, 0)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_030" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_030/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1519127264, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_030/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(206359758, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_031" parent="Basin" unique_id=2142561106 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_031" parent="Basin" unique_id=564912108 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, -1.8, 2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_031" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_031/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(2142561106, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_031/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(564912108, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_wall_2_032" type="Node3D" parent="Basin" unique_id=264060550 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_032" type="Node3D" parent="Basin" unique_id=17324669 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, -3)
 
-[node name="coping_2_033" type="Node3D" parent="Basin" unique_id=167412440 instance=ExtResource("19_gxm52")]
+[node name="coping_2_033" type="Node3D" parent="Basin" unique_id=1393999476 instance=ExtResource("19_gxm52")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, -3)
 
-[node name="basin_wall_2_034" type="Node3D" parent="Basin" unique_id=1695530933 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_034" type="Node3D" parent="Basin" unique_id=1756297873 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 1, 0, 3)
 
-[node name="coping_2_035" type="Node3D" parent="Basin" unique_id=133703755 instance=ExtResource("19_gxm52")]
+[node name="coping_2_035" type="Node3D" parent="Basin" unique_id=1070867979 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 1, 0, 3)
 
-[node name="basin_floor_2x2_036" parent="Basin" unique_id=1828330378 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_036" parent="Basin" unique_id=686705560 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, -1.8, -2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_036" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_036/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1828330378, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_036/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(686705560, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_037" parent="Basin" unique_id=1353813450 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_037" parent="Basin" unique_id=900343156 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, -1.8, 0)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_037" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_037/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1353813450, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_037/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(900343156, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_038" parent="Basin" unique_id=93685539 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_038" parent="Basin" unique_id=1600246797 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, -1.8, 2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_038" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_038/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(93685539, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_038/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1600246797, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_wall_2_039" type="Node3D" parent="Basin" unique_id=308755446 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_039" type="Node3D" parent="Basin" unique_id=665855821 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -3)
 
-[node name="coping_2_broken_040" type="Node3D" parent="Basin" unique_id=500679372 instance=ExtResource("20_hm00o")]
+[node name="coping_2_broken_040" type="Node3D" parent="Basin" unique_id=530318129 instance=ExtResource("20_hm00o")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -3)
 
-[node name="basin_wall_2_041" type="Node3D" parent="Basin" unique_id=2065082012 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_041" type="Node3D" parent="Basin" unique_id=68448223 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 3, 0, 3)
 
-[node name="coping_2_042" type="Node3D" parent="Basin" unique_id=1862051095 instance=ExtResource("19_gxm52")]
+[node name="coping_2_042" type="Node3D" parent="Basin" unique_id=1459715052 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 3, 0, 3)
 
-[node name="basin_floor_2x2_043" parent="Basin" unique_id=1575545509 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_043" parent="Basin" unique_id=1984852464 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, -1.8, -2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_043" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_043/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1575545509, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_043/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1984852464, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_044" parent="Basin" unique_id=1572226264 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_044" parent="Basin" unique_id=632431545 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, -1.8, 0)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_044" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_044/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1572226264, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_044/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(632431545, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_045" parent="Basin" unique_id=1715409813 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_045" parent="Basin" unique_id=1540816172 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, -1.8, 2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_045" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_045/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1715409813, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_045/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1540816172, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_wall_2_046" type="Node3D" parent="Basin" unique_id=450404006 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_046" type="Node3D" parent="Basin" unique_id=1616503232 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, -3)
 
-[node name="coping_2_047" type="Node3D" parent="Basin" unique_id=1493257326 instance=ExtResource("19_gxm52")]
+[node name="coping_2_047" type="Node3D" parent="Basin" unique_id=531367657 instance=ExtResource("19_gxm52")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, -3)
 
-[node name="basin_wall_2_048" type="Node3D" parent="Basin" unique_id=104933154 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_048" type="Node3D" parent="Basin" unique_id=227168206 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 5, 0, 3)
 
-[node name="coping_2_049" type="Node3D" parent="Basin" unique_id=1594624338 instance=ExtResource("19_gxm52")]
+[node name="coping_2_049" type="Node3D" parent="Basin" unique_id=795107529 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 5, 0, 3)
 
-[node name="basin_floor_2x2_050" parent="Basin" unique_id=1735812821 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_050" parent="Basin" unique_id=29988135 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, -1.8, -2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_050" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_050/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1735812821, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_050/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(29988135, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_051" parent="Basin" unique_id=890443710 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_051" parent="Basin" unique_id=30230375 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, -1.8, 0)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_051" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_051/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(890443710, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_051/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(30230375, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_floor_2x2_052" parent="Basin" unique_id=1745932116 instance=ExtResource("16_wf45g")]
+[node name="basin_floor_2x2_052" parent="Basin" unique_id=622708635 instance=ExtResource("16_wf45g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, -1.8, 2)
 
 [node name="pool_basin_floor_2x2" parent="Basin/basin_floor_2x2_052" index="0" unique_id=895207098]
 layers = 524288
 mesh = SubResource("ArrayMesh_t85bl")
 
-[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_052/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(1745932116, 427330721) index="0" unique_id=682067802]
+[node name="CollisionShape3D" parent="Basin/basin_floor_2x2_052/pool_basin_floor_2x2_col0" parent_id_path=PackedInt32Array(622708635, 427330721) index="0" unique_id=682067802]
 shape = SubResource("ConvexPolygonShape3D_d3nlt")
 
-[node name="basin_wall_2_053" type="Node3D" parent="Basin" unique_id=1912810850 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_053" type="Node3D" parent="Basin" unique_id=323993912 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -3)
 
-[node name="coping_2_054" type="Node3D" parent="Basin" unique_id=827279889 instance=ExtResource("19_gxm52")]
+[node name="coping_2_054" type="Node3D" parent="Basin" unique_id=501239871 instance=ExtResource("19_gxm52")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -3)
 
-[node name="basin_wall_2_055" type="Node3D" parent="Basin" unique_id=1589799031 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_055" type="Node3D" parent="Basin" unique_id=112743346 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 7, 0, 3)
 
-[node name="coping_2_056" type="Node3D" parent="Basin" unique_id=1056433977 instance=ExtResource("19_gxm52")]
+[node name="coping_2_056" type="Node3D" parent="Basin" unique_id=536430326 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 7, 0, 3)
 
-[node name="basin_wall_2_057" type="Node3D" parent="Basin" unique_id=248825757 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_057" type="Node3D" parent="Basin" unique_id=1765294605 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -8, 0, -2)
 
-[node name="basin_wall_2_058" type="Node3D" parent="Basin" unique_id=182949166 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_058" type="Node3D" parent="Basin" unique_id=1771086730 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 8, 0, -2)
 
-[node name="coping_2_059" type="Node3D" parent="Basin" unique_id=1193923985 instance=ExtResource("19_gxm52")]
+[node name="coping_2_059" type="Node3D" parent="Basin" unique_id=2049872591 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 8, 0, -2)
 
-[node name="basin_wall_2_060" type="Node3D" parent="Basin" unique_id=343412772 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_060" type="Node3D" parent="Basin" unique_id=1833967344 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -8, 0, 0)
 
-[node name="coping_2_061" type="Node3D" parent="Basin" unique_id=938659531 instance=ExtResource("19_gxm52")]
+[node name="coping_2_061" type="Node3D" parent="Basin" unique_id=1686567444 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -8, 0, 0)
 
-[node name="basin_wall_2_062" type="Node3D" parent="Basin" unique_id=518022157 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_062" type="Node3D" parent="Basin" unique_id=1451164888 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 8, 0, 0)
 
-[node name="coping_2_063" type="Node3D" parent="Basin" unique_id=1540759970 instance=ExtResource("19_gxm52")]
+[node name="coping_2_063" type="Node3D" parent="Basin" unique_id=1728996067 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 8, 0, 0)
 
-[node name="basin_wall_2_064" type="Node3D" parent="Basin" unique_id=401162672 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_064" type="Node3D" parent="Basin" unique_id=669890452 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -8, 0, 2)
 
-[node name="coping_2_065" type="Node3D" parent="Basin" unique_id=1117614332 instance=ExtResource("19_gxm52")]
+[node name="coping_2_065" type="Node3D" parent="Basin" unique_id=531644652 instance=ExtResource("19_gxm52")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -8, 0, 2)
 
-[node name="basin_wall_2_066" type="Node3D" parent="Basin" unique_id=1437872786 instance=ExtResource("18_b3wmu")]
+[node name="basin_wall_2_066" type="Node3D" parent="Basin" unique_id=330112909 instance=ExtResource("18_b3wmu")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 8, 0, 2)
 
-[node name="coping_2_broken_067" type="Node3D" parent="Basin" unique_id=1265214651 instance=ExtResource("20_hm00o")]
+[node name="coping_2_broken_067" type="Node3D" parent="Basin" unique_id=469036884 instance=ExtResource("20_hm00o")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 8, 0, 2)
 
 [node name="steps_2_068" type="Node3D" parent="Basin" unique_id=389220618 instance=ExtResource("21_k7nxt")]
@@ -3414,59 +3414,59 @@ transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -8, 
 [node name="ladder_069" type="Node3D" parent="Basin" unique_id=201865277 instance=ExtResource("22_q7p35")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -3)
 
-[node name="ladder_070" type="Node3D" parent="Basin" unique_id=1582435380 instance=ExtResource("22_q7p35")]
+[node name="ladder_070" type="Node3D" parent="Basin" unique_id=1419650363 instance=ExtResource("22_q7p35")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -3, 0, 3)
 
-[node name="PuddleMirror" type="Node3D" parent="Basin" unique_id=1066997015]
+[node name="PuddleMirror" type="Node3D" parent="Basin" unique_id=1496210001]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.8, 0)
 script = ExtResource("23_pe2r8")
 materials = Array[ShaderMaterial]([ExtResource("17_xcy2o")])
 strength = 1.5
 mirror_layers = 917503
 
-[node name="DeckMirror" type="Node3D" parent="Basin" unique_id=1927857666]
+[node name="DeckMirror" type="Node3D" parent="Basin" unique_id=1594329425]
 script = ExtResource("23_pe2r8")
 materials = Array[ShaderMaterial]([ExtResource("24_qhgvj")])
 needs_oblique = true
 extent = Vector2(24, 12)
 mirror_layers = 917503
 
-[node name="Props" type="Node3D" parent="." unique_id=985594645]
+[node name="Props" type="Node3D" parent="." unique_id=1824021043]
 
 [node name="bench_2_001" type="Node3D" parent="Props" unique_id=407063879 instance=ExtResource("25_ack0r")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -5.45)
 
-[node name="bench_2_002" type="Node3D" parent="Props" unique_id=1422003540 instance=ExtResource("25_ack0r")]
+[node name="bench_2_002" type="Node3D" parent="Props" unique_id=1832551798 instance=ExtResource("25_ack0r")]
 transform = Transform3D(0.9975641, 0, 0.06975647, 0, 1, 0, -0.06975647, 0, 0.9975641, 3, 0, -5.45)
 
-[node name="bench_2_003" type="Node3D" parent="Props" unique_id=179510125 instance=ExtResource("25_ack0r")]
+[node name="bench_2_003" type="Node3D" parent="Props" unique_id=1703836342 instance=ExtResource("25_ack0r")]
 transform = Transform3D(-0.10452851, 0, 0.9945219, 0, 1, 0, -0.9945219, 0, -0.10452851, 11.3, 0, 2.5)
 
 [node name="starting_block_004" type="Node3D" parent="Props" unique_id=492575108 instance=ExtResource("26_wo3qp")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.75, 0, -2)
 
-[node name="starting_block_005" type="Node3D" parent="Props" unique_id=400696401 instance=ExtResource("26_wo3qp")]
+[node name="starting_block_005" type="Node3D" parent="Props" unique_id=1725767205 instance=ExtResource("26_wo3qp")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.75, 0, 0)
 
-[node name="starting_block_006" type="Node3D" parent="Props" unique_id=810898208 instance=ExtResource("26_wo3qp")]
+[node name="starting_block_006" type="Node3D" parent="Props" unique_id=1314448232 instance=ExtResource("26_wo3qp")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.75, 0, 2)
 
 [node name="pipe_run_2_007" type="Node3D" parent="Props" unique_id=1772298475 instance=ExtResource("27_ssm8q")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 11.988, 2.6, -5)
 
-[node name="pipe_run_2_008" type="Node3D" parent="Props" unique_id=786487257 instance=ExtResource("27_ssm8q")]
+[node name="pipe_run_2_008" type="Node3D" parent="Props" unique_id=1503689221 instance=ExtResource("27_ssm8q")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 11.988, 2.6, -3)
 
-[node name="pipe_run_2_009" type="Node3D" parent="Props" unique_id=1888811965 instance=ExtResource("27_ssm8q")]
+[node name="pipe_run_2_009" type="Node3D" parent="Props" unique_id=1290466295 instance=ExtResource("27_ssm8q")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 11.988, 2.6, -1)
 
-[node name="pipe_run_2_010" type="Node3D" parent="Props" unique_id=1611649260 instance=ExtResource("27_ssm8q")]
+[node name="pipe_run_2_010" type="Node3D" parent="Props" unique_id=1305922050 instance=ExtResource("27_ssm8q")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 11.988, 2.6, 1)
 
-[node name="pipe_run_2_011" type="Node3D" parent="Props" unique_id=1752501307 instance=ExtResource("27_ssm8q")]
+[node name="pipe_run_2_011" type="Node3D" parent="Props" unique_id=1366388781 instance=ExtResource("27_ssm8q")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 11.988, 2.6, 3)
 
-[node name="pipe_run_2_012" type="Node3D" parent="Props" unique_id=758980752 instance=ExtResource("27_ssm8q")]
+[node name="pipe_run_2_012" type="Node3D" parent="Props" unique_id=1993619894 instance=ExtResource("27_ssm8q")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 11.988, 2.6, 5)
 
 [node name="debris_a_013" type="Node3D" parent="Props" unique_id=957184182 instance=ExtResource("28_23h40")]
@@ -3478,13 +3478,13 @@ transform = Transform3D(-0.76604444, 0, 0.64278764, 0, 1, 0, -0.64278764, 0, -0.
 [node name="debris_c_015" type="Node3D" parent="Props" unique_id=354039735 instance=ExtResource("30_fski1")]
 transform = Transform3D(0.42261824, 0, 0.9063078, 0, 1, 0, -0.9063078, 0, 0.42261824, 7, 0, -5.2)
 
-[node name="debris_a_016" type="Node3D" parent="Props" unique_id=64827663 instance=ExtResource("28_23h40")]
+[node name="debris_a_016" type="Node3D" parent="Props" unique_id=2005407311 instance=ExtResource("28_23h40")]
 transform = Transform3D(-0.34202006, 0, -0.9396927, 0, 1, 0, 0.9396927, 0, -0.34202006, -11.2, 0, 5.2)
 
-[node name="debris_b_017" type="Node3D" parent="Props" unique_id=620548739 instance=ExtResource("29_7tgov")]
+[node name="debris_b_017" type="Node3D" parent="Props" unique_id=311990410 instance=ExtResource("29_7tgov")]
 transform = Transform3D(0.4999999, 0, -0.86602545, 0, 1, 0, 0.86602545, 0, 0.4999999, 1.5, -1.8, -2.4)
 
-[node name="RubbleDeck" type="Node3D" parent="Props" unique_id=1275279277]
+[node name="RubbleDeck" type="Node3D" parent="Props" unique_id=347799949]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -4.7)
 script = ExtResource("31_i3f1h")
 footprint = Vector2(3.4, 2.4)
@@ -3509,7 +3509,7 @@ wetness = 0.85
 dust_normal = ExtResource("36_r4vya")
 dust_orm = ExtResource("37_vn6w8")
 
-[node name="RubbleBasin" type="Node3D" parent="Props" unique_id=1119582627]
+[node name="RubbleBasin" type="Node3D" parent="Props" unique_id=1254242719]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, -1.8, -1.75)
 script = ExtResource("31_i3f1h")
 footprint = Vector2(4.2, 2.5)
@@ -3534,7 +3534,7 @@ wetness = 0.85
 dust_normal = ExtResource("36_r4vya")
 dust_orm = ExtResource("37_vn6w8")
 
-[node name="WreckDeck" type="Node3D" parent="Props" unique_id=1209422092]
+[node name="WreckDeck" type="Node3D" parent="Props" unique_id=1534504109]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -4.7)
 script = ExtResource("38_3e116")
 heap = NodePath("../RubbleDeck")
@@ -3546,7 +3546,7 @@ glaze_colors = PackedColorArray(0.4, 0.58, 0.5, 1, 0.7, 0.71, 0.67, 1)
 timber_material = SubResource("ShaderMaterial_qico1")
 wetness = 0.85
 
-[node name="WreckBasin" type="Node3D" parent="Props" unique_id=1627757310]
+[node name="WreckBasin" type="Node3D" parent="Props" unique_id=154441596]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, -1.8, -1.75)
 script = ExtResource("38_3e116")
 heap = NodePath("../RubbleBasin")
@@ -3559,7 +3559,7 @@ glaze_colors = PackedColorArray(0.4, 0.58, 0.5, 1, 0.7, 0.71, 0.67, 1)
 timber_material = SubResource("ShaderMaterial_gnbnp")
 wetness = 0.85
 
-[node name="Bank1" type="Node3D" parent="Props" unique_id=1987636964]
+[node name="Bank1" type="Node3D" parent="Props" unique_id=182491903]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -1.7000002, -1.8, 2.05)
 script = ExtResource("31_i3f1h")
 footprint = Vector2(6.6, 1.9)
@@ -3584,7 +3584,7 @@ wetness = 0.85
 dust_normal = ExtResource("36_r4vya")
 dust_orm = ExtResource("37_vn6w8")
 
-[node name="WreckBank1" type="Node3D" parent="Props" unique_id=1244728569]
+[node name="WreckBank1" type="Node3D" parent="Props" unique_id=1940739671]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -1.7000002, -1.8, 2.05)
 script = ExtResource("38_3e116")
 heap = NodePath("../Bank1")
@@ -3598,7 +3598,7 @@ glaze_colors = PackedColorArray(0.4, 0.58, 0.5, 1, 0.7, 0.71, 0.67, 1)
 timber_material = SubResource("ShaderMaterial_cnu8u")
 wetness = 0.85
 
-[node name="Bank2" type="Node3D" parent="Props" unique_id=1106289696]
+[node name="Bank2" type="Node3D" parent="Props" unique_id=345058455]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.2, -1.8, -2.25)
 script = ExtResource("31_i3f1h")
 footprint = Vector2(5.4, 1.5)
@@ -3623,7 +3623,7 @@ wetness = 0.85
 dust_normal = ExtResource("36_r4vya")
 dust_orm = ExtResource("37_vn6w8")
 
-[node name="WreckBank2" type="Node3D" parent="Props" unique_id=92968750]
+[node name="WreckBank2" type="Node3D" parent="Props" unique_id=1552802348]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.2, -1.8, -2.25)
 script = ExtResource("38_3e116")
 heap = NodePath("../Bank2")
@@ -3637,7 +3637,7 @@ glaze_colors = PackedColorArray(0.4, 0.58, 0.5, 1, 0.7, 0.71, 0.67, 1)
 timber_material = SubResource("ShaderMaterial_pbgcs")
 wetness = 0.85
 
-[node name="Bank3" type="Node3D" parent="Props" unique_id=627692863]
+[node name="Bank3" type="Node3D" parent="Props" unique_id=1764266925]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 2, 0, 5.4199996)
 script = ExtResource("31_i3f1h")
 footprint = Vector2(3.3, 1.1)
@@ -3662,7 +3662,7 @@ wetness = 0.85
 dust_normal = ExtResource("36_r4vya")
 dust_orm = ExtResource("37_vn6w8")
 
-[node name="WreckBank3" type="Node3D" parent="Props" unique_id=1945057247]
+[node name="WreckBank3" type="Node3D" parent="Props" unique_id=1762914993]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 2, 0, 5.4199996)
 script = ExtResource("38_3e116")
 heap = NodePath("../Bank3")
@@ -3676,7 +3676,7 @@ glaze_colors = PackedColorArray(0.4, 0.58, 0.5, 1, 0.7, 0.71, 0.67, 1)
 timber_material = SubResource("ShaderMaterial_5wnho")
 wetness = 0.85
 
-[node name="LitterBasin" type="Node3D" parent="Props" unique_id=340164108]
+[node name="LitterBasin" type="Node3D" parent="Props" unique_id=1342584571]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.8, 0)
 script = ExtResource("31_i3f1h")
 footprint = Vector2(15.9, 5.9)
@@ -3704,7 +3704,7 @@ dust_bed = false
 dust_normal = ExtResource("36_r4vya")
 dust_orm = ExtResource("37_vn6w8")
 
-[node name="LitterDeckSouth" type="Node3D" parent="Props" unique_id=1351252752]
+[node name="LitterDeckSouth" type="Node3D" parent="Props" unique_id=1044768876]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 4.66)
 script = ExtResource("31_i3f1h")
 footprint = Vector2(23.8, 2.5)
@@ -3732,7 +3732,7 @@ dust_bed = false
 dust_normal = ExtResource("36_r4vya")
 dust_orm = ExtResource("37_vn6w8")
 
-[node name="LitterDeckNorth" type="Node3D" parent="Props" unique_id=1263654784]
+[node name="LitterDeckNorth" type="Node3D" parent="Props" unique_id=1379790319]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4.66)
 script = ExtResource("31_i3f1h")
 footprint = Vector2(23.8, 2.5)
@@ -3760,7 +3760,7 @@ dust_bed = false
 dust_normal = ExtResource("36_r4vya")
 dust_orm = ExtResource("37_vn6w8")
 
-[node name="DriftBasin" type="Node3D" parent="Props" unique_id=1532364477]
+[node name="DriftBasin" type="Node3D" parent="Props" unique_id=368440011]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.8, 0)
 script = ExtResource("43_k5vk3")
 size = Vector2(16, 6)
@@ -3776,7 +3776,7 @@ raggedness = 0.75
 chip_colors = PackedColorArray(0.6, 0.57, 0.5, 1, 0.45, 0.55, 0.47, 1, 0.5, 0.3, 0.22, 1, 0.62, 0.62, 0.58, 1, 0.42, 0.4, 0.37, 1)
 material = SubResource("ShaderMaterial_yy0r3")
 
-[node name="DriftDeck" type="Node3D" parent="Props" unique_id=197199566]
+[node name="DriftDeck" type="Node3D" parent="Props" unique_id=1071689531]
 script = ExtResource("43_k5vk3")
 size = Vector2(23.94, 11.94)
 seed = 52
@@ -3793,7 +3793,7 @@ raggedness = 0.75
 chip_colors = PackedColorArray(0.6, 0.57, 0.5, 1, 0.45, 0.55, 0.47, 1, 0.5, 0.3, 0.22, 1, 0.62, 0.62, 0.58, 1, 0.42, 0.4, 0.37, 1)
 material = SubResource("ShaderMaterial_yy0r3")
 
-[node name="Dressing" type="Node3D" parent="." unique_id=762740500]
+[node name="Dressing" type="Node3D" parent="." unique_id=228134130]
 
 [node name="lamp_00" parent="Dressing" unique_id=2114783542 instance=ExtResource("52_o40wm")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 7.2, 0.4)
@@ -3802,43 +3802,43 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 7.2, 0.4)
 gi_mode = 2
 mesh = SubResource("ArrayMesh_c30dp")
 
-[node name="cord_01" type="MeshInstance3D" parent="Dressing" unique_id=1991146479]
+[node name="cord_01" type="MeshInstance3D" parent="Dressing" unique_id=1772233071]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 8.55, 0.4)
 gi_mode = 2
 mesh = SubResource("CylinderMesh_n0xdd")
 
-[node name="lamp_02" parent="Dressing" unique_id=1273767857 instance=ExtResource("52_o40wm")]
+[node name="lamp_02" parent="Dressing" unique_id=1097201142 instance=ExtResource("52_o40wm")]
 transform = Transform3D(0.2756374, 0, 0.9612617, 0, 1, 0, -0.9612617, 0, 0.2756374, -2, 7, -0.3)
 
 [node name="hanging_industrial_lamp" parent="Dressing/lamp_02" index="0" unique_id=1660680912]
 gi_mode = 2
 mesh = SubResource("ArrayMesh_c30dp")
 
-[node name="cord_03" type="MeshInstance3D" parent="Dressing" unique_id=1748018685]
+[node name="cord_03" type="MeshInstance3D" parent="Dressing" unique_id=1347871991]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 8.45, -0.3)
 gi_mode = 2
 mesh = SubResource("CylinderMesh_vbjj0")
 
-[node name="lamp_04" parent="Dressing" unique_id=1066176922 instance=ExtResource("52_o40wm")]
+[node name="lamp_04" parent="Dressing" unique_id=1916395840 instance=ExtResource("52_o40wm")]
 transform = Transform3D(-0.84804803, 0, 0.5299193, 0, 1, 0, -0.5299193, 0, -0.84804803, 2, 7.3, 0.2)
 
 [node name="hanging_industrial_lamp" parent="Dressing/lamp_04" index="0" unique_id=1660680912]
 gi_mode = 2
 mesh = SubResource("ArrayMesh_c30dp")
 
-[node name="cord_05" type="MeshInstance3D" parent="Dressing" unique_id=967033246]
+[node name="cord_05" type="MeshInstance3D" parent="Dressing" unique_id=1878959768]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 8.6, 0.2)
 gi_mode = 2
 mesh = SubResource("CylinderMesh_k0pgw")
 
-[node name="lamp_06" parent="Dressing" unique_id=1211502526 instance=ExtResource("52_o40wm")]
+[node name="lamp_06" parent="Dressing" unique_id=834036721 instance=ExtResource("52_o40wm")]
 transform = Transform3D(-0.7431448, 0, -0.6691306, 0, 1, 0, 0.6691306, 0, -0.7431448, 6, 6.9, -0.4)
 
 [node name="hanging_industrial_lamp" parent="Dressing/lamp_06" index="0" unique_id=1660680912]
 gi_mode = 2
 mesh = SubResource("ArrayMesh_c30dp")
 
-[node name="cord_07" type="MeshInstance3D" parent="Dressing" unique_id=1470462289]
+[node name="cord_07" type="MeshInstance3D" parent="Dressing" unique_id=854099780]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 8.4, -0.4)
 gi_mode = 2
 mesh = SubResource("CylinderMesh_wt3d5")
@@ -3857,7 +3857,7 @@ transform = Transform3D(0.8480481, 0, 0.52991927, 0, 1, 0, -0.52991927, 0, 0.848
 gi_mode = 2
 mesh = SubResource("ArrayMesh_bege4")
 
-[node name="plastic_monobloc_chair_01_10" parent="Dressing" unique_id=242934437 instance=ExtResource("62_42qqc")]
+[node name="plastic_monobloc_chair_01_10" parent="Dressing" unique_id=2121296240 instance=ExtResource("62_42qqc")]
 transform = Transform3D(-0.01193633, 0.34181178, 0.9396926, 0.99939084, 0.034899496, 0, -0.0327948, 0.9391202, -0.34202012, 2.4, 0, -4.3)
 
 [node name="plastic_monobloc_chair_01" parent="Dressing/plastic_monobloc_chair_01_10" index="0" unique_id=896175647]
@@ -3921,14 +3921,14 @@ transform = Transform3D(0.9659258, 0, 0.25881904, 0, 1, 0, -0.25881904, 0, 0.965
 gi_mode = 2
 mesh = SubResource("ArrayMesh_oxc7g")
 
-[node name="trashbag_14" parent="Dressing" unique_id=1996783907 instance=ExtResource("77_gyhen")]
+[node name="trashbag_14" parent="Dressing" unique_id=1560808570 instance=ExtResource("77_gyhen")]
 transform = Transform3D(-0.76604444, 0, 0.64278764, 0, 1, 0, -0.64278764, 0, -0.76604444, -6.1, -1.8, -2.6)
 
 [node name="trashbag" parent="Dressing/trashbag_14" index="0" unique_id=1092435928]
 gi_mode = 2
 mesh = SubResource("ArrayMesh_oxc7g")
 
-[node name="trashbag_15" parent="Dressing" unique_id=26142478 instance=ExtResource("77_gyhen")]
+[node name="trashbag_15" parent="Dressing" unique_id=1709684766 instance=ExtResource("77_gyhen")]
 transform = Transform3D(-0.17364813, 0, -0.9848078, 0, 1, 0, 0.9848078, 0, -0.17364813, -7.3, -1.8, -1.8)
 
 [node name="trashbag" parent="Dressing/trashbag_15" index="0" unique_id=1092435928]
@@ -3942,7 +3942,7 @@ transform = Transform3D(0.9781476, 0, 0.2079117, 0, 1, 0, -0.2079117, 0, 0.97814
 gi_mode = 2
 mesh = SubResource("ArrayMesh_ul8jm")
 
-[node name="plastic_crate_03_17" parent="Dressing" unique_id=791743751 instance=ExtResource("81_efh2x")]
+[node name="plastic_crate_03_17" parent="Dressing" unique_id=1312302344 instance=ExtResource("81_efh2x")]
 transform = Transform3D(0.32556814, 0, 0.94551855, 0, 1, 0, -0.94551855, 0, 0.32556814, 9.4, 0, 4.2)
 
 [node name="plastic_crate_03" parent="Dressing/plastic_crate_03_17" index="0" unique_id=1170008781]
@@ -3972,7 +3972,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.17664677, 0)
 gi_mode = 2
 mesh = SubResource("ArrayMesh_35aii")
 
-[node name="cardboard_box_01_20" parent="Dressing" unique_id=61796092 instance=ExtResource("89_7id3j")]
+[node name="cardboard_box_01_20" parent="Dressing" unique_id=1968246129 instance=ExtResource("89_7id3j")]
 transform = Transform3D(0.4999999, 0, -0.86602545, 0, 1, 0, 0.86602545, 0, 0.4999999, 6.1, 0, 4.5)
 
 [node name="cardboard_box_01" parent="Dressing/cardboard_box_01_20" index="0" unique_id=1329344135]
@@ -4028,7 +4028,7 @@ transform = Transform3D(0.90630776, 0, 0.42261827, 0, 1, 0, -0.42261827, 0, 0.90
 gi_mode = 2
 mesh = SubResource("ArrayMesh_gd8ct")
 
-[node name="cement_bag_27" parent="Dressing" unique_id=1171184592 instance=ExtResource("113_dgvjr")]
+[node name="cement_bag_27" parent="Dressing" unique_id=247446089 instance=ExtResource("113_dgvjr")]
 transform = Transform3D(0.17364822, 0, 0.9848077, 0, 1, 0, -0.9848077, 0, 0.17364822, 5.6, 0, -4.9)
 
 [node name="cement_bag" parent="Dressing/cement_bag_27" index="0" unique_id=229561701]
@@ -4095,7 +4095,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0.9999996)
 gi_mode = 2
 mesh = SubResource("ArrayMesh_cv6u5")
 
-[node name="fern_02_32" parent="Dressing" unique_id=1376626212 instance=ExtResource("132_oj4om")]
+[node name="fern_02_32" parent="Dressing" unique_id=1528279617 instance=ExtResource("132_oj4om")]
 transform = Transform3D(-0.50000006, 0, 0.8660254, 0, 1, 0, -0.8660254, 0, -0.50000006, 1.1, 0, 5.65)
 
 [node name="fern_02_b" parent="Dressing/fern_02_32" index="0" unique_id=1405072031]
@@ -4117,7 +4117,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0.9999996)
 gi_mode = 2
 mesh = SubResource("ArrayMesh_cv6u5")
 
-[node name="fern_02_33" parent="Dressing" unique_id=774749272 instance=ExtResource("132_oj4om")]
+[node name="fern_02_33" parent="Dressing" unique_id=2083342103 instance=ExtResource("132_oj4om")]
 transform = Transform3D(0.76604444, 0, 0.6427876, 0, 1, 0, -0.6427876, 0, 0.76604444, 7.3, -1.8, 2.75)
 
 [node name="fern_02_b" parent="Dressing/fern_02_33" index="0" unique_id=1405072031]
@@ -4146,7 +4146,7 @@ transform = Transform3D(-0.13077994, 0.9305476, -0.34202015, 0.99026805, 0.13917
 gi_mode = 2
 mesh = SubResource("ArrayMesh_1niv1")
 
-[node name="SchoolChair_01_35" parent="Dressing" unique_id=168459457 instance=ExtResource("136_t7tux")]
+[node name="SchoolChair_01_35" parent="Dressing" unique_id=1589788714 instance=ExtResource("136_t7tux")]
 transform = Transform3D(0.42261824, 0, 0.9063078, 0, 1, 0, -0.9063078, 0, 0.42261824, -9.9, 0, -4.4)
 
 [node name="SchoolChair_01" parent="Dressing/SchoolChair_01_35" index="0" unique_id=1244141787]
@@ -4168,7 +4168,7 @@ transform = Transform3D(0.8660254, 0, 0.5, 0, 1, 0, -0.5, 0, 0.8660254, -10.6, 0
 gi_mode = 2
 mesh = SubResource("ArrayMesh_oyt03")
 
-[node name="compost_bag_02_38" parent="Dressing" unique_id=121416656 instance=ExtResource("144_a86o6")]
+[node name="compost_bag_02_38" parent="Dressing" unique_id=1043480608 instance=ExtResource("144_a86o6")]
 transform = Transform3D(0.4999999, 0, -0.86602545, 0, 1, 0, 0.86602545, 0, 0.4999999, 8.2, 0, -5.3)
 
 [node name="compost_bag_02" parent="Dressing/compost_bag_02_38" index="0" unique_id=427041576]
@@ -4193,7 +4193,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.41043767, 0.12369233, -0.0
 gi_mode = 2
 mesh = SubResource("ArrayMesh_6gqr7")
 
-[node name="dry_branches_medium_01_40" parent="Dressing" unique_id=402408988 instance=ExtResource("148_fsns3")]
+[node name="dry_branches_medium_01_40" parent="Dressing" unique_id=1923737232 instance=ExtResource("148_fsns3")]
 transform = Transform3D(-0.9396926, 0, 0.3420202, 0, 1, 0, -0.3420202, 0, -0.9396926, 3.6, 0, 5.3)
 
 [node name="dry_branches_medium_01_c" parent="Dressing/dry_branches_medium_01_40" index="0" unique_id=224310876]
@@ -4222,9 +4222,9 @@ mesh = SubResource("ArrayMesh_3486m")
 gi_mode = 2
 mesh = SubResource("ArrayMesh_dpyc7")
 
-[node name="Bunting" type="Node3D" parent="." unique_id=1641145943]
+[node name="Bunting" type="Node3D" parent="." unique_id=1509107866]
 
-[node name="bunting_00" type="Node3D" parent="Bunting" unique_id=128960125]
+[node name="bunting_00" type="Node3D" parent="Bunting" unique_id=1458032769]
 script = ExtResource("156_td1py")
 start = Vector3(-11.6, 6.4, -5.7)
 end = Vector3(3.5, 6.6, 5.7)
@@ -4232,7 +4232,7 @@ sag = 1.1
 palette = PackedColorArray(0.62, 0.12, 0.1, 1, 0.72, 0.52, 0.16, 1, 0.14, 0.32, 0.3, 1, 0.55, 0.3, 0.12, 1)
 bunting_seed = 11
 
-[node name="bunting_01" type="Node3D" parent="Bunting" unique_id=1836689798]
+[node name="bunting_01" type="Node3D" parent="Bunting" unique_id=1361837259]
 script = ExtResource("156_td1py")
 start = Vector3(-2.5, 6.3, -5.7)
 end = Vector3(11.6, 6.5, 5.7)
@@ -4240,7 +4240,7 @@ sag = 1.0
 palette = PackedColorArray(0.62, 0.12, 0.1, 1, 0.72, 0.52, 0.16, 1, 0.14, 0.32, 0.3, 1, 0.55, 0.3, 0.12, 1)
 bunting_seed = 12
 
-[node name="bunting_02" type="Node3D" parent="Bunting" unique_id=2060005893]
+[node name="bunting_02" type="Node3D" parent="Bunting" unique_id=998568645]
 script = ExtResource("156_td1py")
 start = Vector3(-11.6, 5.9, 2.5)
 end = Vector3(11.6, 6, -1.5)
@@ -4248,9 +4248,9 @@ sag = 1.4
 palette = PackedColorArray(0.62, 0.12, 0.1, 1, 0.72, 0.52, 0.16, 1, 0.14, 0.32, 0.3, 1, 0.55, 0.3, 0.12, 1)
 bunting_seed = 13
 
-[node name="Graffiti" type="Node3D" parent="." unique_id=572090323]
+[node name="Graffiti" type="Node3D" parent="." unique_id=1984789248]
 
-[node name="graffiti_kaos" type="Decal" parent="Graffiti" unique_id=613378314]
+[node name="graffiti_kaos" type="Decal" parent="Graffiti" unique_id=880579066]
 transform = Transform3D(-1, 0, 0, 0, 0, -1, 0, -1, 0, -3.6, -0.95, 3)
 size = Vector3(3.2, 0.5, 1.6)
 texture_albedo = ExtResource("157_mfc5x")
@@ -4260,7 +4260,7 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="graffiti_zeph" type="Decal" parent="Graffiti" unique_id=642840950]
+[node name="graffiti_zeph" type="Decal" parent="Graffiti" unique_id=782164406]
 transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 2.2, -0.95, -3)
 size = Vector3(3.4, 0.5, 1.7)
 texture_albedo = ExtResource("158_eoa3m")
@@ -4270,7 +4270,7 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="graffiti_drift" type="Decal" parent="Graffiti" unique_id=1380466742]
+[node name="graffiti_drift" type="Decal" parent="Graffiti" unique_id=1089926838]
 transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, -5.6, -1, -3)
 size = Vector3(2.4, 0.5, 1.2)
 texture_albedo = ExtResource("159_6ehxo")
@@ -4280,7 +4280,7 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="graffiti_rust" type="Decal" parent="Graffiti" unique_id=1013897219]
+[node name="graffiti_rust" type="Decal" parent="Graffiti" unique_id=1639914573]
 transform = Transform3D(0, -1, 0, 0, 0, -1, 1, 0, 0, 8, -0.9, 0.6)
 size = Vector3(3, 0.5, 1.5)
 texture_albedo = ExtResource("160_vsehn")
@@ -4290,7 +4290,7 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="graffiti_vexa" type="Decal" parent="Graffiti" unique_id=25725048]
+[node name="graffiti_vexa" type="Decal" parent="Graffiti" unique_id=1508928572]
 transform = Transform3D(0, 1, 0, 0, 0, -1, -1, 0, 0, -12, 1.15, 3.6)
 size = Vector3(3.6, 0.5, 1.8)
 texture_albedo = ExtResource("161_4tij4")
@@ -4300,7 +4300,7 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="graffiti_nomad" type="Decal" parent="Graffiti" unique_id=1803513065]
+[node name="graffiti_nomad" type="Decal" parent="Graffiti" unique_id=929289551]
 transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 7, 1.1, -6)
 size = Vector3(3, 0.5, 1.5)
 texture_albedo = ExtResource("162_ltlk4")
@@ -4310,9 +4310,9 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="Posters" type="Node3D" parent="." unique_id=1234365251]
+[node name="Posters" type="Node3D" parent="." unique_id=2007112839]
 
-[node name="poster_gala" type="Decal" parent="Posters" unique_id=1753731316]
+[node name="poster_gala" type="Decal" parent="Posters" unique_id=1779826087]
 transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 10.4, 1.75, -6)
 size = Vector3(0.55, 0.3, 0.78)
 texture_albedo = ExtResource("163_8kwy1")
@@ -4323,7 +4323,7 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="poster_lessons" type="Decal" parent="Posters" unique_id=346543629]
+[node name="poster_lessons" type="Decal" parent="Posters" unique_id=1329862518]
 transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, -3.4, 1.75, -6)
 size = Vector3(0.55, 0.3, 0.78)
 texture_albedo = ExtResource("166_inko5")
@@ -4334,7 +4334,7 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="poster_no_diving" type="Decal" parent="Posters" unique_id=1073077614]
+[node name="poster_no_diving" type="Decal" parent="Posters" unique_id=1813800797]
 transform = Transform3D(0, -1, 0, 0, 0, -1, 1, 0, 0, 12, 1.7, 0.5)
 size = Vector3(0.8, 0.3, 0.5)
 texture_albedo = ExtResource("167_aikka")
@@ -4345,7 +4345,7 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="poster_rules" type="Decal" parent="Posters" unique_id=4216544]
+[node name="poster_rules" type="Decal" parent="Posters" unique_id=1822064272]
 transform = Transform3D(0, -1, 0, 0, 0, -1, 1, 0, 0, 12, 1.7, -2)
 size = Vector3(0.6, 0.3, 0.8)
 texture_albedo = ExtResource("169_yjjh2")
@@ -4356,9 +4356,9 @@ upper_fade = 0.05
 lower_fade = 0.05
 cull_mask = 917503
 
-[node name="Decals" type="Node3D" parent="." unique_id=1345883124]
+[node name="Decals" type="Node3D" parent="." unique_id=1687563661]
 
-[node name="stains" type="Node3D" parent="Decals" unique_id=410981824]
+[node name="stains" type="Node3D" parent="Decals" unique_id=1049029822]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5, 0)
 script = ExtResource("170_xpcrg")
 textures = Array[Texture2D]([ExtResource("171_4hxoh"), ExtResource("172_i44rq"), ExtResource("173_pcdq3"), ExtResource("174_2rle5")])
@@ -4370,7 +4370,7 @@ width_range = Vector2(1.2, 2.2)
 spacing = 2.5
 min_face_area = 0.72
 
-[node name="wall_cracks" type="Node3D" parent="Decals" unique_id=819852040]
+[node name="wall_cracks" type="Node3D" parent="Decals" unique_id=673235989]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
 script = ExtResource("170_xpcrg")
 textures = Array[Texture2D]([ExtResource("175_kcveu"), ExtResource("176_t16jn"), ExtResource("177_8spgr")])
@@ -4382,7 +4382,7 @@ spacing = 1.5
 min_face_area = 0.18
 upright = false
 
-[node name="floor_cracks" type="Node3D" parent="Decals" unique_id=1511120467]
+[node name="floor_cracks" type="Node3D" parent="Decals" unique_id=1321806274]
 script = ExtResource("170_xpcrg")
 textures = Array[Texture2D]([ExtResource("175_kcveu"), ExtResource("176_t16jn"), ExtResource("177_8spgr")])
 region = Vector3(24.1, 0.4, 12.1)
@@ -4395,7 +4395,7 @@ spacing = 1.5
 min_face_area = 0.32
 upright = false
 
-[node name="Vines" type="Node3D" parent="." unique_id=1678864718]
+[node name="Vines" type="Node3D" parent="." unique_id=2067377234]
 script = ExtResource("178_jf4jw")
 vine_seed = 5
 sources = Array[Dictionary]([{
@@ -4497,22 +4497,22 @@ bark_albedo = ExtResource("181_lgn6t")
 render_layers = 131072
 growth = ExtResource("182_3pure")
 
-[node name="Lighting" type="Node3D" parent="." unique_id=2116732926]
+[node name="Lighting" type="Node3D" parent="." unique_id=60148102]
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="Lighting" unique_id=362327774]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="Lighting" unique_id=918376258]
 environment = SubResource("Environment_gebkv")
 compositor = SubResource("Compositor_rpkw8")
 
-[node name="Post" type="CanvasLayer" parent="Lighting" unique_id=447535921]
+[node name="Post" type="CanvasLayer" parent="Lighting" unique_id=1231374478]
 
-[node name="Vignette" type="ColorRect" parent="Lighting/Post" unique_id=664025790]
+[node name="Vignette" type="ColorRect" parent="Lighting/Post" unique_id=834268268]
 material = SubResource("ShaderMaterial_eeqtj")
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 
-[node name="Sun" type="DirectionalLight3D" parent="Lighting" unique_id=1446108466]
+[node name="Sun" type="DirectionalLight3D" parent="Lighting" unique_id=1212097645]
 transform = Transform3D(0.8829476, 0.17129926, -0.43710423, 0, 0.93105584, 0.36487678, 0.46947154, -0.32216707, 0.8220735, -17.484169, 14.595071, 32.882942)
 light_color = Color(1, 0.84, 0.66, 1)
 light_energy = 8.0
@@ -4523,13 +4523,13 @@ shadow_normal_bias = 1.2
 shadow_blur = 1.2
 directional_shadow_max_distance = 45.0
 
-[node name="StainedGlass" type="Node3D" parent="Lighting" unique_id=616652784]
+[node name="StainedGlass" type="Node3D" parent="Lighting" unique_id=29332473]
 script = ExtResource("190_4370d")
 images = Array[Texture2D]([ExtResource("191_v7d3y"), ExtResource("192_311v4"), ExtResource("193_i7guq")])
 windows = Array[NodePath]([NodePath("../../Walls/arch_bay_c_005"), NodePath("../../Walls/arch_bay_b_008"), NodePath("../../Walls/arch_bay_b_011"), NodePath("../../Walls/arch_bay_a_013"), NodePath("../../Walls/arch_bay_c_016"), NodePath("../../Walls/arch_bay_c_018"), NodePath("../../Walls/arch_bay_a_020"), NodePath("../../Walls/arch_bay_b_023"), NodePath("../../Walls/arch_bay_b_025"), NodePath("../../Walls/arch_bay_a_028")])
 sun = NodePath("../Sun")
 
-[node name="HallProbe" type="ReflectionProbe" parent="Lighting" unique_id=1553562361]
+[node name="HallProbe" type="ReflectionProbe" parent="Lighting" unique_id=1583811351]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5, 0)
 max_distance = 40.0
 size = Vector3(24, 7, 12)
@@ -4537,7 +4537,7 @@ box_projection = true
 enable_shadows = true
 ambient_mode = 0
 
-[node name="BasinProbe" type="ReflectionProbe" parent="Lighting" unique_id=131149568]
+[node name="BasinProbe" type="ReflectionProbe" parent="Lighting" unique_id=277684547]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.85, 0)
 max_distance = 40.0
 size = Vector3(16, 1.9, 6)
@@ -4545,7 +4545,7 @@ box_projection = true
 enable_shadows = true
 ambient_mode = 0
 
-[node name="CorridorProbe" type="ReflectionProbe" parent="Lighting" unique_id=953745708]
+[node name="CorridorProbe" type="ReflectionProbe" parent="Lighting" unique_id=1182913721]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14.3, 2, -1)
 max_distance = 40.0
 size = Vector3(4, 4, 2)
@@ -4553,7 +4553,7 @@ box_projection = true
 enable_shadows = true
 ambient_mode = 0
 
-[node name="CorridorSpill" type="OmniLight3D" parent="Lighting" unique_id=980375567 groups=["stand_in_light"]]
+[node name="CorridorSpill" type="OmniLight3D" parent="Lighting" unique_id=1684501783 groups=["stand_in_light"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.6, 1.5, -1)
 light_color = Color(1, 0.78, 0.55, 1)
 light_energy = 1.6
@@ -4561,7 +4561,7 @@ light_bake_mode = 0
 shadow_enabled = true
 omni_attenuation = 2.0
 
-[node name="WorkLampWest" type="OmniLight3D" parent="Lighting" unique_id=1632189410]
+[node name="WorkLampWest" type="OmniLight3D" parent="Lighting" unique_id=474321013]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 5.6, 0)
 visible = false
 light_color = Color(1, 0.82, 0.62, 1)
@@ -4570,12 +4570,12 @@ light_bake_mode = 0
 shadow_enabled = true
 omni_range = 14.0
 
-[node name="Bulb" type="MeshInstance3D" parent="Lighting/WorkLampWest" unique_id=322830299]
+[node name="Bulb" type="MeshInstance3D" parent="Lighting/WorkLampWest" unique_id=1665272076]
 cast_shadow = 0
 gi_mode = 0
 mesh = SubResource("SphereMesh_jo1d6")
 
-[node name="WorkLampEast" type="OmniLight3D" parent="Lighting" unique_id=1098715099]
+[node name="WorkLampEast" type="OmniLight3D" parent="Lighting" unique_id=1339784049]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 5.6, 0)
 visible = false
 light_color = Color(1, 0.82, 0.62, 1)
@@ -4584,17 +4584,17 @@ light_bake_mode = 0
 shadow_enabled = true
 omni_range = 14.0
 
-[node name="Bulb" type="MeshInstance3D" parent="Lighting/WorkLampEast" unique_id=131678147]
+[node name="Bulb" type="MeshInstance3D" parent="Lighting/WorkLampEast" unique_id=584191637]
 cast_shadow = 0
 gi_mode = 0
 mesh = SubResource("SphereMesh_8sf31")
 
-[node name="LightmapGI" type="LightmapGI" parent="." unique_id=1098272673]
+[node name="LightmapGI" type="LightmapGI" parent="." unique_id=154638651]
 bounces = 4
 max_texture_size = 4096
 light_data = ExtResource("194_e6mef")
 
-[node name="Wear" type="Node3D" parent="." unique_id=755990586]
+[node name="Wear" type="Node3D" parent="." unique_id=1002040380]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.1, 4.3, 0)
 script = ExtResource("195_ud6su")
 size = Vector3(29, 12.6, 12.8)
@@ -4605,17 +4605,17 @@ transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -11.
 script = ExtResource("198_ac73n")
 lamps = Array[NodePath]([NodePath("../Lighting/WorkLampWest"), NodePath("../Lighting/WorkLampEast")])
 
-[node name="Spawn" type="Marker3D" parent="." unique_id=723901622]
+[node name="Spawn" type="Marker3D" parent="." unique_id=1331496863]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -15.3, 0.05, -1)
 
-[node name="Player" type="CharacterBody3D" parent="." unique_id=328209174 instance=ExtResource("199_mpe3g")]
+[node name="Player" type="CharacterBody3D" parent="." unique_id=1715963922 instance=ExtResource("199_mpe3g")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.3, 0.05, -1)
 collision_layer = 2
 floor_max_angle = 0.87
 floor_snap_length = 0.3
 script = ExtResource("200_7hd7i")
 
-[node name="Footsteps" type="Node3D" parent="Player" unique_id=1020430880]
+[node name="Footsteps" type="Node3D" parent="Player" unique_id=182334589]
 script = ExtResource("201_2hwvn")
 sets = Dictionary[String, Resource]({
 "tile": ExtResource("202_oxmwe"),
@@ -4625,57 +4625,57 @@ sets = Dictionary[String, Resource]({
 })
 default_surface = "tile"
 
-[node name="Views" type="Node3D" parent="." unique_id=1778617384]
+[node name="Views" type="Node3D" parent="." unique_id=851699998]
 
-[node name="view_1_entrance" type="Camera3D" parent="Views" unique_id=1962598130 groups=["aaa_view"]]
+[node name="view_1_entrance" type="Camera3D" parent="Views" unique_id=1711791506 groups=["aaa_view"]]
 transform = Transform3D(-0.09571241, -0.03491194, -0.99479663, 0, 0.9993848, -0.03507296, 0.9954091, -0.0033569175, -0.09565352, -15.6, 1.65, -1)
 fov = 68.0
 far = 200.0
 
-[node name="view_2_sunlight" type="Camera3D" parent="Views" unique_id=339498637 groups=["aaa_view"]]
+[node name="view_2_sunlight" type="Camera3D" parent="Views" unique_id=1030788442 groups=["aaa_view"]]
 transform = Transform3D(-0.6261347, -0.04139304, -0.7786154, 0, 0.9985899, -0.053087406, 0.7797149, -0.033239868, -0.62525177, -10.2, 1.7, -4.6)
 fov = 68.0
 far = 200.0
 
-[node name="view_3_shadows" type="Camera3D" parent="Views" unique_id=1363338993 groups=["aaa_view"]]
+[node name="view_3_shadows" type="Camera3D" parent="Views" unique_id=123083210 groups=["aaa_view"]]
 transform = Transform3D(0.71045005, -0.004716664, 0.70373183, 0, 0.99997747, 0.00670221, -0.70374763, -0.0047615855, 0.7104341, 7.5, 1.7, 4.6)
 fov = 68.0
 far = 200.0
 
-[node name="view_4_wet_tile" type="Camera3D" parent="Views" unique_id=674214427 groups=["aaa_view"]]
+[node name="view_4_wet_tile" type="Camera3D" parent="Views" unique_id=1967396338 groups=["aaa_view"]]
 transform = Transform3D(-0.10844749, 0.049351033, -0.99287647, 0, 0.998767, 0.049643822, 0.9941022, 0.005383748, -0.10831378, -5, 0.55, 4)
 fov = 68.0
 far = 200.0
 
-[node name="view_5_reflections" type="Camera3D" parent="Views" unique_id=80372794 groups=["aaa_view"]]
+[node name="view_5_reflections" type="Camera3D" parent="Views" unique_id=1587782698 groups=["aaa_view"]]
 transform = Transform3D(-0.34305435, -0.0115075745, -0.93924505, 0, 0.999925, -0.01225102, 0.9393156, -0.004202766, -0.3430286, -5.5, -0.75, -1.6)
 fov = 68.0
 far = 200.0
 
-[node name="view_6_materials" type="Camera3D" parent="Views" unique_id=634307702 groups=["aaa_view"]]
+[node name="view_6_materials" type="Camera3D" parent="Views" unique_id=1492034495 groups=["aaa_view"]]
 transform = Transform3D(0.7719303, -0.07170442, -0.6316503, 0, 0.99361837, -0.11279473, 0.6357072, 0.08706967, 0.7670041, 9.6, 1.25, -4.3)
 fov = 68.0
 far = 200.0
 
-[node name="view_7_backlit" type="Camera3D" parent="Views" unique_id=1642049297 groups=["aaa_view"]]
+[node name="view_7_backlit" type="Camera3D" parent="Views" unique_id=608888205 groups=["aaa_view"]]
 transform = Transform3D(-0.82012695, 0.14761117, 0.5528135, 0, 0.9661504, -0.2579796, -0.5721816, -0.21157603, -0.79236597, 5, -0.2, -2.6)
 fov = 68.0
 far = 200.0
 
-[node name="Seams" type="Node3D" parent="." unique_id=88632788]
+[node name="Seams" type="Node3D" parent="." unique_id=1647684427]
 
-[node name="seam_entrance_door" type="Marker3D" parent="Seams" unique_id=1226076886 groups=["aaa_seam"]]
+[node name="seam_entrance_door" type="Marker3D" parent="Seams" unique_id=1484200224 groups=["aaa_seam"]]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -12.15, 1.6, -1)
 
-[node name="walkthrough" type="Node3D" parent="." unique_id=2110858543 groups=["aaa_route"]]
+[node name="walkthrough" type="Node3D" parent="." unique_id=1794524269 groups=["aaa_route"]]
 
-[node name="c01_corridor" type="Marker3D" parent="walkthrough" unique_id=181812282]
+[node name="c01_corridor" type="Marker3D" parent="walkthrough" unique_id=668007951]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.2, 0, -1)
 
-[node name="c02_doorway" type="Marker3D" parent="walkthrough" unique_id=1836076114]
+[node name="c02_doorway" type="Marker3D" parent="walkthrough" unique_id=1791847475]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11.2, 0, -1)
 
-[node name="c03_breaker" type="Marker3D" parent="walkthrough" unique_id=711482543]
+[node name="c03_breaker" type="Marker3D" parent="walkthrough" unique_id=1312030407]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11.1, 0, -4)
 metadata/aaa_face = Vector3(-12, 1.4, -4)
 metadata/aaa_action = &"interact"
@@ -4684,36 +4684,36 @@ metadata/aaa_expect = {
 "breaker.on": true
 }
 
-[node name="c04_north_deck" type="Marker3D" parent="walkthrough" unique_id=1088306143]
+[node name="c04_north_deck" type="Marker3D" parent="walkthrough" unique_id=1512933687]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.6, 0, -4.4)
 
-[node name="c05_north_east" type="Marker3D" parent="walkthrough" unique_id=694822851]
+[node name="c05_north_east" type="Marker3D" parent="walkthrough" unique_id=223095681]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.2, 0, -4.4)
 
-[node name="c06_south_east" type="Marker3D" parent="walkthrough" unique_id=1374640426]
+[node name="c06_south_east" type="Marker3D" parent="walkthrough" unique_id=1028289831]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.2, 0, 4.4)
 
-[node name="c07_south_west" type="Marker3D" parent="walkthrough" unique_id=1797875151]
+[node name="c07_south_west" type="Marker3D" parent="walkthrough" unique_id=763331910]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.8, 0, 4.4)
 
-[node name="c08_steps_top" type="Marker3D" parent="walkthrough" unique_id=2011258331]
+[node name="c08_steps_top" type="Marker3D" parent="walkthrough" unique_id=739339530]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.2, 0, -2)
 
-[node name="c09_basin_west" type="Marker3D" parent="walkthrough" unique_id=1787672480]
+[node name="c09_basin_west" type="Marker3D" parent="walkthrough" unique_id=851228911]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.6, -1.8, -2)
 
-[node name="c10_basin_middle" type="Marker3D" parent="walkthrough" unique_id=718540949]
+[node name="c10_basin_middle" type="Marker3D" parent="walkthrough" unique_id=60894385]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, -1.8, 0.6)
 
-[node name="PauseScreen" type="CanvasLayer" parent="." unique_id=316291703]
+[node name="PauseScreen" type="CanvasLayer" parent="." unique_id=1854274069]
 
-[node name="Dim" type="ColorRect" parent="PauseScreen" unique_id=1821124540]
+[node name="Dim" type="ColorRect" parent="PauseScreen" unique_id=1474098301]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 color = Color(0, 0, 0, 0.55)
 
-[node name="Label" type="Label" parent="PauseScreen" unique_id=2107337178]
+[node name="Label" type="Label" parent="PauseScreen" unique_id=1672481797]
 anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
@@ -4726,9 +4726,9 @@ offset_bottom = 11.5
 theme_override_font_sizes/font_size = 48
 text = "PAUSED"
 
-[node name="Trees" type="Node3D" parent="." unique_id=812295921]
+[node name="Trees" type="Node3D" parent="." unique_id=1957986909]
 
-[node name="SouthNear" type="Node3D" parent="Trees" unique_id=1668933660]
+[node name="SouthNear" type="Node3D" parent="Trees" unique_id=917590764]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, 14)
 script = ExtResource("206_5sa35")
 models = Array[PackedScene]([ExtResource("207_1v0bl"), ExtResource("208_cteai")])
@@ -4742,7 +4742,7 @@ tint_a = Color(0.58, 0.74, 0.5, 1)
 tint_b = Color(0.76, 0.7, 0.42, 1)
 transmission = 0.95
 
-[node name="SouthFar" type="Node3D" parent="Trees" unique_id=1578605943]
+[node name="SouthFar" type="Node3D" parent="Trees" unique_id=96708367]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, -0.25, 29)
 script = ExtResource("206_5sa35")
 models = Array[PackedScene]([ExtResource("207_1v0bl"), ExtResource("208_cteai")])
@@ -4756,7 +4756,7 @@ tint_a = Color(0.58, 0.74, 0.5, 1)
 tint_b = Color(0.76, 0.7, 0.42, 1)
 transmission = 0.95
 
-[node name="SouthBrush" type="Node3D" parent="Trees" unique_id=704862551]
+[node name="SouthBrush" type="Node3D" parent="Trees" unique_id=416550230]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, 16)
 script = ExtResource("206_5sa35")
 models = Array[PackedScene]([ExtResource("209_3wq30")])
@@ -4770,7 +4770,7 @@ tint_a = Color(0.58, 0.74, 0.5, 1)
 tint_b = Color(0.76, 0.7, 0.42, 1)
 transmission = 0.95
 
-[node name="NorthNear" type="Node3D" parent="Trees" unique_id=709405827]
+[node name="NorthNear" type="Node3D" parent="Trees" unique_id=452086653]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, -14)
 script = ExtResource("206_5sa35")
 models = Array[PackedScene]([ExtResource("207_1v0bl"), ExtResource("208_cteai")])
@@ -4784,7 +4784,7 @@ tint_a = Color(0.58, 0.74, 0.5, 1)
 tint_b = Color(0.76, 0.7, 0.42, 1)
 transmission = 0.95
 
-[node name="NorthFar" type="Node3D" parent="Trees" unique_id=2024800874]
+[node name="NorthFar" type="Node3D" parent="Trees" unique_id=1528638230]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, -28)
 script = ExtResource("206_5sa35")
 models = Array[PackedScene]([ExtResource("207_1v0bl"), ExtResource("208_cteai")])
@@ -4798,7 +4798,7 @@ tint_a = Color(0.58, 0.74, 0.5, 1)
 tint_b = Color(0.76, 0.7, 0.42, 1)
 transmission = 0.95
 
-[node name="NorthBrush" type="Node3D" parent="Trees" unique_id=1604959212]
+[node name="NorthBrush" type="Node3D" parent="Trees" unique_id=1544518309]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, -15)
 script = ExtResource("206_5sa35")
 models = Array[PackedScene]([ExtResource("209_3wq30")])
@@ -4811,24 +4811,24 @@ tint_a = Color(0.58, 0.74, 0.5, 1)
 tint_b = Color(0.76, 0.7, 0.42, 1)
 transmission = 0.95
 
-[node name="GroundSouth" type="MeshInstance3D" parent="Trees" unique_id=133453281]
+[node name="GroundSouth" type="MeshInstance3D" parent="Trees" unique_id=1446291285]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, 28.9)
 cast_shadow = 0
 gi_mode = 0
 mesh = SubResource("PlaneMesh_vsxr4")
 
-[node name="GroundNorth" type="MeshInstance3D" parent="Trees" unique_id=82120975]
+[node name="GroundNorth" type="MeshInstance3D" parent="Trees" unique_id=1817184642]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, -28.9)
 cast_shadow = 0
 gi_mode = 0
 mesh = SubResource("PlaneMesh_xetj6")
 
-[node name="Audio" type="Node3D" parent="." unique_id=251855858]
+[node name="Audio" type="Node3D" parent="." unique_id=58463306]
 
-[node name="Director" type="Node" parent="Audio" unique_id=205754278]
+[node name="Director" type="Node" parent="Audio" unique_id=511390761]
 script = ExtResource("212_hxbtx")
 
-[node name="Hall" type="Node3D" parent="Audio" unique_id=633381338]
+[node name="Hall" type="Node3D" parent="Audio" unique_id=1041394377]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5, 0)
 script = ExtResource("213_014li")
 size = Vector3(24.3, 8, 12.3)
@@ -4839,7 +4839,7 @@ reverb_room_size = 0.9
 reverb_damping = 0.25
 reverb_wet = 0.35
 
-[node name="Corridor" type="Node3D" parent="Audio" unique_id=420379902]
+[node name="Corridor" type="Node3D" parent="Audio" unique_id=759280632]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14.2, 2, -1)
 script = ExtResource("213_014li")
 size = Vector3(4.2, 4, 2)
@@ -4850,7 +4850,7 @@ reverb_room_size = 0.3
 reverb_damping = 0.7
 reverb_wet = 0.12
 
-[node name="BasinWater" type="Node3D" parent="Audio" unique_id=151364668]
+[node name="BasinWater" type="Node3D" parent="Audio" unique_id=1638463049]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.6, 0)
 script = ExtResource("213_014li")
 size = Vector3(16, 0.6, 6)
@@ -4861,7 +4861,7 @@ reverb_room_size = 0.0
 reverb_damping = 0.0
 reverb_wet = 0.0
 
-[node name="Drips" type="Node3D" parent="Audio" unique_id=1141066690]
+[node name="Drips" type="Node3D" parent="Audio" unique_id=1648192180]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.7, 0)
 script = ExtResource("216_nst2q")
 size = Vector3(15, 0.2, 5)
@@ -4870,7 +4870,7 @@ interval_min = 3.0
 interval_max = 9.0
 rng_seed = 7
 
-[node name="Creaks" type="Node3D" parent="Audio" unique_id=353078498]
+[node name="Creaks" type="Node3D" parent="Audio" unique_id=668895186]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7, 0)
 script = ExtResource("216_nst2q")
 size = Vector3(24, 0.5, 12)
@@ -4879,9 +4879,9 @@ interval_min = 12.0
 interval_max = 30.0
 rng_seed = 7
 
-[node name="GroundCover" type="Node3D" parent="." unique_id=1189280687]
+[node name="GroundCover" type="Node3D" parent="." unique_id=180950307]
 
-[node name="Deck" type="Node3D" parent="GroundCover" unique_id=2003816616]
+[node name="Deck" type="Node3D" parent="GroundCover" unique_id=572892048]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, 0)
 script = ExtResource("219_rho2a")
 region = Vector3(23.9, 1.1, 11.9)
@@ -4974,7 +4974,7 @@ sprig_set = {
 }
 cover = ExtResource("224_kp4vo")
 
-[node name="Basin" type="Node3D" parent="GroundCover" unique_id=599733101]
+[node name="Basin" type="Node3D" parent="GroundCover" unique_id=666859563]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.25, 0)
 script = ExtResource("219_rho2a")
 region = Vector3(15.95, 1.2, 5.95)
