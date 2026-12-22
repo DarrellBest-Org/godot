@@ -33,6 +33,7 @@
 #include "virtual_geometry_builder.h"
 
 #include "core/object/class_db.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
@@ -144,17 +145,35 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 	return OK;
 }
 
+PackedVector3Array VirtualMesh::find_seam_positions(const Vector<PackedVector3Array> &p_surfaces) {
+	constexpr int SEAM = -1;
+	PackedVector3Array seam;
+	HashMap<Vector3, int> surface_at;
+	for (int i = 0; i < p_surfaces.size(); i++) {
+		for (const Vector3 &position : p_surfaces[i]) {
+			HashMap<Vector3, int>::Iterator it = surface_at.find(position);
+			if (!it) {
+				surface_at.insert(position, i);
+			} else if (it->value != i && it->value != SEAM) {
+				it->value = SEAM;
+				seam.push_back(position);
+			}
+		}
+	}
+	return seam;
+}
+
 Error VirtualMesh::create_from_mesh(const Ref<Mesh> &p_mesh, int p_surface) {
 	ERR_FAIL_COND_V(p_mesh.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_INDEX_V(p_surface, p_mesh->get_surface_count(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_mesh->surface_get_primitive_type(p_surface) != Mesh::PRIMITIVE_TRIANGLES, ERR_INVALID_PARAMETER, "VirtualMesh needs a triangle surface.");
-	PackedVector3Array seam_positions;
-	for (int i = 0; i < p_mesh->get_surface_count(); i++) {
-		if (i != p_surface) {
-			seam_positions.append_array(p_mesh->surface_get_arrays(i)[Mesh::ARRAY_VERTEX]);
+	Vector<PackedVector3Array> surfaces;
+	if (p_mesh->get_surface_count() > 1) {
+		for (int i = 0; i < p_mesh->get_surface_count(); i++) {
+			surfaces.push_back(p_mesh->surface_get_arrays(i)[Mesh::ARRAY_VERTEX]);
 		}
 	}
-	const Error err = create_from_arrays(p_mesh->surface_get_arrays(p_surface), seam_positions);
+	const Error err = create_from_arrays(p_mesh->surface_get_arrays(p_surface), find_seam_positions(surfaces));
 	if (err == OK) {
 		material = p_mesh->surface_get_material(p_surface);
 	}

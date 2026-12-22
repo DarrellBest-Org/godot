@@ -54,7 +54,12 @@ class VirtualGeometryImportPlugin : public EditorScenePostImportPlugin {
 	Vector<Ref<ImporterMesh>> source_meshes;
 	HashMap<Key, Ref<VirtualMesh>> built; // Shared by nodes with the same mesh.
 
+	HashSet<ObjectID> animated; // Nodes with an animated mesh or material.
+
+	bool _is_enabled(const HashMap<StringName, Variant> &p_options) const;
+	void _clear();
 	void _collect(Node *p_node);
+	void _collect_animated(Node *p_node);
 	void _convert(Node *p_scene, Node *p_node, int p_min_triangles);
 	bool _convert_mesh(Node *p_scene, MeshInstance3D *p_instance, int p_min_triangles);
 

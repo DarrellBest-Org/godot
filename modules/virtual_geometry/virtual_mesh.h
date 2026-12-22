@@ -81,6 +81,8 @@ public:
 	// Vertices at one of p_seam_positions never move or disappear, so other
 	// surfaces that share them stay connected whatever cut each of them is at.
 	Error create_from_arrays(const Array &p_arrays, const PackedVector3Array &p_seam_positions = PackedVector3Array());
+	// Positions used by more than one of the given vertex arrays.
+	static PackedVector3Array find_seam_positions(const Vector<PackedVector3Array> &p_surfaces);
 	Error create_from_mesh(const Ref<Mesh> &p_mesh, int p_surface = 0);
 
 	void set_arrays(const Array &p_arrays);

@@ -47,7 +47,10 @@
 #ifdef TOOLS_ENABLED
 #include "../editor/virtual_geometry_import_plugin.h"
 
+#include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
+#include "scene/animation/animation_player.h"
+#include "scene/resources/3d/importer_mesh.h"
 #include "scene/resources/material.h"
 #endif
 
@@ -476,7 +479,7 @@ TEST_CASE("[VirtualGeometry] Surfaces of one mesh stay connected at any two cuts
 	Ref<VirtualMesh> loose[2];
 	for (int i = 0; i < 2; i++) {
 		locked[i].instantiate();
-		REQUIRE(locked[i]->create_from_arrays(halves[i], halves[1 - i][Mesh::ARRAY_VERTEX]) == OK);
+		REQUIRE(locked[i]->create_from_mesh(mesh, i) == OK); // Finds the seam itself.
 		loose[i].instantiate();
 		REQUIRE(loose[i]->create_from_arrays(halves[i]) == OK);
 		CHECK(locked[i]->get_root_triangle_count() < locked[i]->get_source_triangle_count() / 2);
@@ -520,7 +523,20 @@ TEST_CASE("[SceneTree][VirtualGeometry] The import option replaces detailed mesh
 	child->set_name("Child");
 	rock->add_child(child);
 	child->set_owner(scene);
+	rock->hide();
 	add("Twin", detailed);
+	add("Animated", detailed);
+	Ref<Animation> animation;
+	animation.instantiate();
+	animation->track_set_path(animation->add_track(Animation::TYPE_VALUE), NodePath("Animated:mesh:surface_0/material:albedo_color"));
+	animation->track_set_path(animation->add_track(Animation::TYPE_VALUE), NodePath("Twin:visible"));
+	Ref<AnimationLibrary> library;
+	library.instantiate();
+	library->add_animation("glow", animation);
+	AnimationPlayer *player = memnew(AnimationPlayer);
+	scene->add_child(player);
+	player->set_owner(scene);
+	player->add_animation_library("", library);
 	add("Simple", simple);
 
 	Ref<VirtualGeometryImportPlugin> plugin;
@@ -532,7 +548,14 @@ TEST_CASE("[SceneTree][VirtualGeometry] The import option replaces detailed mesh
 	plugin->post_process(scene, options);
 	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Rock"))) != nullptr);
 
+	// On, but imported as something that needs the meshes.
 	options["meshes/virtual_geometry"] = true;
+	plugin->set_scene_import_type("MeshLibrary");
+	plugin->pre_process(scene, options);
+	plugin->post_process(scene, options);
+	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Rock"))) != nullptr);
+
+	plugin->set_scene_import_type("PackedScene");
 	plugin->pre_process(scene, options);
 	plugin->post_process(scene, options);
 	const VirtualMultiMeshInstance3D *first = Object::cast_to<VirtualMultiMeshInstance3D>(scene->get_node(NodePath("Rock")));
@@ -543,6 +566,8 @@ TEST_CASE("[SceneTree][VirtualGeometry] The import option replaces detailed mesh
 	REQUIRE(twin != nullptr);
 	CHECK(first->get_position() == Vector3(1, 2, 3));
 	CHECK(second->get_position() == Vector3());
+	CHECK_FALSE(first->is_visible());
+	CHECK(second->is_visible()); // Hidden by its parent only.
 	CHECK(second->get_owner() == scene);
 	CHECK(second->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	CHECK(first->get_virtual_mesh()->get_material() == materials[0]);
@@ -551,6 +576,42 @@ TEST_CASE("[SceneTree][VirtualGeometry] The import option replaces detailed mesh
 	CHECK(twin->get_virtual_mesh() == first->get_virtual_mesh()); // Built once.
 	CHECK(scene->has_node(NodePath("Rock/Child")));
 	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Simple"))) != nullptr);
+	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Animated"))) != nullptr);
+	memdelete(scene);
+}
+
+TEST_CASE("[SceneTree][VirtualGeometry] The import option builds from uncompressed positions") {
+	Array halves[2];
+	split_grid(64, halves);
+	Ref<ImporterMesh> importer_mesh;
+	importer_mesh.instantiate();
+	for (int i = 0; i < 2; i++) {
+		importer_mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, halves[i], TypedArray<Array>(), Dictionary(), Ref<Material>(), "", Mesh::ARRAY_FLAG_COMPRESS_ATTRIBUTES);
+	}
+	Node3D *scene = memnew(Node3D);
+	ImporterMeshInstance3D *importer_instance = memnew(ImporterMeshInstance3D);
+	importer_instance->set_mesh(importer_mesh);
+	scene->add_child(importer_instance);
+
+	Ref<VirtualGeometryImportPlugin> plugin;
+	plugin.instantiate();
+	HashMap<StringName, Variant> options;
+	options["meshes/virtual_geometry"] = true;
+	plugin->pre_process(scene, options);
+
+	// What the scene importer does in between.
+	MeshInstance3D *instance = memnew(MeshInstance3D);
+	instance->set_name("Rock");
+	instance->set_mesh(importer_mesh->get_mesh());
+	scene->remove_child(importer_instance);
+	memdelete(importer_instance);
+	scene->add_child(instance);
+	instance->set_owner(scene);
+	plugin->post_process(scene, options);
+
+	const VirtualMultiMeshInstance3D *node = Object::cast_to<VirtualMultiMeshInstance3D>(scene->get_node(NodePath("Rock")));
+	REQUIRE(node != nullptr);
+	CHECK(PackedVector3Array(node->get_virtual_mesh()->get_arrays()[Mesh::ARRAY_VERTEX]) == PackedVector3Array(halves[0][Mesh::ARRAY_VERTEX]));
 	memdelete(scene);
 }
 #endif

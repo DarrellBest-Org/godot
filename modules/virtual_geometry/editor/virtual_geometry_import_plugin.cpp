@@ -37,6 +37,7 @@
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
+#include "scene/animation/animation_player.h"
 #include "scene/resources/3d/importer_mesh.h"
 
 static const char *OPTION_ENABLED = "meshes/virtual_geometry";
@@ -57,6 +58,18 @@ Variant VirtualGeometryImportPlugin::get_option_visibility(const String &p_path,
 	return Variant();
 }
 
+bool VirtualGeometryImportPlugin::_is_enabled(const HashMap<StringName, Variant> &p_options) const {
+	// The other import types look for the meshes. The option can still be on
+	// there, hidden, when the type was changed.
+	return get_scene_import_type() == "PackedScene" && p_options.has(OPTION_ENABLED) && bool(p_options[OPTION_ENABLED]);
+}
+
+void VirtualGeometryImportPlugin::_clear() {
+	source_meshes.clear();
+	built.clear();
+	animated.clear();
+}
+
 void VirtualGeometryImportPlugin::_collect(Node *p_node) {
 	const ImporterMeshInstance3D *instance = Object::cast_to<ImporterMeshInstance3D>(p_node);
 	if (instance != nullptr && instance->get_mesh().is_valid() && !source_meshes.has(instance->get_mesh())) {
@@ -67,20 +80,47 @@ void VirtualGeometryImportPlugin::_collect(Node *p_node) {
 	}
 }
 
+void VirtualGeometryImportPlugin::_collect_animated(Node *p_node) {
+	const AnimationPlayer *player = Object::cast_to<AnimationPlayer>(p_node);
+	const Node *root = player != nullptr ? player->get_node_or_null(player->get_root_node()) : nullptr;
+	if (root != nullptr) {
+		LocalVector<StringName> names;
+		player->get_animation_list(&names);
+		for (const StringName &name : names) {
+			const Ref<Animation> animation = player->get_animation(name);
+			for (int i = 0; i < animation->get_track_count(); i++) {
+				const NodePath path = animation->track_get_path(i);
+				if (path.get_subname_count() == 0) {
+					continue;
+				}
+				const String property = path.get_subname(0);
+				if (property == "mesh" || property.begins_with("surface_material_override")) {
+					const Node *target = root->get_node_or_null(NodePath(path.get_names(), path.is_absolute()));
+					if (target != nullptr) {
+						animated.insert(target->get_instance_id());
+					}
+				}
+			}
+		}
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_collect_animated(p_node->get_child(i));
+	}
+}
+
 void VirtualGeometryImportPlugin::pre_process(Node *p_scene, const HashMap<StringName, Variant> &p_options) {
-	source_meshes.clear();
-	built.clear();
-	if (p_options.has(OPTION_ENABLED) && bool(p_options[OPTION_ENABLED])) {
+	_clear();
+	if (_is_enabled(p_options)) {
 		_collect(p_scene);
 	}
 }
 
 void VirtualGeometryImportPlugin::post_process(Node *p_scene, const HashMap<StringName, Variant> &p_options) {
-	if (p_options.has(OPTION_ENABLED) && bool(p_options[OPTION_ENABLED])) {
+	if (_is_enabled(p_options)) {
+		_collect_animated(p_scene);
 		_convert(p_scene, p_scene, p_options.has(OPTION_MIN_TRIANGLES) ? int(p_options[OPTION_MIN_TRIANGLES]) : 0);
 	}
-	source_meshes.clear();
-	built.clear();
+	_clear();
 }
 
 void VirtualGeometryImportPlugin::_convert(Node *p_scene, Node *p_node, int p_min_triangles) {
@@ -89,7 +129,8 @@ void VirtualGeometryImportPlugin::_convert(Node *p_scene, Node *p_node, int p_mi
 		_convert(p_scene, p_node->get_child(i), p_min_triangles);
 	}
 	MeshInstance3D *instance = Object::cast_to<MeshInstance3D>(p_node);
-	if (instance != nullptr) {
+	// Not in scenes that a post-import script put in this one: those are saved on their own.
+	if (instance != nullptr && (p_node == p_scene || (p_node->get_owner() == p_scene && p_node->get_scene_file_path().is_empty()))) {
 		_convert_mesh(p_scene, instance, p_min_triangles);
 	}
 }
@@ -114,6 +155,7 @@ bool VirtualGeometryImportPlugin::_convert_mesh(Node *p_scene, MeshInstance3D *p
 	}
 	const int surface_count = mesh->get_surface_count();
 	Vector<Array> surfaces;
+	Vector<PackedVector3Array> positions;
 	int triangle_count = 0;
 	for (int i = 0; i < surface_count; i++) {
 		if (mesh->surface_get_primitive_type(i) != Mesh::PRIMITIVE_TRIANGLES) {
@@ -132,8 +174,13 @@ bool VirtualGeometryImportPlugin::_convert_mesh(Node *p_scene, MeshInstance3D *p
 		}
 		triangle_count += count_triangles(arrays);
 		surfaces.push_back(arrays);
+		positions.push_back(arrays[Mesh::ARRAY_VERTEX]);
 	}
 	if (triangle_count < p_min_triangles) {
+		return false;
+	}
+	if (animated.has(p_instance->get_instance_id()) || !p_instance->get_script().is_null()) {
+		print_line(vformat("\"%s\" stays an ordinary mesh: it has a script or an animated mesh or material.", p_instance->get_name()));
 		return false;
 	}
 	if (p_instance == p_scene) {
@@ -141,17 +188,15 @@ bool VirtualGeometryImportPlugin::_convert_mesh(Node *p_scene, MeshInstance3D *p
 		return false;
 	}
 
+	PackedVector3Array seam_positions;
+	if (surface_count > 1) {
+		seam_positions = VirtualMesh::find_seam_positions(positions);
+	}
 	Vector<Ref<VirtualMesh>> virtual_meshes;
 	for (int i = 0; i < surface_count; i++) {
 		const Ref<Material> material = p_instance->get_active_material(i);
 		const Key key = { mesh->get_instance_id(), i, material.is_valid() ? material->get_instance_id() : ObjectID() };
 		if (!built.has(key)) {
-			PackedVector3Array seam_positions;
-			for (int j = 0; j < surface_count; j++) {
-				if (j != i) {
-					seam_positions.append_array(surfaces[j][Mesh::ARRAY_VERTEX]);
-				}
-			}
 			Ref<VirtualMesh> virtual_mesh;
 			virtual_mesh.instantiate();
 			if (virtual_mesh->create_from_arrays(surfaces[i], seam_positions) != OK) {
@@ -194,6 +239,8 @@ bool VirtualGeometryImportPlugin::_convert_mesh(Node *p_scene, MeshInstance3D *p
 	for (int i = 1; i < nodes.size(); i++) {
 		nodes[i]->set_transform(Transform3D());
 		nodes[i]->set_as_top_level(false);
+		nodes[i]->set_visible(true); // Follow the first one.
+		nodes[i]->set_visibility_parent(NodePath());
 		nodes[i]->set_name(vformat("%s_surface_%d", nodes[0]->get_name(), i));
 		nodes[0]->add_child(nodes[i], true);
 		nodes[i]->set_owner(owner);
