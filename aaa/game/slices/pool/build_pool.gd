@@ -21,6 +21,8 @@ const BASIN_Z := 3.0
 const DEPTH := 1.8
 ## Visual layer of the drained basin's floor, which the puddle mirror leaves out.
 const MIRROR_LAYER := 20
+## What the mirrors draw: everything but the debris's crumbs (rubble_field.gd CRUMB_LAYER), too small to miss there.
+const MIRRORED_LAYERS := 0xFFFFF & ~(1 << 17)
 const SKY_HDRI := "res://assets/polyhaven/je_gray_02/je_gray_02_4k.hdr"
 const SKY_ENERGY := 1.0
 ## Where the photo's sun is: u across the panorama (measured on the 4k file) and degrees above the horizon.
@@ -162,6 +164,7 @@ func _build_basin() -> void:
 	mirror.materials = [load("res://materials/tile_pool.tres")]
 	mirror.receiver_layer = MIRROR_LAYER
 	mirror.strength = 1.5
+	mirror.mirror_layers = MIRRORED_LAYERS
 	_add(basin, mirror)
 
 	# The deck's wet tile mirrors the hall too. This mirror's camera sits below the deck, over the basin, so it
@@ -173,6 +176,7 @@ func _build_basin() -> void:
 	deck_mirror.materials = [load("res://materials/tile_floor.tres")]
 	deck_mirror.extent = Vector2(24.0, 12.0)
 	deck_mirror.strength = 1.0
+	deck_mirror.mirror_layers = MIRRORED_LAYERS
 	deck_mirror.needs_oblique = true
 	_add(basin, deck_mirror)
 
@@ -207,13 +211,9 @@ func _build_props() -> void:
 	# Banks of fallen wall at the foot of the walls, between the ladders and columns and clear of the walking route.
 	for bank: Array in [
 		# wall's foot (middle of the bank), length, depth, height, the way the wall faces, planks, slabs
-		[Vector3(2.5, -DEPTH, BASIN_Z), 4.8, 1.3, 0.48, 180.0, 5, 4],
-		[Vector3(-3.3, -DEPTH, BASIN_Z), 5.2, 1.4, 0.5, 180.0, 5, 4],
-		[Vector3(6.2, -DEPTH, BASIN_Z), 2.8, 0.9, 0.26, 180.0, 1, 2],
-		[Vector3(2.5, -DEPTH, -BASIN_Z), 4.6, 1.15, 0.4, 0.0, 4, 3],
-		[Vector3(2.0, 0, HALF_Z - 0.03), 3.3, 0.95, 0.28, 180.0, 2, 1],
-		[Vector3(-2.0, 0, HALF_Z - 0.03), 3.1, 0.8, 0.22, 180.0, 1, 1],
-		[Vector3(-6.0, 0, 0.03 - HALF_Z), 3.2, 0.9, 0.3, 0.0, 2, 2],
+		[Vector3(-1.7, -DEPTH, BASIN_Z), 6.6, 1.9, 0.95, 180.0, 14, 9],
+		[Vector3(3.2, -DEPTH, -BASIN_Z), 5.4, 1.5, 0.65, 0.0, 7, 5],
+		[Vector3(2.0, 0, HALF_Z - 0.03), 3.3, 1.1, 0.45, 180.0, 4, 3],
 	]:
 		_bank(props, bank)
 	# Litter: crumbs, chips and a few bigger pieces, lying mostly in the soil at the walls and in the corners.
@@ -508,10 +508,12 @@ func _bank(parent: Node3D, bank: Array) -> void:
 	var turn := deg_to_rad(bank[4])
 	var at: Vector3 = bank[0] + Basis(Vector3.UP, turn) * Vector3(0, 0, size.y * 0.5)
 	var name := "Bank%d" % index
-	_rubble(parent, name, at, size, bank[3], roundi(size.x * size.y * bank[3] * 12000.0), 40 + index, 0.24)
+	_rubble(parent, name, at, size, bank[3], roundi(size.x * size.y * bank[3] * 5000.0), 40 + index, 0.42)
+	parent.get_node(name).set(&"size_min", 0.03)
+	parent.get_node(name).set(&"large_size", 0.24)  # fewer pieces in the shadow pass: the heap below them casts its own
 	_large_debris(parent, "Wreck%s" % name, NodePath("../" + name), at, size * Vector2(0.8, 0.8),
 			Rect2(-size.x * 0.7, -size.y * 0.5 + 0.02, size.x * 1.4, size.y * 1.6), bank[5], bank[6], 60 + index)
-	parent.get_node("Wreck" + name).set(&"timber_length", Vector2(0.4, 1.5))
+	parent.get_node("Wreck" + name).set(&"timber_length", Vector2(0.6, 2.2))
 	for node: Node3D in [parent.get_node(name), parent.get_node("Wreck" + name)]:
 		node.rotation.y = turn
 	parent.get_node(name).set(&"banked", true)

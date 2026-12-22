@@ -95,6 +95,8 @@ const VARIANTS := 3
 ## Render layer of the debris (19), so the dust bed's Decal can leave it out: printed on the pieces, the bed's grain read
 ## as wrinkled cloth over planks and stones. Cameras and lights see every layer unless told otherwise.
 const DEBRIS_LAYER := 1 << 18
+## Render layer of the small pieces (18), so a floor's mirror can leave them out (`mirror_layers` of planar_reflection.gd).
+const CRUMB_LAYER := 1 << 17
 ## A heap's piece is left out when others cover it everywhere by this much (meters), on a grid of COVER_CELL.
 const COVER_MARGIN := 0.02
 const COVER_CELL := 0.02
@@ -476,9 +478,9 @@ func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
 	var skin := StandardMaterial3D.new()
 	skin.vertex_color_use_as_albedo = true
 	skin.vertex_color_is_srgb = true
-	skin.albedo_color = Color.WHITE.darkened(0.35 * wetness)
+	skin.albedo_color = Color.WHITE.darkened(0.75 * wetness)
 	skin.roughness = 0.95
-	skin.metallic_specular = 0.1  # it lies in the pieces' shade: any sheen shows as flat grey paper between them
+	skin.metallic_specular = 0.05  # it lies in the pieces' shade: any sheen shows as flat grey paper between them
 	if dust_normal != null:  # grit, like the bed the heap lies on
 		skin.uv1_triplanar = true
 		skin.uv1_world_triplanar = true
@@ -592,7 +594,7 @@ func _cell(key: Vector3i, buffer: PackedFloat32Array, mesh: Mesh, fill: Material
 			piece % VARIANTS]
 	node.set_meta(&"aaa_rubble", true)
 	node.multimesh = multimesh
-	node.layers = DEBRIS_LAYER
+	node.layers = DEBRIS_LAYER if kind < 2 else CRUMB_LAYER
 	node.material_override = fill
 	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	node.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if kind == 0
@@ -942,7 +944,7 @@ func _dust_bed() -> Decal:
 	decal.texture_albedo = ImageTexture.create_from_image(image)
 	decal.texture_normal = dust_normal
 	decal.texture_orm = dust_orm
-	decal.cull_mask &= ~DEBRIS_LAYER
+	decal.cull_mask &= ~(DEBRIS_LAYER | CRUMB_LAYER)
 	var reach := footprint * 1.35
 	if banked:  # half of it lies in the wall
 		reach.y *= 2.0

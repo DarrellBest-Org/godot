@@ -108,9 +108,10 @@ void fragment() {
 		height = (fine - 0.5) * 0.0015 - pits * 0.0012 + (broken ? stones * 0.0012 : 0.0);
 	}
 
-	float occlusion = weather(albedo, rough, wn, world_pos, broad, fine, piece_random, depth, above_ground, (k == 2 && !broken) ? 0.45 : 1.0);
+	float water;
+	float occlusion = weather(albedo, rough, wn, world_pos, broad, fine, piece_random, depth, above_ground, (k == 2 && !broken) ? 0.45 : 1.0, water);
 
-	vec3 n = bump(VERTEX, NORMAL, height);
+	vec3 n = bump(VERTEX, NORMAL, height * (1.0 - 0.8 * water));
 	if (use_grain_normal && !(k == 2 && (front || tag > 2.5))) {
 		// World-space box projection (the fragment meshes carry no tangents): the scan's normal tilts the face
 		// along the projected plane's own axes.
@@ -121,12 +122,12 @@ void fragment() {
 		vec3 t = x_facing ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
 		vec3 b = up_facing ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
 		vec3 g = texture(grain_normal, uv + piece_random * 3.7).xyz * 2.0 - 1.0;
-		n = normalize(n + (VIEW_MATRIX * vec4(t * g.x + b * g.y, 0.0)).xyz * 0.6);
+		n = normalize(n + (VIEW_MATRIX * vec4(t * g.x + b * g.y, 0.0)).xyz * 0.6 * (1.0 - 0.8 * water));
 	}
 	NORMAL = n;
 	ALBEDO = albedo;
 	ROUGHNESS = clamp(rough, 0.04, 1.0);
-	SPECULAR = mix(spec, 0.35, wetness);  // water levels rough stone and glaze alike
+	SPECULAR = mix(spec * (1.0 - 0.7 * wetness), 0.5, water);  // the damp rest is dull: its pores are dark
 	METALLIC = 0.0;
 	AO = occlusion;
 	AO_LIGHT_AFFECT = 0.6;
