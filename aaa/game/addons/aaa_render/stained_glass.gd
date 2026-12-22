@@ -72,6 +72,7 @@ var _glass_surfaces := 0
 var _placed := false
 var _generation := 0
 var _light_tint := Color.WHITE
+var _centre := Vector3.ZERO  # the middle of the patch's reach, as the single decal used to be centred
 var _landing := Vector3.ZERO  # where the ray through the window's middle lands
 var _sigmas: PackedFloat32Array = PackedFloat32Array()  # meters, per layer, for the state report
 
@@ -233,6 +234,7 @@ func _place_patch() -> void:
 		scattered.size = Vector3(width, far - near + 2.0, depth_size)
 		scattered.global_transform = Transform3D(frame, middle + along * (near + far) * 0.5)
 	_sigmas = sigmas
+	_centre = middle + along * (near + far) * 0.5
 	_landing = middle_hit.get("position", Vector3.ZERO)
 	if bounce > 0.0 and not middle_hit.is_empty():
 		_bounce_light = OmniLight3D.new()
@@ -420,7 +422,7 @@ func aaa_get_state() -> Dictionary:
 	var first := _decals[0]
 	return {"stained_glass": {String(name): {
 		"glass_surfaces": _glass_surfaces,
-		"patch_position": [first.global_position.x, first.global_position.y, first.global_position.z],
+		"patch_position": [_centre.x, _centre.y, _centre.z],
 		"patch_visible": first.visible,
 		"patch_size": [first.size.x, first.size.y, first.size.z],
 		"landing": [_landing.x, _landing.y, _landing.z],
