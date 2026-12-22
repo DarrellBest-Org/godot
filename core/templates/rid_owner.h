@@ -200,6 +200,15 @@ class RID_Alloc : public RID_AllocBase {
 		}
 
 		Chunk &c = chunks[idx / elements_in_chunk][idx % elements_in_chunk];
+
+		if constexpr (THREAD_SAFE) {
+#ifdef TSAN_ENABLED
+			__tsan_release(&chunks[idx / elements_in_chunk]);
+			__tsan_release(&c);
+			__tsan_acquire(&c.validator); // We know not a race in practice.
+#endif
+		}
+
 		ERR_FAIL_COND_V_MSG(!(c.validator & 0x80000000), nullptr, "Initializing already initialized RID");
 		ERR_FAIL_COND_V_MSG((c.validator & 0x7FFFFFFF) != uint32_t(id >> 32), nullptr, "Attempting to initialize the wrong RID");
 
