@@ -248,14 +248,14 @@ def sky_exposure(blocked: np.ndarray) -> np.ndarray:
             oz, ox = round(k * dz), round(k * dx)
             if abs(oz) >= nz or abs(ox) >= nx:
                 break
-            clear[: ny - k] &= ~_shifted(blocked[k:], oz, ox)
+            clear[: ny - k] &= ~shifted(blocked[k:], oz, ox)
             if not clear.any():
                 break
         total += clear
     return total / len(directions)
 
 
-def _shifted(layers: np.ndarray, oz: int, ox: int) -> np.ndarray:
+def shifted(layers: np.ndarray, oz: int, ox: int) -> np.ndarray:
     """``out[y, z, x] = layers[y, z + oz, x + ox]``, False where that falls outside (open sky past the box)."""
     out = np.zeros_like(layers)
     nz, nx = layers.shape[1], layers.shape[2]

@@ -1,7 +1,7 @@
 extends Node3D
 ## Footsteps from how the body really moved. Put it under a CharacterBody3D: each physics frame, after the
 ## body's move_and_slide, it adds the distance actually covered on the floor and plays a step every stride, so
-## steps stop when a wall stops the body and quicken when it runs. A fall ends in a landing sound.
+## steps stop when a wall stops the body and quicken when it runs. They go on over a step down; a longer fall ends in a landing sound.
 ##
 ## Sounds are AaaSoundSet resources keyed by surface: "tile" (walk), "tile/run", "tile/land". The surface
 ## under the feet comes from the floor collider's `aaa_surface` metadata (on it or a parent), else from the
@@ -9,6 +9,7 @@ extends Node3D
 
 const AudioZone := preload("res://addons/aaa_audio/audio_zone.gd")
 const TELEPORT_METRES := 1.0  # more than this in one physics frame is a placement, not a step
+const DROP_SECONDS := 0.25  # falling for less (30 cm) is a stride down a step or off a heap: still walking
 
 @export var sets: Dictionary[String, Resource] = {}
 @export var default_surface := "default"
@@ -23,6 +24,7 @@ var _body: CharacterBody3D
 var _last_position := Vector3.ZERO
 var _travelled := 0.0
 var _was_on_floor := true
+var _air_seconds := 0.0
 var _fall_speed := 0.0
 var _rng := RandomNumberGenerator.new()
 var _voices: Array[AudioStreamPlayer3D] = []
@@ -51,26 +53,31 @@ func _physics_process(delta: float) -> void:
 	var now := _body.global_position
 	var moved := now - _last_position
 	_last_position = now
-	var on_floor := _body.is_on_floor()
-	if not on_floor:
-		_fall_speed = maxf(_fall_speed, -_body.velocity.y)
-		_was_on_floor = false
-		return
-	if not _was_on_floor:
-		if _fall_speed >= min_landing_speed:
-			_step("land", _fall_speed)
-		_fall_speed = 0.0
-		_was_on_floor = true
-		_travelled = 0.0
-		return
 	var distance := Vector2(moved.x, moved.z).length()
 	if distance > TELEPORT_METRES:
 		_travelled = 0.0
 		return
+	_travelled += distance
+	if _body.is_on_floor():
+		_air_seconds = 0.0
+		var landed := not _was_on_floor and _fall_speed >= min_landing_speed
+		var landing_speed := _fall_speed
+		_was_on_floor = true
+		_fall_speed = 0.0
+		if landed:
+			_travelled = 0.0
+			_step("land", landing_speed)
+			return
+	else:
+		_air_seconds += delta
+		_fall_speed = maxf(_fall_speed, -_body.velocity.y)
+		if _body.velocity.y > 0.0 or _air_seconds > DROP_SECONDS:
+			_was_on_floor = false
+		if not _was_on_floor:
+			return
 	var speed := distance / delta
 	var running := speed >= run_speed
 	var stride := run_stride if running else walk_stride
-	_travelled += distance
 	if _travelled >= stride:
 		_travelled = fmod(_travelled, stride)
 		_step("run" if running else "walk", speed)

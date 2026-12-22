@@ -11,19 +11,18 @@
 [resource]
 resource_name = "tile_floor"
 shader = ExtResource("1")
-shader_parameter/tile_size = 0.2
-shader_parameter/tile_color_a = Color(0.66, 0.67, 0.6, 1)
-shader_parameter/tile_color_b = Color(0.56, 0.6, 0.55, 1)
+shader_parameter/tile_size = 0.1
+shader_parameter/tile_color_a = Color(0.82, 0.86, 0.85, 1)
+shader_parameter/tile_color_b = Color(0.71, 0.77, 0.76, 1)
 shader_parameter/glaze_roughness = 0.14
 shader_parameter/tile_damage = 0.19
 shader_parameter/tile_shape_layers = ExtResource("3")
 shader_parameter/tile_look_layers = ExtResource("4")
 shader_parameter/tile_grime_map = ExtResource("5")
-shader_parameter/grime = 0.75
-shader_parameter/wetness = 0.8
+shader_parameter/grime = 0.5
 shader_parameter/stain_map = ExtResource("2")
 shader_parameter/use_stain_map = true
-shader_parameter/stain_strength = 0.35
+shader_parameter/stain_strength = 0.22
 shader_parameter/tile_soil_map = ExtResource("6")
 shader_parameter/tile_soil_normal = ExtResource("7")
-shader_parameter/tile_soil = 0.8
+shader_parameter/tile_soil = 0.5

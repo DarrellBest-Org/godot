@@ -46,3 +46,19 @@ aaa/engine/install.sh ~/engine-out/godot-4.7.2-stable-linuxbsd-dotnet   # or the
 tools and as `GODOT` for CONA's scripts. A stock Godot stays untouched.
 
 On the cloud container (4 cores, no LTO) the Linux editor takes about 35 minutes; templates add two more builds.
+
+## Where our engine differs from stock on purpose
+
+Fixes on `aaa/4.7` that change a picture stock Godot draws. Check each one when the engine moves to a newer Godot: an
+upstream merge must not undo it.
+
+- **A sky's light follows the background energy and the camera exposure once.** Stock 4.7.2 applies both twice to sky
+  ambient light, sky reflections and the light of a half-resolution sky pass, and the energy twice to the lightmapper's
+  sky and SDFGI too: `background_energy_multiplier` 2 gives 4 times the light. Upstream has the camera
+  exposure half as [issue 125139](https://github.com/godotengine/godot/issues/125139), closed as not planned, and its fix
+  [125140](https://github.com/godotengine/godot/pull/125140) was not merged. In our engine the sky's radiance map leaves
+  the energy out, and everything that reads the map multiplies by the current energy, so light also follows an energy
+  raised from 0 ([issue 111214](https://github.com/godotengine/godot/issues/111214)). In the Compatibility renderer the
+  energy now scales the sky in linear light, as [110911](https://github.com/godotengine/godot/pull/110911) does upstream.
+  Guard: `tests/test_sky_energy.py`. A game that must look the same on both engines keeps the multiplier at 1 and dims
+  or brightens the sky in its material.

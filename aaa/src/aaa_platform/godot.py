@@ -52,8 +52,11 @@ SOURCE_ASSETS = frozenset(
 )
 BAKE_QUALITIES = ("low", "medium", "high", "ultra")
 TOOL_SCRIPTS = Path(__file__).resolve().parent / "gdscripts"
-# How long a scripted run's steps may take, and how long any game may take to start while it shows progress.
-RUN_SECONDS = 900.0
+# How long a scripted run's steps may take: one picture of the pool took 3 minutes on a software renderer (2026-12-22).
+RUN_SECONDS = 1800.0
+# How long any game may take to start while it shows progress: the pool's 30 warm-up frames took over 7 minutes at 720p
+# on a software renderer, after minutes of compiling shaders.
+START_SECONDS = 1800.0
 # The same for the steps of a recorded run, which draws every frame of the route however long each one takes: the
 # pool's walkthrough at 30 fps was 679 frames in when 900 s ended it (llvmpipe, 2026-12-22).
 RECORD_SECONDS = 3600.0
@@ -124,13 +127,17 @@ class ReadyClock:
     longest silence it accepts while a game starts) can be short once that is known: 5x the slowest of the last runs
     plus 30 s, 60 to 240 s. Timed apart per project, scene, quality and headless or rendered (a quick slice must not
     shorten the window for a heavy city). The first run of each, and any run right after an import (shaders and
-    caches rebuild), gets the full 240 s. Kept in the artifacts directory."""
+    caches rebuild), gets the full 240 s. Kept in the artifacts directory.
+
+    ``frame_timeout`` is the silence accepted once the harness is up. Where the full 240 s apply it is FRAME: with a
+    cold shader cache the pool's first frame alone took longer than that on a software renderer (2026-12-22)."""
 
     @staticmethod
     def key(project: Path, scene: str | None, quality: str, headless: bool) -> str:
         return "|".join((str(project), scene or "main", quality, "headless" if headless else "rendered"))
 
     FIRST = 240.0
+    FRAME = 600.0
     FLOOR = 60.0
     KEEP = 5
 
@@ -150,6 +157,10 @@ class ReadyClock:
         if not history:
             return self.FIRST
         return min(self.FIRST, max(self.FLOOR, 5 * max(history) + 30))
+
+    @classmethod
+    def frame_timeout(cls, ready_timeout: float) -> float:
+        return cls.FRAME if ready_timeout == cls.FIRST else ready_timeout
 
     def record(self, kind: str, seconds: float) -> None:
         with self._lock:
@@ -445,7 +456,7 @@ class Godot:
     def bake(
         self, scene: str, *, quality: str | None = None, texel_scale: float | None = None, timeout: float = 3600
     ) -> dict[str, Any]:
-        """Bakes the scene's LightmapGI through the editor (addons/aaa_bake). Needs a RenderingDevice.
+        """Bakes every LightmapGI of the scene through the editor (addons/aaa_bake). Needs a RenderingDevice.
 
         ``quality`` (low, medium, high, ultra) and ``texel_scale`` override the node's own settings for this
         bake only: a quick preview on a slow machine, the real bake on the target hardware.
@@ -529,6 +540,10 @@ class Godot:
         ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
         (RECORD_SECONDS for the steps of a recording).
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
+        ``timeout`` caps the whole run. Left out, the start gets START_SECONDS and the steps after it
+        RUN_SECONDS (RECORD_SECONDS in a recording).
+        ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``, which also
+        allows more for the first frames).
         """
         if record_fps is not None:
             recording.check_fps(record_fps)
@@ -576,7 +591,8 @@ class Godot:
                 log=artifacts / "godot.log",
                 ready_marker="HARNESS READY",
                 ready_timeout=ready_timeout,
-                start_limit=RUN_SECONDS if timeout is None else None,
+                frame_timeout=ReadyClock.frame_timeout(ready_timeout),
+                start_limit=START_SECONDS if timeout is None else None,
                 offscreen=self.settings.offscreen and not headless,
             )
             if result.ready_seconds is not None:
@@ -757,7 +773,8 @@ class RunManager:
         run = LiveRun(run_id, port, artifacts, popen, token)
         with self._guard:
             self.runs[run_id] = run
-        watch = process.ReadyWatch(f"HARNESS CONTROL port={port}", ready_timeout, RUN_SECONDS)
+        frames = ReadyClock.frame_timeout(ready_timeout)
+        watch = process.ReadyWatch(f"HARNESS CONTROL port={port}", ready_timeout, START_SECONDS, frame_window=frames)
         seen = 0
         while (problem := watch.problem()) is None:
             lines = self._log_text(run).splitlines(keepends=True)

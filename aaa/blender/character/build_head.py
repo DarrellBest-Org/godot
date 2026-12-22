@@ -28,6 +28,7 @@ import bmesh  # isort: skip  (part of bpy: it only exists once bpy is loaded)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import expressions
 import fit_scan
+import folds
 import groom
 import ict_face
 import scan_maps
@@ -336,7 +337,17 @@ def scan_photo(
     colour = np.clip(scan_maps.delight(raw, atlas.normal, light), 0.004, 0.85)
     grows = np.maximum(regions.beard(p), skin_maps.smooth(regions.marks[27, 1], regions.marks[27, 1] + 1.0, p[..., 1]))
     hair = scan_maps.looks_like_hair(colour, texel, scan_maps.SKIN_ALBEDO) * grows
-    return skin_maps.Photo(colour, trust, scan_maps.photo_relief(raw, texel), hair), light
+    return skin_maps.Photo(colour, trust, scan_maps.photo_relief(raw, texel), hair, scan_maps.SKIN_ALBEDO), light
+
+
+def tucked_away(atlas: skin_maps.Atlas, head: ict_face.Head, shapes: dict[str, np.ndarray]) -> np.ndarray:
+    """1 on the skin a blink pulls out of the crease over the eye: the photo has a dark, squeezed sliver there."""
+    skin = slice(0, fit_scan.SKIN_VERTICES)
+    travel = np.linalg.norm(shapes["eyeBlink_L"][skin] + shapes["eyeBlink_R"][skin], axis=1)
+    away, near = cKDTree(head.vertices[skin]).query(atlas.position, k=3, workers=-1)
+    share = 1.0 / (away + 1e-3)
+    hidden = skin_maps.smooth(0.05, 0.20, (travel[near] * share).sum(-1) / share.sum(-1))
+    return ndimage.gaussian_filter(hidden, 0.06 / np.median(skin_maps._texel_size(atlas.position)[0]))
 
 
 def main(argv: list[str]) -> None:
@@ -368,7 +379,8 @@ def main(argv: list[str]) -> None:
         head = ict_face.load(options.kit, options.seed)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    rig = expressions.Rig(head, expressions.load(options.kit, head))
+    shapes = expressions.load(options.kit, head)
+    rig = expressions.Rig(head, shapes, options.seed)
     parts: list[tuple[str, list[tuple[int, int]], list[str], int]] = [
         ("Skin", [ict_face.FACE, ict_face.HEAD_AND_NECK], ["skin_face", "skin_body"], 1),
         ("Mouth", [ict_face.MOUTH, ict_face.SOCKETS], ["gums", "gums"], 1),
@@ -396,12 +408,15 @@ def main(argv: list[str]) -> None:
         photo = None
         if source is not None:
             photo, light = scan_photo(atlas, source, regions, light)
+            photo.trust *= 1.0 - tucked_away(atlas, head, shapes)
         maps = skin_maps.paint(atlas, regions, options.seed, photo=photo)
+        if name == "face":
+            maps["folds"] = folds.paint(atlas, regions, options.seed)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo.hair if photo else None))
         if source is not None and name == "body":
             maps["albedo"] = dim_under(maps["albedo"], atlas, garment[0])
         for kind, image in maps.items():
-            if kind != "normal":
+            if kind in ("albedo", "surface"):
                 Image.fromarray(image).save(
                     out / f"{name}_{kind}.jpg", quality=95 if kind == "albedo" else 90, subsampling=0
                 )
