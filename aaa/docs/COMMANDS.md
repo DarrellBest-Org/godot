@@ -503,3 +503,12 @@ CPU cores; the game run takes about 2.5 minutes on software Vulkan. On an RTX 30
 
 To find which light is off, zero the others on both sides: the sun's `light_energy` or the sky's
 `energy_multiplier` set to 0 in the scene reach Cycles too (the export reads them).
+
+### Pool contrast pass
+
+The pool's grade was washed out against the Afterlight article (mean luma 0.36 to 0.39 against 0.30 to 0.31). Haze density
+0.004 to 0.0025, fog ambient inject 0.15 to 0.08, sky ambient 1.0 to 0.8, SSAO intensity 1.6 to 2.0, contrast 1.22 to
+1.26, saturation 1.12 to 1.0. llvmpipe LOW, 1280x720, mean luma (0 to 1) 0.373 to 0.358 (view_2), 0.367 to 0.347
+(view_3), 0.364 to 0.347 (view_4), 0.388 to 0.365 (view_5); near-black share (below 0.05) 0.05 to 0.09 on view_3. The
+entrance stays 90% near-black on this software renderer (auto exposure is tuned on the RTX 3080). Known artefact: the
+sunlit basin edge shows a yellow patch with the thinner haze; unexplained. Evidence `docs/images/contrast-before-after.jpg`.
