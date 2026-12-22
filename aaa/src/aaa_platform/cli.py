@@ -143,6 +143,15 @@ def build_parser() -> argparse.ArgumentParser:
     impostor.add_argument("--frames", type=int, default=12, help="views per side of the hemisphere grid")
     impostor.add_argument("--frame-size", type=int, default=256, help="pixels per view")
 
+    reduce = commands.add_parser("foliage-reduce", help="light .glb from a heavy scanned plant (leaf cards, less wood)")
+    reduce.add_argument("source", help=".gltf or .glb of the scanned plant")
+    reduce.add_argument("out", help="the .glb to write")
+    reduce.add_argument("--alpha", help="the leaves' alpha map, when the source's colour has none")
+    reduce.add_argument("--only", default="", help="only the objects whose name contains this")
+    reduce.add_argument("--leaf-triangles", type=int, default=80_000)
+    reduce.add_argument("--wood-triangles", type=int, default=30_000)
+    reduce.add_argument("--seed", type=int, default=0)
+
     glass = commands.add_parser("glass", help="procedural stained-glass window texture (RGBA, alpha = opacity)")
     glass.add_argument("--seed", type=int, default=0)
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
@@ -151,6 +160,10 @@ def build_parser() -> argparse.ArgumentParser:
     leaf.add_argument("--seed", type=int, default=0)
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
     leaf.add_argument("--size", type=int, default=256)
+
+    atlas = commands.add_parser("leaf-atlas", help="cut an atlas of leaves out of scanned plant textures by a recipe")
+    atlas.add_argument("recipe", help="JSON recipe (see foliage.py), e.g. sources/foliage/vine_leaves.json")
+    atlas.add_argument("--out", required=True, help="path prefix; writes <out>_albedo.png and <out>_normal.png")
 
     ghost = commands.add_parser("ghost-trail", help="GHOST in pixels: a moving bar's trail per AA mode (P1)")
     ghost.add_argument("--speed", type=float, default=8.0, help="pixels a frame (0-16, default 8)")
@@ -338,7 +351,11 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "templates": platform.export_templates,
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
+        "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
+        "foliage-reduce": lambda: platform.foliage_reduce(
+            args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
+        ),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "motion-blur": lambda: platform.motion_blur(

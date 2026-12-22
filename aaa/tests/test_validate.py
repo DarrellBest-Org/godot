@@ -120,7 +120,11 @@ def test_the_reference_project_validates_clean(settings: Settings) -> None:
         f"{tree}textures/jacaranda_tree_{part}_{kind}_1k.jpg"
         for part in ("branches", "leaves", "trunk")
         for kind in ("arm", "diff", "nor_gl")
+        if (part, kind) != ("branches", "diff")  # the vines' bark
     ]
+    # The ground cover draws these plants' meshes with its own shader, which has no arm map.
+    plants = ("dandelion_01", "grass_bermuda_01", "moss_01", "nettle_plant", "weed_plant_02")
+    maps += [f"res://assets/polyhaven/{plant}/textures/{plant}_arm_1k.jpg" for plant in plants]
     assert unused == {
         *(
             f"{kit}{piece}.glb"

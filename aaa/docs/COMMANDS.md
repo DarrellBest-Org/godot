@@ -30,6 +30,8 @@ review), 2 usage error or missing tool.
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
+| `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot. Place it with `AaaTreeStand` |
+| `aaa leaf-atlas RECIPE.json --out PREFIX` | Leaf atlas (albedo with alpha, normal) cut from scanned plant sheets by a recipe: `sources/foliage/*.json` |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
@@ -77,12 +79,12 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
-| `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
-| `make_leaf_texture`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
+| `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -283,6 +285,31 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 
 Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
 which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
+
+## Climbers (`addons/aaa_foliage/vine.gd`)
+
+`AaaVine` grows a climber over the scene's own faces. Give it `sources` (`AaaVine.source(at, heading, shoots, reach,
+spread, loose)`: a crack, a broken pane, a wall's foot), a leaf atlas (`aaa leaf-atlas`) and a light direction, then call
+`grow(root)` in the build step and save `growth` as a `.res`. Shoots hug the surface, turn inner corners, wrap round
+edges and, with nothing to hold, hang under their own weight. Leaves keep off the wall, point down, turn to the light, and
+yellow and brown by strand (`dying`). `leaf.gdshader` lets light through the blade; `contact.gdshader` darkens the wall
+behind. Same seed over the same scene, same plant. `slices/pool/pool_vines.gd` is the worked example. Check:
+`godot --headless --path game --script res://addons/aaa_foliage/vine_check.gd`.
+
+## Ground cover (`addons/aaa_foliage`)
+
+`ground_cover.gd` (`AaaGroundCover`, a Node3D with a `region` box) strews dead leaves and grows weeds and moss on the
+real surfaces of a scene. A builder adds it last, sets its layers and calls `bake(root)`, which casts rays at the
+scene's triangles (`AaaSurfaceProbe`): leaves drift against walls and under `leaf_sources`; weeds root in tile joints
+and wall feet that get both light (`to_sun`, open sky) and water (crevices, rain through open roofs, `wet_points`);
+moss spreads from damp shaded joints and up a wall's foot. `exclude` boxes stay bare and `weed_exclude` boxes keep
+walk routes clear of plants. The result, an `AaaCoverData`, is saved by the builder and drawn as MultiMeshes in 3 m
+chunks, so each chunk takes its own light from the bake's probes. Same `cover_seed`, same cover. Alpha-blended
+surfaces count as glass (light passes, rain does not); nodes in the group `aaa_no_cover` are ignored.
+`slices/pool/pool_ground_cover.gd` is the example. Check it headless:
+`godot --headless --path game --script res://addons/aaa_foliage/ground_cover_check.gd`.
+On few cores a render of a scene with many new shaders can hang after its first frame (seen on 4 cores with
+llvmpipe); `threading/worker_pool/max_threads=16` in an untracked `game/override.cfg` got past it.
 
 ## Rubble (`addons/aaa_rubble`)
 

@@ -80,7 +80,9 @@ def missing(project: Path) -> list[str]:
             out.append(entry.id)
             continue
         info = json.loads((folder / "info.json").read_text(encoding="utf-8"))
-        if any(not (folder / name).is_file() for name in info.get("files", {})):
+        files = info.get("files", {})
+        # A map added to an entry later is missing too, though the asset's other files are there.
+        if set(entry.maps) - set(files.values()) or any(not (folder / name).is_file() for name in files):
             out.append(entry.id)
     return out
 

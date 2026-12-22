@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, glass, impostors, motion_blur, posefit, wear
+from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -231,6 +231,11 @@ class Platform:
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"leaf_{seed}.png"
         return decals.leaf(seed, destination, size)
 
+    def leaf_atlas(self, recipe: str, out: str) -> dict[str, Any]:
+        """An albedo and a normal leaf atlas cut from scanned plant sheets by a JSON recipe (see foliage.build);
+        ``out`` is a path prefix."""
+        return foliage.build(self._path(recipe), self._path(out, write=True))
+
     def impostor(
         self,
         model: str,
@@ -242,6 +247,36 @@ class Platform:
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
+
+    def foliage_reduce(
+        self,
+        source: str,
+        out: str,
+        alpha: str | None = None,
+        only: str = "",
+        leaf_triangles: int = 80_000,
+        wood_triangles: int = 30_000,
+        seed: int = 0,
+    ) -> dict[str, Any]:
+        """A light game model (.glb) from a heavy scanned plant (.gltf or .glb): a seeded share of its leaves as small
+        curved cards scaled up to hold the crown's cover, decimated wood, the origin at the foot of the trunk.
+        ``alpha`` is the leaves' alpha map when the source leaves it out (Poly Haven's glTF does), ``only`` picks one
+        plant of a set by part of its name."""
+        if leaf_triangles < 4 or wood_triangles < 1:
+            raise AaaError("bad_request", "leaf_triangles must be 4 or more and wood_triangles 1 or more.")
+        target = self._path(out, write=True)
+        if target.suffix != ".glb":
+            raise AaaError("bad_request", "out must be a .glb path.")
+        args = ["--source", str(self._path(source)), "--out", str(target), "--object", only, "--seed", str(seed)]
+        args += ["--leaf-triangles", str(leaf_triangles), "--wood-triangles", str(wood_triangles)]
+        if alpha:
+            args += ["--alpha", str(self._path(alpha))]
+        report = self.blender.run_script(self.settings.root / "blender" / "foliage_reduce.py", args)
+        line = next((text for text in report["lines"] if text.startswith("ASSET ")), None)
+        if line is None:
+            raise AaaError("foliage_empty", "foliage_reduce.py wrote no model.", log=report["log"])
+        stats = {key: float(value) for key, value in (part.split("=") for part in line.split() if "=" in part)}
+        return {"ok": True, "model": str(target), "seconds": report["seconds"], "log": report["log"], **stats}
 
     def wear(self, scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
         """Bakes a scene's geometry-driven wear volume (wear.py) to ``out`` (res:// prefix, default the scene's
