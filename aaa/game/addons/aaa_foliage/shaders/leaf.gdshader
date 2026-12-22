@@ -18,7 +18,7 @@ uniform float normal_strength : hint_range(0.0, 2.0) = 1.0;
 /// Light through the blade: colour of what a thin green leaf lets through, times its own albedo.
 uniform vec3 transmission_tint : source_color = vec3(0.86, 0.95, 0.30);
 uniform float transmission : hint_range(0.0, 4.0) = 1.4;
-uniform float roughness : hint_range(0.0, 1.0) = 0.5;
+uniform float roughness : hint_range(0.0, 1.0) = 0.62;
 uniform vec3 dry_colour : source_color = vec3(0.36, 0.22, 0.10);
 uniform float alpha_cut : hint_range(0.05, 0.95) = 0.45;
 uniform float wind_amplitude = 0.012;
@@ -78,9 +78,9 @@ void fragment() {
 	NORMAL_MAP = texture(normal_texture, UV).xyz;
 	NORMAL_MAP_DEPTH = FRONT_FACING ? normal_strength : -normal_strength;
 	ROUGHNESS = mix(roughness, 0.9, max(dry, FRONT_FACING ? 0.0 : 0.6));
-	SPECULAR = mix(0.4, 0.15, dry);
-	AO = mix(0.25, 1.0, v_open);
-	AO_LIGHT_AFFECT = 0.35;
+	SPECULAR = mix(0.25, 0.12, dry);
+	AO = mix(0.12, 1.0, v_open);
+	AO_LIGHT_AFFECT = 0.6;
 	vec3 through = colour / max(max(colour.r, colour.g), 0.02);
 	BACKLIGHT = through * transmission_tint * transmission * sqrt(max(luma, 0.0)) * mix(1.0, 0.2, dry);
 }

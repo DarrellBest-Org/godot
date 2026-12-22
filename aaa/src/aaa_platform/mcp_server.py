@@ -171,8 +171,8 @@ async def make_graffiti_decal(
 
 @server.tool()
 async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 256) -> dict[str, Any]:
-    """Draws an ivy leaf (five lobes, veins, mottling, a few bites) as an RGBA PNG for alpha-cut foliage cards
-    such as AaaIvy's leaves; the stalk is at the bottom centre. Default path: artifacts/decals/leaf_<seed>.png."""
+    """Draws an ivy leaf (five lobes, veins, mottling, a few bites) as an RGBA PNG. For AaaVine or your
+    own plants; the stalk is at the bottom centre. Default path: artifacts/decals/leaf_<seed>.png."""
     return await _call(lambda: platform().leaf(seed, out, size))
 
 

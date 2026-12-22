@@ -65,38 +65,6 @@ def test_an_impostor_looks_like_its_model_between_frames(settings: Settings, tmp
         assert view["colour_difference"] <= 0.06, view
 
 
-def test_the_pool_trees_are_impostors_outside_the_hall_and_the_lightmap() -> None:
-    """pool.tscn is edited by hand (a rebuild churns hundreds of lines), so check it against build_pool.gd: every
-    tree is an instance of the baked impostor, kept out of the lightmap bake (gi_mode 0), and stands north of the
-    hall (the sun is south, so no tree shadow falls inside), 25 m or more from its north wall."""
-    import math
-    import re
-
-    game = Path(__file__).resolve().parents[1] / "game"
-    builder = (game / "slices/pool/build_pool.gd").read_text(encoding="utf-8")
-    listed = re.search(r"const TREES := \[(.*?)\n\]", builder, re.S)
-    assert listed, "build_pool.gd has no TREES list"
-    wanted = [tuple(float(v) for v in row.split(",")) for row in re.findall(r"\[([-\d., ]+)\]", listed.group(1))]
-    scene = (game / "slices/pool/pool.tscn").read_text(encoding="utf-8")
-    resource = re.search(r'path="res://impostors/jacaranda_tree.tscn" id="([^"]+)"', scene)
-    assert resource, "pool.tscn does not use the jacaranda impostor"
-    nodes = re.findall(
-        r'\[node name="jacaranda_\d+" parent="Trees"[^\n]*instance=ExtResource\("([^"]+)"\)\]\n'
-        r"transform = Transform3D\(([^)]*)\)\ngi_mode = 0\n",
-        scene,
-    )
-    assert len(nodes) == len(wanted) == 7
-    for (resource_id, numbers), (x, z, yaw, scale) in zip(nodes, wanted, strict=True):
-        assert resource_id == resource.group(1)
-        m = [float(v) for v in numbers.split(",")]
-        assert math.isclose(m[4], scale, abs_tol=1e-4) and math.isclose(m[9], x) and math.isclose(m[11], z)
-        assert math.isclose(math.degrees(math.atan2(m[2], m[0])) % 360.0, yaw, abs_tol=1e-3)
-        assert z <= -6.0 - 25.0, "north of the hall and 25 m or more from its north wall (z = -6)"
-        assert math.isclose(m[0] ** 2 + m[2] ** 2, scale**2, rel_tol=1e-4), "uniform scale"
-    assert (game / "impostors/jacaranda_tree_albedo.png").is_file()
-    assert (game / "impostors/jacaranda_tree_normal.png").is_file()
-
-
 @pytest.mark.godot
 @pytest.mark.render
 def test_a_shadermaterial_card_bakes_its_colour_and_cut_out(settings: Settings) -> None:

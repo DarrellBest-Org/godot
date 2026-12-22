@@ -286,6 +286,16 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
 which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
 
+## Climbers (`addons/aaa_foliage/vine.gd`)
+
+`AaaVine` grows a climber over the scene's own faces. Give it `sources` (`AaaVine.source(at, heading, shoots, reach,
+spread, loose)`: a crack, a broken pane, a wall's foot), a leaf atlas (`aaa leaf-atlas`) and a light direction, then call
+`grow(root)` in the build step and save `growth` as a `.res`. Shoots hug the surface, turn inner corners, wrap round
+edges and, with nothing to hold, hang under their own weight. Leaves keep off the wall, point down, turn to the light, and
+yellow and brown by strand (`dying`). `leaf.gdshader` lets light through the blade; `contact.gdshader` darkens the wall
+behind. Same seed over the same scene, same plant. `slices/pool/pool_vines.gd` is the worked example. Check:
+`godot --headless --path game --script res://addons/aaa_foliage/vine_check.gd`.
+
 ## Ground cover (`addons/aaa_foliage`)
 
 `ground_cover.gd` (`AaaGroundCover`, a Node3D with a `region` box) strews dead leaves and grows weeds and moss on the

@@ -136,3 +136,18 @@ def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Sett
     leafy = sum(1 for *_at, model in stats["a"]["trees"] if model == 0)
     assert stats["a"]["leafy"] == leafy > 0, "only the leaf material gets the leaf shader"
     assert stats["a"]["shadows"] == 0
+
+
+def test_the_pool_trees_stand_outside_the_hall_and_cast_no_shadow() -> None:
+    """The hall's sun patches and lightmap were made without trees: every stand keeps clear of the walls (z = -6 and 6)
+    and casts nothing."""
+    import re
+
+    scene = (Path(__file__).resolve().parents[1] / "game/slices/pool/pool.tscn").read_text(encoding="utf-8")
+    stands = re.findall(r'\[node name="\w+" type="Node3D" parent="Trees"[^\n]*\]\n(.*?)(?=\n\[)', scene, re.S)
+    assert len(stands) == 6
+    for stand in stands:
+        z = float(re.search(r"transform = Transform3D\(([^)]*)\)", stand)[1].split(",")[11])  # type: ignore[index]
+        depth = float(re.search(r"region = Vector2\(([^)]*)\)", stand)[1].split(",")[1])  # type: ignore[index]
+        assert abs(z) - depth / 2 >= 6.0 + 1.5, "outside the walls"
+        assert "cast_shadows = false" in stand

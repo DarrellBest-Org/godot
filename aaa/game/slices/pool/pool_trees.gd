@@ -11,11 +11,11 @@ const WALL_Z := 6.4
 ## [name, models, centre (x, z), region, count, spacing, scale range, seed]
 const STANDS := [
 	["SouthNear", ["tree_small_02", "island_tree_01"], Vector2(0.0, 14.0), Vector2(34.0, 9.0), 6, 4.5, Vector2(1.5, 2.1), 4],
-	["SouthFar", ["tree_small_02", "island_tree_01"], Vector2(2.0, 29.0), Vector2(60.0, 16.0), 9, 5.0, Vector2(2.0, 2.9), 9],
-	["SouthBrush", ["searsia_lucida_a"], Vector2(0.0, 16.0), Vector2(44.0, 16.0), 34, 1.7, Vector2(0.7, 1.5), 13],
-	["NorthNear", ["tree_small_02", "island_tree_01"], Vector2(0.0, -14.0), Vector2(30.0, 9.0), 6, 4.2, Vector2(1.5, 2.1), 21],
-	["NorthFar", ["tree_small_02", "island_tree_01"], Vector2(0.0, -28.0), Vector2(56.0, 14.0), 10, 5.0, Vector2(2.0, 2.8), 22],
-	["NorthBrush", ["searsia_lucida_a"], Vector2(0.0, -15.0), Vector2(36.0, 14.0), 20, 1.8, Vector2(0.7, 1.5), 23],
+	["SouthFar", ["tree_small_02", "island_tree_01"], Vector2(2.0, 29.0), Vector2(60.0, 16.0), 7, 5.0, Vector2(2.0, 2.9), 9],
+	["SouthBrush", ["searsia_lucida_a"], Vector2(0.0, 16.0), Vector2(44.0, 16.0), 26, 1.7, Vector2(0.7, 1.5), 13],
+	["NorthNear", ["tree_small_02", "island_tree_01"], Vector2(0.0, -14.0), Vector2(30.0, 9.0), 4, 4.2, Vector2(1.5, 2.1), 21],
+	["NorthFar", ["tree_small_02", "island_tree_01"], Vector2(0.0, -28.0), Vector2(56.0, 14.0), 4, 5.0, Vector2(2.0, 2.8), 22],
+	["NorthBrush", ["searsia_lucida_a"], Vector2(0.0, -15.0), Vector2(36.0, 14.0), 10, 1.8, Vector2(0.7, 1.5), 23],
 ]
 
 
