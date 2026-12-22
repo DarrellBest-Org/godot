@@ -244,7 +244,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R2 | [Baked global illumination](aaa/docs/features/R2-baked-global-illumination.md) | 66 | Both |
 | R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 30 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 40 | Engine C++ for runtime relight; placement tooling as an add-on |
-| R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 46 | Engine C++ |
+| R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 48 | Engine C++ |
 | R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](aaa/docs/features/R7-hardware-ray-tracing.md) | 20 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](aaa/docs/features/R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
@@ -291,7 +291,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 47 | Add-on |
 | G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 38 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
-| G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 40 | Engine C++ |
+| G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 46 | Engine C++ |
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 55 | Add-on and tools |
 | G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 62 | Add-on |

@@ -2,7 +2,7 @@
 
 **Rating: 45 / 100.** Goal: 100. The sky, sun, atmosphere and clouds.
 
-**Rating basis:** `aaa_sky` (add-on): physical sky at four wavelengths, 0.10 to 0.23 stops from six measured clear skies (target 1); volumetric clouds with wind and sunset light, their brightness close to two measured cloudy skies; a clock; sky light into ambient and reflections every change. Held at 45 by the review of PR 105: the cumulus read as small flat puffs beside a real sky, there are no GPU timings (the 1 ms target is untested), cloud shadows dim the whole sun instead of moving over the ground, no moon or stars, no weather link, no POP measure over a day.
+**Rating basis:** `aaa_sky` (add-on): physical sky at four wavelengths, 0.10 to 0.23 stops from six measured clear skies (target 1); volumetric cumulus as whole clouds on flat dark bases with sunset light, close beside a photo at the same sun height, their brightness close to two measured cloudy skies; a clock; sky light into ambient and reflections every change. Held at 45 until these are done: there are no GPU timings (the 1 ms target is untested), cloud shadows dim the whole sun instead of moving over the ground, no moon or stars, no weather link, no POP measure over a day.
 
 ## What 100 looks like
 

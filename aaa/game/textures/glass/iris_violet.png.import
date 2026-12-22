@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://sk5n8ymm5yb4"
-path.s3tc="res://.godot/imported/pool_stained_glass.png-6d818c816b77aeafaaff88f8d81667f1.s3tc.ctex"
+path.s3tc="res://.godot/imported/iris_violet.png-8ffce0c8c2836e854aaab6434e89175d.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -11,8 +11,8 @@ metadata={
 
 [deps]
 
-source_file="res://textures/glass/pool_stained_glass.png"
-dest_files=["res://.godot/imported/pool_stained_glass.png-6d818c816b77aeafaaff88f8d81667f1.s3tc.ctex"]
+source_file="res://textures/glass/iris_violet.png"
+dest_files=["res://.godot/imported/iris_violet.png-8ffce0c8c2836e854aaab6434e89175d.s3tc.ctex"]
 
 [params]
 
