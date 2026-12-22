@@ -130,6 +130,7 @@ private:
 			RID index_array;
 			uint32_t index_count = 0;
 			uint32_t index_draw_count = 0; // 0 = index_count; set by mesh_surface_set_index_draw_count.
+			bool index_buffer_writable = false; // Recreated as a storage buffer for compute writes.
 
 			// Handle of this surface's geometry in the ray tracing scene (INVALID_GEOMETRY when not traced).
 			uint32_t ray_tracing_geometry = RayTracingGeometryListener::INVALID_GEOMETRY;
@@ -261,6 +262,7 @@ private:
 		bool aabb_dirty = false;
 		bool buffer_set = false;
 		bool indirect = false;
+		uint32_t indirect_draw_count = 1; // Indirect commands per surface (multi-draw).
 		bool motion_vectors_enabled = false;
 		uint32_t motion_vectors_current_offset = 0;
 		uint32_t motion_vectors_previous_offset = 0;
@@ -407,6 +409,7 @@ public:
 
 	virtual void mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_set_index_draw_count(RID p_mesh, int p_surface, int p_count) override;
+	virtual RID mesh_surface_get_writable_index_buffer_rd_rid(RID p_mesh, int p_surface) override;
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
@@ -715,7 +718,13 @@ public:
 	virtual Color _multimesh_instance_get_custom_data(RID p_multimesh, int p_index) const override;
 
 	virtual void _multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_buffer) override;
+	_FORCE_INLINE_ uint32_t multimesh_get_indirect_draw_count(RID p_multimesh) const {
+		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		return multimesh ? multimesh->indirect_draw_count : 1;
+	}
 	virtual RID _multimesh_get_command_buffer_rd_rid(RID p_multimesh) const override;
+	virtual void _multimesh_set_indirect_draw_count(RID p_multimesh, int p_count) override;
+	void _multimesh_create_command_buffer(MultiMesh *multimesh);
 	virtual RID _multimesh_get_buffer_rd_rid(RID p_multimesh) const override;
 	virtual Vector<float> _multimesh_get_buffer(RID p_multimesh) const override;
 

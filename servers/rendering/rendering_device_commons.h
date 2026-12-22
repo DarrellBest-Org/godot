@@ -1036,6 +1036,8 @@ public:
 		SUPPORTS_RAY_QUERY,
 		SUPPORTS_RAYTRACING_PIPELINE,
 		SUPPORTS_HDR_OUTPUT,
+		// Several indirect draws per call, each with its own first instance visible to the vertex shader.
+		SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE,
 	};
 
 	enum SubgroupOperations {

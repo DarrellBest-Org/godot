@@ -116,7 +116,7 @@ void VirtualMeshInstance3D::update_cut_for_camera(const Camera3D *p_camera) {
 	VirtualMesh::CameraState camera;
 	// Pixels per mesh unit at distance 1 (perspective) or anywhere (orthogonal),
 	// read from the projection so every keep-aspect mode and frustum offset works.
-	camera.pixels_per_unit = 0.5f * viewport->get_visible_rect().size.y * projection.columns[1][1];
+	camera.pixels_per_unit = 0.5f * viewport->get_visible_rect().size.y * viewport->get_stretch_transform().get_scale().y * projection.columns[1][1];
 	camera.orthogonal = projection.is_orthogonal();
 	camera.error_pixels = lod_error_pixels;
 	// Mesh space: uniform scale cancels out of error / distance.

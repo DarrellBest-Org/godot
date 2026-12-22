@@ -4065,8 +4065,9 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
 	index_buffer.driver_id = driver->buffer_create(index_buffer.size, index_buffer.usage, RDD::MEMORY_ALLOCATION_TYPE_GPU, frames_drawn);
 	ERR_FAIL_COND_V(!index_buffer.driver_id, RID());
 
-	// Index buffers are assumed to be immutable unless they don't have initial data.
-	if (p_data.is_empty()) {
+	// Index buffers are assumed to be immutable unless they don't have initial data
+	// or can be written as storage buffers (by compute shaders).
+	if (p_data.is_empty() || p_creation_bits.has_flag(BUFFER_CREATION_AS_STORAGE_BIT)) {
 		index_buffer.draw_tracker = RDG::resource_tracker_create();
 		index_buffer.draw_tracker->buffer_driver_id = index_buffer.driver_id;
 	}
@@ -4690,7 +4691,8 @@ RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniform
 
 					ERR_FAIL_COND_V_MSG(!(buffer->usage.has_flag(RDD::BUFFER_USAGE_STORAGE_BIT)), RID(), "Vertex buffer supplied (binding: " + itos(uniform.binding) + ") was not created with storage flag.");
 				} else if (index_buffer_owner.owns(buffer_id)) {
-					// Ray tracing reads triangle indices in shaders, from the same buffer the BLAS was built from.
+					// Ray tracing reads triangle indices in shaders, from the same buffer the BLAS was built from;
+					// virtual geometry writes them.
 					buffer = index_buffer_owner.get_or_null(buffer_id);
 
 					ERR_FAIL_COND_V_MSG(!(buffer->usage.has_flag(RDD::BUFFER_USAGE_STORAGE_BIT)), RID(), "Index buffer supplied (binding: " + itos(uniform.binding) + ") was not created with storage flag.");
@@ -6255,10 +6257,12 @@ void RenderingDevice::draw_list_draw_indirect(DrawListID p_list, bool p_use_indi
 #endif
 
 		ERR_FAIL_COND_MSG(p_offset + 20 > buffer->size, "Offset provided (+20) is past the end of buffer.");
+		ERR_FAIL_COND_MSG(p_draw_count > 1 && uint64_t(p_offset) + uint64_t(p_draw_count - 1) * p_stride + 20 > buffer->size, "The last indirect draw is past the end of buffer.");
 
 		draw_graph.add_draw_list_draw_indexed_indirect(buffer->driver_id, p_offset, p_draw_count, p_stride);
 	} else {
 		ERR_FAIL_COND_MSG(p_offset + 16 > buffer->size, "Offset provided (+16) is past the end of buffer.");
+		ERR_FAIL_COND_MSG(p_draw_count > 1 && uint64_t(p_offset) + uint64_t(p_draw_count - 1) * p_stride + 16 > buffer->size, "The last indirect draw is past the end of buffer.");
 
 		draw_graph.add_draw_list_draw_indirect(buffer->driver_id, p_offset, p_draw_count, p_stride);
 	}
@@ -9777,6 +9781,7 @@ void RenderingDevice::_bind_methods() {
 	BIND_ENUM_CONSTANT(SUPPORTS_RAY_QUERY);
 	BIND_ENUM_CONSTANT(SUPPORTS_RAYTRACING_PIPELINE);
 	BIND_ENUM_CONSTANT(SUPPORTS_HDR_OUTPUT);
+	BIND_ENUM_CONSTANT(SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE);
 
 	BIND_ENUM_CONSTANT(LIMIT_MAX_BOUND_UNIFORM_SETS);
 	BIND_ENUM_CONSTANT(LIMIT_MAX_FRAMEBUFFER_COLOR_ATTACHMENTS);

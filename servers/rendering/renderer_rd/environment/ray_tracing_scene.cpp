@@ -213,7 +213,13 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 			w[i] = i;
 		}
 	}
-	const uint32_t index_count = indices.size() - indices.size() % 3;
+	uint32_t index_count = indices.size() - indices.size() % 3;
+	// Surfaces with a rewritable index buffer (virtual geometry) are created with
+	// room to spare: leave the empty triangles at the end out of the BLAS.
+	const int32_t *index_ptr = indices.ptr();
+	while (index_count >= 3 && index_ptr[index_count - 1] == index_ptr[index_count - 2] && index_ptr[index_count - 1] == index_ptr[index_count - 3]) {
+		index_count -= 3;
+	}
 	if (index_count == 0) {
 		return INVALID_GEOMETRY;
 	}

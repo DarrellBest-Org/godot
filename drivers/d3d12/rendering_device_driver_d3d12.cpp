@@ -5890,6 +5890,9 @@ bool RenderingDeviceDriverD3D12::has_feature(Features p_feature) {
 			return false;
 		case SUPPORTS_POINT_SIZE:
 			return false;
+		case SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE:
+			// SV_InstanceID doesn't include StartInstanceLocation.
+			return false;
 		case SUPPORTS_HDR_OUTPUT:
 			return true;
 		default:

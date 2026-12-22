@@ -5,7 +5,8 @@
 	</brief_description>
 	<description>
 		Draws a [VirtualMesh]. Every frame it picks the cut of the mesh's cluster hierarchy whose simplification error projects to at most [member lod_error_pixels] pixels on the viewport's current camera, and draws only those triangles: parts near the camera get the source detail, far parts get coarse clusters, and the seams between them stay closed. The cut is shared by every pass that draws the instance, shadows included.
-		The cut is picked on the CPU and uploaded with [method RenderingServer.mesh_surface_update_index_region] and [method RenderingServer.mesh_surface_set_index_draw_count], only when it changes. Each instance holds its own copy of the vertex data. Frustum and occlusion culling of clusters, a compute rasterizer for tiny triangles and streaming are not done yet.
+		The cut is picked on the CPU and uploaded with [method RenderingServer.mesh_surface_update_index_region] and [method RenderingServer.mesh_surface_set_index_draw_count], only when it changes. Each instance holds its own copy of the vertex data. There is no frustum or occlusion culling of clusters: parts of the mesh outside the view are still drawn. To draw many copies of one mesh, use [VirtualMultiMeshInstance3D], which picks the cuts on the GPU and shares the vertex data.
+		[b]Note:[/b] The cut follows only the current camera of the viewport the node is in, normally the main viewport. Other viewports that draw the node get the same cut.
 		[b]Note:[/b] [constant Viewport.DEBUG_DRAW_WIREFRAME] shows the wireframe of the first cut, not the current one.
 	</description>
 	<tutorials>
