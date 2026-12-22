@@ -190,7 +190,8 @@ func _step_shots() -> Dictionary:
 ## Plays a camera path or a sequence of them (the first in group aaa_camera_path when no name is given), each shot
 ## on its own camera, frame by frame in game time (a recording's fixed steps make it exact), and writes every
 ## frame's pose, fov and focus distance to camera_path.json. A sequence cuts: the next shot's first pose is the
-## frame after the last shot's final pose.
+## frame after the last shot's final pose. A shot is known by its own name whichever take of it plays; the take
+## that played is in "take" ("" for the shot itself).
 func _step_camera_path(path_name: String) -> Dictionary:
 	var path: Node3D = null
 	for node in get_tree().get_nodes_in_group(&"aaa_camera_path"):
@@ -228,6 +229,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	for shot: Node3D in shots:
 		var total: float = shot.call(&"duration")
 		var camera: Camera3D = shot.call(&"camera")
+		var shot_name := String(shot.get_meta(&"take_of", shot.name))
 		var seconds := 0.0
 		var at_start := true
 		while at_start or seconds < total:
@@ -244,14 +246,14 @@ func _step_camera_path(path_name: String) -> Dictionary:
 			probe.transform = Transform3D(Basis(), pose.origin)
 			var hits := camera.get_world_3d().direct_space_state.intersect_shape(probe, 1)
 			if not hits.is_empty():
-				blocked.append({"time": snappedf(clock + seconds, 0.001), "shot": String(shot.name),
+				blocked.append({"time": snappedf(clock + seconds, 0.001), "shot": shot_name,
 						"collider": String((hits[0]["collider"] as Node).get_path())})
 			# What the camera really has on: the distances its depth of field keeps sharp between ([] when off).
 			var lens := camera.attributes as CameraAttributesPractical
 			var sharp: Array = []
 			if lens != null and lens.dof_blur_near_enabled and lens.dof_blur_far_enabled:
 				sharp = [lens.dof_blur_near_distance, lens.dof_blur_far_distance]
-			frames.append({"time": clock + seconds, "shot": String(shot.name), "position": [pose.origin.x,
+			frames.append({"time": clock + seconds, "shot": shot_name, "position": [pose.origin.x,
 					pose.origin.y, pose.origin.z], "forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z],
 					"fov": camera.fov, "focus": shot.call(&"lens_at", &"focus", seconds), "sharp": sharp})
 		var index := 0
@@ -259,15 +261,16 @@ func _step_camera_path(path_name: String) -> Dictionary:
 			var at: float = shot.call(&"key_time", index)
 			var reached: Transform3D = shot.call(&"sample", at)
 			index += 1
-			keys.append({"name": String(key.name), "shot": String(shot.name), "time": clock + at,
+			keys.append({"name": String(key.name), "shot": shot_name, "time": clock + at,
 					"pose_position": [reached.origin.x, reached.origin.y, reached.origin.z],
 					"pose_forward": [-reached.basis.z.x, -reached.basis.z.y, -reached.basis.z.z],
 					"position": [key.global_position.x, key.global_position.y, key.global_position.z],
 					"forward": [-key.global_basis.z.x, -key.global_basis.z.y, -key.global_basis.z.z],
 					"fov": shot.call(&"lens_at", &"fov", at) if shot.call(&"lens_at", &"fov", at) > 0.0 else camera.fov,
-					"focus": shot.call(&"lens_at", &"focus", at)})
-		played.append({"path": String(shot.name), "start": clock, "seconds": total, "length_m": shot.call(&"length"),
-				"speed": shot.get(&"speed"), "ease_seconds": shot.get(&"ease_seconds")})
+					"focus": shot.call(&"lens_at", &"focus", at), "hold": maxf(float(key.get_meta(&"hold", 0.0)), 0.0)})
+		played.append({"path": shot_name, "take": String(shot.name) if shot.has_meta(&"take_of") else "",
+				"start": clock, "seconds": total, "length_m": shot.call(&"length"),
+				"speed": shot.call(&"cruise_speed"), "ease_seconds": shot.get(&"ease_seconds")})
 		clock += total
 		length += shot.call(&"length")
 	for shot: Node3D in shots:
@@ -278,7 +281,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	# last frame is a partial step, so after a cut the clip runs up to one frame behind per shot (the list index
 	# is the clip frame).
 	write_json("camera_path.json", {"path": String(path.name), "seconds": clock, "length_m": length,
-			"speed": shots[0].get(&"speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
+			"speed": shots[0].call(&"cruise_speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
 			"keys": keys, "frames": frames, "blocked": blocked})
 	var ok := blocked.is_empty()
 	print("CAMERA PATH %s %s %d shots %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name,

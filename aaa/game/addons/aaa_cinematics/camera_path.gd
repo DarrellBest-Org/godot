@@ -15,10 +15,16 @@ extends Node3D
 ## at a key), kept inside the range the keys give. A key without the value holds the one before it; when no key
 ## has it the camera's own fov and attributes are left alone. `pose_camera(t)` puts all of it on the camera;
 ## focus works on a copy of the camera's (or the scene's) CameraAttributesPractical, `release_camera()` undoes it.
+##
+## Timing: `seconds` above 0 is the shot's length; the cruise speed is worked out from it and `speed` is not used
+## (`cruise_speed()` gives the speed in use). A key's metadata `hold` (seconds) stops the camera on that key for
+## that long: it eases to a stop before the key and away after it, as it does at the two ends. Holds count
+## towards `seconds`.
 
 const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
 
 @export var speed := 2.0  # metres per second while cruising
+@export var seconds := 0.0  # above 0: the path takes this long, holds included, and `speed` is not used
 @export var ease_seconds := 1.0  # the time spent speeding up at the start and slowing down at the end
 ## With `focus` keys: the share of the focus distance that stays sharp on each side of it (0.25 at 4 m: 3 to 5 m).
 @export_range(0.01, 0.9) var sharp_range := 0.25
@@ -28,6 +34,11 @@ var _table_params := PackedFloat64Array()  # the curve parameter (segment index 
 var _positions: Array[Vector3] = []
 var _rotations: Array[Quaternion] = []
 var _built_from: Array[Transform3D] = []  # the key transforms the table was built from
+var _timed_from := PackedFloat64Array()  # the timing settings the spans were built from (see _timing)
+var _cruise := 0.0  # metres per second between the ramps: `speed`, or what `seconds` needs
+## The path in time, one entry per move or hold: [start s, end s, start m, end m, ramp s]. A move runs from one stop
+## (the first key, a key with `hold`, the last key) to the next; a hold has the same distance at both ends.
+var _spans: Array[PackedFloat64Array] = []
 var _lens: CameraAttributesPractical = null  # this path's own copy of the camera attributes, made at the first focus key
 var _lens_before: CameraAttributes = null  # what the camera had before that
 
@@ -65,6 +76,34 @@ func rebuild() -> void:
 			_table_lengths.append(_table_lengths[-1] + point.distance_to(last))
 			_table_params.append(parameter)
 			last = point
+	_timed_from = _timing()
+	_cruise = speed
+	if seconds > 0.0 and _positions.size() >= 2:
+		# The time a path takes falls as the speed rises, so halving the range finds the speed that takes `seconds`
+		# (not a formula: a move too short to reach full speed has a shorter ramp, which depends on the speed).
+		var low := 1e-6
+		var high := 1e6
+		for step in 64:
+			_cruise = sqrt(low * high)
+			if _spans_at(_cruise)[-1][1] > seconds:
+				low = _cruise
+			else:
+				high = _cruise
+	_spans = _spans_at(_cruise)
+
+
+## Metres per second between the ramps: `speed`, or the speed `seconds` needs.
+func cruise_speed() -> float:
+	_ensure_table()
+	return _cruise
+
+
+## The seconds the camera stands still on its keys (their `hold` metadata).
+func held() -> float:
+	var total := 0.0
+	for key in keys():
+		total += maxf(float(key.get_meta(&"hold", 0.0)), 0.0)
+	return total
 
 
 func length() -> float:
@@ -72,9 +111,11 @@ func length() -> float:
 	return _table_lengths[-1]
 
 
-## Cruise at `speed`, plus a ramp at each end: the ramps cover half the distance they would at full speed.
+## Cruise at the cruise speed, plus a ramp at each end of every move (a ramp covers half the distance it would
+## at full speed), plus the holds. With `seconds` set, that.
 func duration() -> float:
-	return length() / speed + _ease()
+	_ensure_table()
+	return _spans[-1][1] if not _spans.is_empty() else 0.0
 
 
 ## The camera pose `seconds` into the path (clamped to its start and end).
@@ -171,7 +212,13 @@ func problem() -> String:
 		return "a path needs at least 2 keys (got %d)" % keys().size()
 	if length() <= 0.0:
 		return "the keys are all at one place"
+	if seconds < 0.0:
+		return "seconds must be 0 (use speed) or above (got %s)" % seconds
+	if seconds > 0.0 and seconds <= held():
+		return "seconds (%s) must be longer than the holds on the keys (%s s)" % [seconds, held()]
 	for key in keys():
+		if key.has_meta(&"hold") and not float(key.get_meta(&"hold")) >= 0.0:
+			return "key %s: hold must be 0 s or above (got %s)" % [key.name, key.get_meta(&"hold")]
 		if key.has_meta(&"fov") and not (float(key.get_meta(&"fov")) >= 1.0 and float(key.get_meta(&"fov")) <= 179.0):
 			return "key %s: fov must be 1 to 179 degrees (got %s)" % [key.name, key.get_meta(&"fov")]
 		if key.has_meta(&"focus") and not float(key.get_meta(&"focus")) > 0.0:
@@ -184,21 +231,30 @@ func problem() -> String:
 	return ""
 
 
-## The time at which the camera reaches key `index` (on the way, its pose is that key's position).
+## The time at which the camera reaches key `index` (on the way, its pose is that key's position). For a key
+## with a hold, the start of the hold.
 func key_time(index: int) -> float:
 	_ensure_table()
 	var distance := _table_lengths[index * STEPS_PER_SEGMENT]
-	var ramp := _ease()
-	var total := duration()
-	if distance < speed * ramp * 0.5:
-		return sqrt(2.0 * ramp * distance / speed)
-	if distance > _table_lengths[-1] - speed * ramp * 0.5:
-		return total - sqrt(maxf(2.0 * ramp * (_table_lengths[-1] - distance) / speed, 0.0))
-	return distance / speed + ramp * 0.5
+	for span in _spans:
+		if distance > span[3]:
+			continue
+		var run := span[3] - span[2]
+		var along := distance - span[2]
+		var ramp := span[4]
+		if run <= 0.0 or along <= 0.0:
+			return span[0]
+		if along < _cruise * ramp * 0.5:
+			return span[0] + sqrt(2.0 * ramp * along / _cruise)
+		if along > run - _cruise * ramp * 0.5:
+			return span[1] - sqrt(maxf(2.0 * ramp * (run - along) / _cruise, 0.0))
+		return span[0] + along / _cruise + ramp * 0.5
+	return duration()
 
 
 func _ensure_table() -> void:
-	if _table_lengths.is_empty() or _key_transforms() != _built_from:  # a key moved, came or went
+	# A key moved, came or went, or the timing changed.
+	if _table_lengths.is_empty() or _key_transforms() != _built_from or _timing() != _timed_from:
 		rebuild()
 
 
@@ -209,22 +265,55 @@ func _key_transforms() -> Array[Transform3D]:
 	return found
 
 
-func _ease() -> float:
-	return minf(ease_seconds, _table_lengths[-1] / speed)  # a path too short to reach full speed eases all the way
+## Everything the spans depend on besides the key transforms: speed, seconds, ease_seconds and each key's hold.
+func _timing() -> PackedFloat64Array:
+	var found := PackedFloat64Array([speed, seconds, ease_seconds])
+	for key in keys():
+		found.append(float(key.get_meta(&"hold", 0.0)))
+	return found
 
 
-## Distance travelled at `seconds`: speed rises linearly over the first ramp and falls over the last.
-func _distance_at(seconds: float) -> float:
-	var ramp := _ease()
-	var total := duration()
-	if ramp <= 0.0:
-		return speed * seconds
-	if seconds < ramp:
-		return speed * seconds * seconds / (2.0 * ramp)
-	if seconds > total - ramp:
-		var left := total - seconds
-		return _table_lengths[-1] - speed * left * left / (2.0 * ramp)
-	return speed * (seconds - ramp * 0.5)
+## The spans (see _spans) at cruise speed `cruise`. A move too short to reach full speed eases all the way.
+func _spans_at(cruise: float) -> Array[PackedFloat64Array]:
+	var spans: Array[PackedFloat64Array] = []
+	var clock := 0.0
+	var from := 0.0
+	var all := keys()
+	for index in all.size():
+		var at := _table_lengths[index * STEPS_PER_SEGMENT]
+		var hold := maxf(float(all[index].get_meta(&"hold", 0.0)), 0.0)
+		if index > 0 and (hold > 0.0 or index == all.size() - 1):
+			var ramp := minf(ease_seconds, (at - from) / cruise)
+			var took := (at - from) / cruise + ramp
+			spans.append(PackedFloat64Array([clock, clock + took, from, at, ramp]))
+			clock += took
+			from = at
+		if hold > 0.0:
+			spans.append(PackedFloat64Array([clock, clock + hold, at, at, 0.0]))
+			clock += hold
+	return spans
+
+
+## Distance travelled at `at` seconds: in a move the speed rises linearly over the first ramp and falls over the
+## last; in a hold the camera stays where it is.
+func _distance_at(at: float) -> float:
+	for span in _spans:
+		if at > span[1]:
+			continue
+		var run := span[3] - span[2]
+		var local := maxf(at - span[0], 0.0)
+		var ramp := span[4]
+		if run <= 0.0:
+			return span[2]
+		if ramp <= 0.0:
+			return span[2] + _cruise * local
+		if local < ramp:
+			return span[2] + _cruise * local * local / (2.0 * ramp)
+		if local > span[1] - span[0] - ramp:
+			var left := span[1] - at
+			return span[3] - _cruise * left * left / (2.0 * ramp)
+		return span[2] + _cruise * (local - ramp * 0.5)
+	return _table_lengths[-1]
 
 
 func _parameter_at(distance: float) -> float:

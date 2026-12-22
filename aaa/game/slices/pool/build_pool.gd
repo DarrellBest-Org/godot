@@ -222,18 +222,22 @@ const FLYTHROUGH := [
 	["k6_basin_backlit", Vector3(5.0, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0)],
 ]
 
-## The trailer's shots: name, cruise speed (m/s), keys. A key: name, where the camera is, what it looks at, fov in
-## degrees and focus distance in metres (0: the key does not set it).
+## The trailer's shots: name, cruise speed (m/s), length in seconds (0: the speed decides; above 0 it replaces the
+## speed), the shot this one is another take of ("": a shot of its own), keys. A key: name, where the camera is,
+## what it looks at, fov in degrees, focus distance in metres and seconds held on the key (0: the key does not set it).
 const TRAILER := [
-	["s1_push_in", 0.8, [
-		["a_corridor", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5), 38.0, 0.0],
-		["b_doorway", Vector3(-12.6, 1.65, -1.0), Vector3(0, 2.0, 0.5), 62.0, 0.0]]],
-	["s2_focus_pull", 0.25, [
-		["a_duck", Vector3(1.6, -1.5, 0.4), Vector3(0.6, -1.65, -0.4), 40.0, 1.3],
-		["b_hall", Vector3(2.2, -1.4, 0.9), Vector3(-6.0, 1.5, -3.0), 40.0, 9.0]]],
-	["s3_rise", 0.6, [
-		["a_basin", Vector3(5.0, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0), 68.0, 0.0],
-		["b_deck", Vector3(3.5, 1.6, -3.2), Vector3(-1.0, 2.4, 6.0), 48.0, 0.0]]],
+	["s1_push_in", 0.8, 5.0, "", [
+		["a_corridor", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5), 38.0, 0.0, 0.0],
+		["b_doorway", Vector3(-12.6, 1.65, -1.0), Vector3(0, 2.0, 0.5), 62.0, 0.0, 0.0]]],
+	["s2_focus_pull", 0.25, 0.0, "", [
+		["a_duck", Vector3(1.6, -1.5, 0.4), Vector3(0.6, -1.65, -0.4), 40.0, 1.3, 1.0],
+		["b_hall", Vector3(2.2, -1.4, 0.9), Vector3(-6.0, 1.5, -3.0), 40.0, 9.0, 0.0]]],
+	["s3_rise", 0.6, 0.0, "", [
+		["a_basin", Vector3(5.0, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0), 68.0, 0.0, 0.0],
+		["b_deck", Vector3(3.5, 1.6, -3.2), Vector3(-1.0, 2.4, 6.0), 48.0, 0.0, 0.0]]],
+	["s3_descend", 0.6, 6.0, "s3_rise", [
+		["a_high", Vector3(-2.0, 3.2, 0.0), Vector3(0.6, -1.65, -0.4), 50.0, 0.0, 0.0],
+		["b_low", Vector3(2.5, 1.0, -1.3), Vector3(0.6, -1.65, -0.4), 50.0, 0.0, 0.0]]],
 ]
 
 ## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
@@ -901,8 +905,9 @@ func _build_gameplay() -> void:
 		_add(flythrough, pose)
 		pose.look_at_from_position(key[1], key[2])
 
-	# A trailer: three shots with cuts between them (camera_sequence.gd). A push in from the corridor that widens
-	# the lens, a focus pull from the duck on the basin floor to the hall, a rise out of the basin tightening it.
+	# A trailer: three shots with cuts between them (camera_sequence.gd). A 5 s push in from the corridor that
+	# widens the lens, a second held on the duck on the basin floor and a focus pull from it to the hall, a rise
+	# out of the basin tightening the lens. s3_descend is a second take of the rise: down over the basin to the duck.
 	var trailer := Node3D.new()
 	trailer.name = "trailer"
 	trailer.set_script(load("res://addons/aaa_cinematics/camera_sequence.gd"))
@@ -912,8 +917,11 @@ func _build_gameplay() -> void:
 		path.name = shot[0]
 		path.set_script(load("res://addons/aaa_cinematics/camera_path.gd"))
 		path.set(&"speed", shot[1])
+		path.set(&"seconds", shot[2])
+		if shot[3] != "":
+			path.set_meta(&"take_of", shot[3])
 		_add(trailer, path)
-		for key: Array in shot[2]:
+		for key: Array in shot[4]:
 			var pose := Node3D.new()
 			pose.name = key[0]
 			_add(path, pose)
@@ -922,6 +930,8 @@ func _build_gameplay() -> void:
 				pose.set_meta(&"fov", key[3])
 			if key[4] > 0.0:
 				pose.set_meta(&"focus", key[4])
+			if key[5] > 0.0:
+				pose.set_meta(&"hold", key[5])
 
 	# Thresholds the seam test crosses: the camera 10 um either side must see the same frame.
 	var seams := _group("Seams")

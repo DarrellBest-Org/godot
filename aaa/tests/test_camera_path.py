@@ -1,5 +1,6 @@
 """Camera paths (addons/aaa_cinematics/camera_path.gd): the pool's fly-through, played by `playtest --camera-path`,
-and sequences of them (camera_sequence.gd): the pool's trailer, with its cuts, zooms and focus pull."""
+and sequences of them (camera_sequence.gd): the pool's trailer, with its cuts, zooms, focus pull, shot lengths,
+holds and takes."""
 
 from __future__ import annotations
 
@@ -135,6 +136,21 @@ def test_the_trailer_cuts_between_its_shots_zooms_and_pulls_focus(settings: Sett
     assert all(frame["fov"] == pytest.approx(40) for frame in pull)
     # Shots without focus keys leave depth of field off.
     assert all(frame["sharp"] == [] and frame["focus"] == 0 for frame in by_shot["s1_push_in"] + by_shot["s3_rise"])
+    # A shot's length in seconds: the push in is set to 5 s, so its 3 m cruise at 3 / (5 - 1 s of ramps) m/s.
+    s1, s2, s3 = played["shots"]
+    assert s1["seconds"] == pytest.approx(5.0, abs=1e-6) and s1["speed"] == pytest.approx(0.75, rel=1e-6)
+    # A hold: the camera stays on the duck for its first second, lens and all, then eases away from a standstill.
+    start = np.array(next(key["position"] for key in played["keys"] if key["name"] == "a_duck"))
+    moved = np.array([np.linalg.norm(np.subtract(frame["position"], start)) for frame in pull])
+    since = np.array([frame["time"] - s2["start"] for frame in pull])
+    assert [key["hold"] for key in played["keys"] if key["shot"] == "s2_focus_pull"] == [1.0, 0.0]
+    assert (moved[since <= 1.0] < 1e-6).all() and (since <= 1.0).sum() >= 30 and (focus[since <= 1.0] == 1.3).all()
+    assert s2["seconds"] == pytest.approx(1.0 + s2["length_m"] / 0.25 + 1.0) and s2["speed"] == 0.25
+    first_step = moved[since > 1.0][0]
+    # Under a tenth of a cruise step (0 when the frame falls on the hold's end): no jump out of the hold.
+    assert first_step < 0.1 * 0.25 * np.diff(since).max() and moved[-1] > 0.5
+    # Without a `take`, a shot plays itself; its other takes do not play.
+    assert s3["take"] == "" and "s3_descend" not in {frame["shot"] for frame in played["frames"]}
 
 
 @pytest.mark.godot
@@ -176,6 +192,91 @@ def test_keys_without_a_value_hold_the_one_before_and_equal_keys_do_not_drift(se
     assert [key["fov"] for key in played["keys"]] == pytest.approx([50, 50, 50, 90, 20, 20])
 
 
+@pytest.mark.godot
+def test_a_hold_in_the_middle_of_a_path_stops_there_and_seconds_still_sets_the_length(settings: Settings) -> None:
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        headless=True,
+        camera_path="flythrough",
+        overrides=[
+            "--aaa-set=Views/flythrough:seconds=30",
+            "--aaa-set=Views/flythrough/k4_over_basin:metadata/hold=2.5",
+        ],
+    )
+    assert report["status"] == "pass", report["steps"]
+    played = _played(report)
+    assert played["seconds"] == pytest.approx(30.0, abs=1e-4) and played["frames"][-1]["time"] == pytest.approx(
+        30.0, abs=1e-4
+    )
+    key = next(key for key in played["keys"] if key["name"] == "k4_over_basin")
+    times = np.array([frame["time"] for frame in played["frames"]])
+    positions = np.array([frame["position"] for frame in played["frames"]])
+    held = (times >= key["time"]) & (times <= key["time"] + 2.5)
+    assert held.sum() >= 2.5 / np.diff(times).max() - 1  # every frame of the 2.5 s
+    assert np.allclose(positions[held], key["position"], atol=1e-4) and np.allclose(
+        key["pose_position"], key["position"], atol=1e-4
+    )
+    # It eases to the stop and away: the steps next to the hold are small, the cruise is at one speed on both sides.
+    steps = np.linalg.norm(np.diff(positions, axis=0), axis=1) / np.diff(times)
+    cruise = played["speed"]
+    before, after = np.flatnonzero(held)[0], np.flatnonzero(held)[-1]
+    assert steps[before - 1] < 0.1 * cruise and steps[after] < 0.1 * cruise
+    assert steps.max() == pytest.approx(cruise, rel=0.05)
+    for window in (
+        (times[1:] < key["time"] - 1.0) & (times[1:] > 1.0),
+        (times[1:] > key["time"] + 3.5) & (times[1:] < 29.0),
+    ):
+        assert window.sum() > 30 and np.allclose(steps[window], cruise, rtol=0.05)
+    # The path still ends on its last key, having passed every key at its place.
+    assert np.allclose(positions[-1], played["keys"][-1]["position"], atol=1e-4)
+    assert all(np.allclose(k["pose_position"], k["position"], atol=1e-3) for k in played["keys"])
+
+
+@pytest.mark.godot
+def test_a_take_plays_in_place_of_its_shot(settings: Settings) -> None:
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        headless=True,
+        camera_path="trailer",
+        overrides=["--aaa-set=Views/trailer/s3_rise:metadata/take=s3_descend"],
+    )
+    assert report["status"] == "pass", report["steps"]
+    played = _played(report)
+    assert [(shot["path"], shot["take"]) for shot in played["shots"]] == [
+        ("s1_push_in", ""),
+        ("s2_focus_pull", ""),
+        ("s3_rise", "s3_descend"),
+    ]
+    third = [frame for frame in played["frames"] if frame["shot"] == "s3_rise"]
+    assert played["shots"][2]["seconds"] == pytest.approx(6.0, abs=1e-6) and not played["blocked"]
+    assert np.allclose(third[0]["position"], [-2.0, 3.2, 0.0], atol=1e-4)  # the take's first key, not the rise's
+    assert np.allclose(third[-1]["position"], [2.5, 1.0, -1.3], atol=1e-4)
+    assert {key["name"] for key in played["keys"] if key["shot"] == "s3_rise"} == {"a_high", "b_low"}
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize(
+    ("override", "reason"),
+    [
+        ("Views/trailer/s3_rise:metadata/take=nope", "shot s3_rise: no take nope (its takes: s3_descend)"),
+        ("Views/trailer/s3_descend:metadata/take_of=s9", "take s3_descend: there is no shot s9"),
+        ("Views/trailer/s2_focus_pull:seconds=0.5", "shot s2_focus_pull: seconds (0.5) must be longer than the holds"),
+        (
+            "Views/trailer/s2_focus_pull/b_hall:metadata/hold=-1",
+            "shot s2_focus_pull: key b_hall: hold must be 0 s or above",
+        ),
+    ],
+)
+def test_a_bad_take_or_timing_fails_with_its_reason(settings: Settings, override: str, reason: str) -> None:
+    report = Platform(settings).playtest(
+        shots=False, route=None, headless=True, camera_path="trailer", overrides=[f"--aaa-set={override}"]
+    )
+    step = next(step for step in report["steps"] if step["step"] == "camera_path")
+    assert report["status"] == "fail" and reason in step["reason"], step["reason"]
+
+
 def _detail(image: Path, box: tuple[float, float, float, float]) -> float:
     """Mean absolute difference between neighbouring pixels in a box (shares of the frame): high when that part
     is in focus."""
@@ -200,6 +301,39 @@ def _early_pull_frame(settings: Settings, overrides: list[str]) -> Path:
     frames = sorted(Path(report["recording"]["frames_folder"]).glob("*.png"))
     # The clip opens with the warm-up frames; the path's frames are its last ones. The fourth: focus still 1.3 m.
     return frames[len(frames) - len(_played(report)["frames"]) + 3]
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.xfail(
+    strict=True,
+    reason="Open defect, measured 2026-12-22 on an RTX 3080 (640x360 asked, grey levels of 255): the frame after the "
+    "cut from the corridor into the hall is 11.3 from the settled picture, the next 5.1, and it takes 26 frames "
+    "to reach the 0.3 that two settled frames differ by. The first frame's error is in the water's mirror image; "
+    "the slow part is over the whole picture. The cut inside the hall (s2 to s3) is clean. Not caused by the "
+    "mirror switching on (same numbers with it always on). Remove this mark when the cut frame is clean.",
+)
+def test_the_frame_after_a_cut_is_the_settled_picture(settings: Settings) -> None:
+    # The trailer's second shot holds its first pose for 1 s, so that pose is drawn 30 times in a row: what is left
+    # of the shot before it (exposure, fog and anti-aliasing history, a mirror one frame behind) shows as a
+    # difference between the first of those frames and a late one.
+    report = Platform(settings).playtest(
+        shots=False, route=None, camera_path="trailer", record_fps=30, resolution=(640, 360), keep_frames=True
+    )
+    assert report["status"] == "pass", report["steps"]
+    played = _played(report)
+    frames = sorted(Path(report["recording"]["frames_folder"]).glob("*.png"))
+    cut = len(frames) - len(played["frames"]) + [frame["shot"] for frame in played["frames"]].index("s2_focus_pull")
+
+    def grey(index: int) -> np.ndarray:
+        return np.asarray(Image.open(frames[index]).convert("L"), dtype=np.float64)
+
+    settled = grey(cut + 27)
+    noise = float(np.abs(grey(cut + 26) - settled).mean())  # film grain and other per-frame change
+    after_cut = [float(np.abs(grey(cut + offset) - settled).mean()) for offset in range(3)]
+    assert float(np.abs(grey(cut - 1) - settled).mean()) > 20  # the frame before is the other shot: this is the cut
+    assert noise < 1.0, noise
+    assert max(after_cut) < 3 * noise + 0.5, (after_cut, noise)
 
 
 @pytest.mark.godot
