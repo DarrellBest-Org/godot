@@ -5,7 +5,8 @@
 	</brief_description>
 	<description>
 		A mesh stored as a hierarchy of triangle clusters, drawn by [VirtualMeshInstance3D]. [method create_from_mesh] splits the mesh into clusters of up to 128 triangles, then repeatedly groups about 8 neighbouring clusters, simplifies each group to half its triangles with the group's outer border locked, and splits the result into new clusters, until a few coarse root clusters remain. Each cluster stores the error made to produce it and the error of the group that replaces it, with bounding spheres that only grow towards the roots, so any cut that draws each cluster whose own error is small enough on screen and whose parent's is not covers the mesh exactly once with no cracks.
-		Simplification never moves vertices: every level indexes the source vertex buffer, so normals, UVs and other attributes stay exact. Skinned meshes are not supported yet.
+		Simplification never moves vertices: every level indexes the source vertex buffer, so normals, UVs, bone weights and other attributes stay exact.
+		Skinned meshes are clustered in their bind pose. Changes to the bone weights count as error too, and each cluster knows the bones that move it, so [VirtualMeshInstance3D] can pick a cut that fits the current pose of a [Skeleton3D] and has no cracks in any pose. Skinned meshes can't be saved to [member pages] yet, and [VirtualMultiMeshInstance3D] draws them in their bind pose. Blend shapes are not supported.
 		A 1.26 million triangle scan builds in under 3 seconds on 4 cores.
 	</description>
 	<tutorials>
@@ -16,7 +17,7 @@
 			<param index="0" name="arrays" type="Array" />
 			<param index="1" name="seam_positions" type="PackedVector3Array" default="PackedVector3Array()" />
 			<description>
-				Builds the cluster hierarchy from a triangle surface's arrays, in [enum Mesh.ArrayType] order. The index array is optional. Returns an error if the arrays are not a triangle list or carry bones.
+				Builds the cluster hierarchy from a triangle surface's arrays, in [enum Mesh.ArrayType] order. The index array is optional. Bones and weights are optional, with 4 or 8 of them per vertex. Custom vertex data is left out, with a warning. Returns an error if the arrays are not a triangle list.
 				Vertices at one of [param seam_positions] are kept at every level of detail. Pass the vertices of the surfaces this one touches, so no gap opens between them. The positions have to match exactly.
 			</description>
 		</method>
@@ -25,7 +26,7 @@
 			<param index="0" name="mesh" type="Mesh" />
 			<param index="1" name="surface" type="int" default="0" />
 			<description>
-				Builds the cluster hierarchy from [param surface] of [param mesh] and copies its material. For a mesh with several surfaces, make one [VirtualMesh] of each: the vertices they share are kept at every level of detail, so no gap opens between them. Surfaces with compressed vertices may not match exactly, see [constant Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES].
+				Builds the cluster hierarchy from [param surface] of [param mesh] and copies its material. Returns an error if the mesh has blend shapes. For a mesh with several surfaces, make one [VirtualMesh] of each: the vertices they share are kept at every level of detail, so no gap opens between them. Surfaces with compressed vertices may not match exactly, see [constant Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES].
 			</description>
 		</method>
 		<method name="get_cluster_count" qualifiers="const">
@@ -71,7 +72,7 @@
 			<return type="int" enum="Error" />
 			<param index="0" name="path" type="String" />
 			<description>
-				Saves the clusters to a [code].vpages[/code] file at [param path] and sets [member pages] to it. If this mesh is saved afterwards, it refers to that file and doesn't hold the clusters itself, so it loads in a fraction of the time. This mesh keeps its clusters in memory until it is loaded again.
+				Saves the clusters to a [code].vpages[/code] file at [param path] and sets [member pages] to it. If this mesh is saved afterwards, it refers to that file and doesn't hold the clusters itself, so it loads in a fraction of the time. Returns an error for skinned meshes. This mesh keeps its clusters in memory until it is loaded again.
 			</description>
 		</method>
 	</methods>
@@ -81,6 +82,12 @@
 		</member>
 		<member name="arrays" type="Array" setter="set_arrays" getter="get_arrays" default="[]">
 			The vertex arrays, in [enum Mesh.ArrayType] order, without the index array.
+		</member>
+		<member name="bone_pairs" type="PackedFloat32Array" setter="set_bone_pairs" getter="get_bone_pairs" default="PackedFloat32Array()">
+			Per pair of bones that share a triangle, 7 floats: both bones, the center and radius of a sphere around all triangles they share, and the length that a change of their weights was counted as. Empty if the mesh is not skinned.
+		</member>
+		<member name="cluster_bend" type="PackedFloat32Array" setter="set_cluster_bend" getter="get_cluster_bend" default="PackedFloat32Array()">
+			Per cluster, 6 floats: how much its error grows along each axis with the difference between the transforms of two bones, then the same for its parent group. This is how far flat triangles are from the curve of a bent joint. Empty if the mesh is not skinned.
 		</member>
 		<member name="cluster_cull" type="PackedFloat32Array" setter="set_cluster_cull" getter="get_cluster_cull" default="PackedFloat32Array()">
 			Per cluster, 8 floats: the center and radius of a sphere around its own triangles, then the axis and cutoff of their normal cone. For culling.
@@ -93,6 +100,9 @@
 		</member>
 		<member name="cluster_ranges" type="PackedInt32Array" setter="set_cluster_ranges" getter="get_cluster_ranges" default="PackedInt32Array()">
 			Per cluster, 3 integers: its first index in [member cluster_indices], its index count and its level ([code]0[/code] is the source triangles).
+		</member>
+		<member name="cluster_skin" type="PackedInt32Array" setter="set_cluster_skin" getter="get_cluster_skin" default="PackedInt32Array()">
+			Per cluster, 6 integers: where in this array the bones that move it start, how many there are, and how many indices into [member bone_pairs] follow them, then the same for its parent group. The lists come after the last cluster. Empty if the mesh is not skinned.
 		</member>
 		<member name="level_count" type="int" setter="set_level_count" getter="get_level_count" default="0">
 			The number of levels in the hierarchy.

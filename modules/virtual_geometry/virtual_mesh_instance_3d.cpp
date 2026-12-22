@@ -33,9 +33,12 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/skeleton_3d.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/3d/skin.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
+#include "scene/scene_string_names.h"
 #include "servers/rendering/rendering_server.h"
 
 void VirtualMeshInstance3D::_free_mesh() {
@@ -96,6 +99,48 @@ void VirtualMeshInstance3D::_rebuild() {
 
 void VirtualMeshInstance3D::_virtual_mesh_changed() {
 	_rebuild();
+	_update_pose();
+}
+
+void VirtualMeshInstance3D::_resolve_skeleton_path() {
+	Skeleton3D *previous = ObjectDB::get_instance<Skeleton3D>(skeleton_id);
+	if (previous != nullptr) {
+		previous->disconnect(SceneStringName(skeleton_updated), callable_mp(this, &VirtualMeshInstance3D::_update_pose));
+	}
+	skeleton_id = ObjectID();
+	Ref<SkinReference> reference;
+	Skeleton3D *skeleton = is_inside_tree() && !skeleton_path.is_empty() ? Object::cast_to<Skeleton3D>(get_node_or_null(skeleton_path)) : nullptr;
+	if (skeleton != nullptr) {
+		if (used_skin.is_null()) {
+			used_skin = skeleton->create_skin_from_rest_transforms();
+		}
+		reference = skeleton->register_skin(used_skin);
+		skeleton_id = skeleton->get_instance_id();
+		// Only during this signal do the bones include what skeleton modifiers did.
+		skeleton->connect(SceneStringName(skeleton_updated), callable_mp(this, &VirtualMeshInstance3D::_update_pose));
+	}
+	RS::get_singleton()->instance_attach_skeleton(get_instance(), reference.is_valid() ? reference->get_skeleton() : RID());
+	skin_reference = reference; // Frees the skeleton of the previous one.
+	_update_pose();
+}
+
+void VirtualMeshInstance3D::_update_pose() {
+	posed = false;
+	const Skeleton3D *skeleton = ObjectDB::get_instance<Skeleton3D>(skeleton_id);
+	if (skeleton == nullptr || used_skin.is_null() || virtual_mesh.is_null() || !virtual_mesh->is_skinned()) {
+		return;
+	}
+	// The same transforms that the renderer gets for this skin.
+	pose.bones.resize(used_skin->get_bind_count());
+	for (uint32_t i = 0; i < pose.bones.size(); i++) {
+		const StringName name = used_skin->get_bind_name(i);
+		const int bone = name != StringName() ? skeleton->find_bone(name) : used_skin->get_bind_bone(i);
+		if (skeleton->get_bone_count() == 0) {
+			return;
+		}
+		pose.bones[i] = skeleton->get_bone_global_pose(bone >= 0 && bone < skeleton->get_bone_count() ? bone : 0) * used_skin->get_bind_pose(i);
+	}
+	posed = virtual_mesh->measure_pose(pose);
 }
 
 void VirtualMeshInstance3D::_upload_cut() {
@@ -130,7 +175,7 @@ void VirtualMeshInstance3D::update_cut_for_camera(const Camera3D *p_camera) {
 	}
 
 	cut.clear();
-	drawn_triangle_count = virtual_mesh->select_clusters(camera, cut);
+	drawn_triangle_count = virtual_mesh->select_clusters(camera, cut, posed ? &pose : nullptr);
 	drawn_cluster_count = cut.size();
 	if (cut.size() == previous_cut.size() && (cut.is_empty() || memcmp(cut.ptr(), previous_cut.ptr(), sizeof(uint32_t) * cut.size()) == 0)) {
 		return;
@@ -143,6 +188,7 @@ void VirtualMeshInstance3D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			set_process_internal(true);
+			_resolve_skeleton_path();
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			set_process_internal(false);
@@ -168,6 +214,7 @@ void VirtualMeshInstance3D::set_virtual_mesh(const Ref<VirtualMesh> &p_mesh) {
 		virtual_mesh->connect_changed(callable_mp(this, &VirtualMeshInstance3D::_virtual_mesh_changed));
 	}
 	_rebuild();
+	_update_pose();
 }
 
 Ref<VirtualMesh> VirtualMeshInstance3D::get_virtual_mesh() const {
@@ -188,6 +235,30 @@ void VirtualMeshInstance3D::set_freeze_cut(bool p_freeze) {
 
 bool VirtualMeshInstance3D::is_cut_frozen() const {
 	return freeze_cut;
+}
+
+void VirtualMeshInstance3D::set_skin(const Ref<Skin> &p_skin) {
+	skin = p_skin;
+	used_skin = p_skin;
+	_resolve_skeleton_path();
+}
+
+Ref<Skin> VirtualMeshInstance3D::get_skin() const {
+	return skin;
+}
+
+void VirtualMeshInstance3D::set_skeleton_path(const NodePath &p_path) {
+	skeleton_path = p_path;
+	used_skin = skin;
+	_resolve_skeleton_path();
+}
+
+NodePath VirtualMeshInstance3D::get_skeleton_path() const {
+	return skeleton_path;
+}
+
+Ref<SkinReference> VirtualMeshInstance3D::get_skin_reference() const {
+	return skin_reference;
 }
 
 int VirtualMeshInstance3D::get_drawn_triangle_count() const {
@@ -216,6 +287,11 @@ void VirtualMeshInstance3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_lod_error_pixels"), &VirtualMeshInstance3D::get_lod_error_pixels);
 	ClassDB::bind_method(D_METHOD("set_freeze_cut", "freeze"), &VirtualMeshInstance3D::set_freeze_cut);
 	ClassDB::bind_method(D_METHOD("is_cut_frozen"), &VirtualMeshInstance3D::is_cut_frozen);
+	ClassDB::bind_method(D_METHOD("set_skin", "skin"), &VirtualMeshInstance3D::set_skin);
+	ClassDB::bind_method(D_METHOD("get_skin"), &VirtualMeshInstance3D::get_skin);
+	ClassDB::bind_method(D_METHOD("set_skeleton_path", "path"), &VirtualMeshInstance3D::set_skeleton_path);
+	ClassDB::bind_method(D_METHOD("get_skeleton_path"), &VirtualMeshInstance3D::get_skeleton_path);
+	ClassDB::bind_method(D_METHOD("get_skin_reference"), &VirtualMeshInstance3D::get_skin_reference);
 	ClassDB::bind_method(D_METHOD("update_cut_for_camera", "camera"), &VirtualMeshInstance3D::update_cut_for_camera);
 	ClassDB::bind_method(D_METHOD("get_drawn_triangle_count"), &VirtualMeshInstance3D::get_drawn_triangle_count);
 	ClassDB::bind_method(D_METHOD("get_drawn_cluster_count"), &VirtualMeshInstance3D::get_drawn_cluster_count);
@@ -224,6 +300,9 @@ void VirtualMeshInstance3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "virtual_mesh", PROPERTY_HINT_RESOURCE_TYPE, "VirtualMesh"), "set_virtual_mesh", "get_virtual_mesh");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_error_pixels", PROPERTY_HINT_RANGE, "0.01,32,0.01,or_greater,suffix:px"), "set_lod_error_pixels", "get_lod_error_pixels");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "freeze_cut"), "set_freeze_cut", "is_cut_frozen");
+	ADD_GROUP("Skeleton", "");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "skin", PROPERTY_HINT_RESOURCE_TYPE, "Skin"), "set_skin", "get_skin");
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "skeleton", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Skeleton3D"), "set_skeleton_path", "get_skeleton_path");
 }
 
 VirtualMeshInstance3D::VirtualMeshInstance3D() {

@@ -30,8 +30,10 @@
 
 #include "virtual_geometry_builder.h"
 
+#include "core/math/aabb.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 
 #include <meshoptimizer.h>
 
@@ -40,13 +42,165 @@
 namespace {
 
 constexpr uint32_t ATTRIBUTE_COUNT = 5; // Normal xyz, UV xy.
+constexpr uint32_t MAX_ATTRIBUTES = 32; // The simplifier's limit.
+constexpr uint32_t MAX_BONE_CHANNELS = MAX_ATTRIBUTES - ATTRIBUTE_COUNT;
 
 struct Mesh {
 	const float *positions = nullptr; // xyz per vertex.
 	const float *attributes = nullptr; // ATTRIBUTE_COUNT per vertex, or null.
 	uint32_t vertex_count = 0;
 	const uint32_t *position_remap = nullptr; // Vertex to first vertex at the same position.
+	const VirtualGeometryBuilder::Skinning *skinning = nullptr;
+	LocalVector<float> bone_reach;
+	HashMap<uint64_t, uint32_t> pair_ids;
 };
+
+uint64_t pair_key(uint32_t p_a, uint32_t p_b) {
+	return (uint64_t(MIN(p_a, p_b)) << 32) | MAX(p_a, p_b);
+}
+
+// The bones that move any corner of a triangle.
+void triangle_bones(const VirtualGeometryBuilder::Skinning &p_skinning, const uint32_t *p_triangle, LocalVector<uint32_t> &r_bones) {
+	r_bones.clear();
+	for (int k = 0; k < 3; k++) {
+		for (uint32_t i = 0; i < p_skinning.influences; i++) {
+			const uint32_t at = p_triangle[k] * p_skinning.influences + i;
+			if (p_skinning.weights[at] > 0.0f && !r_bones.has(p_skinning.bones[at])) {
+				r_bones.push_back(p_skinning.bones[at]);
+			}
+		}
+	}
+}
+
+// Finds the bones that meet, where, and how far they reach.
+void find_bone_pairs(const uint32_t *p_indices, uint32_t p_index_count, uint32_t p_bone_count, Mesh &r_mesh, LocalVector<VirtualGeometryBuilder::BonePair> &r_pairs) {
+	LocalVector<AABB> bounds;
+	LocalVector<uint32_t> bones;
+	for (uint32_t t = 0; t < p_index_count; t += 3) {
+		triangle_bones(*r_mesh.skinning, p_indices + t, bones);
+		for (uint32_t i = 0; i < bones.size(); i++) {
+			for (uint32_t j = i + 1; j < bones.size(); j++) {
+				const uint64_t key = pair_key(bones[i], bones[j]);
+				const HashMap<uint64_t, uint32_t>::Iterator it = r_mesh.pair_ids.find(key);
+				const uint32_t id = it ? it->value : r_pairs.size();
+				for (int k = 0; k < 3; k++) {
+					const float *p = r_mesh.positions + p_indices[t + k] * 3;
+					const Vector3 position(p[0], p[1], p[2]);
+					if (id == bounds.size()) {
+						r_mesh.pair_ids.insert(key, id);
+						VirtualGeometryBuilder::BonePair pair;
+						pair.bones[0] = MIN(bones[i], bones[j]);
+						pair.bones[1] = MAX(bones[i], bones[j]);
+						r_pairs.push_back(pair);
+						bounds.push_back(AABB(position, Vector3()));
+					} else {
+						bounds[id].expand_to(position);
+					}
+				}
+			}
+		}
+	}
+	// Never 0, even if all the triangles that bones share have no size.
+	AABB all;
+	for (uint32_t i = 0; i < bounds.size(); i++) {
+		all = i == 0 ? bounds[i] : all.merge(bounds[i]);
+	}
+	const float least_reach = MAX(float(all.get_longest_axis_size()) * 1e-6f, 1e-15f);
+	r_mesh.bone_reach.resize_initialized(p_bone_count);
+	for (uint32_t i = 0; i < r_pairs.size(); i++) {
+		r_pairs[i].center = bounds[i].get_center();
+		r_pairs[i].radius = bounds[i].size.length() * 0.5f;
+		for (int32_t bone : r_pairs[i].bones) {
+			r_mesh.bone_reach[bone] = MAX(MAX(r_mesh.bone_reach[bone], r_pairs[i].radius), least_reach);
+		}
+	}
+	for (VirtualGeometryBuilder::BonePair &pair : r_pairs) {
+		pair.reach = MIN(r_mesh.bone_reach[pair.bones[0]], r_mesh.bone_reach[pair.bones[1]]);
+	}
+}
+
+// The skinned surface under a triangle is curved if the weights of its corners differ.
+// In the middle of an edge it is a quarter of the difference between the weights, times
+// what the difference between the bones' transforms makes of the edge, off the triangle.
+Vector3 triangle_bend(const Mesh &p_mesh, const uint32_t *p_triangle) {
+	const VirtualGeometryBuilder::Skinning &skinning = *p_mesh.skinning;
+	Vector3 largest;
+	for (int k = 0; k < 3; k++) {
+		const uint32_t ends[2] = { p_triangle[k], p_triangle[(k + 1) % 3] };
+		float difference = 0.0f;
+		for (int e = 0; e < 2; e++) {
+			for (uint32_t i = 0; i < skinning.influences; i++) {
+				const int32_t bone = skinning.bones[ends[e] * skinning.influences + i];
+				float weight = skinning.weights[ends[e] * skinning.influences + i];
+				for (uint32_t j = 0; j < skinning.influences; j++) {
+					if (skinning.bones[ends[1 - e] * skinning.influences + j] == bone) {
+						weight -= skinning.weights[ends[1 - e] * skinning.influences + j];
+					}
+				}
+				difference += MAX(weight, 0.0f) * 0.5f;
+			}
+		}
+		const float *a = p_mesh.positions + ends[0] * 3;
+		const float *b = p_mesh.positions + ends[1] * 3;
+		largest = largest.max(Vector3(a[0] - b[0], a[1] - b[1], a[2] - b[2]).abs() * (difference * 0.25f));
+	}
+	return largest;
+}
+
+struct SkinList {
+	LocalVector<uint32_t> bones; // Sorted, like the pairs.
+	LocalVector<uint32_t> pairs;
+
+	void sort_unique() {
+		for (LocalVector<uint32_t> *list : { &bones, &pairs }) {
+			list->sort();
+			uint32_t count = 0;
+			for (uint32_t i = 0; i < list->size(); i++) {
+				if (i == 0 || (*list)[i] != (*list)[count - 1]) {
+					(*list)[count++] = (*list)[i];
+				}
+			}
+			list->resize(count);
+		}
+	}
+
+	void store(LocalVector<uint32_t> &r_lists, VirtualGeometryBuilder::Sphere &r_sphere) const {
+		r_sphere.skin_offset = r_lists.size();
+		r_sphere.bone_count = bones.size();
+		r_sphere.pair_count = pairs.size();
+		for (uint32_t bone : bones) {
+			r_lists.push_back(bone);
+		}
+		for (uint32_t pair : pairs) {
+			r_lists.push_back(pair);
+		}
+	}
+};
+
+void make_skin_list(const Mesh &p_mesh, const LocalVector<uint32_t> &p_indices, SkinList &r_list) {
+	HashSet<uint32_t> bones;
+	HashSet<uint32_t> pairs;
+	LocalVector<uint32_t> corners;
+	for (uint32_t t = 0; t < p_indices.size(); t += 3) {
+		triangle_bones(*p_mesh.skinning, &p_indices[t], corners);
+		for (uint32_t i = 0; i < corners.size(); i++) {
+			bones.insert(corners[i]);
+			for (uint32_t j = i + 1; j < corners.size(); j++) {
+				pairs.insert(p_mesh.pair_ids[pair_key(corners[i], corners[j])]);
+			}
+		}
+	}
+	if (bones.is_empty()) {
+		bones.insert(0); // No vertex has any weight. Every cluster needs a bone.
+	}
+	for (uint32_t bone : bones) {
+		r_list.bones.push_back(bone);
+	}
+	for (uint32_t pair : pairs) {
+		r_list.pairs.push_back(pair);
+	}
+	r_list.sort_unique();
+}
 
 struct PendingCluster {
 	LocalVector<uint32_t> indices; // Global vertex indices.
@@ -156,12 +310,42 @@ struct LevelJob {
 	const LocalVector<PendingCluster> *pending = nullptr;
 	const LocalVector<LocalVector<uint32_t>> *groups = nullptr; // Pending cluster ids per group.
 	const uint8_t *position_locked = nullptr;
+	const LocalVector<uint32_t> *skin_lists = nullptr;
 	uint32_t level = 0;
 
 	// Per group output.
+	LocalVector<SkinList> group_skin;
 	LocalVector<bool> simplified;
 	LocalVector<VirtualGeometryBuilder::Sphere> group_sphere;
 	LocalVector<LocalVector<LocalVector<uint32_t>>> new_clusters;
+
+	// Appends the bone weights, in mesh units, to the attributes the simplifier sees.
+	// Bones that have to share a channel are far apart in the list of bones, and so
+	// hardly ever on the mesh.
+	uint32_t add_bone_channels(const LocalVector<uint32_t> &p_bones, LocalGeometry &r_local) const {
+		const uint32_t base = mesh->attributes ? ATTRIBUTE_COUNT : 0;
+		const uint32_t channels = MIN(p_bones.size(), MAX_BONE_CHANNELS);
+		const uint32_t stride = base + channels;
+		LocalVector<float> attributes;
+		attributes.resize_initialized(r_local.global_of_local.size() * stride);
+		for (uint32_t v = 0; v < r_local.global_of_local.size(); v++) {
+			float *to = &attributes[v * stride];
+			for (uint32_t k = 0; k < base; k++) {
+				to[k] = r_local.attributes[v * base + k];
+			}
+			const VirtualGeometryBuilder::Skinning &skinning = *mesh->skinning;
+			for (uint32_t i = 0; i < skinning.influences; i++) {
+				const uint32_t at = r_local.global_of_local[v] * skinning.influences + i;
+				if (skinning.weights[at] > 0.0f) {
+					const uint32_t bone = skinning.bones[at];
+					const uint32_t rank = p_bones.span().bisect(bone, true);
+					to[base + rank % channels] += skinning.weights[at] * mesh->bone_reach[bone];
+				}
+			}
+		}
+		r_local.attributes = attributes;
+		return channels;
+	}
 
 	void run(uint32_t p_group) {
 		const LocalVector<uint32_t> &members = (*groups)[p_group];
@@ -182,10 +366,34 @@ struct LevelJob {
 		out.resize(merged.size());
 		float result_error = 0.0f;
 		const unsigned int options = meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute;
+		float weights[MAX_ATTRIBUTES] = { settings->normal_weight, settings->normal_weight, settings->normal_weight, settings->uv_weight, settings->uv_weight };
+		uint32_t attribute_count = mesh->attributes ? ATTRIBUTE_COUNT : 0;
+		if (mesh->skinning) {
+			SkinList &skin = group_skin[p_group];
+			for (uint32_t id : members) {
+				const VirtualGeometryBuilder::Sphere &s = (*pending)[id].self;
+				for (uint32_t i = 0; i < s.bone_count + s.pair_count; i++) {
+					(i < s.bone_count ? skin.bones : skin.pairs).push_back((*skin_lists)[s.skin_offset + i]);
+				}
+			}
+			skin.sort_unique();
+			if (skin.bones.size() > 1) {
+				const uint32_t channels = add_bone_channels(skin.bones, local);
+				// The simplifier measures in units of the group's largest side.
+				AABB bounds(Vector3(local.positions[0], local.positions[1], local.positions[2]), Vector3());
+				for (uint32_t i = 3; i < local.positions.size(); i += 3) {
+					bounds.expand_to(Vector3(local.positions[i], local.positions[i + 1], local.positions[i + 2]));
+				}
+				const float extent = bounds.get_longest_axis_size();
+				for (uint32_t i = 0; i < channels; i++) {
+					weights[attribute_count + i] = extent > 0.0f ? 1.0f / extent : 0.0f;
+				}
+				attribute_count += channels;
+			}
+		}
 		size_t out_count;
-		if (mesh->attributes) {
-			const float weights[ATTRIBUTE_COUNT] = { settings->normal_weight, settings->normal_weight, settings->normal_weight, settings->uv_weight, settings->uv_weight };
-			out_count = meshopt_simplifyWithAttributes(out.ptr(), local.indices.ptr(), local.indices.size(), local.positions.ptr(), local.global_of_local.size(), sizeof(float) * 3, local.attributes.ptr(), sizeof(float) * ATTRIBUTE_COUNT, weights, ATTRIBUTE_COUNT, local.lock.ptr(), target, FLT_MAX, options, &result_error);
+		if (attribute_count > 0) {
+			out_count = meshopt_simplifyWithAttributes(out.ptr(), local.indices.ptr(), local.indices.size(), local.positions.ptr(), local.global_of_local.size(), sizeof(float) * 3, local.attributes.ptr(), sizeof(float) * attribute_count, weights, attribute_count, local.lock.ptr(), target, FLT_MAX, options, &result_error);
 		} else {
 			out_count = meshopt_simplifyWithAttributes(out.ptr(), local.indices.ptr(), local.indices.size(), local.positions.ptr(), local.global_of_local.size(), sizeof(float) * 3, nullptr, 0, nullptr, 0, local.lock.ptr(), target, FLT_MAX, options, &result_error);
 		}
@@ -200,6 +408,7 @@ struct LevelJob {
 		// least every child's: both stay monotonic up the DAG.
 		LocalVector<float> spheres;
 		float max_child_error = 0.0f;
+		Vector3 bend;
 		for (uint32_t id : members) {
 			const VirtualGeometryBuilder::Sphere &s = (*pending)[id].self;
 			spheres.push_back(s.center.x);
@@ -207,12 +416,20 @@ struct LevelJob {
 			spheres.push_back(s.center.z);
 			spheres.push_back(s.radius);
 			max_child_error = MAX(max_child_error, s.error);
+			bend = bend.max(s.bend);
 		}
 		const meshopt_Bounds b = meshopt_computeSphereBounds(spheres.ptr(), members.size(), sizeof(float) * 4, spheres.ptr() + 3, sizeof(float) * 4);
 		VirtualGeometryBuilder::Sphere gs;
 		gs.center = Vector3(b.center[0], b.center[1], b.center[2]);
 		gs.radius = b.radius;
 		gs.error = max_child_error + result_error;
+		if (mesh->skinning && group_skin[p_group].bones.size() > 1) {
+			for (size_t i = 0; i < out_count; i += 3) {
+				const uint32_t triangle[3] = { local.global_of_local[out[i]], local.global_of_local[out[i + 1]], local.global_of_local[out[i + 2]] };
+				bend = bend.max(triangle_bend(*mesh, triangle));
+			}
+		}
+		gs.bend = bend;
 		group_sphere[p_group] = gs;
 
 		out.resize(out_count);
@@ -227,7 +444,7 @@ struct LevelJob {
 
 } // namespace
 
-bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result, const uint8_t *p_locked) {
+bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result, const uint8_t *p_locked, const Skinning *p_skinning) {
 	r_result = Result();
 	ERR_FAIL_NULL_V(p_positions, false);
 	ERR_FAIL_NULL_V(p_indices, false);
@@ -274,6 +491,18 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 
 	r_result.source_triangles = p_index_count / 3;
 
+	if (p_skinning) {
+		ERR_FAIL_COND_V(p_skinning->bones == nullptr || p_skinning->weights == nullptr || p_skinning->influences == 0, false);
+		int32_t largest = 0;
+		for (uint32_t i = 0; i < p_vertex_count * p_skinning->influences; i++) {
+			// Bone indices are 16-bit in the vertex buffer.
+			ERR_FAIL_COND_V_MSG(p_skinning->weights[i] > 0.0f && (p_skinning->bones[i] < 0 || p_skinning->bones[i] > UINT16_MAX), false, "Bone out of range.");
+			largest = p_skinning->weights[i] > 0.0f ? MAX(largest, p_skinning->bones[i]) : largest;
+		}
+		mesh.skinning = p_skinning;
+		find_bone_pairs(p_indices, p_index_count, largest + 1, mesh, r_result.bone_pairs);
+	}
+
 	// Writes a pending cluster to the result with its parent still open.
 	auto emit = [&](PendingCluster &p_cluster) {
 		Cluster c;
@@ -281,9 +510,8 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 		c.index_count = p_cluster.indices.size();
 		c.level = p_cluster.level;
 		c.self = p_cluster.self;
+		c.parent = p_cluster.self;
 		c.parent.error = FLT_MAX;
-		c.parent.center = p_cluster.self.center;
-		c.parent.radius = p_cluster.self.radius;
 		cull_bounds(mesh, p_cluster.indices, c);
 		for (uint32_t idx : p_cluster.indices) {
 			r_result.indices.push_back(idx);
@@ -310,6 +538,11 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 			pc.self.center = tmp.cull_center;
 			pc.self.radius = tmp.cull_radius;
 			pc.self.error = 0.0f;
+			if (mesh.skinning) {
+				SkinList skin;
+				make_skin_list(mesh, pc.indices, skin);
+				skin.store(r_result.skin_lists, pc.self);
+			}
 			emit(pc);
 		}
 	}
@@ -373,7 +606,9 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 		job.pending = &pending;
 		job.groups = &groups;
 		job.position_locked = position_locked.ptr();
+		job.skin_lists = &r_result.skin_lists;
 		job.level = level;
+		job.group_skin.resize(group_count);
 		job.simplified.resize(group_count);
 		job.group_sphere.resize(group_count);
 		job.new_clusters.resize(group_count);
@@ -398,7 +633,10 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 				}
 				continue;
 			}
-			const Sphere &gs = job.group_sphere[g];
+			Sphere &gs = job.group_sphere[g];
+			if (mesh.skinning) {
+				job.group_skin[g].store(r_result.skin_lists, gs);
+			}
 			for (uint32_t id : groups[g]) {
 				r_result.clusters[pending[id].output_index].parent = gs;
 			}

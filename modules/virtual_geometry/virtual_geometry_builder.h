@@ -51,12 +51,41 @@
 //
 // Simplification never moves vertices, so every level indexes into the
 // source vertex buffer and attributes stay exact.
+//
+// Skinned meshes are clustered in their bind pose. The bone weights count in the
+// simplifier's error as the distance they can move the surface: the weight times
+// the reach of the bone, which is the size of the area it shares with another one.
+// Even with exact weights, a large triangle stays flat where small ones follow the
+// bend of a joint: that part of the error is kept apart, as it depends on the pose.
+// Each LOD sphere lists the bones and the pairs of bones that move what is in it,
+// so its place and error can be bounded in any pose.
 class VirtualGeometryBuilder {
 public:
 	struct Sphere {
 		Vector3 center;
 		float radius = 0.0f;
 		float error = 0.0f;
+		// How far triangles cut corners where bones bend the mesh: along each axis, per
+		// unit that the transforms of two bones differ there.
+		Vector3 bend;
+		// Into Result::skin_lists: first the bones, then the bone pairs.
+		uint32_t skin_offset = 0;
+		uint32_t bone_count = 0;
+		uint32_t pair_count = 0;
+	};
+
+	// Bones that meet in at least one source triangle, and a sphere around all of those.
+	struct BonePair {
+		int32_t bones[2] = {};
+		Vector3 center;
+		float radius = 0.0f;
+		float reach = 0.0f; // What the error of these bones' weights was measured with.
+	};
+
+	struct Skinning {
+		const int32_t *bones = nullptr; // influences per vertex, like the weights.
+		const float *weights = nullptr;
+		uint32_t influences = 4;
 	};
 
 	struct Cluster {
@@ -87,12 +116,14 @@ public:
 	struct Result {
 		LocalVector<uint32_t> indices;
 		LocalVector<Cluster> clusters;
+		LocalVector<uint32_t> skin_lists;
+		LocalVector<BonePair> bone_pairs;
 		uint32_t level_count = 0;
 		uint32_t source_triangles = 0;
 		uint32_t root_triangles = 0; // Triangles in the coarsest possible cut.
 	};
 
-	// p_normals, p_uvs and p_locked may be null. Vertices with p_locked set stay
+	// p_normals, p_uvs, p_locked and p_skinning may be null. Vertices with p_locked set stay
 	// in place at every level. Returns false on invalid input.
-	static bool build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result, const uint8_t *p_locked = nullptr);
+	static bool build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result, const uint8_t *p_locked = nullptr, const Skinning *p_skinning = nullptr);
 };

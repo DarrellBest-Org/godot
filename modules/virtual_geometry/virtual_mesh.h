@@ -55,6 +55,14 @@ public:
 	static constexpr int RANGE_STRIDE = 3;
 	// Per cluster: tight sphere (center, radius), normal cone (axis, cutoff).
 	static constexpr int CULL_STRIDE = 8;
+	// Per cluster, for its own and its parent's LOD sphere: where its bones and then its
+	// bone pairs start in cluster_skin, and how many there are of each.
+	static constexpr int SKIN_STRIDE = 6;
+	// Per cluster: how its own and its parent's error grow, along each axis, with the
+	// difference between bones.
+	static constexpr int BEND_STRIDE = 6;
+	// Per bone pair: both bones, sphere around where they meet (center, radius), reach.
+	static constexpr int PAIR_STRIDE = 7;
 
 	struct CameraState {
 		Vector3 position; // In mesh space.
@@ -63,12 +71,23 @@ public:
 		float error_pixels = 1.0f; // Largest allowed screen-space error.
 	};
 
+	// Where the bones have moved a skinned mesh, and how much that can add to the errors.
+	struct Pose {
+		LocalVector<Transform3D> bones; // From the bind pose, in mesh space.
+		LocalVector<float> stretch; // Per bone: the most it lengthens anything.
+		LocalVector<float> spread; // Per bone pair: how far it pulls the surface apart, over its reach.
+	};
+
 private:
 	Array arrays; // Vertex arrays (Mesh::ARRAY_*), no index array.
 	PackedInt32Array cluster_indices;
 	PackedInt32Array cluster_ranges;
 	PackedFloat32Array cluster_lod;
 	PackedFloat32Array cluster_cull;
+	PackedInt32Array cluster_skin;
+	PackedFloat32Array cluster_bend;
+	PackedFloat32Array bone_pairs;
+	int bone_count = 0; // 0 if this isn't skinned, or its arrays don't fit together.
 	int level_count = 0;
 	int source_triangle_count = 0;
 	int root_triangle_count = 0;
@@ -89,7 +108,9 @@ private:
 	void _pages_changed();
 	void _restore() const;
 	bool _saves_pages_only() const;
+	int _count_bones() const;
 	_FORCE_INLINE_ static bool _error_acceptable(const float *p_sphere, const CameraState &p_camera);
+	bool _posed_error_acceptable(const float *p_sphere, const int32_t *p_skin, const float *p_bend, const CameraState &p_camera, const Pose &p_pose) const;
 
 protected:
 	static void _bind_methods();
@@ -113,6 +134,12 @@ public:
 	PackedFloat32Array get_cluster_lod() const;
 	void set_cluster_cull(const PackedFloat32Array &p_cull);
 	PackedFloat32Array get_cluster_cull() const;
+	void set_cluster_skin(const PackedInt32Array &p_skin);
+	PackedInt32Array get_cluster_skin() const;
+	void set_cluster_bend(const PackedFloat32Array &p_bend);
+	PackedFloat32Array get_cluster_bend() const;
+	void set_bone_pairs(const PackedFloat32Array &p_pairs);
+	PackedFloat32Array get_bone_pairs() const;
 	void set_level_count(int p_count);
 	int get_level_count() const;
 	void set_source_triangle_count(int p_count);
@@ -137,9 +164,14 @@ public:
 	int get_cluster_count() const;
 	int get_vertex_count() const;
 	bool is_empty() const;
+	// Bones deform it, and how is known well enough to pick a cut for a pose.
+	bool is_skinned() const { return bone_count > 0; }
+	// Fills in the rest of r_pose from its bones. False if there are too few of them.
+	bool measure_pose(Pose &r_pose) const;
 
 	// Appends the clusters of the cut for p_camera; returns its triangle count.
-	uint32_t select_clusters(const CameraState &p_camera, LocalVector<uint32_t> &r_clusters) const;
+	// Without a pose, a skinned mesh is in its bind pose.
+	uint32_t select_clusters(const CameraState &p_camera, LocalVector<uint32_t> &r_clusters, const Pose *p_pose = nullptr) const;
 	// Script/test helper: triangles in the cut seen from p_position (mesh space).
 	int get_cut_triangle_count(const Vector3 &p_position, float p_pixels_per_unit, float p_error_pixels) const;
 	// Script/test helper: index buffer of that cut.

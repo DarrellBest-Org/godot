@@ -45,7 +45,6 @@
 Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3Array &p_seam_positions) {
 	ERR_FAIL_COND_V(p_arrays.size() != Mesh::ARRAY_MAX, ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_arrays[Mesh::ARRAY_VERTEX].get_type() != Variant::PACKED_VECTOR3_ARRAY, ERR_INVALID_PARAMETER, "VirtualMesh needs a PackedVector3Array of vertices.");
-	ERR_FAIL_COND_V_MSG(p_arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL, ERR_UNAVAILABLE, "Skinned meshes are not supported by VirtualMesh yet.");
 
 	const PackedVector3Array vertices = p_arrays[Mesh::ARRAY_VERTEX];
 	ERR_FAIL_COND_V(vertices.is_empty(), ERR_INVALID_PARAMETER);
@@ -76,6 +75,19 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 	}
 	ERR_FAIL_COND_V_MSG(indices.is_empty() || indices.size() % 3 != 0, ERR_INVALID_PARAMETER, "VirtualMesh needs a triangle list.");
 
+	PackedInt32Array bones;
+	PackedFloat32Array weights;
+	VirtualGeometryBuilder::Skinning skinning;
+	const bool has_bones = p_arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL;
+	if (has_bones) {
+		bones = p_arrays[Mesh::ARRAY_BONES];
+		weights = p_arrays[Mesh::ARRAY_WEIGHTS];
+		skinning.bones = bones.ptr();
+		skinning.weights = weights.ptr();
+		skinning.influences = bones.size() / vertices.size();
+		ERR_FAIL_COND_V_MSG((skinning.influences != 4 && skinning.influences != 8) || bones.size() != vertices.size() * int(skinning.influences) || weights.size() != bones.size(), ERR_INVALID_PARAMETER, "VirtualMesh needs 4 or 8 bones and weights per vertex.");
+	}
+
 	LocalVector<uint8_t> locked;
 	if (!p_seam_positions.is_empty()) {
 		HashSet<Vector3> seam;
@@ -90,11 +102,17 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 	}
 
 	VirtualGeometryBuilder::Result result;
-	const bool ok = VirtualGeometryBuilder::build(vertices.ptr(), vertices.size(), normals.is_empty() ? nullptr : normals.ptr(), uvs.is_empty() ? nullptr : uvs.ptr(), indices.ptr(), indices.size(), VirtualGeometryBuilder::Settings(), result, locked.is_empty() ? nullptr : locked.ptr());
+	const bool ok = VirtualGeometryBuilder::build(vertices.ptr(), vertices.size(), normals.is_empty() ? nullptr : normals.ptr(), uvs.is_empty() ? nullptr : uvs.ptr(), indices.ptr(), indices.size(), VirtualGeometryBuilder::Settings(), result, locked.is_empty() ? nullptr : locked.ptr(), has_bones ? &skinning : nullptr);
 	ERR_FAIL_COND_V(!ok, ERR_CANT_CREATE);
 
 	arrays = p_arrays.duplicate();
 	arrays[Mesh::ARRAY_INDEX] = Variant();
+	for (int custom = Mesh::ARRAY_CUSTOM0; custom <= Mesh::ARRAY_CUSTOM3; custom++) {
+		if (arrays[custom].get_type() != Variant::NIL) {
+			WARN_PRINT("VirtualMesh leaves out custom vertex data, such as a third UV set.");
+			arrays[custom] = Variant(); // Its format is not in the arrays, so it couldn't be drawn.
+		}
+	}
 	restored = false;
 
 	cluster_indices.resize(result.indices.size());
@@ -136,6 +154,32 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 		cull[6] = cl.cone_axis.z;
 		cull[7] = cl.cone_cutoff;
 	}
+	cluster_skin.clear();
+	cluster_bend.clear();
+	bone_pairs.clear();
+	if (has_bones) {
+		cluster_skin.resize(count * SKIN_STRIDE + result.skin_lists.size());
+		int32_t *s = cluster_skin.ptrw();
+		for (uint32_t i = 0; i < count; i++) {
+			const VirtualGeometryBuilder::Cluster &cl = result.clusters[i];
+			for (const VirtualGeometryBuilder::Sphere *sphere : { &cl.self, &cl.parent }) {
+				*s++ = count * SKIN_STRIDE + sphere->skin_offset;
+				*s++ = sphere->bone_count;
+				*s++ = sphere->pair_count;
+				for (int axis = 0; axis < 3; axis++) {
+					cluster_bend.push_back(sphere->bend[axis]);
+				}
+			}
+		}
+		for (uint32_t value : result.skin_lists) {
+			*s++ = value;
+		}
+		for (const VirtualGeometryBuilder::BonePair &pair : result.bone_pairs) {
+			for (float value : { float(pair.bones[0]), float(pair.bones[1]), float(pair.center.x), float(pair.center.y), float(pair.center.z), pair.radius, pair.reach }) {
+				bone_pairs.push_back(value);
+			}
+		}
+	}
 	level_count = result.level_count;
 	source_triangle_count = result.source_triangles;
 	root_triangle_count = result.root_triangles;
@@ -170,6 +214,7 @@ Error VirtualMesh::create_from_mesh(const Ref<Mesh> &p_mesh, int p_surface) {
 	ERR_FAIL_COND_V(p_mesh.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_INDEX_V(p_surface, p_mesh->get_surface_count(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_mesh->surface_get_primitive_type(p_surface) != Mesh::PRIMITIVE_TRIANGLES, ERR_INVALID_PARAMETER, "VirtualMesh needs a triangle surface.");
+	ERR_FAIL_COND_V_MSG(p_mesh->get_blend_shape_count() > 0, ERR_UNAVAILABLE, "Meshes with blend shapes are not supported by VirtualMesh yet.");
 	Vector<PackedVector3Array> surfaces;
 	if (p_mesh->get_surface_count() > 1) {
 		for (int i = 0; i < p_mesh->get_surface_count(); i++) {
@@ -197,7 +242,107 @@ bool VirtualMesh::_error_acceptable(const float *p_sphere, const CameraState &p_
 	return error * p_camera.pixels_per_unit <= p_camera.error_pixels * distance;
 }
 
-uint32_t VirtualMesh::select_clusters(const CameraState &p_camera, LocalVector<uint32_t> &r_clusters) const {
+// The largest factor by which p_basis lengthens a vector: the root of the largest
+// eigenvalue of its transpose times itself. In one step, as this runs for every bone.
+static float max_stretch(const Basis &p_basis) {
+	const Vector3 x = p_basis.get_column(0);
+	const Vector3 y = p_basis.get_column(1);
+	const Vector3 z = p_basis.get_column(2);
+	const double xy = x.dot(y);
+	const double xz = x.dot(z);
+	const double yz = y.dot(z);
+	const double mean = (double(x.dot(x)) + y.dot(y) + z.dot(z)) / 3.0;
+	const double xx = x.dot(x) - mean;
+	const double yy = y.dot(y) - mean;
+	const double zz = z.dot(z) - mean;
+	const double deviation = Math::sqrt((xx * xx + yy * yy + zz * zz + 2.0 * (xy * xy + xz * xz + yz * yz)) / 6.0);
+	if (deviation <= mean * 1e-9) {
+		return Math::sqrt(mean); // The same in every direction.
+	}
+	const double determinant = xx * (yy * zz - yz * yz) - xy * (xy * zz - yz * xz) + xz * (xy * yz - yy * xz);
+	const double angle = Math::acos(CLAMP(determinant / (2.0 * deviation * deviation * deviation), -1.0, 1.0)) / 3.0;
+	return Math::sqrt(mean + 2.0 * deviation * Math::cos(angle));
+}
+
+bool VirtualMesh::measure_pose(Pose &r_pose) const {
+	if (!is_skinned() || int(r_pose.bones.size()) < bone_count) {
+		return false;
+	}
+	r_pose.stretch.resize(r_pose.bones.size());
+	for (uint32_t i = 0; i < r_pose.bones.size(); i++) {
+		if (!r_pose.bones[i].is_finite()) {
+			return false;
+		}
+		r_pose.stretch[i] = max_stretch(r_pose.bones[i].basis);
+	}
+	r_pose.spread.resize(bone_pairs.size() / PAIR_STRIDE);
+	for (uint32_t i = 0; i < r_pose.spread.size(); i++) {
+		const float *pair = &bone_pairs[i * PAIR_STRIDE];
+		const Transform3D &a = r_pose.bones[int(pair[0])];
+		const Transform3D &b = r_pose.bones[int(pair[1])];
+		const Vector3 center(pair[2], pair[3], pair[4]);
+		const Basis difference = a.basis - b.basis;
+		// How far apart the two bones put the same point, at most.
+		const float distance = a.xform(center).distance_to(b.xform(center)) + max_stretch(difference) * pair[5];
+		r_pose.spread[i] = MIN(distance / pair[6], 1e15f); // So its square is finite.
+	}
+	return true;
+}
+
+bool VirtualMesh::_posed_error_acceptable(const float *p_sphere, const int32_t *p_skin, const float *p_bend, const CameraState &p_camera, const Pose &p_pose) const {
+	if (p_sphere[4] == FLT_MAX) {
+		return false;
+	}
+	const int32_t *bones = cluster_skin.ptr() + p_skin[0];
+	const int32_t *pairs = bones + p_skin[1];
+	const Vector3 center(p_sphere[0], p_sphere[1], p_sphere[2]);
+
+	// Every bone moves the sphere somewhere else, and the vertices are in between. A
+	// box around them all, like the factors below, can only grow from child to parent:
+	// that takes the same bones and more. So the cut has no cracks in any pose.
+	float stretch = 0.0f;
+	Vector3 least[3]; // Of each column of the bones' transforms.
+	Vector3 most[3];
+	Vector3 from = center - Vector3(p_sphere[3], p_sphere[3], p_sphere[3]);
+	Vector3 to = center + Vector3(p_sphere[3], p_sphere[3], p_sphere[3]);
+	for (int32_t i = 0; i < p_skin[1]; i++) {
+		const Vector3 moved = p_pose.bones[bones[i]].xform(center);
+		const float radius = p_pose.stretch[bones[i]] * p_sphere[3];
+		const Vector3 extent(radius, radius, radius);
+		from = i == 0 ? moved - extent : from.min(moved - extent);
+		to = i == 0 ? moved + extent : to.max(moved + extent);
+		stretch = MAX(stretch, p_pose.stretch[bones[i]]);
+		for (int k = 0; k < 3 && p_skin[1] > 1; k++) {
+			const Vector3 column = p_pose.bones[bones[i]].basis.get_column(k);
+			least[k] = i == 0 ? column : least[k].min(column);
+			most[k] = i == 0 ? column : most[k].max(column);
+		}
+	}
+	float spread = 0.0f;
+	for (int32_t i = 0; i < p_skin[2]; i++) {
+		spread = MAX(spread, p_pose.spread[pairs[i]]);
+	}
+	// The error is the length of two parts: how far the surface moved, which bones
+	// stretch, and how much the weights changed, which bones that part pull apart.
+	// Joints that turn add how much of their curve the triangles leave out. Large
+	// triangles can go from any of the bones to any other, not just between pairs.
+	const Vector3 turn(least[0].distance_to(most[0]), least[1].distance_to(most[1]), least[2].distance_to(most[2]));
+	const float error = p_sphere[4] * Math::sqrt(stretch * stretch + spread * spread) + Vector3(p_bend[0], p_bend[1], p_bend[2]).dot(turn);
+	if (p_camera.orthogonal) {
+		return error * p_camera.pixels_per_unit <= p_camera.error_pixels;
+	}
+	float distance;
+	if (p_skin[1] == 1) {
+		distance = p_camera.position.distance_to((from + to) * 0.5f) - p_pose.stretch[bones[0]] * p_sphere[3];
+	} else {
+		distance = p_camera.position.distance_to(p_camera.position.clamp(from, to));
+	}
+	return error * p_camera.pixels_per_unit <= p_camera.error_pixels * MAX(distance, 1e-6f);
+}
+
+uint32_t VirtualMesh::select_clusters(const CameraState &p_camera, LocalVector<uint32_t> &r_clusters, const Pose *p_pose) const {
+	const int32_t *skin = p_pose != nullptr && is_skinned() ? cluster_skin.ptr() : nullptr;
+	const float *bend = cluster_bend.ptr();
 	const int count = get_cluster_count();
 	const float *lod = cluster_lod.ptr();
 	const int32_t *ranges = cluster_ranges.ptr();
@@ -207,7 +352,14 @@ uint32_t VirtualMesh::select_clusters(const CameraState &p_camera, LocalVector<u
 		// Draw a cluster when its own error is small enough on screen and its
 		// parent's is not. Errors and spheres grow up the DAG, so exactly one
 		// cluster on every path from a source triangle to a root passes.
-		if (_error_acceptable(l, p_camera) && !_error_acceptable(l + 5, p_camera)) {
+		bool draw;
+		if (skin != nullptr) {
+			const int32_t *s = &skin[i * SKIN_STRIDE];
+			draw = _posed_error_acceptable(l, s, bend + i * BEND_STRIDE, p_camera, *p_pose) && !_posed_error_acceptable(l + 5, s + 3, bend + i * BEND_STRIDE + 3, p_camera, *p_pose);
+		} else {
+			draw = _error_acceptable(l, p_camera) && !_error_acceptable(l + 5, p_camera);
+		}
+		if (draw) {
 			r_clusters.push_back(i);
 			triangles += ranges[i * RANGE_STRIDE + 1] / 3;
 		}
@@ -289,10 +441,48 @@ PackedInt32Array VirtualMesh::get_cut_clusters(const Vector3 &p_position, float 
 	return out;
 }
 
+// How many bones the clusters refer to; 0 if anything about them is missing or wrong.
+int VirtualMesh::_count_bones() const {
+	const int count = get_cluster_count();
+	const int size = cluster_skin.size();
+	if (count == 0 || size < count * SKIN_STRIDE || cluster_bend.size() != count * BEND_STRIDE || bone_pairs.size() % PAIR_STRIDE != 0) {
+		return 0;
+	}
+	int bones = 0;
+	const int32_t *skin = cluster_skin.ptr();
+	for (int i = 0; i < count * 2; i++) {
+		const int32_t *s = &skin[i * 3];
+		if (s[0] < count * SKIN_STRIDE || s[1] <= 0 || s[2] < 0 || int64_t(s[0]) + s[1] + s[2] > size) {
+			return 0;
+		}
+		for (int k = 0; k < s[1] + s[2]; k++) {
+			const int32_t value = skin[s[0] + k];
+			if (value < 0 || value >= (k < s[1] ? int(UINT16_MAX) + 1 : bone_pairs.size() / PAIR_STRIDE)) {
+				return 0;
+			}
+			bones = k < s[1] ? MAX(bones, value + 1) : bones;
+		}
+	}
+	for (int i = 0; i < bone_pairs.size(); i += PAIR_STRIDE) {
+		for (int k = 2; k < PAIR_STRIDE; k++) {
+			if (!Math::is_finite(bone_pairs[i + k])) {
+				return 0;
+			}
+		}
+		if (!(bone_pairs[i + PAIR_STRIDE - 1] > 0.0f && bone_pairs[i] >= 0.0f && bone_pairs[i] < bones && bone_pairs[i + 1] >= 0.0f && bone_pairs[i + 1] < bones)) {
+			return 0;
+		}
+	}
+	return bones;
+}
+
 void VirtualMesh::_clusters_changed() {
+	bone_count = _count_bones();
 	{
 		MutexLock lock(pages_mutex);
-		pages.unref();
+		if (is_in_memory() || pages_resource.is_null()) { // Else they are all there is.
+			pages.unref();
+		}
 		pages_failed = false;
 	}
 	if (is_in_memory() && pages_resource.is_valid()) {
@@ -306,7 +496,8 @@ void VirtualMesh::_clusters_changed() {
 
 Ref<VirtualGeometryPages> VirtualMesh::get_pages() {
 	MutexLock lock(pages_mutex);
-	if (pages.is_null() && !pages_failed && is_in_memory() && !is_empty()) {
+	// Pages have no room for bones yet.
+	if (pages.is_null() && !pages_failed && is_in_memory() && !is_empty() && arrays[Mesh::ARRAY_BONES].get_type() == Variant::NIL) {
 		Ref<VirtualGeometryPages> built;
 		built.instantiate();
 		built->cluster_lod = cluster_lod;
@@ -382,6 +573,10 @@ void VirtualMesh::_pages_changed() {
 		cluster_ranges = pages.is_valid() ? pages->cluster_ranges : PackedInt32Array();
 		cluster_lod = pages.is_valid() ? pages->cluster_lod : PackedFloat32Array();
 		cluster_cull = pages.is_valid() ? pages->cluster_cull : PackedFloat32Array();
+		cluster_skin.clear();
+		cluster_bend.clear();
+		bone_pairs.clear();
+		bone_count = 0;
 	}
 	emit_changed();
 }
@@ -400,7 +595,7 @@ bool VirtualMesh::_saves_pages_only() const {
 }
 
 void VirtualMesh::_validate_property(PropertyInfo &p_property) const {
-	const bool in_pages = p_property.name == "arrays" || p_property.name.begins_with("cluster_");
+	const bool in_pages = p_property.name == "arrays" || p_property.name.begins_with("cluster_") || p_property.name == "bone_pairs";
 	if ((in_pages && _saves_pages_only()) || (p_property.name == "pages" && !_saves_pages_only())) {
 		p_property.usage &= ~PROPERTY_USAGE_STORAGE;
 	}
@@ -452,6 +647,33 @@ void VirtualMesh::set_cluster_cull(const PackedFloat32Array &p_cull) {
 
 PackedFloat32Array VirtualMesh::get_cluster_cull() const {
 	return cluster_cull;
+}
+
+void VirtualMesh::set_cluster_skin(const PackedInt32Array &p_skin) {
+	cluster_skin = p_skin;
+	_clusters_changed();
+}
+
+PackedInt32Array VirtualMesh::get_cluster_skin() const {
+	return cluster_skin;
+}
+
+void VirtualMesh::set_cluster_bend(const PackedFloat32Array &p_bend) {
+	cluster_bend = p_bend;
+	_clusters_changed();
+}
+
+PackedFloat32Array VirtualMesh::get_cluster_bend() const {
+	return cluster_bend;
+}
+
+void VirtualMesh::set_bone_pairs(const PackedFloat32Array &p_pairs) {
+	bone_pairs = p_pairs;
+	_clusters_changed();
+}
+
+PackedFloat32Array VirtualMesh::get_bone_pairs() const {
+	return bone_pairs;
 }
 
 void VirtualMesh::set_level_count(int p_count) {
@@ -534,6 +756,12 @@ void VirtualMesh::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_cluster_lod"), &VirtualMesh::get_cluster_lod);
 	ClassDB::bind_method(D_METHOD("set_cluster_cull", "cull"), &VirtualMesh::set_cluster_cull);
 	ClassDB::bind_method(D_METHOD("get_cluster_cull"), &VirtualMesh::get_cluster_cull);
+	ClassDB::bind_method(D_METHOD("set_cluster_skin", "skin"), &VirtualMesh::set_cluster_skin);
+	ClassDB::bind_method(D_METHOD("get_cluster_skin"), &VirtualMesh::get_cluster_skin);
+	ClassDB::bind_method(D_METHOD("set_cluster_bend", "bend"), &VirtualMesh::set_cluster_bend);
+	ClassDB::bind_method(D_METHOD("get_cluster_bend"), &VirtualMesh::get_cluster_bend);
+	ClassDB::bind_method(D_METHOD("set_bone_pairs", "pairs"), &VirtualMesh::set_bone_pairs);
+	ClassDB::bind_method(D_METHOD("get_bone_pairs"), &VirtualMesh::get_bone_pairs);
 	ClassDB::bind_method(D_METHOD("set_level_count", "count"), &VirtualMesh::set_level_count);
 	ClassDB::bind_method(D_METHOD("get_level_count"), &VirtualMesh::get_level_count);
 	ClassDB::bind_method(D_METHOD("set_source_triangle_count", "count"), &VirtualMesh::set_source_triangle_count);
@@ -562,6 +790,9 @@ void VirtualMesh::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "cluster_ranges", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_ranges", "get_cluster_ranges");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "cluster_lod", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_lod", "get_cluster_lod");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "cluster_cull", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_cull", "get_cluster_cull");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "cluster_skin", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_skin", "get_cluster_skin");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "cluster_bend", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_bend", "get_cluster_bend");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "bone_pairs", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_bone_pairs", "get_bone_pairs");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "level_count", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_level_count", "get_level_count");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "source_triangle_count", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_source_triangle_count", "get_source_triangle_count");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "root_triangle_count", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_root_triangle_count", "get_root_triangle_count");
