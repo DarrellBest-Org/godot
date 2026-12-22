@@ -102,6 +102,19 @@ func _build_shell() -> void:
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, -2 - WALL_OFFSET))
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, WALL_OFFSET))
 	_place(corridor, "wall_solid_2x4", Vector3(-16.3 - WALL_OFFSET, 0, -1), 90)
+	# The hall's plaster, so the passage and the wall round its door are one job.
+	_replace_material(corridor, "plaster", load("res://materials/hall_plaster.tres"))
+
+
+## Swaps a kit material (by its slot's name) on every piece under `parent`.
+func _replace_material(parent: Node3D, slot: String, material: Material) -> void:
+	for piece in parent.get_children():
+		for mesh: MeshInstance3D in piece.find_children("*", "MeshInstance3D", true, false):
+			for surface in mesh.mesh.get_surface_count():
+				var own := mesh.mesh.surface_get_material(surface)
+				if own != null and own.resource_name == slot:
+					_root.set_editable_instance(piece, true)  # so the override is saved
+					mesh.set_surface_override_material(surface, material)
 
 
 func _build_basin() -> void:

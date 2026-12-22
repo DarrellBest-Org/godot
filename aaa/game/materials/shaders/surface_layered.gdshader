@@ -7,6 +7,7 @@ shader_type spatial;
 
 #include "surface_common.gdshaderinc"
 #include "res://addons/aaa_render/shaders/wear.gdshaderinc"
+#include "res://addons/aaa_render/shaders/wall_marks.gdshaderinc"
 
 group_uniforms under;
 uniform sampler2D under_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -46,6 +47,10 @@ uniform float dirt : hint_range(0.0, 1.0) = 0.4;
 uniform vec3 dirt_color : source_color = vec3(0.16, 0.13, 0.1);
 uniform float porosity : hint_range(0.0, 1.0) = 0.5;
 
+group_uniforms marks;  // on walls: fine cracks and the tide lines of old damp (wall_marks.gdshaderinc)
+uniform float cracks : hint_range(0.0, 1.0) = 0.0;
+uniform float damp : hint_range(0.0, 1.0) = 0.0;
+
 varying vec3 world_pos;
 varying vec3 world_normal;
 
@@ -70,8 +75,10 @@ vec3 laid_normal(sampler2D map, vec2 uv, ScanFrame frame, vec3 wn, float strengt
 
 void fragment() {
 	vec3 wn = normalize(world_normal);
-	ScanFrame below = scan_frame(world_pos, wn, under_size_m);
-	ScanFrame above = scan_frame(world_pos, wn, coat_size_m);
+	// Walls that face each other across a passage must not mirror one another: each facing starts elsewhere in the scan.
+	vec3 facing_shift = vec3(round(wn.z) * 3.7, 0.0, round(wn.x) * 3.7);
+	ScanFrame below = scan_frame(world_pos + facing_shift, wn, under_size_m);
+	ScanFrame above = scan_frame(world_pos + facing_shift, wn, coat_size_m);
 	vec2 under_uv = turned ? below.uv.yx : below.uv;
 	Wear wear = wear_at(world_pos, wn);
 	float wall = 1.0 - abs(wn.y);
@@ -122,6 +129,14 @@ void fragment() {
 	albedo = mix(albedo, vec3(0.20, 0.17, 0.13), settled * dirt);
 	rough = mix(rough, 0.95, max(settled, dust * 0.5) * dirt);
 	wear_apply(wear, world_pos, wn, porosity, albedo, rough);
+	if (cracks + damp > 0.0 && wall > 0.5) {
+		vec2 facing = normalize(wn.xz);
+		vec2 on_wall = vec2(dot(world_pos.xz, vec2(-facing.y, facing.x)), world_pos.y);
+		float mark_pixel = max(length(dFdx(on_wall)), length(dFdy(on_wall)));
+		// Walls that face each other must not mirror their marks.
+		float seed = 2.0 + dot(round(facing), vec2(1.0, 0.37));
+		wall_marks_apply(wall_marks(on_wall, mark_pixel, cracks, damp, wear.runoff, seed), porosity, albedo, rough);
+	}
 
 	vec3 view_n = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	NORMAL = bump_normal(VERTEX, view_n, coat * coat_thickness_mm * 0.001);
