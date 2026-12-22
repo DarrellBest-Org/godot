@@ -269,7 +269,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 57 | Engine C++ |
+| P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 59 | Engine C++ |
 | P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 66 | Add-on |
 | P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 61 | Add-on |

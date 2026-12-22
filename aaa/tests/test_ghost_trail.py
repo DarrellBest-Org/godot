@@ -1,5 +1,5 @@
-"""GHOST in pixels (P1, `aaa ghost-trail`): the anti-aliasing test scene's moving bar leaves a trail under TAA and
-none without history."""
+"""GHOST in pixels (P1, `aaa ghost-trail`): the anti-aliasing test scene's moving bar leaves no trail under TAA (opaque)
+and none without history; a transparent bar still does."""
 
 from __future__ import annotations
 
@@ -14,17 +14,22 @@ from aaa_platform.service import Platform
 pytestmark = [pytest.mark.godot, pytest.mark.render]
 
 
-def test_taa_leaves_a_trail_behind_a_moving_bar_and_no_aa_or_fxaa_does_not(settings: Settings, tmp_path: Path) -> None:
+def test_taa_leaves_no_trail_behind_a_moving_bar(settings: Settings, tmp_path: Path) -> None:
     report = Platform(settings).ghost_trail(out=str(tmp_path / "ghost"))  # all four modes
     trails = {mode: run["trail_px"] for mode, run in report["modes"].items()}
     print("GHOST", trails, {mode: run["trail_mean_difference"] for mode, run in report["modes"].items()})
     assert trails["off"] == trails["fxaa"] == trails["smaa"] == 0, "no history, no trail"
     assert all(run["noise_floor"] < 0.005 for run in report["modes"].values()), "settled frames agree on one phase"
-    # Measured (RTX 3080, 2026-12-21): TAA 245 px at 8 px a frame (about 30 frames of motion; 4 px a frame: 125,
-    # 16: 445; a transparent bar: 215), no AA, FXAA and SMAA 0. The software renderer (llvmpipe) measures about 53 px,
-    # so the floor is 5 frames of motion, which both clear.
-    assert trails["taa"] >= 8 * 5, "Godot's TAA leaves the bar's history over the striped board for many frames"
-    assert 5 <= report["modes"]["taa"]["trail_frames"] <= 39, "within the 40 frames of motion"
+    # With the history rejection (engine PR "TAA: reject the history of uncovered pixels"): 0 px at 2 to 16 px a frame
+    # on llvmpipe (before: 37, 53, 74, 158; the RTX 3080 measured 125, 245, 445 at 4, 8, 16). The target is 2 px.
+    assert trails["taa"] <= 2, "the bar leaves no trail of old history behind it"
+
+
+def test_a_transparent_bar_still_trails_until_reactive_masks(settings: Settings, tmp_path: Path) -> None:
+    """Transparent objects write no motion vectors, so the history rejection cannot see them (P1 step 2, reactive
+    masks, is what fixes this); the test records that and fails the day it is fixed, so the number moves with it."""
+    report = Platform(settings).ghost_trail(modes=["taa"], alpha=True, out=str(tmp_path / "ghost"))
+    assert report["modes"]["taa"]["trail_px"] >= 8 * 5, report["modes"]["taa"]["trail_px"]
 
 
 def test_ghost_trail_refuses_bad_modes_and_speeds(settings: Settings) -> None:
