@@ -1,0 +1,54 @@
+## Test helper: a camera path with `aim_at` set, sampled while its target moves. Prints "AIM <json>": for each
+## sample the camera position, its forward and right vectors, and where the target was; then the same path with
+## a target straight overhead (the one direction a level horizon cannot hold), with no target (the keys' own
+## headings), and what `problem()` says for a target that is not there.
+##     godot --headless --path <project> --script camera_aim.gd
+extends SceneTree
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var path := Node3D.new()
+	path.set_script(load("res://addons/aaa_cinematics/camera_path.gd"))
+	path.name = "orbit"
+	root.add_child(path)
+	# Three keys on a quarter circle, each facing +X: away from the target, so only `aim_at` can turn the camera to it.
+	for index in 3:
+		var key := Node3D.new()
+		key.name = "k%d" % index
+		var angle := index * PI / 4.0
+		path.add_child(key)
+		key.global_transform = Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(6.0 * cos(angle), 1.5, 6.0 * sin(angle)))
+	var target := Node3D.new()
+	target.name = "target"
+	root.add_child(target)
+	path.set(&"speed", 1.0)
+	path.set(&"aim_at", path.get_path_to(target))
+	path.set(&"aim_offset", Vector3(0, 0.5, 0))
+	path.call(&"rebuild")
+	var total: float = path.call(&"duration")
+	var rows: Array = []
+	for step in 41:
+		var at := total * step / 40.0
+		target.global_position = Vector3(-1.0 + 2.0 * step / 40.0, 0.2 * sin(step * 0.3), 0.5)  # it moves as the camera does
+		rows.append(_row(path.call(&"sample", at), target.global_position))
+	# Straight overhead: the aim is vertical.
+	target.global_position = (path.call(&"sample", 0.0) as Transform3D).origin + Vector3(0, 4.0, 0) - Vector3(0, 0.5, 0)
+	var overhead := _row(path.call(&"sample", 0.0), target.global_position)
+	var problem_with: String = path.call(&"problem")
+	path.set(&"aim_at", NodePath("../nothing_here"))
+	var problem_missing: String = path.call(&"problem")
+	path.set(&"aim_at", NodePath(""))
+	var plain := _row(path.call(&"sample", 0.0), target.global_position)
+	print("AIM ", JSON.stringify({"rows": rows, "overhead": overhead, "plain": plain, "problem_with": problem_with,
+			"problem_missing": problem_missing, "problem_none": path.call(&"problem")}))
+	quit(0)
+
+
+func _row(pose: Transform3D, target: Vector3) -> Dictionary:
+	return {"position": [pose.origin.x, pose.origin.y, pose.origin.z],
+			"forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z],
+			"right": [pose.basis.x.x, pose.basis.x.y, pose.basis.x.z], "target": [target.x, target.y, target.z]}

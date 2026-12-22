@@ -542,3 +542,102 @@ def test_the_30_second_trailer_renders_at_4k_from_the_cli(capsys: pytest.Capture
     assert report["run"]["render_size"] == [3840, 2160]
     width, height, frames = _clip(report["recording"]["clip"])
     assert (width, height) == (3840, 2160) and 900 <= frames <= 908 and report["recording"]["frames"] == frames
+
+
+def _off_degrees(aim: np.ndarray, wanted: np.ndarray) -> np.ndarray:
+    """The angle between two sets of directions, by the cross product (exact near zero, see the handheld test)."""
+    wanted = wanted / np.linalg.norm(wanted, axis=-1, keepdims=True)
+    return np.degrees(np.arcsin(np.clip(np.linalg.norm(np.cross(aim, wanted), axis=-1), 0.0, 1.0)))
+
+
+@pytest.mark.godot
+def test_a_path_with_aim_at_keeps_a_moving_target_in_the_centre_with_a_level_horizon(settings: Settings) -> None:
+    from aaa_platform import process
+
+    probe = Path(__file__).parent / "gdscripts" / "camera_aim.gd"
+    project = str(settings.require_project())
+    run = process.run(
+        [
+            str(settings.require_godot()),
+            "--headless",
+            "--path",
+            project,
+            "--audio-driver",
+            "Dummy",
+            "--script",
+            str(probe),
+        ],
+        timeout=300,
+    )
+    lines = run.lines_with("AIM ")
+    assert lines, run.output[-2000:]
+    found = json.loads(lines[-1].split("AIM ", 1)[1])
+    rows = found["rows"]
+    position, forward = np.array([r["position"] for r in rows]), np.array([r["forward"] for r in rows])
+    right, target = np.array([r["right"] for r in rows]), np.array([r["target"] for r in rows])
+    # The keys all face +X, away from the target; the camera aims at the target (0.5 m above its origin: the
+    # offset) at every sample, while both move, and its horizon stays level.
+    assert _off_degrees(forward, target + np.array([0, 0.5, 0]) - position).max() < 0.01
+    assert (forward @ np.array([1.0, 0, 0])).max() < 0.5, "over 60 degrees from where the keys face, all the way"
+    assert np.abs(right[:, 1]).max() < 1e-5, "no roll"
+    assert np.ptp(target[:, 0]) > 1.9 and np.linalg.norm(position[-1] - position[0]) > 4  # both did move
+    # Straight up: no level horizon exists there, the pose is still a real one (no NaN) and aims at the target.
+    overhead = found["overhead"]
+    assert np.isfinite(overhead["right"]).all() and np.allclose(overhead["forward"], [0, 1, 0], atol=1e-5)
+    assert np.linalg.norm(overhead["right"]) == pytest.approx(1.0, abs=1e-5)
+    # Without a target the keys' headings are back; a target that is not there is a reason not to play.
+    assert np.allclose(found["plain"]["forward"], [1, 0, 0], atol=1e-5)
+    assert found["problem_with"] == "" and found["problem_none"] == ""
+    assert "aim_at" in found["problem_missing"] and "nothing_here" in found["problem_missing"]
+
+
+DUCK = "../../../Dressing/rubber_duck_toy_22"  # from a trailer shot (Views/trailer/NAME) to the duck on the basin floor
+
+
+@pytest.mark.godot
+def test_a_shot_aimed_at_the_duck_holds_it_in_the_centre_and_says_so_in_the_record(settings: Settings) -> None:
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        headless=True,
+        camera_path="s3_rise",
+        overrides=[
+            f"--aaa-set=Views/trailer/s3_rise:aim_at={DUCK}",
+            "--aaa-set=Views/trailer/s3_rise:aim_offset=[0,0.05,0]",
+        ],
+    )
+    assert report["status"] == "pass", report["steps"]
+    played = _played(report)
+    frames = played["frames"]
+    assert played["shots"][0]["aim_at"] == "/root/Pool/Dressing/rubber_duck_toy_22" and len(frames) > 100
+    position, forward = np.array([f["position"] for f in frames]), np.array([f["forward"] for f in frames])
+    aimed = np.array([f["aim_target"] for f in frames])
+    assert np.allclose(aimed, [0.6, -1.75, -0.4], atol=1e-4), "the duck, 5 cm above its origin"
+    assert _off_degrees(forward, aimed - position).max() < 0.01
+    # The camera still rides the shot's own path: both keys at their places, only the heading is the target's.
+    for key in played["keys"]:
+        assert np.allclose(key["pose_position"], key["position"], atol=1e-3)
+    assert (
+        _off_degrees(
+            np.array([k["pose_forward"] for k in played["keys"]]), np.array([k["forward"] for k in played["keys"]])
+        ).max()
+        > 5
+    )
+    # A shot without a target says so too.
+    plain = Platform(settings).playtest(shots=False, route=None, headless=True, camera_path="s3_rise")
+    assert _played(plain)["shots"][0]["aim_at"] == "" and "aim_target" not in _played(plain)["frames"][0]
+
+
+@pytest.mark.godot
+def test_a_shot_aimed_at_nothing_fails_with_its_reason(settings: Settings) -> None:
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        headless=True,
+        camera_path="s3_rise",
+        overrides=["--aaa-set=Views/trailer/s3_rise:aim_at=../../../Dressing/no_such_duck"],
+    )
+    step = next(s for s in report["steps"] if s["step"] == "camera_path")
+    assert report["status"] == "fail" and "aim_at" in step["reason"] and "no_such_duck" in step["reason"], step[
+        "reason"
+    ]
