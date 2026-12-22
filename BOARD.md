@@ -48,6 +48,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
 | G6 | Large-world streaming layer, step 1: an add-on that streams scene tiles in and out around a moving point (cells on a grid, async load with a per-frame budget, hysteresis, a floating origin so coordinates stay precise 20 km out), measured by hitches and memory on a synthetic city and a test for no popping at the cell edge | Claude (Angel's thread, Opus subagent) | claimed | `claude/world-streaming` | | 2026-12-22 20:50 | add-on only; no engine build |
 | G6 | Large-world streaming, step 2: the floating origin shift hitches 17 to 27 ms; profile where it goes and cut it (batching, spreading over frames, or off the main thread), measured with `aaa world-stream` | Claude (Angel's thread, Opus subagent) | claimed | `claude/world-origin-hitch` | | 2026-12-22 22:30 | stacked on PR 226 |
+| P3, G8 | Near black in the pool's basin: soil, rubble concrete and heap timber at measured reflectances, the final contrast moved out of the clipping adjustment into the grade, one vignette instead of two | Claude (Angel's thread) | in progress | `feature/project-thread-y51345` | | 2026-12-22 22:50 | after #220 |
 
 ## Free to claim (highest impact first)
 
