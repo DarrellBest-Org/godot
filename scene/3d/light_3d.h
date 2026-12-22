@@ -178,6 +178,11 @@ private:
 	bool blend_splits;
 	ShadowMode shadow_mode;
 	SkyMode sky_mode = SKY_MODE_LIGHT_AND_SKY;
+	Rect2 projector_area = Rect2(-50, -50, 100, 100);
+	float projector_height = 0.0;
+	float projector_outside = 1.0;
+
+	void _update_projector_area();
 
 protected:
 	static void _bind_methods();
@@ -192,6 +197,17 @@ public:
 
 	void set_sky_mode(SkyMode p_mode);
 	SkyMode get_sky_mode() const;
+
+	void set_projector_area(const Rect2 &p_area);
+	Rect2 get_projector_area() const;
+
+	void set_projector_height(float p_height);
+	float get_projector_height() const;
+
+	void set_projector_outside(float p_outside);
+	float get_projector_outside() const;
+
+	PackedStringArray get_configuration_warnings() const override;
 
 	DirectionalLight3D();
 };

@@ -326,6 +326,7 @@ public:
 			RID process_uniform_set;
 			RID process_uniform_set2;
 		} gi_dependent_sets;
+		RID directional_projector; // The one in gi_dependent_sets.
 
 		RID sdfgi_uniform_set;
 		RID sky_uniform_set;
@@ -362,6 +363,7 @@ public:
 		RID area_light_atlas;
 		RID directional_shadow_depth;
 		RID directional_light_buffer;
+		RID directional_projector;
 
 		// Objects related to our render buffer
 		Ref<VolumetricFog> vfog;

@@ -36,6 +36,16 @@
 		<member name="directional_shadow_split_3" type="float" setter="set_param" getter="get_param" default="0.5">
 			The distance from shadow split 2 to split 3. Relative to [member directional_shadow_max_distance]. Only used when [member directional_shadow_mode] is [constant SHADOW_PARALLEL_4_SPLITS].
 		</member>
+		<member name="projector_area" type="Rect2" setter="set_projector_area" getter="get_projector_area" default="Rect2(-50, -50, 100, 100)">
+			The part of the world [member Light3D.light_projector] covers, as X and Z positions in meters on the horizontal plane at [member projector_height]. The texture's top-left corner lies at the smallest X and Z. Every other point gets the texture's color from where the light's ray through it meets that plane.
+			[b]Note:[/b] Unlike with [OmniLight3D] and [SpotLight3D], the texture is read directly, so it can be a [Texture2DRD] or [ViewportTexture] that changes every frame, and shadows don't need to be enabled. A texture with a single channel is used as a gray one. Only the first [DirectionalLight3D] with a projector is projected, on surfaces and in volumetric fog, and only by the Forward+ renderer. Global illumination does not see it.
+		</member>
+		<member name="projector_height" type="float" setter="set_projector_height" getter="get_projector_height" default="0.0">
+			The height in meters at which the texture covers [member projector_area].
+		</member>
+		<member name="projector_outside" type="float" setter="set_projector_outside" getter="get_projector_outside" default="1.0">
+			The share of the light left outside [member projector_area]. The texture fades to it over its outer edge.
+		</member>
 		<member name="sky_mode" type="int" setter="set_sky_mode" getter="get_sky_mode" enum="DirectionalLight3D.SkyMode" default="0">
 			Whether this [DirectionalLight3D] is visible in the sky, in the scene, or both in the sky and in the scene.
 		</member>

@@ -214,7 +214,7 @@ void Light3D::set_projector(const Ref<Texture2D> &p_texture) {
 	RID tex_id = projector.is_valid() ? projector->get_rid() : RID();
 
 #ifdef DEBUG_ENABLED
-	if (p_texture.is_valid() &&
+	if (p_texture.is_valid() && type != RSE::LIGHT_DIRECTIONAL && // Those are read directly, not copied to an atlas once.
 			(p_texture->is_class("AnimatedTexture") ||
 					p_texture->is_class("AtlasTexture") ||
 					p_texture->is_class("CameraTexture") ||
@@ -556,6 +556,48 @@ DirectionalLight3D::SkyMode DirectionalLight3D::get_sky_mode() const {
 	return sky_mode;
 }
 
+void DirectionalLight3D::_update_projector_area() {
+	RS::get_singleton()->light_directional_set_projector_area(light, projector_area, projector_height, projector_outside);
+}
+
+void DirectionalLight3D::set_projector_area(const Rect2 &p_area) {
+	ERR_FAIL_COND_MSG(p_area.size.x <= 0.0 || p_area.size.y <= 0.0, "The projector area must have a size above zero.");
+	projector_area = p_area;
+	_update_projector_area();
+}
+
+Rect2 DirectionalLight3D::get_projector_area() const {
+	return projector_area;
+}
+
+void DirectionalLight3D::set_projector_height(float p_height) {
+	projector_height = p_height;
+	_update_projector_area();
+}
+
+float DirectionalLight3D::get_projector_height() const {
+	return projector_height;
+}
+
+void DirectionalLight3D::set_projector_outside(float p_outside) {
+	projector_outside = p_outside;
+	_update_projector_area();
+}
+
+float DirectionalLight3D::get_projector_outside() const {
+	return projector_outside;
+}
+
+PackedStringArray DirectionalLight3D::get_configuration_warnings() const {
+	PackedStringArray warnings = Light3D::get_configuration_warnings();
+
+	if (get_projector().is_valid() && OS::get_singleton()->get_current_rendering_method() != "forward_plus") {
+		warnings.push_back(RTR("A DirectionalLight3D's projector texture is only shown by the Forward+ renderer."));
+	}
+
+	return warnings;
+}
+
 void DirectionalLight3D::_validate_property(PropertyInfo &p_property) const {
 	if (Engine::get_singleton()->is_editor_hint()) {
 		if (shadow_mode == SHADOW_ORTHOGONAL && (p_property.name == "directional_shadow_split_1" || p_property.name == "directional_shadow_blend_splits")) {
@@ -568,9 +610,12 @@ void DirectionalLight3D::_validate_property(PropertyInfo &p_property) const {
 			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 		}
 	}
-	if (p_property.name == "light_size" || p_property.name == "light_projector") {
+	if (p_property.name == "light_size") {
 		// Not implemented in DirectionalLight3D (`light_size` is replaced by `light_angular_distance`).
 		p_property.usage = PROPERTY_USAGE_NONE;
+	} else if (p_property.name == "light_projector") {
+		// Read directly rather than from the atlas, so textures that change on the GPU work too.
+		p_property.hint_string = "Texture2D,-AnimatedTexture,-AtlasTexture,-CanvasTexture,-MeshTexture";
 	} else if (p_property.name == "distance_fade_enabled" || p_property.name == "distance_fade_begin" || p_property.name == "distance_fade_shadow" || p_property.name == "distance_fade_length") {
 		// Not relevant for DirectionalLight3D, as the light LOD system only pertains to point lights.
 		// For DirectionalLight3D, `directional_shadow_max_distance` can be used instead.
@@ -587,6 +632,20 @@ void DirectionalLight3D::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_sky_mode", "mode"), &DirectionalLight3D::set_sky_mode);
 	ClassDB::bind_method(D_METHOD("get_sky_mode"), &DirectionalLight3D::get_sky_mode);
+
+	ClassDB::bind_method(D_METHOD("set_projector_area", "area"), &DirectionalLight3D::set_projector_area);
+	ClassDB::bind_method(D_METHOD("get_projector_area"), &DirectionalLight3D::get_projector_area);
+
+	ClassDB::bind_method(D_METHOD("set_projector_height", "height"), &DirectionalLight3D::set_projector_height);
+	ClassDB::bind_method(D_METHOD("get_projector_height"), &DirectionalLight3D::get_projector_height);
+
+	ClassDB::bind_method(D_METHOD("set_projector_outside", "outside"), &DirectionalLight3D::set_projector_outside);
+	ClassDB::bind_method(D_METHOD("get_projector_outside"), &DirectionalLight3D::get_projector_outside);
+
+	ADD_GROUP("Projector", "projector_");
+	ADD_PROPERTY(PropertyInfo(Variant::RECT2, "projector_area", PROPERTY_HINT_NONE, "suffix:m"), "set_projector_area", "get_projector_area");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "projector_height", PROPERTY_HINT_RANGE, "-1000,1000,0.01,or_less,or_greater,suffix:m"), "set_projector_height", "get_projector_height");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "projector_outside", PROPERTY_HINT_RANGE, "0,1,0.01,or_greater"), "set_projector_outside", "get_projector_outside");
 
 	ADD_GROUP("Directional Shadow", "directional_shadow_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "directional_shadow_mode", PROPERTY_HINT_ENUM, "Orthogonal (Fast),PSSM 2 Splits (Average),PSSM 4 Splits (Slow)"), "set_shadow_mode", "get_shadow_mode");

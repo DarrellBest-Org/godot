@@ -407,6 +407,16 @@ bool LightStorage::light_directional_get_blend_splits(RID p_light) const {
 	return light->directional_blend_splits;
 }
 
+void LightStorage::light_directional_set_projector_area(RID p_light, const Rect2 &p_area, float p_height, float p_outside) {
+	Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(light);
+	ERR_FAIL_COND_MSG(p_area.size.x <= 0.0 || p_area.size.y <= 0.0, "A directional light's projector area must have a size above zero.");
+
+	light->projector_area = p_area;
+	light->projector_height = p_height;
+	light->projector_outside = p_outside;
+}
+
 void LightStorage::light_directional_set_sky_mode(RID p_light, RSE::LightDirectionalSkyMode p_mode) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
@@ -711,6 +721,50 @@ void LightStorage::set_max_lights(const uint32_t p_max_lights) {
 	directional_light_buffer = RD::get_singleton()->uniform_buffer_create(directional_light_buffer_size);
 }
 
+void LightStorage::_update_directional_projector(const Light *p_light, const Vector3 &p_direction, const Transform3D &p_camera_transform, DirectionalLightData &r_light_data) {
+	// Every point goes along the light's rays to the horizontal plane the texture lies on. With the light level with
+	// the plane there is no such point, and nothing to project.
+	if (Math::abs(p_direction.y) < 0.001) {
+		return;
+	}
+
+	RID texture = TextureStorage::get_singleton()->texture_get_rd_texture(p_light->projector, true);
+	if (texture.is_null()) {
+		return;
+	}
+
+	const Vector2 slope = Vector2(p_direction.x, p_direction.z) / p_direction.y;
+	const Rect2 &area = p_light->projector_area;
+	const Vector3 world_u = Vector3(1.0, -slope.x, 0.0) / area.size.x;
+	const Vector3 world_v = Vector3(0.0, -slope.y, 1.0) / area.size.y;
+	const Vector2 start = (slope * p_light->projector_height - area.position) / area.size;
+
+	const Vector3 view_u = p_camera_transform.basis.xform_inv(world_u);
+	const Vector3 view_v = p_camera_transform.basis.xform_inv(world_v);
+	r_light_data.projector_u[0] = view_u.x;
+	r_light_data.projector_u[1] = view_u.y;
+	r_light_data.projector_u[2] = view_u.z;
+	r_light_data.projector_u[3] = world_u.dot(p_camera_transform.origin) + start.x;
+	r_light_data.projector_v[0] = view_v.x;
+	r_light_data.projector_v[1] = view_v.y;
+	r_light_data.projector_v[2] = view_v.z;
+	r_light_data.projector_v[3] = world_v.dot(p_camera_transform.origin) + start.y;
+	r_light_data.projector_outside = p_light->projector_outside;
+
+	switch (RD::get_singleton()->texture_get_format(texture).format) {
+		case RD::DATA_FORMAT_R8_UNORM:
+		case RD::DATA_FORMAT_R16_UNORM:
+		case RD::DATA_FORMAT_R16_SFLOAT:
+		case RD::DATA_FORMAT_R32_SFLOAT:
+			r_light_data.projector_mode = 2;
+			break;
+		default:
+			r_light_data.projector_mode = 1;
+			break;
+	}
+	directional_projector = texture;
+}
+
 void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
 	ForwardIDStorage *forward_id_storage = ForwardIDStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -725,6 +779,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	area_light_count = 0;
 
 	r_directional_light_soft_shadows = false;
+	directional_projector = RID();
 
 	for (int i = 0; i < (int)p_lights.size(); i++) {
 		LightInstance *light_instance = light_instance_owner.get_or_null(p_lights[i]);
@@ -795,6 +850,11 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					}
 				} else {
 					angular_diameter = 0.0;
+				}
+
+				light_data.projector_mode = 0;
+				if (light->projector.is_valid() && directional_projector.is_null()) {
+					_update_directional_projector(light, light_transform.basis.get_column(2).normalized(), p_camera_transform, light_data);
 				}
 
 				light_data.bake_mode = light->bake_mode;

@@ -2676,13 +2676,22 @@ void fragment_shader(in SceneData scene_data) {
 			shadow = 1.0;
 #endif
 
+			vec3 directional_color = directional_lights.data[i].color * directional_lights.data[i].energy;
+#ifndef MODE_RENDER_SDF
+			if (directional_lights.data[i].projector_mode != 0) {
+				vec3 projected;
+				DIRECTIONAL_PROJECTOR(directional_lights.data[i], vertex, directional_projector, SAMPLER_LINEAR_CLAMP, projected);
+				directional_color *= projected;
+			}
+#endif
+
 			float size_A = sc_use_directional_soft_shadows() ? directional_lights.data[i].size : 0.0;
 
 			light_compute(normal, directional_lights.data[i].direction, normalize(view), size_A,
 #ifndef DEBUG_DRAW_PSSM_SPLITS
-					directional_lights.data[i].color * directional_lights.data[i].energy,
+					directional_color,
 #else
-					directional_lights.data[i].color * directional_lights.data[i].energy * tint,
+					directional_color * tint,
 #endif
 					true, shadow, f0, roughness, metallic, directional_lights.data[i].specular, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
