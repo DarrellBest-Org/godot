@@ -5,7 +5,7 @@ directions over the upper hemisphere into an albedo atlas (with alpha) and a nor
 the shader can walk each frame's view ray to the surface: parallax between frames). This module then bleeds
 each picture's colours into its clear pixels (so mipmaps and the shader's blend of four frames do not pull dark
 fringes in), writes the import settings (mipmaps on, lossless) and an impostor scene: a MeshInstance3D with a quad
-and the aaa_render addon's ``impostor.gdshader``. Swap a model for it beyond a distance with Godot's visibility
+and the aaa_render addon's ``impostor_lit.gdshader``. Swap a model for it beyond a distance with Godot's visibility
 ranges, or use it alone for things only ever seen far off (trees outside a window).
 """
 
@@ -22,7 +22,7 @@ from scipy import ndimage
 from aaa_platform.errors import AaaError
 from aaa_platform.godot import Godot
 
-SHADER = "res://addons/aaa_render/shaders/impostor.gdshader"
+SHADER = "res://addons/aaa_render/shaders/impostor_lit.gdshader"
 DEFAULT_FRAMES = 12
 DEFAULT_FRAME_SIZE = 256
 # With mipmaps: the atlases are read at a distance. The albedo is VRAM-compressed (S3TC/BC3, 1 byte a pixel: a
@@ -118,6 +118,7 @@ shader_parameter/normal_atlas = ExtResource("3_normal")
 shader_parameter/frames = {report["frames"]}
 shader_parameter/center = Vector3({x:.6g}, {y:.6g}, {z:.6g})
 shader_parameter/radius = {report["radius"]:.6g}
+shader_parameter/roughness = {report["roughness"]:.3g}
 
 [sub_resource type="QuadMesh" id="QuadMesh_impostor"]
 material = SubResource("ShaderMaterial_impostor")

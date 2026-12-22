@@ -43,6 +43,15 @@ func _initialize() -> void:
 			var target := _dependency_path(dependency)
 			if not target.is_empty():
 				used[target] = true
+	# A used imported model uses its own textures: follow what each used file needs, to the end. A model nothing uses
+	# is not followed, so its textures stay unused with it.
+	var queue: Array = used.keys()
+	while not queue.is_empty():
+		for dependency in ResourceLoader.get_dependencies(queue.pop_back()):
+			var target := _dependency_path(dependency)
+			if not target.is_empty() and not used.has(target):
+				used[target] = true
+				queue.append(target)
 	var report := {"scanned": files.size(), "missing": missing, "load_failed": load_failed, "used": used.keys()}
 	print("BUILD DEPENDENCIES %s" % JSON.stringify(report))
 	quit(0)
