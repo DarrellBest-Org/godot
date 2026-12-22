@@ -146,7 +146,7 @@ Next (in order)
      `tests/test_bake_sky.py`: the baked bright side was -174 degrees from the real-time one, now 2 to 3 degrees at
      five yaws and 1.5 with a tilted sky. A LightmapGI's custom sky (`environment_mode` Custom Sky) is not
      corrected; the bake prints a warning. Baking by hand in a 4.7 editor still has the bug.
-     Owed: the pool's rebaked lightmap (Git LFS), then new RTX 3080 baselines and Cycles numbers.
+     The pool is rebaked (2026-12-22). Owed: new RTX 3080 baselines, Cycles numbers for every view.
    - **owed** (PR 94, Thor) Move to Git LFS: `materials/tiles/worn_{grime,look,shape}.png` (21.5 MB, 2048 px, regenerable with
      `aaa tile-wear`) and `slices/pool/pool_wear.png` (2.9 MB); the cloud cannot push LFS. Then re-measure the pool on a GPU.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
@@ -171,8 +171,7 @@ Next (in order)
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (see `BOARD.md`) (branch `claude/stained-glass`): `aaa glass` and
    `AaaStainedGlass`. Real coloured light since 2026-12-22 (R5): shadowed lights carrying a photograph of the windows,
-   in place of the decals, on all ten sun-side windows. Owed: its GPU cost on real hardware; the pool's lightmap was
-   baked with one stained window, so the bounce light on the walls lacks the other nine windows' colour until the rebake.
+   in place of the decals, on all ten sun-side windows. Owed: its GPU cost on real hardware.
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (see `BOARD.md`) (branch `claude/native-4k`): a run renders and captures the
    `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
    the pool's route at 4K is measured. Open: HDR output; a native-resolution (fullscreen at the display's size)
@@ -275,7 +274,10 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 ## Owed, from the G8 debris review (PR 73)
 
 - Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
-- The pool's lightmap was baked with the old, greener stained glass: rebake it, so the bounce light matches the new panes.
+- **done** (2026-12-22) Pool rebaked with the new hall, stained glass, floors and debris: MEDIUM, texel scale 0.5, 16 probe
+  cells along the hall, 188 meshes in 8 layers of 512 x 512.
+- **open** `aaa bake` opens the whole scene in the editor, which needs over 13 GB for the pool. The rebake used a copy with only the
+  baked meshes, their glass and the lights (peak 4 GB, 44 min in software); make that an option of `aaa bake`.
 - Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice, plus its clods and chips) and of the rubble's multimeshes (one per kind, shape, size class and cell).
 - Owed on Thor: look at the wet debris (`wetness`) in sun and shade, and time the pool's three banks (0.46 M triangles near by, on top of 1.3 M for the rest of the debris and soil).
 
