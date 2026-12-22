@@ -224,4 +224,59 @@ TEST_CASE("[WorkerThreadPool] Quit with low priority tasks still queued") {
 	memdelete(pool);
 }
 
+static void static_locking_task(void *p_arg) {
+	MutexLock lock(*(Mutex *)p_arg);
+}
+
+static void static_count_element(void *p_arg, uint32_t p_index) {
+	((SafeNumeric<int> *)p_arg)->increment();
+}
+
+struct GroupWait {
+	Mutex mutex;
+	SafeNumeric<int> elements_run;
+	SafeFlag locked;
+	SafeFlag go;
+	SafeFlag done;
+};
+
+static void static_wait_for_group_with_lock(void *p_arg) {
+	GroupWait *wait = (GroupWait *)p_arg;
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	MutexLock lock(wait->mutex);
+	wait->locked.set();
+	while (!wait->go.is_set()) {
+		OS::get_singleton()->delay_usec(100);
+	}
+	WorkerThreadPool::GroupID group = pool->add_native_group_task(static_count_element, &wait->elements_run, 20, -1, true);
+	pool->help_group_task(group);
+	wait->done.set_to(wait->elements_run.get() == 20);
+	lock.temp_unlock(); // The threads are free again, whether or not the group was run.
+	pool->wait_for_group_task_completion(group);
+}
+
+TEST_CASE("[WorkerThreadPool] Help a group while every thread is blocked on the caller's lock") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	GroupWait wait;
+	Thread waiter;
+	waiter.start(static_wait_for_group_with_lock, &wait);
+	while (!wait.locked.is_set()) {
+		OS::get_singleton()->delay_usec(100);
+	}
+
+	LocalVector<WorkerThreadPool::TaskID> blocked;
+	for (int i = 0; i < pool->get_thread_count(); i++) {
+		blocked.push_back(pool->add_native_task(static_locking_task, &wait.mutex, true));
+	}
+	OS::get_singleton()->delay_usec(20'000); // Long enough for every thread to take one and block.
+	wait.go.set();
+	waiter.wait_to_finish();
+	for (WorkerThreadPool::TaskID id : blocked) {
+		pool->wait_for_task_completion(id);
+	}
+
+	CHECK_MESSAGE(wait.done.is_set(), "The caller should have run the whole group itself, without a free thread.");
+	CHECK_MESSAGE(wait.elements_run.get() == 20, "Every element should have run exactly once.");
+}
+
 } // namespace TestWorkerThreadPool
