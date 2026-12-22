@@ -50,6 +50,9 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G9, G2 | Trees with distance versions (lit impostors past a distance set by tree size, no pop at the swap) and foliage density per `AaaQuality` preset; HIGH stays as it is | Claude (Angel's thread) | claimed | `feature/project-thread-tou0y2` | | 2026-12-22 09:45 | follow-ups from the review of #119 |
 | R9, R18 | Night sky: moon with its real phase and place, moonlight through clouds, real stars and Milky Way, light pollution set by the game. Then weather states (clear, haze, broken, overcast, storm, mist) that blend | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 11:10 | `addons/aaa_sky` only |
 | G11 | Photoreal people, step 4: clean closed eyelids, wrinkles that follow the expression, warmer open mouth, `aaa export` keeps heads and hair | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 12:20 | steps 1 to 3 merged (#124, #133, #143) |
+| G8 | Floor litter kit: paper, newspaper, cardboard and rubbish bags as an add-on any game can scatter (streets, rooms, the pool) | Claude (Angel's thread) | in progress | `claude/litter-kit` | | 2026-12-22 12:46 | no lights, no plants; pool placement comes with it |
+| G8 | Loose cable and wire hanging out of heaps and lying on floors | Claude (Angel's thread) | in progress | `claude/loose-wire` | | 2026-12-22 12:46 | |
+| G8 | Cheaper heaps: distant versions of planks, slabs and steel, and fewer multimeshes per pile | Claude (Angel's thread) | in progress | `claude/cheaper-heaps` | | 2026-12-22 12:46 | |
 
 ## Free to claim (highest impact first)
 
