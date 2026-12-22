@@ -648,6 +648,8 @@ func _build_lighting() -> void:
 	shafts.falloff_radius = 0.9
 	# Lens character, kept subtle: a streak only from the sun and the brightest window panes, a fringe of about a
 	# pixel at the frame's edge, fine grain.
+	# A film camera's half-open shutter, before the lens so its grain stays sharp. Still views are untouched.
+	var motion := AaaMotionBlur.new()
 	var lens := AaaLens.new()
 	lens.streak_intensity = 0.3
 	lens.streak_threshold = 6.0
@@ -669,7 +671,7 @@ func _build_lighting() -> void:
 	# alone only brightens the little that is there. Views 2 to 7 want under +1, so they never reach the clamp.
 	exposure.max_brighten = 2.5
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [shafts, exposure, lens]
+	compositor.compositor_effects = [shafts, exposure, motion, lens]
 	world.compositor = compositor
 	_add(lighting, world)
 

@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 32 of 100** (rendering and lighting 27, post 38, geometry 29, tools 40).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 32 of 100** (rendering and lighting 27, post 41, geometry 29, tools 40).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -147,7 +147,7 @@ is part of the first feature that needs it.
 | R23 | [GPU work graphs](R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
 | R24 | [Gaussian splats and radiance fields](R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
 
-### Post, camera and image quality (average 38)
+### Post, camera and image quality (average 41)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -156,7 +156,7 @@ is part of the first feature that needs it.
 | P3 | [Tonemapping and grading](P3-tonemapping-and-grading.md) | 60 | Add-on |
 | P4 | [Auto exposure](P4-auto-exposure.md) | 61 | Add-on |
 | P5 | [Depth of field](P5-depth-of-field.md) | 50 | Add-on first |
-| P6 | [Motion blur](P6-motion-blur.md) | 25 | Add-on |
+| P6 | [Motion blur](P6-motion-blur.md) | 62 | Add-on |
 | P7 | [Lens effects](P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](P8-hdr-display-output.md) | 30 | Add-on |
 | P9 | [High resolution and 4K](P9-high-resolution-and-4k.md) | 58 | Add-on |
