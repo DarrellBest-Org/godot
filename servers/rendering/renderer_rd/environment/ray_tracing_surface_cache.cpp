@@ -270,9 +270,11 @@ void RayTracingSurfaceCache::free() {
 	card_sets.clear();
 	card_sets_gpu.clear();
 	pending.clear();
+	recaptures.clear();
 	mask_lookup.clear();
 	masks.clear();
 	pending_masks.clear();
+	mask_recaptures.clear();
 	initialized = false;
 }
 
@@ -282,9 +284,11 @@ void RayTracingSurfaceCache::clear() {
 	card_sets_gpu.clear();
 	free_card_sets.clear();
 	pending.clear();
+	recaptures.clear();
 	mask_lookup.clear();
 	masks.clear();
 	pending_masks.clear();
+	mask_recaptures.clear();
 	atlas_full_count = 0;
 	last_eviction = 0;
 	packer.reset(ATLAS_SIZE);
@@ -308,6 +312,11 @@ uint32_t RayTracingSurfaceCache::get_card_set(RID p_mesh, const AABB &p_aabb, RI
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	if (E) {
 		CardSet &set = card_sets[E->value];
+		// Once per frame, however many instances share it.
+		if (set.last_used != frame && card_sets_gpu[E->value].ready && !set.recapture_queued && _hash_materials(key) != set.materials_hash && set.throttle.is_due(frame)) {
+			set.recapture_queued = true;
+			recaptures.push_back(E->value);
+		}
 		set.last_used = frame;
 		if (!set.allocated && frame - set.last_attempt >= KEEP_FRAMES) {
 			atlas_full_count--;
@@ -414,6 +423,7 @@ void RayTracingSurfaceCache::_evict(uint64_t p_frame) {
 				packer.release(rect);
 			}
 			pending.erase(i);
+			recaptures.erase(i);
 		} else {
 			atlas_full_count--;
 		}
@@ -425,8 +435,21 @@ void RayTracingSurfaceCache::_evict(uint64_t p_frame) {
 	gpu_dirty = true;
 }
 
+uint32_t RayTracingSurfaceCache::_hash_materials(const Key &p_key) {
+	uint32_t surface_count = 0;
+	const RID *mesh_materials = MeshStorage::get_singleton()->mesh_get_surface_count_and_materials(p_key.mesh, surface_count);
+	uint32_t h = hash_murmur3_one_32(surface_count);
+	for (uint32_t i = 0; mesh_materials && i < surface_count; i++) {
+		const RID material = get_surface_material(p_key.material_override, p_key.surface_materials, mesh_materials, i);
+		h = hash_murmur3_one_64(material.get_id(), h);
+		h = hash_murmur3_one_64(MaterialStorage::get_singleton()->material_get_version(material), h);
+	}
+	return hash_fmix32(h);
+}
+
 void RayTracingSurfaceCache::_capture(uint32_t p_set) {
 	CardSet &set = card_sets[p_set];
+	set.recapture_queued = false;
 	CardSetGPU &gpu = card_sets_gpu[p_set];
 	if (!MeshStorage::get_singleton()->owns_mesh(set.key.mesh)) {
 		return; // Freed since it was queued.
@@ -474,8 +497,24 @@ void RayTracingSurfaceCache::_capture(uint32_t p_set) {
 	}
 
 	capturer->card_instance_free(instance);
-	gpu.ready = 1;
-	gpu_dirty = true;
+	if (!gpu.ready) {
+		gpu.ready = 1;
+		gpu_dirty = true;
+	}
+	set.materials_hash = _hash_materials(set.key);
+	set.throttle.captured(RSG::rasterizer->get_frame_number());
+}
+
+void RayTracingSurfaceCache::_capture_queue(LocalVector<uint32_t> &r_queue, uint32_t p_max, void (RayTracingSurfaceCache::*p_capture)(uint32_t)) {
+	const uint32_t count = MIN(r_queue.size(), p_max);
+	for (uint32_t i = 0; i < count; i++) {
+		(this->*p_capture)(r_queue[i]);
+	}
+	// Keep the queue in order (first seen, first captured).
+	for (uint32_t i = count; i < r_queue.size(); i++) {
+		r_queue[i - count] = r_queue[i];
+	}
+	r_queue.resize(r_queue.size() - count);
 }
 
 /* ALPHA MASKS */
@@ -529,7 +568,15 @@ uint32_t RayTracingSurfaceCache::get_alpha_mask(RID p_material) {
 	ERR_FAIL_COND_V(!initialized, INVALID);
 	HashMap<RID, uint32_t>::Iterator E = mask_lookup.find(p_material);
 	if (E) {
-		return masks[E->value].captured ? E->value : INVALID;
+		Mask &mask = masks[E->value];
+		if (!mask.captured) {
+			return INVALID;
+		}
+		if (!mask.recapture_queued && MaterialStorage::get_singleton()->material_get_version(p_material) != mask.material_version && mask.throttle.is_due(RSG::rasterizer->get_frame_number())) {
+			mask.recapture_queued = true;
+			mask_recaptures.push_back(E->value);
+		}
+		return E->value;
 	}
 
 	uint32_t layer = masks.size();
@@ -549,8 +596,8 @@ uint32_t RayTracingSurfaceCache::get_alpha_mask(RID p_material) {
 		mask_lookup.erase(masks[layer].material);
 	}
 
+	masks[layer] = Mask();
 	masks[layer].material = p_material;
-	masks[layer].captured = false;
 	mask_lookup.insert(p_material, layer);
 	pending_masks.push_back(layer);
 	return INVALID;
@@ -559,6 +606,9 @@ uint32_t RayTracingSurfaceCache::get_alpha_mask(RID p_material) {
 void RayTracingSurfaceCache::_capture_mask(uint32_t p_layer) {
 	Mask &mask = masks[p_layer];
 	mask.captured = true; // Also if it fails below, so the layer of a freed material can be reused.
+	mask.recapture_queued = false;
+	mask.material_version = MaterialStorage::get_singleton()->material_get_version(mask.material);
+	mask.throttle.captured(RSG::rasterizer->get_frame_number());
 	if (!MaterialStorage::get_singleton()->owns_material(mask.material)) {
 		return; // Freed since it was queued.
 	}
@@ -596,15 +646,15 @@ void RayTracingSurfaceCache::update() {
 
 	if (!pending.is_empty()) {
 		RD::get_singleton()->draw_command_begin_label("Ray Tracing Card Capture");
-		const uint32_t count = MIN(pending.size(), uint32_t(CAPTURES_PER_FRAME));
-		for (uint32_t i = 0; i < count; i++) {
-			_capture(pending[i]);
-		}
-		// Keep the queue in order (first seen, first captured).
-		for (uint32_t i = count; i < pending.size(); i++) {
-			pending[i - count] = pending[i];
-		}
-		pending.resize(pending.size() - count);
+		_capture_queue(pending, CAPTURES_PER_FRAME, &RayTracingSurfaceCache::_capture);
+		RD::get_singleton()->draw_command_end_label();
+	}
+
+	if (!recaptures.is_empty() || !mask_recaptures.is_empty()) {
+		RD::get_singleton()->draw_command_begin_label("Ray Tracing Material Recapture");
+		recapture_count += MIN(recaptures.size(), uint32_t(RECAPTURES_PER_FRAME)) + MIN(mask_recaptures.size(), uint32_t(RECAPTURES_PER_FRAME));
+		_capture_queue(recaptures, RECAPTURES_PER_FRAME, &RayTracingSurfaceCache::_capture);
+		_capture_queue(mask_recaptures, RECAPTURES_PER_FRAME, &RayTracingSurfaceCache::_capture_mask);
 		RD::get_singleton()->draw_command_end_label();
 	}
 
@@ -624,7 +674,8 @@ void RayTracingSurfaceCache::update() {
 RayTracingSurfaceCache::Stats RayTracingSurfaceCache::get_stats() const {
 	Stats stats;
 	stats.card_sets = card_sets.size() - free_card_sets.size();
-	stats.pending = pending.size();
+	stats.pending = pending.size() + recaptures.size();
+	stats.recaptures = recapture_count;
 	stats.alpha_masks = masks.size();
 	stats.atlas_full = atlas_full_count;
 	stats.atlas_used = float(packer.get_used_height()) / float(ATLAS_SIZE);

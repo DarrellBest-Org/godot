@@ -43,6 +43,13 @@ class RayTracingRangeAllocator {
 public:
 	static constexpr uint32_t INVALID = UINT32_MAX;
 
+	// A run of elements that compact() moved.
+	struct Move {
+		uint32_t from = 0;
+		uint32_t to = 0;
+		uint32_t size = 0;
+	};
+
 private:
 	struct Range {
 		uint32_t offset = 0;
@@ -134,6 +141,42 @@ public:
 		free(old_capacity, added);
 	}
 
+	// Packs the taken ranges at the start of a heap of p_new_capacity (at least get_used()), in the order they had.
+	// r_moves gets them with neighbours merged, sorted, including those that stay where they are.
+	void compact(uint32_t p_new_capacity, LocalVector<Move> &r_moves) {
+		r_moves.clear();
+		uint32_t from = 0;
+		uint32_t to = 0;
+		const auto move_until = [&](uint32_t p_end) {
+			if (p_end > from) {
+				r_moves.push_back({ from, to, p_end - from });
+				to += p_end - from;
+			}
+		};
+		for (const Range &r : free_ranges) {
+			move_until(r.offset);
+			from = r.offset + r.size;
+		}
+		move_until(capacity);
+		reset(p_new_capacity > to ? p_new_capacity : to);
+		allocate(to);
+	}
+
+	// Where compact() put a range that started at p_offset.
+	static uint32_t moved_offset(const LocalVector<Move> &p_moves, uint32_t p_offset) {
+		uint32_t first = 0;
+		uint32_t last = p_moves.size();
+		while (last - first > 1) {
+			const uint32_t middle = (first + last) / 2;
+			if (p_moves[middle].from <= p_offset) {
+				first = middle;
+			} else {
+				last = middle;
+			}
+		}
+		return p_moves[first].to + (p_offset - p_moves[first].from);
+	}
+
 	// Capacity to grow to so that a range of p_size fits in the added tail alone: doubles, at least p_minimum.
 	static uint32_t grown_capacity(uint32_t p_capacity, uint32_t p_size, uint32_t p_minimum) {
 		uint64_t target = p_capacity > 0 ? uint64_t(p_capacity) : uint64_t(p_minimum);
@@ -141,6 +184,38 @@ public:
 			target *= 2;
 		}
 		return target > UINT32_MAX ? UINT32_MAX : uint32_t(target);
+	}
+};
+
+// Decides when a heap gives memory back: once no more than a quarter of it has been in use for DELAY_FRAMES. It keeps
+// at least twice the most that was in use meanwhile, so what is in use has to double before the heap grows again, and
+// a level that frees its geometry and loads the next one soon after keeps its heap.
+class RayTracingHeapShrinker {
+	uint32_t frames = 0;
+	uint32_t peak = 0;
+
+public:
+	static constexpr uint32_t DELAY_FRAMES = 240;
+
+	// Call once per frame. Returns the capacity the heap should have.
+	uint32_t update(uint32_t p_used, uint32_t p_capacity, uint32_t p_minimum) {
+		if (p_capacity <= p_minimum || p_used > p_capacity / 4) {
+			frames = 0;
+			peak = 0;
+			return p_capacity;
+		}
+		peak = p_used > peak ? p_used : peak;
+		frames++;
+		if (frames < DELAY_FRAMES) {
+			return p_capacity;
+		}
+		uint32_t target = p_minimum;
+		while (target / 2 < peak) {
+			target *= 2;
+		}
+		frames = 0;
+		peak = 0;
+		return target < p_capacity ? target : p_capacity;
 	}
 };
 

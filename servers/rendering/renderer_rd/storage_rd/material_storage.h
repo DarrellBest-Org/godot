@@ -348,6 +348,7 @@ private:
 		HashMap<StringName, Variant> params;
 		int32_t priority = 0;
 		RID next_pass;
+		uint64_t version = 0; // See material_get_version().
 		SelfList<Material> update_element;
 
 		Dependency dependency;
@@ -360,6 +361,7 @@ private:
 	mutable RID_Owner<Material, true> material_owner;
 	Material *get_material(RID p_rid) { return material_owner.get_or_null(p_rid); }
 
+	uint64_t last_material_version = 0;
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
 
@@ -559,6 +561,10 @@ public:
 	virtual bool material_is_animated(RID p_material) override;
 	virtual bool material_casts_shadows(RID p_material) override;
 	bool material_has_alpha_coverage(RID p_material);
+	// Changes whenever the material or one of its next passes may look different: parameters, textures or shader.
+	// Unlike the dependency's notification, it also covers parameters that only update the uniform buffer. Global
+	// shader parameters, TIME and textures drawn or updated in place do not count.
+	uint64_t material_get_version(RID p_material) const;
 	virtual RSE::CullMode material_get_cull_mode(RID p_material) const override;
 
 	virtual void material_get_instance_shader_parameters(RID p_material, List<InstanceShaderParam> *r_parameters) override;

@@ -35,7 +35,7 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/span.h"
 #include "servers/rendering/renderer_rd/environment/probe_gi.h"
-#include "servers/rendering/renderer_rd/environment/ray_tracing_range_allocator.h"
+#include "servers/rendering/renderer_rd/environment/ray_tracing_geometry_table.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_surface_cache.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_debug.glsl.gen.h"
@@ -54,7 +54,7 @@ namespace RendererRD {
 // shadows and GI next) bind the TLAS together with the geometry heaps through ray_tracing_scene_inc.glsl.
 //
 // Geometry lives in three shared GPU heaps (positions, indices, shading attributes) carved up by
-// RayTracingRangeAllocator, so a shader can read any hit triangle without bindless buffers. Each BLAS is built
+// RayTracingGeometryTable, so a shader can read any hit triangle without bindless buffers. Each BLAS is built
 // straight from its range of the position and index heaps.
 //
 // A mesh instance that a skeleton or blend shapes deform has a vertex range and a BLAS of its own per surface, which
@@ -112,6 +112,10 @@ public:
 	static Transform3D multimesh_item_transform(const float *p_item);
 	// Vulkan requires invertible instance transforms, and items are commonly hidden by scaling them to zero.
 	static bool is_transform_traceable(const Transform3D &p_transform);
+	static BitField<RD::AccelerationStructureInstanceFlagBits> get_tlas_instance_flags(const InstanceRecord &p_record);
+	// Adds a surface's TLAS instances: one per multimesh item that can be traced, or a single one if p_items is null.
+	// Returns false once MAX_TLAS_INSTANCES are taken.
+	static bool add_tlas_instances(RD::AccelerationStructureInstance p_instance, const Transform3D &p_transform, const float *p_items, uint32_t p_item_stride, uint32_t p_item_count, LocalVector<RD::AccelerationStructureInstance> &r_instances);
 	// Whether light passes through a material, so probe rays must not stop on it: blended (a shader that casts no
 	// shadows is) and clearly transparent. ProbeGIVolume leaves such materials out of its BVH.
 	static bool is_see_through(bool p_shader_casts_shadows, float p_albedo_alpha) {
@@ -243,30 +247,14 @@ public:
 	};
 
 private:
-	static constexpr uint32_t MIN_HEAP_VERTICES = 64 * 1024;
-	static constexpr uint32_t MIN_HEAP_INDICES = 192 * 1024;
+	using Geometry = RayTracingGeometryTable::Geometry;
+
+	// Budget for BLASes that are built again after the heaps shrank, which is never urgent.
+	static constexpr uint32_t OUTDATED_TRIANGLES_PER_FRAME = 256 * 1024;
 	static constexpr uint32_t MIN_INSTANCES = 256;
 	// A deformed BLAS is refit this many times, then built again: refits keep the tree of the pose it was built in, and
 	// its boxes overlap more the further the pose moves on.
 	static constexpr uint32_t REFITS_PER_BUILD = 64;
-
-	struct Geometry {
-		uint32_t vertex_offset = RayTracingRangeAllocator::INVALID;
-		uint32_t rest_vertex_offset = RayTracingRangeAllocator::INVALID; // Same as vertex_offset unless this is deformed.
-		uint32_t vertex_count = 0;
-		uint32_t index_offset = RayTracingRangeAllocator::INVALID;
-		uint32_t index_count = 0;
-		RID blas;
-		bool built = false; // False while it waits in pending_blas.
-		bool used = false;
-
-		// Only if deformed.
-		uint32_t updates = 0;
-		uint64_t deform_version = 0; // The mesh instance's when it was last copied.
-		uint64_t updated_frame = 0;
-
-		bool is_deformed() const { return rest_vertex_offset != vertex_offset; }
-	};
 
 	struct DeformPushConstant {
 		uint32_t vertex_count;
@@ -407,20 +395,19 @@ private:
 	RID position_heap;
 	RID index_heap;
 	RID attribute_heap;
-	RayTracingRangeAllocator vertex_allocator;
-	RayTracingRangeAllocator index_allocator;
+	RayTracingGeometryTable geometries;
 
-	LocalVector<Geometry> geometries;
-	// Resource loading threads add geometries too. The mutex guards these three; the rest is the render thread's.
+	// The build inputs of outdated BLASes, kept until each has been built again from the heaps above.
+	RID retired_position_heap;
+	RID retired_index_heap;
+	uint64_t retired_bytes = 0;
+	uint64_t maintained_frame = UINT64_MAX;
+
+	// What was added since the last frame. Resource loading threads add geometries too.
 	mutable Mutex geometry_upload_mutex;
 	HashMap<uint32_t, GeometryUpload> geometry_uploads;
-	LocalVector<uint32_t> free_geometry_ids;
-	uint32_t geometry_id_count = 0;
-	LocalVector<uint32_t> pending_blas;
 	LocalVector<DeformCandidate> deform_candidates;
-	uint32_t deformed_geometry_count = 0;
 	uint32_t deformed_updates = 0; // In the last update of a scenario.
-	uint32_t triangle_count = 0;
 	// Bumped when a BLAS may have been freed or moved, so TLASes built earlier in the frame are rebuilt.
 	uint64_t geometry_version = 0;
 
@@ -465,13 +452,14 @@ private:
 	PipelineDeferredRD debug_pipeline;
 	RID debug_ubo;
 
-	void _ensure_heaps(uint32_t p_vertex_count, uint32_t p_index_count);
-	void _grow_heaps(uint32_t p_vertex_capacity, uint32_t p_index_capacity);
-	uint32_t _reserve_geometry_id(); // Call with geometry_upload_mutex locked.
-	void _set_geometry(uint32_t p_id, const Geometry &p_geometry); // Its vertices and indices have a place in the heaps.
+	static uint64_t _heap_bytes(const RayTracingGeometryTable::Capacity &p_capacity);
+	bool _create_vertex_heaps(uint32_t p_capacity, RID &r_positions, RID &r_attributes);
+	RID _create_index_heap(uint32_t p_capacity);
+	void _grow_heaps(const RayTracingGeometryTable::Capacity &p_capacity);
+	void _shrink_heaps(const RayTracingGeometryTable::Capacity &p_capacity);
+	void _free_retired_heaps();
+	void _maintain_heaps();
 	void _upload_geometry(uint32_t p_geometry, const GeometryUpload &p_upload);
-	bool _has_geometry(uint32_t p_geometry) const { return p_geometry < geometries.size() && geometries[p_geometry].used; }
-	void _queue_blas_build(uint32_t p_geometry);
 	void _build_pending_blas();
 	void _find_deform_candidates(Span<RendererSceneRender::RayTracingInstance> p_instances, const Vector3 &p_camera_position);
 	uint32_t _ensure_deformed_geometry(RID p_mesh_instance, RID p_mesh, uint32_t p_surface);

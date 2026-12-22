@@ -175,4 +175,49 @@ TEST_CASE("[RayTracingSurfaceCache] Card sizes are limited for large and thin bo
 	CHECK(sizes[0] == Size2i(RayTracingSurfaceCache::MIN_CARD, RayTracingSurfaceCache::MIN_CARD));
 }
 
+TEST_CASE("[RayTracingSurfaceCache] Recaptures follow single changes at once and constant ones rarely") {
+	RayTracingSurfaceCache::RecaptureThrottle throttle;
+	throttle.captured(100);
+	CHECK_MESSAGE(throttle.is_due(1000), "Left alone for long, so there is nothing to wait for.");
+	throttle.captured(1000);
+	CHECK_FALSE(throttle.is_due(1001));
+
+	// A parameter that is set every frame.
+	uint32_t captures = 0;
+	uint64_t last = 1000;
+	uint64_t longest = 0;
+	for (uint64_t frame = 1001; frame < 1000 + 640; frame++) {
+		if (throttle.is_due(frame)) {
+			longest = MAX(longest, frame - last);
+			last = frame;
+			throttle.captured(frame);
+			captures++;
+		}
+	}
+	CHECK(captures > 8);
+	CHECK(captures <= 14);
+	CHECK(longest == RayTracingSurfaceCache::RecaptureThrottle::MAX_INTERVAL);
+
+	// The last value it is set to is captured too.
+	uint64_t frame = last + 1;
+	while (!throttle.is_due(frame)) {
+		frame++;
+	}
+	CHECK(frame - last == RayTracingSurfaceCache::RecaptureThrottle::MAX_INTERVAL);
+	throttle.captured(frame);
+
+	CHECK_MESSAGE(throttle.is_due(frame + 500), "Calm again.");
+}
+
+TEST_CASE("[RayTracingSurfaceCache] Overrides come before the instance's materials and those before the mesh's") {
+	const RID override_material = RID::from_uint64(1);
+	const RID instance_material = RID::from_uint64(2);
+	const RID mesh_materials[3] = { RID::from_uint64(3), RID::from_uint64(4), RID::from_uint64(5) };
+	const Vector<RID> instance_materials = { instance_material, RID() }; // May hold fewer than the mesh has surfaces.
+	CHECK(RayTracingSurfaceCache::get_surface_material(override_material, instance_materials, mesh_materials, 0) == override_material);
+	CHECK(RayTracingSurfaceCache::get_surface_material(RID(), instance_materials, mesh_materials, 0) == instance_material);
+	CHECK(RayTracingSurfaceCache::get_surface_material(RID(), instance_materials, mesh_materials, 1) == mesh_materials[1]);
+	CHECK(RayTracingSurfaceCache::get_surface_material(RID(), instance_materials, mesh_materials, 2) == mesh_materials[2]);
+}
+
 } // namespace TestRayTracingSurfaceCache
