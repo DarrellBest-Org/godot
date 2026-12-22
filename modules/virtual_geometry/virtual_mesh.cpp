@@ -107,6 +107,12 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 
 	arrays = p_arrays.duplicate();
 	arrays[Mesh::ARRAY_INDEX] = Variant();
+	for (int custom = Mesh::ARRAY_CUSTOM0; custom <= Mesh::ARRAY_CUSTOM3; custom++) {
+		if (arrays[custom].get_type() != Variant::NIL) {
+			WARN_PRINT("VirtualMesh leaves out custom vertex data, such as a third UV set.");
+			arrays[custom] = Variant(); // Its format is not in the arrays, so it couldn't be drawn.
+		}
+	}
 	restored = false;
 
 	cluster_indices.resize(result.indices.size());

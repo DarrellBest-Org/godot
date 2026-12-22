@@ -1133,6 +1133,26 @@ TEST_CASE("[VirtualGeometry] Skinned meshes keep their bones in a file") {
 	CHECK(vm->get_cluster_skin().is_empty());
 }
 
+TEST_CASE("[SceneTree][VirtualGeometry] Meshes with custom vertex data are drawn without it") {
+	Array arrays = make_skinned_grid_arrays(16, 2);
+	PackedFloat32Array custom; // What a glTF file with three UV sets has.
+	custom.resize_initialized(PackedVector3Array(arrays[Mesh::ARRAY_VERTEX]).size() * 2);
+	arrays[Mesh::ARRAY_CUSTOM0] = custom;
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	ERR_PRINT_OFF;
+	const Error err = vm->create_from_arrays(arrays);
+	ERR_PRINT_ON;
+	REQUIRE(err == OK);
+	CHECK(vm->get_arrays()[Mesh::ARRAY_CUSTOM0].get_type() == Variant::NIL);
+
+	VirtualMeshInstance3D *instance = memnew(VirtualMeshInstance3D);
+	instance->set_virtual_mesh(vm);
+	SceneTree::get_singleton()->get_root()->add_child(instance);
+	CHECK(RS::get_singleton()->mesh_get_surface_count(instance->get_base()) == 1);
+	memdelete(instance);
+}
+
 TEST_CASE("[SceneTree][VirtualGeometry] VirtualMeshInstance3D follows a skeleton") {
 	Ref<VirtualMesh> vm;
 	vm.instantiate();

@@ -17,7 +17,7 @@
 			<param index="0" name="arrays" type="Array" />
 			<param index="1" name="seam_positions" type="PackedVector3Array" default="PackedVector3Array()" />
 			<description>
-				Builds the cluster hierarchy from a triangle surface's arrays, in [enum Mesh.ArrayType] order. The index array is optional. Bones and weights are optional, with 4 or 8 of them per vertex. Returns an error if the arrays are not a triangle list.
+				Builds the cluster hierarchy from a triangle surface's arrays, in [enum Mesh.ArrayType] order. The index array is optional. Bones and weights are optional, with 4 or 8 of them per vertex. Custom vertex data is left out, with a warning. Returns an error if the arrays are not a triangle list.
 				Vertices at one of [param seam_positions] are kept at every level of detail. Pass the vertices of the surfaces this one touches, so no gap opens between them. The positions have to match exactly.
 			</description>
 		</method>
