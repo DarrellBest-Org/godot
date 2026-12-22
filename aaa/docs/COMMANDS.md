@@ -27,6 +27,7 @@ review), 2 usage error or missing tool.
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
+| `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
@@ -82,6 +83,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
+| `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
@@ -158,7 +160,7 @@ from its numbers; a `res://` string loads a resource into a resource property. T
 A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`) and putting nodes in groups:
 
 - `aaa_view`: Camera3D fixed viewpoints (node name = file name)
-- `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
+- `aaa_route`: a node whose Node3D children are checkpoints (reached within 0.45 m across and 2 m up or down), with optional metadata `aaa_face`,
   `aaa_action`, `aaa_expect` (state paths to expected values)
 - `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; a spot's pitch is read
   from the current viewport camera when it belongs to the player
@@ -200,7 +202,8 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 `<project>/baselines/<scene>/<profile>/<view>.png` and `.json` (run, revision, engine, time, note, camera). The
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
-camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes. Look
+camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
+it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
 
 ## Reality survey
@@ -337,7 +340,19 @@ and `fingerprint`, a hash of every instance buffer that two builds of one seed s
 **Cost.** Pieces that others cover from every side are left out (`skip_covered`), scanned lumps get simpler shapes in the
 smaller classes (`SCAN_DETAIL`), and from `far_range` (30 m) a heap is its `far_pieces` biggest pieces over its body,
 about 15,000 triangles. The body is one simple mesh that lies under the pieces at every distance, so no light shows through. `stats.triangles` and `stats.far_triangles` give both. For streets full of heaps, lower
-`far_range` first, then `fragment_count`. Debris is on render layer 19, so the dust bed's Decal stays off it.
+`far_range` first, then `fragment_count`. Debris is on render layers 18 and 19, so the dust bed's Decal stays off it.
+
+**Wet or dry.** `wetness` (0 dry, the default, to 1 soaked) on a field and on `large_debris.gd` darkens the pieces, turns
+their dust to mud and films their tops with water. It works on a copy of `material`, so a shared material stays as it
+was. The soil has the same setting as a parameter of its material.
+
+**Banks.** `banked` piles a field against a wall along the footprint's -Z edge, highest at the wall, `footprint.y` deep.
+Turn the node so its -Z points at the wall. No piece reaches into the wall.
+
+**Mirrors.** Small pieces are on render layer 18 (`CRUMB_LAYER`), the rest on 19. Leave 18 out of a mirror's `mirror_layers`
+to skip them there.
+
+**Draw calls.** Cells are centred on the node, so a heap smaller than `cell_size` is one cell: 36 multimeshes at most.
 
 **Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the
 heap named by `heap`: propped on the highest points under them, inside `bounds`. `solid` gives each a collision box (off by default: the heap is solid, and loose
@@ -361,7 +376,7 @@ scene loads: highest along the `walls` (pairs of X, Z points; `wall_weights` for
 to about 1.8 times that). The mesh is drawn twice: solid soil (`drift_soil.gdshader`) cut into grit at the rim, and a
 see-through silt film past it (`drift_film.gdshader`). Clods and chips lie half sunk in it (`clods_per_m2`, `chips_per_m2`,
 `chip_colors`), drawn up to `debris_range`. `material` is a ShaderMaterial of `drift_soil.gdshader` with two scans
-(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings. The pool uses Poly Haven `brown_mud_rocks_01` and
+(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings; `wetness` soaks all three. The pool uses Poly Haven `brown_mud_rocks_01` and
 `brown_mud_dry`.
 
 Visual only: no collision and no shadow casting; light comes from the bake's probes. Same `seed`, same soil. To lay debris
@@ -398,6 +413,31 @@ tiles where water runs, the metal shader rusts there). Per-material dials: `wear
 and the three colours. The node finds every ShaderMaterial under its parent that declares `wear_volume` and sets
 the box and texture on it; `strength` 0 (or no texture) leaves every surface as it was. Re-run `aaa wear` after
 moving geometry, as with a lightmap.
+
+## Worn tile
+
+`aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material
+needs. Any spatial shader can use it: include `res://addons/aaa_render/shaders/tile_surface.gdshaderinc`, set the
+three textures, and call `tile_surface(world_pos, world_normal, to_eye)`. It returns a dry surface: albedo,
+roughness, world normal, `relief` (meters below the tile face) and `porosity` (0 glaze, 1 mortar), the last two for
+whatever wets it. The pool's `surface_tile.gdshader` is the example.
+
+| Image | Channels |
+|---|---|
+| `<prefix>_shape.png`, 64-layer array | RG slope (signed square root, 128 level), B height (0.96 glazed face, 0 bottom of the 9 mm bed), A glaze left |
+| `<prefix>_look.png`, 64-layer array | R cracks and crazing, G glaze tone, B ceramic (0 = bed), A roughness |
+| `<prefix>_grime.png`, tileable, about 4 m | R flaking dirt film, G run-off streaks, B settlement cracks, A pitting |
+
+Layers 0-19 are sound tiles, 20-31 chipped, 32-43 cracked, 44-55 broken, 56-63 the mortar bed. The shader picks a
+state per tile from a wear level that is smooth over several tiles, so holes are patches ringed by broken tiles. The
+scene's wear volume raises the level (run-off, corners, edges), and so does the old waterline (`waterline`). Dirt film,
+streaks, rust and lime follow the same volume. Joints and tiles smaller than a pixel fade to their average instead
+of a moire; near the camera a second lookup along the view ray gives holes their depth.
+
+Dials: `tile_damage` (0 = every tile whole), `grime`, `tile_streaks`, `tile_settlement`, `tile_soil` with a scanned
+ground, `tile_tilt`, `tile_offset`, `grout_width`, and the colours. Without the textures the tiles are whole and plain.
+`addons/aaa_render/tile_check.gd` renders the test wall `tests/test_tilewear.py` measures. The wear volume's `wear_runoff_color` and `wear_rust_color` tint the
+streaks; the film uses `grime_color`, not `wear_grime_color`.
 
 ## Impostors
 
@@ -841,3 +881,12 @@ under the key to one at it, with the pool's clamp of 2.5 stops (it fails on the 
 +1.5). Largest change 0.0584 stops in a frame against the easing's bound of 0.0617; no reversal; ends 0.004 stop from the
 target. Hovering stays under snap distance (0.9 m), where the dark side's target sits on the clamp and does not flip, so
 the test asserts the exposure stays put instead of averaging a swing.
+
+### TAA history rejection and `aaa ghost-trail`
+
+With the engine's TAA history rejection (engine PR "TAA: reject the history of uncovered pixels"), `aaa ghost-trail` reads
+`trail_px` 0 for TAA at 2 to 16 px a frame on llvmpipe (before 37, 53, 74, 158); the test asserts at most 2. A
+transparent bar (`--alpha`) still trails 73 px (no motion vectors) and the test records it until reactive masks land.
+Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolved depth is empty at 2x, stock too):
+both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
+in the P1 spec (125, 245, 445) need re-measuring on the new engine.

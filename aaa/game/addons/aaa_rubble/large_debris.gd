@@ -35,6 +35,8 @@ const SLAB_SHAPES := 4
 @export var timber_material: Material
 ## Material of the slabs (rubble_kit.gdshader). Empty: the shader's defaults.
 @export var slab_material: Material
+## 0 dry, 1 soaked, as on the heap.
+@export_range(0.0, 1.0, 0.01) var wetness := 0.0
 ## A collision box for each piece. Off by default: the heap under them is solid already, and loose planks a few
 ## centimeters thick would snag a player walking over it.
 @export var solid := false
@@ -68,7 +70,9 @@ func generate() -> Dictionary:
 	if slab_count > 0:
 		add_child(_slabs(rng, body))
 	if timber_count > 0:
-		add_child(_timbers(rng, body))
+		var timbers := _timbers(rng, body)
+		if timbers != null:
+			add_child(timbers)
 	stats["shapes"] = body.get_child_count() if solid else 0
 	if solid:
 		add_child(body)
@@ -140,7 +144,7 @@ func _slabs(rng: RandomNumberGenerator, body: StaticBody3D) -> Node3D:
 	var shapes: Array[Mesh] = []
 	for i in SLAB_SHAPES:
 		shapes.append(_slab_mesh(rng))
-	var fill := slab_material if slab_material != null else RubbleField._kit_material()
+	var fill := RubbleField.wetted(slab_material if slab_material != null else RubbleField._kit_material(), wetness)
 	var buffers: Array[PackedFloat32Array] = []
 	buffers.resize(SLAB_SHAPES)
 	for i in slab_count:
@@ -202,6 +206,8 @@ func _timbers(rng: RandomNumberGenerator, body: StaticBody3D) -> MeshInstance3D:
 		_add_timber(tool, rng, extent, at)
 		_add_shape(body, extent, at)
 		stats["timbers"] += 1
+	if stats["timbers"] == 0:  # none fits inside `bounds`
+		return null
 	var node := MeshInstance3D.new()
 	node.name = "Timbers"
 	node.set_meta(&"aaa_rubble", true)
@@ -211,7 +217,7 @@ func _timbers(rng: RandomNumberGenerator, body: StaticBody3D) -> MeshInstance3D:
 	if fill == null:
 		fill = ShaderMaterial.new()
 		(fill as ShaderMaterial).shader = load(TIMBER_SHADER)
-	node.material_override = fill
+	node.material_override = RubbleField.wetted(fill, wetness)
 	node.layers = RubbleField.DEBRIS_LAYER
 	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	return node

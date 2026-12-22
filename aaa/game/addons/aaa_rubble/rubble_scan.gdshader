@@ -35,12 +35,13 @@ void fragment() {
 	vec3 arm = texture(scan_arm, UV).rgb;
 	vec3 albedo = finish * clamp(mix(1.0, mottle, 1.4), 0.25, 1.9);
 	float rough = clamp(arm.g, 0.6, 1.0);
-	float occlusion = weather(albedo, rough, normalize(world_normal), world_pos, broad, fine, piece_random, depth, above_ground, 1.0);
+	float water;
+	float occlusion = weather(albedo, rough, normalize(world_normal), world_pos, broad, fine, piece_random, depth, above_ground, 1.0, water);
 	NORMAL_MAP = texture(scan_normal, UV).rgb;
-	NORMAL_MAP_DEPTH = 1.2;
+	NORMAL_MAP_DEPTH = mix(1.2, 0.3, water);
 	ALBEDO = albedo;
 	ROUGHNESS = rough;
-	SPECULAR = 0.35;
+	SPECULAR = mix(0.35 * (1.0 - 0.7 * wetness), 0.5, water);
 	AO = occlusion * arm.r;
 	AO_LIGHT_AFFECT = 0.6;
 }
