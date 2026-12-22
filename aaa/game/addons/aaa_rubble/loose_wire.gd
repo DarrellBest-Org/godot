@@ -33,6 +33,8 @@ const CHOICES := 6
 
 ## The rubble field the strands lie on; this node must share its transform and come after it in the tree. Empty: a flat floor at Y = 0.
 @export var heap: NodePath
+## Banked soil (drift_bank.gd) the strands lie on where it covers the floor. It must come before this node in the tree.
+@export var soil: NodePath
 @export var seed := 1
 ## Where the strands start and stay about (meters, X and Z, an ellipse's diameters).
 @export var footprint := Vector2(4.0, 3.0)
@@ -71,6 +73,8 @@ const CHOICES := 6
 @export_range(0.0, 1.0, 0.01) var contact := 0.6
 ## Not drawn past this distance (meters). 0: always. Thin strands go earlier: see `min_pixels` in the shader.
 @export_range(0.0, 500.0, 0.5, "or_greater") var draw_range := 35.0
+## Off: the strands cast no shadow, which saves their triangles in every light's shadow pass. Leave it on where one hangs.
+@export var shadows := true
 
 var stats: Dictionary = {}
 var _resting: Resting
@@ -101,6 +105,8 @@ func generate() -> Dictionary:
 	_resting.bounds = bounds
 	_settle = Settle.new()
 	_top = HeapTop.new()
+	_top.soil = get_node_or_null(soil) if not soil.is_empty() else null
+	_top.frame = global_transform if is_inside_tree() else transform
 	_top.read(_resting.heap)
 	_settle.top = _top
 	var rng := RandomNumberGenerator.new()
@@ -157,7 +163,10 @@ func _add_nodes() -> void:
 	if fill == null:
 		fill = ShaderMaterial.new()
 		(fill as ShaderMaterial).shader = load(SHADER)
-	add_child(_node("Strands", mesh, RubbleField.wetted(fill, wetness)))
+	var strands_node := _node("Strands", mesh, RubbleField.wetted(fill, wetness))
+	if not shadows:
+		strands_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(strands_node)
 	var dark := _contact_mesh() if contact > 0.0 else null
 	if dark != null:
 		var blot := ShaderMaterial.new()

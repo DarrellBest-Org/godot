@@ -11,6 +11,7 @@ const SHADERS: Dictionary[StringName, String] = {
 	&"clouds": "res://addons/aaa_sky/shaders/clouds.glsl",
 	&"cloud_shadow": "res://addons/aaa_sky/shaders/cloud_shadow.glsl",
 	&"cloud_shadow_fade": "res://addons/aaa_sky/shaders/cloud_shadow_fade.glsl",
+	&"air_mean": "res://addons/aaa_sky/shaders/air_mean.glsl",
 }
 const TRANSMITTANCE_SIZE := Vector2i(256, 64)
 const MULTIPLE_SIZE := Vector2i(128, 32)
@@ -39,6 +40,9 @@ var moon_params: RID
 var city_params: RID
 var transmittance_rid: RID
 var multiple_rid: RID
+## The clouds' shadows in the air, and their mean.
+var air_shadow_rid: RID
+var air_mean_rid: RID
 var linear: RID
 var repeat: RID
 var failed := false
@@ -59,6 +63,7 @@ var _cloud_params: RID
 var _shadow_rid: RID
 ## The two last maps, which `_shadow_rid` fades between.
 var _shadow_rids: Array[RID] = []
+var _air_rids: Array[RID] = []
 var _noise_rids: Array[RID] = []
 var _noise_ready := false
 
@@ -138,16 +143,19 @@ func update_clouds(dome: int, origin: Vector2i, extent: Vector2i, max_steps: int
 func update_shadow(map: int) -> void:
 	RenderingServer.call_on_render_thread(func() -> void:
 		_make_noise()
-		_run(&"cloud_shadow", [block(_cloud_params), _image(1, _shadow_rids[map])], Vector2i(SHADOW_SIZE, SHADOW_SIZE),
-			PackedByteArray(), true))
+		_run(&"cloud_shadow", [block(_cloud_params), _image(1, _shadow_rids[map]), _image(2, _air_rids[map])],
+			Vector2i(SHADOW_SIZE, SHADOW_SIZE), PackedByteArray(), true))
 
 
-## Makes `shadow` out of `share` of map `newest` and the rest of the other one, which lies `offset` maps from it.
-func fade_shadow(newest: int, offset: Vector2, share: float) -> void:
+## Makes `shadow` out of `share` of map `newest` and the rest of the other one, which lies `offset_km` from it
+## and is `side_km` wide. The same for the air's, which lie along `axes`: the newest one's (x, y) and the other's.
+func fade_shadow(newest: int, offset_km: Vector2, side_km: float, share: float, axes: Vector4) -> void:
 	RenderingServer.call_on_render_thread(func() -> void:
 		_run(&"cloud_shadow_fade", [_sampled(1, _shadow_rids[1 - newest]), _sampled(2, _shadow_rids[newest]),
-			_image(3, _shadow_rid)], Vector2i(SHADOW_SIZE, SHADOW_SIZE),
-			PackedFloat32Array([offset.x, offset.y, share, 0.0]).to_byte_array()))
+			_image(3, _shadow_rid), _sampled(4, _air_rids[1 - newest]), _sampled(5, _air_rids[newest]),
+			_image(6, air_shadow_rid)], Vector2i(SHADOW_SIZE, SHADOW_SIZE),
+			PackedFloat32Array([offset_km.x, offset_km.y, side_km, share, axes.x, axes.y, axes.z, axes.w]).to_byte_array())
+		_run(&"air_mean", [_sampled(1, air_shadow_rid), _image(2, air_mean_rid)], Vector2i.ONE))
 
 
 ## Hands shadow map `map` to `done` as SHADOW_SIZE squared floats: some frames later, or before returning (which waits
@@ -188,7 +196,12 @@ func _create() -> void:
 	for i in 3:
 		_shadow_rids.append(_texture(Vector2i(SHADOW_SIZE, SHADOW_SIZE), RenderingDevice.DATA_FORMAT_R32_SFLOAT))
 		_rd.texture_clear(_shadow_rids[i], Color.WHITE, 0, 1, 0, 1)
+		_air_rids.append(_texture(Vector2i(SHADOW_SIZE, SHADOW_SIZE), HALF))
+		_rd.texture_clear(_air_rids[i], Color.WHITE, 0, 1, 0, 1)
 	_shadow_rid = _shadow_rids.pop_back()
+	air_shadow_rid = _air_rids.pop_back()
+	air_mean_rid = _texture(Vector2i.ONE, HALF)
+	_rd.texture_clear(air_mean_rid, Color.WHITE, 0, 1, 0, 1)
 	for i in domes.size():
 		_dome_rids.append(_texture(Vector2i(dome_size, dome_size), HALF))
 		_rd.texture_clear(_dome_rids[i], Color(0.0, 0.0, 0.0, 1.0), 0, 1, 0, 1)
