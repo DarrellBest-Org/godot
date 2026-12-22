@@ -60,10 +60,24 @@ def test_states_run_from_sound_to_gone(layers: tuple[np.ndarray, np.ndarray]) ->
 def test_the_slopes_are_the_heights_gradient(layers: tuple[np.ndarray, np.ndarray]) -> None:
     """A wrong sign would light every chip from the wrong side."""
     chipped = _state(layers[0], "chipped").astype(np.float64)
-    slope = (chipped[..., 0] / 255.0 * 2.0 - 1.0) * tilewear.SLOPE_RANGE
-    height = chipped[..., 2] / 255.0 * tilewear.BED_DEPTH_M
-    gradient = np.gradient(height, tilewear.TILE_M / 64, axis=2)
-    assert np.corrcoef(slope[:, 2:-2, 2:-2].ravel(), gradient[:, 2:-2, 2:-2].ravel())[0, 1] > 0.9
+    height = chipped[..., 2] / 255.0 / tilewear.FACE * tilewear.BED_DEPTH_M
+    for channel, axis in ((0, 2), (1, 1)):
+        stored = (chipped[..., channel] - 128.0) / 127.0
+        slope = stored * np.abs(stored) * tilewear.SLOPE_RANGE
+        gradient = np.gradient(height, tilewear.TILE_M / 64, axis=axis)
+        assert np.corrcoef(slope[:, 2:-2, 2:-2].ravel(), gradient[:, 2:-2, 2:-2].ravel())[0, 1] > 0.9
+
+
+def test_a_sound_glaze_keeps_its_warp(layers: tuple[np.ndarray, np.ndarray]) -> None:
+    """Eight bits of plain slope held two values over a sound face: hard facets in every reflection."""
+    face = _state(layers[0], "sound")[:, 8:-8, 8:-8]
+    assert len(np.unique(face[..., 0])) > 10
+    assert (face[..., 2] == 255).mean() < 0.01
+
+
+def test_broken_tiles_lose_more_and_more(layers: tuple[np.ndarray, np.ndarray]) -> None:
+    left = _state(layers[1], "broken")[..., 2].mean((1, 2))
+    assert (np.diff(left) <= 0.0).all()
 
 
 def test_the_grime_map_repeats_and_covers_what_it_is_asked_to() -> None:
@@ -91,42 +105,83 @@ def test_the_same_seed_writes_the_same_files(settings: Settings, tmp_path: Path)
     assert "slices/horizontal=8" in importer and "slices/vertical=8" in importer
 
 
-def test_bad_sizes_are_refused(settings: Settings, tmp_path: Path) -> None:
+def test_bad_requests_are_refused(settings: Settings, tmp_path: Path) -> None:
+    for prefix in ("res://", "res://.", str(settings.artifacts)):  # the files would land beside the allowed folder
+        with pytest.raises(AaaError):
+            Platform(settings).tile_wear(prefix, 0, 64, 256)
+    with pytest.raises(AaaError):
+        Platform(settings).tile_wear(str(tmp_path / "x"), -1, 64, 256)
     with pytest.raises(AaaError):
         Platform(settings).tile_wear(str(tmp_path / "x"), 0, 100)
     with pytest.raises(AaaError):
         Platform(settings).tile_wear(str(tmp_path / "x"), 0, 64, 300)
 
 
+@pytest.fixture(scope="module")
+def frames(tmp_path_factory: pytest.TempPathFactory) -> dict[str, np.ndarray]:
+    out = tmp_path_factory.mktemp("tile_check")
+    args = [str(out), "res://materials/tiles/worn"]
+    lines = Platform(Settings.load()).build("res://addons/aaa_render/tile_check.gd", args, rendered=True)["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD TILE "))[len("BUILD TILE ") :])
+    return {Path(name).stem: np.asarray(Image.open(out / name).convert("RGB"), np.float64) for name in report["files"]}
+
+
+def _missing(frame: np.ndarray) -> float:
+    return float((frame[..., 0] > frame[..., 1]).mean())
+
+
 @pytest.mark.godot
 @pytest.mark.render
-def test_tiles_go_missing_where_the_water_runs(settings: Settings, tmp_path: Path) -> None:
-    lines = Platform(settings).build("res://addons/aaa_render/tile_check.gd", [str(tmp_path)], rendered=True)["lines"]
-    report = json.loads(next(line for line in lines if line.startswith("BUILD TILE "))[len("BUILD TILE ") :])
-    frames = {
-        Path(name).stem: np.asarray(Image.open(tmp_path / name).convert("RGB"), np.float64) for name in report["files"]
-    }
-
-    def missing(frame: np.ndarray) -> float:
-        return float((frame[..., 0] > frame[..., 1]).mean())
-
-    share = {name: missing(frames[name]) for name in ("whole", "some", "much")}
-    halves = [missing(half) for half in np.split(frames["wet"], 2, axis=1)]
-    dry_halves = [missing(half) for half in np.split(frames["some"], 2, axis=1)]
-    light = {
-        name: [float(half[..., 1].mean()) for half in np.split(frames[name], 2, axis=1)] for name in ("dirty", "dusty")
-    }
-    print(json.dumps({"missing": share, "wet": halves, "dry": dry_halves, "light": light}))
+def test_tiles_go_missing_where_the_water_runs(frames: dict[str, np.ndarray]) -> None:
+    share = {name: _missing(frames[name]) for name in ("whole", "some", "much")}
+    wet, dry = ([_missing(half) for half in np.split(frames[name], 2, axis=1)] for name in ("wet", "some"))
+    print(json.dumps({"missing": share, "wet": wet, "dry": dry}))
     assert share["whole"] < 0.01  # sound tiles only: a few nicked corners
     assert 0.02 < share["some"] < 0.35
     assert share["much"] > share["some"] * 1.5
     # Run-off on the left half: more tiles gone there than without it, the dry right half unchanged.
-    assert halves[0] > dry_halves[0] * 1.3
+    assert wet[0] > dry[0] * 1.3
     # Bilinear reads of the two-voxel volume bleed over the middle: judge the outer half of the dry side.
-    outer = slice(tile_check_size() * 3 // 4, None)
-    assert missing(frames["wet"][:, outer]) == pytest.approx(missing(frames["some"][:, outer]), abs=0.03)
-    assert light["dirty"][0] < light["dusty"][0] * 0.9  # streaks and film darken the wet half
+    outer = slice(frames["wet"].shape[1] * 3 // 4, None)
+    assert _missing(frames["wet"][:, outer]) == pytest.approx(_missing(frames["some"][:, outer]), abs=0.03)
 
 
-def tile_check_size() -> int:
-    return 512
+@pytest.mark.godot
+@pytest.mark.render
+def test_dirt_follows_the_water_and_grime_zero_is_clean(frames: dict[str, np.ndarray]) -> None:
+    left = {name: float(np.split(frames[name], 2, axis=1)[0][..., 1].mean()) for name in ("dirty", "dusty", "film")}
+    print(json.dumps({"green_left": left}))
+    assert left["film"] < left["dusty"] * 0.95  # more film where water runs
+    assert left["dirty"] < left["film"] * 0.95  # and streaks on top of it
+    # With grime 0 nothing but the glaze's own tone varies: no pixel is darker than its darkest shade.
+    assert np.percentile(frames["whole"][..., 1], 1) > 0.65 * np.median(frames["whole"][..., 1])
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_normal_leans_down_the_relief(frames: dict[str, np.ndarray]) -> None:
+    """Through the shader: the layers are turned and mirrored per tile, and their slopes must turn with them."""
+
+    def linear(frame: np.ndarray) -> np.ndarray:
+        c = frame / 255.0
+        return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+    normal = linear(frames["normal"]) * 2.0 - 1.0
+    relief = linear(frames["relief"])[..., 0] * 0.01
+    down, right = np.gradient(relief, 0.6 / relief.shape[0])
+    for lean, rise in ((-normal[..., 0], right), (-normal[..., 1], -down)):  # image rows run down, world Y up
+        steep = np.abs(lean) > 0.15
+        assert steep.sum() > 500
+        agree = float((np.sign(lean[steep]) == np.sign(rise[steep])).mean())
+        print(json.dumps({"agree": agree}))
+        assert agree > 0.8
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_holes_have_depth_from_the_side(frames: dict[str, np.ndarray]) -> None:
+    """Seen from the right the ground of a hole shifts, and the cut side of the tiles shows; whole faces do not move."""
+    moved = np.abs(frames["leaning"] - frames["straight"]).max(axis=2) > 24
+    low = frames["relief"][..., 0] < 215
+    assert moved[low].mean() > 0.2
+    assert moved[~low].mean() < 0.02

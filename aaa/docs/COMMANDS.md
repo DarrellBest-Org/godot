@@ -340,19 +340,20 @@ whatever wets it. The pool's `surface_tile.gdshader` is the example.
 
 | Image | Channels |
 |---|---|
-| `<prefix>_shape.png`, 64-layer array | RG slope, B height (1 glazed face, 0 bottom of the 9 mm bed), A glaze left |
+| `<prefix>_shape.png`, 64-layer array | RG slope (signed square root, 128 level), B height (0.96 glazed face, 0 bottom of the 9 mm bed), A glaze left |
 | `<prefix>_look.png`, 64-layer array | R cracks and crazing, G glaze tone, B ceramic (0 = bed), A roughness |
 | `<prefix>_grime.png`, tileable, about 4 m | R flaking dirt film, G run-off streaks, B settlement cracks, A pitting |
 
 Layers 0-19 are sound tiles, 20-31 chipped, 32-43 cracked, 44-55 broken, 56-63 the mortar bed. The shader picks a
 state per tile from a wear level that is smooth over several tiles, so holes are patches ringed by broken tiles. The
 scene's wear volume raises the level (run-off, corners, edges), and so does the old waterline (`waterline`). Dirt film,
-streaks, rust and lime follow the same volume. Joints and tiles thinner than a pixel fade to their average instead
+streaks, rust and lime follow the same volume. Joints and tiles smaller than a pixel fade to their average instead
 of a moire; near the camera a second lookup along the view ray gives holes their depth.
 
 Dials: `tile_damage` (0 = every tile whole), `grime`, `tile_streaks`, `tile_settlement`, `tile_soil` with a scanned
 ground, `tile_tilt`, `tile_offset`, `grout_width`, and the colours. Without the textures the tiles are whole and plain.
-`addons/aaa_render/tile_check.gd` renders the test wall `tests/test_tilewear.py` measures.
+`addons/aaa_render/tile_check.gd` renders the test wall `tests/test_tilewear.py` measures. The wear volume's `wear_runoff_color` and `wear_rust_color` tint the
+streaks; the film uses `grime_color`, not `wear_grime_color`.
 
 ## Impostors
 

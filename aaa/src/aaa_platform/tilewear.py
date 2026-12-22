@@ -2,7 +2,7 @@
 
 ``aaa tile-wear`` writes three images for ``addons/aaa_render/shaders/tile_surface.gdshaderinc``:
 
-- ``<prefix>_shape.png``, a texture array of ``LAYERS`` tile faces. RG is the surface slope, B the height (1 on the
+- ``<prefix>_shape.png``, a texture array of ``LAYERS`` tile faces. RG is the surface slope, B the height (0.96 on the
   glazed face, 0 at the bottom of the mortar bed), A the glaze that is left (0 where the clay body shows).
 - ``<prefix>_look.png``, the same layers: R cracks and crazing (where dirt collects), G glaze tone, B ceramic (0 where
   the tile has gone and the bed shows), A roughness variation.
@@ -36,8 +36,11 @@ COLUMNS = 8
 #: set the slopes stored in RG, which are per meter and do not depend on the size a material lays the tile at.
 BED_DEPTH_M = 0.009
 TILE_M = 0.15
-#: Slopes are stored as slope / SLOPE_RANGE * 0.5 + 0.5.
+#: Slopes are stored as a signed square root of slope / SLOPE_RANGE, with 128 for level: a glaze's faint warp takes
+#: more than one step of eight bits, and a level face is exactly level.
 SLOPE_RANGE = 2.0
+#: Stored height of the glazed face; the room above it keeps the warp from clipping.
+FACE = 0.96
 SUPERSAMPLE = 2
 
 ARRAY_IMPORT = """[remap]
@@ -85,6 +88,10 @@ def generate(prefix: Path, seed: int = 0, tile_pixels: int = 256, grime_pixels: 
         raise AaaError("bad_request", "tile_pixels must be 64, 128, 256 or 512.")
     if grime_pixels not in (256, 512, 1024, 2048, 4096):
         raise AaaError("bad_request", "grime_pixels must be a power of two within 256..4096.")
+    if seed < 0:
+        raise AaaError("bad_request", "seed must be 0 or more.")
+    if prefix.is_dir():
+        raise AaaError("bad_path", f"{prefix} is a folder: give a prefix inside it, such as {prefix / 'worn'}.")
     shape, look = tiles(seed, tile_pixels)
     layout = {"columns": COLUMNS, "rows": LAYERS // COLUMNS}
     prefix.parent.mkdir(parents=True, exist_ok=True)
@@ -96,10 +103,13 @@ def generate(prefix: Path, seed: int = 0, tile_pixels: int = 256, grime_pixels: 
     written = {}
     for name, (image, settings) in files.items():
         path = prefix.with_name(f"{prefix.name}_{name}.png")
-        Image.fromarray(image, "RGBA").save(path)
+        # Settings first: an open editor may import the image the moment it lands. An import file Godot has filled in
+        # (its uid and paths) is kept if it imports the right kind of texture.
         importer = path.with_name(path.name + ".import")
-        if not importer.is_file():  # Godot rewrites this file with its uid and paths: keep that one
+        kind = settings.split('importer="')[1].split('"')[0]
+        if not importer.is_file() or f'importer="{kind}"' not in importer.read_text(encoding="utf-8"):
             importer.write_text(settings, encoding="utf-8")
+        Image.fromarray(image, "RGBA").save(path)
         written[name] = str(path)
     return {"ok": True, "seed": seed, "layers": LAYERS, "states": STATES, "tile_pixels": tile_pixels, **written}
 
@@ -116,6 +126,11 @@ def tiles(seed: int, pixels: int) -> tuple[np.ndarray, np.ndarray]:
             fields = bed(rng, pixels) if state == "bed" else tile(rng, pixels, state, severity)
             shape[layer], look[layer] = pack(*fields, pixels)
             layer += 1
+    # Shaders lay the last broken tiles next to the holes: most left first, least left last.
+    first = STATES["sound"] + STATES["chipped"] + STATES["cracked"]
+    broken = slice(first, first + STATES["broken"])
+    order = np.argsort(-look[broken, ..., 2].mean((1, 2)), kind="stable")
+    shape[broken], look[broken] = shape[broken][order], look[broken][order]
     return shape, look
 
 
@@ -259,13 +274,14 @@ def pack(
     rough: np.ndarray,
     pixels: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    height = np.clip(height, 0.0, 1.0)
     step = TILE_M / height.shape[0]
     down, right = np.gradient(ndimage.gaussian_filter(height, 0.7) * BED_DEPTH_M, step)
-    slopes = [np.clip(s / SLOPE_RANGE, -1.0, 1.0) * 0.5 + 0.5 for s in (right, down)]
-    shape = np.stack([*slopes, height, glaze], -1)
+    slopes = shrink(np.stack([right, down], -1), pixels) / SLOPE_RANGE
+    slopes = np.sign(slopes) * np.sqrt(np.minimum(np.abs(slopes), 1.0))
+    rest = to_bytes(shrink(np.stack([height * FACE, glaze], -1), pixels))
+    shape = np.concatenate([np.round(slopes * 127.0 + 128.0).astype(np.uint8), rest], -1)
     look = np.stack([cracks, tone, ceramic, rough], -1)
-    return to_bytes(shrink(shape, pixels)), to_bytes(shrink(look, pixels))
+    return shape, to_bytes(shrink(look, pixels))
 
 
 # --- the grime map ----------------------------------------------------------------------------------------------

@@ -1,16 +1,17 @@
 extends SceneTree
 ## Renders the worn-tile test wall for tests/test_tilewear.py to measure:
 ##
-##     godot --path game --script res://addons/aaa_render/tile_check.gd -- <out dir>
+##     godot --path game --script res://addons/aaa_render/tile_check.gd -- <out dir> <res:// tile set prefix>
 ##
 ## (Needs a renderer.) An unshaded wall, 6 x 6 m, seen straight on by an orthographic camera at SIZE x SIZE pixels:
 ## green glaze, red mortar and clay, no dirt, so a pixel's colour says what is there. Frames: whole (tile_damage 0),
 ## some, much (more damage), wet (a wear volume whose left half has full run-off), dirty (that volume with grime,
-## streaks and no missing tiles) and dusty (the same without the volume). Prints "BUILD TILE {json}" with the file names.
+## streaks and no missing tiles) dusty (the same without the volume) and
+## film (dirty without streaks); close up, 0.6 m tall: normal (the normal as colour), relief (1 at the face, 0 at 10 mm
+## deep) and leaning (albedo seen from 60 degrees to the right, for the depth of holes) beside straight. Prints "BUILD TILE {json}" with the file names.
 
 const SIZE := 512
 const EXTENT := 6.0
-const TILES := "res://materials/tiles/worn_%s.png"
 
 
 func _initialize() -> void:
@@ -19,11 +20,11 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 1:
-		push_error("usage: tile_check.gd -- <out dir>")
+	if args.size() != 2:
+		push_error("usage: tile_check.gd -- <out dir> <tile set prefix>")
 		quit(1)
 		return
-	quit(await _render(args[0]))
+	quit(await _render(args[0], args[1]))
 
 
 ## A 2 x 1 x 1 volume: run-off on the left half of the wall only, no corners, rust or sky.
@@ -37,7 +38,7 @@ func _half_wet() -> ImageTexture3D:
 	return volume
 
 
-func _render(out_dir: String) -> int:
+func _render(out_dir: String, tiles: String) -> int:
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var shader := Shader.new()
 	shader.code = """shader_type spatial;
@@ -45,13 +46,23 @@ render_mode unshaded;
 #include "res://addons/aaa_render/shaders/tile_surface.gdshaderinc"
 varying vec3 world_pos;
 void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-void fragment() { ALBEDO = tile_surface(world_pos, vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, 1.0)).albedo; }
+uniform int show = 0;
+uniform vec3 to_eye = vec3(0.0, 0.0, 1.0);
+void fragment() {
+	TileSurface tile = tile_surface(world_pos, vec3(0.0, 0.0, 1.0), normalize(to_eye));
+	ALBEDO = tile.albedo;
+	if (show == 1) {
+		ALBEDO = tile.normal * 0.5 + 0.5;
+	} else if (show == 2) {
+		ALBEDO = vec3(1.0 + tile.relief / 0.01);
+	}
+}
 """
 	var material := ShaderMaterial.new()
 	material.shader = shader
-	material.set_shader_parameter(&"tile_shape_layers", load(TILES % "shape"))
-	material.set_shader_parameter(&"tile_look_layers", load(TILES % "look"))
-	material.set_shader_parameter(&"tile_grime_map", load(TILES % "grime"))
+	material.set_shader_parameter(&"tile_shape_layers", load(tiles + "_shape.png"))
+	material.set_shader_parameter(&"tile_look_layers", load(tiles + "_look.png"))
+	material.set_shader_parameter(&"tile_grime_map", load(tiles + "_grime.png"))
 	for name: StringName in [&"tile_color_a", &"tile_color_b", &"grout_color"]:
 		material.set_shader_parameter(name, Color(0.0, 0.8, 0.0))
 	for name: StringName in [&"tile_body_color", &"tile_bed_color"]:
@@ -80,14 +91,20 @@ void fragment() { ALBEDO = tile_surface(world_pos, vec3(0.0, 0.0, 1.0), vec3(0.0
 	# name: [tile_damage, grime and streaks, wear_strength]
 	var frames := {
 		"whole": [0.0, 0.0, 0.0], "some": [0.1, 0.0, 0.0], "much": [0.4, 0.0, 0.0],
-		"wet": [0.1, 0.0, 1.0], "dirty": [0.0, 0.7, 1.0], "dusty": [0.0, 0.7, 0.0],
+		"wet": [0.1, 0.0, 1.0], "dirty": [0.0, 0.7, 1.0], "dusty": [0.0, 0.7, 0.0], "film": [0.0, 0.7, 1.0],
+		"normal": [0.4, 0.0, 0.0, 1], "relief": [0.4, 0.0, 0.0, 2], "straight": [0.4, 0.0, 0.0, 0], "leaning": [0.4, 0.0, 0.0, 0],
 	}
 	var files: Array[String] = []
 	for frame: String in frames:
 		var values: Array = frames[frame]
 		material.set_shader_parameter(&"tile_damage", values[0])
 		material.set_shader_parameter(&"grime", values[1])
-		material.set_shader_parameter(&"tile_streaks", 1.0 if values[1] > 0.0 else 0.0)
+		material.set_shader_parameter(&"tile_streaks", 1.0 if values[1] > 0.0 and frame != "film" else 0.0)
+		var close := values.size() > 3
+		camera.size = 0.6 if close else EXTENT
+		material.set_shader_parameter(&"show", values[3] if close else 0)
+		material.set_shader_parameter(&"to_eye", Vector3(1.73, 0.0, 1.0) if frame == "leaning" else Vector3(0.0, 0.0, 1.0))
+		material.set_shader_parameter(&"tile_tilt", 0.0)
 		material.set_shader_parameter(&"wear_strength", values[2])
 		for i in 3:
 			await process_frame

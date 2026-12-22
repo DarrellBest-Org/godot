@@ -17,6 +17,7 @@ const int TILE_BED = 8;
 // Glazed face to the bottom of the mortar bed (tilewear.BED_DEPTH_M), and how slopes are stored.
 const float TILE_BED_DEPTH = 0.009;
 const float TILE_SLOPE_RANGE = 2.0;
+const float TILE_FACE = 0.96;  // stored height of the glazed face: the room above it keeps the glaze's warp
 const float TILE_GROUT_DEPTH = 0.002;
 
 group_uniforms tile;
@@ -49,7 +50,7 @@ uniform float lane_width = 0.25;
 uniform vec3 lane_color : source_color = vec3(0.12, 0.14, 0.16);
 
 group_uniforms tile_wear;
-// Share of the tiles that have gone where nothing shelters or attacks them; run-off, corners and the old waterline
+// Roughly the share of the tiles that have gone where nothing attacks them; run-off, corners and the old waterline
 // raise it. Broken and cracked tiles ring the holes.
 uniform float tile_damage : hint_range(0.0, 1.0) = 0.12;
 // Dirt film, run-off streaks and settlement cracks.
@@ -87,6 +88,8 @@ struct TileSample {
 	vec4 shape;      // slope (per meter, on the plane's axes), height 0..1, glaze 0..1
 	vec4 look;       // cracks, tone, ceramic, roughness
 	float face;      // 1 on the tile's own square, 0 in the joint round it
+	float below;     // meters under the tile face
+	float far;       // 0 where tiles are seen one by one .. 1 where a pixel holds several
 	float gone;      // 1 where the whole tile has fallen
 	float cavity;    // how far this point sits below its surroundings, 0..1
 	vec4 rnd;
@@ -124,7 +127,8 @@ float tile_waterline_band(float y) {
 
 // How worn a whole tile is: above 0 it has fallen, just below 0 it is broken, further below cracked, then sound.
 // Smooth over several tiles, so holes are patches with ragged, broken rims.
-float tile_wear_level(vec2 centre, vec3 world_centre, vec3 n, vec4 rnd) {
+// `rnd` 0.5 and `scatter` 0 give the place's own level, without this tile's luck.
+float tile_wear_level(vec2 centre, vec3 world_centre, vec3 n, vec4 rnd, float scatter) {
 	float broad = textureLod(tile_grime_map, centre / (tile_grime_map_size * 2.7) + 0.37, 3.0).r;
 	float local = textureLod(tile_grime_map, centre.yx / (tile_grime_map_size * 0.8) + 0.71, 2.0).r;
 	float field = broad * 0.62 + local * 0.38;
@@ -134,10 +138,10 @@ float tile_wear_level(vec2 centre, vec3 world_centre, vec3 n, vec4 rnd) {
 	float amount = tile_damage * attack;
 	// The sum of two uniform fields: this maps "amount" to about that share of the tiles.
 	float level = field - (1.0 - min(0.72 * sqrt(amount), 0.8));
-	return level + (rnd.x - 0.5) * 0.10 + step(rnd.y, 0.10 * amount) * 0.3;
+	return level + (rnd.x - 0.5) * 0.10 * scatter + step(rnd.y, 0.10 * amount) * 0.3 * scatter;
 }
 
-int tile_layer(float level, vec4 rnd) {
+int tile_layer(float level, vec4 rnd, float stray) {
 	if (tile_damage <= 0.0) {
 		return int(rnd.z * float(TILE_SOUND) * 0.999);
 	}
@@ -148,10 +152,10 @@ int tile_layer(float level, vec4 rnd) {
 		float worst = clamp(1.0 + level / 0.07 + (rnd.z - 0.5) * 0.5, 0.0, 0.999);
 		return TILE_SOUND + TILE_CHIPPED + TILE_CRACKED + int(worst * float(TILE_BROKEN));
 	}
-	if (level > -0.14 || rnd.w < 0.05) {
+	if (level > -0.14 || stray < 0.05) {
 		return TILE_SOUND + TILE_CHIPPED + int(rnd.z * float(TILE_CRACKED) * 0.999);
 	}
-	if (level > -0.21 || rnd.w < 0.14) {
+	if (level > -0.21 || stray < 0.14) {
 		return TILE_SOUND + int(rnd.z * float(TILE_CHIPPED) * 0.999);
 	}
 	return int(rnd.z * float(TILE_SOUND) * 0.999);
@@ -163,8 +167,8 @@ TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float si
 	s.rnd = tile_hash(s.cell);
 	vec2 centre = (s.cell + 0.5) * size;
 	vec3 world_centre = world_pos + plane.u * (centre.x - plane.p.x) + plane.v * (centre.y - plane.p.y);
-	float level = tile_wear_level(centre, world_centre, n, s.rnd);
-	int layer = tile_layer(level, s.rnd);
+	float level = tile_wear_level(centre, world_centre, n, s.rnd, 1.0);
+	int layer = tile_layer(level, s.rnd, wear_hash(s.cell * 1.17 + 63.9));
 	s.gone = step(float(TILE_SOUND + TILE_CHIPPED + TILE_CRACKED + TILE_BROKEN), float(layer));
 
 	// Position on the tile's own face: a little off its grid, a little turned, smaller by the joint.
@@ -178,7 +182,8 @@ TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float si
 	s.face = smoothstep(-soft, soft, min(inside.x, inside.y));
 	// Joints thinner than a pixel become the average they cover, instead of a moire.
 	float covered = (width / size) * (width / size);
-	s.face = mix(s.face, covered, smoothstep(0.35, 0.9, footprint / size));
+	s.far = smoothstep(0.35, 0.9, footprint / size);
+	s.face = mix(s.face, covered, s.far);
 
 	// One of eight ways to lay the same layer; slopes turn with it.
 	vec2 c = clamp(t, 0.0, 1.0) - 0.5;
@@ -200,10 +205,12 @@ TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float si
 	s.shape = textureGrad(tile_shape_layers, at, gx, gy);
 	s.look = textureGrad(tile_look_layers, at, gx, gy);
 	if (textureSize(tile_shape_layers, 0).x < 16) {  // no set given: Godot's 4 x 4 default
-		s.shape = vec4(0.5, 0.5, 1.0, 1.0);
+		s.shape = vec4(128.0 / 255.0, 128.0 / 255.0, TILE_FACE, 1.0);
 		s.look = vec4(0.0, 0.5, 1.0, 0.5);
 	}
-	vec2 slope = (s.shape.rg * 2.0 - 1.0) * TILE_SLOPE_RANGE;
+	// Stored as a signed square root, so a glaze's faint warp survives eight bits; 128 is level.
+	vec2 slope = (s.shape.rg * 255.0 - 128.0) / 127.0;
+	slope *= abs(slope) * TILE_SLOPE_RANGE;
 	if (turned) {
 		slope = slope.yx;
 	}
@@ -218,10 +225,20 @@ TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float si
 		vec4 next_rnd = tile_hash(next);
 		vec2 next_centre = (next + 0.5) * size;
 		vec3 next_world = world_centre + (plane.u * side.x + plane.v * side.y) * size;
-		float standing = 1.0 - smoothstep(-0.01, 0.0, tile_wear_level(next_centre, next_world, n, next_rnd));
+		float standing = 1.0 - smoothstep(-0.01, 0.0, tile_wear_level(next_centre, next_world, n, next_rnd, 1.0));
 		float rim = size * 0.5 - max(abs(q.x), abs(q.y));
 		s.cavity = max(s.cavity, standing * exp(-max(rim, 0.0) / 0.007));
 	}
+	if (s.far > 0.0) {
+		// Too far to tell tiles apart: what this place holds on average, or whole tiles flicker as pixels cross them.
+		float lost = tile_damage > 0.0 ? smoothstep(-0.10, 0.05, tile_wear_level(p, world_pos, n, vec4(0.5), 0.0)) : 0.0;
+		s.shape = mix(s.shape, vec4(0.0, 0.0, TILE_FACE * mix(1.0, 0.25, lost), 1.0 - lost), s.far);
+		s.look = mix(s.look, vec4(0.05, 0.5, 1.0 - lost, 0.5), s.far);
+		s.rnd = mix(s.rnd, vec4(0.5), s.far);
+		s.gone = mix(s.gone, lost, s.far);
+		s.cavity *= 1.0 - s.far;
+	}
+	s.below = max(TILE_FACE - s.shape.b, 0.0) / TILE_FACE * TILE_BED_DEPTH;
 	return s;
 }
 
@@ -246,9 +263,10 @@ TileSurface tile_surface(vec3 world_pos, vec3 world_normal, vec3 to_eye) {
 	if (raised < 0.7 && footprint < 0.004) {
 		float facing = max(dot(to_eye, n), 0.3);
 		vec2 lean = vec2(dot(to_eye, plane.u), dot(to_eye, plane.v)) / facing;
-		float depth = mix(TILE_GROUT_DEPTH, (1.0 - s.shape.b) * TILE_BED_DEPTH, max(s.face, s.gone));
+		float depth = mix(TILE_GROUT_DEPTH, s.below, max(s.face, s.gone));
+		depth *= 1.0 - smoothstep(0.002, 0.004, footprint);  // fades out before the lookup stops
 		TileSample deeper = tile_sample(plane.p - lean * depth, plane, world_pos, n, size, dx, dy, footprint);
-		side_wall = smoothstep(0.55, 0.8, deeper.face * deeper.shape.b) * (1.0 - smoothstep(0.002, 0.004, footprint));
+		side_wall = smoothstep(0.55, 0.8, deeper.face * deeper.shape.b);
 		s = deeper;
 	}
 
@@ -291,7 +309,7 @@ TileSurface tile_surface(vec3 world_pos, vec3 world_normal, vec3 to_eye) {
 	o.albedo = mix(o.albedo, body * 0.55, side_wall);
 	o.roughness = mix(0.92, glaze_roughness * mix(0.7, 1.7, s.look.a), glaze);
 	o.porosity = 1.0 - glaze;
-	float below = mix((1.0 - s.shape.b) * TILE_BED_DEPTH, TILE_GROUT_DEPTH, joint);
+	float below = mix(s.below, TILE_GROUT_DEPTH, joint);
 	o.relief = -below - s.look.r * ceramic * 0.0008;
 
 	// --- what the building did to it -----------------------------------------------------------------------------
@@ -313,7 +331,7 @@ TileSurface tile_surface(vec3 world_pos, vec3 world_normal, vec3 to_eye) {
 	float film_field = map.r * 0.55 + wide.r * 0.45 + (pits - 0.5) * 0.10 + (s.rnd.x - 0.5) * 0.05;
 	float film_amount = grime * (0.34 + 0.75 * w.crevice + 0.35 * w.runoff * wall) + 0.30 * grime * low;
 	float film = tile_cover(film_field, film_amount, 0.035);
-	float haze = tile_cover(film_field, film_amount + 0.22, 0.20);
+	float haze = tile_cover(film_field, film_amount + 0.22 * smoothstep(0.0, 0.1, grime), 0.20);
 	vec3 dirt = grime_color * mix(0.55, 1.25, wide.a * 0.5 + pits * 0.5);
 	o.albedo = mix(o.albedo, o.albedo * mix(vec3(1.0), soiled * 0.32, 0.8), haze * 0.75);
 	o.albedo = mix(o.albedo, dirt, film * mix(0.72, 0.88, low));
@@ -351,12 +369,19 @@ TileSurface tile_surface(vec3 world_pos, vec3 world_normal, vec3 to_eye) {
 		float under = smoothstep(waterline + 0.02, waterline - 0.05, world_pos.y);
 		// Each ring wanders and breaks up: scale only survives where nothing has run over it since.
 		float from = world_pos.y - waterline + (map.r - 0.5) * 0.05 + (runs - 0.5) * 0.03;
-		float rings = exp(-from * from / 0.0008) + 0.5 * exp(-pow(from + 0.15 + 0.05 * wide.r, 2.0) / 0.0010);
+		float lower = from + 0.15 + 0.05 * wide.r;
+		float rings = exp(-from * from / 0.0008) + 0.5 * exp(-lower * lower / 0.0010);
 		rings *= smoothstep(0.35, 0.9, wide.r * 0.6 + pits * 0.4) * (1.0 - 0.7 * run) * wall;
 		float bloom = tile_cover(map.r * 0.4 + runs * 0.6, 0.42 + 0.5 * w.crevice, 0.18) * under * wall;
 		o.albedo = mix(o.albedo, algae_color * mix(0.35, 1.0, pits), bloom * 0.6);
 		o.albedo = mix(o.albedo, vec3(0.66, 0.62, 0.52), rings * 0.5);
 		o.roughness = mix(o.roughness, 0.86, max(bloom * 0.8, rings));
+	}
+	else {
+		// Rust drips off metal overhead and dries on the floor in rounded marks.
+		float drip = tile_cover(map.a * 0.35 + map.r * 0.65, w.rust * 0.5, 0.08) * smoothstep(0.7, 0.95, n.y);
+		o.albedo = mix(o.albedo, o.albedo * 0.5 + wear_rust_color * 0.3, drip * 0.7);
+		o.roughness = mix(o.roughness, 0.8, drip * 0.7);
 	}
 	o.porosity = clamp(max(o.porosity, max(film * 0.8, soil)), 0.0, 1.0);
 

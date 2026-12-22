@@ -244,7 +244,10 @@ class Platform:
     def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
         """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
         ``<prefix>_look.png`` (texture arrays of 64 tiles, sound to gone) and ``<prefix>_grime.png``."""
-        return tilewear.generate(self._path(prefix, write=True), seed, tile_pixels, grime_pixels)
+        # The files land beside the prefix, so it is their folder and names that must be in scope, not only the prefix.
+        path = self._path(prefix, write=True)
+        self.settings.writable(path.with_name(path.name + "_shape.png"))
+        return tilewear.generate(path, seed, tile_pixels, grime_pixels)
 
     def wear(self, scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
         """Bakes a scene's geometry-driven wear volume (wear.py) to ``out`` (res:// prefix, default the scene's
