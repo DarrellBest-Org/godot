@@ -581,6 +581,26 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
 }
 
+void MeshStorage::mesh_surface_set_index_draw_count(RID p_mesh, int p_surface, int p_count) {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL(mesh);
+	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	Mesh::Surface *s = mesh->surfaces[p_surface];
+	ERR_FAIL_COND_MSG(s->index_buffer.is_null(), "Surface has no index array.");
+	ERR_FAIL_COND_MSG(p_count <= 0 || uint32_t(p_count) > s->index_count, "Draw count must be between 1 and the surface's index count.");
+	ERR_FAIL_COND_MSG(s->primitive == RSE::PRIMITIVE_TRIANGLES && p_count % 3 != 0, "Triangle draw count must be a multiple of 3.");
+
+	const uint32_t count = uint32_t(p_count) == s->index_count ? 0 : uint32_t(p_count);
+	if (count == s->index_draw_count) {
+		return;
+	}
+	s->index_draw_count = count;
+	// The index array is a view of the buffer: a new view with the new count
+	// is all a draw needs. The old one is freed after the frames using it.
+	RD::get_singleton()->free_rid(s->index_array);
+	s->index_array = RD::get_singleton()->index_array_create(s->index_buffer, 0, p_count);
+}
+
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_COND(p_data.is_empty());
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
