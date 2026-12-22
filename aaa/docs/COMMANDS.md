@@ -395,6 +395,26 @@ outside), `height_at_global(position)` in the world. They work before the node i
 (triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
 `godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
+## Destruction (`addons/aaa_destruction`)
+
+`voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
+cluster)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex `Mesh`) by neighbouring
+bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs, volume (m^3) and centre
+of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut faces go to surface 1
+(inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an impact point and larger
+slabs farther away. Same seed, byte-identical output (`chunks_digest`).
+
+`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`, prepares the Voronoi
+fracture ahead of time on `WorkerThreadPool` (or synchronously in `_ready` when `prepare_in_thread = false`), and on
+`break_at(point, impulse)` swaps it for `RigidBody3D` chunks with `ConvexPolygonShape3D` collision, mass equal to
+`volume * density`, and an outward impulse falling off with `impulse_falloff`. Chunks farther than `hold_radius` stay
+fixed until hit directly and never count against the live cap; pieces smaller than `small_piece_size` are freed after
+`small_piece_lifetime` seconds; a static `max_live_bodies` cap bounds loose dynamic chunks across every
+`AaaFractureBody` (oldest first), and reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound
+and VFX hooks. Check headless and rendered (`tests/test_fracture.py`):
+`godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
+`godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
+
 ## Wear volumes
 
 `aaa wear res://slices/pool/pool.tscn` (MCP `bake_wear`) bakes where wear goes from the scene's own shape, so
