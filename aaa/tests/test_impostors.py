@@ -121,6 +121,103 @@ def test_a_shadermaterial_card_bakes_its_colour_and_cut_out(settings: Settings) 
     assert r > 180 and g < 70 and b < 70, f"the disc is red, not white: {(r, g, b)}"
 
 
+# A card drawn by a shader. The scene is written by hand: Godot's own saver also writes out each parameter the shader
+# gives a default, and the point is a material that leaves them alone.
+SHADER_CARD = """[gd_scene format=3]
+
+[sub_resource type="Shader" id="shader"]
+code = "%s"
+
+[sub_resource type="ShaderMaterial" id="material"]
+shader = SubResource("shader")
+
+[sub_resource type="QuadMesh" id="quad"]
+material = SubResource("material")
+
+[sub_resource type="GDScript" id="script"]
+script/source = "extends MeshInstance3D
+# A texture for the shader: opaque in the middle half, clear (alpha 0) outside it. A sampler's default is not saved
+# in a scene, so it is set as the scene loads.
+func _ready() -> void:
+	var image := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var inside := x >= 16 and x < 48 and y >= 16 and y < 48
+			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0 if inside else 0.0))
+	var material := (mesh as QuadMesh).material as ShaderMaterial
+	material.%s(&\\"albedo_texture\\", ImageTexture.create_from_image(image))
+"
+
+[node name="Card" type="MeshInstance3D"]
+mesh = SubResource("quad")
+script = SubResource("script")
+"""
+
+
+def bake_shader_card(settings: Settings, code: str, setter: str) -> np.ndarray:
+    """Bakes a 1 x 1 card drawn by `code`, its texture set by `setter`; the RGBA frame that looks straight at it."""
+    from PIL import Image
+
+    folder = settings.inside_project(FOLDER)
+    folder.mkdir(parents=True)
+    try:
+        (folder / "cut.gdshaderinc").write_text("if (c.a < 0.5) { discard; }\n", encoding="utf-8")
+        text = SHADER_CARD % (code.replace('"', '\\"'), setter)
+        (folder / "card.tscn").write_text(text, encoding="utf-8")
+        baked = Platform(settings).impostor(f"{FOLDER}/card.tscn", f"{FOLDER}/card_impostor", frames=4, frame_size=64)
+        assert baked["shader_surfaces"] == 1
+        atlas = np.asarray(Image.open(folder / "card_impostor_albedo.png").convert("RGBA")).astype(float)
+        return atlas[:64, 192:]  # column 3, row 0 of 4 x 4: from +Z
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_shaders_own_default_texture_and_colour_are_baked(settings: Settings) -> None:
+    """ShaderMaterial.get_shader_parameter returns null for a parameter the material leaves at the shader's default:
+    the baker read neither the texture nor the colour, so this green card with a cut-out baked white and square."""
+    code = """shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D albedo_texture : source_color;
+uniform vec4 tint : source_color = vec4(0.1, 0.8, 0.1, 1.0);
+void fragment() {
+	vec4 c = texture(albedo_texture, UV) * tint;
+	ALBEDO = c.rgb;
+	ALPHA = c.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
+}
+"""
+    front = bake_shader_card(settings, code, "shader.set_default_texture_parameter")
+    r, g, b = (front[..., i][front[..., 3] > 127].mean() for i in range(3))
+    assert g > 180 and r < 120 and b < 120, f"the shader's default colour is green: {(r, g, b)}"
+    # The card fills half the frame (its bounding circle touches the edges); the texture keeps a quarter of it.
+    assert (front[..., 3] > 127).mean() == pytest.approx(0.125, abs=0.02)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.parametrize("cuts", ["no", "itself", "in an include"])
+def test_alpha_only_cuts_out_a_shader_that_cuts(settings: Settings, cuts: str) -> None:
+    """An opaque shader may pack data (here roughness) in its texture's alpha. The baker cut every textured shader
+    surface at 0.5, which punched holes in it; now only one whose code writes ALPHA or discards is cut."""
+    line = "ROUGHNESS = c.a;" if cuts == "no" else "if (c.a < 0.5) { discard; }"
+    if cuts == "in an include":
+        line = f'#include "{FOLDER}/cut.gdshaderinc"\n'
+    code = f"""shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D albedo_texture : source_color;
+void fragment() {{
+	vec4 c = texture(albedo_texture, UV);
+	ALBEDO = c.rgb;
+	// An opaque card: no ALPHA = c.a; and no discard;
+	{line}
+}}
+"""
+    front = bake_shader_card(settings, code, "set_shader_parameter")
+    assert (front[..., 3] > 127).mean() == pytest.approx(0.5 if cuts == "no" else 0.125, abs=0.03)
+
+
 @pytest.mark.godot
 @pytest.mark.render
 def test_the_swap_to_the_impostor_pops_where_godot_swaps_and_stays_under_the_budget(settings: Settings) -> None:

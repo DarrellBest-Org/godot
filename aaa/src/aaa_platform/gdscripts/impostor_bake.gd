@@ -12,7 +12,8 @@ extends SceneTree
 ## material per surface that keeps the surface's alpha cut-out (leaves) and writes the normal in the model's space.
 ## A surface with a ShaderMaterial (wind foliage and the like) has no BaseMaterial3D fields to read: the baker takes
 ## its textures, colour and cut-out from the shader's parameters by their usual names (SHADER_ALBEDO_TEXTURES and
-## friends below) and draws its albedo through the same override. A parameter that is not there is skipped.
+## friends below), or the shader's own defaults for them, and draws its albedo through the same override. A parameter
+## that is not there is skipped, and the cut-out only applies to a shader that cuts (_cuts_out).
 
 const NORMAL_SHADER := """
 shader_type spatial;
@@ -263,25 +264,66 @@ func _read_shader_material(source: ShaderMaterial, material: ShaderMaterial) -> 
 	material.set_shader_parameter("albedo_texture", albedo_texture)
 	material.set_shader_parameter("use_normal_map", normal_texture != null)
 	material.set_shader_parameter("normal_texture", normal_texture)
-	# Leaf cards are cut out: with a texture and no cut-off of its own, cut at the usual half.
-	material.set_shader_parameter("alpha_scissor", float(cutoff) if cutoff != null else (0.5 if albedo_texture != null else 0.0))
+	# Only a shader that cuts its surface out is cut here: alpha in an opaque shader's texture is packed data (a
+	# roughness or height map), not coverage. With no cut-off parameter of its own, cut at the usual half.
+	var cut := 0.0
+	if _cuts_out(source.shader):
+		cut = float(cutoff) if cutoff != null else (0.5 if albedo_texture != null else 0.0)
+	material.set_shader_parameter("alpha_scissor", cut)
 	if albedo_texture == null:
 		push_warning("%s: no albedo texture among %s: it bakes as one colour" % [source.resource_path, SHADER_ALBEDO_TEXTURES])
 
 
-## The first of `names` that is set on the material and is a "texture", a "colour" or a "number"; else null.
+## The first of `names` that is a "texture", a "colour" or a "number"; else null. What the material sets wins over the
+## shader's own defaults, which get_shader_parameter leaves out (it returns null for them).
 func _first_param(source: ShaderMaterial, names: Array, kind: String) -> Variant:
-	for name: String in names:
-		var value: Variant = source.get_shader_parameter(name)
-		if value == null:
-			continue
-		if kind == "texture" and value is Texture2D:
-			return value
-		if kind == "colour" and value is Color:
-			return value
-		if kind == "number" and (value is float or value is int):
-			return value
+	for defaults: bool in [false, true]:
+		for name: String in names:
+			var value: Variant = _default_param(source.shader, name, kind) if defaults else source.get_shader_parameter(name)
+			if kind == "texture" and value is Texture2D:
+				return value
+			if kind == "colour" and value is Color:
+				return value
+			if kind == "number" and (value is float or value is int):
+				return value
 	return null
+
+
+func _default_param(shader: Shader, name: String, kind: String) -> Variant:
+	if shader == null:
+		return null
+	if kind == "texture":  # a sampler's default is kept by the Shader resource, not in the shader's code
+		return shader.get_default_texture_parameter(name)
+	return RenderingServer.shader_get_parameter_default(shader.get_rid(), name)
+
+
+## Whether a shader makes parts of its surface clear: it writes ALPHA or ALPHA_SCISSOR_THRESHOLD, or discards. Read
+## from its code with the includes followed and the comments left out; code under an #if counts either way.
+func _cuts_out(shader: Shader) -> bool:
+	if shader == null:
+		return false
+	var cut := RegEx.create_from_string("\\b(ALPHA|ALPHA_SCISSOR_THRESHOLD)\\s*[-+*/]?=(?!=)|\\bdiscard\\b")
+	return cut.search(_shader_code(shader.code, shader.resource_path, [])) != null
+
+
+func _shader_code(code: String, path: String, seen: Array) -> String:
+	var plain := RegEx.create_from_string("(?s)/\\*.*?\\*/|//[^\\n]*").sub(_hide_paths(code), "", true)
+	for found in RegEx.create_from_string("#include\\s+\"([^\"]+)\"").search_all(plain):
+		var file := found.get_string(1).replace("\u0001", "//")
+		if file.is_relative_path():
+			file = path.get_base_dir().path_join(file)
+		if file in seen or not ResourceLoader.exists(file):
+			continue
+		seen.append(file)
+		var include := load(file) as ShaderInclude
+		if include != null:
+			plain += "\n" + _shader_code(include.code, file, seen)
+	return plain
+
+
+## "res://" inside an #include would read as a comment: its slashes are swapped out while comments are removed.
+func _hide_paths(code: String) -> String:
+	return RegEx.create_from_string("(#include\\s+\"\\w+:)//").sub(code, "$1\u0001", true)
 
 
 ## Draws each surface with its override at `mode`; with `only_shader` only the ShaderMaterial surfaces (the plain
