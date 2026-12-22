@@ -1,0 +1,722 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://addons/aaa_render/shaders/glass_surface.gdshader" id="1_42llc"]
+[ext_resource type="Material" path="res://materials/glass_bottle.tres" id="2_u0c8c"]
+[ext_resource type="Material" path="res://materials/glass_window.tres" id="3_fy2pk"]
+[ext_resource type="Material" path="res://materials/water_clear.tres" id="4_1c4pe"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_tb8m8"]
+sky_top_color = Color(0.32, 0.5, 0.8, 1)
+sky_horizon_color = Color(0.86, 0.9, 0.95, 1)
+sky_energy_multiplier = 1.6
+
+[sub_resource type="Sky" id="Sky_85fpd"]
+sky_material = SubResource("ProceduralSkyMaterial_tb8m8")
+
+[sub_resource type="Environment" id="Environment_j1thb"]
+background_mode = 2
+sky = SubResource("Sky_85fpd")
+ambient_light_energy = 0.7
+tonemap_mode = 4
+
+[sub_resource type="Shader" id="Shader_cvuvt"]
+code = "shader_type spatial;
+uniform float square = 0.1;
+uniform vec3 light : source_color;
+uniform vec3 dark : source_color;
+varying vec3 at;
+varying vec3 facing;
+void vertex() {
+	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	facing = abs(NORMAL);
+}
+void fragment() {
+	vec2 p = (facing.y > 0.5 ? at.xz : (facing.x > 0.5 ? at.zy : at.xy)) / square;
+	vec2 id = floor(p);
+	vec2 soft = clamp((0.5 - abs(fract(p) - 0.5)) / max(fwidth(p), vec2(1e-4)), 0.0, 1.0);
+	float even = 1.0 - 2.0 * mod(id.x + id.y, 2.0);
+	vec3 hue = 0.75 + 0.25 * cos(vec3(0.0, 2.1, 4.2) + id.x * 0.45);
+	ALBEDO = mix(dark, light * hue, 0.5 + 0.5 * even * min(soft.x, soft.y));
+	ROUGHNESS = 0.7;
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ic8kf"]
+render_priority = 0
+shader = SubResource("Shader_cvuvt")
+shader_parameter/square = 0.1
+shader_parameter/light = Color(0.9, 0.86, 0.8, 1)
+shader_parameter/dark = Color(0.12, 0.14, 0.2, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_vw65q"]
+size = Vector3(5.4, 2.2, 0.1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ijhon"]
+albedo_color = Color(0.45, 0.43, 0.4, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_u15l1"]
+size = Vector3(5.4, 0.2, 1.2)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_f4h7v"]
+albedo_color = Color(0.92, 0.9, 0.85, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="BoxMesh_u0xqu"]
+size = Vector3(1.5, 0.8, 0.05)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_wmy66"]
+resource_name = "glass_window"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = 0.34
+shader_parameter/dust = 0.0
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.004
+shader_parameter/roughness = null
+shader_parameter/waviness = 0.0015
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_dbaaq"]
+size = Vector3(0.4, 1, 0.004)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_i7yxa"]
+resource_name = "glass_window"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = 0.34
+shader_parameter/dust = 0.0
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.03
+shader_parameter/roughness = null
+shader_parameter/waviness = 0.0015
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_lpxtr"]
+size = Vector3(0.4, 1, 0.03)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5fikm"]
+resource_name = "glass_window"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = 0.34
+shader_parameter/dust = 0.0
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.08
+shader_parameter/roughness = null
+shader_parameter/waviness = 0.0015
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_xdvuc"]
+size = Vector3(0.4, 1, 0.08)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_aeemg"]
+resource_name = "glass_window"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = 0.34
+shader_parameter/dust = 0.0
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.16
+shader_parameter/roughness = null
+shader_parameter/waviness = 0.0015
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_lgdu7"]
+size = Vector3(0.4, 1, 0.16)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_01tes"]
+resource_name = "glass_frosted"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = null
+shader_parameter/dust = null
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.006
+shader_parameter/roughness = 0.1
+shader_parameter/waviness = null
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_ftsdg"]
+size = Vector3(0.44, 1, 0.006)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_1vhwv"]
+resource_name = "glass_frosted"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = null
+shader_parameter/dust = null
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.006
+shader_parameter/roughness = 0.25
+shader_parameter/waviness = null
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_3sefj"]
+size = Vector3(0.44, 1, 0.006)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ac5ai"]
+resource_name = "glass_frosted"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = null
+shader_parameter/dust = null
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.006
+shader_parameter/roughness = 0.4
+shader_parameter/waviness = null
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_rlj35"]
+size = Vector3(0.44, 1, 0.006)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_1j2g1"]
+resource_name = "glass_frosted"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = null
+shader_parameter/dust = null
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.006
+shader_parameter/roughness = 0.6
+shader_parameter/waviness = null
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_iproa"]
+size = Vector3(0.44, 1, 0.006)
+
+[sub_resource type="BoxMesh" id="BoxMesh_f8e86"]
+size = Vector3(0.5, 0.8, 0.03)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_dkhax"]
+resource_name = "glass_bottle"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.95, 0.62, 0.2, 1)
+shader_parameter/absorption_distance = 0.02
+shader_parameter/show_behind = null
+shader_parameter/dispersion = 0.34
+shader_parameter/dust = null
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.02
+shader_parameter/roughness = null
+shader_parameter/waviness = 0.012
+shader_parameter/wave_size = 0.08
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_q7brh"]
+size = Vector3(0.5, 0.8, 0.02)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_8gms7"]
+resource_name = "glass_bottle"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.42, 0.72, 0.42, 1)
+shader_parameter/absorption_distance = 0.02
+shader_parameter/show_behind = null
+shader_parameter/dispersion = 0.34
+shader_parameter/dust = null
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.02
+shader_parameter/roughness = null
+shader_parameter/waviness = 0.004
+shader_parameter/wave_size = 0.08
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_2y6ba"]
+top_radius = 0.07
+bottom_radius = 0.07
+height = 0.36
+radial_segments = 48
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_h0k48"]
+resource_name = "glass_frosted"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = null
+shader_parameter/dust = null
+shader_parameter/streaks = null
+shader_parameter/cracks = null
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = null
+shader_parameter/thickness = 0.01
+shader_parameter/roughness = 0.3
+shader_parameter/waviness = null
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_v4qlv"]
+top_radius = 0.07
+bottom_radius = 0.07
+height = 0.36
+radial_segments = 48
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qga6x"]
+albedo_color = Color(0.24, 0.15, 0.09, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="BoxMesh_vf0u1"]
+size = Vector3(0.06, 1.46, 0.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_twla3"]
+size = Vector3(0.98, 0.06, 0.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_0bxk7"]
+size = Vector3(0.06, 1.46, 0.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_w615e"]
+size = Vector3(0.98, 0.06, 0.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_oifu4"]
+size = Vector3(0.03, 1.34, 0.05)
+
+[sub_resource type="Shader" id="Shader_lircb"]
+code = "shader_type spatial;
+uniform float square = 0.1;
+uniform vec3 light : source_color;
+uniform vec3 dark : source_color;
+varying vec3 at;
+varying vec3 facing;
+void vertex() {
+	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	facing = abs(NORMAL);
+}
+void fragment() {
+	vec2 p = (facing.y > 0.5 ? at.xz : (facing.x > 0.5 ? at.zy : at.xy)) / square;
+	vec2 id = floor(p);
+	vec2 soft = clamp((0.5 - abs(fract(p) - 0.5)) / max(fwidth(p), vec2(1e-4)), 0.0, 1.0);
+	float even = 1.0 - 2.0 * mod(id.x + id.y, 2.0);
+	vec3 hue = 0.75 + 0.25 * cos(vec3(0.0, 2.1, 4.2) + id.x * 0.45);
+	ALBEDO = mix(dark, light * hue, 0.5 + 0.5 * even * min(soft.x, soft.y));
+	ROUGHNESS = 0.7;
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_27n3g"]
+render_priority = 0
+shader = SubResource("Shader_lircb")
+shader_parameter/square = 0.8
+shader_parameter/light = Color(0.6, 0.5, 0.42, 1)
+shader_parameter/dark = Color(0.1, 0.1, 0.12, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_lhin7"]
+size = Vector3(3, 6, 3)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tnqkd"]
+albedo_color = Color(0.2, 0.24, 0.14, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="BoxMesh_3mpmh"]
+size = Vector3(60, 0.1, 36)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_n67tw"]
+resource_name = "glass_dirty"
+render_priority = 0
+shader = ExtResource("1_42llc")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.8, 0.93, 0.88, 1)
+shader_parameter/absorption_distance = 0.05
+shader_parameter/show_behind = null
+shader_parameter/dispersion = null
+shader_parameter/dust = 0.55
+shader_parameter/streaks = 0.8
+shader_parameter/cracks = 1.0
+shader_parameter/crack_spacing = null
+shader_parameter/dust_color = null
+shader_parameter/grime_seed = 2.0
+shader_parameter/thickness = 0.004
+shader_parameter/roughness = null
+shader_parameter/waviness = 0.003
+shader_parameter/wave_size = null
+shader_parameter/normal_strength = null
+shader_parameter/closed_mesh = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_rwfyx"]
+size = Vector3(0.47, 1.34, 0.004)
+
+[sub_resource type="BoxMesh" id="BoxMesh_84tg7"]
+size = Vector3(0.47, 1.34, 0.004)
+
+[sub_resource type="Shader" id="Shader_c7fmv"]
+code = "shader_type spatial;
+uniform float square = 0.1;
+uniform vec3 light : source_color;
+uniform vec3 dark : source_color;
+varying vec3 at;
+varying vec3 facing;
+void vertex() {
+	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	facing = abs(NORMAL);
+}
+void fragment() {
+	vec2 p = (facing.y > 0.5 ? at.xz : (facing.x > 0.5 ? at.zy : at.xy)) / square;
+	vec2 id = floor(p);
+	vec2 soft = clamp((0.5 - abs(fract(p) - 0.5)) / max(fwidth(p), vec2(1e-4)), 0.0, 1.0);
+	float even = 1.0 - 2.0 * mod(id.x + id.y, 2.0);
+	vec3 hue = 0.75 + 0.25 * cos(vec3(0.0, 2.1, 4.2) + id.x * 0.45);
+	ALBEDO = mix(dark, light * hue, 0.5 + 0.5 * even * min(soft.x, soft.y));
+	ROUGHNESS = 0.7;
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_d0gqm"]
+render_priority = 0
+shader = SubResource("Shader_c7fmv")
+shader_parameter/square = 0.1
+shader_parameter/light = Color(0.85, 0.92, 0.92, 1)
+shader_parameter/dark = Color(0.2, 0.42, 0.5, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_5tsb4"]
+size = Vector3(3, 0.1, 1.6)
+
+[sub_resource type="BoxMesh" id="BoxMesh_8g1dc"]
+size = Vector3(1, 0.2, 1.6)
+
+[sub_resource type="BoxMesh" id="BoxMesh_r7fg8"]
+size = Vector3(0.1, 0.56, 1.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_545kk"]
+size = Vector3(3, 0.56, 0.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_hcyhj"]
+size = Vector3(0.1, 0.56, 1.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_3oc04"]
+size = Vector3(3, 0.56, 0.1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ssb77"]
+albedo_color = Color(0.7, 0.12, 0.08, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="BoxMesh_wc7v2"]
+size = Vector3(0.06, 0.7, 0.06)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_w1nj7"]
+size = Vector2(3, 1.6)
+
+[node name="Glass" type="Node3D" unique_id=787311866]
+
+[node name="World" type="WorldEnvironment" parent="." unique_id=1947877055]
+environment = SubResource("Environment_j1thb")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=838158137]
+transform = Transform3D(0.8, 0.42426407, -0.4242641, 0, 0.7071068, 0.70710677, 0.6, -0.56568545, 0.56568545, -3, 5, 4)
+light_color = Color(1, 0.95, 0.86, 1)
+light_energy = 1.6
+shadow_enabled = true
+directional_shadow_max_distance = 20.0
+
+[node name="Wall" type="MeshInstance3D" parent="." unique_id=2146482974]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, -1.05)
+material_override = SubResource("ShaderMaterial_ic8kf")
+mesh = SubResource("BoxMesh_vw65q")
+
+[node name="Shelf" type="MeshInstance3D" parent="." unique_id=782512105]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, -0.4)
+material_override = SubResource("StandardMaterial3D_ijhon")
+mesh = SubResource("BoxMesh_u15l1")
+
+[node name="Print0" type="Label3D" parent="." unique_id=381356083]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 1.12, -0.93)
+pixel_size = 0.0014
+alpha_cut = 1
+modulate = Color(0.03, 0.03, 0.03, 1)
+text = "E F P"
+font_size = 150
+outline_size = 0
+
+[node name="Print1" type="Label3D" parent="." unique_id=1583979808]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 0.9, -0.93)
+pixel_size = 0.0014
+alpha_cut = 1
+modulate = Color(0.03, 0.03, 0.03, 1)
+text = "T O Z L"
+font_size = 110
+outline_size = 0
+
+[node name="Print2" type="Label3D" parent="." unique_id=603490027]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 0.68, -0.93)
+pixel_size = 0.0014
+alpha_cut = 1
+modulate = Color(0.03, 0.03, 0.03, 1)
+text = "P E C F D"
+font_size = 80
+outline_size = 0
+
+[node name="Card" type="MeshInstance3D" parent="." unique_id=2064385458]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 0.88, -0.97)
+material_override = SubResource("StandardMaterial3D_f4h7v")
+mesh = SubResource("BoxMesh_u0xqu")
+
+[node name="Thick0" type="MeshInstance3D" parent="." unique_id=1401570509]
+transform = Transform3D(0.88294756, 0, 0.46947157, 0, 1, 0, -0.46947157, 0, 0.88294756, -2.35, 0.72, -0.35)
+material_override = SubResource("ShaderMaterial_wmy66")
+mesh = SubResource("BoxMesh_dbaaq")
+
+[node name="Thick1" type="MeshInstance3D" parent="." unique_id=37022866]
+transform = Transform3D(0.88294756, 0, 0.46947157, 0, 1, 0, -0.46947157, 0, 0.88294756, -1.85, 0.72, -0.35)
+material_override = SubResource("ShaderMaterial_i7yxa")
+mesh = SubResource("BoxMesh_lpxtr")
+
+[node name="Thick2" type="MeshInstance3D" parent="." unique_id=1415424308]
+transform = Transform3D(0.88294756, 0, 0.46947157, 0, 1, 0, -0.46947157, 0, 0.88294756, -1.35, 0.72, -0.35)
+material_override = SubResource("ShaderMaterial_5fikm")
+mesh = SubResource("BoxMesh_xdvuc")
+
+[node name="Thick3" type="MeshInstance3D" parent="." unique_id=1916028532]
+transform = Transform3D(0.88294756, 0, 0.46947157, 0, 1, 0, -0.46947157, 0, 0.88294756, -0.85, 0.72, -0.35)
+material_override = SubResource("ShaderMaterial_aeemg")
+mesh = SubResource("BoxMesh_lgdu7")
+
+[node name="Rough0" type="MeshInstance3D" parent="." unique_id=2020387231]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 0.72, -0.35)
+material_override = SubResource("ShaderMaterial_01tes")
+mesh = SubResource("BoxMesh_ftsdg")
+
+[node name="Rough1" type="MeshInstance3D" parent="." unique_id=265105025]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, -0.35)
+material_override = SubResource("ShaderMaterial_1vhwv")
+mesh = SubResource("BoxMesh_3sefj")
+
+[node name="Rough2" type="MeshInstance3D" parent="." unique_id=1766520189]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 0.72, -0.35)
+material_override = SubResource("ShaderMaterial_ac5ai")
+mesh = SubResource("BoxMesh_rlj35")
+
+[node name="Rough3" type="MeshInstance3D" parent="." unique_id=906319110]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0.72, -0.35)
+material_override = SubResource("ShaderMaterial_1j2g1")
+mesh = SubResource("BoxMesh_iproa")
+
+[node name="Green" type="MeshInstance3D" parent="." unique_id=930822579]
+transform = Transform3D(0.9781476, 0, 0.2079117, 0, 1, 0, -0.2079117, 0, 0.9781476, 1.45, 0.62, -0.45)
+material_override = ExtResource("2_u0c8c")
+mesh = SubResource("BoxMesh_f8e86")
+
+[node name="Amber" type="MeshInstance3D" parent="." unique_id=1771783288]
+transform = Transform3D(0.9848077, 0, -0.17364818, 0, 1, 0, 0.17364818, 0, 0.9848077, 1.68, 0.72, -0.1)
+material_override = SubResource("ShaderMaterial_dkhax")
+mesh = SubResource("BoxMesh_q7brh")
+
+[node name="Bottle0" type="MeshInstance3D" parent="." unique_id=652548118]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.15, 0.38, 0.05)
+material_override = SubResource("ShaderMaterial_8gms7")
+mesh = SubResource("CylinderMesh_2y6ba")
+
+[node name="Bottle1" type="MeshInstance3D" parent="." unique_id=477003400]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.15, 0.38, 0.05)
+material_override = SubResource("ShaderMaterial_h0k48")
+mesh = SubResource("CylinderMesh_v4qlv")
+
+[node name="Jamb-1" type="MeshInstance3D" parent="." unique_id=797442783]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.08, 1.15, -0.8)
+material_override = SubResource("StandardMaterial3D_qga6x")
+mesh = SubResource("BoxMesh_vf0u1")
+
+[node name="Rail-1" type="MeshInstance3D" parent="." unique_id=444728522]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.6, 0.45, -0.8)
+material_override = SubResource("StandardMaterial3D_qga6x")
+mesh = SubResource("BoxMesh_twla3")
+
+[node name="Jamb1" type="MeshInstance3D" parent="." unique_id=873282834]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.12, 1.15, -0.8)
+material_override = SubResource("StandardMaterial3D_qga6x")
+mesh = SubResource("BoxMesh_0bxk7")
+
+[node name="Rail1" type="MeshInstance3D" parent="." unique_id=263125079]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.6, 1.85, -0.8)
+material_override = SubResource("StandardMaterial3D_qga6x")
+mesh = SubResource("BoxMesh_w615e")
+
+[node name="Muntin" type="MeshInstance3D" parent="." unique_id=828921998]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.6, 1.15, -0.8)
+material_override = SubResource("StandardMaterial3D_qga6x")
+mesh = SubResource("BoxMesh_oifu4")
+
+[node name="Tower" type="MeshInstance3D" parent="." unique_id=618752618]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.6, 1, -14)
+material_override = SubResource("ShaderMaterial_27n3g")
+mesh = SubResource("BoxMesh_lhin7")
+
+[node name="Ground" type="MeshInstance3D" parent="." unique_id=2111824967]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.6, -0.6, -20)
+material_override = SubResource("StandardMaterial3D_tnqkd")
+mesh = SubResource("BoxMesh_3mpmh")
+
+[node name="DirtyLeft" type="MeshInstance3D" parent="." unique_id=93049422]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.35, 1.15, -0.8)
+material_override = SubResource("ShaderMaterial_n67tw")
+mesh = SubResource("BoxMesh_rwfyx")
+
+[node name="DirtyRight" type="MeshInstance3D" parent="." unique_id=1154743596]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.85, 1.15, -0.8)
+material_override = ExtResource("3_fy2pk")
+mesh = SubResource("BoxMesh_84tg7")
+
+[node name="Floor" type="MeshInstance3D" parent="." unique_id=966884465]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.35, 1.4)
+material_override = SubResource("ShaderMaterial_d0gqm")
+mesh = SubResource("BoxMesh_5tsb4")
+
+[node name="Step" type="MeshInstance3D" parent="." unique_id=1244890261]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, -0.2, 1.4)
+material_override = SubResource("ShaderMaterial_d0gqm")
+mesh = SubResource("BoxMesh_8g1dc")
+
+[node name="End-1" type="MeshInstance3D" parent="." unique_id=1530501991]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.55, -0.12, 1.4)
+material_override = SubResource("ShaderMaterial_d0gqm")
+mesh = SubResource("BoxMesh_r7fg8")
+
+[node name="Side-1" type="MeshInstance3D" parent="." unique_id=1940658164]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.12, 0.55)
+material_override = SubResource("ShaderMaterial_d0gqm")
+mesh = SubResource("BoxMesh_545kk")
+
+[node name="End1" type="MeshInstance3D" parent="." unique_id=1174683643]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.55, -0.12, 1.4)
+material_override = SubResource("ShaderMaterial_d0gqm")
+mesh = SubResource("BoxMesh_hcyhj")
+
+[node name="Side1" type="MeshInstance3D" parent="." unique_id=515011294]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.12, 2.25)
+material_override = SubResource("ShaderMaterial_d0gqm")
+mesh = SubResource("BoxMesh_3oc04")
+
+[node name="Post" type="MeshInstance3D" parent="." unique_id=1520237731]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.6, 0, 1.5)
+material_override = SubResource("StandardMaterial3D_ssb77")
+mesh = SubResource("BoxMesh_wc7v2")
+
+[node name="Water" type="MeshInstance3D" parent="." unique_id=253356306]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, 1.4)
+material_override = ExtResource("4_1c4pe")
+mesh = SubResource("PlaneMesh_w1nj7")
+
+[node name="view_1_all" type="Camera3D" parent="." unique_id=152009121 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.988012, 0.15437692, 0, -0.15437692, 0.988012, 0, 1.5, 4.2)
+current = true
+fov = 50.0
+far = 200.0
+
+[node name="view_2_thickness" type="Camera3D" parent="." unique_id=1647270241 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.99654573, 0.08304546, 0, -0.08304546, 0.99654573, -1.6, 1.05, 2.4)
+fov = 34.0
+far = 200.0
+
+[node name="view_3_frosted" type="Camera3D" parent="." unique_id=984911603 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.99654573, 0.08304546, 0, -0.08304546, 0.99654573, 0.25, 1.05, 2.4)
+fov = 34.0
+far = 200.0
+
+[node name="view_4_overlap" type="Camera3D" parent="." unique_id=63318894 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.9934089, 0.11462409, 0, -0.11462409, 0.9934089, 1.55, 1.05, 2)
+fov = 34.0
+far = 200.0
+
+[node name="view_5_window" type="Camera3D" parent="." unique_id=352440984 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.9998001, 0.019996032, 0, -0.019996032, 0.9998001, 3.6, 1.2, 1.5)
+fov = 40.0
+far = 200.0
+
+[node name="view_6_water" type="Camera3D" parent="." unique_id=822867386 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.79178226, 0.6108034, 0, -0.6108034, 0.79178226, 0, 1.35, 3.1)
+fov = 45.0
+far = 200.0
