@@ -83,6 +83,35 @@ private:
 
 	RayTracingGeometryListener *ray_tracing_listener = nullptr;
 
+public:
+	// Finds, once the depth prepass is drawn, what was culled from the camera's
+	// draw commands although it can be seen (see multimesh_set_indirect_view).
+	class IndirectViewCuller {
+	public:
+		virtual bool has_late_view(RID p_render_target) const = 0;
+		// Fills the late commands. p_projection is the one the depth was drawn with.
+		virtual void cull_late(RID p_render_target, RID p_depth, RD::TextureSamples p_samples, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) = 0;
+		virtual ~IndirectViewCuller() {}
+	};
+
+	// What a pass draws of an indirect multimesh that is culled for one view.
+	enum IndirectPass {
+		INDIRECT_PASS_VISIBLE, // Everything the view sees: early and late commands.
+		INDIRECT_PASS_EARLY,
+		INDIRECT_PASS_LATE, // Only what cull_late() found; other geometry is skipped.
+	};
+
+	// The view being drawn. By default none, which draws every command set in full
+	// (shadows, reflection probes, other cameras).
+	struct IndirectView {
+		RID render_target;
+		IndirectPass pass = INDIRECT_PASS_VISIBLE;
+		bool late_done = false; // cull_late() has run for this view in this frame.
+	};
+
+private:
+	IndirectViewCuller *indirect_view_culler = nullptr;
+
 	RID default_rd_storage_buffer;
 
 	/* Mesh */
@@ -265,6 +294,9 @@ private:
 		bool buffer_set = false;
 		bool indirect = false;
 		uint32_t indirect_draw_count = 1; // Indirect commands per surface (multi-draw).
+		bool indirect_view_sets = false; // Three command sets per surface: everything, early, late.
+		RID indirect_view_target; // Render target the early and late sets are for.
+		bool indirect_view_late = false; // The early set is incomplete without the late one.
 		bool motion_vectors_enabled = false;
 		uint32_t motion_vectors_current_offset = 0;
 		uint32_t motion_vectors_previous_offset = 0;
@@ -729,6 +761,51 @@ public:
 	}
 	virtual RID _multimesh_get_command_buffer_rd_rid(RID p_multimesh) const override;
 	virtual void _multimesh_set_indirect_draw_count(RID p_multimesh, int p_count) override;
+
+	// Gives the multimesh three sets of indirect_draw_count commands per surface,
+	// filled by the caller: everything, and what p_render_target's camera sees in
+	// the depth prepass (early) and after it (late). Every other view and the
+	// shadows keep drawing everything. With p_late, the early set may leave out
+	// visible geometry that cull_late() then adds. Render thread only.
+	void multimesh_set_indirect_view(RID p_multimesh, RID p_render_target, bool p_late);
+	void set_indirect_view_culler(IndirectViewCuller *p_culler) { indirect_view_culler = p_culler; }
+	IndirectViewCuller *get_indirect_view_culler() const { return indirect_view_culler; }
+
+	struct IndirectRange {
+		uint32_t first = 0;
+		uint32_t count = 0;
+	};
+	_FORCE_INLINE_ bool multimesh_has_indirect_views(RID p_multimesh) const {
+		const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		return multimesh != nullptr && multimesh->indirect_view_sets;
+	}
+
+	// Commands of p_surface to draw for p_view; no commands means skip it. Without
+	// p_can_cull, the culling is ignored and all of it is drawn (once).
+	_FORCE_INLINE_ IndirectRange multimesh_get_indirect_range(RID p_multimesh, uint32_t p_surface, const IndirectView &p_view, bool p_can_cull) const {
+		const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		IndirectRange range;
+		if (multimesh == nullptr) {
+			return range;
+		}
+		const uint32_t count = multimesh->indirect_draw_count;
+		const uint32_t base = p_surface * count * (multimesh->indirect_view_sets ? 3 : 1);
+		if (!p_can_cull || !multimesh->indirect_view_sets || p_view.render_target.is_null() || multimesh->indirect_view_target != p_view.render_target) {
+			return p_view.pass == INDIRECT_PASS_LATE ? range : IndirectRange{ base, count };
+		}
+		switch (p_view.pass) {
+			case INDIRECT_PASS_EARLY:
+				return IndirectRange{ base + count, count };
+			case INDIRECT_PASS_LATE:
+				return IndirectRange{ base + count * 2, count };
+			case INDIRECT_PASS_VISIBLE:
+				break;
+		}
+		if (multimesh->indirect_view_late && !p_view.late_done) {
+			return IndirectRange{ base, count };
+		}
+		return IndirectRange{ base + count, count * 2 };
+	}
 	void _multimesh_create_command_buffer(MultiMesh *multimesh);
 	virtual RID _multimesh_get_buffer_rd_rid(RID p_multimesh) const override;
 	virtual Vector<float> _multimesh_get_buffer(RID p_multimesh) const override;

@@ -1,0 +1,694 @@
+/**************************************************************************/
+/*  virtual_geometry_culler.cpp                                           */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "virtual_geometry_culler.h"
+
+#include "virtual_mesh.h"
+
+#include "core/math/projection.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
+
+#include <cfloat>
+
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+#include "virtual_geometry_cull.glsl.gen.h"
+#include "virtual_geometry_hiz.glsl.gen.h"
+
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_device_binds.h"
+#include "servers/rendering/rendering_server.h"
+#endif
+
+namespace VirtualGeometryCuller {
+
+static constexpr uint32_t BUDGET_HEADER_SIZE = 16; // Kept from frame to frame.
+static constexpr uint32_t BUDGET_SIZE = BUDGET_HEADER_SIZE + 2 * (THRESHOLDS + 1) * sizeof(int32_t);
+static constexpr uint32_t COUNT_STRIDE = 4 * sizeof(uint32_t); // Early, rejected, late, hidden triangles.
+static constexpr uint32_t VISIBLE_HEADER_SIZE = 16;
+static constexpr uint32_t WORK_HEADER_SIZE = 8;
+static constexpr uint32_t LATE_ARGS_OFFSET = 3 * sizeof(uint32_t);
+
+enum HiZPass {
+	HIZ_FIRST,
+	HIZ_FIRST_MSAA,
+	HIZ_REDUCE,
+	HIZ_MAX,
+};
+
+enum CullPass {
+	PASS_CHUNKS,
+	PASS_CHUNK_ARGS,
+	PASS_MEASURE,
+	PASS_BUDGET,
+	PASS_SELECT,
+	PASS_COMMANDS,
+	PASS_COPY,
+	PASS_LATE,
+	PASS_LATE_COMMANDS,
+	PASS_MAX,
+};
+
+struct Cut {
+	CutSettings settings;
+	Stats stats;
+
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	PushConstant push; // Of the last update.
+	bool ready = false;
+	bool updated = false; // The buffers hold a frame.
+	RID render_target; // Culled for this one; null if for none.
+	bool late = false; // Waits for the late pass to complete the early draws.
+	bool late_done = false;
+	Vector3 eye;
+
+	RID lod;
+	RID ranges;
+	RID cull;
+	RID chunks;
+	RID indices;
+	RID instances;
+	RID counts;
+	RID visible;
+	RID visible_args;
+	RID work;
+	RID work_args;
+	RID view;
+	RID occlusion;
+	RID budget;
+	RID pool; // Owned by the mesh.
+	RID commands; // Owned by the multimesh.
+	RID pyramid; // Owned by the culler.
+	RID sets[PASS_MAX];
+#endif
+};
+
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+
+namespace {
+
+struct HiZPushConstant {
+	int32_t source_size[2];
+	int32_t dest_size[2];
+	int32_t sample_count;
+	int32_t pad[3];
+};
+
+struct OcclusionData {
+	float projection[16];
+	float view_rows[3][4];
+	float screen_size[2];
+	float pyramid_size[2];
+	float mip_count;
+	float complete;
+	float pad[2];
+};
+static_assert(sizeof(OcclusionData) == 144);
+
+void free_if_valid(RID &r_rid) {
+	if (r_rid.is_valid()) {
+		RD::get_singleton()->free_rid(r_rid);
+		r_rid = RID();
+	}
+}
+
+template <typename T>
+RID storage_from(const Vector<T> &p_data) {
+	const uint32_t size = p_data.size() * sizeof(T);
+	return RD::get_singleton()->storage_buffer_create(size, Span<uint8_t>(reinterpret_cast<const uint8_t *>(p_data.ptr()), size));
+}
+
+RD::Uniform make_uniform(RD::UniformType p_type, int p_binding, RID p_id) {
+	RD::Uniform u;
+	u.uniform_type = p_type;
+	u.binding = p_binding;
+	u.append_id(p_id);
+	return u;
+}
+
+RD::Uniform make_sampled(int p_binding, RID p_sampler, RID p_texture) {
+	RD::Uniform u;
+	u.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
+	u.binding = p_binding;
+	u.append_id(p_sampler);
+	u.append_id(p_texture);
+	return u;
+}
+
+// Shaders and depth pyramids, shared by every cut. Exists while there are cuts.
+class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
+	// Depth of the last frame drawn to a render target, and its camera.
+	struct View {
+		int users = 0;
+		bool valid = false; // The pyramid holds a frame.
+		Size2i pyramid_size;
+		Size2i screen_size;
+		LocalVector<RID> mips;
+		RID pyramid;
+		Projection projection;
+		Transform3D camera;
+	};
+
+	RID shader[PASS_MAX];
+	RID pipeline[PASS_MAX];
+	RID hiz_shader[HIZ_MAX];
+	RID hiz_pipeline[HIZ_MAX];
+	RID sampler;
+	bool late_supported = false;
+	HashMap<RID, View> views;
+	LocalVector<Cut *> cuts;
+
+	bool _create();
+	bool _bind(Cut *p_cut, RID p_pyramid);
+	void _dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) const;
+	void _dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) const;
+	void _set_target(Cut *p_cut, RID p_render_target);
+	void _resize_pyramid(View &r_view, const Size2i &p_size);
+	void _build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samples);
+	void _update_occlusion(const Cut *p_cut, const View &p_view, bool p_complete) const;
+	void _read_stats(Cut *p_cut) const;
+
+public:
+	static Culler *singleton;
+
+	static Culler *acquire(Cut *p_cut);
+	void release(Cut *p_cut);
+	void update(Cut *p_cut, const uint8_t *p_data, RID p_render_target);
+
+	virtual bool has_late_view(RID p_render_target) const override;
+	virtual void cull_late(RID p_render_target, RID p_depth, RD::TextureSamples p_samples, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) override;
+
+	virtual ~Culler() override;
+};
+
+Culler *Culler::singleton = nullptr;
+
+bool Culler::_create() {
+	RenderingDevice *rd = RD::get_singleton();
+	static const char *names[PASS_MAX] = { "chunks", "chunk_args", "measure", "budget", "select", "commands", "copy", "late", "late_commands" };
+	static const char *hiz_names[HIZ_MAX] = { "first", "first_msaa", "reduce" };
+
+	Ref<RDShaderFile> file;
+	file.instantiate();
+	if (file->parse_versions_from_text(virtual_geometry_cull_shader_glsl) != OK) {
+		file->print_errors("virtual_geometry_cull");
+		return false;
+	}
+	for (int i = 0; i < PASS_MAX; i++) {
+		shader[i] = rd->shader_create_from_spirv(file->get_spirv_stages(names[i]), String("VirtualGeometryCull:") + names[i]);
+		ERR_FAIL_COND_V(shader[i].is_null(), false);
+		pipeline[i] = rd->compute_pipeline_create(shader[i]);
+	}
+
+	Ref<RDShaderFile> hiz_file;
+	hiz_file.instantiate();
+	if (hiz_file->parse_versions_from_text(virtual_geometry_hiz_shader_glsl) != OK) {
+		hiz_file->print_errors("virtual_geometry_hiz");
+		return false;
+	}
+	for (int i = 0; i < HIZ_MAX; i++) {
+		hiz_shader[i] = rd->shader_create_from_spirv(hiz_file->get_spirv_stages(hiz_names[i]), String("VirtualGeometryHiZ:") + hiz_names[i]);
+		ERR_FAIL_COND_V(hiz_shader[i].is_null(), false);
+		hiz_pipeline[i] = rd->compute_pipeline_create(hiz_shader[i]);
+	}
+
+	sampler = rd->sampler_create(RD::SamplerState());
+	// Only Forward+ calls cull_late(), and only after a depth prepass.
+	late_supported = OS::get_singleton()->get_current_rendering_method() == "forward_plus" && bool(GLOBAL_GET("rendering/driver/depth_prepass/enable"));
+	return true;
+}
+
+Culler *Culler::acquire(Cut *p_cut) {
+	if (singleton == nullptr) {
+		RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+		ERR_FAIL_NULL_V(mesh_storage, nullptr);
+		Culler *culler = memnew(Culler);
+		if (!culler->_create()) {
+			memdelete(culler);
+			return nullptr;
+		}
+		singleton = culler;
+		mesh_storage->set_indirect_view_culler(singleton);
+	}
+	singleton->cuts.push_back(p_cut);
+	return singleton;
+}
+
+void Culler::release(Cut *p_cut) {
+	_set_target(p_cut, RID());
+	cuts.erase(p_cut);
+	if (cuts.is_empty()) {
+		RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+		if (mesh_storage != nullptr) {
+			mesh_storage->set_indirect_view_culler(nullptr);
+		}
+		singleton = nullptr;
+		memdelete(this);
+	}
+}
+
+Culler::~Culler() {
+	for (KeyValue<RID, View> &E : views) {
+		free_if_valid(E.value.pyramid);
+	}
+	// Freeing a shader frees its pipelines too.
+	for (RID &rid : shader) {
+		free_if_valid(rid);
+	}
+	for (RID &rid : hiz_shader) {
+		free_if_valid(rid);
+	}
+	free_if_valid(sampler);
+}
+
+void Culler::_set_target(Cut *p_cut, RID p_render_target) {
+	if (p_cut->render_target == p_render_target) {
+		return;
+	}
+	if (p_cut->render_target.is_valid()) {
+		View *old = views.getptr(p_cut->render_target);
+		if (old != nullptr && --old->users == 0) {
+			free_if_valid(old->pyramid);
+			views.erase(p_cut->render_target);
+		}
+	}
+	p_cut->render_target = p_render_target;
+	if (p_render_target.is_valid()) {
+		View &view = views[p_render_target];
+		view.users++;
+		if (view.pyramid.is_null()) {
+			_resize_pyramid(view, Size2i(1, 1)); // Something to bind until a frame is drawn.
+		}
+	}
+}
+
+void Culler::_resize_pyramid(View &r_view, const Size2i &p_size) {
+	const Size2i size(Math::previous_power_of_2(uint32_t(p_size.x)), Math::previous_power_of_2(uint32_t(p_size.y)));
+	r_view.screen_size = p_size;
+	if (size == r_view.pyramid_size) {
+		return;
+	}
+	RenderingDevice *rd = RD::get_singleton();
+	free_if_valid(r_view.pyramid); // Frees the slices and the uniform sets that use it too.
+	r_view.mips.clear();
+	r_view.valid = false;
+	r_view.pyramid_size = size;
+
+	RD::TextureFormat format;
+	format.format = RD::DATA_FORMAT_R32_SFLOAT;
+	format.width = size.x;
+	format.height = size.y;
+	format.mipmaps = Math::get_shift_from_power_of_2(uint32_t(MAX(size.x, size.y))) + 1;
+	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+	r_view.pyramid = rd->texture_create(format, RD::TextureView());
+	rd->set_resource_name(r_view.pyramid, "VirtualGeometry depth pyramid");
+	for (uint32_t i = 0; i < format.mipmaps; i++) {
+		r_view.mips.push_back(rd->texture_create_shared_from_slice(RD::TextureView(), r_view.pyramid, 0, i));
+	}
+}
+
+void Culler::_build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samples) {
+	RenderingDevice *rd = RD::get_singleton();
+	RD::ComputeListID list = rd->compute_list_begin();
+	Size2i source_size = r_view.screen_size;
+	Size2i dest_size = r_view.pyramid_size;
+	RID source = p_depth;
+	for (uint32_t i = 0; i < r_view.mips.size(); i++) {
+		const HiZPass version = i > 0 ? HIZ_REDUCE : (p_samples == RD::TEXTURE_SAMPLES_1 ? HIZ_FIRST : HIZ_FIRST_MSAA);
+		if (i > 0) {
+			rd->compute_list_add_barrier(list);
+		}
+		const HiZPushConstant push = { { source_size.x, source_size.y }, { dest_size.x, dest_size.y }, 1 << int(p_samples), {} };
+		rd->compute_list_bind_compute_pipeline(list, hiz_pipeline[version]);
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache(hiz_shader[version], 0, make_sampled(0, sampler, source), make_uniform(RD::UNIFORM_TYPE_IMAGE, 1, r_view.mips[i])), 0);
+		rd->compute_list_set_push_constant(list, &push, sizeof(push));
+		rd->compute_list_dispatch_threads(list, dest_size.x, dest_size.y, 1);
+		source = r_view.mips[i];
+		source_size = dest_size;
+		dest_size = Size2i(MAX(dest_size.x / 2, 1), MAX(dest_size.y / 2, 1));
+	}
+	rd->compute_list_end();
+}
+
+void Culler::_update_occlusion(const Cut *p_cut, const View &p_view, bool p_complete) const {
+	OcclusionData data = {};
+	for (int c = 0; c < 4; c++) {
+		for (int r = 0; r < 4; r++) {
+			data.projection[c * 4 + r] = p_view.projection.columns[c][r];
+		}
+	}
+	// The instances are relative to the eye they were uploaded with.
+	const Transform3D to_view = p_view.camera.affine_inverse();
+	const Vector3 origin = to_view.xform(p_cut->eye);
+	for (int r = 0; r < 3; r++) {
+		for (int c = 0; c < 3; c++) {
+			data.view_rows[r][c] = to_view.basis.rows[r][c];
+		}
+		data.view_rows[r][3] = origin[r];
+	}
+	data.screen_size[0] = p_view.screen_size.x;
+	data.screen_size[1] = p_view.screen_size.y;
+	data.pyramid_size[0] = p_view.pyramid_size.x;
+	data.pyramid_size[1] = p_view.pyramid_size.y;
+	data.mip_count = p_view.mips.size();
+	data.complete = p_complete ? 1.0f : 0.0f;
+	RD::get_singleton()->buffer_update(p_cut->occlusion, 0, sizeof(data), &data);
+}
+
+bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
+	RenderingDevice *rd = RD::get_singleton();
+	const RID pool = RS::get_singleton()->mesh_surface_get_writable_index_buffer_rd_rid(p_cut->settings.mesh, 0);
+	const RID commands = RS::get_singleton()->multimesh_get_command_buffer_rd_rid(p_cut->settings.multimesh);
+	ERR_FAIL_COND_V(pool.is_null() || commands.is_null(), false);
+
+	bool valid = pool == p_cut->pool && commands == p_cut->commands && p_pyramid == p_cut->pyramid;
+	for (const RID &set : p_cut->sets) {
+		valid = valid && set.is_valid() && rd->uniform_set_is_valid(set);
+	}
+	if (valid) {
+		return true;
+	}
+	for (RID &set : p_cut->sets) {
+		if (set.is_valid() && rd->uniform_set_is_valid(set)) {
+			rd->free_rid(set);
+		}
+		set = RID();
+	}
+	p_cut->pool = pool;
+	p_cut->commands = commands;
+	p_cut->pyramid = p_pyramid;
+
+	const Vector<RD::Uniform> uniforms = {
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_cut->lod),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_cut->ranges),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_cut->cull),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_cut->indices),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_cut->instances),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_cut->counts),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_cut->visible),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_cut->budget),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, commands),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, pool),
+		make_uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 10, p_cut->view),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, p_cut->visible_args),
+		make_sampled(12, sampler, p_pyramid),
+		make_uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 13, p_cut->occlusion),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, p_cut->chunks),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 15, p_cut->work),
+		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, p_cut->work_args),
+	};
+	// Each pass declares only what it uses, so the extra uniforms are ignored.
+	for (int i = 0; i < PASS_MAX; i++) {
+		p_cut->sets[i] = rd->uniform_set_create(uniforms, shader[i], 0);
+		ERR_FAIL_COND_V(p_cut->sets[i].is_null(), false);
+	}
+	return true;
+}
+
+void Culler::_dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) const {
+	RenderingDevice *rd = RD::get_singleton();
+	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass]);
+	rd->compute_list_bind_uniform_set(p_list, p_cut->sets[p_pass], 0);
+	rd->compute_list_set_push_constant(p_list, &p_cut->push, sizeof(PushConstant));
+	rd->compute_list_dispatch(p_list, p_x, p_y, 1);
+	rd->compute_list_add_barrier(p_list);
+}
+
+void Culler::_dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) const {
+	RenderingDevice *rd = RD::get_singleton();
+	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass]);
+	rd->compute_list_bind_uniform_set(p_list, p_cut->sets[p_pass], 0);
+	rd->compute_list_set_push_constant(p_list, &p_cut->push, sizeof(PushConstant));
+	rd->compute_list_dispatch_indirect(p_list, p_args, p_offset);
+	rd->compute_list_add_barrier(p_list);
+}
+
+void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
+	RenderingDevice *rd = RD::get_singleton();
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	const CutSettings &settings = p_cut->settings;
+
+	if (settings.read_stats && p_cut->updated) {
+		_read_stats(p_cut); // Of the frame before, whose late pass has run by now.
+	}
+
+	memcpy(&p_cut->push, p_data, sizeof(PushConstant));
+	const bool occlusion = late_supported && p_render_target.is_valid() && (p_cut->push.flags & FLAG_OCCLUSION);
+	if (!occlusion && (p_cut->push.flags & FLAG_CAMERA_GUESSED)) {
+		p_render_target = RID(); // Only the late pass knows the camera that really draws.
+		p_cut->push.flags = 0;
+	}
+	_set_target(p_cut, p_render_target);
+	mesh_storage->multimesh_set_indirect_view(settings.multimesh, p_render_target, occlusion);
+	p_cut->late = occlusion;
+	p_cut->late_done = false;
+
+	const View *view = views.getptr(p_render_target);
+	if (!_bind(p_cut, view != nullptr ? view->pyramid : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK))) {
+		return;
+	}
+	if (occlusion && view->valid) {
+		_update_occlusion(p_cut, *view, false);
+	} else {
+		p_cut->push.flags &= ~FLAG_OCCLUSION; // Nothing to test against yet.
+	}
+
+	rd->buffer_update(p_cut->view, 0, VIEW_SIZE, p_data + sizeof(PushConstant));
+	rd->buffer_update(p_cut->instances, 0, settings.instance_count * INSTANCE_STRIDE * sizeof(float), p_data + HEADER_SIZE);
+	rd->buffer_clear(p_cut->counts, 0, settings.instance_count * COUNT_STRIDE);
+	rd->buffer_clear(p_cut->visible, 0, VISIBLE_HEADER_SIZE);
+	rd->buffer_clear(p_cut->work, 0, WORK_HEADER_SIZE);
+	rd->buffer_clear(p_cut->budget, BUDGET_HEADER_SIZE, BUDGET_SIZE - BUDGET_HEADER_SIZE);
+
+	RD::ComputeListID list = rd->compute_list_begin();
+	_dispatch(list, p_cut, PASS_CHUNKS, Math::division_round_up(p_cut->push.chunk_count, 64u), settings.instance_count);
+	_dispatch(list, p_cut, PASS_CHUNK_ARGS, 1, 1);
+	_dispatch_indirect(list, p_cut, PASS_MEASURE, p_cut->work_args, 0);
+	_dispatch(list, p_cut, PASS_BUDGET, 1, 1);
+	_dispatch_indirect(list, p_cut, PASS_SELECT, p_cut->work_args, 0);
+	_dispatch(list, p_cut, PASS_COMMANDS, Math::division_round_up(settings.instance_count, 64u), 1);
+	_dispatch_indirect(list, p_cut, PASS_COPY, p_cut->visible_args, 0);
+	rd->compute_list_end();
+	p_cut->updated = true;
+}
+
+bool Culler::has_late_view(RID p_render_target) const {
+	for (const Cut *cut : cuts) {
+		if (cut->late && !cut->late_done && cut->render_target == p_render_target) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void Culler::cull_late(RID p_render_target, RID p_depth, RD::TextureSamples p_samples, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_camera) {
+	View *view = views.getptr(p_render_target);
+	ERR_FAIL_NULL(view);
+	_resize_pyramid(*view, p_size);
+	_build_pyramid(*view, p_depth, p_samples);
+	view->valid = true;
+	view->projection = p_projection;
+	view->camera = p_camera;
+
+	RenderingDevice *rd = RD::get_singleton();
+	for (Cut *cut : cuts) {
+		if (!cut->late || cut->late_done || cut->render_target != p_render_target || !_bind(cut, view->pyramid)) {
+			continue;
+		}
+		_update_occlusion(cut, *view, true);
+		cut->push.late = 1;
+		RD::ComputeListID list = rd->compute_list_begin();
+		_dispatch_indirect(list, cut, PASS_LATE, cut->visible_args, LATE_ARGS_OFFSET);
+		_dispatch(list, cut, PASS_LATE_COMMANDS, Math::division_round_up(cut->settings.instance_count, 64u), 1);
+		_dispatch_indirect(list, cut, PASS_COPY, cut->visible_args, 0);
+		rd->compute_list_end();
+		cut->late_done = true;
+	}
+}
+
+void Culler::_read_stats(Cut *p_cut) const {
+	RenderingDevice *rd = RD::get_singleton();
+	const Vector<uint8_t> budget = rd->buffer_get_data(p_cut->budget, 0, sizeof(float));
+	const Vector<uint8_t> visible = rd->buffer_get_data(p_cut->visible, 0, sizeof(uint32_t));
+	const Vector<uint8_t> counts = rd->buffer_get_data(p_cut->counts, 0, p_cut->settings.instance_count * COUNT_STRIDE);
+	const uint32_t *count = reinterpret_cast<const uint32_t *>(counts.ptr());
+	uint64_t cut_triangles = 0;
+	uint64_t drawn = 0;
+	for (uint32_t i = 0; i < p_cut->settings.instance_count; i++, count += 4) {
+		const uint32_t early = count[0];
+		const uint32_t rejected = count[1];
+		cut_triangles += early + rejected;
+		if (p_cut->late) {
+			drawn += early + (p_cut->late_done ? count[2] : rejected);
+		} else {
+			drawn += p_cut->render_target.is_valid() ? early : early + rejected;
+		}
+	}
+	p_cut->stats.triangles.set(uint32_t(drawn));
+	p_cut->stats.cut_triangles.set(uint32_t(cut_triangles));
+	p_cut->stats.clusters.set(MIN(*reinterpret_cast<const uint32_t *>(visible.ptr()), p_cut->settings.max_visible));
+	p_cut->stats.error_bits.set(*reinterpret_cast<const uint32_t *>(budget.ptr()));
+}
+
+} // namespace
+
+#endif // VIRTUAL_GEOMETRY_GPU_ENABLED
+
+Cut *cut_create(const CutSettings &p_settings) {
+	Cut *cut = memnew(Cut);
+	cut->settings = p_settings;
+	return cut;
+}
+
+const Stats &cut_get_stats(const Cut *p_cut) {
+	return p_cut->stats;
+}
+
+void cut_init(uint64_t p_cut, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices) {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	Cut *cut = reinterpret_cast<Cut *>(p_cut);
+	RenderingDevice *rd = RD::get_singleton();
+	if (rd == nullptr || Culler::acquire(cut) == nullptr) {
+		return;
+	}
+	const CutSettings &settings = cut->settings;
+	const uint32_t max_chunks = p_chunks.size() / CHUNK_STRIDE * settings.instance_count;
+	cut->lod = storage_from(p_lod);
+	cut->ranges = storage_from(p_ranges);
+	cut->cull = storage_from(p_cull);
+	cut->chunks = storage_from(p_chunks);
+	cut->indices = storage_from(p_indices);
+	cut->instances = rd->storage_buffer_create(settings.instance_count * INSTANCE_STRIDE * sizeof(float));
+	cut->counts = rd->storage_buffer_create(settings.instance_count * COUNT_STRIDE);
+	cut->visible = rd->storage_buffer_create(VISIBLE_HEADER_SIZE + settings.max_visible * 4 * sizeof(uint32_t));
+	cut->visible_args = rd->storage_buffer_create(6 * sizeof(uint32_t), Span<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	cut->work = rd->storage_buffer_create(WORK_HEADER_SIZE + max_chunks * 2 * sizeof(uint32_t));
+	cut->work_args = rd->storage_buffer_create(3 * sizeof(uint32_t), Span<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	cut->view = rd->uniform_buffer_create(VIEW_SIZE);
+	cut->occlusion = rd->uniform_buffer_create(sizeof(OcclusionData));
+	cut->budget = rd->storage_buffer_create(BUDGET_SIZE);
+	rd->buffer_clear(cut->budget, 0, BUDGET_SIZE);
+	cut->ready = true;
+#endif
+}
+
+void cut_update(uint64_t p_cut, const PackedByteArray &p_frame_data, const Vector3 &p_eye, RID p_viewport) {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	Cut *cut = reinterpret_cast<Cut *>(p_cut);
+	if (!cut->ready) {
+		return;
+	}
+	ERR_FAIL_COND(uint32_t(p_frame_data.size()) != HEADER_SIZE + cut->settings.instance_count * INSTANCE_STRIDE * sizeof(float));
+	cut->eye = p_eye;
+	const RID render_target = p_viewport.is_valid() ? RS::get_singleton()->viewport_get_render_target(p_viewport) : RID();
+	Culler::singleton->update(cut, p_frame_data.ptr(), render_target);
+#endif
+}
+
+void cut_free(uint64_t p_cut) {
+	Cut *cut = reinterpret_cast<Cut *>(p_cut);
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	if (cut->ready) {
+		for (RID &set : cut->sets) {
+			if (set.is_valid() && RD::get_singleton()->uniform_set_is_valid(set)) {
+				RD::get_singleton()->free_rid(set);
+			}
+		}
+		for (RID *buffer : { &cut->lod, &cut->ranges, &cut->cull, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget }) {
+			free_if_valid(*buffer);
+		}
+		Culler::singleton->release(cut);
+	}
+#endif
+	memdelete(cut);
+}
+
+PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod) {
+	const uint32_t cluster_count = p_lod.size() / VirtualMesh::LOD_STRIDE;
+	const uint32_t chunk_count = Math::division_round_up(cluster_count, CHUNK_SIZE);
+	PackedFloat32Array chunks;
+	chunks.resize_initialized(chunk_count * CHUNK_STRIDE);
+	float *w = chunks.ptrw();
+	const float *lod = p_lod.ptr();
+	for (uint32_t i = 0; i < chunk_count; i++) {
+		const uint32_t from = i * CHUNK_SIZE;
+		const uint32_t to = MIN(from + CHUNK_SIZE, cluster_count);
+		AABB box;
+		float error = 0.0f;
+		bool any = false;
+		for (uint32_t c = from; c < to; c++) {
+			const float *parent = lod + c * VirtualMesh::LOD_STRIDE + 5;
+			error = MAX(error, parent[4]);
+			if (parent[4] >= FLT_MAX) {
+				continue; // No parent: the chunk is never skipped.
+			}
+			const Vector3 center(parent[0], parent[1], parent[2]);
+			const Vector3 extent = Vector3(1, 1, 1) * parent[3];
+			const AABB sphere(center - extent, extent * 2.0f);
+			box = any ? box.merge(sphere) : sphere;
+			any = true;
+		}
+		const Vector3 center = box.get_center();
+		float radius = 0.0f;
+		for (uint32_t c = from; c < to; c++) {
+			const float *parent = lod + c * VirtualMesh::LOD_STRIDE + 5;
+			if (parent[4] < FLT_MAX) {
+				radius = MAX(radius, float(center.distance_to(Vector3(parent[0], parent[1], parent[2]))) + parent[3]);
+			}
+		}
+		// A little more than exact, so rounding on the GPU can't skip a needed cluster.
+		float *o = w + i * CHUNK_STRIDE;
+		o[0] = center.x;
+		o[1] = center.y;
+		o[2] = center.z;
+		o[3] = radius * 1.0001f;
+		o[4] = error >= FLT_MAX ? FLT_MAX : error * 1.0001f;
+	}
+	return chunks;
+}
+
+float get_largest_stretch(const Basis &p_basis) {
+	// The square is the largest eigenvalue of the transposed basis times itself,
+	// which is at most its largest absolute row sum.
+	const Vector3 x = p_basis.get_column(0);
+	const Vector3 y = p_basis.get_column(1);
+	const Vector3 z = p_basis.get_column(2);
+	const real_t xy = Math::abs(x.dot(y));
+	const real_t xz = Math::abs(x.dot(z));
+	const real_t yz = Math::abs(y.dot(z));
+	return Math::sqrt(MAX(x.dot(x) + xy + xz, MAX(y.dot(y) + xy + yz, z.dot(z) + xz + yz)));
+}
+
+} // namespace VirtualGeometryCuller

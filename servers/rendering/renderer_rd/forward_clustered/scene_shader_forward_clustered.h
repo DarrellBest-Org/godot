@@ -301,6 +301,12 @@ public:
 			return (uses_depth_prepass_alpha || uses_alpha_antialiasing) && !(no_depth_draw || no_depth_test);
 		}
 
+		// False if the material draws elsewhere than the mesh is, or through what is in
+		// front of it: then nothing can be left out because the mesh itself can't be seen.
+		_FORCE_INLINE_ bool can_cull_by_mesh() const {
+			return depth_test == DEPTH_TEST_ENABLED && !writes_modelview_or_projection && !uses_vertex && !uses_position && !uses_z_clip_scale;
+		}
+
 		_FORCE_INLINE_ bool uses_shared_shadow_material() const {
 			bool backface_culling = cull_mode == RSE::CULL_MODE_BACK;
 			return !uses_particle_trails && !writes_modelview_or_projection && !uses_vertex && !uses_position && !uses_discard && !uses_depth_prepass_alpha && !uses_alpha_clip && !uses_alpha_antialiasing && backface_culling && !uses_point_size && !uses_world_coordinates && !wireframe && !uses_z_clip_scale && !stencil_enabled;

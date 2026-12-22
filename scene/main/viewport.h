@@ -548,6 +548,7 @@ public:
 	void update_canvas_items();
 
 	Rect2 get_visible_rect() const;
+	Size2i get_render_size() const { return size; } // In pixels, before 3D scaling.
 	RID get_viewport_rid() const;
 
 	void set_world_2d(const Ref<World2D> &p_world_2d);
