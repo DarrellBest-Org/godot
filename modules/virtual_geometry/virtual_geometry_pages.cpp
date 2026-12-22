@@ -460,34 +460,59 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 	return true;
 }
 
-bool VirtualGeometryPages::build_vertices(const Array &p_arrays, uint32_t p_vertex_count) {
+bool VirtualGeometryPages::build(const Array &p_arrays, uint32_t p_vertex_count, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices) {
+	Array arrays = p_arrays.duplicate();
+	arrays[Mesh::ARRAY_INDEX] = Variant();
+	RenderingServerTypes::SurfaceData surface;
 	const RenderingServer *rs = RenderingServer::get_singleton();
-	ERR_FAIL_COND_V(source_vertices.size() != size_t(page_count) * page_vertices, false);
-	LocalVector<uint32_t> source;
-	source.resize(page_vertices);
-	for (uint32_t page = 0; page < page_count; page++) {
-		memcpy(source.ptr(), &source_vertices[size_t(page) * page_vertices], page_vertices * sizeof(uint32_t));
-		RenderingServerTypes::SurfaceData surface;
-		ERR_FAIL_COND_V(RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, gather_vertices(p_arrays, source, p_vertex_count)) != OK, false);
-		if (page == 0) {
-			format = surface.format;
-			uint32_t offsets[RSE::ARRAY_MAX];
-			uint32_t skin_stride = 0;
-			rs->mesh_surface_make_offsets_from_format(format, page_vertices, 0, offsets, position_stride, normal_stride, attribute_stride, skin_stride);
-			if (uint64_t(page_count) * get_page_size() > UINT32_MAX) {
-				return false;
-			}
-			data.resize(page_count * get_page_size());
+	ERR_FAIL_COND_V(RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, arrays) != OK, false);
+	format = surface.format;
+	uint32_t offsets[RSE::ARRAY_MAX];
+	uint32_t skin_stride = 0;
+	rs->mesh_surface_make_offsets_from_format(format, p_vertex_count, 0, offsets, position_stride, normal_stride, attribute_stride, skin_stride);
+	ERR_FAIL_COND_V(uint64_t(surface.vertex_data.size()) != uint64_t(p_vertex_count) * (position_stride + normal_stride) || uint64_t(surface.attribute_data.size()) != uint64_t(p_vertex_count) * attribute_stride, false);
+
+	// Vertices can differ in the arrays and still be the same for the renderer.
+	const uint32_t strides[] = { position_stride, normal_stride, attribute_stride };
+	const uint8_t *parts[] = { surface.vertex_data.ptr(), surface.vertex_data.ptr() + uint64_t(p_vertex_count) * position_stride, surface.attribute_data.ptr() };
+	LocalVector<meshopt_Stream> streams;
+	for (uint32_t i = 0; i < std_size(strides); i++) {
+		if (strides[i] > 0) {
+			streams.push_back({ parts[i], strides[i], strides[i] });
 		}
-		ERR_FAIL_COND_V(surface.format != format || uint32_t(surface.vertex_data.size()) != page_vertices * (position_stride + normal_stride) || uint32_t(surface.attribute_data.size()) != page_vertices * attribute_stride, false);
-		uint8_t *out = &data[page * get_page_size()];
-		memcpy(out, surface.vertex_data.ptr(), surface.vertex_data.size());
-		out += surface.vertex_data.size();
-		if (attribute_stride > 0) {
-			memcpy(out, surface.attribute_data.ptr(), surface.attribute_data.size());
-			out += surface.attribute_data.size();
+	}
+	LocalVector<uint32_t> number_of; // Each vertex, equal ones have the same.
+	number_of.resize(p_vertex_count);
+	LocalVector<uint32_t> first_of; // The first vertex with a number.
+	first_of.reserve(meshopt_generateVertexRemapMulti(number_of.ptr(), nullptr, p_vertex_count, p_vertex_count, streams.ptr(), streams.size()));
+	for (uint32_t v = 0; v < p_vertex_count; v++) {
+		if (number_of[v] == first_of.size()) {
+			first_of.push_back(v);
+		}
+	}
+	PackedInt32Array merged = p_indices;
+	int32_t *w_merged = merged.ptrw();
+	for (int64_t i = 0; i < merged.size(); i++) {
+		ERR_FAIL_COND_V(w_merged[i] < 0 || uint32_t(w_merged[i]) >= p_vertex_count, false);
+		w_merged[i] = first_of[number_of[w_merged[i]]];
+	}
+
+	if (!build_layout(p_lod, p_ranges, merged, p_vertex_count) || uint64_t(page_count) * get_page_size() > UINT32_MAX) {
+		return false;
+	}
+	data.resize(page_count * get_page_size());
+	uint8_t *out = data.ptr();
+	for (uint32_t page = 0; page < page_count; page++) {
+		const uint32_t *source = &source_vertices[size_t(page) * page_vertices];
+		for (uint32_t i = 0; i < std_size(strides); i++) {
+			const uint32_t stride = strides[i];
+			for (uint32_t v = 0; stride > 0 && v < page_vertices; v++) {
+				memcpy(out, parts[i] + uint64_t(source[v]) * stride, stride);
+				out += stride;
+			}
 		}
 		memcpy(out, &indices[size_t(page) * page_indices], page_indices * sizeof(uint16_t));
+		out += page_indices * sizeof(uint16_t);
 	}
 	source_vertices.reset(); // Only needed to get here.
 	indices.reset();

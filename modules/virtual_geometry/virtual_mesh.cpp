@@ -311,7 +311,7 @@ Ref<VirtualGeometryPages> VirtualMesh::get_pages() {
 		built.instantiate();
 		built->cluster_lod = cluster_lod;
 		built->cluster_cull = cluster_cull;
-		if (built->build_layout(cluster_lod, cluster_ranges, cluster_indices, get_vertex_count()) && built->build_vertices(arrays, get_vertex_count())) {
+		if (built->build(arrays, get_vertex_count(), cluster_lod, cluster_ranges, cluster_indices)) {
 			pages = built;
 		} else {
 			pages_failed = true;

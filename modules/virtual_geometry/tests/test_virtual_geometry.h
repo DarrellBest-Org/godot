@@ -292,6 +292,48 @@ TEST_CASE("[VirtualGeometry] Pages hold every cluster and whole groups") {
 	CHECK_MESSAGE(children_match, "Every cluster knows, and is needed by, the page it stands in for.");
 }
 
+TEST_CASE("[VirtualGeometry] Pages merge equal vertices") {
+	Array arrays = make_grid_arrays(64);
+	Ref<VirtualMesh> mesh;
+	mesh.instantiate();
+	REQUIRE(mesh->create_from_arrays(arrays) == OK);
+	// The same clusters, but no two corners share a vertex.
+	const PackedInt32Array cluster_indices = mesh->get_cluster_indices();
+	const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+	PackedVector3Array split_vertices;
+	PackedInt32Array split_indices;
+	for (int i = 0; i < cluster_indices.size(); i++) {
+		split_vertices.push_back(vertices[cluster_indices[i]]);
+		split_indices.push_back(i);
+	}
+	Array shared_arrays;
+	shared_arrays.resize(Mesh::ARRAY_MAX);
+	shared_arrays[Mesh::ARRAY_VERTEX] = vertices;
+	Array split_arrays;
+	split_arrays.resize(Mesh::ARRAY_MAX);
+	split_arrays[Mesh::ARRAY_VERTEX] = split_vertices;
+
+	VirtualGeometryPages shared;
+	VirtualGeometryPages split;
+	REQUIRE(shared.build(shared_arrays, vertices.size(), mesh->get_cluster_lod(), mesh->get_cluster_ranges(), cluster_indices));
+	REQUIRE(split.build(split_arrays, split_vertices.size(), mesh->get_cluster_lod(), mesh->get_cluster_ranges(), split_indices));
+	REQUIRE(split.page_count == shared.page_count);
+	REQUIRE(split.get_page_size() == shared.get_page_size());
+	bool same = true;
+	for (uint32_t i = 0; i < shared.page_count; i++) {
+		const uint8_t *a = shared.get_page(i);
+		const uint8_t *b = split.get_page(i);
+		const uint32_t vertices_size = shared.page_vertices * shared.get_vertex_size();
+		const uint16_t *a_indices = reinterpret_cast<const uint16_t *>(a + vertices_size);
+		const uint16_t *b_indices = reinterpret_cast<const uint16_t *>(b + vertices_size);
+		for (uint32_t k = 0; k < shared.page_indices; k++) {
+			same = same && a_indices[k] == b_indices[k];
+			same = same && memcmp(a + a_indices[k] * shared.position_stride, b + b_indices[k] * split.position_stride, shared.position_stride) == 0;
+		}
+	}
+	CHECK(same);
+}
+
 TEST_CASE("[VirtualGeometry] Any set of loaded pages gives a cut without cracks") {
 	const PagedGrid grid(64);
 	const VirtualGeometryPages &pages = grid.pages;

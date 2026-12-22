@@ -77,7 +77,7 @@ public:
 	LocalVector<uint32_t> needs;
 	LocalVector<uint32_t> needs_offset;
 
-	// Only between build_layout() and build_vertices().
+	// Only after build_layout().
 	LocalVector<uint16_t> indices; // page_indices per page, relative to the page's vertices.
 	LocalVector<uint32_t> source_vertices; // page_vertices per page.
 
@@ -106,9 +106,9 @@ private:
 	bool _decode_page(const LocalVector<uint8_t> &p_packed, LocalVector<uint8_t> &r_buffer, uint8_t *r_page) const;
 
 public:
-	// Returns false if the clusters don't form groups, as in hand-made data.
+	// Both return false if the clusters don't form groups, as in hand-made data.
+	bool build(const Array &p_arrays, uint32_t p_vertex_count, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices);
 	bool build_layout(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices, uint32_t p_vertex_count, uint32_t p_target_vertices = TARGET_VERTICES);
-	bool build_vertices(const Array &p_arrays, uint32_t p_vertex_count);
 
 	// In bytes, of a vertex with these arrays.
 	static uint32_t measure_vertex_size(const Array &p_arrays, uint32_t p_vertex_count);
