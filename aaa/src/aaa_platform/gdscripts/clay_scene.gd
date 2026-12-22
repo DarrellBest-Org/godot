@@ -2,10 +2,11 @@ extends SceneTree
 ## Saves a clay variant of a scene next to it (the scene plus the aaa_render addon's clay override), for the
 ## platform's lighting comparison (`aaa reference`):
 ##
-##     godot --headless --path <project> --script clay_scene.gd -- res://slices/pool/pool.tscn [keep-lightmap]
+##     godot --headless --path <project> --script clay_scene.gd -- res://slices/pool/pool.tscn [keep-lightmap] [keep-glass]
 ##
 ## keep-lightmap leaves the source's lightmap on the variant (baked with the real albedos: quick, but the bounce light
 ## is not clay's); without it the variant must be baked before it is rendered, or it has no baked light at all.
+## keep-glass keeps stained glass and the coloured light through it (AaaStainedGlass) instead of clearing it.
 ## Prints "BUILD CLAY <json>" with the variant's res:// path (<name>_clay.tscn; games gitignore *_clay.*) and how
 ## many LightmapGI nodes it has (none: there is nothing to bake).
 ##
@@ -32,12 +33,16 @@ func _run() -> void:
 		return
 	var source := args[0]
 	# Nodes that change themselves in _ready (AaaStainedGlass) read this to stay out of the clay variant.
-	root.set_meta(&"aaa_clay", true)
+	var keep_glass := args.has("keep-glass")
+	if not keep_glass:
+		root.set_meta(&"aaa_clay", true)
 	var instance := (load(source) as PackedScene).instantiate()
 	root.add_child(instance)
 	await process_frame  # generated dressing builds in _ready
 	var clay: Node = (load(CLAY) as GDScript).new()
 	clay.name = "ClayOverride"
+	if keep_glass:
+		clay.set(&"keep", PackedStringArray(["stained_glass"]))
 	instance.add_child(clay)
 	clay.owner = instance
 	await process_frame  # the override applies a frame after it is ready

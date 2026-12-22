@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -70,8 +71,14 @@ def test_stained_glass_is_deterministic_mirrored_and_its_alpha_is_opacity(settin
     assert not np.array_equal(a, np.asarray(Image.open(tmp_path / "c.png"))) and other["seed"] == 4
     # Mirrored left to right, pixel for pixel.
     assert np.array_equal(a, a[:, ::-1])
-    assert set(np.unique(a[..., 3])) == {220, 255}, "glass about 0.86 opaque, lead fully"
-    assert 0.05 < first["lead"] < 0.3
+    alpha = a[..., 3]
+    assert alpha.min() == 240 and alpha.max() == 255, "glass 0.94 opaque, lead fully"
+    assert 0.1 < first["lead"] < 0.35
+    # Pale enough to light a room, and really coloured: its panes hold every main hue.
+    hsv = np.asarray(Image.open(tmp_path / "a.png").convert("RGB").convert("HSV"))[alpha == 240].astype(float)
+    assert hsv[:, 2].mean() > 160
+    hues = np.histogram(hsv[hsv[:, 1] > 90][:, 0], bins=6, range=(0, 256))[0]
+    assert (hues / len(hsv) > 0.01).sum() >= 4, hues
     with pytest.raises(AaaError):
         platform.stained_glass(1, str(tmp_path / "d.png"), (10, 10))
 
@@ -131,3 +138,88 @@ def test_poster_is_deterministic_aged_and_its_text_is_drawn(settings: Settings, 
             platform.poster(lines, **{"style": "paper", "seed": 1, "out": str(tmp_path / "x.png"), **bad})
     with pytest.raises(AaaError):
         platform.poster([" "], "paper", 1, str(tmp_path / "y.png"))
+
+
+LIGHT_PLASTER, DARK_CONCRETE = (205, 198, 186), (80, 78, 75)  # sRGB
+
+
+def _linear(srgb: np.ndarray) -> np.ndarray:
+    value = np.asarray(srgb, np.float64) / 255
+    return np.where(value <= 0.04045, value / 12.92, ((value + 0.055) / 1.055) ** 2.4)
+
+
+def _on_wall(path: Path, wall: tuple[int, int, int], mips: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """How bright a wall is under the texture, 1 = as without it, and the texture's alpha, as a Godot Decal draws it:
+    the atlas halves straight (not premultiplied) sRGB texels into mipmaps, the shader blends in linear light."""
+    texels = np.asarray(Image.open(path), np.float64)
+    for _ in range(mips):
+        texels = (texels[::2, ::2] + texels[1::2, ::2] + texels[::2, 1::2] + texels[1::2, 1::2]) / 4
+    alpha = texels[..., 3:] / 255
+    luminance = np.array([0.2126, 0.7152, 0.0722])
+    painted = _linear(np.array(wall)) * (1 - alpha) + _linear(texels[..., :3]) * alpha
+    return painted @ luminance / (_linear(np.array(wall)) @ luminance), alpha[..., 0]
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_a_stain_darkens_a_light_wall_and_a_dark_one(settings: Settings, tmp_path: Path, seed: int) -> None:
+    # The old stain's salt was so pale and strong that a dark wall got bright outlines and no dark stain (2026-12-22).
+    path = tmp_path / "stain.png"
+    Platform(settings).stain(seed, str(path))
+    for wall, darker in ((LIGHT_PLASTER, 0.72), (DARK_CONCRETE, 0.8)):
+        for mips in (0, 3):
+            left, alpha = _on_wall(path, wall, mips)
+            assert left[alpha > 0.1].mean() < darker, "the stained part is clearly darker"
+            assert np.percentile(left[alpha > 0.1], 2) < darker - 0.2, "its tide lines darker still"
+            assert np.maximum(left - 1, 0).sum() < 0.02 * np.maximum(1 - left, 0).sum(), "salt is a minor part"
+    rgb = np.asarray(Image.open(path), np.float64)
+    solid = rgb[..., 3] > 60
+    assert rgb[..., 0][solid].mean() > 1.2 * rgb[..., 2][solid].mean(), "warm brown"
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_crack_stays_dark_on_both_walls_and_in_its_mipmaps(settings: Settings, tmp_path: Path, seed: int) -> None:
+    path = tmp_path / "crack.png"
+    Platform(settings).crack(seed, str(path))
+    core, alpha = _on_wall(path, LIGHT_PLASTER)
+    assert (core < 0.05).mean() > 0.0025, "a near-black gap"
+    widths = [int((row > 0.9).sum()) for row in np.maximum(alpha, alpha.T) if (row > 0.9).any()]
+    assert max(widths) >= 3 * min(widths), "its width varies"
+    # Each mipmap halves the picture. At 3 m a 1 m crack is drawn from mip 1; mip 3 is about 10 m away.
+    for wall in (LIGHT_PLASTER, DARK_CONCRETE):
+        for mips, darkest, share in ((2, 0.45, 0.015), (3, 0.62, 0.02)):
+            left, _ = _on_wall(path, wall, mips)
+            assert np.percentile(left, 0.3) < darkest, (wall, mips)
+            assert (left < 0.85).mean() > share, (wall, mips)
+            assert np.maximum(left - 1, 0).sum() < 0.05 * np.maximum(1 - left, 0).sum(), "no pale outline"
+
+
+def test_the_pool_uses_what_the_tools_draw_now(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    for name, seeds, draw in (("stain", (1, 2, 3, 4), platform.stain), ("crack", (1, 2, 3), platform.crack)):
+        for seed in seeds:
+            draw(seed, str(tmp_path / "now.png"))
+            draw(seed, str(tmp_path / "again.png"))
+            now = (tmp_path / "now.png").read_bytes()
+            assert now == (tmp_path / "again.png").read_bytes(), "same seed, byte-identical file"
+            committed = Image.open(settings.project / "decals" / f"{name}_{seed}.png")
+            assert np.array_equal(np.asarray(committed), np.asarray(Image.open(tmp_path / "now.png"))), (name, seed)
+
+
+@pytest.mark.godot
+def test_the_scatter_finds_what_a_full_walk_finds_and_reads_only_what_is_near(settings: Settings) -> None:
+    lines = Platform(settings).build("res://addons/aaa_dressing/scatter_check.gd")["lines"]
+    stats = json.loads(next(line for line in lines if line.startswith("BUILD SCATTER "))[len("BUILD SCATTER ") :])
+    cases = stats["cases"]
+    assert len(cases) == 135 and sum(case["found"] > 0 for case in cases) > 60, "the boxes do hold triangles"
+    assert [case for case in cases if not case["same"]] == [], "the same triangles, order and weights as a full walk"
+    # A 1.5 m box over 30 m of ground: 0.25 % of it, a few cells once the box is turned.
+    small = [case for case in cases if case["mesh"] == "terrain" and case["region"] == 1.5]
+    assert len(small) == 15 and all(0 < case["visited"] < 0.05 * case["total"] for case in small), small
+    burst = stats["burst"]
+    assert burst["added"] == burst["placed"] == 7, "six changes in a frame scatter once"
+    assert burst["changed"] and burst["settled"] and burst["deferred"] == 3 and burst["re_entered"] == 4, burst
+    assert burst["albedo_mix"] == 1.0, "the texture's alpha is the whole coverage: 0.85 left a black gap mid-grey"
+    cache = stats["cache"]
+    assert cache["first_build"] == 1 and cache["second_build"] == 0, "two instances share a mesh's grid"
+    assert cache["changed_same"] and cache["primitive_same"], "Mesh.changed drops the grid"
+    assert cache["held"] > 0 and cache["held_after_clear"] == 0

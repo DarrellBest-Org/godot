@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -105,7 +106,8 @@ def test_the_reference_project_validates_clean(settings: Settings) -> None:
     # One material range: the lamp cable's flat albedo 0.05 (sRGB), darker than charcoal.
     ranges = [issue for issue in result["issues"] if issue["kind"] == "material_range"]
     assert [issue["path"] for issue in ranges] == ["res://slices/pool/pool.tscn"], ranges
-    assert ranges[0]["detail"].startswith("StandardMaterial3D_efnwa: albedo luminance 0.0039"), ranges
+    # Its sub-resource id is random: rebuilding the scene changes it.
+    assert re.match(r"StandardMaterial3D_\w+: albedo luminance 0\.0039 ", ranges[0]["detail"]), ranges
     assert " | " not in ranges[0]["detail"], "one material, one problem"
     # Only unused-asset warnings, pinned: pool kit pieces the pool does not place, Poly Haven maps fetched but not
     # wired (concrete_wall_003's arm and normal), and the jacaranda source the impostor baker reads outside Godot.

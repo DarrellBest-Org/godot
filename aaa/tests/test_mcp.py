@@ -33,6 +33,7 @@ EXPECTED = {
     "make_stained_glass",
     "make_stain_texture",
     "measure_ghost_trail",
+    "measure_motion_blur",
     "measure_impostor_swap",
     "measure_lod_pop",
     "lod_gate",

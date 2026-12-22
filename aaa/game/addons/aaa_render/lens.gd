@@ -4,8 +4,9 @@ extends CompositorEffect
 ## Camera lens character that stock Godot does not draw: anamorphic streaks (bright lights smeared into thin
 ## horizontal lines, as a cinema lens's cylindrical element does), lateral chromatic aberration (red and blue
 ## images scaled a little apart, so edges near the frame's corners grow colour fringes) and film grain (seeded
-## noise, in stops, so it reads the same in shadows and highlights after tonemapping). Put it on a Compositor
-## (WorldEnvironment.compositor or Camera3D.compositor). Every effect is off at 0, and with all three at 0 the
+## noise, in stops, so it reads the same in shadows and highlights after tonemapping), plus the film look:
+## halation (a red-orange glow around bright light), split toning and a vignette. Put it on a Compositor
+## (WorldEnvironment.compositor or Camera3D.compositor). Every effect is off at 0, and with all of them at 0 the
 ## pass leaves the frame untouched.
 ##
 ## Runs before tonemapping, on the HDR frame: streaks come from what is truly bright, not from what clipped.
@@ -21,6 +22,8 @@ const CONTEXT := &"aaa_lens"
 const GROUP := 8
 ## Strides of the three horizontal blur passes, in half-resolution pixels (each pass takes 8 taps a side).
 const STRIDES := [1.0, 8.0, 64.0]
+## Strides of halation's three sideways-and-up-and-down blur pairs.
+const HALO_STRIDES := [1.0, 4.0, 16.0]
 
 ## Strength of the anamorphic streaks added to the frame (0 = none).
 @export_range(0.0, 4.0, 0.01) var streak_intensity := 0.0
@@ -37,6 +40,27 @@ const STRIDES := [1.0, 8.0, 64.0]
 ## Lateral chromatic aberration: how much bigger the red image is than the green, and the blue smaller, at the
 ## frame's edge (0.004 = 0.4 %). Grows from nothing at the centre.
 @export_range(0.0, 0.02, 0.0001) var aberration := 0.0
+## Halation: film's red-orange glow around bright light, scattered in the film base (0 = none). Light above
+## `halation_threshold` is blurred wide, both ways, and added back tinted.
+@export_range(0.0, 2.0, 0.01) var halation_intensity := 0.0
+## Linear luminance above which a pixel halates.
+@export_range(0.0, 50.0, 0.01) var halation_threshold := 1.5
+## Most light (above the threshold) one pixel can halate, so a sun glint does not flood the frame.
+@export_range(0.1, 100.0, 0.1) var halation_cap := 8.0
+## Reach of the glow, in frame widths.
+@export_range(0.005, 0.5, 0.005) var halation_radius := 0.03
+## Colour of the glow: red-orange, as on colour negative.
+@export var halation_tint := Color(1.0, 0.35, 0.12)
+## Vignette: light lost at the frame's corner, in stops (0 = none).
+@export_range(0.0, 4.0, 0.01) var vignette := 0.0
+## Where the vignette starts, as a share of the way from the centre to the corner.
+@export_range(0.0, 0.95, 0.01) var vignette_start := 0.35
+## Split toning: how far shadows and highlights lean to their colours (0 = off). Only the hue moves.
+@export_range(0.0, 1.0, 0.01) var split_tone := 0.0
+## Colour the shadows lean to (cinema: teal).
+@export var shadow_tint := Color(0.55, 0.85, 1.0)
+## Colour the highlights lean to (cinema: warm).
+@export var highlight_tint := Color(1.0, 0.82, 0.6)
 ## Film grain, as the spread of the noise in stops (0.05 = a fine grain).
 @export_range(0.0, 0.5, 0.001) var grain := 0.0
 ## Size of a grain, in pixels.
@@ -122,7 +146,8 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	if callback_type != EFFECT_CALLBACK_TYPE_POST_TRANSPARENT or not _composite_pipeline.is_valid():
 		return
 	var streaks := streak_intensity > 0.0
-	if not streaks and aberration <= 0.0 and grain <= 0.0:
+	var halo_on := halation_intensity > 0.0
+	if not streaks and not halo_on and aberration <= 0.0 and grain <= 0.0 and vignette <= 0.0 and split_tone <= 0.0:
 		return
 	var buffers := render_data.get_render_scene_buffers() as RenderSceneBuffersRD
 	if buffers == null:
@@ -137,12 +162,15 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		_frame = (_frame + 1) & 0xFFFFFF
 	# Blur weight per half-resolution pixel: the streak falls to 1/e after streak_length frame widths.
 	var falloff := 1.0 / maxf(streak_length * half.x, 1.0)
+	var halo_falloff := 1.0 / maxf(halation_radius * half.x, 1.0)
 
 	for view in buffers.get_view_count():
 		var color := buffers.get_color_layer(view)
 		var bright := buffers.get_texture_slice(CONTEXT, &"bright", view, 0, 1, 1)
 		var ping := buffers.get_texture_slice(CONTEXT, &"ping", view, 0, 1, 1)
 		var copy := buffers.get_texture_slice(CONTEXT, &"copy", view, 0, 1, 1)
+		var halo := buffers.get_texture_slice(CONTEXT, &"halo", view, 0, 1, 1)
+		var halo_tmp := buffers.get_texture_slice(CONTEXT, &"halo_tmp", view, 0, 1, 1)
 		if streaks:
 			_dispatch(_bright_pipeline, _bright_shader, [_image(0, color), _image(1, bright)],
 				PackedFloat32Array([size.x, size.y, half.x, half.y, streak_threshold, streak_cap, 0.0, 0.0]), half)
@@ -151,19 +179,34 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 			var to := ping
 			for stride: float in STRIDES:
 				_dispatch(_streak_pipeline, _streak_shader, [_sampled(0, from), _image(1, to)],
-					PackedFloat32Array([half.x, half.y, stride, falloff]), half)
+					PackedFloat32Array([half.x, half.y, stride, falloff, 1.0, 0.0, 0.0, 0.0]), half)
 				var swap := from
 				from = to
 				to = swap
 			ping = from
+		if halo_on:
+			_dispatch(_bright_pipeline, _bright_shader, [_image(0, color), _image(1, halo)],
+				PackedFloat32Array([size.x, size.y, half.x, half.y, halation_threshold, halation_cap, 0.0, 0.0]), half)
+			# Sideways then up and down at each stride: six passes, ending back in "halo".
+			for stride: float in HALO_STRIDES:
+				for dir: Vector2 in [Vector2(1.0, 0.0), Vector2(0.0, 1.0)]:
+					_dispatch(_streak_pipeline, _streak_shader, [_sampled(0, halo), _image(1, halo_tmp)],
+						PackedFloat32Array([half.x, half.y, stride, halo_falloff, dir.x, dir.y, 0.0, 0.0]), half)
+					var swap_halo := halo
+					halo = halo_tmp
+					halo_tmp = swap_halo
 		if aberration > 0.0:
 			_dispatch(_copy_pipeline, _copy_shader, [_image(0, color), _image(1, copy)],
 				PackedFloat32Array([size.x, size.y, 0.0, 0.0]), size)
-		_dispatch(_composite_pipeline, _composite_shader, [_image(0, color), _sampled(1, copy), _sampled(2, ping)],
+		_dispatch(_composite_pipeline, _composite_shader, [_image(0, color), _sampled(1, copy), _sampled(2, ping), _sampled(3, halo)],
 			PackedFloat32Array([
 				streak_tint.r, streak_tint.g, streak_tint.b, streak_intensity if streaks else 0.0,
 				size.x, size.y, aberration, grain,
 				grain_size, float(seed & 0xFFFFFF), float(_frame), 0.0,
+				halation_tint.r, halation_tint.g, halation_tint.b, halation_intensity if halo_on else 0.0,
+				vignette, vignette_start, 0.0, 0.0,
+				shadow_tint.r, shadow_tint.g, shadow_tint.b, split_tone,
+				highlight_tint.r, highlight_tint.g, highlight_tint.b, 0.0,
 			]), size)
 
 
@@ -176,7 +219,7 @@ func _ensure_textures(buffers: RenderSceneBuffersRD, size: Vector2i, half: Vecto
 	var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
 	var layers := buffers.get_view_count()
 	var format := RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
-	for texture_name: StringName in [&"bright", &"ping"]:
+	for texture_name: StringName in [&"bright", &"ping", &"halo", &"halo_tmp"]:
 		buffers.create_texture(CONTEXT, texture_name, format, usage, RenderingDevice.TEXTURE_SAMPLES_1, half, layers,
 			1, true, false)
 	buffers.create_texture(CONTEXT, &"copy", format, usage, RenderingDevice.TEXTURE_SAMPLES_1, size, layers, 1, true,

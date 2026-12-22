@@ -33,7 +33,7 @@ from typing import Any
 
 from aaa_platform import __version__
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform, check_stability_args
+from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, Platform, check_stability_args
 
 USAGE_CODES = {
     "godot_not_found",
@@ -159,6 +159,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ghost.add_argument("--alpha", action="store_true", help="a transparent bar (no motion vectors)")
     ghost.add_argument("--out", help="folder for the frames (default: artifacts/ghost_trail)")
+    blur = commands.add_parser("motion-blur", help="AaaMotionBlur against the true exposure, per case and AA mode (P6)")
+    blur.add_argument("--case", action="append", choices=MOTION_BLUR_CASES, help="repeatable (default all)")
+    blur.add_argument("--mode", action="append", choices=MOTION_BLUR_MODES, help="repeatable (default all)")
+    blur.add_argument("--speed", type=float, default=32.0, help="pixels a frame (0-64, default 32)")
+    blur.add_argument("--shutter", type=float, default=180.0, help="shutter angle in degrees (0-360, default 180)")
+    blur.add_argument("--samples", type=int, help="the effect's samples (default: the effect's own)")
+    blur.add_argument("--out", help="folder for the frames (default: artifacts/motion_blur)")
     wear = commands.add_parser(
         "wear", help="bake a scene's geometry-driven wear volume (crevices, run-off, rust, sky) for its shaders"
     )
@@ -221,6 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="bake the clay variant first: scene (its LightmapGI's settings), low, medium, high, ultra; none keeps "
         "the scene's own real-albedo lightmap (quicker, not like for like)",
     )
+    ref.add_argument("--keep-glass", action="store_true", help="keep stained glass and its coloured light in both")
 
     validate = commands.add_parser(
         "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
@@ -337,6 +345,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
+        "motion-blur": lambda: platform.motion_blur(
+            args.case, args.mode, args.speed, args.shutter, args.samples, args.out
+        ),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
@@ -352,6 +363,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.out,
             tuple(args.grid),
             args.bake,
+            args.keep_glass,
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),

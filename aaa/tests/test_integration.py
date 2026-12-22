@@ -184,63 +184,28 @@ def test_the_mouse_turns_the_same_at_4k_in_a_smaller_window(settings: Settings) 
 
 
 @pytest.mark.godot
-def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the_basin(settings: Settings) -> None:
+def test_the_pool_stained_glass_lights_the_basin_and_goes_out_with_the_sun(settings: Settings) -> None:
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True)["run_id"]
     try:
-        # The patch is placed a physics frame after the scene is ready: ask until it is there.
+        # The lights are placed a physics frame after the scene is ready: ask until they are there.
         for _ in range(50):
             glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
-            if "patch_position" in glass:
+            if glass["ready"]:
                 break
             time.sleep(0.1)
-        # No sun, no patch (review on PR 28).
+        # No sun, no coloured light (review on PR 28).
         platform.runs.request(run_id, {"op": "set", "node": "Lighting/Sun", "property": "visible", "value": "false"})
         sunless = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
     finally:
         platform.runs.stop(run_id)
-    print("stained glass:", glass, "without the sun:", sunless["patch_visible"])
-    assert glass["patch_visible"] and not sunless["patch_visible"]
-    assert not sunless["bounce_visible"], "no sun, no bounce light either"
-    # Soft light (owner, 2026-12-21: "too sharp on the ground, no diffused at all"): layered decals whose blur grows
-    # with distance from the window, a scattered-light halo and a coloured bounce light.
-    blur = glass["blur_meters"]
-    assert glass["decals"] == len(blur) + 1 and glass["has_halo"] and glass["bounce"]
-    assert blur[0] < blur[-1] and all(b >= a for a, b in itertools.pairwise(blur)), blur
-    assert max(glass["bounce_color"]) == pytest.approx(1.0)
-    # The blur must not grey the glass (review on PR 67): every layer keeps most of the image's saturation.
-    sharp_saturation, *layer_saturation = glass["saturation"]
-    assert min(layer_saturation) > 0.85 * sharp_saturation, glass["saturation"]
-    assert glass["glass_surfaces"] > 0, "the x = -3 window's glass took the image"
-    x, _, z = glass["patch_position"]
-    # Through the x = -3 window along the late sun (toward +x, -z): the patch lands in the basin (|z| < 3).
-    assert -3.0 < z < 3.0 and -3.0 < x < 6.0
-
-
-@pytest.mark.godot
-def test_stained_glass_softness_can_be_turned_off_for_one_sharp_patch(settings: Settings) -> None:
-    platform = Platform(settings)
-    run_id = platform.runs.start(headless=True)["run_id"]
-    try:
-        for _ in range(50):
-            if "patch_position" in platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]:
-                break
-            time.sleep(0.1)
-        for prop, value in [("penumbra_degrees", "0.0"), ("halo", "0.0"), ("bounce", "0.0")]:
-            platform.runs.request(
-                run_id, {"op": "set", "node": "Lighting/StainedGlass", "property": prop, "value": value}
-            )
-        for _ in range(100):
-            glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
-            if glass.get("decals") == 1 and "patch_position" in glass:
-                break
-            time.sleep(0.1)
-    finally:
-        platform.runs.stop(run_id)
-    print("sharp stained glass:", glass)
-    assert glass["decals"] == 1 and not glass["has_halo"] and not glass["bounce"]
-    # Exactly the original decal: Godot's default fades, not the layers' linear ones.
-    assert glass["first_fades"] == [pytest.approx(0.3), pytest.approx(0.3)]
+    print("stained glass:", glass, "without the sun:", sunless["lit"])
+    assert glass["ready"] and glass["lit"] and not sunless["lit"]
+    assert glass["windows"] == glass["sun_blockers"] > 1 and glass["glass_surfaces"] >= glass["windows"]
+    # Soft light (owner, 2026-12-21: "too sharp on the ground, no diffused at all"): several lights over the spread.
+    assert glass["lights"] == 7 and glass["scatter_degrees"] > 0
+    # Through the sun-side windows along the late sun (toward -z): the middle window's light lands in the basin.
+    assert -3.1 < glass["landing"][2] < 3.1
 
 
 @pytest.mark.godot
@@ -575,8 +540,33 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     big = pile(1_000_000, 7)
     assert big["requested"] == 1_000_000 and big["drawn"] + big["hidden"] == 1_000_000
     assert big["hidden"] > big["drawn"], "most of a pile's volume is buried"
-    assert big["small"] > big["medium"] > big["large"] > 0, "a power law: many small pieces, few large"
-    assert big["seconds"] < 120 and big["multimeshes"] < 400, "generous: slow CI machines vary"
+    small, medium, large = big["whole_sizes"]
+    assert small > medium > large > 0, "a power law: many small pieces, few large (covered pieces included)"
+    assert 0.2 < big["covered_share"] < 0.9, "pieces under others are left out"
+    assert min(big["small"], big["medium"], big["large"]) > 0
+    # Four kinds x three shapes per size class and cell: about 650 multimeshes for this 12 x 8 m pile.
+    assert big["seconds"] < 120 and big["multimeshes"] < 800, "generous: slow CI machines vary"
+    kinds = big["kinds"]
+    assert sum(kinds.values()) == big["drawn"] and min(kinds.values()) > 0, "every kind of debris in the heap"
+    assert kinds["concrete"] > kinds["brick"], "the default mix: concrete, plaster and tile, a fifth brick"
+    # The fragment kit: closed convex pieces, each broken somewhere, and no flat piece narrower than half its
+    # width (deep cuts from opposite sides once made needles that read as bristles on the heap).
+    assert big["kit_meshes"] == 12 and big["kit_unbroken"] == 0
+    assert big["kit_worst_closure"] < 1e-4
+    assert big["kit_flat_min_aspect"] > 0.5
+    # Litter gathers in the banked soil (open_share 0.12 stays on open floor), rests on top of it, reaches the
+    # corners of its rectangle, and no crumb stands on the floor like a peg.
+    assert big["litter_on_soil"] > 0.8 * big["litter_drawn"] > 0
+    assert big["litter_lowest_on_soil"] > 0.02, "on the 5 cm of soil, not under it"
+    assert big["litter_in_corners"] > 0 and big["litter_pegs"] == 0
+    assert 0 < big["litter_contacts"] <= big["litter_drawn"], "a contact blot under each piece on the floor"
+    # From `far_range` a heap is its biggest pieces over one simple mesh, whatever its size.
+    assert 1_000 < big["far_triangles"] < 25_000 < big["triangles"]
+    # Broken timbers and slabs lie on the heap (sunk 3 cm at most, plus what a hump between the probed points adds),
+    # inside their bounds, each with a collision shape; a timber once came out inside out (negative volume).
+    assert (big["wreck_timbers"], big["wreck_slabs"], big["wreck_shapes"]) == (12, 8, 20)
+    assert big["wreck_timber_volume"] > 0 and big["wreck_flipped_faces"] == 0
+    assert big["wreck_deepest"] < 0.08 and big["wreck_outside"] <= 0
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
     # A tall pile is climbable: a surface over its footprint, a hull per loose large piece, nothing for the rest.
@@ -599,13 +589,18 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True)["run_id"]
     try:
-        rubble = platform.runs.request(run_id, {"op": "state"})["rubble"]
+        state = platform.runs.request(run_id, {"op": "state"})
     finally:
         platform.runs.stop(run_id)
+    rubble, wrecks = state["rubble"], state["large_debris"]
+    assert set(wrecks) == {"WreckDeck", "WreckBasin"}
+    assert all(wreck["timbers"] > 0 and wreck["slabs"] > 0 for wreck in wrecks.values())
     assert set(rubble) == {"RubbleDeck", "RubbleBasin", "LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
     piles = {name: rubble[name] for name in ("RubbleDeck", "RubbleBasin")}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
     assert all(0 < pile["drawn"] <= pile["requested"] for pile in rubble.values())
+    litter = [rubble[name]["kinds"] for name in rubble if name.startswith("Litter")]
+    assert all(kinds["brick"] < 0.1 * sum(kinds.values()) for kinds in litter), "thin litter is mostly plaster"
     assert rubble["RubbleDeck"]["requested"] == 6_000, "AAA_RUBBLE_SCALE=0.1 (conftest) scales a 60000 pile"
     assert all(pile["collision_triangles"] > 0 for pile in piles.values()), "the heaps are solid"
     assert all(rubble[name]["collision_triangles"] == 0 for name in rubble if name.startswith("Litter")), (
@@ -616,7 +611,7 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
 @pytest.mark.godot
 def test_the_player_stands_on_the_rubble_heap_instead_of_sinking_through_it(settings: Settings) -> None:
     # The deck heap (build_pool.gd RubbleDeck: middle at 7, 0, -4.7, 0.7 m tall) was drawn only: a player dropped
-    # on it fell to the deck. Its collision surface follows the pile's height_at(), so the player stops on top.
+    # on it fell to the deck. Its collision surface follows the pile's surface_at(), so the player stops on top.
     import time
 
     platform = Platform(settings)
@@ -630,6 +625,47 @@ def test_the_player_stands_on_the_rubble_heap_instead_of_sinking_through_it(sett
     print("player height on the heap:", height)
     # 0.665 meant the capsule bridged a hole in the middle (2026-12-21 review): the top is 0.7.
     assert 0.68 < height < 0.75, "on top of the 0.7 m heap, not on the deck (0) and not hovering"
+
+
+@pytest.mark.godot
+def test_a_soil_drift_banks_up_against_walls_and_thins_to_nothing_at_its_rim(settings: Settings) -> None:
+    def bank(seed: int) -> dict[str, Any]:
+        lines = Platform(settings).build("res://addons/aaa_drift/drift_check.gd", [str(seed)])["lines"]
+        line = next(line for line in lines if line.startswith("BUILD DRIFT "))
+        stats: dict[str, Any] = json.loads(line.removeprefix("BUILD DRIFT "))
+        return stats
+
+    first, again, other = bank(7), bank(7), bank(8)
+    for stats in (first, other):
+        assert stats["corner"] > stats["wall"] > 5 * stats["open"], "most in the corner, little on the open floor"
+        assert 0.03 < stats["wall"] < 0.15 and stats["highest"] < 0.25, "centimeters, not a dune"
+        assert stats["mound"] > 0.03, "soil round the foot of a heap"
+        assert stats["rim_height"] < 0.005, "no step at the outline"
+        assert 0.05 < stats["covered_half_meter_out"] < 0.95, "a broken outline, neither bare nor a stripe"
+        assert stats["triangles_in_hole"] == 0 and stats["facing_down"] == 0
+        assert stats["height_at_error"] < 1e-4, "debris placed with height_at sits on the drawn mesh"
+        assert stats["asked_early_matches"], "height_at works before the bank is generated"
+        assert stats["clods"] > stats["chips"] > 0 and stats["bodies"] == 0
+
+    def same_seed_part(stats: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in stats.items() if key != "seconds"}
+
+    assert same_seed_part(first) == same_seed_part(again), "a seed gives the same bank, debris included"
+    assert first["fingerprint"] != other["fingerprint"], "another seed gives another bank"
+
+
+@pytest.mark.godot
+def test_both_pool_drifts_report_their_state_and_are_not_stored(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        drift = platform.runs.request(run_id, {"op": "state"})["drift"]
+    finally:
+        platform.runs.stop(run_id)
+    assert set(drift) == {"DriftBasin", "DriftDeck"}
+    assert all(bank["covered_m2"] > 20 and bank["clods"] > 0 for bank in drift.values())
+    scene = (ROOT / "game/slices/pool/pool.tscn").read_text(encoding="utf-8")
+    assert 'parent="Props/DriftBasin"' not in scene and 'parent="Props/DriftDeck"' not in scene
 
 
 @pytest.mark.godot
@@ -705,4 +741,14 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
         "texture_set": True,
         "engine_has_oblique": stats["engine_has_oblique"],
         "needs_oblique_claims": 1 if stats["engine_has_oblique"] else 0,
+        # What the mirror shows: its own layers and reach, never the main camera's screen-space passes or auto exposure
+        # (the reflection would be exposed twice), and an environment that follows the scene's as it changes.
+        # On an engine without the oblique near plane the receiving layer (20) is left out; 0xF does not hold it.
+        "view_layers": 0xF,
+        "view_far": 120.0,
+        "view_far_unlimited": 500.0,
+        "view_fog_density": pytest.approx(0.04),
+        "view_background_energy": pytest.approx(0.25),
+        "view_ssr": False,
+        "view_auto_exposure": False,
     }

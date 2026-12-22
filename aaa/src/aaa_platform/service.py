@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, impostors, posefit, wear
+from aaa_platform import assets, decals, glass, impostors, motion_blur, posefit, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -35,6 +35,8 @@ GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it 
 # light stripe the trail crosses can match by chance).
 GHOST_PERIOD = 6
 GHOST_LEVEL = 0.02
+MOTION_BLUR_CASES = ("object", "cross", "pan", "foreground", "still", "cut", "camera_off", "object_off")
+MOTION_BLUR_MODES = ("off", "msaa", "taa", "fsr2")
 
 
 def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
@@ -300,6 +302,42 @@ class Platform:
             }
         return report
 
+    def motion_blur(
+        self,
+        cases: list[str] | None = None,
+        modes: list[str] | None = None,
+        speed: float = 32.0,
+        shutter: float = 180.0,
+        samples: int | None = None,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """AaaMotionBlur against the truth (P6): test scenes moving at ``speed`` pixels a frame (motion_blur_check.gd),
+        drawn with and without the effect and as the mean of 32 poses over the open shutter (motion_blur.py). Per case
+        and mode: how much closer to the truth the blur brings the frame, GHOST in pixels past the true smear's end,
+        and, where nothing may change, the largest change."""
+        cases = cases or list(MOTION_BLUR_CASES)
+        modes = modes or list(MOTION_BLUR_MODES)
+        for asked, known, what in ((cases, MOTION_BLUR_CASES, "cases"), (modes, MOTION_BLUR_MODES, "modes")):
+            if any(name not in known for name in asked) or len(set(asked)) < len(asked):
+                raise AaaError("bad_request", f"{what} are {', '.join(known)}, each once.")
+        if not math.isfinite(speed) or not 0 < speed <= 64:
+            raise AaaError("bad_request", "speed is 0 to 64 pixels a frame.")
+        if not math.isfinite(shutter) or not 0 <= shutter <= 360:
+            raise AaaError("bad_request", "shutter is 0 to 360 degrees.")
+        if samples is not None and not 1 <= samples <= 64:
+            raise AaaError("bad_request", "samples is 1 to 64.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "motion_blur"
+        args = [str(folder), ",".join(cases), ",".join(modes), str(speed), str(shutter)]
+        if samples is not None:
+            args.append(str(samples))
+        lines = self.build("res://addons/aaa_render/motion_blur_check.gd", args, rendered=True)["lines"]
+        marker = "BUILD MOTIONBLUR "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("motion_blur_failed", "motion_blur_check.gd printed no result.", tail=lines[-20:])
+        measured = motion_blur.measure(json.loads(found[len(marker) :]), folder)
+        return {"ok": True, "speed": speed, "shutter": shutter, "cases": measured, "folder": str(folder)}
+
     def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
         the camera dollying through it (impostor_check.gd swap); POP is the worst frame pair's SSIM drop below the
@@ -477,10 +515,10 @@ class Platform:
     def stained_glass(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 1024)
     ) -> dict[str, Any]:
-        """A leaded stained-glass window as an RGBA texture (see decals.stained_glass)."""
+        """A leaded stained-glass window as an RGBA texture (see glass.stained_glass)."""
         name = f"stained_glass_{seed}.png"
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / name
-        return decals.stained_glass(seed, destination, size)
+        return glass.stained_glass(seed, destination, size)
 
     def stain(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 768), streaks: float = 0.5
@@ -553,9 +591,11 @@ class Platform:
         out: str | None = None,
         grid: tuple[int, int] = lighting_reference.DEFAULT_GRID,
         bake: str | None = "scene",
+        keep_glass: bool = False,
     ) -> dict[str, Any]:
         """Path-traces a view of a scene in clay (Blender Cycles), renders the game's clay frame of the same view
-        and measures where the game's lighting differs, region by region in stops (reference.py)."""
+        and measures where the game's lighting differs, region by region in stops (reference.py). ``keep_glass``
+        keeps stained glass, and the coloured light through it, in both."""
         if bake == "none":
             bake = None
         if bake is not None and bake != "scene" and bake not in BAKE_QUALITIES:
@@ -567,7 +607,7 @@ class Platform:
             else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
-        return runner.run(scene, view, destination, size=size, samples=samples, grid=grid, bake=bake)
+        return runner.run(scene, view, destination, size, samples, grid, bake, keep_glass)
 
     # --- approved baselines ---------------------------------------------------------------------------------
 
