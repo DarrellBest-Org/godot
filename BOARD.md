@@ -51,6 +51,10 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G8 | Debris colours: soil set darker than charcoal, and wetting twice as strong as real water, left the heaps black | Claude (Angel's thread) | in progress | `claude/debris-albedo` | | 2026-12-22 14:55 | shaders only, no scene change |
 | G8 | Paper, card, bags and cable placed in the pool | Claude (Angel's thread) | in progress | `claude/pool-litter` | | 2026-12-22 14:55 | waits for #113 (both change pool.tscn) |
 | R10 | Cracks and damp (`wall_marks`) on the hall's and the entrance corridor's plaster | Claude (Angel's thread) | in progress | `feature/project-thread-nx94c4` | | 2026-12-22 13:55 | follows #111 |
+| R5 | Contact shadows and shadow softness: screen-space contact shadows from depth (game-agnostic compositor effect) so props, debris and tile edges ground themselves where shadow maps are too coarse, with a penumbra that widens with distance from the caster | Claude (Angel's thread, Opus subagent) | claimed | `claude/contact-shadows` | | 2026-12-22 13:10 | needs no engine build |
+| P5 | Physically based depth of field: circle of confusion from real focal length, aperture and focus distance, bokeh shapes, near and far blur without halos (add-on compositor effect, camera-path focus keys from G18 drive it) | Claude (Angel's thread, Opus subagent) | claimed | `claude/bokeh-dof` | | 2026-12-22 13:10 | needs no engine build |
+| R17 | Glass and refraction: screen-space refraction with thickness, roughness blur, dispersion, absorption and dirt for glass and water-like panes (shader include plus material), measured on a test scene | Claude (Angel's thread, Opus subagent) | claimed | `claude/glass-refraction` | | 2026-12-22 13:10 | the stained glass light itself is not touched |
+| R21 | Displacement: parallax occlusion mapping with self-shadowing and silhouette-aware fade for ground, brick, tile and rubble materials (shader include), measured against a tessellated mesh reference | Claude (Angel's thread, Opus subagent) | claimed | `claude/displacement` | | 2026-12-22 13:10 | engine tessellation is a later step |
 
 ## Free to claim (highest impact first)
 
