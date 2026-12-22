@@ -27,6 +27,7 @@ review), 2 usage error or missing tool.
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
+| `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
@@ -81,6 +82,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
+| `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
@@ -396,6 +398,30 @@ The node sets `wetness_map`, `wetness_origin` (min corner x, floor y, min corner
 `wetness_strength` (0 with no map) on its `materials`; a material belongs to one map, a second claimant reports an
 error. `clearance_at(world)` reads the map on the CPU (meters; `OUTSIDE`, -1000, beyond the area) to place floating
 debris. Re-run `aaa wetness` after moving geometry or changing the node's bake settings.
+## Worn tile
+
+`aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material
+needs. Any spatial shader can use it: include `res://addons/aaa_render/shaders/tile_surface.gdshaderinc`, set the
+three textures, and call `tile_surface(world_pos, world_normal, to_eye)`. It returns a dry surface: albedo,
+roughness, world normal, `relief` (meters below the tile face) and `porosity` (0 glaze, 1 mortar), the last two for
+whatever wets it. The pool's `surface_tile.gdshader` is the example.
+
+| Image | Channels |
+|---|---|
+| `<prefix>_shape.png`, 64-layer array | RG slope (signed square root, 128 level), B height (0.96 glazed face, 0 bottom of the 9 mm bed), A glaze left |
+| `<prefix>_look.png`, 64-layer array | R cracks and crazing, G glaze tone, B ceramic (0 = bed), A roughness |
+| `<prefix>_grime.png`, tileable, about 4 m | R flaking dirt film, G run-off streaks, B settlement cracks, A pitting |
+
+Layers 0-19 are sound tiles, 20-31 chipped, 32-43 cracked, 44-55 broken, 56-63 the mortar bed. The shader picks a
+state per tile from a wear level that is smooth over several tiles, so holes are patches ringed by broken tiles. The
+scene's wear volume raises the level (run-off, corners, edges), and so does the old waterline (`waterline`). Dirt film,
+streaks, rust and lime follow the same volume. Joints and tiles smaller than a pixel fade to their average instead
+of a moire; near the camera a second lookup along the view ray gives holes their depth.
+
+Dials: `tile_damage` (0 = every tile whole), `grime`, `tile_streaks`, `tile_settlement`, `tile_soil` with a scanned
+ground, `tile_tilt`, `tile_offset`, `grout_width`, and the colours. Without the textures the tiles are whole and plain.
+`addons/aaa_render/tile_check.gd` renders the test wall `tests/test_tilewear.py` measures. The wear volume's `wear_runoff_color` and `wear_rust_color` tint the
+streaks; the film uses `grime_color`, not `wear_grime_color`.
 
 ## Impostors
 

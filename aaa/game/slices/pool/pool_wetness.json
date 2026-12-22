@@ -24,16 +24,16 @@
         0.0,
         0.0
       ],
-      "rainfall": 0.8,
+      "rainfall": 0.9,
       "seed": 7,
       "floor_share": 0.6474,
-      "puddles": 36,
-      "wet_share": 0.4196,
-      "deepest_mm": 6.85,
+      "puddles": 33,
+      "wet_share": 0.4373,
+      "deepest_mm": 7.1,
       "mean_soak": 0.025,
-      "rained_l": 169.572,
-      "standing_l": 124.373,
-      "drained_l": 45.199
+      "rained_l": 190.769,
+      "standing_l": 136.144,
+      "drained_l": 54.625
     },
     "wet_basin": {
       "node": "WetBasin",
@@ -62,11 +62,11 @@
       "seed": 7,
       "floor_share": 0.9272,
       "puddles": 24,
-      "wet_share": 0.5537,
+      "wet_share": 0.5541,
       "deepest_mm": 15.23,
       "mean_soak": 0.0297,
-      "rained_l": 248.566,
-      "standing_l": 248.387,
+      "rained_l": 248.483,
+      "standing_l": 248.304,
       "drained_l": 0.179
     }
   }

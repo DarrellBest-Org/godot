@@ -20,6 +20,9 @@ uniform float wetness_strength = 0.0;
 // Per-material dials.
 uniform vec3 wet_silt_color : source_color = vec3(0.23, 0.19, 0.135);
 uniform float wet_silt : hint_range(0.0, 1.5) = 1.0;
+// Dirt the water carried in and dropped: dark crusts with ragged edges, thick enough to stand out of thin puddles.
+uniform vec3 wet_mud_color : source_color = vec3(0.19, 0.155, 0.115);
+uniform float wet_mud : hint_range(0.0, 1.0) = 0.5;
 uniform vec3 wet_dust_color : source_color = vec3(0.47, 0.43, 0.35);
 uniform float wet_dust_film : hint_range(0.0, 1.0) = 0.45;
 // Absorption of the dirty water, per meter and channel: tannin and silt take blue first.
@@ -43,9 +46,11 @@ const float WET_STRENGTH_RISE = 0.004;
 // Height over which a porous floor wicks water up from its shoreline (1/e, meters).
 const float WET_CAPILLARY = 0.0024;
 // How far above the water level a drying skin of water still lies on the floor (meters).
-const float WET_SKIN = 0.0065;
+const float WET_SKIN = 0.011;
 // Water thinner than this pulls back off the glaze (meters).
 const float WET_MIN_SHEET = 0.0005;
+// Thickest crust of dropped mud (meters).
+const float WET_MUD_HEIGHT = 0.0045;
 const float WET_F0 = 0.02;
 const float WET_GLAZE_F0 = 0.045;
 
@@ -54,6 +59,8 @@ struct Wet {
 	float sheet;     // 0..1: covered by standing water
 	float damp;      // 0..1: soaked or filmed with water
 	float silt;      // 0..1: mud left by standing water
+	float mud;       // 0..1: covered by a crust of dropped dirt
+	float crust;     // height of that crust (meters)
 	float film;      // 0..1: dust floating on the water
 	float ring;      // 0..1: dried tide line
 	float soak;      // 0..1: rain falls here
@@ -94,7 +101,7 @@ float wet_fbm(vec2 p) {
 }
 
 Wet wet_at(vec3 world_pos, vec3 world_normal, float relief) {
-	Wet w = Wet(-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+	Wet w = Wet(-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 	// Derivatives are taken before any early exit, where all pixels of a quad still agree.
 	float relief_step = fwidth(relief);
 	vec2 uv = (world_pos.xz - wetness_origin.xz) / max(wetness_extent, vec2(1e-4));
@@ -109,8 +116,17 @@ Wet wet_at(vec3 world_pos, vec3 world_normal, float relief) {
 	float ragged = wet_fbm(p * 5.5) - 0.5;
 	clearance += ragged * 0.0022 + (wet_noise(p * 61.0) - 0.5) * 0.0005 + (wetness_strength - 1.0) * WET_STRENGTH_RISE;
 
+	// Mud settles round and in the low spots, in drifts tens of centimeters wide whose edges crumble down to grains.
+	vec2 drift = p + (vec2(wet_noise(p * 1.9 + 71.0), wet_noise(p * 1.9 + 97.0)) - 0.5) * 0.5;
+	float lie = wet_fbm(drift * 1.15 + 61.0) * 0.62 + wet_fbm(p * 8.5 + 23.0) * 0.38;
+	lie += 0.16 * s.a + 0.05 * smoothstep(-0.007, 0.002, clearance) - 0.04;
+	float crumbs = wet_noise(p * 47.0 + 11.0) * 0.6 + wet_noise(p * 113.0) * 0.4 - 0.5;
+	float heap = lie + crumbs * 0.16 - mix(0.78, 0.44, wet_mud);
+	w.mud = smoothstep(0.0, 0.025, heap) * step(0.001, wet_mud);
+	w.crust = w.mud * WET_MUD_HEIGHT * smoothstep(-0.03, 0.14, heap) * (0.75 + 0.5 * wet_noise(p * 70.0 + 3.0));
+
 	w.soak = s.b;
-	w.depth = clearance - relief;
+	w.depth = clearance - max(relief, relief * (1.0 - w.mud)) - w.crust;
 	w.sheet = smoothstep(0.0, WET_MIN_SHEET + min(relief_step, 0.002), w.depth);
 	float mottle = wet_fbm(p * 1.7 + 31.0);
 	float wicked = exp(min(w.depth, 0.0) / WET_CAPILLARY);
@@ -135,7 +151,7 @@ Wet wet_at(vec3 world_pos, vec3 world_normal, float relief) {
 }
 
 void wet_apply(Wet w, vec3 world_pos, float porosity, inout vec3 albedo, inout float roughness) {
-	if (w.damp <= 0.0 && w.ring <= 0.0) {
+	if (w.damp <= 0.0 && w.ring <= 0.0 && w.mud <= 0.0) {
 		return;
 	}
 	vec2 p = world_pos.xz;
@@ -145,13 +161,16 @@ void wet_apply(Wet w, vec3 world_pos, float porosity, inout vec3 albedo, inout f
 	float grain = 0.7 + 0.6 * wet_noise(p * 140.0);
 	float mud = clamp(w.silt, 0.0, 0.92);
 	albedo = mix(albedo, wet_silt_color * grain, mud);
+	albedo = mix(albedo, wet_mud_color * (0.55 + 0.9 * wet_noise(p * 90.0 + 41.0)), w.mud);
+	roughness = mix(roughness, 0.92, w.mud);
+	mud = max(mud, w.mud);
 	float porous = max(porosity, mud);
 	roughness = mix(roughness, 0.8, mud * 0.8);
 
 	// Water in the pores replaces air: light is trapped, so the surface goes darker and richer. Glaze has no pores.
 	vec3 soaked = pow(max(albedo, vec3(0.0)), vec3(mix(1.0, 1.35, porous))) * mix(0.9, 0.55, porous);
 	albedo = mix(albedo, soaked, w.damp);
-	roughness = mix(roughness, mix(0.11, 0.42, porous), w.damp * 0.85);
+	roughness = mix(roughness, mix(0.07, 0.5, porous), w.damp * 0.93);
 
 	if (w.sheet > 0.0) {
 		// Down through the water and back up.
@@ -216,22 +235,32 @@ vec3 wet_mirror(vec3 world_pos, vec3 ray, float roughness, out float valid) {
 	return sum / 12.0;
 }
 
+// World normal of the mud's lumps, from the screen-space gradient of their height, eased where grains fall under a pixel.
+vec3 wet_crust_normal(vec3 world_pos, float height) {
+	vec2 dx = dFdx(world_pos.xz);
+	vec2 dy = dFdy(world_pos.xz);
+	float det = dx.x * dy.y - dx.y * dy.x;
+	vec2 slope = vec2(dFdx(height) * dy.y - dFdy(height) * dx.y, dFdy(height) * dx.x - dFdx(height) * dy.x)
+			/ (abs(det) < 1e-12 ? 1e-12 : det);
+	return normalize(vec3(-clamp(slope, -1.2, 1.2), 1.0).xzy);
+}
+
 WetShade wet_shade(Wet w, vec3 world_pos, vec3 dry_normal, vec3 view, mat4 inv_view, float porosity, float roughness) {
 	WetShade s = WetShade(dry_normal, vec3(0.0), 1.0, 1.0);
-	if (w.damp <= 0.0) {
+	if (w.damp <= 0.0 && w.mud <= 0.0) {
 		return s;
 	}
 	mat3 to_world = mat3(inv_view);
 	vec2 slope = wet_ring_slope(world_pos.xz, w.soak);
 	vec3 water = normalize(vec3(-slope.x, 1.0, -slope.y));
-	vec3 dry = normalize(to_world * dry_normal);
+	vec3 dry = normalize(mix(normalize(to_world * dry_normal), wet_crust_normal(world_pos, w.crust), w.mud));
 	vec3 n = normalize(mix(dry, water, w.sheet));
 	s.normal = normalize(transpose(to_world) * n);
 
 	bool mirrored = reflection_strength > 0.0 && abs(world_pos.y - reflection_plane_y) < 0.05;
 	// A glazed edge rounding down into the grout looks far off the mirror's plane, where its image says nothing: the
 	// probes light those, or single pixels of bright window would crawl along every joint.
-	float level = max(w.sheet, w.damp * (1.0 - porosity) * smoothstep(0.96, 0.995, dry.y));
+	float level = max(w.sheet, w.damp * (1.0 - porosity) * (1.0 - w.mud) * smoothstep(0.96, 0.995, dry.y));
 	float weight = mirrored ? level * smoothstep(0.55, 0.3, roughness) : 0.0;
 	if (weight > 0.001) {
 		vec3 to_eye = normalize(to_world * view);

@@ -596,8 +596,8 @@ func _build_wear() -> void:
 ## Rain water on the two floors (addons/aaa_water/wetness_map.gd): solved from the built scene into its low spots by
 ## `aaa wetness res://slices/pool/pool.tscn`; rebuild, then solve again, after moving geometry.
 func _build_wetness() -> void:
-	_wetness("WetDeck", Vector3.ZERO, Vector2(2.0 * HALF_X, 2.0 * HALF_Z), "tile_floor", 0.8, 1.3)
-	var basin := _wetness("WetBasin", Vector3(0.0, -DEPTH, 0.0), Vector2(2.0 * BASIN_X, 2.0 * BASIN_Z), "tile_pool", 0.8, 1.15)
+	_wetness("WetDeck", Vector3.ZERO, Vector2(2.0 * HALF_X, 2.0 * HALF_Z), "tile_floor", 0.9, 1.0)
+	var basin := _wetness("WetBasin", Vector3(0.0, -DEPTH, 0.0), Vector2(2.0 * BASIN_X, 2.0 * BASIN_Z), "tile_pool", 0.8, 1.0)
 	basin.fall = Vector2(0.0012, 0.0)  # laid to the old drain at the east end
 
 

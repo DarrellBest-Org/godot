@@ -31,6 +31,7 @@ EXPECTED = {
     "bake_impostor",
     "bake_wear",
     "bake_wetness",
+    "make_tile_wear",
     "make_stained_glass",
     "make_stain_texture",
     "measure_ghost_trail",

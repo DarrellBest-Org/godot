@@ -148,6 +148,7 @@ func _render(show: int, strength: float) -> Array:
 	material.set_shader_parameter(&"show", show)
 	material.set_shader_parameter(&"wet_drips", 0.0)
 	material.set_shader_parameter(&"wet_dust_film", 0.0)
+	material.set_shader_parameter(&"wet_mud", 0.0)
 	var receiving := _quad(Vector2(4.0, 2.0), Vector3.ZERO, Vector3(-90.0, 0.0, 0.0), material)
 	receiving.layers = 1 << 19
 	viewport.add_child(receiving)
