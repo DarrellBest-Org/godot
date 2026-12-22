@@ -171,6 +171,63 @@ class RID_Alloc : public RID_AllocBase {
 		return _make_from_id(id);
 	}
 
+	Chunk *_get_uninitialized(const RID &p_rid) {
+		if (p_rid == RID()) {
+			return nullptr;
+		}
+
+		if constexpr (THREAD_SAFE) {
+			SYNC_ACQUIRE;
+		}
+
+		uint64_t id = p_rid.get_id();
+		uint32_t idx = uint32_t(id & 0xFFFFFFFF);
+		uint32_t ma;
+		if constexpr (THREAD_SAFE) { // Read atomically to avoid data race with the store in _allocate_rid().
+			ma = ((std::atomic<uint32_t> *)&max_alloc)->load(std::memory_order_relaxed);
+		} else {
+			ma = max_alloc;
+		}
+		if (unlikely(idx >= ma)) {
+			return nullptr;
+		}
+
+		if constexpr (THREAD_SAFE) {
+#ifdef TSAN_ENABLED
+			__tsan_acquire(&chunks[idx / elements_in_chunk]); // We know not a race in practice.
+			__tsan_acquire(&chunks[idx / elements_in_chunk][idx % elements_in_chunk]); // We know not a race in practice.
+#endif
+		}
+
+		Chunk &c = chunks[idx / elements_in_chunk][idx % elements_in_chunk];
+		ERR_FAIL_COND_V_MSG(!(c.validator & 0x80000000), nullptr, "Initializing already initialized RID");
+		ERR_FAIL_COND_V_MSG((c.validator & 0x7FFFFFFF) != uint32_t(id >> 32), nullptr, "Attempting to initialize the wrong RID");
+
+		if constexpr (THREAD_SAFE) {
+#ifdef TSAN_ENABLED
+			__tsan_acquire(&c.data); // We know not a race in practice.
+#endif
+		}
+		return &c;
+	}
+
+	// Only once the data is constructed, so that no other thread can find it before.
+	void _mark_initialized(Chunk *p_chunk) {
+		const uint32_t validator = p_chunk->validator & 0x7FFFFFFF;
+		if constexpr (THREAD_SAFE) {
+#ifdef TSAN_ENABLED
+			__tsan_release(&p_chunk->data);
+#endif
+			((std::atomic<uint32_t> *)&p_chunk->validator)->store(validator, std::memory_order_release);
+#ifdef TSAN_ENABLED
+			__tsan_release(&p_chunk->validator);
+#endif
+			SYNC_RELEASE;
+		} else {
+			p_chunk->validator = validator;
+		}
+	}
+
 public:
 	RID make_rid() {
 		RID rid = _allocate_rid();
@@ -188,7 +245,7 @@ public:
 		return _allocate_rid();
 	}
 
-	_FORCE_INLINE_ T *get_or_null(const RID &p_rid, bool p_initialize = false) {
+	_FORCE_INLINE_ T *get_or_null(const RID &p_rid) {
 		if (p_rid == RID()) {
 			return nullptr;
 		}
@@ -231,18 +288,7 @@ public:
 #endif
 		}
 
-		if (unlikely(p_initialize)) {
-			if (unlikely(!(c.validator & 0x80000000))) {
-				ERR_FAIL_V_MSG(nullptr, "Initializing already initialized RID");
-			}
-
-			if (unlikely((c.validator & 0x7FFFFFFF) != validator)) {
-				ERR_FAIL_V_MSG(nullptr, "Attempting to initialize the wrong RID");
-			}
-
-			c.validator &= 0x7FFFFFFF; //initialized
-
-		} else if (unlikely(c.validator != validator)) {
+		if (unlikely(c.validator != validator)) {
 			if ((c.validator & 0x80000000) && c.validator != 0xFFFFFFFF) {
 				ERR_FAIL_V_MSG(nullptr, "Attempting to use an uninitialized RID");
 			}
@@ -260,43 +306,17 @@ public:
 		return ptr;
 	}
 	void initialize_rid(RID p_rid) {
-		T *mem = get_or_null(p_rid, true);
-		ERR_FAIL_NULL(mem);
-
-		if constexpr (THREAD_SAFE) {
-#ifdef TSAN_ENABLED
-			__tsan_acquire(mem); // We know not a race in practice.
-#endif
-		}
-
-		memnew_placement(mem, T);
-
-		if constexpr (THREAD_SAFE) {
-#ifdef TSAN_ENABLED
-			__tsan_release(mem);
-#endif
-			SYNC_RELEASE;
-		}
+		Chunk *chunk = _get_uninitialized(p_rid);
+		ERR_FAIL_NULL(chunk);
+		memnew_placement(&chunk->data, T);
+		_mark_initialized(chunk);
 	}
 
 	void initialize_rid(RID p_rid, const T &p_value) {
-		T *mem = get_or_null(p_rid, true);
-		ERR_FAIL_NULL(mem);
-
-		if constexpr (THREAD_SAFE) {
-#ifdef TSAN_ENABLED
-			__tsan_acquire(mem); // We know not a race in practice.
-#endif
-		}
-
-		memnew_placement(mem, T(p_value));
-
-		if constexpr (THREAD_SAFE) {
-#ifdef TSAN_ENABLED
-			__tsan_release(mem);
-#endif
-			SYNC_RELEASE;
-		}
+		Chunk *chunk = _get_uninitialized(p_rid);
+		ERR_FAIL_NULL(chunk);
+		memnew_placement(&chunk->data, T(p_value));
+		_mark_initialized(chunk);
 	}
 
 	_FORCE_INLINE_ bool owns(const RID &p_rid) const {
@@ -371,14 +391,21 @@ public:
 	_FORCE_INLINE_ uint32_t get_rid_count() const {
 		return alloc_count;
 	}
+	// RIDs that are allocated but not initialized yet are left out: there is nothing to read behind them.
 	LocalVector<RID> get_owned_list() const {
 		LocalVector<RID> owned;
 		if constexpr (THREAD_SAFE) {
 			mutex.lock();
 		}
 		for (size_t i = 0; i < max_alloc; i++) {
-			uint64_t validator = chunks[i / elements_in_chunk][i % elements_in_chunk].validator;
-			if (validator != 0xFFFFFFFF) {
+			const Chunk &c = chunks[i / elements_in_chunk][i % elements_in_chunk];
+			uint64_t validator;
+			if constexpr (THREAD_SAFE) { // Pairs with the store in _mark_initialized(), which does not lock.
+				validator = ((const std::atomic<uint32_t> *)&c.validator)->load(std::memory_order_acquire);
+			} else {
+				validator = c.validator;
+			}
+			if (!(validator & 0x80000000)) { // Free slots have this bit too.
 				owned.push_back(_make_from_id((validator << 32) | i));
 			}
 		}
@@ -386,25 +413,6 @@ public:
 			mutex.unlock();
 		}
 		return owned;
-	}
-
-	//used for fast iteration in the elements or RIDs
-	void fill_owned_buffer(RID *p_rid_buffer) const {
-		if constexpr (THREAD_SAFE) {
-			mutex.lock();
-		}
-		uint32_t idx = 0;
-		for (size_t i = 0; i < max_alloc; i++) {
-			uint64_t validator = chunks[i / elements_in_chunk][i % elements_in_chunk].validator;
-			if (validator != 0xFFFFFFFF) {
-				p_rid_buffer[idx] = _make_from_id((validator << 32) | i);
-				idx++;
-			}
-		}
-
-		if constexpr (THREAD_SAFE) {
-			mutex.unlock();
-		}
 	}
 
 	void set_description(const char *p_description) {
@@ -501,10 +509,6 @@ public:
 		return alloc.get_owned_list();
 	}
 
-	void fill_owned_buffer(RID *p_rid_buffer) const {
-		alloc.fill_owned_buffer(p_rid_buffer);
-	}
-
 	void set_description(const char *p_description) {
 		alloc.set_description(p_description);
 	}
@@ -555,9 +559,6 @@ public:
 
 	_FORCE_INLINE_ LocalVector<RID> get_owned_list() const {
 		return alloc.get_owned_list();
-	}
-	void fill_owned_buffer(RID *p_rid_buffer) const {
-		alloc.fill_owned_buffer(p_rid_buffer);
 	}
 
 	void set_description(const char *p_description) {
