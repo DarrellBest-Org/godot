@@ -18,6 +18,8 @@ var tables: AaaSkyTables
 ## Kilometres per unit of the world, and the height of the world's origin above the sky's ground.
 var km_per_unit := 0.001
 var origin_height := 0.0
+## Whether the moon lights the haze as well.
+var moonlit := false
 
 var _rd: RenderingDevice
 var _volume_shader: RID
@@ -82,14 +84,18 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 		var eye := camera * scene.get_view_eye_offset(view)
 		var added := buffers.get_texture(CONTEXT, StringName("added_" + str(view)))
 		var kept := buffers.get_texture(CONTEXT, StringName("kept_" + str(view)))
-		_dispatch(_volume_pipeline, _volume_shader, [
-			AaaSkyTables.block(tables.params), AaaSkyTables.sampled(1, tables.linear, tables.transmittance_rid),
-			AaaSkyTables.sampled(2, tables.linear, tables.multiple_rid), AaaSkyTables.image(3, added),
-			AaaSkyTables.image(4, kept),
-		], PackedFloat32Array([
-			corner.x, corner.y, corner.z, 0.0, across.x, across.y, across.z, 0.0, down.x, down.y, down.z, range_km,
-			origin_height + eye.y * km_per_unit, 0.0, 0.0, 0.0,
-		]), Vector2i(VOLUME.x, VOLUME.y))
+		var lamps: Array[RID] = [tables.params]
+		if moonlit:
+			lamps.append(tables.moon_params)
+		for i in lamps.size():
+			_dispatch(_volume_pipeline, _volume_shader, [
+				AaaSkyTables.block(lamps[i]), AaaSkyTables.sampled(1, tables.linear, tables.transmittance_rid),
+				AaaSkyTables.sampled(2, tables.linear, tables.multiple_rid), AaaSkyTables.image(3, added),
+				AaaSkyTables.image(4, kept),
+			], PackedFloat32Array([
+				corner.x, corner.y, corner.z, 0.0, across.x, across.y, across.z, 0.0, down.x, down.y, down.z, range_km,
+				origin_height + eye.y * km_per_unit, float(i), 0.0, 0.0,
+			]), Vector2i(VOLUME.x, VOLUME.y))
 		var push := PackedFloat32Array()
 		for column: Vector4 in [unproject.x, unproject.y, unproject.z, unproject.w]:
 			push.append_array([column.x, column.y, column.z, column.w])
