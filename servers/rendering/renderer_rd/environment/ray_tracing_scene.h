@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_debug.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_reflections.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_sun_shadows.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_device.h"
@@ -160,6 +161,27 @@ public:
 		uint32_t mipmaps = 1;
 	};
 
+	// One view of the directional light's shadows; textures at the render buffers' internal size.
+	struct SunShadowParams {
+		Projection projection; // As the prepass used it: with depth correction and jitter.
+		Transform3D cam_transform;
+		bool orthogonal = false;
+		Projection prev_projection; // The previous frame's, with the jitter of this one.
+		Transform3D prev_cam_transform;
+		bool history_valid = false;
+		uint32_t frame = 0; // Varies the noise.
+		Vector3 sun_direction; // World space, towards the sun.
+		float sun_tan_radius = 0.0; // Tangent of the sun's angular radius. 0.0 is a hard shadow, which only needs the trace.
+		float lod_threshold = 1.0; // Mesh LOD threshold in pixels.
+		Size2i size;
+		RID depth;
+		RID normal_roughness;
+		RID trace; // RG16F storage. Its red channel is the shadow if the sun is hard.
+		RID prev_history; // RGBA16F storage, these three only for a soft sun.
+		RID history;
+		RID filtered; // R8 storage. The shadow.
+	};
+
 	struct Stats {
 		uint32_t geometries = 0;
 		uint32_t triangles = 0;
@@ -223,6 +245,32 @@ private:
 		float projection_scale[2]; // Clip units per view unit at distance 1.
 	};
 
+	// Matches Params in ray_tracing_sun_shadows.glsl (std140).
+	struct SunShadowUBO {
+		float projection[16];
+		float inv_projection[16];
+		float cam_to_world[16];
+		float view_to_prev_view[16];
+		float prev_projection[16];
+		float sun_direction[4];
+		float sun_direction_view[4];
+		int32_t size[2];
+		uint32_t frame;
+		uint32_t orthogonal;
+		float pixel_size;
+		float lod_threshold;
+		uint32_t history_valid;
+		uint32_t pad;
+	};
+	static_assert(sizeof(SunShadowUBO) == 384);
+
+	enum SunShadowMode {
+		SUN_SHADOW_MODE_TRACE,
+		SUN_SHADOW_MODE_TEMPORAL,
+		SUN_SHADOW_MODE_FILTER,
+		SUN_SHADOW_MODE_MAX,
+	};
+
 	struct DebugUBO {
 		float inv_projection[16];
 		float cam_to_world[16];
@@ -271,6 +319,11 @@ private:
 	PipelineDeferredRD reflections_pipeline;
 	RID reflections_ubo;
 
+	RayTracingSunShadowsShaderRD sun_shadows_shader;
+	RID sun_shadows_shader_version;
+	PipelineDeferredRD sun_shadows_pipelines[SUN_SHADOW_MODE_MAX];
+	RID sun_shadows_ubo;
+
 	RayTracingDebugShaderRD debug_shader;
 	RID debug_shader_version;
 	PipelineDeferredRD debug_pipeline;
@@ -316,6 +369,9 @@ public:
 
 	// Traces reflections for the pixels SSR left uncovered and blends them into the SSR buffer (one view).
 	void trace_reflections(const ReflectionParams &p_params);
+
+	// Traces the sun's shadow for every pixel of the prepass and, if the sun is soft, denoises it.
+	void trace_sun_shadows(const SunShadowParams &p_params);
 
 	Stats get_stats() const;
 };

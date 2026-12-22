@@ -84,6 +84,17 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_r
 	reflections_pipeline.create_compute_pipeline(reflections_shader.version_get_shader(reflections_shader_version, 0));
 	reflections_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ReflectionUBO));
 
+	Vector<String> sun_shadow_modes;
+	sun_shadow_modes.push_back("\n#define MODE_TRACE\n");
+	sun_shadow_modes.push_back("\n#define MODE_TEMPORAL\n");
+	sun_shadow_modes.push_back("\n#define MODE_FILTER\n");
+	sun_shadows_shader.initialize(sun_shadow_modes, defines);
+	sun_shadows_shader_version = sun_shadows_shader.version_create();
+	for (int i = 0; i < SUN_SHADOW_MODE_MAX; i++) {
+		sun_shadows_pipelines[i].create_compute_pipeline(sun_shadows_shader.version_get_shader(sun_shadows_shader_version, i));
+	}
+	sun_shadows_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(SunShadowUBO));
+
 	frame_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(FrameUBO));
 	surface_cache.init(p_capturer);
 
@@ -126,7 +137,10 @@ void RayTracingScene::free() {
 
 	debug_pipeline.free();
 	reflections_pipeline.free();
-	for (RID *ubo : { &debug_ubo, &reflections_ubo, &frame_ubo }) {
+	for (PipelineDeferredRD &pipeline : sun_shadows_pipelines) {
+		pipeline.free();
+	}
+	for (RID *ubo : { &debug_ubo, &reflections_ubo, &sun_shadows_ubo, &frame_ubo }) {
 		if (ubo->is_valid()) {
 			rd->free_rid(*ubo);
 			*ubo = RID();
@@ -137,6 +151,9 @@ void RayTracingScene::free() {
 	}
 	if (reflections_shader_version.is_valid()) {
 		reflections_shader.version_free(reflections_shader_version);
+	}
+	if (sun_shadows_shader_version.is_valid()) {
+		sun_shadows_shader.version_free(sun_shadows_shader_version);
 	}
 	enabled = false;
 }
@@ -868,6 +885,73 @@ void RayTracingScene::trace_reflections(const ReflectionParams &p_params) {
 	rd->compute_list_bind_uniform_set(compute_list, scene_set, 0);
 	rd->compute_list_bind_uniform_set(compute_list, pass_set, 1);
 	rd->compute_list_dispatch_threads(compute_list, p_params.size.x, p_params.size.y, 1);
+	rd->compute_list_end();
+	rd->draw_command_end_label();
+}
+
+/* SUN SHADOWS */
+
+void RayTracingScene::trace_sun_shadows(const SunShadowParams &p_params) {
+	ERR_FAIL_COND(!has_current_tlas());
+	RenderingDevice *rd = RD::get_singleton();
+
+	SunShadowUBO ubo = {};
+	MaterialStorage::store_camera(p_params.projection, ubo.projection);
+	MaterialStorage::store_camera(p_params.projection.inverse(), ubo.inv_projection);
+	MaterialStorage::store_transform(p_params.cam_transform, ubo.cam_to_world);
+	MaterialStorage::store_transform(p_params.prev_cam_transform.affine_inverse() * p_params.cam_transform, ubo.view_to_prev_view);
+	MaterialStorage::store_camera(p_params.prev_projection, ubo.prev_projection);
+	const Vector3 sun_view = p_params.cam_transform.basis.xform_inv(p_params.sun_direction).normalized();
+	for (int i = 0; i < 3; i++) {
+		ubo.sun_direction[i] = p_params.sun_direction[i];
+		ubo.sun_direction_view[i] = sun_view[i];
+	}
+	ubo.sun_direction[3] = p_params.sun_tan_radius;
+	ubo.size[0] = p_params.size.x;
+	ubo.size[1] = p_params.size.y;
+	ubo.frame = p_params.frame;
+	ubo.orthogonal = p_params.orthogonal ? 1 : 0;
+	ubo.pixel_size = 2.0f / (Math::abs(p_params.projection.columns[1][1]) * p_params.size.y);
+	ubo.lod_threshold = p_params.lod_threshold;
+	ubo.history_valid = p_params.history_valid ? 1 : 0;
+	rd->buffer_update(sun_shadows_ubo, 0, sizeof(SunShadowUBO), &ubo);
+
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	const RID nearest = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ nearest, p_params.depth });
+	const RD::Uniform u_normal_roughness(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ nearest, p_params.normal_roughness });
+	const RD::Uniform u_params(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, sun_shadows_ubo);
+
+	rd->draw_command_begin_label("Ray Traced Sun Shadows");
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+
+	{
+		LocalVector<RD::Uniform> scene_uniforms;
+		for (const RD::Uniform &u : get_scene_uniforms()) {
+			scene_uniforms.push_back(u);
+		}
+		const RID shader = sun_shadows_shader.version_get_shader(sun_shadows_shader_version, SUN_SHADOW_MODE_TRACE);
+		rd->compute_list_bind_compute_pipeline(compute_list, sun_shadows_pipelines[SUN_SHADOW_MODE_TRACE].get_rid());
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache_vec(shader, 0, scene_uniforms), 0);
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader, 1, u_depth, u_normal_roughness, u_params, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_params.trace)), 1);
+		rd->compute_list_dispatch_threads(compute_list, p_params.size.x, p_params.size.y, 1);
+	}
+
+	if (p_params.sun_tan_radius > 0.0f) {
+		rd->compute_list_add_barrier(compute_list);
+
+		RID shader = sun_shadows_shader.version_get_shader(sun_shadows_shader_version, SUN_SHADOW_MODE_TEMPORAL);
+		rd->compute_list_bind_compute_pipeline(compute_list, sun_shadows_pipelines[SUN_SHADOW_MODE_TEMPORAL].get_rid());
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader, 0, u_depth, u_normal_roughness, u_params, RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>{ nearest, p_params.trace }), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>{ nearest, p_params.prev_history }), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_params.history)), 0);
+		rd->compute_list_dispatch_threads(compute_list, p_params.size.x, p_params.size.y, 1);
+		rd->compute_list_add_barrier(compute_list);
+
+		shader = sun_shadows_shader.version_get_shader(sun_shadows_shader_version, SUN_SHADOW_MODE_FILTER);
+		rd->compute_list_bind_compute_pipeline(compute_list, sun_shadows_pipelines[SUN_SHADOW_MODE_FILTER].get_rid());
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader, 0, u_depth, u_normal_roughness, u_params, RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>{ nearest, p_params.history }), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_params.filtered)), 0);
+		rd->compute_list_dispatch_threads(compute_list, p_params.size.x, p_params.size.y, 1);
+	}
+
 	rd->compute_list_end();
 	rd->draw_command_end_label();
 }

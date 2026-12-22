@@ -117,7 +117,9 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_SSIL);
 		render_buffers->clear_context(RB_SCOPE_SSAO);
 		render_buffers->clear_context(RB_SCOPE_SSR);
+		render_buffers->clear_context(RB_SCOPE_RT_SUN_SHADOWS);
 	}
+	sun_shadow_data = SunShadowData();
 
 	if (cluster_builder) {
 		memdelete(cluster_builder);
@@ -797,6 +799,13 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		scene_state.ubo.ss_effects_flags = ss_flags;
 	} else {
 		scene_state.ubo.ss_effects_flags = 0;
+	}
+
+	if (p_opaque_render_buffers && rd.is_valid() && rd->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
+		Ref<RenderBufferDataForwardClustered> rb_data = rd->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+		if (rb_data->sun_shadow_data.light_index >= 0) {
+			scene_state.ubo.ss_effects_flags |= (1 << 4) | (uint32_t(rb_data->sun_shadow_data.light_index) << 5);
+		}
 	}
 
 	if (uniform_buffer_index >= scene_state.implementation_uniform_buffers.size()) {
@@ -1544,6 +1553,105 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 	ss_effects->screen_space_reflection(p_render_buffers, rb_data->ss_effects_data.ssr, p_normal_slices, environment_get_ssr_max_steps(p_environment), environment_get_ssr_fade_in(p_environment), environment_get_ssr_fade_out(p_environment), environment_get_ssr_depth_tolerance(p_environment), p_projections, reprojections, p_eye_offsets, *copy_effects, p_trace_hook);
 }
 
+int RenderForwardClustered::_find_ray_traced_sun(const RenderDataRD *p_render_data, RID &r_light_instance) const {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (!ray_tracing_scene.has_current_tlas() || !GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/sun_shadows")) {
+		return -1;
+	}
+	if (p_render_data->reflection_probe.is_valid() || rb.is_null() || !rb->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
+		return -1;
+	}
+	if (!scene_state.used_opaque_stencil && !GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/enable")) {
+		return -1; // No depth to trace from before the opaque pass.
+	}
+	// One shadow value per pixel cannot serve the samples of an MSAA pixel that lie on different surfaces. Multiview
+	// would need the pass to run per view.
+	if (rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || p_render_data->scene_data->view_count > 1) {
+		return -1;
+	}
+
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	int index = 0;
+	for (uint32_t i = 0; i < (uint32_t)p_render_data->lights->size(); i++) {
+		const RID light_instance = (*p_render_data->lights)[i];
+		const RID light = light_storage->light_instance_get_base_light(light_instance);
+		// Skips what LightStorage::update_light_buffers() skips, so the index matches the light buffer's.
+		if (light_storage->light_get_type(light) != RSE::LIGHT_DIRECTIONAL || light_storage->light_directional_get_sky_mode(light) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
+			continue;
+		}
+		if (index >= (int)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) {
+			break;
+		}
+		// The TLAS only knows whether an instance casts shadows, not for which lights: lights that leave out some layers
+		// keep their shadow map.
+		const uint32_t all_layers = (1 << 20) - 1;
+		if (light_storage->light_has_shadow(light) && light_storage->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_OPACITY) > 0.001 && (light_storage->light_get_shadow_caster_mask(light) & all_layers) == all_layers) {
+			r_light_instance = light_instance;
+			return index;
+		}
+		index++;
+	}
+	return -1;
+}
+
+void RenderForwardClustered::_process_ray_traced_sun_shadows(const RenderDataRD *p_render_data, RID p_normal_roughness) {
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+	RenderBufferDataForwardClustered::SunShadowData &data = rb_data->sun_shadow_data;
+
+	RID light_instance;
+	data.light_index = _find_ray_traced_sun(p_render_data, light_instance);
+	if (data.light_index < 0) {
+		return;
+	}
+
+	RENDER_TIMESTAMP("Ray Traced Sun Shadows");
+
+	const RID light = light_storage->light_instance_get_base_light(light_instance);
+	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+
+	Projection jitter;
+	jitter.add_jitter_offset(scene_data->taa_jitter);
+
+	RendererRD::RayTracingScene::SunShadowParams params;
+	params.projection = scene_data->get_cam_projection();
+	params.cam_transform = scene_data->cam_transform;
+	params.orthogonal = scene_data->cam_orthogonal;
+	params.prev_projection = jitter * data.last_projection;
+	params.prev_cam_transform = data.last_transform;
+	params.sun_direction = light_storage->light_instance_get_base_transform(light_instance).basis.get_column(Vector3::AXIS_Z).normalized();
+	params.sun_tan_radius = Math::tan(Math::deg_to_rad(light_storage->light_get_param(light, RSE::LIGHT_PARAM_SIZE) * 0.5f)); // The size is the sun's angular diameter.
+	params.size = rb->get_internal_size();
+	params.lod_threshold = scene_data->screen_mesh_lod_threshold * params.size.x; // It comes as a fraction of the width.
+	params.depth = rb->get_depth_texture();
+	params.normal_roughness = p_normal_roughness;
+
+	const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+	params.trace = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, SNAME("trace"), RD::DATA_FORMAT_R16G16_SFLOAT, usage);
+	data.texture = params.trace;
+	if (params.sun_tan_radius > 0.0f) {
+		const StringName history_names[2] = { SNAME("history_0"), SNAME("history_1") };
+		// A changed sun size changes every penumbra. An animated one changes little per frame, and may keep its history.
+		const bool same_sun = data.last_light == light && Math::abs(params.sun_tan_radius - data.last_sun_tan_radius) <= data.last_sun_tan_radius * 0.1f;
+		params.history_valid = same_sun && rb->has_texture(RB_SCOPE_RT_SUN_SHADOWS, history_names[0]);
+		params.frame = data.frame & 0xFFF; // Small enough to stay exact in the noise.
+		params.history = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, history_names[data.frame & 1], RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
+		params.prev_history = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, history_names[(data.frame & 1) ^ 1], RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
+		params.filtered = rb->create_texture(RB_SCOPE_RT_SUN_SHADOWS, SNAME("filtered"), RD::DATA_FORMAT_R8_UNORM, usage);
+		data.texture = params.filtered;
+		data.last_light = light;
+		data.last_sun_tan_radius = params.sun_tan_radius;
+		data.last_projection = jitter.inverse() * params.projection;
+		data.last_transform = params.cam_transform;
+		data.frame++;
+	} else {
+		data.last_light = RID(); // No history is written.
+	}
+
+	ray_tracing_scene.trace_sun_shadows(params);
+}
+
 void RenderForwardClustered::_copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
@@ -1646,6 +1754,10 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	if (render_shadows) {
 		_render_shadow_end();
+	}
+
+	if (rb_data.is_valid()) {
+		_process_ray_traced_sun_shadows(p_render_data, p_normal_roughness_slices[0]);
 	}
 
 	if (rb_data.is_valid() && ss_effects) {
@@ -2031,6 +2143,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 		}
 		if (using_probe_gi && depth_pass_mode == PASS_MODE_DEPTH) {
+			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+		}
+		RID sun;
+		if (depth_pass_mode == PASS_MODE_DEPTH && _find_ray_traced_sun(p_render_data, sun) >= 0) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 		}
 
@@ -3880,6 +3996,14 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		RID ssr_mip_level = (rb_data.is_valid() && !rb_data->ss_effects_data.ssr.half_size && rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) ? rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : RID();
 		RID texture = ssr_mip_level.is_valid() ? ssr_mip_level : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 		u.append_id(texture);
+		uniforms.push_back(u);
+	}
+	{
+		RD::Uniform u;
+		u.binding = 37;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		const bool has_sun_shadow = rb_data.is_valid() && rb_data->sun_shadow_data.light_index >= 0;
+		u.append_id(has_sun_shadow ? rb_data->sun_shadow_data.texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
 		uniforms.push_back(u);
 	}
 

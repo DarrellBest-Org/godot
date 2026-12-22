@@ -315,17 +315,23 @@ RTSurface rt_surface_from_hit(RTHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
 	return s;
 }
 
-// True if nothing that casts shadows lies between p_origin and p_origin + p_dir * p_max_t.
-bool rt_visible(vec3 p_origin, vec3 p_dir, float p_max_t) {
+// Traces a ray against everything that casts shadows. Returns the distance to a blocker, or -1.0 if there is none. The
+// blocker is the nearest one, unless p_ray_flags has gl_RayFlagsTerminateOnFirstHitEXT.
+float rt_shadow_ray(vec3 p_origin, vec3 p_dir, float p_max_t, uint p_ray_flags) {
 	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsTerminateOnFirstHitEXT, RT_MASK_SHADOW_CASTER, p_origin, 0.0, p_dir, p_max_t);
+	rayQueryInitializeEXT(rq, rt_tlas, p_ray_flags, RT_MASK_SHADOW_CASTER, p_origin, 0.0, p_dir, p_max_t);
 	while (rayQueryProceedEXT(rq)) {
 		if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
 				rt_candidate_covered(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)), rayQueryGetIntersectionBarycentricsEXT(rq, false))) {
 			rayQueryConfirmIntersectionEXT(rq);
 		}
 	}
-	return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+	return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT ? -1.0 : rayQueryGetIntersectionTEXT(rq, true);
+}
+
+// True if nothing that casts shadows lies between p_origin and p_origin + p_dir * p_max_t.
+bool rt_visible(vec3 p_origin, vec3 p_dir, float p_max_t) {
+	return rt_shadow_ray(p_origin, p_dir, p_max_t, gl_RayFlagsTerminateOnFirstHitEXT) < 0.0;
 }
 
 // The environment's ambient light for a world space normal, as the scene shader mixes it.
