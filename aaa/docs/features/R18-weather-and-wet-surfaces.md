@@ -1,8 +1,8 @@
 # R18 Weather and wet surfaces (added 2026-12-21)
 
-**Rating: 15 / 100.** Goal: 100. Rain, puddles, wetness, dust and wind as one system.
+**Rating: 24 / 100.** Goal: 100. Rain, puddles, wetness, dust and wind as one system.
 
-**Rating basis:** `AaaWeather` with `AaaSky.change_weather()`: one state of eight kinds that eases (sub-feature 1), driving sky, clouds, air, sun and wind, and handing `rain`, `wetness`, `gusts` and `lightning` to the game. Nothing in the fork draws rain or wets materials from it yet; CONA's wet streets and rain are game code.
+**Rating basis:** `AaaWeather` with `AaaSky.change_weather()`: one state of eight kinds that eases (sub-feature 1), driving sky, clouds, air, sun and wind, and handing `rain`, `wetness`, `gusts` and `lightning` to the game. `AaaRain` (drops lit by sky and lamps, splashes, dry under roofs) and `AaaLightning` (flashes, bolts, thunder's delay, a limit for players who must not see flicker) follow it. Nothing wets materials from it yet; CONA's wet streets and rain are game code.
 
 ## What 100 looks like
 
@@ -33,8 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** the weather state and its sky ([COMMANDS](../COMMANDS.md), "Weather").
-- **Gap to 100:** Rain, wet materials, a wind field and sound that follow the state.
+- **Ours:** the weather state, its sky, falling rain and lightning ([COMMANDS](../COMMANDS.md), "Weather").
+- **Gap to 100:** Wet materials, a wind field and sound that follow the state; rain's GPU cost, puddle rings, drips.
 
 ## How it gets built
 
