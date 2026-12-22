@@ -22,6 +22,9 @@ BUDGET_SLACK_MS = 4.0
 # to 7 ms for the rendering server to take in what a loader thread has queued, or the thread loses its core.
 RARE = 0.001
 OBJECTS_TOLERANCE = 0.02
+# How much longer than the median frame the worst frame with an origin shift may take. Measured on the synthetic city:
+# 9 to 13 ms with the far tiles left for later, 22 to 31 with all tiles moved at once.
+SHIFT_SLACK_MS = 16.0
 
 SURFACE, INK, INK_2, GRID, AXIS = "#ffffff", "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 Series = npt.NDArray[np.float64]
@@ -34,7 +37,8 @@ class Flight:
     tiles. Radii left out: the load radius is the view distance and one cell, the unload radius one more cell.
 
     ``thrash_seconds`` must stay below the time the gap between the radii takes to cross, or a tile that a sharp turn
-    leaves behind counts. ``origin_threshold`` is lower than the add-on's 2048 so that a lap sees some shifts."""
+    leaves behind counts. ``shift_every``: seconds between origin shifts of ``origin_threshold`` metres made on purpose,
+    far more often than a game would, so that a flight has enough of them to judge."""
 
     speed: float = 60.0
     distance: float = 3000.0
@@ -44,7 +48,9 @@ class Flight:
     unload_radius: float | None = None
     budget_ms: float = 2.0
     thrash_seconds: float = 2.0
-    origin_threshold: float = 512.0
+    origin_threshold: float = 2048.0
+    shift_every: float = 2.5
+    shift_near: float | None = None  # the streamer's own; inf: every tile moves in the shift's frame (the control)
     naive: bool = False  # the control: whole tiles instantiated on the main thread, no budget
 
     def check(self) -> None:
@@ -56,10 +62,13 @@ class Flight:
             "budget_ms": (self.budget_ms, 0.1, 1000.0),
             "thrash_seconds": (self.thrash_seconds, 0.0, 3600.0),
             "origin_threshold": (self.origin_threshold, 0.0, 1e6),
+            "shift_every": (self.shift_every, 0.0, 3600.0),
         }
         for name, (value, low, high) in numbers.items():
             if not math.isfinite(value) or not low <= value <= high:
                 raise AaaError("bad_request", f"{name} is {low:g} to {high:g}, not {value}.")
+        if self.shift_near is not None and not self.shift_near >= 0:
+            raise AaaError("bad_request", f"shift_near is metres, 0 or more, or inf, not {self.shift_near}.")
         for name, radius in (("load_radius", self.load_radius), ("unload_radius", self.unload_radius)):
             if radius is not None and (not math.isfinite(radius) or radius <= 0):
                 raise AaaError("bad_request", f"{name} is metres above 0.")
@@ -77,6 +86,8 @@ class Flight:
             raise AaaError("bad_manifest", f"{manifest_path} needs a cell_size and tiles.")
         load, unload = self.radii(cell)
         streamer: dict[str, Any] = {"load_radius": load, "unload_radius": unload, "budget_ms": self.budget_ms}
+        if self.shift_near is not None:
+            streamer["shift_near"] = min(self.shift_near, 1e9)  # JSON has no infinity
         if self.naive:
             streamer |= {"budget_ms": 0.0, "instantiate_on_worker": False}
         return {
@@ -89,6 +100,7 @@ class Flight:
             "view_distance": self.view,
             "settle_seconds": 120.0,
             "origin_threshold": self.origin_threshold,
+            "shift_every": self.shift_every,
             "streamer": streamer,
         }
 
@@ -178,7 +190,9 @@ def analyse(run: dict[str, Any], flight: Flight, load_radius: float) -> dict[str
         }
         for i in np.argsort(work)[::-1][:5]
     ]
-    shifted = work[shift > 0]
+    shifted, moved, late = work[shift > 0], column["moved"][laps][shift > 0], column["late"][laps]
+    others = work[shift == 0]
+    catching_up = work[(shift == 0) & (late > 0)]
     limit = flight.budget_ms + BUDGET_SLACK_MS
     memory = column["memory_mb"]
     report: dict[str, Any] = {
@@ -224,7 +238,18 @@ def analyse(run: dict[str, Any], flight: Flight, load_radius: float) -> dict[str
         "origin_shifts": run["shifts"],
         "worst_shift_ms": round(run["worst_shift_ms"], 2),
         "worst_shift_frame_ms": round(float(np.max(shifted)), 2) if shifted.size else None,
-        "worst_other_frame_ms": round(float(np.max(work[shift == 0])), 2),
+        "worst_other_frame_ms": round(float(np.max(others)), 2),
+        "shift_frames": {
+            "count": int(shifted.size),
+            "ms": _spread(shifted) if shifted.size else None,
+            "worst_over_other_worst_ms": round(float(np.max(shifted) - np.max(others)), 2) if shifted.size else None,
+            "worst_over_median_ms": round(float(np.max(shifted) - np.median(others)), 2) if shifted.size else None,
+            "limit_over_median_ms": SHIFT_SLACK_MS,
+            "tiles_moved_at_once": _spread(moved) if shifted.size else None,
+            "tiles_left_for_later": int(np.max(late)),
+            "catch_up_frames": int(catching_up.size),
+            "worst_catch_up_frame_ms": round(float(np.max(catching_up)), 2) if catching_up.size else None,
+        },
         "failed_tiles": run["failed"],
         "renderer": run["renderer"],
     }
@@ -236,6 +261,7 @@ def analyse(run: dict[str, Any], flight: Flight, load_radius: float) -> dict[str
         "thrash": report["thrash"] == 0,
         "unload": abs(report["objects_after_leaving"]) <= OBJECTS_TOLERANCE and report["orphan_nodes"] == 0,
         "tiles": not run["failed"],
+        "shift": not shifted.size or report["shift_frames"]["worst_over_median_ms"] <= SHIFT_SLACK_MS,
     }
     return report
 
