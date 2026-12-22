@@ -80,6 +80,13 @@ TEST_CASE("[TextureStreamingFeedback] A few broken pixels on a large surface don
 	CHECK_MESSAGE(_reduce({ { _id(0, 0), 1.0f / 4096 } }, 1)[0] == doctest::Approx(4096.0f), "So could a single one with nothing around it.");
 }
 
+TEST_CASE("[TextureStreamingFeedback] Ignores the materials that didn't get a number") {
+	const uint32_t count = TextureStreamingFeedback::MAX_MATERIALS;
+	const LocalVector<float> result = _reduce({ { _id(TextureStreamingFeedback::IGNORED_MATERIAL, 0), 1.0f / 4096 }, { _id(count - 1, 2), 1.0f / 64 } }, count);
+	CHECK(result[0] == 0.0f);
+	CHECK(result[_id(count - 1, 2)] == doctest::Approx(64.0f));
+}
+
 TEST_CASE("[TextureStreamingFeedback] Ignores garbage") {
 	const float nan = NAN;
 	const LocalVector<float> result = _reduce({ { _id(7, 0), 1.0f }, { _id(0, 1), nan }, { _id(0, 2), -1.0f }, { _id(0, 3), 1e-9f }, { _id(0, 4), 1e20f } }, 1);

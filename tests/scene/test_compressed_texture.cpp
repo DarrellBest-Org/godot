@@ -43,11 +43,11 @@ namespace TestCompressedTexture {
 using DataFormat = CompressedTexture2D::DataFormat;
 
 // Every byte differs from its neighbors, so data read at a wrong offset can't pass for the right data.
-static Ref<Image> _create_image(int p_width, int p_height, Image::Format p_format, bool p_mipmaps) {
+static Ref<Image> _create_image(int p_width, int p_height, Image::Format p_format, bool p_mipmaps, uint32_t p_seed = 0) {
 	Vector<uint8_t> data;
 	data.resize(Image::get_image_data_size(p_width, p_height, p_format, p_mipmaps));
 	uint8_t *w = data.ptrw();
-	uint32_t state = 12345;
+	uint32_t state = 12345 + p_seed;
 	for (int64_t i = 0; i < data.size(); i++) {
 		state = state * 1664525u + 1013904223u;
 		w[i] = state >> 24;
@@ -86,11 +86,16 @@ static void _save_ctex(const String &p_path, const Ref<Image> &p_image, DataForm
 	}
 }
 
+static Ref<Image> _load(const String &p_path, int p_skip_mips) {
+	const Vector<Ref<Image>> images = CompressedTexture2D::load_mips_from_path(p_path, 0, 1, p_skip_mips);
+	return images.is_empty() ? Ref<Image>() : images[0];
+}
+
 static void _check_every_skip_level(const Ref<Image> &p_image, DataFormat p_data_format) {
 	const String path = TestUtils::get_temp_path("streamed_mips.ctex");
 	_save_ctex(path, p_image, p_data_format);
 
-	const Ref<Image> full = CompressedTexture2D::load_mips_from_path(path, 0);
+	const Ref<Image> full = _load(path, 0);
 	REQUIRE(full.is_valid());
 	const Vector<uint8_t> full_data = full->get_data();
 	CHECK(full->get_format() == p_image->get_format());
@@ -100,7 +105,7 @@ static void _check_every_skip_level(const Ref<Image> &p_image, DataFormat p_data
 	const int mipmaps = p_image->get_mipmap_count();
 	for (int skip = 1; skip <= mipmaps; skip++) {
 		CAPTURE(skip);
-		const Ref<Image> tail = CompressedTexture2D::load_mips_from_path(path, skip);
+		const Ref<Image> tail = _load(path, skip);
 		REQUIRE(tail.is_valid());
 		CHECK(tail->get_width() == MAX(p_image->get_width() >> skip, 1));
 		CHECK(tail->get_height() == MAX(p_image->get_height() >> skip, 1));
@@ -110,7 +115,7 @@ static void _check_every_skip_level(const Ref<Image> &p_image, DataFormat p_data
 	}
 
 	// Asking for too much gives the smallest mip.
-	const Ref<Image> smallest = CompressedTexture2D::load_mips_from_path(path, mipmaps + 5);
+	const Ref<Image> smallest = _load(path, mipmaps + 5);
 	REQUIRE(smallest.is_valid());
 	CHECK(smallest->get_size() == Size2i(1, 1));
 
@@ -139,6 +144,66 @@ TEST_CASE("[CompressedTexture2D] Any mip can be the first one loaded, PNG and We
 	}
 }
 
+static void _check_every_layer(const Vector<Ref<Image>> &p_layers, DataFormat p_data_format) {
+	const String layer_path = TestUtils::get_temp_path("layer.ctex");
+	const String path = TestUtils::get_temp_path("streamed_layers.ctexarray");
+	{
+		// Same layout as ResourceImporterLayeredTexture writes.
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_buffer((const uint8_t *)"GSTL", 4);
+		f->store_32(CompressedTextureLayered::FORMAT_VERSION);
+		f->store_32(p_layers.size());
+		f->store_32(TextureLayered::LAYERED_TYPE_2D_ARRAY);
+		f->store_32(0);
+		f->store_32(uint32_t(-1)); // Mipmap limit.
+		f->store_32(0);
+		f->store_32(0);
+		f->store_32(0);
+		for (const Ref<Image> &layer : p_layers) {
+			_save_ctex(layer_path, layer, p_data_format);
+			f->store_buffer(FileAccess::get_file_as_bytes(layer_path).slice(36)); // Without the header of the file.
+		}
+	}
+
+	for (int skip = 0; skip <= p_layers[0]->get_mipmap_count(); skip++) {
+		CAPTURE(skip);
+		const Vector<Ref<Image>> all = CompressedTextureLayered::load_mips_from_path(path, 0, p_layers.size(), skip);
+		REQUIRE(all.size() == p_layers.size());
+		for (int i = 0; i < p_layers.size(); i++) {
+			CAPTURE(i);
+			const Vector<uint8_t> expected = p_layers[i]->get_data().slice(p_layers[i]->get_mipmap_offset(skip));
+			CHECK(all[i]->get_width() == MAX(p_layers[i]->get_width() >> skip, 1));
+			CHECK(all[i]->get_data() == expected);
+			const Vector<Ref<Image>> one = CompressedTextureLayered::load_mips_from_path(path, i, 1, skip);
+			REQUIRE(one.size() == 1);
+			CHECK(one[0]->get_data() == expected);
+		}
+	}
+
+	ERR_PRINT_OFF;
+	CHECK(CompressedTextureLayered::load_mips_from_path(path, 1, p_layers.size(), 0).is_empty());
+	ERR_PRINT_ON;
+
+	DirAccess::remove_absolute(layer_path);
+	DirAccess::remove_absolute(path);
+}
+
+TEST_CASE("[CompressedTextureLayered] Any layer can be loaded from any mip on") {
+	for (const Image::Format format : { Image::FORMAT_RGB8, Image::FORMAT_DXT1, Image::FORMAT_BPTC_RGBA }) {
+		CAPTURE(format);
+		Vector<Ref<Image>> layers;
+		for (int i = 0; i < 3; i++) {
+			layers.push_back(_create_image(64, 32, format, true, i));
+		}
+		CHECK(layers[0]->get_data() != layers[1]->get_data());
+		_check_every_layer(layers, CompressedTexture2D::DATA_FORMAT_IMAGE);
+		if (format == Image::FORMAT_RGB8 && Image::png_packer && Image::png_unpacker) {
+			_check_every_layer(layers, CompressedTexture2D::DATA_FORMAT_PNG);
+		}
+	}
+}
+
 TEST_CASE("[CompressedTexture2D] Mips left out by texture streaming") {
 	CompressedTexture2D::ImageHeader header;
 	header.width = 4096;
@@ -150,6 +215,11 @@ TEST_CASE("[CompressedTexture2D] Mips left out by texture streaming") {
 
 	SUBCASE("Without mipmaps there is nothing to leave out") {
 		header.mipmaps = 0;
+		CHECK(CompressedTexture2D::get_streaming_tail_mip(header, 128) == 0);
+	}
+
+	SUBCASE("A mip count that doesn't match the size") {
+		header.mipmaps = 200;
 		CHECK(CompressedTexture2D::get_streaming_tail_mip(header, 128) == 0);
 	}
 

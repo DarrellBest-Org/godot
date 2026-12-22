@@ -42,6 +42,12 @@ vec2 streaming_record_uv(int slot, bool anisotropic, ivec2 size, vec2 uv) {
 	return uv;
 }
 
+// Texture arrays. All layers have the same mips, so it doesn't matter which one is sampled.
+vec3 streaming_record_uv(int slot, bool anisotropic, ivec3 size, vec3 uv) {
+	streaming_record_gradients(slot, anisotropic, size.xy, dFdx(uv.xy), dFdy(uv.xy));
+	return uv;
+}
+
 vec3 streaming_record_proj(int slot, bool anisotropic, ivec2 size, vec3 uv) {
 	streaming_record_uv(slot, anisotropic, size, uv.xy / uv.z);
 	return uv;
@@ -72,6 +78,10 @@ vec2 streaming_record_dy(int slot, bool anisotropic, ivec2 size, vec2 dy) {
 		streaming_record_gradients(slot, anisotropic, size, streaming_dx[slot], dy);
 	}
 	return dy;
+}
+
+vec2 streaming_record_dy(int slot, bool anisotropic, ivec3 size, vec2 dy) {
+	return streaming_record_dy(slot, anisotropic, size.xy, dy);
 }
 
 void streaming_feedback_begin() {

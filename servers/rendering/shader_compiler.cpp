@@ -301,6 +301,10 @@ String ShaderCompiler::_get_sampler_name(ShaderLanguage::TextureFilter p_filter,
 	return String(name_mapping[p_filter + (p_repeat == ShaderLanguage::REPEAT_ENABLE ? ShaderLanguage::FILTER_DEFAULT : 0)]);
 }
 
+static bool _is_streamed_sampler(SL::DataType p_type) {
+	return p_type == SL::TYPE_SAMPLER2D || p_type == SL::TYPE_SAMPLER2DARRAY;
+}
+
 // User identifiers start with "m_", so this can't be one of them.
 static String _get_streaming_slot_param(const StringName &p_argument) {
 	return "streaming_slot_" + _mkid(p_argument);
@@ -377,7 +381,7 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 				header += itos(fnode->arguments[i].array_size);
 				header += "]";
 			}
-			if (actions.streaming_feedback && fnode->arguments[i].type == SL::TYPE_SAMPLER2D) {
+			if (actions.streaming_feedback && _is_streamed_sampler(fnode->arguments[i].type)) {
 				header += " STREAMING_SLOT_PARAM(" + _get_streaming_slot_param(fnode->arguments[i].name) + ")";
 			}
 		}
@@ -466,6 +470,23 @@ static StringName _get_variable_or_array_name(const SL::Node *p_node) {
 	}
 }
 
+// UV2 can be used directly, or through the variables that BaseMaterial3D copies it to.
+static bool _reads_uv2(const SL::Node *p_node) {
+	if (p_node->type == SL::Node::NODE_TYPE_OPERATOR) {
+		for (const SL::Node *argument : static_cast<const SL::OperatorNode *>(p_node)->arguments) {
+			if (_reads_uv2(argument)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if (p_node->type == SL::Node::NODE_TYPE_MEMBER) {
+		return _reads_uv2(static_cast<const SL::MemberNode *>(p_node)->owner);
+	}
+	const StringName name = _get_variable_or_array_name(p_node);
+	return name == SNAME("UV2") || name == SNAME("base_uv2") || name == SNAME("uv2_triplanar_pos");
+}
+
 bool ShaderCompiler::_is_used_by(const StringName &p_entry_point, const StringName &p_function) const {
 	LocalVector<StringName> stack;
 	HashSet<StringName> visited;
@@ -496,14 +517,9 @@ void ShaderCompiler::_record_texture_usage(const SL::OperatorNode *p_call, const
 	const bool depends_on_size = p_is_texture_func && (size_dependent_texture_functions.has(p_func_name) || (function && _is_used_by(SNAME("vertex"), function->name)));
 	const bool used_by_light = p_is_texture_func && function && _is_used_by(SNAME("light"), function->name);
 
-	// UV2 can be used directly, or through the variables that BaseMaterial3D copies it to.
 	bool uses_uv2 = false;
-	for (int i = 1; i < p_call->arguments.size(); i++) {
-		const StringName name = _get_variable_or_array_name(p_call->arguments[i]);
-		if (name == SNAME("UV2") || name == SNAME("base_uv2") || name == SNAME("uv2_triplanar_pos")) {
-			uses_uv2 = true;
-			break;
-		}
+	for (int i = 1; i < p_call->arguments.size() && !uses_uv2; i++) {
+		uses_uv2 = _reads_uv2(p_call->arguments[i]);
 	}
 
 	if (!depends_on_size && !uses_uv2 && !used_by_light) {
@@ -547,7 +563,7 @@ void ShaderCompiler::_assign_streaming_slots(GeneratedCode &r_gen_code) const {
 	int slot_count = 0;
 	for (GeneratedCode::Texture &texture : r_gen_code.texture_uniforms) {
 		const int size = MAX(texture.array_size, 1);
-		if (texture.type == SL::TYPE_SAMPLER2D && slot_count + size <= MAX_STREAMING_SLOTS) {
+		if (_is_streamed_sampler(texture.type) && slot_count + size <= MAX_STREAMING_SLOTS) {
 			texture.first_streaming_slot = slot_count;
 			slot_count += size;
 		}
@@ -1360,7 +1376,7 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 					bool texture_func_no_uv = false;
 					bool texture_func_returns_data = false;
 					bool texture_func_simple = false;
-					String streaming_slot; // Set while the arguments of a function that samples a 2D texture are written.
+					String streaming_slot; // Set while the arguments of a function that samples a 2D texture or array are written.
 					String streaming_sampler;
 
 					if (onode->op == SL::OP_STRUCT) {
@@ -1441,7 +1457,7 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						}
 
 						String node_code = _dump_node_code(onode->arguments[i], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
-						if (p_default_actions.streaming_feedback && onode->op == SL::OP_CALL && onode->arguments[i]->get_datatype() == SL::TYPE_SAMPLER2D) {
+						if (p_default_actions.streaming_feedback && onode->op == SL::OP_CALL && _is_streamed_sampler(onode->arguments[i]->get_datatype())) {
 							const String slot = _get_streaming_slot(onode->arguments[i], r_gen_code, p_actions, p_default_actions);
 							if (is_texture_func) {
 								streaming_slot = slot;

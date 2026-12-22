@@ -38,14 +38,15 @@
 class TextureStreamingFeedback {
 public:
 	struct Pixel {
-		uint32_t id = 0; // Material number << SLOT_BITS | slot in the material.
-		float uv_per_pixel = 0.0f; // 0 where nothing was reported.
+		uint32_t id = 0; // Material number << SLOT_BITS | slot in the material. 0 is a valid one.
+		float uv_per_pixel = 0.0f; // 0 where nothing was reported. The shader never reports 0.
 	};
 	static_assert(sizeof(Pixel) == 8);
 
 	static constexpr uint32_t SLOT_BITS = 5;
 	static constexpr uint32_t SLOT_COUNT = 1 << SLOT_BITS;
-	static constexpr uint32_t MAX_MATERIALS = 1 << 16;
+	static constexpr uint32_t IGNORED_MATERIAL = 0xFFFF; // The draw call has 16 bits for the number.
+	static constexpr uint32_t MAX_MATERIALS = IGNORED_MATERIAL;
 
 	// For each material and slot, finds the length in screen pixels of one unit of UV where the texture appears
 	// largest, or 0 if no pixel reported it. The result is indexed by Pixel::id. p_scale is the size of a feedback

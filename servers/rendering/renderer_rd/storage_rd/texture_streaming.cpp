@@ -62,6 +62,7 @@ TextureStreaming::Entry *TextureStreaming::_get(Handle p_handle) {
 TextureStreaming::Handle TextureStreaming::register_texture(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source, Image::Format p_gpu_format, int p_resident_mip) {
 	ERR_FAIL_COND_V(!enabled, INVALID_HANDLE);
 	ERR_FAIL_NULL_V(p_source.load, INVALID_HANDLE);
+	ERR_FAIL_COND_V(p_source.layers < 1, INVALID_HANDLE);
 	ERR_FAIL_COND_V(p_source.mipmaps < 1 || p_source.mipmaps > (int)TextureStreamingSolver::MAX_MIPS, INVALID_HANDLE);
 	ERR_FAIL_INDEX_V(p_resident_mip, p_source.mipmaps, INVALID_HANDLE);
 
@@ -89,7 +90,7 @@ TextureStreaming::Handle TextureStreaming::register_texture(RID p_texture, const
 	for (int i = 0; i < p_source.mipmaps; i++) {
 		const int width = MAX(p_source.width >> i, 1);
 		const int height = MAX(p_source.height >> i, 1);
-		entry.chain_bytes[i] = Image::get_image_data_size(width, height, p_gpu_format, i < p_source.mipmaps - 1);
+		entry.chain_bytes[i] = Image::get_image_data_size(width, height, p_gpu_format, i < p_source.mipmaps - 1) * p_source.layers;
 	}
 
 	resident_bytes += entry.chain_bytes[entry.resident_mip];
@@ -127,10 +128,12 @@ void TextureStreaming::set_pinned(Handle p_handle, bool p_pinned) {
 	}
 }
 
-Ref<Image> TextureStreaming::load_full_image(Handle p_handle) const {
+Ref<Image> TextureStreaming::load_full_image(Handle p_handle, int p_layer) const {
 	const Entry *entry = _get(p_handle);
 	ERR_FAIL_NULL_V(entry, Ref<Image>());
-	return entry->source.load(entry->source.path, 0);
+	ERR_FAIL_INDEX_V(p_layer, entry->source.layers, Ref<Image>());
+	const Vector<Ref<Image>> images = entry->source.load(entry->source.path, p_layer, 1, 0);
+	return images.is_empty() ? Ref<Image>() : images[0];
 }
 
 void TextureStreaming::set_budget(uint64_t p_bytes) {
@@ -149,6 +152,7 @@ Dictionary TextureStreaming::get_texture_info(Handle p_handle) const {
 	info["width"] = entry->source.width;
 	info["height"] = entry->source.height;
 	info["mipmaps"] = entry->source.mipmaps;
+	info["layers"] = entry->source.layers;
 	info["tail_mip"] = entry->tail_mip;
 	info["resident_mip"] = entry->resident_mip;
 	info["wanted_mip"] = entry->pinned ? 0 : entry->wanted_mip;
@@ -163,11 +167,15 @@ Dictionary TextureStreaming::get_texture_info(Handle p_handle) const {
 void TextureStreaming::_load_job(void *p_job) {
 	Job *job = static_cast<Job *>(p_job);
 
-	Ref<Image> image = job->source.load(job->source.path, job->mip);
-	if (image.is_valid() && !image->is_empty()) {
+	const Vector<Ref<Image>> images = job->source.load(job->source.path, 0, job->source.layers, job->mip);
+	if (images.size() == job->source.layers) {
 		TextureStorage *texture_storage = TextureStorage::get_singleton();
 		job->loaded = texture_storage->texture_allocate();
-		texture_storage->texture_2d_initialize(job->loaded, image);
+		if (job->source.layered) {
+			texture_storage->texture_2d_layered_initialize(job->loaded, images, RSE::TEXTURE_LAYERED_2D_ARRAY);
+		} else {
+			texture_storage->texture_2d_initialize(job->loaded, images[0]);
+		}
 	}
 
 	MutexLock lock(job->owner->finished_mutex);
@@ -220,6 +228,16 @@ void TextureStreaming::_apply_finished_jobs() {
 	}
 }
 
+bool TextureStreaming::_evict(Entry &p_entry) {
+	if (!TextureStorage::get_singleton()->texture_streaming_drop_mips(p_entry.texture, p_entry.target_mip - p_entry.resident_mip)) {
+		return false;
+	}
+	resident_bytes -= p_entry.chain_bytes[p_entry.resident_mip];
+	resident_bytes += p_entry.chain_bytes[p_entry.target_mip];
+	p_entry.resident_mip = p_entry.target_mip;
+	return true;
+}
+
 bool TextureStreaming::_is_visible(const Entry &p_entry) const {
 	return p_entry.last_used_frame > 0 && p_entry.last_used_frame + VISIBLE_FRAMES >= frame;
 }
@@ -232,7 +250,9 @@ void TextureStreaming::begin_feedback() {
 static_assert(TextureStreamingFeedback::SLOT_COUNT == ShaderCompiler::MAX_STREAMING_SLOTS);
 
 uint32_t TextureStreaming::add_feedback_material(const Handle *p_handles) {
-	ERR_FAIL_COND_V(feedback_pass.material_count >= TextureStreamingFeedback::MAX_MATERIALS, 0);
+	if (feedback_pass.material_count >= TextureStreamingFeedback::MAX_MATERIALS) {
+		return TextureStreamingFeedback::IGNORED_MATERIAL;
+	}
 	for (uint32_t i = 0; i < TextureStreamingFeedback::SLOT_COUNT; i++) {
 		feedback_pass.handles.push_back(p_handles[i]);
 	}
@@ -419,23 +439,33 @@ void TextureStreaming::_start_jobs() {
 		}
 		committed += bytes;
 	}
-	if (candidates.is_empty() || running.size() >= max_jobs) {
-		return;
-	}
 	candidates.sort();
 
+	uint32_t evictions = 0;
 	for (const Candidate &candidate : candidates) {
-		const Entry &entry = entries[candidate.index];
-		if (candidate.missing_mips > 0) {
+		Entry &entry = entries[candidate.index];
+		if (candidate.missing_mips < 0) {
+			if (evictions == MAX_SWAPS_PER_FRAME) {
+				dirty = true; // Go on in the next frame.
+				continue;
+			}
+			evictions++;
+			if (_evict(entry)) {
+				// The GPU may use the old texture until the end of this frame, so loads get the room in the next one.
+				dirty = true;
+				pending--;
+				continue;
+			}
+			// Read the smaller mips from the file instead.
+		} else {
 			const uint64_t extra = entry.chain_bytes[entry.target_mip] - entry.chain_bytes[entry.resident_mip];
 			if (!entry.pinned && committed + extra > budget) {
 				continue; // Wait for the evictions.
 			}
 			committed += extra;
 		}
-		_start_job(candidate.index);
-		if (running.size() >= max_jobs) {
-			break;
+		if (running.size() < max_jobs) {
+			_start_job(candidate.index);
 		}
 	}
 }

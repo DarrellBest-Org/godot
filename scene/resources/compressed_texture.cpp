@@ -84,7 +84,7 @@ Error CompressedTexture2D::_load_data(const String &p_path, int &r_width, int &r
 	r_streaming = RenderingServerTypes::TextureStreamingSource();
 	if (p_tail_size > 0) {
 		const uint64_t image_position = f->get_position();
-		const ImageHeader image_header = _read_image_header(f);
+		const ImageHeader image_header = read_image_header(f);
 		f->seek(image_position);
 
 		skip_mips = get_streaming_tail_mip(image_header, p_tail_size);
@@ -106,7 +106,7 @@ Error CompressedTexture2D::_load_data(const String &p_path, int &r_width, int &r
 	return OK;
 }
 
-CompressedTexture2D::ImageHeader CompressedTexture2D::_read_image_header(const Ref<FileAccess> &p_file) {
+CompressedTexture2D::ImageHeader CompressedTexture2D::read_image_header(const Ref<FileAccess> &p_file) {
 	ImageHeader header;
 	header.data_format = p_file->get_32();
 	header.width = p_file->get_16();
@@ -116,12 +116,32 @@ CompressedTexture2D::ImageHeader CompressedTexture2D::_read_image_header(const R
 	return header;
 }
 
+Error CompressedTexture2D::skip_image(const Ref<FileAccess> &p_file) {
+	const ImageHeader header = read_image_header(p_file);
+	if (header.data_format == DATA_FORMAT_IMAGE) {
+		ERR_FAIL_INDEX_V(header.format, Image::FORMAT_MAX, ERR_FILE_CORRUPT);
+		p_file->seek(p_file->get_position() + Image::get_image_data_size(header.width, header.height, header.format, header.mipmaps > 0));
+		return OK;
+	}
+	// The others store the size in front of the data. PNG and WebP have one file per mip.
+	const uint32_t count = header.data_format == DATA_FORMAT_BASIS_UNIVERSAL ? 1 : header.mipmaps + 1;
+	for (uint32_t i = 0; i < count; i++) {
+		const uint32_t size = p_file->get_32();
+		ERR_FAIL_COND_V(p_file->eof_reached(), ERR_FILE_CORRUPT);
+		p_file->seek(p_file->get_position() + size);
+	}
+	return OK;
+}
+
 int CompressedTexture2D::get_streaming_tail_mip(const ImageHeader &p_header, int p_tail_size) {
 	// Basis Universal stores the whole chain as one blob, so there is nothing to gain from skipping mips.
 	if (p_header.mipmaps == 0 || p_header.data_format == DATA_FORMAT_BASIS_UNIVERSAL) {
 		return 0;
 	}
 	ERR_FAIL_INDEX_V(p_header.format, Image::FORMAT_MAX, 0);
+	if (int(p_header.mipmaps) != Image::get_image_required_mipmaps(p_header.width, p_header.height, p_header.format)) {
+		return 0; // Not a full chain, or a damaged file.
+	}
 
 	// Every mip that can become the first one of a texture must be made of whole blocks, as some graphics APIs
 	// require it.
@@ -140,17 +160,23 @@ int CompressedTexture2D::get_streaming_tail_mip(const ImageHeader &p_header, int
 	return mip;
 }
 
-Ref<Image> CompressedTexture2D::load_mips_from_path(const String &p_path, int p_skip_mips) {
+Vector<Ref<Image>> CompressedTexture2D::load_mips_from_path(const String &p_path, int p_first_layer, int p_layer_count, int p_skip_mips) {
+	ERR_FAIL_COND_V(p_first_layer != 0 || p_layer_count != 1, Vector<Ref<Image>>());
+
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
-	ERR_FAIL_COND_V_MSG(f.is_null(), Ref<Image>(), vformat("Unable to open file: %s.", p_path));
+	ERR_FAIL_COND_V_MSG(f.is_null(), Vector<Ref<Image>>(), vformat("Unable to open file: %s.", p_path));
 
 	uint8_t magic[4];
 	f->get_buffer(magic, 4);
-	ERR_FAIL_COND_V_MSG(memcmp(magic, "GST2", 4) != 0 || f->get_32() > FORMAT_VERSION, Ref<Image>(), vformat("Compressed texture file is corrupt or too new: %s.", p_path));
+	ERR_FAIL_COND_V_MSG(memcmp(magic, "GST2", 4) != 0 || f->get_32() > FORMAT_VERSION, Vector<Ref<Image>>(), vformat("Compressed texture file is corrupt or too new: %s.", p_path));
 
 	// Version was just read. Skip the size, flags, mipmap limit and reserved fields.
 	f->seek(f->get_position() + 7 * sizeof(uint32_t));
-	return load_image_from_file(f, p_skip_mips);
+	const Ref<Image> image = load_image_from_file(f, p_skip_mips);
+	if (image.is_null() || image->is_empty()) {
+		return Vector<Ref<Image>>();
+	}
+	return { image };
 }
 
 void CompressedTexture2D::set_path(const String &p_path, bool p_take_over) {
@@ -366,7 +392,7 @@ void CompressedTexture2D::reload_from_file() {
 }
 
 Ref<Image> CompressedTexture2D::load_image_from_file(Ref<FileAccess> f, int p_skip_mips) {
-	const ImageHeader header = _read_image_header(f);
+	const ImageHeader header = read_image_header(f);
 	const int mipmaps = header.mipmaps;
 	const Image::Format format = header.format;
 
@@ -658,39 +684,96 @@ Image::Format CompressedTextureLayered::get_format() const {
 	return format;
 }
 
-Error CompressedTextureLayered::_load_data(const String &p_path, Vector<Ref<Image>> &images, int &mipmap_limit) {
-	ERR_FAIL_COND_V(images.size() != 0, ERR_INVALID_PARAMETER);
-
-	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
-	ERR_FAIL_COND_V_MSG(f.is_null(), ERR_CANT_OPEN, vformat("Unable to open file: %s.", p_path));
-
+Error CompressedTextureLayered::_read_header(const Ref<FileAccess> &p_file, uint32_t &r_layer_count, uint32_t &r_layered_type, int &r_mipmap_limit) {
 	uint8_t header[4];
-	f->get_buffer(header, 4);
+	p_file->get_buffer(header, 4);
 	if (header[0] != 'G' || header[1] != 'S' || header[2] != 'T' || header[3] != 'L') {
 		ERR_FAIL_V_MSG(ERR_FILE_CORRUPT, "Compressed texture layered file is corrupt (Bad header).");
 	}
 
-	uint32_t version = f->get_32();
+	uint32_t version = p_file->get_32();
 
 	if (version > FORMAT_VERSION) {
 		ERR_FAIL_V_MSG(ERR_FILE_CORRUPT, "Compressed texture file is too new.");
 	}
 
-	uint32_t layer_count = f->get_32(); //layer count
-	uint32_t type = f->get_32(); //layer count
+	r_layer_count = p_file->get_32();
+	r_layered_type = p_file->get_32();
+
+	p_file->get_32(); //data format
+	r_mipmap_limit = int(p_file->get_32());
+	//reserved
+	p_file->get_32();
+	p_file->get_32();
+	p_file->get_32();
+
+	return OK;
+}
+
+Vector<Ref<Image>> CompressedTextureLayered::load_mips_from_path(const String &p_path, int p_first_layer, int p_layer_count, int p_skip_mips) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	ERR_FAIL_COND_V_MSG(f.is_null(), Vector<Ref<Image>>(), vformat("Unable to open file: %s.", p_path));
+
+	uint32_t layer_count = 0;
+	uint32_t type = 0;
+	int mipmap_limit = 0;
+	if (_read_header(f, layer_count, type, mipmap_limit) != OK) {
+		return Vector<Ref<Image>>();
+	}
+	ERR_FAIL_COND_V(p_first_layer < 0 || p_layer_count < 1 || int64_t(p_first_layer) + p_layer_count > layer_count, Vector<Ref<Image>>());
+	for (int i = 0; i < p_first_layer; i++) {
+		if (CompressedTexture2D::skip_image(f) != OK) {
+			return Vector<Ref<Image>>();
+		}
+	}
+	Vector<Ref<Image>> images;
+	for (int i = 0; i < p_layer_count; i++) {
+		const Ref<Image> image = CompressedTexture2D::load_image_from_file(f, p_skip_mips);
+		if (image.is_null() || image->is_empty()) {
+			return Vector<Ref<Image>>();
+		}
+		images.push_back(image);
+	}
+	return images;
+}
+
+Error CompressedTextureLayered::_load_data(const String &p_path, Vector<Ref<Image>> &images, int &mipmap_limit, int p_tail_size, RenderingServerTypes::TextureStreamingSource &r_streaming) {
+	ERR_FAIL_COND_V(images.size() != 0, ERR_INVALID_PARAMETER);
+
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	ERR_FAIL_COND_V_MSG(f.is_null(), ERR_CANT_OPEN, vformat("Unable to open file: %s.", p_path));
+
+	uint32_t layer_count = 0;
+	uint32_t type = 0;
+	Error err = _read_header(f, layer_count, type, mipmap_limit);
+	if (err != OK) {
+		return err;
+	}
 	ERR_FAIL_COND_V((int)type != layered_type, ERR_INVALID_DATA);
 
-	f->get_32(); //data format
-	mipmap_limit = int(f->get_32());
-	//reserved
-	f->get_32();
-	f->get_32();
-	f->get_32();
+	int skip_mips = 0;
+	r_streaming = RenderingServerTypes::TextureStreamingSource();
+	if (p_tail_size > 0 && layer_count > 0 && layered_type == LAYERED_TYPE_2D_ARRAY) {
+		const uint64_t image_position = f->get_position();
+		const CompressedTexture2D::ImageHeader image_header = CompressedTexture2D::read_image_header(f);
+		f->seek(image_position);
+
+		skip_mips = CompressedTexture2D::get_streaming_tail_mip(image_header, p_tail_size);
+		if (skip_mips > 0) {
+			r_streaming.load = load_mips_from_path;
+			r_streaming.path = p_path;
+			r_streaming.width = image_header.width;
+			r_streaming.height = image_header.height;
+			r_streaming.mipmaps = image_header.mipmaps + 1;
+			r_streaming.layers = layer_count;
+			r_streaming.layered = true;
+		}
+	}
 
 	images.resize(layer_count);
 
 	for (uint32_t i = 0; i < layer_count; i++) {
-		Ref<Image> image = CompressedTexture2D::load_image_from_file(f);
+		Ref<Image> image = CompressedTexture2D::load_image_from_file(f, skip_mips);
 		ERR_FAIL_COND_V(image.is_null() || image->is_empty(), ERR_CANT_OPEN);
 		images.write[i] = image;
 	}
@@ -703,21 +786,28 @@ Error CompressedTextureLayered::load(const String &p_path) {
 
 	int mipmap_limit;
 
-	Error err = _load_data(p_path, images, mipmap_limit);
+	// With texture streaming, only the smallest mips are read here. The renderer reads the others when they are needed.
+	RenderingServerTypes::TextureStreamingSource streaming;
+	const int tail_size = RS::get_singleton()->texture_streaming_get_tail_size();
+
+	Error err = _load_data(p_path, images, mipmap_limit, tail_size, streaming);
 	if (err) {
 		return err;
 	}
 
+	RID new_texture = RS::get_singleton()->texture_2d_layered_create(images, RSE::TextureLayeredType(layered_type));
+	if (streaming.load) {
+		RS::get_singleton()->texture_set_streaming_source(new_texture, streaming);
+	}
 	if (texture.is_valid()) {
-		RID new_texture = RS::get_singleton()->texture_2d_layered_create(images, RSE::TextureLayeredType(layered_type));
 		RS::get_singleton()->texture_replace(texture, new_texture);
 	} else {
-		texture = RS::get_singleton()->texture_2d_layered_create(images, RSE::TextureLayeredType(layered_type));
+		texture = new_texture;
 	}
 
-	w = images[0]->get_width();
-	h = images[0]->get_height();
-	mipmaps = images[0]->has_mipmaps();
+	w = streaming.load ? streaming.width : images[0]->get_width();
+	h = streaming.load ? streaming.height : images[0]->get_height();
+	mipmaps = streaming.load || images[0]->has_mipmaps();
 	format = images[0]->get_format();
 	layers = images.size();
 
