@@ -52,7 +52,7 @@ layout(set = PASS_SET, binding = 2, std140) uniform Params {
 params;
 
 // The traced shadow is (visibility, blocker distance). The blocker distance is 0.0 where the ray escaped, and this
-// for pixels that have no shadow to compute (the sky and surfaces facing away from the sun).
+// for pixels that have no shadow to compute (the sky).
 #define NO_SHADOW -1.0
 
 #ifdef MODE_TRACE
@@ -62,7 +62,7 @@ layout(rg16f, set = PASS_SET, binding = 3) uniform restrict writeonly image2D ou
 #ifdef MODE_TEMPORAL
 layout(set = PASS_SET, binding = 3) uniform sampler2D source_shadow;
 layout(set = PASS_SET, binding = 4) uniform sampler2D source_history;
-layout(rgba16f, set = PASS_SET, binding = 5) uniform restrict writeonly image2D output_image; // Visibility, blocker distance, linear depth, frames.
+layout(rgba16f, set = PASS_SET, binding = 5) uniform restrict writeonly image2D output_image; // Visibility, blocker distance, linear depth, frames (negative if facing away from the sun).
 #endif
 
 #ifdef MODE_FILTER
@@ -127,16 +127,19 @@ float surface_weight(vec3 p_view_pos, vec3 p_normal, vec3 p_neighbor_pos, float 
 }
 
 #ifdef MODE_TEMPORAL
-bool fetch_history(ivec2 p_pixel, float p_expected_depth, float p_tolerance, out vec4 r_value) {
+// The two sides of an edge that the sun only reaches on one never share history: it would darken the lit side.
+bool fetch_history(ivec2 p_pixel, float p_expected_depth, float p_tolerance, bool p_facing_away, out vec4 r_value) {
 	if (any(lessThan(p_pixel, ivec2(0))) || any(greaterThanEqual(p_pixel, params.size))) {
 		return false;
 	}
 	r_value = texelFetch(source_history, p_pixel, 0);
-	return r_value.y != NO_SHADOW && abs(r_value.z - p_expected_depth) <= p_tolerance;
+	bool same_side = (r_value.w < 0.0) == p_facing_away;
+	r_value.w = abs(r_value.w);
+	return same_side && r_value.y != NO_SHADOW && abs(r_value.z - p_expected_depth) <= p_tolerance;
 }
 
 // Samples the history at a pixel position, leaving out what belongs to other surfaces. Returns false if nothing is left.
-bool sample_history(vec2 p_pos, float p_expected_depth, float p_tolerance, out vec4 r_history) {
+bool sample_history(vec2 p_pos, float p_expected_depth, float p_tolerance, bool p_facing_away, out vec4 r_history) {
 	ivec2 base = ivec2(floor(p_pos));
 	vec2 f = p_pos - vec2(base);
 
@@ -151,7 +154,7 @@ bool sample_history(vec2 p_pos, float p_expected_depth, float p_tolerance, out v
 	for (int i = 0; i < 16 && complete; i++) {
 		ivec2 ofs = ivec2(i & 3, i >> 2);
 		vec4 value;
-		complete = fetch_history(base + ofs - 1, p_expected_depth, p_tolerance * 2.0, value);
+		complete = fetch_history(base + ofs - 1, p_expected_depth, p_tolerance * 2.0, p_facing_away, value);
 		r_history += value * weights[ofs.x].x * weights[ofs.y].y;
 	}
 	if (complete) {
@@ -167,7 +170,7 @@ bool sample_history(vec2 p_pos, float p_expected_depth, float p_tolerance, out v
 	for (int i = 0; i < 4; i++) {
 		ivec2 ofs = ivec2(i & 1, i >> 1);
 		vec4 value;
-		if (fetch_history(base + ofs, p_expected_depth, p_tolerance, value)) {
+		if (fetch_history(base + ofs, p_expected_depth, p_tolerance, p_facing_away, value)) {
 			vec2 w = mix(1.0 - f, f, vec2(ofs));
 			r_history += value * w.x * w.y;
 			weight_sum += w.x * w.y;
@@ -188,7 +191,7 @@ void main() {
 
 #ifdef MODE_TRACE
 	vec3 shading_normal = fetch_normal(pixel);
-	if (depth == 0.0 || dot(shading_normal, params.sun_direction_view.xyz) <= 0.0) {
+	if (depth == 0.0) {
 		imageStore(output_image, pixel, vec4(0.0, NO_SHADOW, 0.0, 0.0));
 		return;
 	}
@@ -201,7 +204,10 @@ void main() {
 	// LOD threshold allows, and float positions get coarser away from the world's origin.
 	vec3 abs_origin = abs(origin);
 	float bias = 0.002 + pixel_size_at(view_pos) * max(params.lod_threshold, 0.25) + 5e-7 * max(abs_origin.x, max(abs_origin.y, abs_origin.z));
-	origin += normalize(mat3(params.cam_to_world) * normal) * bias;
+	// Towards the sun's side: light that shines through a leaf (backlight, transmittance) must not be blocked by the leaf
+	// itself. A ray that starts inside something solid hits its other side.
+	float side = dot(normal, params.sun_direction_view.xyz) < 0.0 ? -1.0 : 1.0;
+	origin += normalize(mat3(params.cam_to_world) * normal) * bias * side;
 
 	vec3 dir = params.sun_direction.xyz;
 	if (params.sun_direction.w > 0.0) {
@@ -228,7 +234,9 @@ void main() {
 	}
 
 	vec3 view_pos = compute_view_pos(pixel, depth);
-	vec3 normal = compute_geometric_normal(pixel, depth, view_pos, fetch_normal(pixel));
+	vec3 shading_normal = fetch_normal(pixel);
+	vec3 normal = compute_geometric_normal(pixel, depth, view_pos, shading_normal);
+	bool facing_away = dot(shading_normal, params.sun_direction_view.xyz) <= 0.0;
 	float pixel_size = pixel_size_at(view_pos);
 
 	// Reproject by position, not by motion vectors: a shadow stays where it is in the world when its receiver moves under
@@ -244,7 +252,7 @@ void main() {
 			vec2 prev_pos = (prev_clip.xy / prev_clip.w * 0.5 + 0.5) * vec2(params.size) - 0.5;
 			vec3 view_dir = params.orthogonal ? vec3(0.0, 0.0, 1.0) : normalize(-view_pos);
 			float depth_tolerance = -view_pos.z * 0.005 + 2.0 * pixel_size / max(abs(dot(normal, view_dir)), 0.05);
-			has_history = sample_history(prev_pos, -prev_view_pos.z, depth_tolerance, history);
+			has_history = sample_history(prev_pos, -prev_view_pos.z, depth_tolerance, facing_away, history);
 			history_ofs = ivec2(round(prev_pos)) - pixel;
 		}
 	}
@@ -314,7 +322,7 @@ void main() {
 		}
 	}
 
-	imageStore(output_image, pixel, vec4(visibility, blocker, min(-view_pos.z, MAX_HALF_FLOAT), frames));
+	imageStore(output_image, pixel, vec4(visibility, blocker, min(-view_pos.z, MAX_HALF_FLOAT), facing_away ? -frames : frames));
 #endif
 
 #ifdef MODE_FILTER
@@ -330,7 +338,7 @@ void main() {
 	// The penumbra reaches this far to each side of the hard shadow's edge. Filtering over a part of it keeps its shape;
 	// pixels with little history need more.
 	float penumbra = center.y * params.sun_direction.w;
-	float radius = min(penumbra * mix(0.8, 0.4, clamp(center.w / 16.0, 0.0, 1.0)), pixel_size * 32.0);
+	float radius = min(penumbra * mix(0.8, 0.4, clamp(abs(center.w) / 16.0, 0.0, 1.0)), pixel_size * 32.0);
 	if (radius < pixel_size * 0.75) {
 		imageStore(output_image, pixel, vec4(center.x));
 		return;
@@ -359,7 +367,7 @@ void main() {
 			continue;
 		}
 		vec4 value = texelFetch(source_shadow, tap, 0);
-		if (value.y == NO_SHADOW) {
+		if (value.y == NO_SHADOW || (value.w < 0.0) != (center.w < 0.0)) {
 			continue;
 		}
 		float weight = surface_weight(view_pos, normal, fetch_view_pos(tap), pixel_size);

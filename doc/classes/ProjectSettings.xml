@@ -3259,7 +3259,7 @@
 		<member name="rendering/ray_tracing/sun_shadows" type="bool" setter="" getter="" default="true">
 			If [code]true[/code] and [member rendering/ray_tracing/enabled] is active, opaque surfaces take the shadow of the first [DirectionalLight3D] that casts shadows from rays traced against the scene instead of its shadow map. The shadows are sharp where a caster touches the receiver and get softer with distance according to [member Light3D.light_angular_distance] (the angular diameter of the sun; [code]0.0[/code] gives hard shadows everywhere). They are denoised over several frames, and do not end at [member DirectionalLight3D.directional_shadow_max_distance].
 			Shadow maps are still rendered and used for transparent surfaces, volumetric fog, reflection probes and other directional lights. The light also keeps its shadow map everywhere in viewports that use MSAA or XR, if [member rendering/driver/depth_prepass/enable] is [code]false[/code], or if its [member Light3D.shadow_caster_mask] leaves out any layer.
-			[b]Note:[/b] Only instances of the ray tracing scene cast ray traced shadows. [MultiMesh]es and particles do not, and skinned or vertex-animated meshes cast the shadow of their undeformed mesh.
+			[b]Note:[/b] Only instances of the ray tracing scene cast ray traced shadows (see [member rendering/ray_tracing/enabled]). Particles do not, and skinned or vertex-animated meshes cast the shadow of their undeformed mesh.
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
 			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.
