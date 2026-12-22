@@ -71,6 +71,7 @@ public:
 	class RayTracingGeometryListener {
 	public:
 		static constexpr uint32_t INVALID_GEOMETRY = UINT32_MAX;
+		// Called from whichever thread creates the mesh; the others come from the render thread.
 		virtual uint32_t ray_tracing_geometry_add(const RenderingServerTypes::SurfaceData &p_surface) = 0;
 		virtual void ray_tracing_geometry_free(uint32_t p_geometry) = 0;
 		// Part of the surface's position array (tightly packed float3) changed; p_offset is in bytes.

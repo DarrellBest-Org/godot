@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/span.h"
@@ -236,6 +237,13 @@ private:
 		bool used = false;
 	};
 
+	// What ray_tracing_geometry_add decoded, until the render thread uploads it.
+	struct GeometryUpload {
+		LocalVector<float> positions;
+		LocalVector<VertexAttributes> attributes;
+		LocalVector<uint32_t> indices;
+	};
+
 	struct ScenarioData {
 		RID tlas;
 		uint32_t tlas_capacity = 0;
@@ -365,7 +373,11 @@ private:
 	RayTracingRangeAllocator index_allocator;
 
 	LocalVector<Geometry> geometries;
+	// Resource loading threads add geometries too. The mutex guards these three; the rest is the render thread's.
+	mutable Mutex geometry_upload_mutex;
+	HashMap<uint32_t, GeometryUpload> geometry_uploads;
 	LocalVector<uint32_t> free_geometry_ids;
+	uint32_t geometry_id_count = 0;
 	LocalVector<uint32_t> pending_blas;
 	uint32_t triangle_count = 0;
 	// Bumped when a BLAS may have been freed or moved, so TLASes built earlier in the frame are rebuilt.
@@ -410,6 +422,7 @@ private:
 
 	void _ensure_heaps(uint32_t p_vertex_count, uint32_t p_index_count);
 	void _grow_heaps(uint32_t p_vertex_capacity, uint32_t p_index_capacity);
+	void _upload_geometry(uint32_t p_geometry, const GeometryUpload &p_upload);
 	void _build_pending_blas();
 	void _free_scenario(ScenarioData &p_data);
 	void _add_instance(ScenarioData &p_data, const RendererSceneRender::RayTracingInstance &p_instance, bool p_multimesh);
@@ -431,6 +444,9 @@ public:
 	virtual uint32_t ray_tracing_geometry_add(const RenderingServerTypes::SurfaceData &p_surface) override;
 	virtual void ray_tracing_geometry_free(uint32_t p_geometry) override;
 	virtual void ray_tracing_geometry_update_positions(uint32_t p_geometry, uint32_t p_offset, Span<uint8_t> p_data) override;
+
+	// Uploads the geometries added since the last frame. Call once per frame, before any scenario is updated.
+	void upload_geometries();
 
 	// Builds pending BLASes and this scenario's TLAS (once per frame per scenario) and makes it current.
 	void update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances);
