@@ -1,15 +1,20 @@
 # G5 Texture streaming
 
-**Rating: 46 / 100.** Goal: 100. Loading only the mip levels the camera needs.
+**Rating: 50 / 100.** Goal: 100. Loading only the mip levels the camera needs.
 
-**Rating basis:** Steps 1 and 2 (PRs #83 and #93, merged into `aaa/4.7`): mip streaming within a fixed budget,
+**Rating basis:** Steps 1, 2 and 3a (PRs #83, #93 and #115, merged into `aaa/4.7`): mip streaming within a fixed budget,
 background loads, budget reporting and GPU feedback work and are tested. Shaders report the detail they really sample, so
 a shader that magnifies its texture is now identical to full resolution (SSIM 0.739 with the estimate). In a yard of 99 4K
 textures, texture memory fell from 2,144 MiB to 836-964 MiB on a walk, with no pixel in six still views more than 3/255 off
-full resolution. Held at 40 because texture arrays, lightmaps and virtual textures are missing, mips change without a fade,
-and every number comes from software Vulkan.
+full resolution. Every number comes from software Vulkan.
 
 40 to 46 (2026-12-22, engine PR 115 on `aaa/4.7`, reviewed by a second agent who rebuilt and re-ran it): step 3a. Texture arrays stream like 2D textures and a drop in detail is a GPU copy (`RenderingDevice::texture_copy_mipmaps`) instead of a second file read. Eight 4-layer 4096x4096 arrays at a 128 MiB budget: 360.5 MiB with streaming off, 47.6 MiB street view and 55.6 MiB close view with GPU feedback, pixels identical (reproduced by the reviewer, also with the safe and separate render thread). Held at 46: the D3D12 copy-box change was not compiled by anyone, lightmaps and virtual textures are missing, mips still change without a fade (step 3b), no GPU timings.
+
+46 to 50 (2026-12-22, engine PR 125 on `aaa/4.7`, reviewed by a second agent who rebuilt and re-ran it): step 3b. Detail fades in
+over 0.2 s instead of popping, and fades out before a tight budget takes it away. After a camera jump to a brick wall, the
+biggest mean change between two frames fell from 7.0 to 1.7 of 255, and the settled picture is identical. An exported game with
+baked shaders compiles no material shaders at start (10 without baking). Held at 50: no virtual textures or lightmaps, no GPU
+timings, D3D12 and Metal never run.
 
 ## What 100 looks like
 
@@ -40,9 +45,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None; every texture fully resident.
-- **Ours:** 2D imported textures stream (Forward+ and Mobile, off by default). Settings are under
-  `rendering/textures/streaming/`. Forward+ measures what it needs on the GPU; Mobile, XR and reflection probes estimate it.
-- **Gap to 100:** Texture arrays and lightmaps, mip fades, virtual textures, and proof on a real GPU
+- **Ours:** Imported 2D textures and texture arrays stream (Forward+ and Mobile, off by default). Settings are under
+  `rendering/textures/streaming/`. Forward+ measures what it needs on the GPU and fades mips; Mobile, XR and reflection probes estimate it.
+- **Gap to 100:** Virtual textures, lightmaps, and proof on a real GPU
   (settle time, frame cost, CONA's 4 GB target).
 
 ## How it gets built
@@ -52,5 +57,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Texture arrays, lightmaps, mip fades, evictions by GPU copy
-2. Virtual textures
+1. Virtual textures
+2. Lightmaps (they are imported without mipmaps today)
