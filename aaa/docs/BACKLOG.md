@@ -146,6 +146,7 @@ Next (in order)
      `tests/test_bake_sky.py`: the baked bright side was -174 degrees from the real-time one, now 2 to 3 degrees at
      five yaws and 1.5 with a tilted sky. A LightmapGI's custom sky (`environment_mode` Custom Sky) is not
      corrected; the bake prints a warning. Baking by hand in a stock 4.7 editor still has the bug.
+     Owed: the pool's rebaked lightmap (Git LFS), then new RTX 3080 baselines and Cycles numbers.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
