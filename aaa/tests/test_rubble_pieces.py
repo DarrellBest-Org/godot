@@ -51,3 +51,9 @@ def test_heaps_of_scanned_pieces(settings: Settings, monkeypatch: pytest.MonkeyP
     assert report["repeats"], "a seed gives one heap"
     assert report["threaded_matches"], "prepare_offline_data() gives the heap generate() does"
     assert report["bank_into_wall"] < 0.002
+
+    on_floor, on_slab, let_down = report["slabs"]
+    assert on_floor == pytest.approx(0.05), "a piece that lies stays"
+    assert on_slab == pytest.approx(0.15, abs=0.02), "a piece in the air comes down on the one below"
+    assert let_down == pytest.approx(0.05, abs=0.02), "or on the floor"
+    assert report["fines_slope"] < 1.5, "the fines stand up in cones between the pieces"

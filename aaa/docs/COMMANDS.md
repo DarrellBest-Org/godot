@@ -406,8 +406,10 @@ those sets. From code: `field.piece_sets = [load(...)]`,
 before `prepare_offline_data()` where that is used. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
 block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
 `paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
-`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
-(`pieces/fines_*.jpg`) that small pieces lie on; the threaded path has no body, as before. Each piece holds three levels
+`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The paint on concrete has flaked and faded
+(`finish_wear` of the set's material, 0 for none). The heap's body becomes dust and grit (`pieces/fines_*.jpg`) in the
+colour of the pieces that fills the hollows between them, and every piece is let down until it lies on it or on another
+piece (`heap_fill.gd`; not on a `soil` bank). The threaded path has no such body, as before. Each piece holds three levels
 of detail that the engine picks by distance per cell, so `triangles` in the state (all of them near) is far above what a
 frame draws. All shapes of a set about as long are one draw a cell: the mesh only counts corners and
 `rubble_piece.gdshader` looks them up in a texture, so another material on those multimeshes shows nothing. A 40 x 60 m field
