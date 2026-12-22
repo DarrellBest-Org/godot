@@ -1,0 +1,66 @@
+"""What makes one person's head differ from another's: the settings of build_head.py, as a small JSON file.
+
+Everything here is made from numbers and the MIT-licensed face kit: such a head is nobody's likeness and needs no
+credit.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+HAIR_STYLES = ("bald", "buzz", "crop", "short", "long", "tied", "curly", "coily")
+BEARD_SHAPES = ("full", "stubble", "moustache", "goatee")
+# Share of these: 0 none, 1 most.
+SHARES = ("melanin", "redness", "freckles", "grey", "beard", "brows", "oil", "receding")
+
+
+@dataclass(frozen=True)
+class Person:
+    """``seed`` draws the bones of the face and every random detail."""
+
+    seed: int = 5
+    spread: float = 0.8  # how far from the average face, in standard deviations
+    age: float = 35.0  # years, 18 to 85
+    melanin: float = 0.15  # 0 the palest skin, 1 the darkest
+    redness: float = 0.4  # blood showing in cheeks, nose and ears
+    freckles: float = 0.2
+    oil: float = 0.5
+    hair_style: str = "crop"
+    # Linear. Near (0.006, 0.005, 0.0045) is black, (0.017, 0.0095, 0.006) dark brown, (0.10, 0.035, 0.012) red,
+    # (0.36, 0.19, 0.08) blond.
+    hair_colour: tuple[float, float, float] = (0.085, 0.052, 0.034)
+    hair_length: float = 0.0  # cm on top of the head; 0 is the style's own
+    parting: float = 0.45  # short and long hair: -1 far on the wearer's right, 0 in the middle, 1 far on the left
+    receding: float = 0.0  # 0 a full hairline, 0.4 bare temples, 1 a wreath above the ears
+    grey: float = 0.1  # share of hairs that have lost their colour
+    brows: float = 0.6  # how full
+    beard: float = 0.0  # how dense: 0 clean shaven
+    beard_length: float = 0.4  # cm
+    beard_shape: str = "full"
+    iris: tuple[float, float, float] = (0.50, 0.53, 0.48)  # tint, sRGB
+
+    def __post_init__(self) -> None:
+        for name in SHARES:
+            if not 0.0 <= getattr(self, name) <= 1.0:
+                raise ValueError(f"{name} must be 0 to 1, not {getattr(self, name)}")
+        if self.hair_style not in HAIR_STYLES:
+            raise ValueError(f"hair_style must be one of {', '.join(HAIR_STYLES)}, not {self.hair_style}")
+        if self.beard_shape not in BEARD_SHAPES:
+            raise ValueError(f"beard_shape must be one of {', '.join(BEARD_SHAPES)}, not {self.beard_shape}")
+        for name, low, high in (("hair_length", 0.0, 60.0), ("beard_length", 0.05, 20.0), ("parting", -1.0, 1.0)):
+            if not low <= getattr(self, name) <= high:
+                raise ValueError(f"{name} must be {low:g} to {high:g}, not {getattr(self, name)}")
+        if len(self.hair_colour) != 3 or not all(0.0 <= c <= 1.0 for c in self.hair_colour):
+            raise ValueError(f"hair_colour must be three numbers from 0 to 1, not {self.hair_colour}")
+        if not 18.0 <= self.age <= 85.0:
+            raise ValueError(f"age must be 18 to 85, not {self.age}")
+
+
+def load(path: Path) -> Person:
+    values = json.loads(path.read_text(encoding="utf-8"))
+    unknown = set(values) - {field.name for field in fields(Person)}
+    if unknown:
+        raise ValueError(f"{path}: unknown settings {', '.join(sorted(unknown))}")
+    return Person(**{name: tuple(value) if isinstance(value, list) else value for name, value in values.items()})

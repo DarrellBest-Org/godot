@@ -10,7 +10,10 @@
 // surface_filter scales the width averaged over: 1 is the whole pixel, a hair above 0 the bare samples (what a
 // supersampled reference wants). 0 switches every filter off, back to the look before them (the A/B in tests/test_shimmer.py).
 
-uniform float surface_filter : hint_range(0.0, 1.0) = 1.0;
+uniform float surface_filter_set : hint_range(0.0, 1.0) = 1.0;
+// The quality setting (AaaQuality: 0 on LOW, 1 above), multiplied in so one switch turns every filter off.
+global uniform float aaa_surface_filter;
+#define surface_filter (surface_filter_set * aaa_surface_filter)
 
 // How far a coordinate moves across one pixel, per axis (the root of both screen directions, so it does not jump
 // as the view turns). Take it of something continuous (a position), never of a fract() or a floor().

@@ -68,4 +68,4 @@ func _filter_materials() -> void:
 		for material in used:
 			if material is ShaderMaterial and not seen.has(material):
 				seen[material] = true
-				(material as ShaderMaterial).set_shader_parameter(&"surface_filter", surface_filter)
+				(material as ShaderMaterial).set_shader_parameter(&"surface_filter_set", surface_filter)

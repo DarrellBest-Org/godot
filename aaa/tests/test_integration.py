@@ -625,6 +625,11 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     litter_names = {f"{kind}{floor}" for kind in ("Litter", "Scatter") for floor in ("Basin", "DeckSouth", "DeckNorth")}
     assert set(rubble) == {"RubbleDeck", "RubbleBasin"} | banks | litter_names
     piles = {name: rubble[name] for name in {"RubbleDeck", "RubbleBasin"} | banks}
+    # Paper, card and bags on both floors, and cable out of the three open heaps.
+    assert set(state["litter"]) == {"PaperBasin", "PaperDeck"}
+    assert all(floor["skipped"] == 0 and floor["bags"] > 0 for floor in state["litter"].values())
+    assert set(state["loose_wire"]) == {"WireRubbleDeck", "WireRubbleBasin", "WireBank1"}
+    assert all(wire["cables"] >= 5 for wire in state["loose_wire"].values())
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
     assert all(0 < pile["drawn"] <= pile["requested"] for pile in rubble.values())
     litter = [rubble[name]["kinds"] for name in rubble if name.startswith("Litter")]

@@ -32,7 +32,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Basic screen-space SSS and transmittance in BaseMaterial3D.
-- **Ours:** `AaaSkinScatter` and `skin.gdshader` (`addons/aaa_character`, see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): per-pixel profiles (two skins, lips, wax), albedo kept sharp, thin parts lit from behind through the shadow map.
+- **Ours:** `AaaSkinScatter` and `skin.gdshader` (`addons/aaa_character`, see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): per-pixel profiles (two skins, the white of the eye, wax), albedo kept sharp, thin parts lit from behind through the shadow map.
 - **Gap to 100:** GPU cost, leaves, upscaler stability, marble and leaf profiles, ray-traced option.
 
 ## How it gets built

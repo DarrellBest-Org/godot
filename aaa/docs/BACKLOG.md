@@ -262,10 +262,12 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - The nearest pool columns come out darker with traced probes than in the bake. Their albedo is about 3 %; the cause is not proven. Try a wider or taller volume first.
 - Measure what the any-hit test of non-opaque instances (alpha cutouts, glass, GI mode Disabled) costs the other ray traced passes.
 
-## Owed or small, from the G5 reviews (PRs 83, 93, 115 and 125)
+## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125 and 142)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
   the cost of the feedback pass and of fades (one more uniform check per lookup) of texture streaming.
+- Owed on a real GPU: frame cost of virtual texture lookups, and slanted virtual surfaces with anisotropic filtering against
+  normal ones (the software renderer ignores anisotropy there, PR 142).
 - The D3D12 copy of compressed mips smaller than one block (PR 115) was never compiled or run. Check it on a Windows build.
 - One run with `--render-thread separate` aborted with `munmap_chunk(): invalid pointer` before PR 125 was finished. It didn't come
   back in about 65 runs. PR 125 locks two stock lists that could explain it, unproven. A thread sanitizer build would tell.
@@ -284,8 +286,10 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
   TAA and FSR2; a run on the Mobile renderer.
 - Owed: look at the clouds' shadows fading from one map to the next on the fork's engine (only stock Godot was run).
-- Cloud types: altocumulus sheets, storm towers with anvils, rain shafts under a storm.
-- Night: the five bright planets, twinkling, lunar eclipses, a skyline's glow on one side of the sky.
+- Cloud types: anvils on storm towers.
+- Owed on Thor: GPU cost of `AaaRain` (40,000 drops, 6,000 splashes, the roof map) and of the finer haze grid (3.75 times the cells).
+- Rain: rings on puddles, drips from edges, drops on the lens, no splashes on water; check it and the roofs moving fast.
+- Rain shafts that follow the wind; flashes that light the clouds' own shape; the haze's stability while the camera moves.
 - `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
   passed since. Cause unknown.
 
