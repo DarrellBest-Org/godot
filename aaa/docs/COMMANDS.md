@@ -229,10 +229,11 @@ frame against the same view of a first run:
 | **Default threshold** (geometric mean of rows 1 and 2) | **0.05** | **0.013** |
 
 At 1920x1080 and 320x180 (3 repeat runs each) the same rows read: noise up to FLIP 0.018 and 0.014, LPIPS 0.0065
-and 0.0029; the sunlit views FLIP 0.119 to 0.158 and 0.115 to 0.167, LPIPS 0.023 to 0.027 and 0.023 to 0.029. So the
-defaults hold at those sizes too. They are one scene on one GPU: a scene with more noise (particles, heavier
-temporal effects) or another GPU needs its own `--threshold`. A dimmer sun in a view it does not reach passes on
-every metric (SSIM 0.996 and 0.992 there); `tests/test_integration.py` holds the sunlit views to the defaults.
+and 0.0029; the sunlit views FLIP 0.119 to 0.158 and 0.115 to 0.167, LPIPS 0.023 to 0.027 and 0.023 to 0.029. Those
+few runs fit the same defaults. All of this is one scene on one GPU: a scene with more noise (particles, heavier
+temporal effects) or another GPU needs its own `--threshold`. In the one measured run, the dimmer sun passed on every metric in the
+two views it does not reach (SSIM 0.996 and 0.992, FLIP within 0.010 of the default in the materials view); no test
+holds that. `tests/test_integration.py` holds the five sunlit views and a repeat run to the defaults.
 
 ## Reality survey
 

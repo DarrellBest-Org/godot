@@ -161,7 +161,8 @@ class BaselineStore:
                     f"{metric} is not available on this machine (install the `perceptual` extra, or check that its "
                     "weights downloaded), so it cannot be the verdict.",
                 )
-            passed = score >= threshold if higher_is_better else score <= threshold
+            # No score here means a moved camera (the raise above): that view goes to review, not through a compare.
+            passed = score is not None and (score >= threshold if higher_is_better else score <= threshold)
             verdict = "review" if moved else ("pass" if passed else "fail")
             views.append(
                 {

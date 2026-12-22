@@ -441,9 +441,11 @@ def test_a_halved_sun_fails_on_flip_and_lpips_while_a_repeat_run_passes(settings
     sunlit = {"view_2_sunlight", "view_3_shadows", "view_4_wet_tile", "view_5_reflections", "view_7_backlit"}
     platform = Platform(settings)
     platform.baselines.root = tmp_path / "baselines"
-    platform.baseline_approve(platform.baseline_check()["run_id"], note="the test's own first run")
-    repeat = platform.baseline_check(metric="flip")
-    dim = str(platform.playtest(route=None, overrides=["--aaa-set=Lighting/Sun:light_energy=4.0"])["run"]["run_id"])
+    size = (1280, 720)
+    platform.baseline_approve(platform.baseline_check(resolution=size)["run_id"], note="the test's own first run")
+    repeat = platform.baseline_check(metric="flip", resolution=size)
+    half_sun = ["--aaa-set=Lighting/Sun:light_energy=4.0"]
+    dim = str(platform.playtest(route=None, resolution=size, overrides=half_sun)["run"]["run_id"])
     metrics = ["flip"] + (["lpips"] if repeat["views"][0]["lpips"] is not None else [])  # lpips: the perceptual extra
     for metric in metrics:
         same = platform.baseline_check(repeat["run_id"], metric=metric)

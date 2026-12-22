@@ -219,7 +219,7 @@ def test_flip_and_lpips_have_measured_default_thresholds(settings: Settings, sto
     if on_flip["views"][0]["lpips"] is None:  # the `perceptual` extra is not installed, or its weights are offline
         with pytest.raises(AaaError, match="lpips is not available"):
             store.check(same_run, metric="lpips")
-        return
+        pytest.skip("FLIP default checked; LPIPS default not checked: the perceptual extra is not available")
     on_lpips = store.check(same_run, metric="lpips")
     assert on_lpips["status"] == "pass" and on_lpips["threshold"] == 0.013, on_lpips["views"][0]["lpips"]
     assert store.check(dark_run, metric="lpips")["status"] == "fail"
