@@ -2,7 +2,7 @@
 
 **Rating: 58 / 100.** Goal: 100. Dense clutter on the ground.
 
-**Rating basis:** Our rubble fields (merged) and collision (PR 23, merged). Not in the bake, no GPU numbers. Re-scored 50 to 53 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 53 to 58 with the fragment kit (PR for `claude/rubble-kit`): fractured concrete, plaster, tile and brick pieces lying at rest, per-kind shading and a dust bed, in place of random-turned boxes in one flat colour.
+**Rating basis:** Our rubble fields (merged) and collision (PR 23, merged). Not in the bake, no GPU numbers. Re-scored 50 to 53 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 53 to 58 with the fragment kit (PR for `claude/rubble-kit`): fractured concrete, plaster, tile and brick pieces lying at rest, per-kind shading, scanned concrete lumps, soil banked at walls (`aaa_drift`) that the litter lies in, dirt and contact shade on every piece, in place of random-turned boxes scattered evenly in one flat colour.
 
 ## What 100 looks like
 
@@ -34,8 +34,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `aaa_rubble` (merged); collision (PR 23, merged); fragment kit and dust bed (`claude/rubble-kit`).
-- **Gap to 100:** Bake, GPU numbers, scanned fragment meshes up close, thin litter still reads too even and too bright at LOW, about 650 multimeshes per 12 x 8 m pile (one per kind, shape, size class and cell).
+- **Ours:** `aaa_rubble` (merged); collision (PR 23, merged); fragment kit, scanned lumps, dust bed and soil banks (`claude/rubble-kit`).
+- **Gap to 100:** Bake, GPU numbers, scanned brick, plaster and tile (only concrete is scanned), timber and big slabs in the heaps, sunlit heap tops still near white, about 650 multimeshes per 12 x 8 m pile (one per kind, shape, size class and cell).
 
 ## How it gets built
 

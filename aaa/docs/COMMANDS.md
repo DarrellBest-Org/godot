@@ -293,9 +293,15 @@ kind; plaster and tile are flat with cuts spread round them, bricks keep their s
 lump). Pieces lie at rest on their broad side, turned at random and tilted with the heap's slope. `rubble_kit.gdshader`
 shades each face by what it was (paint over plaster, glaze over biscuit, brick skin over clay, concrete paste), with
 dust on up faces and buried pieces darker; colours are `paint_colors`, `glaze_colors`, `brick_color`, `concrete_color`.
+The concrete lumps come from photogrammetry scans when `scan_scenes` names some (one model each, simplified to
+`scan_triangles` at load, recoloured from `concrete_color` by `rubble_scan.gdshader`). `lumpiness` makes the heap an
+irregular slump instead of a dome. Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
+`soil_color`, `soiling`, `dust`, `grime`), and pieces on the floor get a soft dark contact blot (`contact_min_size`).
+Thin litter: `rectangular` spreads it into the corners, and `soil` (a node with `cover_at`/`height_at`, such as
+`addons/aaa_drift`) makes it lie in the banked soil at walls and corners, all but `open_share` of it.
 `dust_bed` adds a decal of settled dust (`dust_color`, optional `dust_normal`/`dust_orm`) round the heap. The state
 adds `kinds` (drawn per kind); `rubble_check.gd` also checks the kit (`kit_worst_closure`, `kit_unbroken`,
-`kit_flat_min_aspect`). Large pieces (`large_size` and up) cast
+`kit_flat_min_aspect`) and litter on a soil bank (`litter_*`). Large pieces (`large_size` and up) cast
 shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
 `seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
@@ -567,4 +573,38 @@ The pool's grade was washed out against the Afterlight article (mean luma 0.36 t
 0.004 to 0.0025, fog ambient inject 0.15 to 0.08, sky ambient 1.0 to 0.8, SSAO intensity 1.6 to 2.0, contrast 1.22 to
 1.26, saturation 1.12 to 1.0. llvmpipe LOW, 1280x720, mean luma (0 to 1) 0.373 to 0.358 (view_2), 0.367 to 0.347
 (view_3), 0.364 to 0.347 (view_4), 0.388 to 0.365 (view_5); near-black share (below 0.05) 0.05 to 0.09 on view_3. The
-entrance stays 90% near-black on this software renderer (auto exposure is tuned on the RTX 3080). The yellow-green patch on the sunlit basin floor is not from this pass: master already has it since the soft stained-glass light (R5, 98b5c35f1e), and the haze, fog ambient, sky ambient and SSAO values, put back one at a time, leave this view unchanged. Before is the current master. Evidence `docs/images/contrast-before-after.jpg`.
+entrance stayed 90% near-black (not the software renderer: the RTX 3080 baseline is 89%; see Entrance exposure below). The yellow-green patch on the sunlit basin floor is not from this pass: master already has it since the soft stained-glass light (R5, 98b5c35f1e), and the haze, fog ambient, sky ambient and SSAO values, put back one at a time, leave this view unchanged. Before is the current master. Evidence `docs/images/contrast-before-after.jpg`.
+
+### Film look (AaaLens)
+
+`AaaLens` also does halation (`halation_intensity`, `_threshold`, `_cap`, `_radius`, `halation_tint`: light above the
+threshold is blurred wide both ways in three stride pairs and added back red-orange, like colour negative), a vignette
+(`vignette` in stops lost at the corner, `vignette_start`) and split toning (`split_tone`, `shadow_tint`,
+`highlight_tint`: only the hue moves, blended by stops around middle grey). All are off at 0 and skipped, so the
+streak, aberration and grain frames are unchanged. `tests/test_lens.py::test_lens_film_look`: the lamp's halation at
+30 px is (+9, +4, +2) of 255 both sideways and up and down and nothing shows far from it; the vignette leaves the
+centre alone and takes the corner below 60 % of its light; split toning keeps the grey background's brightness and turns
+the white bar warm. The pool uses halation 0.35 (threshold 2), vignette 0.8 stops and split tone 0.3: corner luma on
+the pool views 38 to 23, 12 to 5, 46 to 28 of 255, centre within 2. Evidence `docs/images/film-look.jpg` (llvmpipe LOW,
+1280x720). GPU cost is owed on Thor: halation adds a bright pass and six half-resolution blur passes.
+
+### Entrance exposure
+
+view_1_entrance (the dark corridor) was 90.7% near-black (luma below 0.05) because the meter wants +6.2 stops there and
+`AaaAutoExposure.max_brighten` defaulted to +1.5 (applied equals target, so not lag, `hold` or the renderer; SSAO off
+changes nothing; contrast 1.0 instead of 1.26 only gets 65%). Exposure alone only brightens the little light there is:
+the walls stay black and the doorway burns out (clamp sweep near-black 90.8, 80.1, 56.9, 35.2, 17.0, 9.5% at +1.5 to
++6.5, doorway blown-out share 0.24% to 1.75% at +4.5). The pool now sets `max_brighten = 2.5` and gives the corridor its
+own light: a warm shadowed omni at the doorway (the hall's bounce spilling in, energy 1.6, range 5, attenuation 2.0).
+The spill is a stand-in (group `stand_in_light`): delete it when the baked bounce lands, or the corridor is lit twice. Dynamic lights were used because the corridor is not rebaked.
+llvmpipe LOW 1280x720: view_1 mean luma 0.035 to 0.279, near-black 91% to 14%; views 2 to 7 mean luma unchanged to three
+places. Article passage: mean 0.27, 30% near-black. Evidence `docs/images/entrance-vs-afterlight.jpg` (article, before,
+after). Still far from the article: it has signage, wear and a baked bounce, ours is a clean tile box. Exposure easing
+across a bright and dark edge is tested (`tests/test_exposure.py`, `exposure_check.gd threshold`): per-frame change
+at most 0.0456 stops against a 0.0593 bound, no reversal, ends within 0.003 stop; faults (3x easing, snap at half the
+distance, wobble, 0.3x easing) each fail it.
+A second case, `exposure_check.gd corridor` (parametrised in the same test), is the pool's real jump: a wall 6.2 stops
+under the key to one at it, with the pool's clamp of 2.5 stops (it fails on the default 1.5, which starts the walk at
++1.5). Largest change 0.0584 stops in a frame against the easing's bound of 0.0617; no reversal; ends 0.004 stop from the
+target. Hovering stays under snap distance (0.9 m), where the dark side's target sits on the clamp and does not flip, so
+the test asserts the exposure stays put instead of averaging a swing.

@@ -208,6 +208,7 @@ def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the
     assert glass["decals"] == len(blur) + 1 and glass["has_halo"] and glass["bounce"]
     assert blur[0] < blur[-1] and all(b >= a for a, b in itertools.pairwise(blur)), blur
     assert max(glass["bounce_color"]) == pytest.approx(1.0)
+    assert glass["pane_balance"] > 0, "dim panes are lifted so blue and red survive the blur (PR 70 review)"
     # The blur must not grey the glass (review on PR 67): every layer keeps most of the image's saturation.
     sharp_saturation, *layer_saturation = glass["saturation"]
     assert min(layer_saturation) > 0.85 * sharp_saturation, glass["saturation"]
@@ -586,6 +587,12 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["kit_meshes"] == 12 and big["kit_unbroken"] == 0
     assert big["kit_worst_closure"] < 1e-4
     assert big["kit_flat_min_aspect"] > 0.5
+    # Litter gathers in the banked soil (open_share 0.12 stays on open floor), rests on top of it, reaches the
+    # corners of its rectangle, and no crumb stands on the floor like a peg.
+    assert big["litter_on_soil"] > 0.8 * big["litter_drawn"] > 0
+    assert big["litter_lowest_on_soil"] > 0.02, "on the 5 cm of soil, not under it"
+    assert big["litter_in_corners"] > 0 and big["litter_pegs"] == 0
+    assert 0 < big["litter_contacts"] <= big["litter_drawn"], "a contact blot under each piece on the floor"
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
     # A tall pile is climbable: a surface over its footprint, a hull per loose large piece, nothing for the rest.
@@ -627,7 +634,7 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
 @pytest.mark.godot
 def test_the_player_stands_on_the_rubble_heap_instead_of_sinking_through_it(settings: Settings) -> None:
     # The deck heap (build_pool.gd RubbleDeck: middle at 7, 0, -4.7, 0.7 m tall) was drawn only: a player dropped
-    # on it fell to the deck. Its collision surface follows the pile's height_at(), so the player stops on top.
+    # on it fell to the deck. Its collision surface follows the pile's surface_at(), so the player stops on top.
     import time
 
     platform = Platform(settings)
@@ -757,4 +764,14 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
         "texture_set": True,
         "engine_has_oblique": stats["engine_has_oblique"],
         "needs_oblique_claims": 1 if stats["engine_has_oblique"] else 0,
+        # What the mirror shows: its own layers and reach, never the main camera's screen-space passes or auto exposure
+        # (the reflection would be exposed twice), and an environment that follows the scene's as it changes.
+        # On an engine without the oblique near plane the receiving layer (20) is left out; 0xF does not hold it.
+        "view_layers": 0xF,
+        "view_far": 120.0,
+        "view_far_unlimited": 500.0,
+        "view_fog_density": pytest.approx(0.04),
+        "view_background_energy": pytest.approx(0.25),
+        "view_ssr": False,
+        "view_auto_exposure": False,
     }

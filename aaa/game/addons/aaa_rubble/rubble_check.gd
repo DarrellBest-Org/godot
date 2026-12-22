@@ -46,6 +46,7 @@ func _initialize() -> void:
 	stats["collision_smallest_triangle"] = smallest if body != null else 0.0
 	stats["collision_facing_down"] = facing_down
 	_check_meshes(stats)
+	_check_litter(stats)
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
 	quit(0)
@@ -92,3 +93,58 @@ func _check_meshes(stats: Dictionary) -> void:
 	stats["kit_worst_closure"] = worst_closure
 	stats["kit_unbroken"] = unbroken
 	stats["kit_flat_min_aspect"] = flat_aspect
+
+
+## A floor whose near half (z < 0) is covered with 5 cm of soil, standing in for addons/aaa_drift.
+class HalfBank extends Node3D:
+	func cover_at(_x: float, z: float) -> float:
+		return 1.0 if z < 0.0 else -1.0
+
+	func height_at(_x: float, z: float) -> float:
+		return 0.05 if z < 0.0 else 0.0
+
+
+## Thin litter with a soil bank: where its pieces lie, and whether any flake (plaster, tile) is a peg, nearly as
+## thick as it is wide.
+func _check_litter(stats: Dictionary) -> void:
+	var floor_node := Node3D.new()
+	var bank := HalfBank.new()
+	bank.name = "Bank"
+	floor_node.add_child(bank)
+	var litter := RubbleField.new()
+	floor_node.add_child(litter)
+	litter.soil = ^"../Bank"
+	litter.rectangular = true
+	litter.footprint = Vector2(8.0, 4.0)
+	litter.peak_height = 0.01
+	litter.size_min = 0.01
+	litter.size_max = 0.2
+	litter.fragment_count = 8000
+	var made := litter.generate()
+	var on_soil := 0
+	var lowest_on_soil := INF
+	var corner := 0
+	var pegs := 0
+	for child in litter.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null or cell.name == &"Contacts":
+			continue
+		var buffer := cell.multimesh.buffer
+		for i in range(0, buffer.size(), 20):
+			var x := buffer[i + 3]
+			var z := buffer[i + 11]
+			if z < 0.0:
+				on_soil += 1
+				lowest_on_soil = minf(lowest_on_soil, buffer[i + 7])
+			corner += 1 if absf(x) > 3.6 and absf(z) > 1.6 else 0
+			var width := Vector3(buffer[i], buffer[i + 4], buffer[i + 8]).length()
+			var thick := Vector3(buffer[i + 1], buffer[i + 5], buffer[i + 9]).length()
+			var flake := roundi(buffer[i + 16]) in [RubbleField.Kind.PLASTER, RubbleField.Kind.TILE]
+			pegs += 1 if flake and thick > width * 0.6 else 0
+	stats["litter_drawn"] = made["drawn"]
+	stats["litter_on_soil"] = on_soil
+	stats["litter_lowest_on_soil"] = lowest_on_soil
+	stats["litter_in_corners"] = corner
+	stats["litter_pegs"] = pegs
+	stats["litter_contacts"] = made["contacts"]
+	floor_node.free()
