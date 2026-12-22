@@ -1,0 +1,14 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://addons/aaa_render/shaders/glass_surface.gdshader" id="1"]
+
+[resource]
+resource_name = "glass_bottle"
+shader = ExtResource("1")
+shader_parameter/ior = 1.52
+shader_parameter/absorption_color = Color(0.42, 0.72, 0.42, 1)
+shader_parameter/absorption_distance = 0.02
+shader_parameter/dispersion = 0.34
+shader_parameter/thickness = 0.03
+shader_parameter/waviness = 0.012
+shader_parameter/wave_size = 0.08

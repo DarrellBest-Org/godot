@@ -67,6 +67,13 @@ lightmapping/bake_quality/high_quality_ray_count=1024
 anti_aliasing/quality/screen_space_aa=1
 environment/screen_space_reflection/roughness_quality=2
 
+[shader_globals]
+
+aaa_surface_filter={
+"type": "float",
+"value": 1.0
+}
+
 [threading]
 
 ; Godot before fork PR #141 can freeze on load: every worker waits for a shader that the main thread is still compiling.

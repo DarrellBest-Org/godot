@@ -1,0 +1,29 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://addons/aaa_rubble/rubble_piece_set.gd" id="1"]
+[ext_resource type="PackedScene" path="res://addons/aaa_rubble/pieces/concrete.glb" id="2"]
+[ext_resource type="Shader" path="res://addons/aaa_rubble/rubble_piece.gdshader" id="3"]
+[ext_resource type="Texture2D" path="res://addons/aaa_rubble/pieces/concrete_albedo.jpg" id="4"]
+[ext_resource type="Texture2D" path="res://addons/aaa_rubble/pieces/concrete_normal.jpg" id="5"]
+[ext_resource type="Texture2D" path="res://addons/aaa_rubble/pieces/concrete_orm.jpg" id="6"]
+
+[sub_resource type="ShaderMaterial" id="material"]
+shader = ExtResource("3")
+shader_parameter/piece_albedo = ExtResource("4")
+shader_parameter/piece_normal = ExtResource("5")
+shader_parameter/piece_orm = ExtResource("6")
+shader_parameter/scan_color = Color(0.77, 0.77, 0.77, 1)
+shader_parameter/finish_is_saturated = 0.0
+shader_parameter/dust = 0.5
+shader_parameter/soiling = 0.45
+
+[resource]
+script = ExtResource("1")
+scene = ExtResource("2")
+material = SubResource("material")
+kind = 0
+crumbs = "concrete_chip"
+stretch = Vector2(0.75, 1.4)
+face_down = 0.5
+painted = 0.15
+rigid = "block"

@@ -2,7 +2,7 @@ extends Node
 ## The runtime test harness: an autoload that lets a command line or an agent drive a running game, look at
 ## what it rendered and measure it. It is game-agnostic. A scene opts in through groups:
 ##
-## - `aaa_view`: Camera3D nodes, the fixed viewpoints (the node name is the stable file name).
+## - `aaa_view`: Camera3D nodes, the fixed viewpoints (the node name is the stable file name: no two alike).
 ## - `aaa_route`: a node whose Node3D children are checkpoints (see route_runner.gd).
 ## - `aaa_camera_path`: camera paths for fly-throughs and trailers (see addons/aaa_cinematics/camera_path.gd).
 ## - `aaa_player`: the player body, with `look(yaw, pitch)` and `place(position, yaw_degrees)`.
@@ -191,10 +191,15 @@ func _step_shots() -> Dictionary:
 	var shots: Array[Dictionary] = []
 	for view in views():
 		shots.append(await capture("shots/%s.png" % view.name, view.name))
-	var ok := not shots.is_empty()
-	print("SHOTS %s %d views" % ["OK" if ok else "FAIL", shots.size()])
-	return {"step": "shots", "ok": ok, "shots": shots,
-			"reason": "" if ok else "no Camera3D in group aaa_view"}
+	var reasons: Array[String] = []
+	for shot in shots:
+		if shot.has("error") and shot["error"] not in reasons:
+			reasons.append(shot["error"])
+	if shots.is_empty():
+		reasons.append("no Camera3D in group aaa_view")
+	var ok := reasons.is_empty()
+	print("SHOTS %s %d views %s" % ["OK" if ok else "FAIL", shots.size(), "; ".join(reasons)])
+	return {"step": "shots", "ok": ok, "shots": shots, "reason": "; ".join(reasons)}
 
 
 ## Plays a camera path or a sequence of them (the first in group aaa_camera_path when no name is given), each shot
@@ -474,12 +479,10 @@ func capture_frames(relative_dir: String, view_name: String, count: int, step: f
 	var previous := viewport.get_camera_3d()
 	var camera := previous
 	if not view_name.is_empty():
-		camera = null
-		for view in views():
-			if view.name == view_name:
-				camera = view
-		if camera == null:
-			return {"error": "no view named %s" % view_name}
+		var named := views().filter(func(view: Camera3D) -> bool: return view.name == view_name)
+		if named.size() != 1:
+			return {"error": "%s named %s" % ["no view" if named.is_empty() else "%d views are" % named.size(), view_name]}
+		camera = named[0]
 		camera.make_current()
 	if camera == null:
 		return {"error": "no active camera"}
@@ -564,12 +567,10 @@ func capture(relative_path: String, view_name: String = "") -> Dictionary:
 	var previous := viewport.get_camera_3d()
 	var camera := previous
 	if not view_name.is_empty():
-		camera = null
-		for view in views():
-			if view.name == view_name:
-				camera = view
-		if camera == null:
-			return {"error": "no view named %s" % view_name}
+		var named := views().filter(func(view: Camera3D) -> bool: return view.name == view_name)
+		if named.size() != 1:
+			return {"error": "%s named %s" % ["no view" if named.is_empty() else "%d views are" % named.size(), view_name]}
+		camera = named[0]
 		camera.make_current()
 	if camera == null:
 		return {"error": "no active camera"}
