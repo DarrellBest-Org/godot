@@ -8,6 +8,7 @@
 #include "../half_inc.glsl"
 
 #include "scene_forward_clustered_inc.glsl"
+#include "../streaming_feedback_inc.glsl"
 
 #define SHADER_IS_SRGB false
 #define SHADER_SPACE_FAR 0.0
@@ -880,6 +881,11 @@ void main() {
 
 #include "scene_forward_clustered_inc.glsl"
 
+#ifdef MODE_RENDER_STREAMING_FEEDBACK
+#define STREAMING_FEEDBACK_RECORD
+#endif
+#include "../streaming_feedback_inc.glsl"
+
 /* Varyings */
 
 layout(location = 0) in vec3 vertex_interp;
@@ -1054,6 +1060,10 @@ layout(location = 1) out uvec2 voxel_gi_buffer;
 #endif
 
 #endif //MODE_RENDER_NORMAL
+
+#ifdef MODE_RENDER_STREAMING_FEEDBACK
+layout(location = 0) out uvec2 streaming_feedback_buffer;
+#endif
 #else // RENDER DEPTH
 
 #ifdef MODE_SEPARATE_SPECULAR
@@ -3129,5 +3139,18 @@ void main() {
 	}
 #endif
 
+#ifdef MODE_RENDER_STREAMING_FEEDBACK
+	streaming_feedback_begin();
+#endif
+
 	fragment_shader(scene_data_block.data);
+
+#ifdef MODE_RENDER_STREAMING_FEEDBACK
+	// Let what is behind a transparent surface report as well. In blocks, so that it doesn't depend on which texture a pixel takes.
+	uvec2 pixel = uvec2(gl_FragCoord.xy) >> 1u;
+	if (STREAMING_IS_TRANSPARENT(draw_call.uv_offset) && ((pixel.x + pixel.y + STREAMING_PHASE(draw_call.uv_offset) + STREAMING_MATERIAL(draw_call.uv_offset)) & 1u) != 0u) {
+		discard;
+	}
+	streaming_feedback_buffer = streaming_feedback_end(draw_call.uv_offset, draw_call.multimesh_motion_vectors_previous_offset);
+#endif
 }

@@ -177,4 +177,26 @@ TEST_CASE("[TextureStreamingSolver] First resident mip for a level of detail") {
 	CHECK(TextureStreamingSolver::lod_to_mip(2.3f, 1, TAIL) == 2);
 }
 
+TEST_CASE("[TextureStreamingSolver] Unconfirmed textures give up their detail first") {
+	LocalVector<Item> items = { _visible(0, 1.0f), _visible(0, 100.0f) };
+	items[1].confirmed = false;
+
+	TextureStreamingSolver::solve(items, CHAIN[0] + CHAIN[2]);
+	CHECK(items[0].target_mip == 0);
+	CHECK(items[1].target_mip == 2);
+
+	TextureStreamingSolver::solve(items, CHAIN[1] + CHAIN[TAIL]);
+	CHECK(items[0].target_mip == 1);
+	CHECK(items[1].target_mip == TAIL);
+
+	TextureStreamingSolver::solve(items, 2 * CHAIN[0]);
+	CHECK_MESSAGE(items[1].target_mip == 0, "They are loaded when there is room.");
+}
+
+TEST_CASE("[TextureStreamingSolver] Required memory is the pinned textures and the tails") {
+	LocalVector<Item> items = { _visible(0), _visible(2), _cached(1, 0) };
+	items[1].pinned = true;
+	CHECK(TextureStreamingSolver::solve(items, 1).required_bytes == CHAIN[TAIL] + CHAIN[0] + CHAIN[TAIL]);
+}
+
 } // namespace TestTextureStreamingSolver

@@ -48,6 +48,7 @@ public:
 		uint8_t resident_mip = 0; // What is in video memory now.
 		uint8_t wanted_mip = 0; // What the visible surfaces need. Ignored unless visible.
 		bool visible = false;
+		bool confirmed = true; // False if the texture is only assumed to be on screen, for example because it may be hidden behind something.
 		bool pinned = false; // Always full resolution, whatever the budget is.
 		float importance = 0.0f; // Under pressure, visible textures with a low importance lose detail first.
 		uint64_t last_used_frame = 0; // Textures out of view are evicted least recently used first.
@@ -58,6 +59,7 @@ public:
 	struct Result {
 		uint64_t target_bytes = 0; // With every texture at its target mip.
 		uint64_t wanted_bytes = 0; // What the current view asks for, before the budget is applied.
+		uint64_t required_bytes = 0; // What can't be given up: the pinned textures and the tails.
 	};
 
 	// Fills target_mip of every item. The total only exceeds the budget when the pinned textures and the
