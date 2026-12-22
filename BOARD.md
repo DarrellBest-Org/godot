@@ -46,6 +46,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P1, P9 | Image sharpness: shimmering debris and tile moire, soft fine detail (gap 9 in GAPS.md): temporal stability and detail measures on the pool, checked with motion blur (#84) | Claude (Angel's thread) | claimed | `claude/image-sharpness` | | 2026-12-22 06:00 | entrance #86 in review |
 | G8 | Rubble step 4: big grey chunks too light up close (wet and dry), then twisted metal, sheet and rebar in the rubble kit, usable outside the pool | Claude (Angel's thread) | in progress | `claude/debris-chunks`, `claude/debris-metal` | | 2026-12-22 10:35 | step 3 merged (#122); two PRs, no lights |
 | G9, G2 | Trees with distance versions (lit impostors past a distance set by tree size, no pop at the swap) and foliage density per `AaaQuality` preset; HIGH stays as it is | Claude (Angel's thread) | claimed | `feature/project-thread-tou0y2` | | 2026-12-22 09:45 | follow-ups from the review of #119 |
+| R9, R18 | Night sky: moon with its real phase and place, moonlight through clouds, real stars and Milky Way, light pollution set by the game. Then weather states (clear, haze, broken, overcast, storm, mist) that blend | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 11:10 | `addons/aaa_sky` only |
 
 ## Free to claim (highest impact first)
 
