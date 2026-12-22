@@ -660,10 +660,13 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
     assert "already belongs to mirror" in tail
     line = next(line for line in tail.splitlines() if line.startswith("BUILD MIRROR "))
     stats = json.loads(line[len("BUILD MIRROR ") :])
+    # A mirror that needs the oblique near plane claims its receivers only on an engine that has it (the fork's).
     assert stats == {
         "first_added": 1,
         "second_while_first_holds": 0,
         "first_removed": 0,
         "first_re_added": 1,
         "texture_set": True,
+        "engine_has_oblique": stats["engine_has_oblique"],
+        "needs_oblique_claims": 1 if stats["engine_has_oblique"] else 0,
     }

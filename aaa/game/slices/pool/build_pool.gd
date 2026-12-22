@@ -172,6 +172,7 @@ func _build_basin() -> void:
 	deck_mirror.materials = [load("res://materials/tile_floor.tres")]
 	deck_mirror.extent = Vector2(24.0, 12.0)
 	deck_mirror.strength = 1.0
+	deck_mirror.needs_oblique = true
 	_add(basin, deck_mirror)
 
 
