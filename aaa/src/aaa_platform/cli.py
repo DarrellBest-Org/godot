@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -548,12 +550,19 @@ def _rest(values: list[str]) -> list[str]:
     return values[1:] if values and values[0] == "--" else values
 
 
+def _terminated(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
         # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
         parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
+    if threading.current_thread() is threading.main_thread():
+        # `timeout 100 aaa ...` or a job runner's stop ends only this process: end what it started too (below).
+        signal.signal(signal.SIGTERM, _terminated)
     platform = Platform()
     try:
         result = dispatch(platform, args)

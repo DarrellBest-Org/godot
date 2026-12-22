@@ -438,9 +438,13 @@ def test_imports_elsewhere_have_no_quiet_timeout() -> None:
     assert (godot.IMPORT_QUIET_SECONDS is None) is (not process.WINDOWS)
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc and sends SIGINT")
-def test_ctrl_c_stops_the_game_a_command_was_waiting_for(tmp_path: Path) -> None:
-    """The child has a session of its own, so the terminal's Ctrl-C reaches only the command."""
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc and sends signals")
+@pytest.mark.parametrize(("sent", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_a_stopped_command_stops_the_game_it_was_waiting_for(
+    tmp_path: Path, sent: signal.Signals, exit_code: int
+) -> None:
+    """The child has a session of its own, so the terminal's Ctrl-C, or the SIGTERM of `timeout 100 aaa ...`,
+    reaches only the command."""
     pid_file = tmp_path / "pid"
     godot = tmp_path / "godot"
     godot.write_text(f"#!/bin/sh\necho $$ > {pid_file}.part; mv {pid_file}.part {pid_file}\nexec sleep 25\n")
@@ -452,8 +456,8 @@ def test_ctrl_c_stops_the_game_a_command_was_waiting_for(tmp_path: Path) -> None
         time.sleep(0.05)
     child = Path("/proc") / pid_file.read_text().strip()
     assert child.is_dir()
-    command.send_signal(signal.SIGINT)
-    assert command.wait(timeout=20) == 130
+    command.send_signal(sent)
+    assert command.wait(timeout=20) == exit_code
     assert not child.is_dir() or ") Z " in (child / "stat").read_text(), "the game outlived the command"
 
 

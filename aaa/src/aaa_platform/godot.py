@@ -883,6 +883,11 @@ class RunManager:
             with contextlib.suppress(AaaError):
                 self.stop(run_id)
 
+    def kill_all(self) -> None:
+        """Ends every live run without asking the game first: for a server that is being terminated itself."""
+        for run in self._snapshot():
+            process.kill_group(run.popen)
+
     def list(self) -> list[dict[str, Any]]:
         return [
             {
