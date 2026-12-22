@@ -174,7 +174,9 @@
 [ext_resource type="Script" path="res://addons/aaa_render/lens.gd" id="172_gi1ti"]
 [ext_resource type="Shader" path="res://materials/shaders/vignette.gdshader" id="173_o81nu"]
 [ext_resource type="Script" path="res://addons/aaa_render/stained_glass.gd" id="174_a86o6"]
-[ext_resource type="Texture2D" path="res://textures/glass/pool_stained_glass.png" id="175_eqj0t"]
+[ext_resource type="Texture2D" path="res://textures/glass/iris_violet.png" id="175_eqj0t"]
+[ext_resource type="Texture2D" path="res://textures/glass/iris_rose.png" id="175_rose"]
+[ext_resource type="Texture2D" path="res://textures/glass/iris_blue.png" id="175_blue"]
 [ext_resource type="LightmapGIData" path="res://slices/pool/pool.lmbake" id="176_1b54h"]
 [ext_resource type="Script" path="res://addons/aaa_render/wear_volume.gd" id="177_0ggbq"]
 [ext_resource type="CompressedTexture3D" path="res://slices/pool/pool_wear.png" id="178_fsns3"]
@@ -4762,8 +4764,8 @@ directional_shadow_max_distance = 45.0
 
 [node name="StainedGlass" type="Node3D" parent="Lighting" unique_id=1563382682]
 script = ExtResource("174_a86o6")
-image = ExtResource("175_eqj0t")
-window = NodePath("../../Walls/arch_bay_a_013")
+images = Array[Texture2D]([ExtResource("175_eqj0t"), ExtResource("175_rose"), ExtResource("175_blue")])
+windows = Array[NodePath]([NodePath("../../Walls/arch_bay_c_005"), NodePath("../../Walls/arch_bay_b_008"), NodePath("../../Walls/arch_bay_b_011"), NodePath("../../Walls/arch_bay_a_013"), NodePath("../../Walls/arch_bay_c_016"), NodePath("../../Walls/arch_bay_c_018"), NodePath("../../Walls/arch_bay_a_020"), NodePath("../../Walls/arch_bay_b_023"), NodePath("../../Walls/arch_bay_b_025"), NodePath("../../Walls/arch_bay_a_028")])
 sun = NodePath("../Sun")
 
 [node name="HallProbe" type="ReflectionProbe" parent="Lighting" unique_id=1640378813]

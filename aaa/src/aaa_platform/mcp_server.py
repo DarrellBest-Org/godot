@@ -199,7 +199,7 @@ async def bake_impostor(model: str, out: str | None = None, frames: int = 12, fr
 async def make_stained_glass(
     seed: int = 0, out: str | None = None, width: int = 512, height: int = 1024
 ) -> dict[str, Any]:
-    """Draws a leaded stained-glass window (mirrored Voronoi panes, a warm rose, lead lines) as an RGBA PNG whose
+    """Draws a leaded stained-glass window (irises on opalescent glass, mirrored, lead lines) as an RGBA PNG whose
     alpha is opacity, for AaaStainedGlass: one image colours the glass, the bake's light through it and the sun's
     patch on the floor. Same seed, same image. Default path: artifacts/decals/stained_glass_<seed>.png."""
     return await _call(lambda: platform().stained_glass(seed, out, (width, height)))
@@ -276,6 +276,7 @@ async def render_lighting_reference(
     rows: int = 6,
     cols: int = 8,
     bake: str = "scene",
+    keep_glass: bool = False,
 ) -> dict[str, Any]:
     """Measures the game's lighting against ground truth for one view. Exports the scene's geometry, sun and sky,
     path-traces it in Blender Cycles with every surface the same grey clay, renders the game's own clay frame of
@@ -284,9 +285,10 @@ async def render_lighting_reference(
     largest gaps; side_by_side and heatmap are PNGs to look at. Needs Blender and a display; takes a few
     minutes (most of it the game run). bake: the clay variant's lightmap is baked first (scene = its
     LightmapGI's settings, or low, medium, high, ultra), so its bounce light is clay's; none uses the scene's own
-    real-albedo lightmap instead (quicker, not like for like)."""
+    real-albedo lightmap instead (quicker, not like for like). keep_glass keeps stained glass (AaaStainedGlass) and
+    the coloured light through it in both frames; without it that glass is clear."""
     return await _call(
-        lambda: platform().reference(scene, view, (width, height), samples, out, (rows, cols), bake),
+        lambda: platform().reference(scene, view, (width, height), samples, out, (rows, cols), bake, keep_glass),
         _project_lock,
     )
 

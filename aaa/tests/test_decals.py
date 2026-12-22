@@ -70,8 +70,14 @@ def test_stained_glass_is_deterministic_mirrored_and_its_alpha_is_opacity(settin
     assert not np.array_equal(a, np.asarray(Image.open(tmp_path / "c.png"))) and other["seed"] == 4
     # Mirrored left to right, pixel for pixel.
     assert np.array_equal(a, a[:, ::-1])
-    assert set(np.unique(a[..., 3])) == {220, 255}, "glass about 0.86 opaque, lead fully"
-    assert 0.05 < first["lead"] < 0.3
+    alpha = a[..., 3]
+    assert alpha.min() == 240 and alpha.max() == 255, "glass 0.94 opaque, lead fully"
+    assert 0.1 < first["lead"] < 0.35
+    # Pale enough to light a room, and really coloured: its panes hold every main hue.
+    hsv = np.asarray(Image.open(tmp_path / "a.png").convert("RGB").convert("HSV"))[alpha == 240].astype(float)
+    assert hsv[:, 2].mean() > 160
+    hues = np.histogram(hsv[hsv[:, 1] > 90][:, 0], bins=6, range=(0, 256))[0]
+    assert (hues / len(hsv) > 0.01).sum() >= 4, hues
     with pytest.raises(AaaError):
         platform.stained_glass(1, str(tmp_path / "d.png"), (10, 10))
 
