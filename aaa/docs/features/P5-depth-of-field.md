@@ -1,8 +1,8 @@
 # P5 Depth of field
 
-**Rating: 50 / 100.** Goal: 100. Focus blur.
+**Rating: 62 / 100.** Goal: 100. Focus blur.
 
-**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Nothing in the fork.
+**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Built `AaaDepthOfField` (thin-lens units, separate near and far layers, blades and cat-eye, autofocus): mean error vs a 256-render accumulation is about 40% to 85% lower than stock on five cases, no halo at depth edges, lamp light kept, off is bit-identical. No GPU numbers, 2x MSAA unchecked, not on in the pool, no G18 focus key yet.
 
 ## What 100 looks like
 
