@@ -289,7 +289,21 @@ which ships with the platform rather than the game, so it runs on any project. E
 `rubble_field.gd` on a Node3D makes a heap from `fragment_count` fragments (up to millions) when the scene
 loads: the elliptical pile (`footprint`, `peak_height`) is filled as a volume, every fragment buried deeper
 than its own size is dropped, and the rest is drawn with MultiMesh per `cell_size` cell and size class.
-Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Large pieces (`large_size` and up) cast
+Sizes follow a power law (`size_min`, `size_max`, `size_exponent`). Each piece is one of four kinds, mixed by
+`kind_shares` (concrete, plaster, tile, brick): a fragment kit of convex pieces cut from a box by planes (three shapes a
+kind; plaster and tile are flat with cuts spread round them, bricks keep their size and lose an end, concrete is a
+lump). Pieces lie at rest on their broad side, turned at random and tilted with the heap's slope. `rubble_kit.gdshader`
+shades each face by what it was (paint over plaster, glaze over biscuit, brick skin over clay, concrete paste), with
+dust on up faces and buried pieces darker; colours are `paint_colors`, `glaze_colors`, `brick_color`, `concrete_color`.
+The concrete lumps come from photogrammetry scans when `scan_scenes` names some (one model each, simplified to
+`scan_triangles` at load, recoloured from `concrete_color` by `rubble_scan.gdshader`). `lumpiness` makes the heap an
+irregular slump instead of a dome. Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
+`soil_color`, `soiling`, `dust`, `grime`), and pieces on the floor get a soft dark contact blot (`contact_min_size`).
+Thin litter: `rectangular` spreads it into the corners, and `soil` (a node with `cover_at`/`height_at`, such as
+`addons/aaa_drift`) makes it lie in the banked soil at walls and corners, all but `open_share` of it.
+`dust_bed` adds a decal of settled dust (`dust_color`, optional `dust_normal`/`dust_orm`) round the heap. The state
+adds `kinds` (drawn per kind); `rubble_check.gd` also checks the kit (`kit_worst_closure`, `kit_unbroken`,
+`kit_flat_min_aspect`) and litter on a soil bank (`litter_*`). Large pieces (`large_size` and up) cast
 shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
 `seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
@@ -300,6 +314,24 @@ Fragments take light from the bake's probes, not the lightmap. Collision: a pile
 height, plus a convex hull (the fragment's own mesh) per large fragment lying loose outside it. Medium and small
 pieces have none; thin litter stays walk-through. The body's footstep surface is `surface` (default `rubble`), and it
 is left out of the Blender reference export. The state adds `collision_triangles` and `collision_hulls`.
+
+## Soil drifts (`addons/aaa_drift`)
+
+`drift_bank.gd` on a Node3D banks soil, silt and dust up over a rectangle of floor (`size`, centred on the node) when the
+scene loads: highest along the `walls` (pairs of X, Z points; `wall_weights` for curbs) and more in corners
+(`corner_boost`), round heaps (`mounds`: X, Z, radius, height), skipping `holes`. `reach_min` to `reach_max`, `gaps`,
+`patches` and `raggedness` shape the outline; `peak_height` is the soil's height at a wall (noise and corners take it up
+to about 1.8 times that). The mesh is drawn twice: solid soil (`drift_soil.gdshader`) cut into grit at the rim, and a
+see-through silt film past it (`drift_film.gdshader`). Clods and chips lie half sunk in it (`clods_per_m2`, `chips_per_m2`,
+`chip_colors`), drawn up to `debris_range`. `material` is a ShaderMaterial of `drift_soil.gdshader` with two scans
+(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings. The pool uses Poly Haven `brown_mud_rocks_01` and
+`brown_mud_dry`.
+
+Visual only: no collision and no shadow casting; light comes from the bake's probes. Same `seed`, same soil. To lay debris
+on it: `height_at(x, z)` and `cover_at(x, z)` in the node's space (cover: 0 at the rim, 1 deep in the bank, below 0
+outside), `height_at_global(position)` in the world. They work before the node is ready. State: `drift.<node name>`
+(triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
+`godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
 ## Wear volumes
 
@@ -533,10 +565,14 @@ projects the image along `sun` from the window onto what the light reaches (`pat
 reports `stained_glass.<node>.glass_surfaces`, `patch_position` and `patch_size`. Clay mode leaves it out. The
 pool's is `Lighting/StainedGlass` on the x = -3 south window (`game/textures/glass/pool_stained_glass.png`).
 
-`aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: a damp-darkened patch, nested
-tide lines (dark where the dissolved minerals were left at the drying edge, a pale salt bloom on their dry side),
-and runs below it; leak at the top, alpha zero at every border. `aaa crack --seed 2` (MCP `make_crack_texture`)
-draws a branching crack, dark core and paler chipped margin, any rotation. Both are byte-identical per seed; the
+`aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: broad tongues and thin runs
+from a source along the top, three to five drying cycles overlapping, each a warm-brown damp area with a dark tide
+line (sharp outside, soft inside) and a little salt here and there; `--streaks` sets how many runs; alpha zero at
+every border. Every colour but the salt is darker than a dark concrete wall, so a stain darkens that too. `aaa crack --seed 2` (MCP `make_crack_texture`)
+draws a branching crack, any rotation: a near-black gap that opens and pinches to a hairline, chipped spots with
+paler dust, and a soft band of dirt that keeps it readable in the mipmaps. Use both at `albedo_mix` 1 (the
+scatter's default). Transparent pixels carry the dirt's or damp's colour, because the decal atlas averages colour
+without alpha. Evidence: `docs/images/decals-stain-crack.jpg`. Both are byte-identical per seed; the
 pool's `game/decals/stain_1..4.png` are seeds 1-4 and `crack_1..3.png` seeds 1-3, at the default sizes.
 
 `AaaDecalScatter` (`addons/aaa_dressing/decal_scatter.gd`) places such decals: it reads the triangles of every
@@ -547,7 +583,20 @@ area with `scatter_seed`, `spacing` metres apart. A face partly outside the box 
 small box over a big floor still fills. Mirrored instances (negative scale) are handled. On walls `upright` keeps
 a texture's top up (a stain runs down). It warns when it places fewer than `count`. The decals are built at
 `_ready` and not saved with the scene, so the triangle scan runs on every load: point `target` at the group that
-holds the surfaces, not a whole level. `placements()` lists them. The pool's three scatters (10 stains, 12 wall
+holds the surfaces, not a whole level. `placements()` lists them.
+
+Following a player is cheap: each mesh's triangles are sorted once into a grid of small cells (cached for every
+scatter and instance that uses the mesh, dropped on `Mesh.changed`, at most `CACHE_TRIANGLES` = 1.5 million
+triangles, least recently used out first), and a re-scatter reads only the cells its box touches. Move the node,
+then call `rebuild()`. Several property changes in a frame scatter once, at the end of the frame or when
+`placements()` asks. `scan` tells what the last rebuild read, `AaaDecalScatter.clear_cache()` frees the grids.
+Placements for a seed are the same as a full walk of the triangles gives. On a hilly ground of 150,152 triangles
+with a 4 x 2 x 4 m box (CPU time in a 4-core cloud container, headless, not a game machine): first
+scatter 44-57 ms (37-53 ms before, without a cache), later ones 1.2-2.3 ms (38-49 ms before), six properties
+changed at once 1.3-1.9 ms (231-305 ms before); the mesh's grid takes 3.8 MB.
+Test: `test_the_scatter_finds_what_a_full_walk_finds_and_reads_only_what_is_near`.
+
+ The pool's three scatters (10 stains, 12 wall
 cracks, 10 floor cracks) are in `build_pool.gd`'s DECALS table; cost on an RTX 3080: about 50 ms load, no
 measurable frame time. Evidence:
 `docs/images/decal-scatter.jpg`. Test: `test_dressing_generators_are_seeded_and_stay_on_their_wall`.
