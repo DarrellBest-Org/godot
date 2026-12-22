@@ -43,6 +43,41 @@ metadata/aaa_action = &"opne"
 [node name="Cellar" type="Node3D" parent="."]
 [node name="overview" type="Camera3D" parent="Cellar" groups=["aaa_view"]]
 """
+SKY = """[gd_scene format=3]
+[ext_resource type="Script" path="res://addons/aaa_sky/sky.gd" id="1"]
+[sub_resource type="Environment" id="1"]
+[node name="Main" type="Node3D"]
+[node name="World" type="WorldEnvironment" parent="."]
+environment = SubResource("1")
+[node name="Sky" type="Node" parent="." node_paths=PackedStringArray("world")]
+script = ExtResource("1")
+world = NodePath("../World")
+cloud_cover = 0.0
+cirrus = 0.0
+cloud_resolution = 1024
+"""
+SAVER = """@tool
+extends EditorPlugin
+func _enter_tree() -> void:
+	_run.call_deferred()
+func _frames(count: int) -> void:
+	for i in count:
+		await get_tree().process_frame
+func _run() -> void:
+	await _frames(5)
+	while EditorInterface.get_resource_filesystem().is_scanning():
+		await _frames(1)
+	for i in 2:
+		EditorInterface.open_scene_from_path("res://main.tscn")
+		await _frames(8)
+		EditorInterface.save_scene()
+		await _frames(3)
+		var world := EditorInterface.get_edited_scene_root().get_node("World") as WorldEnvironment
+		print("SAVED haze=%d sky=%s" % [world.compositor.compositor_effects.size(), world.environment.sky != null])
+		EditorInterface.close_scene()
+		await _frames(3)
+	get_tree().quit()
+"""
 
 
 def _game(folder: Path, monkeypatch: pytest.MonkeyPatch, scene: str, addons: list[str], autoload: str = "") -> Platform:
@@ -54,6 +89,31 @@ def _game(folder: Path, monkeypatch: pytest.MonkeyPatch, scene: str, addons: lis
     (folder / "player.gd").write_text(PLAYER)
     monkeypatch.setenv("AAA_PROJECT", str(folder))
     return Platform(Settings.load())
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_saving_a_scene_in_the_editor_leaves_the_sky_nodes_haze_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each save stored the haze AaaSky had made, and each opening made one more."""
+    game = tmp_path / "sky"
+    platform = _game(game, monkeypatch, SKY, ["aaa_sky"])
+    platform.godot.import_assets()
+    # Turned on after the import, which runs plugins too.
+    saver = game / "addons" / "saver"
+    saver.mkdir()
+    (saver / "plugin.gd").write_text(SAVER)
+    (saver / "plugin.cfg").write_text(
+        '[plugin]\nname="saver"\ndescription=""\nauthor=""\nversion="1"\nscript="plugin.gd"\n'
+    )
+    (game / "project.godot").write_text(PROJECT.format(autoload="", plugins='"res://addons/saver/plugin.cfg"'))
+    settings = platform.settings
+    command = [*process.display_prefix(settings.display, (640, 360)), str(settings.require_godot()), "--editor"]
+    run = process.run([*command, "--path", str(game), "--audio-driver", "Dummy"], timeout=300)
+    # Still there for whoever goes on editing, and still one at the second opening.
+    assert run.lines_with("SAVED ") == ["SAVED haze=1 sky=true"] * 2, run.output[-2000:]
+    assert "sky_haze.gd" not in (game / "main.tscn").read_text()
 
 
 @pytest.mark.godot
