@@ -117,6 +117,9 @@ func _draw(case: Dictionary, out_dir: String) -> String:
 	RenderingServer.directional_soft_shadow_filter_set_quality(int(case.get("filter", 3)))
 	if case.get("tight", false):
 		AaaShadowTuning.tighten(scene.sun)
+	if case.get("engine", false):
+		# The engine's own contact shadows (fork master only; the project setting needs override.cfg).
+		light.set("shadow_contact_shadows_allow", true)
 	_set_all(light, case.get("sun", {}))
 	_set_all(viewport, case.get("viewport", {}))
 	if case.has("effect"):
