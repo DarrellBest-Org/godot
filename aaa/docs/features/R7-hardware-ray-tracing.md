@@ -1,8 +1,8 @@
 # R7 Hardware ray tracing
 
-**Rating: 20 / 100.** Goal: 100. Using the GPU's ray-tracing hardware for lighting effects.
+**Rating: 25 / 100.** Goal: 100. Using the GPU's ray-tracing hardware for lighting effects.
 
-**Rating basis:** Fork PR 76 (aaa/4.7, merged 2026-12-22, reviewed by a second agent) turns on `VK_KHR_ray_query`, builds a BLAS per triangle surface and a TLAS per scenario every frame, and traces it from a compute debug view (raster vs ray traced in [the pool image](../images/rt-scene-pool-raster-vs-rt.jpg)). Sub-feature 1 is partial (no compaction, no refit; pool BVH heaps 54.5 MB against the 300 MB budget) and 3 is partial (works in compute; no pytest yet). Fork PR 91 (merged 2026-12-22, reviewed by a second agent) adds the material surface cache, MultiMesh items, alpha cutouts and a first consumer, reflections (sub-feature 4 is partial: R6 only). The traced pool now shows its real materials ([raster vs ray traced](../images/rt-step2-pool-view5.jpg)). Verified on lavapipe only; no GPU timings, so 20.
+**Rating basis:** Fork PR 76 (aaa/4.7, merged 2026-12-22, reviewed by a second agent) turns on `VK_KHR_ray_query`, builds a BLAS per triangle surface and a TLAS per scenario every frame, and traces it from a compute debug view (raster vs ray traced in [the pool image](../images/rt-scene-pool-raster-vs-rt.jpg)). Sub-feature 1 is partial (no compaction, no refit; pool BVH heaps 54.5 MB against the 300 MB budget) and 3 is partial (works in compute; no pytest yet). Fork PR 91 (merged 2026-12-22, reviewed by a second agent) adds the material surface cache, MultiMesh items, alpha cutouts and a first consumer, reflections (sub-feature 4 is partial: R6 only). The traced pool now shows its real materials ([raster vs ray traced](../images/rt-step2-pool-view5.jpg)). Fork PR 120 (merged 2026-12-22, reviewed by a second agent) adds the second consumer, soft sun shadows ([R5](R5-shadows.md)), and the first denoiser. Verified on lavapipe only; no GPU timings, so 25.
 
 ## What 100 looks like
 
@@ -43,7 +43,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 - **Stock Godot 4.7.2:** The RenderingDevice drivers create acceleration structures; the renderer uses none of it, and the Vulkan driver never enabled ray queries.
 - **Ours (PR 76):** `rendering/ray_tracing/enabled`; `RayTracingScene` (shared geometry heaps, BLAS per surface, TLAS per scenario per frame, instance records); `Viewport.DEBUG_DRAW_RAY_TRACING` with lit, albedo, normal and instance views. Rendering is byte-identical with it off.
 - **Ours (PR 91):** `RayTracingSurfaceCache` draws each mesh and material set once from six sides, so custom shaders trace with their real albedo and emission (2048 atlas; cards unused for 60 frames give up their room when it is full). Alpha cutouts and MultiMesh items are traced; hits are lit by the sun, lightmaps, lightmap probes or the sky. Reflections where SSR misses ([test room](../images/rt-step2-mirror-room.jpg)). Pool: 252 geometries, 675,381 triangles, 57,794 instances in view 5, 121 card sets, atlas 38% used. A material that writes something view-dependent into `EMISSION` must skip it when `PROJECTION_MATRIX[3][3]` is not 0.
-- **Gap to 100:** Particles, skinning, decals and GPU-written MultiMeshes in the TLAS, recapture when a material changes, BLAS compaction and TLAS refit, shadows and GI as consumers (R3, R5), a denoiser, GPU timings on Thor, and the software fallback.
+- **Ours (PR 120):** Ray traced sun shadows for opaque surfaces, denoised over time and space; pixels are byte-identical with ray tracing off.
+- **Gap to 100:** Particles, skinning, decals and GPU-written MultiMeshes in the TLAS, recapture when a material changes, BLAS compaction and TLAS refit, GI as a consumer (R3), a denoiser that holds up in motion, GPU timings on Thor, and the software fallback.
 
 ## How it gets built
 
@@ -53,6 +54,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Scene BVH manager
-2. RT shadows (simplest consumer)
+2. RT shadows (sun in PR 120; local lights open)
 3. RT reflections (first version in PR 91)
 4. RT GI tier

@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 34 of 100** (rendering and lighting 29, post 41, geometry 32, tools 40).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 34 of 100** (rendering and lighting 30, post 41, geometry 32, tools 40).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -118,7 +118,7 @@ is part of the first feature that needs it.
 
 ## Index
 
-### Rendering and lighting (average 28)
+### Rendering and lighting (average 30)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -126,9 +126,9 @@ is part of the first feature that needs it.
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 66 | Both |
 | R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 30 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 40 | Engine C++ for runtime relight; placement tooling as an add-on |
-| R5 | [Shadows](R5-shadows.md) | 48 | Engine C++ |
+| R5 | [Shadows](R5-shadows.md) | 56 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
-| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 20 | Engine C++ |
+| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 25 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 45 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 58 | Add-on first; engine C++ only for new shading models |
