@@ -598,79 +598,66 @@ def test_two_band_tile_hides_low_pass_step_across_cut_without_blurring() -> None
     assert abs(ge_after - ge_before) / ge_before < 0.10
 
 
+def _clean_change_metrics(est: np.ndarray, ref: np.ndarray) -> tuple[float, float]:
+    """Scale-matched linear RMS change (relative to ``ref`` RMS) and share of pixels whose luminance moved > 10%."""
+    ref_rms = float(np.sqrt(np.mean(ref**2)))
+    rms = _scale_matched_rms(est, ref) / max(ref_rms, 1e-12)
+    scale = float(np.sum(est * ref) / max(float(np.sum(est * est)), 1e-12))
+    y_ref = np.maximum(scan.luminance(ref), 1e-4)
+    y_est = scan.luminance(est * scale)
+    moved10 = float((np.abs(y_est - y_ref) / y_ref > 0.10).mean())
+    return rms, moved10
+
+
 def test_real_scans_delighting_and_clean_stability() -> None:
-    """Checks de-lighting and clean-scan stability on real Poly Haven scans at 512 px."""
-    # Painted plaster wall and concrete wall: clean scans stay under 3%, lit cases beat review baselines.
+    """Checks de-lighting and clean-scan stability on real Poly Haven scans in the repo at 512 px."""
+    # Painted plaster wall and concrete wall: clean scans stay under 2% RMS and < 2% pixels > 10%; lit beats baselines.
     for name, min_with_nor, min_no_nor in (
         ("painted_plaster_wall", 0.91, 0.72),
         ("concrete_wall_003", 0.52, 0.43),
     ):
         orig, nor = _load_polyhaven(name, 512)
         lit = _relight_scan(orig, nor)
-        orig_rms, raw_rms = float(np.sqrt(np.mean(orig**2))), _scale_matched_rms(lit, orig)
+        raw_rms = _scale_matched_rms(lit, orig)
 
         clean_n, _ = scan.delight(orig, normal=nor)
         clean_lf, _ = scan.delight(orig)
         lit_n, _ = scan.delight(lit, normal=nor)
         lit_lf, _ = scan.delight(lit)
-        cn_pct = _scale_matched_rms(clean_n, orig) / orig_rms
-        cl_pct = _scale_matched_rms(clean_lf, orig) / orig_rms
+        cn_pct, cn_m10 = _clean_change_metrics(clean_n, orig)
+        cl_pct, cl_m10 = _clean_change_metrics(clean_lf, orig)
         ln_pct = 1.0 - _scale_matched_rms(lit_n, orig) / raw_rms
         ll_pct = 1.0 - _scale_matched_rms(lit_lf, orig) / raw_rms
-        print(
-            json.dumps(
-                {
-                    "scan": name,
-                    "clean_n": round(cn_pct, 4),
-                    "clean_lf": round(cl_pct, 4),
-                    "lit_n": round(ln_pct, 4),
-                    "lit_lf": round(ll_pct, 4),
-                }
-            )
-        )
-        assert cn_pct < 0.03, f"{name} clean+nor drifted ({cn_pct:.1%})"
-        assert cl_pct < 0.03, f"{name} clean_lf drifted ({cl_pct:.1%})"
+        assert cn_pct < 0.02 and cn_m10 < 0.02, f"{name} clean+nor drifted ({cn_pct:.2%}, >10%: {cn_m10:.2%})"
+        assert cl_pct < 0.02 and cl_m10 < 0.02, f"{name} clean_lf drifted ({cl_pct:.2%}, >10%: {cl_m10:.2%})"
         assert ln_pct >= min_with_nor, f"{name} lit+nor too low ({ln_pct:.1%})"
         assert ll_pct >= min_no_nor, f"{name} lit_lf too low ({ll_pct:.1%})"
 
-    # brown_mud_rocks_01: low-frequency-only stays under 5% when clean; the Poly Haven diffuse itself carries ~1 stop
-    # of baked -Y directional light (corr(hp_log_y, n_y) < -0.2 in all 4 quadrants), so once that baked light is
-    # removed, re-delighting stays under 5% and relit error removal with normals clears 45%.
+    # brown_mud_rocks_01: clean scan stays untouched across all map combos when light is not separable from the
+    # mud/rock pattern, notes the skipped stages, and lit cases never get worse than the lit input.
     rocks, rocks_nor = _load_polyhaven("brown_mud_rocks_01", 512)
-    rocks_rms = float(np.sqrt(np.mean(rocks**2)))
-    rocks_lf, _ = scan.delight(rocks)
-    rocks_raw_lit = _relight_scan(rocks, rocks_nor)
-    rocks_raw_rms = _scale_matched_rms(rocks_raw_lit, rocks)
-    rocks_unlit, _ = scan.delight(rocks, normal=rocks_nor)
-    rocks_raw_ln, _ = scan.delight(rocks_raw_lit, normal=rocks_nor)
-    rocks_raw_ll, _ = scan.delight(rocks_raw_lit)
-    rocks_cl_pct = _scale_matched_rms(rocks_lf, rocks) / rocks_rms
-    assert rocks_cl_pct < 0.05
+    disp_p = POLYHAVEN_ROOT / "brown_mud_rocks_01" / "brown_mud_rocks_01_disp_2k.jpg"
+    rocks_hgt: np.ndarray | None = None
+    if disp_p.is_file() and not _is_lfs_pointer(disp_p):
+        r0, r1, c0, c1 = round(60 * 0.5), round(960 * 0.5), round(40 * 0.5), round(940 * 0.5)
+        disp_img = Image.open(disp_p).convert("L").resize((512, 512), Image.Resampling.LANCZOS)
+        rocks_hgt = (np.asarray(disp_img, np.float64) / 255.0)[r0:r1, c0:c1]
 
-    rocks_base = np.clip(rocks_unlit, 0.01, 0.95)
-    unlit_rms = float(np.sqrt(np.mean(rocks_base**2)))
-    re_clean, _ = scan.delight(rocks_base, normal=rocks_nor)
-    re_clean_pct = _scale_matched_rms(re_clean, rocks_base) / unlit_rms
-    assert re_clean_pct < 0.05
-
-    rocks_relit = _relight_scan(rocks_base, rocks_nor)
-    relit_delit, _ = scan.delight(rocks_relit, normal=rocks_nor)
-    raw_relit_rms = _scale_matched_rms(rocks_relit, rocks_base)
-    relit_rem = 1.0 - _scale_matched_rms(relit_delit, rocks_base) / raw_relit_rms
-    print(
-        json.dumps(
-            {
-                "scan": "brown_mud_rocks_01",
-                "raw_clean_n": round(_scale_matched_rms(rocks_unlit, rocks) / rocks_rms, 4),
-                "raw_clean_lf": round(rocks_cl_pct, 4),
-                "raw_lit_n": round(1.0 - _scale_matched_rms(rocks_raw_ln, rocks) / rocks_raw_rms, 4),
-                "raw_lit_lf": round(1.0 - _scale_matched_rms(rocks_raw_ll, rocks) / rocks_raw_rms, 4),
-                "unlit_base_clean_n": round(re_clean_pct, 4),
-                "unlit_base_lit_n": round(relit_rem, 4),
-            }
-        )
-    )
-    assert relit_rem >= 0.45
+    rocks_lit = _relight_scan(rocks, rocks_nor)
+    rocks_raw_rms = _scale_matched_rms(rocks_lit, rocks)
+    combos: list[tuple[str, dict[str, Any]]] = [("none", {}), ("nor", {"normal": rocks_nor})]
+    if rocks_hgt is not None:
+        combos += [("hgt", {"height": rocks_hgt}), ("n+h", {"normal": rocks_nor, "height": rocks_hgt})]
+    for tag, kw in combos:
+        c_out, c_stats = scan.delight(rocks, **kw)
+        c_rms, c_m10 = _clean_change_metrics(c_out, rocks)
+        assert c_rms < 0.02 and c_m10 < 0.02, f"brown_mud_rocks_01 clean {tag} drifted ({c_rms:.2%}, >10%: {c_m10:.2%})"
+        if "normal" in kw:
+            assert "directional light not separable, left as it is" in c_stats["notes"]
+        if "height" in kw:
+            assert "cavity occlusion not separable, left as it is" in c_stats["notes"]
+        l_out, _ = scan.delight(rocks_lit, **kw)
+        assert _scale_matched_rms(l_out, rocks) <= rocks_raw_rms + 1e-9, f"brown_mud_rocks_01 lit {tag} got worse"
 
 
 def test_real_scans_tiling_hides_low_pass_cut_step_and_keeps_sharpness() -> None:
@@ -692,16 +679,81 @@ def test_real_scans_tiling_hides_low_pass_cut_step_and_keeps_sharpness() -> None
 
         ge_before = float(np.mean(np.diff(orig, axis=1) ** 2) + np.mean(np.diff(orig, axis=0) ** 2))
         ge_after = float(np.mean(np.diff(ta, axis=1) ** 2) + np.mean(np.diff(ta, axis=0) ** 2))
-        print(
-            json.dumps(
-                {
-                    "tile": name,
-                    "lp_ratio_x": round(rx, 2),
-                    "lp_ratio_y": round(ry, 2),
-                    "grad_ratio": round(ge_after / ge_before, 3),
-                }
-            )
-        )
         assert abs(ge_after - ge_before) / ge_before < 0.10, (
             f"{name}: gradient energy drifted {ge_after / ge_before:.3f}"
+        )
+
+
+# --- committed 256 px pattern-scan fixtures (Poly Haven, CC0) ---------------------------------------------------
+
+SCAN_FIXTURE_ROOT = Path(__file__).resolve().parent / "data" / "scans"
+PATTERN_SCANS = ("roof_tiles_14", "cobblestone_floor_08", "wood_planks_grey")
+
+
+def _load_fixture_scan(name: str, *, crop: bool = True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    folder = SCAN_FIXTURE_ROOT / name
+    diff_p, nor_p, disp_p = folder / "diff.jpg", folder / "nor_gl.jpg", folder / "disp.jpg"
+    assert diff_p.is_file() and nor_p.is_file() and disp_p.is_file(), f"missing fixture maps in {folder}"
+    diff = scan.srgb_to_linear(np.asarray(Image.open(diff_p).convert("RGB"), np.float64) / 255.0)
+    nor = scan._renormalise(np.asarray(Image.open(nor_p).convert("RGB"), np.float64) / 255.0 * 2.0 - 1.0)
+    hgt = np.asarray(Image.open(disp_p).convert("L"), np.float64) / 255.0
+    if crop:
+        h, w = diff.shape[:2]
+        r0, r1 = round(60 * h / 1024.0), round(960 * h / 1024.0)
+        c0, c1 = round(40 * w / 1024.0), round(940 * w / 1024.0)
+        diff, nor, hgt = diff[r0:r1, c0:c1], nor[r0:r1, c0:c1], hgt[r0:r1, c0:c1]
+    return diff, nor, hgt
+
+
+def test_scan_fixture_files_and_sources_record() -> None:
+    """Committed 256 px scan fixtures stay under 60 KB per map and record Poly Haven CC0 provenance."""
+    sources_path = SCAN_FIXTURE_ROOT / "SOURCES.md"
+    sources_text = sources_path.read_text(encoding="utf-8")
+    assert "Poly Haven" in sources_text and "CC0" in sources_text
+    for name in PATTERN_SCANS:
+        assert f"https://polyhaven.com/a/{name}" in sources_text
+        for filename in ("diff.jpg", "nor_gl.jpg", "disp.jpg"):
+            path = SCAN_FIXTURE_ROOT / name / filename
+            assert path.is_file(), f"missing fixture {path}"
+            assert path.stat().st_size < 60_000, f"{path} exceeds 60 KB ({path.stat().st_size} bytes)"
+            with Image.open(path) as img:
+                assert img.size == (256, 256)
+
+
+@pytest.mark.parametrize("name", PATTERN_SCANS)
+def test_pattern_scans_stay_clean_and_improve_when_lit(name: str) -> None:
+    """Clean repeating-pattern scans stay under 2% RMS and < 2% pixels > 10% across all map combos (full and cropped),
+    report non-separable stages clearly, and never get worse when lit."""
+    for crop in (False, True):
+        orig, nor, hgt = _load_fixture_scan(name, crop=crop)
+        combos: tuple[tuple[str, dict[str, Any]], ...] = (
+            ("none", {}),
+            ("nor", {"normal": nor}),
+            ("hgt", {"height": hgt}),
+            ("n+h", {"normal": nor, "height": hgt}),
+        )
+        for tag, kw in combos:
+            clean_out, clean_stats = scan.delight(orig, **kw)
+            c_rms, c_m10 = _clean_change_metrics(clean_out, orig)
+            assert c_rms < 0.02 and c_m10 < 0.02, (
+                f"{name} ({'crop' if crop else 'full'}) clean {tag}: rms={c_rms:.2%}, >10%={c_m10:.2%}"
+            )
+            if name == "roof_tiles_14" and tag == "n+h":
+                assert "directional light not separable, left as it is" in clean_stats["notes"]
+                assert "cavity occlusion not separable, left as it is" in clean_stats["notes"]
+
+    orig, nor, hgt = _load_fixture_scan(name, crop=True)
+    lit = _relight_scan(orig, nor)
+    raw_rms = _scale_matched_rms(lit, orig)
+    for tag, kw in (
+        ("none", {}),
+        ("nor", {"normal": nor}),
+        ("hgt", {"height": hgt}),
+        ("n+h", {"normal": nor, "height": hgt}),
+    ):
+        lit_out, _ = scan.delight(lit, **kw)
+        after_rms = _scale_matched_rms(lit_out, orig)
+        assert after_rms <= raw_rms + 1e-9, f"{name} lit {tag} got worse ({raw_rms:.4f} -> {after_rms:.4f})"
+        assert 1.0 - after_rms / raw_rms >= 0.15, (
+            f"{name} lit {tag} did not remove separable shading ({1.0 - after_rms / raw_rms:.1%})"
         )
