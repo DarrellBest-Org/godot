@@ -48,7 +48,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G8 | Rubble step 5: open the basin floor (debris set too wet and too much of it): drier, smaller heaps at the walls, tile shards and brick scattered over bare tile | Claude (Angel's thread) | in progress | `claude/open-basin` | | 2026-12-22 12:20 | steps 1 to 4 merged (#144); no lights, no plants |
 | G9, G2 | Trees with distance versions (lit impostors past a distance set by tree size, no pop at the swap) and foliage density per `AaaQuality` preset; HIGH stays as it is | Claude (Angel's thread) | claimed | `feature/project-thread-tou0y2` | | 2026-12-22 09:45 | follow-ups from the review of #119 |
 | R9, R18 | Night sky: moon with its real phase and place, moonlight through clouds, real stars and Milky Way, light pollution set by the game. Then weather states (clear, haze, broken, overcast, storm, mist) that blend | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 11:10 | `addons/aaa_sky` only |
-| G11 | Photoreal people, step 4: clean closed eyelids, wrinkles that follow the expression, warmer open mouth, `aaa export` keeps heads and hair | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 12:20 | steps 1 to 3 merged (#124, #133, #143) |
 
 ## Free to claim (highest impact first)
 
