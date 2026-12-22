@@ -11,7 +11,8 @@ extends EditorPlugin
 ##
 ## It needs a real RenderingDevice (the lightmapper is GPU compute), so not `--headless`; xvfb with a
 ## software Vulkan driver works. It prints `BAKE OK <seconds>` or `BAKE FAIL <reason>` and exits 0 or 1.
-## Without the argument the plugin does nothing.
+## Without the argument the plugin does nothing. Every LightmapGI of the scene is baked, one after the other, each to
+## its own .lmbake file; those inside instanced scenes are named and left to a bake of their own scene.
 ##
 ## `--aaa-bake-quality=low|medium|high|ultra` and `--aaa-bake-texel-scale=F` override the node's settings for
 ## this bake only (a quick preview bake on a slow machine); the saved scene keeps its own values.
@@ -66,17 +67,53 @@ func _bake(scene_path: String) -> void:
 			break
 	if root == null or root.scene_file_path != scene_path:
 		return _done(false, "the editor did not open %s" % scene_path)
-	var found := root.find_children("*", "LightmapGI", true, false)
-	if found.is_empty():
-		return _done(false, "%s has no LightmapGI node" % scene_path)
-	var lightmap: LightmapGI = found[0]
+	var lightmaps: Array[LightmapGI] = []
+	for node: LightmapGI in root.find_children("*", "LightmapGI", true, false):
+		# This scene file keeps no changes to the insides of an instanced scene, so a bake of that node would be lost.
+		if node == root or node.owner == root or root.is_editable_instance(node.owner):
+			lightmaps.append(node)
+		else:
+			print("BAKE WARNING %s belongs to %s and is not baked here; bake that scene" % [
+					root.get_path_to(node), node.owner.scene_file_path])
+	if lightmaps.is_empty():
+		return _done(false, "%s has no LightmapGI node of its own" % scene_path)
+	var data_paths := _data_paths(scene_path, root, lightmaps)
+	var started := Time.get_ticks_msec()
+	for i in lightmaps.size():
+		print("BAKE LIGHTMAP %d of %d: %s to %s" % [i + 1, lightmaps.size(), root.get_path_to(lightmaps[i]), data_paths[i]])
+		var problem := await _bake_lightmap(scene_path, root, lightmaps[i], data_paths[i])
+		if not problem.is_empty():
+			return _done(false, "%s: %s" % [root.get_path_to(lightmaps[i]), problem])
+	_done(true, "%.1f" % ((Time.get_ticks_msec() - started) / 1000.0))
 
+
+## Where each LightmapGI's data goes. The one that already uses `<scene>.lmbake` keeps it, and a scene's only one gets
+## it; the others are named after their place in the scene, so adding one never moves another's file.
+func _data_paths(scene_path: String, root: Node, lightmaps: Array[LightmapGI]) -> PackedStringArray:
+	var own := scene_path.get_basename() + ".lmbake"
+	var paths := PackedStringArray()
+	for lightmap in lightmaps:
+		var uses_own := lightmap.light_data != null and lightmap.light_data.resource_path == own
+		if not paths.has(own) and (uses_own or lightmaps.size() == 1):
+			paths.append(own)
+			continue
+		var place := String(root.get_path_to(lightmap)).validate_filename().to_lower()
+		var path := "%s.%s.lmbake" % [scene_path.get_basename(), place]
+		var number := 2
+		while paths.has(path):
+			path = "%s.%s_%d.lmbake" % [scene_path.get_basename(), place, number]
+			number += 1
+		paths.append(path)
+	return paths
+
+
+## Bakes one LightmapGI to `data_path` and saves the scene. Returns what went wrong, or "".
+func _bake_lightmap(scene_path: String, root: Node, lightmap: LightmapGI, data_path: String) -> String:
 	# The editor asks for a save path in a dialog unless the node already points at a .lmbake file.
-	var data_path := scene_path.get_basename() + ".lmbake"
 	if lightmap.light_data == null or lightmap.light_data.resource_path != data_path:
 		var error := ResourceSaver.save(LightmapGIData.new(), data_path)
 		if error != OK:
-			return _done(false, "cannot create %s: %s" % [data_path, error_string(error)])
+			return "cannot create %s: %s" % [data_path, error_string(error)]
 		lightmap.light_data = ResourceLoader.load(data_path, "", ResourceLoader.CACHE_MODE_REPLACE)
 
 	var selection := EditorInterface.get_selection()
@@ -87,9 +124,9 @@ func _bake(scene_path: String) -> void:
 		await get_tree().process_frame
 	var button := _find_button(EditorInterface.get_base_control())
 	if button == null:
-		return _done(false, "no '%s' button: the editor layout changed, update aaa_bake" % BUTTON_TEXT)
+		return "no '%s' button: the editor layout changed, update aaa_bake" % BUTTON_TEXT
 	if button.disabled:
-		return _done(false, "baking is disabled: this renderer has no RenderingDevice")
+		return "baking is disabled: this renderer has no RenderingDevice"
 
 	var saved_quality := lightmap.quality
 	var saved_texel_scale := lightmap.texel_scale
@@ -97,27 +134,26 @@ func _bake(scene_path: String) -> void:
 		if argument.begins_with(QUALITY_ARGUMENT):
 			var name := argument.trim_prefix(QUALITY_ARGUMENT)
 			if not QUALITIES.has(name):
-				return _done(false, "unknown bake quality '%s' (low, medium, high, ultra)" % name)
+				return "unknown bake quality '%s' (low, medium, high, ultra)" % name
 			lightmap.quality = QUALITIES[name]
 		elif argument.begins_with(TEXEL_ARGUMENT):
 			var scale := argument.trim_prefix(TEXEL_ARGUMENT).to_float()
 			if scale <= 0.0:
-				return _done(false, "bad texel scale: %s" % argument)
+				return "bad texel scale: %s" % argument
 			lightmap.texel_scale = scale
 	# Opening a scene makes the editor reimport the textures it now sees used in 3D. A bake that ends during
 	# that cannot import its own lightmap ("reimport_files() recursively"), and the game would load the old one
 	# (seen on a GPU, where MEDIUM takes 13 s; the cloud's 21 min bake always ended after the imports).
 	if not await _wait_for_idle_filesystem():
-		return _done(false, "the editor was still importing after %d s" % IDLE_TIMEOUT_SECONDS)
+		return "the editor was still importing after %d s" % IDLE_TIMEOUT_SECONDS
 	print("BAKE START quality=%d texel_scale=%.3f" % [lightmap.quality, lightmap.texel_scale])
 
 	# Last check before the bake starts: the scene and node we prepared are still the ones being edited.
 	if EditorInterface.get_edited_scene_root() != root or not lightmap.is_inside_tree():
-		return _done(false, "the editor switched away from %s before the bake; nothing was baked" % scene_path)
+		return "the editor switched away from %s before the bake; nothing was baked" % scene_path
 	var sky_environment := _environment_to_turn(lightmap)
 	var saved_sky_rotation := Vector3.ZERO
 	var started_unix := int(Time.get_unix_time_from_system())
-	var started := Time.get_ticks_msec()
 	# Nothing may return or await between the turn and its undo: every exit below has the scene's own rotation.
 	if sky_environment != null:
 		saved_sky_rotation = sky_environment.sky_rotation
@@ -133,12 +169,12 @@ func _bake(scene_path: String) -> void:
 	var data := lightmap.light_data
 	var dialog := _dialog_text()
 	if not dialog.is_empty():
-		return _done(false, "the editor reported: %s" % dialog)
+		return "the editor reported: %s" % dialog
 	if data == null or data.get_user_count() == 0 or FileAccess.get_modified_time(data_path) < started_unix:
-		return _done(false, "the bake wrote no new lightmap")
+		return "the bake wrote no new lightmap"
 	var error := EditorInterface.save_scene()
 	if error != OK:
-		return _done(false, "cannot save the scene: %s" % error_string(error))
+		return "cannot save the scene: %s" % error_string(error)
 	# The saved file must be this scene and use this bake: save_scene() saves whatever scene is current, and a
 	# switch between the check above and the save would leave the bake unsaved and save another scene instead.
 	# Dependencies read the file in either format (.tscn or binary .scn); the time rules out an older save.
@@ -146,12 +182,12 @@ func _bake(scene_path: String) -> void:
 	for dependency in ResourceLoader.get_dependencies(scene_path):
 		uses_data = uses_data or dependency.split("::").has(data_path)
 	if not uses_data or FileAccess.get_modified_time(scene_path) < started_unix:
-		return _done(false, "the saved %s does not use %s" % [scene_path, data_path])
+		return "the saved %s does not use %s" % [scene_path, data_path]
 	var stale := await _import_lightmaps(data)
 	if not stale.is_empty():
-		return _done(false, "the new lightmap was not imported: %s" % ", ".join(stale))
+		return "the new lightmap was not imported: %s" % ", ".join(stale)
 	print("BAKE USERS %d textures %d" % [data.get_user_count(), data.lightmap_textures.size()])
-	_done(true, "%.1f" % ((Time.get_ticks_msec() - started) / 1000.0))
+	return ""
 
 
 ## True on engines whose lightmapper samples the environment 180 degrees off about the sky's Y axis: every version
@@ -255,4 +291,6 @@ func _dialog_text() -> String:
 
 func _done(ok: bool, detail: String) -> void:
 	print("BAKE %s %s" % ["OK" if ok else "FAIL", detail])
+	# The scene dock looks up a node left selected after the scene is gone, and prints an error.
+	EditorInterface.get_selection().clear()
 	get_tree().quit(0 if ok else 1)
