@@ -44,12 +44,18 @@ static Ref<ResourceFormatSaverVirtualMeshPages> pages_saver;
 
 #ifdef TOOLS_ENABLED
 #include "editor/editor_node.h"
+#include "editor/export/editor_export.h"
+#include "editor/virtual_geometry_export_plugin.h"
 #include "editor/virtual_geometry_import_plugin.h"
 
 static void _editor_init() {
 	Ref<VirtualGeometryImportPlugin> plugin;
 	plugin.instantiate();
 	ResourceImporterScene::add_post_importer_plugin(plugin);
+
+	Ref<VirtualGeometryExportPlugin> export_plugin;
+	export_plugin.instantiate();
+	EditorExport::get_singleton()->add_export_plugin(export_plugin);
 }
 #endif
 

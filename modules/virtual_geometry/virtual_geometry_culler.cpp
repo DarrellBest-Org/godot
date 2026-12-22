@@ -48,11 +48,11 @@
 #include "core/config/project_settings.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device.h"
-#include "servers/rendering/rendering_device_binds.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
 #endif
@@ -233,6 +233,45 @@ struct PageBuffers {
 	}
 };
 
+// Both shader files. Making this is cheap: a version is compiled, or loaded from
+// the shader cache, when the first of its shaders is asked for.
+struct Shaders {
+	VirtualGeometryCullShaderRD cull;
+	VirtualGeometryHizShaderRD hiz;
+	RID cull_version;
+	RID hiz_version;
+
+	Shaders() {
+		cull.initialize(Vector<String>({
+				"\n#define MODE_CHUNKS\n",
+				"\n#define MODE_CHUNK_ARGS\n",
+				"\n#define MODE_MEASURE\n",
+				"\n#define MODE_BUDGET\n",
+				"\n#define MODE_SELECT\n",
+				"\n#define MODE_COMMANDS\n",
+				"\n#define MODE_COPY\n",
+				"\n#define MODE_LATE\n",
+				"\n#define MODE_LATE_COMMANDS\n",
+		})); // In the order of CullPass.
+		hiz.initialize(Vector<String>({
+				"\n#define MODE_FIRST\n",
+				"\n#define MODE_FIRST\n#define MSAA\n",
+				"\n",
+		})); // In the order of HiZPass.
+		cull_version = cull.version_create();
+		hiz_version = hiz.version_create();
+	}
+
+	~Shaders() {
+		cull.version_free(cull_version);
+		hiz.version_free(hiz_version);
+	}
+};
+
+#ifdef TOOLS_ENABLED
+Shaders *export_shaders = nullptr;
+#endif
+
 // A cut that was not updated while others were, this many times, is hidden and wants no pages.
 constexpr uint64_t IDLE_SHARES = 60;
 
@@ -268,10 +307,11 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 		Transform3D camera;
 	};
 
-	RID shader[PASS_MAX];
-	RID pipeline[PASS_MAX];
+	Shaders shaders;
+	RID shader[PASS_MAX]; // These belong to the shaders above.
 	RID hiz_shader[HIZ_MAX];
-	RID hiz_pipeline[HIZ_MAX];
+	PipelineDeferredRD pipeline[PASS_MAX]; // Made on worker threads; the first use waits.
+	PipelineDeferredRD hiz_pipeline[HIZ_MAX];
 	RID sampler;
 	bool late_supported = false;
 	HashMap<RID, View> views;
@@ -286,8 +326,8 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 
 	bool _create();
 	bool _bind(Cut *p_cut, RID p_pyramid);
-	void _dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) const;
-	void _dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) const;
+	void _dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y);
+	void _dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset);
 	void _set_target(Cut *p_cut, RID p_render_target);
 	void _resize_pyramid(View &r_view, const Size2i &p_size);
 	void _build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samples);
@@ -327,31 +367,15 @@ LocalVector<PageRead *> Culler::abandoned;
 
 bool Culler::_create() {
 	RenderingDevice *rd = RD::get_singleton();
-	static const char *names[PASS_MAX] = { "chunks", "chunk_args", "measure", "budget", "select", "commands", "copy", "late", "late_commands" };
-	static const char *hiz_names[HIZ_MAX] = { "first", "first_msaa", "reduce" };
-
-	Ref<RDShaderFile> file;
-	file.instantiate();
-	if (file->parse_versions_from_text(virtual_geometry_cull_shader_glsl) != OK) {
-		file->print_errors("virtual_geometry_cull");
-		return false;
-	}
 	for (int i = 0; i < PASS_MAX; i++) {
-		shader[i] = rd->shader_create_from_spirv(file->get_spirv_stages(names[i]), String("VirtualGeometryCull:") + names[i]);
+		shader[i] = shaders.cull.version_get_shader(shaders.cull_version, i);
 		ERR_FAIL_COND_V(shader[i].is_null(), false);
-		pipeline[i] = rd->compute_pipeline_create(shader[i]);
-	}
-
-	Ref<RDShaderFile> hiz_file;
-	hiz_file.instantiate();
-	if (hiz_file->parse_versions_from_text(virtual_geometry_hiz_shader_glsl) != OK) {
-		hiz_file->print_errors("virtual_geometry_hiz");
-		return false;
+		pipeline[i].create_compute_pipeline(shader[i]);
 	}
 	for (int i = 0; i < HIZ_MAX; i++) {
-		hiz_shader[i] = rd->shader_create_from_spirv(hiz_file->get_spirv_stages(hiz_names[i]), String("VirtualGeometryHiZ:") + hiz_names[i]);
+		hiz_shader[i] = shaders.hiz.version_get_shader(shaders.hiz_version, i);
 		ERR_FAIL_COND_V(hiz_shader[i].is_null(), false);
-		hiz_pipeline[i] = rd->compute_pipeline_create(hiz_shader[i]);
+		hiz_pipeline[i].create_compute_pipeline(hiz_shader[i]);
 	}
 
 	sampler = rd->sampler_create(RD::SamplerState());
@@ -396,12 +420,12 @@ Culler::~Culler() {
 	for (KeyValue<RID, View> &E : views) {
 		free_if_valid(E.value.pyramid);
 	}
-	// Freeing a shader frees its pipelines too.
-	for (RID &rid : shader) {
-		free_if_valid(rid);
+	// Before their shaders.
+	for (PipelineDeferredRD &deferred : pipeline) {
+		deferred.free();
 	}
-	for (RID &rid : hiz_shader) {
-		free_if_valid(rid);
+	for (PipelineDeferredRD &deferred : hiz_pipeline) {
+		deferred.free();
 	}
 	free_if_valid(sampler);
 }
@@ -464,7 +488,7 @@ void Culler::_build_pyramid(View &r_view, RID p_depth, RD::TextureSamples p_samp
 			rd->compute_list_add_barrier(list);
 		}
 		const HiZPushConstant push = { { source_size.x, source_size.y }, { dest_size.x, dest_size.y }, 1 << int(p_samples), {} };
-		rd->compute_list_bind_compute_pipeline(list, hiz_pipeline[version]);
+		rd->compute_list_bind_compute_pipeline(list, hiz_pipeline[version].get_rid());
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache(hiz_shader[version], 0, make_sampled(0, sampler, source), make_uniform(RD::UNIFORM_TYPE_IMAGE, 1, r_view.mips[i])), 0);
 		rd->compute_list_set_push_constant(list, &push, sizeof(push));
 		rd->compute_list_dispatch_threads(list, dest_size.x, dest_size.y, 1);
@@ -552,18 +576,18 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 	return true;
 }
 
-void Culler::_dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) const {
+void Culler::_dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) {
 	RenderingDevice *rd = RD::get_singleton();
-	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass]);
+	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass].get_rid());
 	rd->compute_list_bind_uniform_set(p_list, p_cut->sets[p_pass], 0);
 	rd->compute_list_set_push_constant(p_list, &p_cut->push, sizeof(PushConstant));
 	rd->compute_list_dispatch(p_list, p_x, p_y, 1);
 	rd->compute_list_add_barrier(p_list);
 }
 
-void Culler::_dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) const {
+void Culler::_dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) {
 	RenderingDevice *rd = RD::get_singleton();
-	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass]);
+	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass].get_rid());
 	rd->compute_list_bind_uniform_set(p_list, p_cut->sets[p_pass], 0);
 	rd->compute_list_set_push_constant(p_list, &p_cut->push, sizeof(PushConstant));
 	rd->compute_list_dispatch_indirect(p_list, p_args, p_offset);
@@ -1294,6 +1318,25 @@ Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_r
 	tables.chunks = build_chunks(p_lod);
 	return tables;
 }
+
+#ifdef TOOLS_ENABLED
+void begin_export() {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	if (RD::get_singleton() != nullptr && export_shaders == nullptr) {
+		export_shaders = memnew(Shaders);
+	}
+#endif
+}
+
+void end_export() {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	if (export_shaders != nullptr) {
+		memdelete(export_shaders);
+		export_shaders = nullptr;
+	}
+#endif
+}
+#endif // TOOLS_ENABLED
 
 PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod) {
 	const uint32_t cluster_count = p_lod.size() / VirtualMesh::LOD_STRIDE;

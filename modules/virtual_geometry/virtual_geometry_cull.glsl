@@ -1,15 +1,3 @@
-#[versions]
-
-chunks = "#define MODE_CHUNKS";
-chunk_args = "#define MODE_CHUNK_ARGS";
-measure = "#define MODE_MEASURE";
-budget = "#define MODE_BUDGET";
-select = "#define MODE_SELECT";
-commands = "#define MODE_COMMANDS";
-copy = "#define MODE_COPY";
-late = "#define MODE_LATE";
-late_commands = "#define MODE_LATE_COMMANDS";
-
 #[compute]
 
 #version 450

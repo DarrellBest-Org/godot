@@ -157,6 +157,13 @@ void cut_free(uint64_t p_cut);
 // Waits for the files still being read for cuts that are freed.
 void finish_reads();
 
+#ifdef TOOLS_ENABLED
+// The shader baker packs the shaders that exist when it starts. These keep ours
+// around for the time of an export, without compiling them.
+void begin_export();
+void end_export();
+#endif
+
 // For every CHUNK_SIZE clusters, the sphere around the LOD spheres of their
 // parents and the largest error of those: an upper bound for all of them.
 PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod);
