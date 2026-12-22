@@ -1,0 +1,153 @@
+"""The foliage add-on's tools: the plant reducer (Blender) and the tree stand (Godot)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+LEAVES = 400
+
+
+def _plant(folder: Path) -> Path:
+    """A glTF plant standing 1 m off the origin: a square trunk and LEAVES leaves of 8 triangles each."""
+    rng = np.random.default_rng(3)
+    trunk = np.array([[x, y, z] for y in (0.5, 2.5) for x, z in ((0.9, -0.1), (1.1, -0.1), (1.1, 0.1), (0.9, 0.1))])
+    sides = [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)]
+    trunk_faces = [t for a, b, c, d in sides for t in ((a, c, b), (a, d, c))]
+    leaf_points, leaf_uv, leaf_faces = [], [], []
+    for leaf in range(LEAVES):
+        middle = np.array([1.0, 2.5, 0.0]) + rng.uniform(-1.0, 1.0, 3)
+        for row in range(5):
+            for column in range(2):
+                leaf_points.append(middle + np.array([column * 0.05, row * 0.025, 0.002 * row * row]))
+                leaf_uv.append((column, 1.0 - row / 4))
+        for row in range(4):
+            at = leaf * 10 + row * 2
+            leaf_faces += [(at, at + 1, at + 3), (at, at + 3, at + 2)]
+    blob, views, accessors = b"", [], []
+
+    def add(data: np.ndarray, kind: str, component: int) -> int:
+        nonlocal blob
+        raw = data.tobytes()
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw)})
+        entry: dict[str, Any] = {"bufferView": len(views) - 1, "componentType": component, "type": kind}
+        entry["count"] = data.size if kind == "SCALAR" else len(data)
+        if kind == "VEC3":
+            entry |= {"min": data.min(axis=0).tolist(), "max": data.max(axis=0).tolist()}
+        accessors.append(entry)
+        blob += raw + b"\0" * (-len(raw) % 4)
+        return len(accessors) - 1
+
+    def part(points: Any, uv: Any, faces: Any, material: int) -> dict[str, Any]:
+        return {
+            "attributes": {
+                "POSITION": add(np.asarray(points, np.float32), "VEC3", 5126),
+                "TEXCOORD_0": add(np.asarray(uv, np.float32), "VEC2", 5126),
+            },
+            "indices": add(np.asarray(faces, np.uint32).reshape(-1), "SCALAR", 5125),
+            "material": material,
+        }
+
+    primitives = [part(trunk, np.zeros((8, 2)), trunk_faces, 0), part(leaf_points, leaf_uv, leaf_faces, 1)]
+    Image.new("RGB", (32, 32), (60, 120, 40)).save(folder / "leaf.png")
+    Image.new("L", (32, 32), 255).save(folder / "alpha.png")
+    (folder / "plant.bin").write_bytes(blob)
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": "plant"}],
+        "meshes": [{"primitives": primitives}],
+        "materials": [
+            {"name": "bark"},
+            {"name": "plant_leaves", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+        ],
+        "textures": [{"source": 0}],
+        "images": [{"uri": "leaf.png"}],
+        "buffers": [{"uri": "plant.bin", "byteLength": len(blob)}],
+        "bufferViews": views,
+        "accessors": accessors,
+    }
+    path = folder / "plant.gltf"
+    path.write_text(json.dumps(document))
+    return path
+
+
+def _document(glb: Path) -> dict[str, Any]:
+    data = glb.read_bytes()
+    length = struct.unpack_from("<I", data, 12)[0]
+    parsed: dict[str, Any] = json.loads(data[20 : 20 + length])
+    return parsed
+
+
+@pytest.mark.blender
+def test_a_reduced_plant_is_light_grounded_and_the_same_for_one_seed(settings: Settings, tmp_path: Path) -> None:
+    platform = Platform(settings)
+    source, alpha = str(_plant(tmp_path)), str(tmp_path / "alpha.png")
+    made = {
+        name: platform.foliage_reduce(source, str(tmp_path / name / "plant.glb"), alpha, leaf_triangles=400, seed=seed)
+        for name, seed in (("a", 1), ("b", 1), ("c", 2))
+    }
+    assert made["a"]["of"] == LEAVES and made["a"]["leaves"] == 100, "400 triangles are 100 cards of 4"
+    assert made["a"]["from"] == LEAVES * 8 + 8 and made["a"]["triangles"] == 408
+    assert made["a"]["leaf_scale"] > 1.3, "kept leaves grow to make up for the lost ones"
+    digest = {name: hashlib.sha256(Path(made[name]["model"]).read_bytes()).hexdigest() for name in made}
+    assert digest["a"] == digest["b"] != digest["c"], "a seed picks the leaves"
+
+    document = _document(Path(made["a"]["model"]))
+    by_name = {
+        document["materials"][p["material"]]["name"]: document["accessors"][p["attributes"]["POSITION"]]
+        for p in document["meshes"][0]["primitives"]
+    }
+    bark = by_name["bark"]
+    assert np.allclose(bark["min"], [-0.1, 0.0, -0.1], atol=1e-3), "origin on the ground, mid trunk"
+    assert np.allclose(bark["max"], [0.1, 2.0, 0.1], atol=1e-3)
+    assert "plant_leaves" in by_name, "the leaf material keeps its name, which AaaTreeStand looks for"
+
+
+def test_the_reducer_refuses_an_output_that_is_not_a_glb(settings: Settings, tmp_path: Path) -> None:
+    with pytest.raises(AaaError, match="glb"):
+        Platform(settings).foliage_reduce(str(tmp_path / "x.gltf"), str(tmp_path / "x.obj"))
+
+
+@pytest.mark.godot
+def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Settings) -> None:
+    lines = Platform(settings).build("res://addons/aaa_foliage/tree_stand_check.gd")["lines"]
+    stats = json.loads(next(line for line in lines if line.startswith("BUILD STAND "))[len("BUILD STAND ") :])
+    assert stats["a"] == stats["b"] and stats["a"]["trees"] != stats["other"]["trees"], "one seed, one stand"
+    assert len(stats["a"]["trees"]) == stats["a"]["built"] == 12
+    crowded = stats["crowded"]["trees"]
+    assert 12 < len(crowded) < 500, "spacing limits a crowded stand"
+    for i, (x, z, _model) in enumerate(crowded):
+        assert abs(x) <= 10.0 and abs(z) <= 5.0 and not -2.0 < x < 2.0, "in the region, out of the box"
+        for other_x, other_z, _other in crowded[:i]:
+            assert (x - other_x) ** 2 + (z - other_z) ** 2 >= 1.5**2 - 1e-3
+    leafy = sum(1 for *_at, model in stats["a"]["trees"] if model == 0)
+    assert stats["a"]["leafy"] == leafy > 0, "only the leaf material gets the leaf shader"
+    assert stats["a"]["shadows"] == 0
+
+
+def test_the_pool_trees_stand_outside_the_hall_and_cast_no_shadow() -> None:
+    """The hall's sun patches and lightmap were made without trees: every stand keeps clear of the walls (z = -6 and 6)
+    and casts nothing."""
+    import re
+
+    scene = (Path(__file__).resolve().parents[1] / "game/slices/pool/pool.tscn").read_text(encoding="utf-8")
+    stands = re.findall(r'\[node name="\w+" type="Node3D" parent="Trees"[^\n]*\]\n(.*?)(?=\n\[)', scene, re.S)
+    assert len(stands) == 6
+    for stand in stands:
+        z = float(re.search(r"transform = Transform3D\(([^)]*)\)", stand)[1].split(",")[11])  # type: ignore[index]
+        depth = float(re.search(r"region = Vector2\(([^)]*)\)", stand)[1].split(",")[1])  # type: ignore[index]
+        assert abs(z) - depth / 2 >= 6.0 + 1.5, "outside the walls"
+        assert "cast_shadows = false" in stand

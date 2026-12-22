@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, glass, impostors, motion_blur, posefit, wear
+from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, tilewear, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -23,7 +23,15 @@ from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.export import Exporter
-from aaa_platform.godot import BAKE_QUALITIES, DEFAULT_RESOLUTION, Godot, RunManager, new_run_id
+from aaa_platform.godot import (
+    BAKE_QUALITIES,
+    DEFAULT_RESOLUTION,
+    Godot,
+    RunManager,
+    lfs_message,
+    lfs_pointers,
+    new_run_id,
+)
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -87,6 +95,8 @@ class Platform:
         check("godot", self.godot.version)
         check("blender", self.blender.version)
         check("project", lambda: str(self.settings.require_project()))
+        if checks["project"]["ok"] and (pointers := lfs_pointers(self.settings.require_project())):
+            checks["git_lfs"] = {"ok": False, "code": "lfs_pointers", "message": lfs_message(pointers)}
         checks["display"] = {
             "ok": self.settings.display == "native" or shutil.which("xvfb-run") is not None,
             "value": self.settings.display,
@@ -166,7 +176,7 @@ class Platform:
         resolution: tuple[int, int] = DEFAULT_RESOLUTION,
         overrides: list[str] | None = None,
         headless: bool = False,
-        timeout: float = 900,
+        timeout: float | None = None,
         scene: str | None = None,
         spot: str | None = None,
         record_fps: int | None = None,
@@ -231,6 +241,11 @@ class Platform:
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"leaf_{seed}.png"
         return decals.leaf(seed, destination, size)
 
+    def leaf_atlas(self, recipe: str, out: str) -> dict[str, Any]:
+        """An albedo and a normal leaf atlas cut from scanned plant sheets by a JSON recipe (see foliage.build);
+        ``out`` is a path prefix."""
+        return foliage.build(self._path(recipe), self._path(out, write=True))
+
     def impostor(
         self,
         model: str,
@@ -242,6 +257,44 @@ class Platform:
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
+
+    def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
+        """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
+        ``<prefix>_look.png`` (texture arrays of 64 tiles, sound to gone) and ``<prefix>_grime.png``."""
+        # The files land beside the prefix, so it is their folder and names that must be in scope, not only the prefix.
+        path = self._path(prefix, write=True)
+        self.settings.writable(path.with_name(path.name + "_shape.png"))
+        return tilewear.generate(path, seed, tile_pixels, grime_pixels)
+
+    def foliage_reduce(
+        self,
+        source: str,
+        out: str,
+        alpha: str | None = None,
+        only: str = "",
+        leaf_triangles: int = 80_000,
+        wood_triangles: int = 30_000,
+        seed: int = 0,
+    ) -> dict[str, Any]:
+        """A light game model (.glb) from a heavy scanned plant (.gltf or .glb): a seeded share of its leaves as small
+        curved cards scaled up to hold the crown's cover, decimated wood, the origin at the foot of the trunk.
+        ``alpha`` is the leaves' alpha map when the source leaves it out (Poly Haven's glTF does), ``only`` picks one
+        plant of a set by part of its name."""
+        if leaf_triangles < 4 or wood_triangles < 1:
+            raise AaaError("bad_request", "leaf_triangles must be 4 or more and wood_triangles 1 or more.")
+        target = self._path(out, write=True)
+        if target.suffix != ".glb":
+            raise AaaError("bad_request", "out must be a .glb path.")
+        args = ["--source", str(self._path(source)), "--out", str(target), "--object", only, "--seed", str(seed)]
+        args += ["--leaf-triangles", str(leaf_triangles), "--wood-triangles", str(wood_triangles)]
+        if alpha:
+            args += ["--alpha", str(self._path(alpha))]
+        report = self.blender.run_script(self.settings.root / "blender" / "foliage_reduce.py", args)
+        line = next((text for text in report["lines"] if text.startswith("ASSET ")), None)
+        if line is None:
+            raise AaaError("foliage_empty", "foliage_reduce.py wrote no model.", log=report["log"])
+        stats = {key: float(value) for key, value in (part.split("=") for part in line.split() if "=" in part)}
+        return {"ok": True, "model": str(target), "seconds": report["seconds"], "log": report["log"], **stats}
 
     def wear(self, scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
         """Bakes a scene's geometry-driven wear volume (wear.py) to ``out`` (res:// prefix, default the scene's
@@ -604,7 +657,9 @@ class Platform:
         destination = (
             self._path(out, write=True)
             if out
-            else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
+            else self.settings.writable(
+                self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
+            )
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
         return runner.run(scene, view, destination, size, samples, grid, bake, keep_glass)
@@ -645,7 +700,9 @@ class Platform:
             {**spot, "reference": str(self.settings.readable(manifest_path.parent / spot["reference"]))}
             for spot in reality.load_manifest(manifest_path)
         ]
-        destination = self._path(out, write=True) if out else self.settings.artifacts / "surveys" / run_id
+        destination = (
+            self._path(out, write=True) if out else self.settings.writable(self.settings.artifacts / "surveys" / run_id)
+        )
 
         def capture(camera: dict[str, Any], name: str) -> Path:
             request = {
@@ -672,7 +729,9 @@ class Platform:
         """Searches around ``camera`` for the game view that matches a reference photo's structure (posefit.py),
         rendering in a live run. Give the result's camera to a survey manifest."""
         photo = self._path(reference)
-        destination = self._path(out, write=True) if out else self.settings.artifacts / "fits" / run_id
+        destination = (
+            self._path(out, write=True) if out else self.settings.writable(self.settings.artifacts / "fits" / run_id)
+        )
 
         destination.mkdir(parents=True, exist_ok=True)
 

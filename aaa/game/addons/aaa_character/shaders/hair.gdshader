@@ -1,0 +1,134 @@
+shader_type spatial;
+render_mode cull_disabled, skip_vertex_transform, diffuse_lambert, specular_schlick_ggx;
+// Hair as real strands (AaaHair builds the mesh): each is a ribbon turned to the camera, lit as the glass-like fibre it is.
+//
+// Light: d'Eon's and Karis's fits of Marschner's fibre model ("Physically Based Hair Shading in Unreal", 2016).
+// R bounces off the cuticle (white, shifted to the tip), TT goes through (the glow of backlit hair), TRT bounces inside (the
+// coloured second highlight), and light passed from hair to hair fills in as soft diffuse.
+//
+// Strands thinner than a pixel would crawl. They are widened to `min_pixels` and the same share of them is dropped,
+// so the hair covers the same area with fewer, steadier strands the farther it is.
+
+#include "res://addons/aaa_character/shaders/rig.gdshaderinc"
+
+/** Scales every strand's colour; the strands carry their own in vertex colour. */
+uniform vec4 tint : source_color = vec4(1.0);
+/** Thickness at the root, in metres. A scalp hair is 0.00005 to 0.0001. */
+uniform float width = 0.00008;
+/** Tip width over root width. */
+uniform float taper : hint_range(0.0, 1.0) = 0.35;
+uniform float min_pixels : hint_range(0.0, 3.0) = 0.8;
+/** Lowest share of strands left when most are thinner than a pixel. */
+uniform float min_share : hint_range(0.0, 1.0) = 0.05;
+/** Strands thinner than this many pixels are not drawn at all: for down, which should fade out rather than turn into sparkle. */
+uniform float hide_below : hint_range(0.0, 1.0) = 0.0;
+uniform float roughness : hint_range(0.05, 1.0) = 0.32;
+uniform float specular : hint_range(0.0, 2.0) = 1.0;
+/** Light through the strands from behind. */
+uniform float backlight : hint_range(0.0, 2.0) = 1.0;
+/** Light passed between strands: high for thick pale hair. */
+uniform float scatter : hint_range(0.0, 2.0) = 1.0;
+/** Darkens the roots, where the hair shades itself. */
+uniform float root_shade : hint_range(0.0, 1.0) = 0.3;
+/** Share of the strands that cast shadows. Light goes through real hair; solid strands would shade each other too much. */
+uniform float shadow_share : hint_range(0.0, 1.0) = 0.25;
+/** How far light from the sky is passed on between strands: 0 a single strand's colour, 1 its square root. */
+uniform float sky_scatter : hint_range(0.0, 1.0) = 0.9;
+
+varying vec3 along;  // view-space direction root to tip
+varying float rise;  // 0 root, 1 tip
+varying flat float strand;
+varying flat vec3 pigment;
+varying vec3 skin;  // view-space normal of the skin under the strand
+
+void vertex() {
+	// UV.x: -1 or 1, side of the ribbon. UV.y: 0 root to 1 tip. UV2.x: random per strand,
+	// UV2.y: the rig triangle it stands on. NORMAL: the skin's under it. CUSTOM0: from the root here.
+	// TANGENT: the strand's direction.
+	vec3 direction = TANGENT;
+	rig_strand(UV2.y, CUSTOM0.xyz, VERTEX, direction, NORMAL);
+	vec3 centre = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	along = normalize((MODELVIEW_MATRIX * vec4(direction, 0.0)).xyz);
+	rise = UV.y;
+	strand = UV2.x;
+	bool orthogonal = PROJECTION_MATRIX[3][3] > 0.5;
+	vec3 to_eye = orthogonal ? vec3(0.0, 0.0, 1.0) : normalize(-centre);
+	vec3 side = cross(along, to_eye);
+	float across = length(side);
+	side = across > 1e-4 ? side / across : vec3(1.0, 0.0, 0.0);
+	float metres_per_pixel = 2.0 * (orthogonal ? 1.0 : max(-centre.z, 1e-4)) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+	float wanted = width * length(MODEL_MATRIX[0].xyz);
+	float drawn = max(wanted, metres_per_pixel * min_pixels);
+	float share = max(wanted / drawn, min_share);
+	// Dropped strands shrink away over a band instead of vanishing at once.
+	float kept = smoothstep(0.0, 0.08, share * 1.08 - UV2.x);
+	kept *= hide_below > 0.0 ? smoothstep(hide_below, 2.0 * hide_below, wanted / metres_per_pixel) : 1.0;
+	if (IN_SHADOW_PASS) {
+		kept *= step(fract(UV2.x * 97.0), shadow_share);
+	}
+	centre += side * UV.x * 0.5 * drawn * mix(1.0, taper, UV.y * UV.y) * kept;
+	VERTEX = centre;
+	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	skin = NORMAL;
+	pigment = pow(COLOR.rgb, vec3(2.2)) * tint.rgb;  // kept in sRGB so 8 bits are enough for black hair
+}
+
+void fragment() {
+	vec3 t = normalize(along);
+	vec3 round = normalize(VIEW - t * dot(VIEW, t));
+	vec3 colour = pigment * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, rise));
+	// Only the light from the sky uses ALBEDO; it comes from all sides and is passed on from strand to strand.
+	ALBEDO = mix(colour, sqrt(colour), sky_scatter);
+	NORMAL = normalize(mix(round, NORMAL, 0.6));
+	ROUGHNESS = 0.75;
+	SPECULAR = 0.2;
+}
+
+float lobe(float width_, float x) {
+	return exp(-0.5 * x * x / (width_ * width_)) / (sqrt(TAU) * width_);
+}
+
+float schlick(float f0, float c) {
+	return f0 + (1.0 - f0) * pow(1.0 - clamp(c, 0.0, 1.0), 5.0);
+}
+
+void light() {
+	vec3 t = normalize(along);
+	vec3 colour = clamp(pigment * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, rise)), vec3(0.002), vec3(0.98));
+	float sin_l = clamp(dot(t, LIGHT), -1.0, 1.0);
+	float sin_v = clamp(dot(t, VIEW), -1.0, 1.0);
+	float cos_d = cos(0.5 * abs(asin(sin_v) - asin(sin_l)));
+	vec3 lp = LIGHT - sin_l * t;
+	vec3 vp = VIEW - sin_v * t;
+	float cos_phi = dot(lp, vp) * inversesqrt(dot(lp, lp) * dot(vp, vp) + 1e-4);
+	float cos_half = sqrt(clamp(0.5 + 0.5 * cos_phi, 0.0, 1.0));
+	float vl = dot(VIEW, LIGHT);
+	float beta = roughness * roughness;
+	float jitter = (strand - 0.5) * 0.08;  // scales lie a little differently on each strand
+	const float SHIFT = 0.035;
+
+	// R
+	float sin_sum = sin_l + sin_v + jitter;
+	float n_r = 0.25 * cos_half * schlick(0.0465, sqrt(clamp(0.5 + 0.5 * vl, 0.0, 1.0)));
+	vec3 fibre = vec3(lobe(beta * 1.4142 * cos_half + 0.02, sin_sum + 2.0 * SHIFT) * n_r);
+	// TT
+	float bend = 1.0 / (1.19 / cos_d + 0.36 * cos_d);
+	float h = cos_half * (1.0 + bend * (0.6 - 0.8 * cos_phi));
+	float f = schlick(0.0465, cos_d * sqrt(clamp(1.0 - h * h, 0.0, 1.0)));
+	vec3 through = pow(colour, vec3(0.5 * sqrt(max(1.0 - h * h * bend * bend, 0.0)) / cos_d));
+	fibre += backlight * lobe(beta * 0.5 + 0.02, sin_sum - SHIFT) * exp(-3.65 * cos_phi - 3.98) * (1.0 - f) * (1.0 - f) * through;
+	// TRT
+	f = schlick(0.0465, cos_d * 0.5);
+	fibre += lobe(beta * 2.0 + 0.02, sin_sum - 4.0 * SHIFT) * exp(17.0 * cos_phi - 16.78) * (1.0 - f) * (1.0 - f) * f * pow(colour, vec3(0.8 / cos_d));
+	fibre *= specular;
+
+	// Hair to hair.
+	vec3 facing = normalize(VIEW - t * sin_v);
+	float wrapped = clamp((dot(normalize(mix(facing, NORMAL, 0.5)), LIGHT) + 1.0) * 0.25, 0.0, 1.0);
+	float grey = max(dot(colour, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+	fibre += scatter * sqrt(colour) * wrapped / PI * pow(colour / grey, vec3(1.0 - clamp(ATTENUATION, 0.0, 1.0)));
+
+	// The body hides a light behind it; so close to the skin the shadow map cannot tell.
+	float risen = smoothstep(-0.35, 0.15, dot(normalize(skin), LIGHT));
+	SPECULAR_LIGHT += max(fibre, vec3(0.0)) * risen * ATTENUATION * LIGHT_COLOR;
+}

@@ -1,8 +1,8 @@
 # R12 Subsurface scattering
 
-**Rating: 20 / 100.** Goal: 100. Light passing through skin, leaves, wax and marble.
+**Rating: 48 / 100.** Goal: 100. Light passing through skin, leaves, wax and marble.
 
-**Rating basis:** Stock credit only (basic screen-space SSS): we have built nothing for it yet.
+**Rating basis:** AaaSkinScatter spreads light by Burley profiles in real millimetres, within 1.5% RMS of the profile in an automatic test, at any distance and with no leak across depth gaps. Against Cycles random-walk skin under the same light, bare skin scores SSIM 0.95 (cheeks and nose) and 0.99 (forehead). Four profiles. Missing: leaves (with the plants work), a check under TAA and upscalers, ray-traced SSS, and any GPU time (capped at 70 until then).
 
 ## What 100 looks like
 
@@ -32,15 +32,16 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Basic screen-space SSS and transmittance in BaseMaterial3D.
-- **Ours:** Nothing.
-- **Gap to 100:** Profiles, quality, transmission.
+- **Ours:** `AaaSkinScatter` and `skin.gdshader` (`addons/aaa_character`, see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): per-pixel profiles (two skins, lips, wax), albedo kept sharp, thin parts lit from behind through the shadow map.
+- **Gap to 100:** GPU cost, leaves, upscaler stability, marble and leaf profiles, ray-traced option.
 
 ## How it gets built
 
-- **Engine or add-on:** Engine C++.
+- **Engine or add-on:** Add-on today (a CompositorEffect on stock Godot); engine C++ for the tile-classified pass.
 - **Depends on:** [G11](G11-characters-and-digital-humans.md), [R10](R10-materials-and-shaders.md)
 
 Next steps, in order:
 
-1. Burley profile pass
-2. Leaf transmission
+1. GPU times on real hardware, then the pass inside the engine on `aaa/4.7`
+2. Stability under TAA and FSR 2
+3. Leaf transmission (plants row)

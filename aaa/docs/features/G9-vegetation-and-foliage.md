@@ -1,8 +1,8 @@
 # G9 Vegetation and foliage
 
-**Rating: 32 / 100.** Goal: 100. Trees, plants and grass.
+**Rating: 46 / 100.** Goal: 100. Trees, plants and grass.
 
-**Rating basis:** Stock MultiMesh only; our ivy and leaf tools (merged) and impostor trees (PR 15, merged). Re-scored 30 to 32 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out.
+**Rating basis:** `aaa_foliage`: climbers grown over the scene's own faces (`AaaVine`), leaf litter, weeds and moss placed by light and water (`AaaGroundCover`), tree stands (`AaaTreeStand`), a leaf shader with light through the blade and a gust-and-flutter wind, and tools that make leaf atlases and light models from scans. 32 to 46 on 2026-12-22. Held back by: nothing timed on a real GPU, wind has no branch hierarchy, no painting, no bending under a player.
 
 ## What 100 looks like
 
@@ -33,8 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** MultiMesh only.
-- **Ours:** `AaaIvy`, `aaa leaf` (merged); impostor trees (PR 15, merged).
-- **Gap to 100:** Wind, painting, species pipeline.
+- **Ours:** `aaa_foliage` (`AaaVine`, `AaaGroundCover`, `AaaTreeStand`, `leaf.gdshader`), `aaa leaf-atlas`, `aaa foliage-reduce`; impostor trees (PR 15, merged).
+- **Gap to 100:** GPU timings of the pool and a park, branch-level wind and its probe, painting, interaction, more species (natives of the game's own region).
 
 ## How it gets built
 
@@ -43,5 +43,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Wind shader
-2. Foliage painter
+1. Time the pool's plants on a real GPU and set LODs from it
+2. Branch-level wind with the phase-variance probe
+3. Foliage painter

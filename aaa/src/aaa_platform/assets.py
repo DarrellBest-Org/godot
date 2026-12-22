@@ -72,7 +72,8 @@ def read_manifest(project: Path) -> list[Entry]:
 
 
 def missing(project: Path) -> list[str]:
-    """Ids whose files are not all in the project yet (cheap: no network)."""
+    """Ids whose files are not all in the project yet, or were fetched for other maps, resolution or format than the
+    manifest asks for now (cheap: no network)."""
     out = []
     for entry in read_manifest(project):
         folder = project / TARGET / entry.id
@@ -80,7 +81,14 @@ def missing(project: Path) -> list[str]:
             out.append(entry.id)
             continue
         info = json.loads((folder / "info.json").read_text(encoding="utf-8"))
-        if any(not (folder / name).is_file() for name in info.get("files", {})):
+        files = info.get("files", {})
+        # Folders fetched before resolution and format were recorded are taken as they are.
+        changed = (
+            set(files.values()) != set(entry.maps)
+            or info.get("resolution", entry.resolution) != entry.resolution
+            or info.get("format", entry.format) != entry.format
+        )
+        if changed or any(not (folder / name).is_file() for name in files):
             out.append(entry.id)
     return out
 
@@ -140,6 +148,8 @@ class AssetLibrary:
             "dimensions_mm": info.get("dimensions"),
             "license": "CC0 1.0",
             "source": f"https://polyhaven.com/a/{entry.id}",
+            "resolution": entry.resolution,
+            "format": entry.format,
             "files": written,
         }
         (folder / "info.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
