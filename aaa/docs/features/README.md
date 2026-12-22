@@ -134,7 +134,7 @@ is part of the first feature that needs it.
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
-| R13 | [Water](R13-water.md) | 15 | Add-on |
+| R13 | [Water](R13-water.md) | 24 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
 | R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
 | R16 | [Many lights](R16-many-lights.md) (new) | 25 | Engine C++ |

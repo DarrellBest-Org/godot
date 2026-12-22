@@ -1,0 +1,733 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://slices/water_test/water_test.gd" id="1_fl1sc"]
+[ext_resource type="Shader" path="res://slices/water_test/tank_tile.gdshader" id="2_0h13b"]
+[ext_resource type="Material" path="res://materials/plaster.tres" id="3_jw4jo"]
+[ext_resource type="Shader" path="res://slices/water_test/water_sky.gdshader" id="4_uejt1"]
+[ext_resource type="Script" path="res://addons/aaa_water/water_surface.gd" id="5_jkaxk"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_a5gop"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = null
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = null
+shader_parameter/glaze_roughness = null
+shader_parameter/grime = null
+shader_parameter/grain = null
+shader_parameter/wet_height = null
+shader_parameter/keep_side = null
+shader_parameter/cut_y = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_adfwx"]
+size = Vector3(0.54999995, 1.8999999, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_7sbfi"]
+size = Vector3(0.5500001, 1.6499999, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_dc4n4"]
+size = Vector3(0.54999995, 1.3499999, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_tntop"]
+size = Vector3(0.55, 0.9999999, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_s53kq"]
+size = Vector3(0.55, 0.5999999, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_o47yo"]
+size = Vector3(3.25, 0.19999993, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_qm7sv"]
+size = Vector3(6.4, 1.9999999, 0.20000005)
+
+[sub_resource type="BoxMesh" id="BoxMesh_56ps3"]
+size = Vector3(6.4, 0.12, 0.20000005)
+
+[sub_resource type="BoxMesh" id="BoxMesh_xnqy6"]
+size = Vector3(6.4, 1.9999999, 0.20000005)
+
+[sub_resource type="BoxMesh" id="BoxMesh_4lo23"]
+size = Vector3(6.4, 0.12, 0.20000005)
+
+[sub_resource type="BoxMesh" id="BoxMesh_5xv7h"]
+size = Vector3(0.20000005, 1.9999999, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_xuwh5"]
+size = Vector3(0.20000005, 0.12, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_p4jwm"]
+size = Vector3(0.20000005, 1.9999999, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_12s5e"]
+size = Vector3(0.20000005, 0.12, 4)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_cum5w"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.56, 0.52, 0.46, 1)
+shader_parameter/color_b = Color(0.45, 0.42, 0.38, 1)
+shader_parameter/accent_share = 0.5
+shader_parameter/grout_color = Color(0.34, 0.32, 0.29, 1)
+shader_parameter/tile_size = 0.3
+shader_parameter/glaze_roughness = 0.42
+shader_parameter/grime = 0.7
+shader_parameter/grain = null
+shader_parameter/wet_height = null
+shader_parameter/keep_side = null
+shader_parameter/cut_y = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_aapau"]
+size = Vector3(8.8, 0.1, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_sswuy"]
+size = Vector3(8.8, 0.1, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_hdlhc"]
+size = Vector3(1.2, 0.1, 4.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_qkjwt"]
+size = Vector3(1.2, 0.1, 4.4)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_x8bw1"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.66, 0.64, 0.6, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.55
+shader_parameter/grime = 0.6
+shader_parameter/grain = null
+shader_parameter/wet_height = null
+shader_parameter/keep_side = null
+shader_parameter/cut_y = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_u5sij"]
+size = Vector3(6.6, 0.031999998, 0.31999993)
+
+[sub_resource type="BoxMesh" id="BoxMesh_03h58"]
+size = Vector3(6.6, 0.031999998, 0.31999993)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ixvtj"]
+size = Vector3(0.31999993, 0.031999998, 3.96)
+
+[sub_resource type="BoxMesh" id="BoxMesh_gwxcj"]
+size = Vector3(0.31999993, 0.031999998, 3.96)
+
+[sub_resource type="BoxMesh" id="BoxMesh_sopw6"]
+size = Vector3(2.9, 3.4, 0.29999995)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ciyrh"]
+size = Vector3(3.3000002, 3.4, 0.29999995)
+
+[sub_resource type="BoxMesh" id="BoxMesh_1h8va"]
+size = Vector3(2.6, 0.7, 0.29999995)
+
+[sub_resource type="BoxMesh" id="BoxMesh_6akfq"]
+size = Vector3(2.6, 0.5, 0.29999995)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wk8rf"]
+size = Vector3(0.060000002, 2.2, 0.06000018)
+
+[sub_resource type="BoxMesh" id="BoxMesh_xt5f6"]
+size = Vector3(2.6, 0.049999952, 0.06000018)
+
+[sub_resource type="BoxMesh" id="BoxMesh_emohp"]
+size = Vector3(0.3000002, 3.4, 6.7)
+
+[sub_resource type="BoxMesh" id="BoxMesh_8hd5a"]
+size = Vector3(0.3000002, 3.4, 6.7)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_h42hd"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.42, 0.31, 0.2, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.8
+shader_parameter/grime = 0.5
+shader_parameter/grain = 1.0
+shader_parameter/wet_height = 0.09
+shader_parameter/keep_side = 1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_gphd6"]
+top_radius = 0.075
+bottom_radius = 0.08
+height = 2.7
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_2w4lk"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.42, 0.31, 0.2, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.8
+shader_parameter/grime = 0.5
+shader_parameter/grain = 1.0
+shader_parameter/wet_height = 0.09
+shader_parameter/keep_side = -1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ke3fl"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.72, 0.73, 0.74, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.22
+shader_parameter/grime = 0.2
+shader_parameter/grain = null
+shader_parameter/wet_height = 0.02
+shader_parameter/keep_side = 1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_r0d31"]
+top_radius = 0.021
+bottom_radius = 0.021
+height = 1.7
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_yxxxq"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.72, 0.73, 0.74, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.22
+shader_parameter/grime = 0.2
+shader_parameter/grain = null
+shader_parameter/wet_height = 0.02
+shader_parameter/keep_side = -1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_h4kfq"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.72, 0.73, 0.74, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.22
+shader_parameter/grime = 0.2
+shader_parameter/grain = null
+shader_parameter/wet_height = 0.02
+shader_parameter/keep_side = 1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_tbn1u"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.72, 0.73, 0.74, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.22
+shader_parameter/grime = 0.2
+shader_parameter/grain = null
+shader_parameter/wet_height = 0.02
+shader_parameter/keep_side = -1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_fa6a2"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.6, 0.57, 0.52, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.8
+shader_parameter/grime = 0.9
+shader_parameter/grain = null
+shader_parameter/wet_height = 0.07
+shader_parameter/keep_side = 1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="BoxMesh" id="BoxMesh_rbgh8"]
+size = Vector3(0.6, 0.75, 0.45)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_41wvy"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.6, 0.57, 0.52, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.8
+shader_parameter/grime = 0.9
+shader_parameter/grain = null
+shader_parameter/wet_height = 0.07
+shader_parameter/keep_side = -1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ma4qi"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.75, 0.1, 0.06, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.3
+shader_parameter/grime = 0.3
+shader_parameter/grain = null
+shader_parameter/wet_height = 0.012
+shader_parameter/keep_side = 1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="SphereMesh" id="SphereMesh_y371w"]
+radius = 0.13
+height = 0.26
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_bwtpy"]
+render_priority = 0
+shader = ExtResource("2_0h13b")
+shader_parameter/caustics_from_world = null
+shader_parameter/caustics_field = null
+shader_parameter/caustics_depths = null
+shader_parameter/caustics_layers = null
+shader_parameter/caustics_sun = null
+shader_parameter/caustics_strength = null
+shader_parameter/caustics_entering = null
+shader_parameter/caustics_blur = null
+shader_parameter/caustics_turbidity = null
+shader_parameter/color_a = Color(0.75, 0.1, 0.06, 1)
+shader_parameter/color_b = null
+shader_parameter/accent_share = null
+shader_parameter/grout_color = null
+shader_parameter/tile_size = 0.0
+shader_parameter/glaze_roughness = 0.3
+shader_parameter/grime = 0.3
+shader_parameter/grain = null
+shader_parameter/wet_height = 0.012
+shader_parameter/keep_side = -1
+shader_parameter/cut_y = -0.12
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_lpp3w"]
+shader = ExtResource("4_uejt1")
+shader_parameter/zenith = null
+shader_parameter/horizon = null
+shader_parameter/cloud_cover = null
+shader_parameter/energy = null
+
+[sub_resource type="Sky" id="Sky_o4w3x"]
+sky_material = SubResource("ShaderMaterial_lpp3w")
+process_mode = 1
+
+[sub_resource type="Environment" id="Environment_maf6a"]
+background_mode = 2
+sky = SubResource("Sky_o4w3x")
+ambient_light_source = 3
+ambient_light_energy = 0.8
+tonemap_mode = 4
+tonemap_exposure = 1.25
+tonemap_white = 8.0
+ssao_enabled = true
+ssao_radius = 0.8
+glow_enabled = true
+glow_intensity = 0.35
+glow_hdr_threshold = 1.5
+
+[node name="WaterTest" type="Node3D" unique_id=393943932]
+script = ExtResource("1_fl1sc")
+
+[node name="Tank" type="Node3D" parent="." unique_id=1712816146]
+
+[node name="Box" type="MeshInstance3D" parent="Tank" unique_id=728041331]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.725, -1.17, 0)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_adfwx")
+
+[node name="Box2" type="MeshInstance3D" parent="Tank" unique_id=1986519465]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.175, -1.295, 0)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_7sbfi")
+
+[node name="Box3" type="MeshInstance3D" parent="Tank" unique_id=1700253031]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.625, -1.4449999, 0)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_dc4n4")
+
+[node name="Box4" type="MeshInstance3D" parent="Tank" unique_id=1478804140]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.075, -1.6199999, 0)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_tntop")
+
+[node name="Box5" type="MeshInstance3D" parent="Tank" unique_id=917210762]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.525, -1.8199999, 0)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_s53kq")
+
+[node name="Box6" type="MeshInstance3D" parent="Tank" unique_id=1641371518]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.375, -2.02, 0)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_o47yo")
+
+[node name="Box7" type="MeshInstance3D" parent="Tank" unique_id=1326270135]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.1199999, -2.1)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_qm7sv")
+
+[node name="Box8" type="MeshInstance3D" parent="Tank" unique_id=409236812]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.06, -2.1)
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_56ps3")
+
+[node name="Box9" type="MeshInstance3D" parent="Tank" unique_id=1061614699]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.1199999, 2.1)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_xnqy6")
+
+[node name="Box10" type="MeshInstance3D" parent="Tank" unique_id=1884032928]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.06, 2.1)
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_4lo23")
+
+[node name="Box11" type="MeshInstance3D" parent="Tank" unique_id=1553541690]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.1, -1.1199999, 0)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_5xv7h")
+
+[node name="Box12" type="MeshInstance3D" parent="Tank" unique_id=1160726478]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.1, -0.06, 0)
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_xuwh5")
+
+[node name="Box13" type="MeshInstance3D" parent="Tank" unique_id=1062584390]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.1, -1.1199999, 0)
+layers = 524288
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_p4jwm")
+
+[node name="Box14" type="MeshInstance3D" parent="Tank" unique_id=1644223054]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.1, -0.06, 0)
+material_override = SubResource("ShaderMaterial_a5gop")
+mesh = SubResource("BoxMesh_12s5e")
+
+[node name="Room" type="Node3D" parent="." unique_id=1097433030]
+
+[node name="Box" type="MeshInstance3D" parent="Room" unique_id=1121493907]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.05, -2.7)
+material_override = SubResource("ShaderMaterial_cum5w")
+mesh = SubResource("BoxMesh_aapau")
+
+[node name="Box2" type="MeshInstance3D" parent="Room" unique_id=1437635327]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.05, 2.7)
+material_override = SubResource("ShaderMaterial_cum5w")
+mesh = SubResource("BoxMesh_sswuy")
+
+[node name="Box3" type="MeshInstance3D" parent="Room" unique_id=1198615877]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.8000002, -0.05, 0)
+material_override = SubResource("ShaderMaterial_cum5w")
+mesh = SubResource("BoxMesh_hdlhc")
+
+[node name="Box4" type="MeshInstance3D" parent="Room" unique_id=301654834]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.8000002, -0.05, 0)
+material_override = SubResource("ShaderMaterial_cum5w")
+mesh = SubResource("BoxMesh_qkjwt")
+
+[node name="Box5" type="MeshInstance3D" parent="Room" unique_id=775974725]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.0039999997, -2.1399999)
+material_override = SubResource("ShaderMaterial_x8bw1")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_u5sij")
+
+[node name="Box6" type="MeshInstance3D" parent="Room" unique_id=1672322192]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.0039999997, 2.1399999)
+material_override = SubResource("ShaderMaterial_x8bw1")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_03h58")
+
+[node name="Box7" type="MeshInstance3D" parent="Room" unique_id=700351677]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.1399999, -0.0039999997, 0)
+material_override = SubResource("ShaderMaterial_x8bw1")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_ixvtj")
+
+[node name="Box8" type="MeshInstance3D" parent="Room" unique_id=1825316447]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.1399999, -0.0039999997, 0)
+material_override = SubResource("ShaderMaterial_x8bw1")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_gwxcj")
+
+[node name="Box9" type="MeshInstance3D" parent="Room" unique_id=986071774]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.95, 1.7, -3.35)
+material_override = ExtResource("3_jw4jo")
+mesh = SubResource("BoxMesh_sopw6")
+
+[node name="Box10" type="MeshInstance3D" parent="Room" unique_id=912137137]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.75, 1.7, -3.35)
+material_override = ExtResource("3_jw4jo")
+mesh = SubResource("BoxMesh_ciyrh")
+
+[node name="Box11" type="MeshInstance3D" parent="Room" unique_id=853542307]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.19999999, 0.35, -3.35)
+material_override = ExtResource("3_jw4jo")
+mesh = SubResource("BoxMesh_1h8va")
+
+[node name="Box12" type="MeshInstance3D" parent="Room" unique_id=434018166]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.19999999, 3.15, -3.35)
+material_override = ExtResource("3_jw4jo")
+mesh = SubResource("BoxMesh_6akfq")
+
+[node name="Box13" type="MeshInstance3D" parent="Room" unique_id=164539822]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.2, 1.8000001, -3.35)
+material_override = SubResource("ShaderMaterial_x8bw1")
+mesh = SubResource("BoxMesh_wk8rf")
+
+[node name="Box14" type="MeshInstance3D" parent="Room" unique_id=1981533127]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.19999999, 2.0749998, -3.35)
+material_override = SubResource("ShaderMaterial_x8bw1")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_xt5f6")
+
+[node name="Box15" type="MeshInstance3D" parent="Room" unique_id=1310883922]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.55, 1.7, -0.14999998)
+material_override = ExtResource("3_jw4jo")
+mesh = SubResource("BoxMesh_emohp")
+
+[node name="Box16" type="MeshInstance3D" parent="Room" unique_id=111034591]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.55, 1.7, -0.14999998)
+material_override = ExtResource("3_jw4jo")
+mesh = SubResource("BoxMesh_8hd5a")
+
+[node name="Things" type="Node3D" parent="." unique_id=145658300]
+
+[node name="PostAbove" type="MeshInstance3D" parent="Things" unique_id=223924934]
+transform = Transform3D(0.99875027, 0.04997917, 0, -0.04997917, 0.99875027, 0, 0, 0, 1, 1, -0.62, 0.25)
+material_override = SubResource("ShaderMaterial_h42hd")
+mesh = SubResource("CylinderMesh_gphd6")
+
+[node name="PostBelow" type="MeshInstance3D" parent="Things" unique_id=1572638632]
+transform = Transform3D(0.99875027, 0.04997917, 0, -0.04997917, 0.99875027, 0, 0, 0, 1, 1, -0.62, 0.25)
+layers = 524288
+material_override = SubResource("ShaderMaterial_2w4lk")
+mesh = SubResource("CylinderMesh_gphd6")
+
+[node name="RailAbove" type="MeshInstance3D" parent="Things" unique_id=472657592]
+transform = Transform3D(0.87758255, -0.47942555, 0, 0.47942555, 0.87758255, 0, 0, 0, 1, -1.75, 0.15, -1.15)
+material_override = SubResource("ShaderMaterial_ke3fl")
+mesh = SubResource("CylinderMesh_r0d31")
+
+[node name="RailBelow" type="MeshInstance3D" parent="Things" unique_id=606191465]
+transform = Transform3D(0.87758255, -0.47942555, 0, 0.47942555, 0.87758255, 0, 0, 0, 1, -1.75, 0.15, -1.15)
+layers = 524288
+material_override = SubResource("ShaderMaterial_yxxxq")
+mesh = SubResource("CylinderMesh_r0d31")
+
+[node name="RailAbove2" type="MeshInstance3D" parent="Things" unique_id=1397563965]
+transform = Transform3D(0.87758255, -0.47942555, 0, 0.47942555, 0.87758255, 0, 0, 0, 1, -1.75, 0.15, -0.65)
+material_override = SubResource("ShaderMaterial_h4kfq")
+mesh = SubResource("CylinderMesh_r0d31")
+
+[node name="RailBelow2" type="MeshInstance3D" parent="Things" unique_id=1699459923]
+transform = Transform3D(0.87758255, -0.47942555, 0, 0.47942555, 0.87758255, 0, 0, 0, 1, -1.75, 0.15, -0.65)
+layers = 524288
+material_override = SubResource("ShaderMaterial_tbn1u")
+mesh = SubResource("CylinderMesh_r0d31")
+
+[node name="BlockAbove" type="MeshInstance3D" parent="Things" unique_id=875167202]
+transform = Transform3D(0.87758255, 0, 0.47942555, 0, 1, 0, -0.47942555, 0, 0.87758255, -1.6, -0.32, 0.95)
+material_override = SubResource("ShaderMaterial_fa6a2")
+mesh = SubResource("BoxMesh_rbgh8")
+
+[node name="BlockBelow" type="MeshInstance3D" parent="Things" unique_id=1720298012]
+transform = Transform3D(0.87758255, 0, 0.47942555, 0, 1, 0, -0.47942555, 0, 0.87758255, -1.6, -0.32, 0.95)
+layers = 524288
+material_override = SubResource("ShaderMaterial_41wvy")
+mesh = SubResource("BoxMesh_rbgh8")
+
+[node name="BallAbove" type="MeshInstance3D" parent="Things" unique_id=1270225593]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.15, -0.045, 1)
+material_override = SubResource("ShaderMaterial_ma4qi")
+mesh = SubResource("SphereMesh_y371w")
+
+[node name="BallBelow" type="MeshInstance3D" parent="Things" unique_id=1043015841]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.15, -0.045, 1)
+layers = 524288
+material_override = SubResource("ShaderMaterial_bwtpy")
+mesh = SubResource("SphereMesh_y371w")
+
+[node name="Lighting" type="Node3D" parent="." unique_id=834153458]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="Lighting" unique_id=158627401]
+environment = SubResource("Environment_maf6a")
+
+[node name="Sun" type="DirectionalLight3D" parent="Lighting" unique_id=1074042105]
+transform = Transform3D(-0.9135454, 0.26144528, -0.31157833, 0, 0.7660444, 0.64278764, 0.40673664, 0.5872157, -0.6998164, -6.2315664, 12.855753, -13.996328)
+light_color = Color(1, 0.93, 0.82, 1)
+light_energy = 3.2
+light_angular_distance = 0.53
+shadow_enabled = true
+shadow_bias = 0.03
+shadow_normal_bias = 1.0
+shadow_blur = 0.6
+directional_shadow_mode = 1
+directional_shadow_max_distance = 16.0
+
+[node name="Water" type="Node3D" parent="." unique_id=1028826727 node_paths=PackedStringArray("sun")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.12, 0)
+script = ExtResource("5_jkaxk")
+size = Vector2(6, 4)
+reflection_distance = 3.0
+sun = NodePath("../Lighting/Sun")
+caustic_receivers = Array[ShaderMaterial]([SubResource("ShaderMaterial_a5gop"), SubResource("ShaderMaterial_cum5w"), SubResource("ShaderMaterial_x8bw1"), SubResource("ShaderMaterial_h42hd"), SubResource("ShaderMaterial_2w4lk"), SubResource("ShaderMaterial_ke3fl"), SubResource("ShaderMaterial_yxxxq"), SubResource("ShaderMaterial_h4kfq"), SubResource("ShaderMaterial_tbn1u"), SubResource("ShaderMaterial_fa6a2"), SubResource("ShaderMaterial_41wvy"), SubResource("ShaderMaterial_ma4qi"), SubResource("ShaderMaterial_bwtpy")])
+caustic_depths = PackedFloat32Array(0.1, 0.35, 0.65, 1, 1.4, 1.8)
+
+[node name="Views" type="Node3D" parent="." unique_id=662119811]
+
+[node name="view_1_overview" type="Camera3D" parent="Views" unique_id=896006572 groups=["aaa_view"]]
+transform = Transform3D(0.57801735, -0.29153833, 0.7621689, 0, 0.9340025, 0.35726663, -0.8160245, -0.20650631, 0.5398696, 3.9, 1.75, 2.9)
+fov = 55.0
+far = 100.0
+
+[node name="view_2_low" type="Camera3D" parent="Views" unique_id=53137404 groups=["aaa_view"]]
+transform = Transform3D(0.4401572, -0.05522693, 0.89622074, 0, 0.9981068, 0.06150535, -0.8979207, -0.027072024, 0.4393239, 3.6, 0.3, 1.7)
+fov = 55.0
+far = 100.0
+
+[node name="view_3_steps" type="Camera3D" parent="Views" unique_id=1917431272 groups=["aaa_view"]]
+transform = Transform3D(0.667545, 0.37859964, -0.64112866, 0, 0.861073, 0.5084813, 0.7445694, -0.33943418, 0.574805, -3.3, 1.6, 2.6)
+fov = 55.0
+far = 100.0
+
+[node name="view_4_waterline" type="Camera3D" parent="Views" unique_id=2065485934 groups=["aaa_view"]]
+transform = Transform3D(0.64764845, -0.29448998, 0.70272833, 0, 0.92228913, 0.3865006, -0.7619393, -0.2503165, 0.5973191, 1.75, 0.35, 1)
+fov = 55.0
+far = 100.0
+
+[node name="view_5_window" type="Camera3D" parent="Views" unique_id=957767433 groups=["aaa_view"]]
+transform = Transform3D(0.98509675, -0.0367818, 0.16802219, 0, 0.9768673, 0.2138464, -0.17200102, -0.2106594, 0.9623089, 0.7, 1.5, 3.1)
+fov = 55.0
+far = 100.0
