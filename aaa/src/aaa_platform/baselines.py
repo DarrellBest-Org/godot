@@ -23,15 +23,19 @@ from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 
 DEFAULT_THRESHOLD = 0.97
-# The score a check's verdict is made on: whether higher is better, and its default threshold (None: the caller
-# must give one, as no measured default exists yet). DINOv2's 0.99 sits between a real pool view one stop darker
-# (0.9966, a lighting change a reviewer may accept) and the same view with an object boxed out (0.9642): see
-# test_compare's ranking test. FLIP and LPIPS are differences, lower is better.
-VERDICT_METRICS: dict[str, tuple[bool, float | None]] = {
+# The score a check's verdict is made on: whether higher is better, and its default threshold. DINOv2's 0.99 sits
+# between a real pool view one stop darker (0.9966, a lighting change a reviewer may accept) and the same view with
+# an object boxed out (0.9642): see test_compare's ranking test. FLIP and LPIPS are differences, lower is better.
+# Their defaults were measured on the pool (1280x720, medium, RTX 3080, 12 repeat runs against a first, 84 pairs):
+# run-to-run noise reaches FLIP 0.022 and LPIPS 0.0074; the Sun at half energy reads FLIP 0.120 to 0.160 and
+# LPIPS 0.023 to 0.029 in the five views the sun reaches; a whole frame one stop darker reads FLIP 0.38 or more,
+# LPIPS 0.11 or more. Each default is the geometric mean of the noise ceiling and the weakest sunlit view. The two
+# views the sun does not reach (entrance, materials: FLIP 0.028 and 0.040) pass, as they do on SSIM (0.996, 0.992).
+VERDICT_METRICS: dict[str, tuple[bool, float]] = {
     "ssim": (True, DEFAULT_THRESHOLD),
     "dinov2": (True, 0.99),
-    "flip": (False, None),
-    "lpips": (False, None),
+    "flip": (False, 0.05),
+    "lpips": (False, 0.013),
 }
 
 
@@ -132,8 +136,6 @@ class BaselineStore:
             raise AaaError("bad_request", f"metric must be one of {', '.join(VERDICT_METRICS)}, not {metric!r}.")
         higher_is_better, default = VERDICT_METRICS[metric]
         threshold = default if threshold is None else threshold
-        if threshold is None:
-            raise AaaError("bad_request", f"{metric} has no default threshold yet: give one.")
         run = self.load_run(run_id)
         shots = self.shots(run)
         if not shots:

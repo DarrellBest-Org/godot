@@ -433,6 +433,27 @@ def test_baselines_approved_from_one_run_pass_the_next(settings: Settings, tmp_p
 
 
 @pytest.mark.godot
+@pytest.mark.render
+def test_a_halved_sun_fails_on_flip_and_lpips_while_a_repeat_run_passes(settings: Settings, tmp_path: Path) -> None:
+    # T2's acceptance line for the difference metrics, at the size their default thresholds were measured at
+    # (1280x720, medium): a repeat run stays under them in every view, the Sun at half energy (one stop) goes
+    # over them in each of the five views the sun reaches.
+    sunlit = {"view_2_sunlight", "view_3_shadows", "view_4_wet_tile", "view_5_reflections", "view_7_backlit"}
+    platform = Platform(settings)
+    platform.baselines.root = tmp_path / "baselines"
+    platform.baseline_approve(platform.baseline_check()["run_id"], note="the test's own first run")
+    repeat = platform.baseline_check(metric="flip")
+    dim = str(platform.playtest(route=None, overrides=["--aaa-set=Lighting/Sun:light_energy=4.0"])["run"]["run_id"])
+    metrics = ["flip"] + (["lpips"] if repeat["views"][0]["lpips"] is not None else [])  # lpips: the perceptual extra
+    for metric in metrics:
+        same = platform.baseline_check(repeat["run_id"], metric=metric)
+        assert same["status"] == "pass", [(v["view"], v[metric]) for v in same["views"]]
+        changed = platform.baseline_check(dim, metric=metric)
+        failed = {v["view"] for v in changed["views"] if v["status"] == "fail"}
+        assert changed["status"] == "fail" and sunlit <= failed, [(v["view"], v[metric]) for v in changed["views"]]
+
+
+@pytest.mark.godot
 def test_head_bob_follows_walking_and_settles_when_blocked(settings: Settings) -> None:
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True, spot="-10,0.05,2,-90")["run_id"]  # facing +X, open deck ahead

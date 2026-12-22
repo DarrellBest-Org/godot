@@ -388,7 +388,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument(
         "--threshold",
         type=float,
-        help="passing score: lowest for ssim (default 0.97) and dinov2 (0.99), highest for flip and lpips (required)",
+        help="passing score: lowest for ssim (0.97) and dinov2 (0.99), highest for flip (0.05) and lpips (0.013)",
     )
     check.add_argument("--scene", help="res:// scene to run instead of the main scene")
     check.add_argument("--quality", default="medium")

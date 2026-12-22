@@ -512,8 +512,8 @@ async def baseline_check(
 ) -> dict[str, Any]:
     """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
     its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new, judged on
-    metric (ssim, default threshold 0.97; dinov2, 0.99; flip or lpips, lower is better, threshold required). Look at
-    the side-by-sides with view_image before approving anything."""
+    metric (ssim, default threshold 0.97; dinov2, 0.99; flip, 0.05 and lpips, 0.013: lower is better). Look at the
+    side-by-sides with view_image before approving anything."""
     return await _call(
         lambda: platform().baseline_check(
             run_id, threshold=threshold, metric=metric, quality=quality, resolution=(width, height), scene=scene
