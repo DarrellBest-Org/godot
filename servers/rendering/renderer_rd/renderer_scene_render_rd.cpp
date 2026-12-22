@@ -1983,6 +1983,9 @@ void RendererSceneRenderRD::init() {
 	// Before any mesh exists: it registers for every surface's geometry.
 	ray_tracing_card_capturer.renderer = this;
 	ray_tracing_scene.init(&ray_tracing_card_capturer, get_roughness_layers(), is_using_radiance_octmap_array());
+	if (ray_tracing_scene.is_enabled() && is_dynamic_gi_supported()) {
+		gi.probe_gi.init_ray_tracing(ray_tracing_scene.get_shader_defines());
+	}
 
 	{ //decals
 		RendererRD::TextureStorage::get_singleton()->set_max_decals(max_cluster_elements);

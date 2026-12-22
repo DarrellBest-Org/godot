@@ -38,6 +38,7 @@
 #include "scene/3d/multimesh_instance_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/resources/3d/primitive_meshes.h"
+#include "scene/resources/3d/world_3d.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 #include "scene/resources/multimesh.h"
@@ -465,6 +466,10 @@ void ProbeGIVolume::_notification(int p_what) {
 			params.enabled = is_visible_in_tree();
 			_push_params();
 			set_process_internal(true);
+		} break;
+		case NOTIFICATION_ENTER_WORLD: {
+			params.scenario = get_world_3d()->get_scenario();
+			_push_params();
 		} break;
 		case NOTIFICATION_READY: {
 			_queue_rebuild();

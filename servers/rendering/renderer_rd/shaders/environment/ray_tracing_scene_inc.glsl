@@ -1,11 +1,14 @@
 // Ray tracing scene: the TLAS of one scenario plus the geometry heaps every BLAS was built from.
 // Include after `#extension GL_EXT_ray_query : require` and after defining RT_SCENE_SET (the descriptor set index).
+// Define RT_NO_PROBE_VOLUMES to leave out the probe GI volumes (for the pass that relights them).
 // Matches RendererRD::RayTracingScene (ray_tracing_scene.h).
 //
 // Trace with rt_trace (closest hit) or rt_visible (shadow rays) instead of a rayQuery of your own: materials with
 // holes are non-opaque, and a loop that does not confirm their candidates never hits them.
 
 #include "../oct_inc.glsl"
+
+#include "probe_gi_inc.glsl"
 
 layout(set = RT_SCENE_SET, binding = 0) uniform accelerationStructureEXT rt_tlas;
 
@@ -29,9 +32,16 @@ rt_attributes;
 
 #define RT_INSTANCE_FLAG_TWO_SIDED 1u
 #define RT_INSTANCE_FLAG_ALPHA_MASK 2u // Bits 16-31 of the flags are the layer in rt_alpha_masks.
+#define RT_INSTANCE_FLAG_NO_PROBE_RAYS 4u
+
+// Rays of a shader that defines this pass through instances with any of these flags.
+#ifndef RT_IGNORE_INSTANCE_FLAGS
+#define RT_IGNORE_INSTANCE_FLAGS 0u
+#endif
 
 // TLAS instance mask bit of shadow casters (RayTracingScene::MASK_SHADOW_CASTER). Bits 0-6 are visual layers.
 #define RT_MASK_SHADOW_CASTER 0x80u
+#define RT_MASK_VISIBLE 0x7Fu // Every visual layer.
 
 #define RT_INVALID 0xFFFFFFFFu
 #define RT_NO_LIGHTMAP 0xFFu
@@ -87,7 +97,7 @@ struct RTLightmap {
 layout(set = RT_SCENE_SET, binding = 11, std140) uniform RTFrame {
 	vec4 sun_direction; // xyz: towards the sun, w: 1.0 if there is a sun.
 	vec4 sun_color; // rgb * energy, w: 1.0 if the sun is baked into lightmaps (static bake mode).
-	vec4 ambient_color; // Environment ambient (rgb * energy), used by hits without baked light. w: share from the sky.
+	vec4 ambient_color; // Environment ambient (rgb * energy), used by hits without baked light or probes. w: share from the sky.
 	vec4 to_sky[3]; // Rows of the world to sky basis; w: sky energy, radiance border size, unused.
 	RTLightmap lightmaps[RT_MAX_LIGHTMAPS];
 }
@@ -113,10 +123,24 @@ struct RTHit {
 	mat4x3 object_to_world;
 };
 
+#ifndef RT_NO_PROBE_VOLUMES
+// The scenario's active probe GI volumes, smallest first. Slots past the count hold black textures.
+layout(set = RT_SCENE_SET, binding = 14, std140) uniform RTProbeVolumes {
+	VolumeData data[PROBE_GI_MAX_VOLUMES];
+	uint count;
+}
+rt_probe_volumes;
+
+layout(set = RT_SCENE_SET, binding = 15) uniform texture2D rt_probe_irradiance[PROBE_GI_MAX_VOLUMES];
+layout(set = RT_SCENE_SET, binding = 16) uniform texture2D rt_probe_depth[PROBE_GI_MAX_VOLUMES];
+layout(set = RT_SCENE_SET, binding = 17) uniform texture2D rt_probe_offsets[PROBE_GI_MAX_VOLUMES];
+#endif
+
 struct RTSurface {
 	vec3 position;
 	vec3 normal; // World space, facing the ray.
 	vec3 geometric_normal; // World space, facing the ray.
+	vec3 view_dir; // World space, back along the ray.
 	vec2 uv;
 	vec2 uv2;
 	vec3 object_position;
@@ -149,6 +173,9 @@ vec4 rt_alpha_mask_sample(RTInstance p_instance, vec2 p_uv) {
 // alpha 0 or 1 for scissor and hash; blended materials (glass) stop a ray from half coverage up.
 bool rt_candidate_covered(uint p_instance, uint p_primitive, vec2 p_barycentrics) {
 	RTInstance inst = rt_instances.data[p_instance];
+	if ((inst.flags & RT_IGNORE_INSTANCE_FLAGS) != 0u) {
+		return false;
+	}
 	if ((inst.flags & RT_INSTANCE_FLAG_ALPHA_MASK) == 0u) {
 		return true;
 	}
@@ -307,6 +334,7 @@ RTSurface rt_surface_from_hit(RTHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
 	s.position = p_ray_origin + p_ray_dir * p_hit.t;
 	s.normal = n;
 	s.geometric_normal = geometric;
+	s.view_dir = -p_ray_dir;
 	s.uv = uintBitsToFloat(a0.zw) * bary.x + uintBitsToFloat(a1.zw) * bary.y + uintBitsToFloat(a2.zw) * bary.z;
 	s.uv2 = unpackHalf2x16(a0.y) * bary.x + unpackHalf2x16(a1.y) * bary.y + unpackHalf2x16(a2.y) * bary.z;
 	s.object_position = p0 * bary.x + p1 * bary.y + p2 * bary.z;
@@ -351,8 +379,32 @@ vec3 rt_environment_ambient(vec3 p_normal) {
 	return ambient;
 }
 
+// Ambient light of a surface without a lightmap, as the scene shader ends up with it: the probe GI volumes blended
+// over the environment's ambient light (the same walk over the volumes as probe_gi.glsl's MODE_APPLY).
+vec3 rt_surface_ambient(RTSurface s) {
+	vec3 light = vec3(0.0);
+	float coverage = 0.0;
+#ifndef RT_NO_PROBE_VOLUMES
+	for (uint i = 0u; i < rt_probe_volumes.count && coverage < 0.999; i++) {
+		VolumeData v = rt_probe_volumes.data[i];
+		float fade = probe_volume_fade(v, s.position);
+		if (fade <= 0.0) {
+			continue;
+		}
+		vec4 irradiance = probe_volume_sample(v, rt_probe_irradiance[i], rt_probe_depth[i], rt_probe_offsets[i], rt_linear_clamp, s.position, s.normal, s.view_dir, s.normal);
+		if (irradiance.a <= 0.0) {
+			continue;
+		}
+		float weight = fade * (1.0 - coverage);
+		light += irradiance.rgb * v.energy * weight;
+		coverage += weight;
+	}
+#endif
+	return coverage < 0.999 ? light + rt_environment_ambient(s.normal) * (1.0 - coverage) : light;
+}
+
 // Irradiance arriving at the surface from everything but real-time lights: the instance's lightmap (as the scene
-// shader reads it), else the environment's ambient colour.
+// shader reads it) or its lightmap probes, else the probe GI volumes around it, else the environment's ambient light.
 vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmapped) {
 	uint slot = p_instance.lightmap & 0xFFu;
 	r_lightmapped = slot < uint(RT_MAX_LIGHTMAPS);
@@ -362,7 +414,7 @@ vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmap
 		return rt_unpack_half4(p_instance.lightmap_uv_scale).rgb * max(1.0 + dot(direction, s.normal), 0.0);
 	}
 	if (!r_lightmapped) {
-		return rt_environment_ambient(s.normal);
+		return rt_surface_ambient(s);
 	}
 
 	RTLightmap lm = rt_frame.lightmaps[slot];

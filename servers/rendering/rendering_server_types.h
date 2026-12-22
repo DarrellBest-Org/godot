@@ -237,6 +237,7 @@ inline Rect2 get_splash_stretched_screen_rect(const Size2 &p_image_size, const S
 // units; the biases are fractions of the smallest probe spacing.
 struct ProbeGIVolumeParams {
 	bool enabled = true;
+	RID scenario; // The world the volume is in: hardware ray tracing has one scene per scenario.
 	Vector3 size = Vector3(10, 5, 10);
 	Vector3i probe_counts = Vector3i(8, 4, 8);
 	float energy = 1.0;

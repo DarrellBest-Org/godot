@@ -33,6 +33,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/span.h"
+#include "servers/rendering/renderer_rd/environment/probe_gi.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_range_allocator.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_surface_cache.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
@@ -63,8 +64,10 @@ public:
 	// per instance and frame in flight, plus the TLAS itself. Must fit the 24 bits of a TLAS instance id.
 	static constexpr uint32_t MAX_TLAS_INSTANCES = 128 * 1024;
 
-	// InstanceRecord::flags. Bit 0 is RT_INSTANCE_FLAG_TWO_SIDED in the shader.
+	// InstanceRecord::flags.
+	static constexpr uint32_t INSTANCE_FLAG_TWO_SIDED = 1;
 	static constexpr uint32_t INSTANCE_FLAG_ALPHA_MASK = 1 << 1;
+	static constexpr uint32_t INSTANCE_FLAG_NO_PROBE_RAYS = 1 << 2; // Glass and GI mode Disabled: probe rays pass through.
 	static constexpr uint32_t INSTANCE_FLAGS_MASK_LAYER_SHIFT = 16; // Bits 16-31: layer in the alpha mask array.
 
 	// What the TLAS instances of one drawn surface share; their id (the custom index in shaders) is its index. A mesh
@@ -103,6 +106,11 @@ public:
 	static Transform3D multimesh_item_transform(const float *p_item);
 	// Vulkan requires invertible instance transforms, and items are commonly hidden by scaling them to zero.
 	static bool is_transform_traceable(const Transform3D &p_transform);
+	// Whether light passes through a material, so probe rays must not stop on it: blended (a shader that casts no
+	// shadows is) and clearly transparent. ProbeGIVolume leaves such materials out of its BVH.
+	static bool is_see_through(bool p_shader_casts_shadows, float p_albedo_alpha) {
+		return !p_shader_casts_shadows && p_albedo_alpha < 0.9f;
+	}
 
 	// Matches the attribute layout in ray_tracing_scene_inc.glsl (one uvec4 per vertex).
 	struct VertexAttributes {
@@ -125,7 +133,7 @@ public:
 		bool sun_baked = false; // Static bake mode: lightmapped hits already hold the sun.
 		Vector3 sun_direction; // Towards the sun.
 		Color sun_color; // Linear, energy applied.
-		// For hits without baked light, as the scene shader mixes them.
+		// For hits without baked light or probes, as the scene shader mixes them.
 		Color ambient_color; // Linear, energy applied.
 		RID sky_radiance; // The sky's radiance octmap, or null.
 		Basis sky_orientation;
@@ -233,6 +241,13 @@ private:
 	};
 	static_assert(sizeof(FrameUBO) == 96 + 64 * MAX_LIGHTMAPS);
 
+	// Matches RTProbeVolumes in ray_tracing_scene_inc.glsl (std140).
+	struct ProbeVolumesUBO {
+		ProbeGI::VolumeUBO volumes[ProbeGI::MAX_VOLUMES];
+		uint32_t count;
+		uint32_t pad[3];
+	};
+
 	struct ReflectionUBO {
 		float inv_projection[16];
 		float cam_to_world[16];
@@ -313,6 +328,9 @@ private:
 	FrameLighting frame_lighting;
 	RID frame_ubo;
 	bool radiance_array = false;
+	String shader_defines;
+	ProbeGI::ActiveVolumes probe_volumes;
+	RID probe_volumes_ubo;
 
 	RayTracingReflectionsShaderRD reflections_shader;
 	RID reflections_shader_version;
@@ -357,12 +375,20 @@ public:
 	void update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances);
 	void scenario_free(RID p_scenario);
 	bool has_current_tlas() const;
+	RID get_current_scenario() const { return current_scenario; }
 
 	// Lighting for this frame's ray traced passes. Call before tracing.
 	void set_frame_lighting(const FrameLighting &p_lighting);
 
-	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario (bindings 0 to 12).
-	Vector<RD::Uniform> get_scene_uniforms() const;
+	// Probe GI volumes that light this view's hits. Call once the probes are relit, for every view (the textures may
+	// be gone by the next).
+	void set_probe_volumes(const ProbeGI::ActiveVolumes &p_volumes);
+
+	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario: bindings 0 to 17, or 0 to 13 without probe
+	// volumes (RT_NO_PROBE_VOLUMES).
+	Vector<RD::Uniform> get_scene_uniforms(bool p_probe_volumes = true) const;
+	// What a shader that includes ray_tracing_scene_inc.glsl must be compiled with.
+	const String &get_shader_defines() const { return shader_defines; }
 
 	// Traces the debug view into p_output (RGBA16F storage, display-referred sRGB).
 	void draw_debug(RID p_output, const Size2i &p_size, const DebugParams &p_params);

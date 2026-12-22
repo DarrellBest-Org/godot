@@ -1955,12 +1955,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		// Relight the probe GI volumes (once per frame, whatever the number of viewports).
 		if (gi.probe_gi.has_enabled_volumes()) {
 			RID env = p_render_data->environment;
-			gi.probe_gi.update(env, env.is_valid() ? sky.sky_owner.get_or_null(environment_get_sky(env)) : nullptr);
+			gi.probe_gi.update(env, env.is_valid() ? sky.sky_owner.get_or_null(environment_get_sky(env)) : nullptr, &ray_tracing_scene);
 		}
 	} else {
 		ERR_PRINT("No render buffer nor reflection atlas, bug"); // Should never happen!
 		current_cluster_builder = nullptr;
 		return; // No point in continuing, we'll just crash.
+	}
+
+	if (ray_tracing_scene.is_enabled()) {
+		// After the relight, which may have replaced the textures.
+		RendererRD::ProbeGI::ActiveVolumes probe_volumes;
+		gi.probe_gi.get_active_volumes(ray_tracing_scene.get_current_scenario(), probe_volumes);
+		ray_tracing_scene.set_probe_volumes(probe_volumes);
 	}
 
 	ERR_FAIL_NULL(current_cluster_builder);
