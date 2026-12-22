@@ -883,6 +883,8 @@ void main() {
 
 #ifdef MODE_RENDER_STREAMING_FEEDBACK
 #define STREAMING_FEEDBACK_RECORD
+#elif defined(STREAMING_FADES_USED)
+#define STREAMING_FADE
 #endif
 #include "../streaming_feedback_inc.glsl"
 
@@ -2362,8 +2364,13 @@ void fragment_shader(in SceneData scene_data) {
 	normal_bias -= light_dir * dot(light_dir, normal_bias);                                     \
 	m_var.xyz += normal_bias;
 
-					//version with soft shadows, more expensive
-					if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
+					bool use_rt_sun_shadow = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_RT_SUN_SHADOW) &&
+							i == ((implementation_data.ss_effects_flags >> SCREEN_SPACE_EFFECTS_FLAGS_RT_SUN_SHADOW_LIGHT_SHIFT) & SCREEN_SPACE_EFFECTS_FLAGS_RT_SUN_SHADOW_LIGHT_MASK);
+
+					if (use_rt_sun_shadow) {
+						shadow = texelFetch(sampler2D(rt_sun_shadow_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0).r;
+					} else if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
+						//version with soft shadows, more expensive
 						uint blend_count = 0;
 						const uint blend_max = directional_lights.data[i].blend_splits ? 2 : 1;
 
@@ -2540,12 +2547,11 @@ void fragment_shader(in SceneData scene_data) {
 						shadow = mix(shadow, shadowmask, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)); //done with negative values for performance
 					} else if (shadowmask_mode == LIGHTMAP_SHADOWMASK_MODE_OVERLAY) {
 						shadow = shadowmask * mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)); //done with negative values for performance
-					} else {
+					} else
 #endif
+					if (!use_rt_sun_shadow) { // Ray traced shadows have no maximum distance to fade out at.
 						shadow = mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)); //done with negative values for performance
-#ifdef USE_LIGHTMAP
 					}
-#endif
 
 #ifdef USE_VERTEX_LIGHTING
 					diffuse_light *= mix(1.0, shadow, diffuse_light_interp.a);

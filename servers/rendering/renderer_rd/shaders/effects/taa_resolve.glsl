@@ -19,6 +19,7 @@
 // CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ///////////////////////////////////////////////////////////////////////////////////
 // File changes (yyyy-mm-dd)
+// 2026-12-22: Reject the history of uncovered pixels, dilate the velocity (now and in the last frame), count the samples in the history, never clip it away from the current sample
 // 2025-11-05: Jakub Brzyski: Added dynamic variance, base variance value adjusted to reduce ghosting
 // 2022-05-06: Panos Karabelas: first commit
 // 2020-12-05: Joan Fons: convert to Vulkan and Godot
@@ -37,23 +38,29 @@
 #define FLT_MIN 0.00000001
 #define FLT_MAX 32767.0
 #define RPC_9 0.11111111111
-#define RPC_16 0.0625
 
-#define DISOCCLUSION_SCALE 0.01 // Scale the weight of this pixel calculated as (change in velocity - threshold) * scale.
+#define MAX_SAMPLES 16.0 // One per jitter offset.
+#define DISOCCLUSION_DEPTH 0.98 // Whatever covered a pixel was nearer than this fraction of its depth.
+#define HALF_MAX 65504.0
 
 layout(local_size_x = GROUP_SIZE, local_size_y = GROUP_SIZE, local_size_z = 1) in;
 
 layout(rgba16f, set = 0, binding = 0) uniform restrict readonly image2D color_buffer;
 layout(set = 0, binding = 1) uniform sampler2D depth_buffer;
 layout(rg16f, set = 0, binding = 2) uniform restrict readonly image2D velocity_buffer;
-layout(rg16f, set = 0, binding = 3) uniform restrict readonly image2D last_velocity_buffer;
+layout(rgba16f, set = 0, binding = 3) uniform restrict readonly image2D last_surface_buffer; // The closest surface around each pixel in the last frame: velocity in xy, linear depth in z.
 layout(set = 0, binding = 4) uniform sampler2D history_buffer;
 layout(rgba16f, set = 0, binding = 5) uniform restrict writeonly image2D output_buffer;
+layout(rgba16f, set = 0, binding = 6) uniform restrict writeonly image2D surface_buffer; // The same for this frame.
 
 layout(push_constant, std430) uniform Params {
 	vec2 resolution;
-	float disocclusion_threshold; // 0.1 / max(params.resolution.x, params.resolution.y)
+	float disocclusion_threshold; // In texels per frame.
 	float variance_dynamic;
+	float z_near;
+	float z_far;
+	bool orthogonal;
+	uint pad;
 }
 params;
 
@@ -142,32 +149,39 @@ void populate_group_shared_memory(uvec2 group_id, uint group_index) {
 								VELOCITY
 ------------------------------------------------------------------------------*/
 
-void depth_test_min(uvec2 pos, inout float min_depth, inout uvec2 min_pos) {
+void depth_test_closest(uvec2 pos, inout float closest_depth, inout uvec2 closest_pos) {
 	float depth = load_depth(pos);
 
-	if (depth < min_depth) {
-		min_depth = depth;
-		min_pos = pos;
+	// Depth is reversed: the closest is the largest.
+	if (depth > closest_depth) {
+		closest_depth = depth;
+		closest_pos = pos;
 	}
 }
 
-// Returns velocity with closest depth (3x3 neighborhood)
-void get_closest_pixel_velocity_3x3(in uvec2 group_pos, uvec2 group_top_left, out vec2 velocity) {
-	float min_depth = 1.0;
-	uvec2 min_pos = group_pos;
+float linearize_depth(float depth) {
+	float range = depth * (params.z_far - params.z_near);
+	return params.orthogonal ? params.z_far - range : params.z_near * params.z_far / (params.z_near + range);
+}
 
-	depth_test_min(group_pos + kOffsets3x3[0], min_depth, min_pos);
-	depth_test_min(group_pos + kOffsets3x3[1], min_depth, min_pos);
-	depth_test_min(group_pos + kOffsets3x3[2], min_depth, min_pos);
-	depth_test_min(group_pos + kOffsets3x3[3], min_depth, min_pos);
-	depth_test_min(group_pos + kOffsets3x3[4], min_depth, min_pos);
-	depth_test_min(group_pos + kOffsets3x3[5], min_depth, min_pos);
-	depth_test_min(group_pos + kOffsets3x3[6], min_depth, min_pos);
-	depth_test_min(group_pos + kOffsets3x3[7], min_depth, min_pos);
-	depth_test_min(group_pos + kOffsets3x3[8], min_depth, min_pos);
+// Returns velocity and linear depth of the closest surface (3x3 neighborhood)
+void get_closest_surface_3x3(in uvec2 group_pos, uvec2 group_top_left, out vec2 velocity, out float linear_depth) {
+	float closest_depth = -1.0;
+	uvec2 closest_pos = group_pos;
+
+	depth_test_closest(group_pos + kOffsets3x3[0], closest_depth, closest_pos);
+	depth_test_closest(group_pos + kOffsets3x3[1], closest_depth, closest_pos);
+	depth_test_closest(group_pos + kOffsets3x3[2], closest_depth, closest_pos);
+	depth_test_closest(group_pos + kOffsets3x3[3], closest_depth, closest_pos);
+	depth_test_closest(group_pos + kOffsets3x3[4], closest_depth, closest_pos);
+	depth_test_closest(group_pos + kOffsets3x3[5], closest_depth, closest_pos);
+	depth_test_closest(group_pos + kOffsets3x3[6], closest_depth, closest_pos);
+	depth_test_closest(group_pos + kOffsets3x3[7], closest_depth, closest_pos);
+	depth_test_closest(group_pos + kOffsets3x3[8], closest_depth, closest_pos);
 
 	// Velocity out
-	velocity = imageLoad(velocity_buffer, ivec2(group_top_left + min_pos)).xy;
+	velocity = imageLoad(velocity_buffer, ivec2(group_top_left + kBorderSize + closest_pos)).xy;
+	linear_depth = min(linearize_depth(closest_depth), HALF_MAX);
 }
 
 /*------------------------------------------------------------------------------
@@ -282,6 +296,11 @@ vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest
 	vec3 color_min = color_avg - dev;
 	vec3 color_max = color_avg + dev;
 
+	// The current sample is always a valid history. Without this, clean history next to a passing object is pulled
+	// toward the object's color, and that stays behind as a trail.
+	color_min = min(color_min, s5);
+	color_max = max(color_max, s5);
+
 	// Variance clipping
 	vec3 color = clip_aabb(color_min, color_max, clamp(color_avg, color_min, color_max), color_history);
 
@@ -302,18 +321,21 @@ float luminance(vec3 color) {
 }
 
 // This is "velocity disocclusion" as described by https://www.elopezr.com/temporal-aa-and-the-quest-for-the-holy-trail/.
-// We use texel space, so our scale and threshold differ.
-float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity) {
-	vec2 velocity_previous = imageLoad(last_velocity_buffer, ivec2(uv_reprojected * params.resolution)).xy;
-	vec2 velocity_texels = velocity * params.resolution;
-	vec2 prev_velocity_texels = velocity_previous * params.resolution;
-	float disocclusion = length(prev_velocity_texels - velocity_texels) - params.disocclusion_threshold;
-	return clamp(disocclusion * DISOCCLUSION_SCALE, 0.0, 1.0);
+// A surface nearer than this one, moving differently, was at the reprojected position in the last frame: the history is
+// its color. Velocity alone would also drop the whole screen's history whenever the camera starts or stops, and depth
+// alone that of surfaces at a grazing angle.
+bool is_disoccluded(vec2 uv_reprojected, vec2 velocity, float linear_depth) {
+	vec3 last_surface = imageLoad(last_surface_buffer, ivec2(uv_reprojected * params.resolution)).xyz;
+	return last_surface.z < linear_depth * DISOCCLUSION_DEPTH && length((last_surface.xy - velocity) * params.resolution) > params.disocclusion_threshold;
 }
 
-vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_screen, vec2 uv, sampler2D tex_history) {
-	// Get the velocity of the current pixel
-	vec2 velocity = imageLoad(velocity_buffer, ivec2(pos_screen)).xy;
+// Returns the resolved color, and in alpha how many samples it holds (as a fraction of MAX_SAMPLES).
+vec4 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_screen, vec2 uv, sampler2D tex_history) {
+	// Get the velocity of the closest surface around this pixel, so an object's anti-aliased edge moves with it.
+	vec2 velocity = vec2(0.0);
+	float linear_depth = 0.0;
+	get_closest_surface_3x3(pos_group, pos_group_top_left, velocity, linear_depth);
+	imageStore(surface_buffer, ivec2(pos_screen), vec4(velocity, linear_depth, 0.0));
 
 	// Get reprojected uv
 	vec2 uv_reprojected = uv + velocity;
@@ -325,22 +347,17 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	vec3 color_history = sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution).rgb;
 
 	// Clip history to the neighbourhood of the current sample (fixes a lot of the ghosting).
-	vec2 velocity_closest = vec2(0.0); // This is best done by using the velocity with the closest depth.
-	get_closest_pixel_velocity_3x3(pos_group, pos_group_top_left, velocity_closest);
-	color_history = clip_history_3x3(pos_group, color_history, velocity_closest);
+	color_history = clip_history_3x3(pos_group, color_history, velocity);
 
-	// Compute blend factor
-	float blend_factor = RPC_16; // We want to be able to accumulate as many jitter samples as we generated, that is, 16.
-	{
-		// If re-projected UV is out of screen, converge to current color immediately.
-		float factor_screen = any(lessThan(uv_reprojected, vec2(0.0))) || any(greaterThan(uv_reprojected, vec2(1.0))) ? 1.0 : 0.0;
+	// Drop the history if it is off screen or belongs to another surface.
+	bool reset = any(lessThan(uv_reprojected, vec2(0.0))) || any(greaterThan(uv_reprojected, vec2(1.0))) || is_disoccluded(uv_reprojected, velocity, linear_depth);
 
-		// Increase blend factor when there is disocclusion (fixes a lot of the remaining ghosting).
-		float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity);
-
-		// Add to the blend factor
-		blend_factor = clamp(blend_factor + factor_screen + factor_disocclusion, 0.0, 1.0);
+	// Average the samples since the last reset, up to as many as there are jitter offsets.
+	float samples = 1.0;
+	if (!reset) {
+		samples = min(texelFetch(tex_history, ivec2(uv_reprojected * params.resolution), 0).a * MAX_SAMPLES + 1.0, MAX_SAMPLES);
 	}
+	float blend_factor = 1.0 / samples;
 
 	// Resolve
 	vec3 color_resolved = vec3(0.0);
@@ -355,7 +372,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 		float diff = abs(lum_color - lum_history) / max(lum_color, max(lum_history, 1.001));
 		diff = 1.0 - diff;
 		diff = diff * diff;
-		blend_factor = mix(0.0, blend_factor, diff);
+		blend_factor = reset ? 1.0 : blend_factor * diff;
 
 		// Lerp/blend
 		color_resolved = mix(color_history, color_input, blend_factor);
@@ -364,7 +381,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 		color_resolved = reinhard_inverse(color_resolved);
 	}
 
-	return color_resolved;
+	return vec4(color_resolved, samples / MAX_SAMPLES);
 }
 
 void main() {
@@ -380,6 +397,6 @@ void main() {
 	const uvec2 pos_screen = gl_GlobalInvocationID.xy;
 	const vec2 uv = (gl_GlobalInvocationID.xy + 0.5f) / params.resolution;
 
-	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, history_buffer);
-	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, 1.0));
+	vec4 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, history_buffer);
+	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), result);
 }

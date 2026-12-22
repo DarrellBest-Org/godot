@@ -525,6 +525,11 @@ SceneShaderForwardMobile::ShaderData::ShaderData() :
 }
 
 SceneShaderForwardMobile::ShaderData::~ShaderData() {
+	{
+		// Shaders can be created by another thread at the same time.
+		MutexLock lock(SceneShaderForwardMobile::singleton_mutex);
+		shader_list_element.remove_from_list();
+	}
 	pipeline_hash_map.clear_pipelines();
 
 	if (version.is_valid()) {

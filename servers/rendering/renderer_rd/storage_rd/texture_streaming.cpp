@@ -33,7 +33,9 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
+#include "core/os/os.h"
 #include "core/templates/sort_array.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/shader_compiler.h"
 
@@ -86,6 +88,8 @@ TextureStreaming::Handle TextureStreaming::register_texture(RID p_texture, const
 	entry.resident_mip = p_resident_mip;
 	entry.wanted_mip = p_resident_mip;
 	entry.target_mip = p_resident_mip;
+	entry.shown_mip = p_resident_mip;
+	entry.fade_goal = p_resident_mip;
 	entry.texels_per_uv = Math::sqrt((float)p_source.width * (float)p_source.height);
 	for (int i = 0; i < p_source.mipmaps; i++) {
 		const int width = MAX(p_source.width >> i, 1);
@@ -157,6 +161,7 @@ Dictionary TextureStreaming::get_texture_info(Handle p_handle) const {
 	info["resident_mip"] = entry->resident_mip;
 	info["wanted_mip"] = entry->pinned ? 0 : entry->wanted_mip;
 	info["target_mip"] = entry->target_mip;
+	info["shown_mip"] = entry->shown_mip;
 	info["pinned"] = entry->pinned;
 	info["measured"] = MAX(entry->measured_pixels_per_uv[0], entry->measured_pixels_per_uv[1]) > 0.0f;
 	info["resident_bytes"] = entry->chain_bytes[entry->resident_mip];
@@ -425,10 +430,12 @@ void TextureStreaming::_start_jobs() {
 	uint64_t committed = 0; // What will be resident once the running jobs are done, counting evictions as not done yet.
 	pending = 0;
 	for (uint32_t i = 0; i < entries.size(); i++) {
-		const Entry &entry = entries[i];
+		Entry &entry = entries[i];
 		if (!entry.used) {
 			continue;
 		}
+		// Mips that are already hidden stay so until they are gone.
+		entry.fading_out = entry.job && entry.job->mip > entry.resident_mip && entry.fading_out;
 		uint64_t bytes = entry.chain_bytes[entry.resident_mip];
 		if (entry.job) {
 			bytes = MAX(bytes, entry.chain_bytes[entry.job->mip]);
@@ -445,7 +452,13 @@ void TextureStreaming::_start_jobs() {
 	for (const Candidate &candidate : candidates) {
 		Entry &entry = entries[candidate.index];
 		if (candidate.missing_mips < 0) {
+			// Only a tight budget takes away mips that can be seen. Hide them first.
+			if (fade_time > 0.0f && _is_visible(entry) && entry.wanted_mip < entry.target_mip && entry.shown_mip < entry.target_mip) {
+				entry.fading_out = true;
+				continue;
+			}
 			if (evictions == MAX_SWAPS_PER_FRAME) {
+				entry.fading_out = true;
 				dirty = true; // Go on in the next frame.
 				continue;
 			}
@@ -457,6 +470,7 @@ void TextureStreaming::_start_jobs() {
 				continue;
 			}
 			// Read the smaller mips from the file instead.
+			entry.fading_out = true;
 		} else {
 			const uint64_t extra = entry.chain_bytes[entry.target_mip] - entry.chain_bytes[entry.resident_mip];
 			if (!entry.pinned && committed + extra > budget) {
@@ -470,12 +484,48 @@ void TextureStreaming::_start_jobs() {
 	}
 }
 
-void TextureStreaming::begin_frame() {
+void TextureStreaming::_update_fades(float p_step) {
+	fading_in = 0;
+	bool changed = false;
+	for (Entry &entry : entries) {
+		if (!entry.used) {
+			continue;
+		}
+		entry.shown_mip = MAX(entry.shown_mip, (float)entry.resident_mip);
+		const uint8_t goal = entry.fading_out ? MAX(entry.target_mip, entry.resident_mip) : entry.resident_mip;
+		if (goal != entry.fade_goal) {
+			entry.fade_goal = goal;
+			// Several mips at once take as long as a single one, or the first look at a texture would stay blurry for long.
+			entry.fade_speed = MAX(Math::abs(goal - entry.shown_mip), 1.0f) / MAX(fade_time, 0.001f);
+		}
+		if (entry.shown_mip == goal) {
+			continue;
+		}
+
+		changed = true;
+		if (fade_time <= 0.0f || !_is_visible(entry)) {
+			entry.shown_mip = goal;
+		} else {
+			entry.shown_mip = Math::move_toward(entry.shown_mip, (float)goal, entry.fade_speed * p_step);
+		}
+		if (entry.shown_mip != goal) {
+			fading_in += entry.fading_out ? 0 : 1;
+		} else if (entry.fading_out) {
+			dirty = true; // Nobody sees the mips anymore, so they can go.
+		}
+	}
+	if (changed && fade_time > 0.0f) {
+		MaterialStorage::get_singleton()->update_streaming_min_lods();
+	}
+}
+
+void TextureStreaming::begin_frame(float p_step) {
 	if (!enabled) {
 		return;
 	}
 
 	_apply_finished_jobs();
+	_update_fades(p_step);
 	_update_wanted();
 
 	// Textures that went out of view don't report anything, so look again from time to time.
@@ -491,12 +541,19 @@ bool TextureStreaming::is_feedback_in_project() {
 	return GLOBAL_GET("rendering/textures/streaming/enabled") && GLOBAL_GET("rendering/textures/streaming/gpu_feedback");
 }
 
+bool TextureStreaming::is_fade_in_project() {
+	return GLOBAL_GET("rendering/textures/streaming/enabled") && (float)GLOBAL_GET("rendering/textures/streaming/fade_time") > 0.0f;
+}
+
 TextureStreaming::TextureStreaming() {
 	// The editor shows and saves textures in many ways that expect all of the data.
 	enabled = GLOBAL_GET("rendering/textures/streaming/enabled") && !Engine::get_singleton()->is_editor_hint();
 	feedback_enabled = enabled && is_feedback_in_project();
 	tail_size = MAX(1, (int)GLOBAL_GET("rendering/textures/streaming/always_resident_size"));
 	mip_bias = GLOBAL_GET("rendering/textures/streaming/mipmap_bias");
+	if (enabled && is_fade_in_project() && OS::get_singleton()->get_current_rendering_method() == "forward_plus") {
+		fade_time = GLOBAL_GET("rendering/textures/streaming/fade_time");
+	}
 	max_jobs = MAX(1, (int)GLOBAL_GET("rendering/textures/streaming/max_concurrent_loads"));
 	unknown_uv_size = GLOBAL_GET("rendering/textures/streaming/custom_shader_uv_size");
 	set_budget(uint64_t(MAX(0, (int)GLOBAL_GET("rendering/textures/streaming/budget_mb"))) * 1024 * 1024);

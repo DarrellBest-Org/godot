@@ -131,7 +131,8 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
 
-	texture_storage->get_texture_streaming()->begin_frame();
+	// Unlike frame_step, this isn't scaled with Engine.time_scale: mips have to appear in a paused game too.
+	texture_storage->get_texture_streaming()->begin_frame(Engine::get_singleton()->get_process_step());
 }
 
 void RendererCompositorRD::end_frame(bool p_present) {

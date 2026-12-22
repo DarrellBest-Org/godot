@@ -3256,6 +3256,11 @@
 		<member name="rendering/ray_tracing/reflections" type="bool" setter="" getter="" default="true">
 			If [code]true[/code] and [member rendering/ray_tracing/enabled] is active, screen-space reflections are completed with ray traced reflections: every pixel that SSR could not resolve on screen traces a ray against the scene, and the hit is shaded with its material from the surface cache, the sun (with a ray traced shadow) and its lightmap, the lightmap probes or the environment ambient. Requires [member Environment.ssr_enabled]; rays that hit nothing still show the sky or reflection probes.
 		</member>
+		<member name="rendering/ray_tracing/sun_shadows" type="bool" setter="" getter="" default="true">
+			If [code]true[/code] and [member rendering/ray_tracing/enabled] is active, opaque surfaces take the shadow of the first [DirectionalLight3D] that casts shadows from rays traced against the scene instead of its shadow map. The shadows are sharp where a caster touches the receiver and get softer with distance according to [member Light3D.light_angular_distance] (the angular diameter of the sun; [code]0.0[/code] gives hard shadows everywhere). They are denoised over several frames, and do not end at [member DirectionalLight3D.directional_shadow_max_distance].
+			Shadow maps are still rendered and used for transparent surfaces, volumetric fog, reflection probes and other directional lights. The light also keeps its shadow map everywhere in viewports that use MSAA or XR, if [member rendering/driver/depth_prepass/enable] is [code]false[/code], or if its [member Light3D.shadow_caster_mask] leaves out any layer.
+			[b]Note:[/b] Only instances of the ray tracing scene cast ray traced shadows (see [member rendering/ray_tracing/enabled]). Particles do not, and skinned or vertex-animated meshes cast the shadow of their undeformed mesh.
+		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
 			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.
 		</member>
@@ -3512,6 +3517,11 @@
 			[b]Note:[/b] A texture keeps its full resolution from its first use on when the renderer can't tell how much detail that use needs: 2D and UI, materials that use a texture filter without mipmaps, decals, light projectors, sky, fog and particle process materials, and shaders that sample it in [code]vertex()[/code], call functions such as [code]textureSize()[/code], [code]textureLod()[/code] or [code]texelFetch()[/code] on it, or read [code]PROJECTION_MATRIX[/code]. It still appears at a low resolution for the first few frames.
 			[b]Note:[/b] For scenes that are rendered only once, such as a [SubViewport] with [constant SubViewport.UPDATE_ONCE], wait until [constant RenderingServer.RENDERING_INFO_TEXTURE_STREAMING_PENDING] is [code]0[/code] and render again.
 			[b]Note:[/b] Texture streaming is only supported in the Forward+ and Mobile renderers, not Compatibility. It is not active in the editor.
+		</member>
+		<member name="rendering/textures/streaming/fade_time" type="float" setter="" getter="" default="0.2">
+			The time in seconds, regardless of [member Engine.time_scale], over which mipmaps that have just been loaded fade in, instead of appearing at once. Mipmaps that can still be seen when a tight budget takes them away fade out in the same time before their memory is freed. [code]0[/code] disables both, and saves the cost of a check in each texture lookup of materials.
+			Lookups with an explicit level of detail don't fade, but textures used that way always keep their full resolution.
+			[b]Note:[/b] Only supported in the Forward+ renderer.
 		</member>
 		<member name="rendering/textures/streaming/gpu_feedback" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the scene is also drawn at an eighth of the resolution in about every fourth frame, to find out which mipmaps the materials really sample. This makes texture streaming exact for custom shaders, [MultiMesh] and particles, and surfaces that are hidden behind others lose their detail first when memory is short. The result arrives a few frames later. Until then, and for surfaces too small to show up in it, the detail is estimated from the distance and the texture coordinates of the mesh.

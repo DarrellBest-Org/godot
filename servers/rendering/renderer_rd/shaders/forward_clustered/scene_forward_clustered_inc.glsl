@@ -193,6 +193,10 @@ layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL (1 << 1)
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR (1 << 2)
 #define SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR (1 << 3)
+#define SCREEN_SPACE_EFFECTS_FLAGS_USE_RT_SUN_SHADOW (1 << 4)
+// 3 bits: the index of the directional light that rt_sun_shadow_buffer belongs to.
+#define SCREEN_SPACE_EFFECTS_FLAGS_RT_SUN_SHADOW_LIGHT_SHIFT 5
+#define SCREEN_SPACE_EFFECTS_FLAGS_RT_SUN_SHADOW_LIGHT_MASK 0x7
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer OmniLights {
 	LightData data[];
@@ -481,6 +485,8 @@ layout(set = 1, binding = 34) uniform texture2D ssil_buffer;
 layout(set = 1, binding = 35) uniform texture2D ssr_buffer;
 layout(set = 1, binding = 36) uniform texture2D ssr_mip_level_buffer;
 #endif // USE_MULTIVIEW
+
+layout(set = 1, binding = 37) uniform texture2D rt_sun_shadow_buffer; // Never used with multiview.
 
 #endif
 

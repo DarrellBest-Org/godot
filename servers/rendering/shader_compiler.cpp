@@ -381,7 +381,7 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 				header += itos(fnode->arguments[i].array_size);
 				header += "]";
 			}
-			if (actions.streaming_feedback && _is_streamed_sampler(fnode->arguments[i].type)) {
+			if ((actions.streaming_feedback || actions.streaming_fades) && _is_streamed_sampler(fnode->arguments[i].type)) {
 				header += " STREAMING_SLOT_PARAM(" + _get_streaming_slot_param(fnode->arguments[i].name) + ")";
 			}
 		}
@@ -559,7 +559,7 @@ void ShaderCompiler::_record_texture_usage(const SL::OperatorNode *p_call, const
 	}
 }
 
-void ShaderCompiler::_assign_streaming_slots(GeneratedCode &r_gen_code) const {
+void ShaderCompiler::_assign_streaming_slots(GeneratedCode &r_gen_code, bool p_fades) const {
 	int slot_count = 0;
 	for (GeneratedCode::Texture &texture : r_gen_code.texture_uniforms) {
 		const int size = MAX(texture.array_size, 1);
@@ -569,6 +569,15 @@ void ShaderCompiler::_assign_streaming_slots(GeneratedCode &r_gen_code) const {
 		}
 	}
 	r_gen_code.defines.push_back("#define STREAMING_FEEDBACK_SLOTS " + itos(MAX(slot_count, 1)) + "\n");
+
+	if (p_fades && slot_count > 0) {
+		// Goes after the uniforms of the user, whose total size is a multiple of 16 bytes.
+		const int vector_count = Math::division_round_up(slot_count, 4);
+		r_gen_code.defines.push_back("#define STREAMING_FADES_USED\n");
+		r_gen_code.uniforms += "vec4 streaming_min_lods[" + itos(vector_count) + "];\n";
+		r_gen_code.streaming_min_lods_offset = r_gen_code.uniform_total_size;
+		r_gen_code.uniform_total_size += vector_count * 16;
+	}
 }
 
 String ShaderCompiler::_get_streaming_slot(const SL::Node *p_sampler, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions) {
@@ -597,7 +606,7 @@ String ShaderCompiler::_get_streaming_slot(const SL::Node *p_sampler, GeneratedC
 	return slot;
 }
 
-String ShaderCompiler::_wrap_streaming_argument(const StringName &p_func_name, int p_argument, const String &p_slot, const String &p_sampler, const String &p_code) {
+String ShaderCompiler::_wrap_streaming_argument(const StringName &p_func_name, int p_argument, const String &p_slot, const String &p_sampler, const String &p_code, const String &p_next_code) {
 	const bool projective = p_func_name == SNAME("textureProj");
 	const bool explicit_gradients = p_func_name == SNAME("textureGrad") || p_func_name == SNAME("textureProjGrad");
 	const char *macro = nullptr;
@@ -609,7 +618,9 @@ String ShaderCompiler::_wrap_streaming_argument(const StringName &p_func_name, i
 	if (!macro) {
 		return p_code; // The other functions keep the texture at full resolution.
 	}
-	return String(macro) + "(" + p_slot + ", " + (p_sampler.contains("ANISOTROPIC") ? "true" : "false") + ", " + p_sampler + ", " + p_code + ")";
+	// The gradients have to be scaled together.
+	const String next = explicit_gradients && p_argument == 3 ? ", " + p_next_code : String();
+	return String(macro) + "(" + p_slot + ", " + (p_sampler.contains("ANISOTROPIC") ? "true" : "false") + ", " + p_sampler + ", " + p_code + next + ")";
 }
 
 String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions, bool p_assigning, bool p_use_scope) {
@@ -936,8 +947,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				}
 			}
 
-			if (p_default_actions.streaming_feedback) {
-				_assign_streaming_slots(r_gen_code);
+			if (p_default_actions.streaming_feedback || p_default_actions.streaming_fades) {
+				_assign_streaming_slots(r_gen_code, p_default_actions.streaming_fades);
 			}
 
 			HashMap<StringName, String> function_code;
@@ -1457,7 +1468,7 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						}
 
 						String node_code = _dump_node_code(onode->arguments[i], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
-						if (p_default_actions.streaming_feedback && onode->op == SL::OP_CALL && _is_streamed_sampler(onode->arguments[i]->get_datatype())) {
+						if ((p_default_actions.streaming_feedback || p_default_actions.streaming_fades) && onode->op == SL::OP_CALL && _is_streamed_sampler(onode->arguments[i]->get_datatype())) {
 							const String slot = _get_streaming_slot(onode->arguments[i], r_gen_code, p_actions, p_default_actions);
 							if (is_texture_func) {
 								streaming_slot = slot;
@@ -1593,7 +1604,14 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 
 							code += node_code;
 						} else if (i >= 2 && !streaming_slot.is_empty()) {
-							code += _wrap_streaming_argument(vnode->name, i, streaming_slot, streaming_sampler, node_code);
+							String next_code;
+							if (i == 3 && i + 1 < onode->arguments.size()) { // The second gradient, which has to be scaled with the first one.
+								next_code = _dump_node_code(onode->arguments[i + 1], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+							}
+							code += _wrap_streaming_argument(vnode->name, i, streaming_slot, streaming_sampler, node_code, next_code);
+							if (i == 2 && onode->arguments.size() == 3 && (vnode->name == SNAME("texture") || vnode->name == SNAME("textureProj"))) {
+								code += " STREAMING_NO_BIAS(" + streaming_slot + ", " + streaming_sampler + ")";
+							}
 						} else {
 							code += node_code;
 						}
