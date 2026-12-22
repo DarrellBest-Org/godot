@@ -200,3 +200,27 @@ def test_a_prefix_with_a_dot_does_not_replace_another_file(
     assert texture.read_bytes() == b"the hall's own texture"
     assert (tmp_path / report["texture"].removeprefix("res://")).is_file()
     assert (tmp_path / "hall.scn_wear.json").is_file()
+
+
+def test_a_skin_lying_on_a_wall_does_not_make_it_a_crevice() -> None:
+    tris, kinds = room()
+    bare = bake()
+    # Plaster 3 cm in front of the -Z and -X walls, facing the way they face.
+    skin = np.concatenate(
+        [
+            quad((0, 0, 0.03), (4, 0, 0.03), (4, 3, 0.03), (0, 3, 0.03)),
+            quad((0.03, 0, 0), (0.03, 3, 0), (0.03, 3, 4), (0.03, 0, 4)),
+        ]
+    )
+    both, _ = wear.compute(
+        np.concatenate([tris, skin]),
+        np.concatenate([kinds, np.zeros(len(skin), dtype=np.uint8)]),
+        np.array([-0.5, -0.5, -0.5]),
+        np.array([5.0, 4.0, 5.0]),
+        VOXEL,
+    )
+    skinned = both.astype(np.float64) / 255.0
+    # Read off the skin, where a shader would: one surface, and still a corner where the two walls meet.
+    flat = at(skinned, 2.0, 1.5, 0.18, 0) * 4.0
+    assert flat < 1.25 * at(bare, 2.0, 1.5, 0.15, 0) * 4.0
+    assert at(skinned, 0.18, 1.5, 0.18, 0) * 4.0 > 1.45 * flat

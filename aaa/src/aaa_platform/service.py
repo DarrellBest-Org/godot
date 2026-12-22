@@ -45,6 +45,7 @@ from aaa_platform.godot import (
     lfs_message,
     lfs_pointers,
     new_run_id,
+    require_lfs_files,
 )
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
@@ -121,7 +122,7 @@ class Platform:
         check("godot", self.godot.version)
         check("blender", self.blender.version)
         check("project", lambda: str(self.settings.require_project()))
-        if checks["project"]["ok"] and (pointers := lfs_pointers(self.settings.require_project())):
+        if checks["project"]["ok"] and (pointers := lfs_pointers(self.settings.require_project(), needed_only=True)):
             checks["git_lfs"] = {"ok": False, "code": "lfs_pointers", "message": lfs_message(pointers)}
         checks["display"] = {
             "ok": self.settings.display == "native" or shutil.which("xvfb-run") is not None,
@@ -160,6 +161,7 @@ class Platform:
     def import_assets(self) -> dict[str, Any]:
         # Fetch first, as every other Godot command does (Godot.ensure_imported): a fresh clone has the downloads'
         # tracked .import files but not the downloads, and the import fails on each of them until they are fetched.
+        require_lfs_files(self.settings.require_project())  # before the downloads: they would be wasted
         if assets.missing(self.settings.require_project()):
             assets.AssetLibrary(self.settings).fetch()
         return self.godot.import_assets()
