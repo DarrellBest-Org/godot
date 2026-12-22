@@ -48,8 +48,60 @@ func _run() -> void:
 			leafy += int(part.get_surface_override_material(0) is ShaderMaterial)
 			shadows += int(part.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		stats[name] = {"trees": trees, "built": stand.get_child_count(true), "leafy": leafy, "shadows": shadows}
+	stats["impostors"] = await _impostors_for_viewers()
+	stats["white"] = _white_colours()
 	print("BUILD STAND " + JSON.stringify(stats))
 	quit(0)
+
+
+## Impostors built for one tree, by where cameras can be: anywhere, a box inside the swap distance, a box across it, and
+## that near box again on the "low" preset, which brings the swap closer.
+func _impostors_for_viewers() -> Dictionary:
+	var stand := AaaTreeStand.new()
+	stand.models = [load("res://foliage/trees/searsia_lucida_a.glb")] as Array[PackedScene]
+	stand.far_models = [load("res://foliage/trees/searsia_lucida_a_far.tscn")] as Array[PackedScene]
+	stand.region = Vector2.ZERO
+	stand.count = 1
+	stand.far_radii = 12.0
+	root.add_child(stand)
+	var out := {"anywhere": _impostor_count(stand)}
+	var middle := stand.swap_point(0)
+	var reach := stand.swap_distance(0)
+	for entry: Array in [["near", 0.4], ["across", 1.5]]:
+		stand.viewers = AABB(middle - Vector3.ONE * 0.5, Vector3(reach * entry[1], 1.0, 1.0))
+		await process_frame
+		await process_frame
+		out[entry[0]] = _impostor_count(stand)
+	stand.viewers = AABB(middle - Vector3.ONE * 0.5, Vector3(reach * 0.4, 1.0, 1.0))
+	AaaQuality.apply("low", root, null)
+	await process_frame
+	await process_frame
+	out["near_low"] = _impostor_count(stand)
+	AaaQuality.apply("high", root, null)
+	await process_frame
+	out["near_high_again"] = _impostor_count(stand)
+	return out
+
+
+func _impostor_count(stand: AaaTreeStand) -> int:
+	return stand.get_children(true).filter(func(node: Node) -> bool:
+		return node is MeshInstance3D and node.mesh is QuadMesh and not node.is_queued_for_deletion()).size()
+
+
+## Whether AaaGroundCover drops a mesh's vertex colours: all white, and one vertex off white.
+func _white_colours() -> Array[bool]:
+	var out: Array[bool] = []
+	for odd: Color in [Color.WHITE, Color(1.0, 0.5, 1.0)]:
+		var arrays := BoxMesh.new().get_mesh_arrays()
+		var colours := PackedColorArray()
+		colours.resize((arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+		colours.fill(Color.WHITE)
+		colours[3] = odd
+		arrays[Mesh.ARRAY_COLOR] = colours
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.append(AaaGroundCover._without_white(mesh).surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR == 0)
+	return out
 
 
 func _swap(model: String, impostor: String, folder: String, radii: float, sun_yaw: float) -> void:
