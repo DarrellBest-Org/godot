@@ -20,12 +20,20 @@ extends Node3D
 ## (`cruise_speed()` gives the speed in use). A key's metadata `hold` (seconds) stops the camera on that key for
 ## that long: it eases to a stop before the key and away after it, as it does at the two ends. Holds count
 ## towards `seconds`.
+##
+## Handheld: `shake` above 0 lets the camera's aim wander by up to that many degrees up and down and left and right
+## (half as much in roll), slowly and smoothly, `shake_speed` times a second, also while it holds on a key. The
+## wander is two sine waves an axis with phases from `shake_seed`: the same every run, on every machine. The
+## camera's position does not shake, so the path's clearance holds. `steady(at)` is the pose without it.
 
 const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
 
 @export var speed := 2.0  # metres per second while cruising
 @export var seconds := 0.0  # above 0: the path takes this long, holds included, and `speed` is not used
 @export var ease_seconds := 1.0  # the time spent speeding up at the start and slowing down at the end
+@export_range(0.0, 10.0, 0.01, "degrees") var shake := 0.0  # handheld: how far the aim wanders (0: a steady camera)
+@export var shake_speed := 0.5  # wanders per second
+@export var shake_seed := 1
 ## With `focus` keys: the share of the focus distance that stays sharp on each side of it (0.25 at 4 m: 3 to 5 m).
 @export_range(0.01, 0.9) var sharp_range := 0.25
 
@@ -118,8 +126,33 @@ func duration() -> float:
 	return _spans[-1][1] if not _spans.is_empty() else 0.0
 
 
-## The camera pose `at` seconds into the path (clamped to its start and end).
+## The camera pose `at` seconds into the path (clamped to its start and end), handheld shake included.
 func sample(at: float) -> Transform3D:
+	var pose := steady(at)
+	if shake <= 0.0:
+		return pose
+	var wander := shake_at(at)
+	# Turned about the camera's own axes: yaw, then pitch, then roll, each a fraction of a degree.
+	pose.basis = pose.basis * Basis.from_euler(Vector3(deg_to_rad(wander.x), deg_to_rad(wander.y), deg_to_rad(wander.z)))
+	return pose
+
+
+## The handheld wander `at` seconds in, in degrees: pitch (x), yaw (y) and roll (z). Each of pitch and yaw stays
+## within `shake`, roll within half of it.
+func shake_at(at: float) -> Vector3:
+	var random := RandomNumberGenerator.new()
+	random.seed = shake_seed
+	var wander := Vector3.ZERO
+	for axis in 3:
+		# A slow wave and a quicker, weaker one at a ratio that never lines up: no visible repeat in a shot.
+		var slow := sin(TAU * (shake_speed * at + random.randf()))
+		var quick := sin(TAU * (shake_speed * 2.3 * at + random.randf()))
+		wander[axis] = shake * (0.65 * slow + 0.35 * quick) * (0.5 if axis == 2 else 1.0)
+	return wander
+
+
+## The pose `at` seconds in without the handheld shake: on the curve, turned as the keys say.
+func steady(at: float) -> Transform3D:
 	_ensure_table()
 	if _positions.size() < 2:
 		return Transform3D(Basis(_rotations[0]) if not _rotations.is_empty() else Basis(), last_position())
@@ -208,6 +241,10 @@ func release_camera() -> void:
 func problem() -> String:
 	if seconds <= 0.0 and not (speed > 0.0 and is_finite(speed)):  # with `seconds` set the speed is not used
 		return "speed must be above 0 (got %s)" % speed
+	if not (shake >= 0.0 and is_finite(shake)):
+		return "shake must be 0 degrees or above (got %s)" % shake
+	if shake > 0.0 and not (shake_speed > 0.0 and is_finite(shake_speed)):
+		return "shake_speed must be above 0 (got %s)" % shake_speed
 	if not (ease_seconds >= 0.0 and is_finite(ease_seconds)):
 		return "ease_seconds must be 0 or above (got %s)" % ease_seconds
 	if keys().size() < 2:

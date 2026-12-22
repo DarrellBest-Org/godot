@@ -297,6 +297,8 @@ def test_a_take_plays_in_place_of_its_shot(settings: Settings) -> None:
         ("Views/trailer/s3_descend:metadata/take_of=../flythrough", "take s3_descend: there is no shot ../flythrough"),
         ("Views/trailer/s2_focus_pull:seconds=-1", "shot s2_focus_pull: seconds must be 0 (use speed) or above"),
         ("Views/trailer/s2_focus_pull:ease_seconds=-1", "shot s2_focus_pull: ease_seconds must be 0 or above"),
+        ("Views/trailer/s5_shadows:shake=-1", "shot s5_shadows: shake must be 0 degrees or above"),
+        ("Views/trailer/s5_shadows:shake_speed=0", "shot s5_shadows: shake_speed must be above 0"),
     ],
 )
 def test_a_bad_take_or_timing_fails_with_its_reason(settings: Settings, override: str, reason: str) -> None:
@@ -305,6 +307,49 @@ def test_a_bad_take_or_timing_fails_with_its_reason(settings: Settings, override
     )
     step = next(step for step in report["steps"] if step["step"] == "camera_path")
     assert report["status"] == "fail" and reason in step["reason"], step["reason"]
+
+
+def _aim_error(shaken: list[dict], steady: list[dict]) -> np.ndarray:
+    """Degrees between each frame's forward and the same frame's forward in the steady run."""
+    one, other = np.array([f["forward"] for f in shaken]), np.array([f["forward"] for f in steady])
+    return np.degrees(np.arccos(np.clip((one * other).sum(axis=1), -1.0, 1.0)))
+
+
+@pytest.mark.godot
+def test_a_handheld_shot_wanders_within_its_shake_and_the_same_way_every_run(settings: Settings) -> None:
+    def play(*overrides: str) -> dict:
+        report = Platform(settings).playtest(
+            shots=False,
+            route=None,
+            headless=True,
+            camera_path="s5_shadows",
+            overrides=[f"--aaa-set=Views/trailer/s5_shadows:{override}" for override in overrides],
+        )
+        assert report["status"] == "pass", report["steps"]
+        return _played(report)
+
+    handheld, steady, other_seed = play(), play("shake=0"), play("shake_seed=7")
+    assert handheld["shots"][0]["shake"] == pytest.approx(0.4) and steady["shots"][0]["shake"] == 0
+    # Headless frame times vary a little from run to run: compare the frames the runs share by time.
+    count = min(len(handheld["frames"]), len(steady["frames"]), len(other_seed["frames"])) - 1
+    frames = handheld["frames"][:count]
+    times = np.array([frame["time"] for frame in frames])
+    assert np.allclose(times, [frame["time"] for frame in steady["frames"][:count]], atol=0.02)
+    # Position is the path's: only the aim moves, so the clearance check saw the same places.
+    assert np.allclose([f["position"] for f in frames], [f["position"] for f in steady["frames"][:count]], atol=0.02)
+    error = _aim_error(frames, steady["frames"][:count])
+    # Pitch and yaw each stay within 0.4 degrees, so the aim within 0.4 x sqrt(2), plus what the path itself turns
+    # in the 0.02 s two runs' frames may be apart.
+    assert error.max() < 0.4 * 1.5 + 0.1, error.max()
+    assert error.mean() > 0.1 and error.max() > 0.25, (error.mean(), error.max())  # it does wander
+    # Smooth: the aim creeps between frames, no jitter (0.5 wanders a second at 0.4 degrees: under 4 degrees a second).
+    gaps = np.diff(times)
+    rate = np.abs(np.diff(error))[gaps > 0.005] / gaps[gaps > 0.005]
+    assert rate.max() < 4.0, rate.max()
+    # Another seed is another wander; the keys are reported where the path is, not where the hand put the camera.
+    assert _aim_error(frames, other_seed["frames"][:count]).max() > 0.2
+    for key in handheld["keys"]:
+        assert np.allclose(key["pose_forward"], key["forward"], atol=1e-3)
 
 
 def _detail(image: Path, box: tuple[float, float, float, float]) -> float:

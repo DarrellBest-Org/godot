@@ -4820,6 +4820,7 @@ metadata/fov = 55.0
 script = ExtResource("186_campath")
 speed = 0.6
 seconds = 4.85
+shake = 0.4
 
 [node name="a_far_corner" type="Node3D" parent="Views/trailer/s5_shadows" unique_id=1273640564]
 transform = Transform3D(0.70371544, -0.014419446, 0.7103356, 0, 0.99979403, 0.020295303, -0.71048193, -0.014282118, 0.7035705, 7.5, 1.9, 4.4)
