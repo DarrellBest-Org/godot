@@ -62,6 +62,8 @@ const MESH_COVER := -0.7
 ## Cover over open floor, far from any wall.
 const OPEN_COVER := -0.6
 const DEBRIS_CELL := 4.0
+## Clods smaller than this (meters) are drawn as simple crumbs.
+const CRUMB_SIZE := 0.02
 const NO_FLOOR := -10.0
 
 var stats: Dictionary = {}
@@ -329,7 +331,8 @@ func _scatter_debris(fill: ShaderMaterial) -> Array:
 	for kind in 2:
 		var density := clods_per_m2 if kind == 0 else chips_per_m2
 		var mesh := _clod_mesh(rng) if kind == 0 else _chip_mesh(rng)
-		var buffers: Dictionary[Vector2i, PackedFloat32Array] = {}
+		var crumb := _crumb_mesh()
+		var buffers: Dictionary[Vector3i, PackedFloat32Array] = {}
 		for i in roundi(density * size.x * size.y):
 			var x := (rng.randf() - 0.5) * size.x
 			var z := (rng.randf() - 0.5) * size.y
@@ -354,7 +357,8 @@ func _scatter_debris(fill: ShaderMaterial) -> Array:
 			var color := Color.WHITE
 			if kind == 1 and not chip_colors.is_empty():
 				color = chip_colors[pick % chip_colors.size()]
-			var cell := Vector2i(floori(x / DEBRIS_CELL), floori(z / DEBRIS_CELL))
+			var cell := Vector3i(floori(x / DEBRIS_CELL), floori(z / DEBRIS_CELL),
+					1 if kind == 0 and across < CRUMB_SIZE else 0)
 			if not buffers.has(cell):
 				buffers[cell] = PackedFloat32Array()
 			buffers[cell].append_array(PackedFloat32Array([
@@ -367,18 +371,18 @@ func _scatter_debris(fill: ShaderMaterial) -> Array:
 			counts[kind] += 1
 		var cells := buffers.keys()
 		cells.sort()
-		for cell: Vector2i in cells:
+		for cell: Vector3i in cells:
 			fingerprint = hash([fingerprint, cell, hash(buffers[cell])])
 			var multimesh := MultiMesh.new()
 			multimesh.transform_format = MultiMesh.TRANSFORM_3D
 			multimesh.use_colors = true
 			multimesh.use_custom_data = true
-			multimesh.mesh = mesh
+			multimesh.mesh = crumb if cell.z == 1 else mesh
 			@warning_ignore("integer_division")
 			multimesh.instance_count = buffers[cell].size() / 20
 			multimesh.buffer = buffers[cell]
 			var node := MultiMeshInstance3D.new()
-			node.name = "%s_%d_%d" % ["Clods" if kind == 0 else "Chips", cell.x, cell.y]
+			node.name = "%s_%d_%d" % ["Crumbs" if cell.z == 1 else ("Clods" if kind == 0 else "Chips"), cell.x, cell.y]
 			node.set_meta(&"aaa_drift", true)
 			node.multimesh = multimesh
 			node.material_override = fill
@@ -416,6 +420,17 @@ static func _clod_mesh(rng: RandomNumberGenerator) -> Mesh:
 				pushed[key] = rng.randf_range(0.33, 0.56)
 			corners.append(p * pushed[key])
 		_add_facet(tool, corners[0], corners[1], corners[2])
+	return tool.commit()
+
+
+## A crumb about 1 m across: eight uneven facets, enough for something a few pixels wide.
+static func _crumb_mesh() -> Mesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sx: float in [-0.5, 0.42]:
+		for sy: float in [-0.45, 0.5]:
+			for sz: float in [-0.4, 0.5]:
+				_add_facet(tool, Vector3(sx, 0, 0), Vector3(0, sy, 0), Vector3(0, 0, sz))
 	return tool.commit()
 
 

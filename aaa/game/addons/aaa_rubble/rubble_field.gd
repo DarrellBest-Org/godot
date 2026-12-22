@@ -33,6 +33,13 @@ extends Node3D
 @export var small_size := 0.08
 @export var medium_range := 60.0
 @export var small_range := 15.0
+## Leaves out the pieces of a heap that others cover from every side, more than half of them.
+@export var skip_covered := true
+## From this distance (meters) a heap is drawn as its `far_pieces` biggest pieces in their simplest shapes, lying on one
+## mesh made from the rest: about fifteen thousand triangles instead of hundreds of thousands. 0: never. Thin litter has no
+## such version; its crumbs and pieces end at their own ranges.
+@export_range(0.0, 200.0, 0.5, "or_greater") var far_range := 30.0
+@export_range(0, 5000) var far_pieces := 600
 ## Share of loose fragments scattered on the floor around the pile, outside the footprint.
 @export_range(0.0, 0.5) var spill := 0.08
 @export_range(0.5, 100.0, 0.5, "or_greater") var cell_size := 4.0
@@ -47,7 +54,8 @@ extends Node3D
 ## sweeping, water and falling put it, at walls and in corners.
 @export_range(0.0, 1.0, 0.01) var open_share := 0.12
 ## Scenes with one photogrammetry model each, used for the concrete lumps instead of the cut boxes (colour from
-## `concrete_color`). Simplified to `scan_triangles` when the field generates.
+## `concrete_color`). Simplified when the field generates: large pieces to `scan_triangles`, the smaller classes to
+## the shares of it in SCAN_DETAIL (a 1 cm crumb covers a few pixels; full detail there cost most of a frame's triangles).
 @export var scan_scenes: Array[PackedScene] = []
 @export_range(20, 5000) var scan_triangles := 260
 ## A soft dark blot under each piece from this size (meters) that lies on the floor. 0: none.
@@ -79,9 +87,26 @@ extends Node3D
 @export var surface := "rubble"
 
 const VARIANTS := 3
+## Render layer of the debris (19), so the dust bed's Decal can leave it out: printed on the pieces, the bed's grain read
+## as wrinkled cloth over planks and stones. Cameras and lights see every layer unless told otherwise.
+const DEBRIS_LAYER := 1 << 18
+## A heap's piece is left out when others cover it everywhere by this much (meters), on a grid of COVER_CELL.
+const COVER_MARGIN := 0.02
+const COVER_CELL := 0.02
+const COVER_SHARE := 0.75
+## Vertex spacing of the distant mesh (meters), widened so a side has no more than FAR_STEPS cells.
+const FAR_CELL := 0.1
+const FAR_STEPS := 48
+## How far under its highest pieces the heap's body lies (meters).
+const BODY_DEPTH := 0.02
+## The near pieces fade out over this last share of `far_range`; the distant version is there from its start, so the heap
+## never shows through.
+const FAR_FADE := 0.1
 const CLASSES: Array[String] = ["large", "medium", "small"]
 enum Kind { CONCRETE, PLASTER, TILE, BRICK }
 const KINDS := 4
+## Detail of the scanned lumps per class (CLASSES), as a share of `scan_triangles`.
+const SCAN_DETAIL: Array[float] = [1.0, 0.3, 0.12]
 ## Face tags in the meshes' UV.x: broken (a fracture), finished front, back, finished side.
 const BROKEN := 0.0
 const FRONT := 1.0
@@ -123,7 +148,8 @@ func generate() -> Dictionary:
 	var count := maxi(0, roundi(fragment_count * clampf(share, 0.0, 1.0)))
 	var meshes := _fragment_meshes(rng)  # KINDS * VARIANTS, kind-major
 	var fill := material if material != null else _kit_material()
-	var scan_fills := _use_scans(meshes)  # mesh index: its material
+	var coarse: Dictionary[Vector2i, Mesh] = {}  # (class, mesh index): the scanned lump in less detail
+	var scan_fills := _use_scans(meshes, coarse)  # mesh index: its material
 	_shape_noise = _heap_noise()
 	var bank := get_node_or_null(soil) if not soil.is_empty() else null
 	var contacts := PackedFloat32Array()
@@ -223,15 +249,42 @@ func generate() -> Dictionary:
 			# above the ground (m).
 			float(stock), rng.randf(), maxf(0.0, surface - y), above,
 		]))
+	var covered: Dictionary[Vector3i, int] = {}
+	if skip_covered and peak_height > 0.1:
+		covered = _drop_covered(buffers)
+	for key: Vector3i in covered:
+		var dropped: int = covered[key]
+		hidden += dropped
+		@warning_ignore("integer_division")
+		counts[CLASSES[key.z / (KINDS * VARIANTS)]] -= dropped
+		@warning_ignore("integer_division")
+		kind_counts[key.z % (KINDS * VARIANTS) / VARIANTS] -= dropped
+	var far := _body_mesh(buffers) if far_range > 0.0 and peak_height >= 0.1 else null
 	var instances := 0
+	var triangles := 0
 	var keys := buffers.keys()
 	keys.sort()
 	var fingerprint := 0
 	for key: Vector3i in keys:
 		instances += 1
 		fingerprint = hash([fingerprint, key, hash(buffers[key])])
-		add_child(_cell(key, buffers[key], meshes[key.z % (KINDS * VARIANTS)],
-				scan_fills.get(key.z % (KINDS * VARIANTS), fill)))
+		@warning_ignore("integer_division")
+		var size_class: int = key.z / (KINDS * VARIANTS)
+		var piece: int = key.z % (KINDS * VARIANTS)
+		var mesh: Mesh = coarse.get(Vector2i(size_class, piece), meshes[piece])
+		@warning_ignore("integer_division")
+		triangles += (mesh as ArrayMesh).surface_get_array_len(0) / 3 * (buffers[key].size() / 20)
+		var node := _cell(key, buffers[key], mesh, scan_fills.get(piece, fill))
+		if far != null and (node.visibility_range_end <= 0.0 or node.visibility_range_end > far_range):
+			node.visibility_range_end = far_range
+			node.visibility_range_end_margin = far_range * FAR_FADE
+			node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		add_child(node)
+	var far_triangles := 0
+	if far != null:
+		add_child(_body_node(far))
+		@warning_ignore("integer_division")
+		far_triangles = far.surface_get_array_len(0) / 3 + _add_far_pieces(buffers, meshes, coarse, scan_fills, fill)
 	if not contacts.is_empty():
 		add_child(_contact_blots(contacts))
 	if dust_bed:
@@ -249,6 +302,8 @@ func generate() -> Dictionary:
 		"medium": counts["medium"],
 		"small": counts["small"],
 		"multimeshes": instances,
+		"triangles": triangles,
+		"far_triangles": far_triangles,
 		"contacts": contacts.size() / 16,
 		"scans": scan_fills.size(),
 		"kinds": {
@@ -260,6 +315,165 @@ func generate() -> Dictionary:
 		"seconds": (Time.get_ticks_usec() - started) / 1000000.0,
 	}
 	return stats
+
+
+## Half the size of the box round an instance (20 floats from `at`), along X, Y and Z.
+static func _reach(buffer: PackedFloat32Array, at: int) -> Vector3:
+	return 0.5 * Vector3(absf(buffer[at]) + absf(buffer[at + 1]) + absf(buffer[at + 2]),
+			absf(buffer[at + 4]) + absf(buffer[at + 5]) + absf(buffer[at + 6]),
+			absf(buffer[at + 8]) + absf(buffer[at + 9]) + absf(buffer[at + 10]))
+
+
+## Removes the pieces nobody can see from `buffers`: those whose top lies COVER_MARGIN or more below the middles of other
+## pieces everywhere over their extent. A heap is filled through its depth, so this is most of it. Returns how many went
+## from each buffer.
+func _drop_covered(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> Dictionary[Vector3i, int]:
+	var half := footprint * 0.75
+	var columns := ceili(2.0 * half.x / COVER_CELL)
+	var rows := ceili(2.0 * half.y / COVER_CELL)
+	var cover := PackedFloat32Array()
+	cover.resize(columns * rows)
+	cover.fill(-INF)
+	for key in buffers:
+		var buffer := buffers[key]
+		for at in range(0, buffer.size(), 20):
+			# A piece covers the middle of its extent (its rim is broken), up to its own middle.
+			var reach := _reach(buffer, at) * COVER_SHARE
+			var height := buffer[at + 7]
+			for row in range(maxi(0, ceili((buffer[at + 11] - reach.z + half.y) / COVER_CELL)),
+					mini(rows, floori((buffer[at + 11] + reach.z + half.y) / COVER_CELL))):
+				for column in range(maxi(0, ceili((buffer[at + 3] - reach.x + half.x) / COVER_CELL)),
+						mini(columns, floori((buffer[at + 3] + reach.x + half.x) / COVER_CELL))):
+					var index := row * columns + column
+					cover[index] = maxf(cover[index], height)
+	var dropped: Dictionary[Vector3i, int] = {}
+	for key: Vector3i in buffers.keys():
+		var buffer := buffers[key]
+		var kept := PackedFloat32Array()
+		for at in range(0, buffer.size(), 20):
+			var reach := _reach(buffer, at)
+			var top := buffer[at + 7] + reach.y + COVER_MARGIN
+			var first_column := floori((buffer[at + 3] - reach.x + half.x) / COVER_CELL)
+			var last_column := floori((buffer[at + 3] + reach.x + half.x) / COVER_CELL)
+			var first_row := floori((buffer[at + 11] - reach.z + half.y) / COVER_CELL)
+			var last_row := floori((buffer[at + 11] + reach.z + half.y) / COVER_CELL)
+			var seen := first_column < 0 or first_row < 0 or last_column >= columns or last_row >= rows
+			var row := first_row
+			while not seen and row <= last_row:
+				for column in range(first_column, last_column + 1):
+					if cover[row * columns + column] < top:
+						seen = true
+						break
+				row += 1
+			if seen:
+				kept.append_array(buffer.slice(at, at + 20))
+		@warning_ignore("integer_division")
+		var gone := (buffer.size() - kept.size()) / 20
+		if gone > 0:
+			dropped[key] = gone
+			buffers[key] = kept
+			if kept.is_empty():
+				buffers.erase(key)
+	return dropped
+
+
+## The body of the heap, under its pieces at every distance: it closes the gaps between them near by (no light or sky
+## comes through a heap) and stands in for the small ones far off. A grid whose points take the colour of the highest piece near them and lie
+## under it, so the biggest pieces stand out of it, in flat facets. It covers the footprint, where the heap has height; the
+## pieces scattered past that lie on bare floor, and the biggest of them are drawn as pieces. Points with no piece lie on the floor, and cells with none are left out.
+func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
+	var half := footprint * 0.55
+	var columns := clampi(ceili(2.0 * half.x / FAR_CELL), 2, FAR_STEPS)
+	var rows := clampi(ceili(2.0 * half.y / FAR_CELL), 2, FAR_STEPS)
+	var step := Vector2(2.0 * half.x / columns, 2.0 * half.y / rows)
+	var points := PackedVector3Array()
+	var colors := PackedColorArray()
+	for row in rows + 1:
+		for column in columns + 1:
+			points.append(Vector3(column * step.x - half.x, 0.0, row * step.y - half.y))
+			colors.append(soil_tint())
+	for key in buffers:
+		var buffer := buffers[key]
+		for at in range(0, buffer.size(), 20):
+			var column := roundi((buffer[at + 3] + half.x) / step.x)
+			var row := roundi((buffer[at + 11] + half.y) / step.y)
+			if column < 0 or row < 0 or column > columns or row > rows:
+				continue
+			var index := row * (columns + 1) + column
+			var height := buffer[at + 7] - _reach(buffer, at).y - BODY_DEPTH
+			if height > points[index].y:
+				points[index].y = height
+				colors[index] = Color(buffer[at + 12], buffer[at + 13], buffer[at + 14]).lerp(soil_tint(), 0.7) \
+						.darkened(0.65 * buffer[at + 17])  # gaps between pieces are dark
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for row in rows:
+		for column in columns:
+			var a := row * (columns + 1) + column
+			var c := a + columns + 1
+			if maxf(maxf(points[a].y, points[a + 1].y), maxf(points[c].y, points[c + 1].y)) < 0.02:
+				continue
+			for corners: Array in [[a, a + 1, c + 1], [a, c + 1, c]]:
+				var normal := (points[corners[2]] - points[corners[0]]).cross(points[corners[1]] - points[corners[0]])
+				for corner: int in corners:
+					tool.set_normal(normal.normalized())
+					tool.set_color(colors[corner])
+					tool.add_vertex(points[corner])
+	return tool.commit()
+
+
+## The heap's biggest pieces again, in the coarsest shape of each, shown from `far_range` on. Returns their triangles.
+@warning_ignore("integer_division")
+func _add_far_pieces(buffers: Dictionary[Vector3i, PackedFloat32Array], meshes: Array[Mesh],
+		coarse: Dictionary[Vector2i, Mesh], scan_fills: Dictionary[int, Material], fill: Material) -> int:
+	var sizes := PackedVector2Array()  # size, index into `places`
+	var places: Array[Vector4i] = []  # a buffer's key and where in it
+	for key in buffers:
+		if key.z / (KINDS * VARIANTS) == CLASSES.size() - 1:
+			continue
+		for at in range(0, buffers[key].size(), 20):
+			if buffers[key][at + 18] > 0.15:  # deep in the heap: it would show as a corner at most
+				continue
+			var reach := _reach(buffers[key], at)
+			sizes.append(Vector2(-reach.x * reach.z, places.size()))
+			places.append(Vector4i(key.x, key.y, key.z, at))
+	sizes.sort()
+	var chosen: Dictionary[int, PackedFloat32Array] = {}
+	for entry in sizes.slice(0, far_pieces):
+		var place := places[int(entry.y)]
+		var piece := place.z % (KINDS * VARIANTS)
+		if not chosen.has(piece):
+			chosen[piece] = PackedFloat32Array()
+		chosen[piece].append_array(buffers[Vector3i(place.x, place.y, place.z)].slice(place.w, place.w + 20))
+	var triangles := 0
+	for piece in chosen:
+		var mesh: Mesh = coarse.get(Vector2i(CLASSES.size() - 1, piece), meshes[piece])
+		var node := _cell(Vector3i(0, 0, piece), chosen[piece], mesh, scan_fills.get(piece, fill))
+		node.name = "Far_%d" % piece
+		node.visibility_range_begin = far_range * (1.0 - FAR_FADE)
+		triangles += (mesh as ArrayMesh).surface_get_array_len(0) / 3 * (chosen[piece].size() / 20)
+		add_child(node)
+	return triangles
+
+
+## The dirt the distant mesh is tinted with, matching the film the pieces' shaders give them (sRGB).
+static func soil_tint() -> Color:
+	return Color(0.27, 0.23, 0.18)
+
+
+func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
+	var skin := StandardMaterial3D.new()
+	skin.vertex_color_use_as_albedo = true
+	skin.vertex_color_is_srgb = true
+	skin.roughness = 0.95
+	var node := MeshInstance3D.new()
+	node.name = "Body"
+	node.set_meta(&"aaa_rubble", true)
+	node.mesh = mesh
+	node.material_override = skin
+	node.layers = DEBRIS_LAYER
+	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+	return node
 
 
 ## The pile's surface height at a point (meters, from its middle): a dome with a wandering outline, humps and hollows.
@@ -349,6 +563,7 @@ func _cell(key: Vector3i, buffer: PackedFloat32Array, mesh: Mesh, fill: Material
 			piece % VARIANTS]
 	node.set_meta(&"aaa_rubble", true)
 	node.multimesh = multimesh
+	node.layers = DEBRIS_LAYER
 	node.material_override = fill
 	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	node.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if kind == 0
@@ -561,8 +776,9 @@ func _slope_at(at: Vector2) -> Vector2:
 			surface_at(at.x, at.y + STEP) - surface_at(at.x, at.y - STEP)) / (2.0 * STEP)
 
 
-## Puts the scans in place of the concrete lumps' cut boxes. Returns their materials by mesh index.
-func _use_scans(meshes: Array[Mesh]) -> Dictionary[int, Material]:
+## Puts the scans in place of the concrete lumps' cut boxes, and their coarser versions for the smaller classes in
+## `coarse`. Returns their materials by mesh index.
+func _use_scans(meshes: Array[Mesh], coarse: Dictionary[Vector2i, Mesh]) -> Dictionary[int, Material]:
 	var fills: Dictionary[int, Material] = {}
 	for i in mini(scan_scenes.size(), VARIANTS):
 		if scan_scenes[i] == null:
@@ -573,6 +789,9 @@ func _use_scans(meshes: Array[Mesh]) -> Dictionary[int, Material]:
 			var source := (found[0] as MeshInstance3D).mesh
 			var index := Kind.CONCRETE * VARIANTS + i
 			meshes[index] = _simplified_unit_mesh(source, scan_triangles)
+			for size_class in range(1, CLASSES.size()):
+				coarse[Vector2i(size_class, index)] = _simplified_unit_mesh(source,
+						maxi(20, roundi(scan_triangles * SCAN_DETAIL[size_class])))
 			fills[index] = _scan_material(source.surface_get_material(0) as BaseMaterial3D)
 		scene.free()
 	return fills
@@ -597,6 +816,10 @@ static func _simplified_unit_mesh(source: Mesh, triangles: int) -> Mesh:
 	var box := AABB(points[indices[0]], Vector3.ZERO)
 	for index in indices:
 		box = box.expand(points[index])
+	for cells in range(6, 1, -1):  # generate_lods stops at 60 to 150 triangles for a rock
+		if indices.size() / 3 <= triangles:
+			break
+		indices = _merge_vertices(points, indices, box, cells)
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var longest := box.get_longest_axis_size()
@@ -609,6 +832,22 @@ static func _simplified_unit_mesh(source: Mesh, triangles: int) -> Mesh:
 			tool.add_vertex((points[index] - box.get_center()) / longest)
 	tool.generate_tangents()
 	return tool.commit()
+
+
+## The triangles left when every vertex moves to the first one found in its cell of a `cells`-wide grid over `box`.
+static func _merge_vertices(points: PackedVector3Array, indices: PackedInt32Array, box: AABB, cells: int) -> PackedInt32Array:
+	var first: Dictionary[Vector3i, int] = {}
+	var merged := PackedInt32Array()
+	for i in range(0, indices.size(), 3):
+		var corners := PackedInt32Array()
+		for index in indices.slice(i, i + 3):
+			var cell := Vector3i(((points[index] - box.position) / box.size * (cells - 1)).round())
+			if not first.has(cell):
+				first[cell] = index
+			corners.append(first[cell])
+		if corners[0] != corners[1] and corners[1] != corners[2] and corners[2] != corners[0]:
+			merged.append_array(corners)
+	return merged
 
 
 static func _scan_material(from: BaseMaterial3D) -> Material:
@@ -645,8 +884,7 @@ func _contact_blots(buffer: PackedFloat32Array) -> MultiMeshInstance3D:
 
 
 ## The bed of dust and grit: a Decal over the footprint and a third past it, its coverage a noisy falloff
-## (deterministic for the seed) so the debris thins out unevenly onto the floor. Fragments inside the box take a
-## little of it too, as settled dust.
+## (deterministic for the seed) so the debris thins out unevenly onto the floor. It leaves the debris itself out.
 func _dust_bed() -> Decal:
 	var size := 256
 	var noise := FastNoiseLite.new()
@@ -674,6 +912,7 @@ func _dust_bed() -> Decal:
 	decal.texture_albedo = ImageTexture.create_from_image(image)
 	decal.texture_normal = dust_normal
 	decal.texture_orm = dust_orm
+	decal.cull_mask &= ~DEBRIS_LAYER
 	var reach := footprint * 1.35
 	decal.size = Vector3(reach.x, maxf(peak_height, 0.1) * 2.0 + 0.6, reach.y)
 	decal.normal_fade = 0.35

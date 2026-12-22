@@ -288,6 +288,15 @@
         "gltf"
       ],
       "resolution": "1k"
+    },
+    {
+      "id": "rough_wood",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "1k"
     }
   ]
 }
