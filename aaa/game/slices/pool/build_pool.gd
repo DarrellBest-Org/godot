@@ -526,7 +526,7 @@ func _build_lighting() -> void:
 	environment.tonemap_exposure = 4.0
 	environment.tonemap_white = 8.0
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.26
+	environment.adjustment_contrast = 1.2
 	environment.adjustment_saturation = 1.0
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.6
@@ -537,12 +537,14 @@ func _build_lighting() -> void:
 	environment.ssr_fade_in = 0.15
 	environment.ssr_fade_out = 2.0
 	environment.glow_enabled = true
-	environment.glow_intensity = 0.35
-	environment.glow_bloom = 0.04
+	# Bloom and thicker fog laid a milky veil over the frame and hid the trees outside the windows.
+	environment.glow_intensity = 0.15
+	environment.glow_bloom = 0.0
 	environment.glow_hdr_threshold = 1.2
 	environment.volumetric_fog_enabled = true
-	environment.volumetric_fog_density = 0.0025
-	environment.volumetric_fog_albedo = Color(0.95, 0.90, 0.82)
+	environment.volumetric_fog_density = 0.0016
+	# The haze in the shade is lit by the sky: slightly blue. The sun's own shafts bring the warmth.
+	environment.volumetric_fog_albedo = Color(0.8, 0.9, 1.0)
 	environment.volumetric_fog_anisotropy = 0.35
 	environment.volumetric_fog_length = 40.0
 	environment.volumetric_fog_gi_inject = 0.4
@@ -554,23 +556,38 @@ func _build_lighting() -> void:
 	var shafts := AaaSunShafts.new()
 	shafts.sun_direction = _to_sun()
 	shafts.tint = Color(1.0, 0.84, 0.62)
-	shafts.intensity = 0.7
+	shafts.intensity = 0.5
 	shafts.luminance_threshold = 20.0
 	shafts.falloff_radius = 0.9
-	# Lens character, kept subtle: a streak only from the sun and the brightest window panes, a fringe of about a
-	# pixel at the frame's edge, fine grain.
 	# A film camera's half-open shutter, before the lens so its grain stays sharp. Still views are untouched.
 	var motion := AaaMotionBlur.new()
+	# The grade, set against the reference frames: neutral, slightly blue shadows and golden sunlight (ungraded, the
+	# shadows were 2.5 times redder than blue), and the windows brought down so the panes and trees read.
+	var grade := AaaGrade.new()
+	grade.middle_grey = 0.18 / environment.tonemap_exposure
+	grade.contrast = 1.15
+	grade.shadow_stops = 0.5
+	grade.shadow_tint = Color(0.7, 0.9, 1.0)
+	grade.shadow_saturation = 0.55
+	grade.midtone_stops = -0.45
+	grade.midtone_saturation = 0.9
+	grade.highlight_stops = 0.4
+	grade.highlight_tint = Color(1.0, 0.91, 0.67)
+	grade.highlight_saturation = 1.15
+	grade.local_highlights = 0.35
+	grade.local_shadows = 0.1
+	grade.local_detail = 1.15
+	# Lens character, kept subtle: a streak only from the sun and the brightest window panes, a fringe of about a
+	# pixel at the frame's edge, fine grain.
 	var lens := AaaLens.new()
 	lens.streak_intensity = 0.3
 	lens.streak_threshold = 6.0
 	lens.aberration = 0.0015
 	lens.grain = 0.04
-	# Film look: a red-orange halation round the windows, a gentle vignette, shadows leaning teal and highlights warm.
+	# Film look: a red-orange halation round the windows, a gentle vignette.
 	lens.halation_intensity = 0.35
 	lens.halation_threshold = 2.0
 	lens.vignette = 0.8
-	lens.split_tone = 0.3
 	# Auto exposure for the hall: its five views (2 to 6) meter -6.46 to -5.08 (log2 scene light, mean -5.55), the
 	# exposure 4.0 above was tuned for them, so -5.55 is the key; the entrance corridor (-11.3) gets the full
 	# max_brighten and the view into the sun (view 7, -3.7) -1.5. Measured 2026-12-21 with the capture readout (sky
@@ -582,7 +599,7 @@ func _build_lighting() -> void:
 	# alone only brightens the little that is there. Views 2 to 7 want under +1, so they never reach the clamp.
 	exposure.max_brighten = 2.5
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [shafts, exposure, motion, lens]
+	compositor.compositor_effects = [shafts, exposure, motion, grade, lens]
 	world.compositor = compositor
 	_add(lighting, world)
 

@@ -420,6 +420,30 @@ What is left under TAA and FSR 2 is about the size of their own softening (TAA o
 the blurred pan under TAA is 0.0047 from the truth), so running the blur after them would gain little. GHOST medians: 0 px,
 FSR 2 -1 px. Pictures: `docs/images/motion-blur-vs-truth.jpg`, `motion-blur-pool.jpg` and `motion-blur-pool-pan.mp4`.
 
+## Film grade and local exposure (`AaaGrade`)
+
+`AaaGrade` (`addons/aaa_render/grade.gd`) is a CompositorEffect that grades the HDR frame, before the tonemapper. Put it
+on the Compositor after AaaMotionBlur and before AaaLens. At its defaults the frame is untouched, bit for bit.
+
+- `middle_grey`: the scene light that comes out as middle grey, 0.18 divided by the Environment's `tonemap_exposure`.
+  Every zone is measured in stops from it, so set this first.
+- `temperature`, `tint` (white balance in the eye's cone space), `contrast` (turns about middle grey).
+- `shadow_`, `midtone_` and `highlight_` `stops`, `tint` and `saturation`. Shadows are full at 5 stops under middle
+  grey, highlights at 4 over it. A tint moves hue only.
+- Local exposure: `local_highlights` and `local_shadows` bring each bright or dark region part of the way to middle
+  grey (0.5: an area 4 stops over comes to 2 over), `local_detail` scales the contrast inside a region,
+  `local_falloff` mixes in a plain blur (0: regions follow brightness edges exactly).
+
+Passes: the frame's brightness into a bilateral grid (34 tiles down the frame, 32 brightness slabs) -> three small blurs
+of the grid -> one full-size pass that reads it and grades. With local exposure at rest only the last pass runs.
+
+Check (`addons/aaa_render/grade_check.gd`, `tests/test_grade.py`, llvmpipe, 2026-12-22): a frame half 4 stops under and
+half 4 stops over middle grey, `local_highlights` 0.5. Every column of the bright half lands at +1.99 stops (+2 asked),
+the one beside the edge included, and the dark half stays: no halo. With the default `local_falloff` 0.3 the bright half
+varies by 0.57 stops. GPU cost is not measured yet. Picture: `docs/images/grade-pool.jpg`.
+
+New compute effects extend `AaaComputeEffect` (`compute_effect.gd`): list the shaders in `_shaders()`, then `_dispatch()`.
+
 ## Auto exposure (`AaaAutoExposure`)
 
 `AaaAutoExposure` (`addons/aaa_render/auto_exposure.gd`) is a CompositorEffect that brightens a dark room and darkens
