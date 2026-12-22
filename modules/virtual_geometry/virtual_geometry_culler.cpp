@@ -37,6 +37,7 @@
 #include "core/math/projection.h"
 #include "core/object/callable_mp.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 
 #include <cfloat>
@@ -89,6 +90,12 @@ enum CullPass {
 	PASS_LATE,
 	PASS_LATE_COMMANDS,
 	PASS_MAX,
+	// The same for instances with poses.
+	PASS_SKINNED_CHUNKS = PASS_MAX,
+	PASS_SKINNED_MEASURE,
+	PASS_SKINNED_SELECT,
+	PASS_SKINNED_LATE,
+	PASS_SHADER_MAX,
 };
 
 #ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
@@ -134,10 +141,17 @@ struct Cut {
 	RID budget;
 	RID page_slots;
 	RID page_requests;
+	RID skin; // Of the vertices, then two sets of poses. The multimesh uses it too.
+	RID poses;
+	RID cluster_skin;
+	RID cluster_bend;
 	RID pool; // Owned by the mesh.
 	RID commands; // Owned by the multimesh.
 	RID pyramid; // Owned by the culler.
 	RID sets[PASS_MAX];
+
+	uint32_t vertex_skin_size = 0; // Bytes before the poses.
+	uint32_t pose_header[4] = {}; // Of the poses buffer, see the shader.
 
 	uint32_t pool_triangles = 0; // Room for the cut.
 	uint32_t next_pool_triangles = 0; // Room it should get now.
@@ -257,6 +271,10 @@ struct Shaders {
 				"\n#define MODE_COPY\n",
 				"\n#define MODE_LATE\n",
 				"\n#define MODE_LATE_COMMANDS\n",
+				"\n#define MODE_CHUNKS\n#define SKINNED\n",
+				"\n#define MODE_MEASURE\n#define SKINNED\n",
+				"\n#define MODE_SELECT\n#define SKINNED\n",
+				"\n#define MODE_LATE\n#define SKINNED\n",
 		})); // In the order of CullPass.
 		hiz.initialize(Vector<String>({
 				"\n#define MODE_FIRST\n",
@@ -297,6 +315,24 @@ uint64_t get_pool_size(const CutSettings &p_settings, uint32_t p_triangles) {
 	return uint64_t(p_triangles) * 3 * sizeof(uint32_t) + VISIBLE_HEADER_SIZE + uint64_t(get_visible_room(p_settings, p_triangles)) * VISIBLE_STRIDE;
 }
 
+CullPass get_shader_pass(const Cut *p_cut, CullPass p_pass) {
+	if (p_cut->settings.bone_count == 0) {
+		return p_pass;
+	}
+	switch (p_pass) {
+		case PASS_CHUNKS:
+			return PASS_SKINNED_CHUNKS;
+		case PASS_MEASURE:
+			return PASS_SKINNED_MEASURE;
+		case PASS_SELECT:
+			return PASS_SKINNED_SELECT;
+		case PASS_LATE:
+			return PASS_SKINNED_LATE;
+		default:
+			return p_pass;
+	}
+}
+
 // Room for a cut of that many triangles, with some to spare for the next ones.
 uint32_t get_pool_room(const CutSettings &p_settings, uint32_t p_triangles) {
 	const uint32_t least = MAX(p_settings.min_triangles, POOL_MIN_TRIANGLES);
@@ -323,9 +359,9 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	};
 
 	Shaders shaders;
-	RID shader[PASS_MAX]; // These belong to the shaders above.
+	RID shader[PASS_SHADER_MAX]; // These belong to the shaders above.
 	RID hiz_shader[HIZ_MAX];
-	PipelineDeferredRD pipeline[PASS_MAX]; // Made on worker threads; the first use waits.
+	PipelineDeferredRD pipeline[PASS_SHADER_MAX]; // Made on worker threads; the first use waits.
 	PipelineDeferredRD hiz_pipeline[HIZ_MAX];
 	RID sampler;
 	bool late_supported = false;
@@ -383,7 +419,7 @@ LocalVector<PageRead *> Culler::abandoned;
 
 bool Culler::_create() {
 	RenderingDevice *rd = RD::get_singleton();
-	for (int i = 0; i < PASS_MAX; i++) {
+	for (int i = 0; i < PASS_SHADER_MAX; i++) {
 		shader[i] = shaders.cull.version_get_shader(shaders.cull_version, i);
 		ERR_FAIL_COND_V(shader[i].is_null(), false);
 		pipeline[i].create_compute_pipeline(shader[i]);
@@ -566,7 +602,7 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 	p_cut->commands = commands;
 	p_cut->pyramid = p_pyramid;
 
-	const Vector<RD::Uniform> uniforms = {
+	Vector<RD::Uniform> uniforms = {
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_cut->groups),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_cut->clusters),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_cut->spheres),
@@ -587,9 +623,15 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, p_cut->page_slots),
 		make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 19, p_cut->page_requests),
 	};
+	if (p_cut->settings.bone_count > 0) {
+		uniforms.push_back(make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 20, p_cut->poses));
+		uniforms.push_back(make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 21, p_cut->skin));
+		uniforms.push_back(make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, p_cut->cluster_skin));
+		uniforms.push_back(make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 23, p_cut->cluster_bend));
+	}
 	// Each pass declares only what it uses, so the extra uniforms are ignored.
 	for (int i = 0; i < PASS_MAX; i++) {
-		p_cut->sets[i] = rd->uniform_set_create(uniforms, shader[i], 0);
+		p_cut->sets[i] = rd->uniform_set_create(uniforms, shader[get_shader_pass(p_cut, CullPass(i))], 0);
 		ERR_FAIL_COND_V(p_cut->sets[i].is_null(), false);
 	}
 	return true;
@@ -597,7 +639,7 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 
 void Culler::_dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, uint32_t p_x, uint32_t p_y) {
 	RenderingDevice *rd = RD::get_singleton();
-	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass].get_rid());
+	rd->compute_list_bind_compute_pipeline(p_list, pipeline[get_shader_pass(p_cut, p_pass)].get_rid());
 	rd->compute_list_bind_uniform_set(p_list, p_cut->sets[p_pass], 0);
 	rd->compute_list_set_push_constant(p_list, &p_cut->push, sizeof(PushConstant));
 	rd->compute_list_dispatch(p_list, p_x, p_y, 1);
@@ -606,7 +648,7 @@ void Culler::_dispatch(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pa
 
 void Culler::_dispatch_indirect(RD::ComputeListID p_list, const Cut *p_cut, CullPass p_pass, RID p_args, uint32_t p_offset) {
 	RenderingDevice *rd = RD::get_singleton();
-	rd->compute_list_bind_compute_pipeline(p_list, pipeline[p_pass].get_rid());
+	rd->compute_list_bind_compute_pipeline(p_list, pipeline[get_shader_pass(p_cut, p_pass)].get_rid());
 	rd->compute_list_bind_uniform_set(p_list, p_cut->sets[p_pass], 0);
 	rd->compute_list_set_push_constant(p_list, &p_cut->push, sizeof(PushConstant));
 	rd->compute_list_dispatch_indirect(p_list, p_args, p_offset);
@@ -664,6 +706,10 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 	rd->buffer_clear(p_cut->page_requests, 0, (REQUESTS_HEADER + (settings.pages.is_valid() ? settings.pages->page_count : 1)) * sizeof(uint32_t));
 	rd->buffer_update(p_cut->view, 0, VIEW_SIZE, p_data + sizeof(PushConstant));
 	rd->buffer_update(p_cut->instances, 0, settings.instance_count * INSTANCE_STRIDE * sizeof(float), p_data + HEADER_SIZE);
+	if (settings.bone_count > 0) {
+		rd->buffer_update(p_cut->poses, 0, sizeof(p_cut->pose_header), p_cut->pose_header);
+		rd->buffer_update(p_cut->poses, sizeof(p_cut->pose_header), settings.instance_count * 4 * sizeof(float), p_data + HEADER_SIZE + settings.instance_count * INSTANCE_STRIDE * sizeof(float));
+	}
 	rd->buffer_clear(p_cut->counts, 0, settings.instance_count * COUNT_STRIDE);
 	rd->buffer_clear(p_cut->visible, 0, VISIBLE_HEADER_SIZE);
 	rd->buffer_clear(p_cut->work, 0, WORK_HEADER_SIZE);
@@ -1390,13 +1436,58 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_grou
 #endif
 }
 
+void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const PackedInt32Array &p_cluster_skin, const PackedFloat32Array &p_cluster_bend, uint32_t p_first_chunk) {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	Cut *cut = reinterpret_cast<Cut *>(p_cut);
+	if (!cut->ready) {
+		return;
+	}
+	RenderingDevice *rd = RD::get_singleton();
+	const CutSettings &settings = cut->settings;
+	cut->cluster_skin = storage_from(p_cluster_skin);
+	cut->cluster_bend = storage_from(p_cluster_bend);
+	cut->poses = rd->storage_buffer_create(sizeof(cut->pose_header) + settings.instance_count * 4 * sizeof(float));
+	cut->vertex_skin_size = p_vertex_skin.size();
+	cut->skin = rd->storage_buffer_create(cut->vertex_skin_size + 2 * settings.instance_count * settings.pose_stride * 4 * sizeof(float));
+	if (cut->skin.is_null() || cut->poses.is_null() || cut->cluster_skin.is_null() || cut->cluster_bend.is_null()) {
+		free_if_valid(cut->skin);
+		cut->skin = RID();
+		cut->stats.settled.set(); // Nothing more to wait for.
+		ERR_FAIL_MSG("Not enough video memory for the poses of a VirtualMultiMeshInstance3D: it is not drawn.");
+	}
+	cut->table_size += uint64_t(p_cluster_skin.size() + p_cluster_bend.size()) * sizeof(uint32_t);
+	cut->other_size += cut->vertex_skin_size + uint64_t(settings.instance_count) * (2 * settings.pose_stride + 1) * 4 * sizeof(float);
+	rd->buffer_update(cut->skin, 0, cut->vertex_skin_size, p_vertex_skin.ptr());
+	cut->pose_header[1] = settings.pose_stride;
+	cut->pose_header[2] = settings.bone_count;
+	cut->pose_header[3] = p_first_chunk;
+	RendererRD::MeshStorage::get_singleton()->multimesh_set_skin_buffer(settings.multimesh, cut->skin);
+#endif
+}
+
+void cut_set_poses(uint64_t p_cut, const PackedFloat32Array &p_poses, uint32_t p_set) {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	Cut *cut = reinterpret_cast<Cut *>(p_cut);
+	if (!cut->ready || cut->skin.is_null()) {
+		return;
+	}
+	const uint32_t size = p_poses.size() * sizeof(float);
+	const uint32_t offset = cut->vertex_skin_size + p_set * size;
+	RD::get_singleton()->buffer_update(cut->skin, offset, size, p_poses.ptr());
+	cut->pose_header[0] = offset / (4 * sizeof(float));
+#endif
+}
+
 void cut_update(uint64_t p_cut, const PackedByteArray &p_frame_data, const Vector3 &p_eye, RID p_viewport) {
 #ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
 	Cut *cut = reinterpret_cast<Cut *>(p_cut);
 	if (!cut->ready) {
 		return;
 	}
-	ERR_FAIL_COND(uint32_t(p_frame_data.size()) != HEADER_SIZE + cut->settings.instance_count * INSTANCE_STRIDE * sizeof(float));
+	if (cut->settings.bone_count > 0 && cut->skin.is_null()) {
+		return; // There was no memory for it.
+	}
+	ERR_FAIL_COND(uint32_t(p_frame_data.size()) != HEADER_SIZE + cut->settings.instance_count * (INSTANCE_STRIDE + (cut->settings.bone_count > 0 ? 4 : 0)) * sizeof(float));
 	cut->eye = p_eye;
 	const RID render_target = p_viewport.is_valid() ? RS::get_singleton()->viewport_get_render_target(p_viewport) : RID();
 	Culler::singleton->update(cut, p_frame_data.ptr(), render_target);
@@ -1412,7 +1503,7 @@ void cut_free(uint64_t p_cut) {
 				RD::get_singleton()->free_rid(set);
 			}
 		}
-		for (RID *buffer : { &cut->groups, &cut->clusters, &cut->spheres, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->page_slots, &cut->page_requests }) {
+		for (RID *buffer : { &cut->groups, &cut->clusters, &cut->spheres, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->page_slots, &cut->page_requests, &cut->skin, &cut->poses, &cut->cluster_skin, &cut->cluster_bend }) {
 			free_if_valid(*buffer);
 		}
 		if (cut->read != nullptr) {
@@ -1430,7 +1521,7 @@ void finish_reads() {
 #endif
 }
 
-Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const VirtualGeometryPages *p_pages) {
+Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const VirtualGeometryPages *p_pages, bool p_skinned) {
 	const uint32_t cluster_count = p_lod.size() / VirtualMesh::LOD_STRIDE;
 	Tables tables;
 	tables.clusters.resize(cluster_count * CLUSTER_STRIDE);
@@ -1447,7 +1538,7 @@ Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_r
 			const float *from = lod + c * VirtualMesh::LOD_STRIDE + i * 5;
 			Group group;
 			group.error = from[4];
-			if (group.error > 0.0f && group.error < FLT_MAX) { // Else it is the same from anywhere.
+			if ((group.error > 0.0f || p_skinned) && group.error < FLT_MAX) { // Else it is the same from anywhere.
 				memcpy(group.sphere, from, sizeof(group.sphere));
 			}
 			if (p_pages != nullptr) {
@@ -1536,6 +1627,63 @@ PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod) {
 		o[4] = error >= FLT_MAX ? FLT_MAX : error * 1.0001f;
 	}
 	return chunks;
+}
+
+SkinTables build_skin_tables(const PackedInt32Array &p_skin, const PackedFloat32Array &p_bend) {
+	const uint32_t cluster_count = p_bend.size() / VirtualMesh::BEND_STRIDE;
+	const uint32_t chunk_count = Math::division_round_up(cluster_count, CHUNK_SIZE);
+	SkinTables tables;
+	tables.first_chunk = p_skin.size();
+	tables.clusters = p_skin;
+	tables.clusters.resize_initialized(p_skin.size() + chunk_count * 3);
+	tables.bends = p_bend;
+	const int32_t *skin = p_skin.ptr();
+	const float *bend = p_bend.ptr();
+	for (uint32_t i = 0; i < chunk_count; i++) {
+		LocalVector<int32_t> lists[2]; // Bones, then pairs of bones.
+		HashSet<int32_t> known[2];
+		Vector3 most;
+		for (uint32_t c = i * CHUNK_SIZE; c < MIN((i + 1) * CHUNK_SIZE, cluster_count); c++) {
+			const int32_t *parent = skin + c * VirtualMesh::SKIN_STRIDE + 3;
+			for (int32_t k = 0; k < parent[1] + parent[2]; k++) {
+				const int list = k < parent[1] ? 0 : 1;
+				const int32_t value = skin[parent[0] + k];
+				if (!known[list].has(value)) {
+					known[list].insert(value);
+					lists[list].push_back(value);
+				}
+			}
+			const float *b = bend + c * VirtualMesh::BEND_STRIDE + 3;
+			most = most.max(Vector3(b[0], b[1], b[2]));
+		}
+		const uint32_t at = tables.first_chunk + i * 3;
+		tables.clusters.set(at, tables.clusters.size());
+		tables.clusters.set(at + 1, lists[0].size());
+		tables.clusters.set(at + 2, lists[1].size());
+		for (const LocalVector<int32_t> &list : lists) {
+			for (int32_t value : list) {
+				tables.clusters.push_back(value);
+			}
+		}
+		for (int axis = 0; axis < 3; axis++) {
+			tables.bends.push_back(float(most[axis]) * 1.0001f); // As in build_chunks().
+		}
+	}
+	return tables;
+}
+
+PackedByteArray build_vertex_skin(const PackedInt32Array &p_bones, const PackedFloat32Array &p_weights) {
+	PackedByteArray skin;
+	skin.resize(p_bones.size() * 2 * sizeof(uint16_t));
+	uint16_t *w = reinterpret_cast<uint16_t *>(skin.ptrw());
+	for (int i = 0; i < p_bones.size(); i += 4, w += 8) {
+		for (int k = 0; k < 4; k++) {
+			// Rounded as in the surface of a skinned mesh, so both look the same.
+			w[k] = uint16_t(p_bones[i + k]);
+			w[4 + k] = uint16_t(CLAMP(p_weights[i + k] * 65535, 0, 65535));
+		}
+	}
+	return skin;
 }
 
 float get_largest_stretch(const Basis &p_basis) {

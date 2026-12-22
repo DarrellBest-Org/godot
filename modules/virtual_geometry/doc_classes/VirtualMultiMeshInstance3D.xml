@@ -9,6 +9,7 @@
 		[b]Note:[/b] [LightmapGI] and [VoxelGI] leave this node out of their bakes.
 		For a single copy, or when the cut has to be frozen and inspected, use [VirtualMeshInstance3D].
 		The camera of the viewport the node is in, normally the main viewport, picks the cut and draws only the clusters it can see, see [member frustum_culling] and [member occlusion_culling]. Everything else that draws the node, such as shadows, reflection probes and other viewports, uses the same cut and draws all of it.
+		If the mesh has bones, every copy can have its own pose, see [method set_instance_pose] and [method set_instance_pose_from_skeleton]. The cut and the culling follow the pose. The vertex shader skins only the vertices of the triangles that are drawn, but does so again in each pass that draws them, such as the depth prepass and every shadow. Poses need the Forward+ renderer. Elsewhere, and in ray traced effects, skinned meshes are drawn in their bind pose.
 		In the editor, the cut follows the camera of the first 3D viewport. Without a camera, the root cut is drawn.
 		Nothing is culled for a material that ignores the depth test or moves what it draws (writes [code]VERTEX[/code], [code]POSITION[/code] or a matrix in its vertex shader), and in stereo rendering.
 		[b]Note:[/b] [constant Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME] does not include this node, because only the GPU knows how much it draws. Use [method get_drawn_triangle_count].
@@ -80,6 +81,26 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if the cut is picked on the GPU. Returns [code]false[/code] where the renderer or device does not support it, and while there is nothing to draw because [member virtual_mesh] or [member instance_transforms] is empty.
+			</description>
+		</method>
+		<method name="set_instance_pose">
+			<return type="void" />
+			<param index="0" name="instance" type="int" />
+			<param index="1" name="bones" type="PackedFloat32Array" />
+			<description>
+				Sets the pose of the copy at index [param instance]. [param bones] holds 12 floats for each bone of the mesh: the three rows of the [Transform3D] that moves the vertices from the bind pose, each with a component of the origin at its end, in the order [code]basis.x.x, basis.y.x, basis.z.x, origin.x[/code], then the same for [code]y[/code] and [code]z[/code]. For a [Skeleton3D] and a [Skin], that is the global pose of the bone times its bind pose.
+				A copy keeps its pose until it gets another one, also when [member instance_transforms] changes. New copies, and all copies after [member virtual_mesh] was changed, are in the bind pose. Poses are not saved with the scene. All poses set in a frame are sent to the GPU together, right before it is drawn.
+			</description>
+		</method>
+		<method name="set_instance_pose_from_skeleton">
+			<return type="void" />
+			<param index="0" name="instance" type="int" />
+			<param index="1" name="skeleton" type="Skeleton3D" />
+			<param index="2" name="skin" type="Skin" default="null" />
+			<description>
+				Sets the pose of the copy at index [param instance] to the one [param skeleton] has now. Call it again when the skeleton has moved. The transform of the skeleton node is not used, see [member instance_transforms]. One skeleton can be used for any number of copies.
+				[param skin] ties the bones of the mesh to those of the skeleton, as in [member MeshInstance3D.skin]. If [code]null[/code], one is made from the rest pose of the skeleton on every call, so pass one to save time.
+				If the skeleton has [SkeletonModifier3D] children, call this from [signal Skeleton3D.skeleton_updated], as their changes can only be seen there.
 			</description>
 		</method>
 	</methods>

@@ -50,6 +50,7 @@
 #include "scene/main/window.h"
 #include "scene/resources/mesh.h"
 #include "tests/test_macros.h"
+#include "tests/test_tools.h"
 
 #ifdef TOOLS_ENABLED
 #include "../editor/virtual_geometry_import_plugin.h"
@@ -1280,6 +1281,30 @@ TEST_CASE("[SceneTree][VirtualGeometry] Meshes with custom vertex data are drawn
 	memdelete(instance);
 }
 
+TEST_CASE("[VirtualGeometry] Bone weights add up to one") {
+	Array arrays = make_skinned_grid_arrays(16, 2);
+	const PackedFloat32Array exact = arrays[Mesh::ARRAY_WEIGHTS];
+	PackedFloat32Array weights = exact;
+	for (int i = 4; i < weights.size(); i++) {
+		weights.set(i, weights[i] * 0.8f);
+	}
+	for (int i = 0; i < 4; i++) {
+		weights.set(i, 0.0f); // The first vertex has none.
+	}
+	arrays[Mesh::ARRAY_WEIGHTS] = weights;
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	REQUIRE(vm->create_from_arrays(arrays) == OK);
+	const PackedFloat32Array stored = vm->get_arrays()[Mesh::ARRAY_WEIGHTS];
+	REQUIRE(stored.size() == exact.size());
+	CHECK(stored[0] == 1.0f);
+	bool same = true;
+	for (int i = 4; i < stored.size(); i++) {
+		same = same && Math::is_equal_approx(stored[i], exact[i]);
+	}
+	CHECK(same);
+}
+
 TEST_CASE("[SceneTree][VirtualGeometry] VirtualMeshInstance3D follows a skeleton") {
 	Ref<VirtualMesh> vm;
 	vm.instantiate();
@@ -1364,6 +1389,59 @@ TEST_CASE("[VirtualGeometry] Chunk bounds never hide a cluster of the cut") {
 	}
 	CHECK(broken == 0);
 	CHECK(skippable > 0);
+}
+
+TEST_CASE("[VirtualGeometry] Chunks of a skinned mesh list every bone of their clusters") {
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	REQUIRE(vm->create_from_arrays(make_skinned_grid_arrays(128, 6)) == OK);
+	const PackedInt32Array skin = vm->get_cluster_skin();
+	const PackedFloat32Array bend = vm->get_cluster_bend();
+	const VirtualGeometryCuller::SkinTables tables = VirtualGeometryCuller::build_skin_tables(skin, bend);
+	const int cluster_count = vm->get_cluster_count();
+	const int chunk_count = (cluster_count + 63) / 64;
+	REQUIRE(chunk_count > 1);
+	REQUIRE(tables.bends.size() == bend.size() + chunk_count * 3);
+	REQUIRE(tables.first_chunk == uint32_t(skin.size()));
+	CHECK(memcmp(tables.clusters.ptr(), skin.ptr(), skin.size() * sizeof(int32_t)) == 0);
+	CHECK(memcmp(tables.bends.ptr(), bend.ptr(), bend.size() * sizeof(float)) == 0);
+	int missing = 0;
+	int partial = 0;
+	for (int c = 0; c < cluster_count; c++) {
+		const int32_t *chunk = tables.clusters.ptr() + tables.first_chunk + c / 64 * 3;
+		const int32_t *parent = skin.ptr() + c * VirtualMesh::SKIN_STRIDE + 3;
+		REQUIRE(chunk[0] + chunk[1] + chunk[2] <= tables.clusters.size());
+		partial += chunk[1] < 6 ? 1 : 0;
+		for (int k = 0; k < parent[1] + parent[2]; k++) {
+			const bool is_bone = k < parent[1];
+			const int32_t *list = tables.clusters.ptr() + chunk[0] + (is_bone ? 0 : chunk[1]);
+			bool found = false;
+			for (int i = 0; i < chunk[is_bone ? 1 : 2]; i++) {
+				found = found || list[i] == skin[parent[0] + k];
+			}
+			missing += found ? 0 : 1;
+		}
+		for (int axis = 0; axis < 3; axis++) {
+			missing += tables.bends[bend.size() + c / 64 * 3 + axis] < bend[c * VirtualMesh::BEND_STRIDE + 3 + axis] ? 1 : 0;
+		}
+	}
+	CHECK(missing == 0);
+	CHECK(partial > 0);
+
+	// Clusters without an error get one from a pose, seen from where they are.
+	const PackedFloat32Array lod = vm->get_cluster_lod();
+	const VirtualGeometryCuller::Tables clusters = VirtualGeometryCuller::build_tables(lod, vm->get_cluster_ranges(), vm->get_cluster_cull(), nullptr, true);
+	const VirtualGeometryCuller::Group *groups = reinterpret_cast<const VirtualGeometryCuller::Group *>(clusters.groups.ptr());
+	int wrong = 0;
+	for (int c = 0; c < cluster_count; c++) {
+		wrong += memcmp(groups[clusters.clusters[c * 4]].sphere, lod.ptr() + c * VirtualMesh::LOD_STRIDE, 4 * sizeof(float)) != 0 ? 1 : 0;
+	}
+	CHECK(wrong == 0);
+
+	const PackedByteArray vertices = VirtualGeometryCuller::build_vertex_skin({ 1, 2, 3, 65535 }, { 0.5f, 0.25f, 0.0f, 1.0f });
+	REQUIRE(vertices.size() == 16);
+	const uint16_t expected[8] = { 1, 2, 3, 65535, 32767, 16383, 0, 65535 };
+	CHECK(memcmp(vertices.ptr(), expected, sizeof(expected)) == 0);
 }
 
 TEST_CASE("[VirtualGeometry] The tables for the GPU say the same of every cluster") {
@@ -1662,6 +1740,64 @@ TEST_CASE("[SceneTree][VirtualGeometry] VirtualMultiMeshInstance3D draws many in
 	CHECK(field->get_drawn_triangle_count() == 2 * vm->get_root_triangle_count());
 	CHECK_FALSE(field->get_aabb().has_point(Vector3(89, 0, 9)));
 
+	memdelete(field);
+}
+
+TEST_CASE("[SceneTree][VirtualGeometry] VirtualMultiMeshInstance3D takes a pose for each instance") {
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	REQUIRE(vm->create_from_arrays(make_skinned_grid_arrays(16, 2)) == OK);
+	VirtualMultiMeshInstance3D *field = memnew(VirtualMultiMeshInstance3D);
+	SceneTree::get_singleton()->get_root()->add_child(field);
+	TypedArray<Transform3D> transforms;
+	transforms.resize(3);
+	field->set_instance_transforms(transforms);
+	PackedFloat32Array bones = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 7, 0, 0, 1, 0 };
+	ERR_PRINT_OFF;
+	field->set_instance_pose(0, bones); // There is no mesh yet.
+	ERR_PRINT_ON;
+
+	ErrorDetector errors;
+	ERR_PRINT_OFF; // It says that it can't show poses here.
+	field->set_virtual_mesh(vm);
+	ERR_PRINT_ON;
+	errors.clear();
+	field->set_instance_pose(2, bones);
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->add_bone("near");
+	skeleton->add_bone("far");
+	field->set_instance_pose_from_skeleton(1, skeleton);
+	CHECK_FALSE(errors.has_error);
+
+	ERR_PRINT_OFF;
+	field->set_instance_pose(3, bones);
+	CHECK(errors.has_error);
+	errors.clear();
+	field->set_instance_pose(0, bones.slice(0, 12));
+	CHECK(errors.has_error);
+	errors.clear();
+	bones.set(3, NAN);
+	field->set_instance_pose(0, bones);
+	CHECK(errors.has_error);
+	errors.clear();
+	field->set_instance_pose_from_skeleton(1, nullptr);
+	CHECK(errors.has_error);
+	ERR_PRINT_ON;
+
+	// In the bind pose without a renderer that knows poses.
+	CHECK(field->get_aabb().is_equal_approx(vm->get_aabb()));
+
+	// The poses go with the mesh.
+	field->set_virtual_mesh(Ref<VirtualMesh>());
+	ERR_PRINT_OFF;
+	errors.clear();
+	field->set_instance_pose(0, bones);
+	CHECK(errors.has_error);
+	errors.clear();
+	field->set_instance_pose_from_skeleton(1, skeleton);
+	CHECK(errors.has_error);
+	ERR_PRINT_ON;
+	memdelete(skeleton);
 	memdelete(field);
 }
 
