@@ -208,6 +208,20 @@ Variant EditorScenePostImportPlugin::get_option_visibility(const String &p_path,
 	return ret;
 }
 
+void EditorScenePostImportPlugin::set_import_files(const String &p_path, List<String> *r_files) {
+	import_path = p_path;
+	import_files = r_files;
+}
+
+String EditorScenePostImportPlugin::get_import_file_path(const String &p_suffix) const {
+	return import_files != nullptr ? import_path + "." + p_suffix : String();
+}
+
+void EditorScenePostImportPlugin::add_import_file(const String &p_path) {
+	ERR_FAIL_NULL(import_files);
+	import_files->push_back(p_path);
+}
+
 void EditorScenePostImportPlugin::pre_process(Node *p_scene, const HashMap<StringName, Variant> &p_options) {
 	current_options = &p_options;
 	GDVIRTUAL_CALL(_pre_process, p_scene);
@@ -3306,6 +3320,7 @@ Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p
 
 	for (int i = 0; i < post_importer_plugins.size(); i++) {
 		post_importer_plugins.write[i]->set_scene_import_type(_scene_import_type);
+		post_importer_plugins.write[i]->set_import_files(p_save_path, r_gen_files);
 		post_importer_plugins.write[i]->pre_process(scene, p_options);
 	}
 
@@ -3444,6 +3459,7 @@ Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p
 
 	for (int i = 0; i < post_importer_plugins.size(); i++) {
 		post_importer_plugins.write[i]->post_process(scene, p_options);
+		post_importer_plugins.write[i]->set_import_files(String(), nullptr);
 	}
 
 	progress.step(TTR("Saving..."), 104);

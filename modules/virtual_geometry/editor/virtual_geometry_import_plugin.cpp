@@ -119,8 +119,26 @@ void VirtualGeometryImportPlugin::post_process(Node *p_scene, const HashMap<Stri
 	if (_is_enabled(p_options)) {
 		_collect_animated(p_scene);
 		_convert(p_scene, p_scene, p_options.has(OPTION_MIN_TRIANGLES) ? int(p_options[OPTION_MIN_TRIANGLES]) : 0);
+		_save_pages();
 	}
 	_clear();
+}
+
+// The clusters get files of their own, so opening the scene doesn't read them.
+void VirtualGeometryImportPlugin::_save_pages() {
+	int number = 0;
+	for (KeyValue<Key, Ref<VirtualMesh>> &E : built) {
+		const String path = get_import_file_path(vformat("%d.%s", number, VirtualMeshPages::EXTENSION));
+		if (path.is_empty()) {
+			return; // Not for a file.
+		}
+		if (E.value->save_pages(path) != OK) {
+			WARN_PRINT(vformat("\"%s\" is stored inside its scene.", E.value->get_name()));
+			continue;
+		}
+		add_import_file(path);
+		number++;
+	}
 }
 
 void VirtualGeometryImportPlugin::_convert(Node *p_scene, Node *p_node, int p_min_triangles) {

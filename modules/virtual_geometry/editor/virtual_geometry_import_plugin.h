@@ -61,6 +61,7 @@ class VirtualGeometryImportPlugin : public EditorScenePostImportPlugin {
 	void _collect(Node *p_node);
 	void _collect_animated(Node *p_node);
 	void _convert(Node *p_scene, Node *p_node, int p_min_triangles);
+	void _save_pages();
 	bool _convert_mesh(Node *p_scene, MeshInstance3D *p_instance, int p_min_triangles);
 
 public:

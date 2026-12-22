@@ -62,6 +62,7 @@ private:
 	bool gpu = false;
 	uint64_t geometry_memory = 0; // Vertices and clusters, in bytes.
 	int page_count = 0; // 0 without streaming.
+	uint32_t page_size = 0; // In bytes.
 	VirtualGeometryCuller::Cut *gpu_cut = nullptr; // Used on the render thread.
 	VirtualGeometryCuller::PushConstant push;
 	PackedByteArray frame_data;
@@ -70,7 +71,7 @@ private:
 	void _rebuild();
 	void _build(const VirtualGeometryCuller::Cut *p_previous);
 	void _free();
-	uint32_t _pick_slot_count(const Ref<VirtualGeometryPages> &p_pages) const;
+	uint32_t _pick_max_slot_count(const Ref<VirtualGeometryPages> &p_pages) const;
 	void _create_paged_surface(const VirtualGeometryPages &p_pages, uint32_t p_slot_count, const PackedInt32Array &p_indices);
 	void _upload_transforms();
 	void _frame_pre_draw();

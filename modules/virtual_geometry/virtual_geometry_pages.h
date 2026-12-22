@@ -45,6 +45,10 @@ class VirtualMesh;
 //
 // Pages are ordered from coarse to fine. The first ones hold the roots, which
 // have to stay loaded; every other page needs only pages before it.
+//
+// The pages are either all in memory, or in a file that they are read from when
+// needed, except for the roots. Nothing changes once they are built or opened, so
+// any thread may use them.
 class VirtualGeometryPages : public RefCounted {
 	GDSOFTCLASS(VirtualGeometryPages, RefCounted);
 
@@ -62,24 +66,46 @@ public:
 	uint32_t page_indices = 0;
 	uint32_t page_count = 0;
 	uint32_t root_page_count = 0;
+	uint64_t stamp = 0; // Differs for different content.
 
 	LocalVector<ClusterPage> cluster_pages;
-	PackedInt32Array cluster_ranges; // As in VirtualMesh, but offsets are inside the page.
-	LocalVector<uint16_t> indices; // page_indices per page, relative to the page's vertices.
-	LocalVector<uint32_t> source_vertices; // page_vertices per page.
+	PackedFloat32Array cluster_lod; // This and the next as in VirtualMesh.
+	PackedFloat32Array cluster_cull;
+	PackedInt32Array cluster_ranges; // Also, but offsets are inside the page.
 
 	// The pages page i needs are needs[needs_offset[i]] to needs[needs_offset[i + 1] - 1].
 	LocalVector<uint32_t> needs;
 	LocalVector<uint32_t> needs_offset;
 
-	// Vertices of all pages in the renderer's format.
-	uint64_t format = 0;
+	// Only between build_layout() and build_vertices().
+	LocalVector<uint16_t> indices; // page_indices per page, relative to the page's vertices.
+	LocalVector<uint32_t> source_vertices; // page_vertices per page.
+
+	uint64_t format = 0; // Of the vertices, as the renderer needs them.
 	uint32_t position_stride = 0;
 	uint32_t normal_stride = 0;
 	uint32_t attribute_stride = 0;
-	Vector<uint8_t> vertex_data; // All positions, then all normals and tangents.
-	Vector<uint8_t> attribute_data;
 
+private:
+	// In a page: positions, normals and tangents, attributes, indices.
+	LocalVector<uint8_t> data; // Of all pages, or only of the roots.
+	String file_path; // Null if all pages are in memory.
+	LocalVector<uint64_t> file_offsets; // Of each page, and the end of the last one.
+
+	enum PagePart {
+		PART_POSITIONS,
+		PART_NORMALS,
+		PART_ATTRIBUTES,
+		PART_INDICES,
+		PART_MAX,
+	};
+
+	void _update_stamp();
+	uint32_t _get_part_stride(uint32_t p_part) const;
+	LocalVector<uint8_t> _encode_page(const uint8_t *p_page) const; // Empty if it fails.
+	bool _decode_page(const LocalVector<uint8_t> &p_packed, LocalVector<uint8_t> &r_buffer, uint8_t *r_page) const;
+
+public:
 	// Returns false if the clusters don't form groups, as in hand-made data.
 	bool build_layout(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices, uint32_t p_vertex_count, uint32_t p_target_vertices = TARGET_VERTICES);
 	bool build_vertices(const Array &p_arrays, uint32_t p_vertex_count);
@@ -89,4 +115,18 @@ public:
 
 	uint32_t get_vertex_size() const { return position_stride + normal_stride + attribute_stride; } // In bytes.
 	uint32_t get_page_size() const; // In bytes.
+
+	// Null if the page has to be read from the file.
+	const uint8_t *get_page(uint32_t p_page) const;
+	const uint16_t *get_root_indices(uint32_t p_page) const;
+	bool is_in_file() const { return !file_path.is_empty(); }
+	const String &get_file_path() const { return file_path; }
+
+	Error save(const String &p_path) const;
+	Error open(const String &p_path); // Reads all but the pages that are not roots.
+	bool is_file_replaced() const; // By another mesh, after open().
+	Error read_pages(const LocalVector<uint32_t> &p_pages, uint8_t *r_data) const;
+
+	// The clusters as in a VirtualMesh, but every page keeps its own vertices.
+	bool restore(Array &r_arrays, PackedInt32Array &r_ranges, PackedInt32Array &r_indices) const;
 };

@@ -67,6 +67,13 @@
 				Returns the number of vertices, shared by every level.
 			</description>
 		</method>
+		<method name="save_pages">
+			<return type="int" enum="Error" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Saves the clusters to a [code].vpages[/code] file at [param path] and sets [member pages] to it. If this mesh is saved afterwards, it refers to that file and doesn't hold the clusters itself, so it loads in a fraction of the time. This mesh keeps its clusters in memory until it is loaded again.
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="aabb" type="AABB" setter="set_aabb" getter="get_aabb" default="AABB(0, 0, 0, 0, 0, 0)">
@@ -92,6 +99,9 @@
 		</member>
 		<member name="material" type="Material" setter="set_material" getter="get_material">
 			The material the surface is drawn with. [member GeometryInstance3D.material_override] takes precedence.
+		</member>
+		<member name="pages" type="VirtualMeshPages" setter="set_pages" getter="get_pages">
+			The file the clusters are in, or [code]null[/code] if they are part of this resource. See [method save_pages]. With a file, [VirtualMultiMeshInstance3D] reads only what the camera needs. Everything else that asks for [member arrays] or [member cluster_indices], [VirtualMeshInstance3D] included, reads the whole file first.
 		</member>
 		<member name="root_triangle_count" type="int" setter="set_root_triangle_count" getter="get_root_triangle_count" default="0">
 			The triangle count of the coarsest cut.

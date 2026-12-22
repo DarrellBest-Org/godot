@@ -45,6 +45,8 @@ public:
 	};
 
 private:
+	void _set_priorities(const uint32_t *p_priorities);
+
 	static constexpr uint32_t NO_SLOT = 0xFFFFFFFF;
 
 	struct Page {
@@ -59,6 +61,7 @@ private:
 	LocalVector<uint32_t> free_slots;
 	uint32_t root_page_count = 0;
 	uint32_t loaded_count = 0;
+	uint32_t slot_count = 0;
 	uint64_t updates = 0;
 
 public:
@@ -68,6 +71,10 @@ public:
 
 	// The root pages start out loaded in the slots with their own numbers.
 	void setup(uint32_t p_page_count, uint32_t p_root_page_count, uint32_t p_slot_count, const LocalVector<uint32_t> &p_needs, const LocalVector<uint32_t> &p_needs_offset);
+
+	void add_slots(uint32_t p_count);
+	// How many slots it would take to load all pages that are wanted.
+	uint32_t count_wanted(const uint32_t *p_priorities);
 
 	// p_priorities says how much each page is wanted, 0 for not at all. Fills
 	// r_dropped before r_loaded: a slot can go from one to the other.

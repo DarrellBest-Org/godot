@@ -30,11 +30,16 @@
 
 #include "register_types.h"
 
+#include "virtual_geometry_culler.h"
 #include "virtual_mesh.h"
 #include "virtual_mesh_instance_3d.h"
+#include "virtual_mesh_pages.h"
 #include "virtual_multi_mesh_instance_3d.h"
 
 #include "core/object/class_db.h"
+
+static Ref<ResourceFormatLoaderVirtualMeshPages> pages_loader;
+static Ref<ResourceFormatSaverVirtualMeshPages> pages_saver;
 
 #ifdef TOOLS_ENABLED
 #include "editor/editor_node.h"
@@ -58,9 +63,23 @@ void initialize_virtual_geometry_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 	GDREGISTER_CLASS(VirtualMesh);
+	GDREGISTER_CLASS(VirtualMeshPages);
 	GDREGISTER_CLASS(VirtualMeshInstance3D);
 	GDREGISTER_CLASS(VirtualMultiMeshInstance3D);
+
+	pages_loader.instantiate();
+	ResourceLoader::add_resource_format_loader(pages_loader);
+	pages_saver.instantiate();
+	ResourceSaver::add_resource_format_saver(pages_saver);
 }
 
 void uninitialize_virtual_geometry_module(ModuleInitializationLevel p_level) {
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
+	VirtualGeometryCuller::finish_reads();
+	ResourceLoader::remove_resource_format_loader(pages_loader);
+	pages_loader.unref();
+	ResourceSaver::remove_resource_format_saver(pages_saver);
+	pages_saver.unref();
 }

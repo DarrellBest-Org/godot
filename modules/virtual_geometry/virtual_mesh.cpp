@@ -32,6 +32,8 @@
 
 #include "virtual_geometry_builder.h"
 
+#include "core/io/resource_saver.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -93,6 +95,7 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 
 	arrays = p_arrays.duplicate();
 	arrays[Mesh::ARRAY_INDEX] = Variant();
+	restored = false;
 
 	cluster_indices.resize(result.indices.size());
 	int32_t *ci = cluster_indices.ptrw();
@@ -213,9 +216,15 @@ uint32_t VirtualMesh::select_clusters(const CameraState &p_camera, LocalVector<u
 }
 
 void VirtualMesh::write_cut_indices(const LocalVector<uint32_t> &p_clusters, bool p_index_16, Vector<uint8_t> &r_out) const {
-	const int32_t *ranges = cluster_ranges.ptr();
-	const int32_t *src = cluster_indices.ptr();
+	const PackedInt32Array all_ranges = get_cluster_ranges();
+	const PackedInt32Array all_indices = get_cluster_indices();
+	const int32_t *ranges = all_ranges.ptr();
+	const int32_t *src = all_indices.ptr();
 	uint32_t index_count = 0;
+	r_out.clear();
+	if (all_indices.is_empty() || all_ranges.is_empty()) {
+		return; // The file can't be read.
+	}
 	for (uint32_t c : p_clusters) {
 		index_count += ranges[c * RANGE_STRIDE + 1];
 	}
@@ -286,14 +295,22 @@ void VirtualMesh::_clusters_changed() {
 		pages.unref();
 		pages_failed = false;
 	}
+	if (is_in_memory() && pages_resource.is_valid()) {
+		// The file holds other clusters.
+		pages_resource->disconnect_changed(callable_mp(this, &VirtualMesh::_pages_changed));
+		pages_resource.unref();
+		notify_property_list_changed();
+	}
 	emit_changed();
 }
 
 Ref<VirtualGeometryPages> VirtualMesh::get_pages() {
 	MutexLock lock(pages_mutex);
-	if (pages.is_null() && !pages_failed && !is_empty()) {
+	if (pages.is_null() && !pages_failed && is_in_memory() && !is_empty()) {
 		Ref<VirtualGeometryPages> built;
 		built.instantiate();
+		built->cluster_lod = cluster_lod;
+		built->cluster_cull = cluster_cull;
 		if (built->build_layout(cluster_lod, cluster_ranges, cluster_indices, get_vertex_count()) && built->build_vertices(arrays, get_vertex_count())) {
 			pages = built;
 		} else {
@@ -303,13 +320,100 @@ Ref<VirtualGeometryPages> VirtualMesh::get_pages() {
 	return pages;
 }
 
+Error VirtualMesh::save_pages(const String &p_path) {
+	ERR_FAIL_COND_V_MSG(!is_in_memory(), ERR_UNAVAILABLE, "The clusters of this VirtualMesh are in a file already.");
+	Ref<VirtualMeshPages> resource;
+	resource.instantiate();
+	resource->set_pages(get_pages());
+	ERR_FAIL_COND_V_MSG(resource->get_pages().is_null(), ERR_CANT_CREATE, "This VirtualMesh can't be cut into pages.");
+	const Error err = ResourceSaver::save(resource, p_path);
+	ERR_FAIL_COND_V(err != OK, err);
+	const Ref<VirtualMeshPages> replaced = ResourceCache::get_ref(p_path);
+	if (replaced.is_valid()) {
+		replaced->reload_from_file();
+	}
+	// Not in the resource cache: this one can't be told apart from a loaded one there.
+	resource->set_path_cache(p_path);
+	if (pages_resource.is_valid()) {
+		pages_resource->disconnect_changed(callable_mp(this, &VirtualMesh::_pages_changed));
+	}
+	pages_resource = resource;
+	notify_property_list_changed();
+	return OK;
+}
+
+void VirtualMesh::set_pages_resource(const Ref<VirtualMeshPages> &p_pages) {
+	if (pages_resource == p_pages) {
+		return;
+	}
+	if (pages_resource.is_valid()) {
+		pages_resource->disconnect_changed(callable_mp(this, &VirtualMesh::_pages_changed));
+	}
+	pages_resource = p_pages;
+	if (pages_resource.is_valid()) {
+		pages_resource->connect_changed(callable_mp(this, &VirtualMesh::_pages_changed));
+		arrays.clear(); // The file takes their place.
+#ifdef TOOLS_ENABLED
+		// The editor imported it again while the game runs. The resource cache doesn't
+		// notice, and pages of the new file don't fit what was read from the old one.
+		if (pages_resource->get_pages().is_valid() && pages_resource->get_pages()->is_file_replaced()) {
+			callable_mp(static_cast<Resource *>(pages_resource.ptr()), &Resource::reload_from_file).call_deferred();
+		}
+#endif
+	}
+	_pages_changed();
+	notify_property_list_changed();
+}
+
+Ref<VirtualMeshPages> VirtualMesh::get_pages_resource() const {
+	return pages_resource;
+}
+
+void VirtualMesh::_pages_changed() {
+	{
+		MutexLock lock(pages_mutex);
+		pages = pages_resource.is_valid() ? pages_resource->get_pages() : Ref<VirtualGeometryPages>();
+		pages_failed = false;
+		restored = false;
+		restored_arrays = Array();
+		restored_ranges.clear();
+		restored_indices.clear();
+		cluster_indices.clear();
+		cluster_ranges = pages.is_valid() ? pages->cluster_ranges : PackedInt32Array();
+		cluster_lod = pages.is_valid() ? pages->cluster_lod : PackedFloat32Array();
+		cluster_cull = pages.is_valid() ? pages->cluster_cull : PackedFloat32Array();
+	}
+	emit_changed();
+}
+
+void VirtualMesh::_restore() const {
+	MutexLock lock(pages_mutex);
+	if (restored || is_in_memory() || pages.is_null()) {
+		return;
+	}
+	restored = true; // Also if it fails: trying again would too.
+	pages->restore(restored_arrays, restored_ranges, restored_indices);
+}
+
+bool VirtualMesh::_saves_pages_only() const {
+	return pages_resource.is_valid() && !pages_resource->is_built_in();
+}
+
+void VirtualMesh::_validate_property(PropertyInfo &p_property) const {
+	const bool in_pages = p_property.name == "arrays" || p_property.name.begins_with("cluster_");
+	if ((in_pages && _saves_pages_only()) || (p_property.name == "pages" && !_saves_pages_only())) {
+		p_property.usage &= ~PROPERTY_USAGE_STORAGE;
+	}
+}
+
 void VirtualMesh::set_arrays(const Array &p_arrays) {
 	arrays = p_arrays;
 	_clusters_changed();
 }
 
 Array VirtualMesh::get_arrays() const {
-	return arrays;
+	_restore();
+	return is_in_memory() ? arrays : restored_arrays;
 }
 
 void VirtualMesh::set_cluster_indices(const PackedInt32Array &p_indices) {
@@ -318,7 +422,8 @@ void VirtualMesh::set_cluster_indices(const PackedInt32Array &p_indices) {
 }
 
 PackedInt32Array VirtualMesh::get_cluster_indices() const {
-	return cluster_indices;
+	_restore();
+	return is_in_memory() || !restored ? cluster_indices : restored_indices;
 }
 
 void VirtualMesh::set_cluster_ranges(const PackedInt32Array &p_ranges) {
@@ -327,7 +432,8 @@ void VirtualMesh::set_cluster_ranges(const PackedInt32Array &p_ranges) {
 }
 
 PackedInt32Array VirtualMesh::get_cluster_ranges() const {
-	return cluster_ranges;
+	_restore();
+	return is_in_memory() || !restored ? cluster_ranges : restored_ranges;
 }
 
 void VirtualMesh::set_cluster_lod(const PackedFloat32Array &p_lod) {
@@ -400,6 +506,9 @@ int VirtualMesh::get_cluster_count() const {
 }
 
 int VirtualMesh::get_vertex_count() const {
+	if (!is_in_memory()) {
+		return pages.is_valid() ? pages->page_count * pages->page_vertices : 0;
+	}
 	if (arrays.size() != Mesh::ARRAY_MAX) {
 		return 0;
 	}
@@ -436,6 +545,10 @@ void VirtualMesh::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_material", "material"), &VirtualMesh::set_material);
 	ClassDB::bind_method(D_METHOD("get_material"), &VirtualMesh::get_material);
 
+	ClassDB::bind_method(D_METHOD("save_pages", "path"), &VirtualMesh::save_pages);
+	ClassDB::bind_method(D_METHOD("set_pages", "pages"), &VirtualMesh::set_pages_resource);
+	ClassDB::bind_method(D_METHOD("get_pages"), &VirtualMesh::get_pages_resource);
+
 	ClassDB::bind_method(D_METHOD("get_cluster_count"), &VirtualMesh::get_cluster_count);
 	ClassDB::bind_method(D_METHOD("get_vertex_count"), &VirtualMesh::get_vertex_count);
 	ClassDB::bind_method(D_METHOD("get_cut_triangle_count", "camera_position", "pixels_per_unit", "error_pixels"), &VirtualMesh::get_cut_triangle_count);
@@ -443,6 +556,7 @@ void VirtualMesh::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_cut_indices", "camera_position", "pixels_per_unit", "error_pixels"), &VirtualMesh::get_cut_indices);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "material", PROPERTY_HINT_RESOURCE_TYPE, "BaseMaterial3D,ShaderMaterial"), "set_material", "get_material");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "pages", PROPERTY_HINT_RESOURCE_TYPE, "VirtualMeshPages", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_NEVER_DUPLICATE), "set_pages", "get_pages");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "arrays", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_arrays", "get_arrays");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "cluster_indices", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_indices", "get_cluster_indices");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "cluster_ranges", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_cluster_ranges", "get_cluster_ranges");

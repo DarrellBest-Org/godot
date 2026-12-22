@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="VirtualMeshPages" inherits="Resource" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The clusters of a [VirtualMesh], in a file that is read piece by piece.
+	</brief_description>
+	<description>
+		Holds the clusters of a [VirtualMesh] cut into pages. Loading it reads only the coarsest pages and what is needed to pick the others. A [VirtualMultiMeshInstance3D] reads the finer pages while the game runs, as the camera needs them.
+		Make one with [method VirtualMesh.save_pages]. Scenes imported with the [b]Meshes &gt; Virtual Geometry[/b] option use them for all of their virtual meshes. The files have the extension [code].vpages[/code].
+		The pages of an imported scene belong to that import. A copy of the scene that is saved on its own, or made local, still refers to them: it needs the imported scene to stay in the project, with the option on. To keep such a mesh without its source, call [method VirtualMesh.create_from_mesh] and save it.
+		Pages can't be stored inside another resource, so [constant ResourceSaver.FLAG_BUNDLE_RESOURCES] leaves them out.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_page_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of pages.
+			</description>
+		</method>
+		<method name="get_page_size" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the size of one loaded page in bytes. All pages of a mesh are the same size.
+			</description>
+		</method>
+	</methods>
+</class>

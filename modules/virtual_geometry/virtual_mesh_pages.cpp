@@ -1,0 +1,106 @@
+/**************************************************************************/
+/*  virtual_mesh_pages.cpp                                                */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "virtual_mesh_pages.h"
+
+#include "core/object/class_db.h"
+
+void VirtualMeshPages::set_pages(const Ref<VirtualGeometryPages> &p_pages) {
+	pages = p_pages;
+	emit_changed();
+}
+
+int VirtualMeshPages::get_page_count() const {
+	return pages.is_valid() ? pages->page_count : 0;
+}
+
+int64_t VirtualMeshPages::get_page_size() const {
+	return pages.is_valid() ? pages->get_page_size() : 0;
+}
+
+void VirtualMeshPages::reload_from_file() {
+	if (is_built_in()) {
+		return;
+	}
+	Ref<VirtualGeometryPages> loaded;
+	loaded.instantiate();
+	if (loaded->open(get_path()) == OK) {
+		set_pages(loaded); // Whoever still uses the old ones keeps them.
+	}
+}
+
+void VirtualMeshPages::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("get_page_count"), &VirtualMeshPages::get_page_count);
+	ClassDB::bind_method(D_METHOD("get_page_size"), &VirtualMeshPages::get_page_size);
+}
+
+Ref<Resource> ResourceFormatLoaderVirtualMeshPages::load(const String &p_path, const String &p_original_path, Error *r_error, bool p_use_sub_threads, float *r_progress, CacheMode p_cache_mode) {
+	Ref<VirtualGeometryPages> pages;
+	pages.instantiate();
+	const Error err = pages->open(p_path);
+	if (r_error != nullptr) {
+		*r_error = err;
+	}
+	if (err != OK) {
+		return Ref<Resource>();
+	}
+	Ref<VirtualMeshPages> resource;
+	resource.instantiate();
+	resource->set_pages(pages);
+	return resource;
+}
+
+void ResourceFormatLoaderVirtualMeshPages::get_recognized_extensions(List<String> *p_extensions) const {
+	p_extensions->push_back(VirtualMeshPages::EXTENSION);
+}
+
+bool ResourceFormatLoaderVirtualMeshPages::handles_type(const String &p_type) const {
+	return p_type == "VirtualMeshPages";
+}
+
+String ResourceFormatLoaderVirtualMeshPages::get_resource_type(const String &p_path) const {
+	return p_path.has_extension(VirtualMeshPages::EXTENSION) ? "VirtualMeshPages" : "";
+}
+
+Error ResourceFormatSaverVirtualMeshPages::save(const Ref<Resource> &p_resource, const String &p_path, uint32_t p_flags) {
+	const Ref<VirtualMeshPages> resource = p_resource;
+	ERR_FAIL_COND_V(resource.is_null() || resource->get_pages().is_null(), ERR_INVALID_PARAMETER);
+	return resource->get_pages()->save(p_path);
+}
+
+void ResourceFormatSaverVirtualMeshPages::get_recognized_extensions(const Ref<Resource> &p_resource, List<String> *p_extensions) const {
+	if (recognize(p_resource)) {
+		p_extensions->push_back(VirtualMeshPages::EXTENSION);
+	}
+}
+
+bool ResourceFormatSaverVirtualMeshPages::recognize(const Ref<Resource> &p_resource) const {
+	return Object::cast_to<VirtualMeshPages>(p_resource.ptr()) != nullptr;
+}

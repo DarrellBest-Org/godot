@@ -85,8 +85,12 @@ struct Stats {
 	SafeNumeric<uint32_t> cut_triangles; // In the whole cut.
 	SafeNumeric<uint32_t> clusters; // In the whole cut.
 	SafeNumeric<uint32_t> error_bits; // A float.
-	SafeNumeric<uint32_t> loaded_pages; // Kept up to date without stats too.
+	SafeNumeric<uint32_t> loaded_pages; // This and the next are kept up to date without stats too.
+	SafeNumeric<uint32_t> slots; // Pages there is room for.
 };
+
+// Smallest surface that has 32-bit indices, which the compute passes write.
+constexpr uint32_t MIN_VERTICES = (1 << 16) + 1;
 
 struct CutSettings {
 	RID mesh;
@@ -97,9 +101,14 @@ struct CutSettings {
 	uint32_t max_visible = 0; // Clusters.
 	bool read_stats = false;
 	Ref<VirtualGeometryPages> pages; // Null without streaming.
-	uint32_t mesh_vertices = 0;
-	uint32_t slot_count = 0; // Pages that fit in the mesh and in the cluster indices.
+	uint32_t slot_count = 0; // Pages the mesh has room for. Grows when more are wanted, up to:
+	uint32_t max_slot_count = 0;
 };
+
+// Vertices of a surface with room for that many pages.
+inline uint32_t get_paged_vertex_count(const VirtualGeometryPages &p_pages, uint32_t p_slot_count) {
+	return MAX(p_slot_count * p_pages.page_vertices, MIN_VERTICES);
+}
 
 struct Cut;
 
@@ -108,14 +117,18 @@ const Stats &cut_get_stats(const Cut *p_cut);
 
 // Bytes of pages sent to the GPU per frame at most, for all cuts together. A larger page still goes.
 constexpr uint32_t UPLOAD_LIMIT = 8 * 1024 * 1024;
+// Bytes of pages being read from files at a time at most, for all cuts together.
+constexpr uint32_t READ_LIMIT = 4 * UPLOAD_LIMIT;
 
 // The cut is passed as an integer to fit in a Callable's bound arguments.
-// p_previous is the cut this one replaces, or 0.
+// p_previous is the cut this one replaces, or 0. Its mesh has to be there still.
 void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
 // p_frame_data is a PushConstant, the frustum planes, the thresholds and the
 // instances, all relative to p_eye. p_viewport is the only one culled for.
 void cut_update(uint64_t p_cut, const PackedByteArray &p_frame_data, const Vector3 &p_eye, RID p_viewport);
 void cut_free(uint64_t p_cut);
+// Waits for the files still being read for cuts that are freed.
+void finish_reads();
 
 // For every CHUNK_SIZE clusters, the sphere around the LOD spheres of their
 // parents and the largest error of those: an upper bound for all of them.
