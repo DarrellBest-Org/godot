@@ -262,6 +262,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="play a camera path or sequence after the shots (default: the first)",
     )
+    play.add_argument(
+        "--camera-preroll",
+        type=int,
+        metavar="FRAMES",
+        help="with --camera-path: draw each shot's first pose this many frames before it starts, and cut a "
+        "recording's clip to the path's own frames (a trailer)",
+    )
     play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
     play.add_argument("--smoke", type=float, metavar="SECONDS")
     play.add_argument("--quality", default="medium")
@@ -398,6 +405,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             shots=not args.no_shots,
             route=args.route,
             camera_path=args.camera_path,
+            camera_preroll=args.camera_preroll,
             perf_seconds=args.perf,
             smoke_seconds=args.smoke,
             quality=args.quality,

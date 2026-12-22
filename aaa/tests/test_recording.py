@@ -175,3 +175,93 @@ def test_a_frame_pil_cannot_decode_still_gives_a_report(tmp_path: Path, monkeypa
     _frames(folder, 2)
     report = recording.finish(folder, 10)
     assert report["sheet"] is None and "unknown raw mode" in report["sheet_error"]
+
+
+def _probe(clip: Path, stream: str, entries: str) -> list[str]:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-count_frames", "-select_streams", stream, "-show_entries", entries,
+         "-of", "csv=p=0", str(clip)],
+        capture_output=True, text=True, check=True, encoding="utf-8",
+    )  # fmt: skip
+    return out.stdout.strip().split(",")
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.parametrize("sound", [True, False])
+def test_a_clip_of_chosen_frames_holds_those_frames_and_their_sound(tmp_path: Path, sound: bool) -> None:
+    import wave
+
+    folder = tmp_path / "movie"
+    _frames(folder, 30)
+    if sound:  # 3 s of a square wave, as Movie Maker's frame.wav beside the frames
+        with wave.open(str(folder / "frame.wav"), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(8000)
+            wav.writeframes(b"".join((b"\x00\x20" if n // 20 % 2 else b"\x00\xe0") for n in range(24000)))
+    only = [*range(20, 25), *range(5, 10), 7, 99, -1]  # out of order, one twice, two that were never recorded
+    assert recording.runs_of(only) == [(-1, -1), (5, 9), (20, 24), (99, 99)]
+    report = recording.finish(folder, 10, keep_frames=True, only=only)
+    assert report["frames"] == 10 and report["seconds"] == 1.0 and report["frames_recorded"] == 30
+    clip = Path(report["clip"])
+    assert _probe(clip, "v:0", "stream=nb_read_frames") == ["10"]
+    if sound:
+        assert float(_probe(clip, "a:0", "stream=duration")[0]) == pytest.approx(1.0, abs=0.1)
+    else:
+        assert _probe(clip, "a:0", "stream=duration") == [""]
+    # The clip's frames are frames 5 to 9 then 20 to 24: the first is frame 5's colour, the sixth frame 20's.
+    for number, source in ((0, 5), (5, 20)):
+        still = tmp_path / f"still{number}.png"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                str(clip),
+                "-vf",
+                rf"select=eq(n\,{number})",
+                "-frames:v",
+                "1",
+                still,
+            ],
+            check=True,
+        )
+        with Image.open(still) as image:
+            red, _, blue = image.convert("RGB").getpixel((100, 100))
+        assert abs(red - source * 8) <= 6 and abs(blue - (200 - source)) <= 6, (number, red, blue)
+    with Image.open(report["sheet"]) as sheet:  # 8 of the 10 chosen frames
+        assert sheet.size[0] == 4 * recording.SHEET_WIDTH
+    assert (
+        recording.finish(folder, 10, keep_frames=True, only=[99])["reason"]
+        == "none of the frames asked for was recorded"
+    )
+
+
+def test_pre_roll_needs_a_camera_path_and_a_sane_count(settings: Settings) -> None:
+    for kwargs in (
+        {"camera_preroll": 30},
+        {"camera_preroll": -1, "camera_path": ""},
+        {"camera_preroll": 601, "camera_path": ""},
+    ):
+        with pytest.raises(AaaError) as error:
+            Platform(settings).playtest(shots=False, route=None, **kwargs)
+        assert error.value.code == "bad_args"
+
+
+def test_the_recording_size_setting_lasts_only_for_the_run(tmp_path: Path) -> None:
+    from aaa_platform.godot import movie_size
+
+    override = tmp_path / "override.cfg"
+    with movie_size(tmp_path, (3840, 2160)):
+        text = override.read_text(encoding="utf-8")
+        assert "window/size/window_width_override=3840" in text and "window/size/window_height_override=2160" in text
+    assert not override.exists()
+    # A machine's own override file keeps its lines during the run and is back as it was after, also after an error.
+    own = b"[threading]\n\nworker_pool/max_threads=16\n"
+    override.write_bytes(own)
+    with pytest.raises(RuntimeError), movie_size(tmp_path, (640, 360)):
+        assert override.read_bytes().startswith(own) and b"window_width_override=640" in override.read_bytes()
+        raise RuntimeError("the run failed")
+    assert override.read_bytes() == own

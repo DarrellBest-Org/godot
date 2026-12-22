@@ -1,16 +1,21 @@
 """Camera paths (addons/aaa_cinematics/camera_path.gd): the pool's fly-through, played by `playtest --camera-path`,
 and sequences of them (camera_sequence.gd): the pool's trailer, with its cuts, zooms, focus pull, shot lengths,
-holds and takes."""
+holds and takes, and trailers:
+clips cut to the path's own frames, with pre-roll frames at each cut."""
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
 import pytest
 from PIL import Image
 
+from aaa_platform import cli
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
 
@@ -104,7 +109,15 @@ def test_the_trailer_cuts_between_its_shots_zooms_and_pulls_focus(settings: Sett
     report = Platform(settings).playtest(shots=False, route=None, headless=True, camera_path="trailer")
     assert report["status"] == "pass", report["steps"]
     played = _played(report)
-    assert [shot["path"] for shot in played["shots"]] == ["s1_push_in", "s2_focus_pull", "s3_rise"]
+    assert [shot["path"] for shot in played["shots"]] == [
+        "s1_push_in",
+        "s2_focus_pull",
+        "s3_rise",
+        "s4_sunlight",
+        "s5_shadows",
+        "s6_pull_back",
+    ]
+    assert played["seconds"] == pytest.approx(30.0, abs=1e-4)  # the trailer is 30 s (G18's acceptance line)
     assert not played["blocked"] and played["seconds"] == pytest.approx(sum(s["seconds"] for s in played["shots"]))
     by_shot = {
         shot["path"]: [frame for frame in played["frames"] if frame["shot"] == shot["path"]] for shot in played["shots"]
@@ -137,7 +150,7 @@ def test_the_trailer_cuts_between_its_shots_zooms_and_pulls_focus(settings: Sett
     # Shots without focus keys leave depth of field off.
     assert all(frame["sharp"] == [] and frame["focus"] == 0 for frame in by_shot["s1_push_in"] + by_shot["s3_rise"])
     # A shot's length in seconds: the push in is set to 5 s, so its 3 m cruise at 3 / (5 - 1 s of ramps) m/s.
-    s1, s2, s3 = played["shots"]
+    s1, s2, s3 = played["shots"][:3]
     assert s1["seconds"] == pytest.approx(5.0, abs=1e-6) and s1["speed"] == pytest.approx(0.75, rel=1e-6)
     # A hold: the camera stays on the duck for its first second, lens and all, then eases away from a standstill.
     start = np.array(next(key["position"] for key in played["keys"] if key["name"] == "a_duck"))
@@ -145,7 +158,9 @@ def test_the_trailer_cuts_between_its_shots_zooms_and_pulls_focus(settings: Sett
     since = np.array([frame["time"] - s2["start"] for frame in pull])
     assert [key["hold"] for key in played["keys"] if key["shot"] == "s2_focus_pull"] == [1.0, 0.0]
     assert (moved[since <= 1.0] < 1e-6).all() and since[since <= 1.0][-1] > 0.9 and (focus[since <= 1.0] == 1.3).all()
-    assert s2["seconds"] == pytest.approx(1.0 + s2["length_m"] / 0.25 + 1.0) and s2["speed"] == 0.25
+    # Its 5.15 s: the 1 s hold, then the move at very nearly the 0.25 m/s it was written with, ramps included.
+    assert s2["seconds"] == pytest.approx(5.15, abs=1e-6) and s2["speed"] == pytest.approx(0.25, rel=0.01)
+    assert s2["seconds"] == pytest.approx(1.0 + s2["length_m"] / s2["speed"] + 1.0)
     first_step = moved[since > 1.0][0]
     # Under a tenth of a cruise step (0 when the frame falls on the hold's end): no jump out of the hold.
     assert first_step < 0.1 * 0.25 * np.median(np.diff(since)) and moved[-1] > 0.5
@@ -251,7 +266,7 @@ def test_a_take_plays_in_place_of_its_shot(settings: Settings) -> None:
     )
     assert report["status"] == "pass", report["steps"]
     played = _played(report)
-    assert [(shot["path"], shot["take"]) for shot in played["shots"]] == [
+    assert [(shot["path"], shot["take"]) for shot in played["shots"][:3]] == [
         ("s1_push_in", ""),
         ("s2_focus_pull", ""),
         ("s3_rise", "s3_descend"),
@@ -281,7 +296,7 @@ def test_a_take_plays_in_place_of_its_shot(settings: Settings) -> None:
         ("Views/trailer/s3_rise:metadata/take=2", "shot s3_rise: no take 2 (its takes: s3_descend)"),
         ("Views/trailer/s3_descend:metadata/take_of=../flythrough", "take s3_descend: there is no shot ../flythrough"),
         ("Views/trailer/s2_focus_pull:seconds=-1", "shot s2_focus_pull: seconds must be 0 (use speed) or above"),
-        ("Views/trailer/s2_focus_pull:speed=0", "shot s2_focus_pull: speed must be above 0"),
+        ("Views/trailer/s2_focus_pull:ease_seconds=-1", "shot s2_focus_pull: ease_seconds must be 0 or above"),
     ],
 )
 def test_a_bad_take_or_timing_fails_with_its_reason(settings: Settings, override: str, reason: str) -> None:
@@ -375,3 +390,78 @@ def test_the_focus_distance_decides_which_part_of_the_picture_is_sharp(settings:
         _detail(on_hall, far_corner),
         _detail(on_duck, far_corner),
     )
+
+
+def _clip(clip: str) -> tuple[int, int, int]:
+    """Width, height and frame count of a clip's video."""
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+         "stream=nb_read_frames,width,height", "-of", "csv=p=0", clip],
+        capture_output=True, text=True, check=True, encoding="utf-8",
+    )  # fmt: skip
+    width, height, frames = (int(value) for value in probe.stdout.strip().split(","))
+    return width, height, frames
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.skipif(shutil.which("ffprobe") is None, reason="needs ffmpeg")
+def test_a_trailer_clip_is_the_paths_own_frames_and_starts_each_shot_settled(settings: Settings) -> None:
+    # The run of test_the_frame_after_a_cut_is_the_settled_picture, as a trailer: each shot's first pose is drawn
+    # 90 frames before the shot starts, and the clip leaves those and the warm-up out.
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        camera_path="trailer",
+        camera_preroll=90,
+        record_fps=30,
+        resolution=(640, 360),
+        keep_frames=True,
+        overrides=["--aaa-set=Views/trailer/s2_focus_pull/a_duck:metadata/hold=4.0"],
+    )
+    assert report["status"] == "pass", report["steps"]
+    played, recording = _played(report), report["recording"]
+    drawn = [frame["drawn"] for frame in played["frames"]]
+    # 30 s at 30 frames a second (the longer hold comes out of the shot's own 5.15 s), plus each shot's last frame
+    # and the one a length that is not a whole number of frames rounds up to.
+    assert played["preroll_frames"] == 90 and 900 <= len(drawn) <= 908
+    # The pre-roll: 90 frames drawn before each of the 6 shots that are in no shot.
+    gaps = np.diff(drawn)
+    assert sorted(gaps[gaps != 1].tolist()) == [91] * 5 and recording["frames_recorded"] == drawn[-1] + 1
+    assert recording["frames_recorded"] - len(drawn) >= 6 * 90
+    # The clip: the path's frames and nothing else, at the size asked for (Movie Maker's own size is the
+    # project's 1280x720, whatever the run asks).
+    assert recording["frames"] == len(drawn) and recording["size"] == [640, 360]
+    assert _clip(recording["clip"]) == (640, 360, len(drawn))
+    assert not (settings.project / "override.cfg").exists()  # the recording size's setting did not outlive the run
+    # The first frames after the corridor-to-hall cut are the settled picture (without pre-roll: 5 to 13 off).
+    frames = sorted(Path(recording["frames_folder"]).glob("*.png"))
+    cut = drawn[[frame["shot"] for frame in played["frames"]].index("s2_focus_pull")]
+
+    def grey(index: int) -> np.ndarray:
+        return np.asarray(Image.open(frames[index]).convert("L"), dtype=np.float64)
+
+    settled = grey(cut + 110)
+    noise = float(np.abs(grey(cut + 100) - settled).mean())
+    after_cut = [float(np.abs(grey(cut + offset) - settled).mean()) for offset in range(3)]
+    assert float(np.abs(grey(cut - 91) - settled).mean()) > 20  # before the pre-roll: the shot before
+    assert noise < 1.0 and max(after_cut) < 3 * noise + 0.5, (after_cut, noise)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.skipif(
+    os.environ.get("AAA_TRAILER_4K") != "1" or shutil.which("ffprobe") is None,
+    reason="the 30 s 4K trailer writes about 1100 4K frames (an hour and 15 GB on an RTX 3080): set AAA_TRAILER_4K=1",
+)
+def test_the_30_second_trailer_renders_at_4k_from_the_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    # G18's acceptance line: a 30 s trailer renders at 4K from the CLI with exit code 0.
+    code = cli.main(
+        ["playtest", "--no-shots", "--camera-path", "trailer", "--camera-preroll", "30", "--record", "30",
+         "--resolution", "3840x2160", "--timeout", "14400"]
+    )  # fmt: skip
+    report = json.loads(capsys.readouterr().out)
+    assert code == 0 and report["status"] == "pass", report.get("steps")
+    assert report["run"]["render_size"] == [3840, 2160]
+    width, height, frames = _clip(report["recording"]["clip"])
+    assert (width, height) == (3840, 2160) and 900 <= frames <= 908 and report["recording"]["frames"] == frames

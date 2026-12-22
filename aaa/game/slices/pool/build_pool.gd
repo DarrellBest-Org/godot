@@ -244,15 +244,24 @@ const TRAILER := [
 	["s1_push_in", 0.8, 5.0, "", [
 		["a_corridor", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5), 38.0, 0.0, 0.0],
 		["b_doorway", Vector3(-12.6, 1.65, -1.0), Vector3(0, 2.0, 0.5), 62.0, 0.0, 0.0]]],
-	["s2_focus_pull", 0.25, 0.0, "", [
+	["s2_focus_pull", 0.25, 5.15, "", [
 		["a_duck", Vector3(1.6, -1.5, 0.4), Vector3(0.6, -1.65, -0.4), 40.0, 1.3, 1.0],
 		["b_hall", Vector3(2.2, -1.4, 0.9), Vector3(-6.0, 1.5, -3.0), 40.0, 9.0, 0.0]]],
-	["s3_rise", 0.6, 0.0, "", [
+	["s3_rise", 0.6, 5.0, "", [
 		["a_basin", Vector3(5.0, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0), 68.0, 0.0, 0.0],
 		["b_deck", Vector3(3.5, 1.6, -3.2), Vector3(-1.0, 2.4, 6.0), 48.0, 0.0, 0.0]]],
 	["s3_descend", 0.6, 6.0, "s3_rise", [
 		["a_high", Vector3(-2.0, 3.2, 0.0), Vector3(0.6, -1.65, -0.4), 50.0, 0.0, 0.0],
 		["b_low", Vector3(2.5, 1.0, -1.3), Vector3(0.6, -1.65, -0.4), 50.0, 0.0, 0.0]]],
+	["s4_sunlight", 0.6, 5.0, "", [
+		["a_window_side", Vector3(-10.2, 1.9, -4.4), Vector3(3, 2.6, 6), 55.0, 0.0, 0.0],
+		["b_over_deck", Vector3(-6.1, 2.55, -2.2), Vector3(3, 2.6, 6), 55.0, 0.0, 0.0]]],
+	["s5_shadows", 0.6, 4.85, "", [
+		["a_far_corner", Vector3(7.5, 1.9, 4.4), Vector3(-3, 1.6, -6), 45.0, 0.0, 0.0],
+		["b_to_basin", Vector3(6.5, 1.06, 1.84), Vector3(-3, 1.6, -6), 45.0, 0.0, 0.0]]],
+	["s6_pull_back", 0.8, 5.0, "", [
+		["a_doorway", Vector3(-12.6, 1.65, -1.0), Vector3(0, 2.0, 0.5), 62.0, 0.0, 0.0],
+		["b_corridor", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5), 38.0, 0.0, 1.0]]],
 ]
 
 ## The hall leaks: its debris is soaked (0 dry, 1 dripping).
@@ -923,9 +932,11 @@ func _build_gameplay() -> void:
 		_add(flythrough, pose)
 		pose.look_at_from_position(key[1], key[2])
 
-	# A trailer: three shots with cuts between them (camera_sequence.gd). A 5 s push in from the corridor that
-	# widens the lens, a second held on the duck on the basin floor and a focus pull from it to the hall, a rise
-	# out of the basin tightening the lens. s3_descend is a second take of the rise: down over the basin to the duck.
+	# A trailer: six shots with cuts between them (camera_sequence.gd), 30 s in all. A 5 s push in from the
+	# corridor that widens the lens, a second held on the duck on the basin floor and a focus pull from it to the
+	# hall, a rise out of the basin tightening the lens, a drift along the sunlit windows, one out of the dark far
+	# corner, and the push in backwards, ending on a second's hold. s3_descend is a second take of the rise: down
+	# over the basin to the duck.
 	var trailer := Node3D.new()
 	trailer.name = "trailer"
 	trailer.set_script(load("res://addons/aaa_cinematics/camera_sequence.gd"))

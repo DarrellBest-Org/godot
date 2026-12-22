@@ -11,3 +11,5 @@ assets/polyhaven/**
 *_clay.lmbake
 *_clay.exr
 *_clay.exr.import
+# Written for the length of a recorded run (the recording size); also where a machine keeps its own settings.
+override.cfg

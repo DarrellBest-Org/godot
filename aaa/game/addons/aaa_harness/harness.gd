@@ -236,6 +236,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	var length := 0.0
 	var rendered := false  # the very first pose needs no wait: it is set before its frame renders
 	var camera_before := get_viewport().get_camera_3d()  # made current again after: later steps are the player's
+	var preroll := maxi(int(_args.get("camera-preroll", "0")), 0)
 	for shot: Node3D in shots:
 		var total: float = shot.call(&"duration")
 		var camera: Camera3D = shot.call(&"camera")
@@ -253,9 +254,16 @@ func _step_camera_path(path_name: String) -> Dictionary:
 				seconds = minf(seconds + get_process_delta_time(), total)
 				if total - seconds < 1e-9:
 					seconds = total  # summed steps end a rounding error short: no extra frame for it
+			shot.call(&"pose_camera", seconds)
+			if at_start:
+				# Pre-roll: the first pose drawn some frames before the shot begins, so exposure, fog and other
+				# history settle on the new view. A recording's clip leaves these frames out (see "clip").
+				for frame in preroll:
+					await get_tree().process_frame
+					shot.call(&"pose_camera", seconds)
+					rendered = true
 			at_start = false
 			rendered = true
-			shot.call(&"pose_camera", seconds)
 			var pose := camera.global_transform
 			probe.transform = Transform3D(Basis(), pose.origin)
 			var hits := camera.get_world_3d().direct_space_state.intersect_shape(probe, 1)
@@ -269,7 +277,8 @@ func _step_camera_path(path_name: String) -> Dictionary:
 				sharp = [lens.dof_blur_near_distance, lens.dof_blur_far_distance]
 			frames.append({"time": clock + seconds, "shot": shot_name, "position": [pose.origin.x,
 					pose.origin.y, pose.origin.z], "forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z],
-					"fov": camera.fov, "focus": shot.call(&"lens_at", &"focus", seconds), "sharp": sharp})
+					"fov": camera.fov, "focus": shot.call(&"lens_at", &"focus", seconds), "sharp": sharp,
+					"drawn": Engine.get_frames_drawn()})
 		var index := 0
 		for key: Node3D in shot.call(&"keys"):
 			var at: float = shot.call(&"key_time", index)
@@ -296,7 +305,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	# is the clip frame).
 	write_json("camera_path.json", {"path": String(path.name), "seconds": clock, "length_m": length,
 			"speed": shots[0].call(&"cruise_speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
-			"keys": keys, "frames": frames, "blocked": blocked})
+			"keys": keys, "frames": frames, "blocked": blocked, "preroll_frames": preroll})
 	var ok := blocked.is_empty()
 	print("CAMERA PATH %s %s %d shots %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name,
 			shots.size(), clock, length, frames.size(), blocked.size()])

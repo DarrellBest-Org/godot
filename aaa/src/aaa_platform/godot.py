@@ -57,6 +57,32 @@ RUN_SECONDS = 900.0
 # The same for the steps of a recorded run, which draws every frame of the route however long each one takes: the
 # pool's walkthrough at 30 fps was 679 frames in when 900 s ended it (llvmpipe, 2026-12-22).
 RECORD_SECONDS = 3600.0
+# The most pre-roll frames a camera path may ask for at each cut (20 s at 30 frames a second).
+PREROLL_MAX = 600
+
+
+@contextlib.contextmanager
+def movie_size(project: Path, size: tuple[int, int]) -> Iterator[None]:
+    """While open, Movie Maker records at ``size``. Godot takes a movie's size from the project settings (the base
+    viewport size, or the window size override), never from ``--resolution``, and scales every frame to it: a 4K run
+    of a 1280x720 project recorded 1280x720. There is no command line switch for a setting, so the override goes in
+    the project's ``override.cfg`` for the length of the run; a file already there keeps its lines and is put back
+    as it was."""
+    override = project / "override.cfg"
+    before = override.read_bytes() if override.is_file() else None
+    lines = (
+        f"\n[display]\n\nwindow/size/window_width_override={size[0]}\nwindow/size/window_height_override={size[1]}\n"
+    )
+    override.write_bytes((before or b"") + lines.encode("utf-8"))
+    try:
+        yield
+    finally:
+        if before is None:
+            override.unlink(missing_ok=True)
+        else:
+            override.write_bytes(before)
+
+
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
@@ -507,6 +533,7 @@ class Godot:
         headless: bool = False,
         scene: str | None = None,
         camera_path: str | None = None,
+        camera_preroll: int | None = None,
         spot: str | None = None,
         run_id: str | None = None,
         timeout: float | None = None,
@@ -526,6 +553,10 @@ class Godot:
         ``camera_path`` plays that camera path or sequence of paths ("" the first) after the shots: every frame's
         shot, pose, fov and focus go to
         camera_path.json; with ``record_fps`` the clip is the fly-through.
+        ``camera_preroll`` (with ``camera_path``; 0 to PREROLL_MAX) makes the run a trailer: each shot's first pose
+        is drawn that many frames before the shot starts, so what settles over time (exposure, fog, reflections)
+        has settled when it does, and a recording's clip and sheet hold the path's own frames only, without those
+        frames and without the rest of the run.
         ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
         (RECORD_SECONDS for the steps of a recording).
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
@@ -536,6 +567,8 @@ class Godot:
                 raise AaaError("bad_args", "A recording needs rendering: run without headless.")
             if perf_seconds is not None:
                 raise AaaError("bad_args", "Perf and recording exclude each other: Movie Maker fixes frame times.")
+        if camera_preroll is not None and (camera_path is None or not 0 <= camera_preroll <= PREROLL_MAX):
+            raise AaaError("bad_args", f"camera_preroll is 0 to {PREROLL_MAX} frames and needs camera_path.")
         imported = self.ensure_imported()
         kind = ReadyClock.key(self.settings.project, scene, quality, headless)
         if ready_timeout is None:
@@ -554,6 +587,8 @@ class Godot:
             args.append("--aaa-shots")
         if camera_path is not None:
             args.append(f"--aaa-camera-path={camera_path}" if camera_path else "--aaa-camera-path")
+        if camera_preroll is not None:
+            args.append(f"--aaa-camera-preroll={camera_preroll}")
         if route is not None:
             args.append(f"--aaa-route={route}" if route else "--aaa-route")
         if perf_seconds is not None:
@@ -570,15 +605,16 @@ class Godot:
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
         try:
-            result = process.run(
-                command,
-                timeout=steps_limit if timeout is None else timeout,
-                log=artifacts / "godot.log",
-                ready_marker="HARNESS READY",
-                ready_timeout=ready_timeout,
-                start_limit=RUN_SECONDS if timeout is None else None,
-                offscreen=self.settings.offscreen and not headless,
-            )
+            with movie_size(self.settings.project, resolution) if record_fps is not None else contextlib.nullcontext():
+                result = process.run(
+                    command,
+                    timeout=steps_limit if timeout is None else timeout,
+                    log=artifacts / "godot.log",
+                    ready_marker="HARNESS READY",
+                    ready_timeout=ready_timeout,
+                    start_limit=RUN_SECONDS if timeout is None else None,
+                    offscreen=self.settings.offscreen and not headless,
+                )
             if result.ready_seconds is not None:
                 self.ready_clock.record(kind, result.ready_seconds)
             report = self._result(artifacts, result)
@@ -602,7 +638,13 @@ class Godot:
             raise
         if record_fps is not None:
             complete = report.get("status") == "pass" and report["exit_code"] == 0
-            report["recording"] = recording.finish(movie_folder, record_fps, keep_frames=keep_frames, complete=complete)
+            only: list[int] | None = None
+            played = artifacts / "camera_path.json"
+            if camera_preroll is not None and played.is_file():  # no file: the path did not play, the clip is the run
+                only = [int(frame["drawn"]) for frame in json.loads(played.read_text(encoding="utf-8"))["frames"]]
+            report["recording"] = recording.finish(
+                movie_folder, record_fps, keep_frames=keep_frames, complete=complete, only=only
+            )
         return report
 
     def _game_command(self, resolution: tuple[int, int], headless: bool, scene: str | None = None) -> list[str]:

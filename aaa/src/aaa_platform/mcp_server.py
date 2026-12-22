@@ -388,6 +388,7 @@ async def playtest(
     spot: str | None = None,
     record_fps: int | None = None,
     camera_path: str | None = None,
+    camera_preroll: int | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
     skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
@@ -396,7 +397,9 @@ async def playtest(
     sheet.png, eight timed frames in one image to open with view_image. Not with headless or perf_seconds.
     camera_path: plays that camera path or sequence of paths ("" the first) after the shots; every frame's shot,
     pose, fov and focus are in camera_path.json,
-    and with record_fps the clip is the fly-through.
+    and with record_fps the clip is the fly-through. camera_preroll (0 to 600 frames) makes it a trailer: each
+    shot's first pose is drawn that many frames before the shot starts (exposure, fog and reflections settle), and
+    the clip and sheet hold the path's own frames only.
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
     with view_image)."""
     return await _call(
@@ -413,6 +416,7 @@ async def playtest(
             spot=spot,
             record_fps=record_fps,
             camera_path=camera_path,
+            camera_preroll=camera_preroll,
         ),
         _project_lock,
     )
