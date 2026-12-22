@@ -163,6 +163,17 @@ func _build_basin() -> void:
 	mirror.strength = 1.5
 	_add(basin, mirror)
 
+	# The deck's wet tile mirrors the hall too. This mirror's camera sits below the deck, over the basin, so it
+	# needs the engine's oblique near plane to see past the deck's own slabs and the basin walls (on a stock Godot the
+	# receiving floor would have to sit on the mirror layer instead).
+	var deck_mirror := AaaPlanarReflection.new()
+	deck_mirror.name = "DeckMirror"
+	deck_mirror.position = Vector3.ZERO
+	deck_mirror.materials = [load("res://materials/tile_floor.tres")]
+	deck_mirror.extent = Vector2(24.0, 12.0)
+	deck_mirror.strength = 1.0
+	_add(basin, deck_mirror)
+
 
 ## One 2 m run of the basin's edge: the tiled wall below and the coping stone on the deck.
 func _edge(parent: Node3D, at: Vector3, yaw: float, broken: bool, coping: bool = true) -> void:

@@ -32,7 +32,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G1 | LOD gate: `aaa lod-gate` runs lod-pop over every LOD model under folders, fails over 0.02; the pool's 62 pass | Claude (walkingcorpses) | in review (draft) | `claude/lod-gate` | #64 | 2026-12-21 23:45 | |
 | G18 | Camera paths: `playtest --camera-path` plays a fly-through (constant speed, eased ends, no frame inside a wall); the pool's flythrough | Claude (walkingcorpses) | in review | `claude/camera-path` | #63 | 2026-12-21 23:10 | |
 | R5 | Soft stained-glass light: the projected patch gets a penumbra that grows with distance from the window, a broad scattered skylight halo and a coloured bounce (game-agnostic `AaaStainedGlass` addon); fixes owner's "too sharp on the ground" | Claude (Angel's thread) | claimed | `claude/soft-stained-glass` | | 2026-12-21 23:40 | |
-| R18, R10 | Wet floors in the pool (Angel's Afterlight comparison, GAPS.md gap 1): one wetness field over the deck driving darker albedo, low roughness and puddles in low spots, so the floor reads glossy like the article | Claude (Angel's thread) | claimed | `claude/wet-floors` | | 2026-12-22 00:40 | master-only (materials and shader), no engine change |
 
 
 ## Free to claim (highest impact first)
