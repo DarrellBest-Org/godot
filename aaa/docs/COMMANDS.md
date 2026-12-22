@@ -34,7 +34,7 @@ review), 2 usage error or missing tool.
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
-| `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot. Place it with `AaaTreeStand` |
+| `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
 | `aaa leaf-atlas RECIPE.json --out PREFIX` | Leaf atlas (albedo with alpha, normal) cut from scanned plant sheets by a recipe: `sources/foliage/*.json` |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
@@ -329,6 +329,33 @@ surfaces count as glass (light passes, rain does not); nodes in the group `aaa_n
 `godot --headless --path game --script res://addons/aaa_foliage/ground_cover_check.gd`.
 On few cores a render of a scene with many new shaders can hang after its first frame (seen on 4 cores with
 llvmpipe); `threading/worker_pool/max_threads=16` in an untracked `game/override.cfg` got past it.
+
+## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
+
+`AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce`) over a rectangle, seeded and spaced.
+Give it `far_models` (each model's impostor, from `aaa impostor`) and every tree hands over to its stand-in at `far_radii`
+times its own bounding sphere. The handover is a per-pixel dissolve over 10 % of the distance either side
+(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike: Godot's own range fades multiply alpha, so
+cut-out leaves vanish half way in one frame. `viewers` (a box, world space) says where cameras can be; stand-ins nobody
+in it can see are not built. `slices/pool/pool_trees.gd` is the example. Placement check, headless:
+`godot --headless --path game --script res://addons/aaa_foliage/tree_stand_check.gd`. Film of one handover, and the same
+move with the mesh all the way (what the second film does not show is the handover's own):
+`... tree_stand_check.gd -- swap <model.glb> <model_far.tscn> <dir> <radii> <sun yaw>`.
+
+## Quality presets and plants (`addons/aaa_render/quality_presets.gd`)
+
+`AaaQuality.apply("low" | "medium" | "high", viewport, environment)`. A node that scales its own cost joins the group
+`AaaQuality.QUALITY_GROUP` and has `quality_changed()`, called after each apply; it reads its settings with
+`AaaQuality.value(name)`. Before any apply, everything is as authored (HIGH).
+
+| Setting | low | medium | high |
+|---|---|---|---|
+| `foliage_density`: share of vine leaves, litter, weeds and moss drawn (vine leaves grow a little to make up) | 0.45 | 0.75 | 1 |
+| `foliage_distance`: times a tree stand's `far_radii` | 0.17 | 0.33 | 1 |
+| `ground_cover_shadows`: 0 none, 1 plants, 2 dead leaves too | 0 | 1 | 2 |
+
+`apply` also sets the project's MSAA setting at run time: Godot compiles pipelines ahead of time for that setting, not
+for the viewport's, so a preset with another MSAA compiled every surface twice (on llvmpipe about 1 GB on LOW).
 
 ## Rubble (`addons/aaa_rubble`)
 
@@ -750,10 +777,22 @@ octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' met
 `impostor_bake.gd` renders the model from `--frames` x `--frames` directions over the upper hemisphere
 (hemi-octahedral layout), orthographic, into three passes: albedo with alpha (the renderer's unshaded draw),
 normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
-bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
-`<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
+turns the albedo to sRGB, bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
+`<prefix>_normal.png` (with lossless, mipmapped import settings), for a model with cut-out surfaces `<prefix>_leaf.png` (half size: which
+texels are leaves, so the shader can tint them and let light through; `leaf_tint`, `leaf_transmission`), and `<prefix>.tscn`: a MeshInstance3D with a quad
 and `addons/aaa_render/shaders/impostor_lit.gdshader`, the model's bounds as its cull box and its mean roughness. Default prefix
 `res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
+
+Each frame is drawn at 4 x its size and averaged down in linear light, with the model's textures read without
+mipmaps. Godot's importer averages a mipmap's sRGB bytes, and mixes in what lies between the leaves: on the jacaranda's
+leaf cards (a JPEG with no alpha, black between the leaflets) mip 8 is 1.95 stops darker than the leaves, mip 9 2.70.
+Averaging the frames' own sRGB bytes darkens the same way. Reading no mipmaps alone won back 0.36 stops of that tree's
+atlas, averaging in linear light alone 0.09, both together 1.16. A bake of a 4-million-triangle tree takes up to an hour on llvmpipe.
+The committed jacaranda is an older bake (one sample a texel, no mipmaps then). A rebake of 2026-12-22 against it, stops from
+the mesh (its textures read without mipmaps, light over coverage, sun behind or beside, 20 radii off): 400 px both within
+0.05; 128 px -0.10..+0.04 against -0.35..-0.25; 128 px past the shadow distance +0.14..+0.23 against -0.06..0.00; ambient
+light alone, 400 px, +0.26 against +0.17..+0.20. Coverage is the same (7 % over the mesh at 400 px, 13-14 % at 128). Better
+in some, worse in others, and smoother close up, so the old one stayed.
 
 The shader blends the four frames around the view direction. It reads each frame where that frame's view ray
 meets the stored depth, in three steps, so parallax between frames lines up. It scales alpha with the mip level
@@ -766,9 +805,7 @@ distance too (`self_shadow`, 0 to turn off; `self_shadow_bias` in radii). Within
 that and the shadow map counts. Impostors baked before 2026-12-22 use `impostor.gdshader` and look as they did; the atlases are the same, so
 point the material at `impostor_lit.gdshader` to change one over (and set `roughness`). An orthographic camera, such as a directional
 light's shadow cascade, is followed along its axis, not toward its position. Swap a model for it beyond a distance with
-`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: the baker reads the
-model's textures with their mipmaps, so a leaf texture on a black background bakes dark (the jacaranda's committed
-atlas predates its mipmapped imports; a rebake today comes out about 2.3 stops darker); glints of leaves with the sun behind them are too dim (below); the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
+`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: glints of leaves with the sun behind them are too dim (below); the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
 MeshInstance3D parts only (no MultiMesh, no skinning). It reads the alpha cut-out of standard materials: a
 A ShaderMaterial (wind foliage) is read through its shader parameters, by their usual names (albedo: `albedo_texture`, `texture_albedo`, `albedo_tex`, `albedo`, `base_color_texture`, `main_texture`; normal: `normal_texture`, `texture_normal`, `normal_tex`, `normal_map`, `normalmap`; colour: `albedo_color`, `albedo`, `base_color`, `color`, `tint`; cut-off: `alpha_scissor_threshold`, `alpha_scissor`, `alpha_cutoff`, `cutoff`, `alpha_threshold`, else 0.5 when there is an albedo texture); what the material sets wins, then the shader's own default. The cut-off only applies when the shader's code (its includes too) writes `ALPHA` or `ALPHA_SCISSOR_THRESHOLD` or discards: alpha in an opaque shader's texture is data. A parameter that is not there is skipped, and a shader with no albedo texture bakes as one colour (the bake warns, and `shader_surfaces` in its report counts them). Non-uniform scale on a copy bends
 its normals. Triplanar materials bake normals and depth from plain UVs (the baker warns). A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
