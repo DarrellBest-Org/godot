@@ -76,6 +76,8 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> Materia
 			"surface_texture": load(part + "_surface.jpg"),
 			"use_surface_texture": true,
 			"profile": skin_profile,
+			# The neck ends under the collar: its open rim looks as thin as an ear to a lamp behind it.
+			"transmission": 4.0 if slot == "skin_face" else 0.0,
 		})
 	match slot:
 		"eye":

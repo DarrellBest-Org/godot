@@ -567,6 +567,12 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert (big["wreck_timbers"], big["wreck_slabs"], big["wreck_shapes"]) == (12, 8, 20)
     assert big["wreck_timber_volume"] > 0 and big["wreck_flipped_faces"] == 0
     assert big["wreck_deepest"] < 0.08 and big["wreck_outside"] <= 0
+    # Steel: bars and sections are closed and face outwards, nothing passes its bounds by more than a section's width
+    # (the line down its middle is what is held inside), and on a bare floor it lies on it.
+    assert big["metal"]["bars"] >= 6 and big["metal"]["sections"] >= 2 and big["metal"]["sheets"] >= 1
+    assert big["metal_volume"] > 0 and big["metal_flipped_faces"] == 0
+    assert big["metal_outside"] < 0.06 and big["metal_repeats"] and big["metal_nodes_when_empty"] == 0
+    assert -0.08 < big["metal_lowest_on_floor"] < 0.02
     # A bank lies against its wall, highest there, and never inside it; wetting it leaves a shared material dry.
     assert big["bank_into_wall"] < 1e-4 and big["bank_collision_behind"] < 1e-4
     assert big["bank_heights"] == pytest.approx([0.4, 0.0]) and big["bank_collision_facing_down"] == 0
@@ -600,6 +606,9 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     banks = {f"Bank{i}" for i in range(1, 4)}
     assert set(wrecks) == {"WreckDeck", "WreckBasin"} | {f"Wreck{bank}" for bank in banks}
     assert all(wreck["timbers"] > 0 and wreck["slabs"] > 0 for wreck in wrecks.values())
+    steel = state["metal_debris"]
+    assert set(steel) == {name.replace("Wreck", "Steel") for name in wrecks}
+    assert all(metal["bars"] > 0 for metal in steel.values())
     litter_names = {"LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
     assert set(rubble) == {"RubbleDeck", "RubbleBasin"} | banks | litter_names
     piles = {name: rubble[name] for name in {"RubbleDeck", "RubbleBasin"} | banks}

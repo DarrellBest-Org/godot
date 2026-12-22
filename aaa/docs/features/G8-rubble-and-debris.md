@@ -29,13 +29,15 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Evidence that proves it
 
 - Close and wide frames: [the wet banks beside Afterlight](../images/wet-debris-view5.jpg), [dry and wet](../images/wet-debris-dry-and-wet.jpg)
+- Broken concrete close up, and the pool without its green light, before and after: [sheet](../images/broken-concrete.jpg)
+- Rebar, sections and sheet: [in the pool and on a bare floor](../images/metal-debris.jpg)
 - Cost table
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
 - **Ours:** `aaa_rubble` (merged); collision (PR 23, merged); fragment kit, scanned lumps, dust bed and soil banks (`claude/rubble-kit`).
-- **Gap to 100:** Bake, GPU numbers, scanned brick, plaster and tile (only concrete is scanned), rebar and wire, planks and slabs without a distant version, wet pieces that reflect what is round them, about 650 multimeshes per 12 x 8 m pile (one per kind, shape, size class and cell).
+- **Gap to 100:** Bake, GPU numbers, scanned brick, plaster and tile (only concrete is scanned), wire, planks and slabs without a distant version, wet pieces that reflect what is round them, about 650 multimeshes per 12 x 8 m pile (one per kind, shape, size class and cell).
 
 ## How it gets built
 

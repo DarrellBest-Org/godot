@@ -1,8 +1,8 @@
 # G12 Cloth and hair simulation
 
-**Rating: 14 / 100.** Goal: 100. Moving fabric and hair.
+**Rating: 10 / 100.** Goal: 100. Moving fabric and hair.
 
-**Rating basis:** Strands and fabric are drawn, not moved: `AaaHair` renders 72,000 strands with a Marschner fibre model that widens and thins them with distance. Scalp hair is about 0.6 stops darker than Cycles. No simulation yet.
+**Rating basis:** Strands and fabric are drawn, not moved: `AaaHair` renders 72,000 strands with a Marschner fibre model that widens and thins them with distance. From the front, scalp hair is within 0.1 stops of Cycles. No simulation yet.
 
 ## What 100 looks like
 
@@ -42,5 +42,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Strand motion on the GPU: guide hairs, wind, head movement
-2. Light between strands, to close the 0.6 stop gap
+2. Hair shape beside Cycles: SSIM is 0.64 on the scalp
 3. Cloth, after G13

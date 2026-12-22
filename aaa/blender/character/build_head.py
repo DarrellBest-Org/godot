@@ -193,6 +193,23 @@ def tuck(head: ict_face.Head, cloth: np.ndarray) -> None:
     head.vertices[skin] -= normals * depth[:, None]
 
 
+def dim_under(albedo: np.ndarray, atlas: skin_maps.Atlas, cloth: np.ndarray) -> np.ndarray:
+    """Darkens skin (8-bit sRGB) down inside the clothes. Real-time lights reach in there through their soft shadows,
+    and a gap at the collar would show skin as bright as the neck."""
+    middle = cloth[:, [0, 2]].mean(axis=0)
+    bins = 64
+
+    def around(points: np.ndarray) -> np.ndarray:
+        angle = np.arctan2(points[..., 0] - middle[0], points[..., 2] - middle[1])
+        return ((angle / (2.0 * np.pi) + 0.5) * bins).astype(int) % bins
+
+    rim = np.full(bins, -np.inf)
+    np.maximum.at(rim, around(cloth), cloth[:, 1])
+    below = rim[around(atlas.position)] - atlas.position[..., 1]
+    light = 1.0 - 0.8 * skin_maps.smooth(0.3, 1.8, below)
+    return np.round(albedo * light[..., None]).astype(np.uint8)
+
+
 def add_collar(cloth: bpy.types.Object) -> None:
     """Evens out the neck opening of a scanned garment and sews a ribbed band onto it."""
     mesh = bmesh.new()
@@ -351,6 +368,8 @@ def main(argv: list[str]) -> None:
             photo, light = scan_photo(atlas, source, regions, light)
         maps = skin_maps.paint(atlas, regions, options.seed, photo=photo)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo.hair if photo else None))
+        if source is not None and name == "body":
+            maps["albedo"] = dim_under(maps["albedo"], atlas, garment[0])
         for kind, image in maps.items():
             if kind != "normal":
                 Image.fromarray(image).save(

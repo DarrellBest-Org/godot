@@ -9,7 +9,7 @@ render_mode depth_draw_opaque;
 uniform sampler2D grain_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_grain_normal = false;
 uniform float grain_size_m = 0.6;
-uniform vec3 plaster_core : source_color = vec3(0.7, 0.68, 0.62);
+uniform vec3 plaster_core : source_color = vec3(0.57, 0.53, 0.45);
 uniform vec3 tile_biscuit : source_color = vec3(0.68, 0.58, 0.49);
 uniform vec3 tile_adhesive : source_color = vec3(0.50, 0.49, 0.46);
 
@@ -24,16 +24,6 @@ varying float tag;
 varying vec3 finish;
 
 #include "res://addons/aaa_rubble/rubble_common.gdshaderinc"
-
-vec3 bump(vec3 view_pos, vec3 view_normal, float height) {
-	vec3 dpdx = dFdx(view_pos);
-	vec3 dpdy = dFdy(view_pos);
-	vec3 r1 = cross(dpdy, view_normal);
-	vec3 r2 = cross(view_normal, dpdx);
-	float det = dot(dpdx, r1);
-	vec3 grad = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
-	return normalize(abs(det) * view_normal - grad);
-}
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -66,7 +56,7 @@ void fragment() {
 		float peeled = smoothstep(0.55, 0.62, fbm(p * 14.0) + 0.15 * piece_random);
 		vec3 paint = finish * (0.88 + 0.22 * broad);
 		vec3 core = plaster_core * (0.82 + 0.3 * fine);
-		vec3 key_coat = vec3(0.52, 0.48, 0.42) * (0.75 + 0.5 * fine);
+		vec3 key_coat = vec3(0.3, 0.27, 0.22) * (0.75 + 0.5 * fine);
 		albedo = front ? mix(paint, core, peeled) : (back ? key_coat : core);
 		rough = front ? mix(0.6, 0.92, peeled) : 0.95;
 		height = (fine - 0.5) * 0.0006 + (front ? peeled * 0.0004 : pits * -0.0008);
@@ -99,13 +89,8 @@ void fragment() {
 		albedo = front ? mix(glaze, mortar, bare) : core;
 		rough = front ? mix(0.18 + 0.15 * fine, 0.95, bare) : 0.93;
 		height = front ? -bare * 0.002 + bare * (fine - 0.5) * 0.002 : (fine - 0.5) * 0.002 - pits * 0.0012 + stones * 0.0015;
-	} else {  // concrete: grey paste, aggregate showing at the breaks
-		float stones = smoothstep(0.6, 0.66, n3(p * 70.0));
-		vec3 paste = finish * (0.82 + 0.3 * broad) * (0.9 + 0.2 * fine);
-		vec3 aggregate = mix(vec3(0.42, 0.4, 0.37), vec3(0.7, 0.66, 0.6), n3(p * 23.0));
-		albedo = broken ? mix(paste * 1.06, aggregate, stones) : paste;
-		rough = 0.93;
-		height = (fine - 0.5) * 0.0015 - pits * 0.0012 + (broken ? stones * 0.0012 : 0.0);
+	} else {
+		height = concrete(albedo, rough, finish, p, broken ? 1.0 : 0.0, broad, fine, length(fwidth(world_pos)));
 	}
 
 	float water;
