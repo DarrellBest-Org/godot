@@ -205,6 +205,11 @@ class Exporter:
             temporary = True
             preset_name = spec.godot_platform
 
+        # Godot keeps the scenes it converted for the last export and does not open one again while its own file is
+        # unchanged, so a scene that lost a texture or script since then exported without an error.
+        for cache in (project / ".godot" / "exported").glob("*/file_cache"):
+            self.settings.writable(cache).unlink()
+
         log = out_dir.parent / f"export-{target}.log"
         try:
             result = process.run(

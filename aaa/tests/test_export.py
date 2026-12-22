@@ -15,6 +15,7 @@ from aaa_platform import process
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.export import TARGETS, Exporter, preset_names, preset_text, template_version, templates_root
+from aaa_platform.godot import Godot
 from aaa_platform.service import Platform
 
 
@@ -170,6 +171,39 @@ def test_a_linux_export_runs(mode: str, kind: str) -> None:
     assert report["smoke"]["status"] == "pass" and report["smoke"]["kind"] == kind
     if kind == "harness":
         assert any(line.startswith("SMOKE OK") for line in report["smoke"]["lines"])
+
+
+def _small_project(folder: Path, settings: Settings, script: str) -> Settings:
+    """A project of its own, one scene with one script, exported with the installed editor and templates."""
+    project = folder / "small"
+    project.mkdir()
+    (project / "project.godot").write_text(
+        'config_version=5\n\n[application]\n\nconfig/name="small"\nrun/main_scene="res://main.tscn"\n', encoding="utf-8"
+    )
+    (project / "main.gd").write_text(script, encoding="utf-8")
+    (project / "main.tscn").write_text(
+        '[gd_scene format=3]\n\n[ext_resource type="Script" path="res://main.gd" id="1"]\n\n'
+        '[node name="Main" type="Node"]\nscript = ExtResource("1")\n',
+        encoding="utf-8",
+    )
+    return dataclasses.replace(settings, project=project)
+
+
+@pytest.mark.godot
+@pytest.mark.templates
+def test_a_scene_that_lost_a_file_fails_every_export(settings: Settings, tmp_path: Path) -> None:
+    # Godot reuses the scenes converted for the last export, so the second export of a broken scene came back good.
+    small = _small_project(tmp_path, settings, "extends Node\n")
+    (small.project / "level.tscn").write_text(
+        '[gd_scene format=3]\n\n[ext_resource type="Script" path="res://gone.gd" id="1"]\n\n'
+        '[node name="Level" type="Node"]\n',
+        encoding="utf-8",
+    )
+    for _ in range(2):
+        with pytest.raises(AaaError) as error:
+            Exporter(small, Godot(small)).export("linux", smoke_seconds=None)
+        assert error.value.code == "export_failed"
+        assert any("gone.gd" in line for line in error.value.details["errors"])
 
 
 def test_a_preset_for_another_platform_is_refused(settings: Settings, tmp_path: Path) -> None:
