@@ -31,12 +31,10 @@ const SUN_ELEVATION := 21.4
 const SUN_AZIMUTH := 28.0
 
 var _root: Node3D
-var _rng := RandomNumberGenerator.new()
 var _kit: Dictionary[String, PackedScene] = {}
 
 
 func _initialize() -> void:
-	_rng.seed = SEED
 	_root = Node3D.new()
 	_root.name = "Pool"
 	_root.set_script(load("res://slices/pool/pool.gd"))
@@ -50,6 +48,7 @@ func _initialize() -> void:
 	load("res://slices/pool/pool_vines.gd").build(_root)
 	_build_lighting()
 	_build_wear()
+	_build_wetness()
 	_build_gameplay()
 	load("res://slices/pool/pool_trees.gd").build(_root)
 	_build_audio()
@@ -93,37 +92,8 @@ func _build_shell() -> void:
 		for z in [-BASIN_Z - 0.5, BASIN_Z + 0.5]:
 			_place(floors, "floor_2x1", Vector3(x, 0, z))
 
-	# Long walls: tall round-headed windows on the sun side (+Z) and four on the north side; solid bays at
-	# the corners. Each bay is the full 7 m to the vault's springing.
-	var walls := _group("Walls")
-	var bays := ["arch_bay_a", "arch_bay_b", "arch_bay_c"]
-	for x in range(-11, 12, 2):
-		var edge := absi(x) == 11
-		if edge:
-			_place(walls, "wall_solid_2x4", Vector3(x, 0, HALF_Z + WALL_OFFSET))
-			_place(walls, "wall_upper_2x3", Vector3(x, 4, HALF_Z + WALL_OFFSET))
-		else:
-			_place(walls, bays[_rng.randi() % bays.size()], Vector3(x, 0, HALF_Z + WALL_OFFSET))
-		if absi(x) == 5 or absi(x) == 1:
-			_place(walls, bays[_rng.randi() % bays.size()], Vector3(x, 0, -HALF_Z - WALL_OFFSET), 180)
-		else:
-			_place(walls, "wall_solid_2x4", Vector3(x, 0, -HALF_Z - WALL_OFFSET))
-			_place(walls, "wall_upper_2x3", Vector3(x, 4, -HALF_Z - WALL_OFFSET))
-	for z in range(-5, 6, 2):
-		_place(walls, "wall_solid_2x4", Vector3(HALF_X + WALL_OFFSET, 0, z), 90)
-		_place(walls, "wall_upper_2x3", Vector3(HALF_X + WALL_OFFSET, 4, z), 90)
-		_place(walls, "wall_door_2x4" if z == -1 else "wall_solid_2x4", Vector3(-HALF_X - WALL_OFFSET, 0, z), 90)
-		_place(walls, "wall_upper_2x3", Vector3(-HALF_X - WALL_OFFSET, 4, z), 90)
-
-	# The roof: a barrel vault in 4 m lengths with a skylight along the crown, steel trusses on the piers,
-	# plaster gables closing both ends.
-	var roof := _group("Roof")
-	for x in range(-10, 11, 4):
-		_place(roof, "vault_4_a" if _rng.randf() < 0.5 else "vault_4_b", Vector3(x, 7, 0))
-	for x in range(-8, 9, 4):
-		_place(roof, "truss", Vector3(x, 7, 0))
-	_place(roof, "gable", Vector3(HALF_X + WALL_OFFSET, 7, 0), 90)
-	_place(roof, "gable", Vector3(-HALF_X - WALL_OFFSET, 7, 0), 90)
+	# Walls, roof, gallery and fittings are a scene of their own (build_hall.gd, built before this).
+	_add(_root, (load("res://slices/pool/pool_hall.tscn") as PackedScene).instantiate())
 
 	# The entrance corridor: a dark 4 x 2 m stub behind the door, so the hall is first seen from shade.
 	var corridor := _group("Corridor")
@@ -133,11 +103,19 @@ func _build_shell() -> void:
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, -2 - WALL_OFFSET))
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, WALL_OFFSET))
 	_place(corridor, "wall_solid_2x4", Vector3(-16.3 - WALL_OFFSET, 0, -1), 90)
+	# The hall's plaster, so the passage and the wall round its door are one job.
+	_replace_material(corridor, "plaster", load("res://materials/hall_plaster.tres"))
 
-	var structure := _group("Structure")
-	for x in range(-8, 9, 4):
-		_place(structure, "column_tall", Vector3(x, 0, HALF_Z - 0.25))
-		_place(structure, "column_tall", Vector3(x, 0, -HALF_Z + 0.25))
+
+## Swaps a kit material (by its slot's name) on every piece under `parent`.
+func _replace_material(parent: Node3D, slot: String, material: Material) -> void:
+	for piece in parent.get_children():
+		for mesh: MeshInstance3D in piece.find_children("*", "MeshInstance3D", true, false):
+			for surface in mesh.mesh.get_surface_count():
+				var own := mesh.mesh.surface_get_material(surface)
+				if own != null and own.resource_name == slot:
+					_root.set_editable_instance(piece, true)  # so the override is saved
+					mesh.set_surface_override_material(surface, material)
 
 
 func _build_basin() -> void:
@@ -158,13 +136,13 @@ func _build_basin() -> void:
 	_place(basin, "ladder", Vector3(4, 0, -BASIN_Z))
 	_place(basin, "ladder", Vector3(-3, 0, BASIN_Z), 180)
 
-	# Drained: the basin floor holds puddles (tile_pool's wetness), not a water sheet. They mirror the hall.
+	# Drained: the basin floor holds puddles (the wetness map below), not a water sheet. They mirror the hall.
 	var mirror := AaaPlanarReflection.new()
 	mirror.name = "PuddleMirror"
 	mirror.position = Vector3(0.0, -DEPTH, 0.0)
 	mirror.materials = [load("res://materials/tile_pool.tres")]
 	mirror.receiver_layer = MIRROR_LAYER
-	mirror.strength = 1.5
+	mirror.strength = 1.0
 	mirror.mirror_layers = MIRRORED_LAYERS
 	_add(basin, mirror)
 
@@ -192,10 +170,8 @@ func _edge(parent: Node3D, at: Vector3, yaw: float, broken: bool, coping: bool =
 func _build_props() -> void:
 	var props := _group("Props")
 	_place(props, "bench_2", Vector3(-3, 0, -5.45))
-	_place(props, "bench_2", Vector3(3, 0, -5.45), 4)
-	_place(props, "bench_2", Vector3(11.3, 0, 2.5), 96)
-	for z in range(-2, 3, 2):
-		_place(props, "starting_block", Vector3(8.75, 0, z))
+	_place(props, "bench_2", Vector3(9.6, 0, 5.3), 3)
+	_place(props, "starting_block", Vector3(8.75, 0, -2))
 	for z in range(-5, 6, 2):
 		_place(props, "pipe_run_2", Vector3(HALF_X - 0.012, 2.6, z), -90)
 	_place(props, "debris_a", Vector3(-3, -DEPTH, -1.75), 20)
@@ -206,16 +182,16 @@ func _build_props() -> void:
 	# Fallen plaster, brick and concrete: one heap on the deck against the north wall, one slumped against the basin's
 	# north wall. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
 	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.24)
-	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.2, 2.5), 0.6, 60000, 12, 0.24)
+	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -2.0), Vector2(3.6, 1.8), 0.5, 35000, 12, 0.24)
 	_large_debris(props, "WreckDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.2, 2.0), Rect2(-4.6, -1.25, 9.2, 2.55), 9, 6, 31)
-	_large_debris(props, "WreckBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.4, 2.4), Rect2(-4.9, -1.2, 9.8, 5.0), 13, 9, 32)
+	_large_debris(props, "WreckBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -2.0), Vector2(3.6, 1.8), Rect2(-4.9, -0.95, 9.8, 3.2), 9, 5, 32)
 	_metal_debris(props, "SteelDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.0, 1.9), Rect2(-4.6, -1.2, 9.2, 2.5), [3, 3, 1], 71)
-	_metal_debris(props, "SteelBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(3.8, 2.2), Rect2(-4.9, -1.15, 9.8, 4.9), [4, 5, 2], 72)
+	_metal_debris(props, "SteelBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -2.0), Vector2(3.2, 1.6), Rect2(-4.9, -0.9, 9.8, 3.1), [3, 4, 1], 72)
 	# Banks of fallen wall at the foot of the walls, between the ladders and columns and clear of the walking route.
 	for bank: Array in [
 		# wall's foot (middle of the bank), length, depth, height, the way the wall faces, planks, slabs
-		[Vector3(-1.7, -DEPTH, BASIN_Z), 6.6, 1.9, 0.95, 180.0, 14, 9],
-		[Vector3(3.2, -DEPTH, -BASIN_Z), 5.4, 1.5, 0.65, 0.0, 7, 5],
+		[Vector3(-1.7, -DEPTH, BASIN_Z), 5.2, 1.35, 0.75, 180.0, 9, 6],
+		[Vector3(3.2, -DEPTH, -BASIN_Z), 4.2, 1.1, 0.5, 0.0, 5, 3],
 		[Vector3(2.0, 0, HALF_Z - 0.03), 3.3, 1.1, 0.45, 180.0, 4, 3],
 	]:
 		_bank(props, bank)
@@ -223,12 +199,16 @@ func _build_props() -> void:
 	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.9, 5.9), 0.01, 16000, 21, 0.2, 0.3, ^"../DriftBasin")
 	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.8, 2.5), 0.008, 10000, 22, 0.16, 0.3, ^"../DriftDeck")
 	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.8, 2.5), 0.008, 10000, 23, 0.16, 0.3, ^"../DriftDeck")
+	# Fallen wall tile, plaster and brick lying loose on the open floor, in drifts with bare tile between them.
+	_loose_shards(props, "ScatterBasin", Vector3(0, -DEPTH, 0), Vector2(15.6, 5.6), 2600, 24)
+	_deck_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.4), Vector2(23.6, 2.6), 4500, 24)
+	_deck_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.4), Vector2(23.6, 2.6), 4500, 25)
 	_drifts(props)
 	_dress()
 
 
 ## The hall leaks: its debris is soaked (0 dry, 1 dripping).
-const DEBRIS_WETNESS := 0.85
+const DEBRIS_WETNESS := 0.5
 
 ## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
 ## collects. Each entry: model, position, yaw degrees, and an optional tip (degrees about X, then Z).
@@ -295,8 +275,6 @@ const GRAFFITI := [
 const POSTERS := [
 	["gala", Vector3(10.4, 1.75, -HALF_Z), Vector3(0, 0, 1), Vector2(0.55, 0.78), false],
 	["lessons", Vector3(-3.4, 1.75, -HALF_Z), Vector3(0, 0, 1), Vector2(0.55, 0.78), false],
-	["no_diving", Vector3(HALF_X, 1.7, 0.5), Vector3(-1, 0, 0), Vector2(0.8, 0.5), true],
-	["rules", Vector3(HALF_X, 1.7, -2.0), Vector3(-1, 0, 0), Vector2(0.6, 0.8), true],
 ]
 
 
@@ -346,9 +324,9 @@ func _build_graffiti() -> void:
 ## The box stops just past the inner wall faces (6.0 and 12.0 from the centre), so the outside stays clean.
 const DECALS := [
 	# Leaks under the windows and the roof, running down the wall.
-	["stains", ["stain_1", "stain_2", "stain_3", "stain_4"], "Walls", AaaDecalScatter.Surfaces.WALLS,
+	["stains", ["stain_1", "stain_2", "stain_3", "stain_4"], "Hall/Walls", AaaDecalScatter.Surfaces.WALLS,
 		Vector3(0, 3.5, 0), Vector3(24.1, 2.0, 12.1), 10, Vector2(1.2, 2.2), 2.5, true, 41, 0.72],
-	["wall_cracks", ["crack_1", "crack_2", "crack_3"], "Walls", AaaDecalScatter.Surfaces.WALLS,
+	["wall_cracks", ["crack_1", "crack_2", "crack_3"], "Hall/Walls", AaaDecalScatter.Surfaces.WALLS,
 		Vector3(0, 1.6, 0), Vector3(24.1, 2.6, 12.1), 12, Vector2(0.6, 1.4), 1.5, false, 42, 0.18],
 	["floor_cracks", ["crack_1", "crack_2", "crack_3"], "Floors", AaaDecalScatter.Surfaces.FLOORS,
 		Vector3(0, 0, 0), Vector3(24.1, 0.4, 12.1), 10, Vector2(0.8, 1.8), 1.5, false, 43, 0.32],
@@ -552,6 +530,32 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	_add(parent, field)
 
 
+## Loose pieces a hand to a brick in size over a floor: mostly shards of the walls' tile, pale enough to read against it.
+func _loose_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2, count: int, scatter_seed: int) -> void:
+	_rubble(parent, node_name, at, area, 0.01, count, scatter_seed, 0.22)
+	var field := parent.get_node(node_name)
+	field.set(&"size_min", 0.035)
+	field.set(&"size_exponent", 1.9)
+	field.set(&"kind_shares", PackedFloat32Array([0.12, 0.26, 0.44, 0.18]))
+	field.set(&"glaze_colors", PackedColorArray([Color(0.5, 0.66, 0.54), Color(0.8, 0.8, 0.74), Color(0.74, 0.73, 0.66)]))
+	field.set(&"patchiness", 0.45)
+	field.set(&"cell_size", 24.0)  # one cell: few pieces, and each cell is up to 36 draw calls
+	field.set(&"wetness", DEBRIS_WETNESS * 0.5)
+
+
+## The deck's own scatter: flat shards of its pale floor tile, hardly any lumps, clean enough to read on the wet floor.
+func _deck_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2, count: int, scatter_seed: int) -> void:
+	_loose_shards(parent, node_name, at, area, count, scatter_seed)
+	var field := parent.get_node(node_name)
+	field.set(&"size_min", 0.025)
+	field.set(&"size_max", 0.12)
+	field.set(&"size_exponent", 1.6)
+	field.set(&"thickness", 0.3)
+	field.set(&"kind_shares", PackedFloat32Array([0.0, 0.05, 0.94, 0.01]))
+	field.set(&"glaze_colors", PackedColorArray([Color(0.82, 0.86, 0.85), Color(0.71, 0.77, 0.76), Color(0.5, 0.66, 0.54)]))
+	field.set(&"wetness", 0.1)
+
+
 ## Soil and silt banked up against the basin's and the hall's walls and round the heaps (addons/aaa_drift), generated
 ## when the scene loads. Visual only: the walking route keeps its floor.
 func _drifts(parent: Node3D) -> void:
@@ -586,12 +590,12 @@ func _drifts(parent: Node3D) -> void:
 	for entry: Dictionary in [
 		{
 			"name": "DriftBasin", "position": Vector3(0, -DEPTH, 0), "size": Vector2(2 * BASIN_X, 2 * BASIN_Z),
-			"seed": 51, "peak_height": 0.12, "reach_min": 0.25, "reach_max": 1.5, "patches": 0.62, "gaps": 0.4, "raggedness": 0.75,
+			"seed": 51, "peak_height": 0.12, "reach_min": 0.2, "reach_max": 0.9, "patches": 0.3, "gaps": 0.4, "raggedness": 0.75,
 			"walls": PackedVector2Array([
 				Vector2(-BASIN_X, -BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, BASIN_Z),
 				Vector2(-BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(BASIN_X, BASIN_Z)]),
 			# The heap, the debris models, the bags in the corner and the tyre.
-			"mounds": PackedVector4Array([Vector4(-3, -1.75, 1.9, 0.07), Vector4(5, 1, 0.8, 0.04),
+			"mounds": PackedVector4Array([Vector4(-3, -2.0, 1.6, 0.06), Vector4(5, 1, 0.8, 0.04),
 				Vector4(1.5, -2.4, 0.8, 0.05), Vector4(-6.7, -2.3, 0.7, 0.05), Vector4(3.0, 1.6, 0.4, 0.03)]),
 		},
 		{
@@ -627,6 +631,38 @@ func _build_wear() -> void:
 	if ResourceLoader.exists(WEAR):
 		volume.set(&"volume", load(WEAR))
 	_add(_root, volume)
+
+
+# --- water ---------------------------------------------------------------------------------------------
+
+## Rain water on the two floors (addons/aaa_water/wetness_map.gd): solved from the built scene into its low spots by
+## `aaa wetness res://slices/pool/pool.tscn`; rebuild, then solve again, after moving geometry.
+func _build_wetness() -> void:
+	_wetness("WetDeck", Vector3.ZERO, Vector2(2.0 * HALF_X, 2.0 * HALF_Z), "tile_floor", 0.9, 1.0)
+	var basin := _wetness("WetBasin", Vector3(0.0, -DEPTH, 0.0), Vector2(2.0 * BASIN_X, 2.0 * BASIN_Z), "tile_pool", 0.8, 1.0)
+	basin.fall = Vector2(0.0012, 0.0)  # laid to the old drain at the east end
+
+
+func _wetness(label: String, at: Vector3, size: Vector2, material: String, rainfall: float, strength: float) -> AaaWetnessMap:
+	var wetness := AaaWetnessMap.new()
+	wetness.name = label
+	wetness.position = at
+	wetness.size = size
+	wetness.rainfall = rainfall
+	wetness.strength = strength
+	wetness.seed = SEED
+	wetness.materials = [load("res://materials/%s.tres" % material)]
+	var map := "res://slices/pool/pool_wetness_%s.png" % label.to_snake_case()
+	if ResourceLoader.exists(map):
+		wetness.map = load(map)
+	_add(_root, wetness)
+	var leaves := AaaFloatingDebris.new()
+	leaves.name = label + "Floating"
+	leaves.wetness = NodePath("../" + label)
+	leaves.density = 9.0
+	leaves.seed = SEED
+	_add(_root, leaves)
+	return wetness
 
 
 # --- light ---------------------------------------------------------------------------------------------
@@ -768,8 +804,8 @@ func _build_lighting() -> void:
 	stained.name = "StainedGlass"
 	_add(lighting, stained)
 	var windows: Array[NodePath] = []
-	for bay: Node3D in _root.get_node("Walls").get_children():
-		if String(bay.name).begins_with("arch_bay") and is_equal_approx(bay.position.z, HALF_Z + WALL_OFFSET):
+	for bay: Node3D in _root.get_node("Hall/Walls").get_children():
+		if String(bay.name).begins_with("window") and is_equal_approx(bay.position.z, HALF_Z):
 			windows.append(stained.get_path_to(bay))
 	stained.set(&"windows", windows)
 	stained.set(&"sun", stained.get_path_to(sun))
@@ -876,8 +912,8 @@ func _build_gameplay() -> void:
 
 	var views := _group("Views")
 	_view(views, "view_1_entrance", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5))
-	_view(views, "view_2_sunlight", Vector3(-10.2, 1.7, -4.6), Vector3(3, 2.6, 6))
-	_view(views, "view_3_shadows", Vector3(7.5, 1.7, 4.6), Vector3(-3, 1.6, -6))
+	_view(views, "view_2_sunlight", Vector3(-10.9, 1.75, -2.7), Vector3(4, 2.3, 1.6))
+	_view(views, "view_3_shadows", Vector3(5.8, 1.75, 4.2), Vector3(-6, 1.9, -4.2))
 	_view(views, "view_4_wet_tile", Vector3(-5.0, 0.55, 4.0), Vector3(6, 0.0, 5.2))
 	_view(views, "view_5_reflections", Vector3(-5.5, -0.75, -1.6), Vector3(6, -0.6, 2.6))
 	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
@@ -898,9 +934,9 @@ func _build_gameplay() -> void:
 	at_breaker.set_meta(&"aaa_action", &"interact")
 	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true, "breaker.lamps_lit": 2})
 	_checkpoint(route, "c04_north_deck", Vector3(-9.6, 0, -4.4))
-	_checkpoint(route, "c05_north_east", Vector3(10.2, 0, -4.4))
-	_checkpoint(route, "c06_south_east", Vector3(10.2, 0, 4.4))
-	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 4.4))
+	_checkpoint(route, "c05_north_east", Vector3(11.2, 0, -4.4))
+	_checkpoint(route, "c06_south_east", Vector3(11.2, 0, 3.75))
+	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 3.75))
 	_checkpoint(route, "c08_steps_top", Vector3(-9.2, 0, -2))
 	_checkpoint(route, "c09_basin_west", Vector3(-4.6, -DEPTH, -2))
 	_checkpoint(route, "c10_basin_middle", Vector3(1.5, -DEPTH, 0.6))
@@ -962,7 +998,8 @@ func _build_audio() -> void:
 			"res://audio/ambience/hull_resonance_wind_loop.ogg", -16.0, [0.9, 0.25, 0.35])
 	_zone(audio, "Corridor", Vector3(-14.2, 2, -1), Vector3(4.2, 4, 2), "tile",
 			"res://audio/ambience/ventilation_shaft_loop.ogg", -20.0, [0.3, 0.7, 0.12])
-	var puddle := _zone(audio, "BasinWater", Vector3(0, -DEPTH + 0.2, 0), Vector3(2 * BASIN_X, 0.6, 2 * BASIN_Z),
+	# Its top stays under the lowest stair, which is dry.
+	var puddle := _zone(audio, "BasinWater", Vector3(0, -DEPTH + 0.05, 0), Vector3(2 * BASIN_X, 0.5, 2 * BASIN_Z),
 			"water", "", 0.0, [0.0, 0.0, 0.0])
 	puddle.set(&"priority", 1)
 	puddle.set(&"for_listener", false)

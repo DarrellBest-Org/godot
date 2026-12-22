@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import SKY_DAY, Platform
 
 T = TypeVar("T")
 
@@ -189,6 +189,39 @@ async def make_tile_wear(
 
 
 @server.tool()
+async def scan_material(
+    albedo: str,
+    out: str,
+    source: str,
+    author: str,
+    licence: str,
+    normal: str | None = None,
+    height: str | None = None,
+    roughness: str | None = None,
+    max_clamp: float = 0.15,
+    tile: bool = True,
+) -> dict[str, Any]:
+    """Turns a photo-scanned material (albedo, plus optional normal, height and roughness maps of the same size)
+    into a de-lit, albedo-range-checked, seamlessly tiled material at `out` (res:// or file prefix): writes
+    `<out>_albedo.png`, any provided maps through the same minimum-error cut (normals renormalised, roughness
+    never invented) and `<out>.json` with provenance. Only CC0 and CC BY licences are accepted."""
+    return await _call(
+        lambda: platform().scan_material(
+            albedo,
+            out,
+            source=source,
+            author=author,
+            licence=licence,
+            normal=normal,
+            height=height,
+            roughness=roughness,
+            max_clamp=max_clamp,
+            tile=tile,
+        )
+    )
+
+
+@server.tool()
 async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
     """Cuts leaves out of scanned plant texture sheets (Poly Haven ids or local files) into an atlas for foliage
     cards: each leaf turned stalk down in its own cell, neighbours removed, its normals turned with it, colour bled
@@ -205,6 +238,32 @@ async def bake_wear(scene: str, out: str | None = None, voxel: float | None = No
     the scene's AaaWearVolume hands it to every shader that includes the aaa_render wear.gdshaderinc. Headless,
     seconds. Default prefix: the scene's path + _wear."""
     return await _call(lambda: platform().wear(scene, out, voxel), _project_lock)
+
+
+@server.tool()
+async def bake_wetness(scene: str, out: str | None = None) -> dict[str, Any]:
+    """Solves where rain water stands on a scene's level floors, so puddles sit in real low spots. Each
+    AaaWetnessMap node (addons/aaa_water) names one floor area and its settlement, fall and rainfall; rain comes in
+    where the sky shows, runs downhill, fills the depressions and spills over open edges. Writes
+    <out>_<node name>.png per node (RGBA8: fine and coarse water clearance, soak, silt), its .import and one
+    <out>.json with the puddle statistics. Headless, seconds. Default prefix: the scene's path + _wetness."""
+    return await _call(lambda: platform().wetness(scene, out))
+
+
+@server.tool()
+async def import_splats(
+    ply: str,
+    out: str | None = None,
+    min_opacity: float = 0.005,
+    source: str = "",
+    author: str = "",
+    licence: str = "",
+) -> dict[str, Any]:
+    """Converts a standard 3DGS binary little-endian .ply file to a compact Godot-space .splat (ASP1) binary for
+    AaaSplatCloud: validates fields and finiteness, rotates positions, quaternions and spherical harmonics (degrees
+    0..3) from 3DGS (+Y down, +Z forward) to Godot (+Y up, -Z forward), drops splats under min_opacity, writes
+    3-sigma bounds and embeds source/author/licence metadata. Default out: artifacts/splats/<name>.splat."""
+    return await _call(lambda: platform().splats(ply, out, min_opacity, source, author, licence))
 
 
 @server.tool()
@@ -243,6 +302,21 @@ async def make_stained_glass(
     alpha is opacity, for AaaStainedGlass: it colours the glass, the bake's light through it and the sunlight
     patch on the floor. Same seed, same image. Default path: artifacts/decals/stained_glass_<seed>.png."""
     return await _call(lambda: platform().stained_glass(seed, out, (width, height)))
+
+
+@server.tool()
+async def import_ies(
+    source: str,
+    kind: Literal["spot", "omni"] = "spot",
+    out: str | None = None,
+    spot_angle: float | None = None,
+    size: int = 256,
+) -> dict[str, Any]:
+    """Imports an IESNA LM-63 Type C photometric profile (.ies) into an sRGB-encoded projector PNG for Godot's
+    SpotLight3D (square perspective cone) or OmniLight3D (2:1 equirectangular panorama) and a JSON sidecar with
+    peak_candela, total_lumens, beam_angle_deg, field_angle_deg and spot_angle_deg for AaaIesLight. Default path:
+    artifacts/ies/<name>_<kind>.png."""
+    return await _call(lambda: platform().ies(source, kind, out, spot_angle, size))
 
 
 @server.tool()
@@ -285,6 +359,16 @@ async def lod_gate(paths: list[str], max_drop: float = 0.02, threshold: float = 
     LODs; ok is false when any model's worst switch_drop is over max_drop (0.02) or its run failed. Worst first.
     Needs a renderer; about 7 s a model once warm (62 pool models: 7 min 20 s on an RTX 3080)."""
     return await _call(lambda: platform().lod_gate(paths, max_drop, threshold))
+
+
+@server.tool()
+async def measure_sky_day(
+    date: str = SKY_DAY, day_seconds: float = 3600.0, frames: int = 160, cover: float = 0.35, out: str | None = None
+) -> dict[str, Any]:
+    """POP of the physical sky (addons/aaa_sky) over a whole day that lasts day_seconds, filmed at 30 fps round sunrise,
+    noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon; the budget is 0.02. step is
+    the largest jump of the picture's mean (levels of 255). Needs a renderer."""
+    return await _call(lambda: platform().sky_day(date, day_seconds, frames, cover, out), _project_lock)
 
 
 @server.tool()

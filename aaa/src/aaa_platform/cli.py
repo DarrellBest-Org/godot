@@ -33,7 +33,7 @@ from typing import Any
 
 from aaa_platform import __version__, process
 from aaa_platform.errors import AaaError
-from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, Platform, check_stability_args
+from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, SKY_DAY, Platform, check_stability_args
 
 USAGE_CODES = {
     "godot_not_found",
@@ -50,6 +50,8 @@ USAGE_CODES = {
     "bad_manifest",
     "bad_texel_scale",
     "bad_request",
+    "bad_licence",
+    "size_mismatch",
     "missing_extra",
     "no_display",
     "bad_json",
@@ -156,6 +158,18 @@ def build_parser() -> argparse.ArgumentParser:
     glass.add_argument("--seed", type=int, default=0)
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
     glass.add_argument("--size", type=int, nargs=2, default=(512, 1024), metavar=("W", "H"))
+
+    ies = commands.add_parser("ies", help="IESNA LM-63 Type C profile to a Godot light projector PNG and JSON")
+    ies.add_argument("source", help="IESNA LM-63 .ies file")
+    ies.add_argument("--kind", choices=("spot", "omni"), default="spot", help="projector layout: spot or omni")
+    ies.add_argument("--out", help="PNG path (default: artifacts/ies/<name>_<kind>.png); writes .json beside it")
+    ies.add_argument(
+        "--spot-angle",
+        type=float,
+        metavar="DEG",
+        help="SpotLight3D half-angle in degrees (1-89; default from profile)",
+    )
+    ies.add_argument("--size", type=int, default=256, metavar="PX", help="spot side or omni height in pixels")
     leaf = commands.add_parser("leaf", help="procedural ivy leaf texture (RGBA) for foliage cards")
     leaf.add_argument("--seed", type=int, default=0)
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
@@ -179,6 +193,26 @@ def build_parser() -> argparse.ArgumentParser:
     tile_wear.add_argument("--seed", type=int, default=0)
     tile_wear.add_argument("--tile-pixels", type=int, default=256, help="pixels per tile: 64, 128, 256 or 512")
     tile_wear.add_argument("--grime-pixels", type=int, default=2048, help="side of the grime map, 256 to 4096")
+
+    scan_mat = commands.add_parser(
+        "scan-material",
+        help="de-light, range-check and tile a photo-scanned material (albedo + optional normal, height, roughness)",
+    )
+    scan_mat.add_argument("albedo", help="scanned albedo image (8- or 16-bit)")
+    scan_mat.add_argument("out", help="res:// or file prefix; writes <out>_albedo.png, optional maps and <out>.json")
+    scan_mat.add_argument("--normal", help="tangent-space normal map (same size as albedo)")
+    scan_mat.add_argument("--height", help="height / displacement map (same size as albedo)")
+    scan_mat.add_argument("--roughness", help="roughness map (passed through the same tile cut, never invented)")
+    scan_mat.add_argument("--source", required=True, help="where the scan came from (URL or capture record)")
+    scan_mat.add_argument("--author", required=True, help="author / creator for attribution")
+    scan_mat.add_argument("--licence", required=True, help="licence: only CC0 or CC BY accepted")
+    scan_mat.add_argument(
+        "--max-clamp",
+        type=float,
+        default=0.15,
+        help="maximum share of pixels allowed outside the valid albedo range (0..1, default 0.15)",
+    )
+    scan_mat.add_argument("--no-tile", action="store_true", help="skip seamless tiling (de-light and range-check only)")
     blur = commands.add_parser("motion-blur", help="AaaMotionBlur against the true exposure, per case and AA mode (P6)")
     blur.add_argument("--case", action="append", choices=MOTION_BLUR_CASES, help="repeatable (default all)")
     blur.add_argument("--mode", action="append", choices=MOTION_BLUR_MODES, help="repeatable (default all)")
@@ -192,6 +226,21 @@ def build_parser() -> argparse.ArgumentParser:
     wear.add_argument("scene", help="res:// scene (its AaaWearVolume gives the box and voxel)")
     wear.add_argument("--out", help="res:// prefix (default: the scene's path + _wear)")
     wear.add_argument("--voxel", type=float, help="voxel edge in meters (default: the volume node's)")
+    wetness = commands.add_parser(
+        "wetness", help="solve where rain water stands on a scene's level floors (puddles, damp, silt) for its shaders"
+    )
+    wetness.add_argument("scene", help="res:// scene (its AaaWetnessMap nodes give the floors and the rainfall)")
+    wetness.add_argument("--out", help="res:// prefix (default: the scene's path + _wetness)")
+
+    splat = commands.add_parser(
+        "splats", help="convert a 3DGS binary PLY to a compact Godot-space .splat file for AaaSplatCloud (R24)"
+    )
+    splat.add_argument("ply", help="binary little-endian 3DGS .ply file")
+    splat.add_argument("--out", help="res:// or file path (default: artifacts/splats/<name>.splat)")
+    splat.add_argument("--min-opacity", type=float, default=0.005, help="drop splats below this opacity (0..1)")
+    splat.add_argument("--source", default="", help="source URL or pack name recorded in metadata")
+    splat.add_argument("--author", default="", help="author credit recorded in metadata")
+    splat.add_argument("--licence", default="", help="licence string (e.g. 'CC0 1.0', 'CC BY 4.0') in metadata")
 
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
@@ -212,6 +261,14 @@ def build_parser() -> argparse.ArgumentParser:
     lod_gate.add_argument("paths", nargs="+", help="res:// folders or models")
     lod_gate.add_argument("--max-drop", type=float, default=0.02, help="worst switch_drop allowed (G1's POP budget)")
     lod_gate.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
+
+    sky_day = commands.add_parser("sky-day", help="POP of the sky over a day, sunrise to moonrise (R9)")
+    sky_day.add_argument("--date", default=SKY_DAY, help="YYYY-MM-DD, in Los Angeles")
+    sky_day.add_argument("--day-seconds", type=float, default=3600.0, help="how long the game's day lasts")
+    sky_day.add_argument("--frames", type=int, default=160, help="consecutive frames round each moment")
+    sky_day.add_argument("--cover", type=float, default=0.35, help="cloud cover, 0 to 1")
+    sky_day.add_argument("--look", type=float, nargs=2, default=(12.0, 250.0), metavar=("ELEVATION", "BEARING"))
+    sky_day.add_argument("--out", help="folder for the frames (default: artifacts/sky_day/<date>)")
 
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
@@ -368,15 +425,33 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
         ),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
+        "ies": lambda: platform.ies(args.source, args.kind, args.out, args.spot_angle, args.size),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "tile-wear": lambda: platform.tile_wear(args.prefix, args.seed, args.tile_pixels, args.grime_pixels),
+        "scan-material": lambda: platform.scan_material(
+            args.albedo,
+            args.out,
+            source=args.source,
+            author=args.author,
+            licence=args.licence,
+            normal=args.normal,
+            height=args.height,
+            roughness=args.roughness,
+            max_clamp=args.max_clamp,
+            tile=not args.no_tile,
+        ),
         "motion-blur": lambda: platform.motion_blur(
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
+        "wetness": lambda: platform.wetness(args.scene, args.out),
+        "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "lod-gate": lambda: platform.lod_gate(args.paths, args.max_drop, args.threshold),
+        "sky-day": lambda: platform.sky_day(
+            args.date, args.day_seconds, args.frames, args.cover, args.out, tuple(args.look)
+        ),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
         "poster": lambda: platform.poster(args.lines, args.style, args.seed, args.out, tuple(args.size), args.age),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),

@@ -68,6 +68,8 @@ def test_the_ready_window_shrinks_once_the_load_time_is_known(tmp_path: Path) ->
     for _ in range(5):
         clock.record("headless", 1.0)
     assert clock.timeout("headless", imported=False) == 60  # only the last five runs count
+    # A frame may take longer than that only where little is known about the machine, or it is slow.
+    assert clock.frame_timeout(240) == 600 and clock.frame_timeout(60) == 60
 
 
 @pytest.mark.godot

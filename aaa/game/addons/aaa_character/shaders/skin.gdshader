@@ -22,6 +22,12 @@ uniform float specular : hint_range(0.0, 1.0) = 0.42;
 /** How much smoother the oily spots are. */
 uniform float oil : hint_range(0.0, 1.0) = 0.25;
 
+group_uniforms folds;
+/** Wrinkles fully formed: normal in red and green, light left in the valleys in blue. The face rig says where and how
+ *  much of them an expression brings out. */
+uniform sampler2D fold_texture : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float fold_strength : hint_range(0.0, 2.0) = 0.0;
+
 group_uniforms pores;
 uniform sampler2D pore_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float pore_strength : hint_range(0.0, 2.0) = 0.0;
@@ -39,12 +45,17 @@ const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 // Godot's skin transmittance profile is in millimetres for this depth (its 8.25 / depth, with depth in metres).
 const float LIFE_SIZE_DEPTH = 0.00825;
 
+varying float folded;
+
 void vertex() {
-	rig_mesh(UV2.x, UV2.y, CUSTOM0.x, VERTEX, NORMAL);
+	folded = rig_mesh(UV2.x, UV2.y, CUSTOM0.x, VERTEX, NORMAL);
 }
 
 void fragment() {
 	vec3 colour = texture(albedo_texture, UV).rgb * albedo_tint.rgb;
+	float shown = clamp((folded - 0.1) * 1.2, 0.0, 1.2) * fold_strength;  // folds start late, then deepen
+	vec3 folds = shown > 0.0 ? texture(fold_texture, UV).rgb : vec3(0.5, 0.5, 1.0);
+	colour *= 1.0 - shown * (1.0 - folds.b);
 	vec3 surface = use_surface_texture ? texture(surface_texture, UV).rgb : vec3(0.5, 0.0, 1.0);
 	ALBEDO = colour;
 	ROUGHNESS = clamp(roughness * surface.r * 2.0 * (1.0 - oil * surface.g), 0.05, 1.0);
@@ -52,6 +63,7 @@ void fragment() {
 
 	vec2 bump = (texture(normal_texture, UV).xy * 2.0 - 1.0) * normal_strength;
 	bump += (texture(pore_normal, UV * pore_tiling).xy * 2.0 - 1.0) * pore_strength;
+	bump += (folds.xy * 2.0 - 1.0) * shown;
 	NORMAL_MAP = vec3(bump * 0.5 + 0.5, 1.0);
 
 	// The scatter pass reads this from alpha: 4 + profile + albedo luminance (kept off the ends so it never rounds over).
