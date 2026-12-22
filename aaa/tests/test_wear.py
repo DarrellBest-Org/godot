@@ -123,6 +123,26 @@ def test_write_stacks_y_slices_and_keeps_an_existing_import(tmp_path: object) ->
     assert 'uid="uid://keep"' in text and "slices/vertical=5" in text
 
 
+def test_a_tall_volume_is_laid_out_in_a_grid_within_the_texture_budget(tmp_path: object) -> None:
+    """The pool's 127 slices, stacked in one column, made an image 16383 px tall, four times the texture budget."""
+    from pathlib import Path
+
+    assert wear.slice_grid(127, 129, 290) == (8, 16), "one spare slice: 127 is prime"
+    assert wear.slice_grid(5000, 129, 290) is None
+    target = Path(str(tmp_path)) / "tall_wear"
+    volume = np.random.default_rng(1).integers(0, 256, (7, 1000, 3, 4), dtype=np.uint8)
+    wear.write(volume, target)
+    image = np.asarray(Image.open(target.with_suffix(".png")))
+    columns, rows = wear.slice_grid(7, 1000, 3) or (0, 0)
+    assert columns * rows >= 7 and max(image.shape[:2]) <= wear.MAX_IMAGE_SIDE
+    # Read back as Godot's importer does: cells left to right, then down.
+    cells = [image[r * 1000 : (r + 1) * 1000, c * 3 : (c + 1) * 3] for r in range(rows) for c in range(columns)]
+    assert np.array_equal(np.stack(cells[:7]), volume)
+    assert all(np.array_equal(cell, volume[-1]) for cell in cells[7:]), "spare cells repeat the top layer"
+    text = target.with_name("tall_wear.png.import").read_text()
+    assert f"slices/horizontal={columns}\nslices/vertical={rows}\n" in text
+
+
 def test_oversize_grids_are_refused() -> None:
     tris, kinds = room()
     with pytest.raises(AaaError):

@@ -1,8 +1,8 @@
 # G12 Cloth and hair simulation
 
-**Rating: 8 / 100.** Goal: 100. Moving fabric and hair.
+**Rating: 14 / 100.** Goal: 100. Moving fabric and hair.
 
-**Rating basis:** Stock SoftBody3D only. Nothing built.
+**Rating basis:** Strands and fabric are drawn, not moved: `AaaHair` renders 72,000 strands with a Marschner fibre model that widens and thins them with distance. Scalp hair is about 0.6 stops darker than Cycles. No simulation yet.
 
 ## What 100 looks like
 
@@ -31,8 +31,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SoftBody3D.
-- **Ours:** Nothing.
-- **Gap to 100:** Everything.
+- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look only.
+- **Gap to 100:** All motion: strand and cloth simulation, collision, wind.
 
 ## How it gets built
 
@@ -41,4 +41,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. After G13
+1. Strand motion on the GPU: guide hairs, wind, head movement
+2. Light between strands, to close the 0.6 stop gap
+3. Cloth, after G13

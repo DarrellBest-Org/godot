@@ -45,12 +45,13 @@ func _initialize() -> void:
 	_build_graffiti()
 	_build_posters()
 	_build_decals()
-	_build_ivy()
+	load("res://slices/pool/pool_vines.gd").build(_root)
 	_build_lighting()
 	_build_wear()
 	_build_gameplay()
-	_build_trees()
+	load("res://slices/pool/pool_trees.gd").build(_root)
 	_build_audio()
+	load("res://slices/pool/pool_ground_cover.gd").build(_root)
 	var packed := PackedScene.new()
 	var error := packed.pack(_root)
 	if error == OK:
@@ -202,6 +203,8 @@ func _build_props() -> void:
 	# north wall. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
 	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.24)
 	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.2, 2.5), 0.6, 60000, 12, 0.24)
+	_large_debris(props, "WreckDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.2, 2.0), Rect2(-4.6, -1.25, 9.2, 2.55), 9, 6, 31)
+	_large_debris(props, "WreckBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.4, 2.4), Rect2(-4.9, -1.2, 9.8, 5.0), 13, 9, 32)
 	# Litter: crumbs, chips and a few bigger pieces, lying mostly in the soil at the walls and in the corners.
 	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.9, 5.9), 0.01, 16000, 21, 0.2, 0.3, ^"../DriftBasin")
 	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.8, 2.5), 0.008, 10000, 22, 0.16, 0.3, ^"../DriftDeck")
@@ -239,12 +242,6 @@ const DRESSING := [
 	["fern_02", Vector3(-9.0, 0.0, 5.6), 0.0],
 	["fern_02", Vector3(1.1, 0.0, 5.65), 120.0],
 	["fern_02", Vector3(7.3, -DEPTH, 2.75), 40.0],
-	["weed_plant_02", Vector3(-3.1, 0.0, 5.6), 0.0],
-	["weed_plant_02", Vector3(5.2, 0.0, 5.65), 200.0],
-	["weed_plant_02", Vector3(-7.6, -DEPTH, 2.8), 90.0],
-	["weed_plant_02", Vector3(2.2, -DEPTH, -2.8), 300.0],
-	["moss_01", Vector3(-10.5, 0.0, 5.4), 0.0],
-	["moss_01", Vector3(9.5, -DEPTH, -2.6), 160.0],
 	["SchoolChair_01", Vector3(-4.2, -DEPTH, 0.9), 200.0, Vector2(0.0, 82.0)],
 	["SchoolChair_01", Vector3(-9.9, 0.0, -4.4), 65.0],
 	["dirty_football", Vector3(1.9, -DEPTH, 1.3), 0.0],
@@ -363,36 +360,6 @@ func _build_decals() -> void:
 		scatter.target = NodePath("../../%s" % entry[2])  # Pool/Decals/<scatter> to Pool/<group>
 
 
-## Ivy that got in: [foot of the wall area (centre of its base), wall normal into the room, size (w, h),
-## stems, reach, trailing down from the top, seed].
-const IVY := [
-	[Vector3(-HALF_X + 0.02, 0.0, -3.6), Vector3(1, 0, 0), Vector2(3.4, 6.5), 14, 0.8, false, 31],
-	[Vector3(-7.0, 0.0, HALF_Z - 0.02), Vector3(0, 0, -1), Vector2(4.0, 7.0), 16, 0.65, true, 32],
-	[Vector3(5.0, 0.0, HALF_Z - 0.02), Vector3(0, 0, -1), Vector2(3.0, 7.0), 12, 0.55, true, 33],
-	[Vector3(-1.5, -DEPTH, BASIN_Z - 0.02), Vector3(0, 0, -1), Vector2(4.5, DEPTH), 18, 0.95, true, 34],
-	[Vector3(HALF_X - 0.02, 0.0, 3.0), Vector3(-1, 0, 0), Vector2(2.6, 5.0), 12, 0.7, false, 35],
-]
-
-
-func _build_ivy() -> void:
-	var group := _group("Ivy")
-	var leaf: Texture2D = load("res://foliage/ivy_leaf.png")
-	for entry: Array in IVY:
-		var ivy := AaaIvy.new()
-		ivy.name = "ivy_%02d" % group.get_child_count()
-		var normal: Vector3 = entry[1]
-		ivy.transform = Transform3D(Basis(Vector3.UP.cross(normal).normalized(), Vector3.UP, normal), entry[0])
-		ivy.wall_size = entry[2]
-		ivy.stems = entry[3]
-		ivy.reach = entry[4]
-		ivy.trailing = entry[5]
-		ivy.ivy_seed = entry[6]
-		ivy.leaf_texture = leaf
-		ivy.leaf_density = 70.0
-		ivy.leaf_size = 0.15
-		_add(group, ivy)
-
-
 func _build_bunting() -> void:
 	var group := _group("Bunting")
 	for entry: Array in BUNTING:
@@ -462,6 +429,25 @@ func _dress() -> void:
 		# Props take light from the bake's probes and the sun; they move, so they are not in the lightmap.
 		for mesh in instance.find_children("*", "GeometryInstance3D", true, false):
 			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+
+
+## Broken timbers and slabs of tiled screed lying on a heap (addons/aaa_rubble/large_debris.gd). `bounds` keeps them
+## out of the walls, in the heap's own X and Z.
+func _large_debris(parent: Node3D, node_name: String, heap: NodePath, at: Vector3, footprint: Vector2, bounds: Rect2,
+		timbers: int, slabs: int, debris_seed: int) -> void:
+	var wood := ShaderMaterial.new()
+	wood.shader = load("res://addons/aaa_rubble/rubble_timber.gdshader")
+	for map: Array in [["albedo", "diff"], ["normal", "nor_gl"], ["arm", "arm"]]:
+		var path := "res://assets/polyhaven/rough_wood/rough_wood_%s_1k.jpg" % map[1]
+		if ResourceLoader.exists(path):
+			wood.set_shader_parameter("wood_" + String(map[0]), load(path))
+	var wreck: Node3D = load("res://addons/aaa_rubble/large_debris.gd").new()
+	wreck.name = node_name
+	wreck.position = at
+	for entry: Array in [["heap", heap], ["footprint", footprint], ["bounds", bounds], ["timber_count", timbers],
+			["slab_count", slabs], ["seed", debris_seed], ["timber_material", wood]]:
+		wreck.set(entry[0], entry[1])
+	_add(parent, wreck)
 
 
 func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2, peak: float, count: int,
@@ -615,7 +601,7 @@ func _build_lighting() -> void:
 	environment.tonemap_exposure = 4.0
 	environment.tonemap_white = 8.0
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.26
+	environment.adjustment_contrast = 1.2
 	environment.adjustment_saturation = 1.0
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.6
@@ -626,12 +612,14 @@ func _build_lighting() -> void:
 	environment.ssr_fade_in = 0.15
 	environment.ssr_fade_out = 2.0
 	environment.glow_enabled = true
-	environment.glow_intensity = 0.35
-	environment.glow_bloom = 0.04
+	# Bloom and thicker fog laid a milky veil over the frame and hid the trees outside the windows.
+	environment.glow_intensity = 0.15
+	environment.glow_bloom = 0.0
 	environment.glow_hdr_threshold = 1.2
 	environment.volumetric_fog_enabled = true
-	environment.volumetric_fog_density = 0.0025
-	environment.volumetric_fog_albedo = Color(0.95, 0.90, 0.82)
+	environment.volumetric_fog_density = 0.0016
+	# The haze in the shade is lit by the sky: slightly blue. The sun's own shafts bring the warmth.
+	environment.volumetric_fog_albedo = Color(0.8, 0.9, 1.0)
 	environment.volumetric_fog_anisotropy = 0.35
 	environment.volumetric_fog_length = 40.0
 	environment.volumetric_fog_gi_inject = 0.4
@@ -643,23 +631,38 @@ func _build_lighting() -> void:
 	var shafts := AaaSunShafts.new()
 	shafts.sun_direction = _to_sun()
 	shafts.tint = Color(1.0, 0.84, 0.62)
-	shafts.intensity = 0.7
+	shafts.intensity = 0.5
 	shafts.luminance_threshold = 20.0
 	shafts.falloff_radius = 0.9
-	# Lens character, kept subtle: a streak only from the sun and the brightest window panes, a fringe of about a
-	# pixel at the frame's edge, fine grain.
 	# A film camera's half-open shutter, before the lens so its grain stays sharp. Still views are untouched.
 	var motion := AaaMotionBlur.new()
+	# The grade, set against the reference frames: neutral, slightly blue shadows and golden sunlight (ungraded, the
+	# shadows were 2.5 times redder than blue), and the windows brought down so the panes and trees read.
+	var grade := AaaGrade.new()
+	grade.middle_grey = 0.18 / environment.tonemap_exposure
+	grade.contrast = 1.15
+	grade.shadow_stops = 0.5
+	grade.shadow_tint = Color(0.7, 0.9, 1.0)
+	grade.shadow_saturation = 0.55
+	grade.midtone_stops = -0.45
+	grade.midtone_saturation = 0.9
+	grade.highlight_stops = 0.4
+	grade.highlight_tint = Color(1.0, 0.91, 0.67)
+	grade.highlight_saturation = 1.15
+	grade.local_highlights = 0.35
+	grade.local_shadows = 0.1
+	grade.local_detail = 1.15
+	# Lens character, kept subtle: a streak only from the sun and the brightest window panes, a fringe of about a
+	# pixel at the frame's edge, fine grain.
 	var lens := AaaLens.new()
 	lens.streak_intensity = 0.3
 	lens.streak_threshold = 6.0
 	lens.aberration = 0.0015
 	lens.grain = 0.04
-	# Film look: a red-orange halation round the windows, a gentle vignette, shadows leaning teal and highlights warm.
+	# Film look: a red-orange halation round the windows, a gentle vignette.
 	lens.halation_intensity = 0.35
 	lens.halation_threshold = 2.0
 	lens.vignette = 0.8
-	lens.split_tone = 0.3
 	# Auto exposure for the hall: its five views (2 to 6) meter -6.46 to -5.08 (log2 scene light, mean -5.55), the
 	# exposure 4.0 above was tuned for them, so -5.55 is the key; the entrance corridor (-11.3) gets the full
 	# max_brighten and the view into the sun (view 7, -3.7) -1.5. Measured 2026-12-21 with the capture readout (sky
@@ -671,7 +674,7 @@ func _build_lighting() -> void:
 	# alone only brightens the little that is there. Views 2 to 7 want under +1, so they never reach the clamp.
 	exposure.max_brighten = 2.5
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [shafts, exposure, motion, lens]
+	compositor.compositor_effects = [shafts, exposure, motion, grade, lens]
 	world.compositor = compositor
 	_add(lighting, world)
 
@@ -706,16 +709,21 @@ func _build_lighting() -> void:
 	sun.directional_shadow_max_distance = 45.0
 	_add(lighting, sun)
 
-	# Stained glass in the sun-side window at x = -3: one image colours the glass, the bake's light through it and
-	# the patch the sun throws into the basin (addons/aaa_render/stained_glass.gd; image from `aaa glass --seed 3`).
+	# Stained glass in every sun-side window, in turn: images colour the glass, the bake's light through it and the
+	# sunlight it lets in (addons/aaa_render/stained_glass.gd; images from `aaa glass --seed 3`, 4 and 5).
 	var stained: Node3D = load("res://addons/aaa_render/stained_glass.gd").new()
 	stained.name = "StainedGlass"
 	_add(lighting, stained)
-	for bay in _root.get_node("Walls").get_children():
-		if (bay as Node3D).position.is_equal_approx(Vector3(-3, 0, HALF_Z + WALL_OFFSET)):
-			stained.set(&"window", stained.get_path_to(bay))
+	var windows: Array[NodePath] = []
+	for bay: Node3D in _root.get_node("Walls").get_children():
+		if String(bay.name).begins_with("arch_bay") and is_equal_approx(bay.position.z, HALF_Z + WALL_OFFSET):
+			windows.append(stained.get_path_to(bay))
+	stained.set(&"windows", windows)
 	stained.set(&"sun", stained.get_path_to(sun))
-	stained.set(&"image", load("res://textures/glass/pool_stained_glass.png"))
+	var images: Array[Texture2D] = []
+	for flower: String in ["violet", "rose", "blue"]:
+		images.append(load("res://textures/glass/iris_%s.png" % flower))
+	stained.set(&"images", images)
 
 	var lightmap := LightmapGI.new()
 	lightmap.name = "LightmapGI"
@@ -886,33 +894,6 @@ func _checkpoint(route: Node3D, checkpoint_name: String, at: Vector3) -> Marker3
 	marker.position = at
 	_add(route, marker)
 	return marker
-
-
-# --- trees -----------------------------------------------------------------------------------------------
-
-## Jacaranda trees (Poly Haven `jacaranda_tree`, 18 m, 312k triangles) seen through the north windows, as
-## impostors (`aaa impostor`, res://impostors/): [x, z, yaw degrees, scale]. North, so the sun (south) never
-## puts their shadows into the hall; 25 m and more from the north wall (z = -6), where the player (inside) never gets close enough to
-## see a flat card. Explicit, not seeded, so pool.tscn can be edited by hand to match.
-const TREES := [
-	[-14.0, -34.0, 0.0, 0.75], [-4.0, -42.0, 70.0, 0.9], [6.0, -31.0, 150.0, 0.7], [16.0, -46.0, 220.0, 0.85],
-	[-24.0, -50.0, 290.0, 0.8], [26.0, -36.0, 40.0, 0.75], [0.0, -58.0, 180.0, 0.95],
-]
-const TREE := "res://impostors/jacaranda_tree.tscn"
-
-
-func _build_trees() -> void:
-	var group := _group("Trees")
-	var scene: PackedScene = load(TREE)
-	for entry: Array in TREES:
-		# Edit-state instance: pool.tscn then stores only what differs, not a copy of the impostor's mesh.
-		var tree: MeshInstance3D = scene.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE)
-		tree.position = Vector3(entry[0], 0.0, entry[1])
-		tree.rotation_degrees.y = entry[2]
-		tree.scale = Vector3.ONE * entry[3]
-		tree.gi_mode = GeometryInstance3D.GI_MODE_DISABLED  # outside the lightmap; the bake must not change
-		_add(group, tree)
-		tree.name = "jacaranda_%d" % group.get_child_count()
 
 
 # --- audio -------------------------------------------------------------------------------------------------

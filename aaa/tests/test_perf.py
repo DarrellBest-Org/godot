@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from aaa_platform import process
 from aaa_platform.config import Settings
+from aaa_platform.reference import tagged
 from aaa_platform.service import Platform
 
 
@@ -44,3 +47,17 @@ def test_perf_reports_each_render_pass_and_they_add_up_to_the_frame(settings: Se
     # Slowest first.
     medians = [row["median"] for row in perf["passes_gpu_ms"]]
     assert medians == sorted(medians, reverse=True)
+
+
+@pytest.mark.godot
+def test_frames_slower_than_the_window_are_still_recorded(settings: Settings) -> None:
+    """A 3 s recording on a software renderer came back empty: one slow frame used up its whole timer."""
+    probe = Path(__file__).parent / "gdscripts" / "perf_stall.gd"
+    game = str(settings.require_project())
+    run = process.run(
+        [str(settings.require_godot()), "--headless", "--path", game, "--script", str(probe)], timeout=120
+    )
+    lines = run.lines_with("PERF_STALL ")
+    assert lines, run.output[-2000:]
+    result = tagged(lines, "PERF_STALL")
+    assert result["frames"] >= 5 and result["median_ms"] > 250, result

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dik0a8whabcbm"
+path="res://.godot/imported/grade_apply.glsl-016d91edd29265072385eef40bbd6a99.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/grade_apply.glsl"
+dest_files=["res://.godot/imported/grade_apply.glsl-016d91edd29265072385eef40bbd6a99.res"]
+
+[params]
+

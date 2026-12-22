@@ -2,7 +2,7 @@ extends SceneTree
 ## Exports a scene for an offline reference render (the platform's `aaa reference`): its geometry as glTF
 ## (meshes and generated dressing, after _ready has built them) and a JSON sidecar with what glTF does not carry
 ## the same way: the views (cameras in the "aaa_view" group), the sun, the sky (panorama HDRI, rotation,
-## energy) and which materials are see-through.
+## energy), which materials are see-through and any stained glass (its images and where each window is).
 ##
 ##     godot --headless --path <project> --script scene_export.gd -- <res:// scene> <out dir>
 ##
@@ -39,7 +39,8 @@ func _run() -> void:
 	root.add_child(instance)
 	await process_frame  # generated dressing builds in _ready
 
-	var sidecar := {"scene": args[0], "views": {}, "sun": null, "sky": null, "see_through": []}
+	var sidecar := {"scene": args[0], "views": {}, "sun": null, "sky": null, "see_through": [],
+			"stained_glass": []}
 	for camera: Camera3D in instance.find_children("*", "Camera3D", true, false):
 		if not camera.is_in_group(&"aaa_view"):
 			continue
@@ -66,6 +67,10 @@ func _run() -> void:
 				"hdri": ProjectSettings.globalize_path(sky.panorama.resource_path),
 				"energy": sky.energy_multiplier, "rotation_y": environment.sky_rotation.y,
 			}
+
+	for node in instance.find_children("*", "Node3D", true, false):
+		if node.has_method(&"reference_panels"):
+			sidecar["stained_glass"].append(node.call(&"reference_panels"))
 
 	var see_through := {}
 	for mesh_instance: MeshInstance3D in instance.find_children("*", "MeshInstance3D", true, false):

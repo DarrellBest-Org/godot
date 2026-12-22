@@ -63,8 +63,10 @@ void fragment() {
 
 	// Standing water on the mirror's plane reflects the scene through the planar mirror (Schlick, water F0
 	// 0.02), and its own specular is turned down there so the sky probe does not add a second reflection.
+	// Orthographic views skip it: the engine's ray tracing surface cache captures the material that way, and a
+	// screen-space mirror in EMISSION would be stored as light the floor gives off.
 	float mirrored = 0.0;
-	if (reflection_strength > 0.0 && wet.x > 0.0 && abs(world_pos.y - reflection_plane_y) < 0.05) {
+	if (PROJECTION_MATRIX[3][3] == 0.0 && reflection_strength > 0.0 && wet.x > 0.0 && abs(world_pos.y - reflection_plane_y) < 0.05) {
 		vec4 clip = reflection_view_projection * vec4(world_pos, 1.0);
 		if (clip.w > 0.0) {
 			vec2 ripple = vec2(value_noise2(world_pos.xz * 9.0), value_noise2(world_pos.xz * 9.0 + 17.0)) - 0.5;

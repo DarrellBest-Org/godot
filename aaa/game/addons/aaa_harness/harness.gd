@@ -73,6 +73,15 @@ func is_automated() -> bool:
 	return _automated
 
 
+## Runs before the engine loads the main scene, so a scene that takes long to load is not taken for a harness that
+## failed to load.
+func _init() -> void:
+	for raw in OS.get_cmdline_user_args():
+		if raw.begins_with("--aaa-") and (OS.is_debug_build() or OS.has_feature("aaa_harness")):
+			_print_starting("harness loaded")
+			return
+
+
 func _enter_tree() -> void:
 	_started_usec = Time.get_ticks_usec()
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -116,6 +125,7 @@ func _process(_delta: float) -> void:
 
 func _run() -> void:
 	await _wait_for_scene()
+	_print_starting("scene loaded")
 	fit_resolution()
 	set_quality(_args.get("quality", Quality.DEFAULT))
 	for override in _overrides:
@@ -128,7 +138,7 @@ func _run() -> void:
 			_steps.append({"step": "spot", "ok": false, "reason": placed})
 	if _args.has("exposure-hud"):
 		_add_exposure_hud()
-	await wait_frames(int(_args.get("warmup", "30")))
+	await _warm_up(int(_args.get("warmup", "30")))
 	_load_ms = (Time.get_ticks_usec() - _started_usec) / 1000.0
 	ready_for_commands = true
 	print("HARNESS READY run=%s load_ms=%d renderer=%s" % [run_id, int(_load_ms), _renderer_name()])
@@ -188,21 +198,24 @@ func _step_route_and_perf() -> Array[Dictionary]:
 	var recorder: PerfRecorder = null
 	if _args.has("perf"):
 		recorder = PerfRecorder.new()
-		recorder.start(get_viewport())
-		get_tree().process_frame.connect(recorder.sample)
 	if _args.has("route"):
+		if recorder != null:
+			recorder.start(get_viewport())
+			get_tree().process_frame.connect(recorder.sample)
 		var result := await run_route(_args["route"])
 		print("ROUTE %s %s %ss %s" % ["OK" if result["ok"] else "FAIL", result.get("route", ""),
 				result.get("seconds", 0), result.get("reason", "")])
 		result["step"] = "route"
 		steps.append(result)
+		if recorder != null:
+			get_tree().process_frame.disconnect(recorder.sample)
 	else:
-		await get_tree().create_timer(maxf(float(_args["perf"]), 0.1), true, false, true).timeout
+		await recorder.record(get_tree(), get_viewport(), maxf(float(_args["perf"]), 0.1))
 	if recorder != null:
-		get_tree().process_frame.disconnect(recorder.sample)
 		var summary := recorder.summary(true)
 		summary["step"] = "perf"
 		summary["ok"] = summary["frames"] > 0
+		summary["reason"] = "" if summary["ok"] else "no frame was recorded"
 		summary["during"] = "route" if _args.has("route") else "idle"
 		summary["load_ms"] = _load_ms
 		write_json("perf.json", {"run": describe_run(), "perf": summary})
@@ -963,6 +976,23 @@ func _apply_override(override: String) -> String:
 	if split < 0 or equals < 0:
 		return "bad --aaa-%s, expected TARGET:NAME=VALUE: %s" % [kind, rest]
 	return set_value(kind, rest.substr(0, split), rest.substr(split + 1, equals - split - 1), rest.substr(equals + 1))
+
+
+## Draws the first frames. They compile the pipelines, which takes minutes on a software renderer, so each frame is
+## reported, at most one line a second.
+func _warm_up(frames: int) -> void:
+	var reported := Time.get_ticks_msec()
+	for i in frames:
+		await get_tree().process_frame
+		if Time.get_ticks_msec() - reported >= 1000:
+			reported = Time.get_ticks_msec()
+			_print_starting("warm-up frame %d of %d" % [i + 1, frames])
+
+
+## A sign of life for the readiness watchdog (ReadyWatch in process.py), which stops a game that goes silent before
+## HARNESS READY. Print it only when something was achieved, never from a loop that waits.
+func _print_starting(what: String) -> void:
+	print("HARNESS STARTING %s at_ms=%d" % [what, Time.get_ticks_msec()])
 
 
 func _wait_for_scene() -> void:

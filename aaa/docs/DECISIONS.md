@@ -168,3 +168,12 @@ fetched 300 MB source; the alternative, baking on a fresh clone, would add minut
 Owner's call at merge if 13 MB is too much: 128 px frames are 3.5 MB but blurry at these distances (the trees
 are already drawn at about twice the frame's resolution).
 
+## 2026-12-22: impostors light the spread of their normals and shade themselves from their own depth
+
+Impostor trees looked paler than their meshes. Two causes, measured with `impostor_check.gd light`: a far pixel
+averages leaves that face different ways, and one face along the mean is too bright with the sun behind the camera
+and black against it; and past the sun's shadow distance nothing shades the canopy (+0.95 stops). The averaged
+normal's length already says how far the normals spread, and the depth frames around the sun's direction already are
+its shadow maps, so no new atlas data is needed and old atlases can change over without a rebake. Rejected: a baked
+sky-visibility or directional-occlusion texture (reasoned, not measured: another atlas, smooth where the shade is
+sharp, and it would darken twice under a real shadow map). A second shader, not a switch: older impostors must render bit for bit as before.

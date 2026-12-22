@@ -8,8 +8,12 @@ extends Node3D
 ##
 ## Meshes are read from their surface arrays (no physics), so it works headless, in the editor and in tests.
 ## On walls `upright` keeps each texture's top pointing up (a stain's streaks run down); elsewhere, and when
-## `upright` is off, each decal is turned at random. Built at _ready and when a property changes; the decals
-## are not saved with the scene.
+## `upright` is off, each decal is turned at random. Built a frame after _ready, and once at the end of a frame in
+## which properties changed (however many did); moving the node does not rebuild, call `rebuild()`. `placements()`
+## and `rebuild()` answer at once. The decals are not saved with the scene.
+##
+## A re-scatter reads only the triangles near the box: each mesh's triangles are sorted once into a grid of small
+## cells, cached for every scatter and instance that uses the mesh and dropped on Mesh.changed (see CACHE_TRIANGLES).
 
 enum Surfaces { WALLS, FLOORS, CEILINGS }
 
@@ -17,76 +21,180 @@ enum Surfaces { WALLS, FLOORS, CEILINGS }
 @export var textures: Array[Texture2D] = []:
 	set(value):
 		textures = value
-		_rebuild()
+		_queue_rebuild()
 ## Where decals may go: this node's local box, centred, in metres.
 @export var region := Vector3(10.0, 4.0, 10.0):
 	set(value):
 		region = value
-		_rebuild()
+		_queue_rebuild()
 ## The meshes to dress: every MeshInstance3D under this node (default: the parent).
 @export var target: NodePath = NodePath(".."):
 	set(value):
 		target = value
-		_rebuild()
+		_queue_rebuild()
 @export var surfaces := Surfaces.WALLS:
 	set(value):
 		surfaces = value
-		_rebuild()
+		_queue_rebuild()
 @export_range(0, 500) var count := 12:
 	set(value):
 		count = value
-		_rebuild()
+		_queue_rebuild()
 @export var scatter_seed := 1:
 	set(value):
 		scatter_seed = value
-		_rebuild()
+		_queue_rebuild()
 ## Decal width range in metres (the height follows the texture's aspect).
 @export var width_range := Vector2(0.8, 2.0):
 	set(value):
 		width_range = value
-		_rebuild()
+		_queue_rebuild()
 ## Least distance between two decal centres, in metres.
 @export_range(0.0, 20.0, 0.05) var spacing := 1.0:
 	set(value):
 		spacing = value
-		_rebuild()
+		_queue_rebuild()
 ## Faces smaller than this (m²) take no decals. Keep it small for dense meshes (scans, subdivided walls);
 ## raise it to keep decals off narrow faces such as wall ends at corners.
 @export_range(0.0, 4.0, 0.01) var min_face_area := 0.0:
 	set(value):
 		min_face_area = value
-		_rebuild()
+		_queue_rebuild()
 @export var upright := true:
 	set(value):
 		upright = value
-		_rebuild()
+		_queue_rebuild()
 ## How far each decal projects, in metres (keep it small, or it reaches round corners onto other surfaces).
 @export_range(0.02, 2.0, 0.01) var depth := 0.3:
 	set(value):
 		depth = value
-		_rebuild()
-@export_range(0.0, 1.0, 0.01) var albedo_mix := 0.85:
+		_queue_rebuild()
+## Strength over the texture's own alpha. Below 1 the wall shows through solid paint, in linear light: at 0.85 a black
+## crack on light plaster comes out mid-grey (about sRGB 85).
+@export_range(0.0, 1.0, 0.01) var albedo_mix := 1.0:
 	set(value):
 		albedo_mix = value
-		_rebuild()
+		_queue_rebuild()
 
 ## Facing tolerance: a wall's normal is within this of horizontal, a floor's or ceiling's of vertical.
 const FACING := 0.25
 const TRIES_PER_DECAL := 30
 
+## Most triangles whose grids stay cached (about 25 bytes each, so 38 MB); the least recently used mesh goes first.
+## A mesh with more than this is walked whole every time.
+const CACHE_TRIANGLES := 1_500_000
+## Average triangles to a grid cell. A mesh with fewer than two cells' worth has no grid.
+const CELL_TRIANGLES := 48
+
+## What the last rebuild read: `visited` triangles of `total` in the meshes whose bounds touch the box, and how
+## many surface grids it had to `build` (0 when all were cached).
+var scan := {"visited": 0, "total": 0, "build": 0}
+
+## Mesh instance id -> [triangles, one grid per surface (null for lines and strips)], least recently used first.
+static var _cache := {}
+static var _cached_triangles := 0
+
 var _built := false
+var _dirty := false
+
+
+## One surface's triangles sorted into cubic cells by their first corner. `bounds` holds each cell's triangles
+## whole, corners that stick out of the cell included, so a box that misses it misses all of them.
+class Grid:
+	var vertices: PackedVector3Array
+	var indices: PackedInt32Array
+	var triangles := 0
+	var lists: Array[PackedInt32Array] = []
+	var bounds: Array[AABB] = []
+
+	func _init(arrays: Array) -> void:
+		vertices = arrays[Mesh.ARRAY_VERTEX]
+		if arrays[Mesh.ARRAY_INDEX] != null:
+			indices = arrays[Mesh.ARRAY_INDEX]
+		if indices.is_empty():
+			indices = PackedInt32Array(range(vertices.size()))
+		@warning_ignore("integer_division")
+		triangles = indices.size() / 3
+
+	func sort_into_cells(whole: AABB) -> void:
+		var size := whole.size
+		# A surface seen from its three sides covers about this much; a cell of side `edge` takes edge² of it.
+		var edge := sqrt((size.x * size.y + size.y * size.z + size.z * size.x) * CELL_TRIANGLES / triangles)
+		edge = maxf(edge, whole.get_longest_axis_size() / 1024.0)
+		if edge <= 0.0:
+			return
+		var origin := whole.position
+		var step := 1.0 / edge
+		var slots := {}
+		var corner := 0
+		for triangle in triangles:
+			var a := vertices[indices[corner]]
+			var cell := Vector3i((a - origin) * step)
+			var slot: int = slots.get(cell, -1)
+			if slot < 0:
+				slot = lists.size()
+				slots[cell] = slot
+				lists.append(PackedInt32Array())
+				bounds.append(AABB(a, Vector3.ZERO))
+			lists[slot].append(triangle)
+			bounds[slot] = bounds[slot].expand(a).expand(vertices[indices[corner + 1]]).expand(vertices[indices[corner + 2]])
+			corner += 3
+
+	## Triangles whose bounds may touch `box` once moved by `into`, in surface order, so that a scatter picks as if
+	## it had read all. Cells are moved into the box's space, not the box into the mesh's: the walk keeps a triangle
+	## by its bounds in the box's space, and a big turned triangle can pass there without touching the box at all.
+	func near(into: Transform3D, box: AABB) -> PackedInt32Array:
+		if lists.is_empty():
+			return PackedInt32Array(range(triangles))
+		var out := PackedInt32Array()
+		for slot in lists.size():
+			if (into * bounds[slot]).intersects(box):
+				out.append_array(lists[slot])
+		out.sort()
+		return out
 
 
 func _ready() -> void:
 	_rebuild.call_deferred()  # other generators (and imported scenes) finish their own _ready first
 
 
+func _enter_tree() -> void:
+	if _dirty and is_node_ready():  # a property changed while it was out of the tree
+		_flush.call_deferred()
+
+
 ## The placed decals, for tests and tools: [position in this node's space, its surface normal, width].
 func placements() -> Array:
+	if _built:  # not before the first build: the target may not be ready
+		_flush()
 	var out := []
 	for decal: Decal in _decals():
 		out.append([decal.position, decal.basis.y.normalized(), decal.size.x])
 	return out
+
+
+## Scatters again now, e.g. after moving the node or its target.
+func rebuild() -> void:
+	_rebuild()
+
+
+## Drops every cached mesh grid (they are rebuilt when next needed).
+static func clear_cache() -> void:
+	for id: int in _cache.keys():
+		_forget(id)
+
+
+func _queue_rebuild() -> void:
+	if _dirty:
+		return
+	_dirty = true
+	if _built and is_inside_tree():  # before the first build, the one _ready queued takes the new values
+		_flush.call_deferred()
+
+
+func _flush() -> void:
+	if _dirty:
+		_rebuild()
 
 
 func _decals() -> Array[Decal]:
@@ -99,10 +207,22 @@ func _decals() -> Array[Decal]:
 
 func _rebuild() -> void:
 	if not is_inside_tree():
+		_dirty = true
 		return
-	for child in _decals():
-		remove_child(child)
-		child.free()
+	_built = true
+	_dirty = false
+	# The old decals are freed only after the new ones hold their textures: a texture that loses its last decal
+	# leaves the renderer's decal atlas, and the whole atlas is drawn again.
+	var old := _decals()
+	for decal in old:
+		remove_child(decal)
+	_place()
+	for decal in old:
+		decal.free()
+
+
+func _place() -> void:
+	scan = {"visited": 0, "total": 0, "build": 0}
 	if textures.is_empty() or count == 0:
 		return
 	var triangles := _triangles()
@@ -124,10 +244,56 @@ func _rebuild() -> void:
 		var point := _sample(triangle, rng)
 		if not _inside(point) or placed.any(func(other: Vector3) -> bool: return other.distance_to(point) < spacing):
 			continue
+		_add_decal(placed.size(), point, triangle[1], rng)
 		placed.append(point)
-		_add_decal(point, triangle[1], rng)
 	if placed.size() < count:
 		push_warning("%s: placed %d of %d decals (no room at this spacing, or few faces in the region)" % [get_path(), placed.size(), count])
+
+
+## The mesh's grids, one per surface (null for a surface that is not triangles), from the cache or built now.
+func _grids(mesh: Mesh) -> Array:
+	var id := mesh.get_instance_id()
+	if _cache.has(id):
+		var entry: Array = _cache[id]
+		_cache.erase(id)  # to the end: most recently used
+		_cache[id] = entry
+		return entry[1]
+	var grids := []
+	var total := 0
+	var array_mesh := mesh as ArrayMesh  # only ArrayMesh can hold strips or lines; primitives are triangles
+	for surface in mesh.get_surface_count():
+		if array_mesh and array_mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+			grids.append(null)
+			continue
+		var grid := Grid.new(mesh.surface_get_arrays(surface))
+		total += grid.triangles
+		grids.append(grid)
+	if mesh is ImmediateMesh or total > CACHE_TRIANGLES:  # an ImmediateMesh does not say when it is cleared
+		return grids
+	for grid: Grid in grids:
+		if grid and grid.triangles >= CELL_TRIANGLES * 2:
+			var whole := AABB(grid.vertices[grid.indices[0]], Vector3.ZERO)
+			for vertex in grid.vertices:
+				whole = whole.expand(vertex)
+			grid.sort_into_cells(whole)
+			scan["build"] += 1
+	for other: int in _cache.keys():
+		if not is_instance_id_valid(other) or _cached_triangles + total > CACHE_TRIANGLES:
+			_forget(other)
+	_cache[id] = [total, grids]
+	_cached_triangles += total
+	mesh.changed.connect(_forget.bind(id))
+	return grids
+
+
+static func _forget(id: int) -> void:
+	if not _cache.has(id):
+		return
+	_cached_triangles -= _cache[id][0]
+	_cache.erase(id)
+	var mesh := instance_from_id(id) as Mesh
+	if mesh:
+		mesh.changed.disconnect(_forget.bind(id))
 
 
 ## Triangles of the target's meshes in this node's space that face the chosen way, overlap the box and hold at
@@ -139,37 +305,44 @@ func _triangles() -> Array:
 		return []
 	var to_local := global_transform.affine_inverse()
 	var box := AABB(-region / 2.0, region)
+	var least_area := maxf(min_face_area, 1e-6)
 	var out := []
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var instance := node as MeshInstance3D
 		if instance.mesh == null or not instance.is_visible_in_tree() or is_ancestor_of(instance):
 			continue
 		var into := to_local * instance.global_transform
+		# get_aabb also makes a changed primitive mesh rebuild and emit `changed`, before the cache is asked.
 		if not (into * instance.get_aabb()).intersects(box):
 			continue
 		var mirrored := into.basis.determinant() < 0.0  # a negative scale reverses the winding
-		for surface in instance.mesh.get_surface_count():
-			var array_mesh := instance.mesh as ArrayMesh  # only ArrayMesh can hold strips or lines; primitives are triangles
-			if array_mesh and array_mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+		# Room for rounding when whole cells are moved: 1e-5 of the distances the transform works with.
+		var reach := box.grow(1e-5 * (region.length() + into.origin.length() + (into * instance.get_aabb()).size.length()))
+		var grids := _grids(instance.mesh)
+		for grid: Grid in grids:
+			if grid == null:
 				continue
-			var arrays := instance.mesh.surface_get_arrays(surface)
-			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-			var corners := indices.size() if not indices.is_empty() else vertices.size()
-			for i in range(0, corners - 2, 3):
-				var a := into * vertices[indices[i] if not indices.is_empty() else i]
-				var b := into * vertices[indices[i + 1] if not indices.is_empty() else i + 1]
-				var c := into * vertices[indices[i + 2] if not indices.is_empty() else i + 2]
+			var vertices := grid.vertices
+			var indices := grid.indices
+			var ids := grid.near(into, reach)
+			scan["visited"] += ids.size()
+			scan["total"] += grid.triangles
+			for id in ids:
+				var a := into * vertices[indices[id * 3]]
+				var b := into * vertices[indices[id * 3 + 1]]
+				var c := into * vertices[indices[id * 3 + 2]]
 				var cross := (c - a).cross(b - a)  # Godot's front faces wind clockwise
 				if mirrored:
 					cross = -cross
 				var area := cross.length() / 2.0
-				if area < maxf(min_face_area, 1e-6) or not AABB(a, Vector3.ZERO).expand(b).expand(c).intersects(box):
+				if area < least_area:
 					continue
 				var normal := cross.normalized()
 				if not _faces(normal):
 					continue
 				var bounds := AABB(a, Vector3.ZERO).expand(b).expand(c)
+				if not bounds.intersects(box):
+					continue
 				if box.encloses(bounds):
 					out.append([[a, b, c], normal, area, null])
 				else:
@@ -224,7 +397,7 @@ func _inside(point: Vector3) -> bool:
 	return point.is_finite() and absf(point.x) <= region.x / 2.0 and absf(point.y) <= region.y / 2.0 and absf(point.z) <= region.z / 2.0
 
 
-func _add_decal(point: Vector3, normal: Vector3, rng: RandomNumberGenerator) -> void:
+func _add_decal(index: int, point: Vector3, normal: Vector3, rng: RandomNumberGenerator) -> void:
 	var texture: Texture2D = textures[rng.randi_range(0, textures.size() - 1)]
 	var width := rng.randf_range(width_range.x, width_range.y)
 	var height := width * float(texture.get_height()) / float(maxi(texture.get_width(), 1))
@@ -234,7 +407,7 @@ func _add_decal(point: Vector3, normal: Vector3, rng: RandomNumberGenerator) -> 
 	if not (upright and surfaces == Surfaces.WALLS):
 		along = along.rotated(normal, rng.randf() * TAU)
 	var decal := Decal.new()
-	decal.name = "decal_%d" % _decals().size()
+	decal.name = "decal_%d" % index
 	decal.texture_albedo = texture
 	decal.transform = Transform3D(Basis(along, normal, along.cross(normal)), point)
 	decal.size = Vector3(width, depth, height)
