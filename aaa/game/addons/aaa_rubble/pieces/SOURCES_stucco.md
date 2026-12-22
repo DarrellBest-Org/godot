@@ -12,5 +12,5 @@ paper and the wire's colour are generated on top.
 | Interior plaster face | [white_plaster_02](https://polyhaven.com/a/white_plaster_02) | Rob Tuytel | 1.00 m | CC0 |
 | Wood lath, splinters | [raw_plank_wall](https://polyhaven.com/a/raw_plank_wall) | Dimitrios Savva | 1.87 m | CC0 |
 
-Atlas scale: 1600 px/m (interior plaster face 1400, hidden back 880). Vertex colour red is 1 on the painted finish and 0
+Atlas scale: 1600 px/m (interior plaster face 1400, hidden back 880). Vertex colour is white on the painted finish and black
 elsewhere.

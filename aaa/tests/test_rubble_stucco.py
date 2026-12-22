@@ -95,11 +95,11 @@ def test_a_piece_is_closed_and_faces_outwards(name: str, version: str) -> None:
 def test_the_paint_mask_covers_the_finish_only(name: str, version: str) -> None:
     piece = _pieces()[name + version]
     assert {"NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0"} <= piece.keys()
-    red = piece["COLOR_0"][:, 0]
-    assert set(np.unique(red)) == {0.0, 1.0} and not piece["COLOR_0"][:, 1:3].any()
-    painted = red[piece["faces"]]
+    mask = piece["COLOR_0"][:, 0]
+    assert set(np.unique(mask)) == {0.0, 1.0} and (piece["COLOR_0"][:, :3] == mask[:, None]).all()
+    painted = mask[piece["faces"]]
     assert np.ptp(painted, axis=1).max() == 0, "a face is half painted"
-    assert piece["NORMAL"][red == 1, 1].min() > 0.8, "paint must face up"
+    assert piece["NORMAL"][mask == 1, 1].min() > 0.8, "paint must face up"
     uv = piece["TEXCOORD_0"]
     assert uv.min() >= 0 and uv.max() <= 1
 

@@ -9,7 +9,7 @@ Writes ``stucco.glb`` (no textures inside) and the atlas ``stucco_albedo.jpg``, 
 A piece lies flat: X and Y are the wall's face, Z (glTF Y) its thickness, the finish on top. Exterior stucco is three
 coats: a scratch coat pressed through hexagonal wire, a brown coat and a painted finish coat. Each piece comes in three
 versions (``name``, ``name_mid``, ``name_far``) cut from one fine fracture outline, so their silhouettes agree.
-Vertex colour red is 1 on the painted finish and 0 on everything a paint colour must not tint.
+Vertex colour is white on the painted finish and black on everything a paint colour must not tint.
 """
 
 from __future__ import annotations
@@ -1153,9 +1153,10 @@ def to_object(shape: Shape, name: str, origin: Vector, material: bpy.types.Mater
         if len(sides[min(a, b), max(a, b)]) > 1:
             edge.use_edge_sharp = True
     mask = mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
-    red = np.repeat([1.0 if group == "paint" else 0.0 for group in shape.groups], 3)
-    colors = np.zeros((len(red), 4), np.float32)
-    colors[:, 0], colors[:, 3] = red, 1.0
+    # White on the paint, black elsewhere: the engine multiplies it by each instance's colour.
+    painted = np.repeat([1.0 if group == "paint" else 0.0 for group in shape.groups], 3)
+    colors = np.ones((len(painted), 4), np.float32)
+    colors[:, :3] = painted[:, None]
     mask.data.foreach_set("color", colors.ravel())
     mesh.color_attributes.active_color = mask
     mesh.color_attributes.render_color_index = 0

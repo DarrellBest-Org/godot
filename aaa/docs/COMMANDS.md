@@ -337,7 +337,22 @@ shades each face by what it was (paint over plaster, glaze over biscuit, brick s
 dust on up faces and buried pieces darker; colours are `paint_colors`, `glaze_colors`, `brick_color`, `concrete_color`.
 The concrete lumps come from photogrammetry scans when `scan_scenes` names some (one model each, simplified to
 `scan_triangles` at load, recoloured from `concrete_color` by `rubble_scan.gdshader`). `lumpiness` makes the heap an
-irregular slump instead of a dome. Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
+irregular slump instead of a dome.
+
+**Scanned pieces.** `piece_sets` takes sets of broken pieces modelled from CC0 scans, used instead of the cut boxes of their
+kind: `res://addons/aaa_rubble/pieces/brick.tres` (whole, half and chipped bricks, mortared lumps of 3 to 12) and
+`stucco.tres` (cement stucco up to 0.9 m with its wire, and plaster on wood lath). From code: `field.piece_sets = [load(...)]`,
+before `prepare_offline_data()` where that is used. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
+stucco slabs stretch to 2 times (about 1.8 m) without getting thicker. `paint_colors` colours the stucco's painted face and
+`brick_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
+(`pieces/fines_*.jpg`) that small pieces lie on; the threaded path has no body, as before. Each piece holds three levels
+of detail that the engine picks by distance per cell, so `triangles` in the state (all of them near) is far above what a
+frame draws. More shapes mean more draw calls: a 40 x 60 m field takes 349 multimeshes against 144 for the boxes.
+A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material.
+The sets are made by `blender/rubble_brick.py` and `blender/rubble_stucco.py`; sources are in `pieces/SOURCES_*.md`.
+`piece_check.gd` checks them headless.
+
+Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
 `soil_color`, `soiling`, `dust`, `grime`), and pieces on the floor get a soft dark contact blot (`contact_min_size`).
 Thin litter: `rectangular` spreads it into the corners, and `soil` (a node with `cover_at`/`height_at`, such as
 `addons/aaa_drift`) makes it lie in the banked soil at walls and corners, all but `open_share` of it.
