@@ -208,6 +208,7 @@ def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the
     assert glass["decals"] == len(blur) + 1 and glass["has_halo"] and glass["bounce"]
     assert blur[0] < blur[-1] and all(b >= a for a, b in itertools.pairwise(blur)), blur
     assert max(glass["bounce_color"]) == pytest.approx(1.0)
+    assert glass["pane_balance"] > 0, "dim panes are lifted so blue and red survive the blur (PR 70 review)"
     # The blur must not grey the glass (review on PR 67): every layer keeps most of the image's saturation.
     sharp_saturation, *layer_saturation = glass["saturation"]
     assert min(layer_saturation) > 0.85 * sharp_saturation, glass["saturation"]
