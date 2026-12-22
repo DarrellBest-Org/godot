@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 35 of 100** (rendering and lighting 31, post 41, geometry 32, tools 40).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 36 of 100** (rendering and lighting 32, post 41, geometry 34, tools 40).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -24,7 +24,7 @@ The first catalog had 52 features at 40. 29 features were added at the 2026 bar,
 | R5 | 50 | 48 |
 | R6 | 52 | 48 |
 | R7 | 5 | 3 |
-| R9 | 30 | 56 |
+| R9 | 30 | 58 |
 | R10 | 52 | 50 |
 | R12 | 25 | 20 |
 | R13 | 22 | 15 |
@@ -118,7 +118,7 @@ is part of the first feature that needs it.
 
 ## Index
 
-### Rendering and lighting (average 31)
+### Rendering and lighting (average 32)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -130,22 +130,22 @@ is part of the first feature that needs it.
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 29 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
-| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 56 | Add-on (sky shader and compute) first |
+| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 58 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
 | R13 | [Water](R13-water.md) | 15 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
-| R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 20 | Add-on |
+| R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
 | R16 | [Many lights](R16-many-lights.md) (new) | 25 | Engine C++ |
 | R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 30 | Engine C++ |
-| R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 8 | Add-on |
+| R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 15 | Add-on |
 | R19 | [Real-time path tracing](R19-real-time-path-tracing.md) (new) | 0 | Engine C++ |
 | R20 | [Neural rendering](R20-neural-rendering.md) (new) | 0 | Engine C++ plus vendor SDKs |
 | R21 | [Tessellation and displacement](R21-tessellation-and-displacement.md) (new) | 0 | Engine C++ |
 | R22 | [Volumetric effects](R22-volumetric-effects.md) (new) | 5 | Engine C++ |
 | R23 | [GPU work graphs](R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
-| R24 | [Gaussian splats and radiance fields](R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
+| R24 | [Gaussian splats and radiance fields](R24-gaussian-splats-and-radiance-fields.md) (new) | 18 | Add-on (compute) first |
 
 ### Post, camera and image quality (average 41)
 
@@ -165,7 +165,7 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 32)
+### Geometry, worlds, content and gameplay systems (average 34)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -179,7 +179,7 @@ is part of the first feature that needs it.
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 62 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 46 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 20 | Engine C++ and add-ons; RigLogic is MIT |
+| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 23 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 18 | Add-on first, engine if needed |
@@ -189,7 +189,7 @@ is part of the first feature that needs it.
 | G18 | [Cinematics](G18-cinematics.md) | 30 | Add-on |
 | G19 | [Networking](G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
-| G21 | [Save and world state](G21-save-and-world-state.md) (new) | 20 | Add-on |
+| G21 | [Save and world state](G21-save-and-world-state.md) (new) | 40 | Add-on |
 | G22 | [Localization and accessibility](G22-localization-and-accessibility.md) (new) | 45 | Add-on |
 | G23 | [UI framework](G23-ui-framework.md) (new) | 55 | Add-on |
 | G24 | [Input and haptics](G24-input-and-haptics.md) (new) | 45 | GDExtension |

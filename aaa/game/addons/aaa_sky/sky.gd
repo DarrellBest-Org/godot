@@ -187,6 +187,10 @@ var _sky_key := []
 var _cloud_key := []
 var _drawn_sun := Vector3.ZERO
 var _drawn_moon := Vector3.ZERO
+## The part of the weather that the sky itself has no use for, and where it is going (null: nowhere).
+var _weather := AaaWeather.new()
+var _weather_to: AaaWeather
+var _weather_seconds := 20.0
 var _stars: AaaStars
 ## Turns the world's directions into the star catalogue's.
 var _to_stars := Basis.IDENTITY
@@ -206,11 +210,18 @@ var _tile := 0
 var _drawing := false
 ## Something the clouds depend on changed since the dome being drawn began.
 var _clouds_stale := false
-## The cloud shadow map as last read back, and where its dome was drawn.
+## The cloud shadow map as last read back, and where its dome was drawn. It fades in from the one before, which lies
+## `_shade_offset` maps from it.
 var _shade := PackedFloat32Array()
+var _shade_before := PackedFloat32Array()
+var _shade_offset := Vector2.ZERO
+var _shade_fade := 1.0
+var _shade_map := 0
 var _shade_place := Vector4.ZERO
 var _shade_side := 1.0
 var _mean_shade := 1.0
+var _mean_before := 1.0
+var _mean_now := 1.0
 
 
 func _ready() -> void:
@@ -258,6 +269,42 @@ func _enter_tree() -> void:
 		_attach()
 
 
+## Eases into another kind of weather: most of the way in twice `seconds`, all of it in about five times that. 0 is at once.
+## It starts from whatever the sky is like now, so the game may change its mind at any time.
+func change_weather(to: AaaWeather, seconds := 20.0) -> void:
+	_weather = weather()
+	_weather_to = to
+	_weather_seconds = seconds
+	if seconds <= 0.0:
+		_ease_weather(0.0)
+		refresh()
+
+
+## The weather as it is now, somewhere between the last one and the next.
+func weather() -> AaaWeather:
+	var now := _weather.toward(_weather, 0.0)
+	for property in AaaWeather.PROPERTIES:
+		if property in self:
+			now.set(property, get(property))
+	return now
+
+
+func _ease_weather(delta: float) -> void:
+	_weather = _weather.toward(_weather_to, 1.0 - exp(-delta / _weather_seconds) if _weather_seconds > 0.0 else 1.0)
+	var there := _weather.distance_to(_weather_to) < 0.002
+	if there:
+		_weather = _weather_to.toward(_weather_to, 0.0)
+		_weather_to = null
+	for property in AaaWeather.PROPERTIES:
+		if property not in self:
+			continue
+		var value: Variant = _weather.get(property)
+		# The air's tables are made again for each change, so on the way it changes by whole percents.
+		if not there and property in [&"visibility_km", &"haze_height_km"]:
+			value = exp(snappedf(log(value), 0.01))
+		set(property, value)
+
+
 ## Draws everything now, clouds included, instead of over the next frames: after a jump in time or place.
 func refresh() -> void:
 	if _tables == null:
@@ -296,31 +343,40 @@ func sun_share(at: Vector3, radius := 60.0) -> float:
 	var place := Vector2(at.x, at.z) * metres_per_unit * 0.001 - Vector2(lamp.x, lamp.z) * up
 	place -= now - Vector2(_shade_place.x, _shade_place.y)
 	var middle := (place - Vector2(_shade_place.z, _shade_place.w)) / texel + Vector2.ONE * (size * 0.5)
-	var reach := maxf(radius * 0.001 / texel, 0.5)
+	var before := middle + _shade_offset * size
+	var reach := maxf(radius * 0.001 / texel, 0.5) * 0.5
 	var sum := 0.0
 	for y in range(-2, 3):
 		for x in range(-2, 3):
-			var texel_at := Vector2i((middle + Vector2(x, y) * reach * 0.5).floor()).clampi(0, size - 1)
-			sum += _shade[texel_at.y * size + texel_at.x]
+			var aside := Vector2(x, y) * reach
+			sum += lerpf(_shade_at(_shade_before, before + aside), _shade_at(_shade, middle + aside), _shade_fade)
 	return sum / 25.0
+
+
+func _shade_at(map: PackedFloat32Array, texel: Vector2) -> float:
+	var at := Vector2i(texel.floor()).clampi(0, AaaSkyTables.SHADOW_SIZE - 1)
+	return map[at.y * AaaSkyTables.SHADOW_SIZE + at.x]
 
 
 ## Centre (x, z) and side of the shadow map in world units, moving with the wind.
 func cloud_shadow_area() -> Vector3:
 	var units := 1000.0 / metres_per_unit
-	var place := _dome_places[_next if _drawing else _now]
-	var drift := _wind_shift + cloud_offset_km - Vector2(place.x, place.y)
-	return Vector3(place.z + drift.x, place.w + drift.y, shadow_side_km) * units
+	var drift := _wind_shift + cloud_offset_km - Vector2(_shade_place.x, _shade_place.y)
+	return Vector3(_shade_place.z + drift.x, _shade_place.w + drift.y, _shade_side) * units
 
 
 func _process(delta: float) -> void:
 	if _tables == null or _tables.failed:
 		return
+	if _weather_to != null:
+		_ease_weather(delta)
 	if clouds_move:
 		_wind_shift += wind * delta * 0.001
 	_update(false)
 	if _cloudy():
 		_fade = minf(_fade + 1.0 / (TILES * TILES), 1.0)
+		if _shade_fade < 1.0:
+			_fade_shade(minf(_shade_fade + 1.0 / (TILES * TILES), 1.0))
 		if not _drawing and _fade >= 1.0 and (clouds_move or _clouds_stale):
 			_begin_dome()
 		if _drawing:
@@ -577,15 +633,31 @@ func _cover_setting() -> float:
 	return 1.0
 
 
-func _keep_shade(shade: PackedFloat32Array, place: Vector4, side_km: float) -> void:
+## Takes shadow map `map` as the newest. It fades in like the clouds, or with `at_once` is there now.
+func _keep_shade(shade: PackedFloat32Array, map: int, place: Vector4, side_km: float, at_once: bool) -> void:
+	if map != _shade_map:
+		return  # a newer one was asked for since
+	# Only maps of the same size fade.
+	at_once = at_once or _shade.is_empty() or side_km != _shade_side
+	_shade_before = shade if at_once else _shade
 	_shade = shade
+	_shade_offset = Vector2.ZERO if at_once else Vector2(place.z - _shade_place.z + _shade_place.x - place.x,
+		place.w - _shade_place.w + _shade_place.y - place.y) / side_km
+	_shade_place = place
+	_shade_side = side_km
 	var sum := 0.0
 	for i in range(0, shade.size(), 7):
 		sum += shade[i]
-	_mean_shade = sum * 7.0 / maxf(shade.size(), 1.0)
-	_shade_place = place
-	_shade_side = side_km
+	_mean_before = _mean_shade
+	_mean_now = sum * 7.0 / maxf(shade.size(), 1.0)
+	_fade_shade(1.0 if at_once else 0.0)
 	_drive_light()
+
+
+func _fade_shade(share: float) -> void:
+	_shade_fade = share
+	_mean_shade = lerpf(_mean_before, _mean_now, share)
+	_tables.fade_shadow(_shade_map, _shade_offset, share)
 
 
 ## `wait`: read the shadow back at once.
@@ -593,9 +665,9 @@ func _begin_dome(wait := false) -> void:
 	_tables.set_cloud_params(_params(_by_moon(), _city()), _by_moon())
 	var shift := _wind_shift + cloud_offset_km
 	_dome_places[_next] = Vector4(shift.x, shift.y, _eye.x, _eye.z)
-	_tables.update_shadow()
-	if cloud_cover > 0.0:
-		_tables.read_shadow(_keep_shade.bind(_dome_places[_next], shadow_side_km), wait)
+	_shade_map = 1 - _shade_map
+	_tables.update_shadow(_shade_map)
+	_tables.read_shadow(_shade_map, _keep_shade.bind(_shade_map, _dome_places[_next], shadow_side_km, wait), wait)
 	_drawing = true
 	_clouds_stale = false
 	_tile = 0

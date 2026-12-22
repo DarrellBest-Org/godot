@@ -283,7 +283,8 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Surfaces seen in ray traced reflections, baked light and ProbeGI get the sun without the picture, so no cloud shadows.
 - Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
   TAA and FSR2; a run on the Mobile renderer.
-- Owed on Thor: moonlight casting the clouds' shadows on the fork's engine (it uses the sun's path; only looked at on stock Godot).
+- Owed: look at the clouds' shadows fading from one map to the next on the fork's engine (only stock Godot was run).
+- Cloud types: altocumulus sheets, storm towers with anvils, rain shafts under a storm.
 - Night: the five bright planets, twinkling, lunar eclipses, a skyline's glow on one side of the sky.
 - `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
   passed since. Cause unknown.
@@ -293,5 +294,4 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - **open, P1** GPU times on Thor for `AaaSkinScatter`, 72,000 strands and the eye shader at 1440p (R12 wants 0.5 ms).
 - **open, P1** Look at it moving: TAA and FSR 2 on skin and strands, and lamps that sweep across the face.
 - **open, P2** Light through the ear rim and nose is still weaker than in Cycles (nose 0.4 stops of red in the side view).
-- **open, P2** Engine (`aaa/4.7`): `background_energy_multiplier` counts twice for sky light behind a plain colour background.
 - **open, P2** Strands ignore the add-on's quality level: `hair_density` is set by hand, with no distance steps.
