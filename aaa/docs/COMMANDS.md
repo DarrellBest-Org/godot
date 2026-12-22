@@ -404,7 +404,8 @@ On a Node3D: electrical cable with perished black, grey and white jackets (`cabl
 thicker), tangles of thin rusty tie wire (`tangle_count`, `wire_*`, `tangle_radius`) and flexible metal conduit
 (`conduit_*`). Set `heap` to a `rubble_field.gd` that shares its transform and comes before it in the tree, and cables come
 out of the heap and lie over its pieces as drawn (`heap_top.gd` reads them back from its MultiMeshes); leave it empty for a
-flat floor or street at Y = 0. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
+flat floor or street at Y = 0. `soil` names a soil bank (`addons/aaa_drift`, anywhere in the scene), and the strands lie on it
+where it is higher; without it a bank buries them. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
 
 Cables keep the curl of their reel (`coil_radius`). Each strand is laid over the ones before it and over its own turns with
 real height at the crossing, and comes down again over a length set by its stiffness (`wire_settle.gd`).
@@ -418,7 +419,7 @@ draw calls. The defaults make 20,000 to 42,000 triangles; bends get points, stra
 12, wire 5, copper strands 3. The shader (`rubble_wire.gdshader`) never draws a strand thinner than `min_pixels` (1.2):
 it widens far ones, shades them flat and dissolves them when they would be 4 to 8 times too wide. At 720p and a 45 degree
 lens that is about 5 to 11 m for 1.6 mm wire and 24 to 48 m for 8 mm cable, further at higher resolutions; `draw_range`
-(35 m) ends them all. No collision. State: `loose_wire.<node name>`. Check it headless:
+(35 m) ends them all. `shadows` off keeps lying strands out of the shadow passes. No collision. State: `loose_wire.<node name>`. Check it headless:
 `godot --headless --path game --script res://addons/aaa_rubble/wire_check.gd -- 7`.
 
 ## Litter (`addons/aaa_litter`)
@@ -436,7 +437,8 @@ already lies there, so pieces overlap without passing through each other; one th
 `wetness` (0 dry, 1 soaked) leaves more sheets sodden on the floor and darkens paper and card; `dirt`, `soil_color`,
 `paper_colors`, `newspaper_color`, `card_colors` and `bag_colors` set the look (dark bag colours are black sacks, pale ones
 clear film that shows what is in it). `solid_bags` gives each bag a convex hull; paper and card never collide. Same `seed`,
-same litter. State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
+same litter. `flat_shadows` off spares sheets, newspapers and card in every shadow pass, for places with many shadowed lights.
+State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
 fingerprint, seconds). Print is drawn in code and says nothing.
 **Cost.** One MultiMesh per mesh variant whatever the counts (at most 32, and one for contact shade); the defaults are about
 90,000 triangles, 13,800 a bag at full detail, so lower `bag_count` first. Not drawn past `draw_range`, scraps past a third of it. Large
@@ -576,6 +578,16 @@ surface is done: `wet_at(world_pos, normal, relief)`, `wet_apply(...)` and `wet_
 the example). `relief` is the surface's height off its face in meters, so water fills joints, chips and holes first.
 Dials per material: `wet_mud`, `wet_silt`, `wet_dust_film`, `wet_absorption`, `wet_drips`. An `AaaPlanarReflection` that
 names the material gives sharp reflections. `AaaFloatingDebris` puts dead leaves on the water of a map.
+
+## Deeper water
+
+`AaaWaterSurface` (`addons/aaa_water/water_surface.gd`) is a level rectangle of still or slow water: pools, tanks,
+flooded rooms, ponds. Place it at the surface over any opaque geometry and pick a `preset` (clear, green, muddy), or set
+`absorption` and `scattering` per metre. For caustics, set `sun` and list the submerged materials in
+`caustic_receivers`; their shaders include `res://addons/aaa_water/shaders/caustics.gdshaderinc`, which says how. Puddles
+a few millimetres deep are the wetness maps above, not this. `slices/water_test` is the example scene, and
+`tests/test_water.py` measures the shader against its formulas. It reads the depth buffer, so capture on llvmpipe with
+quality low or high: 2x MSAA there leaves the depth texture empty.
 
 ## Worn tile
 
@@ -950,8 +962,12 @@ The face moves:
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
 that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
-Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
-tongue.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement.
+
+`mouth.gdshader` tells tongue, gums, lining and teeth apart by the kit's polygon numbers and follows the lips on the rig:
+they decide how much sky a spot inside the mouth sees and where their shadow falls, as shadow maps are too coarse for it. It
+only works on heads from `build_head.py`. The tongue rests; no expression moves it. Pictures: `docs/images/portrait-mouth.jpg`
+(before, now, path traced).
 
 Wrinkles come with the expression: `face_folds.png` holds every fold fully formed (forehead, frown, nose, crow's feet,
 under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
@@ -970,10 +986,19 @@ cd aaa/blender/character; SCAN=../../sources/character/scan
 python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
 python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
     --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/_ann --person ann.json --size 2048
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
 python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
+```
+
+`--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
+nobody's likeness and needs no credit. Skin and hair of made-up people are still rough. To look at heads and expressions:
+
+```bash
+godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
+    /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
 ```
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.

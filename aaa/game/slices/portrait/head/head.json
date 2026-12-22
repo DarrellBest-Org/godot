@@ -57,6 +57,11 @@
   "noseSneer_L",
   "noseSneer_R"
  ],
+ "iris_tint": [
+  0.5,
+  0.53,
+  0.48
+ ],
  "teeth_front": 0.10142,
  "landmarks": [
   [

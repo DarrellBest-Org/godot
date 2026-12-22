@@ -201,9 +201,10 @@ func _build_props() -> void:
 	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.8, 2.5), 0.008, 10000, 23, 0.16, 0.3, ^"../DriftDeck")
 	# Fallen wall tile, plaster and brick lying loose on the open floor, in drifts with bare tile between them.
 	_loose_shards(props, "ScatterBasin", Vector3(0, -DEPTH, 0), Vector2(15.6, 5.6), 2600, 24)
-	_loose_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.4, 2.3), 1700, 25)
-	_loose_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.4, 2.3), 1700, 26)
+	_deck_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.4), Vector2(23.6, 2.6), 4500, 24)
+	_deck_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.4), Vector2(23.6, 2.6), 4500, 25)
 	_drifts(props)
+	load("res://slices/pool/pool_litter.gd").build(props, _add, DEBRIS_WETNESS, DRESSING)
 	_dress()
 
 
@@ -539,8 +540,21 @@ func _loose_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2
 	field.set(&"kind_shares", PackedFloat32Array([0.12, 0.26, 0.44, 0.18]))
 	field.set(&"glaze_colors", PackedColorArray([Color(0.5, 0.66, 0.54), Color(0.8, 0.8, 0.74), Color(0.74, 0.73, 0.66)]))
 	field.set(&"patchiness", 0.45)
-	field.set(&"cell_size", 24.0)  # one cell: few pieces, and each cell is up to 36 draw calls
+	field.set(&"cell_size", 0.0)  # a few dozen draw calls however wide the floor
 	field.set(&"wetness", DEBRIS_WETNESS * 0.5)
+
+
+## The deck's own scatter: flat shards of its pale floor tile, hardly any lumps, clean enough to read on the wet floor.
+func _deck_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2, count: int, scatter_seed: int) -> void:
+	_loose_shards(parent, node_name, at, area, count, scatter_seed)
+	var field := parent.get_node(node_name)
+	field.set(&"size_min", 0.025)
+	field.set(&"size_max", 0.12)
+	field.set(&"size_exponent", 1.6)
+	field.set(&"thickness", 0.3)
+	field.set(&"kind_shares", PackedFloat32Array([0.0, 0.05, 0.94, 0.01]))
+	field.set(&"glaze_colors", PackedColorArray([Color(0.82, 0.86, 0.85), Color(0.71, 0.77, 0.76), Color(0.5, 0.66, 0.54)]))
+	field.set(&"wetness", 0.1)
 
 
 ## Soil and silt banked up against the basin's and the hall's walls and round the heaps (addons/aaa_drift), generated
