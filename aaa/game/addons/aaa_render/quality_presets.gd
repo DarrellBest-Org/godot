@@ -11,19 +11,19 @@ const PRESETS: Dictionary[String, Dictionary] = {
 	"low": {
 		"scale": 0.75, "msaa": Viewport.MSAA_DISABLED, "shadow_size": 2048,
 		"ssao": false, "ssil": false, "ssr": false, "volumetric_fog": false, "glow": true,
-		"motion_blur_samples": 8, "dof_rings": 3,
+		"motion_blur_samples": 8, "dof_rings": 3, "surface_filter": 0.0,
 		"foliage_density": 0.45, "foliage_distance": 0.17, "ground_cover_shadows": 0,
 	},
 	"medium": {
 		"scale": 1.0, "msaa": Viewport.MSAA_2X, "shadow_size": 4096,
 		"ssao": true, "ssil": false, "ssr": false, "volumetric_fog": true, "glow": true,
-		"motion_blur_samples": 16, "dof_rings": 4,
+		"motion_blur_samples": 16, "dof_rings": 4, "surface_filter": 1.0,
 		"foliage_density": 0.75, "foliage_distance": 0.33, "ground_cover_shadows": 1,
 	},
 	"high": {
 		"scale": 1.0, "msaa": Viewport.MSAA_4X, "shadow_size": 8192,
 		"ssao": true, "ssil": true, "ssr": true, "volumetric_fog": true, "glow": true,
-		"motion_blur_samples": 0, "dof_rings": 0,  # as authored
+		"motion_blur_samples": 0, "dof_rings": 0, "surface_filter": 1.0,  # as authored
 		"foliage_density": 1.0, "foliage_distance": 1.0, "ground_cover_shadows": 2,
 	},
 }
@@ -65,6 +65,7 @@ static func apply(preset: String, viewport: Viewport, environment: Environment) 
 	viewport.msaa_3d = p["msaa"]
 	_prepare_pipelines_for(p["msaa"])
 	AaaMotionBlur.sample_limit = p["motion_blur_samples"]
+	RenderingServer.global_shader_parameter_set(&"aaa_surface_filter", p["surface_filter"])
 	AaaDepthOfField.ring_limit = p["dof_rings"]
 	RenderingServer.directional_shadow_atlas_set_size(p["shadow_size"], true)
 	if environment != null:
