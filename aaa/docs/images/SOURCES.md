@@ -12,5 +12,6 @@ cover older sheets.
 | `grown-trees-vs-photos.jpg`, right; `grown-trees-grove.jpg`; `grown-trees-distance.jpg` | Our renders, no photographs. The alder's leaves come from Zack Abbey's (see `sources/trees/SOURCES.md`) | This repository | As the repository; the alder CC BY 4.0 |
 | `scanned-rubble.jpg`, the photo | Collapsed brick houses, Iran, 1990 | M. Mehrain, Dames and Moore, NOAA/NGDC [hazard image 284](http://www.ngdc.noaa.gov/hazardimages/picture/show/284) | Public domain (released by NOAA/NGDC) |
 | `scanned-concrete.jpg`, top row | Collapsed concrete building, Haiti, January 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/usgs-rapid-response-haiti-1), cropped and resized | Public domain (USGS) |
+| `scanned-timber.jpg`, top row | Collapsed buildings, Concepcion, Chile, 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/collapsed-building-12), cropped and resized | Public domain (USGS) |
 
 iNaturalist rows: photographer and licence were read from iNaturalist's open data set (`photos` and `observers` tables, 2026-12-22).

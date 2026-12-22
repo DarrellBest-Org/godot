@@ -13,6 +13,8 @@ uniform sampler2D piece_orm : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec3 scan_color : source_color = vec3(0.81);
 // 1: only strong colour is the finish (clay), so grey mortar on it keeps its own.
 uniform float finish_is_saturated : hint_range(0.0, 1.0) = 0.0;
+// How much darker than the scan a piece may be, each its own (old and new timber in one heap).
+uniform float tone_spread : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D piece_shapes : filter_nearest, repeat_disable;
 uniform int piece_table_size = 0;
 // Shadows come from the far version, shrunk to this so that it stays under the surface of the others.
@@ -75,6 +77,7 @@ void fragment() {
 	float low = min(albedo.r, min(albedo.g, albedo.b));
 	float strong = smoothstep(0.3, 0.6, (high - low) / max(high, 0.001));
 	albedo *= mix(vec3(1.0), finish / max(scan_color, vec3(0.01)), finished * mix(1.0, strong, finish_is_saturated));
+	albedo *= 1.0 - tone_spread * fract(piece_random * 7.31);
 	float rough = orm.g;
 	float water;
 	float occlusion = weather(albedo, rough, normalize(world_normal), world_pos, broad, fine, piece_random, depth, above_ground, 1.0, water);

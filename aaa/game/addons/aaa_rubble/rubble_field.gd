@@ -73,7 +73,8 @@ extends Node3D
 				pieces.pieces()
 ## A soft dark blot under each piece from this size (meters) that lies on the floor. 0: none.
 @export_range(0.0, 1.0, 0.005) var contact_min_size := 0.02
-## What the pile is made of: shares of concrete chunks, plaster slabs, ceramic tile shards and bricks (normalized).
+## What the pile is made of: shares of concrete chunks, plaster slabs, ceramic tile shards, bricks and timber (normalized).
+## Timber has no cut shape: its share counts only with a set of it in `piece_sets`.
 ## Each kind is a convex piece cut from its real stock by random fracture planes, so it has finished faces (paint,
 ## glaze, brick skin) and broken ones (core, biscuit, fired clay), and it lies at rest on its broad side.
 @export var kind_shares := PackedFloat32Array([0.35, 0.3, 0.2, 0.15])
@@ -128,8 +129,8 @@ const FINES_STEPS := 96  # they are seen close, so a wide heap gets a finer grid
 ## never shows through.
 const FAR_FADE := 0.1
 const CLASSES: Array[String] = ["large", "medium", "small"]
-enum Kind { CONCRETE, PLASTER, TILE, BRICK }
-const KINDS := 4
+enum Kind { CONCRETE, PLASTER, TILE, BRICK, TIMBER }
+const KINDS := 4  # the first ones have cut shapes, the rest come only from `piece_sets`
 ## Detail of the scanned lumps per class (CLASSES), as a share of `scan_triangles`.
 const SCAN_DETAIL: Array[float] = [1.0, 0.3, 0.12]
 ## Face tags in the meshes' UV.x: broken (a fracture), finished front, back, finished side.
@@ -350,7 +351,7 @@ func _finish_prepared_stats(data: Dictionary, triangles: int, col_tris: int, col
 		"pieces": _pieces.size(),
 		"kinds": {
 			"concrete": kind_counts[Kind.CONCRETE], "plaster": kind_counts[Kind.PLASTER],
-			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK],
+			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK], "timber": kind_counts[Kind.TIMBER],
 		},
 		"collision_triangles": col_tris,
 		"collision_hulls": col_hulls,
@@ -376,7 +377,8 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 	var high := log(size_high) if log_uniform else pow(size_high, power)
 	var buffers: Dictionary[Vector3i, PackedFloat32Array] = {}  # (cell x, cell z, class, kind, variant packed)
 	var counts := {"large": 0, "medium": 0, "small": 0}
-	var kind_counts := PackedInt32Array([0, 0, 0, 0])
+	var kind_counts := PackedInt32Array()
+	kind_counts.resize(Kind.size())
 	var hidden := 0
 	var loose_large: Array = []  # [mesh index, Transform3D] of large fragments on the floor outside the pile
 	var half := footprint * 0.5
@@ -432,12 +434,14 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 		if not piece.is_empty():
 			extent = _piece_scale(piece, size, rng) * piece["box"]
 		var basis := Basis.from_euler(Vector3(0.0, rng.randf() * TAU, 0.0))
-		var lean := 0.4 if stock == Kind.CONCRETE else 0.3
+		var lean := 0.4 if stock == Kind.CONCRETE else (0.15 if stock == Kind.TIMBER else 0.3)
 		var tilt := Vector3(rng.randf_range(-lean, lean), 0.0, rng.randf_range(-lean, lean))
 		if stock == Kind.CONCRETE and rng.randf() < 0.5:
 			tilt.x += PI
 		elif stock == Kind.BRICK and rng.randf() < 0.25:
 			tilt.x += PI * 0.5
+		elif stock == Kind.TIMBER and extent.z < 0.3 * extent.x and rng.randf() < 0.3:  # lumber on edge, not on end
+			basis = basis * Basis(Vector3.RIGHT, PI * 0.5)
 		elif not piece.is_empty() and rng.randf() < piece["face_down"]:
 			tilt.x += PI
 		var slope := _slope_with_noise(Vector2(x, z), shape_noise)
@@ -577,7 +581,7 @@ func generate() -> Dictionary:
 		"pieces": _pieces.size(),
 		"kinds": {
 			"concrete": kind_counts[Kind.CONCRETE], "plaster": kind_counts[Kind.PLASTER],
-			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK],
+			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK], "timber": kind_counts[Kind.TIMBER],
 		},
 		"collision_triangles": collision["surface_triangles"],
 		"collision_hulls": collision["hulls"],
@@ -1173,7 +1177,7 @@ func _extent(stock: int, size: float, rng: RandomNumberGenerator) -> Vector3:
 
 func _finish(stock: int, rng: RandomNumberGenerator) -> Color:
 	match stock:
-		Kind.PLASTER:
+		Kind.PLASTER, Kind.TIMBER:
 			return paint_colors[rng.randi() % paint_colors.size()] if not paint_colors.is_empty() else Color(0.85, 0.82, 0.74)
 		Kind.TILE:
 			return glaze_colors[rng.randi() % glaze_colors.size()] if not glaze_colors.is_empty() else Color(0.8, 0.82, 0.8)
@@ -1183,13 +1187,16 @@ func _finish(stock: int, rng: RandomNumberGenerator) -> Color:
 
 
 func _cumulative_shares() -> PackedFloat32Array:
-	var out := PackedFloat32Array()
+	var shares := PackedFloat32Array()
 	var total := 0.0
-	for k in KINDS:
-		total += maxf(kind_shares[k], 0.0) if k < kind_shares.size() else 0.0
+	for k in Kind.size():
+		var made := k < KINDS or _pieces.any(func(piece: Dictionary) -> bool: return piece["kind"] == k)
+		shares.append(maxf(kind_shares[k], 0.0) if k < kind_shares.size() and made else 0.0)
+		total += shares[k]
+	var out := PackedFloat32Array()
 	var running := 0.0
-	for k in KINDS:
-		running += (maxf(kind_shares[k], 0.0) if k < kind_shares.size() else 0.0) / total if total > 0.0 else 1.0 / KINDS
+	for k in Kind.size():
+		running += shares[k] / total if total > 0.0 else (1.0 / KINDS if k < KINDS else 0.0)
 		out.append(running)
 	return out
 
@@ -1198,7 +1205,7 @@ static func _pick_kind(cumulative: PackedFloat32Array, roll: float) -> int:
 	for k in cumulative.size():
 		if roll < cumulative[k]:
 			return k
-	return cumulative.size() - 1
+	return cumulative.find(cumulative[-1])  # rounding left the sum under the roll: the last kind with a share
 
 
 func _gather_pieces() -> Array[Dictionary]:
@@ -1265,6 +1272,8 @@ static func _piece_scale(piece: Dictionary, size: float, rng: RandomNumberGenera
 	var limits: Vector2 = piece["stretch"]
 	var low := 0.0 if piece["crumb"] else limits.x
 	var scale := clampf(size / piece["length"], low, limits.y) * rng.randf_range(0.97, 1.03)
+	if piece["lengthwise"] and not piece["crumb"]:
+		return Vector3(scale, 1.0, 1.0)
 	return Vector3(scale, minf(scale, 1.2), scale)
 
 
