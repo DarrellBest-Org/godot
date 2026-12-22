@@ -35,6 +35,9 @@ late_commands = "#define MODE_LATE_COMMANDS";
 //             camera only the start.
 // copy:       one workgroup per listed cluster: copies its indices to the pool.
 //
+// With streaming, clusters come in pages and only some pages are loaded. select
+// also notes how much each page is wanted, for the CPU to load later.
+//
 // After the depth prepass drew the early clusters:
 // late:          tests the others against the depth just drawn, so nothing that
 //                came into view is missing for a frame.
@@ -84,8 +87,8 @@ layout(push_constant, std430) uniform Params {
 	uint orthogonal;
 	uint flags;
 	uint late; // copy: only what late moved.
-	uint pad0;
-	uint pad1;
+	uint page_vertices; // 0 if every cluster is loaded, else clusters are in pages.
+	uint page_indices;
 }
 params;
 
@@ -97,6 +100,27 @@ params;
 #endif
 #if defined(MODE_SELECT) || defined(MODE_LATE)
 #define USE_VISIBILITY
+#endif
+
+#if defined(USE_LOD) || defined(MODE_COPY)
+#define NO_PAGE 0xFFFFFFFFu
+
+layout(set = 0, binding = 17, std430) restrict readonly buffer ClusterPages {
+	uvec2 data[]; // Its page, and that of the finer clusters it replaces.
+}
+cluster_pages;
+
+layout(set = 0, binding = 18, std430) restrict readonly buffer PageSlots {
+	uint data[]; // Where each page is, plus one; 0 if it is not loaded.
+}
+page_slots;
+#endif
+
+#ifdef MODE_SELECT
+layout(set = 0, binding = 19, std430) restrict buffer PageRequests {
+	uint data[]; // How much each page is wanted, 0 for not at all.
+}
+page_requests;
 #endif
 
 #ifdef USE_INSTANCES
@@ -298,6 +322,22 @@ float error_in_pixels(uint base, Instance instance) {
 	vec3 center = vec3(cluster_lod.data[base], cluster_lod.data[base + 1], cluster_lod.data[base + 2]);
 	return error_at(to_view_origin(instance, center), cluster_lod.data[base + 3], error, instance.scale.x);
 }
+
+// A page that is not loaded can't be drawn. Its clusters count as if what
+// replaces them had no error, and what replaces them as fine enough at any
+// error. Both sides see the same page, so the cut has neither holes nor cracks.
+void hide_missing(uint cluster, inout float self_error, inout float parent_error) {
+	if (params.page_vertices == 0) {
+		return;
+	}
+	uvec2 pages = cluster_pages.data[cluster];
+	if (page_slots.data[pages.x] == 0) {
+		parent_error = 0.0;
+	}
+	if (pages.y != NO_PAGE && page_slots.data[pages.y] == 0) {
+		self_error = 0.0;
+	}
+}
 #endif
 
 #ifdef USE_VISIBILITY
@@ -434,8 +474,11 @@ void main() {
 	}
 	Instance instance = instances.data[inst];
 	uint lod = cluster * LOD_STRIDE;
-	uint from = first_accepting(error_in_pixels(lod, instance));
-	uint to = first_accepting(error_in_pixels(lod + 5, instance));
+	float self_error = error_in_pixels(lod, instance);
+	float parent_error = error_in_pixels(lod + 5, instance);
+	hide_missing(cluster, self_error, parent_error);
+	uint from = first_accepting(self_error);
+	uint to = first_accepting(parent_error);
 	if (from >= to) {
 		return;
 	}
@@ -483,7 +526,9 @@ void main() {
 	}
 	Instance instance = instances.data[inst];
 	uint lod = cluster * LOD_STRIDE;
-	if (error_in_pixels(lod, instance) > budget.threshold || error_in_pixels(lod + 5, instance) <= budget.threshold) {
+	float self_error = error_in_pixels(lod, instance);
+	float parent_error = error_in_pixels(lod + 5, instance);
+	if (parent_error <= budget.threshold) {
 		return;
 	}
 
@@ -497,6 +542,20 @@ void main() {
 				seen = false;
 			}
 		}
+	}
+
+	if (params.page_vertices != 0) {
+		// Wanted by how far off the picture is without it, in steps of 1/64 octave.
+		// Errors grow towards the root, so coarser pages are wanted more.
+		float wanted = 1.0 + 64.0 * log2(parent_error / budget.threshold);
+		if (!seen) {
+			wanted -= 128.0; // Only shadows and other views draw it: a quarter of the detail will do.
+		}
+		atomicMax(page_requests.data[cluster_pages.data[cluster].x], uint(clamp(wanted, 1.0, 65535.0)));
+	}
+	hide_missing(cluster, self_error, parent_error);
+	if (self_error > budget.threshold || parent_error <= budget.threshold) {
+		return;
 	}
 	if (seen && (params.flags & FLAG_OCCLUSION) != 0) {
 		seen = test_depth(relative, radius) != HIDDEN;
@@ -561,10 +620,24 @@ void main() {
 	uint range = entry.y * RANGE_STRIDE;
 	uint offset = uint(cluster_range.data[range]);
 	uint count = uint(cluster_range.data[range + 1]);
+	uint slot_of_page = 0;
+	if (params.page_vertices != 0) {
+		slot_of_page = page_slots.data[cluster_pages.data[entry.y].x] - 1;
+		offset += slot_of_page * params.page_indices;
+	}
 	for (uint k = gl_LocalInvocationID.x; k < count; k += 128) {
-		if (first + k < total) {
-			pool.data[base + first + k] = cluster_indices.data[offset + k];
+		if (first + k >= total) {
+			break;
 		}
+		uint index;
+		if (params.page_vertices != 0) {
+			// Two 16-bit indices per integer, counted from the page's first vertex.
+			uint at = offset + k;
+			index = slot_of_page * params.page_vertices + ((cluster_indices.data[at >> 1] >> ((at & 1) * 16)) & 0xFFFF);
+		} else {
+			index = cluster_indices.data[offset + k];
+		}
+		pool.data[base + first + k] = index;
 	}
 }
 

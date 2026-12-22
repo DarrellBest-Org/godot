@@ -30,8 +30,11 @@
 
 #pragma once
 
+#include "virtual_geometry_pages.h"
+
 #include "core/io/resource.h"
 #include "core/math/aabb.h"
+#include "core/os/mutex.h"
 #include "core/templates/local_vector.h"
 
 class Material;
@@ -71,7 +74,11 @@ private:
 	int root_triangle_count = 0;
 	AABB aabb;
 	Ref<Material> material;
+	Ref<VirtualGeometryPages> pages; // Built when first needed.
+	bool pages_failed = false;
+	Mutex pages_mutex; // Nodes can be set up on several threads.
 
+	void _clusters_changed();
 	_FORCE_INLINE_ static bool _error_acceptable(const float *p_sphere, const CameraState &p_camera);
 
 protected:
@@ -105,6 +112,9 @@ public:
 	AABB get_aabb() const;
 	void set_material(const Ref<Material> &p_material);
 	Ref<Material> get_material() const;
+
+	// For streaming; null if the clusters can't be cut into pages.
+	Ref<VirtualGeometryPages> get_pages();
 
 	int get_cluster_count() const;
 	int get_vertex_count() const;

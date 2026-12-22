@@ -141,7 +141,7 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 	for (const Vector3 &v : vertices) {
 		aabb.expand_to(v);
 	}
-	emit_changed();
+	_clusters_changed();
 	return OK;
 }
 
@@ -280,9 +280,32 @@ PackedInt32Array VirtualMesh::get_cut_clusters(const Vector3 &p_position, float 
 	return out;
 }
 
+void VirtualMesh::_clusters_changed() {
+	{
+		MutexLock lock(pages_mutex);
+		pages.unref();
+		pages_failed = false;
+	}
+	emit_changed();
+}
+
+Ref<VirtualGeometryPages> VirtualMesh::get_pages() {
+	MutexLock lock(pages_mutex);
+	if (pages.is_null() && !pages_failed && !is_empty()) {
+		Ref<VirtualGeometryPages> built;
+		built.instantiate();
+		if (built->build_layout(cluster_lod, cluster_ranges, cluster_indices, get_vertex_count()) && built->build_vertices(arrays, get_vertex_count())) {
+			pages = built;
+		} else {
+			pages_failed = true;
+		}
+	}
+	return pages;
+}
+
 void VirtualMesh::set_arrays(const Array &p_arrays) {
 	arrays = p_arrays;
-	emit_changed();
+	_clusters_changed();
 }
 
 Array VirtualMesh::get_arrays() const {
@@ -291,7 +314,7 @@ Array VirtualMesh::get_arrays() const {
 
 void VirtualMesh::set_cluster_indices(const PackedInt32Array &p_indices) {
 	cluster_indices = p_indices;
-	emit_changed();
+	_clusters_changed();
 }
 
 PackedInt32Array VirtualMesh::get_cluster_indices() const {
@@ -300,7 +323,7 @@ PackedInt32Array VirtualMesh::get_cluster_indices() const {
 
 void VirtualMesh::set_cluster_ranges(const PackedInt32Array &p_ranges) {
 	cluster_ranges = p_ranges;
-	emit_changed();
+	_clusters_changed();
 }
 
 PackedInt32Array VirtualMesh::get_cluster_ranges() const {
@@ -309,7 +332,7 @@ PackedInt32Array VirtualMesh::get_cluster_ranges() const {
 
 void VirtualMesh::set_cluster_lod(const PackedFloat32Array &p_lod) {
 	cluster_lod = p_lod;
-	emit_changed();
+	_clusters_changed();
 }
 
 PackedFloat32Array VirtualMesh::get_cluster_lod() const {
@@ -318,7 +341,7 @@ PackedFloat32Array VirtualMesh::get_cluster_lod() const {
 
 void VirtualMesh::set_cluster_cull(const PackedFloat32Array &p_cull) {
 	cluster_cull = p_cull;
-	emit_changed();
+	_clusters_changed();
 }
 
 PackedFloat32Array VirtualMesh::get_cluster_cull() const {
