@@ -136,7 +136,7 @@ is part of the first feature that needs it.
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
 | R13 | [Water](R13-water.md) | 15 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
-| R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 20 | Add-on |
+| R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
 | R16 | [Many lights](R16-many-lights.md) (new) | 25 | Engine C++ |
 | R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 30 | Engine C++ |
 | R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 8 | Add-on |
@@ -145,7 +145,7 @@ is part of the first feature that needs it.
 | R21 | [Tessellation and displacement](R21-tessellation-and-displacement.md) (new) | 0 | Engine C++ |
 | R22 | [Volumetric effects](R22-volumetric-effects.md) (new) | 5 | Engine C++ |
 | R23 | [GPU work graphs](R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
-| R24 | [Gaussian splats and radiance fields](R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
+| R24 | [Gaussian splats and radiance fields](R24-gaussian-splats-and-radiance-fields.md) (new) | 18 | Add-on (compute) first |
 
 ### Post, camera and image quality (average 41)
 
