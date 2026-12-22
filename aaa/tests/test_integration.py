@@ -184,64 +184,28 @@ def test_the_mouse_turns_the_same_at_4k_in_a_smaller_window(settings: Settings) 
 
 
 @pytest.mark.godot
-def test_the_pool_stained_glass_colours_its_window_and_throws_its_patch_into_the_basin(settings: Settings) -> None:
+def test_the_pool_stained_glass_lights_the_basin_and_goes_out_with_the_sun(settings: Settings) -> None:
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True)["run_id"]
     try:
-        # The patch is placed a physics frame after the scene is ready: ask until it is there.
+        # The lights are placed a physics frame after the scene is ready: ask until they are there.
         for _ in range(50):
             glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
-            if "patch_position" in glass:
+            if glass["ready"]:
                 break
             time.sleep(0.1)
-        # No sun, no patch (review on PR 28).
+        # No sun, no coloured light (review on PR 28).
         platform.runs.request(run_id, {"op": "set", "node": "Lighting/Sun", "property": "visible", "value": "false"})
         sunless = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
     finally:
         platform.runs.stop(run_id)
-    print("stained glass:", glass, "without the sun:", sunless["patch_visible"])
-    assert glass["patch_visible"] and not sunless["patch_visible"]
-    assert not sunless["bounce_visible"], "no sun, no bounce light either"
-    # Soft light (owner, 2026-12-21: "too sharp on the ground, no diffused at all"): layered decals whose blur grows
-    # with distance from the window, a scattered-light halo and a coloured bounce light.
-    blur = glass["blur_meters"]
-    assert glass["decals"] == len(blur) + 1 and glass["has_halo"] and glass["bounce"]
-    assert blur[0] < blur[-1] and all(b >= a for a, b in itertools.pairwise(blur)), blur
-    assert max(glass["bounce_color"]) == pytest.approx(1.0)
-    assert glass["pane_balance"] > 0, "dim panes are lifted so blue and red survive the blur (PR 70 review)"
-    # The blur must not grey the glass (review on PR 67): every layer keeps most of the image's saturation.
-    sharp_saturation, *layer_saturation = glass["saturation"]
-    assert min(layer_saturation) > 0.85 * sharp_saturation, glass["saturation"]
-    assert glass["glass_surfaces"] > 0, "the x = -3 window's glass took the image"
-    x, _, z = glass["patch_position"]
-    # Through the x = -3 window along the late sun (toward +x, -z): the patch lands in the basin (|z| < 3).
-    assert -3.0 < z < 3.0 and -3.0 < x < 6.0
-
-
-@pytest.mark.godot
-def test_stained_glass_softness_can_be_turned_off_for_one_sharp_patch(settings: Settings) -> None:
-    platform = Platform(settings)
-    run_id = platform.runs.start(headless=True)["run_id"]
-    try:
-        for _ in range(50):
-            if "patch_position" in platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]:
-                break
-            time.sleep(0.1)
-        for prop, value in [("penumbra_degrees", "0.0"), ("halo", "0.0"), ("bounce", "0.0")]:
-            platform.runs.request(
-                run_id, {"op": "set", "node": "Lighting/StainedGlass", "property": prop, "value": value}
-            )
-        for _ in range(100):
-            glass = platform.runs.request(run_id, {"op": "state"})["stained_glass"]["StainedGlass"]
-            if glass.get("decals") == 1 and "patch_position" in glass:
-                break
-            time.sleep(0.1)
-    finally:
-        platform.runs.stop(run_id)
-    print("sharp stained glass:", glass)
-    assert glass["decals"] == 1 and not glass["has_halo"] and not glass["bounce"]
-    # Exactly the original decal: Godot's default fades, not the layers' linear ones.
-    assert glass["first_fades"] == [pytest.approx(0.3), pytest.approx(0.3)]
+    print("stained glass:", glass, "without the sun:", sunless["lit"])
+    assert glass["ready"] and glass["lit"] and not sunless["lit"]
+    assert glass["windows"] == glass["sun_blockers"] > 1 and glass["glass_surfaces"] >= glass["windows"]
+    # Soft light (owner, 2026-12-21: "too sharp on the ground, no diffused at all"): several lights over the spread.
+    assert glass["lights"] == 7 and glass["scatter_degrees"] > 0
+    # Through the sun-side windows along the late sun (toward -z): the middle window's light lands in the basin.
+    assert -3.1 < glass["landing"][2] < 3.1
 
 
 @pytest.mark.godot
@@ -576,7 +540,10 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     big = pile(1_000_000, 7)
     assert big["requested"] == 1_000_000 and big["drawn"] + big["hidden"] == 1_000_000
     assert big["hidden"] > big["drawn"], "most of a pile's volume is buried"
-    assert big["small"] > big["medium"] > big["large"] > 0, "a power law: many small pieces, few large"
+    small, medium, large = big["whole_sizes"]
+    assert small > medium > large > 0, "a power law: many small pieces, few large (covered pieces included)"
+    assert 0.2 < big["covered_share"] < 0.9, "pieces under others are left out"
+    assert min(big["small"], big["medium"], big["large"]) > 0
     # Four kinds x three shapes per size class and cell: about 650 multimeshes for this 12 x 8 m pile.
     assert big["seconds"] < 120 and big["multimeshes"] < 800, "generous: slow CI machines vary"
     kinds = big["kinds"]
@@ -593,6 +560,13 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["litter_lowest_on_soil"] > 0.02, "on the 5 cm of soil, not under it"
     assert big["litter_in_corners"] > 0 and big["litter_pegs"] == 0
     assert 0 < big["litter_contacts"] <= big["litter_drawn"], "a contact blot under each piece on the floor"
+    # From `far_range` a heap is its biggest pieces over one simple mesh, whatever its size.
+    assert 1_000 < big["far_triangles"] < 25_000 < big["triangles"]
+    # Broken timbers and slabs lie on the heap (sunk 3 cm at most, plus what a hump between the probed points adds),
+    # inside their bounds, each with a collision shape; a timber once came out inside out (negative volume).
+    assert (big["wreck_timbers"], big["wreck_slabs"], big["wreck_shapes"]) == (12, 8, 20)
+    assert big["wreck_timber_volume"] > 0 and big["wreck_flipped_faces"] == 0
+    assert big["wreck_deepest"] < 0.08 and big["wreck_outside"] <= 0
     assert big["shadow_casting_cells"] > 0 and big["non_large_shadow_casting_cells"] == 0
     assert big["unbounded_small_cells"] == 0, "medium and small pieces have a draw distance"
     # A tall pile is climbable: a surface over its footprint, a hull per loose large piece, nothing for the rest.
@@ -615,9 +589,12 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     platform = Platform(settings)
     run_id = platform.runs.start(headless=True)["run_id"]
     try:
-        rubble = platform.runs.request(run_id, {"op": "state"})["rubble"]
+        state = platform.runs.request(run_id, {"op": "state"})
     finally:
         platform.runs.stop(run_id)
+    rubble, wrecks = state["rubble"], state["large_debris"]
+    assert set(wrecks) == {"WreckDeck", "WreckBasin"}
+    assert all(wreck["timbers"] > 0 and wreck["slabs"] > 0 for wreck in wrecks.values())
     assert set(rubble) == {"RubbleDeck", "RubbleBasin", "LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
     piles = {name: rubble[name] for name in ("RubbleDeck", "RubbleBasin")}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"

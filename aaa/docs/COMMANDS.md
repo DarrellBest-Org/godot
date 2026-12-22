@@ -334,6 +334,16 @@ adds `kinds` (drawn per kind); `rubble_check.gd` also checks the kit (`kit_worst
 shadows; medium ones draw to `medium_range`, small ones (under `small_size`) to `small_range`, fading. Same
 `seed`, same pile. Its state (`rubble.<node name>`: requested, drawn, hidden, per class, multimeshes, seconds,
 and `fingerprint`, a hash of every instance buffer that two builds of one seed share) is in every run's state.
+**Cost.** Pieces that others cover from every side are left out (`skip_covered`), scanned lumps get simpler shapes in the
+smaller classes (`SCAN_DETAIL`), and from `far_range` (30 m) a heap is its `far_pieces` biggest pieces over its body,
+about 15,000 triangles. The body is one simple mesh that lies under the pieces at every distance, so no light shows through. `stats.triangles` and `stats.far_triangles` give both. For streets full of heaps, lower
+`far_range` first, then `fragment_count`. Debris is on render layer 19, so the dust bed's Decal stays off it.
+
+**Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the
+heap named by `heap`: propped on the highest points under them, inside `bounds`. `solid` gives each a collision box (off by default: the heap is solid, and loose
+planks snag a player walking over it). `timber_material` takes
+`rubble_timber.gdshader` with a wood scan. State: `large_debris.<node name>`.
+
 `AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:
 `godot --headless --path game --script res://addons/aaa_rubble/rubble_check.gd -- 1000000 7`.
 Fragments take light from the bake's probes, not the lightmap. Collision: a pile at least `collision_min_height`
@@ -467,6 +477,62 @@ median 5.39/5.30 ms without, 5.54/5.44 ms with (two runs each, about +0.15 ms), 
 (the three buffers account for 25 MB; the other 10 MB is not traced). Forward+ only so far (Mobile untested); both
 eyes share one grain pattern in stereo.
 
+## Sky, clouds and haze (`addons/aaa_sky`)
+
+`AaaSky` (`addons/aaa_sky/sky.gd`) is one node for the outdoors: the sun's colour and strength, the sky, volumetric
+clouds and distance haze, from one description of the air and one scale of light. It is physical (Rayleigh, aerosol,
+ozone, multiple scattering after Hillaire 2020), so noon, sunset and dusk need no presets.
+
+```gdscript
+var sky := AaaSky.new()
+sky.world = $WorldEnvironment      # gets the Sky, ambient and reflected light from it, and the haze effect
+sky.sun_light = $Sun               # a DirectionalLight3D: gets direction, colour and energy
+sky.sun_from = AaaSky.SunFrom.CLOCK
+sky.latitude = 34.05; sky.longitude = -118.25; sky.utc_offset = -7; sky.hour = 17.5
+sky.visibility_km = 30             # 200 alpine, 60 clear, 20 a hazy city, 5 mist
+sky.cloud_cover = 0.35             # the share of the sky hidden
+add_child(sky)
+```
+
+| Want | Use |
+|---|---|
+| The game turns its own sun | `sun_from = LIGHT`; the node reads the light's direction and writes its colour and energy |
+| The game sets its own light | `drive_light = false`; read `sun_colour`, `sun_energy`, `sun_direction` and `sun_share()`, on `changed` |
+| Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
+| A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
+| Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
+
+Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
+energy; through clear noon air about 0.8 is left. Sky, ambient light and haze follow from the same number, so do
+not add a flat ambient colour or Environment's own distance fog on top; set the picture's brightness with exposure.
+`white_kelvin` is the camera's white balance (5500, daylight). Volumetric fog can stay on for what is near; mist under
+about 3 km of visibility is its job, and for mist set `haze_height_km` to 0.2 or 0.3.
+
+How it works: compute passes fill tables (transmittance and multiple scattering when the air changes, the sky when the
+sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, which one matrix turns into linear sRGB.
+Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps. The haze is a 32 x 32 x 32
+grid through the frustum, applied by depth after the transparent pass. A sheet of cirrus sits above the clouds.
+
+Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
+
+| Check | Measured (llvmpipe, 2026-12-22) |
+|---|---|
+| light model against 6 measured clear skies (Poly Haven HDRIs, sun at 1 to 50 degrees, 25 directions each) | 0.10 to 0.23 stops mean, each sky with its own exposure and haze |
+| rendered sky and sun against the light model | within 0.02 stops at 45 degrees of sun; at 6 degrees 0.04 in green and 0.12 in blue |
+| four wavelengths against 37 | 0.3 % rms |
+| `cloud_cover` against the share of the sky hidden | within 0.01 |
+
+![A day from dawn to sunset, one frame in 13](images/sky-day.jpg)
+
+`addons/aaa_sky/sky_check.gd` renders any list of shots (see its header). Editing a `.glslinc` file does not make Godot
+import the shaders that include it again: delete `.godot/imported/*.glsl-*` and run `aaa import`.
+
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); cloud shadows dim the whole sun instead of moving over the ground (Godot's
+directional light takes no mask; engine work); no moon or stars (`night_colour` is a floor); the camera must stay below the
+clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
+behind them.
+
 ## Motion blur (`AaaMotionBlur`)
 
 `AaaMotionBlur` (`addons/aaa_render/motion_blur.gd`) is a CompositorEffect that blurs each pixel along its own path on
@@ -599,15 +665,21 @@ pool's four notices (`poster_*.png`) are placed by `build_pool.gd`'s POSTERS tab
 `decals/flat_normal.png` and a matte `paper_orm.png` or glossy `enamel_orm.png`, so the decal hides the tile grout
 and has its own roughness (albedo alone left the grout and the tile's gloss showing through).
 
-`aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: seeded
-Voronoi panes mirrored left to right, warm panes round a rose, lead lines and a border. Alpha is opacity (lead 255,
-glass 220). Same seed, byte-identical image. Default path `artifacts/decals/stained_glass_<seed>.png`.
+`aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: irises on
+sword leaves against pale streaky glass, a border of small panes, lead wherever two panes meet, mirrored left to
+right. Alpha is opacity (lead 255, glass 240). The seed picks the flowers' colours, heights and the streaks; same
+seed, byte-identical image. Give `--size` the window's own shape. Default path
+`artifacts/decals/stained_glass_<seed>.png`.
 
-`AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) makes one such image drive a window: its
-`window`'s glass surfaces show the image (glowing by `glow`) and join the lightmap bake, and at run time a Decal
-projects the image along `sun` from the window onto what the light reaches (`patch_energy`). The harness state
-reports `stained_glass.<node>.glass_surfaces`, `patch_position` and `patch_size`. Clay mode leaves it out. The
-pool's is `Lighting/StainedGlass` on the x = -3 south window (`game/textures/glass/pool_stained_glass.png`).
+`AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) lets sunlight through `windows` in the colours of
+`images` (used in turn). Their glass shows the images (glowing by `glow`) and joins the lightmap bake. At run time the
+panes stop the sun and seven shadowed spot lights far behind the windows (`samples`, one is the cheap setting) shine
+through them instead, each carrying a photograph of the windows taken from the light. So it is light, not a picture: it
+shades what it lands on, objects and lead bars block it, and `scatter_degrees` makes it softer the farther it travels.
+Each light has a shadow map over all the windows; the GPU cost is not measured yet. It needs a fixed sun, windows facing
+one way, and two free render layers (`window_layer` and the next). The harness state reports
+`stained_glass.<node>`: `ready`, `lit`, `lights`, `windows`, `landing`, `tint`. Clay mode leaves it out unless
+`aaa reference --keep-glass`. The pool's is `Lighting/StainedGlass`, on all ten sun-side windows.
 
 `aaa stain --seed 2` (MCP `make_stain_texture`) draws a water stain from a leak: broad tongues and thin runs
 from a source along the top, three to five drying cycles overlapping, each a warm-brown damp area with a dark tide
@@ -656,6 +728,8 @@ the game's lighting against ground truth:
 2. `blender_scripts/reference_render.py` path-traces the view in Cycles (AgX) with every surface 0.5 grey clay,
    see-through materials clear, the sun at Godot's irradiance (energy x pi) and the HDRI turned so its
    brightest spot sits on the sun (as the pool turns its sky).
+   `--keep-glass` keeps stained glass, and the coloured light through it, in both renders; Cycles draws it as flat
+   glass, so its light has sharper edges than the game's `scatter_degrees` gives.
 3. `gdscripts/clay_scene.gd` saves `<scene>_clay.tscn` (the scene plus `addons/aaa_render/clay_override.gd`:
    every surface clay, see-through ones (glass, water) fully clear as Cycles draws them,
    its LightmapGI emptied), `aaa bake` bakes the variant's own clay lightmap (`--bake`: `scene` = its LightmapGI's

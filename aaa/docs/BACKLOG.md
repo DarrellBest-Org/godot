@@ -170,9 +170,9 @@ Next (in order)
    `claude/rubble-collision`): the pile's surface plus a hull per loose large piece; the player now stands on the
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (see `BOARD.md`) (branch `claude/stained-glass`): `aaa glass` and
-   `AaaStainedGlass`; the pool's x = -3 south window. The bake only dims that window's sky light (no colour seen
-   in the lightmap); the coloured floor patch is a Decal, soft since 2026-12-22 (layered penumbra decals, halo, bounce light; R5). Open: a light-cookie-style tinted sun through the glass
-   (Godot's DirectionalLight3D has no projector), so the patch is added colour, not filtered sunlight.
+   `AaaStainedGlass`. Real coloured light since 2026-12-22 (R5): shadowed lights carrying a photograph of the windows,
+   in place of the decals, on all ten sun-side windows. Owed: its GPU cost on real hardware; the pool's lightmap was
+   baked with one stained window, so the bounce light on the walls lacks the other nine windows' colour until the rebake.
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (see `BOARD.md`) (branch `claude/native-4k`): a run renders and captures the
    `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
    the pool's route at 4K is measured. Open: HDR output; a native-resolution (fullscreen at the display's size)
@@ -240,10 +240,15 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 ## Owed or small, from the R7 step 1 review (PR 76)
 
 - Owed on Thor: GPU timings of the BLAS builds, TLAS build and debug pass (PASS-MS); a card without ray query support must start with RT enabled and print the "no ray query support" notice.
-- `tlas_build` skips the hit-SBT-range check whenever the device supports ray query; key it on the caller instead so ray tracing pipeline users keep validation.
 - Ray tracing heaps only grow; add shrink or compaction for levels that peaked high.
 - `mesh_create_arrays_from_surface_data` runs on the render thread for every surface added with RT on; time it for big streamed meshes.
 - Add a scene-level test (add/free 600 meshes: stats return to 0, heap capacity stable, no errors).
+
+## Owed or small, from the R7 step 2 review (PR 91)
+
+- Owed on Thor: GPU time and memory of the card captures and the reflection pass; whether the real driver prints `OpTypeRayQueryKHR is not supported yet.` at startup, as lavapipe does twice.
+- `aaa playtest` waits 240 s for `HARNESS READY`; with RT on the pool can miss that on a software renderer. Allow a longer first run.
+- With texture streaming on, check whether a card can keep a low mip of a texture that was not resident when it was captured.
 
 ## Owed or small, from the G5 reviews (PRs 83 and 93)
 
@@ -254,6 +259,13 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 
 ## Owed, from the G8 debris review (PR 73)
 
-- Pool load time: on cloud llvmpipe it rose from about 99 s to 140-199 s with the soil banks and the new rubble. The cause is unknown (generating them takes about 3 s). Find it, and measure the load on Thor.
-- Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice) and of the rubble's multimeshes (one per kind, shape, size class and cell).
+- Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
+- Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice, plus its clods and chips) and of the rubble's multimeshes (one per kind, shape, size class and cell).
 - Owed on Thor: the crest of the basin heap is near white in direct sun at LOW on llvmpipe (view_5); check it on a real GPU.
+
+## Owed or small, from the R9 sky work
+
+- Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
+  TAA and FSR2; a run on the Mobile renderer.
+- `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
+  passed since. Cause unknown.

@@ -203,6 +203,8 @@ func _build_props() -> void:
 	# north wall. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
 	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.24)
 	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.2, 2.5), 0.6, 60000, 12, 0.24)
+	_large_debris(props, "WreckDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.2, 2.0), Rect2(-4.6, -1.25, 9.2, 2.55), 9, 6, 31)
+	_large_debris(props, "WreckBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.4, 2.4), Rect2(-4.9, -1.2, 9.8, 5.0), 13, 9, 32)
 	# Litter: crumbs, chips and a few bigger pieces, lying mostly in the soil at the walls and in the corners.
 	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.9, 5.9), 0.01, 16000, 21, 0.2, 0.3, ^"../DriftBasin")
 	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.8, 2.5), 0.008, 10000, 22, 0.16, 0.3, ^"../DriftDeck")
@@ -427,6 +429,25 @@ func _dress() -> void:
 		# Props take light from the bake's probes and the sun; they move, so they are not in the lightmap.
 		for mesh in instance.find_children("*", "GeometryInstance3D", true, false):
 			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+
+
+## Broken timbers and slabs of tiled screed lying on a heap (addons/aaa_rubble/large_debris.gd). `bounds` keeps them
+## out of the walls, in the heap's own X and Z.
+func _large_debris(parent: Node3D, node_name: String, heap: NodePath, at: Vector3, footprint: Vector2, bounds: Rect2,
+		timbers: int, slabs: int, debris_seed: int) -> void:
+	var wood := ShaderMaterial.new()
+	wood.shader = load("res://addons/aaa_rubble/rubble_timber.gdshader")
+	for map: Array in [["albedo", "diff"], ["normal", "nor_gl"], ["arm", "arm"]]:
+		var path := "res://assets/polyhaven/rough_wood/rough_wood_%s_1k.jpg" % map[1]
+		if ResourceLoader.exists(path):
+			wood.set_shader_parameter("wood_" + String(map[0]), load(path))
+	var wreck: Node3D = load("res://addons/aaa_rubble/large_debris.gd").new()
+	wreck.name = node_name
+	wreck.position = at
+	for entry: Array in [["heap", heap], ["footprint", footprint], ["bounds", bounds], ["timber_count", timbers],
+			["slab_count", slabs], ["seed", debris_seed], ["timber_material", wood]]:
+		wreck.set(entry[0], entry[1])
+	_add(parent, wreck)
 
 
 func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2, peak: float, count: int,
@@ -688,16 +709,21 @@ func _build_lighting() -> void:
 	sun.directional_shadow_max_distance = 45.0
 	_add(lighting, sun)
 
-	# Stained glass in the sun-side window at x = -3: one image colours the glass, the bake's light through it and
-	# the patch the sun throws into the basin (addons/aaa_render/stained_glass.gd; image from `aaa glass --seed 3`).
+	# Stained glass in every sun-side window, in turn: images colour the glass, the bake's light through it and the
+	# sunlight it lets in (addons/aaa_render/stained_glass.gd; images from `aaa glass --seed 3`, 4 and 5).
 	var stained: Node3D = load("res://addons/aaa_render/stained_glass.gd").new()
 	stained.name = "StainedGlass"
 	_add(lighting, stained)
-	for bay in _root.get_node("Walls").get_children():
-		if (bay as Node3D).position.is_equal_approx(Vector3(-3, 0, HALF_Z + WALL_OFFSET)):
-			stained.set(&"window", stained.get_path_to(bay))
+	var windows: Array[NodePath] = []
+	for bay: Node3D in _root.get_node("Walls").get_children():
+		if String(bay.name).begins_with("arch_bay") and is_equal_approx(bay.position.z, HALF_Z + WALL_OFFSET):
+			windows.append(stained.get_path_to(bay))
+	stained.set(&"windows", windows)
 	stained.set(&"sun", stained.get_path_to(sun))
-	stained.set(&"image", load("res://textures/glass/pool_stained_glass.png"))
+	var images: Array[Texture2D] = []
+	for flower: String in ["violet", "rose", "blue"]:
+		images.append(load("res://textures/glass/iris_%s.png" % flower))
+	stained.set(&"images", images)
 
 	var lightmap := LightmapGI.new()
 	lightmap.name = "LightmapGI"
