@@ -247,7 +247,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 45 | Engine C++ |
 | R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 51 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](aaa/docs/features/R7-hardware-ray-tracing.md) | 3 | Engine C++ |
-| R8 | [Volumetric fog and light shafts](aaa/docs/features/R8-volumetric-fog-and-light-shafts.md) | 55 | Engine C++ for froxel changes; add-on for the screen-space path |
+| R8 | [Volumetric fog and light shafts](aaa/docs/features/R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](aaa/docs/features/R9-sky-atmosphere-and-clouds.md) | 25 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](aaa/docs/features/R10-materials-and-shaders.md) | 50 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](aaa/docs/features/R11-decals.md) | 64 | Add-on |
@@ -327,7 +327,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | T5 | [Profiling and performance gates](aaa/docs/features/T5-profiling-and-performance-gates.md) | 50 | Tools |
 | T6 | [Editor and asset validation](aaa/docs/features/T6-editor-and-asset-validation.md) | 62 | Tools |
 | T7 | [Engine builds and releases](aaa/docs/features/T7-engine-builds-and-releases.md) | 25 | Tools |
-| T8 | [Engine (C++) changes](aaa/docs/features/T8-engine-c-changes.md) | 20 | Engine C++ |
+| T8 | [Engine (C++) changes](aaa/docs/features/T8-engine-c-changes.md) | 25 | Engine C++ |
 | T9 | [Platforms](aaa/docs/features/T9-platforms.md) | 55 | Tools |
 | T10 | [Asset pipeline and interchange](aaa/docs/features/T10-asset-pipeline-and-interchange.md) (new) | 50 | GDExtension |
 | T11 | [Crash reporting and telemetry](aaa/docs/features/T11-crash-reporting-and-telemetry.md) (new) | 10 | Add-on |

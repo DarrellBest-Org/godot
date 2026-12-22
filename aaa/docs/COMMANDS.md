@@ -394,6 +394,14 @@ the mean absolute error inside the mirror against the layer method is 38.76 of 2
 (llvmpipe; `docs/images/oblique-mirror.jpg`). Limits: perspective cameras, Forward+ and Mobile only; the clip is
 applied to the rasterised projection, so a mirror camera should keep SSAO, SSR and depth fog off (the node does).
 
+Volumetric fog multiple scattering (fork engine): `Environment.volumetric_fog_multiple_scattering` (0 to 1, default 0 =
+the stock single scattering result). The froxel light loop sums three octaves per light: weight (0.5 s)^n, phase
+eccentricity g * 0.5^n, shadow strength 0.5^n (a cheap stand-in for light that bounced inside the fog reaching shadowed
+fog). `fog_scatter_check.gd` (tests/test_fog_scatter.py): a wall shades half the view of a lamp in fog; the shadowed
+half is 0.0 / 21.9 / 39.8 of 255 at strength 0 / 0.5 / 1, the lit side 5.0 / 22.9 / 36.9 (llvmpipe, 640x360;
+`docs/images/fog-multiple-scattering.jpg`, brightened x3 for display). Not compared to a Cycles volume yet; cost on a
+real GPU is owed.
+
 ## Decals
 
 `aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's
