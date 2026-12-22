@@ -181,16 +181,16 @@ func _build_props() -> void:
 	# Fallen plaster, brick and concrete: one heap on the deck against the north wall, one slumped against the basin's
 	# north wall. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
 	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.24)
-	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.2, 2.5), 0.6, 60000, 12, 0.24)
+	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -2.0), Vector2(3.6, 1.8), 0.5, 35000, 12, 0.24)
 	_large_debris(props, "WreckDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.2, 2.0), Rect2(-4.6, -1.25, 9.2, 2.55), 9, 6, 31)
-	_large_debris(props, "WreckBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.4, 2.4), Rect2(-4.9, -1.2, 9.8, 5.0), 13, 9, 32)
+	_large_debris(props, "WreckBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -2.0), Vector2(3.6, 1.8), Rect2(-4.9, -0.95, 9.8, 3.2), 9, 5, 32)
 	_metal_debris(props, "SteelDeck", ^"../RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.0, 1.9), Rect2(-4.6, -1.2, 9.2, 2.5), [3, 3, 1], 71)
-	_metal_debris(props, "SteelBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(3.8, 2.2), Rect2(-4.9, -1.15, 9.8, 4.9), [4, 5, 2], 72)
+	_metal_debris(props, "SteelBasin", ^"../RubbleBasin", Vector3(-3, -DEPTH, -2.0), Vector2(3.2, 1.6), Rect2(-4.9, -0.9, 9.8, 3.1), [3, 4, 1], 72)
 	# Banks of fallen wall at the foot of the walls, between the ladders and columns and clear of the walking route.
 	for bank: Array in [
 		# wall's foot (middle of the bank), length, depth, height, the way the wall faces, planks, slabs
-		[Vector3(-1.7, -DEPTH, BASIN_Z), 6.6, 1.9, 0.95, 180.0, 14, 9],
-		[Vector3(3.2, -DEPTH, -BASIN_Z), 5.4, 1.5, 0.65, 0.0, 7, 5],
+		[Vector3(-1.7, -DEPTH, BASIN_Z), 5.2, 1.35, 0.75, 180.0, 9, 6],
+		[Vector3(3.2, -DEPTH, -BASIN_Z), 4.2, 1.1, 0.5, 0.0, 5, 3],
 		[Vector3(2.0, 0, HALF_Z - 0.03), 3.3, 1.1, 0.45, 180.0, 4, 3],
 	]:
 		_bank(props, bank)
@@ -198,12 +198,16 @@ func _build_props() -> void:
 	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.9, 5.9), 0.01, 16000, 21, 0.2, 0.3, ^"../DriftBasin")
 	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.8, 2.5), 0.008, 10000, 22, 0.16, 0.3, ^"../DriftDeck")
 	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.8, 2.5), 0.008, 10000, 23, 0.16, 0.3, ^"../DriftDeck")
+	# Fallen wall tile, plaster and brick lying loose on the open floor, in drifts with bare tile between them.
+	_loose_shards(props, "ScatterBasin", Vector3(0, -DEPTH, 0), Vector2(15.6, 5.6), 2600, 24)
+	_loose_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.4, 2.3), 1700, 25)
+	_loose_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.4, 2.3), 1700, 26)
 	_drifts(props)
 	_dress()
 
 
 ## The hall leaks: its debris is soaked (0 dry, 1 dripping).
-const DEBRIS_WETNESS := 0.85
+const DEBRIS_WETNESS := 0.5
 
 ## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
 ## collects. Each entry: model, position, yaw degrees, and an optional tip (degrees about X, then Z).
@@ -525,6 +529,19 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	_add(parent, field)
 
 
+## Loose pieces a hand to a brick in size over a floor: mostly shards of the walls' tile, pale enough to read against it.
+func _loose_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2, count: int, scatter_seed: int) -> void:
+	_rubble(parent, node_name, at, area, 0.01, count, scatter_seed, 0.22)
+	var field := parent.get_node(node_name)
+	field.set(&"size_min", 0.035)
+	field.set(&"size_exponent", 1.9)
+	field.set(&"kind_shares", PackedFloat32Array([0.12, 0.26, 0.44, 0.18]))
+	field.set(&"glaze_colors", PackedColorArray([Color(0.5, 0.66, 0.54), Color(0.8, 0.8, 0.74), Color(0.74, 0.73, 0.66)]))
+	field.set(&"patchiness", 0.45)
+	field.set(&"cell_size", 24.0)  # one cell: few pieces, and each cell is up to 36 draw calls
+	field.set(&"wetness", DEBRIS_WETNESS * 0.5)
+
+
 ## Soil and silt banked up against the basin's and the hall's walls and round the heaps (addons/aaa_drift), generated
 ## when the scene loads. Visual only: the walking route keeps its floor.
 func _drifts(parent: Node3D) -> void:
@@ -559,12 +576,12 @@ func _drifts(parent: Node3D) -> void:
 	for entry: Dictionary in [
 		{
 			"name": "DriftBasin", "position": Vector3(0, -DEPTH, 0), "size": Vector2(2 * BASIN_X, 2 * BASIN_Z),
-			"seed": 51, "peak_height": 0.12, "reach_min": 0.25, "reach_max": 1.5, "patches": 0.62, "gaps": 0.4, "raggedness": 0.75,
+			"seed": 51, "peak_height": 0.12, "reach_min": 0.2, "reach_max": 0.9, "patches": 0.3, "gaps": 0.4, "raggedness": 0.75,
 			"walls": PackedVector2Array([
 				Vector2(-BASIN_X, -BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, BASIN_Z),
 				Vector2(-BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(BASIN_X, BASIN_Z)]),
 			# The heap, the debris models, the bags in the corner and the tyre.
-			"mounds": PackedVector4Array([Vector4(-3, -1.75, 1.9, 0.07), Vector4(5, 1, 0.8, 0.04),
+			"mounds": PackedVector4Array([Vector4(-3, -2.0, 1.6, 0.06), Vector4(5, 1, 0.8, 0.04),
 				Vector4(1.5, -2.4, 0.8, 0.05), Vector4(-6.7, -2.3, 0.7, 0.05), Vector4(3.0, 1.6, 0.4, 0.03)]),
 		},
 		{

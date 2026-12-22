@@ -3,7 +3,7 @@
 // The air between the camera and everything in view, on a coarse grid through the frustum: light added (layer 0 of
 // the pair) and share of the light behind that is left. Slice k is at (k / last)^2 of the range.
 
-// air.glslinc f33756aa9b06
+// air.glslinc 93e063be2dd7
 #include "air.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;

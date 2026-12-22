@@ -544,8 +544,9 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert small > medium > large > 0, "a power law: many small pieces, few large (covered pieces included)"
     assert 0.2 < big["covered_share"] < 0.9, "pieces under others are left out"
     assert min(big["small"], big["medium"], big["large"]) > 0
-    # Four kinds x three shapes per size class and cell: about 650 multimeshes for this 12 x 8 m pile.
-    assert big["seconds"] < 120 and big["multimeshes"] < 800, "generous: slow CI machines vary"
+    # Four kinds x three shapes x three size classes, in cells sized by their triangles. In cells of 4 m it was 531.
+    assert big["seconds"] < 120, "generous: slow CI machines vary"
+    assert big["multimeshes"] < 250
     kinds = big["kinds"]
     assert sum(kinds.values()) == big["drawn"] and min(kinds.values()) > 0, "every kind of debris in the heap"
     assert kinds["concrete"] > kinds["brick"], "the default mix: concrete, plaster and tile, a fifth brick"
@@ -589,9 +590,21 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     def same_seed_part(stats: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in stats.items() if key != "seconds"}
 
+    # Distant versions of timbers, slabs and steel: a fraction of the triangles in nearly the same outline.
+    near, far = big["wreck_triangles"]
+    assert 0 < far < near / 5 and big["wreck_far_gap"] < 0.1
+    assert 0 < big["metal"]["far_triangles"] < big["metal"]["triangles"] / 4 and big["metal_far_gap"] < 0.03
+
     first, again, other = pile(100_000, 7), pile(100_000, 7), pile(100_000, 8)
     assert same_seed_part(first) == same_seed_part(again), "a seed gives the same pile, buffers included"
     assert first["fingerprint"] != other["fingerprint"], "another seed gives another pile"
+    # Cells only group the pieces: the same ones, bit for bit, as in 4 m cells, and the same collision.
+    assert first["placement"] == first["placement_in_4_m_cells"]
+    assert first["cells"][0] < first["cells"][1] / 4
+    # What seed 7 gave before cells were sized by content.
+    assert first["placement"]["pieces"] == 17073
+    assert first["placement"]["sum"] == pytest.approx([2598.762, 4489.089, 849.455], abs=0.5)
+    assert first["scatter_multimeshes"] <= 36, "a thin scatter is one cell, however wide (it was over 100 draw calls)"
 
 
 @pytest.mark.godot
@@ -609,7 +622,7 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     steel = state["metal_debris"]
     assert set(steel) == {name.replace("Wreck", "Steel") for name in wrecks}
     assert all(metal["bars"] > 0 for metal in steel.values())
-    litter_names = {"LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
+    litter_names = {f"{kind}{floor}" for kind in ("Litter", "Scatter") for floor in ("Basin", "DeckSouth", "DeckNorth")}
     assert set(rubble) == {"RubbleDeck", "RubbleBasin"} | banks | litter_names
     piles = {name: rubble[name] for name in {"RubbleDeck", "RubbleBasin"} | banks}
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
