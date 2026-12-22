@@ -25,6 +25,8 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	vec4 cirrus; // height, amount, streak size, cumulus height variation
 	vec4 shadow; // centre x, z and side of the shadow map, unused
 	vec4 city; // light the ground sends up by itself (street lamps), in the units of `solar`
+	vec4 mid; // altocumulus height and amount, how stormy the low clouds are, rain under them
+	vec4 city_side; // toward a city on one side (x, z), as long as that city's share of `city`; unused
 }
 p;
 
@@ -116,6 +118,16 @@ float aerosol_phase(float nu) {
 // What water itself swallows of light that wanders through a cloud, for each unit of the cloud's optical depth.
 const vec4 WATER = vec4(0.0, 0.0001, 0.0004, 0.0014);
 
+// How far each km of the ray goes toward the city on one side; what marches sets it first.
+float city_ahead = 0.0;
+
+// The share of p.city's light at a place `flat_km` from the eye and `ahead_km` of that toward the city, `height` up. The
+// city is 19 km away and some 6 km across: 19^2 + 39 = 400, so straight up it gives as much as lamps all round do.
+float city_at(float flat_km, float ahead_km, float height, float all_round) {
+	float one_side = 400.0 / (flat_km * flat_km - 38.0 * ahead_km + height * height + 400.0);
+	return mix(all_round, one_side, length(p.city_side.xy));
+}
+
 // Light scattered toward the eye between `from` and `to` along a ray, and what is left of the light behind.
 void march_air(sampler2D transmittance, sampler2D multiple, float height, float mu, float nu, float from, float to,
 		int steps, bool even, inout vec4 light, inout vec4 through) {
@@ -150,11 +162,16 @@ void march_air(sampler2D transmittance, sampler2D multiple, float height, float 
 		source += (p.rayleigh * density.x + p.aerosol * density.y) * around;
 		// The glow over a city: its light fills the air from below, less so high up and far outside it.
 		float reach = (1.0 + here * here / 400.0) * (1.0 + t * t / 1600.0);
-		source += (p.rayleigh * density.x + p.aerosol * density.y) * city / reach;
+		float share = city_at(t * sqrt(max(1.0 - mu * mu, 0.0)), t * city_ahead, here, 1.0 / reach);
+		source += (p.rayleigh * density.x + p.aerosol * density.y) * city * share;
 		vec4 left = exp(-loss * dt);
 		light += through * source * (1.0 - left) / loss;
 		through *= left;
 	}
+}
+
+float toward_city(vec3 eye) {
+	return dot(eye.xz, p.city_side.xy) / max(length(p.city_side.xy), 1e-5);
 }
 
 // The sky table: azimuth from the sun (the sky is the same on both sides of it) and elevation from the horizon,

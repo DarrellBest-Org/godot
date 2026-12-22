@@ -33,7 +33,7 @@ from typing import Any
 
 from aaa_platform import __version__, process
 from aaa_platform.errors import AaaError
-from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, Platform, check_stability_args
+from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, SKY_DAY, Platform, check_stability_args
 
 USAGE_CODES = {
     "godot_not_found",
@@ -226,6 +226,11 @@ def build_parser() -> argparse.ArgumentParser:
     wear.add_argument("scene", help="res:// scene (its AaaWearVolume gives the box and voxel)")
     wear.add_argument("--out", help="res:// prefix (default: the scene's path + _wear)")
     wear.add_argument("--voxel", type=float, help="voxel edge in meters (default: the volume node's)")
+    wetness = commands.add_parser(
+        "wetness", help="solve where rain water stands on a scene's level floors (puddles, damp, silt) for its shaders"
+    )
+    wetness.add_argument("scene", help="res:// scene (its AaaWetnessMap nodes give the floors and the rainfall)")
+    wetness.add_argument("--out", help="res:// prefix (default: the scene's path + _wetness)")
 
     splat = commands.add_parser(
         "splats", help="convert a 3DGS binary PLY to a compact Godot-space .splat file for AaaSplatCloud (R24)"
@@ -252,6 +257,14 @@ def build_parser() -> argparse.ArgumentParser:
     lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
     lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
     lod_pop.add_argument("--out", help="folder for the frames (default: artifacts/lod_pop/<model>)")
+
+    sky_day = commands.add_parser("sky-day", help="POP of the sky over a day, sunrise to moonrise (R9)")
+    sky_day.add_argument("--date", default=SKY_DAY, help="YYYY-MM-DD, in Los Angeles")
+    sky_day.add_argument("--day-seconds", type=float, default=3600.0, help="how long the game's day lasts")
+    sky_day.add_argument("--frames", type=int, default=160, help="consecutive frames round each moment")
+    sky_day.add_argument("--cover", type=float, default=0.35, help="cloud cover, 0 to 1")
+    sky_day.add_argument("--look", type=float, nargs=2, default=(12.0, 250.0), metavar=("ELEVATION", "BEARING"))
+    sky_day.add_argument("--out", help="folder for the frames (default: artifacts/sky_day/<date>)")
 
     stain = commands.add_parser("stain", help="procedural water-stain decal texture (RGBA), leak at the top")
     stain.add_argument("--seed", type=int, default=0)
@@ -427,9 +440,13 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
+        "wetness": lambda: platform.wetness(args.scene, args.out),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
+        "sky-day": lambda: platform.sky_day(
+            args.date, args.day_seconds, args.frames, args.cover, args.out, tuple(args.look)
+        ),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
         "poster": lambda: platform.poster(args.lines, args.style, args.seed, args.out, tuple(args.size), args.age),
         "crack": lambda: platform.crack(args.seed, args.out, args.size, args.branches),

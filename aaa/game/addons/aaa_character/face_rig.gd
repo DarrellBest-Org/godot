@@ -5,7 +5,8 @@ extends RefCounted
 ## the materials that use them.
 ##
 ## File: "ARG1", little-endian uint32 triangles, vertices, expressions and byte length, then that many bytes behind zlib:
-## corners (RGBA float), rest positions (RGBA float), and for each expression movements and turns (RGBA half), 4096 wide.
+## corners (RGBA float), rest positions and how far each follows the neck (RGBA float), and for each expression movements
+## and turns (RGBA half), 4096 wide.
 
 const MAGIC := "ARG1"
 const WIDE := 4096
@@ -74,3 +75,10 @@ func pose(strengths: PackedFloat32Array) -> void:
 	for material in _materials:
 		material.set_shader_parameter("rig_used", mini(used.size(), MOST))
 		material.set_shader_parameter("rig_strength", packed)
+
+
+## Moves the end of the neck against the head, in the head's own space; the skin between them bends.
+func bend_neck(movement: Transform3D) -> void:
+	for material in _materials:
+		material.set_shader_parameter("rig_neck_moved", not movement.is_equal_approx(Transform3D.IDENTITY))
+		material.set_shader_parameter("rig_neck", Projection(movement))

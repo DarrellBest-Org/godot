@@ -1,5 +1,8 @@
 """Skin texture maps painted from anatomy: albedo, normal and surface (roughness, oil, cavity).
 
+`paint` fills in what a scan's photo does not show; ``person_skin.py`` paints people who have no photo at all, with the
+helpers here.
+
 Colour follows what skin is made of (Donner and Jensen 2006): melanin darkens, blood reddens, and both vary over the
 face: blood in the cheeks, nose, ears and lips, melanin in freckles and moles, a grey-blue beard shadow, thin dark skin
 under the eyes. Relief is pores (dense on the nose and cheeks), the fine net of lines between them, lip creases and
@@ -12,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from person import Person
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -102,6 +106,22 @@ class Noise:
     def octaves(self, position: np.ndarray, frequency: float, count: int) -> np.ndarray:
         total = sum(self(position, frequency * 2.03**i, 17.3 * i) * 0.5**i for i in range(count))
         return total / sum(0.5**i for i in range(count))
+
+
+class QuickNoise(Noise):
+    """`Noise` several times faster, its lattice turned so its rows never lie along the face. Scans keep `Noise`: their
+    maps must not change."""
+
+    TURN = np.array([[0.36, 0.48, -0.80], [-0.80, 0.60, 0.0], [0.48, 0.64, 0.60]], np.float32)
+
+    def __call__(self, position: np.ndarray, frequency: float, offset: float = 0.0) -> np.ndarray:
+        at = position.reshape(-1, 3).astype(np.float32) @ self.TURN * np.float32(frequency) + np.float32(offset)
+        cell = np.floor(at)
+        t = at - cell
+        at = (cell + t * t * (3.0 - 2.0 * t)) % self._lattice
+        return ndimage.map_coordinates(self._values, at.T, order=1, mode="grid-wrap", output=np.float32).reshape(
+            position.shape[:-1]
+        )
 
 
 def smooth(low: float, high: float, value: np.ndarray) -> np.ndarray:
@@ -234,15 +254,15 @@ def _lines(atlas: Atlas, spacing: float, rng: np.random.Generator) -> np.ndarray
 
 
 def paint(
-    atlas: Atlas, regions: Regions, seed: int, *, photo: Photo | None = None, stubble: float = 0.6
+    atlas: Atlas, regions: Regions, who: Person, *, photo: Photo | None = None, stubble: float = 0.6
 ) -> dict[str, np.ndarray]:
     """``albedo`` (sRGB), ``normal`` (OpenGL, Y up) and ``surface`` (roughness / oil / cavity) as uint8 images.
 
     With a ``photo`` the colour and part of the relief come from it, and the paint fills what the scan could not see:
     lid margins, the inside of the lips, behind the ears, under the shirt.
     """
-    rng = np.random.default_rng(seed)
-    noise = Noise(seed)
+    rng = np.random.default_rng(who.seed)
+    noise = Noise(who.seed)
     p = atlas.position
     m = regions.marks
     size = p.shape[0]
