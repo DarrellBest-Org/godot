@@ -3762,6 +3762,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		_update_ray_tracing_scenario(scenario, p_camera_data->main_transform.origin);
 	}
 
+	RSG::gi->probe_gi_set_current_scenario(p_scenario);
+
 	RENDER_TIMESTAMP("Render 3D Scene");
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
 
@@ -3825,6 +3827,8 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 		environment = scenario->fallback_environment;
 	}
 	RID compositor = scenario->compositor;
+	RSG::gi->probe_gi_set_current_scenario(p_scenario);
+
 	RENDER_TIMESTAMP("Render Empty 3D Scene");
 
 	RendererSceneRender::CameraData camera_data;

@@ -495,7 +495,7 @@ void ProbeGI::_fill_ubo(Volume *p_volume, VolumeUBO &r_ubo) const {
 bool ProbeGI::has_enabled_volumes() const {
 	for (const RID &rid : volume_owner.get_owned_list()) {
 		const Volume *volume = volume_owner.get_or_null(rid);
-		if (volume && volume->params.enabled) {
+		if (volume && volume->params.enabled && volume->params.scenario == current_scenario) {
 			return true;
 		}
 	}
@@ -505,14 +505,14 @@ bool ProbeGI::has_enabled_volumes() const {
 bool ProbeGI::has_active_volumes() const {
 	for (const RID &rid : volume_owner.get_owned_list()) {
 		const Volume *volume = volume_owner.get_or_null(rid);
-		if (volume && volume->params.enabled && volume->irradiance_atlas.is_valid()) {
+		if (volume && volume->params.enabled && volume->params.scenario == current_scenario && volume->irradiance_atlas.is_valid()) {
 			return true;
 		}
 	}
 	return false;
 }
 
-void ProbeGI::get_active_volumes(RID p_scenario, ActiveVolumes &r_volumes) const {
+void ProbeGI::get_active_volumes(ActiveVolumes &r_volumes) const {
 	struct Entry {
 		const Volume *volume;
 		float size;
@@ -523,7 +523,7 @@ void ProbeGI::get_active_volumes(RID p_scenario, ActiveVolumes &r_volumes) const
 		if (!volume || !volume->params.enabled || volume->irradiance_atlas.is_null()) {
 			continue;
 		}
-		if (p_scenario.is_valid() && volume->params.scenario != p_scenario) {
+		if (volume->params.scenario != current_scenario) {
 			continue;
 		}
 		const Vector3 s = volume->transform.basis.get_scale() * volume->params.size;
@@ -548,7 +548,6 @@ void ProbeGI::get_active_volumes(RID p_scenario, ActiveVolumes &r_volumes) const
 
 void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene *p_ray_tracing_scene) {
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
-	const bool match_scenario = p_ray_tracing_scene->is_enabled();
 	const bool use_tlas = p_ray_tracing_scene->has_current_tlas();
 
 	RD *rd = RD::get_singleton();
@@ -595,7 +594,7 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene
 		if (!volume || !volume->params.enabled || volume->last_update_frame == frame) {
 			continue;
 		}
-		if (match_scenario && volume->params.scenario != p_ray_tracing_scene->get_current_scenario()) {
+		if (volume->params.scenario != current_scenario) {
 			continue;
 		}
 		volume->last_update_frame = frame;
@@ -720,7 +719,7 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene
 
 void ProbeGI::apply(const ApplyTargets &p_targets, const ApplyPushConstant &p_push_constant) {
 	ActiveVolumes volumes;
-	get_active_volumes(RID(), volumes);
+	get_active_volumes(volumes);
 	if (volumes.count == 0) {
 		return;
 	}

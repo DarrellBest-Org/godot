@@ -102,6 +102,7 @@ public:
 	virtual void probe_gi_volume_set_geometry(RID p_volume, const PackedVector3Array &p_triangles, const PackedColorArray &p_albedo, const PackedColorArray &p_emission, const PackedByteArray &p_flags) = 0;
 	virtual void probe_gi_volume_set_lights(RID p_volume, const PackedFloat32Array &p_lights) = 0;
 	virtual void probe_gi_volume_reset(RID p_volume) = 0;
+	virtual void probe_gi_set_current_scenario(RID p_scenario) = 0; // The world about to be rendered: only its volumes light it.
 	virtual Ref<Image> probe_gi_volume_get_irradiance_image(RID p_volume) const = 0;
 	virtual Ref<Image> probe_gi_volume_get_offsets_image(RID p_volume) const = 0;
 };

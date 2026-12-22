@@ -375,7 +375,6 @@ public:
 	void update_scenario(RID p_scenario, Span<RendererSceneRender::RayTracingInstance> p_instances);
 	void scenario_free(RID p_scenario);
 	bool has_current_tlas() const;
-	RID get_current_scenario() const { return current_scenario; }
 
 	// Lighting for this frame's ray traced passes. Call before tracing.
 	void set_frame_lighting(const FrameLighting &p_lighting);

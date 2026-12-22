@@ -193,6 +193,7 @@ private:
 	};
 
 	mutable RID_Owner<Volume, true> volume_owner;
+	RID current_scenario;
 
 	ProbeGiShaderRD shader;
 	RID shader_version;
@@ -231,14 +232,15 @@ public:
 	// Per-probe world offsets from relocation (RGBA32F, one texel per probe in the atlas tile layout).
 	Ref<Image> volume_get_offsets_image(RID p_volume) const;
 
+	// The world being rendered. Everything below only sees its volumes.
+	void set_current_scenario(RID p_scenario) { current_scenario = p_scenario; }
+
 	bool has_enabled_volumes() const;
 	// Enabled and updated at least once, so they have something to show.
 	bool has_active_volumes() const;
-	// The active volumes of a scenario (every scenario's if null), smallest first: a room volume wins over the street
-	// volume around it.
-	void get_active_volumes(RID p_scenario, ActiveVolumes &r_volumes) const;
-	// Relights every enabled volume once per frame (other viewports in the same frame reuse the result). With hardware
-	// ray tracing on, only the volumes of the scenario being rendered: its TLAS is the one at hand.
+	// The active volumes, smallest first: a room volume wins over the street volume around it.
+	void get_active_volumes(ActiveVolumes &r_volumes) const;
+	// Relights every enabled volume once per frame (other viewports of the same world reuse the result).
 	void update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene *p_ray_tracing_scene);
 	// Blends the volumes into the ambient/reflection buffers of one view.
 	void apply(const ApplyTargets &p_targets, const ApplyPushConstant &p_push_constant);
