@@ -1310,8 +1310,8 @@ void RendererSceneRenderRD::RayTracingCardCapturer::card_render(RenderGeometryIn
 	renderer->_render_material(p_cam_transform, p_projection, true, renderer->cull_argument, p_framebuffer, p_region, 1.0);
 }
 
-void RendererSceneRenderRD::ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances) {
-	ray_tracing_scene.update_scenario(p_scenario, p_instances);
+void RendererSceneRenderRD::ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances, const Vector3 &p_camera_position) {
+	ray_tracing_scene.update_scenario(p_scenario, p_instances, p_camera_position);
 }
 
 void RendererSceneRenderRD::ray_tracing_scenario_free(RID p_scenario) {
@@ -1324,6 +1324,8 @@ Dictionary RendererSceneRenderRD::ray_tracing_get_stats() const {
 	d["enabled"] = ray_tracing_scene.is_enabled();
 	d["supported"] = RendererRD::RayTracingScene::is_supported();
 	d["geometries"] = stats.geometries;
+	d["deformed_geometries"] = stats.deformed_geometries;
+	d["deformed_updates"] = stats.deformed_updates;
 	d["triangles"] = stats.triangles;
 	d["pending_blas"] = stats.pending_blas;
 	d["instances"] = stats.instances;

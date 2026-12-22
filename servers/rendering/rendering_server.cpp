@@ -3727,6 +3727,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF_RST("rendering/ray_tracing/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/ray_tracing/debug_view", PROPERTY_HINT_ENUM, "Lit,Albedo,Normals,Instances"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/ray_tracing/deformed_triangles_per_frame", PROPERTY_HINT_RANGE, "1000,4000000,1000,or_greater"), 500000);
 	GLOBAL_DEF("rendering/ray_tracing/final_gather", true);
 	GLOBAL_DEF("rendering/ray_tracing/reflections", true);
 	GLOBAL_DEF("rendering/ray_tracing/sun_shadows", true);

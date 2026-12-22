@@ -51,7 +51,7 @@ struct RTInstance {
 	uint vertex_offset;
 	uint index_offset;
 	uint flags;
-	uint layer_mask;
+	uint rest_vertex_offset; // The mesh as it was made. Differs from vertex_offset if a skeleton or blend shapes deform it.
 	uvec2 albedo; // half4: linear rgb, alpha. Used when the mesh has no card set yet.
 	uvec2 emission; // half4: linear rgb * energy, unused.
 	uint card_set; // RTCardSet index or RT_INVALID.
@@ -157,8 +157,8 @@ struct RTSurface {
 	vec3 view_dir; // World space, back along the ray.
 	vec2 uv;
 	vec2 uv2;
-	vec3 object_position;
-	vec3 object_normal; // Interpolated vertex normal in the mesh's own space (not flipped).
+	vec3 rest_position; // On the undeformed mesh, in its own space, as the cards show it.
+	vec3 rest_normal; // Interpolated vertex normal in the same space (not flipped).
 	vec3 albedo;
 	vec3 emission;
 };
@@ -262,7 +262,7 @@ void rt_surface_material(inout RTSurface s, RTInstance p_instance) {
 		return;
 	}
 
-	vec3 n = s.object_normal;
+	vec3 n = s.rest_normal;
 	vec3 an = abs(n);
 	// Axes ordered by how much the surface faces them.
 	uvec3 order = an.x >= an.y ? (an.y >= an.z ? uvec3(0u, 1u, 2u) : (an.x >= an.z ? uvec3(0u, 2u, 1u) : uvec3(2u, 0u, 1u)))
@@ -277,7 +277,7 @@ void rt_surface_material(inout RTSurface s, RTInstance p_instance) {
 		uint card = axis * 2u + (n[axis] >= 0.0 ? 0u : 1u);
 		vec3 albedo;
 		vec3 emission;
-		if (rt_card_sample(set, card, s.object_position, i >= 3u, albedo, emission)) {
+		if (rt_card_sample(set, card, s.rest_position, i >= 3u, albedo, emission)) {
 			s.albedo = albedo;
 			s.emission = emission;
 			return;
@@ -323,6 +323,12 @@ bool rt_hit_backface(RTHit p_hit, vec3 p_dir) {
 	return dot(cross(p2 - p0, p1 - p0), inverse(mat3(p_hit.object_to_world)) * p_dir) > 0.0;
 }
 
+// The normal inside a triangle from its packed vertex normals, or the geometric one where those cancel out.
+vec3 rt_interpolate_normal(uint p_n0, uint p_n1, uint p_n2, vec3 p_bary, vec3 p_geometric) {
+	vec3 n = rt_oct_to_normal(p_n0) * p_bary.x + rt_oct_to_normal(p_n1) * p_bary.y + rt_oct_to_normal(p_n2) * p_bary.z;
+	return dot(n, n) > 1e-12 ? normalize(n) : normalize(p_geometric);
+}
+
 // Rebuilds the surface at a hit of rt_trace.
 RTSurface rt_surface_from_hit(RTHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
 	RTInstance inst = rt_instances.data[p_hit.instance];
@@ -346,8 +352,7 @@ RTSurface rt_surface_from_hit(RTHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
 	vec3 object_geometric = cross(p1 - p0, p2 - p0);
 	vec3 geometric = normalize(normal_matrix * object_geometric);
 
-	vec3 object_n = rt_oct_to_normal(a0.x) * bary.x + rt_oct_to_normal(a1.x) * bary.y + rt_oct_to_normal(a2.x) * bary.z;
-	object_n = dot(object_n, object_n) > 1e-12 ? normalize(object_n) : normalize(object_geometric);
+	vec3 object_n = rt_interpolate_normal(a0.x, a1.x, a2.x, bary, object_geometric);
 	vec3 n = normalize(normal_matrix * object_n);
 
 	// Face the ray: the winding of the triangle says nothing reliable about the outside (two-sided and open meshes,
@@ -366,8 +371,17 @@ RTSurface rt_surface_from_hit(RTHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
 	s.view_dir = -p_ray_dir;
 	s.uv = uintBitsToFloat(a0.zw) * bary.x + uintBitsToFloat(a1.zw) * bary.y + uintBitsToFloat(a2.zw) * bary.z;
 	s.uv2 = unpackHalf2x16(a0.y) * bary.x + unpackHalf2x16(a1.y) * bary.y + unpackHalf2x16(a2.y) * bary.z;
-	s.object_position = p0 * bary.x + p1 * bary.y + p2 * bary.z;
-	s.object_normal = object_n;
+	if (inst.rest_vertex_offset == inst.vertex_offset) {
+		s.rest_position = p0 * bary.x + p1 * bary.y + p2 * bary.z;
+		s.rest_normal = object_n;
+	} else {
+		uvec3 rest = uvec3(i0, i1, i2) - inst.vertex_offset + inst.rest_vertex_offset;
+		vec3 r0 = rt_fetch_position(rest.x);
+		vec3 r1 = rt_fetch_position(rest.y);
+		vec3 r2 = rt_fetch_position(rest.z);
+		s.rest_position = r0 * bary.x + r1 * bary.y + r2 * bary.z;
+		s.rest_normal = rt_interpolate_normal(rt_attributes.data[rest.x].x, rt_attributes.data[rest.y].x, rt_attributes.data[rest.z].x, bary, cross(r1 - r0, r2 - r0));
+	}
 	rt_surface_material(s, inst);
 	return s;
 }

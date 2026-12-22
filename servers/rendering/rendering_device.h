@@ -1336,6 +1336,7 @@ private:
 		RDD::BufferID scratch_buffer;
 
 		// --- Bottom Level ---
+		bool allow_update = false;
 		Vector<RDG::ResourceTracker *> draw_trackers;
 		HashSet<RID> untracked_buffers;
 
@@ -1352,6 +1353,7 @@ private:
 		LocalVector<InstanceBuffer> instance_buffers;
 	};
 
+	Error _blas_build(RID p_blas, bool p_update);
 	Error _acceleration_structure_scratch_buffer_create(AccelerationStructure *p_acceleration_structure);
 	void _blas_remove_tlas_dependencies(AccelerationStructure *p_blas, RID p_blas_id);
 	void _tlas_remove_blas_dependencies(AccelerationStructure *p_tlas, RID p_tlas_id);
@@ -1386,6 +1388,9 @@ public:
 	};
 
 	Error blas_build(RID p_blas);
+	// Refits a built BLAS to the current contents of its vertex buffers, which is much cheaper than a build. Traces get
+	// slower the further the vertices move from where the last build saw them. Needs ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT.
+	Error blas_update(RID p_blas);
 	// Ray queries run no hit shaders: p_ray_query_only allows instances without a hit shader binding table range.
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances, bool p_ray_query_only = false);
 

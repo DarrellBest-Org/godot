@@ -349,13 +349,14 @@ public:
 		RenderGeometryInstance *geometry = nullptr;
 		bool visible = true; // False for shadow-only instances.
 		bool casts_shadows = true;
+		bool in_view = true; // Only worked out for meshes that deform. False if the camera does not see the instance itself.
 		RID lightmap_instance; // The LightmapGI's instance in light storage, if baked.
 		Rect2 lightmap_uv_scale;
 		int lightmap_slice = 0;
 		const Color *lightmap_capture_sh = nullptr; // Nine coefficients from the LightmapGI's probes, for dynamic objects.
 	};
 	virtual bool ray_tracing_is_enabled() const { return false; }
-	virtual void ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances) {}
+	virtual void ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances, const Vector3 &p_camera_position) {}
 	virtual void ray_tracing_scenario_free(RID p_scenario) {}
 	virtual Dictionary ray_tracing_get_stats() const { return Dictionary(); }
 

@@ -250,6 +250,9 @@ private:
 
 			Mesh::Surface::Version *versions = nullptr; //allocated on demand
 			uint32_t version_count = 0;
+
+			// Handle of the deformed copy of this surface in the ray tracing scene, which sets it.
+			uint32_t ray_tracing_geometry = RayTracingGeometryListener::INVALID_GEOMETRY;
 		};
 		LocalVector<Surface> surfaces;
 		LocalVector<float> blend_weights;
@@ -257,6 +260,7 @@ private:
 		RID blend_weights_buffer;
 		List<MeshInstance *>::Element *I = nullptr; //used to erase itself
 		uint64_t skeleton_version = 0;
+		uint64_t deform_version = 0; // Bumped every time the vertex buffers are written.
 		bool dirty = false;
 		bool weights_dirty = false;
 		SelfList<MeshInstance> weight_update_list;
@@ -275,6 +279,7 @@ private:
 	void _mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint32_t p_surface);
 	void _mesh_instance_add_surface_buffer(MeshInstance *mi, Mesh *mesh, MeshInstance::Surface *s, uint32_t p_surface, uint32_t p_buffer_index);
 	void _mesh_instance_remove_surface(MeshInstance *mi, int p_surface);
+	bool _mesh_instance_needs_update(const MeshInstance *mi) const;
 
 	mutable RID_Owner<MeshInstance> mesh_instance_owner;
 
@@ -743,6 +748,17 @@ public:
 	virtual void mesh_instance_check_for_update(RID p_mesh_instance) override;
 	virtual void mesh_instance_set_canvas_item_transform(RID p_mesh_instance, const Transform2D &p_transform) override;
 	virtual void update_mesh_instances() override;
+
+	// For ray tracing, which keeps its own copy of the deformed vertices and compares deform versions to know when that is
+	// outdated.
+
+	// Whether the vertices no longer follow the skeleton and blend weights, because nothing drew the instance since.
+	bool mesh_instance_needs_update(RID p_mesh_instance) const;
+	uint64_t mesh_instance_get_deform_version(RID p_mesh_instance) const;
+	// The deformed vertices, laid out like the mesh's own uncompressed vertex buffer. Null if the surface does not deform.
+	RID mesh_instance_surface_get_deformed_buffer(RID p_mesh_instance, uint32_t p_surface) const;
+	uint32_t mesh_instance_surface_get_ray_tracing_geometry(RID p_mesh_instance, uint32_t p_surface) const;
+	void mesh_instance_surface_set_ray_tracing_geometry(RID p_mesh_instance, uint32_t p_surface, uint32_t p_geometry);
 
 	/* MULTIMESH API */
 
