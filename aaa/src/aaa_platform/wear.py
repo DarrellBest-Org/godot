@@ -7,7 +7,8 @@ writes one RGBA8 volume per scene, each channel a field in 0..1:
 - **R, surfaces nearby** (divided by 4): how many surfaces are close, from the surface area in a Gaussian
   neighbourhood (volumetric obscurance, Loos and Sloan 2010), normalized so a flat wall reads 1 at 0.15 m from
   it. An inside corner reads about 1.7, a three-way corner about 2.1, an outside edge under 0.85. Shaders put
-  grime in crevices and chip outside edges. Only surfaces facing open air count (see ``open_air_of``).
+  grime in crevices and chip outside edges. Only surfaces facing open air count (see ``open_air_of``), and skins on
+  one another (plaster on brick) count once (see ``one_layer``).
 - **G, run-off**: water that gets in where the sky shows (through openings and see-through materials, never
   through solid ones) and runs down along surfaces, fading with the distance it has run. Streaks start at sills,
   openings and leaking edges and stop where the surface turns away.
@@ -130,10 +131,11 @@ def compute(
     }
     opaque = area[SOLID] + area[METAL]
 
+    layers = one_layer(triangles[classes != SEE_THROUGH], origin, voxel, shape, open_air)
     sigma = NEARBY_SIGMA_M / voxel
     offset = SAMPLE_OFFSET_M / voxel
     flat = math.exp(-(offset**2) / (2.0 * sigma * sigma)) / (math.sqrt(2.0 * math.pi) * sigma)
-    nearby = ndimage.gaussian_filter(opaque, sigma, mode="constant") / flat
+    nearby = ndimage.gaussian_filter(layers, sigma, mode="constant") / flat
 
     solid = opaque > 0.15  # a sheet's own voxels
     # Walls and roofs are thickened so no ray slips through a diagonal seam; metal is not: window frames, mullions
@@ -176,18 +178,45 @@ def open_air_of(solid: np.ndarray) -> np.ndarray:
     return out
 
 
+def one_layer(
+    triangles: np.ndarray, origin: np.ndarray, voxel: float, shape: tuple[int, ...], open_air: np.ndarray
+) -> np.ndarray:
+    """``splat``, with skins that lie on one another counted once: plaster 3 cm in front of its brick is one wall, not
+    an inside corner. The surfaces are split by the way they face (six ways); in each column of voxels along that way,
+    what faces the same way within a voxel either side shares the area of a single sheet."""
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]).astype(np.float64)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    axis = np.abs(normals).argmax(axis=1)
+    along = normals[np.arange(len(normals)), axis]
+    total = np.zeros(shape, dtype=np.float64)
+    for xyz_axis, grid_axis in ((0, 2), (1, 0), (2, 1)):  # the grid is y, z, x
+        for sign in (-1.0, 1.0):
+            chosen = (axis == xyz_axis) & (along * sign > 0.0)
+            if not chosen.any():
+                continue
+            area = splat(triangles[chosen], origin, voxel, shape, open_air)
+            # Slanted sheets hold more area per column than level ones, so the measure is the area seen along the axis.
+            seen = splat(triangles[chosen], origin, voxel, shape, open_air, np.abs(along[chosen]))
+            sheets = ndimage.convolve1d(seen, np.ones(3), axis=grid_axis, mode="constant")
+            across = [0.0 if a == grid_axis else 1.0 for a in range(3)]  # evens out the sampling noise
+            sheets = ndimage.gaussian_filter(sheets, across, mode="nearest")
+            total += area / np.maximum(sheets, 1.0)
+    return total
+
+
 def splat(
     triangles: np.ndarray,
     origin: np.ndarray,
     voxel: float,
     shape: tuple[int, ...],
     open_air: np.ndarray | None = None,
+    scale: np.ndarray | None = None,
 ) -> np.ndarray:
     """Surface area per voxel, in units of voxel faces (a flat sheet sums to 1 across its thickness). Each
     triangle is sampled at about three points per voxel side and each point's share of the area is spread
     trilinearly over its eight voxels, so a surface counts the same wherever it falls on the grid. With
     ``open_air``, a point counts only if open air lies within two voxels of it along its triangle's normal,
-    on either side."""
+    on either side. ``scale`` multiplies each triangle's area."""
     grid = np.zeros(math.prod(shape), dtype=np.float64)
     if len(triangles) == 0:
         return grid.reshape(shape)
@@ -202,6 +231,8 @@ def splat(
     u[fold], v[fold] = 1.0 - u[fold], 1.0 - v[fold]
     points = a[owner] + (b - a)[owner] * u[:, None] + (c - a)[owner] * v[:, None]
     weights = areas[owner] / counts[owner] / (voxel * voxel)
+    if scale is not None:
+        weights = weights * scale[owner]
     if open_air is not None:
         normals = np.cross(b - a, c - a)
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
