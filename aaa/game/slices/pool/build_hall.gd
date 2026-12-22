@@ -32,8 +32,8 @@ const BAKED: PackedStringArray = ["window", "clerestory", "blind", "doorway", "g
 ## Fittings from the kit: [module, position, yaw, tilt degrees about X then Z (optional)].
 const FITTINGS := [
 	# The deep end: the stage in the middle, a springboard beside it.
-	["dive_tower", Vector3(8.78, 0, 0), 90.0],
-	["springboard", Vector3(9.05, 0, 2.05), 90.0],
+	["dive_tower", Vector3(8.78, 0, 0), -90.0],
+	["springboard", Vector3(8.92, 0, 2.05), -90.0],
 	["guard_chair", Vector3(1.9, 0, 4.75), 168.0],
 	# Heating under the south windows.
 	["radiator", Vector3(-10, 0, 5.82), 0.0],

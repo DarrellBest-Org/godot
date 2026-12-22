@@ -130,12 +130,23 @@ def test_the_reference_project_validates_clean(settings: Settings) -> None:
         *(
             f"{kit}{piece}.glb"
             for piece in (
+                # what the civic hall kit (hall_*) replaced, still a kit for a plainer building
+                "arch_bay_a",
+                "arch_bay_b",
+                "arch_bay_c",
                 "beam_12",
                 "ceiling_2x2_broken",
                 "column",
+                "column_tall",
+                "gable",
                 "glass_pane_broken_a",
                 "glass_pane_broken_b",
                 "glass_pane_whole",
+                "truss",
+                "vault_4_a",
+                "vault_4_b",
+                "wall_door_2x4",
+                "wall_upper_2x3",
                 "wall_upper_window_2x3",
                 "wall_window_2x4",
             )
@@ -143,6 +154,8 @@ def test_the_reference_project_validates_clean(settings: Settings) -> None:
         "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_arm_2k.jpg",
         "res://assets/polyhaven/concrete_wall_003/concrete_wall_003_nor_gl_2k.jpg",
         f"{tree}jacaranda_tree_1k.gltf",
+        *(f"res://decals/{name}.png" for name in ("enamel_orm", "poster_no_diving", "poster_rules")),
+        *(f"res://kit/hall/hall_drain_grate_2{kind}.glb" for kind in ("", "_open")),
         *maps,
     }, sorted(unused)
     assert result["scanned"]["loaded_by_godot"] > 20, "scenes, resources and scripts are all loaded"

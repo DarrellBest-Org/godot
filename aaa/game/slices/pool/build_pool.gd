@@ -156,7 +156,7 @@ func _edge(parent: Node3D, at: Vector3, yaw: float, broken: bool, coping: bool =
 func _build_props() -> void:
 	var props := _group("Props")
 	_place(props, "bench_2", Vector3(-3, 0, -5.45))
-	_place(props, "bench_2", Vector3(11.3, 0, 2.5), 96)
+	_place(props, "bench_2", Vector3(9.6, 0, 5.3), 3)
 	_place(props, "starting_block", Vector3(8.75, 0, -2))
 	for z in range(-5, 6, 2):
 		_place(props, "pipe_run_2", Vector3(HALF_X - 0.012, 2.6, z), -90)
@@ -842,8 +842,8 @@ func _build_gameplay() -> void:
 	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true, "breaker.lamps_lit": 2})
 	_checkpoint(route, "c04_north_deck", Vector3(-9.6, 0, -4.4))
 	_checkpoint(route, "c05_north_east", Vector3(11.2, 0, -4.4))
-	_checkpoint(route, "c06_south_east", Vector3(11.2, 0, 4.4))
-	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 4.4))
+	_checkpoint(route, "c06_south_east", Vector3(11.2, 0, 3.75))
+	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 3.75))
 	_checkpoint(route, "c08_steps_top", Vector3(-9.2, 0, -2))
 	_checkpoint(route, "c09_basin_west", Vector3(-4.6, -DEPTH, -2))
 	_checkpoint(route, "c10_basin_middle", Vector3(1.5, -DEPTH, 0.6))

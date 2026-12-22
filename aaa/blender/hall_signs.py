@@ -334,7 +334,8 @@ class Print:
 
     def __init__(self, sign: Sign, ground: Color) -> None:
         long = max(sign.width, sign.height)
-        self.size = (round(1024 * sign.width / long), round(1024 * sign.height / long))
+        # Both sides a multiple of 4: video memory holds textures in 4 x 4 blocks.
+        self.size = (4 * round(256 * sign.width / long), 4 * round(256 * sign.height / long))
         self.unit = self.size[0] * SCALE
         self.height = self.size[1] / self.size[0]
         self.image = Image.new("RGB", (self.size[0] * SCALE, self.size[1] * SCALE), ground)
