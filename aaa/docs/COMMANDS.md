@@ -36,6 +36,7 @@ review), 2 usage error or missing tool.
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
+| `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 900 s each (3600 s for the steps of a recording, which draws every frame), and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
@@ -87,6 +88,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
+| `import_ies` | service, CLI and MCP (`tests/test_ies.py`) | see "IES profiles" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -946,3 +948,24 @@ transparent bar (`--alpha`) still trails 73 px (no motion vectors) and the test 
 Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolved depth is empty at 2x, stock too):
 both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
 in the P1 spec (125, 245, 445) need re-measuring on the new engine.
+
+## IES profiles
+
+`aaa ies FILE [--kind spot|omni] [--out PNG] [--spot-angle DEG] [--size PX]` (MCP `import_ies`, `ies.py`) parses
+IESNA LM-63 Type C photometric files (1986, 1991, 1995, 2002 and 2019 headers; `TILT=NONE` and `TILT=INCLUDE`; 0, 90,
+180 and 360 degree lateral symmetry; candela multiplier and ballast factor) and writes a peak-normalized,
+sRGB-encoded projector PNG plus a JSON sidecar beside it (`peak_candela`, `total_lumens`, `beam_angle_deg`,
+`field_angle_deg`, `spot_angle_deg`). Spot projectors are square perspective maps (`size x size`, half-angle
+`spot_angle` below 90 degrees); omni projectors are 2:1 equirectangular panoramas (`2*size x size`, nadir at the top
+row, zenith at the bottom) which Godot converts to dual-paraboloid when populating `decal_atlas_srgb`.
+
+Orientation convention (the same for both light types): for a light aimed straight down — an unrotated `OmniLight3D`,
+or a `SpotLight3D` rotated `(-90, 0, 0)` degrees so its `-Z` points along `-Y` — IES vertical angle 0 degrees (nadir)
+points along world `-Y`, and horizontal angle 0 degrees points along world `+X`, 90 along `-Z`, 180 along `-X` and
+270 along `+Z`. Turning a fixture around Y aims an asymmetric profile the same way whichever light type is used.
+
+`AaaIesLight` (`addons/aaa_render/ies_light.gd`, a `@tool` helper) reads that JSON sidecar and sets `light_projector`,
+`shadow_enabled` (required by Godot's Forward+ projector path), `spot_angle`, `spot_angle_attenuation = 0.001` (so the
+IES texture owns the angular falloff), inverse-square distance attenuation (`2.0`) and `light_energy` (or
+`light_intensity_lumens` under physical light units) on its `SpotLight3D` or `OmniLight3D`. Verified in
+`tests/test_ies.py` and `addons/aaa_render/ies_check.gd`.

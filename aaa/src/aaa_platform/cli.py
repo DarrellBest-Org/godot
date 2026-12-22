@@ -156,6 +156,18 @@ def build_parser() -> argparse.ArgumentParser:
     glass.add_argument("--seed", type=int, default=0)
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
     glass.add_argument("--size", type=int, nargs=2, default=(512, 1024), metavar=("W", "H"))
+
+    ies = commands.add_parser("ies", help="IESNA LM-63 Type C profile to a Godot light projector PNG and JSON")
+    ies.add_argument("source", help="IESNA LM-63 .ies file")
+    ies.add_argument("--kind", choices=("spot", "omni"), default="spot", help="projector layout: spot or omni")
+    ies.add_argument("--out", help="PNG path (default: artifacts/ies/<name>_<kind>.png); writes .json beside it")
+    ies.add_argument(
+        "--spot-angle",
+        type=float,
+        metavar="DEG",
+        help="SpotLight3D half-angle in degrees (1-89; default from profile)",
+    )
+    ies.add_argument("--size", type=int, default=256, metavar="PX", help="spot side or omni height in pixels")
     leaf = commands.add_parser("leaf", help="procedural ivy leaf texture (RGBA) for foliage cards")
     leaf.add_argument("--seed", type=int, default=0)
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
@@ -364,6 +376,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
         ),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
+        "ies": lambda: platform.ies(args.source, args.kind, args.out, args.spot_angle, args.size),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "tile-wear": lambda: platform.tile_wear(args.prefix, args.seed, args.tile_pixels, args.grime_pixels),
         "motion-blur": lambda: platform.motion_blur(

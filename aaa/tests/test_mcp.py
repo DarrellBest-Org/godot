@@ -33,6 +33,7 @@ EXPECTED = {
     "bake_wear",
     "make_tile_wear",
     "make_stained_glass",
+    "import_ies",
     "reduce_foliage",
     "make_stain_texture",
     "measure_ghost_trail",
