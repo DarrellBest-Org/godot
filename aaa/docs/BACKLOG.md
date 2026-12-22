@@ -272,6 +272,8 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 
 ## Owed or small, from the R9 sky work
 
+- Owed on Thor: GPU cost of the sun's picture (`light_projector`, PR 127): one texture read per lit pixel and per fog cell.
+- Surfaces seen in ray traced reflections, baked light and ProbeGI get the sun without the picture, so no cloud shadows.
 - Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
   TAA and FSR2; a run on the Mobile renderer.
 - `test_the_rendered_sky_and_sun_match_the_spectral_model` failed once with "script failed (exit 0)" beside another Godot run and has
