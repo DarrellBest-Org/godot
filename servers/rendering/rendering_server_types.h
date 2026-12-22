@@ -55,6 +55,18 @@ namespace RenderingServerTypes {
 typedef void (*TextureDetectCallback)(void *);
 typedef void (*TextureDetectRoughnessCallback)(void *, const String &, RSE::TextureDetectRoughnessChannel);
 
+// Where the renderer can read the mips of a streamed texture. The callback runs on worker threads and must
+// not depend on the resource that registered it, which may be gone by then.
+struct TextureStreamingSource {
+	typedef Ref<Image> (*LoadCallback)(const String &p_path, int p_skip_mips);
+
+	LoadCallback load = nullptr; // Returns the image without its first p_skip_mips mips.
+	String path;
+	int width = 0; // Of the first mip in the file.
+	int height = 0;
+	int mipmaps = 0; // Number of levels, including the first.
+};
+
 struct TextureInfo {
 	RID texture;
 	uint32_t width;

@@ -259,6 +259,116 @@ void MeshStorage::mesh_set_blend_shape_count(RID p_mesh, int p_blend_shape_count
 	mesh->blend_shape_count = p_blend_shape_count;
 }
 
+// Returns the length in meters of one unit of UV on the most stretched parts of the surface: 90% of its area
+// has a denser mapping. Large surfaces are sampled. Returns 0 if there is nothing to measure.
+static float _compute_surface_uv_size(const RenderingServerTypes::SurfaceData &p_surface, RSE::ArrayType p_uv_array) {
+	constexpr uint32_t MAX_SAMPLES = 2048;
+	constexpr double AREA_PERCENTILE = 0.9;
+
+	const uint64_t format = p_surface.format;
+	const bool strip = p_surface.primitive == RSE::PRIMITIVE_TRIANGLE_STRIP;
+	if (!(format & (1ULL << p_uv_array)) || !(format & RSE::ARRAY_FORMAT_VERTEX) || (format & RSE::ARRAY_FLAG_USE_2D_VERTICES)) {
+		return 0.0f;
+	}
+	if ((p_surface.primitive != RSE::PRIMITIVE_TRIANGLES && !strip) || p_surface.vertex_count < 3) {
+		return 0.0f;
+	}
+
+	// Positions come first in the vertex data, tightly packed. Attributes are interleaved.
+	const bool compressed = format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+	const uint32_t vertex_stride = compressed ? sizeof(uint16_t) * 4 : sizeof(float) * 3;
+	const uint32_t uv_element_size = compressed ? sizeof(uint16_t) * 2 : sizeof(float) * 2;
+	const uint32_t attribute_stride = p_surface.attribute_data.size() / p_surface.vertex_count;
+	uint32_t uv_offset = (format & RSE::ARRAY_FORMAT_COLOR) ? sizeof(uint32_t) : 0;
+	if (p_uv_array == RSE::ARRAY_TEX_UV2 && (format & RSE::ARRAY_FORMAT_TEX_UV)) {
+		uv_offset += uv_element_size;
+	}
+	ERR_FAIL_COND_V((uint64_t)p_surface.vertex_data.size() < uint64_t(vertex_stride) * p_surface.vertex_count, 0.0f);
+	ERR_FAIL_COND_V(attribute_stride < uv_offset + uv_element_size, 0.0f);
+
+	const bool indexed = p_surface.index_count > 0;
+	const bool is_index_16 = p_surface.vertex_count <= 65536;
+	const uint32_t element_count = indexed ? p_surface.index_count : p_surface.vertex_count;
+	if (element_count < 3) {
+		return 0.0f;
+	}
+	ERR_FAIL_COND_V(indexed && (uint64_t)p_surface.index_data.size() < uint64_t(element_count) * (is_index_16 ? 2 : 4), 0.0f);
+
+	const uint8_t *vertex_ptr = p_surface.vertex_data.ptr();
+	const uint8_t *uv_ptr = p_surface.attribute_data.ptr() + uv_offset;
+	const uint8_t *index_ptr = p_surface.index_data.ptr();
+
+	Vector2 uv_scale = p_uv_array == RSE::ARRAY_TEX_UV ? Vector2(p_surface.uv_scale.x, p_surface.uv_scale.y) : Vector2(p_surface.uv_scale.z, p_surface.uv_scale.w);
+	if (p_surface.uv_scale == Vector4()) {
+		uv_scale = Vector2(1.0, 1.0);
+	}
+
+	struct Sample {
+		float uv_size;
+		float area;
+		bool operator<(const Sample &p_other) const { return uv_size < p_other.uv_size; }
+	};
+	LocalVector<Sample> samples;
+	double total_area = 0.0;
+
+	const uint32_t triangle_count = strip ? element_count - 2 : element_count / 3;
+	const uint32_t step = MAX(1u, Math::division_round_up(triangle_count, MAX_SAMPLES));
+	samples.reserve(triangle_count / step + 1);
+
+	for (uint32_t i = 0; i < triangle_count; i += step) {
+		Vector3 position[3];
+		Vector2 uv[3];
+		bool valid = true;
+		for (uint32_t j = 0; j < 3; j++) {
+			uint32_t vertex = (strip ? i : i * 3) + j;
+			if (indexed) {
+				vertex = is_index_16 ? reinterpret_cast<const uint16_t *>(index_ptr)[vertex] : reinterpret_cast<const uint32_t *>(index_ptr)[vertex];
+			}
+			if (vertex >= p_surface.vertex_count) { // Also skips strip restarts.
+				valid = false;
+				break;
+			}
+			const uint8_t *v = vertex_ptr + uint64_t(vertex) * vertex_stride;
+			const uint8_t *t = uv_ptr + uint64_t(vertex) * attribute_stride;
+			// Only differences matter, so offsets are left out.
+			if (compressed) {
+				uint16_t pos[3];
+				uint16_t coord[2];
+				memcpy(pos, v, sizeof(pos));
+				memcpy(coord, t, sizeof(coord));
+				position[j] = Vector3(pos[0], pos[1], pos[2]) / 65535.0 * p_surface.aabb.size;
+				uv[j] = Vector2(coord[0], coord[1]) / 65535.0 * uv_scale;
+			} else {
+				float pos[3];
+				float coord[2];
+				memcpy(pos, v, sizeof(pos));
+				memcpy(coord, t, sizeof(coord));
+				position[j] = Vector3(pos[0], pos[1], pos[2]);
+				uv[j] = Vector2(coord[0], coord[1]);
+			}
+		}
+		if (!valid) {
+			continue;
+		}
+		const float area = (position[1] - position[0]).cross(position[2] - position[0]).length();
+		const float uv_area = Math::abs((uv[1] - uv[0]).cross(uv[2] - uv[0]));
+		if (area > 0.0f && uv_area > 1e-12f) {
+			samples.push_back({ Math::sqrt(area / uv_area), area });
+			total_area += area;
+		}
+	}
+
+	samples.sort();
+	double area = 0.0;
+	for (const Sample &sample : samples) {
+		area += sample.area;
+		if (area >= total_area * AREA_PERCENTILE) {
+			return sample.uv_size;
+		}
+	}
+	return samples.is_empty() ? 0.0f : samples[samples.size() - 1].uv_size;
+}
+
 /// Returns stride
 void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) {
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
@@ -442,6 +552,11 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 
 	s->uv_scale = new_surface.uv_scale;
 
+	if (RSG::texture_storage->texture_streaming_get_tail_size() > 0) {
+		s->uv_size = _compute_surface_uv_size(new_surface, RSE::ARRAY_TEX_UV);
+		s->uv2_size = _compute_surface_uv_size(new_surface, RSE::ARRAY_TEX_UV2);
+	}
+
 	if (mesh->blend_shape_count > 0) {
 		s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(new_surface.blend_shape_data.size(), new_surface.blend_shape_data);
 		s->blend_shape_buffer_size = new_surface.blend_shape_data.size();
@@ -583,6 +698,10 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->vertex_buffer.is_null());
 
+	// Measuring again on every edit is too slow.
+	mesh->surfaces[p_surface]->uv_size = UV_SIZE_DYNAMIC;
+	mesh->surfaces[p_surface]->uv2_size = UV_SIZE_DYNAMIC;
+
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
@@ -615,6 +734,10 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	ERR_FAIL_NULL(mesh);
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->attribute_buffer.is_null());
+
+	// Measuring again on every edit is too slow.
+	mesh->surfaces[p_surface]->uv_size = UV_SIZE_DYNAMIC;
+	mesh->surfaces[p_surface]->uv2_size = UV_SIZE_DYNAMIC;
 
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();

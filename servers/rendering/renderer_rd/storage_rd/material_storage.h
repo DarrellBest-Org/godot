@@ -34,6 +34,7 @@
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_streaming.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/shader_compiler.h"
 #include "servers/rendering/shader_language.h"
@@ -41,6 +42,8 @@
 #include "servers/rendering/storage/utilities.h"
 
 struct Projection;
+
+class RenderDataRD;
 
 namespace RendererRD {
 
@@ -92,6 +95,16 @@ public:
 
 	struct MaterialData {
 		Vector<RendererRD::TextureStorage::RenderTarget *> render_target_cache;
+
+		// Set by the materials of 3D surfaces, for which the renderer reports how large the textures appear
+		// on screen. Streamed textures used by any other material are kept at full resolution.
+		bool can_stream_textures = false;
+
+		_FORCE_INLINE_ bool has_streamed_textures() const { return !streamed_textures.is_empty(); }
+		// p_pixels_per_meter is measured where the surface is closest to the camera, p_model_scale is the
+		// scale of the instance, and the UV sizes are the ones of the mesh (0 if unknown).
+		void request_streamed_textures(float p_pixels_per_meter, float p_model_scale, float p_uv_size, float p_uv2_size) const;
+
 		void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_use_linear_color);
 		void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color, bool p_3d_material);
 		void set_as_used();
@@ -114,6 +127,22 @@ public:
 		List<RID>::Element *global_texture_E = nullptr;
 		uint64_t global_textures_pass = 0;
 		HashMap<StringName, uint64_t> used_global_textures;
+
+		struct StreamedTexture {
+			TextureStreaming::Handle handle = TextureStreaming::INVALID_HANDLE;
+			bool uses_uv2 = false;
+		};
+
+		struct UVMapping {
+			float scale = 1.0f; // Smallest scale the material applies to the coordinates.
+			bool triplanar = false; // Coordinates are positions in meters, not the UVs of the mesh.
+		};
+
+		LocalVector<StreamedTexture> streamed_textures;
+		UVMapping uv_mapping[2];
+		bool uv_mapping_known = false; // False for custom shaders, which can do anything with the coordinates.
+
+		void _update_uv_mapping(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms);
 
 		//internally by update_parameters_uniform_set
 		Vector<uint8_t> ubo_data[2]; // 0: linear buffer; 1: sRGB buffer.
@@ -524,6 +553,29 @@ public:
 			return material->data;
 		}
 	}
+};
+
+// Reports to TextureStreaming how large the textures of the visible surfaces appear from one camera.
+class TextureStreamingDemand {
+	bool enabled = false;
+	bool orthogonal = false;
+	float pixels_per_meter = 0.0f; // At a distance of one meter.
+	float z_near = 0.0f;
+	Vector3 camera_position;
+	Vector3 camera_forward;
+	float edge_cosine = 1.0f; // Of the angle between the view direction and the corners of the screen.
+
+public:
+	// Mesh instances of a MultiMesh or particle system have their own scale, which isn't known on the CPU.
+	static constexpr float UNKNOWN_INSTANCE_SCALE = 2.0f;
+
+	_FORCE_INLINE_ bool is_enabled() const { return enabled; }
+
+	// The bounds are in global space.
+	void request(const MaterialStorage::MaterialData *p_material, const AABB &p_bounds, float p_model_scale, float p_uv_size, float p_uv2_size) const;
+
+	TextureStreamingDemand() {}
+	explicit TextureStreamingDemand(const RenderDataRD *p_render_data);
 };
 
 } // namespace RendererRD

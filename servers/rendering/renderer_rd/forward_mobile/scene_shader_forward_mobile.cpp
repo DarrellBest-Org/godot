@@ -67,6 +67,7 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	uses_blend_alpha = false;
 	uses_depth_prepass_alpha = false;
 	uses_discard = false;
+	uses_projection_matrix = false;
 	uses_roughness = false;
 	uses_normal = false;
 	uses_tangent = false;
@@ -132,6 +133,7 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["SSS_STRENGTH"] = &uses_sss;
 	actions.usage_flag_pointers["SSS_TRANSMITTANCE_DEPTH"] = &uses_transmittance;
 
+	actions.usage_flag_pointers["PROJECTION_MATRIX"] = &uses_projection_matrix;
 	actions.usage_flag_pointers["DISCARD"] = &uses_discard;
 	actions.usage_flag_pointers["TIME"] = &uses_time;
 	actions.usage_flag_pointers["ROUGHNESS"] = &uses_roughness;
@@ -546,6 +548,8 @@ void SceneShaderForwardMobile::MaterialData::set_next_pass(RID p_pass) {
 }
 
 bool SceneShaderForwardMobile::MaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
+	// Shaders that look at the projection can keep a constant size on screen, whatever the distance.
+	can_stream_textures = !shader_data->uses_projection_matrix;
 	if (shader_data->version.is_valid()) {
 		RID base_shader = SceneShaderForwardMobile::singleton->shader.version_get_shader(shader_data->version, (SceneShaderForwardMobile::singleton->use_fp16 ? SHADER_VERSION_MAX * 2 : 0));
 		MutexLock lock(SceneShaderForwardMobile::singleton_mutex);

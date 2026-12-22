@@ -43,6 +43,9 @@ namespace RendererRD {
 
 class MeshStorage : public RendererMeshStorage {
 public:
+	// The vertices are edited at runtime, so how large a unit of UV is isn't known.
+	static constexpr float UV_SIZE_DYNAMIC = -1.0f;
+
 	enum DefaultRDBuffer {
 		DEFAULT_RD_BUFFER_VERTEX,
 		DEFAULT_RD_BUFFER_NORMAL,
@@ -151,6 +154,10 @@ private:
 			Transform3D mesh_to_skeleton_xform;
 
 			Vector4 uv_scale;
+
+			// Length in meters of one unit of UV and UV2, 0 if unknown. Only computed when textures are streamed.
+			float uv_size = 0.0;
+			float uv2_size = 0.0;
 
 			RID blend_shape_buffer;
 			uint32_t blend_shape_buffer_size = 0;
@@ -500,6 +507,14 @@ public:
 	_FORCE_INLINE_ Vector4 mesh_surface_get_uv_scale(void *p_surface) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->uv_scale;
+	}
+
+	_FORCE_INLINE_ float mesh_surface_get_uv_size(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->uv_size;
+	}
+
+	_FORCE_INLINE_ float mesh_surface_get_uv2_size(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->uv2_size;
 	}
 
 	_FORCE_INLINE_ uint32_t mesh_surface_get_lod(void *p_surface, float p_model_scale, float p_distance_threshold, float p_mesh_lod_threshold, uint32_t &r_index_count) const {

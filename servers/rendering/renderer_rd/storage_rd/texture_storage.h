@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/shaders/canvas_sdf.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/tex_blit.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/forward_id_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_streaming.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/shader_compiler.h"
 #include "servers/rendering/storage/texture_storage.h"
@@ -102,6 +103,7 @@ public:
 private:
 	friend class LightStorage;
 	friend class MaterialStorage;
+	friend class TextureStreaming;
 
 	static TextureStorage *singleton;
 
@@ -202,12 +204,21 @@ private:
 
 		CanvasTexture *canvas_texture = nullptr;
 
+		TextureStreaming::Handle streaming = TextureStreaming::INVALID_HANDLE;
+		// Kept here so that they outlive the registration when the texture is reloaded.
+		mutable bool streaming_pinned_by_use = false;
+		bool streaming_pinned_by_user = false;
+
 		void cleanup();
 	};
 
 	// Textures can be created from threads, so this RID_Owner is thread safe.
 	mutable RID_Owner<Texture, true> texture_owner;
 	Texture *get_texture(RID p_rid) { return texture_owner.get_or_null(p_rid); }
+
+	TextureStreaming *texture_streaming = nullptr;
+
+	void _texture_streaming_apply_pins(const Texture *p_texture) const;
 
 	struct TextureToRDFormat {
 		RD::DataFormat format;
@@ -623,6 +634,23 @@ public:
 
 	virtual void texture_replace(RID p_texture, RID p_by_texture) override;
 	virtual void texture_set_size_override(RID p_texture, int p_width, int p_height) override;
+
+	virtual int texture_streaming_get_tail_size() const override { return texture_streaming->get_tail_size(); }
+	virtual void texture_streaming_set_budget(uint64_t p_bytes) override { texture_streaming->set_budget(p_bytes); }
+	virtual void texture_set_streaming_source(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source) override;
+	virtual void texture_set_streaming_pinned(RID p_texture, bool p_pinned) override;
+	virtual Dictionary texture_get_streaming_info(RID p_texture) const override;
+
+	TextureStreaming *get_texture_streaming() const { return texture_streaming; }
+	// For uses that can't report how much detail they need. Lasts for as long as the texture does.
+	void texture_streaming_pin(const Texture *p_texture) const {
+		if (!p_texture->streaming_pinned_by_use) {
+			p_texture->streaming_pinned_by_use = true;
+			_texture_streaming_apply_pins(p_texture);
+		}
+	}
+	// Moves the data of p_mips, a version of the same texture with more or fewer mips, into p_texture and frees p_mips.
+	void texture_streaming_swap_mips(RID p_texture, RID p_mips);
 
 	virtual void texture_set_path(RID p_texture, const String &p_path) override;
 	virtual String texture_get_path(RID p_texture) const override;

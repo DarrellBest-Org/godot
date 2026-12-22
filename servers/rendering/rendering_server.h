@@ -135,6 +135,13 @@ public:
 	virtual void texture_replace(RID p_texture, RID p_by_texture) = 0;
 	virtual void texture_set_size_override(RID p_texture, int p_width, int p_height) = 0;
 
+	// Largest side of the mips a streamed texture must be created with. 0 when the renderer doesn't stream textures.
+	virtual int texture_streaming_get_tail_size() const = 0;
+	virtual void texture_streaming_set_budget(uint64_t p_bytes) = 0;
+	virtual void texture_set_streaming_source(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source) = 0;
+	virtual void texture_set_streaming_pinned(RID p_texture, bool p_pinned) = 0;
+	virtual Dictionary texture_get_streaming_info(RID p_texture) const = 0;
+
 	virtual void texture_set_path(RID p_texture, const String &p_path) = 0;
 	virtual String texture_get_path(RID p_texture) const = 0;
 

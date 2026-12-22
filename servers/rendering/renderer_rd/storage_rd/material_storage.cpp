@@ -37,6 +37,9 @@
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/storage/variant_converters.h"
 
@@ -876,6 +879,8 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	bool uses_global_textures = false;
 	global_textures_pass++;
 
+	streamed_textures.clear();
+
 	for (int i = 0, k = 0; i < p_texture_uniforms.size(); i++) {
 		const StringName &uniform_name = p_texture_uniforms[i].name;
 		int uniform_array_size = p_texture_uniforms[i].array_size;
@@ -999,6 +1004,13 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 						roughness_channel = RSE::TextureDetectRoughnessChannel(p_texture_uniforms[i].hint - ShaderLanguage::ShaderNode::Uniform::HINT_ROUGHNESS_R);
 					}
 #endif // TOOLS_ENABLED
+					if (tex->streaming != TextureStreaming::INVALID_HANDLE) {
+						if (can_stream_textures && p_3d_material && !p_texture_uniforms[i].depends_on_size) {
+							streamed_textures.push_back({ tex->streaming, p_texture_uniforms[i].uses_uv2 });
+						} else {
+							TextureStorage::get_singleton()->texture_streaming_pin(tex);
+						}
+					}
 					if (tex->render_target) {
 						tex->render_target->was_used = true;
 						render_target_cache.push_back(tex->render_target);
@@ -1152,6 +1164,121 @@ void MaterialStorage::MaterialData::free_parameters_uniform_set(RID p_uniform_se
 	}
 }
 
+static float _get_smallest_uv_scale(const StringName &p_name, const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, bool p_triplanar) {
+	Vector3 scale;
+	HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(p_name);
+	if (V && V->value.get_type() == Variant::VECTOR3) {
+		scale = V->value;
+	} else {
+		HashMap<StringName, ShaderLanguage::ShaderNode::Uniform>::ConstIterator U = p_uniforms.find(p_name);
+		if (U && U->value.default_value.size() == 3) {
+			scale = Vector3(U->value.default_value[0].real, U->value.default_value[1].real, U->value.default_value[2].real);
+		}
+	}
+	scale = scale.abs();
+	return p_triplanar ? MIN(scale.x, MIN(scale.y, scale.z)) : MIN(scale.x, scale.y);
+}
+
+static int _get_int_uniform(const StringName &p_name, const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms) {
+	if (!p_uniforms.has(p_name)) {
+		return 0;
+	}
+	HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(p_name);
+	return V ? int(V->value) : 0;
+}
+
+void MaterialStorage::MaterialData::_update_uv_mapping(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms) {
+	// These uniforms are the ones BaseMaterial3D generates. A ShaderMaterial converted from one has them too.
+	HashMap<StringName, ShaderLanguage::ShaderNode::Uniform>::ConstIterator U = p_uniforms.find(SNAME("uv1_scale"));
+	uv_mapping_known = U && U->value.type == ShaderLanguage::TYPE_VEC3 && p_uniforms.has(SNAME("uv2_scale"));
+	if (!uv_mapping_known) {
+		return;
+	}
+
+	uv_mapping[0].triplanar = p_uniforms.has(SNAME("uv1_blend_sharpness"));
+	uv_mapping[0].scale = _get_smallest_uv_scale(SNAME("uv1_scale"), p_parameters, p_uniforms, uv_mapping[0].triplanar);
+	// Particle flipbooks show one frame of the sheet at a time.
+	const int frames = MAX(_get_int_uniform(SNAME("particles_anim_h_frames"), p_parameters, p_uniforms), _get_int_uniform(SNAME("particles_anim_v_frames"), p_parameters, p_uniforms));
+	uv_mapping[0].scale /= MAX(frames, 1);
+	uv_mapping[1].triplanar = p_uniforms.has(SNAME("uv2_blend_sharpness"));
+	uv_mapping[1].scale = _get_smallest_uv_scale(SNAME("uv2_scale"), p_parameters, p_uniforms, uv_mapping[1].triplanar);
+	if (!uv_mapping[1].triplanar) {
+		// Only detail textures apply this scale. Emission and ambient occlusion use UV2 as it is in the mesh.
+		uv_mapping[1].scale = MIN(uv_mapping[1].scale, 1.0f);
+	}
+}
+
+void MaterialStorage::MaterialData::request_streamed_textures(float p_pixels_per_meter, float p_model_scale, float p_uv_size, float p_uv2_size) const {
+	TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
+
+	const float mesh_uv_size[2] = { p_uv_size, p_uv2_size };
+	float pixels_per_uv[2];
+
+	for (int i = 0; i < 2; i++) {
+		float uv_size;
+		if (uv_mapping_known && uv_mapping[i].triplanar) {
+			// Positions are either local, and scaled with the instance, or global.
+			uv_size = MAX(p_model_scale, 1.0f);
+		} else if (mesh_uv_size[i] == MeshStorage::UV_SIZE_DYNAMIC) {
+			uv_size = 1e6f; // Can be anything: ask for the full resolution.
+		} else if (mesh_uv_size[i] > 0.0f && uv_mapping_known) {
+			uv_size = mesh_uv_size[i] * p_model_scale;
+		} else {
+			uv_size = MAX(mesh_uv_size[i], texture_streaming->get_unknown_uv_size()) * MAX(p_model_scale, 1.0f);
+		}
+		// With a scale of 0 the whole surface shows a single texel, whose color depends on the resolution.
+		const float scale = uv_mapping_known ? MAX(uv_mapping[i].scale, 1e-6f) : 1.0f;
+		pixels_per_uv[i] = p_pixels_per_meter * uv_size / scale;
+	}
+
+	for (const StreamedTexture &texture : streamed_textures) {
+		// The same texture can be sampled with both channels, so UV2 only ever adds to the request. A custom shader
+		// can also pass UV2 on through a varying, which isn't detected.
+		texture_streaming->request(texture.handle, (texture.uses_uv2 || !uv_mapping_known) ? MAX(pixels_per_uv[0], pixels_per_uv[1]) : pixels_per_uv[0]);
+	}
+}
+
+TextureStreamingDemand::TextureStreamingDemand(const RenderDataRD *p_render_data) {
+	enabled = TextureStorage::get_singleton()->texture_streaming_get_tail_size() > 0 && p_render_data->render_buffers.is_valid();
+	if (!enabled) {
+		return;
+	}
+
+	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+	const Projection &projection = scene_data->view_count > 1 ? scene_data->view_projection[0] : scene_data->cam_projection;
+	const Size2 size = p_render_data->render_buffers->get_internal_size();
+
+	orthogonal = scene_data->cam_orthogonal;
+	z_near = MAX(scene_data->z_near, 0.001f);
+	pixels_per_meter = 0.5f * MAX(size.width * Math::abs(projection.columns[0][0]), size.height * Math::abs(projection.columns[1][1]));
+
+	camera_position = scene_data->cam_transform.origin;
+	camera_forward = -scene_data->cam_transform.basis.get_column(Vector3::AXIS_Z).normalized();
+	if (!orthogonal) {
+		const Vector2 tangent(1.0f / projection.columns[0][0], 1.0f / projection.columns[1][1]);
+		edge_cosine = 1.0f / Math::sqrt(1.0f + tangent.length_squared());
+	}
+
+	// Upscalers sample finer mips than the internal resolution calls for.
+	const float mipmap_bias = p_render_data->render_buffers->get_samplers().mipmap_bias;
+	if (mipmap_bias < 0.0f) {
+		pixels_per_meter *= Math::pow(2.0f, -mipmap_bias);
+	}
+}
+
+void TextureStreamingDemand::request(const MaterialStorage::MaterialData *p_material, const AABB &p_bounds, float p_model_scale, float p_uv_size, float p_uv2_size) const {
+	float pixels = pixels_per_meter;
+	if (!orthogonal) {
+		// The size on screen depends on the depth along the view direction. The closest visible point can't have
+		// less depth than the closest point of the bounds, nor than one at the corner of the screen would.
+		const float depth = camera_forward.dot(p_bounds.get_support(-camera_forward) - camera_position);
+		const Vector3 closest = camera_position.clamp(p_bounds.position, p_bounds.get_end());
+		const float distance = camera_position.distance_to(closest);
+		pixels /= MAX(MAX(depth, distance * edge_cosine), z_near);
+	}
+	p_material->request_streamed_textures(pixels, p_model_scale, p_uv_size, p_uv2_size);
+}
+
 bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, RID &uniform_set, RID p_shader, uint32_t p_shader_uniform_set, bool p_use_linear_color, bool p_3d_material) {
 	if ((uint32_t)ubo_data[p_use_linear_color].size() != p_ubo_size) {
 		p_uniform_dirty = true;
@@ -1200,6 +1327,10 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 
 	if (p_textures_dirty && tex_uniform_count) {
 		update_textures(p_parameters, p_default_texture_params, p_texture_uniforms, texture_cache.ptrw(), p_use_linear_color, p_3d_material);
+	}
+
+	if (has_streamed_textures() && (p_uniform_dirty || p_textures_dirty)) {
+		_update_uv_mapping(p_parameters, p_uniforms);
 	}
 
 	if (p_ubo_size == 0 && (p_texture_uniforms.is_empty())) {

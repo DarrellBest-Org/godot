@@ -2289,6 +2289,10 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("texture_replace", "texture", "by_texture"), &RenderingServer::texture_replace);
 	ClassDB::bind_method(D_METHOD("texture_set_size_override", "texture", "width", "height"), &RenderingServer::texture_set_size_override);
 
+	ClassDB::bind_method(D_METHOD("texture_streaming_set_budget", "bytes"), &RenderingServer::texture_streaming_set_budget);
+	ClassDB::bind_method(D_METHOD("texture_set_streaming_pinned", "texture", "pinned"), &RenderingServer::texture_set_streaming_pinned);
+	ClassDB::bind_method(D_METHOD("texture_get_streaming_info", "texture"), &RenderingServer::texture_get_streaming_info);
+
 	ClassDB::bind_method(D_METHOD("texture_set_path", "texture", "path"), &RenderingServer::texture_set_path);
 	ClassDB::bind_method(D_METHOD("texture_get_path", "texture"), &RenderingServer::texture_get_path);
 
@@ -3559,6 +3563,10 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION);
+	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_TEXTURE_STREAMING_BUDGET);
+	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_TEXTURE_STREAMING_MEM_USED);
+	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_TEXTURE_STREAMING_MEM_WANTED);
+	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_TEXTURE_STREAMING_PENDING);
 
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_CANVAS);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_MESH);
@@ -3781,6 +3789,13 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
 
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/textures/default_filters/texture_mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.001"), 0.0f);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/textures/streaming/enabled"), false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/budget_mb", PROPERTY_HINT_RANGE, "16,16384,1,or_greater,suffix:MiB"), 1024);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/textures/streaming/always_resident_size", PROPERTY_HINT_ENUM, "32:32,64:64,128:128,256:256,512:512"), 128);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.01"), 0.0f);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/textures/streaming/max_concurrent_loads", PROPERTY_HINT_RANGE, "1,16,1"), 4);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/custom_shader_uv_size", PROPERTY_HINT_RANGE, "0.1,64,0.1,suffix:m"), 4.0f);
+
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/decals/filter", PROPERTY_HINT_ENUM, "Nearest (Fast),Linear (Fast),Nearest Mipmap (Fast),Linear Mipmap (Fast),Nearest Mipmap Anisotropic (Average),Linear Mipmap Anisotropic (Average)"), RSE::DECAL_FILTER_LINEAR_MIPMAPS);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/light_projectors/filter", PROPERTY_HINT_ENUM, "Nearest (Fast),Linear (Fast),Nearest Mipmap (Fast),Linear Mipmap (Fast),Nearest Mipmap Anisotropic (Average),Linear Mipmap Anisotropic (Average)"), RSE::LIGHT_PROJECTOR_FILTER_LINEAR_MIPMAPS);
 

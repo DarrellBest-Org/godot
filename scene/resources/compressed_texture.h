@@ -32,6 +32,7 @@
 
 #include "scene/resources/texture.h"
 #include "servers/rendering/rendering_server_enums.h"
+#include "servers/rendering/rendering_server_types.h"
 
 class BitMap;
 
@@ -59,6 +60,14 @@ public:
 		FORMAT_BIT_DETECT_ROUGNESS = 1 << 27,
 	};
 
+	struct ImageHeader {
+		uint32_t data_format = DATA_FORMAT_IMAGE;
+		int width = 0;
+		int height = 0;
+		uint32_t mipmaps = 0; // Not counting the first level.
+		Image::Format format = Image::FORMAT_L8;
+	};
+
 private:
 	String path_to_file;
 	mutable RID texture;
@@ -67,8 +76,10 @@ private:
 	int h = 0;
 	mutable Ref<BitMap> alpha_cache;
 
-	Error _load_data(const String &p_path, int &r_width, int &r_height, Ref<Image> &image, bool &r_request_3d, bool &r_request_normal, bool &r_request_roughness, int &mipmap_limit, int p_size_limit = 0);
+	Error _load_data(const String &p_path, int &r_width, int &r_height, Ref<Image> &image, bool &r_request_3d, bool &r_request_normal, bool &r_request_roughness, int &mipmap_limit, int p_tail_size, RenderingServerTypes::TextureStreamingSource &r_streaming);
 	virtual void reload_from_file() override;
+
+	static ImageHeader _read_image_header(const Ref<FileAccess> &p_file);
 
 	static void _requested_3d(void *p_ud);
 	static void _requested_roughness(void *p_ud, const String &p_normal_path, RSE::TextureDetectRoughnessChannel p_roughness_channel);
@@ -78,7 +89,12 @@ protected:
 	static void _bind_methods();
 
 public:
-	static Ref<Image> load_image_from_file(Ref<FileAccess> p_file, int p_size_limit);
+	// Reads the image at the file's position, without its first p_skip_mips mips.
+	static Ref<Image> load_image_from_file(Ref<FileAccess> p_file, int p_skip_mips = 0);
+	// Same, for a texture file. Doesn't depend on the resource, so the renderer can call it from any thread.
+	static Ref<Image> load_mips_from_path(const String &p_path, int p_skip_mips);
+	// Largest number of mips that texture streaming can leave out at load time, 0 if the image can't be streamed.
+	static int get_streaming_tail_mip(const ImageHeader &p_header, int p_tail_size);
 
 	typedef void (*TextureFormatRequestCallback)(const Ref<CompressedTexture2D> &);
 	typedef void (*TextureFormatRoughnessRequestCallback)(const Ref<CompressedTexture2D> &, const String &p_normal_path, RSE::TextureDetectRoughnessChannel p_roughness_channel);
@@ -130,7 +146,7 @@ public:
 	};
 
 private:
-	Error _load_data(const String &p_path, Vector<Ref<Image>> &images, int &mipmap_limit, int p_size_limit = 0);
+	Error _load_data(const String &p_path, Vector<Ref<Image>> &images, int &mipmap_limit);
 	String path_to_file;
 	mutable RID texture;
 	Image::Format format = Image::FORMAT_L8;

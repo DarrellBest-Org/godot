@@ -36,7 +36,7 @@
 #include "scene/resources/bit_map.h"
 #include "servers/rendering/rendering_server.h"
 
-Error CompressedTexture2D::_load_data(const String &p_path, int &r_width, int &r_height, Ref<Image> &image, bool &r_request_3d, bool &r_request_normal, bool &r_request_roughness, int &mipmap_limit, int p_size_limit) {
+Error CompressedTexture2D::_load_data(const String &p_path, int &r_width, int &r_height, Ref<Image> &image, bool &r_request_3d, bool &r_request_normal, bool &r_request_roughness, int &mipmap_limit, int p_tail_size, RenderingServerTypes::TextureStreamingSource &r_streaming) {
 	alpha_cache.unref();
 
 	ERR_FAIL_COND_V(image.is_null(), ERR_INVALID_PARAMETER);
@@ -79,17 +79,78 @@ Error CompressedTexture2D::_load_data(const String &p_path, int &r_width, int &r
 	r_request_normal = false;
 
 #endif
-	if (!(df & FORMAT_BIT_STREAM)) {
-		p_size_limit = 0;
+
+	int skip_mips = 0;
+	r_streaming = RenderingServerTypes::TextureStreamingSource();
+	if (p_tail_size > 0) {
+		const uint64_t image_position = f->get_position();
+		const ImageHeader image_header = _read_image_header(f);
+		f->seek(image_position);
+
+		skip_mips = get_streaming_tail_mip(image_header, p_tail_size);
+		if (skip_mips > 0) {
+			r_streaming.load = load_mips_from_path;
+			r_streaming.path = p_path;
+			r_streaming.width = image_header.width;
+			r_streaming.height = image_header.height;
+			r_streaming.mipmaps = image_header.mipmaps + 1;
+		}
 	}
 
-	image = load_image_from_file(f, p_size_limit);
+	image = load_image_from_file(f, skip_mips);
 
 	if (image.is_null() || image->is_empty()) {
 		return ERR_CANT_OPEN;
 	}
 
 	return OK;
+}
+
+CompressedTexture2D::ImageHeader CompressedTexture2D::_read_image_header(const Ref<FileAccess> &p_file) {
+	ImageHeader header;
+	header.data_format = p_file->get_32();
+	header.width = p_file->get_16();
+	header.height = p_file->get_16();
+	header.mipmaps = p_file->get_32();
+	header.format = Image::Format(p_file->get_32());
+	return header;
+}
+
+int CompressedTexture2D::get_streaming_tail_mip(const ImageHeader &p_header, int p_tail_size) {
+	// Basis Universal stores the whole chain as one blob, so there is nothing to gain from skipping mips.
+	if (p_header.mipmaps == 0 || p_header.data_format == DATA_FORMAT_BASIS_UNIVERSAL) {
+		return 0;
+	}
+	ERR_FAIL_INDEX_V(p_header.format, Image::FORMAT_MAX, 0);
+
+	// Every mip that can become the first one of a texture must be made of whole blocks, as some graphics APIs
+	// require it.
+	const int block = Image::is_format_compressed(p_header.format) ? Image::get_format_block_size(p_header.format) : 1;
+	int w = p_header.width;
+	int h = p_header.height;
+	int mip = 0;
+	while (mip < int(p_header.mipmaps) && MAX(w, h) > p_tail_size) {
+		w = MAX(w >> 1, 1);
+		h = MAX(h >> 1, 1);
+		if (w % block != 0 || h % block != 0) {
+			break;
+		}
+		mip++;
+	}
+	return mip;
+}
+
+Ref<Image> CompressedTexture2D::load_mips_from_path(const String &p_path, int p_skip_mips) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	ERR_FAIL_COND_V_MSG(f.is_null(), Ref<Image>(), vformat("Unable to open file: %s.", p_path));
+
+	uint8_t magic[4];
+	f->get_buffer(magic, 4);
+	ERR_FAIL_COND_V_MSG(memcmp(magic, "GST2", 4) != 0 || f->get_32() > FORMAT_VERSION, Ref<Image>(), vformat("Compressed texture file is corrupt or too new: %s.", p_path));
+
+	// Version was just read. Skip the size, flags, mipmap limit and reserved fields.
+	f->seek(f->get_position() + 7 * sizeof(uint32_t));
+	return load_image_from_file(f, p_skip_mips);
 }
 
 void CompressedTexture2D::set_path(const String &p_path, bool p_take_over) {
@@ -139,19 +200,26 @@ Error CompressedTexture2D::load(const String &p_path) {
 	bool request_roughness;
 	int mipmap_limit;
 
-	Error err = _load_data(p_path, lw, lh, image, request_3d, request_normal, request_roughness, mipmap_limit);
+	// With texture streaming, only the smallest mips are read here. The renderer reads the others when they are needed.
+	RenderingServerTypes::TextureStreamingSource streaming;
+	const int tail_size = RS::get_singleton()->texture_streaming_get_tail_size();
+
+	Error err = _load_data(p_path, lw, lh, image, request_3d, request_normal, request_roughness, mipmap_limit, tail_size, streaming);
 	if (err) {
 		return err;
 	}
 
+	RID new_texture = RS::get_singleton()->texture_2d_create(image);
+	if (lw || lh) {
+		RS::get_singleton()->texture_set_size_override(new_texture, lw, lh);
+	}
+	if (streaming.load) {
+		RS::get_singleton()->texture_set_streaming_source(new_texture, streaming);
+	}
 	if (texture.is_valid()) {
-		RID new_texture = RS::get_singleton()->texture_2d_create(image);
 		RS::get_singleton()->texture_replace(texture, new_texture);
 	} else {
-		texture = RS::get_singleton()->texture_2d_create(image);
-	}
-	if (lw || lh) {
-		RS::get_singleton()->texture_set_size_override(texture, lw, lh);
+		texture = new_texture;
 	}
 
 	w = lw;
@@ -297,30 +365,27 @@ void CompressedTexture2D::reload_from_file() {
 	load(path);
 }
 
-Ref<Image> CompressedTexture2D::load_image_from_file(Ref<FileAccess> f, int p_size_limit) {
-	uint32_t data_format = f->get_32();
-	uint32_t w = f->get_16();
-	uint32_t h = f->get_16();
-	uint32_t mipmaps = f->get_32();
-	Image::Format format = Image::Format(f->get_32());
+Ref<Image> CompressedTexture2D::load_image_from_file(Ref<FileAccess> f, int p_skip_mips) {
+	const ImageHeader header = _read_image_header(f);
+	const int mipmaps = header.mipmaps;
+	const Image::Format format = header.format;
 
-	if (data_format == DATA_FORMAT_PNG || data_format == DATA_FORMAT_WEBP) {
+	// The smallest mip is always returned.
+	const int skip_mips = CLAMP(p_skip_mips, 0, mipmaps);
+	const int w = MAX(header.width >> skip_mips, 1);
+	const int h = MAX(header.height >> skip_mips, 1);
+
+	if (header.data_format == DATA_FORMAT_PNG || header.data_format == DATA_FORMAT_WEBP) {
 		//look for a PNG or WebP file inside
-
-		int sw = w;
-		int sh = h;
 
 		//mipmaps need to be read independently, they will be later combined
 		Vector<Ref<Image>> mipmap_images;
 		uint64_t total_size = 0;
 
-		for (uint32_t i = 0; i < mipmaps + 1; i++) {
+		for (int i = 0; i < mipmaps + 1; i++) {
 			uint32_t size = f->get_32();
 
-			if (p_size_limit > 0 && i < (mipmaps - 1) && (sw > p_size_limit || sh > p_size_limit)) {
-				//can't load this due to size limit
-				sw = MAX(sw >> 1, 1);
-				sh = MAX(sh >> 1, 1);
+			if (i < skip_mips) {
 				f->seek(f->get_position() + size);
 				continue;
 			}
@@ -333,15 +398,13 @@ Ref<Image> CompressedTexture2D::load_image_from_file(Ref<FileAccess> f, int p_si
 			}
 
 			Ref<Image> img;
-			if (data_format == DATA_FORMAT_PNG && Image::png_unpacker) {
+			if (header.data_format == DATA_FORMAT_PNG && Image::png_unpacker) {
 				img = Image::png_unpacker(pv);
-			} else if (data_format == DATA_FORMAT_WEBP && Image::webp_unpacker) {
+			} else if (header.data_format == DATA_FORMAT_WEBP && Image::webp_unpacker) {
 				img = Image::webp_unpacker(pv);
 			}
 
-			if (img.is_null() || img->is_empty()) {
-				ERR_FAIL_COND_V(img.is_null() || img->is_empty(), Ref<Image>());
-			}
+			ERR_FAIL_COND_V(img.is_null() || img->is_empty(), Ref<Image>());
 			// If the image is compressed and its format doesn't match the desired format, return an empty reference.
 			// This is done to avoid recompressing the image on load.
 			ERR_FAIL_COND_V(img->is_compressed() && format != img->get_format(), Ref<Image>());
@@ -358,95 +421,57 @@ Ref<Image> CompressedTexture2D::load_image_from_file(Ref<FileAccess> f, int p_si
 			total_size += img->get_data().size();
 
 			mipmap_images.push_back(img);
-
-			sw = MAX(sw >> 1, 1);
-			sh = MAX(sh >> 1, 1);
 		}
-
-		//print_line("mipmap read total: " + itos(mipmap_images.size()));
-
-		Ref<Image> image;
-		image.instantiate();
 
 		if (mipmap_images.size() == 1) {
 			//only one image (which will most likely be the case anyway for this format)
-			image = mipmap_images[0];
-			return image;
+			return mipmap_images[0];
+		}
 
-		} else {
-			//rarer use case, but needs to be supported
-			Vector<uint8_t> img_data;
-			img_data.resize(total_size);
+		//rarer use case, but needs to be supported
+		Vector<uint8_t> img_data;
+		img_data.resize(total_size);
 
-			{
-				uint8_t *wr = img_data.ptrw();
+		{
+			uint8_t *wr = img_data.ptrw();
 
-				int ofs = 0;
-				for (int i = 0; i < mipmap_images.size(); i++) {
-					Vector<uint8_t> id = mipmap_images[i]->get_data();
-					int len = id.size();
-					const uint8_t *r = id.ptr();
-					memcpy(&wr[ofs], r, len);
-					ofs += len;
-				}
+			int64_t ofs = 0;
+			for (const Ref<Image> &mipmap_image : mipmap_images) {
+				const Vector<uint8_t> id = mipmap_image->get_data();
+				memcpy(&wr[ofs], id.ptr(), id.size());
+				ofs += id.size();
 			}
-
-			image->set_data(w, h, true, mipmap_images[0]->get_format(), img_data);
-			return image;
 		}
 
-	} else if (data_format == DATA_FORMAT_BASIS_UNIVERSAL) {
-		int sw = w;
-		int sh = h;
+		return Image::create_from_data(w, h, true, format, img_data);
+
+	} else if (header.data_format == DATA_FORMAT_BASIS_UNIVERSAL) {
 		uint32_t size = f->get_32();
-		if (p_size_limit > 0 && (sw > p_size_limit || sh > p_size_limit)) {
-			//can't load this due to size limit
-			sw = MAX(sw >> 1, 1);
-			sh = MAX(sh >> 1, 1);
-			f->seek(f->get_position() + size);
-			return Ref<Image>();
-		}
 		Vector<uint8_t> pv;
 		pv.resize(size);
 		{
 			uint8_t *wr = pv.ptrw();
 			f->get_buffer(wr, size);
 		}
-		Ref<Image> img;
-		img = Image::basis_universal_unpacker(pv);
-		if (img.is_null() || img->is_empty()) {
-			ERR_FAIL_COND_V(img.is_null() || img->is_empty(), Ref<Image>());
-		}
-		format = img->get_format();
-		sw = MAX(sw >> 1, 1);
-		sh = MAX(sh >> 1, 1);
+		Ref<Image> img = Image::basis_universal_unpacker(pv);
+		ERR_FAIL_COND_V(img.is_null() || img->is_empty(), Ref<Image>());
 		return img;
-	} else if (data_format == DATA_FORMAT_IMAGE) {
-		int size = Image::get_image_data_size(w, h, format, mipmaps ? true : false);
 
-		for (uint32_t i = 0; i < mipmaps + 1; i++) {
-			int tw, th;
-			int ofs = Image::get_image_mipmap_offset_and_dimensions(w, h, format, i, tw, th);
+	} else if (header.data_format == DATA_FORMAT_IMAGE) {
+		ERR_FAIL_INDEX_V(format, Image::FORMAT_MAX, Ref<Image>());
 
-			if (p_size_limit > 0 && i < mipmaps && (p_size_limit > tw || p_size_limit > th)) {
-				if (ofs) {
-					f->seek(f->get_position() + ofs);
-				}
-				continue; //oops, size limit enforced, go to next
-			}
-
-			Vector<uint8_t> data;
-			data.resize(size - ofs);
-
-			{
-				uint8_t *wr = data.ptrw();
-				f->get_buffer(wr, data.size());
-			}
-
-			Ref<Image> image = Image::create_from_data(tw, th, mipmaps - i ? true : false, format, data);
-
-			return image;
+		int64_t size = Image::get_image_data_size(header.width, header.height, format, mipmaps > 0);
+		if (skip_mips > 0) {
+			const int64_t ofs = Image::get_image_mipmap_offset(header.width, header.height, format, skip_mips);
+			f->seek(f->get_position() + ofs);
+			size -= ofs;
 		}
+
+		Vector<uint8_t> data;
+		data.resize(size);
+		f->get_buffer(data.ptrw(), size);
+
+		return Image::create_from_data(w, h, skip_mips < mipmaps, format, data);
 	}
 
 	return Ref<Image>();
@@ -507,7 +532,7 @@ Error CompressedTexture3D::_load_data(const String &p_path, Vector<Ref<Image>> &
 	r_data.clear();
 
 	for (int i = 0; i < (r_depth + mipmap_count); i++) {
-		Ref<Image> image = CompressedTexture2D::load_image_from_file(f, 0);
+		Ref<Image> image = CompressedTexture2D::load_image_from_file(f);
 		ERR_FAIL_COND_V(image.is_null() || image->is_empty(), ERR_CANT_OPEN);
 		if (i == 0) {
 			r_format = image->get_format();
@@ -633,7 +658,7 @@ Image::Format CompressedTextureLayered::get_format() const {
 	return format;
 }
 
-Error CompressedTextureLayered::_load_data(const String &p_path, Vector<Ref<Image>> &images, int &mipmap_limit, int p_size_limit) {
+Error CompressedTextureLayered::_load_data(const String &p_path, Vector<Ref<Image>> &images, int &mipmap_limit) {
 	ERR_FAIL_COND_V(images.size() != 0, ERR_INVALID_PARAMETER);
 
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
@@ -655,21 +680,17 @@ Error CompressedTextureLayered::_load_data(const String &p_path, Vector<Ref<Imag
 	uint32_t type = f->get_32(); //layer count
 	ERR_FAIL_COND_V((int)type != layered_type, ERR_INVALID_DATA);
 
-	uint32_t df = f->get_32(); //data format
+	f->get_32(); //data format
 	mipmap_limit = int(f->get_32());
 	//reserved
 	f->get_32();
 	f->get_32();
 	f->get_32();
 
-	if (!(df & FORMAT_BIT_STREAM)) {
-		p_size_limit = 0;
-	}
-
 	images.resize(layer_count);
 
 	for (uint32_t i = 0; i < layer_count; i++) {
-		Ref<Image> image = CompressedTexture2D::load_image_from_file(f, p_size_limit);
+		Ref<Image> image = CompressedTexture2D::load_image_from_file(f);
 		ERR_FAIL_COND_V(image.is_null() || image->is_empty(), ERR_CANT_OPEN);
 		images.write[i] = image;
 	}
