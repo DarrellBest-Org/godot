@@ -28,6 +28,10 @@ extends Node3D
 @export var use_oblique := true
 ## How far above the mirror plane the clip sits, so a floor lying exactly on the plane stays out of its own image.
 @export_range(0.0, 0.1, 0.001, "suffix:m") var clip_bias := 0.005
+## The mirror only works with the engine's oblique near plane (its camera sits under geometry that would hide the
+## reflection, and no layer separates that geometry). On a stock Godot it then stays off and claims nothing: the
+## receivers keep their probe reflections, and an error says why.
+@export var needs_oblique := false
 ## Size of the reflecting area (X, Z) around this node. The mirror renders only while it is on screen.
 @export var extent := Vector2(16.0, 6.0)
 
@@ -43,6 +47,9 @@ var _receivers: Array[ShaderMaterial] = []
 ## re-added keeps working (_exit_tree releases them; _ready would not run again).
 func _enter_tree() -> void:
 	if Engine.is_editor_hint():
+		return
+	if needs_oblique and not _oblique():
+		push_warning("AaaPlanarReflection %s needs the fork engine's oblique near plane (Camera3D.oblique_near_plane_enabled); off on this engine" % get_path())
 		return
 	if _viewport == null:
 		_viewport = SubViewport.new()

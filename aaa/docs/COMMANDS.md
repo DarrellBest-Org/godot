@@ -413,6 +413,11 @@ on the mirror layer. Evidence `docs/images/wet-deck-before-after.jpg` (llvmpipe 
 view_4 change (mean abs diff 4.51 and 4.68 of 255, mean luma 91.3 to 91.1 and 88.7 to 88.2: darker where wet and
 mirrored), views 5 and 7 and the entrance are unchanged. Cost on a real GPU is owed: it is a second extra scene render
 each frame while the deck is on screen (half resolution).
+`needs_oblique = true` on a mirror makes it stay off, with a warning, on a stock Godot that lacks the oblique near plane,
+instead of drawing a wrong mirror (`tests/test_pool_mirrors.py` checks the pool has both mirrors, each on its own material).
+The deck tile is wetter and glossier (`tile_floor` wetness 0.62 to 0.8, glaze roughness 0.22 to 0.14): view_4 changes by
+a mean abs diff of 3.76 of 255 and view_2 by 1.53, mean luma unchanged (92.7 vs 92.8). Evidence
+`docs/images/wet-puddle-coverage.jpg`.
 
 ## Decals
 
