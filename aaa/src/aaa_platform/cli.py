@@ -321,7 +321,9 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--set", action="append", default=[], metavar="NODE:PROPERTY=VALUE")
     play.add_argument("--set-shader", action="append", default=[], metavar="RES:PARAM=VALUE")
     play.add_argument("--headless", action="store_true", help="no rendering: logic only")
-    play.add_argument("--timeout", type=float, help="cap on the whole run, seconds (default: 900 to start, then 900)")
+    play.add_argument(
+        "--timeout", type=float, help="cap on the whole run, seconds (default: 1800 to start, then 1800 + perf + smoke)"
+    )
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
     play.add_argument(

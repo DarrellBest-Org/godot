@@ -534,7 +534,7 @@ class Godot:
         has the clip (mp4 with the game's audio) and a contact sheet; frames are kept with ``keep_frames``.
         A recording steps the game by exact frame times, so it cannot be combined with perf.
         ``timeout`` caps the whole run. Left out, the start gets START_SECONDS and the steps after it
-        RUN_SECONDS (RECORD_SECONDS in a recording).
+        RUN_SECONDS (RECORD_SECONDS in a recording), and the perf and smoke seconds on top.
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``, which also
         allows more for the first frames).
         """
@@ -575,6 +575,7 @@ class Godot:
         timestamps = ["--gpu-profile"] if perf_seconds is not None and not headless else []
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
+        steps_limit += (perf_seconds or 0.0) + (smoke_seconds or 0.0)  # a long soak is asked for, not a hang
         try:
             result = process.run(
                 command,
