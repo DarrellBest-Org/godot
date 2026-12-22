@@ -226,6 +226,11 @@ def build_parser() -> argparse.ArgumentParser:
     wear.add_argument("scene", help="res:// scene (its AaaWearVolume gives the box and voxel)")
     wear.add_argument("--out", help="res:// prefix (default: the scene's path + _wear)")
     wear.add_argument("--voxel", type=float, help="voxel edge in meters (default: the volume node's)")
+    wetness = commands.add_parser(
+        "wetness", help="solve where rain water stands on a scene's level floors (puddles, damp, silt) for its shaders"
+    )
+    wetness.add_argument("scene", help="res:// scene (its AaaWetnessMap nodes give the floors and the rainfall)")
+    wetness.add_argument("--out", help="res:// prefix (default: the scene's path + _wetness)")
 
     splat = commands.add_parser(
         "splats", help="convert a 3DGS binary PLY to a compact Godot-space .splat file for AaaSplatCloud (R24)"
@@ -435,6 +440,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
+        "wetness": lambda: platform.wetness(args.scene, args.out),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
