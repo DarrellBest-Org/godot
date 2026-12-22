@@ -23,7 +23,15 @@ from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.export import Exporter
-from aaa_platform.godot import BAKE_QUALITIES, DEFAULT_RESOLUTION, Godot, RunManager, new_run_id
+from aaa_platform.godot import (
+    BAKE_QUALITIES,
+    DEFAULT_RESOLUTION,
+    Godot,
+    RunManager,
+    lfs_message,
+    lfs_pointers,
+    new_run_id,
+)
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -87,6 +95,8 @@ class Platform:
         check("godot", self.godot.version)
         check("blender", self.blender.version)
         check("project", lambda: str(self.settings.require_project()))
+        if checks["project"]["ok"] and (pointers := lfs_pointers(self.settings.require_project())):
+            checks["git_lfs"] = {"ok": False, "code": "lfs_pointers", "message": lfs_message(pointers)}
         checks["display"] = {
             "ok": self.settings.display == "native" or shutil.which("xvfb-run") is not None,
             "value": self.settings.display,

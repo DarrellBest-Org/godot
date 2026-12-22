@@ -7,10 +7,11 @@ extends MeshInstance3D
 ## Give it a ShaderMaterial with hair.gdshader as material_override and set its width, roughness and tint there. Roots
 ## sit on the skin, so make the node a child of the head it was groomed on (at the same place, unscaled).
 ##
-## File: "AHR1", then little-endian uint32 strands and points per strand, float32 bounds minimum (3) and size (3), then per
-## strand its colour (3 bytes, sRGB) and one spare byte, its skin normal (3 int8) and one spare, then points as uint16 x 3 in the bounds.
+## File: "AHR2", then little-endian uint32 strands and points per strand, float32 bounds minimum (3) and size (3), then per
+## strand its colour (3 bytes, sRGB) and the low byte of the face rig triangle it stands on, its skin normal (3 int8) and
+## the high byte, then points as uint16 x 3 in the bounds.
 
-const MAGIC := "AHR1"
+const MAGIC := "AHR2"
 const SHADER := "res://addons/aaa_character/shaders/hair.gdshader"
 
 ## The groom to draw.
@@ -65,6 +66,7 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 	var colours := PackedColorArray()
 	var sides := PackedVector2Array()
 	var randoms := PackedVector2Array()
+	var offsets := PackedByteArray()  # from the root, as four halves
 	var indices := PackedInt32Array()
 	var total := count * points * 2
 	vertices.resize(total)
@@ -73,6 +75,7 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 	colours.resize(total)
 	sides.resize(total)
 	randoms.resize(total)
+	offsets.resize(total * 8)
 	indices.resize(count * (points - 1) * 6)
 	var random := RandomNumberGenerator.new()
 	random.seed = 1
@@ -83,11 +86,12 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 		var head := s * 8
 		var colour := Color8(heads[head], heads[head + 1], heads[head + 2])
 		var normal := Vector3(heads.decode_s8(head + 4), heads.decode_s8(head + 5), heads.decode_s8(head + 6)).normalized()
-		var chance := Vector2(random.randf(), 0.0)
+		var chance := Vector2(random.randf(), heads[head + 3] + 256 * heads[head + 7])
 		for p in points:
 			var at := (s * points + p) * 6
 			line[p] = low + step * Vector3(body.decode_u16(at), body.decode_u16(at + 2), body.decode_u16(at + 4))
 		for p in points:
+			var offset := line[p] - line[0]
 			var direction := (line[mini(p + 1, points - 1)] - line[maxi(p - 1, 0)]).normalized()
 			for side in 2:
 				var v := (s * points + p) * 2 + side
@@ -100,6 +104,9 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 				colours[v] = colour
 				sides[v] = Vector2(side * 2.0 - 1.0, p / float(points - 1))
 				randoms[v] = chance
+				offsets.encode_half(v * 8, offset.x)
+				offsets.encode_half(v * 8 + 2, offset.y)
+				offsets.encode_half(v * 8 + 4, offset.z)
 			if p < points - 1:
 				var i := (s * (points - 1) + p) * 6
 				var v := (s * points + p) * 2
@@ -117,7 +124,9 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 	arrays[Mesh.ARRAY_COLOR] = colours
 	arrays[Mesh.ARRAY_TEX_UV] = sides
 	arrays[Mesh.ARRAY_TEX_UV2] = randoms
+	arrays[Mesh.ARRAY_CUSTOM0] = offsets
 	arrays[Mesh.ARRAY_INDEX] = indices
+	var format := Mesh.ARRAY_CUSTOM_RGBA_HALF << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 	var out := ArrayMesh.new()
-	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, format)
 	return out
