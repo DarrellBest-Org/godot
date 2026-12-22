@@ -280,7 +280,7 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 | `texture_not_block_aligned` | warning | Python: VRAM compressed (`compress/mode=2` in its `.import`) with a side not a multiple of 4 |
 | `stale_import` | warning | Python: a `.import` file whose source is gone |
 | `no_lods` | warning | Python: a mesh import (scene or OBJ) with LODs off (`meshes/generate_lods=false` for a scene, `generate_lods=false` for an OBJ mesh; meshes overriding it to Enable are named), or meshes whose `generate/lods` override is Disable (named) |
-| `unused` | warning | Both: an imported file under the folders that no scene or resource anywhere in the project depends on (Godot's dependency lists, `.lmbake` included) and that no other file in the project names by its exact `res://` path or uid (any text: code in any language, data, `project.godot`, `.cfg`, other assets' `.import`; its own `.import` does not count). A `csv_translation` source is never flagged (`project.godot` lists the `.translation` files made from it). A warning, not an error: a script may build a path at run time, and a source the platform reads outside Godot (the impostor baker's model) is used without Godot knowing |
+| `unused` | warning | Both: an imported file under the folders that no scene or resource anywhere in the project depends on (Godot's dependency lists, `.lmbake` included) and that no other file in the project names by its exact `res://` path or uid (any text: code in any language, data, `project.godot`, `.cfg`, other assets' `.import`; its own `.import` does not count). A folder set as a property in a `.tscn` or `.tres` counts as using the files directly in it. A `csv_translation` source is never flagged (`project.godot` lists the `.translation` files made from it). A warning, not an error: a script may build a path at run time, and a source the platform reads outside Godot (the impostor baker's model) is used without Godot knowing |
 | `material_range` | warning | Python: a StandardMaterial3D or ORMMaterial3D (in a `.tres`, or a scene's sub-resource) that no real surface matches, one warning per file naming each material: lit albedo above 1; `metallic` between 0.05 and 0.95 without a metallic texture; a flat (untextured, not vertex-coloured) metal with linear albedo luminance under 0.3; a flat non-metal under 0.01 (charcoal is 0.02-0.04) or over 0.95 (snow is 0.8-0.9, so Godot's default white warns). Unshaded materials are skipped; transparent, refracting, emissive, detail-mapped and vertex-coloured ones are not judged on brightness; an ORMMaterial3D (its metal is in `orm_texture`) only on albedo above 1 |
 
 Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
@@ -536,6 +536,45 @@ Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no bro
 directional light takes no mask; engine work); no moon or stars (`night_colour` is a floor); the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
+
+## People (`addons/aaa_character`)
+
+`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, skin maps and `*.hair` grooms),
+`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
+The parts also work alone, on any mesh:
+
+- `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
+  real millimetres. `profiles` holds four (light skin, dark skin, lips, wax) as millimetres for red, green and blue;
+  `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
+- `skin.gdshader`: `profile`, `transmission` (light through ears), maps for albedo, normal and roughness/oil/cavity.
+- `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
+  in metres, `pupil`, `lid_shade`.
+- `AaaHair` + `hair.gdshader`: strands from a `.hair` file, lit fibre by fibre (reflection, light through, inner bounce).
+  `density` builds fewer of them.
+- `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
+
+Exports must include `*.hair` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with light
+baking set to Dynamic: the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears.
+
+Make a head (Blender's Python with scipy, Pillow and numpy; a clone of
+[ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT, for the topology). Same inputs give the same files:
+
+```bash
+cd aaa/blender/character; SCAN=../../sources/character/scan
+python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
+    --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
+python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
+aaa build res://slices/portrait/build_portrait.gd
+python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
+```
+
+A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
+
+Against that reference (1000 x 1000, linear, llvmpipe, 2026-12-22), Godot minus Cycles in stops of green light: cheek
+-0.12, forehead -0.13, eye +0.03, beard -0.22, neck -0.34, shirt -0.35, scalp hair -0.61. SSIM: cheeks and nose 0.94,
+forehead 0.98, whole face 0.89, scalp hair 0.60. The side view, mostly in shade, comes out darker
+than the reference: real-time shading passes less light between hairs and into folds. GPU time is not measured yet. Picture: `docs/images/portrait-vs-cycles.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 

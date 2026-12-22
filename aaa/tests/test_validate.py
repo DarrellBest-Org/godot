@@ -306,3 +306,18 @@ def test_unused_assets_are_matched_by_exact_path_or_uid(tmp_path: Path) -> None:
     files = list(project.iterdir())
     issues = AssetValidator._unused_issues(project, files, used={"res://d.png"})
     assert {issue.path for issue in issues} == {"res://a.png"}, issues
+
+
+def test_a_folder_set_on_a_node_uses_the_files_in_it(tmp_path: Path) -> None:
+    from aaa_platform.validate import AssetValidator
+
+    for name in ("people/ada/skin.png", "people/ada/old/skin.png", "people/bo/skin.png"):
+        source = tmp_path / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(b"x")
+        source.with_name("skin.png.import").write_text('[remap]\n\nimporter="texture"\n', encoding="utf-8")
+    scene = '[node name="Ada" type="Node3D"]\nfolder = "res://people/ada"\nnote = "res://people/nobody"\n'
+    (tmp_path / "town.tscn").write_text(scene, encoding="utf-8")
+    files = [path for path in tmp_path.rglob("*") if path.is_file()]
+    issues = AssetValidator._unused_issues(tmp_path, files, used=set())
+    assert {issue.path for issue in issues} == {"res://people/ada/old/skin.png", "res://people/bo/skin.png"}
