@@ -570,6 +570,17 @@ class Godot:
                 tail=process.tail(result.output),
             )
         report: dict[str, Any] = json.loads(result_file.read_text(encoding="utf-8"))
+        # The harness writes its verdict before the game quits and hears errors only once it is loaded: a crash on
+        # the way out, or an error from an autoload before it, is not in that verdict.
+        early = engine_errors(result.output.split("HARNESS READY", 1)[0])
+        if report.get("status") == "pass" and (result.returncode != 0 or early):
+            report["status"] = "fail"
+            report["reason"] = (
+                f"errors before the harness started: {'; '.join(early[:5])}"
+                if early
+                else f"the game ended with exit code {result.returncode} after its harness passed (a crash on quit)"
+            )
+            result_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
         report["exit_code"] = result.returncode
         report["lines"] = result.lines_with(*HARNESS_LINES)
         report["artifacts"] = str(artifacts)
