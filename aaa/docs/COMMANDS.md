@@ -502,7 +502,8 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 ![Six skies: noon, sun at 8 degrees, sunset and the sky opposite it, broken cloud, overcast](images/sky-day.jpg)
 
 `addons/aaa_sky/sky_check.gd` renders any list of shots (see its header). Editing a `.glslinc` file does not make Godot
-import the shaders that include it again: delete `.godot/imported/*.glsl-*` and run `aaa import`.
+import the shaders that include it again, so each `#include` carries the file's hash in a comment: `tests/test_sky.py` says
+which comment to update, and that change makes Godot (and every project that updates the add-on) import them again.
 
 Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows dim the whole sun instead of moving over the ground (Godot's
 directional light takes no mask; engine work); no moon or stars (`night_colour` is a floor); the camera must stay below the

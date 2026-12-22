@@ -4,7 +4,9 @@
 // already behind the haze in front of them) and how much sky shows through. The dome is an octahedral map of the
 // upper half of the world, centred on the eye; a frame draws a few tiles, so the cost is spread out.
 
+// air.glslinc b2539786b3dd
 #include "air.glslinc"
+// cloud_shape.glslinc 4e127f7f4aa7
 #include "cloud_shape.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;
