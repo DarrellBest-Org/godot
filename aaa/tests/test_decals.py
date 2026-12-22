@@ -12,6 +12,7 @@ from PIL import Image
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
+from glb_compare import picture_differences
 
 
 def test_a_seed_gives_the_same_tag_and_another_seed_another(settings: Settings, tmp_path: Path) -> None:
@@ -215,8 +216,8 @@ def test_the_pool_uses_what_the_tools_draw_now(settings: Settings, tmp_path: Pat
             draw(seed, str(tmp_path / "again.png"))
             now = (tmp_path / "now.png").read_bytes()
             assert now == (tmp_path / "again.png").read_bytes(), "same seed, byte-identical file"
-            committed = Image.open(settings.project / "decals" / f"{name}_{seed}.png")
-            assert np.array_equal(np.asarray(committed), np.asarray(Image.open(tmp_path / "now.png"))), (name, seed)
+            committed = settings.project / "decals" / f"{name}_{seed}.png"
+            assert picture_differences(committed, tmp_path / "now.png") == []
 
 
 @pytest.mark.godot

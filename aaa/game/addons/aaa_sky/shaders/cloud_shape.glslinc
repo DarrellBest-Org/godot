@@ -15,6 +15,9 @@ float tower_at(float gather, float hill) {
 
 // Top of the cloud over the last place cloud_at() looked at, as a share of the layer.
 float cloud_top = 0.0;
+// How much of a storm's thickness there is over that place, 0 to 1: lumps some hundred metres wide.
+// The thickest hang lowest.
+float cloud_bulk = 1.0;
 
 // Cloud density, 0 to 1, at `ground` (x, z, km) and `height` km. `fine` adds the frayed edges.
 float cloud_at(vec2 ground, float height, bool fine) {
@@ -34,15 +37,19 @@ float cloud_at(vec2 ground, float height, bool fine) {
 	cloud_top = mix(0.75, tall, p.cirrus.w);
 	// A storm's towers fill the layer; the ragged cloud between them is low, thin and stands a little higher.
 	float tower = tower_at(gather, hill);
-	cloud_top *= mix(1.0, 0.22 + 0.78 * tower * tower, p.mid.z);
-	up -= p.mid.z * 0.05 * (1.0 - tower);
+	cloud_top *= mix(1.0, 0.3 + 0.7 * tower * tower, p.mid.z);
+	if (p.mid.z > 0.0) {
+		float lump = textureLod(cloud_noise, vec3(place.x, 0.7, place.y) / 3.1, 0.0).x;
+		cloud_bulk = mix(1.0, remap01(lump, 0.5, 0.95), p.mid.z);
+		up -= 0.05 * (p.mid.z * (1.0 - tower) + 0.8 * (1.0 - cloud_bulk));
+	}
 	float rise = up / cloud_top;
 	if (rise >= 1.25) {
 		return 0.0;
 	}
 	// A closed deck has thick, dark parts and thin, bright ones.
 	float heavy = mix(1.0, 0.25 + 1.5 * remap01(gather * 0.55 + hill * 0.45, 0.25, 0.75), pow(p.clouds.z, 6.0));
-	heavy = mix(heavy, 0.35 + tower, p.mid.z);
+	heavy = mix(heavy, 0.9 + 0.2 * tower, p.mid.z);
 	// Inside a dome on a flat base, pushed in and out by billows. The push is worth more on a small dome, so
 	// what is too small to be a cloud is gone.
 	vec3 at = vec3(place.x, height * 1.1, place.y) / p.cloud_look.y;

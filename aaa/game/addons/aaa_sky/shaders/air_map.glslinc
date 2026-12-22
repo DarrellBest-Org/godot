@@ -1,0 +1,17 @@
+// The map of the clouds' shadows in the air: at sea level, long toward the lamp, since a low sun draws every shadow
+// out that way, and fine across. `axis` is the way to the lamp on the ground (x, z), one long.
+const vec2 AIR_SIDES = vec2(64.0, 24.0); // km
+
+vec2 axis_of(vec3 lamp) {
+	return length(lamp.xz) > 1e-4 ? normalize(lamp.xz) : vec2(1.0, 0.0);
+}
+
+// From kilometres (x, z) off the map's centre to a place on it, 0 to 1, and back.
+vec2 air_uv(vec2 aside, vec2 axis) {
+	return vec2(dot(aside, axis), dot(aside, vec2(-axis.y, axis.x))) / AIR_SIDES + 0.5;
+}
+
+vec2 air_place(vec2 uv, vec2 axis) {
+	vec2 along = (uv - 0.5) * AIR_SIDES;
+	return along.x * axis + along.y * vec2(-axis.y, axis.x);
+}

@@ -25,7 +25,9 @@ def _frames(folder: Path, count: int, size: tuple[int, int] = (321, 181)) -> Non
         Image.new("RGB", size, (index * 8 % 256, 40, 200 - index)).save(folder / f"frame{index:08d}.png")
 
 
-def test_a_recorded_run_gets_longer_for_its_steps(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_recorded_run_and_a_long_soak_get_longer_for_their_steps(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A recording draws every frame, however slow: the pool's route ran into the limit of a plain run."""
     godot = Godot(settings)
     limits: list[float] = []
@@ -37,10 +39,15 @@ def test_a_recorded_run_gets_longer_for_its_steps(settings: Settings, monkeypatc
     monkeypatch.setattr(godot, "ensure_imported", lambda: False)
     monkeypatch.setattr(godot, "_game_command", lambda *args: ["godot"])  # so it runs without a Godot installed
     monkeypatch.setattr(process, "run", fake_run)
-    for options in ({}, {"record_fps": 30}, {"record_fps": 30, "timeout": 60.0}):
+    for options in (
+        {},
+        {"record_fps": 30},
+        {"record_fps": 30, "timeout": 60.0},
+        {"smoke_seconds": 1200.0, "perf_seconds": 20.0},
+    ):
         with pytest.raises(AaaError):
             godot.playtest(shots=False, **options)
-    assert limits == [1800.0, 3600.0, 60.0]
+    assert limits == [1800.0, 3600.0, 60.0, 3020.0], "a soak gets its own time on top"
 
 
 def test_movie_maker_arguments_record_at_a_fixed_rate(tmp_path: Path) -> None:

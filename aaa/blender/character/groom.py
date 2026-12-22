@@ -1,24 +1,28 @@
 """Grows strands on a head and writes them as .hair files for the AaaHair node (its header describes the format).
 
-Where hair grows and what colour it is come from the skin maps: on a scanned person the photo shows the hairline, the
-beard's edge and the grey in it, so the strands stand where the real ones did. Lengths and directions follow anatomy.
+On a scanned person the photo shows the hairline, the beard's edge and the grey in it, so the strands stand where the
+real ones did, with that colour. A made-up person's hair is cut as their settings say (hairdo.py combs it).
 Kit space in, metres out.
 """
 
 from __future__ import annotations
 
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import hairdo
 import ict_face
 import numpy as np
 import skin_maps
 from person import Person
+from PIL import Image
 from scipy.interpolate import LinearNDInterpolator
 from skin_maps import Atlas, Noise, Regions, near, smooth
 
 POINTS = 6
+_GREY = np.array([0.50, 0.47, 0.43])
 
 
 @dataclass
@@ -131,27 +135,196 @@ def _grow(
     return np.stack(points, 1)
 
 
-def _pigment(count: int, base: np.ndarray, grey: np.ndarray | float, rng: np.random.Generator) -> np.ndarray:
+def _pigment(
+    count: int, base: np.ndarray, grey: np.ndarray | float, rng: np.random.Generator, varied: float = 0.28
+) -> np.ndarray:
     """Hair colours around ``base`` (one, or one per strand); a ``grey`` share of the strands has lost its pigment."""
-    colour = base * rng.lognormal(0.0, 0.28, (count, 1))
+    colour = base * rng.lognormal(0.0, varied, (count, 1))
     white = rng.random(count) < grey
-    colour[white] = np.array([0.50, 0.47, 0.43]) * rng.uniform(0.6, 1.1, (white.sum(), 1))
+    colour[white] = _GREY * rng.uniform(0.6, 1.1, (white.sum(), 1))
     return np.clip(colour, 0.002, 0.9)
 
 
-def grow(
-    face: Skin,
-    body: Skin,
-    head: ict_face.Head,
-    who: Person,
-) -> dict[str, Strands]:
-    """``scalp``, ``beard``, ``brows``, ``lashes`` and ``fuzz`` for one head."""
+def grow(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> dict[str, Strands]:
+    """``scalp``, ``beard``, ``brows``, ``lashes`` and ``fuzz`` for one head, without those the person has not."""
+    if face.hair is not None:
+        return _grow_scanned(face, body, head, who)
+    return _grow_made_up(face, body, head, who)
+
+
+def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> dict[str, Strands]:
+    """Hair as ``who`` describes it."""
+    skull = hairdo.Skull(head.landmarks, head.vertices[:11248, 1].max())
+    regions = Regions(head.landmarks)
+    m = regions.marks
+    base = np.array(who.hair_colour)
+    skins = (face, body)
+    surface = _surface(skins)
+    streams = dict(
+        zip(("scalp", "beard", "brows", "fuzz", "lashes"), np.random.default_rng(who.seed).spawn(5), strict=True)
+    )
+
+    def roots(
+        per_cm2: float, share: Callable[[np.ndarray], np.ndarray], rng: np.random.Generator
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Roots and their normals over both atlases, kept with the chance ``share`` gives each place."""
+        found = []
+        for skin in skins:
+            at = skin.roots(np.full(skin.atlas.covered.shape, per_cm2, np.float32), rng)
+            keep = rng.random(len(at[0])) < share(at[0])
+            found.append([part[keep].astype(np.float64) for part in at[:2]])
+        return tuple(np.concatenate(parts) for parts in zip(*found, strict=True))
+
+    out: dict[str, Strands] = {}
+    if who.hair_style != "bald":
+        rng = streams["scalp"]
+        root, normal = roots(hairdo.CUTS[who.hair_style].per_cm2, lambda p: hairdo.growth(p, skull, who), rng)
+        points, lock, tall = hairdo.comb_scalp(root, normal, skull, surface, who, rng)
+        # Grey starts at the temples. Locks differ a little, as the sun and age leave them.
+        temple = smooth(95.0, 55.0, skull.angles(root)[0]) * smooth(45.0, 20.0, skull.angles(root)[1])
+        colour = _pigment(len(root), base, _share(who.grey, 0.5 * temple), rng, 0.22)
+        colour *= rng.lognormal(0.0, 0.12, lock.max() + 1)[lock, None] * (0.55 + 0.45 * tall)[:, None]
+        out["scalp"] = Strands(points, normal, colour)
+
+    if who.beard > 0.0:
+        rng = streams["beard"]
+        root, normal = roots(125.0, lambda p: hairdo.beard_growth(p, skull, regions, who), rng)
+        points = hairdo.comb_beard(root, normal, skull, surface, who, rng)
+        chin = near(root, m[[8]], 4.5)
+        # Beards are a little redder than the hair and turn grey first, the chin before the rest.
+        colour = _pigment(len(root), base * [1.35, 1.1, 1.0], _share(who.grey, 0.25 + 0.5 * chin), rng)
+        out["beard"] = Strands(points, normal, colour)
+
+    if who.brows > 0.0:
+        rng = streams["brows"]
+        lines = regions.brows()
+        root, normal = roots(420.0, lambda p: _brow_growth(p, lines, who), rng)
+        points = _comb_brows(root, normal, lines, surface, who, rng)
+        dark = base * (0.75 if base.max() > 0.12 else 1.0)  # fair people's brows are darker than their hair
+        out["brows"] = Strands(points, normal, _pigment(len(root), dark, 0.6 * who.grey**2, rng))
+
+    rng = streams["fuzz"]
+    lids = np.array(regions.eyes())
+    front = skull.middle[2] - 1.0
+
+    def down(p: np.ndarray) -> np.ndarray:
+        bare = 1.0 - smooth(0.0, 0.3, near(p, lids, 1.7))
+        return bare * (1.0 - regions.lips(p[:, None])[:, 0]) * (p[:, 1] > m[8, 1] - 5.0) * (p[:, 2] > front)
+
+    root, normal = roots(24.0, down, rng)
+    flow = np.stack([0.7 * np.sign(root[:, 0]), -np.ones(len(root)), -0.4 * np.ones(len(root))], -1)
+    points = _grow(root, normal, flow, rng.uniform(0.05, 0.14, len(root)), 0.35, 0.6, 0.08, who.seed + 4)
+    # Down is nearly clear: it takes its colour from the skin and a little from the hair.
+    tint = 0.5 * np.array([0.62, 0.50, 0.38]) + 0.5 * np.sqrt(base)
+    tint = tint + (np.array([0.10, 0.065, 0.045]) - tint) * smooth(0.25, 0.95, np.array(who.melanin))
+    out["fuzz"] = Strands(hairdo.resample(points, 4), normal, tint * rng.uniform(0.7, 1.1, (len(root), 1)))
+    out["lashes"] = _lashes(head, np.minimum(base, 0.12), streams["lashes"])
+    return out
+
+
+def widths(who: Person) -> dict[str, float]:
+    """Root thickness of each groom's strands in metres, where it is not the usual one."""
+    # Fewer strands than on a real head, a little thicker each.
+    return {"scalp": 0.00014 if who.hair_style == "coily" else 0.00012, "beard": 0.00011, "brows": 0.00009}
+
+
+def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: float, who: Person) -> np.ndarray:
+    """Skin (8-bit sRGB) as it shows through hair: darker from the hairs' own roots in it and from the shade under them.
+    ``top`` is the height of the crown."""
+    skull = hairdo.Skull(landmarks, top)
+    step = max(1, albedo.shape[0] // 1024)
+    p = atlas.position[::step, ::step].astype(np.float64)
+    cover = np.zeros(p.shape[:2]).ravel()
+    if who.hair_style != "bald":
+        cover = 0.75 * hairdo.growth(p.reshape(-1, 3), skull, who)
+    if who.beard > 0.0:
+        beard = hairdo.beard_growth(p.reshape(-1, 3), skull, Regions(landmarks), who)
+        cover = np.maximum(cover, 0.45 * beard)
+    cover = Image.fromarray(cover.reshape(p.shape[:2]).astype(np.float32))
+    cover = np.asarray(cover.resize(albedo.shape[1::-1], Image.Resampling.BILINEAR))[..., None]
+    skin = (albedo / 255.0).astype(np.float32) ** 2.2
+    grey = _GREY * who.grey + np.array(who.hair_colour) * (1.0 - who.grey)
+    under = skin * (0.55 * (0.35 + 0.65 * np.sqrt(grey))).astype(np.float32)
+    # Bare skin keeps its exact bytes.
+    return np.where(cover > 0.001, skin_maps._srgb(skin + (under - skin) * cover), albedo)
+
+
+def _surface(skins: tuple[Skin, ...]) -> hairdo.Surface:
+    """The skin at about 1.5 mm, whatever the size of the atlases."""
+    points, normals = [], []
+    for skin in skins:
+        step = max(1, skin.atlas.covered.shape[0] // 256)
+        on = skin.atlas.covered[::step, ::step]
+        points.append(skin.atlas.position[::step, ::step][on])
+        normals.append(skin.atlas.normal[::step, ::step][on])
+    return hairdo.Surface(np.concatenate(points).astype(np.float64), np.concatenate(normals).astype(np.float64))
+
+
+def _share(grey: float, sooner: np.ndarray) -> np.ndarray:
+    """Share of grey hairs where grey comes ``sooner`` (0 to 1) than on the rest of the head."""
+    return grey ** (1.0 / (1.0 + sooner)) if grey > 0.0 else np.zeros(len(sooner))
+
+
+def _brow_growth(p: np.ndarray, lines: list[np.ndarray], who: Person) -> np.ndarray:
+    """0 to 1: a brow is square and thin by the nose, fullest a third along and runs out to a point."""
+    out = np.zeros(len(p))
+    noise = Noise(who.seed + 17)
+    for line in lines:
+        close = np.nonzero(np.linalg.norm(p - line[30], axis=1) < 4.5)[0]
+        if not len(close):
+            continue
+        along, across, _ = _along_brow(p[close], line)
+        half = (0.26 + 0.24 * who.brows) * np.interp(
+            along, [-0.1, 0.0, 0.3, 0.6, 1.0, 1.08], [0.9, 1, 1, 0.8, 0.35, 0.2]
+        )
+        edge = np.abs(across) + 0.10 * noise(p[close], 3.0)
+        grows = smooth(1.12, 0.62, edge / half) * smooth(-0.10, 0.10, along + 0.05 * noise(p[close], 2.4))
+        grows *= smooth(1.10, 0.92, along) * np.interp(along, [0.0, 0.25, 0.7, 1.0], [0.55, 1.0, 0.95, 0.6])
+        out[close] = np.maximum(out[close], grows)
+    return out * (0.25 + 0.75 * who.brows)
+
+
+def _along_brow(p: np.ndarray, line: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Where points are on a brow: 0 by the nose to 1 at the tail (and past both ends), centimetres above its line, and
+    the line's direction there."""
+    line = line + np.array([0.0, -0.15, 0.0])
+    forward = _unit(np.gradient(line, axis=0))
+    index = np.linalg.norm(p[:, None] - line[None], axis=-1).argmin(1)
+    off = p - line[index]
+    along = (
+        index / (len(line) - 1) + (off * forward[index]).sum(1) / np.linalg.norm(np.diff(line, axis=0), axis=1).sum()
+    )
+    up = _unit(np.array([0.0, 1.0, 0.0]) - forward * forward[:, 1:2])
+    return along, (off * up[index]).sum(1), forward[index]
+
+
+def _comb_brows(
+    root: np.ndarray, normal: np.ndarray, lines: list[np.ndarray], surface: hairdo.Surface, who: Person,
+    rng: np.random.Generator,
+) -> np.ndarray:  # fmt: skip
+    """Up by the nose, then fanning out along the brow; hairs from above and below meet on its line."""
+    side = (root[:, 0] > (lines[0][0, 0] + lines[1][0, 0]) / 2.0).astype(int)
+    flow = np.zeros_like(root)
+    along, across = np.zeros(len(root)), np.zeros(len(root))
+    for i, line in enumerate(lines):
+        mine = side == i
+        along[mine], across[mine], forward = _along_brow(root[mine], line)
+        upright = np.interp(along[mine], [-0.05, 0.12, 0.35, 1.0], [1.5, 0.8, 0.25, 0.0])
+        meet = -1.3 * across[mine] * smooth(0.0, 0.3, along[mine])
+        flow[mine] = forward + np.array([0.0, 1.0, 0.0]) * (upright + meet)[:, None]
+    length = np.interp(along, [0.0, 0.3, 1.0], [0.60, 0.85, 0.55]) * rng.uniform(0.6, 1.05, len(root))
+    length *= 0.85 + 0.25 * smooth(45.0, 75.0, np.array(who.age))  # brows grow long with age
+    points = _grow(root, normal, flow, length, 0.16, 0.5, 0.05, who.seed + 3)
+    return hairdo.lay_out(points, surface, rng.uniform(0.01, 0.09, len(root)))
+
+
+def _grow_scanned(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> dict[str, Strands]:
+    """Short hair as on the photo: the beard too, whatever ``who.beard`` says."""
     seed = who.seed
     rng = np.random.default_rng(seed)
     regions = Regions(head.landmarks)
     m = regions.marks
     base = np.array(who.hair_colour)
-    scanned = face.hair is not None
     brow_line = m[17:27, 1].mean()
     ears = m[[0, 16]].mean(0)
     crown = np.array([m[27, 0], head.vertices[:11248, 1].max() - 1.5, ears[2] - 8.0])
@@ -164,18 +337,13 @@ def grow(
     def scalp_density(skin: Skin) -> np.ndarray:
         p = skin.atlas.position
         side = np.abs(p[..., 0] - m[27, 0])
-        front = smooth(brow_line + 4.6, brow_line + 5.8, p[..., 1] + 0.25 * np.maximum(side - 3.0, 0.0))
         back = smooth(ears[2] + 0.5, ears[2] - 1.5, p[..., 2]) * smooth(m[33, 1] - 1.0, m[33, 1] + 1.0, p[..., 1])
         temple = smooth(ears[2] + 3.6, ears[2] + 2.4, p[..., 2]) * smooth(ears[1] - 0.5, ears[1] + 1.0, p[..., 1])
         ear = smooth(0.0, 0.5, side - np.abs(m[[0, 16], 0] - m[27, 0]).mean() - 0.7) * smooth(
             ears[1] + 4.5, ears[1] + 3.0, p[..., 1]
         )
-        region = np.maximum(np.maximum(front, back), temple) * (1.0 - ear)
-        if scanned:
-            region = smooth(brow_line + 3.4, brow_line + 4.4, p[..., 1] + 8.0 * (back + temple).clip(0, 1)) * (
-                1.0 - ear
-            )
-            region *= smooth(0.30, 0.75, skin.hair) * smooth(m[33, 1] - 2.0, m[33, 1], p[..., 1])
+        region = smooth(brow_line + 3.4, brow_line + 4.4, p[..., 1] + 8.0 * (back + temple).clip(0, 1)) * (1.0 - ear)
+        region *= smooth(0.30, 0.75, skin.hair) * smooth(m[33, 1] - 2.0, m[33, 1], p[..., 1])
         return 130.0 * region
 
     def scalp(root: np.ndarray, normal: np.ndarray, skin: np.ndarray) -> Strands:
@@ -186,14 +354,14 @@ def grow(
         return Strands(
             points,
             normal,
-            _pigment(len(root), _tone(skin, base, 0.8) if scanned else base, 0.10 + 0.12 * (1.0 - top), rng),
+            _pigment(len(root), _tone(skin, base, 0.8), 0.10 + 0.12 * (1.0 - top), rng),
         )
 
     out["scalp"] = gather(scalp_density, scalp)
 
     def beard_density(skin: Skin) -> np.ndarray:
         region = regions.beard(skin.atlas.position)
-        return 115.0 * region * (0.12 + 0.88 * np.sqrt(skin.hair) if scanned else 1.0)
+        return 115.0 * region * (0.12 + 0.88 * np.sqrt(skin.hair))
 
     def beard(root: np.ndarray, normal: np.ndarray, skin: np.ndarray) -> Strands:
         flow = np.stack(
@@ -210,9 +378,7 @@ def grow(
         return Strands(
             points,
             normal,
-            _pigment(
-                len(root), _tone(skin, base, 0.42) if scanned else base * [1.45, 1.25, 1.1], 0.14 + 0.22 * chin, rng
-            ),
+            _pigment(len(root), _tone(skin, base, 0.42), 0.14 + 0.22 * chin, rng),
         )
 
     out["beard"] = gather(beard_density, beard)
@@ -224,13 +390,13 @@ def grow(
         out_ = np.zeros(p.shape[:2], np.float32)
         close = near(p, np.concatenate([line[::4] for line in lines]), 1.6) > 0.0
         for line in lines:
-            shifted = line + np.array([0.0, -0.45 if scanned else -0.18, 0.0])
+            shifted = line + np.array([0.0, -0.45, 0.0])
             distance = np.linalg.norm(p[close][:, None] - shifted[None, ::3], axis=-1)
             index, away = distance.argmin(1), distance.min(1)
             along = index / (len(shifted[::3]) - 1)
-            half = (0.75 if scanned else 0.52) * (1.0 - 0.62 * along) * smooth(-0.12, 0.1, along)
+            half = 0.75 * (1.0 - 0.62 * along) * smooth(-0.12, 0.1, along)
             out_[close] = np.maximum(out_[close], 1.0 - smooth(0.6 * half, 1.05 * half + 1e-3, away))
-        return 150.0 * out_ * (np.sqrt(skin.hair) if scanned else 1.0)
+        return 150.0 * out_ * np.sqrt(skin.hair)
 
     def brows(root: np.ndarray, normal: np.ndarray, skin: np.ndarray) -> Strands:
         side = np.where(root[:, 0] < m[27, 0], 0, 1)
@@ -243,9 +409,7 @@ def grow(
             flow[mine] = forward * (0.45 + 0.6 * along) + np.array([0.0, 1.0, 0.0]) * (0.75 - 1.0 * along)
         length = rng.uniform(0.38, 0.72, len(root))
         points = _grow(root, normal, flow, length, 0.12, 0.4, 0.04, seed + 3)
-        return Strands(
-            points, normal, _pigment(len(root), _tone(skin, base, 0.4) if scanned else base * 1.1, 0.06, rng)
-        )
+        return Strands(points, normal, _pigment(len(root), _tone(skin, base, 0.4), 0.06, rng))
 
     out["brows"] = gather(brow_density, brows)
 
