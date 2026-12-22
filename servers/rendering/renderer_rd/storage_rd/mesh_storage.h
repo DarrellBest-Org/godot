@@ -322,6 +322,7 @@ private:
 		uint32_t previous_data_cache_dirty_region_count = 0;
 
 		RID buffer; //storage buffer
+		RID skin_buffer; // Not owned. See multimesh_set_skin_buffer().
 		RID uniform_set_3d;
 		RID uniform_set_2d;
 		RID command_buffer; //used if indirect setting is used
@@ -798,6 +799,10 @@ public:
 	// shadows keep drawing everything. With p_late, the early set may leave out
 	// visible geometry that cull_late() then adds. Render thread only.
 	void multimesh_set_indirect_view(RID p_multimesh, RID p_render_target, bool p_late);
+	// Each item gets a pose of its own: p_buffer holds the bones and weights of the vertices, then bones.
+	// The custom data of an item says where its bones start, in vec4, and how many vec4 each vertex has.
+	// Only the Forward+ vertex shader does this. The owner keeps the buffer as long as the multimesh.
+	void multimesh_set_skin_buffer(RID p_multimesh, RID p_buffer);
 	void set_indirect_view_culler(IndirectViewCuller *p_culler) { indirect_view_culler = p_culler; }
 	IndirectViewCuller *get_indirect_view_culler() const { return indirect_view_culler; }
 
@@ -888,6 +893,17 @@ public:
 		return multimesh->instances;
 	}
 
+	_FORCE_INLINE_ bool multimesh_is_skinned(RID p_multimesh) const {
+		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		ERR_FAIL_NULL_V(multimesh, false);
+		return multimesh->skin_buffer.is_valid();
+	}
+
+	// The scene shader has it next to every buffer of transforms.
+	_FORCE_INLINE_ RD::Uniform get_multimesh_skin_uniform(RID p_buffer = RID()) const {
+		return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_buffer.is_valid() ? p_buffer : default_rd_storage_buffer);
+	}
+
 	_FORCE_INLINE_ RID multimesh_get_3d_uniform_set(RID p_multimesh, RID p_shader, uint32_t p_set) const {
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 		if (multimesh == nullptr) {
@@ -903,6 +919,7 @@ public:
 			u.binding = 0;
 			u.append_id(multimesh->buffer);
 			uniforms.push_back(u);
+			uniforms.push_back(get_multimesh_skin_uniform(multimesh->skin_buffer));
 			multimesh->uniform_set_3d = RD::get_singleton()->uniform_set_create(uniforms, p_shader, p_set);
 		}
 
@@ -976,6 +993,7 @@ public:
 			u.binding = 0;
 			u.append_id(skeleton->buffer);
 			uniforms.push_back(u);
+			uniforms.push_back(get_multimesh_skin_uniform());
 			skeleton->uniform_set_3d = RD::get_singleton()->uniform_set_create(uniforms, p_shader, p_set);
 		}
 

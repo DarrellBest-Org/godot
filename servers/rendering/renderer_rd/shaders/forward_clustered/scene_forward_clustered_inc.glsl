@@ -146,6 +146,10 @@ bool sc_cluster_has_area_light() {
 	return ((sc_packed_1() >> 5) & 1U) != 0;
 }
 
+bool sc_multimesh_skinned() {
+	return ((sc_packed_1() >> 6) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
@@ -524,5 +528,10 @@ layout(set = 2, binding = 0, std430) restrict readonly buffer Transforms {
 	vec4 data[];
 }
 transforms;
+
+layout(set = 2, binding = 1, std430) restrict readonly buffer MultimeshSkin {
+	uvec4 data[]; // Bones and weights of each vertex, then the bones of each item.
+}
+multimesh_skin;
 
 /* Set 3 User Material */

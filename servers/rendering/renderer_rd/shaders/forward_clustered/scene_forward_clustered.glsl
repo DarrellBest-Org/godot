@@ -221,6 +221,38 @@ uint multimesh_stride() {
 	return stride;
 }
 
+// Moves a vertex of a multimesh item by the item's own bones, as skeleton.glsl does for a mesh.
+void skin_multimesh_vertex(uint multimesh_offset, inout vec3 vertex
+#ifdef NORMAL_USED
+		,
+		inout vec3 normal, inout vec3 tangent, inout vec3 binormal
+#endif
+) {
+	// The custom data comes last in an item: where its bones are, and the size of what each vertex has.
+	uint stride = multimesh_stride();
+	vec4 item = transforms.data[stride * (INSTANCE_INDEX + multimesh_offset) + stride - 1];
+	uint bones_offset = uint(item.x);
+	uint vertex_size = uint(item.y);
+	mat3x4 m = mat3x4(0.0); // Rows of the transform.
+	for (uint i = 0; i < vertex_size; i++) {
+		uvec4 skin = multimesh_skin.data[uint(VERTEX_INDEX) * vertex_size + i];
+		uvec4 bones = uvec4(skin.x & 0xFFFF, skin.x >> 16, skin.y & 0xFFFF, skin.y >> 16) * 3 + bones_offset;
+		vec4 weights = vec4(unpackUnorm2x16(skin.z), unpackUnorm2x16(skin.w));
+		for (uint j = 0; j < 4; j++) {
+			if (weights[j] > 0.0) {
+				m += mat3x4(uintBitsToFloat(multimesh_skin.data[bones[j]]), uintBitsToFloat(multimesh_skin.data[bones[j] + 1]), uintBitsToFloat(multimesh_skin.data[bones[j] + 2])) * weights[j];
+			}
+		}
+	}
+	vertex = vec4(vertex, 1.0) * m;
+#ifdef NORMAL_USED
+	float binormal_sign = dot(cross(normal, tangent), binormal) < 0.0 ? -1.0 : 1.0;
+	normal = normalize(vec4(normal, 0.0) * m);
+	tangent = normalize(vec4(tangent, 0.0) * m);
+	binormal = normalize(cross(normal, tangent) * binormal_sign);
+#endif
+}
+
 void vertex_shader(vec3 vertex_input,
 #ifdef NORMAL_USED
 		in vec3 normal_input,
@@ -329,7 +361,7 @@ void vertex_shader(vec3 vertex_input,
 			offset += 1;
 		}
 
-		if (sc_multimesh_has_custom_data()) {
+		if (sc_multimesh_has_custom_data() && !sc_multimesh_skinned()) {
 			instance_custom = transforms.data[offset];
 		}
 
@@ -801,6 +833,15 @@ void main() {
 #endif
 			prev_vertex);
 
+	if (sc_multimesh_skinned()) {
+		skin_multimesh_vertex(draw_call.multimesh_motion_vectors_previous_offset, prev_vertex
+#ifdef NORMAL_USED
+				,
+				prev_normal, prev_tangent, prev_binormal
+#endif
+		);
+	}
+
 	global_time = scene_data_block.prev_data.time;
 	vertex_shader(prev_vertex,
 #ifdef NORMAL_USED
@@ -842,6 +883,15 @@ void main() {
 			binormal,
 #endif
 			vertex);
+
+	if (sc_multimesh_skinned()) {
+		skin_multimesh_vertex(draw_call.multimesh_motion_vectors_current_offset, vertex
+#ifdef NORMAL_USED
+				,
+				normal, tangent, binormal
+#endif
+		);
+	}
 
 	// Current vertex.
 	global_time = scene_data_block.data.time;

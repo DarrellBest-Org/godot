@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_rd/shaders/particles.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/particles_copy.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/shader_compiler.h"
 #include "servers/rendering/storage/particles_storage.h"
@@ -558,6 +559,8 @@ public:
 				u.append_id(particles->particle_instance_buffer);
 				uniforms.push_back(u);
 			}
+
+			uniforms.push_back(MeshStorage::get_singleton()->get_multimesh_skin_uniform());
 
 			particles->particles_transforms_buffer_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, p_shader, p_set);
 		}
