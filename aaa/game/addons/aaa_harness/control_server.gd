@@ -203,7 +203,8 @@ func _dispatch(r: Dictionary) -> Dictionary:
 				await tree.physics_frame
 			return {"spot": _harness.describe_spot()}
 		"report":
-			return await _harness.file_report(str(r.get("note", "")), str(r.get("name", "")).validate_filename())
+			var filed: Dictionary = await _harness.file_report(str(r.get("note", "")), str(r.get("name", "")).validate_filename())
+			return {"error": _error("bad_name", filed["error"])} if filed.has("error") else filed
 		"seams":
 			return {"seams": _harness.seams()}
 		"events":

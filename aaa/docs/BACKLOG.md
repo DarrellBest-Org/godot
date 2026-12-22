@@ -271,7 +271,14 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Compare the gather with a reference from another renderer (Cycles). The one used so far is our own path tracer.
 - The TLAS stops at 131072 instances, which the pool with plants exceeds. The rest are not traced.
 
-## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125 and 142)
+## Owed or small, from the ray traced characters, upkeep and fallback (PRs 218, 222 and 227)
+
+- Owed on Thor: GPU time of the character refits, the material recaptures and the screen space gather.
+- The pool without ray tracing was rendered only by the author, at half size and without plants. Render it again independently.
+- The screen space gather can leave a thin bright edge where the floor disappears behind a large object.
+- SSAO or SSIL on top of a gather darkens corners, or counts nearby light, twice. Turn them off where it runs.
+
+## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125, 142 and 196)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
   the cost of the feedback pass and of fades (one more uniform check per lookup) of texture streaming.
@@ -280,6 +287,10 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - The D3D12 copy of compressed mips smaller than one block (PR 115) was never compiled or run. Check it on a Windows build.
 - One run with `--render-thread separate` aborted with `munmap_chunk(): invalid pointer` before PR 125 was finished. It didn't come
   back in about 65 runs. PR 125 locks two stock lists that could explain it, unproven. A thread sanitizer build would tell.
+- Each load of a texture embedded in a model opens the scene file and reads all of that texture's bytes, also for a small mipmap
+  (PR 196). 635 loads in CONA took 32 ms on average and 311 ms at most on worker threads. Time it on a real disk.
+- Lead: each feedback pixel reports one texture, chosen by a slot number that favours a material's first texture. The others
+  get few samples on small objects. No blur was seen from it; choosing among the material's own textures would be fair.
 
 ## Owed, from the G8 debris review (PR 73)
 
@@ -316,5 +327,8 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 
 - Owed on Thor: GPU time of the pool on each preset, plants shown and hidden; what the dissolve's overdraw costs.
 - Owed on Thor (the cloud cannot push Git LFS): move `foliage/trees/tree_small_02.glb` back to LFS, with its line in `aaa/.gitattributes`.
+- Owed on Thor: GPU time of `slices/grove` (the oak is 152,000 triangles before its distance version), and a walk through the swap with TAA on: `cut_spread` relies on it or on MSAA to settle.
+- Next species for `aaa grow-tree`: Fremont cottonwood, California bay laurel, toyon; then a second seed of each kind.
+- Small: the grown trees' bark is the nearest Poly Haven scan, not the species' own.
 - Small: the ground cover and vines rebuild their MultiMeshes when a preset changes, a hitch in a settings screen (not timed).
 - Small: about 50 pipelines on HIGH still compile in the first frames, probably the mirrors' (no MSAA); not isolated.

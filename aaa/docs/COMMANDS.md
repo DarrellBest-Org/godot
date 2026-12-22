@@ -35,6 +35,7 @@ review), 2 usage error or missing tool.
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
+| `aaa grow-tree RECIPE.json --out OUT.glb [--seed N]` | Grows a tree of a species nobody has scanned: branches that compete for light, a bark scan, leaves cut from photographs. See "Grown trees" |
 | `aaa leaf-atlas RECIPE.json --out PREFIX` | Leaf atlas (albedo with alpha, normal) cut from scanned plant sheets by a recipe: `sources/foliage/*.json` |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
@@ -95,6 +96,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
+| `grow_tree` | service (`tests/test_treegrow.py`, a small recipe grown and read back; the shipped recipes' skeletons) | CLI `aaa grow-tree`; see "Grown trees" |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `import_ies` | service, CLI and MCP (`tests/test_ies.py`) | see "IES profiles" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
@@ -331,9 +333,30 @@ surfaces count as glass (light passes, rain does not); nodes in the group `aaa_n
 On few cores a render of a scene with many new shaders can hang after its first frame (seen on 4 cores with
 llvmpipe); `threading/worker_pool/max_threads=16` in an untracked `game/override.cfg` got past it.
 
+## Grown trees (`aaa grow-tree`, `treegrow.py`, `sprigs.py`)
+
+For a species nobody has scanned. A JSON recipe (`sources/trees/*.json`) gives the trunk and its leaders, the crown's
+envelope, how branches compete for light (space colonisation: Runions, Lane and Prusinkiewicz, "Modeling Trees with a Space
+Colonization Algorithm", 2007), the sprigs, a Poly Haven bark scan and photographs of the species' own leaves with their
+outlines in pixels. Girth follows the pipe rule; limbs swell into their forks and the trunk into its roots. Leaves are set
+along twigs in an atlas of sprigs, their photographs' light evened out, and shaded by the bunch they sit in. The same recipe
+and seed give the same bytes; another seed is another tree. Then:
+
+    aaa grow-tree sources/trees/white_alder.json --out game/foliage/trees/white_alder.glb
+    aaa import
+    aaa impostor res://foliage/trees/white_alder.glb --out res://foliage/trees/white_alder_far --frames 8 --frame-size 256
+
+In the new `.glb.import` set `meshes/light_baking=0`, `import_script/path=""` and `gltf/embedded_image_handling=2`, as the
+other trees have: no lightmap coordinates for leaves, and no second copy of the textures. Knobs that matter most for a
+crown's look: `crown.clumped` and `clump_radius` (billows and gaps), `sprigs.length`, `spacing` and `most` with `leaves.spacing` and `side_twigs` (grain and cost: a sprig whose leaves touch blurs into one big leaf from 20 m, so leave gaps a few leaves wide),
+`sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m.
+
+Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the three kinds in dry grass with 34 more behind,
+six views.
+
 ## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
 
-`AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce`) over a rectangle, seeded and spaced.
+`AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce` or `aaa grow-tree`) over a rectangle, seeded and spaced.
 Give it `far_models` (each model's impostor, from `aaa impostor`) and every tree hands over to its stand-in at `far_radii`
 times its own bounding sphere. The handover is a per-pixel dissolve over 10 % of the distance either side
 (`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike: Godot's own range fades multiply alpha, so
@@ -1224,7 +1247,9 @@ python portrait_reference.py ../../game smile.png --view view_2_close --face mou
 
 `--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
 nobody's likeness and needs no credit. Six examples are in
-`blender/character/people/` (`docs/images/portrait-people.jpg`). `--light` leaves out the subdivision: 55,000 triangles
+`blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
+`brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men. `--size 4096` needs more
+than 15 GB of memory, 3072 about 9 GB, 2048 about 4 GB. `--light` leaves out the subdivision: 55,000 triangles
 instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
 
 ```bash

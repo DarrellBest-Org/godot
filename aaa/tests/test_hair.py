@@ -172,7 +172,7 @@ def test_scalp_shade_only_darkens_under_hair() -> None:
     def shade(**settings: object) -> np.ndarray:
         return groom.shade_scalp(skin, atlas, _Head.landmarks, 15.2, replace(WHO, **settings)).astype(int)
 
-    assert np.abs(shade(hair_style="bald") - 180).max() <= 2
+    assert np.abs(shade(hair_style="bald", brows=0.0) - 180).max() <= 2
     black, blond = shade(hair_colour=(0.006, 0.005, 0.0045)), shade(hair_colour=(0.36, 0.19, 0.08))
     crown = np.linalg.norm(atlas.position - [0.0, 14.5, -3.5], axis=-1) < 2.0
     crown &= atlas.covered

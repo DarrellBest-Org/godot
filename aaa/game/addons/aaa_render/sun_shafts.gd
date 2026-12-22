@@ -49,6 +49,8 @@ var _mask_pipeline: RID
 var _blur_pipeline: RID
 var _composite_pipeline: RID
 var _sampler: RID
+## Every RID to free (a shader frees its pipelines), filled on the render thread by _create_pipelines.
+var _owned: Array[RID] = []
 var _frame := 0
 
 
@@ -61,15 +63,21 @@ func _init() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _rd != null:
-		for rid: RID in [_sampler, _mask_shader, _blur_shader, _composite_shader]:
-			if rid.is_valid():
-				_rd.free_rid(rid)
+		# The render thread alone may free them (with a separate one, freeing here is refused and leaks). The array, not
+		# its contents, is captured: _create_pipelines (queued first) fills it before this runs.
+		var rd := _rd
+		var owned := _owned
+		RenderingServer.call_on_render_thread(func() -> void:
+			for rid in owned:
+				if rid.is_valid():
+					rd.free_rid(rid))
 
 
 func _create_pipelines() -> void:
 	_mask_shader = _compile(MASK_SHADER)
 	_blur_shader = _compile(BLUR_SHADER)
 	_composite_shader = _compile(COMPOSITE_SHADER)
+	_owned.append_array([_mask_shader, _blur_shader, _composite_shader])
 	if not (_mask_shader.is_valid() and _blur_shader.is_valid() and _composite_shader.is_valid()):
 		return
 	_mask_pipeline = _rd.compute_pipeline_create(_mask_shader)
@@ -81,6 +89,7 @@ func _create_pipelines() -> void:
 	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
 	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
 	_sampler = _rd.sampler_create(state)
+	_owned.append(_sampler)
 
 
 func _compile(path: String) -> RID:
