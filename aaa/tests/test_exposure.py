@@ -69,6 +69,23 @@ def test_auto_exposure_meters_past_windows_clamps_eases_and_snaps(settings: Sett
         assert abs(readout["metered_log2"] - math.log2(wall)) < 0.05, (stage, readout)
         assert abs(readout["target_stops"] - target) < 0.02, (stage, readout)
     assert readouts["held"]["hold"] and not readouts["released"]["hold"]
+    # Held through a resize, an MSAA change and a 3D scale change, which all make the viewport drop its buffers: still
+    # +1.5 with the mid wall in view (target 0). Not held, a resize is no jump: the exposure eases on from where it was.
+    for stage in ("held_before", "held_resized", "held_msaa", "held_scaled"):
+        assert readouts[stage]["fresh"] and abs(readouts[stage]["exposure_stops"] - 1.5) < 0.02, (
+            stage,
+            readouts[stage],
+        )
+        assert abs(readouts[stage]["target_stops"]) < 0.02, (stage, readouts[stage])
+    assert abs(stops["held_resized"] - stops["held_before"]) < 0.06, stops
+    assert stops["easing_resized"] > 0.5 and readouts["easing_resized"]["exposure_stops"] > 0.5, stops
+    # Held from the first frame: metered once (the dark wall, +1.5), then kept when the mid wall came back.
+    assert abs(readouts["held_first"]["exposure_stops"] - 1.5) < 0.02, readouts["held_first"]
+    # Engine.time_scale 0 stops the easing (2 s of it would close 86 % of the gap).
+    stopped = [readouts[stage]["exposure_stops"] for stage in ("stopped_start", "stopped_end")]
+    assert stopped[0] > 0.5 and stopped[1] == pytest.approx(stopped[0], abs=1e-4), stopped
+    # Six viewports came and went: only the last one's state may be left (dropped when the next one shows up).
+    assert report["targets_kept"] <= 1, report["targets_kept"]
     # Godot's own auto exposure, same scenes: the window darkens the wall by more than a stop.
     stock_shift = stops["stock_window"] - stops["stock_mid"]
     assert stock_shift < -1.0, stops
