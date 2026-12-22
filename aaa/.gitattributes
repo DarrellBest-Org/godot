@@ -2,3 +2,58 @@
 # (Angel's condition on PR 10, 2026-12-21). A clone without git-lfs gets pointer files and a blank lightmap.
 game/slices/pool/pool.exr filter=lfs diff=lfs merge=lfs -text
 game/slices/pool/pool.lmbake filter=lfs diff=lfs merge=lfs -text
+
+# Binary assets with a traced license and credit file (audio/CREDITS.md, slices/portrait/head/CREDITS.md,
+# foliage/trees/SOURCES.md) are in Git LFS, one exact path each, so new files in these folders are not affected.
+# A clone without git-lfs gets pointer files: run git lfs install first.
+game/audio/ambience/hull_resonance_wind_loop.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/ambience/ventilation_shaft_loop.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_fast_01.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_fast_02.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_fast_03.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_fast_04.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_fast_05.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_fast_06.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_fast_07.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_fast_08.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_run_01.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_run_02.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_run_03.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_run_04.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_run_05.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_run_06.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_run_07.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/concrete_shoe_run_08.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/jump_concrete_01.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/jump_concrete_02.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/water_shallow_walk_01.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/water_shallow_walk_02.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/water_shallow_walk_03.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/water_shallow_walk_04.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/water_shallow_walk_05.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/water_shallow_walk_06.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/water_shallow_walk_07.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/footsteps/water_shallow_walk_08.ogg filter=lfs diff=lfs merge=lfs -text
+game/audio/oneshots/creak_01.wav filter=lfs diff=lfs merge=lfs -text
+game/audio/oneshots/drip_01.wav filter=lfs diff=lfs merge=lfs -text
+game/foliage/trees/island_tree_01.glb filter=lfs diff=lfs merge=lfs -text
+game/foliage/trees/searsia_lucida_a.glb filter=lfs diff=lfs merge=lfs -text
+game/foliage/trees/tree_small_02.glb filter=lfs diff=lfs merge=lfs -text
+game/impostors/jacaranda_tree_albedo.png filter=lfs diff=lfs merge=lfs -text
+game/impostors/jacaranda_tree_normal.png filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/beard.hair filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/body_albedo.jpg filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/body_normal.png filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/body_surface.jpg filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/brows.hair filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/face_albedo.jpg filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/face_normal.png filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/face_surface.jpg filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/fuzz.hair filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/head.glb filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/head.rig filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/lashes.hair filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/head/scalp.hair filter=lfs diff=lfs merge=lfs -text
+sources/character/scan/head_scan_13_baseColor.jpg filter=lfs diff=lfs merge=lfs -text
+sources/character/scan/head_scan_13.bin filter=lfs diff=lfs merge=lfs -text
+game/slices/portrait/studio.hdr filter=lfs diff=lfs merge=lfs -text
