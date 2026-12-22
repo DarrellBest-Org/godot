@@ -675,6 +675,26 @@ TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
 		broken.instantiate();
 		broken->open(broken_path); // Must not crash; not every change can be noticed.
 	}
+	// Nor must reading a page that was changed.
+	for (int i = 0; i < 300; i++) {
+		PackedByteArray bad = good;
+		for (int k = 0; k < 4; k++) {
+			bad.write[good.size() / 4 + random.rand() % (good.size() * 3 / 4)] = random.rand();
+		}
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(bad.ptr(), bad.size());
+		f.unref();
+		Ref<VirtualGeometryPages> broken;
+		broken.instantiate();
+		if (broken->open(broken_path) == OK) {
+			LocalVector<uint32_t> all;
+			for (uint32_t page = 0; page < broken->page_count; page++) {
+				all.push_back(page);
+			}
+			bytes.resize(broken->page_count * broken->get_page_size());
+			broken->read_pages(all, bytes.ptr());
+		}
+	}
 	ERR_PRINT_ON;
 }
 
