@@ -116,7 +116,7 @@ def ingest(
         final: dict[str, FloatArray] = {
             k: tiled[k] for k in ("albedo", "normal", "height", "roughness") if tiled.get(k) is not None
         }
-        # Keep every tiled pixel strictly within validate.py's bounds after Poisson seam leveling.
+        # Keep every tiled pixel strictly within validate.py's bounds after the two-band seam blend.
         final["albedo"], _ = clamp_albedo(final["albedo"], max_clamp=1.0)
         tile_stats: dict[str, Any] = tiled["stats"]
     else:
