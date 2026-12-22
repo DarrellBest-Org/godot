@@ -884,3 +884,12 @@ under the key to one at it, with the pool's clamp of 2.5 stops (it fails on the 
 +1.5). Largest change 0.0584 stops in a frame against the easing's bound of 0.0617; no reversal; ends 0.004 stop from the
 target. Hovering stays under snap distance (0.9 m), where the dark side's target sits on the clamp and does not flip, so
 the test asserts the exposure stays put instead of averaging a swing.
+
+### TAA history rejection and `aaa ghost-trail`
+
+With the engine's TAA history rejection (engine PR "TAA: reject the history of uncovered pixels"), `aaa ghost-trail` reads
+`trail_px` 0 for TAA at 2 to 16 px a frame on llvmpipe (before 37, 53, 74, 158); the test asserts at most 2. A
+transparent bar (`--alpha`) still trails 73 px (no motion vectors) and the test records it until reactive masks land.
+Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolved depth is empty at 2x, stock too):
+both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
+in the P1 spec (125, 245, 445) need re-measuring on the new engine.
