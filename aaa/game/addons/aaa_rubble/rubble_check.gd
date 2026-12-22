@@ -6,6 +6,7 @@ extends SceneTree
 ## Arguments: fragment count (default 100000), seed (default 1).
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
+const MetalDebris := preload("res://addons/aaa_rubble/metal_debris.gd")
 const LargeDebris := preload("res://addons/aaa_rubble/large_debris.gd")
 
 
@@ -56,6 +57,7 @@ func _initialize() -> void:
 	_check_meshes(stats)
 	_check_litter(stats)
 	_check_large_debris(stats)
+	_check_metal(stats)
 	_check_bank(stats)
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
@@ -243,3 +245,57 @@ func _check_large_debris(stats: Dictionary) -> void:
 	stats["wreck_deepest"] = deepest
 	stats["wreck_outside"] = outside
 	floor_node.free()
+
+
+## Steel on a heap and on a bare floor: counts, faces looking outwards (bars and sections alone, which are closed), how far
+## it strays out of `bounds`, whether anything hangs in the air, and that a seed repeats it.
+func _check_metal(stats: Dictionary) -> void:
+	var floor_node := Node3D.new()
+	var pile := RubbleField.new()
+	pile.name = "Heap"
+	pile.fragment_count = 100
+	pile.footprint = Vector2(4.0, 2.4)
+	pile.peak_height = 0.6
+	floor_node.add_child(pile)
+	pile.generate()
+	var steel := MetalDebris.new()
+	floor_node.add_child(steel)
+	steel.heap = ^"../Heap"
+	steel.bounds = Rect2(-2.5, -1.2, 5.0, 2.4)
+	steel.sheet_count = 0
+	stats["metal_closed"] = steel.generate()
+	var closed := _steel_faces(steel)
+	stats["metal_volume"] = closed["volume"]
+	stats["metal_flipped_faces"] = closed["flipped"]
+	steel.sheet_count = 3
+	stats["metal"] = steel.generate()
+	var first := _steel_faces(steel)
+	stats["metal_outside"] = first["outside"]
+	steel.generate()
+	stats["metal_repeats"] = _steel_faces(steel)["points"] == first["points"]
+	steel.heap = NodePath()
+	steel.rebar_bunches = 0
+	steel.generate()
+	stats["metal_lowest_on_floor"] = _steel_faces(steel)["lowest"]
+	steel.section_count = 0
+	steel.sheet_count = 0
+	steel.generate()
+	stats["metal_nodes_when_empty"] = steel.get_child_count()
+	floor_node.free()
+
+
+func _steel_faces(steel: Node3D) -> Dictionary:
+	var arrays := (steel.get_node(^"Steel") as MeshInstance3D).mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var limits: Rect2 = steel.get(&"bounds")
+	var out := {"volume": 0.0, "flipped": 0, "outside": 0.0, "lowest": INF, "points": points}
+	for i in range(0, points.size(), 3):
+		var outward := (points[i + 2] - points[i]).cross(points[i + 1] - points[i])
+		out["volume"] += points[i].dot(outward) / 6.0
+		out["flipped"] += 1 if outward.length() > 1e-9 and outward.dot(normals[i]) < 0.0 else 0
+	for point in points:
+		out["outside"] = maxf(out["outside"], maxf(maxf(limits.position.x - point.x, point.x - limits.end.x),
+				maxf(limits.position.y - point.z, point.z - limits.end.y)))
+		out["lowest"] = minf(out["lowest"], point.y)
+	return out
