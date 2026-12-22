@@ -1,0 +1,43 @@
+// The cloud layer as a density in space. Needs air.glslinc.
+
+layout(set = 1, binding = 0) uniform sampler3D cloud_noise;
+layout(set = 1, binding = 1) uniform sampler3D cloud_detail;
+layout(set = 1, binding = 2) uniform sampler3D cloud_weather;
+
+float remap01(float v, float a, float b) {
+	return clamp((v - a) / (b - a), 0.0, 1.0);
+}
+
+// Cloud density, 0 to 1, at `ground` (x, z, km) and `height` km. `fine` adds the frayed edges.
+float cloud_at(vec2 ground, float height, bool fine) {
+	float up = (height - p.clouds.x) / p.clouds.y;
+	if (up <= 0.0 || up >= 1.0 || p.clouds.z <= 0.0) {
+		return 0.0;
+	}
+	vec2 place = ground - p.cloud_shift.xy;
+	vec4 weather = textureLod(cloud_weather, vec3(place / p.cloud_look.x, 0.5), 0.0);
+	float cover = clamp(p.clouds.z * 1.15 + (weather.x - 0.5) * 0.9 * (1.0 - abs(p.clouds.z * 2.0 - 1.0) * 0.6), 0.0, 1.0);
+	if (cover <= 0.02) {
+		return 0.0;
+	}
+	// Flat bases, rounded tops, and every column its own height.
+	float tall = mix(1.0, mix(0.3, 1.0, weather.y), p.cirrus.w) * mix(0.55, 1.0, cover);
+	float rise = up / tall;
+	if (rise >= 1.0) {
+		return 0.0;
+	}
+	float profile = remap01(rise, 0.0, 0.07) * (1.0 - rise * rise * rise);
+	vec3 at = vec3(place.x, height * 1.1, place.y) / p.cloud_look.y;
+	vec4 noise = textureLod(cloud_noise, at, 0.0);
+	float shape = noise.x * (0.66 + 0.34 * noise.y);
+	float edge = mix(0.84, 0.16, cover) + 0.35 * (1.0 - profile);
+	float body = remap01(shape, edge, edge + 0.2);
+	if (body <= 0.0 || !fine) {
+		return body;
+	}
+	vec3 grain = vec3(place.x, height, place.y) / p.cloud_look.z;
+	float detail = textureLod(cloud_detail, grain, 0.0).x * 0.5 + textureLod(cloud_detail, grain * 4.7 + 0.4, 0.0).x * 0.5;
+	// Wisps where the cloud is thin at its base, cauliflower at its top.
+	float cut = mix(detail, 1.0 - detail, remap01(rise, 0.05, 0.3));
+	return remap01(body, cut * p.cloud_look.w, 1.0);
+}
