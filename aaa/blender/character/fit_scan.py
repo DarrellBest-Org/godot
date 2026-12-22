@@ -80,15 +80,6 @@ def similarity(source: np.ndarray, target: np.ndarray) -> tuple[float, np.ndarra
     return scale, rotation, b - scale * rotation @ a
 
 
-def vertex_normals(vertices: np.ndarray, triangles: np.ndarray) -> np.ndarray:
-    a, b, c = (vertices[triangles[:, i]] for i in range(3))
-    face = np.cross(b - a, c - a)
-    out = np.zeros_like(vertices)
-    for i in range(3):
-        np.add.at(out, triangles[:, i], face)
-    return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
-
-
 class Matcher:
     """Nearest scan point of each kit vertex, with the pairs that cannot be right thrown out."""
 
@@ -108,7 +99,7 @@ class Matcher:
 def cavities(vertices: np.ndarray, triangles: np.ndarray, reach: float = 1.6) -> np.ndarray:
     """Vertices that face another part of the skin close by: inside the nostrils, the ear canal, between the lips."""
     tree = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist())
-    normals = vertex_normals(vertices, triangles)
+    normals = ict_face.vertex_normals(vertices, triangles)
     return np.array([
         tree.ray_cast(Vector(v + 0.02 * n), Vector(n), reach)[0] is not None
         for v, n in zip(vertices, normals, strict=True)
@@ -155,7 +146,7 @@ def main(argv: list[str]) -> None:
     for step in range(12):
         scale, rotation, translation = similarity(vertices[mark_index], target)
         match = Matcher(scan, scale, rotation, translation)
-        normals = vertex_normals(vertices[:SKIN_VERTICES], triangles)
+        normals = ict_face.vertex_normals(vertices[:SKIN_VERTICES], triangles)
         found, found_normals, good = match(vertices[:SKIN_VERTICES], normals, 2.5 if step < 6 else 1.2)
         good &= (mean[:SKIN_VERTICES, 1] > -13.0) & (mean[:SKIN_VERTICES, 1] < top)  # not the shirt, not the hair
         rows = np.nonzero(good)[0]
@@ -192,7 +183,7 @@ def main(argv: list[str]) -> None:
     match = Matcher(scan, scale, rotation, translation)
     mark_goal = (target - translation) @ rotation / scale
     for step, stiffness in enumerate((60.0, 30.0, 15.0, 8.0, 4.0, 2.0, 1.0, 1.0)):
-        found, _, good = match(skin, vertex_normals(skin, triangles), 1.5 if step < 3 else 0.8)
+        found, _, good = match(skin, ict_face.vertex_normals(skin, triangles), 1.5 if step < 3 else 0.8)
         trust = (good & open_air).astype(float) * (mean[:SKIN_VERTICES, 1] > -13.5)
         near_eye = np.min([np.linalg.norm(skin - e, axis=1) for e in eyes], axis=0)
         trust *= np.clip(
@@ -208,7 +199,7 @@ def main(argv: list[str]) -> None:
         goal[mark_index[on_skin]] += strength * (mark_goal[on_skin] - start[mark_index[on_skin]])
         moved = splu((system + sparse.diags(anchor)).tocsc()).solve(goal)
         skin = start[:SKIN_VERTICES] + moved
-    nearest = match(skin, vertex_normals(skin, triangles), 1.5)[0]
+    nearest = match(skin, ict_face.vertex_normals(skin, triangles), 1.5)[0]
     print(f"FIT free-form: surface {np.linalg.norm(nearest - skin, axis=1)[trust > 0.5].mean():.4f} cm")
     # The parts inside the head follow the skin next to them.
     inner = np.arange(SKIN_VERTICES, len(vertices))

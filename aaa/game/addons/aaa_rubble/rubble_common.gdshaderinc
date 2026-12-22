@@ -66,7 +66,13 @@ vec2 stone_at(vec3 p) {
 		float pick = h31(cell + 0.37);
 		vec3 middle = cell + 0.3 + 0.4 * vec3(h31(cell + 11.3), h31(cell + 23.9), h31(cell + 37.1));
 		// Crushed stone: a few flat sides, longer one way than the other, no two alike.
-		vec3 v = (p - middle) * (0.75 + 0.7 * vec3(fract(pick * 5.3), fract(pick * 13.1), fract(pick * 29.9)));
+		// Each lies its own way: all square to the axes, a flat face cuts them into rows of little bricks.
+		vec3 v = p - middle;
+		float turn = pick * 71.0;
+		float roll = pick * 193.0;
+		v.xz = mat2(vec2(cos(turn), sin(turn)), vec2(-sin(turn), cos(turn))) * v.xz;
+		v.xy = mat2(vec2(cos(roll), sin(roll)), vec2(-sin(roll), cos(roll))) * v.xy;
+		v *= (0.75 + 0.7 * vec3(fract(pick * 5.3), fract(pick * 13.1), fract(pick * 29.9)));
 		vec3 sides = abs(vec3(v.x + 0.45 * v.y, v.y - 0.55 * v.z, v.z + 0.4 * v.x));
 		float across = mix(length(v), max(max(sides.x, sides.y), sides.z), 0.8);
 		float inside = (pick < 0.92 ? 0.12 + 0.42 * fract(pick * 9.7) : -1.0) - across;
@@ -88,7 +94,7 @@ float concrete(inout vec3 albedo, inout float rough, vec3 grey, vec3 at, float b
 	float relief = (fine - 0.5) * 0.002 * broken;
 	float detail = smoothstep(0.006, 0.002, footprint);
 	if (detail > 0.0) {
-		vec2 stone = stone_at(at * 58.0 + 1.1 * vec3(fine, broad, 1.0 - fine));
+		vec2 stone = stone_at(at * 58.0 + 0.35 * vec3(fine, broad, 1.0 - fine));
 		vec2 grit = stone_at(at * 170.0);
 		vec3 rock = grey * mix(vec3(0.42, 0.44, 0.5), vec3(1.35, 1.15, 0.88), stone.y * stone.y) * (0.6 + 0.8 * fine);
 		float shown = smoothstep(0.0, 0.04, stone.x) * detail;
@@ -97,7 +103,7 @@ float concrete(inout vec3 albedo, inout float rough, vec3 grey, vec3 at, float b
 		paste *= 1.0 - 0.45 * socket;
 		paste = mix(paste, paste * mix(0.45, 1.5, grit.y), smoothstep(0.0, 0.1, grit.x) * 0.7 * detail);
 		paste = mix(paste, rock, shown);
-		relief += broken * detail * (0.012 * clamp(stone.x, 0.0, 0.1) - 0.0012 * socket);
+		relief += broken * detail * (0.008 * clamp(stone.x, 0.0, 0.1) - 0.0005 * socket);
 		float pinhole = smoothstep(0.7, 0.76, n3(at * 95.0)) * detail;
 		skin *= 1.0 - 0.6 * pinhole;
 		relief -= (1.0 - broken) * 0.0014 * pinhole;

@@ -39,7 +39,7 @@ review), 2 usage error or missing tool.
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 900 s each (3600 s for the steps of a recording, which draws every frame), and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
@@ -348,6 +348,12 @@ about 15,000 triangles. The body is one simple mesh that lies under the pieces a
 their dust to mud and films their tops with water. It works on a copy of `material`, so a shared material stays as it
 was. The soil has the same setting as a parameter of its material.
 
+**Steel.** `metal_debris.gd` adds rebar torn out of the concrete, twisted angle sections and strips, and crumpled corrugated
+sheet to the heap named by `heap` (put the node at the same transform), or to bare floor when it is empty. Set how many with
+`rebar_bunches`, `section_count` and `sheet_count`, and keep it out of walls with `bounds`. It is one mesh and one draw
+call plus shadows, five to eight thousand triangles for the default counts, with no collision and not drawn past `draw_range`. Paint, zinc and
+`rust` are parameters of `rubble_metal.gdshader`; it takes `wetness` like the rest.
+
 **Concrete.** Close up (a pixel under about 6 mm), a break shows crushed stone and grit in its paste and a cast face
 shows water stains and pinholes. It is worked out in the shader from the piece's `concrete_color`, with no textures, on
 the scanned lumps and the cut pieces alike. Farther off that detail is skipped.
@@ -484,6 +490,21 @@ Dials: `tile_damage` (0 = every tile whole), `grime`, `tile_streaks`, `tile_sett
 ground, `tile_tilt`, `tile_offset`, `grout_width`, and the colours. Without the textures the tiles are whole and plain.
 `addons/aaa_render/tile_check.gd` renders the test wall `tests/test_tilewear.py` measures. The wear volume's `wear_runoff_color` and `wear_rust_color` tint the
 streaks; the film uses `grime_color`, not `wear_grime_color`.
+
+## Room damage
+
+Broken rooms for any shader with its own coordinates: plain functions in `addons/aaa_render/shaders/`, no uniforms, no
+wear volume, in meters on the surface. Each include says what its arguments are; `room_damage_check.gd` renders them all.
+
+| Include | Call | Gives |
+|---|---|---|
+| `broken_drywall.gdshaderinc` | `broken_drywall(uv, pixel, wear, seed, eye, lath)` | holes with torn paper, studs and cavity at real depth; `lath` for plaster on wooden laths |
+| `worn_tile.gdshaderinc` | `worn_tile(shape, look, grime, worn_tile_look(kind), uv, dx, dy, wall, wear, seed, eye)` | tile from `aaa tile-wear`: bathroom, kitchen, green, mosaic, floor, or your own `WornTileLook` |
+| `torn_floor.gdshaderinc` | `torn_floor(uv, pixel, wear, seed, eye, carpet)` | vinyl or carpet torn and folded back over old boards |
+| `wall_marks.gdshaderinc` | `wall_marks(uv, pixel, cracks, damp, run_off, seed)`, then `wall_marks_apply()` | fine cracks and damp tide marks on the caller's own wall |
+
+The first three return a `RoomDamage` (`room_damage.gdshaderinc`). Multiply its `ao` into the albedo: the engine's own AO
+dims ambient light only, and a hole must stay dark under a flashlight. GPU cost is not measured yet.
 
 ## Impostors
 
@@ -632,7 +653,8 @@ behind them.
 
 ## People (`addons/aaa_character`)
 
-`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, skin maps and `*.hair` grooms),
+`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
+`*.hair` grooms),
 `iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
 The parts also work alone, on any mesh:
 
@@ -647,8 +669,22 @@ The parts also work alone, on any mesh:
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
-Exports must include `*.hair` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with light
-baking set to Dynamic: the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears.
+The face moves:
+
+- `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
+  also a property, `expression/<name>`, for an AnimationPlayer or a face-capture stream.
+- `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
+- `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
+
+The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
+its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
+that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
+tongue; no wrinkles appear beyond what the shapes move; the closed lids show the scan's crease stretched.
+
+Exports must include `*.hair`, `*.rig` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with
+light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
+and mesh compression off (it rounds the triangle numbers in UV2).
 
 Make a head (Blender's Python with scipy, Pillow and numpy; a clone of
 [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT, for the topology). Same inputs give the same files:
@@ -661,6 +697,7 @@ python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
+python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
 ```
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
@@ -673,7 +710,8 @@ cheek +0.04, forehead +0.05, scalp hair -0.04, beard +0.14, neck +0.11, shaded c
 Lighting a person: a spot's shadow edge is much sharper than its `light_size` should give; `shadow_blur` 5 matches the
 path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
 the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
-to sky light (0.45 gives 0.2). Picture: `docs/images/portrait-vs-cycles.jpg`.
+to sky light (0.45 gives 0.2). Pictures: `docs/images/portrait-vs-cycles.jpg`,
+`docs/images/portrait-expressions.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 

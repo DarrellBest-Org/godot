@@ -26,6 +26,7 @@ from scipy.spatial import cKDTree
 import bmesh  # isort: skip  (part of bpy: it only exists once bpy is loaded)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import expressions
 import fit_scan
 import groom
 import ict_face
@@ -72,6 +73,29 @@ def add_part(
         with bpy.context.temp_override(object=thing, active_object=thing, selected_objects=[thing]):
             bpy.ops.object.modifier_apply(modifier=modifier.name)
     return thing
+
+
+def tie(thing: bpy.types.Object, head: ict_face.Head, ranges: list[tuple[int, int]], rig: expressions.Rig) -> None:
+    """Writes where each vertex lies on the rig into the second and third UV layers: triangle and first weight, second
+    weight. Subdivision keeps polygons in order, a quad for each corner, so a vertex is never tied across the lips."""
+    mesh = thing.data
+    cage = np.array([i for start, end in ranges for i in range(start, end)])
+    if len(mesh.polygons) != len(cage):
+        cage = np.repeat(cage, [len(head.faces[i]) for i in cage])
+    points = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", points)
+    points = points.reshape(-1, 3)[:, [0, 2, 1]] * [100.0, 100.0, -100.0]
+    owner = np.empty(len(points), int)
+    counts, vertices = np.empty(len(mesh.polygons), np.int32), np.empty(len(mesh.loops), np.int32)
+    mesh.polygons.foreach_get("loop_total", counts)
+    mesh.loops.foreach_get("vertex_index", vertices)
+    owner[vertices] = np.repeat(cage, counts)
+    at = rig.place(points, owner)[vertices]
+    for name, values in (("Rig", at[:, :2]), ("RigMore", np.stack([at[:, 2], np.zeros(len(at))], 1))):
+        # glTF turns v over.
+        mesh.uv_layers.new(name=name, do_init=False).data.foreach_set(
+            "uv", np.stack([values[:, 0], 1.0 - values[:, 1]], 1).astype(np.float32).ravel()
+        )
 
 
 def eye_profile(tip: float, iris: float) -> np.ndarray:
@@ -187,7 +211,7 @@ def tuck(head: ict_face.Head, cloth: np.ndarray) -> None:
     skin = slice(0, fit_scan.SKIN_VERTICES)
     faces = [f for f in head.faces[: ict_face.MOUTH[0]] if len(f) == 4]
     triangles = np.array([t for f in faces for t in ([f[0], f[1], f[2]], [f[0], f[2], f[3]])])
-    normals = fit_scan.vertex_normals(head.vertices[skin], triangles)
+    normals = ict_face.vertex_normals(head.vertices[skin], triangles)
     away = cKDTree(cloth).query(head.vertices[skin])[0]
     depth = 0.7 * skin_maps.smooth(1.2, 0.3, away)
     head.vertices[skin] -= normals * depth[:, None]
@@ -344,10 +368,16 @@ def main(argv: list[str]) -> None:
         head = ict_face.load(options.kit, options.seed)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    skin = add_part(head, "Skin", [ict_face.FACE, ict_face.HEAD_AND_NECK], ["skin_face", "skin_body"], 1)
-    add_part(head, "Mouth", [ict_face.MOUTH, ict_face.SOCKETS], ["gums", "gums"], 1)
-    add_part(head, "Teeth", [ict_face.TEETH, ict_face.GUMS], ["teeth", "gums"], 0)
-    add_part(head, "Tears", [ict_face.TEARS], ["tears"], 1)
+    rig = expressions.Rig(head, expressions.load(options.kit, head))
+    parts: list[tuple[str, list[tuple[int, int]], list[str], int]] = [
+        ("Skin", [ict_face.FACE, ict_face.HEAD_AND_NECK], ["skin_face", "skin_body"], 1),
+        ("Mouth", [ict_face.MOUTH, ict_face.SOCKETS], ["gums", "gums"], 1),
+        ("Teeth", [ict_face.TEETH, ict_face.GUMS], ["teeth", "gums"], 0),
+        ("Tears", [ict_face.TEARS], ["tears"], 1),
+    ]
+    for part, ranges, looks, subdivide in parts:
+        tie(add_part(head, part, ranges, looks, subdivide), head, ranges, rig)
+    skin = bpy.data.objects["Skin"]
     if source is not None:  # behind closed lips the teeth must not show through the seam
         bpy.data.objects["Teeth"].location.y += 0.006
     eyes = ict_face.eyeballs(head)
@@ -380,7 +410,9 @@ def main(argv: list[str]) -> None:
 
     strands = groom.grow(skins[0], skins[1], head, options.seed)
     for name, hair in strands.items():
-        groom.write(out / f"{name}.hair", hair)
+        parts = (ict_face.LASHES,) if name == "lashes" else (ict_face.FACE, ict_face.HEAD_AND_NECK)
+        groom.write(out / f"{name}.hair", hair, rig.nearest(hair.points[:, 0], parts))
+    rig.write(out / "head.rig")
 
     bpy.ops.export_scene.gltf(
         filepath=str(out / "head.glb"),
@@ -393,8 +425,11 @@ def main(argv: list[str]) -> None:
         export_lights=False,
     )
     rims = (head.landmarks[42:48], head.landmarks[36:42])
+    teeth = np.unique([i for polygon in head.faces[slice(*ict_face.TEETH)] for i in polygon])
     sidecar = {
         "source": options.scan.name if options.scan else f"seed {options.seed}",
+        "expressions": rig.names,
+        "teeth_front": round(float(head.vertices[teeth, 2].max()) * 0.01, 6),
         "landmarks": (head.landmarks * 0.01).round(6).tolist(),
         "eyes": [
             {

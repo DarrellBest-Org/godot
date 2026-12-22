@@ -6,6 +6,8 @@ render_mode diffuse_burley, specular_schlick_ggx, sss_mode_skin;
 // looks like plastic. Pores come from a tiled detail normal over the head's own normal map. Thin parts (ears, nostrils) let
 // light through by the thickness seen from the light's shadow map: lights need shadows on for it.
 
+#include "res://addons/aaa_character/shaders/rig.gdshaderinc"
+
 group_uniforms surface;
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 uniform vec4 albedo_tint : source_color = vec4(1.0);
@@ -36,6 +38,10 @@ uniform vec3 transmission_tint = vec3(1.0, 0.45, 0.3);
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 // Godot's skin transmittance profile is in millimetres for this depth (its 8.25 / depth, with depth in metres).
 const float LIFE_SIZE_DEPTH = 0.00825;
+
+void vertex() {
+	rig_mesh(UV2.x, UV2.y, CUSTOM0.x, VERTEX, NORMAL);
+}
 
 void fragment() {
 	vec3 colour = texture(albedo_texture, UV).rgb * albedo_tint.rgb;

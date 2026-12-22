@@ -6,6 +6,7 @@ extends Node3D
 ## the scene loads, nothing stored. Every piece casts shadows; `solid` gives each a collision box.
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
+const Resting := preload("res://addons/aaa_rubble/resting.gd")
 const TIMBER_SHADER := "res://addons/aaa_rubble/rubble_timber.gdshader"
 ## Kind of the slabs for rubble_kit.gdshader: concrete with a tiled front.
 const TILED_SLAB := 4.0
@@ -44,7 +45,7 @@ const SLAB_SHAPES := 4
 @export var surface := "rubble"
 
 var stats: Dictionary = {}
-var _heap: Node = null
+var _resting: Resting
 
 
 func _ready() -> void:
@@ -58,7 +59,11 @@ func generate() -> Dictionary:
 		if child.has_meta(&"aaa_rubble"):
 			remove_child(child)
 			child.queue_free()
-	_heap = get_node_or_null(heap) if not heap.is_empty() else null
+	_resting = Resting.new()
+	_resting.heap = get_node_or_null(heap) if not heap.is_empty() else null
+	_resting.footprint = footprint
+	_resting.bounds = bounds
+	_resting.sink = sink
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var body := StaticBody3D.new()  # kept only when `solid`
@@ -66,13 +71,14 @@ func generate() -> Dictionary:
 	body.set_meta(&"aaa_rubble", true)
 	body.set_meta(&"aaa_surface", surface)
 	body.add_to_group(&"aaa_no_reference")
-	stats = {"timbers": 0, "slabs": 0, "deepest": 0.0, "highest_gap": 0.0}
+	stats = {"timbers": 0, "slabs": 0, "highest_gap": 0.0}
 	if slab_count > 0:
 		add_child(_slabs(rng, body))
 	if timber_count > 0:
 		var timbers := _timbers(rng, body)
 		if timbers != null:
 			add_child(timbers)
+	stats["highest_gap"] = _resting.highest_gap
 	stats["shapes"] = body.get_child_count() if solid else 0
 	if solid:
 		add_child(body)
@@ -83,48 +89,6 @@ func generate() -> Dictionary:
 
 func aaa_get_state() -> Dictionary:
 	return {"large_debris": {String(name): stats}}
-
-
-func _ground(x: float, z: float) -> float:
-	return _heap.call(&"surface_at", x, z) if _heap != null else 0.0
-
-
-## A resting place for a flat piece of this size (length along X, width along Z). The piece follows the line between the
-## ground under its two ends and the slope across it, then rises until nothing pokes through it by more than `sink`.
-func _rest(rng: RandomNumberGenerator, extent: Vector3) -> Transform3D:
-	var best := Transform3D.IDENTITY
-	for attempt in 12:
-		var around := rng.randf() * TAU
-		var out := sqrt(rng.randf())
-		var middle := Vector2(cos(around) * footprint.x, sin(around) * footprint.y) * 0.5 * out
-		# Falling debris slides: long pieces point down the heap more often than along it.
-		var yaw := around + rng.randf_range(-0.9, 0.9)
-		var along := Vector2(cos(yaw), sin(yaw))
-		var across := Vector2(-along.y, along.x)
-		var reach := along.abs() * extent.x * 0.5 + across.abs() * extent.z * 0.5
-		if not bounds.encloses(Rect2(middle - reach, reach * 2.0)):
-			continue
-		var end_a := middle - along * extent.x * 0.5
-		var end_b := middle + along * extent.x * 0.5
-		var side_a := middle - across * extent.z * 0.5
-		var side_b := middle + across * extent.z * 0.5
-		var x_axis := Vector3(along.x * extent.x, _ground(end_b.x, end_b.y) - _ground(end_a.x, end_a.y), along.y * extent.x).normalized()
-		var z_axis := Vector3(across.x * extent.z, _ground(side_b.x, side_b.y) - _ground(side_a.x, side_a.y), across.y * extent.z).normalized()
-		var y_axis := z_axis.cross(x_axis).normalized()
-		var basis := Basis(x_axis, y_axis, x_axis.cross(y_axis).normalized())
-		var rise := -INF
-		var clear := INF
-		for i in 9:
-			for j in 3:
-				var under := basis * Vector3((i / 8.0 - 0.5) * extent.x, -0.5 * extent.y, (j / 2.0 - 0.5) * extent.z)
-				var ground := _ground(middle.x + under.x, middle.y + under.z)
-				rise = maxf(rise, ground - under.y)
-				clear = minf(clear, ground - under.y)
-		best = Transform3D(basis, Vector3(middle.x, rise - sink, middle.y))
-		stats["deepest"] = maxf(stats["deepest"], sink)
-		stats["highest_gap"] = maxf(stats["highest_gap"], rise - sink - clear)
-		return best
-	return Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO)  # nowhere fits: dropped by the callers
 
 
 func _add_shape(body: StaticBody3D, extent: Vector3, at: Transform3D) -> void:
@@ -150,7 +114,7 @@ func _slabs(rng: RandomNumberGenerator, body: StaticBody3D) -> Node3D:
 	for i in slab_count:
 		var across := rng.randf_range(slab_size.x, slab_size.y)
 		var extent := Vector3(across, rng.randf_range(slab_thickness.x, slab_thickness.y), across * rng.randf_range(0.6, 0.95))
-		var at := _rest(rng, extent)
+		var at := _resting.rest(rng, extent)
 		if at.basis.determinant() == 0.0:
 			continue
 		var basis := at.basis.scaled_local(extent)
@@ -200,7 +164,7 @@ func _timbers(rng: RandomNumberGenerator, body: StaticBody3D) -> MeshInstance3D:
 	for i in timber_count:
 		var extent := Vector3(rng.randf_range(timber_length.x, timber_length.y),
 				rng.randf_range(timber_thickness.x, timber_thickness.y), rng.randf_range(timber_width.x, timber_width.y))
-		var at := _rest(rng, extent)
+		var at := _resting.rest(rng, extent)
 		if at.basis.determinant() == 0.0:
 			continue
 		_add_timber(tool, rng, extent, at)
@@ -280,6 +244,6 @@ func _add_quad(tool: SurfaceTool, at: Transform3D, corners: Array, fresh: Array,
 		var uv := Vector2(across, p.x) if face < 4 else Vector2(p.z, p.y)
 		tool.set_normal(normal)
 		tool.set_uv(uv / 0.6 + uv_offset)
-		tool.set_uv2(Vector2(maxf(0.0, placed.y - _ground(placed.x, placed.z)), 0.0))
+		tool.set_uv2(Vector2(maxf(0.0, placed.y - _resting.ground(placed.x, placed.z)), 0.0))
 		tool.set_color(Color(random, fresh[index], 0.0))
 		tool.add_vertex(placed)

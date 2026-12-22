@@ -1,8 +1,8 @@
 # R10 Materials and shaders
 
-**Rating: 58 / 100.** Goal: 100. How surfaces are described and shaded.
+**Rating: 60 / 100.** Goal: 100. How surfaces are described and shaded.
 
-**Rating basis:** Stock PBR and visual shaders, plus our procedural templates, Poly Haven scans and anti-tiling (merged). Geometry-driven wear (`aaa wear` volume: crevice grime, run-off from openings, rust below metal, sky-fed puddles) in every pool surface shader (PR "wear volume", 50 to 55). Worn ceramic tile with whole-tile states (chipped, cracked, broken, gone over mortar) that the wear volume drives, readable in wide shots (`aaa tile-wear`, `tile_surface.gdshaderinc`, PR "worn tile", 55 to 58). Masks are per scene at 0.1 m, not per asset; plaster still reads clean; no GPU cost measured; no layering yet.
+**Rating basis:** Stock PBR and visual shaders, plus our procedural templates, Poly Haven scans and anti-tiling (merged). Geometry-driven wear (`aaa wear` volume: crevice grime, run-off from openings, rust below metal, sky-fed puddles) in every pool surface shader (PR "wear volume", 50 to 55). Worn ceramic tile with whole-tile states (chipped, cracked, broken, gone over mortar) that the wear volume drives, readable in wide shots (`aaa tile-wear`, `tile_surface.gdshaderinc`, PR "worn tile", 55 to 58). Room damage as plain functions any shader can include: broken drywall and lath with parallax depth, worn tile, torn vinyl and carpet, cracks and damp marks (PR "room damage", 58 to 60; seen on a test wall only so far). Masks are per scene at 0.1 m, not per asset; plaster still reads clean; no GPU cost measured; no layering yet.
 
 ## What 100 looks like
 

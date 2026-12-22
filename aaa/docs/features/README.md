@@ -131,7 +131,7 @@ is part of the first feature that needs it.
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 29 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 50 | Add-on (sky shader and compute) first |
-| R10 | [Materials and shaders](R10-materials-and-shaders.md) | 58 | Add-on first; engine C++ only for new shading models |
+| R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
 | R13 | [Water](R13-water.md) | 15 | Add-on |
@@ -179,7 +179,7 @@ is part of the first feature that needs it.
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 62 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 46 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 15 | Engine C++ and add-ons; RigLogic is MIT |
+| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 20 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 8 | Add-on first, engine if needed |
@@ -193,7 +193,7 @@ is part of the first feature that needs it.
 | G22 | [Localization and accessibility](G22-localization-and-accessibility.md) (new) | 45 | Add-on |
 | G23 | [UI framework](G23-ui-framework.md) (new) | 55 | Add-on |
 | G24 | [Input and haptics](G24-input-and-haptics.md) (new) | 45 | GDExtension |
-| G25 | [Facial animation and performance capture](G25-facial-animation-and-performance-capture.md) (new) | 0 | Add-on and tools |
+| G25 | [Facial animation and performance capture](G25-facial-animation-and-performance-capture.md) (new) | 4 | Add-on and tools |
 | G26 | [Procedural content generation in the engine](G26-procedural-content-generation-in-the-engine.md) (new) | 5 | Add-on |
 | G27 | [ML animation and deformers](G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](G28-ai-driven-characters.md) (new) | 0 | GDExtension |
