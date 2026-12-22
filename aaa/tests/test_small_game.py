@@ -10,6 +10,7 @@ import pytest
 
 from aaa_platform import process
 from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
 from aaa_platform.reference import tagged
 from aaa_platform.service import Platform
 
@@ -118,6 +119,18 @@ def test_a_route_that_presses_an_action_the_game_lacks_fails(rooms: Platform) ->
     step = next(step for step in report["steps"] if step["step"] == "route")
     assert report["status"] == "fail" and not step["ok"], step
     assert step["reason"] == "checkpoint door: no input action 'opne'"
+
+
+@pytest.mark.godot
+def test_a_report_that_cannot_be_named_is_answered(rooms: Platform) -> None:
+    """The reply could not be built, so none was sent and the client waited out its timeout."""
+    run_id = rooms.runs.start(headless=True)["run_id"]
+    try:
+        with pytest.raises(AaaError) as error:
+            rooms.runs.request(run_id, {"op": "report", "name": ".."}, timeout=20)
+        assert error.value.code == "bad_name", error.value
+    finally:
+        rooms.runs.stop(run_id)
 
 
 @pytest.mark.godot
