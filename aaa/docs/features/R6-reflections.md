@@ -39,7 +39,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SSR, reflection probes (box projection), sky.
-- **Ours:** `AaaPlanarReflection` for puddles (merged), on the pool's basin floor and its deck; on the fork engine it clips at the plane with Camera3D's oblique near plane, on stock Godot the receiver must sit on a layer the mirror skips. For a game that uses it as it is (City of no Angels' streets) it follows the scene's environment as the day and weather change, keeps its own neutral exposure, and takes `mirror_layers` and `far_limit`.
+- **Ours:** `AaaPlanarReflection` for puddles (merged), on the pool's basin floor and its deck; on the fork engine it clips at the plane with Camera3D's oblique near plane, on stock Godot the receiver must sit on a layer the mirror skips.
 - **Gap to 100:** RT reflections, probe blending without leaks, PASS-MS and TSTAB numbers on the RTX 3080 for the two mirrors (each is a second scene render).
 
 ## How it gets built

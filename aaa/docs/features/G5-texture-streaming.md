@@ -1,11 +1,8 @@
 # G5 Texture streaming
 
-**Rating: 25 / 100.** Goal: 100. Loading only the mip levels the camera needs.
+**Rating: 0 / 100.** Goal: 100. Loading only the mip levels the camera needs.
 
-**Rating basis:** Step 1 (PR #83, merged into `aaa/4.7`): mip streaming within a fixed budget, background loads and
-budget reporting work and are tested. In a yard of 99 4K textures, texture memory fell from 2,144 MiB to 835-1,037 MiB
-with no pixel more than 4/255 off full resolution. Held at 25 because the needed mip is estimated on the CPU, there are
-no virtual textures, and every number comes from software Vulkan.
+**Rating basis:** Nothing in stock Godot or ours.
 
 ## What 100 looks like
 
@@ -36,10 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None; every texture fully resident.
-- **Ours:** 2D imported textures stream (Forward+ and Mobile, off by default). Settings are under
-  `rendering/textures/streaming/`.
-- **Gap to 100:** GPU feedback, texture arrays and lightmaps, mip fades, virtual textures, and proof on a real GPU
-  (settle time, frame cost, CONA's 4 GB target).
+- **Ours:** Nothing.
+- **Gap to 100:** Everything.
 
 ## How it gets built
 
@@ -48,6 +43,4 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. GPU sampler feedback in place of the CPU estimate
-2. Texture arrays, lightmaps, mip fades, evictions by GPU copy
-3. Virtual textures
+1. Mip streaming prototype

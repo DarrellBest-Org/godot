@@ -1,10 +1,8 @@
 # G3 Virtual geometry
 
-**Rating: 30 / 100.** Goal: 100. Cluster-based LOD that renders film-quality meshes at any count.
+**Rating: 20 / 100.** Goal: 100. Cluster-based LOD that renders film-quality meshes at any count.
 
 **Rating basis:** 0 to 20 (2026-12-22, engine PR 72 on `aaa/4.7`): sub-feature 1 is in: `modules/virtual_geometry` builds a Nanite-style cluster DAG (128-triangle clusters, groups of about 8 simplified to half with locked borders, monotonic errors and spheres) and `VirtualMeshInstance3D` draws a crack-free cut at 1 px error each frame. A 1.26M-triangle scan builds in 2.7 s (target 1M in 10 s) and draws 558k / 427k triangles close up and mid-range where stock auto-LOD draws all 1.26M, within 0.004 SSIM of the full mesh. Held at 20 by the reviewer: the cut is picked on the CPU with no culling, each instance copies the vertices, no GPU numbers.
-
-20 to 30 (2026-12-22, engine PR 82 on `aaa/4.7`, reviewed by a second agent who rebuilt and re-ran it): sub-feature 2 is partly in. `VirtualMultiMeshInstance3D` picks the cut on the GPU for any number of copies of a mesh (one shared vertex buffer, one index pool, one indirect draw per copy, per-cluster frustum culling, a triangle budget that coarsens the cut instead of leaving holes). 36 copies of the 1.26M-triangle scan (45.4M source triangles) draw 3.03M triangles; the reviewer reproduced it on software Vulkan: SSIM against stock auto-LOD 0.951 at the 2.83 px the 4M budget settles at (0.980 at 1 px, which needs 7.43M triangles). Held at 30: no Hi-Z occlusion, no GPU timings (software rasterizer only; Thor's card is out until a reboot), Direct3D 12 and Compatibility draw the coarsest cut, the cost grows with copies times clusters, the whole node changes level together (neighbouring levels differ by about 0.985 SSIM, no hysteresis), and `Viewport` render info reports the whole pool (144M primitives for the 36-rock field).
 
 ## What 100 looks like
 
@@ -41,8 +39,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** cluster DAG builder, `VirtualMesh`, `VirtualMeshInstance3D` with a CPU cut by screen error, `RenderingServer.mesh_surface_set_index_draw_count` (engine PR 72 on `aaa/4.7`); `VirtualMultiMeshInstance3D`, a GPU cut per copy with frustum culling, a triangle budget, multi-draw indirect and a writable index buffer (engine PR 82). Evidence: project files `godot-aaa/virtual-geometry/`.
-- **Gap to 100:** Hi-Z occlusion and copy-level culling, GPU timings, Direct3D 12 and Compatibility paths, software raster for micro-triangles, visibility buffer, streaming, skinned clusters, foliage, VSM and ray tracing integration, mesh-shader path, GPU numbers.
+- **Ours:** cluster DAG builder, `VirtualMesh`, `VirtualMeshInstance3D` with a CPU cut by screen error, `RenderingServer.mesh_surface_set_index_draw_count` (engine PR 72 on `aaa/4.7`). Evidence: project files `godot-aaa/virtual-geometry/`.
+- **Gap to 100:** GPU culling (frustum, Hi-Z) and compaction with shared vertex buffers per mesh, software raster for micro-triangles, visibility buffer, streaming, skinned clusters, foliage, VSM and ray tracing integration, mesh-shader path, GPU numbers.
 
 ## How it gets built
 
@@ -51,6 +49,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Hi-Z occlusion culling and copy-level culling (the cost is copies times clusters today), with GPU pass times on Thor; a flythrough with frame-to-frame difference (POP) across level changes, ideally with hysteresis; per-camera culling that stays safe for reflection probes; say in the docs that `Viewport` render info overstates this node
+1. GPU cluster culling and index compaction in compute (indirect draw, one vertex buffer per VirtualMesh), with a moving-camera update and upload cost, a test above 65,536 vertices and one with UV/normal seams, and a cut per camera (today the main viewport camera only)
 2. Compute rasterizer for micro-triangles
 3. Cluster page streaming by screen error

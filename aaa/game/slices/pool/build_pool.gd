@@ -570,15 +570,11 @@ func _build_lighting() -> void:
 	lens.vignette = 0.8
 	lens.split_tone = 0.3
 	# Auto exposure for the hall: its five views (2 to 6) meter -6.46 to -5.08 (log2 scene light, mean -5.55), the
-	# exposure 4.0 above was tuned for them, so -5.55 is the key; the entrance corridor (-11.3) gets the full
-	# max_brighten and the view into the sun (view 7, -3.7) -1.5. Measured 2026-12-21 with the capture readout (sky
-	# turned to face its Sun, MEDIUM bake), RTX 3080; was -5.3 under the old sky.
+	# exposure 4.0 above was tuned for them, so -5.55 is the key; the entrance corridor (-11.3) gets the full +1.5
+	# stops and the view into the sun (view 7, -3.7) -1.5. Measured 2026-12-21 with the capture readout (sky turned
+	# to face its Sun, MEDIUM bake), RTX 3080; was -5.3 under the old sky.
 	var exposure := AaaAutoExposure.new()
 	exposure.key = -5.55
-	# The corridor wants +6.2 stops; the default clamp (+1.5) left 91 % of view 1 near-black. +2.5 lifts it and keeps the
-	# doorway's detail (+4.5 burnt it out); the corridor's own lights (below) give the walls light, since the exposure
-	# alone only brightens the little that is there. Views 2 to 7 want under +1, so they never reach the clamp.
-	exposure.max_brighten = 2.5
 	var compositor := Compositor.new()
 	compositor.compositor_effects = [shafts, exposure, lens]
 	world.compositor = compositor
@@ -644,22 +640,6 @@ func _build_lighting() -> void:
 	_probe(lighting, "HallProbe", Vector3(0, 3.5, 0), Vector3(24, 7, 12))
 	_probe(lighting, "BasinProbe", Vector3(0, -0.85, 0), Vector3(16, 1.9, 6))
 	_probe(lighting, "CorridorProbe", Vector3(-14.3, 2, -1), Vector3(4, 4, 2))
-
-	# STAND-IN, delete when the baked bounce lands ("Match pool lighting to path-traced reference"): the corridor's own
-	# light, so the door is not the only thing lit there: the hall's bounce spilling in through the door (warm, from the
-	# doorway). Dynamic and shadowed, so the walls stop it. If the lightmap lights the corridor by itself this would
-	# light it twice, so it is in the group "stand_in_light" for whoever bakes to find and remove.
-	var spill := OmniLight3D.new()
-	spill.name = "CorridorSpill"
-	spill.position = Vector3(-12.6, 1.5, -1.0)
-	spill.light_color = Color(1.0, 0.78, 0.55)
-	spill.light_energy = 1.6
-	spill.omni_range = 5.0
-	spill.omni_attenuation = 2.0
-	spill.shadow_enabled = true
-	spill.light_bake_mode = Light3D.BAKE_DISABLED
-	spill.add_to_group(&"stand_in_light", true)
-	_add(lighting, spill)
 
 	# Two work lamps the breaker box switches: dynamic lights, off at the start and never baked.
 	for x: float in [-4.0, 4.0]:

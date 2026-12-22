@@ -1,8 +1,8 @@
 # R7 Hardware ray tracing
 
-**Rating: 12 / 100.** Goal: 100. Using the GPU's ray-tracing hardware for lighting effects.
+**Rating: 3 / 100.** Goal: 100. Using the GPU's ray-tracing hardware for lighting effects.
 
-**Rating basis:** Fork PR 76 (aaa/4.7, merged 2026-12-22, reviewed by a second agent) turns on `VK_KHR_ray_query`, builds a BLAS per triangle surface and a TLAS per scenario every frame, and traces it from a compute debug view (raster vs ray traced in [the pool image](../images/rt-scene-pool-raster-vs-rt.jpg)). Sub-feature 1 is partial (no compaction, no refit; pool BVH heaps 54.5 MB against the 300 MB budget) and 3 is partial (works in compute; no pytest yet). Verified on lavapipe only; no GPU timings, so 12.
+**Rating basis:** Stock drivers can create acceleration structures, but nothing uses them. We have built nothing.
 
 ## What 100 looks like
 
@@ -40,9 +40,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 ## Where we are
 
-- **Stock Godot 4.7.2:** The RenderingDevice drivers create acceleration structures; the renderer uses none of it, and the Vulkan driver never enabled ray queries.
-- **Ours (PR 76):** `rendering/ray_tracing/enabled`; `RayTracingScene` (shared geometry heaps, BLAS per surface, TLAS per scenario per frame, instance records); `Viewport.DEBUG_DRAW_RAY_TRACING` with lit, albedo, normal and instance views. Pool: 252 geometries, 675,381 triangles, 534 instances. Rendering is byte-identical with it off.
-- **Gap to 100:** Material capture (the pool traces grey), MultiMesh, particles and skinning in the TLAS, alpha-tested geometry, vertex-region updates, BLAS compaction and TLAS refit, every consumer (R3, R5, R6), a denoiser, GPU timings on Thor, and the software fallback.
+- **Stock Godot 4.7.2:** The RenderingDevice drivers create acceleration structures; the renderer uses none of it.
+- **Ours:** Nothing.
+- **Gap to 100:** The whole feature.
 
 ## How it gets built
 

@@ -37,53 +37,7 @@ func _run() -> void:
 	stats["needs_oblique_claims"] = needy.receiver_count()
 	root.remove_child(needy)
 	needy.free()
-	stats.merge(_check_view())
 	print("BUILD MIRROR " + JSON.stringify(stats))
 	first.free()
 	second.free()
 	quit(0)
-
-
-## What the mirror's own camera shows: its layers, its reach, its neutral exposure, and an environment that keeps up
-## with the scene's when the scene changes it.
-func _check_view() -> Dictionary:
-	var world := WorldEnvironment.new()
-	world.environment = Environment.new()
-	world.environment.fog_enabled = true
-	world.environment.fog_density = 0.01
-	world.environment.ssr_enabled = true
-	world.camera_attributes = CameraAttributesPractical.new()
-	world.camera_attributes.auto_exposure_enabled = true
-	root.add_child(world)
-	var main := Camera3D.new()
-	main.far = 500.0
-	main.position.y = 2.0
-	main.rotation_degrees.x = -30.0
-	root.add_child(main)
-	main.current = true
-	var receiver := ShaderMaterial.new()
-	receiver.shader = load("res://materials/shaders/surface_tile.gdshader")
-	var mirror := AaaPlanarReflection.new()
-	mirror.materials = [receiver]
-	mirror.mirror_layers = 0xF
-	mirror.far_limit = 120.0
-	root.add_child(mirror)
-	var camera := mirror.get_child(0, true).get_child(0) as Camera3D
-	world.environment.fog_density = 0.04
-	world.environment.background_energy_multiplier = 0.25
-	mirror._process(0.0)
-	var stats := {
-		"view_layers": camera.cull_mask,
-		"view_far": camera.far,
-		"view_fog_density": camera.environment.fog_density,
-		"view_background_energy": camera.environment.background_energy_multiplier,
-		"view_ssr": camera.environment.ssr_enabled,
-		"view_auto_exposure": camera.attributes.auto_exposure_enabled,
-	}
-	mirror.far_limit = 0.0
-	mirror._process(0.0)
-	stats["view_far_unlimited"] = camera.far
-	for node: Node in [mirror, main, world]:
-		root.remove_child(node)
-		node.free()
-	return stats

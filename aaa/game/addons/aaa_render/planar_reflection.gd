@@ -34,21 +34,6 @@ extends Node3D
 @export var needs_oblique := false
 ## Size of the reflecting area (X, Z) around this node. The mirror renders only while it is on screen.
 @export var extent := Vector2(16.0, 6.0)
-## Layers the mirror shows (the receiving layer is still left out when there is no oblique near plane). Leave out
-## what belongs to the player's own view: a first-person tool, a body that only casts a shadow.
-@export_flags_3d_render var mirror_layers := 0xFFFFF
-## Farthest the mirror draws (0: as far as the main camera). A second render of a large world is what this costs, and
-## a puddle rarely shows more than the buildings across the street.
-@export_range(0.0, 4000.0, 1.0, "or_greater", "suffix:m") var far_limit := 0.0
-
-## What a scene changes in its environment as time passes, and the mirror must show too.
-const FOLLOWED: Array[StringName] = [
-	&"background_mode", &"background_color", &"background_energy_multiplier", &"background_intensity", &"sky",
-	&"sky_rotation", &"ambient_light_source", &"ambient_light_color", &"ambient_light_energy",
-	&"ambient_light_sky_contribution", &"reflected_light_source", &"fog_enabled", &"fog_mode", &"fog_light_color",
-	&"fog_light_energy", &"fog_sun_scatter", &"fog_density", &"fog_aerial_perspective", &"fog_sky_affect",
-	&"fog_height", &"fog_height_density", &"fog_depth_curve", &"fog_depth_begin", &"fog_depth_end",
-]
 
 ## Which mirror owns each receiving material: a material can hold only one mirror's image and matrix.
 static var _owners: Dictionary[ShaderMaterial, AaaPlanarReflection] = {}
@@ -56,7 +41,6 @@ static var _owners: Dictionary[ShaderMaterial, AaaPlanarReflection] = {}
 var _viewport: SubViewport
 var _camera: Camera3D
 var _receivers: Array[ShaderMaterial] = []
-var _source: Environment
 
 
 ## Built on first entering the tree, and the receivers claimed on every entry, so a mirror that is moved or
@@ -78,16 +62,12 @@ func _enter_tree() -> void:
 		_viewport.add_child(_camera)
 		add_child(_viewport, false, Node.INTERNAL_MODE_FRONT)
 		_camera.current = true
-	_camera.cull_mask = mirror_layers
+	_camera.cull_mask = 0xFFFFF
 	if not _oblique():
 		_camera.cull_mask &= ~(1 << (receiver_layer - 1))
 	var world := get_viewport().find_world_3d()
 	if world != null and world.environment != null:
-		_source = world.environment
-		_camera.environment = _mirror_environment(_source)
-	# Attributes of its own too, all neutral: the scene's auto exposure and depth of field belong to the main camera,
-	# and applied here as well they would expose the reflection twice.
-	_camera.attributes = CameraAttributesPractical.new()
+		_camera.environment = _mirror_environment(world.environment)
 	# An empty compositor of its own: a camera's compositor wins over the world's, so the scene's compositor
 	# effects (sun shafts, auto exposure, lens grain) run once, on the main frame, not again on the reflection.
 	_camera.compositor = Compositor.new()
@@ -146,18 +126,6 @@ func _mirror_environment(source: Environment) -> Environment:
 	return environment
 
 
-## Keeps the mirror's light and fog with the scene's (a day going by, weather coming in): the copy is made once, so
-## what changes in the original afterwards is carried over here. Writes only what differs.
-func _follow_environment() -> void:
-	if _source == null or _camera.environment == null:
-		return
-	var target := _camera.environment
-	for property: StringName in FOLLOWED:
-		var value: Variant = _source.get(property)
-		if target.get(property) != value:
-			target.set(property, value)
-
-
 func _process(_delta: float) -> void:
 	if _camera == null:
 		return
@@ -169,7 +137,6 @@ func _process(_delta: float) -> void:
 		_viewport.render_target_update_mode = wanted
 	if wanted == SubViewport.UPDATE_DISABLED:
 		return
-	_follow_environment()
 	var size := Vector2i(get_viewport().get_visible_rect().size * resolution_scale)
 	if _viewport.size != size:
 		_viewport.size = size
@@ -177,7 +144,7 @@ func _process(_delta: float) -> void:
 	_camera.global_transform = mirrored
 	_camera.fov = main.fov
 	_camera.near = main.near
-	_camera.far = minf(main.far, far_limit) if far_limit > 0.0 else main.far
+	_camera.far = main.far
 	_camera.keep_aspect = main.keep_aspect
 	if _oblique():
 		_camera.set(&"oblique_near_plane_enabled", true)
