@@ -577,6 +577,16 @@ the example). `relief` is the surface's height off its face in meters, so water 
 Dials per material: `wet_mud`, `wet_silt`, `wet_dust_film`, `wet_absorption`, `wet_drips`. An `AaaPlanarReflection` that
 names the material gives sharp reflections. `AaaFloatingDebris` puts dead leaves on the water of a map.
 
+## Deeper water
+
+`AaaWaterSurface` (`addons/aaa_water/water_surface.gd`) is a level rectangle of still or slow water: pools, tanks,
+flooded rooms, ponds. Place it at the surface over any opaque geometry and pick a `preset` (clear, green, muddy), or set
+`absorption` and `scattering` per metre. For caustics, set `sun` and list the submerged materials in
+`caustic_receivers`; their shaders include `res://addons/aaa_water/shaders/caustics.gdshaderinc`, which says how. Puddles
+a few millimetres deep are the wetness maps above, not this. `slices/water_test` is the example scene, and
+`tests/test_water.py` measures the shader against its formulas. It reads the depth buffer, so capture on llvmpipe with
+quality low or high: 2x MSAA there leaves the depth texture empty.
+
 ## Worn tile
 
 `aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material
