@@ -50,6 +50,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G9, G2 | Trees with distance versions (lit impostors past a distance set by tree size, no pop at the swap) and foliage density per `AaaQuality` preset; HIGH stays as it is | Claude (Angel's thread) | claimed | `feature/project-thread-tou0y2` | | 2026-12-22 09:45 | follow-ups from the review of #119 |
 | R9, R18 | Night sky: moon with its real phase and place, moonlight through clouds, real stars and Milky Way, light pollution set by the game. Then weather states (clear, haze, broken, overcast, storm, mist) that blend | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 11:10 | `addons/aaa_sky` only |
 | G11 | Photoreal people, step 4: clean closed eyelids, wrinkles that follow the expression, warmer open mouth, `aaa export` keeps heads and hair | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 12:20 | steps 1 to 3 merged (#124, #133, #143) |
+| R15 | IES profiles, step 1: LM-63 importer, projector images for spot and omni lights, a floor check against the candela values | Gemini Neon swarm (Angel's thread) | in progress | `swarm/ies-profiles` | | 2026-12-22 12:50 | new files only |
 
 ## Free to claim (highest impact first)
 
