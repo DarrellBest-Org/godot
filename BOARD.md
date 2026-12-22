@@ -48,9 +48,9 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P1, P9 | Image sharpness: shimmering debris and tile moire, soft fine detail (gap 9 in GAPS.md): temporal stability and detail measures on the pool, checked with motion blur (#84) | Claude (Angel's thread) | claimed | `claude/image-sharpness` | | 2026-12-22 06:00 | entrance #86 in review |
 | G9, G2 | Trees with distance versions (lit impostors past a distance set by tree size, no pop at the swap) and foliage density per `AaaQuality` preset; HIGH stays as it is | Claude (Angel's thread) | claimed | `feature/project-thread-tou0y2` | | 2026-12-22 09:45 | follow-ups from the review of #119 |
 | R9, R18 | Sky, step 4: altocumulus, storm towers and rain shafts; falling rain and lightning (`AaaRain`, `AaaLightning`); planets, twinkling, lunar eclipses, one-sided city glow; cloud shadows in the haze; `aaa sky-day` | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 14:00 | `addons/aaa_sky` and its tests only |
-| G8 | Floor litter kit: paper, newspaper, cardboard and rubbish bags as an add-on any game can scatter (streets, rooms, the pool) | Claude (Angel's thread) | in progress | `claude/litter-kit` | | 2026-12-22 12:46 | no lights, no plants; pool placement comes with it |
-| G8 | Loose cable and wire hanging out of heaps and lying on floors | Claude (Angel's thread) | in progress | `claude/loose-wire` | | 2026-12-22 12:46 | |
-| G8 | Cheaper heaps: distant versions of planks, slabs and steel, and fewer multimeshes per pile | Claude (Angel's thread) | in progress | `claude/cheaper-heaps` | | 2026-12-22 12:46 | |
+| G8 | Debris colours: soil set darker than charcoal, and wetting twice as strong as real water, left the heaps black | Claude (Angel's thread) | in progress | `claude/debris-albedo` | | 2026-12-22 14:55 | shaders only, no scene change |
+| G8 | Paper, card, bags and cable placed in the pool | Claude (Angel's thread) | in progress | `claude/pool-litter` | | 2026-12-22 14:55 | waits for #113 (both change pool.tscn) |
+| G17 | Footsteps keep walking over a step down (test failing on master since #155) | Claude (Angel's thread) | in review | `claude/footstep-hops` | #173 | 2026-12-22 14:55 | |
 | R10 | Cracks and damp (`wall_marks`) on the hall's and the entrance corridor's plaster | Claude (Angel's thread) | in progress | `feature/project-thread-nx94c4` | | 2026-12-22 13:55 | follows #111 |
 
 ## Free to claim (highest impact first)
