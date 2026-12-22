@@ -32,17 +32,30 @@ if [ "$platform" = macos ]; then
 fi
 
 here=$(cd "$(dirname "$0")" && pwd)
+# On Windows `python3` is often the Microsoft Store stub, which only prints "Python was not found": take the first
+# name that runs. SCons installed with pip may be a module without a `scons` on PATH.
+python=
+for candidate in python3 python; do
+	if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then python=$candidate; break; fi
+done
+[ -n "$python" ] || { echo "AAA ENGINE: no working Python 3 (tried python3 and python)" >&2; exit 1; }
+if command -v scons >/dev/null; then scons=(scons); else scons=("$python" -m SCons); fi
+# MSVC cannot write an object file past 259 characters, long paths or not: on a Windows host, refuse a checkout
+# too deep to build before downloading anything (check_windows_paths.py says why and how much shallower).
+case $(uname -s) in
+	MINGW*|MSYS*|CYGWIN*) "$python" "$here/check_windows_paths.py" "$engine" ;;
+esac
 cd "$engine"
 # Optional SDKs the official builds have, each as upstream CI installs it (.github/workflows/*_builds.yml): the
 # screen reader driver everywhere, Direct3D 12 on Windows, ANGLE on Windows and macOS; MoltenVK (Vulkan) on macOS.
 # A missing one is left out with a warning, as upstream does, except Direct3D 12 and Vulkan, which the editor
 # needs for its default renderer on those platforms: they fail the build.
-if ! python3 misc/scripts/install_accesskit.py; then
+if ! "$python" misc/scripts/install_accesskit.py; then
 	echo "AAA ENGINE warning: no AccessKit SDK, building without screen reader support"
 	flags+=(accesskit=no)
 fi
 if [ "$platform" = windows ]; then
-	python3 misc/scripts/install_d3d12_sdk_windows.py || { echo "AAA ENGINE: Direct3D 12 SDK install failed" >&2; exit 1; }
+	"$python" misc/scripts/install_d3d12_sdk_windows.py || { echo "AAA ENGINE: Direct3D 12 SDK install failed" >&2; exit 1; }
 fi
 if [ "$platform" = macos ]; then
 	# A pinned, checksummed MoltenVK instead of the engine's script, which installs LunarG's "latest" SDK
@@ -51,25 +64,25 @@ if [ "$platform" = macos ]; then
 	flags+=(vulkan_sdk_path="$mvk")
 fi
 if [ "$platform" = windows ] || [ "$platform" = macos ]; then
-	if ! python3 misc/scripts/install_angle.py; then
+	if ! "$python" misc/scripts/install_angle.py; then
 		echo "AAA ENGINE warning: no ANGLE, building without the OpenGL-over-ANGLE fallback"
 		flags+=(angle=no)
 	fi
 fi
-version=$(python3 -c 'import version; print(f"{version.major}.{version.minor}.{version.patch}-{version.status}")' 2>/dev/null \
-	|| python3 -c 'exec(open("version.py").read()); print(f"{major}.{minor}.{patch}-{status}")')
+version=$("$python" -c 'import version; print(f"{version.major}.{version.minor}.{version.patch}-{version.status}")' 2>/dev/null \
+	|| "$python" -c 'exec(open("version.py").read()); print(f"{major}.{minor}.{patch}-{status}")')
 package="$out/godot-$version-$platform-dotnet"
 rm -rf "$package" && mkdir -p "$package/templates"
 echo "AAA ENGINE building $version for $platform into $package (lto=$lto, jobs=$jobs)"
 
-scons "${flags[@]}" target=editor
+"${scons[@]}" "${flags[@]}" target=editor
 editor=$(ls bin/godot."$platform".editor.*.mono* | grep -v '\.console\.' | head -1)
 "$editor" --headless --generate-mono-glue modules/mono/glue
-python3 modules/mono/build_scripts/build_assemblies.py --godot-output-dir=./bin --godot-platform="$platform"
+"$python" modules/mono/build_scripts/build_assemblies.py --godot-output-dir=./bin --godot-platform="$platform"
 
 if [ "$editor_only" = no ]; then
-	scons "${flags[@]}" target=template_release
-	scons "${flags[@]}" target=template_debug
+	"${scons[@]}" "${flags[@]}" target=template_release
+	"${scons[@]}" "${flags[@]}" target=template_debug
 	# Names the editor's export dialog expects in its templates folder.
 	for kind in release debug; do
 		for built in bin/godot."$platform".template_"$kind".*.mono*; do
