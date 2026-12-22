@@ -22,6 +22,8 @@ const FINE_MIN := -0.008
 const FINE_MAX := 0.008
 const COARSE_MIN := -0.04
 const COARSE_MAX := 0.12
+## How far one step of `strength` above 1 raises the water (meters), the same as wetness.gdshaderinc's.
+const STRENGTH_RISE := 0.004
 
 ## Size of the floor area (X, Z), centred on this node.
 @export var size := Vector2(10.0, 10.0):
@@ -39,7 +41,7 @@ const COARSE_MAX := 0.12
 		map = value
 		_image = null
 		_reapply()
-## Overall strength handed to the receivers (0 dries the floor).
+## Water level dial handed to the receivers: 1 as solved, each step of 1 raises it 4 mm, 0 dries the floor.
 @export_range(0.0, 2.0, 0.01) var strength := 1.0:
 	set(value):
 		strength = value
@@ -118,10 +120,10 @@ func map_extent() -> Vector2:
 
 
 ## Water level minus floor height (meters) at a world position's X and Z: the water's depth in a puddle, negative on
-## damp or dry floor (clamped at -0.04), OUTSIDE beyond the area or with no map. Height is ignored.
+## damp or dry floor (clamped at -0.04), OUTSIDE beyond the area, with no map or at strength 0. Height is ignored.
 func clearance_at(world: Vector3) -> float:
 	var image := _map_image()
-	if image == null:
+	if image == null or strength <= 0.0:
 		return OUTSIDE
 	var corner := global_position - Vector3(size.x * 0.5, 0.0, size.y * 0.5)
 	var at := Vector2(world.x - corner.x, world.z - corner.z) / cell
@@ -132,7 +134,7 @@ func clearance_at(world: Vector3) -> float:
 	var z := floori(at.y)
 	var top := lerpf(_texel(image, x, z), _texel(image, x + 1, z), at.x - x)
 	var bottom := lerpf(_texel(image, x, z + 1), _texel(image, x + 1, z + 1), at.x - x)
-	return lerpf(top, bottom, at.y - z)
+	return lerpf(top, bottom, at.y - z) + (strength - 1.0) * STRENGTH_RISE
 
 
 func aaa_get_state() -> Dictionary:

@@ -1,9 +1,10 @@
 // Glazed ceramic tile laid on a world-space grid: per-tile colour, tilt and gloss, grout, missing tiles,
-// grime, a mineral line at the old waterline with algae below it, and puddles on floors.
+// grime, a mineral line at the old waterline with algae below it; standing water comes from aaa_water's wetness map.
 shader_type spatial;
 
 #include "surface_common.gdshaderinc"
 #include "res://addons/aaa_render/shaders/wear.gdshaderinc"
+#include "res://addons/aaa_water/shaders/wetness.gdshaderinc"
 
 uniform float tile_size = 0.15;
 uniform float grout_width = 0.006;
@@ -23,7 +24,6 @@ uniform float color_jitter : hint_range(0.0, 1.0) = 0.35;
 uniform float glaze_roughness : hint_range(0.02, 1.0) = 0.16;
 uniform float missing_chance : hint_range(0.0, 0.5) = 0.03;
 uniform float grime : hint_range(0.0, 1.0) = 0.5;
-uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 // World height of the old waterline; below it the tile is scaled and stained. Far below the room = none.
 uniform float waterline = -100.0;
 uniform vec3 algae_color : source_color = vec3(0.18, 0.24, 0.12);
@@ -37,23 +37,8 @@ uniform float stain_strength : hint_range(0.0, 1.5) = 0.8;
 // Test hook for the reference-comparison checks: adds to the final roughness. Leave at 0.
 uniform float roughness_bias = 0.0;
 
-// Planar reflection (set each frame by an AaaPlanarReflection node): the mirror camera's image, its
-// view-projection, the plane's height and the strength. Only puddles on that plane use it.
-uniform sampler2D reflection_texture : hint_default_black, filter_linear, repeat_disable;
-uniform mat4 reflection_view_projection;
-uniform float reflection_plane_y = -1000.0;
-uniform float reflection_strength = 0.0;
-
 varying vec3 world_pos;
 
-// The mirror is HDR: the sun's disc can overflow half floats. Clamp, and drop NaN, before it is lit.
-vec3 mirror_sample(vec2 uv) {
-	vec3 c = texture(reflection_texture, uv).rgb;
-	if (any(isnan(c))) {
-		return vec3(0.0);
-	}
-	return min(c, vec3(32.0));
-}
 varying vec3 world_normal;
 
 void vertex() {
@@ -130,34 +115,25 @@ void fragment() {
 	albedo = mix(albedo, vec3(0.62, 0.6, 0.55) * (0.8 + 0.4 * fine), chip);
 	rough = mix(rough, 0.85, chip);
 
-	// Standing water collects where the sky (leaks, open roof) reaches the floor.
-	vec2 wet = puddles(world_pos, wn, clamp(wetness + 0.7 * wear.sky, 0.0, 1.0));
-	apply_wetness(wet, mix(0.9, 0.15, on_tile), albedo, rough);
-
-	// Height: tiles stand 1.5 mm proud of the grout with a soft bevel, each slightly tilted; dry only.
+	// Height: tiles stand 1.5 mm proud of the grout with a soft bevel, each slightly tilted.
 	float bevel = smoothstep(grout_width * 0.5, grout_width * 0.5 + 0.004, edge);
 	float height = bevel * 0.0015 * (1.0 - missing) + dot(f - 0.5, rnd2 - 0.5) * 0.0006 * on_tile;
 	height += (fine - 0.5) * 0.0006 * (1.0 - on_tile);
-	NORMAL = bump_normal(VERTEX, NORMAL, height * (1.0 - wet.x));
+	NORMAL = bump_normal(VERTEX, NORMAL, height);
 
-	// Standing water on the mirror's plane reflects the scene through the planar mirror (Schlick, water F0
-	// 0.02), and its own specular is turned down there so the sky probe does not add a second reflection.
-	float mirrored = 0.0;
-	if (reflection_strength > 0.0 && wet.x > 0.0 && abs(world_pos.y - reflection_plane_y) < 0.05) {
-		vec4 clip = reflection_view_projection * vec4(world_pos, 1.0);
-		if (clip.w > 0.0) {
-			vec2 ripple = vec2(value_noise2(world_pos.xz * 9.0), value_noise2(world_pos.xz * 9.0 + 17.0)) - 0.5;
-			vec2 mirror_uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5 + ripple * 0.004;
-			float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-			float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-			mirrored = wet.x;
-			EMISSION = mirror_sample(mirror_uv) * fresnel * mirrored * reflection_strength;
-			albedo *= mix(1.0, 0.5, mirrored);
-		}
-	}
+	// Water on it fills the grout, the chips and the low tiles first (relief: meters off the glaze).
+	float relief = (bevel - 1.0) * 0.002 - missing * 0.009 * (0.6 + 0.8 * fine) - chip * 0.0015
+			+ (dot(f - 0.5, rnd2 - 0.5) * 0.0016 + (rnd - 0.5) * 0.0012) * on_tile;
+	float porosity = max(1.0 - on_tile, film * 0.6);
+	Wet wet = wet_at(world_pos, wn, relief);
+	wet_apply(wet, world_pos, porosity, albedo, rough);
+	rough = clamp(rough + roughness_bias, 0.02, 1.0);
+	WetShade shade = wet_shade(wet, world_pos, NORMAL, VIEW, INV_VIEW_MATRIX, porosity, rough);
 
-	ALBEDO = albedo;
-	ROUGHNESS = clamp(rough + roughness_bias, 0.02, 1.0);
+	NORMAL = shade.normal;
+	ALBEDO = albedo * shade.diffuse;
+	EMISSION = shade.emission;
+	ROUGHNESS = rough;
 	METALLIC = 0.0;
-	SPECULAR = mix(0.5, 0.0, mirrored);
+	SPECULAR = 0.5 * shade.specular;
 }

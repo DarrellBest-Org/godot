@@ -12,7 +12,6 @@ shader_parameter/tile_color_b = Color(0.56, 0.6, 0.55, 1)
 shader_parameter/glaze_roughness = 0.14
 shader_parameter/missing_chance = 0.035
 shader_parameter/grime = 0.6
-shader_parameter/wetness = 0.8
 shader_parameter/stain_map = ExtResource("2")
 shader_parameter/use_stain_map = true
 shader_parameter/stain_strength = 0.8
