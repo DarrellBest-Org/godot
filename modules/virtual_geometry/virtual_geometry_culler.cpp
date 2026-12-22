@@ -760,6 +760,8 @@ bool Culler::resize_pool(Cut *p_cut, uint32_t p_triangles) {
 	free_if_valid(p_cut->visible); // Frees the uniform sets too.
 	p_cut->visible = visible;
 	p_cut->pool_triangles = p_triangles;
+	rd->buffer_clear(visible, 0, VISIBLE_HEADER_SIZE);
+	p_cut->late = false; // A late pass that never ran would read the new list with the old limits.
 	if (p_cut->updated) {
 		// They are for the old pool, and a hidden cut doesn't get new ones.
 		rd->buffer_clear(RS::get_singleton()->multimesh_get_command_buffer_rd_rid(settings.multimesh), 0, 3 * settings.instance_count * COMMAND_STRIDE);
@@ -1188,7 +1190,7 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_grou
 		cut->wanted_triangles = previous->wanted_triangles; // Or a change to the node would show for a while.
 		cut->most_triangles = previous->wanted_triangles;
 	}
-	if (!Culler::resize_pool(cut, get_pool_room(settings, cut->wanted_triangles))) {
+	if (!Culler::resize_pool(cut, get_pool_room(settings, cut->wanted_triangles)) && !Culler::resize_pool(cut, get_pool_room(settings, 0))) {
 		Culler::singleton->release(cut);
 		cut->stats.settled.set();
 		ERR_FAIL_MSG("Not enough video memory for the triangles of a VirtualMultiMeshInstance3D: it is not drawn.");

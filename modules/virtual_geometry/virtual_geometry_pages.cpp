@@ -98,6 +98,7 @@ uint32_t morton_order(const Vector3 &p_position, const AABB &p_bounds) {
 // groups are in it.
 struct PagePacker {
 	static constexpr uint32_t WINDOW = 64; // How many groups to look at that share nothing with the page.
+	static constexpr uint32_t MAX_NEIGHBOURS = 256; // How many that do. More only if many share the same vertex.
 	static constexpr float DISTANCE_WEIGHT = 2.0f;
 	static constexpr float GAP_WEIGHT = 0.5f;
 
@@ -210,8 +211,12 @@ public:
 						best_score = score;
 					}
 				};
-				for (uint32_t g : neighbours) {
-					consider(g);
+				for (uint32_t i = 0; i < neighbours.size() && i < MAX_NEIGHBOURS;) {
+					if (groups[neighbours[i]].page != NONE) {
+						neighbours.remove_at_unordered(i);
+					} else {
+						consider(neighbours[i++]);
+					}
 				}
 				uint32_t g = first;
 				for (uint32_t i = 0; i < WINDOW && g < p_to; i++, g = next[g]) {
@@ -329,7 +334,7 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 		total_vertices += group.vertex_count;
 		total_indices += group.index_count;
 	}
-	if (largest_vertices > 65536) {
+	if (largest_vertices > 65536 || total_vertices == 0) {
 		return false;
 	}
 	page_vertices = largest_vertices;
@@ -461,6 +466,9 @@ bool VirtualGeometryPages::build_layout(const PackedFloat32Array &p_lod, const P
 }
 
 bool VirtualGeometryPages::build(const Array &p_arrays, uint32_t p_vertex_count, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices) {
+	if (uint64_t(p_vertex_count) * measure_vertex_size(p_arrays, p_vertex_count) > INT32_MAX) {
+		return false; // The renderer can't convert that many at once.
+	}
 	Array arrays = p_arrays.duplicate();
 	arrays[Mesh::ARRAY_INDEX] = Variant();
 	RenderingServerTypes::SurfaceData surface;
@@ -555,14 +563,13 @@ void VirtualGeometryPages::_update_stamp() {
 // parts, so each different value is stored only once.
 namespace {
 
-constexpr uint32_t FILE_VERSION = 2;
 constexpr uint32_t MAX_PAGE_SIZE = 1 << 30;
 constexpr uint32_t MAX_ROOT_DATA = 1 << 30;
 constexpr uint32_t MAX_TABLE_DATA = 1 << 30;
 
 struct Header {
 	char magic[4] = { 'G', 'D', 'V', 'P' };
-	uint32_t version = FILE_VERSION;
+	uint32_t version = VirtualGeometryPages::FILE_VERSION;
 	uint64_t stamp = 0;
 	uint64_t format = 0;
 	uint32_t page_vertices = 0;
@@ -576,7 +583,7 @@ struct Header {
 	uint32_t attribute_stride = 0;
 	uint32_t packed_table_size = 0;
 
-	bool is_known() const { return memcmp(magic, Header().magic, sizeof(magic)) == 0 && version == FILE_VERSION; }
+	bool is_known() const { return memcmp(magic, Header().magic, sizeof(magic)) == 0 && version == VirtualGeometryPages::FILE_VERSION; }
 	uint64_t get_table_size() const {
 		return uint64_t(cluster_count) * (VirtualMesh::LOD_STRIDE + VirtualMesh::CULL_STRIDE + VirtualMesh::RANGE_STRIDE) * 4 + uint64_t(cluster_count) * sizeof(VirtualGeometryPages::ClusterPage) + uint64_t(needs_count) * 4 + (uint64_t(page_count) + 1) * (4 + 8);
 	}
@@ -819,6 +826,12 @@ Error VirtualGeometryPages::save(const String &p_path) const {
 	return f->get_error();
 }
 
+bool VirtualGeometryPages::is_file_current(const String &p_path) {
+	const Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	Header header;
+	return f.is_valid() && read_table(f, &header, 1) && header.is_known();
+}
+
 Error VirtualGeometryPages::open(const String &p_path) {
 	ERR_FAIL_COND_V(page_count != 0, ERR_ALREADY_IN_USE);
 	Error err = OK;
@@ -870,6 +883,12 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	take_table(from, needed_offset.ptr(), needed_offset.size());
 	take_table(from, offsets.ptr(), offsets.size());
 
+	for (const float &value : lod) {
+		ERR_FAIL_COND_V(!Math::is_finite(value), ERR_FILE_CORRUPT);
+	}
+	for (const float &value : cull) {
+		ERR_FAIL_COND_V(!Math::is_finite(value), ERR_FILE_CORRUPT);
+	}
 	const int32_t *range = ranges.ptr();
 	const float *sphere = lod.ptr();
 	for (uint32_t c = 0; c < clusters; c++, range += VirtualMesh::RANGE_STRIDE, sphere += VirtualMesh::LOD_STRIDE) {

@@ -144,6 +144,10 @@ public:
 	virtual Variant get_internal_option_visibility(InternalImportCategory p_category, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) const;
 	virtual Variant get_internal_option_update_view_required(InternalImportCategory p_category, const String &p_option, const HashMap<StringName, Variant> &p_options) const;
 
+	// When the string changes, files that are not valid any more are imported again.
+	virtual String get_import_settings_string() const { return String(); }
+	virtual bool are_import_settings_valid(const String &p_path) const { return true; }
+
 	virtual void internal_process(InternalImportCategory p_category, Node *p_base_scene, Node *p_node, Ref<Resource> p_resource, const Dictionary &p_options);
 
 	virtual void get_import_options(const String &p_path, List<ResourceImporter::ImportOption> *r_options);
@@ -270,6 +274,8 @@ public:
 	virtual String get_save_extension() const override;
 	virtual String get_resource_type() const override;
 	virtual int get_format_version() const override;
+	virtual bool are_import_settings_valid(const String &p_path, const Dictionary &p_meta) const override;
+	virtual String get_import_settings_string() const override;
 
 	virtual int get_preset_count() const override;
 	virtual String get_preset_name(int p_idx) const override;

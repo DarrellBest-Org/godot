@@ -691,6 +691,15 @@ TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
 		broken.instantiate();
 		CHECK(broken->open(broken_path) == ERR_FILE_CORRUPT);
 	}
+	CHECK_FALSE(VirtualGeometryPages::is_file_current(broken_path + ".missing"));
+	CHECK(VirtualGeometryPages::is_file_current(path));
+	PackedByteArray older = good;
+	older.write[4] = VirtualGeometryPages::FILE_VERSION - 1;
+	{
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(older);
+	}
+	CHECK_FALSE(VirtualGeometryPages::is_file_current(broken_path));
 	// Opens, as only a page that is read later is broken.
 	PackedByteArray torn = good;
 	memset(torn.ptrw() + torn.size() - 256, 0xff, 256);

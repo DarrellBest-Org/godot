@@ -33,6 +33,7 @@
 #include "../virtual_mesh.h"
 #include "../virtual_multi_mesh_instance_3d.h"
 
+#include "core/io/config_file.h"
 #include "core/object/class_db.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
@@ -139,6 +140,26 @@ void VirtualGeometryImportPlugin::_save_pages() {
 		add_import_file(path);
 		number++;
 	}
+}
+
+String VirtualGeometryImportPlugin::get_import_settings_string() const {
+	return vformat("virtual_geometry_%d", VirtualGeometryPages::FILE_VERSION);
+}
+
+// Not if another engine version wrote the page files: they can't be read.
+bool VirtualGeometryImportPlugin::are_import_settings_valid(const String &p_path) const {
+	Ref<ConfigFile> config;
+	config.instantiate();
+	if (config->load(p_path + ".import") != OK) {
+		return true; // Others look after that.
+	}
+	const PackedStringArray files = config->get_value("deps", "files", PackedStringArray());
+	for (const String &file : files) {
+		if (file.get_extension() == VirtualMeshPages::EXTENSION && !VirtualGeometryPages::is_file_current(file)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 void VirtualGeometryImportPlugin::_convert(Node *p_scene, Node *p_node, int p_min_triangles) {

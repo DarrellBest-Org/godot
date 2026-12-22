@@ -54,6 +54,7 @@ class VirtualGeometryPages : public RefCounted {
 
 public:
 	static constexpr uint32_t NO_PAGE = 0xFFFFFFFF;
+	static constexpr uint32_t FILE_VERSION = 2; // Raise it when what is in the files changes.
 	static constexpr uint32_t TARGET_VERTICES = 4096; // Per page, more if one group needs it.
 
 	struct ClusterPage {
@@ -124,6 +125,7 @@ public:
 
 	Error save(const String &p_path) const;
 	Error open(const String &p_path); // Reads all but the pages that are not roots.
+	static bool is_file_current(const String &p_path); // Of this version of the engine.
 	bool is_file_replaced() const; // By another mesh, after open().
 	Error read_pages(const LocalVector<uint32_t> &p_pages, uint8_t *r_data) const;
 

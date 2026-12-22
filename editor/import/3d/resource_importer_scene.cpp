@@ -302,6 +302,23 @@ int ResourceImporterScene::get_format_version() const {
 	return 1;
 }
 
+bool ResourceImporterScene::are_import_settings_valid(const String &p_path, const Dictionary &p_meta) const {
+	for (const Ref<EditorScenePostImportPlugin> &plugin : post_importer_plugins) {
+		if (!plugin->are_import_settings_valid(p_path)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+String ResourceImporterScene::get_import_settings_string() const {
+	String settings;
+	for (const Ref<EditorScenePostImportPlugin> &plugin : post_importer_plugins) {
+		settings += plugin->get_import_settings_string();
+	}
+	return settings;
+}
+
 bool ResourceImporterScene::get_option_visibility(const String &p_path, const String &p_option, const HashMap<StringName, Variant> &p_options) const {
 	if (p_option.begins_with("mesh_library/")) {
 		return _scene_import_type == "MeshLibrary";

@@ -65,6 +65,8 @@ class VirtualGeometryImportPlugin : public EditorScenePostImportPlugin {
 	bool _convert_mesh(Node *p_scene, MeshInstance3D *p_instance, int p_min_triangles);
 
 public:
+	virtual String get_import_settings_string() const override;
+	virtual bool are_import_settings_valid(const String &p_path) const override;
 	virtual void get_import_options(const String &p_path, List<ResourceImporter::ImportOption> *r_options) override;
 	virtual Variant get_option_visibility(const String &p_path, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) const override;
 	virtual void pre_process(Node *p_scene, const HashMap<StringName, Variant> &p_options) override;
