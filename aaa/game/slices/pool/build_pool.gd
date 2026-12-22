@@ -645,9 +645,10 @@ func _build_lighting() -> void:
 	_probe(lighting, "BasinProbe", Vector3(0, -0.85, 0), Vector3(16, 1.9, 6))
 	_probe(lighting, "CorridorProbe", Vector3(-14.3, 2, -1), Vector3(4, 4, 2))
 
-	# The corridor's own light, so the door is not the only thing lit there: the hall's bounce spilling in through the
-	# door (warm, from the doorway, falling off along the walls) and a dim ceiling lamp with a cooler cast. Dynamic,
-	# shadowed, so the walls stop them; the rest of the hall does not feel them.
+	# STAND-IN, delete when the baked bounce lands ("Match pool lighting to path-traced reference"): the corridor's own
+	# light, so the door is not the only thing lit there: the hall's bounce spilling in through the door (warm, from the
+	# doorway). Dynamic and shadowed, so the walls stop it. If the lightmap lights the corridor by itself this would
+	# light it twice, so it is in the group "stand_in_light" for whoever bakes to find and remove.
 	var spill := OmniLight3D.new()
 	spill.name = "CorridorSpill"
 	spill.position = Vector3(-12.6, 1.5, -1.0)
@@ -657,16 +658,8 @@ func _build_lighting() -> void:
 	spill.omni_attenuation = 2.0
 	spill.shadow_enabled = true
 	spill.light_bake_mode = Light3D.BAKE_DISABLED
+	spill.add_to_group(&"stand_in_light", true)
 	_add(lighting, spill)
-	var practical := OmniLight3D.new()
-	practical.name = "CorridorLamp"
-	practical.position = Vector3(-15.2, 3.5, -1.0)
-	practical.light_color = Color(0.72, 0.85, 1.0)
-	practical.light_energy = 0.0
-	practical.omni_range = 4.5
-	practical.shadow_enabled = true
-	practical.light_bake_mode = Light3D.BAKE_DISABLED
-	_add(lighting, practical)
 
 	# Two work lamps the breaker box switches: dynamic lights, off at the start and never baked.
 	for x: float in [-4.0, 4.0]:

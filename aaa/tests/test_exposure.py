@@ -82,9 +82,16 @@ def test_auto_exposure_meters_past_windows_clamps_eases_and_snaps(settings: Sett
 
 @pytest.mark.godot
 @pytest.mark.render
-def test_exposure_eases_across_a_threshold_without_pops_or_oscillation(settings: Settings, tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["threshold", "corridor"])
+def test_exposure_eases_across_a_threshold_without_pops_or_oscillation(
+    settings: Settings, tmp_path: Path, mode: str
+) -> None:
     """Threshold flicker: a camera walks from a dark wall to a lit one with a jittering step (some steps go
     backwards, all are shorter than snap_distance), then hovers on the edge, on the effect's default settings.
+
+    mode "corridor" is the pool's real jump: a wall 6.2 stops under the key (its corridor) to one at the key (its hall)
+    with the pool's clamp of 2.5 stops, so the exposure falls 2.5 stops, over twice what the default clamps allow in
+    "threshold", and the dark side's target sits on the clamp (it does not follow the camera's jitter).
 
     The bound on one frame's change comes from the easing. The gap to the target closes by 1 - e^(-speed * seconds) a
     frame, and the gap is never more than the two walls are apart (2.4 stops), so no frame may move the exposure by
@@ -94,10 +101,11 @@ def test_exposure_eases_across_a_threshold_without_pops_or_oscillation(settings:
     """
     slack = 0.005
     lines = Platform(settings).build(
-        "res://addons/aaa_render/exposure_check.gd", [str(tmp_path), "threshold"], rendered=True
+        "res://addons/aaa_render/exposure_check.gd", [str(tmp_path), mode], rendered=True
     )["lines"]
     report = json.loads(next(line for line in lines if line.startswith("BUILD THRESHOLD "))[len("BUILD THRESHOLD ") :])
     frames, speed, gap = report["frames"], report["speed"], report["gap"]
+    start, end = report["start"], report["end"]
     assert all(frame["fresh"] for frame in frames), "every frame has its own readout"
     x, seconds, stops, target = (np.array([f[name] for f in frames]) for name in ("x", "seconds", "stops", "target"))
     steps, change = np.diff(x), np.diff(stops)
@@ -107,10 +115,10 @@ def test_exposure_eases_across_a_threshold_without_pops_or_oscillation(settings:
 
     # The run is what it says: a jittering walk, never a camera jump, from one wall's target to the other's.
     assert np.abs(steps).max() < report["snap_distance"] and (steps[: report["walk"]] < 0).sum() >= 5
-    assert abs(stops[0] - gap / 2) < 0.02 and abs(target[0] - gap / 2) < 0.02, (stops[0], target[0])
-    assert abs(target[walked - 1] + gap / 2) < 0.02, target[walked - 1]
+    assert abs(stops[0] - start) < 0.02 and abs(target[0] - start) < 0.02, (stops[0], target[0])
+    assert abs(target[walked - 1] - end) < 0.02, target[walked - 1]
     # The picture's centre shows the exposure the readout reports, frame by frame.
-    clear = np.abs(x) > 0.2  # the centre pixel is on one wall
+    clear = (np.abs(x) > 0.2) & (np.array([f["srgb"] for f in frames]) < 0.97)  # on one wall, not clipped white
     shown = np.array([_applied(f["srgb"], report["lit"] if f["x"] > 0 else report["dark"]) for f in frames])
     assert np.abs(shown - stops)[clear].max() < 0.06, np.abs(shown - stops)[clear].max()
 
@@ -146,7 +154,12 @@ def test_exposure_eases_across_a_threshold_without_pops_or_oscillation(settings:
     flips, late = target[hover:], stops[-60:]
     swing, ripple = float(np.ptp(flips)), float(np.ptp(late))
     print(f"hover: target swings {swing:.3f} stops a frame, the exposure {ripple:.4f} over the last 60 frames")
-    assert swing > 0.3, swing
+    if mode == "threshold":
+        assert swing > 0.3, swing
+    else:
+        # Hovering stays under snap_distance (so 0.9 m either side), and the 6-stop-dark corridor half weighs so little
+        # in the meter that the target stays on the clamp: nothing to flip, and the exposure must not move.
+        assert swing < 0.05, swing
     assert ripple < 0.1, (ripple, swing)
 
 

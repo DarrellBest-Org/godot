@@ -564,10 +564,15 @@ changes nothing; contrast 1.0 instead of 1.26 only gets 65%). Exposure alone onl
 the walls stay black and the doorway burns out (clamp sweep near-black 90.8, 80.1, 56.9, 35.2, 17.0, 9.5% at +1.5 to
 +6.5, doorway blown-out share 0.24% to 1.75% at +4.5). The pool now sets `max_brighten = 2.5` and gives the corridor its
 own light: a warm shadowed omni at the doorway (the hall's bounce spilling in, energy 1.6, range 5, attenuation 2.0).
-Dynamic lights were used because the corridor is not rebaked; a baked bounce on Thor is the better answer.
+The spill is a stand-in (group `stand_in_light`): delete it when the baked bounce lands, or the corridor is lit twice. Dynamic lights were used because the corridor is not rebaked.
 llvmpipe LOW 1280x720: view_1 mean luma 0.035 to 0.279, near-black 91% to 14%; views 2 to 7 mean luma unchanged to three
 places. Article passage: mean 0.27, 30% near-black. Evidence `docs/images/entrance-vs-afterlight.jpg` (article, before,
 after). Still far from the article: it has signage, wear and a baked bounce, ours is a clean tile box. Exposure easing
 across a bright and dark edge is tested (`tests/test_exposure.py`, `exposure_check.gd threshold`): per-frame change
 at most 0.0456 stops against a 0.0593 bound, no reversal, ends within 0.003 stop; faults (3x easing, snap at half the
 distance, wobble, 0.3x easing) each fail it.
+A second case, `exposure_check.gd corridor` (parametrised in the same test), is the pool's real jump: a wall 6.2 stops
+under the key to one at it, with the pool's clamp of 2.5 stops (it fails on the default 1.5, which starts the walk at
++1.5). Largest change 0.0584 stops in a frame against the easing's bound of 0.0617; no reversal; ends 0.004 stop from the
+target. Hovering stays under snap distance (0.9 m), where the dark side's target sits on the clamp and does not flip, so
+the test asserts the exposure stays put instead of averaging a swing.

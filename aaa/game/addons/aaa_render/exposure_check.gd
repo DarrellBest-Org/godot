@@ -30,6 +30,11 @@ const WINDOW := 9.0
 ## Threshold run. 1.2 stops stay inside the 1.5 stop clamps, so the target follows every jitter of the camera, and the
 ## lit side at +1.2 stops applied (the start of the ease) is still under white in the picture.
 const THRESHOLD_STOPS := 1.2
+## Corridor run: the real corridor and hall of the pool (see build_pool.gd): 6.2 stops under the key and at it, with the
+## pool's clamp of 2.5 stops. The jump is 2.5 stops of exposure, and the lit wall is clipped white while the exposure
+## is still at the dark side's +2.5, so the picture check skips frames where the centre pixel is white.
+const CORRIDOR_DARK_STOPS := 6.2
+const CORRIDOR_MAX_BRIGHTEN := 2.5
 const WALK := 60
 const SETTLE := 240
 const RETURN := 14
@@ -54,10 +59,15 @@ func _initialize() -> void:
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 2 and args[1] == "threshold":
-		quit(await _threshold())
+		quit(await _threshold(THRESHOLD_STOPS, THRESHOLD_STOPS, -1.0))
+		return
+	if args.size() == 2 and args[1] == "corridor":
+		# The pool's corridor-to-hall jump: the corridor meters 6.2 stops under the key, the hall about at it, and the
+		# pool's clamp (max_brighten 2.5) is the most the dark side can be brightened.
+		quit(await _threshold(CORRIDOR_DARK_STOPS, 0.0, CORRIDOR_MAX_BRIGHTEN))
 		return
 	if args.size() != 1:
-		push_error("usage: exposure_check.gd -- <out dir> [threshold]")
+		push_error("usage: exposure_check.gd -- <out dir> [threshold|corridor]")
 		quit(1)
 		return
 	quit(await _render(args[0]))
@@ -127,20 +137,25 @@ func _game_time() -> float:
 	return (Engine.get_physics_frames() + Engine.get_physics_interpolation_fraction()) / Engine.physics_ticks_per_second
 
 
-func _threshold() -> int:
+func _threshold(dark_stops: float, lit_stops: float, max_brighten: float) -> int:
 	_make_view()
 	# At most one physics tick a frame and no more than 60 frames a second: a frame steps the game by under two ticks
 	# (1/30 s), however slowly it renders, so a software renderer eases in the same small steps as a real GPU.
 	Engine.max_physics_steps_per_frame = 1
 	Engine.max_fps = 60
-	var dark := MID * pow(2.0, -THRESHOLD_STOPS)
-	var lit := MID * pow(2.0, THRESHOLD_STOPS)
+	var dark := MID * pow(2.0, -dark_stops)
+	var lit := MID * pow(2.0, lit_stops)
 	for side in [[-30.0, dark], [30.0, lit]]:
 		var half := _glowing(Vector3(60.0, 60.0, 0.2), Vector3(side[0], 0.0, -1.0))
 		_set_level(half, side[1])
 		_viewport.add_child(half)
 	var effect := AaaAutoExposure.new()
 	effect.key = log(MID) / log(2.0)
+	if max_brighten >= 0.0:
+		effect.max_brighten = max_brighten
+	# What the exposure should be on each wall: the key over the wall, held to the clamps.
+	var start := minf(dark_stops, effect.max_brighten)
+	var end := clampf(-lit_stops, -effect.max_darken, effect.max_brighten)
 	var compositor := Compositor.new()
 	compositor.compositor_effects = [effect]
 	_camera.compositor = compositor
@@ -171,7 +186,7 @@ func _threshold() -> int:
 			"srgb": centre.g})
 		before = now
 	print("BUILD THRESHOLD " + JSON.stringify({"frames": frames, "walk": WALK, "settle": SETTLE, "hover": HOVER,
-		"dark": dark, "lit": lit, "gap": 2.0 * THRESHOLD_STOPS, "speed": effect.speed,
+		"dark": dark, "lit": lit, "gap": start - end, "start": start, "end": end, "speed": effect.speed,
 		"snap_distance": effect.snap_distance, "ticks_per_second": Engine.physics_ticks_per_second}))
 	_viewport.queue_free()
 	return 0
