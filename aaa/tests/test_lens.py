@@ -99,7 +99,8 @@ def test_lens_streaks_fringes_and_grain(settings: Settings, tmp_path: Path) -> N
 @pytest.mark.render
 def test_lens_film_look(settings: Settings, tmp_path: Path) -> None:
     """Halation glows red-orange around the lamp, both ways (the streaks only go sideways); the vignette darkens the
-    corners and leaves the centre; split toning moves hue only (the grey background keeps its brightness, the white bar turns warm)."""
+    corners and leaves the centre; split toning moves hue only (the grey background keeps its brightness, the white bar
+    turns warm)."""
     lines = Platform(settings).build("res://addons/aaa_render/lens_check.gd", [str(tmp_path)], rendered=True)["lines"]
     report = json.loads(next(line for line in lines if line.startswith("BUILD LENS "))[len("BUILD LENS ") :])
     frames = {

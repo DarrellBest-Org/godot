@@ -124,7 +124,8 @@ class BaselineStore:
         """Compares a run's shots with the approved baselines of its scene and profile. Each view is pass,
         fail, review (the frames may show different viewpoints) or new (nothing approved yet), judged on
         ``metric`` (ssim, dinov2, flip or lpips; see VERDICT_METRICS) against ``threshold``. The run passes
-        only when every view passes. A review page lists every view with its side-by-side and heat map."""
+        only when every view passes and every approved view was shot (else review). A review page lists every view
+        with its side-by-side and heat map."""
         if metric not in VERDICT_METRICS:
             raise AaaError("bad_request", f"metric must be one of {', '.join(VERDICT_METRICS)}, not {metric!r}.")
         higher_is_better, default = VERDICT_METRICS[metric]
@@ -181,6 +182,8 @@ class BaselineStore:
         stale = sorted(p.stem for p in folder.glob("*.png") if p.stem not in shots) if folder.is_dir() else []
         status = "pass" if all(v["status"] == "pass" for v in views) else "fail"
         if status == "fail" and not any(v["status"] == "fail" for v in views):
+            status = "review"
+        if status == "pass" and stale:  # a view that was never compared (camera deleted, renamed, not captured)
             status = "review"
         page = out / "REVIEW.md"
         out.mkdir(parents=True, exist_ok=True)

@@ -11,6 +11,8 @@ extends Node
 signal finished(result: Dictionary)
 
 const ARRIVE_RADIUS := 0.45
+## Less than a storey, more than the gap between a marker on the floor and a body measured at its middle or eyes.
+const ARRIVE_HEIGHT := 2.0
 const CHECKPOINT_TIMEOUT := 25.0
 const STUCK_SECONDS := 3.0
 const TURN_PIXELS_PER_DEGREE := 6.0
@@ -49,8 +51,10 @@ func _physics_process(delta: float) -> void:
 	_total += delta
 	var target := _points[_index]
 	var offset := target.global_position - _player.global_position
+	var above := offset.y
 	offset.y = 0.0
-	if offset.length() <= ARRIVE_RADIUS:
+	var beside := offset.length() <= ARRIVE_RADIUS
+	if beside and absf(above) <= ARRIVE_HEIGHT:
 		_arrive(target)
 		return
 	var moved := _player.global_position.distance_to(_last_position)
@@ -58,8 +62,12 @@ func _physics_process(delta: float) -> void:
 	_last_position = _player.global_position
 	if _elapsed > CHECKPOINT_TIMEOUT or _stuck > STUCK_SECONDS:
 		var why := "stuck" if _stuck > STUCK_SECONDS else "timed out"
-		_finish(false, "%s before checkpoint %s, %.2f m away at %s" % [
-			why, target.name, offset.length(), _player.global_position])
+		var height := "" if absf(above) <= ARRIVE_HEIGHT else ", %.1f m %s it" % [absf(above), "below" if above > 0.0 else "above"]
+		_finish(false, "%s before checkpoint %s, %.2f m away%s at %s" % [
+			why, target.name, offset.length(), height, _player.global_position])
+		return
+	if beside:  # on another floor, or still falling: wait here
+		Input.action_release(&"move_forward")
 		return
 	var error := _turn_towards(target.global_position)
 	if absf(error) < 30.0:

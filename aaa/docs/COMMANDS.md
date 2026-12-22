@@ -160,7 +160,7 @@ from its numbers; a `res://` string loads a resource into a resource property. T
 A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`) and putting nodes in groups:
 
 - `aaa_view`: Camera3D fixed viewpoints (node name = file name)
-- `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
+- `aaa_route`: a node whose Node3D children are checkpoints (reached within 0.45 m across and 2 m up or down), with optional metadata `aaa_face`,
   `aaa_action`, `aaa_expect` (state paths to expected values)
 - `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; a spot's pitch is read
   from the current viewport camera when it belongs to the player
@@ -202,7 +202,8 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 `<project>/baselines/<scene>/<profile>/<view>.png` and `.json` (run, revision, engine, time, note, camera). The
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
-camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes. Look
+camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
+it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
 
 ## Reality survey
