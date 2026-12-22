@@ -1,8 +1,8 @@
 # G8 Rubble and debris
 
-**Rating: 66 / 100.** Goal: 100. Dense clutter on the ground.
+**Rating: 62 / 100.** Goal: 100. Dense clutter on the ground.
 
-**Rating basis:** Our rubble fields (merged) and collision (PR 23, merged). Not in the bake, no GPU numbers. Re-scored 50 to 53 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 53 to 58 with the fragment kit (PR for `claude/rubble-kit`): fractured concrete, plaster, tile and brick pieces lying at rest, per-kind shading, scanned concrete lumps, soil banked at walls (`aaa_drift`) that the litter lies in, dirt and contact shade on every piece, in place of random-turned boxes scattered evenly in one flat colour. 58 to 62 with timber and tiled slabs on the heaps, the dust bed kept off the debris, a third of the triangles and a distant version of each heap (PR for `claude/heap-timber`). 62 to 66 with a `wetness` setting for debris and soil, a sunlit crest that keeps its colour, banks of debris along walls, and a quarter of the draw calls per heap (PR for `claude/wet-debris`).
+**Rating basis:** Our rubble fields (merged) and collision (PR 23, merged). Not in the bake, no GPU numbers. Re-scored 50 to 53 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 53 to 58 with the fragment kit (PR for `claude/rubble-kit`): fractured concrete, plaster, tile and brick pieces lying at rest, per-kind shading, scanned concrete lumps, soil banked at walls (`aaa_drift`) that the litter lies in, dirt and contact shade on every piece, in place of random-turned boxes scattered evenly in one flat colour. 58 to 62 with timber and tiled slabs on the heaps, the dust bed kept off the debris, a third of the triangles and a distant version of each heap (PR for `claude/heap-timber`). Still 62 with a `wetness` setting for debris and soil, a sunlit crest that keeps its colour, banks of debris along walls, and a quarter of the draw calls per heap: to be scored again on a GPU (PR for `claude/wet-debris`).
 
 ## What 100 looks like
 

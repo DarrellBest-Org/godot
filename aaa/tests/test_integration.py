@@ -597,7 +597,7 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     finally:
         platform.runs.stop(run_id)
     rubble, wrecks = state["rubble"], state["large_debris"]
-    banks = {f"Bank{i}" for i in range(1, 8)}
+    banks = {f"Bank{i}" for i in range(1, 4)}
     assert set(wrecks) == {"WreckDeck", "WreckBasin"} | {f"Wreck{bank}" for bank in banks}
     assert all(wreck["timbers"] > 0 and wreck["slabs"] > 0 for wreck in wrecks.values())
     litter_names = {"LitterBasin", "LitterDeckSouth", "LitterDeckNorth"}
