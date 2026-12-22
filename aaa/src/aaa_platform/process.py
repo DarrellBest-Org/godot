@@ -39,6 +39,17 @@ def display_prefix(display: str, size: tuple[int, int] = (1920, 1080)) -> list[s
     return ["xvfb-run", "-a", "-s", f"-screen 0 {size[0]}x{size[1]}x24"]
 
 
+_running: set[subprocess.Popen[str]] = set()  # the children run() is waiting for
+
+
+def stop_running() -> None:
+    """Stops whatever ``run`` was still waiting for when it was interrupted. A child has a session of its own, so
+    a Ctrl-C in the terminal never reaches it and the game would play on without a parent."""
+    for process in tuple(_running):
+        kill_group(process)
+        _running.discard(process)
+
+
 def run(
     command: list[str],
     *,
@@ -71,6 +82,7 @@ def run(
         **(start_hidden() if offscreen else {}),
         encoding="utf-8",
     )
+    _running.add(process)
     lines: list[str] = []
     ready = threading.Event()
     ready_at: list[float] = []
@@ -114,6 +126,7 @@ def run(
         kill_group(process)
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=10)
+    _running.discard(process)
     reader.join(timeout=10)
     output = "".join(lines)
     if log is not None:

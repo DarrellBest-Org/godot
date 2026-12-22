@@ -31,7 +31,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__
+from aaa_platform import __version__, process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform, check_stability_args
 
@@ -451,6 +451,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     finally:
+        process.stop_running()
         platform.runs.stop_all()
     print(json.dumps(result, indent=2))
     passed = (
