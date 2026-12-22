@@ -45,6 +45,7 @@ review), 2 usage error or missing tool.
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
+| `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP and LPIPS highest, threshold required) |
@@ -109,6 +110,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
 | `measure_stability` | yes | CLI `aaa stability` too |
+| `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -691,11 +693,24 @@ add_child(sky)
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
+| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the haze reads the cloud shadow map, for the sun and the moon. Strongest looking toward the lamp, 8 to 30 degrees up, with `visibility_km` 15 to 30 and `haze_height_km` 1.5 or more. They reach as far as the map (`shadow_side_km`, fading out over its outer third) |
+| Glass, water or smoke with the haze of its own distance | `#include "res://addons/aaa_sky/haze_material.gdshaderinc"`, `FOG = aaa_haze(VERTEX, SCREEN_UV, INV_PROJECTION_MATRIX);` in `fragment()`, and once `sky.haze.feed(material)` (again after turning the haze on or off). Without it a transparent surface gets the haze of what is behind it: fine up to some hundred metres, wrong for far smoke |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
+
+The include is for the default blend mode (not `blend_add`), replaces volumetric fog on that material, reads the depth texture
+(which costs one copy of the depth buffer a frame), uses the volume of the frame before, and with several viewports the last one's.
+
+### Kinds of cloud
+
+| Want | Use |
+|---|---|
+| Altocumulus: small cloudlets in patches and rows, behind the low clouds | `altocumulus`: 0 none, 0.25 a few patches, 0.5 broken, 1 a closed rippled sheet; `altocumulus_height_km` (4). One lit sheet, not a volume: at most ten texture reads a texel (the cirrus takes three), two where there is none. It takes the sun's light away like the low clouds do (`sun_share()`, cloud shadows), and the moon lights it at night |
+| Storm clouds: towers beside low, thin cloud, dark ragged bases | `storminess` 1 with a deep layer (`cloud_thickness_km` 5) and `cloud_cover` 0.8 (blue gaps) to 0.97. 0 leaves the cumulus exactly as it is; `cloud_cover` is measured at 0 |
+| Rain falling in the distance | `rain`: grey shafts under the heaviest clouds, 1.2 to 40 km away. Nothing falls round the camera: that is for the game to draw |
 
 ### Night
 
-Moon, stars, Milky Way and city light need nothing but the place and date: the moon stands where it does and is lit as it is that
+Moon, planets, stars, Milky Way and city light need nothing but the place and date: the moon stands where it does and is lit as it is that
 night, through the same air and clouds as the sun, and its light casts the clouds' shadows. While the sun is down `sun_light` is the
 moon's (give `moon_light` a light of its own to keep them apart; with `sun_from = LIGHT` it is needed).
 
@@ -707,6 +722,11 @@ moon's (give `moon_light` a light of its own to keep them apart; with `sun_from 
 | How much light pollution | `light_pollution`, Bortle's scale: 1 wilderness, 4 open country, 6 a suburb, 9 the middle of Los Angeles; `city_light` is its colour. It lights air and clouds from below and drowns the stars |
 | A moon for the story | `moon_from = ANGLES`, `moon_elevation`, `moon_bearing`; `moon_strength`, `moon_size`. Its phase still follows from where the sun is, so set the date for a full one |
 | Which lamp now lights the world | `lamp_direction()`; `moon`, `moon_lit`, `moon_colour`, `moon_energy` |
+| Where Venus or Jupiter stands | nothing to set: Mercury, Venus, Mars, Jupiter and Saturn stand and shine as they do that night. `planets[&"venus"].direction` and `.magnitude` |
+| Stars that hold still | `twinkling`: 1 (default) as the eye sees it, more near the horizon, planets hardly; 0 as in a long exposure |
+| A lunar eclipse | set the date and hour of a real one: the shadow crosses the moon, which turns copper, and its light goes. `moon_eclipsed` (0 to 1) tells how much |
+| Less glow round the moon | `moon_glare`: 1 is what lenses add in photographs, 0 leaves it to the game's own bloom. It fades as the view narrows from 34 to 7 degrees, so a telephoto shot shows the moon's face |
+| A city on the horizon | `city_share`: how much of `light_pollution` comes from one city some 19 km away, `city_bearing`: where. 0 is all round. Straight up stays on Bortle's scale |
 | None of it | `night = false` |
 
 ![Five real night photos and the same place, minute and view from AaaSky](images/sky-night-photos.jpg)
@@ -726,15 +746,60 @@ Resource, so a game can change a copy or save its own.
 
 | Want | Use |
 |---|---|
-| Rain, puddles, trees and sound in step with the clouds | read `weather()` each frame: `rain`, `wetness`, `gusts` and `lightning` (flashes a minute) ease along with the rest. AaaSky draws none of these |
+| Rain, puddles, trees and sound in step with the clouds | read `weather()` each frame: `rain`, `wetness`, `gusts` and `lightning` (flashes a minute) ease along with the rest. AaaSky draws only far rain shafts; `AaaRain` and `AaaLightning` below draw the rest, or the game its own |
 | Between two kinds | `a.toward(b, 0.3)` |
 | Its own easing | `change_weather(mixed, 0.0)` redraws everything, so rather set the sky's properties each frame |
+
+`AaaWeather` has `altocumulus` and `storminess` as well, and its `rain` now also drives the shafts. `BROKEN` and `WIND` come with
+some altocumulus, `RAIN` with a little storminess, `STORM` with all of it. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
 
 While a weather eases it owns the cloud, air and wind properties; the sun, the night and the rest stay the game's.
 
 ![Overcast, fog, rain and storm beside four photos, each pair shown equally bright](images/sky-weather-photos.jpg)
 
 ![Clear to storm in 100 seconds, `change_weather`'s own pace](images/sky-weather-change.jpg)
+
+### Rain and lightning
+
+```gdscript
+var rain := AaaRain.new()          # falls round the current camera, as hard as the sky's weather says
+rain.sky = sky
+add_child(rain)
+var lightning := AaaLightning.new()
+lightning.sky = sky
+lightning.struck.connect(func(at, distance_m, thunder_delay, bolt): play_thunder(at, thunder_delay))
+add_child(lightning)
+```
+
+| Want | Use |
+|---|---|
+| Rain without an AaaSky | leave `rain.sky` empty and set `amount` (0 to 1), `wind`, `gusts` |
+| Easier or harder to see | `strength`; `shutter` is how long the streaks are (seconds; 1/60 like the eye, 1/250 like a quick photo) |
+| Trees, cloth and sound in the same gusts | read `rain.air` (m/s near the ground, gusts and all) and `rain.falling` |
+| Dry under roofs | done by itself, slant and all: rain blows in under an edge as far as the wind takes it. After building or breaking a roof near the camera call `find_roofs()`; `roofs_move` looks every frame; `roof_layers` leaves things out |
+| Cheaper | `drops`, `splashes`, `reach` |
+| Lightning when the story wants it | `lightning.strike(over, bolt)`; `follow_weather = false` and `flashes_a_minute` for a rate of its own |
+| Where flashes come | `nearest_km`, `farthest_km`, `bolt_share`; the same `random_seed` gives the same ones |
+| Players who must not see flicker | `flash_limit`: `FULL`, `SOFT` (one slow swell, a quarter as bright, never two within 3.4 s), `NONE` (no light; `struck` still tells of thunder). Offer it in the options, before the first storm |
+
+Drops are streaks as long as they fall in one shutter time (Atlas's speeds for Marshall and Palmer's sizes: 5 to 9 m/s in a
+downpour), tilted by the wind and by the camera's own speed. They show the sky's light, blurred, and lamps mostly when seen
+against them, so rain is plain before a dark wall and around a street lamp and all but gone before a bright sky. The scene
+gets one draw for the drops and one for the splashes; at no rain, neither draws nor computes. Roofs are Godot's own height
+map (`GPUParticlesCollisionHeightField3D`, 1024 x 1024), drawn again when the camera has gone 4 m or the slant changed by 8 degrees.
+AaaRain needs that map to itself: Godot gives particles only one.
+
+A flash is 2 to 5 strokes in up to half a second. It lights the clouds from inside (`AaaSky.flash()`, which a game can call
+too), the ground through a DirectionalLight3D with shadows, and for 3 in 10 a branched bolt stands below the cloud; later strokes
+leave its branches dark. Strengths are real ones times `strength`, up to `brightest`: faint by day, strong at night.
+
+![Altocumulus by day and by moonlight, a storm, rain under a lamp, a bolt](images/sky-more.jpg)
+
+![Shafts of light in hazy air beside photos](images/sky-shafts.jpg)
+
+![The storm beside a photo, in three directions](images/sky-storm.jpg)
+
+![Rain by day and under a lamp, then a flash with a bolt](images/sky-rain.gif)
 
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
 energy; through clear noon air about 0.8 is left. Sky, ambient light and haze follow from the same number, so do
@@ -747,10 +812,9 @@ sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, whi
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
 narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
-dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 32 x 32 x 32
-grid through the frustum, applied by depth after the transparent pass. A sheet of cirrus sits above the clouds.
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the shadow map leaves it, at four fixed places a cell, so nothing flickers. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
 
-Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
+Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
 
 | Check | Measured (llvmpipe, 2026-12-22) |
 |---|---|
@@ -763,6 +827,24 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
 | overcast, fog, rain and storm against overcast, misty and cloudy photos, red/green and blue/green of the sky | 1.02 to 1.05 and 1.01 to 1.08 (photos: 0.90 to 1.00 and 1.01 to 1.14) |
 | clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
+| POP over a day of 60 minutes, limit 0.02 | 0.0006 (28 October 2026) and 0.0005 (22 October), largest step 0.08 levels |
+| hills all in haze against the sky behind them | 0.023 stops without clouds, 0.032 under broken ones |
+| shafts while the camera turns 0.7 to 2.1 degrees | 99 % of the smooth sky changes less than 0.03 stops |
+| half transparent pane 3 km off against half a solid one | 0.0004 stops with `aaa_haze`, 0.19 without |
+| planets against PyEphem, 200 places and dates from 1950 to 2080 | worst 0.08 degrees |
+| their magnitudes, 15 degrees or more from the sun | Mars, Jupiter, Saturn within 0.16; Venus 71 % and Mercury 92 % within 0.2, worst 0.6, as crescents: there we follow Mallama and Hilton (2018), PyEphem an older formula |
+| five total lunar eclipses 2025 to 2029, shadow contacts against PyEphem's sun and moon | within 6 minutes (the test's limit) |
+| flicker of a star's light (standard deviation) | 0.10 at 83 degrees up, 0.21 at 25, 0.22 at 19 |
+| frame with stars twinkling against still, and against one changed sky parameter | 2 to 3.5 ms, 2 ms, 140 ms (software renderer): no reflection map is drawn again |
+| city on one side against all round, straight up | within 2 %; at 10 degrees over 2.5 times brighter on its side than opposite |
+| the moon's glow in three photos, brightness over that at 20 degrees | equal beyond 5 degrees before and after; at 2 to 3 degrees 3.0 to 7.9 in photos, ours was 2.8 to 3.6, now 4.3 to 6.0 |
+| rain under the middle of a 6 m roof, calm / storm wind | none / 0 to 7 % of the picture's pixels, against 13 to 17 % above it |
+| camera 10 cm aside with time stopped, rain 3 m away | moves 14.7 pixels, as it must (14.7) |
+| change that rain makes to a black wall, a white wall, the sky (rms over its brightness) | 0.49, 0.005, 0.002 |
+| `amount` 0 against a scene without rain | the same picture, the same draw calls |
+| an hour of storm at 4 flashes a minute | 222 flashes, 59 bolts, the same ones again with the same seed |
+| a gust that turns the rain and the roof map with it, change of the ground from frame to frame | 1.17 times the median at most (1.8 before the splashes kept their places) |
+| most flashes in any second, `FULL` / `SOFT` / `NONE` | 5 / 1 / 0 (WCAG 2.3.1 allows 3) |
 | `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
 | ground lit where `sun_share()` is above 0.9 and dark where it is below 0.1, seen from above under two suns | over 95 % of places (the test's limit; needs the fork's engine) |
 | brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
@@ -779,7 +861,10 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no altocumulus sheets, anvils or rain shafts, and a storm has less contrast than the photo); cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no planets, no lunar eclipses, stars do not twinkle, and city light comes evenly from all round, not from a skyline; the camera must stay below the
+Not done: GPU cost is unmeasured, and only Forward+ was run; cloud shadows are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the
+ground gets their average; beams in haze are fewer and softer than in photos; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
+drops on the lens, and splashes fall on anything level, also on water; the clouds' pattern in a flash is noise, not their own shape, and bolts strike level
+ground at `origin_height_m`; a city's distance is fixed; the moon's glare shows beside a hill that hides the moon; no eclipses of the sun; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
 

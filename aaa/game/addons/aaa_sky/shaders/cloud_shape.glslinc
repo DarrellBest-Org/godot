@@ -8,6 +8,11 @@ float remap01(float v, float a, float b) {
 	return clamp((v - a) / (b - a), 0.0, 1.0);
 }
 
+// Where a storm's towers stand, 0 to 1: `gather` and `hill` are the weather map's.
+float tower_at(float gather, float hill) {
+	return remap01(gather * 0.6 + hill * 0.4, 0.3, 0.72);
+}
+
 // Top of the cloud over the last place cloud_at() looked at, as a share of the layer.
 float cloud_top = 0.0;
 
@@ -27,19 +32,24 @@ float cloud_at(vec2 ground, float height, bool fine) {
 	}
 	float tall = sqrt(min(lift * 3.0, 1.0));
 	cloud_top = mix(0.75, tall, p.cirrus.w);
+	// A storm's towers fill the layer; the ragged cloud between them is low, thin and stands a little higher.
+	float tower = tower_at(gather, hill);
+	cloud_top *= mix(1.0, 0.22 + 0.78 * tower * tower, p.mid.z);
+	up -= p.mid.z * 0.05 * (1.0 - tower);
 	float rise = up / cloud_top;
 	if (rise >= 1.25) {
 		return 0.0;
 	}
 	// A closed deck has thick, dark parts and thin, bright ones.
 	float heavy = mix(1.0, 0.25 + 1.5 * remap01(gather * 0.55 + hill * 0.45, 0.25, 0.75), pow(p.clouds.z, 6.0));
+	heavy = mix(heavy, 0.35 + tower, p.mid.z);
 	// Inside a dome on a flat base, pushed in and out by billows. The push is worth more on a small dome, so
 	// what is too small to be a cloud is gone.
 	vec3 at = vec3(place.x, height * 1.1, place.y) / p.cloud_look.y;
 	vec4 noise = textureLod(cloud_noise, at, 0.0);
 	float billow = noise.x * 0.85 + noise.y * 0.15;
 	float body = 1.0 - rise * rise - (0.74 - billow) * 2.2 / (0.35 + tall) - 0.12 / tall;
-	float base = remap01(rise, 0.0, 0.1);
+	float base = remap01(rise - p.mid.z * (0.85 - billow) * 0.35, 0.0, 0.1);
 	if (body <= 0.0 || !fine) {
 		return remap01(body, 0.0, 0.9) * base * heavy;
 	}
@@ -51,4 +61,30 @@ float cloud_at(vec2 ground, float height, bool fine) {
 	float cut = remap01(mix(detail, 1.0 - detail, remap01(rise, 0.1, 0.4)), 0.2, 0.8);
 	body = remap01(body - cut * p.cloud_look.w * 1.2, 0.0, 1.0);
 	return body * (0.25 + 0.75 * body) * base * heavy;
+}
+
+// Altocumulus: a sheet of cloudlets in patches and rows, as its optical depth straight up. `blur` (0 to 1) melts the
+// cloudlets together where they are too small to draw.
+float mid_cloud(vec2 ground, float blur) {
+	vec2 place = ground - p.cloud_shift.xy;
+	vec4 wide = textureLod(cloud_weather, vec3(place / 83.0 + 0.23, 0.5), 0.0);
+	vec4 near = textureLod(cloud_weather, vec3(place.yx / 31.0 + 0.61, 0.5), 0.0);
+	float lift = (wide.x * 0.8 + near.z * 0.7 + (near.x - 0.5) * 0.5 - 1.25 + p.mid.y) * 3.6;
+	if (lift < -1.3) {
+		return 0.0;
+	}
+	// A slanted cut through the volume never repeats, though the volume does.
+	vec3 cut = vec3(place.x * 0.83 + place.y * 0.31, place.x * 0.47 - place.y * 0.29, place.y * 0.91 - place.x * 0.30);
+	// Wisps pull the cloudlets out of round.
+	float fray = textureLod(cloud_detail, cut * 0.6, 0.0).x - 0.5;
+	cut += fray * vec3(0.35, 0.1, -0.25);
+	float cell = (textureLod(cloud_noise, cut * 0.75, 0.0).x - 0.74) * 3.2;
+	float row = sin(dot(place, vec2(2.9, 7.4)) + wide.w * 60.0 + near.z * 9.0) * 0.35 * wide.y;
+	float grain = (textureLod(cloud_detail, cut * 1.7, 0.0).x - 0.5) * 1.1 + fray * 1.2;
+	// Patches differ: cloudlets apart in one place, nearly one sheet in another.
+	float broken = mix(0.45, 1.1, near.y) * (1.0 - blur);
+	float body = lift * 0.75 + (cell + row + grain) * broken + 0.1 * blur;
+	// Thin at the edges, and a veil joins the cloudlets where they stand close.
+	body = max(body, 0.0);
+	return 1.7 * body * body / (0.8 + body) + 0.45 * smoothstep(-0.9, 1.0, lift + fray * 1.5);
 }
