@@ -49,7 +49,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R5 | Contact shadows and shadow softness: screen-space contact shadows from depth (game-agnostic compositor effect) so props, debris and tile edges ground themselves where shadow maps are too coarse, with a penumbra that widens with distance from the caster | Claude (Angel's thread, Opus subagent) | claimed | `claude/contact-shadows` | | 2026-12-22 13:10 | needs no engine build |
 | P5 | Physically based depth of field: circle of confusion from real focal length, aperture and focus distance, bokeh shapes, near and far blur without halos (add-on compositor effect, camera-path focus keys from G18 drive it) | Claude (Angel's thread, Opus subagent) | claimed | `claude/bokeh-dof` | | 2026-12-22 13:10 | needs no engine build |
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
-| G8 | Scanned brick and stucco/plaster rubble: broken bricks, mortared lumps and wall-coat slabs with CC0 scanned surfaces and distance versions, as a general kit for `aaa_rubble` | Claude (Angel's thread) | in progress | `claude/rubble-scans` | | 2026-12-22 18:15 | no `pool.tscn` change |
 
 ## Free to claim (highest impact first)
 
