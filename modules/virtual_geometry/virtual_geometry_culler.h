@@ -135,7 +135,17 @@ struct CutSettings {
 	uint32_t slot_count = 0; // Pages the mesh has room for. Follows what is wanted, between:
 	uint32_t min_slot_count = 0;
 	uint32_t max_slot_count = 0;
+	uint64_t mesh_size = 0; // Bytes of vertices and cluster indices that are always loaded, without streaming.
 };
+
+// Video memory of all cuts, in bytes. Any thread may read it.
+struct MemoryUsage {
+	SafeNumeric<uint64_t> pages; // Room for them, loaded or not.
+	SafeNumeric<uint64_t> tables; // Of the clusters.
+	SafeNumeric<uint64_t> pools; // The indices of the cuts, and the lists of their clusters.
+	SafeNumeric<uint64_t> other; // Meshes that aren't streamed, depth pyramids and small buffers.
+};
+const MemoryUsage &get_memory_usage();
 
 struct Cut;
 
