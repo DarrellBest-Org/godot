@@ -211,10 +211,10 @@ func _build_props() -> void:
 const FLYTHROUGH := [
 	["k1_entrance", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5)],
 	["k2_doorway", Vector3(-11.4, 1.7, -1.0), Vector3(0, 2.0, -3.0)],
-	["k3_sunlight", Vector3(-10.2, 1.9, -4.4), Vector3(3, 2.6, 6)],
+	["k3_sunlight", Vector3(-10.2, 1.9, -2.6), Vector3(3, 2.6, 6)],
 	["k4_over_basin", Vector3(-2.0, 3.2, 0.0), Vector3(8, 0.0, 2)],
-	["k5_shadows", Vector3(7.5, 1.9, 4.4), Vector3(-3, 1.6, -6)],
-	["k6_basin_backlit", Vector3(5.0, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0)],
+	["k5_shadows", Vector3(4.5, 1.9, 4.4), Vector3(-3, 1.6, -6)],
+	["k6_basin_backlit", Vector3(2.5, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0)],
 ]
 
 ## The hall leaks: its debris is soaked (0 dry, 1 dripping).

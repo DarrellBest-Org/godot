@@ -2,7 +2,7 @@
 
 **Rating: 35 / 100.** Goal: 100. Cutscenes, trailers and captured footage.
 
-**Rating basis:** Stock AnimationPlayer and Movie Maker plus our recorded playtests (merged). No sequencer. 30 to 35 (2026-12-21): camera paths (`aaa_cinematics/camera_path.gd`): keys are camera poses; the camera moves on a centripetal Catmull-Rom curve at constant speed with eased ends and turns with a spherical cubic blend; `aaa playtest --camera-path` plays one (with `--record`, the clip), logs every frame's pose and fails a frame within 0.25 m of collision geometry. The pool's fly-through: 35.6 m, 18.8 s, through all 6 keys at their headings, cruise speed within 5%, no wall (tests). No shots, takes, focus pulls or timing to music yet.
+**Rating basis:** Stock AnimationPlayer and Movie Maker plus our recorded playtests (merged). No sequencer. 30 to 35 (2026-12-21): camera paths (`aaa_cinematics/camera_path.gd`): keys are camera poses; the camera moves on a centripetal Catmull-Rom curve at constant speed with eased ends and turns with a spherical cubic blend; `aaa playtest --camera-path` plays one (with `--record`, the clip), logs every frame's pose and fails a frame within 0.25 m of collision geometry. The pool's fly-through: 30.4 m, 16.2 s (three keys moved on 2026-12-22, clear of the hall's new gallery columns and springboard), through all 6 keys at their headings, cruise speed within 5%, no wall (tests). No shots, takes, focus pulls or timing to music yet.
 
 ## What 100 looks like
 
