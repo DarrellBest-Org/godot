@@ -32,6 +32,13 @@ def test_standing_water_reflects_by_fresnel_and_dry_floor_does_not(report: dict[
 
 @pytest.mark.godot
 @pytest.mark.render
+def test_an_orthographic_capture_stores_no_mirror_image(report: dict[str, Any]) -> None:
+    # The engine's ray tracing surface cache captures materials that way (R7).
+    assert report["orthographic_reflection"] == 0.0, report
+
+
+@pytest.mark.godot
+@pytest.mark.render
 def test_joints_fill_before_the_glaze_goes_under(report: dict[str, Any]) -> None:
     assert report["joint_pixels"] > 100, report
     # The strip lies 0.6 to 1.6 mm below the glaze: joints 2 mm deep hold water there (0.35 measured, their

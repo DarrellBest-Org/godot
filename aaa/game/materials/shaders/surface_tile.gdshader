@@ -43,7 +43,7 @@ void fragment() {
 	Wet wet = wet_at(world_pos, wn, tile.relief);
 	wet_apply(wet, world_pos, tile.porosity, albedo, rough);
 	rough = clamp(rough + roughness_bias, 0.02, 1.0);
-	WetShade shade = wet_shade(wet, world_pos, mat3(VIEW_MATRIX) * tile.normal, VIEW, INV_VIEW_MATRIX, tile.porosity, rough);
+	WetShade shade = wet_shade(wet, world_pos, mat3(VIEW_MATRIX) * tile.normal, VIEW, INV_VIEW_MATRIX, PROJECTION_MATRIX, tile.porosity, rough);
 
 	NORMAL = shade.normal;
 	ALBEDO = albedo * shade.diffuse;

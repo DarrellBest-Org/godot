@@ -7,7 +7,7 @@ extends SceneTree
 ## at x = -2 through 0 at x = 1 to +8 mm at x = 2. A red wall stands behind it and an AaaPlanarReflection mirrors it. Prints
 ## "BUILD WETNESS {json}": the red the floor adds by reflection where it is dry and where it is flooded (scene linear),
 ## the exact Fresnel reflectance there, the sheet on glaze and in joints just above the water level, the albedo's
-## share left when wet, what is left of all that at strength 0, and how AaaFloatingDebris places its pieces.
+## share left when wet, the reflection an orthographic view gets (none), what is left of all that at strength 0, and how AaaFloatingDebris places its pieces.
 
 const SIZE := Vector2i(640, 360)
 const CAMERA := Vector3(0.0, 1.2, 3.0)
@@ -26,7 +26,7 @@ void fragment() {
 	vec3 albedo = vec3(0.5);
 	float rough = 0.5;
 	wet_apply(wet, world_pos, joint, albedo, rough);
-	WetShade shade = wet_shade(wet, world_pos, NORMAL, VIEW, INV_VIEW_MATRIX, joint, rough);
+	WetShade shade = wet_shade(wet, world_pos, NORMAL, VIEW, INV_VIEW_MATRIX, PROJECTION_MATRIX, joint, rough);
 	ALBEDO = vec3(0.0);
 	SPECULAR = 0.0;
 	EMISSION = show == 0 ? shade.emission : show == 1 ? vec3(wet.sheet, joint, wet.damp) : albedo;
@@ -46,11 +46,14 @@ func _run() -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(args[0])
 	var frames := {}
-	for shot: Array in [["reflection", 0, 1.0], ["fields", 1, 1.0], ["albedo", 2, 1.0], ["albedo_off", 2, 0.0], ["reflection_off", 0, 0.0]]:
-		frames[shot[0]] = await _render(shot[1], shot[2])
+	for shot: Array in [["reflection", 0, 1.0, false], ["fields", 1, 1.0, false], ["albedo", 2, 1.0, false],
+			["albedo_off", 2, 0.0, false], ["reflection_off", 0, 0.0, false], ["reflection_flat", 0, 1.0, true]]:
+		frames[shot[0]] = await _render(shot[1], shot[2], shot[3])
 		(frames[shot[0]][0] as Image).save_png(args[0].path_join(shot[0] + ".png"))
 	var camera: Camera3D = frames["reflection"][1]
+	var flat: Camera3D = frames["reflection_flat"][1]
 	var stats := {
+		"orthographic_reflection": _mean(frames["reflection_flat"][0], flat, 1.2, 1.7).r,
 		"dry_reflection": _mean(frames["reflection"][0], camera, -1.95, -1.6).r,
 		"flooded_reflection": _mean(frames["reflection"][0], camera, 1.2, 1.7).r,
 		"flooded_fresnel": _fresnel(Vector3(1.45, 0.0, 0.0)) * WALL,
@@ -123,7 +126,7 @@ func _floating() -> Dictionary:
 	return stats
 
 
-func _render(show: int, strength: float) -> Array:
+func _render(show: int, strength: float, orthographic: bool) -> Array:
 	var viewport := SubViewport.new()
 	viewport.size = SIZE
 	viewport.own_world_3d = true
@@ -169,7 +172,7 @@ func _render(show: int, strength: float) -> Array:
 	viewport.add_child(camera)
 	root.add_child(viewport)
 	camera.look_at_from_position(CAMERA, Vector3.ZERO)
-	camera.fov = 60.0
+	_set_lens(camera, orthographic)
 	camera.make_current()
 	for i in 6:
 		await process_frame
@@ -182,10 +185,17 @@ func _render(show: int, strength: float) -> Array:
 	frame.add_child(kept)
 	root.add_child(frame)
 	kept.look_at_from_position(CAMERA, Vector3.ZERO)
-	kept.fov = 60.0
+	_set_lens(kept, orthographic)
 	viewport.queue_free()
 	await process_frame
 	return [image, kept]
+
+
+func _set_lens(camera: Camera3D, orthographic: bool) -> void:
+	if orthographic:
+		camera.set_orthogonal(2.6, 0.05, 100.0)
+	else:
+		camera.fov = 60.0
 
 
 func _quad(size: Vector2, at: Vector3, turned: Vector3, material: Material) -> MeshInstance3D:

@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, impostors, motion_blur, posefit, tilewear, wear, wetness
+from aaa_platform import assets, decals, glass, impostors, motion_blur, posefit, tilewear, wear, wetness
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -467,10 +467,10 @@ class Platform:
     def stained_glass(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 1024)
     ) -> dict[str, Any]:
-        """A leaded stained-glass window as an RGBA texture (see decals.stained_glass)."""
+        """A leaded stained-glass window as an RGBA texture (see glass.stained_glass)."""
         name = f"stained_glass_{seed}.png"
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / name
-        return decals.stained_glass(seed, destination, size)
+        return glass.stained_glass(seed, destination, size)
 
     def stain(
         self, seed: int = 0, out: str | None = None, size: tuple[int, int] = (512, 768), streaks: float = 0.5
@@ -543,9 +543,11 @@ class Platform:
         out: str | None = None,
         grid: tuple[int, int] = lighting_reference.DEFAULT_GRID,
         bake: str | None = "scene",
+        keep_glass: bool = False,
     ) -> dict[str, Any]:
         """Path-traces a view of a scene in clay (Blender Cycles), renders the game's clay frame of the same view
-        and measures where the game's lighting differs, region by region in stops (reference.py)."""
+        and measures where the game's lighting differs, region by region in stops (reference.py). ``keep_glass``
+        keeps stained glass, and the coloured light through it, in both."""
         if bake == "none":
             bake = None
         if bake is not None and bake != "scene" and bake not in BAKE_QUALITIES:
@@ -557,7 +559,7 @@ class Platform:
             else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
-        return runner.run(scene, view, destination, size=size, samples=samples, grid=grid, bake=bake)
+        return runner.run(scene, view, destination, size, samples, grid, bake, keep_glass)
 
     # --- approved baselines ---------------------------------------------------------------------------------
 

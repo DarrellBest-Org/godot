@@ -5,7 +5,7 @@
 //
 //     Wet wet = wet_at(world_pos, world_normal, relief);        // relief: meters off the face, grout and chips < 0
 //     wet_apply(wet, world_pos, porosity, albedo, roughness);   // porosity: 0 glaze .. 1 bare mortar
-//     WetShade shade = wet_shade(wet, world_pos, NORMAL, VIEW, INV_VIEW_MATRIX, porosity, roughness);
+//     WetShade shade = wet_shade(wet, world_pos, NORMAL, VIEW, INV_VIEW_MATRIX, PROJECTION_MATRIX, porosity, roughness);
 //     NORMAL = shade.normal; EMISSION = shade.emission; ALBEDO = albedo * shade.diffuse; SPECULAR *= shade.specular;
 //
 // NORMAL passed in is the dry one; under standing water shade.normal is the water's. With no map set everything is
@@ -245,7 +245,7 @@ vec3 wet_crust_normal(vec3 world_pos, float height) {
 	return normalize(vec3(-clamp(slope, -1.2, 1.2), 1.0).xzy);
 }
 
-WetShade wet_shade(Wet w, vec3 world_pos, vec3 dry_normal, vec3 view, mat4 inv_view, float porosity, float roughness) {
+WetShade wet_shade(Wet w, vec3 world_pos, vec3 dry_normal, vec3 view, mat4 inv_view, mat4 projection, float porosity, float roughness) {
 	WetShade s = WetShade(dry_normal, vec3(0.0), 1.0, 1.0);
 	if (w.damp <= 0.0 && w.mud <= 0.0) {
 		return s;
@@ -257,7 +257,9 @@ WetShade wet_shade(Wet w, vec3 world_pos, vec3 dry_normal, vec3 view, mat4 inv_v
 	vec3 n = normalize(mix(dry, water, w.sheet));
 	s.normal = normalize(transpose(to_world) * n);
 
-	bool mirrored = reflection_strength > 0.0 && abs(world_pos.y - reflection_plane_y) < 0.05;
+	// Orthographic views skip the mirror: the engine's ray tracing surface cache captures materials that way, and a
+	// screen-space image in EMISSION would be stored as light the floor gives off.
+	bool mirrored = projection[3][3] == 0.0 && reflection_strength > 0.0 && abs(world_pos.y - reflection_plane_y) < 0.05;
 	// A glazed edge rounding down into the grout looks far off the mirror's plane, where its image says nothing: the
 	// probes light those, or single pixels of bright window would crawl along every joint.
 	float level = max(w.sheet, w.damp * (1.0 - porosity) * (1.0 - w.mud) * smoothstep(0.96, 0.995, dry.y));
