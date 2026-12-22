@@ -228,7 +228,7 @@ struct PageBuffers {
 		const VirtualGeometryPages &pages = *settings.pages.ptr();
 		const RID vertices = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(settings.mesh, 0);
 		parts[0] = { vertices, 0, pages.page_vertices * pages.position_stride };
-		parts[1] = { vertices, get_paged_vertex_count(pages, settings.slot_count) * pages.position_stride, pages.page_vertices * pages.normal_stride };
+		parts[1] = { vertices, settings.slot_count * pages.page_vertices * pages.position_stride, pages.page_vertices * pages.normal_stride };
 		parts[2] = { mesh_storage->mesh_surface_get_attribute_buffer_rd_rid(settings.mesh, 0), 0, pages.page_vertices * pages.attribute_stride };
 		parts[3] = { p_cut->indices, 0, pages.page_indices * uint32_t(sizeof(uint16_t)) };
 	}
@@ -963,7 +963,7 @@ bool Culler::add_slots(Cut *p_cut, uint32_t p_slot_count) {
 	if (indices.is_null()) {
 		return false;
 	}
-	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, get_paged_vertex_count(pages, p_slot_count))) {
+	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, p_slot_count * pages.page_vertices)) {
 		rd->free_rid(indices);
 		return false;
 	}
@@ -1025,7 +1025,7 @@ bool Culler::_remove_slots(Cut *p_cut, uint32_t p_slot_count) {
 	}
 	rd->free_rid(between);
 	p_cut->stats.loaded_pages.set(p_cut->residency.get_loaded_count());
-	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, get_paged_vertex_count(pages, p_slot_count))) {
+	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, p_slot_count * pages.page_vertices)) {
 		rd->free_rid(indices);
 		p_cut->residency.add_slots(settings.slot_count - p_slot_count); // They are still there.
 		return false;

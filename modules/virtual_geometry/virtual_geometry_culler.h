@@ -94,9 +94,6 @@ struct Stats {
 	SafeFlag settled; // Nothing is still to be loaded, and the pool has the size the cut needs.
 };
 
-// Smallest surface that has 32-bit indices, which the compute passes write.
-constexpr uint32_t MIN_VERTICES = (1 << 16) + 1;
-
 struct CutSettings {
 	RID mesh;
 	RID multimesh;
@@ -112,11 +109,6 @@ struct CutSettings {
 	uint32_t min_slot_count = 0;
 	uint32_t max_slot_count = 0;
 };
-
-// Vertices of a surface with room for that many pages.
-inline uint32_t get_paged_vertex_count(const VirtualGeometryPages &p_pages, uint32_t p_slot_count) {
-	return MAX(p_slot_count * p_pages.page_vertices, MIN_VERTICES);
-}
 
 struct Cut;
 
