@@ -48,6 +48,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G5, T13 | Texture streaming, step 2 of 4: GPU sampler feedback, so shaders report the mips they really sample (custom shaders, MultiMesh, particles) instead of the CPU estimate; one-time warning when the budget is below what must stay loaded. Then arrays, lightmaps, fades; then virtual textures. Engine C++ on `aaa/4.7` | Claude (Angel's thread) | claimed | `feature/project-thread-xh1kez` | | 2026-12-22 05:55 | step 1 merged (#83) |
 | P1, P9 | Image sharpness: shimmering debris and tile moire, soft fine detail (gap 9 in GAPS.md): temporal stability and detail measures on the pool, checked with motion blur (#84) | Claude (Angel's thread) | claimed | `claude/image-sharpness` | | 2026-12-22 06:00 | entrance #86 in review |
 | P3 | Film grade and local exposure: `AaaGrade` (lift, gamma, gain, saturation, curves, white balance, exposure per region so windows keep detail and shadows stay deep), then the pool's haze, glow and grade retuned against the Afterlight frames by whole-frame numbers. Post settings only: no lights, bakes, materials or auto exposure key | Claude (Angel's thread) | claimed | `feature/project-thread-mgv832` | | 2026-12-22 06:45 | after motion blur (#84); P1 and P9 sharpness is a separate row |
+| G11, R12, G12 | Photoreal people, step 1: `aaa_character` add-on (any game). Skin with measured diffusion profiles, transmission, two-lobe specular and pore detail; refracting wet eyes; strand-lit hair cards; cloth with fuzz and weave. A test head on a freely licensed scan, measured against Cycles under the same light. Next: the profile pass in the engine on `aaa/4.7`, then hair and cloth motion | Claude (Angel's thread) | claimed | `feature/project-thread-nxvcqr` | | 2026-12-22 06:55 | R12 here is skin only; leaves stay with the plants row (G9, R12) |
 
 ## Free to claim (highest impact first)
 
@@ -60,5 +61,4 @@ From the catalog's build order. Claim one by adding a row above.
 - G6: large-world streaming layer
 - R14, R13: terrain and water
 - G14: destruction
-- G11, G12: digital humans, cloth and hair
 - G18, G16: cinematics sequencer, VFX graph
