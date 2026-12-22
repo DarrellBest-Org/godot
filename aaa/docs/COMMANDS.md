@@ -397,6 +397,26 @@ outside), `height_at_global(position)` in the world. They work before the node i
 (triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
 `godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
+## Destruction (`addons/aaa_destruction`)
+
+`voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
+cluster)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex `Mesh`) by neighbouring
+bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs, volume (m^3) and centre
+of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut faces go to surface 1
+(inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an impact point and larger
+slabs farther away. Same seed, byte-identical output (`chunks_digest`).
+
+`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`, prepares the Voronoi
+fracture ahead of time on `WorkerThreadPool` (or synchronously in `_ready` when `prepare_in_thread = false`), and on
+`break_at(point, impulse)` swaps it for `RigidBody3D` chunks with `ConvexPolygonShape3D` collision, mass equal to
+`volume * density`, and an outward impulse falling off with `impulse_falloff`. Chunks farther than `hold_radius` stay
+fixed until hit directly and never count against the live cap; pieces smaller than `small_piece_size` are freed after
+`small_piece_lifetime` seconds; a static `max_live_bodies` cap bounds loose dynamic chunks across every
+`AaaFractureBody` (oldest first), and reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound
+and VFX hooks. Check headless and rendered (`tests/test_fracture.py`):
+`godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
+`godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
+
 ## Wear volumes
 
 `aaa wear res://slices/pool/pool.tscn` (MCP `bake_wear`) bakes where wear goes from the scene's own shape, so
@@ -570,6 +590,26 @@ add_child(sky)
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
 
+### Night
+
+Moon, stars, Milky Way and city light need nothing but the place and date: the moon stands where it does and is lit as it is that
+night, through the same air and clouds as the sun, and its light casts the clouds' shadows. While the sun is down `sun_light` is the
+moon's (give `moon_light` a light of its own to keep them apart; with `sun_from = LIGHT` it is needed).
+
+| Want | Use |
+|---|---|
+| A darker or brighter night | `night_brightness`: how many times brighter than real a night is drawn. 30000 puts the full moon 4 stops below the sun, 1 leaves everything to the game's own exposure |
+| Darker or brighter without a moon | `dark_adaptation`: 0 nearly black, 0.7 (default) most of the missing stops made up, 1 as bright as under the full moon |
+| Lamps that keep their place beside the moon | multiply their real strength by `brighter()` |
+| How much light pollution | `light_pollution`, Bortle's scale: 1 wilderness, 4 open country, 6 a suburb, 9 the middle of Los Angeles; `city_light` is its colour. It lights air and clouds from below and drowns the stars |
+| A moon for the story | `moon_from = ANGLES`, `moon_elevation`, `moon_bearing`; `moon_strength`, `moon_size`. Its phase still follows from where the sun is, so set the date for a full one |
+| Which lamp now lights the world | `lamp_direction()`; `moon`, `moon_lit`, `moon_colour`, `moon_energy` |
+| None of it | `night = false` |
+
+![Five real night photos and the same place, minute and view from AaaSky](images/sky-night-photos.jpg)
+
+![Sunset to night, the moon by phase, the Milky Way and a city's glow](images/sky-night.jpg)
+
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
 energy; through clear noon air about 0.8 is left. Sky, ambient light and haze follow from the same number, so do
 not add a flat ambient colour or Environment's own distance fog on top; set the picture's brightness with exposure.
@@ -591,6 +631,10 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | light model against 6 measured clear skies (Poly Haven HDRIs, sun at 1 to 50 degrees, 25 directions each) | 0.10 to 0.23 stops mean, each sky with its own exposure and haze |
 | rendered sky and sun against the light model | within 0.02 stops at 45 degrees of sun; at 6 degrees 0.04 in green and 0.12 in blue |
 | four wavelengths against 37 | 0.3 % rms |
+| moon against PyEphem, 300 places and dates from 1950 to 2080 | worst 0.04 degrees, 72 km, 0.9 % of its disc lit |
+| star map against the stars in four night photos (Poly Haven) | found in all four, 14 to 22 standard deviations above chance, 0 to 12 minutes from the camera's clock |
+| sky over a city against Bortle's scale, straight up, 30 km visibility | within 10 % at levels 3, 5, 7 and 9 (the test's limit) |
+| dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
 | `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
 | ground lit where `sun_share()` is above 0.9 and dark where it is below 0.1, seen from above under two suns | over 95 % of places (the test's limit; needs the fork's engine) |
 | brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
@@ -607,7 +651,7 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no moon or stars (`night_colour` is a floor); the camera must stay below the
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no planets, no lunar eclipses, stars do not twinkle, and city light comes evenly from all round, not from a skyline; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
 
@@ -640,9 +684,14 @@ The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, tee
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
 that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
 Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
-tongue; no wrinkles appear beyond what the shapes move; the closed lids show the scan's crease stretched.
+tongue.
 
-Exports must include `*.hair`, `*.rig` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with
+Wrinkles come with the expression: `face_folds.png` holds every fold fully formed (forehead, frown, nose, crow's feet,
+under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
+them (`folds.py`). `fold_strength` on `skin.gdshader` scales them: about 0.4 for a young face, 0 for none.
+
+Exports must include `*.hair`, `*.rig` and `*.json` ("Filters to export non-resource files"; `aaa export` without a
+preset of your own does). Import `head.glb` with
 light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
 and mesh compression off (it rounds the triangle numbers in UV2).
 
@@ -669,9 +718,9 @@ cheek +0.04, forehead +0.05, scalp hair -0.04, beard +0.14, neck +0.11, shaded c
 
 Lighting a person: a spot's shadow edge is much sharper than its `light_size` should give; `shadow_blur` 5 matches the
 path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
-the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
-to sky light (0.45 gives 0.2). Pictures: `docs/images/portrait-vs-cycles.jpg`,
-`docs/images/portrait-expressions.jpg`.
+the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: stock Godot 4.7.2 applies that one
+twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/portrait-vs-cycles.jpg`,
+`docs/images/portrait-expressions.jpg`, `docs/images/portrait-wrinkles.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 
@@ -970,3 +1019,22 @@ IES texture owns the angular falloff), inverse-square distance attenuation (`2.0
 `light_intensity_lumens` under physical light units) on its `SpotLight3D` or `OmniLight3D`. Verified in
 `tests/test_ies.py` and `addons/aaa_render/ies_check.gd`. The render checks use Godot's default light energy; the physical units path
 (lumens = peak candela x pi for a spot, x 4 pi for an omni) has no render test yet.
+
+## Save and world state (`addons/aaa_save`)
+
+- `save_file.gd` (`AaaSaveFile`): versioned `*.aaasave` container (`AAAS` magic, format version, game version, sorted
+  JSON header with Unix time in s, play time in s, label and thumbnail size in px readable via `read_header` without
+  loading section bodies, and compressed named sections with length caps and per-section SHA-256). Writes to `<path>.tmp`,
+  flushes, rotates `.bak.1`..`.bak.N`, and renames into place; `load_file` falls back to the newest intact backup on
+  damage and emits cloud-copy signals (`cloud_upload_ready`, `cloud_pull_requested`, `save_loaded`) with path and
+  SHA-256. **`*.aaasave` holds no cryptographic signature: checksums find damage (truncation, bit flips), not tampering.**
+  Plain-Variant binary decoding (no `str_to_var` or object decoding), length caps before decompression/allocation, and
+  `allowed_scenes` keep untrusted files from running code or exhausting memory, but do not prove who wrote the data.
+- `save_migrations.gd` (`AaaSaveMigrations`): registry of `n -> n + 1` Callables; `newer_version`, `missing_step`, and
+  `step_failed` each return their own error code and leave the file on disk untouched.
+- `world_state.gd` (`AaaWorldState`): diff-based persistence for nodes in group `aaa_world_state` (`aaa_save_state` /
+  `aaa_load_state`, keyed by stable ID). Stores only field-level diffs (`changed`, `removed`, allow-listed `spawned`
+  with `parent_id` tracking), preserves unknown IDs across saves, and validates all removals, ID conflicts, parents,
+  and scenes before mutating `world_root`.
+- Headless check: `godot --headless --path game --script res://addons/aaa_save/save_check.gd -- <work_dir> <main|fuzz>`
+  (`tests/test_save.py`).
