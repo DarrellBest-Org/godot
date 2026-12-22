@@ -37,7 +37,6 @@ void vertex() {
 	v_tint = vec3(1.0);
 	float phase = 0.0;
 	float strength = 1.0;
-	float along = 1.0 - UV.y;  // 0 at the stalk, 1 at the tip
 	if (instanced) {
 		float cell = floor(INSTANCE_CUSTOM.x + 0.5);
 		vec2 grid = vec2(atlas_grid);
@@ -54,7 +53,7 @@ void vertex() {
 	float flutter = sin(TIME * wind_speed * 4.3 + phase * TAU);
 	float reach = instanced ? length(VERTEX) : max(VERTEX.y, 0.0);
 	vec3 push = normalize(wind_direction) * (gust * 0.7 + flutter * 0.3) * wind_amplitude * strength * (instanced ? 1.0 : reach);
-	push *= instanced ? smoothstep(0.0, 1.0, along) : 1.0;
+	push *= instanced ? smoothstep(0.0, 1.0, UV2.x) : 1.0;
 	VERTEX += (inverse(mat3(MODEL_MATRIX)) * push);
 }
 

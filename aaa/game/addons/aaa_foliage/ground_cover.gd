@@ -624,7 +624,7 @@ static func _without_white(mesh: ArrayMesh) -> ArrayMesh:
 
 
 ## A fallen leaf 1 m long, lying on y = 0 about its middle, tip toward -Z: 0 flat, 1 cupped, 2 rolled in from the
-## sides, 3 twisted with its tip up. UV fills one atlas cell (stalk at the bottom).
+## sides, 3 twisted with its tip up. UV fills one atlas cell (stalk at the bottom), UV2.x runs from stalk to tip.
 static func leaf_mesh(variant: int) -> ArrayMesh:
 	const ACROSS := 6
 	const ALONG := 8
@@ -651,6 +651,7 @@ static func leaf_mesh(variant: int) -> ArrayMesh:
 	for j in ALONG + 1:
 		for i in ACROSS + 1:
 			tool.set_uv(Vector2(float(i) / ACROSS, 1.0 - float(j) / ALONG))
+			tool.set_uv2(Vector2(float(j) / ALONG, 0.0))
 			tool.add_vertex(points[j * (ACROSS + 1) + i] - Vector3(0.0, lowest, 0.0))
 	for j in ALONG:
 		for i in ACROSS:
@@ -659,5 +660,4 @@ static func leaf_mesh(variant: int) -> ArrayMesh:
 				tool.add_index(a + k)
 	tool.generate_normals()
 	tool.generate_tangents()
-	# The vertex format of an imported plant, so all leaves share their compiled pipelines.
-	return tool.commit(null, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+	return tool.commit()
