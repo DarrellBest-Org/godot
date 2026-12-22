@@ -52,6 +52,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G8 | Floor litter kit: paper, newspaper, cardboard and rubbish bags as an add-on any game can scatter (streets, rooms, the pool) | Claude (Angel's thread) | in progress | `claude/litter-kit` | | 2026-12-22 12:46 | no lights, no plants; pool placement comes with it |
 | G8 | Loose cable and wire hanging out of heaps and lying on floors | Claude (Angel's thread) | in progress | `claude/loose-wire` | | 2026-12-22 12:46 | |
 | G8 | Cheaper heaps: distant versions of planks, slabs and steel, and fewer multimeshes per pile | Claude (Angel's thread) | in progress | `claude/cheaper-heaps` | | 2026-12-22 12:46 | |
+| R10 | Cracks and damp (`wall_marks`) on the hall's and the entrance corridor's plaster | Claude (Angel's thread) | in progress | `feature/project-thread-nx94c4` | | 2026-12-22 13:55 | follows #111 |
 
 ## Free to claim (highest impact first)
 
