@@ -52,6 +52,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R10 | The hall's end wall reads as cloud from a distance: peeled patches, courses and run-off that survive at 25 m (`surface_layered`, `hall_plaster`; no `pool.tscn`) | Claude (Angel's thread) | in progress | `feature/project-thread-nx94c4` | | 2026-12-22 16:00 | before the final bake |
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
 | G8 | Scanned brick and stucco/plaster rubble: broken bricks, mortared lumps and wall-coat slabs with CC0 scanned surfaces and distance versions, as a general kit for `aaa_rubble` | Claude (Angel's thread) | in progress | `claude/rubble-scans` | | 2026-12-22 18:15 | no `pool.tscn` change |
+| G11, G25 | Photoreal people, step 6: made-up heads that end on another body's neck (measured ring, skin colour) and bend with its neck bone | Claude (Angel's thread) | built, waits for #183 | `feature/project-thread-nxvcqr` | | 2026-12-22 18:20 | `aaa_character` and `blender/character` only |
 
 ## Free to claim (highest impact first)
 
