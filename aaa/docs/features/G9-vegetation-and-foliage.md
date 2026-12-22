@@ -1,8 +1,8 @@
 # G9 Vegetation and foliage
 
-**Rating: 50 / 100.** Goal: 100. Trees, plants and grass.
+**Rating: 54 / 100.** Goal: 100. Trees, plants and grass.
 
-**Rating basis:** `aaa_foliage`: climbers grown over the scene's own faces (`AaaVine`), leaf litter, weeds and moss placed by light and water (`AaaGroundCover`), tree stands (`AaaTreeStand`), a leaf shader with light through the blade and a gust-and-flutter wind, and tools that make leaf atlases and light models from scans. 32 to 46 on 2026-12-22. 46 to 50 (2026-12-22): trees hand over to lit stand-ins at a distance set by their size (worst frame pair 0.003 beyond the camera's own move, budget 0.02), and plant density, tree distance and plant shadows follow `AaaQuality` (pool view 2 on LOW: visible triangles 8.06 to 4.29 M, shadow triangles 13.5 to 4.5 M; HIGH unchanged). Held back by: nothing timed on a real GPU, wind has no branch hierarchy, no painting, no bending under a player.
+**Rating basis:** `aaa_foliage`: climbers grown over the scene's own faces (`AaaVine`), leaf litter, weeds and moss placed by light and water (`AaaGroundCover`), tree stands (`AaaTreeStand`), a leaf shader with light through the blade and a gust-and-flutter wind, and tools that make leaf atlases and light models from scans. 32 to 46 on 2026-12-22. 46 to 50 (2026-12-22): trees hand over to lit stand-ins at a distance set by their size (worst frame pair 0.003 beyond the camera's own move, budget 0.02), and plant density, tree distance and plant shadows follow `AaaQuality` (pool view 2 on LOW: visible triangles 8.06 to 4.29 M, shadow triangles 13.5 to 4.5 M; HIGH unchanged). 50 to 54 (2026-12-22): trees of species nobody has scanned, grown from a recipe (`aaa grow-tree`: branches compete for light, bark from scans, leaves cut from photographs of the species); white alder, coast live oak and western sycamore, each with its distance version. Stand-ins keep a crown's gaps and grain (see [G2](G2-impostors-and-far-detail.md)). Held back by: nothing timed on a real GPU, wind has no branch hierarchy, no painting, no bending under a player.
 
 ## What 100 looks like
 
@@ -33,8 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** MultiMesh only.
-- **Ours:** `aaa_foliage` (`AaaVine`, `AaaGroundCover`, `AaaTreeStand`, `leaf.gdshader`), `aaa leaf-atlas`, `aaa foliage-reduce`; impostor trees (PR 15, merged), distance versions and density per preset (`far_models`, `AaaQuality`).
-- **Gap to 100:** stand-ins 0.3 to 0.45 stops bright with the sun behind them, and flat when LOW swaps close by (seen through the pool's clear panes), GPU timings of the pool and a park, branch-level wind and its probe, painting, interaction, more species (natives of the game's own region).
+- **Ours:** `aaa_foliage` (`AaaVine`, `AaaGroundCover`, `AaaTreeStand`, `leaf.gdshader`), `aaa leaf-atlas`, `aaa foliage-reduce`, `aaa grow-tree` and three California natives; impostor trees (PR 15, merged), distance versions and density per preset (`far_models`, `AaaQuality`).
+- **Gap to 100:** stand-ins 0.3 to 0.45 stops bright with the sun behind them, and flat when LOW swaps close by (seen through the pool's clear panes), GPU timings of the pool and a park, branch-level wind and its probe, painting, interaction, more species (Fremont cottonwood, California bay laurel and toyon next), several trees of each and dead ones, bark scanned from the species themselves.
 
 ## How it gets built
 

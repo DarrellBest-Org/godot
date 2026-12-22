@@ -216,7 +216,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 38 of 100** (rendering and lighting 34, post 41, geometry 37, tools 41).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 38 of 100** (rendering and lighting 35, post 41, geometry 37, tools 41).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -236,7 +236,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 12. G18 and G16: cinematics and VFX.
 13. R24 and T16: scans and splats.
 
-### Rendering and lighting (average 34)
+### Rendering and lighting (average 35)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -295,7 +295,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 62 | Add-on |
-| G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 50 | Add-on |
+| G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 54 | Add-on |
 | G10 | [Animation](aaa/docs/features/G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 34 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |

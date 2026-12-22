@@ -182,6 +182,11 @@ def build_parser() -> argparse.ArgumentParser:
     atlas.add_argument("recipe", help="JSON recipe (see foliage.py), e.g. sources/foliage/vine_leaves.json")
     atlas.add_argument("--out", required=True, help="path prefix; writes <out>_albedo.png and <out>_normal.png")
 
+    grown = commands.add_parser("grow-tree", help="grow a tree of a species nobody has scanned from a JSON recipe")
+    grown.add_argument("recipe", help="JSON recipe (see treegrow.py), e.g. sources/trees/white_alder.json")
+    grown.add_argument("--out", required=True, help="the .glb to write")
+    grown.add_argument("--seed", type=int, default=0, help="another seed is another tree of the species")
+
     ghost = commands.add_parser("ghost-trail", help="GHOST in pixels: a moving bar's trail per AA mode (P1)")
     ghost.add_argument("--speed", type=float, default=8.0, help="pixels a frame (0-16, default 8)")
     ghost.add_argument(
@@ -421,6 +426,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
+        "grow-tree": lambda: platform.grow_tree(args.recipe, args.out, args.seed),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
         "foliage-reduce": lambda: platform.foliage_reduce(
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed

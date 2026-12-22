@@ -32,6 +32,7 @@ from aaa_platform.assets import API, AssetLibrary, _get_json, cache_dir
 from aaa_platform.errors import AaaError
 
 BROWN = np.array([0.40, 0.285, 0.155], np.float32)
+SHEETS = {"albedo": ("Diffuse", "jpg"), "alpha": ("Alpha", "png"), "normal": ("nor_gl", "jpg")}  # name and file type
 BOTTOM = 0.985  # where the stalk ends in its cell, from the top
 
 
@@ -103,7 +104,7 @@ def _read(recipe: Path) -> dict[str, Any]:
 
 def _sheets(source: dict[str, Any], folder: Path) -> tuple[Image.Image, Image.Image, Image.Image]:
     if "polyhaven" in source:
-        paths = _poly_haven(source)
+        paths = poly_haven(source)
     else:
         paths = []
         for kind in ("albedo", "alpha", "normal"):
@@ -118,14 +119,16 @@ def _sheets(source: dict[str, Any], folder: Path) -> tuple[Image.Image, Image.Im
     return colour, alpha.convert("L").resize(colour.size), normal.convert("RGB").resize(colour.size)
 
 
-def _poly_haven(source: dict[str, Any]) -> list[Path]:
+def poly_haven(source: dict[str, Any], kinds: tuple[str, ...] = ("albedo", "alpha", "normal")) -> list[Path]:
+    """Sheets of a Poly Haven asset (those of SHEETS in ``kinds``), from the cache (downloaded, MD5 checked)."""
     asset, resolution = str(source["polyhaven"]), str(source.get("resolution", "4k"))
     if not asset.replace("_", "").isalnum():
         raise AaaError("bad_recipe", f"Bad Poly Haven id {asset!r}.")
     files = _get_json(f"{API}/files/{asset}")
     folder = cache_dir() / asset
     paths = []
-    for kind, default, form in (("albedo", "Diffuse", "jpg"), ("alpha", "Alpha", "png"), ("normal", "nor_gl", "jpg")):
+    for kind in kinds:
+        default, form = SHEETS[kind]
         name = str(source.get(kind, default))
         try:
             spec = files[name][resolution][form]
