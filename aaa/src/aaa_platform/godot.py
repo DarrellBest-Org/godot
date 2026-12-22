@@ -61,28 +61,6 @@ RECORD_SECONDS = 3600.0
 PREROLL_MAX = 600
 
 
-@contextlib.contextmanager
-def movie_size(project: Path, size: tuple[int, int]) -> Iterator[None]:
-    """While open, Movie Maker records at ``size``. Godot takes a movie's size from the project settings (the base
-    viewport size, or the window size override), never from ``--resolution``, and scales every frame to it: a 4K run
-    of a 1280x720 project recorded 1280x720. There is no command line switch for a setting, so the override goes in
-    the project's ``override.cfg`` for the length of the run; a file already there keeps its lines and is put back
-    as it was."""
-    override = project / "override.cfg"
-    before = override.read_bytes() if override.is_file() else None
-    lines = (
-        f"\n[display]\n\nwindow/size/window_width_override={size[0]}\nwindow/size/window_height_override={size[1]}\n"
-    )
-    override.write_bytes((before or b"") + lines.encode("utf-8"))
-    try:
-        yield
-    finally:
-        if before is None:
-            override.unlink(missing_ok=True)
-        else:
-            override.write_bytes(before)
-
-
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
@@ -556,7 +534,8 @@ class Godot:
         ``camera_preroll`` (with ``camera_path``; 0 to PREROLL_MAX) makes the run a trailer: each shot's first pose
         is drawn that many frames before the shot starts, so what settles over time (exposure, fog, reflections)
         has settled when it does, and a recording's clip and sheet hold the path's own frames only, without those
-        frames and without the rest of the run.
+        frames and without the rest of the run. A recording is as large as ``resolution`` (the harness sets Movie
+        Maker's size); ``recording.size_warning`` says when it is not.
         ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
         (RECORD_SECONDS for the steps of a recording).
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
@@ -605,16 +584,15 @@ class Godot:
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
         try:
-            with movie_size(self.settings.project, resolution) if record_fps is not None else contextlib.nullcontext():
-                result = process.run(
-                    command,
-                    timeout=steps_limit if timeout is None else timeout,
-                    log=artifacts / "godot.log",
-                    ready_marker="HARNESS READY",
-                    ready_timeout=ready_timeout,
-                    start_limit=RUN_SECONDS if timeout is None else None,
-                    offscreen=self.settings.offscreen and not headless,
-                )
+            result = process.run(
+                command,
+                timeout=steps_limit if timeout is None else timeout,
+                log=artifacts / "godot.log",
+                ready_marker="HARNESS READY",
+                ready_timeout=ready_timeout,
+                start_limit=RUN_SECONDS if timeout is None else None,
+                offscreen=self.settings.offscreen and not headless,
+            )
             if result.ready_seconds is not None:
                 self.ready_clock.record(kind, result.ready_seconds)
             report = self._result(artifacts, result)
@@ -639,12 +617,28 @@ class Godot:
         if record_fps is not None:
             complete = report.get("status") == "pass" and report["exit_code"] == 0
             only: list[int] | None = None
+            cut_problem = ""
             played = artifacts / "camera_path.json"
             if camera_preroll is not None and played.is_file():  # no file: the path did not play, the clip is the run
-                only = [int(frame["drawn"]) for frame in json.loads(played.read_text(encoding="utf-8"))["frames"]]
-            report["recording"] = recording.finish(
-                movie_folder, record_fps, keep_frames=keep_frames, complete=complete, only=only
-            )
+                try:
+                    frames = json.loads(played.read_text(encoding="utf-8"))["frames"]
+                    only = [int(frame["drawn"]) for frame in frames]
+                except (KeyError, ValueError, TypeError, OSError):  # a project with an older harness, a cut-short file
+                    cut_problem = (
+                        "camera_path.json names no frame numbers (an older harness?): the clip is the whole run"
+                    )
+            finished = recording.finish(movie_folder, record_fps, keep_frames=keep_frames, complete=complete, only=only)
+            if cut_problem:
+                finished["cut_warning"] = cut_problem
+            if finished.get("size") and list(finished["size"]) != list(resolution):
+                # The harness sets Movie Maker's size from the run's resolution; Godot ignores that for a project
+                # whose stretch mode is "viewport" (its movie is the base viewport size), and an older harness
+                # does not set it.
+                finished["size_warning"] = (
+                    f"recorded at {finished['size'][0]}x{finished['size'][1]}, not the {resolution[0]}x{resolution[1]} "
+                    "asked for: the project's stretch mode is viewport, or its harness is older"
+                )
+            report["recording"] = finished
         return report
 
     def _game_command(self, resolution: tuple[int, int], headless: bool, scene: str | None = None) -> list[str]:

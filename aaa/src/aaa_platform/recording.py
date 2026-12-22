@@ -109,6 +109,13 @@ def finish(
         report["clip"] = str(clip)
     else:
         report["reason"] = encoded
+    if only is not None and encoded is None and audio.is_file():
+        try:  # the clip's own sound, not the whole run's with its warm-up and pre-roll
+            report["loudness"] = loudness.measure(clip)
+        except AaaError as error:
+            report["loudness"] = {"ok": False, "code": error.code, "message": error.message}
+    if only is not None and len(frames) != len(set(only)):
+        report["cut_warning"] = f"{len(set(only)) - len(frames)} of the frames asked for were never recorded"
     if keep_frames or encoded is not None:
         report["frames_folder"] = str(folder)
     else:

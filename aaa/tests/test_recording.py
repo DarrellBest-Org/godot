@@ -248,20 +248,3 @@ def test_pre_roll_needs_a_camera_path_and_a_sane_count(settings: Settings) -> No
         with pytest.raises(AaaError) as error:
             Platform(settings).playtest(shots=False, route=None, **kwargs)
         assert error.value.code == "bad_args"
-
-
-def test_the_recording_size_setting_lasts_only_for_the_run(tmp_path: Path) -> None:
-    from aaa_platform.godot import movie_size
-
-    override = tmp_path / "override.cfg"
-    with movie_size(tmp_path, (3840, 2160)):
-        text = override.read_text(encoding="utf-8")
-        assert "window/size/window_width_override=3840" in text and "window/size/window_height_override=2160" in text
-    assert not override.exists()
-    # A machine's own override file keeps its lines during the run and is back as it was after, also after an error.
-    own = b"[threading]\n\nworker_pool/max_threads=16\n"
-    override.write_bytes(own)
-    with pytest.raises(RuntimeError), movie_size(tmp_path, (640, 360)):
-        assert override.read_bytes().startswith(own) and b"window_width_override=640" in override.read_bytes()
-        raise RuntimeError("the run failed")
-    assert override.read_bytes() == own

@@ -329,8 +329,8 @@ def _early_pull_frame(settings: Settings, overrides: list[str]) -> Path:
     )
     assert report["status"] == "pass", report["steps"]
     frames = sorted(Path(report["recording"]["frames_folder"]).glob("*.png"))
-    # The clip opens with the warm-up frames; the path's frames are its last ones. The fourth: focus still 1.3 m.
-    return frames[len(frames) - len(_played(report)["frames"]) + 3]
+    # The path's fourth frame (each frame names its file by number): focus still 1.3 m.
+    return frames[_played(report)["frames"][3]["drawn"]]
 
 
 @pytest.mark.godot
@@ -351,8 +351,7 @@ def test_the_frame_after_a_cut_is_the_settled_picture(settings: Settings) -> Non
     assert report["status"] == "pass", report["steps"]
     played = _played(report)
     frames = sorted(Path(report["recording"]["frames_folder"]).glob("*.png"))
-    shots = [frame["shot"] for frame in played["frames"]]
-    cut = len(frames) - len(played["frames"]) + shots.index("s2_focus_pull")
+    cut = next(frame["drawn"] for frame in played["frames"] if frame["shot"] == "s2_focus_pull")  # its file's number
     still = [frame for frame in played["frames"] if frame["shot"] == "s2_focus_pull"][:112]
     assert np.allclose([frame["position"] for frame in still], still[0]["position"], atol=1e-6)  # all one pose
 
@@ -427,13 +426,12 @@ def test_a_trailer_clip_is_the_paths_own_frames_and_starts_each_shot_settled(set
     assert played["preroll_frames"] == 90 and 900 <= len(drawn) <= 908
     # The pre-roll: 90 frames drawn before each of the 6 shots that are in no shot.
     gaps = np.diff(drawn)
-    assert sorted(gaps[gaps != 1].tolist()) == [91] * 5 and recording["frames_recorded"] == drawn[-1] + 1
+    assert sorted(gaps[gaps != 1].tolist()) == [91] * 5 and recording["frames_recorded"] > drawn[-1]
     assert recording["frames_recorded"] - len(drawn) >= 6 * 90
     # The clip: the path's frames and nothing else, at the size asked for (Movie Maker's own size is the
     # project's 1280x720, whatever the run asks).
     assert recording["frames"] == len(drawn) and recording["size"] == [640, 360]
     assert _clip(recording["clip"]) == (640, 360, len(drawn))
-    assert not (settings.project / "override.cfg").exists()  # the recording size's setting did not outlive the run
     # The first frames after the corridor-to-hall cut are the settled picture (without pre-roll: 5 to 13 off).
     frames = sorted(Path(recording["frames_folder"]).glob("*.png"))
     cut = drawn[[frame["shot"] for frame in played["frames"]].index("s2_focus_pull")]
@@ -446,6 +444,36 @@ def test_a_trailer_clip_is_the_paths_own_frames_and_starts_each_shot_settled(set
     after_cut = [float(np.abs(grey(cut + offset) - settled).mean()) for offset in range(3)]
     assert float(np.abs(grey(cut - 91) - settled).mean()) > 20  # before the pre-roll: the shot before
     assert noise < 1.0 and max(after_cut) < 3 * noise + 0.5, (after_cut, noise)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_trailer_clip_starts_and_ends_on_the_paths_own_pictures_after_other_steps(settings: Settings) -> None:
+    # The view shots run first, so the path takes over from a step that hands on after its frame was drawn; with
+    # no pre-roll the clip's first frame must still be the path's first pose, and its last the path's last pose
+    # (not the view shot before, nor the player's camera after).
+    report = Platform(settings).playtest(
+        shots=True,
+        route=None,
+        camera_path="s2_focus_pull",
+        camera_preroll=0,
+        record_fps=30,
+        resolution=(640, 360),
+        keep_frames=True,
+    )
+    assert report["status"] == "pass", report["steps"]
+    drawn = [frame["drawn"] for frame in _played(report)["frames"]]
+    files = sorted(Path(report["recording"]["frames_folder"]).glob("*.png"))
+    assert report["recording"]["frames"] == len(drawn) and np.diff(drawn).tolist() == [1] * (len(drawn) - 1)
+
+    def change(first: int, second: int) -> float:
+        one, other = (np.asarray(Image.open(files[index]).convert("L"), dtype=np.float64) for index in (first, second))
+        return float(np.abs(one - other).mean())
+
+    # The shot holds its first pose for a second and eases to a stop at its end: neighbours inside it barely differ.
+    assert change(drawn[0] - 1, drawn[0]) > 15 and change(drawn[0], drawn[1]) < 5, "the first frame is the path's"
+    assert change(drawn[-2], drawn[-1]) < 5, "the last frame is the path's"
+    assert Image.open(files[drawn[0]]).size == (640, 360)
 
 
 @pytest.mark.godot
