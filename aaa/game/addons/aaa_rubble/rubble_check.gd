@@ -45,6 +45,106 @@ func _initialize() -> void:
 			facing_down += 1 if Plane(faces[i], faces[i + 1], faces[i + 2]).normal.y < 0.0 else 0
 	stats["collision_smallest_triangle"] = smallest if body != null else 0.0
 	stats["collision_facing_down"] = facing_down
+	_check_meshes(stats)
+	_check_litter(stats)
 	print("BUILD RUBBLE %s" % JSON.stringify(stats))
 	field.free()
 	quit(0)
+
+
+## The fragment kit's shapes: every mesh closed (its outward face areas cancel), every one broken somewhere, and
+## no flat piece (plaster, tile) a needle: its narrowest width across the face against its widest.
+func _check_meshes(stats: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1
+	var meshes := RubbleField._fragment_meshes(rng)
+	var worst_closure := 0.0
+	var unbroken := 0
+	var flat_aspect := INF
+	for index in meshes.size():
+		var arrays := meshes[index].surface_get_arrays(0)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var sum := Vector3.ZERO
+		var area := 0.0
+		var broken := false
+		for i in range(0, points.size(), 3):
+			var cross := (points[i + 2] - points[i]).cross(points[i + 1] - points[i])
+			sum += cross
+			area += cross.length()
+			broken = broken or uvs[i].x == RubbleField.BROKEN
+		worst_closure = maxf(worst_closure, sum.length() / maxf(area, 1e-9))
+		unbroken += 0 if broken else 1
+		var stock := index / RubbleField.VARIANTS
+		if stock == RubbleField.Kind.PLASTER or stock == RubbleField.Kind.TILE:
+			var narrow := INF
+			var wide := 0.0
+			for step in 36:
+				var axis := Vector3(cos(PI * step / 36.0), 0.0, sin(PI * step / 36.0))
+				var low := INF
+				var high := -INF
+				for p in points:
+					low = minf(low, p.dot(axis))
+					high = maxf(high, p.dot(axis))
+				narrow = minf(narrow, high - low)
+				wide = maxf(wide, high - low)
+			flat_aspect = minf(flat_aspect, narrow / wide)
+	stats["kit_meshes"] = meshes.size()
+	stats["kit_worst_closure"] = worst_closure
+	stats["kit_unbroken"] = unbroken
+	stats["kit_flat_min_aspect"] = flat_aspect
+
+
+## A floor whose near half (z < 0) is covered with 5 cm of soil, standing in for addons/aaa_drift.
+class HalfBank extends Node3D:
+	func cover_at(_x: float, z: float) -> float:
+		return 1.0 if z < 0.0 else -1.0
+
+	func height_at(_x: float, z: float) -> float:
+		return 0.05 if z < 0.0 else 0.0
+
+
+## Thin litter with a soil bank: where its pieces lie, and whether any flake (plaster, tile) is a peg, nearly as
+## thick as it is wide.
+func _check_litter(stats: Dictionary) -> void:
+	var floor_node := Node3D.new()
+	var bank := HalfBank.new()
+	bank.name = "Bank"
+	floor_node.add_child(bank)
+	var litter := RubbleField.new()
+	floor_node.add_child(litter)
+	litter.soil = ^"../Bank"
+	litter.rectangular = true
+	litter.footprint = Vector2(8.0, 4.0)
+	litter.peak_height = 0.01
+	litter.size_min = 0.01
+	litter.size_max = 0.2
+	litter.fragment_count = 8000
+	var made := litter.generate()
+	var on_soil := 0
+	var lowest_on_soil := INF
+	var corner := 0
+	var pegs := 0
+	for child in litter.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null or cell.name == &"Contacts":
+			continue
+		var buffer := cell.multimesh.buffer
+		for i in range(0, buffer.size(), 20):
+			var x := buffer[i + 3]
+			var z := buffer[i + 11]
+			if z < 0.0:
+				on_soil += 1
+				lowest_on_soil = minf(lowest_on_soil, buffer[i + 7])
+			corner += 1 if absf(x) > 3.6 and absf(z) > 1.6 else 0
+			var width := Vector3(buffer[i], buffer[i + 4], buffer[i + 8]).length()
+			var thick := Vector3(buffer[i + 1], buffer[i + 5], buffer[i + 9]).length()
+			var flake := roundi(buffer[i + 16]) in [RubbleField.Kind.PLASTER, RubbleField.Kind.TILE]
+			pegs += 1 if flake and thick > width * 0.6 else 0
+	stats["litter_drawn"] = made["drawn"]
+	stats["litter_on_soil"] = on_soil
+	stats["litter_lowest_on_soil"] = lowest_on_soil
+	stats["litter_in_corners"] = corner
+	stats["litter_pegs"] = pegs
+	stats["litter_contacts"] = made["contacts"]
+	floor_node.free()

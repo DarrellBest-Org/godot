@@ -37,6 +37,33 @@
       "resolution": "2k"
     },
     {
+      "id": "concrete_debris",
+      "maps": [
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "brown_mud_rocks_01",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm",
+        "Displacement"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "brown_mud_dry",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
       "id": "jacaranda_tree",
       "maps": [
         "gltf"
@@ -228,6 +255,27 @@
     },
     {
       "id": "Lantern_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "moon_rock_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "moon_rock_02",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "moon_rock_04",
       "maps": [
         "gltf"
       ],
