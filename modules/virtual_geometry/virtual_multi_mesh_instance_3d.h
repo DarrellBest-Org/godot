@@ -110,6 +110,7 @@ public:
 	int64_t get_geometry_memory() const;
 	int get_page_count() const;
 	int get_loaded_page_count() const;
+	bool is_detail_loaded() const;
 
 	virtual AABB get_aabb() const override;
 

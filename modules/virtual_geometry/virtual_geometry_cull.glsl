@@ -545,9 +545,10 @@ void main() {
 	}
 
 	if (params.page_vertices != 0) {
-		// Wanted by how far off the picture is without it, in steps of 1/64 octave.
-		// Errors grow towards the root, so coarser pages are wanted more.
-		float wanted = 1.0 + 64.0 * log2(parent_error / budget.threshold);
+		// Wanted by the pixels the picture is off without it, in steps of 1/64 octave
+		// from 1/16 pixel, so the pages of all meshes can be compared. Errors grow
+		// towards the root, so coarser pages are wanted more.
+		float wanted = 1.0 + 64.0 * log2(max(parent_error, 0.0625) * 16.0);
 		if (!seen) {
 			wanted -= 128.0; // Only shadows and other views draw it: a quarter of the detail will do.
 		}
