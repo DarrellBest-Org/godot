@@ -31,6 +31,7 @@ EXPECTED = {
     "make_leaf_atlas",
     "bake_impostor",
     "bake_wear",
+    "bake_wetness",
     "import_splats",
     "make_tile_wear",
     "scan_material",

@@ -48,6 +48,7 @@ func _initialize() -> void:
 	load("res://slices/pool/pool_vines.gd").build(_root)
 	_build_lighting()
 	_build_wear()
+	_build_wetness()
 	_build_gameplay()
 	load("res://slices/pool/pool_trees.gd").build(_root)
 	_build_audio()
@@ -102,6 +103,19 @@ func _build_shell() -> void:
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, -2 - WALL_OFFSET))
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, WALL_OFFSET))
 	_place(corridor, "wall_solid_2x4", Vector3(-16.3 - WALL_OFFSET, 0, -1), 90)
+	# The hall's plaster, so the passage and the wall round its door are one job.
+	_replace_material(corridor, "plaster", load("res://materials/hall_plaster.tres"))
+
+
+## Swaps a kit material (by its slot's name) on every piece under `parent`.
+func _replace_material(parent: Node3D, slot: String, material: Material) -> void:
+	for piece in parent.get_children():
+		for mesh: MeshInstance3D in piece.find_children("*", "MeshInstance3D", true, false):
+			for surface in mesh.mesh.get_surface_count():
+				var own := mesh.mesh.surface_get_material(surface)
+				if own != null and own.resource_name == slot:
+					_root.set_editable_instance(piece, true)  # so the override is saved
+					mesh.set_surface_override_material(surface, material)
 
 
 func _build_basin() -> void:
@@ -122,13 +136,13 @@ func _build_basin() -> void:
 	_place(basin, "ladder", Vector3(4, 0, -BASIN_Z))
 	_place(basin, "ladder", Vector3(-3, 0, BASIN_Z), 180)
 
-	# Drained: the basin floor holds puddles (tile_pool's wetness), not a water sheet. They mirror the hall.
+	# Drained: the basin floor holds puddles (the wetness map below), not a water sheet. They mirror the hall.
 	var mirror := AaaPlanarReflection.new()
 	mirror.name = "PuddleMirror"
 	mirror.position = Vector3(0.0, -DEPTH, 0.0)
 	mirror.materials = [load("res://materials/tile_pool.tres")]
 	mirror.receiver_layer = MIRROR_LAYER
-	mirror.strength = 1.5
+	mirror.strength = 1.0
 	mirror.mirror_layers = MIRRORED_LAYERS
 	_add(basin, mirror)
 
@@ -187,8 +201,8 @@ func _build_props() -> void:
 	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.8, 2.5), 0.008, 10000, 23, 0.16, 0.3, ^"../DriftDeck")
 	# Fallen wall tile, plaster and brick lying loose on the open floor, in drifts with bare tile between them.
 	_loose_shards(props, "ScatterBasin", Vector3(0, -DEPTH, 0), Vector2(15.6, 5.6), 2600, 24)
-	_loose_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.4, 2.3), 1700, 25)
-	_loose_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.4, 2.3), 1700, 26)
+	_deck_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.4), Vector2(23.6, 2.6), 4500, 24)
+	_deck_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.4), Vector2(23.6, 2.6), 4500, 25)
 	_drifts(props)
 	_dress()
 
@@ -529,6 +543,19 @@ func _loose_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2
 	field.set(&"wetness", DEBRIS_WETNESS * 0.5)
 
 
+## The deck's own scatter: flat shards of its pale floor tile, hardly any lumps, clean enough to read on the wet floor.
+func _deck_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2, count: int, scatter_seed: int) -> void:
+	_loose_shards(parent, node_name, at, area, count, scatter_seed)
+	var field := parent.get_node(node_name)
+	field.set(&"size_min", 0.025)
+	field.set(&"size_max", 0.12)
+	field.set(&"size_exponent", 1.6)
+	field.set(&"thickness", 0.3)
+	field.set(&"kind_shares", PackedFloat32Array([0.0, 0.05, 0.94, 0.01]))
+	field.set(&"glaze_colors", PackedColorArray([Color(0.82, 0.86, 0.85), Color(0.71, 0.77, 0.76), Color(0.5, 0.66, 0.54)]))
+	field.set(&"wetness", 0.1)
+
+
 ## Soil and silt banked up against the basin's and the hall's walls and round the heaps (addons/aaa_drift), generated
 ## when the scene loads. Visual only: the walking route keeps its floor.
 func _drifts(parent: Node3D) -> void:
@@ -604,6 +631,38 @@ func _build_wear() -> void:
 	if ResourceLoader.exists(WEAR):
 		volume.set(&"volume", load(WEAR))
 	_add(_root, volume)
+
+
+# --- water ---------------------------------------------------------------------------------------------
+
+## Rain water on the two floors (addons/aaa_water/wetness_map.gd): solved from the built scene into its low spots by
+## `aaa wetness res://slices/pool/pool.tscn`; rebuild, then solve again, after moving geometry.
+func _build_wetness() -> void:
+	_wetness("WetDeck", Vector3.ZERO, Vector2(2.0 * HALF_X, 2.0 * HALF_Z), "tile_floor", 0.9, 1.0)
+	var basin := _wetness("WetBasin", Vector3(0.0, -DEPTH, 0.0), Vector2(2.0 * BASIN_X, 2.0 * BASIN_Z), "tile_pool", 0.8, 1.0)
+	basin.fall = Vector2(0.0012, 0.0)  # laid to the old drain at the east end
+
+
+func _wetness(label: String, at: Vector3, size: Vector2, material: String, rainfall: float, strength: float) -> AaaWetnessMap:
+	var wetness := AaaWetnessMap.new()
+	wetness.name = label
+	wetness.position = at
+	wetness.size = size
+	wetness.rainfall = rainfall
+	wetness.strength = strength
+	wetness.seed = SEED
+	wetness.materials = [load("res://materials/%s.tres" % material)]
+	var map := "res://slices/pool/pool_wetness_%s.png" % label.to_snake_case()
+	if ResourceLoader.exists(map):
+		wetness.map = load(map)
+	_add(_root, wetness)
+	var leaves := AaaFloatingDebris.new()
+	leaves.name = label + "Floating"
+	leaves.wetness = NodePath("../" + label)
+	leaves.density = 9.0
+	leaves.seed = SEED
+	_add(_root, leaves)
+	return wetness
 
 
 # --- light ---------------------------------------------------------------------------------------------

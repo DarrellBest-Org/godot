@@ -30,6 +30,7 @@ review), 2 usage error or missing tool.
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
+| `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
@@ -90,6 +91,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `scan_material` | service, CLI and MCP (`tests/test_scan.py`) | see "Scanned materials" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
+| `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
@@ -568,6 +570,46 @@ tiles where water runs, the metal shader rusts there). Per-material dials: `wear
 and the three colours. The node finds every ShaderMaterial under its parent that declares `wear_volume` and sets
 the box and texture on it; `strength` 0 (or no texture) leaves every surface as it was. Re-run `aaa wear` after
 moving geometry, as with a lightmap.
+
+## Wetness maps
+
+`aaa wetness res://SCENE [--out res://PREFIX]` (MCP `bake_wetness`) solves where rain water stands on a scene's level
+floors, so puddles sit in real low spots. Each `AaaWetnessMap` node (`addons/aaa_water/wetness_map.gd`) is one floor
+area centred on the node, its origin on the floor plane, not rotated; a scene may hold several (a deck, a basin
+floor). `wear_dump.gd` (shared with `aaa wear`) gives the triangles, then `wetness.py`:
+
+1. **Floor**: near-level surfaces within 0.15 m of the plane, plus seeded settlement (`settlement_mm`, about peak to
+   peak; `settlement_scale_m`, the longest wavelength) and `fall` (meters of drop per meter along X and Z). Solid
+   geometry crossing 5 cm above the plane is wall; where there is no floor (a pool's edge) water runs off.
+2. **Rain**: the sky each cell sees through roof openings and windows, plus a small base.
+3. **Water**: every cell drains to its depression; each fills, then spills over its lowest saddle into the next one or
+   off an open edge. Volume is conserved. `rainfall` 1 brings as much water as all low spots hold. Floor enclosed by
+   walls on all sides gets an outlet at its median height, so it never floods.
+
+| Channel | Field |
+|---|---|
+| R | fine clearance: water level minus floor height, -8..+8 mm as 0..1 |
+| G | coarse clearance: the same, -40..+120 mm as 0..1 |
+| B | soak: rain and splash, standing water or not |
+| A | silt: where water stands deepest, and along walls and obstacles |
+
+Clearance is positive under water and at most 0 on dry floor, where it follows the nearest puddle's level and falls off
+with distance. Columns are world X, rows world Z. Output per node: `<prefix>_<node_name>.png` and its `.import`
+(lossless, mipmaps, linear; an existing one is kept), and one `<prefix>.json` with settings and statistics. Default
+prefix: the scene's path + `_wetness`. Assign the PNG to the node's `map`. MultiMesh scatter (rubble, litter) and nodes in
+`aaa_no_wear` or `aaa_no_reference` are left out, as in the wear bake.
+
+The node sets `wetness_map`, `wetness_origin` (min corner x, floor y, min corner z), `wetness_extent` (X, Z meters) and
+`wetness_strength` (0 with no map) on its `materials`; a material belongs to one map, a second claimant reports an
+error. `clearance_at(world)` reads the map on the CPU (meters; `OUTSIDE`, -1000, beyond the area) to place floating
+debris. Re-run `aaa wetness` after moving geometry or changing the node's bake settings.
+
+
+To draw it, a shader includes `res://addons/aaa_water/shaders/wetness.gdshaderinc` and makes three calls after its dry
+surface is done: `wet_at(world_pos, normal, relief)`, `wet_apply(...)` and `wet_shade(...)` (`surface_tile.gdshader` is
+the example). `relief` is the surface's height off its face in meters, so water fills joints, chips and holes first.
+Dials per material: `wet_mud`, `wet_silt`, `wet_dust_film`, `wet_absorption`, `wet_drips`. An `AaaPlanarReflection` that
+names the material gives sharp reflections. `AaaFloatingDebris` puts dead leaves on the water of a map.
 
 ## Worn tile
 

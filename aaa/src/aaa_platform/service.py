@@ -13,7 +13,20 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, scan, splats, tilewear, wear
+from aaa_platform import (
+    assets,
+    decals,
+    foliage,
+    glass,
+    impostors,
+    motion_blur,
+    posefit,
+    scan,
+    splats,
+    tilewear,
+    wear,
+    wetness,
+)
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
@@ -368,6 +381,11 @@ class Platform:
         """Bakes a scene's geometry-driven wear volume (wear.py) to ``out`` (res:// prefix, default the scene's
         path + ``_wear``): a 3D texture of crevices, run-off, rust run-off and sky exposure for its shaders."""
         return wear.bake(self.godot, scene, out, voxel)
+
+    def wetness(self, scene: str, out: str | None = None) -> dict[str, Any]:
+        """Solves where rain water stands on each AaaWetnessMap floor of a scene (wetness.py) and writes one map per
+        node to ``out`` + ``_<node name>`` (res:// prefix, default the scene's path + ``_wetness``)."""
+        return wetness.bake(self.godot, scene, out)
 
     def ghost_trail(
         self, speed: float = 8.0, modes: list[str] | None = None, alpha: bool = False, out: str | None = None
