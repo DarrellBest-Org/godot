@@ -946,3 +946,22 @@ transparent bar (`--alpha`) still trails 73 px (no motion vectors) and the test 
 Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolved depth is empty at 2x, stock too):
 both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
 in the P1 spec (125, 245, 445) need re-measuring on the new engine.
+
+## Save and world state (`addons/aaa_save`)
+
+- `save_file.gd` (`AaaSaveFile`): versioned `*.aaasave` container (`AAAS` magic, format version, game version, sorted
+  JSON header with Unix time in s, play time in s, label and thumbnail size in px readable via `read_header` without
+  loading section bodies, and compressed named sections with length caps and per-section SHA-256). Writes to `<path>.tmp`,
+  flushes, rotates `.bak.1`..`.bak.N`, and renames into place; `load_file` falls back to the newest intact backup on
+  damage and emits cloud-copy signals (`cloud_upload_ready`, `cloud_pull_requested`, `save_loaded`) with path and
+  SHA-256. **`*.aaasave` holds no cryptographic signature: checksums find damage (truncation, bit flips), not tampering.**
+  Plain-Variant binary decoding (no `str_to_var` or object decoding), length caps before decompression/allocation, and
+  `allowed_scenes` keep untrusted files from running code or exhausting memory, but do not prove who wrote the data.
+- `save_migrations.gd` (`AaaSaveMigrations`): registry of `n -> n + 1` Callables; `newer_version`, `missing_step`, and
+  `step_failed` each return their own error code and leave the file on disk untouched.
+- `world_state.gd` (`AaaWorldState`): diff-based persistence for nodes in group `aaa_world_state` (`aaa_save_state` /
+  `aaa_load_state`, keyed by stable ID). Stores only field-level diffs (`changed`, `removed`, allow-listed `spawned`
+  with `parent_id` tracking), preserves unknown IDs across saves, and validates all removals, ID conflicts, parents,
+  and scenes before mutating `world_root`.
+- Headless check: `godot --headless --path game --script res://addons/aaa_save/save_check.gd -- <work_dir> <main|fuzz>`
+  (`tests/test_save.py`).
