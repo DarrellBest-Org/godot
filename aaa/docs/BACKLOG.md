@@ -262,6 +262,16 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - The nearest pool columns come out darker with traced probes than in the bake. Their albedo is about 3 %; the cause is not proven. Try a wider or taller volume first.
 - Measure what the any-hit test of non-opaque instances (alpha cutouts, glass, GI mode Disabled) costs the other ray traced passes.
 
+## Owed or small, from the R7 step 4 review (PR 201)
+
+- Owed on Thor: GPU time of the four gather passes, and the pool with its plants (3 to 5 minutes a frame on a software renderer).
+- Moving objects build no history; it needs motion vectors.
+- The history does not compare normals, so light can smear across a sharp edge for a few frames.
+- For about ten frames after the sun goes off, the old bounce colour still shows.
+- Every ray hit traces a shadow ray per light of its volume; sample a few lights instead when there are many.
+- Compare the gather with a reference from another renderer (Cycles). The one used so far is our own path tracer.
+- The TLAS stops at 131072 instances, which the pool with plants exceeds. The rest are not traced.
+
 ## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125 and 142)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and

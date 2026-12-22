@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ud1utukekci8"
+path="res://.godot/imported/dof_focus.glsl-5de34643534872b8571ad71bb60a8bb3.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/dof_focus.glsl"
+dest_files=["res://.godot/imported/dof_focus.glsl-5de34643534872b8571ad71bb60a8bb3.res"]
+
+[params]
+

@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 38 of 100** (rendering and lighting 35, post 41, geometry 37, tools 41).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 38 of 100** (rendering and lighting 36, post 42, geometry 37, tools 41).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -118,17 +118,17 @@ is part of the first feature that needs it.
 
 ## Index
 
-### Rendering and lighting (average 35)
+### Rendering and lighting (average 36)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 66 | Both |
-| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 34 | Engine C++ on `aaa/4.7` |
+| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 38 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 44 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](R5-shadows.md) | 56 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
-| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 29 | Engine C++ |
+| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 31 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 60 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
@@ -147,7 +147,7 @@ is part of the first feature that needs it.
 | R23 | [GPU work graphs](R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
 | R24 | [Gaussian splats and radiance fields](R24-gaussian-splats-and-radiance-fields.md) (new) | 18 | Add-on (compute) first |
 
-### Post, camera and image quality (average 41)
+### Post, camera and image quality (average 42)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -155,7 +155,7 @@ is part of the first feature that needs it.
 | P2 | [Upscaling and frame generation](P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](P3-tonemapping-and-grading.md) | 66 | Add-on |
 | P4 | [Auto exposure](P4-auto-exposure.md) | 61 | Add-on |
-| P5 | [Depth of field](P5-depth-of-field.md) | 50 | Add-on first |
+| P5 | [Depth of field](P5-depth-of-field.md) | 62 | Add-on first |
 | P6 | [Motion blur](P6-motion-blur.md) | 62 | Add-on |
 | P7 | [Lens effects](P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](P8-hdr-display-output.md) | 30 | Add-on |
@@ -176,7 +176,7 @@ is part of the first feature that needs it.
 | G5 | [Texture streaming](G5-texture-streaming.md) | 58 | Engine C++ |
 | G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
-| G8 | [Rubble and debris](G8-rubble-and-debris.md) | 62 | Add-on |
+| G8 | [Rubble and debris](G8-rubble-and-debris.md) | 66 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 54 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 34 | Engine C++ and add-ons; RigLogic is MIT |
