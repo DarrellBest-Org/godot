@@ -350,9 +350,6 @@
 			A value of [code]0.0[/code] disables global volumetric fog while allowing [FogVolume]s to display volumetric fog in specific areas.
 			To make volumetric fog work as a volumetric [i]lighting[/i] solution, set [member volumetric_fog_density] to the lowest non-zero value ([code]0.0001[/code]) then increase lights' [member Light3D.light_volumetric_fog_energy] to values between [code]10000[/code] and [code]100000[/code] to compensate for the very low density.
 		</member>
-		<member name="volumetric_fog_multiple_scattering" type="float" setter="set_volumetric_fog_multiple_scattering" getter="get_volumetric_fog_multiple_scattering" default="0.0">
-			How much light scattered more than once the volumetric fog adds, from [code]0.0[/code] (single scattering, the stock look) to [code]1.0[/code]. Adds two cheap octaves of scattering with wider phase functions and softer shadows, which brightens fog in shadow and around lights and softens the forward-scattering glare of a large [member volumetric_fog_anisotropy]. Costs a few extra instructions per light in each fog cell. Forward+ only.
-		</member>
 		<member name="volumetric_fog_detail_spread" type="float" setter="set_volumetric_fog_detail_spread" getter="get_volumetric_fog_detail_spread" default="2.0">
 			The distribution of size down the length of the froxel buffer. A higher value compresses the froxels closer to the camera and places more detail closer to the camera.
 		</member>
@@ -373,6 +370,9 @@
 		</member>
 		<member name="volumetric_fog_length" type="float" setter="set_volumetric_fog_length" getter="get_volumetric_fog_length" default="64.0">
 			The distance over which the volumetric fog is computed. Increase to compute fog over a greater range, decrease to add more detail when a long range is not needed. For best quality fog, keep this as low as possible. See also [member ProjectSettings.rendering/environment/volumetric_fog/volume_depth].
+		</member>
+		<member name="volumetric_fog_multiple_scattering" type="float" setter="set_volumetric_fog_multiple_scattering" getter="get_volumetric_fog_multiple_scattering" default="0.0">
+			Adds multiple scattering to the volumetric fog: the single scattering term plus two extra octaves, from [code]0.0[/code] (single scattering only, the stock look and cost) to [code]1.0[/code]. Each octave has a wider phase function and a weaker shadow, which brightens fog in shadow and around lights and softens the forward-scattering glare of a large [member volumetric_fog_anisotropy]. It is not energy normalised: it adds light (up to 1.75 times at [code]1.0[/code]) rather than redistributing it, and a high strength fills hard shadows. Forward+ only.
 		</member>
 		<member name="volumetric_fog_sky_affect" type="float" setter="set_volumetric_fog_sky_affect" getter="get_volumetric_fog_sky_affect" default="1.0">
 			The factor to use when affecting the sky with volumetric fog. [code]1.0[/code] means that volumetric fog can fully obscure the sky. Lower values reduce the impact of volumetric fog on sky rendering, with [code]0.0[/code] not affecting sky rendering at all.
