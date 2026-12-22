@@ -9,6 +9,7 @@ env_virtual_geometry.Prepend(CPPPATH=["#thirdparty/meshoptimizer"])
 
 if env["vulkan"] or env["d3d12"] or env["metal"]:
     env_virtual_geometry.GLSL_HEADER("virtual_geometry_cull.glsl")
+    env_virtual_geometry.GLSL_HEADER("virtual_geometry_hiz.glsl")
     env_virtual_geometry.Append(CPPDEFINES=["VIRTUAL_GEOMETRY_GPU_ENABLED"])
 
 env_virtual_geometry.add_source_files(env.modules_sources, "*.cpp")

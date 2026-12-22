@@ -1,0 +1,111 @@
+/**************************************************************************/
+/*  virtual_geometry_culler.h                                             */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/math/transform_3d.h"
+#include "core/templates/safe_refcount.h"
+#include "core/templates/vector.h"
+#include "core/variant/variant.h"
+
+// GPU side of VirtualMultiMeshInstance3D: picks and culls the clusters of one
+// node with compute passes (virtual_geometry_cull.glsl) and keeps a depth
+// pyramid per render target for the occlusion tests. Everything here runs on the
+// render thread; only the statistics may be read from elsewhere.
+namespace VirtualGeometryCuller {
+
+// Push constant of every pass; the same layout is in the shader.
+struct PushConstant {
+	uint32_t instance_count = 0;
+	uint32_t cluster_count = 0;
+	uint32_t chunk_count = 0;
+	uint32_t max_chunks = 0;
+	uint32_t max_visible = 0;
+	uint32_t pool_capacity = 0;
+	float pixels_per_unit = 0.0f; // 0 selects the root cut.
+	uint32_t orthogonal = 0;
+	uint32_t flags = 0;
+	uint32_t late = 0;
+	uint32_t pad[2] = {};
+};
+static_assert(sizeof(PushConstant) == 48);
+
+enum CullFlags {
+	FLAG_FRUSTUM = 1,
+	FLAG_OCCLUSION = 2,
+};
+
+// The GPU picks an error threshold from this ladder to fit the budget. The steps
+// are small so that a change of threshold changes little on screen.
+constexpr uint32_t THRESHOLDS = 64;
+constexpr float THRESHOLDS_PER_OCTAVE = 6.0f;
+
+constexpr uint32_t CHUNK_SIZE = 64; // Clusters skipped or tested together.
+constexpr uint32_t CHUNK_STRIDE = 8; // Floats: sphere, error, padding.
+constexpr uint32_t INSTANCE_STRIDE = 16; // Floats: camera-relative rows, largest scale.
+constexpr uint32_t VIEW_SIZE = (6 * 4 + THRESHOLDS) * sizeof(float); // Planes, thresholds.
+constexpr uint32_t HEADER_SIZE = sizeof(PushConstant) + VIEW_SIZE; // Of the frame data, before the instances.
+constexpr uint32_t DISPATCH_LIMIT = 65535; // Workgroups per dimension that every device has.
+
+// Filled when stats are on, with a readback that stalls.
+struct Stats {
+	SafeNumeric<uint32_t> triangles; // Drawn for the camera.
+	SafeNumeric<uint32_t> cut_triangles; // In the whole cut.
+	SafeNumeric<uint32_t> clusters; // In the whole cut.
+	SafeNumeric<uint32_t> error_bits; // A float.
+};
+
+struct CutSettings {
+	RID mesh;
+	RID multimesh;
+	uint32_t cluster_count = 0;
+	uint32_t instance_count = 0;
+	uint32_t pool_capacity = 0; // Indices.
+	uint32_t max_visible = 0; // Clusters.
+	bool read_stats = false;
+};
+
+struct Cut;
+
+Cut *cut_create(const CutSettings &p_settings); // From any thread; the rest is for the render thread.
+const Stats &cut_get_stats(const Cut *p_cut);
+
+// The cut is passed as an integer to fit in a Callable's bound arguments.
+void cut_init(uint64_t p_cut, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
+// p_frame_data is a PushConstant, the frustum planes, the thresholds and the
+// instances, all relative to p_eye. p_viewport is the only one culled for.
+void cut_update(uint64_t p_cut, const PackedByteArray &p_frame_data, const Vector3 &p_eye, RID p_viewport);
+void cut_free(uint64_t p_cut);
+
+// For every CHUNK_SIZE clusters, the sphere around the LOD spheres of their
+// parents and the largest error of those: an upper bound for all of them.
+PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod);
+
+} // namespace VirtualGeometryCuller

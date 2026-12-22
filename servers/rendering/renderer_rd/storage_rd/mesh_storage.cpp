@@ -1859,8 +1859,8 @@ void MeshStorage::_multimesh_create_command_buffer(MultiMesh *multimesh) {
 	// the owner fills each command (multi-draw), e.g. one per instance from compute.
 	const uint32_t command_size = sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE;
 	Vector<uint8_t> data;
-	data.resize_initialized(command_size * mesh->surface_count * multimesh->indirect_draw_count);
-	if (multimesh->indirect_draw_count == 1) {
+	data.resize_initialized(command_size * mesh->surface_count * multimesh->indirect_draw_count * (multimesh->indirect_view_sets ? 3 : 1));
+	if (multimesh->indirect_draw_count == 1 && !multimesh->indirect_view_sets) {
 		for (uint32_t i = 0; i < mesh->surface_count; i++) {
 			const uint32_t count = mesh_surface_get_vertices_drawn_count(mesh->surfaces[i]);
 			const uint32_t instance_count = MAX(multimesh->visible_instances, 0);
@@ -2358,6 +2358,18 @@ void MeshStorage::_multimesh_set_indirect_draw_count(RID p_multimesh, int p_coun
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MULTIMESH);
 }
 
+void MeshStorage::multimesh_set_indirect_view(RID p_multimesh, RID p_render_target, bool p_late) {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL(multimesh);
+	ERR_FAIL_COND_MSG(!multimesh->indirect, "The multimesh must be allocated with use_indirect.");
+	multimesh->indirect_view_target = p_render_target;
+	multimesh->indirect_view_late = p_late;
+	if (!multimesh->indirect_view_sets) {
+		multimesh->indirect_view_sets = true;
+		_multimesh_create_command_buffer(multimesh);
+	}
+}
+
 RID MeshStorage::_multimesh_get_buffer_rd_rid(RID p_multimesh) const {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, RID());
@@ -2405,7 +2417,7 @@ void MeshStorage::_multimesh_set_visible_instances(RID p_multimesh, int p_visibl
 
 	multimesh->visible_instances = p_visible;
 
-	if (multimesh->indirect && multimesh->indirect_draw_count == 1 && multimesh->command_buffer.is_valid()) { //we have to update the command buffer for the instance counts, in each stride this will be the second integer.
+	if (multimesh->indirect && multimesh->indirect_draw_count == 1 && !multimesh->indirect_view_sets && multimesh->command_buffer.is_valid()) { //we have to update the command buffer for the instance counts, in each stride this will be the second integer.
 		Mesh *mesh = mesh_owner.get_or_null(multimesh->mesh);
 		if (mesh != nullptr) {
 			for (uint32_t i = 0; i < mesh->surface_count; i++) {

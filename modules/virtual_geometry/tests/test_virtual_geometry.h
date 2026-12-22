@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../virtual_geometry_builder.h"
+#include "../virtual_geometry_culler.h"
 #include "../virtual_mesh.h"
 #include "../virtual_mesh_instance_3d.h"
 #include "../virtual_multi_mesh_instance_3d.h"
@@ -378,6 +379,41 @@ TEST_CASE("[SceneTree][VirtualGeometry] VirtualMeshInstance3D follows the camera
 	memdelete(instance);
 }
 
+TEST_CASE("[VirtualGeometry] Chunk bounds never hide a cluster of the cut") {
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	REQUIRE(vm->create_from_arrays(make_grid_arrays(128)) == OK);
+	const PackedFloat32Array lod = vm->get_cluster_lod();
+	const PackedFloat32Array chunks = VirtualGeometryCuller::build_chunks(lod);
+	const int cluster_count = vm->get_cluster_count();
+	const int chunk_count = chunks.size() / VirtualGeometryCuller::CHUNK_STRIDE;
+	REQUIRE(chunk_count == (cluster_count + 63) / 64);
+	REQUIRE(chunk_count > 1);
+
+	// Same as error_at() in the shader.
+	const auto error_at = [](const Vector3 &p_eye, const float *p_sphere) {
+		if (p_sphere[4] >= FLT_MAX) {
+			return FLT_MAX;
+		}
+		const float distance = Vector3(p_sphere[0], p_sphere[1], p_sphere[2]).distance_to(p_eye) - p_sphere[3];
+		return p_sphere[4] / MAX(distance, 1e-6f);
+	};
+	int skippable = 0;
+	int broken = 0;
+	for (const float distance : { 1.0f, 30.0f, 1000.0f }) {
+		const Vector3 eye(distance, distance, 5.0f);
+		for (int chunk = 0; chunk < chunk_count; chunk++) {
+			const float bound = error_at(eye, chunks.ptr() + chunk * VirtualGeometryCuller::CHUNK_STRIDE);
+			skippable += bound < 1e-3f ? 1 : 0;
+			for (int c = chunk * 64; c < MIN((chunk + 1) * 64, cluster_count); c++) {
+				broken += error_at(eye, lod.ptr() + c * VirtualMesh::LOD_STRIDE + 5) > bound ? 1 : 0;
+			}
+		}
+	}
+	CHECK(broken == 0);
+	CHECK(skippable > 0);
+}
+
 TEST_CASE("[SceneTree][VirtualGeometry] VirtualMultiMeshInstance3D draws many instances") {
 	Ref<VirtualMesh> vm;
 	vm.instantiate();
@@ -395,6 +431,9 @@ TEST_CASE("[SceneTree][VirtualGeometry] VirtualMultiMeshInstance3D draws many in
 	// Tests run without a RenderingDevice: every instance draws the root cut.
 	CHECK_FALSE(field->is_gpu_driven());
 	CHECK(field->get_drawn_triangle_count() == 5 * vm->get_root_triangle_count());
+	CHECK(field->get_cut_triangle_count() == field->get_drawn_triangle_count());
+	CHECK(field->is_frustum_culling_enabled());
+	CHECK(field->is_occlusion_culling_enabled());
 	const AABB aabb = field->get_aabb();
 	CHECK(aabb.has_point(Vector3(1, 0, 1)));
 	CHECK(aabb.has_point(Vector3(89, 0, 9)));
