@@ -171,7 +171,7 @@ is part of the first feature that needs it.
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
 | G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 47 | Add-on |
-| G3 | [Virtual geometry](G3-virtual-geometry.md) | 38 | Engine C++; the largest engine job on the list |
+| G3 | [Virtual geometry](G3-virtual-geometry.md) | 44 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 46 | Engine C++ |
 | G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
