@@ -5,6 +5,8 @@ and raises AaaError on failure.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import math
 import shutil
@@ -26,6 +28,7 @@ from aaa_platform import (
     tilewear,
     wear,
     wetness,
+    world,
 )
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
@@ -590,6 +593,66 @@ class Platform:
             "folder": str(folder),
         }
         (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def world_stream(
+        self,
+        flight: world.Flight | None = None,
+        manifest: str | None = None,
+        *,
+        cells: int = 40,
+        cell_size: float = 128.0,
+        rendered: bool = False,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """A camera flown through a streamed world (G6): AaaWorldStreamer on ``manifest``, or on a synthetic city of
+        ``cells`` x ``cells`` tiles that slices/world/build_city.gd writes once into the artifacts. Reports frame times,
+        the streamer's share, tiles, memory, the distance at which tiles appear and thrash (world.py), with every
+        frame in ``run.json`` and a picture. Headless unless ``rendered``: a renderer adds what drawing costs."""
+        flight = flight or world.Flight()
+        flight.check()
+        if not 2 <= cells <= 200 or not 8 <= cell_size <= 4096:
+            raise AaaError("bad_request", "cells is 2 to 200 a side and cell_size 8 to 4096 metres.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "world_stream"
+        folder.mkdir(parents=True, exist_ok=True)
+        if manifest is not None:
+            tiles = self._path(manifest)
+            if not tiles.is_file():
+                raise AaaError("not_found", f"No manifest at {manifest}.")
+        else:
+            script = self.settings.inside_project("res://slices/world/build_city.gd")
+            recipe = hashlib.sha256(script.read_bytes()).hexdigest()[:8]
+            city = self.settings.artifacts / "world_city" / f"{cells}x{cell_size:g}_{recipe}"
+            tiles = city / "manifest.json"
+            if not tiles.is_file():  # written last
+                self.godot.run_script(
+                    "res://slices/world/build_city.gd", [str(city), str(cells), str(cell_size), "1"], timeout=1800
+                )
+        try:
+            contents = json.loads(tiles.read_text(encoding="utf-8"))
+        except ValueError as error:
+            raise AaaError("bad_manifest", f"{tiles} is not JSON: {error}") from None
+        run_file = folder / "run.json"
+        run_file.unlink(missing_ok=True)
+        request = flight.request(contents, tiles, run_file)
+        request_file = folder / "request.json"
+        request_file.write_text(json.dumps(request), encoding="utf-8")
+        limit = 600 + 4 * flight.laps * flight.distance / flight.speed
+        log = self.godot.run_script(
+            "res://addons/aaa_world/world_fly.gd", [str(request_file)], timeout=limit, rendered=rendered
+        )["log"]
+        run = json.loads(run_file.read_text(encoding="utf-8"))
+        report = {
+            "ok": True,
+            "manifest": str(tiles),
+            "flight": dataclasses.asdict(flight),
+            **world.analyse(run, flight, request["streamer"]["load_radius"]),
+        }
+        kind = "whole tiles, no budget" if flight.naive else f"budget {flight.budget_ms:g} ms"
+        title = f"{len(contents['tiles'])} tiles, {flight.speed:g} m/s, {kind}"
+        report["plot"] = str(world.plot(run, flight, title, folder / "world_stream.png"))
+        report |= {"folder": str(folder), "log": log}
+        (folder / "world_stream.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
     def sky_day(
