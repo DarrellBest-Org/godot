@@ -23,7 +23,7 @@ extends Node3D
 ##
 ## Handheld: `shake` above 0 lets the camera's aim wander by up to that many degrees up and down and left and right
 ## (half as much in roll), slowly and smoothly, `shake_speed` times a second, also while it holds on a key. The
-## wander is two sine waves an axis with phases from `shake_seed`: the same every run, on every machine. The
+## wander is two sine waves an axis with phases worked out from `shake_seed` in this script: the same every run. The
 ## camera's position does not shake, so the path's clearance holds. `steady(at)` is the pose without it.
 
 const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
@@ -129,7 +129,7 @@ func duration() -> float:
 ## The camera pose `at` seconds into the path (clamped to its start and end), handheld shake included.
 func sample(at: float) -> Transform3D:
 	var pose := steady(at)
-	if shake <= 0.0:
+	if not shake > 0.0:  # also a NaN
 		return pose
 	var wander := shake_at(at)
 	# Turned about the camera's own axes: yaw, then pitch, then roll, each a fraction of a degree.
@@ -140,15 +140,19 @@ func sample(at: float) -> Transform3D:
 ## The handheld wander `at` seconds in, in degrees: pitch (x), yaw (y) and roll (z). Each of pitch and yaw stays
 ## within `shake`, roll within half of it.
 func shake_at(at: float) -> Vector3:
-	var random := RandomNumberGenerator.new()
-	random.seed = shake_seed
 	var wander := Vector3.ZERO
 	for axis in 3:
-		# A slow wave and a quicker, weaker one at a ratio that never lines up: no visible repeat in a shot.
-		var slow := sin(TAU * (shake_speed * at + random.randf()))
-		var quick := sin(TAU * (shake_speed * 2.3 * at + random.randf()))
+		# A slow wave and a quicker, weaker one, 2.3 times as fast: the wander repeats only every 10 / shake_speed
+		# seconds (20 s as set), longer than a shot.
+		var slow := sin(TAU * (shake_speed * at + _phase(axis * 2)))
+		var quick := sin(TAU * (shake_speed * 2.3 * at + _phase(axis * 2 + 1)))
 		wander[axis] = shake * (0.65 * slow + 0.35 * quick) * (0.5 if axis == 2 else 1.0)
 	return wander
+
+
+## A wave's phase (0 to 1) from `shake_seed`: plain arithmetic, so it does not depend on the engine's random numbers.
+func _phase(wave: int) -> float:
+	return fposmod(sin(float(shake_seed) * 12.9898 + float(wave) * 78.233) * 43758.5453, 1.0)
 
 
 ## The pose `at` seconds in without the handheld shake: on the curve, turned as the keys say.
@@ -241,8 +245,8 @@ func release_camera() -> void:
 func problem() -> String:
 	if seconds <= 0.0 and not (speed > 0.0 and is_finite(speed)):  # with `seconds` set the speed is not used
 		return "speed must be above 0 (got %s)" % speed
-	if not (shake >= 0.0 and is_finite(shake)):
-		return "shake must be 0 degrees or above (got %s)" % shake
+	if not (shake >= 0.0 and shake <= 10.0):
+		return "shake must be 0 to 10 degrees (got %s)" % shake
 	if shake > 0.0 and not (shake_speed > 0.0 and is_finite(shake_speed)):
 		return "shake_speed must be above 0 (got %s)" % shake_speed
 	if not (ease_seconds >= 0.0 and is_finite(ease_seconds)):

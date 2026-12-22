@@ -296,6 +296,11 @@ func _step_camera_path(path_name: String) -> Dictionary:
 					# process frames (not of frames drawn, which stops while a window is minimized). Measured: the
 					# file with this number is the first to show a shot's first pose, with and without steps before.
 					"drawn": Engine.get_process_frames()})
+			if shot.get(&"shake") > 0.0:  # handheld: what the hand added (degrees: pitch, yaw, roll) and the aim without it
+				var wander: Vector3 = shot.call(&"shake_at", seconds)
+				var aim: Vector3 = -(shot.call(&"steady", seconds) as Transform3D).basis.z
+				frames[-1]["wander"] = [wander.x, wander.y, wander.z]
+				frames[-1]["steady_forward"] = [aim.x, aim.y, aim.z]
 		var index := 0
 		for key: Node3D in shot.call(&"keys"):
 			var at: float = shot.call(&"key_time", index)
