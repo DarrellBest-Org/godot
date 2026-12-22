@@ -47,6 +47,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P1, P9 | Image sharpness: shimmering debris and tile moire, soft fine detail (gap 9 in GAPS.md): temporal stability and detail measures on the pool, checked with motion blur (#84) | Claude (Angel's thread) | claimed | `claude/image-sharpness` | | 2026-12-22 06:00 | entrance #86 in review |
 | G8 | Rubble step 3: wet, darker heaps (a `wetness` setting on rubble, timber and soil; 0 is dry), debris spread along the walls, no burnt-out crest in sun | Claude (Angel's thread) | in progress | `claude/wet-debris` | | 2026-12-22 08:06 | materials and placement only, no lights; step 2 merged (#106) |
 | R9, R8, R5 | Cloud shadows that move over the ground: a mask texture on DirectionalLight3D (surfaces and volumetric fog), fed by `aaa_sky`'s cloud shadow map. Engine C++ on `aaa/4.7`, then the add-on on `master` | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 08:47 | small edit in the directional light loop; the RT sun shadows (R7 step 3) edit the same shader |
+| G9, G2 | Trees with distance versions (lit impostors past a distance set by tree size, no pop at the swap) and foliage density per `AaaQuality` preset; HIGH stays as it is | Claude (Angel's thread) | claimed | `feature/project-thread-tou0y2` | | 2026-12-22 09:45 | follow-ups from the review of #119 |
 
 ## Free to claim (highest impact first)
 
