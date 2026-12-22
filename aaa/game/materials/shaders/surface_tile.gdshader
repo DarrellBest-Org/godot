@@ -1,11 +1,12 @@
 // Glazed ceramic tile: the worn-tile surface (addons/aaa_render/shaders/tile_surface.gdshaderinc: uneven setting, chips,
-// cracks, missing tiles over mortar, grime that follows the wear volume), a photographed stain layer, and puddles.
+// cracks, missing tiles over mortar, grime that follows the wear volume), a photographed stain
+// layer, and rain water standing on it (addons/aaa_water/shaders/wetness.gdshaderinc).
 shader_type spatial;
 
 #include "surface_common.gdshaderinc"
 #include "res://addons/aaa_render/shaders/tile_surface.gdshaderinc"
+#include "res://addons/aaa_water/shaders/wetness.gdshaderinc"
 
-uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 // A photographed stain layer (a scan's albedo, e.g. a stained plaster wall): its colour relative to
 // stain_reference multiplies the tile, so real grime, rust bleed and mould patterns sit on the glaze.
 uniform sampler2D stain_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -16,23 +17,7 @@ uniform float stain_strength : hint_range(0.0, 1.5) = 0.8;
 // Test hook for the reference-comparison checks: adds to the final roughness. Leave at 0.
 uniform float roughness_bias = 0.0;
 
-// Planar reflection (set each frame by an AaaPlanarReflection node): the mirror camera's image, its
-// view-projection, the plane's height and the strength. Only puddles on that plane use it.
-uniform sampler2D reflection_texture : hint_default_black, filter_linear, repeat_disable;
-uniform mat4 reflection_view_projection;
-uniform float reflection_plane_y = -1000.0;
-uniform float reflection_strength = 0.0;
-
 varying vec3 world_pos;
-
-// The mirror is HDR: the sun's disc can overflow half floats. Clamp, and drop NaN, before it is lit.
-vec3 mirror_sample(vec2 uv) {
-	vec3 c = texture(reflection_texture, uv).rgb;
-	if (any(isnan(c))) {
-		return vec3(0.0);
-	}
-	return min(c, vec3(32.0));
-}
 varying vec3 world_normal;
 
 void vertex() {
@@ -55,32 +40,15 @@ void fragment() {
 		rough = mix(rough, 0.85, dark * stain_strength);
 	}
 
-	// Standing water collects where the sky (leaks, open roof) reaches the floor.
-	vec2 wet = puddles(world_pos, wn, clamp(wetness + 0.7 * wear_at(world_pos, wn).sky, 0.0, 1.0));
-	apply_wetness(wet, mix(0.15, 0.9, tile.porosity), albedo, rough);
+	Wet wet = wet_at(world_pos, wn, tile.relief);
+	wet_apply(wet, world_pos, tile.porosity, albedo, rough);
+	rough = clamp(rough + roughness_bias, 0.02, 1.0);
+	WetShade shade = wet_shade(wet, world_pos, mat3(VIEW_MATRIX) * tile.normal, VIEW, INV_VIEW_MATRIX, PROJECTION_MATRIX, tile.porosity, rough);
 
-	NORMAL = normalize(mat3(VIEW_MATRIX) * mix(tile.normal, wn, wet.x));
-
-	// Standing water on the mirror's plane reflects the scene through the planar mirror (Schlick, water F0
-	// 0.02), and its own specular is turned down there so the sky probe does not add a second reflection.
-	// Orthographic views skip it: the engine's ray tracing surface cache captures the material that way, and a
-	// screen-space mirror in EMISSION would be stored as light the floor gives off.
-	float mirrored = 0.0;
-	if (PROJECTION_MATRIX[3][3] == 0.0 && reflection_strength > 0.0 && wet.x > 0.0 && abs(world_pos.y - reflection_plane_y) < 0.05) {
-		vec4 clip = reflection_view_projection * vec4(world_pos, 1.0);
-		if (clip.w > 0.0) {
-			vec2 ripple = vec2(value_noise2(world_pos.xz * 9.0), value_noise2(world_pos.xz * 9.0 + 17.0)) - 0.5;
-			vec2 mirror_uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5 + ripple * 0.004;
-			float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-			float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-			mirrored = wet.x;
-			EMISSION = mirror_sample(mirror_uv) * fresnel * mirrored * reflection_strength;
-			albedo *= mix(1.0, 0.5, mirrored);
-		}
-	}
-
-	ALBEDO = albedo;
-	ROUGHNESS = clamp(rough + roughness_bias, 0.02, 1.0);
+	NORMAL = shade.normal;
+	ALBEDO = albedo * shade.diffuse;
+	EMISSION = shade.emission;
+	ROUGHNESS = rough;
 	METALLIC = 0.0;
-	SPECULAR = mix(0.5, 0.0, mirrored);
+	SPECULAR = 0.5 * shade.specular;
 }

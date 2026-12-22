@@ -241,6 +241,16 @@ async def bake_wear(scene: str, out: str | None = None, voxel: float | None = No
 
 
 @server.tool()
+async def bake_wetness(scene: str, out: str | None = None) -> dict[str, Any]:
+    """Solves where rain water stands on a scene's level floors, so puddles sit in real low spots. Each
+    AaaWetnessMap node (addons/aaa_water) names one floor area and its settlement, fall and rainfall; rain comes in
+    where the sky shows, runs downhill, fills the depressions and spills over open edges. Writes
+    <out>_<node name>.png per node (RGBA8: fine and coarse water clearance, soak, silt), its .import and one
+    <out>.json with the puddle statistics. Headless, seconds. Default prefix: the scene's path + _wetness."""
+    return await _call(lambda: platform().wetness(scene, out))
+
+
+@server.tool()
 async def import_splats(
     ply: str,
     out: str | None = None,

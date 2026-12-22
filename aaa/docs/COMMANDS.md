@@ -30,6 +30,7 @@ review), 2 usage error or missing tool.
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
+| `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
@@ -90,6 +91,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `scan_material` | service, CLI and MCP (`tests/test_scan.py`) | see "Scanned materials" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
+| `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
@@ -562,6 +564,56 @@ and the three colours. The node finds every ShaderMaterial under its parent that
 the box and texture on it; `strength` 0 (or no texture) leaves every surface as it was. Re-run `aaa wear` after
 moving geometry, as with a lightmap.
 
+## Wetness maps
+
+`aaa wetness res://SCENE [--out res://PREFIX]` (MCP `bake_wetness`) solves where rain water stands on a scene's level
+floors, so puddles sit in real low spots. Each `AaaWetnessMap` node (`addons/aaa_water/wetness_map.gd`) is one floor
+area centred on the node, its origin on the floor plane, not rotated; a scene may hold several (a deck, a basin
+floor). `wear_dump.gd` (shared with `aaa wear`) gives the triangles, then `wetness.py`:
+
+1. **Floor**: near-level surfaces within 0.15 m of the plane, plus seeded settlement (`settlement_mm`, about peak to
+   peak; `settlement_scale_m`, the longest wavelength) and `fall` (meters of drop per meter along X and Z). Solid
+   geometry crossing 5 cm above the plane is wall; where there is no floor (a pool's edge) water runs off.
+2. **Rain**: the sky each cell sees through roof openings and windows, plus a small base.
+3. **Water**: every cell drains to its depression; each fills, then spills over its lowest saddle into the next one or
+   off an open edge. Volume is conserved. `rainfall` 1 brings as much water as all low spots hold. Floor enclosed by
+   walls on all sides gets an outlet at its median height, so it never floods.
+
+| Channel | Field |
+|---|---|
+| R | fine clearance: water level minus floor height, -8..+8 mm as 0..1 |
+| G | coarse clearance: the same, -40..+120 mm as 0..1 |
+| B | soak: rain and splash, standing water or not |
+| A | silt: where water stands deepest, and along walls and obstacles |
+
+Clearance is positive under water and at most 0 on dry floor, where it follows the nearest puddle's level and falls off
+with distance. Columns are world X, rows world Z. Output per node: `<prefix>_<node_name>.png` and its `.import`
+(lossless, mipmaps, linear; an existing one is kept), and one `<prefix>.json` with settings and statistics. Default
+prefix: the scene's path + `_wetness`. Assign the PNG to the node's `map`. MultiMesh scatter (rubble, litter) and nodes in
+`aaa_no_wear` or `aaa_no_reference` are left out, as in the wear bake.
+
+The node sets `wetness_map`, `wetness_origin` (min corner x, floor y, min corner z), `wetness_extent` (X, Z meters) and
+`wetness_strength` (0 with no map) on its `materials`; a material belongs to one map, a second claimant reports an
+error. `clearance_at(world)` reads the map on the CPU (meters; `OUTSIDE`, -1000, beyond the area) to place floating
+debris. Re-run `aaa wetness` after moving geometry or changing the node's bake settings.
+
+
+To draw it, a shader includes `res://addons/aaa_water/shaders/wetness.gdshaderinc` and makes three calls after its dry
+surface is done: `wet_at(world_pos, normal, relief)`, `wet_apply(...)` and `wet_shade(...)` (`surface_tile.gdshader` is
+the example). `relief` is the surface's height off its face in meters, so water fills joints, chips and holes first.
+Dials per material: `wet_mud`, `wet_silt`, `wet_dust_film`, `wet_absorption`, `wet_drips`. An `AaaPlanarReflection` that
+names the material gives sharp reflections. `AaaFloatingDebris` puts dead leaves on the water of a map.
+
+## Deeper water
+
+`AaaWaterSurface` (`addons/aaa_water/water_surface.gd`) is a level rectangle of still or slow water: pools, tanks,
+flooded rooms, ponds. Place it at the surface over any opaque geometry and pick a `preset` (clear, green, muddy), or set
+`absorption` and `scattering` per metre. For caustics, set `sun` and list the submerged materials in
+`caustic_receivers`; their shaders include `res://addons/aaa_water/shaders/caustics.gdshaderinc`, which says how. Puddles
+a few millimetres deep are the wetness maps above, not this. `slices/water_test` is the example scene, and
+`tests/test_water.py` measures the shader against its formulas. It reads the depth buffer, so capture on llvmpipe with
+quality low or high: 2x MSAA there leaves the depth texture empty.
+
 ## Worn tile
 
 `aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material
@@ -933,8 +985,12 @@ The face moves:
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
 that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
-Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
-tongue.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement.
+
+`mouth.gdshader` tells tongue, gums, lining and teeth apart by the kit's polygon numbers and follows the lips on the rig:
+they decide how much sky a spot inside the mouth sees and where their shadow falls, as shadow maps are too coarse for it. It
+only works on heads from `build_head.py`. The tongue rests; no expression moves it. Pictures: `docs/images/portrait-mouth.jpg`
+(before, now, path traced).
 
 Wrinkles come with the expression: `face_folds.png` holds every fold fully formed (forehead, frown, nose, crow's feet,
 under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
@@ -953,10 +1009,19 @@ cd aaa/blender/character; SCAN=../../sources/character/scan
 python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
 python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
     --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/_ann --person ann.json --size 2048
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
 python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
+```
+
+`--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
+nobody's likeness and needs no credit. Skin and hair of made-up people are still rough. To look at heads and expressions:
+
+```bash
+godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
+    /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
 ```
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
