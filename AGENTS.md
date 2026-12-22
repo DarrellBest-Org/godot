@@ -216,9 +216,9 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 31 of 100** (rendering and lighting 24, post 40, geometry 28, tools 37).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 32 of 100** (rendering and lighting 27, post 41, geometry 29, tools 40).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
-runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no engine patch yet.
+runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
 **Build order (highest impact first):**
 
@@ -236,7 +236,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 12. G18 and G16: cinematics and VFX.
 13. R24 and T16: scans and splats.
 
-### Rendering and lighting (average 24)
+### Rendering and lighting (average 27)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -265,7 +265,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | R23 | [GPU work graphs](aaa/docs/features/R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
 | R24 | [Gaussian splats and radiance fields](aaa/docs/features/R24-gaussian-splats-and-radiance-fields.md) (new) | 0 | Add-on (compute) first |
 
-### Post, camera and image quality (average 40)
+### Post, camera and image quality (average 41)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -283,15 +283,15 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | P12 | [Variable rate shading](aaa/docs/features/P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](aaa/docs/features/P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 28)
+### Geometry, worlds, content and gameplay systems (average 29)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](aaa/docs/features/G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
 | G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 47 | Add-on |
-| G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 20 | Engine C++; the largest engine job on the list |
+| G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 30 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
-| G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 0 | Engine C++ |
+| G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 25 | Engine C++ |
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 55 | Add-on and tools |
 | G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 53 | Add-on |
@@ -316,7 +316,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | G27 | [ML animation and deformers](aaa/docs/features/G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](aaa/docs/features/G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 
-### Tools, pipeline and the agent platform (average 37)
+### Tools, pipeline and the agent platform (average 40)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|

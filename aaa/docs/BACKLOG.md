@@ -251,3 +251,9 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Ray tracing heaps only grow; add shrink or compaction for levels that peaked high.
 - `mesh_create_arrays_from_surface_data` runs on the render thread for every surface added with RT on; time it for big streamed meshes.
 - Add a scene-level test (add/free 600 meshes: stats return to 0, heap capacity stable, no errors).
+
+## Owed or small, from the G5 step 1 review (PR 83)
+
+- Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost and swap cost of texture streaming.
+- Warn once when the textures that must stay loaded (full-resolution uses plus the smallest mips) exceed the budget by
+  themselves. Today it only shows in the reported numbers.
