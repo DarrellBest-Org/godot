@@ -3,7 +3,7 @@ extends Node3D
 ## The big pieces that make a heap read as a collapse: broken timbers with splintered ends and slabs of concrete screed
 ## with their tiles still on. Each lies on the heap named by `heap` (rubble_field.gd, asked through its `surface_at`):
 ## propped on the highest points under it and never sunk deeper than `sink`. Deterministic for a `seed`, generated when
-## the scene loads, nothing stored. Every piece has a convex collision shape and casts shadows.
+## the scene loads, nothing stored. Every piece casts shadows; `solid` gives each a collision box.
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
 const TIMBER_SHADER := "res://addons/aaa_rubble/rubble_timber.gdshader"
@@ -35,6 +35,9 @@ const SLAB_SHAPES := 4
 @export var timber_material: Material
 ## Material of the slabs (rubble_kit.gdshader). Empty: the shader's defaults.
 @export var slab_material: Material
+## A collision box for each piece. Off by default: the heap under them is solid already, and loose planks a few
+## centimeters thick would snag a player walking over it.
+@export var solid := false
 ## Footstep surface of the collision body.
 @export var surface := "rubble"
 
@@ -56,7 +59,7 @@ func generate() -> Dictionary:
 	_heap = get_node_or_null(heap) if not heap.is_empty() else null
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var body := StaticBody3D.new()
+	var body := StaticBody3D.new()  # kept only when `solid`
 	body.name = "Collision"
 	body.set_meta(&"aaa_rubble", true)
 	body.set_meta(&"aaa_surface", surface)
@@ -66,8 +69,11 @@ func generate() -> Dictionary:
 		add_child(_slabs(rng, body))
 	if timber_count > 0:
 		add_child(_timbers(rng, body))
-	add_child(body)
-	stats["shapes"] = body.get_child_count()
+	stats["shapes"] = body.get_child_count() if solid else 0
+	if solid:
+		add_child(body)
+	else:
+		body.free()
 	return stats
 
 

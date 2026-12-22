@@ -22,7 +22,7 @@ func _initialize() -> void:
 	var unbounded_small := 0
 	for child in field.get_children():
 		var cell := child as MultiMeshInstance3D
-		if cell == null:  # the collision body
+		if cell == null or String(cell.name).begins_with("Far"):  # the collision body, the distant version
 			continue
 		var large := String(cell.name).begins_with("large")
 		if cell.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
@@ -46,6 +46,13 @@ func _initialize() -> void:
 			facing_down += 1 if Plane(faces[i], faces[i + 1], faces[i + 2]).normal.y < 0.0 else 0
 	stats["collision_smallest_triangle"] = smallest if body != null else 0.0
 	stats["collision_facing_down"] = facing_down
+	# The same pile with the covered pieces left in: its sizes follow the power law, and culling only removes.
+	field.fragment_count = mini(field.fragment_count, 100000)
+	field.skip_covered = false
+	var whole := field.generate()
+	field.skip_covered = true
+	stats["whole_sizes"] = [whole["small"], whole["medium"], whole["large"]]
+	stats["covered_share"] = 1.0 - float(field.generate()["drawn"]) / maxf(1.0, whole["drawn"])
 	_check_meshes(stats)
 	_check_litter(stats)
 	_check_large_debris(stats)
@@ -169,6 +176,7 @@ func _check_large_debris(stats: Dictionary) -> void:
 	wreck.bounds = Rect2(-3.0, -1.2, 6.0, 2.4)
 	wreck.timber_count = 12
 	wreck.slab_count = 8
+	wreck.solid = true
 	var made := wreck.generate()
 	var arrays := (wreck.get_node(^"Timbers") as MeshInstance3D).mesh.surface_get_arrays(0)
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]

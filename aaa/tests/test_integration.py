@@ -576,7 +576,10 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     big = pile(1_000_000, 7)
     assert big["requested"] == 1_000_000 and big["drawn"] + big["hidden"] == 1_000_000
     assert big["hidden"] > big["drawn"], "most of a pile's volume is buried"
-    assert big["small"] > big["medium"] > big["large"] > 0, "a power law: many small pieces, few large"
+    small, medium, large = big["whole_sizes"]
+    assert small > medium > large > 0, "a power law: many small pieces, few large (covered pieces included)"
+    assert 0.2 < big["covered_share"] < 0.9, "pieces under others are left out"
+    assert min(big["small"], big["medium"], big["large"]) > 0
     # Four kinds x three shapes per size class and cell: about 650 multimeshes for this 12 x 8 m pile.
     assert big["seconds"] < 120 and big["multimeshes"] < 800, "generous: slow CI machines vary"
     kinds = big["kinds"]

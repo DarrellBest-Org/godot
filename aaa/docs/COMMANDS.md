@@ -313,7 +313,8 @@ about 15,000 triangles. `stats.triangles` and `stats.far_triangles` give both. F
 `far_range` first, then `fragment_count`. Debris is on render layer 19, so the dust bed's Decal stays off it.
 
 **Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the
-heap named by `heap`: propped on the highest points under them, inside `bounds`, a box shape each. `timber_material` takes
+heap named by `heap`: propped on the highest points under them, inside `bounds`. `solid` gives each a collision box (off by default: the heap is solid, and loose
+planks snag a player walking over it). `timber_material` takes
 `rubble_timber.gdshader` with a wood scan. State: `large_debris.<node name>`.
 
 `AAA_RUBBLE_SCALE` (0 to 1, default 1) multiplies every pile's `fragment_count`, for slow machines. `rubble_check.gd` measures a pile headless:

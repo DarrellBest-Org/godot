@@ -254,6 +254,6 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 
 ## Owed, from the G8 debris review (PR 73)
 
-- Pool load time: on cloud llvmpipe it rose from about 99 s to 140-199 s with the soil banks and the new rubble. The cause is unknown (generating them takes about 3 s). Find it, and measure the load on Thor.
-- Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice) and of the rubble's multimeshes (one per kind, shape, size class and cell).
+- Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
+- Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice, plus its clods and chips) and of the rubble's multimeshes (one per kind, shape, size class and cell).
 - Owed on Thor: the crest of the basin heap is near white in direct sun at LOW on llvmpipe (view_5); check it on a real GPU.
