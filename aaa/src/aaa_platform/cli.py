@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,7 @@ from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, SKY_DAY, 
 USAGE_CODES = {
     "godot_not_found",
     "blender_not_found",
+    "cannot_start",
     "project_not_found",
     "bad_path",
     "bad_mode",
@@ -319,7 +322,9 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--set", action="append", default=[], metavar="NODE:PROPERTY=VALUE")
     play.add_argument("--set-shader", action="append", default=[], metavar="RES:PARAM=VALUE")
     play.add_argument("--headless", action="store_true", help="no rendering: logic only")
-    play.add_argument("--timeout", type=float, help="cap on the whole run, seconds (default: 900 to start, then 900)")
+    play.add_argument(
+        "--timeout", type=float, help="cap on the whole run, seconds (default: 1800 to start, then 1800 + perf + smoke)"
+    )
     play.add_argument("--scene", help="res:// scene to run instead of the main scene")
     play.add_argument("--spot", help="start the player at x,y,z,yaw[,pitch] (a bug report's spot)")
     play.add_argument(
@@ -548,12 +553,19 @@ def _rest(values: list[str]) -> list[str]:
     return values[1:] if values and values[0] == "--" else values
 
 
+def _terminated(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
         # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
         parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
+    if threading.current_thread() is threading.main_thread():
+        # `timeout 100 aaa ...` or a job runner's stop ends only this process: end what it started too (below).
+        signal.signal(signal.SIGTERM, _terminated)
     platform = Platform()
     try:
         result = dispatch(platform, args)
