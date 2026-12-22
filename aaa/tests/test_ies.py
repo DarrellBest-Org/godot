@@ -123,10 +123,14 @@ def _bilinear_sample_linear(pixels_rgb: np.ndarray, u: float, v: float) -> float
     ("header", "expected_version", "keywords"),
     [
         (None, "1986", ["LM-63-1986 label line 1", "label line 2"]),
+        ("IESNA:LM-63-1986", "1986", ["[TEST] 1986 test"]),
         ("IESNA91", "1991", ["[TEST] 1991 test"]),
+        ("IESNA:LM-63-1991", "1991", ["[TEST] 1991 test, long header"]),
+        ("iesna: lm-63-1995", "1995", ["[TEST] lower case, with a space"]),
         ("IESNA:LM-63-1995", "1995", ["[TEST] 1995 test"]),
         ("IESNA:LM-63-2002", "2002", ["[TEST] 2002 test", "[MORE] continued"]),
         ("IESNA:LM-63-2019", "2019", ["[TEST] 2019 test"]),
+        ("IES:LM-63-2019", "2019", ["[TEST] 2019 test, as that edition writes it"]),
     ],
 )
 def test_all_lm63_header_versions_parse(header: str | None, expected_version: str, keywords: list[str]) -> None:
@@ -266,7 +270,7 @@ def test_type_a_and_b_photometry_give_clear_error(ptype: int, name: str) -> None
     ("bad_text", "clue"),
     [
         ("   \n\n", "empty"),
-        ("IESNA:LM-63-1999\nTILT=NONE\n", "header"),
+        ("IESNA:LM-63\nTILT=NONE\n", "header"),
         ("IESNA:LM-63-2002\n[TEST] no tilt\n1 100 1 2 1 1 2 0 0 0\n", "TILT="),
         ("IESNA:LM-63-2002\nTILT=lamp.dat\n", "TILT="),
         ("IESNA:LM-63-2002\nTILT=INCLUDE\n4\n2\n0 90\n1 1\n", "geometry"),

@@ -41,12 +41,6 @@ from PIL import Image
 
 from aaa_platform.errors import AaaError
 
-HEADERS: dict[str, str] = {
-    "IESNA91": "1991",
-    "IESNA:LM-63-1995": "1995",
-    "IESNA:LM-63-2002": "2002",
-    "IESNA:LM-63-2019": "2019",
-}
 DEFAULT_SIZE = 256
 MIN_SIZE = 32
 MAX_SIZE = 4096
@@ -56,6 +50,8 @@ DEFAULT_MAX_SPOT_ANGLE_DEG = 85.0
 
 _TILT_RE = re.compile(r"^\s*TILT\s*=\s*(.+?)\s*$", re.IGNORECASE)
 _KEYWORD_RE = re.compile(r"^\s*\[([A-Za-z0-9_/\-]+)\]\s*(.*)$")
+# "IESNA91" (1991), "IESNA:LM-63-<year>" for every edition, and "IES:LM-63-2019" as the 2019 edition writes it.
+_HEADER_RE = re.compile(r"^(?:IESNA(91)|IES(?:NA)?:\s*LM-63-(\d{4}))$", re.IGNORECASE)
 _SPLIT_RE = re.compile(r"[\s,]+")
 
 
@@ -270,14 +266,14 @@ def parse(text: str, source: str = "<memory>") -> IesProfile:
         raise AaaError("bad_ies", f"{source}: IES file is empty.")
 
     first_line = lines[first_idx].strip()
-    if first_line.upper().startswith("IESNA"):
-        version = HEADERS.get(first_line.upper())
-        if version is None:
+    if re.match(r"IES(NA|:)", first_line, re.IGNORECASE):
+        header = _HEADER_RE.match(first_line)
+        if header is None:
             raise AaaError(
                 "bad_ies",
-                f"{source}: unsupported IESNA header {first_line!r}; "
-                "expected 1986 (no header), 1991, 1995, 2002 or 2019.",
+                f"{source}: unsupported IES header {first_line!r}; expected IESNA91, IESNA:LM-63-<year> or no header.",
             )
+        version = header.group(2) or "1991"
         scan_start = first_idx + 1
     else:
         version = "1986"

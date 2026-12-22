@@ -952,7 +952,7 @@ in the P1 spec (125, 245, 445) need re-measuring on the new engine.
 ## IES profiles
 
 `aaa ies FILE [--kind spot|omni] [--out PNG] [--spot-angle DEG] [--size PX]` (MCP `import_ies`, `ies.py`) parses
-IESNA LM-63 Type C photometric files (1986, 1991, 1995, 2002 and 2019 headers; `TILT=NONE` and `TILT=INCLUDE`; 0, 90,
+IESNA LM-63 Type C photometric files (no header, `IESNA91` or any `IESNA:LM-63-<year>`; `TILT=NONE` and `TILT=INCLUDE`; 0, 90,
 180 and 360 degree lateral symmetry; candela multiplier and ballast factor) and writes a peak-normalized,
 sRGB-encoded projector PNG plus a JSON sidecar beside it (`peak_candela`, `total_lumens`, `beam_angle_deg`,
 `field_angle_deg`, `spot_angle_deg`). Spot projectors are square perspective maps (`size x size`, half-angle
@@ -968,4 +968,5 @@ points along world `-Y`, and horizontal angle 0 degrees points along world `+X`,
 `shadow_enabled` (required by Godot's Forward+ projector path), `spot_angle`, `spot_angle_attenuation = 0.001` (so the
 IES texture owns the angular falloff), inverse-square distance attenuation (`2.0`) and `light_energy` (or
 `light_intensity_lumens` under physical light units) on its `SpotLight3D` or `OmniLight3D`. Verified in
-`tests/test_ies.py` and `addons/aaa_render/ies_check.gd`.
+`tests/test_ies.py` and `addons/aaa_render/ies_check.gd`. The render checks use Godot's default light energy; the physical units path
+(lumens = peak candela x pi for a spot, x 4 pi for an omni) has no render test yet.
