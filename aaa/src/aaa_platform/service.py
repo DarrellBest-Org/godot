@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, tilewear, wear
+from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, splats, tilewear, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
@@ -266,6 +266,25 @@ class Platform:
         path = self._path(prefix, write=True)
         self.settings.writable(path.with_name(path.name + "_shape.png"))
         return tilewear.generate(path, seed, tile_pixels, grime_pixels)
+
+    def splats(
+        self,
+        ply: str,
+        out: str | None = None,
+        min_opacity: float = splats.DEFAULT_MIN_OPACITY,
+        source: str = "",
+        author: str = "",
+        licence: str = "",
+    ) -> dict[str, Any]:
+        """Converts a standard 3DGS binary PLY to Godot-space ``ASP1`` binary format (splats.py), rotating positions,
+        quaternions and spherical harmonics to Godot's axes and dropping splats below ``min_opacity``."""
+        ply_path = self._path(ply)
+        destination = (
+            self._path(out, write=True) if out else self.settings.artifacts / "splats" / f"{ply_path.stem}.splat"
+        )
+        return splats.convert_ply(
+            ply_path, destination, min_opacity=min_opacity, source=source, author=author, licence=licence
+        )
 
     def foliage_reduce(
         self,

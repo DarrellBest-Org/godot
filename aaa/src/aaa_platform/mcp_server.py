@@ -208,6 +208,22 @@ async def bake_wear(scene: str, out: str | None = None, voxel: float | None = No
 
 
 @server.tool()
+async def import_splats(
+    ply: str,
+    out: str | None = None,
+    min_opacity: float = 0.005,
+    source: str = "",
+    author: str = "",
+    licence: str = "",
+) -> dict[str, Any]:
+    """Converts a standard 3DGS binary little-endian .ply file to a compact Godot-space .splat (ASP1) binary for
+    AaaSplatCloud: validates fields and finiteness, rotates positions, quaternions and spherical harmonics (degrees
+    0..3) from 3DGS (+Y down, +Z forward) to Godot (+Y up, -Z forward), drops splats under min_opacity, writes
+    3-sigma bounds and embeds source/author/licence metadata. Default out: artifacts/splats/<name>.splat."""
+    return await _call(lambda: platform().splats(ply, out, min_opacity, source, author, licence))
+
+
+@server.tool()
 async def bake_impostor(model: str, out: str | None = None, frames: int = 12, frame_size: int = 256) -> dict[str, Any]:
     """Bakes an octahedral impostor of a model (res:// scene or mesh): frames x frames views over the upper
     hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with
