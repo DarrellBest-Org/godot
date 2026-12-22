@@ -36,6 +36,19 @@ bool is_skin(float code) {
 	return code >= 4.0 && code < 8.0;
 }
 
+// Where two profiles meet, anti-aliasing has averaged their codes to one that means something else.
+bool is_blend(ivec2 cell, float code) {
+	for (int axis = 0; axis < 2; axis++) {
+		ivec2 step_ = ivec2(1 - axis, axis);
+		float a = texelFetch(light, max(cell - step_, ivec2(0)), 0).a;
+		float b = texelFetch(light, min(cell + step_, ivec2(params.size) - 1), 0).a;
+		if (is_skin(a) && is_skin(b) && int(a) != int(b) && min(abs(code - a), abs(code - b)) > 0.1) {
+			return true;
+		}
+	}
+	return false;
+}
+
 float view_depth(vec2 uv) {
 	float depth = textureLod(depth_texture, uv, 0.0).r;  // reversed: 1 near, 0 far, as the projection is
 	return params.orthogonal > 0.5 ? (params.projection.w - depth) / params.projection.z
@@ -67,8 +80,8 @@ void main() {
 		return;
 	}
 	vec4 centre = texelFetch(light, cell, 0);
-	if (!is_skin(centre.a)) {
-		imageStore(result, cell, centre);
+	if (!is_skin(centre.a) || is_blend(cell, centre.a)) {
+		imageStore(result, cell, is_skin(centre.a) ? vec4(centre.rgb, 0.0) : centre);
 		return;
 	}
 	int kind = int(centre.a) - 4;
@@ -94,8 +107,8 @@ void main() {
 			continue;
 		}
 		vec4 tap = texelFetch(light, at, 0);
-		if (!is_skin(tap.a)) {
-			continue;
+		if (!is_skin(tap.a) || int(tap.a) - 4 != kind) {
+			continue;  // other flesh has another colour: an eye would turn as red as the lid beside it
 		}
 		float dz = view_depth((vec2(at) + 0.5) / params.size) - z;
 		float flat_density = profile(r, vec3(widest)).x;
