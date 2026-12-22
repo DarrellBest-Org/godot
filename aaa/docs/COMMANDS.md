@@ -196,7 +196,8 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 `<project>/baselines/<scene>/<profile>/<view>.png` and `.json` (run, revision, engine, time, note, camera). The
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
-camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes. Look
+camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
+it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
 
 ## Reality survey
