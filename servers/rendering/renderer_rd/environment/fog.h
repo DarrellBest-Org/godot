@@ -184,7 +184,7 @@ private:
 
 			float sky_border_size[2];
 			float multiple_scattering;
-			float pad;
+			float sky_energy;
 
 			float cam_rotation[12];
 			float to_prev_view[16];
