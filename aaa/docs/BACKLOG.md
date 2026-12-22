@@ -176,7 +176,7 @@ Next (in order)
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (see `BOARD.md`) (branch `claude/stained-glass`): `aaa glass` and
    `AaaStainedGlass`; the pool's x = -3 south window. The bake only dims that window's sky light (no colour seen
-   in the lightmap); the coloured floor patch is a Decal. Open: a light-cookie-style tinted sun through the glass
+   in the lightmap); the coloured floor patch is a Decal, soft since 2026-12-22 (layered penumbra decals, halo, bounce light; R5). Open: a light-cookie-style tinted sun through the glass
    (Godot's DirectionalLight3D has no projector), so the patch is added colour, not filtered sunlight.
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (see `BOARD.md`) (branch `claude/native-4k`): a run renders and captures the
    `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
@@ -217,7 +217,7 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
    multiplayer as its own workstream.
 8. **Audio**: P0 done in the cloud 2026-12-19 (`addons/aaa_audio`: footsteps from movement, box zones with room
    tone and reverb, buses, event log); owed: listening on Thor and setting levels by ear. P1 occlusion, loudness
-   checks (LUFS of a captured mix; done 2026-12-20, `aaa loudness`), one-shot scatter (drips, creaks). P2 acoustic simulation.
+   checks (LUFS of a captured mix; done 2026-12-20, `aaa loudness`), one-shot scatter (drips, creaks; done 2026-12-21, `one_shot_scatter.gd`). P2 acoustic simulation.
 9. **Cinematics and UI**: P1 camera paths (done 2026-12-21: `camera_path.gd`, `playtest --camera-path`), timelines, subtitles, themes, controller navigation, localization,
    accessibility. P2 offline high-resolution capture.
 10. **Editor tooling**: P0 scene assembly (done: builder scripts and scene ops), asset validation (done

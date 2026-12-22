@@ -177,6 +177,16 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 
 @server.tool()
+async def bake_wear(scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
+    """Bakes a scene's geometry-driven wear volume: its triangles on a voxel grid give, per point near a surface,
+    how many surfaces are close (crevices, edges), water run-off from openings and see-through roofs, rust
+    run-off below metal and sky exposure. Writes <out>.png (a lossless Texture3D), its .import and <out>.json;
+    the scene's AaaWearVolume hands it to every shader that includes the aaa_render wear.gdshaderinc. Headless,
+    seconds. Default prefix: the scene's path + _wear."""
+    return await _call(lambda: platform().wear(scene, out, voxel))
+
+
+@server.tool()
 async def bake_impostor(model: str, out: str | None = None, frames: int = 12, frame_size: int = 256) -> dict[str, Any]:
     """Bakes an octahedral impostor of a model (res:// scene or mesh): frames x frames views over the upper
     hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with

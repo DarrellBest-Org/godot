@@ -1,8 +1,8 @@
 # R10 Materials and shaders
 
-**Rating: 50 / 100.** Goal: 100. How surfaces are described and shaded.
+**Rating: 55 / 100.** Goal: 100. How surfaces are described and shaded.
 
-**Rating basis:** Stock PBR and visual shaders, plus our procedural templates, Poly Haven scans and anti-tiling (merged). No layering, no validation.
+**Rating basis:** Stock PBR and visual shaders, plus our procedural templates, Poly Haven scans and anti-tiling (merged). Geometry-driven wear (`aaa wear` volume: crevice grime, run-off from openings, rust below metal, sky-fed puddles) in every pool surface shader (PR "wear volume", 50 to 55). Masks are per scene at 0.1 m, not per asset; no layering yet.
 
 ## What 100 looks like
 
@@ -36,8 +36,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** StandardMaterial3D, ORMMaterial3D, visual shaders, stencil, bent normals; improved clearcoat in 4.7.
-- **Ours:** Procedural PBR templates, Poly Haven materials, anti-tiling projection (merged).
-- **Gap to 100:** Layering, wear masks, validation.
+- **Ours:** Procedural PBR templates, Poly Haven materials, anti-tiling projection, geometry-driven wear volume (`aaa wear`, `AaaWearVolume`, `wear.gdshaderinc`).
+- **Gap to 100:** Layering, per-asset wear masks, photo-matched SSIM, cost on a GPU.
 
 ## How it gets built
 
@@ -48,4 +48,4 @@ Next steps, in order:
 
 1. Material checks in `aaa validate`
 2. Layered shader library
-3. Curvature and AO wear masks
+3. Curvature and AO wear masks: per scene done (`aaa wear`); per-asset texel masks for close-ups still to build

@@ -29,8 +29,13 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 
 | Feature | Work | Who | Status | Branch | PR | Claimed | Notes |
 |---|---|---|---|---|---|---|---|
-| G17 | One-shot scatter: the pool drips into its basin water and its roof creaks (synthesised takes, seeded, logged) | Claude (walkingcorpses) | in review (draft) | `claude/oneshot-scatter` | #62 | 2026-12-21 22:45 | needs Darrell's listen |
-| T8, R6 | Oblique near plane for Camera3D (engine C++ on aaa/4.7): clip plane in camera projection, so the planar mirror can sit on a floor with geometry below it | Claude (Angel's thread) | claimed | `claude/oblique-near-plane` | | 2026-12-21 21:20 | engine PR targets `aaa/4.7`; companion master PR switches `AaaPlanarReflection` to it |
+| G1 | LOD gate: `aaa lod-gate` runs lod-pop over every LOD model under folders, fails over 0.02; the pool's 62 pass | Claude (walkingcorpses) | in review | `claude/lod-gate` | #64 | 2026-12-21 23:45 | |
+| G18 | Camera paths: `playtest --camera-path` plays a fly-through (constant speed, eased ends, no frame inside a wall); the pool's flythrough | Claude (walkingcorpses) | in review | `claude/camera-path` | #63 | 2026-12-21 23:10 | |
+| G8, R10 | Film-grade rubble: fractured brick, concrete, plaster and tile-shard fragments with scanned faces and broken cores, a dust and soil bed, contact darkening | Claude (Angel's thread) | in progress | `claude/rubble-kit` | #73 | 2026-12-22 02:55 | after the wear volume |
+| R7, R6, R3 | Lumen-class RT lighting, step 1 of 6: scene BVH in the engine (BLAS per mesh surface, TLAS per frame, ray-query capability, RT debug view). Next: RT reflections with hit lighting, RT sun shadows, screen-probe GI over the ProbeGIVolume radiance cache, ProbeGI traced on the TLAS, denoiser | Claude (Angel's thread) | claimed | `feature/project-thread-da1fd0` | | 2026-12-22 03:05 | engine C++, base `aaa/4.7`; GPU evidence needs Thor's driver fixed (reboot) |
+| G3 | Virtual geometry (Nanite-class), step 2 of 4: GPU cluster culling (frustum, Hi-Z) and index compaction in compute with indirect draw, one vertex buffer per VirtualMesh shared by all instances, cut per camera. Then compute raster for micro-triangles, then streaming. Engine C++ on `aaa/4.7` | Claude (Angel's thread) | claimed | `feature/project-thread-izm380` | | 2026-12-22 04:05 | step 1 merged (#72, G3 0 to 20); reviewer asks for step 2: moving-camera update + upload cost, >65,536-vertex and UV-seam tests |
+| P3, P7 | Film look: highlight halation, grade LUT with split-toning, per-channel filmic grain and gate weave-free vignette as one game-agnostic `AaaFilmLook` compositor effect, measured on the pool | Claude (Angel's thread) | claimed | `claude/film-look` | | 2026-12-22 02:55 | contrast pass #70 is separate; entrance exposure (P4) follows |
+| R5 | Stained-glass patch is a flat mustard-yellow stain with a hard edge and no blue, red or green panes (PR 70 review): find the source (coloured bounce vs layers), keep pane colours readable | Claude (Angel's thread) | claimed | `claude/glass-patch-colour` | | 2026-12-22 03:55 | follow-up to #67 |
 
 
 ## Free to claim (highest impact first)
@@ -39,9 +44,8 @@ From the catalog's build order. Claim one by adding a row above.
 
 - T5, T2: frame times and GPU baselines on Thor for the pool and CONA
 - R3, R4: dynamic GI and probe volumes
-- T8: first engine patches (script-bound lightmap bake, oblique near plane, froxel fog resolution)
+- T8: first engine patches (script-bound lightmap bake, froxel fog resolution)
 - G5: texture streaming
-- G3: virtual geometry (G2 HLOD first)
 - R7: hardware ray-traced reflections
 - G6: large-world streaming layer
 - R14, R13: terrain and water

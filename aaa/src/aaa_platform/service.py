@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, impostors, posefit
+from aaa_platform import assets, decals, impostors, posefit, wear
 from aaa_platform import compare as image_compare
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -242,6 +242,11 @@ class Platform:
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
+
+    def wear(self, scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
+        """Bakes a scene's geometry-driven wear volume (wear.py) to ``out`` (res:// prefix, default the scene's
+        path + ``_wear``): a 3D texture of crevices, run-off, rust run-off and sky exposure for its shaders."""
+        return wear.bake(self.godot, scene, out, voxel)
 
     def ghost_trail(
         self, speed: float = 8.0, modes: list[str] | None = None, alpha: bool = False, out: str | None = None
