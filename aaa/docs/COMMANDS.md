@@ -350,7 +350,7 @@ are dropped because they face no open air), then writes four fields as RGBA8:
 | B | rust run-off | metal surface nearby, carried straight down (also through air, so it drips onto floors), 1/e after 1.6 m |
 | A | sky exposure | share of 17 upward rays (vertical, rings at 35 and 60 degrees) that leave the box without crossing a solid; see-through and thin metal (frames, mullions) do not block |
 
-Output: `<prefix>.png` (Y slices stacked; rows Z, columns X), `<prefix>.png.import` (Godot's 3D texture importer,
+Output: `<prefix>.png` (Y slices in a grid, no side over 4096 px; in a slice rows are Z, columns X), `<prefix>.png.import` (Godot's 3D texture importer,
 lossless; an existing one keeps its uid) and `<prefix>.json` (box, voxel, triangle counts, means). The bake is
 deterministic. The pool's (29 x 12.6 x 12.8 m at 0.1 m, 4.7 M voxels, 545 k triangles) takes about 15 s.
 
