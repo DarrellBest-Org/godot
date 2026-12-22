@@ -847,6 +847,7 @@ public:
 	virtual void probe_gi_volume_set_geometry(RID p_volume, const PackedVector3Array &p_triangles, const PackedColorArray &p_albedo, const PackedColorArray &p_emission, const PackedByteArray &p_flags) override { probe_gi.volume_set_geometry(p_volume, p_triangles, p_albedo, p_emission, p_flags); }
 	virtual void probe_gi_volume_set_lights(RID p_volume, const PackedFloat32Array &p_lights) override { probe_gi.volume_set_lights(p_volume, p_lights); }
 	virtual void probe_gi_volume_reset(RID p_volume) override { probe_gi.volume_reset(p_volume); }
+	virtual void probe_gi_set_current_scenario(RID p_scenario) override { probe_gi.set_current_scenario(p_scenario); }
 	virtual Ref<Image> probe_gi_volume_get_irradiance_image(RID p_volume) const override { return probe_gi.volume_get_irradiance_image(p_volume); }
 	virtual Ref<Image> probe_gi_volume_get_offsets_image(RID p_volume) const override { return probe_gi.volume_get_offsets_image(p_volume); }
 
