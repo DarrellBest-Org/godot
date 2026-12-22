@@ -39,7 +39,6 @@
     {
       "id": "concrete_debris",
       "maps": [
-        "Diffuse",
         "nor_gl",
         "arm"
       ],
@@ -283,6 +282,15 @@
       "resolution": "1k"
     },
     {
+      "id": "rough_wood",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "1k"
+    },
+    {
       "id": "red_brick_plaster_patch_02",
       "maps": [
         "Diffuse",
@@ -392,15 +400,6 @@
         "gltf"
       ],
       "resolution": "1k"
-    },
-    {
-      "id": "rough_wood",
-      "maps": [
-        "Diffuse",
-        "nor_gl",
-        "arm"
-      ],
-      "resolution": "2k"
     },
     {
       "id": "rust_coarse_01",

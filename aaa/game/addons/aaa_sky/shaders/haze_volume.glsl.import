@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ckore0r5ot8l2"
+path="res://.godot/imported/haze_volume.glsl-749bba9aafabbb3ebae96b9248b350ed.res"
+
+[deps]
+
+source_file="res://addons/aaa_sky/shaders/haze_volume.glsl"
+dest_files=["res://.godot/imported/haze_volume.glsl-749bba9aafabbb3ebae96b9248b350ed.res"]
+
+[params]
+

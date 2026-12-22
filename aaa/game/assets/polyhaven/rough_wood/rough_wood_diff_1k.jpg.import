@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cckj7hdnuntpa"
-path="res://.godot/imported/concrete_debris_diff_2k.jpg-4af1501c5fb3fe55b450ed228b3691b2.ctex"
+uid="uid://d2xrludessevb"
+path="res://.godot/imported/rough_wood_diff_1k.jpg-17740e5c5329af6f311e18f024e4b39e.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/polyhaven/concrete_debris/concrete_debris_diff_2k.jpg"
-dest_files=["res://.godot/imported/concrete_debris_diff_2k.jpg-4af1501c5fb3fe55b450ed228b3691b2.ctex"]
+source_file="res://assets/polyhaven/rough_wood/rough_wood_diff_1k.jpg"
+dest_files=["res://.godot/imported/rough_wood_diff_1k.jpg-17740e5c5329af6f311e18f024e4b39e.ctex"]
 
 [params]
 

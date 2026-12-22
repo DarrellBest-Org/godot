@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b55o8yeed3uec"
-path.s3tc="res://.godot/imported/rough_wood_diff_2k.jpg-257c41789a3ab50af87cb6359bd69e10.s3tc.ctex"
+uid="uid://7nsyy8kehj85"
+path.s3tc="res://.godot/imported/iris_blue.png-8aa35a025f582c86dda81eb562350141.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -11,8 +11,8 @@ metadata={
 
 [deps]
 
-source_file="res://assets/polyhaven/rough_wood/rough_wood_diff_2k.jpg"
-dest_files=["res://.godot/imported/rough_wood_diff_2k.jpg-257c41789a3ab50af87cb6359bd69e10.s3tc.ctex"]
+source_file="res://textures/glass/iris_blue.png"
+dest_files=["res://.godot/imported/iris_blue.png-8aa35a025f582c86dda81eb562350141.s3tc.ctex"]
 
 [params]
 
