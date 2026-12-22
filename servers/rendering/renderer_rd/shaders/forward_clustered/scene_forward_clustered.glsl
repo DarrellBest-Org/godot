@@ -886,6 +886,9 @@ void main() {
 #elif defined(STREAMING_FADES_USED)
 #define STREAMING_FADE
 #endif
+#ifdef VIRTUAL_TEXTURES_USED
+#define VIRTUAL_TEXTURES
+#endif
 #include "../streaming_feedback_inc.glsl"
 
 /* Varyings */

@@ -637,6 +637,7 @@ public:
 	virtual void texture_set_size_override(RID p_texture, int p_width, int p_height) override;
 
 	virtual int texture_streaming_get_tail_size() const override { return texture_streaming->get_tail_size(); }
+	virtual int texture_streaming_get_virtual_texture_size() const override { return texture_streaming->get_virtual_texture_size(); }
 	virtual void texture_streaming_set_budget(uint64_t p_bytes) override { texture_streaming->set_budget(p_bytes); }
 	virtual void texture_set_streaming_source(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source) override;
 	virtual void texture_set_streaming_pinned(RID p_texture, bool p_pinned) override;

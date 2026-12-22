@@ -267,6 +267,7 @@ public:
 
 	// Constant after startup, so resource loader threads can ask without a round trip to the render thread.
 	virtual int texture_streaming_get_tail_size() const override { return RSG::texture_storage->texture_streaming_get_tail_size(); }
+	virtual int texture_streaming_get_virtual_texture_size() const override { return RSG::texture_storage->texture_streaming_get_virtual_texture_size(); }
 	FUNC1(texture_streaming_set_budget, uint64_t)
 	FUNC2(texture_set_streaming_source, RID, const RenderingServerTypes::TextureStreamingSource &)
 	FUNC2(texture_set_streaming_pinned, RID, bool)

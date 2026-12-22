@@ -3800,6 +3800,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.01"), 0.0f);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/textures/streaming/gpu_feedback"), true);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/fade_time", PROPERTY_HINT_RANGE, "0,1,0.01,suffix:s"), 0.2f);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/textures/streaming/virtual_texture_size", PROPERTY_HINT_ENUM, "Disabled:0,1024:1024,2048:2048,4096:4096,8192:8192,16384:16384"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/textures/streaming/virtual_texture_pool_mb", PROPERTY_HINT_RANGE, "4,1024,1,or_greater,suffix:MiB"), 64);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/textures/streaming/max_concurrent_loads", PROPERTY_HINT_RANGE, "1,16,1"), 4);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/custom_shader_uv_size", PROPERTY_HINT_RANGE, "0.1,64,0.1,suffix:m"), 4.0f);
 

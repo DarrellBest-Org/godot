@@ -98,6 +98,8 @@ public:
 
 	// Texture streaming. Storages that don't implement it keep every texture fully resident.
 	virtual int texture_streaming_get_tail_size() const { return 0; }
+	// Textures whose longer side has at least this size should come with pages. 0 if none should.
+	virtual int texture_streaming_get_virtual_texture_size() const { return 0; }
 	virtual void texture_streaming_set_budget(uint64_t p_bytes) {}
 	virtual void texture_set_streaming_source(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source) {}
 	virtual void texture_set_streaming_pinned(RID p_texture, bool p_pinned) {}

@@ -233,14 +233,16 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	print_line("\n**vertex_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX]);
 	print_line("\n**fragment_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT]);
 #endif
+	// Waits for the pipelines that are still compiled in the background. They would start to compile the new code, and free
+	// the old shaders, on their own thread.
+	pipeline_hash_map.clear_pipelines();
 	SceneShaderForwardClustered::singleton->shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 
 	ubo_size = gen_code.uniform_total_size;
 	streaming_min_lods_offset = gen_code.streaming_min_lods_offset;
+	virtual_textures_offset = gen_code.virtual_textures_offset;
 	ubo_offsets = gen_code.uniform_offsets;
 	texture_uniforms = gen_code.texture_uniforms;
-
-	pipeline_hash_map.clear_pipelines();
 
 	// If any form of Alpha Antialiasing is enabled, set the blend mode to alpha to coverage.
 	if (alpha_antialiasing_mode != ALPHA_ANTIALIASING_OFF) {
@@ -608,6 +610,7 @@ bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<
 	// Shaders that look at the projection can keep a constant size on screen, whatever the distance.
 	can_stream_textures = !shader_data->uses_projection_matrix;
 	streaming_min_lods_offset = shader_data->streaming_min_lods_offset;
+	virtual_textures_offset = shader_data->virtual_textures_offset;
 	if (shader_data->version.is_valid()) {
 		RID shader_rid = SceneShaderForwardClustered::singleton->shader.version_get_shader(shader_data->version, 0);
 
@@ -932,6 +935,8 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.check_multiview_samplers = true;
 		actions.streaming_feedback = RendererRD::TextureStreaming::is_feedback_in_project();
 		actions.streaming_fades = RendererRD::TextureStreaming::is_fade_in_project();
+		actions.virtual_textures = RendererRD::VirtualTextures::is_enabled_in_project();
+		actions.virtual_texture_mip_bias = GLOBAL_GET("rendering/textures/streaming/mipmap_bias");
 
 		compiler.initialize(actions);
 	}

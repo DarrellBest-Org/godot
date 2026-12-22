@@ -102,10 +102,26 @@ TextureStreaming::Handle TextureStreaming::register_texture(RID p_texture, const
 	return (uint64_t(generation) << 32) | index;
 }
 
+void TextureStreaming::add_virtual_texture(Handle p_handle, Image::Format p_file_format, Image::Format p_image_format, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view) {
+	Entry *entry = _get(p_handle);
+	if (entry && entry->virtual_texture == VirtualTextures::INVALID_TEXTURE) {
+		entry->virtual_texture = virtual_textures.add_texture(entry->source, p_file_format, p_image_format, p_format, p_format_srgb, p_view);
+		dirty = true; // The first one of a format takes a part of the budget.
+	}
+}
+
 void TextureStreaming::unregister_texture(Handle p_handle) {
 	Entry *entry = _get(p_handle);
 	if (!entry) {
 		return;
+	}
+	if (entry->virtual_texture != VirtualTextures::INVALID_TEXTURE) {
+		virtual_textures.remove_texture(entry->virtual_texture);
+		entry->virtual_texture = VirtualTextures::INVALID_TEXTURE;
+		// They don't bind the texture itself, so they wouldn't notice.
+		if (MaterialStorage::get_singleton()) {
+			MaterialStorage::get_singleton()->update_materials_with_virtual_texture(p_handle);
+		}
 	}
 	resident_bytes -= entry->chain_bytes[entry->resident_mip];
 	// A running job finds out that its handle is gone when it finishes.
@@ -166,6 +182,7 @@ Dictionary TextureStreaming::get_texture_info(Handle p_handle) const {
 	info["measured"] = MAX(entry->measured_pixels_per_uv[0], entry->measured_pixels_per_uv[1]) > 0.0f;
 	info["resident_bytes"] = entry->chain_bytes[entry->resident_mip];
 	info["full_bytes"] = entry->chain_bytes[0];
+	virtual_textures.get_texture_info(entry->virtual_texture, info);
 	return info;
 }
 
@@ -299,7 +316,24 @@ void TextureStreaming::_feedback_arrived(const Vector<uint8_t> &p_data, uint64_t
 		}
 		LocalVector<float> pixels_per_uv;
 		const uint32_t pixel_count = p_data.size() / sizeof(TextureStreamingFeedback::Pixel);
-		TextureStreamingFeedback::reduce(reinterpret_cast<const TextureStreamingFeedback::Pixel *>(p_data.ptr()), pixel_count, readback.material_count, readback.scale, pixels_per_uv);
+		const TextureStreamingFeedback::Pixel *pixels = reinterpret_cast<const TextureStreamingFeedback::Pixel *>(p_data.ptr());
+		LocalVector<TextureStreamingFeedback::Pixel> mip_pixels; // Those that aren't about pages.
+		if (self->virtual_textures.get_memory() > 0) {
+			for (uint32_t j = 0; j < pixel_count; j++) {
+				uint32_t page;
+				memcpy(&page, &pixels[j].uv_per_pixel, sizeof(page));
+				if ((page & VirtualTextures::PAGE_FLAG) == 0) {
+					mip_pixels.push_back(pixels[j]);
+				} else if (pixels[j].id < readback.handles.size()) {
+					const Entry *entry = self->_get(readback.handles[pixels[j].id]);
+					if (entry && entry->virtual_texture != VirtualTextures::INVALID_TEXTURE) {
+						self->virtual_textures.touch(entry->virtual_texture, page, self->frame);
+					}
+				}
+			}
+			pixels = mip_pixels.ptr();
+		}
+		TextureStreamingFeedback::reduce(pixels, pixels == mip_pixels.ptr() ? mip_pixels.size() : pixel_count, readback.material_count, readback.scale, pixels_per_uv);
 		for (uint32_t j = 0; j < pixels_per_uv.size(); j++) {
 			Entry *entry = pixels_per_uv[j] > 0.0f ? self->_get(readback.handles[j]) : nullptr;
 			if (entry) {
@@ -383,10 +417,10 @@ void TextureStreaming::_update_targets() {
 		indices.push_back(i);
 	}
 
-	const TextureStreamingSolver::Result result = TextureStreamingSolver::solve(items, budget);
+	const TextureStreamingSolver::Result result = TextureStreamingSolver::solve(items, _get_mip_budget());
 	wanted_bytes = result.wanted_bytes;
-	if (result.required_bytes > budget) {
-		WARN_PRINT_ONCE(vformat("Texture streaming: the budget of %d MiB is too small. %d MiB are always in use, by textures that must keep their full resolution and by the smallest mipmaps of the others. Raise \"rendering/textures/streaming/budget_mb\", or lower \"rendering/textures/streaming/always_resident_size\".", budget / (1024 * 1024), Math::division_round_up(result.required_bytes, uint64_t(1024 * 1024))));
+	if (result.required_bytes > _get_mip_budget()) {
+		WARN_PRINT_ONCE(vformat("Texture streaming: the budget of %d MiB is too small. %d MiB are always in use, by textures that must keep their full resolution, by the smallest mipmaps of the others and by the pools of virtual textures. Raise \"rendering/textures/streaming/budget_mb\", or lower \"rendering/textures/streaming/always_resident_size\".", budget / (1024 * 1024), Math::division_round_up(result.required_bytes + virtual_textures.get_memory(), uint64_t(1024 * 1024))));
 	}
 	for (uint32_t i = 0; i < items.size(); i++) {
 		entries[indices[i]].target_mip = items[i].target_mip;
@@ -473,7 +507,7 @@ void TextureStreaming::_start_jobs() {
 			entry.fading_out = true;
 		} else {
 			const uint64_t extra = entry.chain_bytes[entry.target_mip] - entry.chain_bytes[entry.resident_mip];
-			if (!entry.pinned && committed + extra > budget) {
+			if (!entry.pinned && committed + extra > _get_mip_budget()) {
 				continue; // Wait for the evictions.
 			}
 			committed += extra;
@@ -524,6 +558,7 @@ void TextureStreaming::begin_frame(float p_step) {
 		return;
 	}
 
+	virtual_textures.begin_frame(frame, fade_time > 0.0f ? p_step / fade_time : 1.0f);
 	_apply_finished_jobs();
 	_update_fades(p_step);
 	_update_wanted();
@@ -555,6 +590,9 @@ TextureStreaming::TextureStreaming() {
 		fade_time = GLOBAL_GET("rendering/textures/streaming/fade_time");
 	}
 	max_jobs = MAX(1, (int)GLOBAL_GET("rendering/textures/streaming/max_concurrent_loads"));
+	if (feedback_enabled && VirtualTextures::is_enabled_in_project() && OS::get_singleton()->get_current_rendering_method() == "forward_plus") {
+		virtual_textures.enable();
+	}
 	unknown_uv_size = GLOBAL_GET("rendering/textures/streaming/custom_shader_uv_size");
 	set_budget(uint64_t(MAX(0, (int)GLOBAL_GET("rendering/textures/streaming/budget_mb"))) * 1024 * 1024);
 }

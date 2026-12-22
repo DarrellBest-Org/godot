@@ -204,6 +204,87 @@ TEST_CASE("[CompressedTextureLayered] Any layer can be loaded from any mip on") 
 	}
 }
 
+using Page = RenderingServerTypes::TextureStreamingPage;
+
+TEST_CASE("[CompressedTexture2D] Single pages have the pixels of the image, with a border that wraps around") {
+	const int width = 512;
+	const int height = 256;
+	Ref<Image> image = Image::create_empty(width, height, false, Image::FORMAT_RGBA8);
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			image->set_pixel(x, y, Color::from_rgba8(x & 0xFF, y & 0xFF, (x * 7 + y * 13) & 0xFF, x >> 8));
+		}
+	}
+	image->generate_mipmaps();
+	const String path = TestUtils::get_temp_path("pages.ctex");
+	_save_ctex(path, image, CompressedTexture2D::DATA_FORMAT_IMAGE);
+
+	const int page_size = 128;
+	const int border = 8;
+	const int size = page_size + 2 * border;
+	const Vector<Page> pages = { { 0, 0, 0 }, { 0, 3, 1 }, { 0, 2, 0 }, { 1, 1, 0 }, { 2, 0, 0 }, { 6, 0, 0 } };
+	const Vector<Vector<uint8_t>> data = CompressedTexture2D::load_pages_from_path(path, pages, page_size, border);
+	REQUIRE(data.size() == pages.size());
+	for (int i = 0; i < pages.size(); i++) {
+		CAPTURE(i);
+		REQUIRE(data[i].size() == size * size * 4);
+		const Ref<Image> page = Image::create_from_data(size, size, false, Image::FORMAT_RGBA8, data[i]);
+		const Ref<Image> mip = pages[i].mip ? image->get_image_from_mipmap(pages[i].mip) : image;
+		int wrong = 0;
+		for (int y = 0; y < size; y++) {
+			for (int x = 0; x < size; x++) {
+				const int from_x = Math::posmod(pages[i].x * page_size - border + x, mip->get_width());
+				const int from_y = Math::posmod(pages[i].y * page_size - border + y, mip->get_height());
+				wrong += page->get_pixel(x, y) != mip->get_pixel(from_x, from_y);
+			}
+		}
+		CHECK(wrong == 0);
+	}
+}
+
+TEST_CASE("[CompressedTexture2D] Single pages of block compressed images") {
+	const int side = 256;
+	Vector<uint8_t> blocks;
+	blocks.resize(Image::get_image_data_size(side, side, Image::FORMAT_DXT1, true));
+	uint64_t *ids = reinterpret_cast<uint64_t *>(blocks.ptrw());
+	for (int64_t i = 0; i < blocks.size() / 8; i++) {
+		ids[i] = i;
+	}
+	const String path = TestUtils::get_temp_path("pages_dxt1.ctex");
+	_save_ctex(path, Image::create_from_data(side, side, true, Image::FORMAT_DXT1, blocks), CompressedTexture2D::DATA_FORMAT_IMAGE);
+
+	// 2 blocks of border on each side of 32.
+	const Vector<Vector<uint8_t>> data = CompressedTexture2D::load_pages_from_path(path, { { 0, 1, 0 }, { 6, 0, 0 } }, 128, 8);
+	REQUIRE(data.size() == 2);
+	REQUIRE(data[0].size() == 36 * 36 * 8);
+	const uint64_t *page = reinterpret_cast<const uint64_t *>(data[0].ptr());
+	CHECK(page[0] == 62 * 64 + 30); // From the opposite side.
+	CHECK(page[2 * 36 + 2] == 32);
+	CHECK(page[2 * 36 + 33] == 63);
+	CHECK(page[2 * 36 + 34] == 0);
+	CHECK(page[35 * 36 + 35] == 33 * 64 + 1);
+
+	// The mip with 4x4 pixels is one block, which repeats.
+	const uint64_t smallest = Image::get_image_mipmap_offset(side, side, Image::FORMAT_DXT1, 6) / 8;
+	const uint64_t *small_page = reinterpret_cast<const uint64_t *>(data[1].ptr());
+	CHECK(small_page[0] == smallest);
+	CHECK(small_page[36 * 36 - 1] == smallest);
+}
+
+TEST_CASE("[CompressedTexture2D] Single pages can't be read from every file") {
+	const String path = TestUtils::get_temp_path("no_pages.ctex");
+	Ref<Image> image = Image::create_empty(256, 256, true, Image::FORMAT_RGBA8);
+	ERR_PRINT_OFF;
+	_save_ctex(path, image, CompressedTexture2D::DATA_FORMAT_PNG);
+	CHECK(CompressedTexture2D::load_pages_from_path(path, { { 0, 0, 0 } }, 128, 8).is_empty());
+	_save_ctex(path, Image::create_empty(300, 256, true, Image::FORMAT_RGBA8), CompressedTexture2D::DATA_FORMAT_IMAGE);
+	CHECK(CompressedTexture2D::load_pages_from_path(path, { { 0, 0, 0 } }, 128, 8).is_empty());
+	_save_ctex(path, image, CompressedTexture2D::DATA_FORMAT_IMAGE);
+	CHECK(CompressedTexture2D::load_pages_from_path(path, { { 9, 0, 0 } }, 128, 8).is_empty());
+	CHECK(CompressedTexture2D::load_pages_from_path(path + ".missing", { { 0, 0, 0 } }, 128, 8).is_empty());
+	ERR_PRINT_ON;
+}
+
 TEST_CASE("[CompressedTexture2D] Mips left out by texture streaming") {
 	CompressedTexture2D::ImageHeader header;
 	header.width = 4096;

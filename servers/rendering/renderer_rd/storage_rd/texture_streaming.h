@@ -33,6 +33,7 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
 #include "core/templates/local_vector.h"
+#include "servers/rendering/renderer_rd/storage_rd/virtual_textures.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/storage/texture_streaming_feedback.h"
 #include "servers/rendering/storage/texture_streaming_solver.h"
@@ -50,6 +51,9 @@ namespace RendererRD {
 // a surface is hidden behind another. Renderers that support it also draw the scene into a small image where each
 // pixel tells which texture it samples and how densely (add_feedback_material(), read_feedback()). That arrives a few
 // frames later and then replaces the estimate.
+//
+// Large textures can be virtual: materials that support it then only load the parts of them that are on screen, see
+// VirtualTextures. Other uses still get the whole mips from here.
 //
 // Everything here runs on the render thread, except _load_job().
 class TextureStreaming {
@@ -89,6 +93,7 @@ private:
 		bool confirmed = true;
 		float importance = 0.0f;
 		uint64_t last_used_frame = 0;
+		uint32_t virtual_texture = VirtualTextures::INVALID_TEXTURE;
 		Job *job = nullptr;
 	};
 
@@ -115,6 +120,7 @@ private:
 	LocalVector<FeedbackReadback> feedback_readbacks;
 	uint64_t last_feedback_id = 0;
 	uint64_t budget = 0;
+	VirtualTextures virtual_textures;
 	uint32_t tail_size = 128;
 	float mip_bias = 0.0f;
 	uint32_t max_jobs = 4;
@@ -146,6 +152,7 @@ private:
 	void _update_targets();
 	void _start_jobs();
 	void _update_fades(float p_step);
+	uint64_t _get_mip_budget() const { return budget - MIN(budget, virtual_textures.get_memory()); }
 	void _start_job(uint32_t p_index);
 	void _free_job(Job *p_job);
 
@@ -154,6 +161,9 @@ public:
 	int get_tail_size() const { return enabled ? tail_size : 0; }
 
 	Handle register_texture(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source, Image::Format p_gpu_format, int p_resident_mip);
+	// Makes it a virtual texture too, if its source can load pages.
+	// The formats of the image in the file and in video memory can differ, see VirtualTextures::add_texture().
+	void add_virtual_texture(Handle p_handle, Image::Format p_file_format, Image::Format p_image_format, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view);
 	void unregister_texture(Handle p_handle);
 	void set_texture(Handle p_handle, RID p_texture); // The registration now belongs to another texture RID.
 
@@ -193,7 +203,17 @@ public:
 		return entry ? MAX(entry->shown_mip - entry->resident_mip, 0.0f) : 0.0f;
 	}
 
-	static constexpr int FEEDBACK_DOWNSCALE = 8;
+	int get_virtual_texture_size() const { return enabled ? virtual_textures.get_min_size() : 0; }
+	const VirtualTextures &get_virtual_textures() const { return virtual_textures; }
+	bool is_virtual(Handle p_handle) const {
+		const Entry *entry = _get(p_handle);
+		return entry && entry->virtual_texture != VirtualTextures::INVALID_TEXTURE;
+	}
+	// What a material binds instead of the texture itself, and what its shader has to know then. Only for virtual textures.
+	RID get_virtual_texture_pool(Handle p_handle, bool p_srgb) const { return virtual_textures.get_pool_texture(_get(p_handle)->virtual_texture, p_srgb); }
+	uint32_t get_virtual_texture_info(Handle p_handle) const { return is_virtual(p_handle) ? virtual_textures.get_shader_info(_get(p_handle)->virtual_texture) : 0; }
+
+	static constexpr int FEEDBACK_DOWNSCALE = 8; // virtual_textures_inc.glsl has it too.
 	static constexpr uint64_t FEEDBACK_INTERVAL = 4;
 	static constexpr uint32_t MAX_FEEDBACK_READBACKS = 16;
 
@@ -219,9 +239,9 @@ public:
 
 	void set_budget(uint64_t p_bytes);
 	uint64_t get_budget() const { return enabled ? budget : 0; }
-	uint64_t get_resident_bytes() const { return resident_bytes; }
-	uint64_t get_wanted_bytes() const { return wanted_bytes; }
-	uint32_t get_pending() const { return pending + fading_in; }
+	uint64_t get_resident_bytes() const { return resident_bytes + virtual_textures.get_memory(); }
+	uint64_t get_wanted_bytes() const { return wanted_bytes + virtual_textures.get_memory(); }
+	uint32_t get_pending() const { return pending + fading_in + virtual_textures.get_pending(); }
 	Dictionary get_texture_info(Handle p_handle) const;
 
 	TextureStreaming();

@@ -16,6 +16,11 @@
 float streaming_uv_per_pixel[STREAMING_FEEDBACK_SLOTS];
 float streaming_last_uv_per_pixel[STREAMING_FEEDBACK_SLOTS];
 vec2 streaming_dx[STREAMING_FEEDBACK_SLOTS];
+#ifdef VIRTUAL_TEXTURES
+// Of virtual textures, one of the pages that this pixel samples, 0 for the others.
+uint streaming_page[STREAMING_FEEDBACK_SLOTS];
+uint streaming_page_count = 0u;
+#endif
 
 // Slots outside of the range belong to textures that aren't tracked.
 bool streaming_is_tracked(int slot) {
@@ -88,6 +93,9 @@ vec2 streaming_record_dy(int slot, bool anisotropic, ivec3 size, vec2 dy) {
 void streaming_feedback_begin() {
 	for (int i = 0; i < STREAMING_FEEDBACK_SLOTS; i++) {
 		streaming_uv_per_pixel[i] = STREAMING_NOT_SAMPLED;
+#ifdef VIRTUAL_TEXTURES
+		streaming_page[i] = 0u;
+#endif
 	}
 }
 
@@ -98,6 +106,11 @@ uvec2 streaming_feedback_end(uint params, uint streamed_slots) {
 	for (uint i = 0u; i < uint(STREAMING_FEEDBACK_SLOTS); i++) {
 		uint slot = (first + i) % uint(STREAMING_FEEDBACK_SLOTS);
 		if ((streamed_slots & (1u << slot)) != 0u && streaming_uv_per_pixel[slot] < STREAMING_NOT_SAMPLED) {
+#ifdef VIRTUAL_TEXTURES
+			if (streaming_page[slot] != 0u) {
+				return uvec2((STREAMING_MATERIAL(params) << 5) | slot, streaming_page[slot]);
+			}
+#endif
 			return uvec2((STREAMING_MATERIAL(params) << 5) | slot, floatBitsToUint(max(streaming_uv_per_pixel[slot], 1e-9)));
 		}
 	}
@@ -180,7 +193,14 @@ vec2 streaming_limit_gradients(float min_lod, bool anisotropic, ivec2 size, vec2
 #define STREAMING_DX(m_slot, m_anisotropic, m_sampler, m_dx, m_dy) m_dx
 #define STREAMING_DY(m_slot, m_anisotropic, m_sampler, m_dy) m_dy
 #define STREAMING_NO_BIAS(m_slot, m_sampler)
+#ifdef VIRTUAL_TEXTURES
+#define STREAMING_SLOT_PARAM(m_name) , int m_name
+#define STREAMING_SLOT_ARG(m_slot) , m_slot
+#else
 #define STREAMING_SLOT_PARAM(m_name)
 #define STREAMING_SLOT_ARG(m_slot)
+#endif
 
 #endif
+
+#include "virtual_textures_inc.glsl"

@@ -233,6 +233,7 @@ public:
 		Vector<uint32_t> ubo_offsets;
 		uint32_t ubo_size = 0;
 		int streaming_min_lods_offset = -1;
+		int virtual_textures_offset = -1;
 
 		String code;
 
