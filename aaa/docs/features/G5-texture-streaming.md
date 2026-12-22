@@ -1,6 +1,6 @@
 # G5 Texture streaming
 
-**Rating: 40 / 100.** Goal: 100. Loading only the mip levels the camera needs.
+**Rating: 46 / 100.** Goal: 100. Loading only the mip levels the camera needs.
 
 **Rating basis:** Steps 1 and 2 (PRs #83 and #93, merged into `aaa/4.7`): mip streaming within a fixed budget,
 background loads, budget reporting and GPU feedback work and are tested. Shaders report the detail they really sample, so
@@ -8,6 +8,8 @@ a shader that magnifies its texture is now identical to full resolution (SSIM 0.
 textures, texture memory fell from 2,144 MiB to 836-964 MiB on a walk, with no pixel in six still views more than 3/255 off
 full resolution. Held at 40 because texture arrays, lightmaps and virtual textures are missing, mips change without a fade,
 and every number comes from software Vulkan.
+
+40 to 46 (2026-12-22, engine PR 115 on `aaa/4.7`, reviewed by a second agent who rebuilt and re-ran it): step 3a. Texture arrays stream like 2D textures and a drop in detail is a GPU copy (`RenderingDevice::texture_copy_mipmaps`) instead of a second file read. Eight 4-layer 4096x4096 arrays at a 128 MiB budget: 360.5 MiB with streaming off, 47.6 MiB street view and 55.6 MiB close view with GPU feedback, pixels identical (reproduced by the reviewer, also with the safe and separate render thread). Held at 46: the D3D12 copy-box change was not compiled by anyone, lightmaps and virtual textures are missing, mips still change without a fade (step 3b), no GPU timings.
 
 ## What 100 looks like
 
