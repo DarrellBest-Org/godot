@@ -34,8 +34,9 @@ const AUTHORED := "high"
 
 static var _current := AUTHORED
 
-## What the scene's environment had on before any preset touched it, per Environment.
-static var _authored: Dictionary[Environment, Dictionary] = {}
+## What the scene's environment had on before any preset touched it, by the Environment's instance id: a reference here
+## would keep every level's environment, with its sky, in memory for the rest of the game.
+static var _authored: Dictionary[int, Dictionary] = {}
 
 
 ## One setting of the preset in force: "foliage_density" (share of leaves and weeds drawn), "foliage_distance" (times a
@@ -69,13 +70,17 @@ static func apply(preset: String, viewport: Viewport, environment: Environment) 
 	AaaDepthOfField.ring_limit = p["dof_rings"]
 	RenderingServer.directional_shadow_atlas_set_size(p["shadow_size"], true)
 	if environment != null:
-		if not _authored.has(environment):
-			_authored[environment] = {
+		var id := environment.get_instance_id()
+		if not _authored.has(id):
+			for known: int in _authored.keys():
+				if not is_instance_id_valid(known):
+					_authored.erase(known)
+			_authored[id] = {
 				"ssao": environment.ssao_enabled, "ssil": environment.ssil_enabled,
 				"ssr": environment.ssr_enabled, "volumetric_fog": environment.volumetric_fog_enabled,
 				"glow": environment.glow_enabled,
 			}
-		var authored := _authored[environment]
+		var authored := _authored[id]
 		environment.ssao_enabled = authored["ssao"] and p["ssao"]
 		environment.ssil_enabled = authored["ssil"] and p["ssil"]
 		environment.ssr_enabled = authored["ssr"] and p["ssr"]

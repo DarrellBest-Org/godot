@@ -124,11 +124,11 @@ is part of the first feature that needs it.
 |---|---|---|---|
 | R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 66 | Both |
-| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 38 | Engine C++ on `aaa/4.7` |
+| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 39 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 44 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](R5-shadows.md) | 56 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
-| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 31 | Engine C++ |
+| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 34 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 60 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
@@ -173,7 +173,7 @@ is part of the first feature that needs it.
 | G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 51 | Add-on |
 | G3 | [Virtual geometry](G3-virtual-geometry.md) | 56 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
-| G5 | [Texture streaming](G5-texture-streaming.md) | 58 | Engine C++ |
+| G5 | [Texture streaming](G5-texture-streaming.md) | 62 | Engine C++ |
 | G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 66 | Add-on |
