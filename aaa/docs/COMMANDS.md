@@ -46,7 +46,8 @@ review), 2 usage error or missing tool.
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
-| `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
+| `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
+| `aaa stability [--view V] [--frames N] [--dolly M] [--region L,T,R,B] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. `mean_change` = mean luminance change a frame (8-bit levels), `sharpness` = mean luminance gradient of the first frame; SSIM divides by the local contrast, so TSTAB alone hides shimmer in a busy picture. `--region` (shares of the frame) repeats the three for a part of it: on a dolly the floor at the feet sets the whole frame's TSTAB, a band over the far floor shows its moire. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
@@ -1298,6 +1299,61 @@ What is left under TAA and FSR 2 is about the size of their own softening (TAA o
 the blurred pan under TAA is 0.0047 from the truth), so running the blur after them would gain little. GHOST medians: 0 px,
 FSR 2 -1 px. Pictures: `docs/images/motion-blur-vs-truth.jpg`, `motion-blur-pool.jpg` and `motion-blur-pool-pan.mp4`.
 
+## Depth of field (`AaaDepthOfField`)
+
+`AaaDepthOfField` (`addons/aaa_render/depth_of_field.gd`) is a CompositorEffect that blurs what is out of focus as a
+camera lens does. The blur disc's diameter is the thin lens's: `(f / N) * f / (s - f) * |1 - s / d|` on the sensor, for
+focal length f, f-stop N, focus distance s and subject distance d. Put it on the Compositor after AaaAutoExposure and
+before AaaMotionBlur and AaaLens. Forward+ only; an orthographic camera is left alone.
+
+- The lens: `f_stop`, `focus_distance` (metres along the view), `sensor_height` (24 mm: full frame), `focal_length`
+  (0: from the camera's field of view, so blur and picture fit; else that lens's blur without changing the framing),
+  `strength`. At `f_stop` 0 or `strength` 0 the frame is untouched, bit for bit. A wide lens has little blur: 68 degrees
+  is an 18 mm lens, and at f/2 focused at 5 m the far distance blurs to a disc of 1.4 px
+  in a 1080 line frame.
+- Focus: animate `focus_distance` (an AnimationPlayer track, or code beside a camera path), `focus_on(camera, point)`
+  for a raycast hit, or `autofocus` (median depth of a patch at `autofocus_point`, pulled in dioptres with time
+  constant `autofocus_smoothing`; `cut()` jumps). Camera paths have no focus key yet (G18).
+- Bokeh: `blades` (3 or more: a polygon of the same area), `blade_curvature`, `blade_rotation`, `cat_eye` (lights narrow
+  towards the corners; the frame is not darkened), `highlight_clamp`.
+- Cost: `rings` of taps (5 is 91 taps a half-resolution pixel; AaaQuality takes at most 3 on LOW, 4 on MEDIUM),
+  `max_blur` (largest radius, share of the frame's height). `debug_view` shows near, far and in focus.
+
+Passes: focus (1 pixel) -> setup (half resolution, split into behind, in front and in focus, each premultiplied) ->
+shrink -> near blur per tile, spread across then down -> gather -> composite. A pixel behind the focus collects only from
+what is also behind it, so an object in focus leaves no halo. What is in front of the focus is collected with an opacity
+and laid over the rest. Taps read the shrunken layer that covers the gap between them, so there is no noise. Transparent
+surfaces have no depth and blur as what is behind them.
+
+`aaa dof` at 85 mm, f/1.4, focused at 2 m, 640x360, MSAA 4x, llvmpipe, 2026-12-22. Mean linear error against 256 points on
+the lens (FLIP in brackets):
+
+| Case | No blur | Godot's own | `AaaDepthOfField` |
+|---|---|---|---|
+| cards from 1.2 to 12 m | 0.0836 (0.397) | 0.0133 (0.125) | 0.0082 (0.086) |
+| dark bar in focus, bright wall behind | 0.0689 (0.249) | 0.0058 (0.044) | 0.0034 (0.028) |
+| blurred bar in front of a card in focus | 0.0144 (0.081) | 0.0092 (0.048) | 0.0020 (0.021) |
+| floor through the focus | 0.0501 (0.217) | 0.0092 (0.080) | 0.0059 (0.054) |
+| small bright lamps | 0.0172 (0.025) | 0.0105 (0.027) | 0.0069 (0.020) |
+
+- Disc size: eight lamps from 1.2 to 30 m, 8 to 38 px by the formula, come out within 1.4 px (MSAA) and 2.1 px (no AA).
+  Discs under 15 px have a soft rim (more `rings` sharpen it), so a lamp far over white looks a few pixels wider.
+- Light kept, against the truth: 0.93 to 1.11 without AA, 0.78 to 0.99 with MSAA, 0.74 to 1.02 with TAA. Godot's own keeps
+  0.16 to 0.45 of those within 4 m, because it averages instead of spreading.
+- Halo beside the bar: 0.1 % of the wall's light without AA, 1.5 % with MSAA. Godot's own is 26 % darker in the worst
+  column: it composites the bar's edge from half resolution.
+- Godot's own draws a near object as opaque out to its rim; a lens sees round it. Its circle takes 1024 taps a
+  half-resolution pixel at this quality with the lens-like curve (from its source: radius 32, step 0.5), against at most
+  91 here with 2 to 4 reads each. No GPU time has been measured for either.
+
+What a near object hides was never drawn: its surroundings are smeared in, which is the largest error left in the third
+case. Pictures: `docs/images/depth-of-field-vs-truth.jpg`; `depth-of-field-pool.jpg` (pool views 2 and 5 on LOW, without and
+with a 100 mm f/2 lens's blur and autofocus: the views' own 68 degree lens would show almost none). The scene opens as
+`slices/dof/dof.tscn`.
+
+Under MSAA 2x (the project's default and MEDIUM) llvmpipe hands compute shaders an empty depth buffer: the effect then
+leaves the frame sharp, and Godot's own blurs all of it. Use LOW or MSAA 4x there. `--mode msaa2` checks a real GPU.
+
 ## Film grade and local exposure (`AaaGrade`)
 
 `AaaGrade` (`addons/aaa_render/grade.gd`) is a CompositorEffect that grades the HDR frame, before the tonemapper. Put it
@@ -1545,6 +1601,34 @@ Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolv
 both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
 in the P1 spec (125, 245, 445) need re-measuring on the new engine.
 
+### Moire and shimmer on tile and debris
+
+`slices/shimmer/shimmer.tscn` (`aaa build res://slices/shimmer/build_shimmer.gd`) is a small floor to measure them on: the
+pool's deck tile to the horizon, a wet patch in the sun's glare and a field of thin litter; no bake, no fog. Its views turn
+a hair as they creep forward. The scene root's `surface_filter`, `anisotropy`, `mipmap_bias`, `msaa` and
+`roughness_limiter` can be set with the harness's `set` op, to compare settings inside one run:
+
+    aaa stability --scene res://slices/shimmer/shimmer.tscn --view view_1_floor --dolly 0.002 --resolution 640x360 --region 0,0.22,1,0.5
+
+The tile is laid in the shader, so only its images (`aaa tile-wear`) have mipmaps; the joints, the choice of tile and the
+puddles have none, and MSAA, anisotropy and the roughness limiter hardly touch their moire.
+`addons/aaa_render/shaders/surface_filter.gdshaderinc` averages them over the pixel instead: joints by their exact share,
+tiles (shade, wear, holes, tilt) by the share of each, noise octaves fading to their mean, puddles from four looks along
+the stretched direction, the grime map behind the damage at the pixel's own level of detail; debris shrinks away between
+2.5 and 1 pixels across. `surface_filter = 0` on a material is the look before it, pixel for pixel. The filter is also a quality setting: AaaQuality sets the global `aaa_surface_filter` (0 on LOW, 1 on MEDIUM and HIGH), so LOW pays nothing for it and renders as before. The puddles are not filtered: wet floors now come from `aaa_water`'s own map-based shader, which has its own fine noise. Joints are no longer
+widened by the pixel, so distant floors are a little lighter and their grid fainter.
+
+Medium preset (MSAA 2x + FXAA), llvmpipe, 640x360, 2 mm a frame, off to on; the region is `0,0.22,1,0.5`, the floor from
+about 5 m:
+
+| View | TSTAB, frame | TSTAB, region | Change a frame, region | Sharpness, region |
+|---|---|---|---|---|
+| view_1_floor | 0.9899 to 0.9921 | 0.9917 to 0.9964 | 1.07 to 0.61 | 0.0495 to 0.0436 |
+| view_2_debris | 0.9713 to 0.9795 | 0.9622 to 0.9799 | 2.61 to 1.61 | 0.0673 to 0.0590 |
+| view_3_wet | 0.9872 to 0.9910 | 0.9828 to 0.9929 | 1.66 to 0.86 | 0.0578 to 0.0489 |
+
+What still changes is the outlines of the debris pieces over 2.5 pixels, which are geometry, and the floor moving. Checked by
+`tests/test_shimmer.py`; before and after in `docs/images/shimmer-before-after.png`.
 ## IES profiles
 
 `aaa ies FILE [--kind spot|omni] [--out PNG] [--spot-angle DEG] [--size PX]` (MCP `import_ies`, `ies.py`) parses

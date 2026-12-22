@@ -41,7 +41,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** TAA, SMAA, FXAA, MSAA.
-- **Ours:** TSTAB and POP measurement (`aaa stability`).
+- **Ours:** TSTAB and POP measurement (`aaa stability`); an analytic filter for the procedural tile and the debris
+  (`surface_filter.gdshaderinc`, item 9) with its test floor `slices/shimmer/`: TSTAB of the far floor 0.992 to 0.996
+  dry, 0.983 to 0.993 wet, 0.962 to 0.980 with debris (llvmpipe, 640x360, MSAA 2x + FXAA).
 - **Gap to 100:** A TSR-class upscaler, reactive masks, ghosting fixes, a test scene.
 
 ## How it gets built
