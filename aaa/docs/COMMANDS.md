@@ -19,7 +19,7 @@ review), 2 usage error or missing tool.
 | `aaa build res://SCRIPT.gd [-- ARGS]` | Runs a headless SceneTree script (scene builders) |
 | `aaa scene tree res://SCENE.tscn [--depth N]` | Prints a scene's node tree |
 | `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
-| `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor |
+| `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor. On Godot 4.7 (stock and our `aaa/4.7`), whose lightmapper reads the sky 180 degrees off, it corrects the scene's sky for the bake (`BAKE SKY` line); a LightmapGI custom sky is only warned about (`BAKE WARNING`) |
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
@@ -37,6 +37,7 @@ review), 2 usage error or missing tool.
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 900 s each, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
+| `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
@@ -99,6 +100,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
+| `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
 | `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
 | `run_list` | **no** | |
@@ -389,6 +391,35 @@ median 5.39/5.30 ms without, 5.54/5.44 ms with (two runs each, about +0.15 ms), 
 (the three buffers account for 25 MB; the other 10 MB is not traced). Forward+ only so far (Mobile untested); both
 eyes share one grain pattern in stereo.
 
+## Motion blur (`AaaMotionBlur`)
+
+`AaaMotionBlur` (`addons/aaa_render/motion_blur.gd`) is a CompositorEffect that blurs each pixel along its own path on
+screen, as a film camera's open shutter does. Put it on the Compositor after AaaAutoExposure and before AaaLens (the
+grain must stay sharp). `shutter_angle` is how long the shutter is open: 180 is cinema's half frame, 0 is no blur, and
+then the renderer is not asked for motion vectors either. `samples` (taps a pixel; AaaQuality takes at most 8 on LOW and
+16 on MEDIUM), `max_blur` (longest smear each way, share of the frame's height), `camera_amount` and `object_amount`
+(turn the camera's blur off for players who get motion sick and keep the objects'), `min_fps` (a hitch does not lengthen
+the smear below it), `debug_view`. A camera that jumps is not smeared (`cut_distance`, `cut_angle`); a cut too small to
+see that way needs `cut()`. Forward+ only.
+
+It works from Godot's motion vectors and works out the ones Godot leaves out: the sky, and under FSR 2 everything that
+does not itself move. Passes: prep (smear and distance per pixel) -> longest smear per tile, across then down -> longest
+that can reach each tile -> gather. It runs before TAA and FSR 2.
+
+`aaa motion-blur` measures it against the truth. At 32 px a frame, shutter 180, 640x360, llvmpipe, 2026-12-22, linear
+error as a share of the unblurred frame's:
+
+| Case | No AA | MSAA 4x | TAA | FSR 2 |
+|---|---|---|---|---|
+| object over a still board | 0.08 | 0.06 | 0.27 | 0.36 |
+| object and board moving different ways | 0.09 | 0.08 | 0.28 | 0.29 |
+| camera pan | 0.10 | 0.09 | 0.19 | 0.17 |
+| pan behind something held to the camera | 0.11 | 0.09 | 0.22 | 0.20 |
+
+What is left under TAA and FSR 2 is about the size of their own softening (TAA on the unblurred pan is 0.0053 from MSAA;
+the blurred pan under TAA is 0.0047 from the truth), so running the blur after them would gain little. GHOST medians: 0 px,
+FSR 2 -1 px. Pictures: `docs/images/motion-blur-vs-truth.jpg`, `motion-blur-pool.jpg` and `motion-blur-pool-pan.mp4`.
+
 ## Auto exposure (`AaaAutoExposure`)
 
 `AaaAutoExposure` (`addons/aaa_render/auto_exposure.gd`) is a CompositorEffect that brightens a dark room and darkens
@@ -541,7 +572,7 @@ The pool's grade was washed out against the Afterlight article (mean luma 0.36 t
 0.004 to 0.0025, fog ambient inject 0.15 to 0.08, sky ambient 1.0 to 0.8, SSAO intensity 1.6 to 2.0, contrast 1.22 to
 1.26, saturation 1.12 to 1.0. llvmpipe LOW, 1280x720, mean luma (0 to 1) 0.373 to 0.358 (view_2), 0.367 to 0.347
 (view_3), 0.364 to 0.347 (view_4), 0.388 to 0.365 (view_5); near-black share (below 0.05) 0.05 to 0.09 on view_3. The
-entrance stays 90% near-black on this software renderer (auto exposure is tuned on the RTX 3080). The yellow-green patch on the sunlit basin floor is not from this pass: master already has it since the soft stained-glass light (R5, 98b5c35f1e), and the haze, fog ambient, sky ambient and SSAO values, put back one at a time, leave this view unchanged. Before is the current master. Evidence `docs/images/contrast-before-after.jpg`.
+entrance stayed 90% near-black (not the software renderer: the RTX 3080 baseline is 89%; see Entrance exposure below). The yellow-green patch on the sunlit basin floor is not from this pass: master already has it since the soft stained-glass light (R5, 98b5c35f1e), and the haze, fog ambient, sky ambient and SSAO values, put back one at a time, leave this view unchanged. Before is the current master. Evidence `docs/images/contrast-before-after.jpg`.
 
 ### Film look (AaaLens)
 
@@ -555,3 +586,24 @@ centre alone and takes the corner below 60 % of its light; split toning keeps th
 the white bar warm. The pool uses halation 0.35 (threshold 2), vignette 0.8 stops and split tone 0.3: corner luma on
 the pool views 38 to 23, 12 to 5, 46 to 28 of 255, centre within 2. Evidence `docs/images/film-look.jpg` (llvmpipe LOW,
 1280x720). GPU cost is owed on Thor: halation adds a bright pass and six half-resolution blur passes.
+
+### Entrance exposure
+
+view_1_entrance (the dark corridor) was 90.7% near-black (luma below 0.05) because the meter wants +6.2 stops there and
+`AaaAutoExposure.max_brighten` defaulted to +1.5 (applied equals target, so not lag, `hold` or the renderer; SSAO off
+changes nothing; contrast 1.0 instead of 1.26 only gets 65%). Exposure alone only brightens the little light there is:
+the walls stay black and the doorway burns out (clamp sweep near-black 90.8, 80.1, 56.9, 35.2, 17.0, 9.5% at +1.5 to
++6.5, doorway blown-out share 0.24% to 1.75% at +4.5). The pool now sets `max_brighten = 2.5` and gives the corridor its
+own light: a warm shadowed omni at the doorway (the hall's bounce spilling in, energy 1.6, range 5, attenuation 2.0).
+The spill is a stand-in (group `stand_in_light`): delete it when the baked bounce lands, or the corridor is lit twice. Dynamic lights were used because the corridor is not rebaked.
+llvmpipe LOW 1280x720: view_1 mean luma 0.035 to 0.279, near-black 91% to 14%; views 2 to 7 mean luma unchanged to three
+places. Article passage: mean 0.27, 30% near-black. Evidence `docs/images/entrance-vs-afterlight.jpg` (article, before,
+after). Still far from the article: it has signage, wear and a baked bounce, ours is a clean tile box. Exposure easing
+across a bright and dark edge is tested (`tests/test_exposure.py`, `exposure_check.gd threshold`): per-frame change
+at most 0.0456 stops against a 0.0593 bound, no reversal, ends within 0.003 stop; faults (3x easing, snap at half the
+distance, wobble, 0.3x easing) each fail it.
+A second case, `exposure_check.gd corridor` (parametrised in the same test), is the pool's real jump: a wall 6.2 stops
+under the key to one at it, with the pool's clamp of 2.5 stops (it fails on the default 1.5, which starts the walk at
++1.5). Largest change 0.0584 stops in a frame against the easing's bound of 0.0617; no reversal; ends 0.004 stop from the
+target. Hovering stays under snap distance (0.9 m), where the dark side's target sits on the clamp and does not flip, so
+the test asserts the exposure stays put instead of averaging a swing.
