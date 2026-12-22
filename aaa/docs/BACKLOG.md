@@ -149,6 +149,8 @@ Next (in order)
      five yaws and 1.5 with a tilted sky. A LightmapGI's custom sky (`environment_mode` Custom Sky) is not
      corrected; the bake prints a warning. Baking by hand in a 4.7 editor still has the bug.
      Owed: the pool's rebaked lightmap (Git LFS), then new RTX 3080 baselines and Cycles numbers.
+   - **owed** (PR 94, Thor) Move to Git LFS: `materials/tiles/worn_{grime,look,shape}.png` (21.5 MB, 2048 px, regenerable with
+     `aaa tile-wear`) and `slices/pool/pool_wear.png` (2.9 MB); the cloud cannot push LFS. Then re-measure the pool on a GPU.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
@@ -250,3 +252,9 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost and swap cost of texture streaming.
 - Warn once when the textures that must stay loaded (full-resolution uses plus the smallest mips) exceed the budget by
   themselves. Today it only shows in the reported numbers.
+
+## Owed, from the G8 debris review (PR 73)
+
+- Pool load time: on cloud llvmpipe it rose from about 99 s to 140-199 s with the soil banks and the new rubble. The cause is unknown (generating them takes about 3 s). Find it, and measure the load on Thor.
+- Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice) and of the rubble's multimeshes (one per kind, shape, size class and cell).
+- Owed on Thor: the crest of the basin heap is near white in direct sun at LOW on llvmpipe (view_5); check it on a real GPU.
