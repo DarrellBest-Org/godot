@@ -179,8 +179,8 @@ is part of the first feature that needs it.
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 62 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 46 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 22 | Engine C++ and add-ons; RigLogic is MIT |
-| G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 14 | Engine C++ or GDExtension |
+| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 15 | Engine C++ and add-ons; RigLogic is MIT |
+| G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 8 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](G15-navigation-and-ai.md) | 35 | Add-on |

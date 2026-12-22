@@ -47,7 +47,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G8 | Rubble step 4: big grey chunks too light up close (wet and dry), then twisted metal, sheet and rebar in the rubble kit, usable outside the pool | Claude (Angel's thread) | in progress | `claude/debris-chunks`, `claude/debris-metal` | | 2026-12-22 10:35 | step 3 merged (#122); two PRs, no lights |
 | R9, R8, R5 | Cloud shadows that move over the ground: a mask texture on DirectionalLight3D (surfaces and volumetric fog), fed by `aaa_sky`'s cloud shadow map. Engine C++ on `aaa/4.7`, then the add-on on `master` | Claude (Angel's thread) | in review | `feature/project-thread-igcsyh` | #127 | 2026-12-22 08:47 | small edit in the directional light loop; the RT sun shadows (R7 step 3) edit the same shader |
 | G9, G2 | Trees with distance versions (lit impostors past a distance set by tree size, no pop at the swap) and foliage density per `AaaQuality` preset; HIGH stays as it is | Claude (Angel's thread) | claimed | `feature/project-thread-tou0y2` | | 2026-12-22 09:45 | follow-ups from the review of #119 |
-| G11, R12, G12 | Photoreal people, step 2: hair, sky light, shadow edges and ear glow against the path-traced head; MIT notice; scores after review. Next: expressions | Claude (Angel's thread) | in review | `feature/project-thread-nxvcqr` | | 2026-12-22 09:40 | step 1 merged (#124) |
 
 ## Free to claim (highest impact first)
 

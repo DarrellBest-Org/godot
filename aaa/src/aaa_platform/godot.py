@@ -236,7 +236,9 @@ class Godot:
                 logs=[*crashed, *stalled, str(log)],
             )
         if result.returncode != 0 or errors:
-            raise AaaError("import_failed", "Godot reported errors while importing.", errors=errors[:20], log=str(log))
+            why = errors[0] if errors else f"it exited with code {result.returncode}"
+            message = f"Godot reported errors while importing: {why}"
+            raise AaaError("import_failed", message, errors=errors[:20], log=str(log))
         (project / IMPORT_STAMP).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), encoding="utf-8")
         report: dict[str, Any] = {"ok": True, "seconds": round(result.seconds, 1), "log": str(log)}
         if stalled:

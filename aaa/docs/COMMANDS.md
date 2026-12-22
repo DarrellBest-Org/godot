@@ -586,11 +586,12 @@ The parts also work alone, on any mesh:
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
   real millimetres. `profiles` holds four (light skin, dark skin, lips, wax) as millimetres for red, green and blue;
   `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
-- `skin.gdshader`: `profile`, `transmission` (light through ears), maps for albedo, normal and roughness/oil/cavity.
+- `skin.gdshader`: `profile`, `transmission` and `transmission_tint` (light through ears and nose), maps for albedo, normal and roughness/oil/cavity.
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
   in metres, `pupil`, `lid_shade`.
 - `AaaHair` + `hair.gdshader`: strands from a `.hair` file, lit fibre by fibre (reflection, light through, inner bounce).
-  `density` builds fewer of them.
+  `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
+  `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
 Exports must include `*.hair` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with light
@@ -611,10 +612,15 @@ python portrait_reference.py ../../game reference.png --view view_1_portrait    
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 
-Against that reference (1000 x 1000, linear, llvmpipe, 2026-12-22), Godot minus Cycles in stops of green light: cheek
--0.12, forehead -0.13, eye +0.03, beard -0.22, neck -0.34, shirt -0.35, scalp hair -0.61. SSIM: cheeks and nose 0.94,
-forehead 0.98, whole face 0.89, scalp hair 0.60. The side view, mostly in shade, comes out darker
-than the reference: real-time shading passes less light between hairs and into folds. GPU time is not measured yet. Picture: `docs/images/portrait-vs-cycles.jpg`.
+Against that reference (1000 x 1000, linear, llvmpipe, 2026-12-22), Godot minus Cycles in stops of green light, front view:
+cheek +0.04, forehead +0.05, scalp hair -0.04, beard +0.14, neck +0.11, shaded cheek -0.18, shirt -0.14, shirt in shadow
+-0.37. Side view, mostly in shade: cheek -0.15, side hair -0.17, ear -0.21, nose -0.23. SSIM: cheeks and nose 0.95, forehead
+0.99, whole face 0.91, scalp hair 0.64. GPU time is not measured yet.
+
+Lighting a person: a spot's shadow edge is much sharper than its `light_size` should give; `shadow_blur` 5 matches the
+path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
+the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
+to sky light (0.45 gives 0.2). Picture: `docs/images/portrait-vs-cycles.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 
