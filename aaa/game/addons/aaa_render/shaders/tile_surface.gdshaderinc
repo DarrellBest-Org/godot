@@ -82,6 +82,7 @@ struct TilePlane {
 	vec3 u;
 	vec3 v;
 	bool up;
+	vec2 shift;  // meters: where this wall reads the maps, so two facing walls do not wear alike
 };
 
 struct TileSample {
@@ -117,6 +118,11 @@ TilePlane tile_plane(vec3 world_pos, vec3 n) {
 		plane.u = vec3(1.0, 0.0, 0.0);
 		plane.v = vec3(0.0, 1.0, 0.0);
 	}
+	// Every wall and floor gets its own: by which way it faces and which 0.6 m slice of the world it stands in.
+	float along = plane.up ? world_pos.y : (a.x >= a.z ? world_pos.x : world_pos.z);
+	float facing = plane.up ? n.y : (a.x >= a.z ? n.x : n.z);
+	float slice = floor((along + 0.137) / 0.6) + (facing < 0.0 ? 0.5 : 0.0);
+	plane.shift = fract(vec2(slice * 0.618, slice * 0.755) + 0.2) * 40.0;
 	return plane;
 }
 
@@ -134,10 +140,11 @@ float tile_wear_level(vec2 centre, vec3 world_centre, vec3 n, vec4 rnd, float sc
 	float field = broad * 0.62 + local * 0.38;
 	Wear w = wear_at(world_centre, n);
 	float wall = 1.0 - smoothstep(0.5, 0.8, abs(n.y));
-	float attack = 1.0 + 1.6 * w.runoff * wall + 1.1 * w.crevice + 1.2 * w.edge + 1.5 * tile_waterline_band(world_centre.y) * wall;
+	float attack = 1.0 + 0.9 * w.runoff * wall + 0.7 * w.crevice + 1.2 * w.edge + 1.5 * tile_waterline_band(world_centre.y) * wall;
 	float amount = tile_damage * attack;
-	// The sum of two uniform fields: this maps "amount" to about that share of the tiles.
-	float level = field - (1.0 - min(0.72 * sqrt(amount), 0.8));
+	// The sum of two uniform fields: this maps "amount" to about that share of the tiles. Capped: a wall keeps
+	// enough of them to read as tiled.
+	float level = field - (1.0 - min(0.72 * sqrt(amount), 0.52));
 	return level + (rnd.x - 0.5) * 0.10 * scatter + step(rnd.y, 0.10 * amount) * 0.3 * scatter;
 }
 
@@ -164,11 +171,12 @@ int tile_layer(float level, vec4 rnd, float stray) {
 TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float size, vec2 dx, vec2 dy, float footprint) {
 	TileSample s;
 	s.cell = floor(p / size);
-	s.rnd = tile_hash(s.cell);
+	vec2 own = floor(plane.shift * 7.0);
+	s.rnd = tile_hash(s.cell + own);
 	vec2 centre = (s.cell + 0.5) * size;
 	vec3 world_centre = world_pos + plane.u * (centre.x - plane.p.x) + plane.v * (centre.y - plane.p.y);
-	float level = tile_wear_level(centre, world_centre, n, s.rnd, 1.0);
-	int layer = tile_layer(level, s.rnd, wear_hash(s.cell * 1.17 + 63.9));
+	float level = tile_wear_level(centre + plane.shift, world_centre, n, s.rnd, 1.0);
+	int layer = tile_layer(level, s.rnd, wear_hash((s.cell + own) * 1.17 + 63.9));
 	s.gone = step(float(TILE_SOUND + TILE_CHIPPED + TILE_CRACKED + TILE_BROKEN), float(layer));
 
 	// Position on the tile's own face: a little off its grid, a little turned, smaller by the joint.
@@ -222,16 +230,16 @@ TileSample tile_sample(vec2 p, TilePlane plane, vec3 world_pos, vec3 n, float si
 		// A hole is deepest-looking along the tiles still standing round it: they shade its rim.
 		vec2 side = abs(q.x) > abs(q.y) ? vec2(sign(q.x), 0.0) : vec2(0.0, sign(q.y));
 		vec2 next = s.cell + side;
-		vec4 next_rnd = tile_hash(next);
+		vec4 next_rnd = tile_hash(next + own);
 		vec2 next_centre = (next + 0.5) * size;
 		vec3 next_world = world_centre + (plane.u * side.x + plane.v * side.y) * size;
-		float standing = 1.0 - smoothstep(-0.01, 0.0, tile_wear_level(next_centre, next_world, n, next_rnd, 1.0));
+		float standing = 1.0 - smoothstep(-0.01, 0.0, tile_wear_level(next_centre + plane.shift, next_world, n, next_rnd, 1.0));
 		float rim = size * 0.5 - max(abs(q.x), abs(q.y));
 		s.cavity = max(s.cavity, standing * exp(-max(rim, 0.0) / 0.007));
 	}
 	if (s.far > 0.0) {
 		// Too far to tell tiles apart: what this place holds on average, or whole tiles flicker as pixels cross them.
-		float lost = tile_damage > 0.0 ? smoothstep(-0.10, 0.05, tile_wear_level(p, world_pos, n, vec4(0.5), 0.0)) : 0.0;
+		float lost = tile_damage > 0.0 ? smoothstep(-0.10, 0.05, tile_wear_level(p + plane.shift, world_pos, n, vec4(0.5), 0.0)) : 0.0;
 		s.shape = mix(s.shape, vec4(0.0, 0.0, TILE_FACE * mix(1.0, 0.25, lost), 1.0 - lost), s.far);
 		s.look = mix(s.look, vec4(0.05, 0.5, 1.0 - lost, 0.5), s.far);
 		s.rnd = mix(s.rnd, vec4(0.5), s.far);
@@ -275,14 +283,14 @@ TileSurface tile_surface(vec3 world_pos, vec3 world_normal, vec3 to_eye) {
 	float joint = (1.0 - s.face) * (1.0 - s.gone * 0.75);
 
 	// --- clean surface -------------------------------------------------------------------------------------------
-	vec2 map_uv = plane.p / tile_grime_map_size;
+	vec2 map_uv = (plane.p + plane.shift) / tile_grime_map_size;
 	map_uv.y = plane.up ? map_uv.y : -map_uv.y;  // the map's V runs down a wall
 	vec4 map = texture(tile_grime_map, map_uv);
 	vec4 wide = texture(tile_grime_map, map_uv.yx * 0.39 + 0.23);
 	float pits = map.a;
 
 	// Tiles from one box sit together, so the shade drifts over a wall and only a little from tile to tile.
-	float lot = textureLod(tile_grime_map, s.cell * size / (tile_grime_map_size * 1.9) + 0.11, 4.0).r;
+	float lot = textureLod(tile_grime_map, (s.cell * size + plane.shift) / (tile_grime_map_size * 1.9) + 0.11, 4.0).r;
 	float shade = clamp(lot * 0.65 + s.rnd.z * 0.35, 0.0, 1.0);
 	vec3 tint = floor_face ? mix(floor_color_a, floor_color_b, shade) : mix(tile_color_a, tile_color_b, shade);
 	if (floor_face && lane_spacing > 0.0) {

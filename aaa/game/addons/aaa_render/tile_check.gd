@@ -27,14 +27,15 @@ func _run() -> void:
 	quit(await _render(args[0], args[1]))
 
 
-## A 2 x 1 x 1 volume: run-off on the left half of the wall only, no corners, rust or sky.
+## A volume of 1 m voxels over twice the wall: run-off on the left half only, no corners, rust or sky.
 func _half_wet() -> ImageTexture3D:
-	var slice := Image.create_empty(2, 1, false, Image.FORMAT_RGBA8)
-	slice.set_pixel(0, 0, Color(0.25, 1.0, 0.0, 0.0))
-	slice.set_pixel(1, 0, Color(0.25, 0.0, 0.0, 0.0))
+	var width := int(2.0 * EXTENT)
+	var slice := Image.create_empty(width, 1, false, Image.FORMAT_RGBA8)
+	for x in width:
+		slice.set_pixel(x, 0, Color(0.25, 1.0 if x * 2 < width else 0.0, 0.0, 0.0))
 	var slices: Array[Image] = [slice, slice]
 	var volume := ImageTexture3D.new()
-	volume.create(Image.FORMAT_RGBA8, 2, 1, 2, false, slices)
+	volume.create(Image.FORMAT_RGBA8, width, 1, 2, false, slices)
 	return volume
 
 
@@ -99,7 +100,7 @@ void fragment() {
 		var values: Array = frames[frame]
 		material.set_shader_parameter(&"tile_damage", values[0])
 		material.set_shader_parameter(&"grime", values[1])
-		material.set_shader_parameter(&"tile_streaks", 1.0 if values[1] > 0.0 and frame != "film" else 0.0)
+		material.set_shader_parameter(&"tile_streaks", 1.0 if float(values[1]) > 0.0 and frame != "film" else 0.0)
 		var close := values.size() > 3
 		camera.size = 0.6 if close else EXTENT
 		material.set_shader_parameter(&"show", values[3] if close else 0)

@@ -141,9 +141,9 @@ def test_tiles_go_missing_where_the_water_runs(frames: dict[str, np.ndarray]) ->
     assert share["much"] > share["some"] * 1.5
     # Run-off on the left half: more tiles gone there than without it, the dry right half unchanged.
     assert wet[0] > dry[0] * 1.3
-    # Bilinear reads of the two-voxel volume bleed over the middle: judge the outer half of the dry side.
+    # Bilinear reads bleed half a voxel over the middle: judge the outer half of the dry side.
     outer = slice(frames["wet"].shape[1] * 3 // 4, None)
-    assert _missing(frames["wet"][:, outer]) == pytest.approx(_missing(frames["some"][:, outer]), abs=0.03)
+    assert _missing(frames["wet"][:, outer]) == pytest.approx(_missing(frames["some"][:, outer]), abs=0.005)
 
 
 @pytest.mark.godot
@@ -182,6 +182,6 @@ def test_the_normal_leans_down_the_relief(frames: dict[str, np.ndarray]) -> None
 def test_holes_have_depth_from_the_side(frames: dict[str, np.ndarray]) -> None:
     """Seen from the right the ground of a hole shifts, and the cut side of the tiles shows; whole faces do not move."""
     moved = np.abs(frames["leaning"] - frames["straight"]).max(axis=2) > 24
-    low = frames["relief"][..., 0] < 215
+    low = frames["relief"][..., 0] < 240  # joints are 2 mm deep: about 230
     assert moved[low].mean() > 0.2
     assert moved[~low].mean() < 0.02
