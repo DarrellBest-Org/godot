@@ -775,3 +775,24 @@ def test_values_that_do_fit_still_convert(settings: Settings) -> None:
     values = [result["value"] for result in results[1:]]
     assert values[:5] == ["Vector3(1, 2, 3)", "false", "0.25", "12", '"wet floor"'], values
     assert values[6:] == ["Color(1, 0, 0, 1)", "null", "4.0", "Vector2(3, 4)"], values
+
+
+@pytest.mark.godot
+def test_a_live_request_that_changed_nothing_is_not_ok(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    tile = {"op": "set_shader", "resource": "res://materials/tile_wall.tres"}
+    try:
+        good = {**tile, "parameter": "tile_color_a", "value": "Color(1, 0, 1, 1)"}
+        assert platform.runs.request(run_id, good) == {"set": "tile_color_a"}
+        for request, code in (
+            ({**tile, "parameter": "tile_colour_a", "value": "Color(1, 0, 1, 1)"}, "set_failed"),  # no such uniform
+            ({"op": "place", "position": ["1", 0, 0]}, "op_failed"),  # a script error inside the op
+            ({"op": "look", "yaw_degrees": None}, "op_failed"),
+        ):
+            with pytest.raises(AaaError) as error:
+                platform.runs.request(run_id, request)
+            assert error.value.code == code, request
+        assert "player" in platform.runs.request(run_id, {"op": "state"})  # and the run still answers
+    finally:
+        platform.runs.stop(run_id)
