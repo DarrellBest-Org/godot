@@ -1,0 +1,145 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/aaa_sky/sky.gd" id="1_sitn1"]
+[ext_resource type="Shader" path="res://slices/grove/dry_ground.gdshader" id="2_t5134"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_dry/brown_mud_dry_diff_2k.jpg" id="3_lsytj"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_dry/brown_mud_dry_nor_gl_2k.jpg" id="4_4tks8"]
+[ext_resource type="Script" path="res://slices/grove/grove_grass.gd" id="5_ketfj"]
+[ext_resource type="Script" path="res://addons/aaa_foliage/tree_stand.gd" id="6_d2lco"]
+[ext_resource type="PackedScene" path="res://foliage/trees/white_alder.glb" id="7_u3g8p"]
+[ext_resource type="PackedScene" path="res://foliage/trees/white_alder_far.tscn" id="8_2bfad"]
+[ext_resource type="PackedScene" path="res://foliage/trees/coast_live_oak.glb" id="9_yd51d"]
+[ext_resource type="PackedScene" path="res://foliage/trees/coast_live_oak_far.tscn" id="10_772pe"]
+[ext_resource type="PackedScene" path="res://foliage/trees/western_sycamore.glb" id="11_1e2fn"]
+[ext_resource type="PackedScene" path="res://foliage/trees/western_sycamore_far.tscn" id="12_itlgb"]
+
+[sub_resource type="Environment" id="Environment_h6muc"]
+tonemap_mode = 4
+tonemap_exposure = 2.6
+ssao_enabled = true
+ssao_radius = 1.2
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_72k8i"]
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_3cfmw"]
+noise = SubResource("FastNoiseLite_72k8i")
+seamless = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5gej6"]
+render_priority = 0
+shader = ExtResource("2_t5134")
+shader_parameter/soil_albedo = ExtResource("3_lsytj")
+shader_parameter/soil_normal = ExtResource("4_4tks8")
+shader_parameter/patches = SubResource("NoiseTexture2D_3cfmw")
+shader_parameter/soil_tint = null
+shader_parameter/straw = null
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_frl1a"]
+material = SubResource("ShaderMaterial_5gej6")
+size = Vector2(800, 800)
+
+[node name="Grove" type="Node3D" unique_id=412601699]
+
+[node name="World" type="WorldEnvironment" parent="." unique_id=1649219925]
+environment = SubResource("Environment_h6muc")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=527247974]
+light_angular_distance = 0.53
+shadow_enabled = true
+directional_shadow_max_distance = 220.0
+
+[node name="Sky" type="Node" parent="." unique_id=249518242 node_paths=PackedStringArray("sun_light", "world")]
+script = ExtResource("1_sitn1")
+sun_elevation = 42.0
+sun_bearing = 128.0
+sun_light = NodePath("../Sun")
+visibility_km = 40.0
+cloud_cover = 0.2
+cloud_resolution = 1024
+clouds_move = false
+world = NodePath("../World")
+
+[node name="Ground" type="MeshInstance3D" parent="." unique_id=262403208]
+mesh = SubResource("PlaneMesh_frl1a")
+
+[node name="Grass" type="Node3D" parent="." unique_id=297311238]
+script = ExtResource("5_ketfj")
+
+[node name="WhiteAlder" type="Node3D" parent="." unique_id=899042273]
+script = ExtResource("6_d2lco")
+models = Array[PackedScene]([ExtResource("7_u3g8p")])
+far_models = Array[PackedScene]([ExtResource("8_2bfad")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="CoastLiveOak" type="Node3D" parent="." unique_id=177176540]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -16, 0, 1)
+script = ExtResource("6_d2lco")
+models = Array[PackedScene]([ExtResource("9_yd51d")])
+far_models = Array[PackedScene]([ExtResource("10_772pe")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="WesternSycamore" type="Node3D" parent="." unique_id=1428294128]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 0, -2)
+script = ExtResource("6_d2lco")
+models = Array[PackedScene]([ExtResource("11_1e2fn")])
+far_models = Array[PackedScene]([ExtResource("12_itlgb")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="Behind" type="Node3D" parent="." unique_id=1798406324]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -78)
+script = ExtResource("6_d2lco")
+models = Array[PackedScene]([ExtResource("7_u3g8p"), ExtResource("9_yd51d"), ExtResource("11_1e2fn")])
+far_models = Array[PackedScene]([ExtResource("8_2bfad"), ExtResource("10_772pe"), ExtResource("12_itlgb")])
+region = Vector2(210, 90)
+count = 34
+spacing = 12.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="view_1_grove" type="Camera3D" parent="." unique_id=1941614133 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.99135476, -0.1312087, 0, 0.1312087, 0.99135476, -1, 1.7, 34)
+current = true
+fov = 48.0
+near = 0.1
+far = 1000.0
+
+[node name="view_2_oak" type="Camera3D" parent="." unique_id=1026412877 groups=["aaa_view"]]
+transform = Transform3D(0.9954955, 0.013784539, 0.093801655, 0, 0.98937404, -0.14539258, -0.09480909, 0.14473766, 0.9849174, -14, 1.7, 22)
+fov = 50.0
+near = 0.1
+far = 1000.0
+
+[node name="view_3_sycamore" type="Camera3D" parent="." unique_id=1052243003 groups=["aaa_view"]]
+transform = Transform3D(0.98521173, -0.037933785, -0.16708928, 0, 0.9751846, -0.22139329, 0.17134118, 0.21811926, 0.96076334, 10, 1.7, 21)
+fov = 50.0
+near = 0.1
+far = 1000.0
+
+[node name="view_4_alder" type="Camera3D" parent="." unique_id=84189646 groups=["aaa_view"]]
+transform = Transform3D(0.98893636, 0.034930658, 0.14416915, 0, 0.9718801, -0.23547624, -0.14834048, 0.23287101, 0.9611276, 3, 1.7, 20)
+fov = 50.0
+near = 0.1
+far = 1000.0
+
+[node name="view_5_under_the_oak" type="Camera3D" parent="." unique_id=1603892006 groups=["aaa_view"]]
+transform = Transform3D(0.73994005, 0.08527917, 0.6672452, 0, 0.9919313, -0.12677659, -0.6726728, 0.09380708, 0.7339697, -11.5, 1.65, 6)
+fov = 65.0
+near = 0.1
+far = 1000.0
+
+[node name="view_6_bark" type="Camera3D" parent="." unique_id=1805122117 groups=["aaa_view"]]
+transform = Transform3D(0.8944272, -0.058581736, -0.44336006, 0, 0.9913833, -0.13099276, 0.44721356, 0.11716348, 0.8867202, 11.6, 1.65, 2.4)
+fov = 45.0
+near = 0.1
+far = 1000.0

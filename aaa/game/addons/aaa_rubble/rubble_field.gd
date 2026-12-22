@@ -5,7 +5,7 @@ extends Node3D
 ## drawn with MultiMesh in cells. Fragments come in three classes by size:
 ##
 ## - large: casts shadows, always drawn;
-## - medium: no shadow, drawn up to `medium_range` meters;
+## - medium: no shadow (scanned pieces cast one near the camera), drawn up to `medium_range` meters;
 ## - small: no shadow, drawn up to `small_range` meters, fading out.
 ##
 ## Placement is deterministic for a `seed`, so a pile looks the same on every machine and in every test.
@@ -73,7 +73,8 @@ extends Node3D
 				pieces.pieces()
 ## A soft dark blot under each piece from this size (meters) that lies on the floor. 0: none.
 @export_range(0.0, 1.0, 0.005) var contact_min_size := 0.02
-## What the pile is made of: shares of concrete chunks, plaster slabs, ceramic tile shards and bricks (normalized).
+## What the pile is made of: shares of concrete chunks, plaster slabs, ceramic tile shards, bricks, timber and clay roof tile
+## (normalized). The last two have no cut shape: their share counts only with a set of them in `piece_sets`.
 ## Each kind is a convex piece cut from its real stock by random fracture planes, so it has finished faces (paint,
 ## glaze, brick skin) and broken ones (core, biscuit, fired clay), and it lies at rest on its broad side.
 @export var kind_shares := PackedFloat32Array([0.35, 0.3, 0.2, 0.15])
@@ -83,6 +84,7 @@ extends Node3D
 @export var glaze_colors := PackedColorArray([Color(0.6, 0.75, 0.68), Color(0.85, 0.86, 0.82)])
 ## Fired clay of the bricks and the grey of the concrete, each varied per piece.
 @export var brick_color := Color(0.56, 0.29, 0.19)
+@export var roof_tile_color := Color(0.54, 0.34, 0.25)
 @export var concrete_color := Color(0.6, 0.59, 0.56)
 ## Material of the fragments. Empty: the add-on's own (rubble_kit.gdshader), which reads each piece's kind, its
 ## finished and broken faces and how deep it lies in the heap.
@@ -101,6 +103,7 @@ extends Node3D
 ## with no sound set of its own plays the default steps. Without it, steps on a heap in a wet basin sounded as water.
 @export var surface := "rubble"
 
+const HeapFill := preload("res://addons/aaa_rubble/heap_fill.gd")
 const VARIANTS := 3
 ## Render layer of the debris (19), so the dust bed's Decal can leave it out: printed on the pieces, the bed's grain read
 ## as wrinkled cloth over planks and stones. Cameras and lights see every layer unless told otherwise.
@@ -121,15 +124,17 @@ const FAR_CELL := 0.1
 const FAR_STEPS := 48
 ## How far under its highest pieces the heap's body lies (meters).
 const BODY_DEPTH := 0.02
-## With scanned pieces the body is fines, and pieces lie this share of their half height above it.
-const FINES_DEPTH := 0.5
+## With scanned pieces the body is fines (`heap_fill.gd`), this much of the way from their scan's own colour to the pieces'.
+const FINES_TINT := 0.8
+const FINES_SHADE := 1.15  # crushed plaster and cement are paler than the pieces they came from
+const FINES_COLOR := Color(0.576, 0.528, 0.475)  # the mean of the scan
 const FINES_STEPS := 96  # they are seen close, so a wide heap gets a finer grid than FAR_STEPS
 ## The near pieces fade out over this last share of `far_range`; the distant version is there from its start, so the heap
 ## never shows through.
 const FAR_FADE := 0.1
 const CLASSES: Array[String] = ["large", "medium", "small"]
-enum Kind { CONCRETE, PLASTER, TILE, BRICK }
-const KINDS := 4
+enum Kind { CONCRETE, PLASTER, TILE, BRICK, TIMBER, ROOF_TILE }
+const KINDS := 4  # the first ones have cut shapes, the rest come only from `piece_sets`
 ## Detail of the scanned lumps per class (CLASSES), as a share of `scan_triangles`.
 const SCAN_DETAIL: Array[float] = [1.0, 0.3, 0.12]
 ## Face tags in the meshes' UV.x: broken (a fracture), finished front, back, finished side.
@@ -141,6 +146,8 @@ const SIDE := 3.0
 const BRICK_SIZE := Vector3(0.215, 0.065, 0.1025)
 const TILE_SIZE := 0.15
 const TILE_THICKNESS := 0.009
+const BATCH_FINEST: Array[int] = [0, 0, 1]  # the finest version a class of scanned pieces is drawn in
+const MEDIUM_SHADE_RANGE := 12.0  # how far from a cell's edge its medium scanned pieces cast shadows (m)
 const PIECE_FIT := 1.35  # a scanned piece serves sizes up to this many times its own, and down to that share
 const SCAN_SHADER := "res://addons/aaa_rubble/rubble_scan.gdshader"
 const CONTACT_SHADER := "res://addons/aaa_rubble/rubble_contact.gdshader"
@@ -155,6 +162,12 @@ const SURFACE_SEGMENTS := 32
 var stats: Dictionary = {}
 var _shape_noise: FastNoiseLite
 var _pieces: Array[Dictionary] = []  # of `piece_sets`; their shape numbers follow the kit's KINDS * VARIANTS
+var _pending_body: StaticBody3D  # the collision `apply_prepared_step` is still building, not in the tree yet
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_drop_pending_body()
 
 
 func _ready() -> void:
@@ -177,14 +190,16 @@ func prepare_offline_data() -> Dictionary:
 	var shape_noise := _heap_noise()
 	var heap := _scatter(rng, shape_noise, null, false)
 	var buffers: Dictionary[Vector3i, PackedFloat32Array] = heap["buffers"]
+	var batches: Dictionary[int, PackedInt32Array] = {}
+	buffers = _batched(buffers, batches)
+	var shades := _shades(buffers)
 	if cell_size <= 0.0:
 		var each: Dictionary[int, int] = {}
 		for key: Vector3i in buffers:
 			each[key.z] = 0
 			var index := key.z % shapes
 			if index >= KINDS * VARIANTS:
-				@warning_ignore("integer_division")
-				each[key.z] = _pieces[index - KINDS * VARIANTS]["triangles"][key.z / shapes]
+				each[key.z] = _batch_share(key.z, batches[key.z])
 				continue
 			for face: Array in face_sets[index]:
 				each[key.z] += maxi((face[0] as PackedVector3Array).size() - 2, 0)
@@ -210,7 +225,8 @@ func prepare_offline_data() -> Dictionary:
 			loose_hulls.append(pts)
 	return {
 		"started": started, "count": heap["count"], "face_sets": face_sets, "shape_noise": shape_noise,
-		"buffers": buffers, "keys": keys, "fingerprint": fingerprint, "counts": heap["counts"],
+		"buffers": buffers, "batches": batches, "shades": shades, "keys": keys,
+		"fingerprint": fingerprint, "counts": heap["counts"],
 		"kind_counts": heap["kind_counts"], "hidden": heap["hidden"], "thinned": heap["thinned"],
 		"contacts": heap["contacts"], "dust_image": dust_img,
 		"collision_faces": col_faces, "loose_hulls": loose_hulls,
@@ -221,6 +237,7 @@ func prepare_offline_data() -> Dictionary:
 @warning_ignore("integer_division")
 func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 	if not state.has("stage"):
+		_drop_pending_body()
 		for child in get_children():
 			if child.has_meta(&"aaa_rubble"):
 				remove_child(child)
@@ -234,9 +251,10 @@ func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 			if meshes.has(key.z):
 				continue
 			if index >= KINDS * VARIANTS:
-				var piece := _pieces[index - KINDS * VARIANTS]
-				meshes[key.z] = piece["meshes"][key.z / _shape_count()]
-				fills[key.z] = wetted(piece["fill"], wetness)
+				var pieces: Resource = _pieces[index - KINDS * VARIANTS]["set"]
+				var size_class: int = key.z / _shape_count()
+				meshes[key.z] = pieces.batch_mesh(data["batches"][key.z], BATCH_FINEST[size_class], _longest_of(size_class))
+				fills[key.z] = wetted(pieces.fill(), wetness)
 			else:
 				meshes[key.z] = _mesh_from_faces(face_sets[index])
 		state["meshes"] = meshes
@@ -267,6 +285,7 @@ func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 			state["stage"] = 1
 		return false
 	if stage == 1:
+		_add_shades(data["shades"])
 		var contacts: PackedFloat32Array = data["contacts"]
 		if not contacts.is_empty():
 			add_child(_contact_blots(contacts))
@@ -293,11 +312,10 @@ func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 		shape.name = "Surface"
 		shape.shape = surf_shape
 		body.add_child(shape)
-		state["col_body"] = body
+		_pending_body = body
 		state["stage"] = 4
 		return false
 	if stage == 4:
-		var body: StaticBody3D = state["col_body"]
 		var hulls: Array = data["loose_hulls"]
 		var hcur := int(state["hull_cursor"])
 		var hend := mini(hcur + 6, hulls.size())
@@ -305,21 +323,28 @@ func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 			var hull := ConvexPolygonShape3D.new()
 			hull.points = hulls[i] as PackedVector3Array
 			var piece := CollisionShape3D.new()
-			piece.name = "Piece%d" % body.get_child_count()
+			piece.name = "Piece%d" % _pending_body.get_child_count()
 			piece.shape = hull
-			body.add_child(piece)
+			_pending_body.add_child(piece)
 		state["hull_cursor"] = hend
 		if hend >= hulls.size():
 			state["stage"] = 5
 		return false
 	if stage == 5:
-		var body: StaticBody3D = state["col_body"]
 		var faces: PackedVector3Array = data["collision_faces"]
 		var hulls: Array = data["loose_hulls"]
-		add_child(body)
+		add_child(_pending_body)
+		_pending_body = null
 		_finish_prepared_stats(data, int(state["triangles"]), faces.size() / 3, hulls.size())
 		return true
 	return true
+
+
+## Frees the collision of a pile that was not finished: nothing else holds it.
+func _drop_pending_body() -> void:
+	if _pending_body != null:
+		_pending_body.free()
+		_pending_body = null
 
 
 @warning_ignore("integer_division")
@@ -343,7 +368,8 @@ func _finish_prepared_stats(data: Dictionary, triangles: int, col_tris: int, col
 		"pieces": _pieces.size(),
 		"kinds": {
 			"concrete": kind_counts[Kind.CONCRETE], "plaster": kind_counts[Kind.PLASTER],
-			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK],
+			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK], "timber": kind_counts[Kind.TIMBER],
+			"roof_tile": kind_counts[Kind.ROOF_TILE],
 		},
 		"collision_triangles": col_tris,
 		"collision_hulls": col_hulls,
@@ -369,7 +395,8 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 	var high := log(size_high) if log_uniform else pow(size_high, power)
 	var buffers: Dictionary[Vector3i, PackedFloat32Array] = {}  # (cell x, cell z, class, kind, variant packed)
 	var counts := {"large": 0, "medium": 0, "small": 0}
-	var kind_counts := PackedInt32Array([0, 0, 0, 0])
+	var kind_counts := PackedInt32Array()
+	kind_counts.resize(Kind.size())
 	var hidden := 0
 	var loose_large: Array = []  # [mesh index, Transform3D] of large fragments on the floor outside the pile
 	var half := footprint * 0.5
@@ -425,12 +452,14 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 		if not piece.is_empty():
 			extent = _piece_scale(piece, size, rng) * piece["box"]
 		var basis := Basis.from_euler(Vector3(0.0, rng.randf() * TAU, 0.0))
-		var lean := 0.4 if stock == Kind.CONCRETE else 0.3
+		var lean := 0.4 if stock == Kind.CONCRETE else (0.15 if stock == Kind.TIMBER else 0.3)
 		var tilt := Vector3(rng.randf_range(-lean, lean), 0.0, rng.randf_range(-lean, lean))
 		if stock == Kind.CONCRETE and rng.randf() < 0.5:
 			tilt.x += PI
 		elif stock == Kind.BRICK and rng.randf() < 0.25:
 			tilt.x += PI * 0.5
+		elif stock == Kind.TIMBER and extent.z < 0.3 * extent.x and rng.randf() < 0.3:  # lumber on edge, not on end
+			basis = basis * Basis(Vector3.RIGHT, PI * 0.5)
 		elif not piece.is_empty() and rng.randf() < piece["face_down"]:
 			tilt.x += PI
 		var slope := _slope_with_noise(Vector2(x, z), shape_noise)
@@ -463,18 +492,27 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 		var finish := _finish(stock, rng)
 		if piece.get("plain", false):  # unpainted, or painted another colour than the walls
 			finish = Color(0.86, 0.85, 0.82) * rng.randf_range(0.88, 1.0)
+		elif piece.get("painted", 0.0) > 0.0 and rng.randf() < piece["painted"] and not paint_colors.is_empty():
+			finish = paint_colors[rng.randi() % paint_colors.size()] * rng.randf_range(0.8, 1.0)
 		buffers[key].append_array(PackedFloat32Array([
 			basis.x.x, basis.y.x, basis.z.x, origin.x,
 			basis.x.y, basis.y.y, basis.z.y, origin.y,
 			basis.x.z, basis.y.z, basis.z.z, origin.z,
 			finish.r, finish.g, finish.b, 1.0,
-			# Custom data: kind, a per-piece random, how deep under the heap's surface it lies and how high its middle is
-			# above the ground (m).
-			float(stock), rng.randf(), maxf(0.0, surface - y), above,
+			# Custom data: kind (of a scanned piece: its shape), a per-piece random, how deep under the heap's
+			# surface it lies and how high its middle is above the ground (m).
+			float(stock if piece.is_empty() else piece["shape"]), rng.randf(), maxf(0.0, surface - y), above,
 		]))
 	var covered: Dictionary[Vector3i, int] = {}
 	if skip_covered and peak_height > 0.1:
 		covered = _drop_covered(buffers)
+	var fill: HeapFill = null
+	if peak_height >= 0.1 and not _pieces.is_empty():
+		fill = HeapFill.new(footprint, _surface_with_noise.bind(shape_noise))
+		if bank == null:
+			fill.settle(buffers, _box_of_key)
+		else:  # a bank holds its pieces up
+			fill.add(buffers, _box_of_key)
 	for key: Vector3i in covered:
 		var dropped: int = covered[key]
 		hidden += dropped
@@ -484,7 +522,7 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 		kind_counts[_kind_of(key.z % shapes)] -= dropped
 	return {
 		"count": count, "buffers": buffers, "counts": counts, "kind_counts": kind_counts, "hidden": hidden,
-		"thinned": thinned, "contacts": contacts, "loose_large": loose_large,
+		"thinned": thinned, "contacts": contacts, "loose_large": loose_large, "fill": fill,
 	}
 
 
@@ -503,7 +541,8 @@ func generate() -> Dictionary:
 	var scan_fills := _use_scans(meshes, coarse)  # mesh index: its material
 	var scanned_lumps := scan_fills.size()
 	_pieces = _gather_pieces()
-	_use_pieces(meshes, coarse, scan_fills)
+	for i in _pieces.size():
+		scan_fills[_batch_of(i)] = _pieces[i]["set"].fill()
 	for index in scan_fills:
 		scan_fills[index] = wetted(scan_fills[index], wetness)
 	_shape_noise = _heap_noise()
@@ -512,21 +551,20 @@ func generate() -> Dictionary:
 	var counts: Dictionary = heap["counts"]
 	var kind_counts: PackedInt32Array = heap["kind_counts"]
 	var contacts: PackedFloat32Array = heap["contacts"]
-	var far := _body_mesh(buffers) if far_range > 0.0 and peak_height >= 0.1 else null
+	var far := _body_mesh(buffers, heap["fill"]) if far_range > 0.0 and peak_height >= 0.1 else null
 	var far_triangles := 0
 	if far != null:
 		add_child(_body_node(far))
 		@warning_ignore("integer_division")
 		far_triangles = _triangles(far) + _add_far_pieces(buffers, meshes, coarse, scan_fills, fill)
+	var batches: Dictionary[int, PackedInt32Array] = {}
+	buffers = _batched(buffers, batches)
+	_add_shades(_shades(buffers))
 	if cell_size <= 0.0:
 		var each: Dictionary[int, int] = {}
 		for key in buffers:
-			var piece := key.z % _shape_count()
-			@warning_ignore("integer_division")
-			var shape: ArrayMesh = coarse.get(Vector2i(key.z / _shape_count(), piece), meshes[piece])
-			@warning_ignore("integer_division")
-			each[key.z] = _triangles(shape) if piece < KINDS * VARIANTS \
-					else _pieces[piece - KINDS * VARIANTS]["triangles"][key.z / _shape_count()]
+			each[key.z] = _batch_share(key.z, batches[key.z]) if batches.has(key.z) \
+					else _triangles(_mesh_of(key.z, batches, meshes, coarse))
 		buffers = _split(buffers, each)
 	var instances := 0
 	var triangles := 0
@@ -536,10 +574,8 @@ func generate() -> Dictionary:
 	for key: Vector3i in keys:
 		instances += 1
 		fingerprint = hash([fingerprint, key, hash(buffers[key])])
-		@warning_ignore("integer_division")
-		var size_class: int = key.z / _shape_count()
 		var piece: int = key.z % _shape_count()
-		var mesh: Mesh = coarse.get(Vector2i(size_class, piece), meshes[piece])
+		var mesh := _mesh_of(key.z, batches, meshes, coarse)
 		@warning_ignore("integer_division")
 		triangles += _triangles(mesh) * (buffers[key].size() / 20)
 		var node := _ranged_cell(key, buffers[key], mesh, scan_fills.get(piece, fill))
@@ -570,7 +606,8 @@ func generate() -> Dictionary:
 		"pieces": _pieces.size(),
 		"kinds": {
 			"concrete": kind_counts[Kind.CONCRETE], "plaster": kind_counts[Kind.PLASTER],
-			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK],
+			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK], "timber": kind_counts[Kind.TIMBER],
+			"roof_tile": kind_counts[Kind.ROOF_TILE],
 		},
 		"collision_triangles": collision["surface_triangles"],
 		"collision_hulls": collision["hulls"],
@@ -692,11 +729,11 @@ func _drop_covered(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> Diction
 
 ## The body of the heap, under its pieces at every distance: it closes the gaps between them near by (no light or sky
 ## comes through a heap) and stands in for the small ones far off. A grid whose points take the colour of the highest piece near them and lie
-## under it, so the biggest pieces stand out of it, in flat facets. It covers the footprint, where the heap has height; the
+## under it, so the biggest pieces stand out of it, in flat facets. With scanned pieces (`fill`) it is the fines they lie in. It covers the footprint, where the heap has height; the
 ## pieces scattered past that lie on bare floor, and the biggest of them are drawn as pieces. Points with no piece lie on the floor, and cells with none are left out.
-func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
+func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array], fill: HeapFill) -> ArrayMesh:
 	var half := footprint * 0.55
-	var fines := not _pieces.is_empty()
+	var fines := fill != null
 	var most := FINES_STEPS if fines else FAR_STEPS
 	var columns := clampi(ceili(2.0 * half.x / FAR_CELL), 2, most)
 	var rows := clampi(ceili(2.0 * half.y / FAR_CELL), 2, most)
@@ -707,7 +744,14 @@ func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
 		for column in columns + 1:
 			points.append(Vector3(column * step.x - half.x, 0.0, row * step.y - half.y))
 			colors.append(soil_tint())
+	if fines:
+		fill.fines(points, colors)
+		for i in colors.size():
+			colors[i] = _fines_tint(colors[i])
+		_lift_crumbs(buffers, points, columns, step, half)
 	for key in buffers:
+		if fines:
+			break
 		var buffer := buffers[key]
 		var box := _box_of(key.z % _shape_count())
 		for at in range(0, buffer.size(), 20):
@@ -717,15 +761,11 @@ func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
 				continue
 			var index := row * (columns + 1) + column
 			var under := _reach(buffer, at, box).y
-			var height := buffer[at + 7] - (FINES_DEPTH * under if fines else under + BODY_DEPTH)
+			var height := buffer[at + 7] - under - BODY_DEPTH
 			if height > points[index].y:
 				points[index].y = height
 				var piece := Color(buffer[at + 12], buffer[at + 13], buffer[at + 14])
-				colors[index] = (Color.WHITE.lerp(piece, 0.15) if fines else piece.lerp(soil_tint(), 0.7)) \
-						.darkened(0.65 * buffer[at + 17])  # gaps between pieces are dark
-	if fines:
-		points = _settled(points, columns + 1)
-		_lift_crumbs(buffers, points, columns, step, half)
+				colors[index] = piece.lerp(soil_tint(), 0.7).darkened(0.65 * buffer[at + 17])  # gaps between pieces are dark
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	tool.set_smooth_group(0 if fines else -1)
@@ -747,21 +787,12 @@ func _body_mesh(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> ArrayMesh:
 	return tool.commit()
 
 
-## Loose fines lie smooth: every point of the grid (`columns` wide) at the mean height of itself and its neighbours.
-@warning_ignore("integer_division")
-static func _settled(points: PackedVector3Array, columns: int) -> PackedVector3Array:
-	var out := points.duplicate()
-	var rows := points.size() / columns
-	for row in rows:
-		for column in columns:
-			var sum := 0.0
-			var count := 0
-			for y in range(maxi(row - 1, 0), mini(row + 2, rows)):
-				for x in range(maxi(column - 1, 0), mini(column + 2, columns)):
-					sum += points[y * columns + x].y
-					count += 1
-			out[row * columns + column].y = sum / count
-	return out
+## What the fines' scan is multiplied by, halved to fit a vertex colour, among pieces of this colour.
+static func _fines_tint(piece: Color) -> Color:
+	var scan := FINES_COLOR.srgb_to_linear()
+	var own := piece.srgb_to_linear()
+	var gain := Color.WHITE.lerp(Color(own.r / scan.r, own.g / scan.g, own.b / scan.b), FINES_TINT)
+	return (gain * FINES_SHADE * 0.5).clamp().linear_to_srgb()
 
 
 ## Small pieces the fines would bury lie on them instead: the crumbs and chips that litter the surface of real debris.
@@ -805,20 +836,24 @@ func _add_far_pieces(buffers: Dictionary[Vector3i, PackedFloat32Array], meshes: 
 			sizes.append(Vector2(-reach.x * reach.z, places.size()))
 			places.append(Vector4i(key.x, key.y, key.z, at))
 	sizes.sort()
-	var chosen: Dictionary[int, PackedFloat32Array] = {}
+	var last := (CLASSES.size() - 1) * _shape_count()  # the small class has the coarsest shapes
+	var chosen: Dictionary[Vector3i, PackedFloat32Array] = {}
 	for entry in sizes.slice(0, far_pieces):
 		var place := places[int(entry.y)]
-		var piece := place.z % _shape_count()
-		if not chosen.has(piece):
-			chosen[piece] = PackedFloat32Array()
-		chosen[piece].append_array(buffers[Vector3i(place.x, place.y, place.z)].slice(place.w, place.w + 20))
+		var key := Vector3i(0, 0, last + place.z % _shape_count())
+		if not chosen.has(key):
+			chosen[key] = PackedFloat32Array()
+		chosen[key].append_array(buffers[Vector3i(place.x, place.y, place.z)].slice(place.w, place.w + 20))
+	var batches: Dictionary[int, PackedInt32Array] = {}
+	chosen = _batched(chosen, batches)
 	var triangles := 0
-	for piece in chosen:
-		var mesh: Mesh = coarse.get(Vector2i(CLASSES.size() - 1, piece), meshes[piece])
-		var node := _cell(Vector3i(0, 0, piece), chosen[piece], mesh, scan_fills.get(piece, fill))
+	for key in chosen:
+		var piece := key.z - last
+		var mesh := _mesh_of(key.z, batches, meshes, coarse)
+		var node := _cell(Vector3i(0, 0, piece), chosen[key], mesh, scan_fills.get(piece, fill))
 		node.name = "Far_%d" % piece
 		node.visibility_range_begin = far_range * (1.0 - FAR_FADE)
-		triangles += _triangles(mesh) * (chosen[piece].size() / 20)
+		triangles += _triangles(mesh) * (chosen[key].size() / 20)
 		add_child(node)
 	return triangles
 
@@ -836,6 +871,7 @@ func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
 	skin.roughness = 0.95
 	skin.metallic_specular = 0.05  # it lies in the pieces' shade: any sheen shows as flat grey paper between them
 	if not _pieces.is_empty():
+		skin.albedo_color *= Color(2.0, 2.0, 2.0).linear_to_srgb()
 		skin.uv1_triplanar = true
 		skin.uv1_world_triplanar = true
 		skin.uv1_triplanar_sharpness = 8.0
@@ -980,7 +1016,7 @@ func _cell(key: Vector3i, buffer: PackedFloat32Array, mesh: Mesh, fill: Material
 	node.layers = DEBRIS_LAYER if kind < 2 else CRUMB_LAYER
 	node.material_override = fill
 	node.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
-	node.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if kind == 0
+	node.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if kind == 0 and piece < KINDS * VARIANTS  # or _shades
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	if kind > 0:
 		node.visibility_range_end = medium_range if kind == 1 else small_range
@@ -1162,23 +1198,28 @@ func _extent(stock: int, size: float, rng: RandomNumberGenerator) -> Vector3:
 
 func _finish(stock: int, rng: RandomNumberGenerator) -> Color:
 	match stock:
-		Kind.PLASTER:
+		Kind.PLASTER, Kind.TIMBER:
 			return paint_colors[rng.randi() % paint_colors.size()] if not paint_colors.is_empty() else Color(0.85, 0.82, 0.74)
 		Kind.TILE:
 			return glaze_colors[rng.randi() % glaze_colors.size()] if not glaze_colors.is_empty() else Color(0.8, 0.82, 0.8)
 		Kind.BRICK:
 			return brick_color * rng.randf_range(0.8, 1.15)
+		Kind.ROOF_TILE:
+			return roof_tile_color * rng.randf_range(0.8, 1.12)
 	return concrete_color * rng.randf_range(0.85, 1.08)
 
 
 func _cumulative_shares() -> PackedFloat32Array:
-	var out := PackedFloat32Array()
+	var shares := PackedFloat32Array()
 	var total := 0.0
-	for k in KINDS:
-		total += maxf(kind_shares[k], 0.0) if k < kind_shares.size() else 0.0
+	for k in Kind.size():
+		var made := k < KINDS or _pieces.any(func(piece: Dictionary) -> bool: return piece["kind"] == k)
+		shares.append(maxf(kind_shares[k], 0.0) if k < kind_shares.size() and made else 0.0)
+		total += shares[k]
+	var out := PackedFloat32Array()
 	var running := 0.0
-	for k in KINDS:
-		running += (maxf(kind_shares[k], 0.0) if k < kind_shares.size() else 0.0) / total if total > 0.0 else 1.0 / KINDS
+	for k in Kind.size():
+		running += shares[k] / total if total > 0.0 else (1.0 / KINDS if k < KINDS else 0.0)
 		out.append(running)
 	return out
 
@@ -1187,14 +1228,15 @@ static func _pick_kind(cumulative: PackedFloat32Array, roll: float) -> int:
 	for k in cumulative.size():
 		if roll < cumulative[k]:
 			return k
-	return cumulative.size() - 1
+	return cumulative.find(cumulative[-1])  # rounding left the sum under the roll: the last kind with a share
 
 
 func _gather_pieces() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for pieces in piece_sets:
 		if pieces != null:
-			out.append_array(pieces.pieces())
+			for piece: Dictionary in pieces.pieces():
+				out.append(piece.merged({"set": pieces}))  # not in the set's own: it would hold itself and never be freed
 	return out
 
 
@@ -1210,6 +1252,10 @@ func _kind_of(shape: int) -> int:
 ## What a shape's mesh fills before it is scaled: the kit's are unit boxes, scanned pieces are in meters.
 func _box_of(shape: int) -> Vector3:
 	return Vector3.ONE if shape < KINDS * VARIANTS else _pieces[shape - KINDS * VARIANTS]["box"]
+
+
+func _box_of_key(key: Vector3i) -> Vector3:
+	return _box_of(key.z % _shape_count())
 
 
 ## The shape number of a scanned piece of this kind about `size` long, or -1 where no set has the kind. Sizes no piece
@@ -1253,17 +1299,101 @@ static func _piece_scale(piece: Dictionary, size: float, rng: RandomNumberGenera
 	var limits: Vector2 = piece["stretch"]
 	var low := 0.0 if piece["crumb"] else limits.x
 	var scale := clampf(size / piece["length"], low, limits.y) * rng.randf_range(0.97, 1.03)
+	if piece["lengthwise"] and not piece["crumb"]:
+		return Vector3(scale, 1.0, 1.0)
 	return Vector3(scale, minf(scale, 1.2), scale)
 
 
-## Adds the scanned pieces after the kit's shapes, with their versions for the smaller classes and their materials.
-func _use_pieces(meshes: Array[Mesh], coarse: Dictionary[Vector2i, Mesh], fills: Dictionary[int, Material]) -> void:
-	for piece in _pieces:
-		var index := meshes.size()
-		meshes.append(piece["meshes"][0])
-		for size_class in range(1, CLASSES.size()):
-			coarse[Vector2i(size_class, index)] = piece["meshes"][size_class]
-		fills[index] = piece["fill"]
+## The shape a piece's batch goes by: the first of its set in the same size group.
+func _batch_of(index: int) -> int:
+	var piece := _pieces[index]
+	for i in index:
+		if _pieces[i]["set"] == piece["set"] and _pieces[i]["group"] == piece["group"]:
+			return KINDS * VARIANTS + i
+	return KINDS * VARIANTS + index
+
+
+## The buffers with the pieces of one set, size group and class (in a cell) put together, under the first shape's key: they
+## are drawn as one. `batches` gets the shapes in each, by the key's Z.
+@warning_ignore("integer_division")
+func _batched(buffers: Dictionary[Vector3i, PackedFloat32Array],
+		batches: Dictionary[int, PackedInt32Array]) -> Dictionary[Vector3i, PackedFloat32Array]:
+	var out: Dictionary[Vector3i, PackedFloat32Array] = {}
+	var keys := buffers.keys()
+	keys.sort()
+	for key: Vector3i in keys:
+		var shape := key.z % _shape_count()
+		if shape < KINDS * VARIANTS:
+			out[key] = buffers[key]
+			continue
+		if buffers[key].is_empty():
+			continue
+		var piece := _pieces[shape - KINDS * VARIANTS]
+		var whole := Vector3i(key.x, key.y, key.z - shape + _batch_of(shape - KINDS * VARIANTS))
+		if not batches.has(whole.z):
+			batches[whole.z] = PackedInt32Array()
+		if piece["shape"] not in batches[whole.z]:
+			batches[whole.z].append(piece["shape"])
+		if not out.has(whole):
+			out[whole] = PackedFloat32Array()
+		out[whole].append_array(buffers[key])
+	return out
+
+
+## The large and medium scanned pieces again, by class and set, to cast their shadows: in their simplest shapes, since every
+## split of the sun's shadow draws them once more. The key's Z is the class times the number of sets, plus the set's number.
+@warning_ignore("integer_division")
+func _shades(buffers: Dictionary[Vector3i, PackedFloat32Array]) -> Dictionary[Vector3i, PackedFloat32Array]:
+	var shades: Dictionary[Vector3i, PackedFloat32Array] = {}
+	for key in buffers:
+		var piece := key.z % _shape_count() - KINDS * VARIANTS
+		var size_class := key.z / _shape_count()
+		if piece < 0 or size_class == CLASSES.size() - 1:
+			continue
+		var whole := Vector3i(0, 0, size_class * piece_sets.size() + piece_sets.find(_pieces[piece]["set"]))
+		if not shades.has(whole):
+			shades[whole] = PackedFloat32Array()
+		shades[whole].append_array(buffers[key])
+	var each: Dictionary[int, int] = {}
+	for key in shades:
+		each[key.z] = piece_sets[key.z % piece_sets.size()].shade_mesh().surface_get_array_len(0) / 3
+	return _split(shades, each)
+
+
+func _add_shades(shades: Dictionary[Vector3i, PackedFloat32Array]) -> void:
+	for key in shades:
+		var pieces: Resource = piece_sets[key.z % piece_sets.size()]
+		var node := _cell(Vector3i.ZERO, shades[key], pieces.shade_mesh(), pieces.fill())
+		if key.z >= piece_sets.size():
+			var span := _span(shades[key]).size
+			node.visibility_range_end = MEDIUM_SHADE_RANGE + 0.5 * maxf(span.x, span.y)
+		node.name = "Shade_%d_%d" % [key.z, key.x]
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		add_child(node)
+
+
+## The triangles a batch's piece counts for when cells are shared out: those of the far version, since only the few cells close
+## to the camera are drawn in more.
+@warning_ignore("integer_division")
+func _batch_share(key: int, shapes: PackedInt32Array) -> int:
+	var pieces: Resource = _pieces[key % _shape_count() - KINDS * VARIANTS]["set"]
+	return pieces.batch_triangles(shapes)[2]
+
+
+## How long a piece of a class can be (m).
+func _longest_of(size_class: int) -> float:
+	return [INF, large_size, small_size][size_class]
+
+
+## The mesh of a buffer by its key's Z: a batch of a set's shapes, or a shape of the kit or a scan.
+@warning_ignore("integer_division")
+func _mesh_of(key: int, batches: Dictionary[int, PackedInt32Array], meshes: Array[Mesh],
+		coarse: Dictionary[Vector2i, Mesh]) -> Mesh:
+	var size_class := key / _shape_count()
+	var shape := key % _shape_count()
+	if batches.has(key):
+		return _pieces[shape - KINDS * VARIANTS]["set"].batch_mesh(batches[key], BATCH_FINEST[size_class], _longest_of(size_class))
+	return coarse.get(Vector2i(size_class, shape), meshes[shape])
 
 
 ## Triangles of a mesh of one surface, indexed or not, in full detail.

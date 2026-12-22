@@ -65,6 +65,9 @@ def test_skin_scatters_by_its_profile(settings: Settings, tmp_path: Path) -> Non
     assert np.abs(rows["step"][at < -0.2]).max() < 0.004, "no light jumps a 3 cm gap in depth"
     lit = frames["texture"][:, at > 6.0, 1]
     assert lit.max() / max(lit.min(), 1e-6) > 2.5, "light is blurred, the skin's own texture is not"
+    lit = frames["hues"][:, at > 6.0]
+    redness = lit[..., 0] / lit[..., 1]
+    assert redness.max() / redness.min() > 1.9, "nor are its blotches: 2.0 in the paint"
 
 
 def _strands(count: int = 40) -> groom.Strands:

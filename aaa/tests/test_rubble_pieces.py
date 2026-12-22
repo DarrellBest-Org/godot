@@ -1,4 +1,4 @@
-"""Heaps made of the scanned brick and stucco pieces (addons/aaa_rubble/pieces) in the engine."""
+"""Heaps made of the scanned pieces (addons/aaa_rubble/pieces) in the engine."""
 
 from __future__ import annotations
 
@@ -10,6 +10,17 @@ import pytest
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
 
+# How far a piece of each set may be scaled from its real size (its `stretch`, give or take 3%).
+SCALES = {
+    "brick": (0.87, 1.14),
+    "block": (0.96, 1.04),
+    "stucco": (0.67, 2.07),
+    "plaster": (0.67, 2.07),
+    "concrete": (0.72, 1.45),
+    "timber": (0.67, 1.3),
+    "rooftile": (0.9, 1.11),
+}
+
 
 @pytest.mark.godot
 def test_heaps_of_scanned_pieces(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -18,19 +29,31 @@ def test_heaps_of_scanned_pieces(settings: Settings, monkeypatch: pytest.MonkeyP
     line = next(line for line in lines if line.startswith("BUILD PIECES "))
     report: dict[str, Any] = json.loads(line.removeprefix("BUILD PIECES "))
 
-    assert len(report["levels"]) == 28
-    assert all(levels == [3, 3, 2] for levels in report["levels"].values()), "a piece lacks a distant version"
+    assert len(report["triangles"]) == 65
+    assert all(near > 2 * mid > 2 * far for near, mid, far in report["triangles"].values())
+    assert report["levels"] == [[3, 2, 1]] * 5, "a batch lacks a distant version"
     assert report["off_middle"] < 0.001
 
     heap = report["heap"]
-    assert heap["pieces"] == 28 and heap["kinds"]["brick"] > 50 and heap["kinds"]["plaster"] > 50
-    assert heap["kinds"]["concrete"] > 0, "kinds without a set keep the kit's shapes"
+    assert heap["pieces"] == 65 and heap["kinds"]["brick"] > 50 and heap["kinds"]["plaster"] > 50
+    assert heap["kinds"]["concrete"] > 0, "concrete comes from its set"
+    assert heap["kinds"]["timber"] > 50, "timber comes only from a set"
+    assert heap["kinds"]["roof_tile"] > 50, "so does roof tile"
+    assert heap["kinds"]["tile"] > 0, "kinds without a set keep the kit's shapes"
+    assert heap["multimeshes"] < 45, "the shapes of a set are drawn together"
     for name, (low, high) in report["scales"].items():
-        assert high < (2.07 if name.startswith(("stucco", "plaster")) else 1.14), f"{name} was blown up"
-        if "chip" not in name and "shard" not in name:
-            assert low > (0.87 if name.startswith("brick") else 0.67), f"{name} was shrunk"
+        lowest, highest = SCALES[name.split("_")[0]]
+        assert high < highest, f"{name} was blown up"
+        if not any(crumb in name for crumb in ("chip", "shard", "splinter")):
+            assert low > lowest, f"{name} was shrunk"
     assert len(report["scales"]) > 20, "most pieces are used"
 
     assert report["repeats"], "a seed gives one heap"
     assert report["threaded_matches"], "prepare_offline_data() gives the heap generate() does"
     assert report["bank_into_wall"] < 0.002
+
+    on_floor, on_slab, let_down = report["slabs"]
+    assert on_floor == pytest.approx(0.05), "a piece that lies stays"
+    assert on_slab == pytest.approx(0.15, abs=0.02), "a piece in the air comes down on the one below"
+    assert let_down == pytest.approx(0.05, abs=0.02), "or on the floor"
+    assert report["fines_slope"] < 1.5, "the fines stand up in cones between the pieces"

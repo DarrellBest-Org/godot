@@ -66,7 +66,7 @@ void fragment() {
 	vec2 opening = ball.xy * iris_radius / tip;
 	float up = (opening.y - lid_shade.y) / lid_shade.z;
 	float corner = smoothstep(0.55, 0.95, abs(opening.x));
-	float shade = 1.0 - lid_shade.x * clamp(smoothstep(0.25, 1.25, up) + 0.55 * smoothstep(0.5, 1.3, -up) + 0.5 * corner, 0.0, 1.0);
+	float shade = 1.0 - lid_shade.x * clamp(smoothstep(-0.1, 1.15, up) + 0.55 * smoothstep(0.5, 1.3, -up) + 0.5 * corner, 0.0, 1.0);
 
 	ALBEDO = mix(white, iris, cover) * shade;
 	// A shallow bowl: catches light on the far side, like the caustic a real cornea throws.
@@ -93,5 +93,5 @@ void light() {
 
 	float through = max(dot(normalize(iris_normal), LIGHT), 0.0);
 	float entering = smoothstep(-0.1, 0.3, dot(NORMAL, LIGHT));
-	DIFFUSE_LIGHT += mix(facing, through * entering * 1.25, iris_amount) / PI * ATTENUATION * LIGHT_COLOR;
+	DIFFUSE_LIGHT += mix(facing, through * entering, iris_amount) / PI * ATTENUATION * LIGHT_COLOR;
 }

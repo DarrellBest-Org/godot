@@ -83,7 +83,18 @@ func _check_view() -> Dictionary:
 	mirror.far_limit = 0.0
 	mirror._process(0.0)
 	stats["view_far_unlimited"] = camera.far
-	for node: Node in [mirror, main, world]:
+	# A mirror above the WorldEnvironment in the scene enters the tree before the world has an environment.
+	root.remove_child(world)
+	var early := AaaPlanarReflection.new()
+	early.materials = [ShaderMaterial.new()]
+	early.materials[0].shader = receiver.shader
+	root.add_child(early)
+	world.environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+	root.add_child(world)
+	early._process(0.0)
+	var late := (early.get_child(0, true).get_child(0) as Camera3D).environment
+	stats["view_late_environment_linear"] = late != null and late.tonemap_mode == Environment.TONE_MAPPER_LINEAR
+	for node: Node in [early, mirror, main, world]:
 		root.remove_child(node)
 		node.free()
 	return stats

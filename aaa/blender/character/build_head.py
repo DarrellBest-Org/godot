@@ -28,6 +28,7 @@ import bmesh  # isort: skip  (part of bpy: it only exists once bpy is loaded)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ageing
+import bones
 import expressions
 import fit_scan
 import folds
@@ -436,8 +437,10 @@ def main(argv: list[str]) -> None:
         tuck(head, garment[0])
     else:
         head = ict_face.load(options.kit, who.seed, who.spread)
+        bones.set_brow(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
+        expressions.rest_lids(options.kit, head)
         if options.neck:
             join = neck.Neck(options.neck, head)
             join.fit(head, skin_triangles(head))
@@ -553,6 +556,7 @@ def main(argv: list[str]) -> None:
     }
     if source is None:
         sidecar["widths"] = groom.widths(who)
+        sidecar["scatter"] = groom.scatter(who)
         sidecar["sclera_tint"] = person_skin.eye_white(who)
         sidecar["skin_profile"] = person_skin.scatter_profile(who)
     if join is not None:

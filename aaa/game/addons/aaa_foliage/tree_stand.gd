@@ -104,7 +104,11 @@ const NEVER := 1.0e6
 const LEAF_ROUGHNESS := 0.62
 const LEAF_SPECULAR := 0.25
 ## Lone leaves blend away between an impostor's four pictures; cutting it here, not at half, keeps the crown's cover.
-const FAR_CUT := 0.3
+const FAR_CUT := 0.45
+## The impostor's cut varies this much from texel to texel, and its nearest frame wins this hard over its neighbours:
+## a crown keeps its gaps and its leaf grain past the swap (measured in docs/features/G2-impostors-and-far-detail.md).
+const FAR_CUT_SPREAD := 0.7
+const FAR_FOCUS := 4.0
 
 var _entries: Array[Array] = []
 var _trees: Array[Node3D] = []
@@ -294,6 +298,8 @@ func _add_far(entry: Array) -> MeshInstance3D:
 		material.set_shader_parameter(&"leaf_tint", tint_a.lerp(tint_b, float(entry[2]) / float(TINT_STEPS - 1)))
 		material.set_shader_parameter(&"leaf_transmission", transmission)
 		material.set_shader_parameter(&"alpha_scissor", FAR_CUT)
+		material.set_shader_parameter(&"cut_spread", FAR_CUT_SPREAD)
+		material.set_shader_parameter(&"frame_focus", FAR_FOCUS)
 		material.set_shader_parameter(&"roughness", LEAF_ROUGHNESS)
 		material.set_shader_parameter(&"specular", LEAF_SPECULAR)
 		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
