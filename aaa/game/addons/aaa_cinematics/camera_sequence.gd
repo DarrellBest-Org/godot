@@ -26,17 +26,17 @@ func shots() -> Array[Node3D]:
 func takes(shot_name: String) -> PackedStringArray:
 	var found := PackedStringArray()
 	for child in get_children():
-		if child.has_method(&"pose_camera") and String(child.get_meta(&"take_of", "")) == shot_name:
+		if child.has_method(&"pose_camera") and str(child.get_meta(&"take_of", "")) == shot_name:
 			found.append(child.name)
 	return found
 
 
 ## The path that plays for `shot`: itself, or the take its `take` metadata names (null when there is no such take).
 func _take(shot: Node) -> Node3D:
-	var wanted := String(shot.get_meta(&"take", ""))
+	var wanted := str(shot.get_meta(&"take", ""))  # str: a run may set it to a number (a take named 2)
 	if wanted.is_empty():
 		return shot
-	return get_node(wanted) as Node3D if wanted in takes(shot.name) else null
+	return get_node(NodePath(wanted)) as Node3D if wanted in takes(shot.name) else null
 
 
 func duration() -> float:
@@ -55,14 +55,17 @@ func problem() -> String:
 			return "%s is a sequence: a sequence's children must be camera paths" % child.name
 	for child in get_children():
 		if child.has_method(&"pose_camera") and child.has_meta(&"take_of"):
-			var of := get_node_or_null(String(child.get_meta(&"take_of")))
-			if of == null or not of.has_method(&"pose_camera") or of.has_meta(&"take_of"):
+			var of := get_node_or_null(NodePath(str(child.get_meta(&"take_of"))))
+			# A shot of this sequence: a path elsewhere in the scene would leave the take belonging to nothing.
+			if of == null or of.get_parent() != self or not of.has_method(&"pose_camera") or of.has_meta(&"take_of"):
 				return "take %s: there is no shot %s" % [child.name, child.get_meta(&"take_of")]
 		elif child.has_method(&"pose_camera") and _take(child) == null:
 			return "shot %s: no take %s (its takes: %s)" % [child.name, child.get_meta(&"take"),
 					", ".join(takes(child.name)) if not takes(child.name).is_empty() else "none"]
 	for shot in shots():
 		var cannot: String = shot.call(&"problem")
+		if not cannot.is_empty() and shot.has_meta(&"take_of"):
+			return "shot %s (take %s): %s" % [shot.get_meta(&"take_of"), shot.name, cannot]
 		if not cannot.is_empty():
 			return "shot %s: %s" % [shot.name, cannot]
 	return ""

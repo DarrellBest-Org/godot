@@ -118,12 +118,12 @@ func duration() -> float:
 	return _spans[-1][1] if not _spans.is_empty() else 0.0
 
 
-## The camera pose `seconds` into the path (clamped to its start and end).
-func sample(seconds: float) -> Transform3D:
+## The camera pose `at` seconds into the path (clamped to its start and end).
+func sample(at: float) -> Transform3D:
 	_ensure_table()
 	if _positions.size() < 2:
 		return Transform3D(Basis(_rotations[0]) if not _rotations.is_empty() else Basis(), last_position())
-	var parameter := _parameter_at(_distance_at(clampf(seconds, 0.0, duration())))
+	var parameter := _parameter_at(_distance_at(clampf(at, 0.0, duration())))
 	var segment := mini(int(parameter), _positions.size() - 2)
 	var u := parameter - segment
 	var rotation_now := _rotations[segment].spherical_cubic_interpolate(_rotations[segment + 1],
@@ -146,8 +146,8 @@ func camera() -> Camera3D:
 	return made
 
 
-## The key value `meta` ("fov" or "focus") `seconds` into the path, or 0 when no key has it.
-func lens_at(meta: StringName, seconds: float) -> float:
+## The key value `meta` ("fov" or "focus") `at` seconds into the path, or 0 when no key has it.
+func lens_at(meta: StringName, at: float) -> float:
 	_ensure_table()
 	var values := PackedFloat64Array()
 	var known := false
@@ -161,7 +161,7 @@ func lens_at(meta: StringName, seconds: float) -> float:
 		return 0.0
 	if values.size() < 2:
 		return values[0]
-	var parameter := _parameter_at(_distance_at(clampf(seconds, 0.0, duration())))
+	var parameter := _parameter_at(_distance_at(clampf(at, 0.0, duration())))
 	var segment := mini(int(parameter), values.size() - 2)
 	var value := cubic_interpolate(values[segment], values[segment + 1], values[maxi(segment - 1, 0)],
 			values[mini(segment + 2, values.size() - 1)], parameter - segment)
@@ -169,14 +169,14 @@ func lens_at(meta: StringName, seconds: float) -> float:
 	return clampf(value, minf(values[segment], values[segment + 1]), maxf(values[segment], values[segment + 1]))
 
 
-## Puts the path's camera where it is `seconds` in: pose, and fov and focus when keys carry them.
-func pose_camera(seconds: float) -> void:
+## Puts the path's camera where it is `at` seconds in: pose, and fov and focus when keys carry them.
+func pose_camera(at: float) -> void:
 	var view := camera()
-	view.global_transform = sample(seconds)
-	var fov := lens_at(&"fov", seconds)
+	view.global_transform = sample(at)
+	var fov := lens_at(&"fov", at)
 	if fov > 0.0:
 		view.fov = fov
-	var focus := lens_at(&"focus", seconds)
+	var focus := lens_at(&"focus", at)
 	if focus <= 0.0:
 		return
 	if _lens == null:
@@ -206,19 +206,25 @@ func release_camera() -> void:
 
 ## Why the path cannot play, or "" when it can.
 func problem() -> String:
-	if not speed > 0.0:
+	if seconds <= 0.0 and not (speed > 0.0 and is_finite(speed)):  # with `seconds` set the speed is not used
 		return "speed must be above 0 (got %s)" % speed
+	if not (ease_seconds >= 0.0 and is_finite(ease_seconds)):
+		return "ease_seconds must be 0 or above (got %s)" % ease_seconds
 	if keys().size() < 2:
 		return "a path needs at least 2 keys (got %d)" % keys().size()
 	if length() <= 0.0:
 		return "the keys are all at one place"
-	if seconds < 0.0:
+	if not (seconds >= 0.0 and is_finite(seconds)):
 		return "seconds must be 0 (use speed) or above (got %s)" % seconds
+	for key in keys():  # before held(): a hold that is not a number would make it one
+		var hold := float(key.get_meta(&"hold", 0.0))
+		if not (hold >= 0.0 and is_finite(hold)):
+			return "key %s: hold must be 0 s or above (got %s)" % [key.name, key.get_meta(&"hold")]
 	if seconds > 0.0 and seconds <= held():
 		return "seconds (%s) must be longer than the holds on the keys (%s s)" % [seconds, held()]
+	if seconds > 0.0 and absf(duration() - seconds) > 1e-3:  # outside the speeds the search covers (1e-6 to 1e6 m/s)
+		return "seconds (%s) cannot be met: the path would take %s s" % [seconds, duration()]
 	for key in keys():
-		if key.has_meta(&"hold") and not float(key.get_meta(&"hold")) >= 0.0:
-			return "key %s: hold must be 0 s or above (got %s)" % [key.name, key.get_meta(&"hold")]
 		if key.has_meta(&"fov") and not (float(key.get_meta(&"fov")) >= 1.0 and float(key.get_meta(&"fov")) <= 179.0):
 			return "key %s: fov must be 1 to 179 degrees (got %s)" % [key.name, key.get_meta(&"fov")]
 		if key.has_meta(&"focus") and not float(key.get_meta(&"focus")) > 0.0:

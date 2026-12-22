@@ -229,7 +229,9 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	for shot: Node3D in shots:
 		var total: float = shot.call(&"duration")
 		var camera: Camera3D = shot.call(&"camera")
-		var shot_name := String(shot.get_meta(&"take_of", shot.name))
+		# A take played as part of its sequence goes by its shot's name; played alone it is a path like any other.
+		var as_take := shot != path and shot.has_meta(&"take_of")
+		var shot_name := str(shot.get_meta(&"take_of")) if as_take else String(shot.name)
 		var seconds := 0.0
 		var at_start := true
 		while at_start or seconds < total:
@@ -239,6 +241,8 @@ func _step_camera_path(path_name: String) -> Dictionary:
 				camera.make_current()  # the cut, when this is not the first shot
 			else:
 				seconds = minf(seconds + get_process_delta_time(), total)
+				if total - seconds < 1e-9:
+					seconds = total  # summed steps end a rounding error short: no extra frame for it
 			at_start = false
 			rendered = true
 			shot.call(&"pose_camera", seconds)
@@ -268,7 +272,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 					"forward": [-key.global_basis.z.x, -key.global_basis.z.y, -key.global_basis.z.z],
 					"fov": shot.call(&"lens_at", &"fov", at) if shot.call(&"lens_at", &"fov", at) > 0.0 else camera.fov,
 					"focus": shot.call(&"lens_at", &"focus", at), "hold": maxf(float(key.get_meta(&"hold", 0.0)), 0.0)})
-		played.append({"path": shot_name, "take": String(shot.name) if shot.has_meta(&"take_of") else "",
+		played.append({"path": shot_name, "take": String(shot.name) if as_take else "",
 				"start": clock, "seconds": total, "length_m": shot.call(&"length"),
 				"speed": shot.call(&"cruise_speed"), "ease_seconds": shot.get(&"ease_seconds")})
 		clock += total
