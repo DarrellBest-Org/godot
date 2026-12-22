@@ -34,6 +34,7 @@ TEST_FORCE_LINK(test_probe_gi_volume)
 
 #ifndef _3D_DISABLED
 
+#include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/multimesh_instance_3d.h"
 #include "scene/3d/probe_gi_volume.h"
@@ -162,6 +163,66 @@ TEST_CASE("[SceneTree][ProbeGIVolume] Geometry collection") {
 
 		volume->rebuild_geometry();
 		CHECK(volume->get_triangle_count() == 24);
+	}
+
+	SUBCASE("Custom geometry replaces the walk over the scene") {
+		MeshInstance3D *inside = memnew(MeshInstance3D);
+		inside->set_mesh(box);
+		scene->add_child(inside);
+
+		const PackedVector3Array triangles = { Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, 90, 0), Vector3(1, 90, 0), Vector3(0, 90, 1) };
+		const PackedColorArray albedo = { Color(0.5, 0.5, 0.5), Color(0.2, 0.2, 0.2) };
+		volume->set_custom_geometry(triangles, albedo);
+		CHECK(volume->has_custom_geometry());
+		CHECK_MESSAGE(volume->get_triangle_count() == 2, "Only the given triangles, not clipped to the box.");
+		volume->set_position(Vector3(5, 0, 0));
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_triangle_count() == 2, "Kept when the volume moves.");
+
+		ERR_PRINT_OFF;
+		volume->set_custom_geometry(triangles, PackedColorArray());
+		volume->set_custom_geometry(triangles, albedo, PackedColorArray(), PackedByteArray({ 1 }));
+		ERR_PRINT_ON;
+		CHECK_MESSAGE(volume->get_triangle_count() == 2, "Mismatched arrays are refused.");
+
+		volume->set_position(Vector3());
+		volume->clear_custom_geometry();
+		volume->rebuild_geometry();
+		CHECK_FALSE(volume->has_custom_geometry());
+		CHECK(volume->get_triangle_count() == 12);
+	}
+
+	SUBCASE("Custom lights replace the search of the scene") {
+		OmniLight3D *found = memnew(OmniLight3D);
+		scene->add_child(found);
+		OmniLight3D *lamp = memnew(OmniLight3D);
+		root->add_child(lamp); // Not under scene_root.
+		OmniLight3D *far_lamp = memnew(OmniLight3D);
+		far_lamp->set_position(Vector3(500, 0, 0));
+		root->add_child(far_lamp);
+
+		volume->refresh_lights();
+		CHECK(volume->get_light_count() == 1);
+
+		TypedArray<Light3D> given;
+		given.push_back(lamp);
+		given.push_back(far_lamp);
+		volume->set_custom_lights(given);
+		CHECK(volume->has_custom_lights());
+		CHECK_MESSAGE(volume->get_light_count() == 1, "A lamp out of reach is left out.");
+		lamp->hide();
+		volume->refresh_lights();
+		CHECK(volume->get_light_count() == 0);
+		lamp->show();
+		volume->refresh_lights();
+		CHECK_MESSAGE(volume->get_light_count() == 1, "The list is kept while a light is off.");
+
+		memdelete(lamp);
+		memdelete(far_lamp);
+		volume->refresh_lights();
+		CHECK_MESSAGE(volume->get_light_count() == 0, "Freed lights are ignored.");
+		volume->clear_custom_lights();
+		CHECK(volume->get_light_count() == 1);
 	}
 
 	SUBCASE("Leaving and re-entering the tree") {
