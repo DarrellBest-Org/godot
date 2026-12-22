@@ -227,7 +227,7 @@ struct LevelJob {
 
 } // namespace
 
-bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result) {
+bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result, const uint8_t *p_locked) {
 	r_result = Result();
 	ERR_FAIL_NULL_V(p_positions, false);
 	ERR_FAIL_NULL_V(p_indices, false);
@@ -318,6 +318,11 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 	// locked for good: that cluster is drawn at every distance beyond here.
 	LocalVector<uint8_t> retired_lock;
 	retired_lock.resize_initialized(p_vertex_count);
+	if (p_locked) {
+		for (uint32_t v = 0; v < p_vertex_count; v++) {
+			retired_lock[position_remap[v]] |= p_locked[v];
+		}
+	}
 	LocalVector<int32_t> group_of_position;
 	group_of_position.resize(p_vertex_count);
 	LocalVector<uint8_t> position_locked;

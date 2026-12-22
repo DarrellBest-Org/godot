@@ -13,3 +13,6 @@ if env["vulkan"] or env["d3d12"] or env["metal"]:
     env_virtual_geometry.Append(CPPDEFINES=["VIRTUAL_GEOMETRY_GPU_ENABLED"])
 
 env_virtual_geometry.add_source_files(env.modules_sources, "*.cpp")
+
+if env.editor_build:
+    env_virtual_geometry.add_source_files(env.modules_sources, "editor/*.cpp")

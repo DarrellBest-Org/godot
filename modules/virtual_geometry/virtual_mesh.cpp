@@ -33,12 +33,13 @@
 #include "virtual_geometry_builder.h"
 
 #include "core/object/class_db.h"
+#include "core/templates/hash_set.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 
 #include <cfloat>
 
-Error VirtualMesh::create_from_arrays(const Array &p_arrays) {
+Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3Array &p_seam_positions) {
 	ERR_FAIL_COND_V(p_arrays.size() != Mesh::ARRAY_MAX, ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_arrays[Mesh::ARRAY_VERTEX].get_type() != Variant::PACKED_VECTOR3_ARRAY, ERR_INVALID_PARAMETER, "VirtualMesh needs a PackedVector3Array of vertices.");
 	ERR_FAIL_COND_V_MSG(p_arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL, ERR_UNAVAILABLE, "Skinned meshes are not supported by VirtualMesh yet.");
@@ -72,8 +73,21 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays) {
 	}
 	ERR_FAIL_COND_V_MSG(indices.is_empty() || indices.size() % 3 != 0, ERR_INVALID_PARAMETER, "VirtualMesh needs a triangle list.");
 
+	LocalVector<uint8_t> locked;
+	if (!p_seam_positions.is_empty()) {
+		HashSet<Vector3> seam;
+		seam.reserve(p_seam_positions.size());
+		for (const Vector3 &position : p_seam_positions) {
+			seam.insert(position);
+		}
+		locked.resize(vertices.size());
+		for (int i = 0; i < vertices.size(); i++) {
+			locked[i] = seam.has(vertices[i]) ? 1 : 0;
+		}
+	}
+
 	VirtualGeometryBuilder::Result result;
-	const bool ok = VirtualGeometryBuilder::build(vertices.ptr(), vertices.size(), normals.is_empty() ? nullptr : normals.ptr(), uvs.is_empty() ? nullptr : uvs.ptr(), indices.ptr(), indices.size(), VirtualGeometryBuilder::Settings(), result);
+	const bool ok = VirtualGeometryBuilder::build(vertices.ptr(), vertices.size(), normals.is_empty() ? nullptr : normals.ptr(), uvs.is_empty() ? nullptr : uvs.ptr(), indices.ptr(), indices.size(), VirtualGeometryBuilder::Settings(), result, locked.is_empty() ? nullptr : locked.ptr());
 	ERR_FAIL_COND_V(!ok, ERR_CANT_CREATE);
 
 	arrays = p_arrays.duplicate();
@@ -134,7 +148,13 @@ Error VirtualMesh::create_from_mesh(const Ref<Mesh> &p_mesh, int p_surface) {
 	ERR_FAIL_COND_V(p_mesh.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_INDEX_V(p_surface, p_mesh->get_surface_count(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_mesh->surface_get_primitive_type(p_surface) != Mesh::PRIMITIVE_TRIANGLES, ERR_INVALID_PARAMETER, "VirtualMesh needs a triangle surface.");
-	const Error err = create_from_arrays(p_mesh->surface_get_arrays(p_surface));
+	PackedVector3Array seam_positions;
+	for (int i = 0; i < p_mesh->get_surface_count(); i++) {
+		if (i != p_surface) {
+			seam_positions.append_array(p_mesh->surface_get_arrays(i)[Mesh::ARRAY_VERTEX]);
+		}
+	}
+	const Error err = create_from_arrays(p_mesh->surface_get_arrays(p_surface), seam_positions);
 	if (err == OK) {
 		material = p_mesh->surface_get_material(p_surface);
 	}
@@ -350,7 +370,7 @@ bool VirtualMesh::is_empty() const {
 }
 
 void VirtualMesh::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("create_from_arrays", "arrays"), &VirtualMesh::create_from_arrays);
+	ClassDB::bind_method(D_METHOD("create_from_arrays", "arrays", "seam_positions"), &VirtualMesh::create_from_arrays, DEFVAL(PackedVector3Array()));
 	ClassDB::bind_method(D_METHOD("create_from_mesh", "mesh", "surface"), &VirtualMesh::create_from_mesh, DEFVAL(0));
 
 	ClassDB::bind_method(D_METHOD("set_arrays", "arrays"), &VirtualMesh::set_arrays);

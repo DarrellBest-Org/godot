@@ -14,8 +14,10 @@
 		<method name="create_from_arrays">
 			<return type="int" enum="Error" />
 			<param index="0" name="arrays" type="Array" />
+			<param index="1" name="seam_positions" type="PackedVector3Array" default="PackedVector3Array()" />
 			<description>
 				Builds the cluster hierarchy from a triangle surface's arrays, in [enum Mesh.ArrayType] order. The index array is optional. Returns an error if the arrays are not a triangle list or carry bones.
+				Vertices at one of [param seam_positions] are kept at every level of detail. Pass the vertices of the surfaces this one touches, so no gap opens between them. The positions have to match exactly.
 			</description>
 		</method>
 		<method name="create_from_mesh">
@@ -23,7 +25,7 @@
 			<param index="0" name="mesh" type="Mesh" />
 			<param index="1" name="surface" type="int" default="0" />
 			<description>
-				Builds the cluster hierarchy from [param surface] of [param mesh] and copies its material.
+				Builds the cluster hierarchy from [param surface] of [param mesh] and copies its material. For a mesh with several surfaces, make one [VirtualMesh] of each: the vertices they share are kept at every level of detail, so no gap opens between them. Surfaces with compressed vertices may not match exactly, see [constant Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES].
 			</description>
 		</method>
 		<method name="get_cluster_count" qualifiers="const">

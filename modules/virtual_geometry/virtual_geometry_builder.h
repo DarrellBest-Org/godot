@@ -92,6 +92,7 @@ public:
 		uint32_t root_triangles = 0; // Triangles in the coarsest possible cut.
 	};
 
-	// p_normals and p_uvs may be null. Returns false on invalid input.
-	static bool build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result);
+	// p_normals, p_uvs and p_locked may be null. Vertices with p_locked set stay
+	// in place at every level. Returns false on invalid input.
+	static bool build(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count, const Settings &p_settings, Result &r_result, const uint8_t *p_locked = nullptr);
 };

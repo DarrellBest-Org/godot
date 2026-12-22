@@ -140,8 +140,10 @@ void VirtualMultiMeshInstance3D::_rebuild() {
 		if (vertex_count < VG_MIN_VERTICES_32) {
 			pad_vertices(arrays, vertex_count, VG_MIN_VERTICES_32);
 		}
-		// It always has room for the root cut of every instance, the coarsest one there is.
-		indices.resize(MAX(triangle_budget, virtual_mesh->get_root_triangle_count() * instance_count) * 3);
+		// It always has room for the root cut of every instance, the coarsest one there
+		// is, and never for more than their source triangles, the finest.
+		const int64_t finest = MAX(int64_t(virtual_mesh->get_source_triangle_count()) * instance_count, 1024);
+		indices.resize(MAX(int(MIN(int64_t(triangle_budget), finest)), virtual_mesh->get_root_triangle_count() * instance_count) * 3);
 		memset(indices.ptrw(), 0, sizeof(int32_t) * indices.size());
 		// Ray tracing keeps the triangles a surface is created with: give it the root cut.
 		memcpy(indices.ptrw(), root.ptr(), sizeof(int32_t) * root.size());
