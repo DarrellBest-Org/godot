@@ -39,6 +39,9 @@ func _enter_tree() -> void:
 
 
 func _bake(scene_path: String) -> void:
+	# Nobody watches this editor, but it would draw its 3D view of the whole scene on every frame waited for below and
+	# at every progress step of the bake: minutes a time on a software renderer. The bake draws what it needs itself.
+	RenderingServer.render_loop_enabled = false
 	var filesystem := EditorInterface.get_resource_filesystem()
 	while filesystem.is_scanning():
 		await get_tree().process_frame
