@@ -16,8 +16,8 @@ uniform sampler2D dry_normal : hint_normal, filter_linear_mipmap_anisotropic, re
 uniform sampler2D dry_arm : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float scan_size_m = 1.3;
 // The colour each soil averages to (the scans give the variation round it).
-uniform vec3 grit_color : source_color = vec3(0.19, 0.16, 0.128);
-uniform vec3 dry_color : source_color = vec3(0.215, 0.18, 0.142);
+uniform vec3 grit_color : source_color = vec3(0.32, 0.276, 0.21);
+uniform vec3 dry_color : source_color = vec3(0.45, 0.375, 0.29);
 // The scans' own mean colours, divided out.
 uniform vec3 grit_mean : source_color = vec3(0.32, 0.276, 0.21);
 uniform vec3 dry_mean : source_color = vec3(0.45, 0.355, 0.24);
