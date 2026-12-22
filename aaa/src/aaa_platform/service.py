@@ -724,8 +724,14 @@ class Platform:
         if not chosen:
             raise AaaError("no_seam", f"No seam named {seam!r}." if seam else "The scene marks no aaa_seam nodes.")
         results = []
+        folders: set[str] = set()  # lower case: Windows takes Door and door for the same folder
         for marker in chosen:
-            folder = f"seams/{Path(marker['name']).name}"
+            name = Path(marker["name"]).name
+            number, folder = 1, f"seams/{name}"
+            while folder.lower() in folders:  # nodes with different parents may share a name
+                number += 1
+                folder = f"seams/{name}_{number}"
+            folders.add(folder.lower())
             point, way = marker["position"], marker["direction"]
             before = [p - epsilon * d for p, d in zip(point, way, strict=True)]
             after = [p + epsilon * d for p, d in zip(point, way, strict=True)]
@@ -749,6 +755,7 @@ class Platform:
                 results.append(
                     {
                         "seam": marker["name"],
+                        "node": marker["node"],
                         "direction": direction,
                         "passed": report["passed"] is True,
                         "ssim": report["ssim"],
