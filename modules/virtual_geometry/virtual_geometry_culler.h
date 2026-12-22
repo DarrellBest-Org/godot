@@ -49,7 +49,7 @@ struct PushConstant {
 	uint32_t cluster_count = 0;
 	uint32_t chunk_count = 0;
 	uint32_t max_chunks = 0;
-	uint32_t max_visible = 0;
+	uint32_t max_visible = 0; // Set by the culler, as the next one.
 	uint32_t pool_capacity = 0;
 	float pixels_per_unit = 0.0f; // 0 selects the root cut.
 	uint32_t orthogonal = 0;
@@ -57,8 +57,12 @@ struct PushConstant {
 	uint32_t late = 0;
 	uint32_t page_vertices = 0; // 0 without streaming.
 	uint32_t page_indices = 0;
+	uint32_t max_pool_capacity = 0; // The culler sets the rest too.
+	uint32_t max_max_visible = 0;
+	uint32_t triangles_per_cluster = 0;
+	uint32_t pad = 0;
 };
-static_assert(sizeof(PushConstant) == 48);
+static_assert(sizeof(PushConstant) == 64);
 
 enum CullFlags {
 	FLAG_FRUSTUM = 1,
@@ -87,7 +91,7 @@ struct Stats {
 	SafeNumeric<uint32_t> error_bits; // A float.
 	SafeNumeric<uint32_t> loaded_pages; // This and the next are kept up to date without stats too.
 	SafeNumeric<uint32_t> slots; // Pages there is room for.
-	SafeFlag settled; // The last requests asked for nothing that is still to be loaded.
+	SafeFlag settled; // Nothing is still to be loaded, and the pool has the size the cut needs.
 };
 
 // Smallest surface that has 32-bit indices, which the compute passes write.
@@ -98,8 +102,10 @@ struct CutSettings {
 	RID multimesh;
 	uint32_t cluster_count = 0;
 	uint32_t instance_count = 0;
-	uint32_t pool_capacity = 0; // Indices.
-	uint32_t max_visible = 0; // Clusters.
+	uint32_t min_triangles = 0; // Of the cut. The pool has room for these always,
+	uint32_t max_triangles = 0; // and for up to these when they are wanted.
+	uint32_t min_visible = 0; // Clusters of the cut, the same way.
+	uint32_t max_visible = 0;
 	bool read_stats = false;
 	Ref<VirtualGeometryPages> pages; // Null without streaming.
 	uint32_t slot_count = 0; // Pages the mesh has room for. Follows what is wanted, between:

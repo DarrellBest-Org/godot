@@ -63,6 +63,9 @@ static constexpr uint32_t BUDGET_HEADER_SIZE = 16; // Kept from frame to frame.
 static constexpr uint32_t BUDGET_SIZE = BUDGET_HEADER_SIZE + 2 * (THRESHOLDS + 1) * sizeof(int32_t);
 static constexpr uint32_t COUNT_STRIDE = 4 * sizeof(uint32_t); // Early, rejected, late, hidden triangles.
 static constexpr uint32_t VISIBLE_HEADER_SIZE = 16;
+static constexpr uint32_t VISIBLE_STRIDE = 4 * sizeof(uint32_t);
+static constexpr uint32_t COMMAND_STRIDE = 5 * sizeof(uint32_t);
+static constexpr uint32_t REQUESTS_HEADER = 4; // Integers before the pages: triangles wanted, padding.
 static constexpr uint32_t WORK_HEADER_SIZE = 8;
 static constexpr uint32_t LATE_ARGS_OFFSET = 3 * sizeof(uint32_t);
 
@@ -134,6 +137,14 @@ struct Cut {
 	RID commands; // Owned by the multimesh.
 	RID pyramid; // Owned by the culler.
 	RID sets[PASS_MAX];
+
+	uint32_t pool_triangles = 0; // Room for the cut.
+	uint32_t wanted_triangles = 0; // Room it needed when it was last heard of.
+	uint32_t most_triangles = 0; // Room it needed at most, since most_since.
+	uint64_t most_since = 0; // A share_count.
+	bool pool_grew = false; // Since the last requests.
+	bool pages_changed = false; // Since requests were last asked for,
+	bool requests_outdated = false; // or since those that arrived were.
 
 	uint64_t id = 0; // Tells cuts apart after one was freed.
 	VirtualGeometryResidency residency;
@@ -226,6 +237,24 @@ struct PageBuffers {
 // A cut that was not updated while others were, this many times, is hidden and wants no pages.
 constexpr uint64_t IDLE_SHARES = 60;
 
+// The pool gives up room that was not needed for this many times.
+constexpr uint64_t POOL_IDLE_SHARES = 600;
+constexpr uint32_t POOL_MIN_TRIANGLES = 4096; // 48 KiB.
+// Clusters hold up to 128 triangles and nearly always over 16, so the pool fills
+// before the list of visible clusters.
+constexpr uint32_t TRIANGLES_PER_CLUSTER = 16;
+
+// Entries in the list of visible clusters, for a pool with room for that many triangles.
+uint32_t get_visible_room(const CutSettings &p_settings, uint32_t p_triangles) {
+	return MIN(p_settings.max_visible, MAX(p_triangles / TRIANGLES_PER_CLUSTER, p_settings.min_visible));
+}
+
+// Room for a cut of that many triangles, with some to spare for the next ones.
+uint32_t get_pool_room(const CutSettings &p_settings, uint32_t p_triangles) {
+	const uint32_t least = MAX(p_settings.min_triangles, POOL_MIN_TRIANGLES);
+	return MIN(p_settings.max_triangles, MAX(p_triangles + p_triangles / 2, least));
+}
+
 // Shaders and depth pyramids, shared by every cut. Exists while there are cuts.
 class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	// Depth of the last frame drawn to a render target, and its camera.
@@ -266,6 +295,7 @@ class Culler : public RendererRD::MeshStorage::IndirectViewCuller {
 	void _update_occlusion(const Cut *p_cut, const View &p_view, bool p_complete) const;
 	void _read_stats(Cut *p_cut) const;
 	void _share_memory();
+	void _fit_pool(Cut *p_cut);
 	bool _remove_slots(Cut *p_cut, uint32_t p_slot_count);
 	bool _finish_read(Cut *p_cut);
 	void _load_pages(Cut *p_cut);
@@ -281,6 +311,7 @@ public:
 	void update(Cut *p_cut, const uint8_t *p_data, RID p_render_target);
 	static void abandon_read(PageRead *p_read);
 	static void free_abandoned_reads(bool p_wait);
+	static bool resize_pool(Cut *p_cut, uint32_t p_triangles);
 	static bool add_slots(Cut *p_cut, uint32_t p_slot_count);
 	static void take_over_pages(Cut *p_cut, const Cut *p_previous);
 
@@ -344,6 +375,7 @@ Culler *Culler::acquire(Cut *p_cut) {
 	}
 	p_cut->id = next_id++;
 	p_cut->last_share = singleton->share_count;
+	p_cut->most_since = singleton->share_count;
 	singleton->cuts.push_back(p_cut);
 	return singleton;
 }
@@ -559,6 +591,11 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 	p_cut->last_share = share_count;
 
 	memcpy(&p_cut->push, p_data, sizeof(PushConstant));
+	p_cut->push.pool_capacity = p_cut->pool_triangles;
+	p_cut->push.max_visible = get_visible_room(settings, p_cut->pool_triangles);
+	p_cut->push.max_pool_capacity = settings.max_triangles;
+	p_cut->push.max_max_visible = get_visible_room(settings, settings.max_triangles);
+	p_cut->push.triangles_per_cluster = TRIANGLES_PER_CLUSTER;
 	const bool occlusion = late_supported && p_render_target.is_valid() && (p_cut->push.flags & FLAG_OCCLUSION);
 	if (!occlusion && (p_cut->push.flags & FLAG_CAMERA_GUESSED)) {
 		p_render_target = RID(); // Only the late pass knows the camera that really draws.
@@ -569,7 +606,7 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 	p_cut->late = occlusion;
 	p_cut->late_done = false;
 
-	const bool ask = settings.pages.is_valid() && !p_cut->requests_pending;
+	const bool ask = !p_cut->requests_pending;
 	if (settings.pages.is_valid()) {
 		_load_pages(p_cut);
 	}
@@ -583,9 +620,7 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 		p_cut->push.flags &= ~FLAG_OCCLUSION; // Nothing to test against yet.
 	}
 
-	if (settings.pages.is_valid()) {
-		rd->buffer_clear(p_cut->page_requests, 0, settings.pages->page_count * sizeof(uint32_t));
-	}
+	rd->buffer_clear(p_cut->page_requests, 0, (REQUESTS_HEADER + (settings.pages.is_valid() ? settings.pages->page_count : 1)) * sizeof(uint32_t));
 	rd->buffer_update(p_cut->view, 0, VIEW_SIZE, p_data + sizeof(PushConstant));
 	rd->buffer_update(p_cut->instances, 0, settings.instance_count * INSTANCE_STRIDE * sizeof(float), p_data + HEADER_SIZE);
 	rd->buffer_clear(p_cut->counts, 0, settings.instance_count * COUNT_STRIDE);
@@ -607,6 +642,7 @@ void Culler::update(Cut *p_cut, const uint8_t *p_data, RID p_render_target) {
 	if (ask) {
 		// Arrives a few frames later, without waiting for the GPU.
 		p_cut->requests_pending = rd->buffer_get_data_async(p_cut->page_requests, callable_mp_static(&Culler::_requests_arrived).bind(p_cut->id)) == OK;
+		p_cut->pages_changed = false;
 	}
 }
 
@@ -687,6 +723,60 @@ bool Culler::_finish_read(Cut *p_cut) {
 	return true;
 }
 
+// False if there is no memory for it.
+bool Culler::resize_pool(Cut *p_cut, uint32_t p_triangles) {
+	RenderingDevice *rd = RD::get_singleton();
+	const CutSettings &settings = p_cut->settings;
+	const RID visible = rd->storage_buffer_create(VISIBLE_HEADER_SIZE + get_visible_room(settings, p_triangles) * VISIBLE_STRIDE);
+	if (visible.is_null()) {
+		return false;
+	}
+	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_replace_index_buffer(settings.mesh, 0, p_triangles * 3)) {
+		rd->free_rid(visible);
+		return false;
+	}
+	free_if_valid(p_cut->visible); // Frees the uniform sets too.
+	p_cut->visible = visible;
+	p_cut->pool_triangles = p_triangles;
+	if (p_cut->updated) {
+		// They are for the old pool, and a hidden cut doesn't get new ones.
+		rd->buffer_clear(RS::get_singleton()->multimesh_get_command_buffer_rd_rid(settings.multimesh), 0, 3 * settings.instance_count * COMMAND_STRIDE);
+		p_cut->updated = false;
+	}
+	return true;
+}
+
+// Follows the size of the cut. Only between frames, like _share_memory().
+void Culler::_fit_pool(Cut *p_cut) {
+	CutSettings &settings = p_cut->settings;
+	const uint32_t room = p_cut->pool_triangles;
+	const uint64_t idle = share_count - p_cut->last_share;
+	if (idle > 1) {
+		const uint32_t least = get_pool_room(settings, 0);
+		if (idle > POOL_IDLE_SHARES && room > least && resize_pool(p_cut, least)) {
+			p_cut->stats.settled.clear(); // When it is seen again, it knows what it wanted.
+		}
+		return;
+	}
+	const uint32_t wanted = p_cut->wanted_triangles;
+	if (room < settings.max_triangles && wanted > room - room / 8) {
+		if (resize_pool(p_cut, get_pool_room(settings, wanted))) {
+			p_cut->pool_grew = true;
+			p_cut->stats.settled.clear();
+		} else {
+			settings.max_visible = get_visible_room(settings, room); // Make do with this.
+			settings.max_triangles = room;
+		}
+	} else if (share_count - p_cut->most_since > POOL_IDLE_SHARES) {
+		const uint32_t enough = get_pool_room(settings, p_cut->most_triangles);
+		if (enough < room / 2) {
+			resize_pool(p_cut, enough);
+		}
+		p_cut->most_triangles = wanted;
+		p_cut->most_since = share_count;
+	}
+}
+
 // Gives each cut the slots its share of the memory is good for. Only between
 // frames: a cut that was updated already has indices into the slots of before.
 void Culler::_share_memory() {
@@ -699,13 +789,27 @@ void Culler::_share_memory() {
 	uint64_t least = 0;
 	for (Cut *cut : cuts) {
 		const CutSettings &settings = cut->settings;
-		if (settings.pages.is_null() || !cut->ready) {
+		if (!cut->ready) {
 			continue;
 		}
-		if (!cut->arrived.is_empty()) {
+		const bool arrived = !cut->arrived.is_empty();
+		if (arrived) {
 			cut->requests = cut->arrived;
 			cut->arrived.clear();
-			cut->wanted_count = cut->residency.count_wanted(reinterpret_cast<const uint32_t *>(cut->requests.ptr()), cut->wanted);
+			cut->requests_outdated = cut->pages_changed;
+			cut->wanted_triangles = MIN(reinterpret_cast<const uint32_t *>(cut->requests.ptr())[0], settings.max_triangles);
+			cut->most_triangles = MAX(cut->most_triangles, cut->wanted_triangles);
+			cut->pool_grew = false;
+		}
+		_fit_pool(cut);
+		if (arrived && (settings.pages.is_null() || cut->failed)) {
+			cut->stats.settled.set_to(!cut->pool_grew); // No pages are on their way.
+		}
+		if (settings.pages.is_null()) {
+			continue;
+		}
+		if (arrived) {
+			cut->wanted_count = cut->residency.count_wanted(reinterpret_cast<const uint32_t *>(cut->requests.ptr()) + REQUESTS_HEADER, cut->wanted);
 		}
 		VirtualGeometryBudget::Consumer consumer;
 		consumer.page_size = settings.pages->get_page_size();
@@ -787,7 +891,7 @@ void Culler::_load_pages(Cut *p_cut) {
 	if (p_cut->requests.is_empty() || p_cut->failed) {
 		return; // Nothing new.
 	}
-	const uint32_t *priorities = reinterpret_cast<const uint32_t *>(p_cut->requests.ptr());
+	const uint32_t *priorities = reinterpret_cast<const uint32_t *>(p_cut->requests.ptr()) + REQUESTS_HEADER;
 	// A cut that comes too late keeps its requests.
 	const bool in_file = p_cut->settings.pages->is_in_file();
 	const uint32_t limit = in_file ? READ_LIMIT : UPLOAD_LIMIT;
@@ -803,7 +907,8 @@ void Culler::_load_pages(Cut *p_cut) {
 	LocalVector<VirtualGeometryResidency::Load> loaded;
 	p_cut->residency.update(priorities, max_loads, dropped, loaded);
 	p_cut->requests.clear();
-	p_cut->stats.settled.set_to(loaded.is_empty() && !p_cut->waiting);
+	// The cut gets larger with every page, so the pool fits only if it did with all of them.
+	p_cut->stats.settled.set_to(loaded.is_empty() && !p_cut->waiting && !p_cut->pool_grew && !p_cut->requests_outdated);
 	if (loaded.is_empty()) {
 		return; // Then none are dropped either.
 	}
@@ -827,6 +932,8 @@ void Culler::_upload_pages(Cut *p_cut, const LocalVector<uint32_t> &p_dropped, c
 	RenderingDevice *rd = RD::get_singleton();
 	const VirtualGeometryPages &pages = *p_cut->settings.pages.ptr();
 	const PageBuffers to(p_cut);
+	p_cut->pages_changed = true;
+	p_cut->requests_outdated = true;
 	const uint32_t none = 0;
 	for (uint32_t page : p_dropped) {
 		rd->buffer_update(p_cut->page_slots, page * sizeof(uint32_t), sizeof(none), &none);
@@ -1024,7 +1131,7 @@ void Culler::_read_stats(Cut *p_cut) const {
 	}
 	p_cut->stats.triangles.set(uint32_t(drawn));
 	p_cut->stats.cut_triangles.set(uint32_t(cut_triangles));
-	p_cut->stats.clusters.set(MIN(*reinterpret_cast<const uint32_t *>(visible.ptr()), p_cut->settings.max_visible));
+	p_cut->stats.clusters.set(MIN(*reinterpret_cast<const uint32_t *>(visible.ptr()), p_cut->push.max_visible));
 	p_cut->stats.error_bits.set(*reinterpret_cast<const uint32_t *>(budget.ptr()));
 }
 
@@ -1051,7 +1158,19 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 		return;
 	}
 	const CutSettings &settings = cut->settings;
-	RendererRD::MeshStorage::get_singleton()->mesh_surface_extend_index_buffer(settings.mesh, 0, settings.pool_capacity);
+	const Cut *previous = reinterpret_cast<const Cut *>(p_previous);
+	if (previous != nullptr && !previous->ready) {
+		previous = nullptr;
+	}
+	if (previous != nullptr) {
+		cut->wanted_triangles = previous->wanted_triangles; // Or a change to the node would show for a while.
+		cut->most_triangles = previous->wanted_triangles;
+	}
+	if (!Culler::resize_pool(cut, get_pool_room(settings, cut->wanted_triangles))) {
+		Culler::singleton->release(cut);
+		cut->stats.settled.set();
+		ERR_FAIL_MSG("Not enough video memory for the triangles of a VirtualMultiMeshInstance3D: it is not drawn.");
+	}
 	const uint32_t max_chunks = p_chunks.size() / CHUNK_STRIDE * settings.instance_count;
 	cut->lod = storage_from(p_lod);
 	cut->ranges = storage_from(p_ranges);
@@ -1060,7 +1179,7 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 	const VirtualGeometryPages *pages = settings.pages.ptr();
 	const uint32_t page_count = pages != nullptr ? pages->page_count : 1;
 	cut->page_slots = rd->storage_buffer_create(page_count * sizeof(uint32_t));
-	cut->page_requests = rd->storage_buffer_create(page_count * sizeof(uint32_t));
+	cut->page_requests = rd->storage_buffer_create((REQUESTS_HEADER + page_count) * sizeof(uint32_t));
 	rd->buffer_clear(cut->page_slots, 0, page_count * sizeof(uint32_t));
 	if (pages != nullptr) {
 		cut->cluster_pages = rd->storage_buffer_create(pages->cluster_pages.size() * sizeof(VirtualGeometryPages::ClusterPage), pages->cluster_pages.span().reinterpret<uint8_t>());
@@ -1075,8 +1194,7 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 		cut->residency.setup(page_count, pages->root_page_count, settings.slot_count, pages->needs, pages->needs_offset);
 		cut->stats.loaded_pages.set(pages->root_page_count);
 		cut->stats.slots.set(settings.slot_count);
-		const Cut *previous = reinterpret_cast<const Cut *>(p_previous);
-		if (previous != nullptr && previous->ready && previous->settings.pages == settings.pages) {
+		if (previous != nullptr && previous->settings.pages == settings.pages) {
 			Culler::take_over_pages(cut, previous);
 		}
 	} else {
@@ -1085,7 +1203,6 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedFloat32Array &p_l
 	}
 	cut->instances = rd->storage_buffer_create(settings.instance_count * INSTANCE_STRIDE * sizeof(float));
 	cut->counts = rd->storage_buffer_create(settings.instance_count * COUNT_STRIDE);
-	cut->visible = rd->storage_buffer_create(VISIBLE_HEADER_SIZE + settings.max_visible * 4 * sizeof(uint32_t));
 	cut->visible_args = rd->storage_buffer_create(6 * sizeof(uint32_t), Span<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	cut->work = rd->storage_buffer_create(WORK_HEADER_SIZE + max_chunks * 2 * sizeof(uint32_t));
 	cut->work_args = rd->storage_buffer_create(3 * sizeof(uint32_t), Span<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);

@@ -27,6 +27,8 @@ late_commands = "#define MODE_LATE_COMMANDS";
 //             threshold of a fixed ladder at which it is drawn.
 // budget:     one thread: takes the finest threshold whose whole cut fits the
 //             index pool, so a view that needs too much gets coarser, not holes.
+//             Also notes the size of the cut a pool of the largest size allowed
+//             would get, for the CPU to make the pool that large.
 // select:     one thread per listed cluster: lists the clusters of the cut and
 //             tests each against the camera frustum and last frame's depth.
 // commands:   one thread per instance: gives it a range of the pool and writes
@@ -82,13 +84,17 @@ layout(push_constant, std430) uniform Params {
 	uint chunk_count; // Per instance.
 	uint max_chunks;
 	uint max_visible;
-	uint pool_capacity; // Indices.
+	uint pool_capacity; // Triangles. This and max_visible follow what is wanted, up to:
 	float pixels_per_unit; // 0 selects the root cut.
 	uint orthogonal;
 	uint flags;
 	uint late; // copy: only what late moved.
 	uint page_vertices; // 0 if every cluster is loaded, else clusters are in pages.
 	uint page_indices;
+	uint max_pool_capacity;
+	uint max_max_visible;
+	uint triangles_per_cluster; // Of the pool, for each entry of the visible list.
+	uint pad;
 }
 params;
 
@@ -116,8 +122,12 @@ layout(set = 0, binding = 18, std430) restrict readonly buffer PageSlots {
 page_slots;
 #endif
 
-#ifdef MODE_SELECT
+#if defined(MODE_BUDGET) || defined(MODE_SELECT)
 layout(set = 0, binding = 19, std430) restrict buffer PageRequests {
+	uint wanted_triangles; // Room the pool needs.
+	uint pad0;
+	uint pad1;
+	uint pad2;
 	uint data[]; // How much each page is wanted, 0 for not at all.
 }
 page_requests;
@@ -293,9 +303,9 @@ visible_args;
 #if defined(MODE_BUDGET) || defined(USE_LOD)
 layout(set = 0, binding = 7, std430) restrict buffer Budget {
 	float threshold; // Chosen error threshold in pixels.
-	uint previous; // Ladder step of the frame before plus one; 0 if there was none.
+	uint previous; // Ladder step wanted the frame before plus one; 0 if there was none.
+	float wanted_threshold; // The same with a pool of the largest size.
 	uint pad0;
-	uint pad1;
 	// Size of the cut at each threshold, stored as differences to the one before.
 	int triangles[THRESHOLDS + 1];
 	int clusters[THRESHOLDS + 1];
@@ -496,21 +506,29 @@ void main() {
 void main() {
 	// The last threshold is the root cut, which the pool is always big enough for.
 	uint chosen = THRESHOLDS - 1;
+	uint wanted = THRESHOLDS;
 	uint previous = budget.previous == 0 ? 0 : budget.previous - 1;
-	uint capacity = params.pool_capacity / 3;
 	uint triangles = 0;
 	uint clusters = 0;
 	for (uint k = 0; k < THRESHOLDS; k++) {
 		triangles += uint(budget.triangles[k]);
 		clusters += uint(budget.clusters[k]);
-		uint limit = k >= previous ? capacity : uint(float(capacity) * REFINE_FILL);
-		// The cluster test comes first: it also rules out a wrapped triangle count.
-		if (clusters <= params.max_visible && triangles <= limit) {
+		// The cluster tests come first: they also rule out a wrapped triangle count.
+		if (wanted == THRESHOLDS) {
+			uint limit = k >= previous ? params.max_pool_capacity : uint(float(params.max_pool_capacity) * REFINE_FILL);
+			if (clusters <= params.max_max_visible && triangles <= limit) {
+				wanted = k;
+				page_requests.wanted_triangles = max(triangles, clusters * params.triangles_per_cluster);
+			}
+		}
+		if (wanted != THRESHOLDS && clusters <= params.max_visible && triangles <= params.pool_capacity) {
 			chosen = k;
 			break;
 		}
 	}
-	budget.previous = chosen + 1;
+	wanted = min(wanted, THRESHOLDS - 1);
+	budget.previous = wanted + 1;
+	budget.wanted_threshold = threshold(wanted);
 	budget.threshold = threshold(chosen);
 }
 
@@ -528,8 +546,8 @@ void main() {
 	uint lod = cluster * LOD_STRIDE;
 	float self_error = error_in_pixels(lod, instance);
 	float parent_error = error_in_pixels(lod + 5, instance);
-	if (parent_error <= budget.threshold) {
-		return;
+	if (parent_error <= budget.wanted_threshold) {
+		return; // At least as fine as the threshold of this frame.
 	}
 
 	vec3 relative;
@@ -592,7 +610,7 @@ void main() {
 	uint early = counts.data[inst].early * 3;
 	uint total = early + counts.data[inst].rejected * 3;
 	uint first = atomicAdd(visible.pool_used, total);
-	if (first + total > params.pool_capacity) {
+	if (first + total > params.pool_capacity * 3) {
 		early = 0; // Can't happen after budget; never draw or write past the pool.
 		total = 0;
 	}
