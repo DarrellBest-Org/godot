@@ -15,6 +15,9 @@ extends EditorPlugin
 ##
 ## `--aaa-bake-quality=low|medium|high|ultra` and `--aaa-bake-texel-scale=F` override the node's settings for
 ## this bake only (a quick preview bake on a slow machine); the saved scene keeps its own values.
+##
+## On engines whose lightmapper reads the sky half a turn off (see _lightmapper_turns_sky) the scene's sky is
+## turned the other half for the bake only, and printed as `BAKE SKY ...`; the saved scene keeps its own rotation.
 
 const ARGUMENT := "--aaa-bake="
 const QUALITY_ARGUMENT := "--aaa-bake-quality="
@@ -111,9 +114,17 @@ func _bake(scene_path: String) -> void:
 	# Last check before the bake starts: the scene and node we prepared are still the ones being edited.
 	if EditorInterface.get_edited_scene_root() != root or not lightmap.is_inside_tree():
 		return _done(false, "the editor switched away from %s before the bake; nothing was baked" % scene_path)
+	var sky_environment := _environment_to_turn(lightmap)
+	var saved_sky_rotation := Vector3.ZERO
 	var started_unix := int(Time.get_unix_time_from_system())
 	var started := Time.get_ticks_msec()
+	# Nothing may return or await between the turn and its undo: every exit below has the scene's own rotation.
+	if sky_environment != null:
+		saved_sky_rotation = sky_environment.sky_rotation
+		sky_environment.sky_rotation = _half_turned(saved_sky_rotation)
 	button.pressed.emit()  # blocks until the bake ends
+	if sky_environment != null:
+		sky_environment.sky_rotation = saved_sky_rotation
 	await get_tree().process_frame
 	lightmap.quality = saved_quality
 	lightmap.texel_scale = saved_texel_scale
@@ -141,6 +152,41 @@ func _bake(scene_path: String) -> void:
 		return _done(false, "the new lightmap was not imported: %s" % ", ".join(stale))
 	print("BAKE USERS %d textures %d" % [data.get_user_count(), data.lightmap_textures.size()])
 	_done(true, "%.1f" % ((Time.get_ticks_msec() - started) / 1000.0))
+
+
+## True on engines whose lightmapper samples the environment 180 degrees off about the sky's Y axis: every version
+## below 4.8. Fixed upstream by https://github.com/godotengine/godot/commit/1333bd6012 ("Fix lightmap sky sampling
+## being incorrectly rotated by 180 degrees"). Our fork's 4.7 has that fix backported; ProbeGIVolume, a class
+## stock Godot lacks, tells it apart.
+func _lightmapper_turns_sky() -> bool:
+	return Engine.get_version_info().hex < 0x040800 and not ClassDB.class_exists(&"ProbeGIVolume")
+
+
+## The environment whose sky must be turned for this bake, or null when there is nothing to correct.
+func _environment_to_turn(lightmap: LightmapGI) -> Environment:
+	if not _lightmapper_turns_sky():
+		return null
+	if lightmap.environment_mode == LightmapGI.ENVIRONMENT_MODE_CUSTOM_SKY:
+		# The custom sky follows the LightmapGI's own basis, and turning the node would turn its lightmap data too.
+		if lightmap.environment_custom_sky != null:
+			push_warning("aaa_bake: this engine bakes a LightmapGI's custom sky 180 degrees off; not corrected")
+			print("BAKE WARNING the custom sky's light is baked 180 degrees off by this engine; not corrected")
+		return null
+	if lightmap.environment_mode != LightmapGI.ENVIRONMENT_MODE_SCENE:
+		return null
+	# The same choice as LightmapGI::_bake: the world's environment, else its fallback.
+	var world := lightmap.get_world_3d()
+	var environment := world.environment if world.environment != null else world.fallback_environment
+	if environment == null or environment.sky == null:
+		return null
+	print("BAKE SKY turned 180 degrees for the bake only: this engine's lightmapper reads the sky half a turn off")
+	return environment
+
+
+## `sky_rotation` with half a turn about the sky's own Y axis added. The bug turns a direction after the world-to-sky
+## transform (the inverse of this basis), so the undo goes on the right, in sky space: right for tilted skies too.
+func _half_turned(sky_rotation: Vector3) -> Vector3:
+	return (Basis.from_euler(sky_rotation) * Basis(Vector3.UP, PI)).get_euler()
 
 
 ## True once the editor has had no scan or import for IDLE_FRAMES frames in a row; false after the timeout.

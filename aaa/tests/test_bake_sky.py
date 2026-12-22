@@ -4,17 +4,18 @@ A sphere under a panorama sky that is bright in one quarter of its azimuth only,
 the editor (addons/aaa_bake) and drawn twice from above: with its lightmap, and without it (real-time sky light,
 the same radiance the visible sky uses). The bright side of the sphere should point the same way in both.
 
-Measured on Godot 4.7.2 (RTX 3080, 2026-12-21): the baked bright side's azimuth is -174 +/- 1.5 degrees from the
-real-time one at every yaw tried (0, 45, 90, 180, 270): a constant offset, not the yaw applied twice, which
-BACKLOG suspected. Only azimuth is measured (the view is from above). Marked xfail(strict, AssertionError only):
-when an engine fix lands the test passes and fails the suite, so the mark is removed and the pool rebaked; a
-broken bake or a blank render fails it outright instead of passing as the known bug.
+Godot 4.7's lightmapper samples the environment 180 degrees off about the sky's Y axis (fixed upstream in 4.8 by
+https://github.com/godotengine/godot/commit/1333bd6012), so aaa_bake turns the scene's sky by the other half for the
+bake and turns it back before saving. Without that the baked bright side was -174 +/- 1.5 degrees from the real-time
+one at all five yaws (stock 4.7.2, 2026-12-21). The tilted case fails when the half turn is added in the world's
+frame instead of the sky's: for yaws alone the two are the same. Only azimuth is measured (the view is from above).
 """
 
 from __future__ import annotations
 
 import dataclasses
 import math
+import re
 import shutil
 from pathlib import Path
 
@@ -61,7 +62,8 @@ func _init() -> void:
 """
 
 
-def _scene(yaw_degrees: float) -> str:
+def _scene(rotation: tuple[float, float, float]) -> str:
+    x, y, z = (math.radians(degrees) for degrees in rotation)
     # bounces = 1: with 0 the baked lightmap came out all zeros (its EXR's max texel 0.0, measured 2026-12-21).
     return f"""[gd_scene format=3]
 
@@ -76,7 +78,7 @@ sky_material = SubResource("p")
 [sub_resource type="Environment" id="e"]
 background_mode = 2
 sky = SubResource("s")
-sky_rotation = Vector3(0, {math.radians(yaw_degrees):.6f}, 0)
+sky_rotation = Vector3({x:.6f}, {y:.6f}, {z:.6f})
 ambient_light_source = 3
 reflected_light_source = 2
 tonemap_mode = 0
@@ -115,12 +117,13 @@ def _bright_side(path: Path) -> float:
     return math.degrees(math.atan2((weight * dy[ring]).sum(), (weight * dx[ring]).sum()))
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="Godot 4.7.2's lightmapper offsets the environment ~180 degrees"
+@pytest.mark.parametrize(
+    "rotation",
+    [(0.0, 0.0, 0.0), (0.0, 45.0, 0.0), (0.0, 90.0, 0.0), (0.0, 180.0, 0.0), (0.0, 270.0, 0.0), (30.0, 30.0, -25.0)],
+    ids=["yaw0", "yaw45", "yaw90", "yaw180", "yaw270", "tilted"],
 )
-@pytest.mark.parametrize("yaw", [0.0, 45.0, 90.0, 180.0, 270.0])
 def test_baked_sky_light_comes_from_the_same_side_as_the_real_time_sky_light(
-    settings: Settings, tmp_path: Path, yaw: float
+    settings: Settings, tmp_path: Path, rotation: tuple[float, float, float]
 ) -> None:
     project = tmp_path / "sky_turn"
     shutil.copytree(ADDON, project / "addons" / "aaa_bake")
@@ -128,14 +131,17 @@ def test_baked_sky_light_comes_from_the_same_side_as_the_real_time_sky_light(
     sky = np.zeros((128, 256, 3), dtype=np.uint8)
     sky[:64, :64] = 255  # one quarter of the azimuth, upper half only: everything else is black
     Image.fromarray(sky).save(project / "sky.png")
-    (project / "level.tscn").write_text(_scene(yaw), encoding="utf-8")
+    (project / "level.tscn").write_text(_scene(rotation), encoding="utf-8")
     (project / "shot.gd").write_text(SHOT, encoding="utf-8")
     godot = Godot(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
     godot.import_assets()
-    if not godot.bake("res://level.tscn")["ok"]:
-        pytest.fail("the bake failed")  # not an AssertionError: never read as the known bug
+    assert godot.bake("res://level.tscn")["ok"]
+    saved = re.search(r"sky_rotation = Vector3\((.+)\)", (project / "level.tscn").read_text(encoding="utf-8"))
+    kept = tuple(float(value) for value in saved[1].split(",")) if saved else (0.0, 0.0, 0.0)
+    wanted = tuple(math.radians(degrees) for degrees in rotation)
+    assert kept == pytest.approx(wanted, abs=1e-5), "the bake saved the scene with its sky still turned"
     godot.run_script("res://shot.gd", [str(project)], rendered=True)
     real_time, baked = _bright_side(project / "realtime.png"), _bright_side(project / "baked.png")
     turn = (baked - real_time + 180.0) % 360.0 - 180.0
-    print("SKY TURN yaw", yaw, "real-time", round(real_time, 1), "baked", round(baked, 1), "turn", round(turn, 1))
+    print(f"SKY TURN rotation {rotation} real-time {real_time:.1f} baked {baked:.1f} turn {turn:.1f}")
     assert abs(turn) < 20.0, f"baked sky light is turned {turn:.1f} degrees from the real-time sky light"
