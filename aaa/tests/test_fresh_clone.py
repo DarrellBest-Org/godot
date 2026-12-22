@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
@@ -96,3 +97,26 @@ def test_needs_import_sees_changed_sources_but_not_gdignored_ones(
     time.sleep(0.05)
     shader.write_text("#[compute]\n#version 450\nlayout(local_size_x = 2) in;\nvoid main() {}\n", encoding="utf-8")
     assert platform.godot.needs_import(), "an imported compute shader that changed is imported again"
+
+
+@pytest.mark.godot
+def test_changed_import_settings_are_imported_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pull that only changes an asset's .import (mipmaps, compression, LODs) left everyone on the old import."""
+    project = tmp_path / "small"
+    project.mkdir()
+    (project / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+    Image.new("RGB", (16, 16), "red").save(project / "wall.png")
+    monkeypatch.setenv("AAA_PROJECT", str(project))
+    godot = Platform(Settings.load()).godot
+    assert godot.ensure_imported()
+    assert not godot.ensure_imported(), "the settings the import itself writes are not a change"
+    imported = next((project / ".godot" / "imported").glob("wall.png-*.ctex"))
+    without_mipmaps = imported.stat().st_size
+    time.sleep(1.1)  # Godot compares whole seconds
+    settings = project / "wall.png.import"
+    text = settings.read_text(encoding="utf-8")
+    assert "mipmaps/generate=false" in text
+    settings.write_text(text.replace("mipmaps/generate=false", "mipmaps/generate=true"), encoding="utf-8")
+    assert godot.ensure_imported()
+    assert imported.stat().st_size > without_mipmaps
+    assert not godot.ensure_imported()

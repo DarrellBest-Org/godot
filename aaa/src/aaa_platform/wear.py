@@ -107,7 +107,7 @@ def bake(godot: Godot, scene: str, out: str | None = None, voxel: float | None =
         "per_class": dump["per_class"],
         **stats,
     }
-    target.with_suffix(".json").write_text(json.dumps(sidecar, indent=2) + "\n", encoding="utf-8")
+    target.with_name(target.name + ".json").write_text(json.dumps(sidecar, indent=2) + "\n", encoding="utf-8")
     return {**sidecar, "texture": prefix + ".png", "volume_node": dump["volume_node"], "log": result["log"]}
 
 
@@ -325,7 +325,7 @@ def write(volume: np.ndarray, target: Path) -> None:
     columns, rows = grid
     layers = np.concatenate([volume, np.repeat(volume[-1:], columns * rows - ny, axis=0)])
     sheet = layers.reshape(rows, columns, nz, nx, 4).transpose(0, 2, 1, 3, 4).reshape(rows * nz, columns * nx, 4)
-    png = target.with_suffix(".png")
+    png = target.with_name(target.name + ".png")  # not with_suffix: a prefix may have a dot ("hall.scn_wear")
     png.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(sheet, "RGBA").save(png)
     settings = png.with_name(png.name + ".import")

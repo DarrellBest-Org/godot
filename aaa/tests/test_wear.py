@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
+from pathlib import Path
+from typing import Any
+
 import numpy as np
 import pytest
 from PIL import Image
 
 from aaa_platform import wear
+from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
 
 VOXEL = 0.1
 
@@ -106,8 +113,6 @@ def test_the_bake_is_deterministic_and_does_not_depend_on_triangle_order() -> No
 
 
 def test_write_stacks_y_slices_and_keeps_an_existing_import(tmp_path: object) -> None:
-    from pathlib import Path
-
     target = Path(str(tmp_path)) / "room_wear"
     volume = np.zeros((3, 2, 4, 4), dtype=np.uint8)
     volume[2, 1, 3] = [10, 20, 30, 40]  # top layer, last row, last column
@@ -125,8 +130,6 @@ def test_write_stacks_y_slices_and_keeps_an_existing_import(tmp_path: object) ->
 
 def test_a_tall_volume_is_laid_out_in_a_grid_within_the_texture_budget(tmp_path: object) -> None:
     """The pool's 127 slices, stacked in one column, made an image 16383 px tall, four times the texture budget."""
-    from pathlib import Path
-
     assert wear.slice_grid(127, 129, 290) == (8, 16), "one spare slice: 127 is prime"
     assert wear.slice_grid(5000, 129, 290) is None
     target = Path(str(tmp_path)) / "tall_wear"
@@ -175,6 +178,28 @@ def test_faces_sealed_inside_a_wall_make_no_crevice() -> None:
         return float(v[iy, iz, ix, 0]) * 4.0
 
     assert abs(nearby(2.0) - nearby(1.0)) < 0.15  # the joint reads like the wall beside it
+
+
+def test_a_prefix_with_a_dot_does_not_replace_another_file(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default prefix of a .scn, .glb or "hall.v2.tscn" scene has one: its volume landed on hall.png."""
+    platform = Platform(dataclasses.replace(settings, project=tmp_path))
+    texture = tmp_path / "hall.png"
+    texture.write_bytes(b"the hall's own texture")
+
+    def dump(_name: str, args: list[str]) -> dict[str, Any]:
+        np.zeros((1, 3, 3), dtype=np.float32).tofile(Path(args[1]) / "triangles.f32")
+        np.zeros(1, dtype=np.uint8).tofile(Path(args[1]) / "classes.u8")
+        report = {"voxel": 0.5, "origin": [0, 0, 0], "size": [2, 2, 2], "triangles": 1, "per_class": [1, 0, 0]}
+        line = "BUILD WEAR " + json.dumps({**report, "volume_node": True})
+        return {"lines": [line], "errors": [], "log": ""}
+
+    monkeypatch.setattr(platform.godot, "run_tool", dump)
+    report = platform.wear("res://hall.scn")
+    assert texture.read_bytes() == b"the hall's own texture"
+    assert (tmp_path / report["texture"].removeprefix("res://")).is_file()
+    assert (tmp_path / "hall.scn_wear.json").is_file()
 
 
 def test_a_skin_lying_on_a_wall_does_not_make_it_a_crevice() -> None:

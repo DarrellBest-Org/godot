@@ -9,6 +9,8 @@
 // Directions map to the frame grid by the hemi-octahedral layout (Praun and Hoppe, "Spherical parametrization
 // and remeshing", 2003, used for impostors by Ryan Brucks, "Octahedral Impostors", 2018). The layout here must
 // match impostor_bake.gd's _direction().
+#include "lod_dissolve.gdshaderinc"
+
 uniform sampler2D albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
 // Normals in the model's own space, 0..1 per channel (n * 0.5 + 0.5); alpha: depth toward the frame's camera
 // from the bounding sphere's centre, -radius..radius as 0..1.
@@ -21,8 +23,15 @@ uniform float alpha_scissor : hint_range(0.0, 1.0) = 0.5;
 // How much alpha grows per mip level, so thin parts keep their coverage far off (0 turns it off).
 uniform float mip_coverage : hint_range(0.0, 1.0) = 0.15;
 uniform float roughness : hint_range(0.0, 1.0) = 0.9;
+uniform float specular : hint_range(0.0, 1.0) = 0.5;
 // Light coming through thin parts (leaves) from behind.
 uniform vec3 backlight : source_color = vec3(0.0);
+// For plants: which texels are leaves (red; the baker writes it for a model with cut-out surfaces), and for those the
+// leaf shader's own tint and light through the blade (aaa_foliage's leaf.gdshader), to match a mesh drawn with it.
+uniform sampler2D leaf_atlas : hint_default_black, filter_linear_mipmap, repeat_disable;
+uniform vec4 leaf_tint : source_color = vec4(1.0);
+uniform vec3 leaf_transmission_tint : source_color = vec3(0.86, 0.95, 0.30);
+uniform float leaf_transmission : hint_range(0.0, 4.0) = 0.0;
 
 #ifdef IMPOSTOR_LIT
 // Shade the model casts on itself, found in the stored depth (0 turns it off).
@@ -95,7 +104,7 @@ void vertex() {
 // coordinates: each of the four blended frames is read where it shows the same point, not at the quad's UV,
 // which would smear the frames over each other (ghosting) when the view is between them.
 // `hit` is the point (model space) where the ray meets the stored surface, for lighting and depth.
-vec2 frame_uv(ivec2 frame, out vec3 hit) {
+vec2 frame_uv(ivec2 frame, out vec3 hit, out float settled) {
 	vec3 d = hemi_octa_decode(vec2(frame) / float(frames - 1));
 	vec3 right;
 	vec3 up;
@@ -109,13 +118,17 @@ vec2 frame_uv(ivec2 frame, out vec3 hit) {
 	// there: the frame is read where it shows the surface the ray hits, so parallax between frames lines up.
 	float height = 0.0;
 	vec2 uv = vec2(0.5);
+	vec2 before = uv;
 	for (int step = 0; step < 3; step++) {
+		before = uv;
 		float t = (height + dot(center - local_position, d)) / along;
 		vec3 offset = local_position + ray * t - center;
 		uv = clamp(vec2(dot(offset, right), -dot(offset, up)) / radius * 0.5 + 0.5, vec2(0.001), vec2(0.999));
 		height = (texture(normal_atlas, (vec2(frame) + uv) / float(frames)).a * 2.0 - 1.0) * radius;
 	}
 	hit = local_position + ray * ((height + dot(center - local_position, d)) / along);
+	// A ray past the model's edge never settles on a surface: each step reads another leaf's depth. That is not a hit.
+	settled = 1.0 - smoothstep(0.02, 0.06, distance(uv, before));
 	return uv;
 }
 
@@ -124,14 +137,18 @@ vec4 frame_sample(sampler2D atlas, ivec2 frame, vec2 uv) {
 }
 
 void fragment() {
+	if (!IN_SHADOW_PASS && lod_dissolved(dissolve, CAMERA_POSITION_WORLD, FRAGCOORD.xy, true)) {
+		discard;
+	}
 	vec3 hit00;
 	vec3 hit10;
 	vec3 hit01;
 	vec3 hit11;
-	vec2 uv00 = frame_uv(frame_base, hit00);
-	vec2 uv10 = frame_uv(frame_base + ivec2(1, 0), hit10);
-	vec2 uv01 = frame_uv(frame_base + ivec2(0, 1), hit01);
-	vec2 uv11 = frame_uv(frame_base + ivec2(1, 1), hit11);
+	vec4 settled;
+	vec2 uv00 = frame_uv(frame_base, hit00, settled.x);
+	vec2 uv10 = frame_uv(frame_base + ivec2(1, 0), hit10, settled.y);
+	vec2 uv01 = frame_uv(frame_base + ivec2(0, 1), hit01, settled.z);
+	vec2 uv11 = frame_uv(frame_base + ivec2(1, 1), hit11, settled.w);
 	vec4 weights = vec4(
 		(1.0 - frame_blend.x) * (1.0 - frame_blend.y),
 		frame_blend.x * (1.0 - frame_blend.y),
@@ -154,18 +171,25 @@ void fragment() {
 		+ frame_sample(normal_atlas, frame_base + ivec2(0, 1), uv01).rgb * weights.z
 		+ frame_sample(normal_atlas, frame_base + ivec2(1, 1), uv11).rgb * weights.w;
 	// The baker bleeds each frame's colour into its clear pixels, so the blend does not darken the edges.
-	ALBEDO = albedo.rgb;
+	float leaf = frame_sample(leaf_atlas, frame_base, uv00).r * weights.x
+		+ frame_sample(leaf_atlas, frame_base + ivec2(1, 0), uv10).r * weights.y
+		+ frame_sample(leaf_atlas, frame_base + ivec2(0, 1), uv01).r * weights.z
+		+ frame_sample(leaf_atlas, frame_base + ivec2(1, 1), uv11).r * weights.w;
+	ALBEDO = albedo.rgb * mix(vec3(1.0), leaf_tint.rgb, leaf);
 	// Averaged alpha in smaller mips falls under the cut and thin parts vanish with distance; scaling it by the
 	// mip level keeps the covered area about the same (Ben Golus, "Anti-aliased alpha test", 2017). The level
 	// comes from screen derivatives (textureQueryLod is missing in GLSL ES, the Compatibility renderer).
 	vec2 texels = (vec2(frame_base) + uv00) / float(frames) * vec2(textureSize(albedo_atlas, 0));
 	float lod = 0.5 * log2(max(max(dot(dFdx(texels), dFdx(texels)), dot(dFdy(texels), dFdy(texels))), 1e-8));
-	ALPHA = albedo.a * (1.0 + max(lod, 0.0) * mip_coverage);
+	ALPHA = albedo.a * dot(settled, weights) * (1.0 + max(lod, 0.0) * mip_coverage);
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
 	vec3 world_normal = normalize(normal * 2.0 - 1.0);
 	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(world_normal, 0.0)).xyz);
 	ROUGHNESS = roughness;
-	BACKLIGHT = backlight;
+	SPECULAR = specular;
+	float leaf_luma = max(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+	vec3 through = ALBEDO / max(max(ALBEDO.r, ALBEDO.g), 0.02) * leaf_transmission_tint;
+	BACKLIGHT = backlight + through * leaf_transmission * sqrt(leaf_luma) * leaf;
 #ifdef IMPOSTOR_LIT
 	vec3 averaged = normal * 2.0 - 1.0;
 	mean_normal = NORMAL * min(length(averaged), 1.0);
@@ -226,7 +250,7 @@ void light() {
 	float lobe = a / (1.0 - n_dot_h * n_dot_h + n_dot_h * n_dot_h * a * a);
 	float glint = lobe * lobe / PI * face * 0.5 / max(mix(2.0 * face * n_dot_v, face + n_dot_v, a), 1e-4);
 	float glints = l_dot_h / (4.0 * PI * mix(l_dot_h, 1.0, a));
-	float fresnel = 0.04 + 0.62 * pow(1.0 - l_dot_h, 5.0);
+	float fresnel = 0.08 * specular + 0.62 * pow(1.0 - l_dot_h, 5.0);
 	SPECULAR_LIGHT += light * fresnel * mix(glint, glints, clamp(3.0 - 3.0 * agreement, 0.0, 1.0)) * SPECULAR_AMOUNT;
 }
 #endif
