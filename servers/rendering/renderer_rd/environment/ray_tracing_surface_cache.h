@@ -1,0 +1,187 @@
+/**************************************************************************/
+/*  ray_tracing_surface_cache.h                                            */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/math/aabb.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
+#include "servers/rendering/rendering_device.h"
+
+class RenderGeometryInstance;
+
+namespace RendererRD {
+
+// Captures what a mesh's materials output, for ray tracing (R7 step 2): the Lumen-style surface cache.
+//
+// Ray traced passes need the albedo and emission of whatever a ray hits, and a material is only known to its own
+// shader. So each mesh (with its material set) is drawn once from the six sides of its local bounding box with
+// orthographic cameras through the scene shader's material pass, and the six "cards" (albedo, emission and depth)
+// are kept in one atlas. A hit picks the card that faces its normal and checks the stored depth to reject parts of
+// the card that something else covered. Cards are lighting independent and in the mesh's own space, so moving an
+// instance never recaptures it.
+class RayTracingSurfaceCache {
+public:
+	static constexpr uint32_t INVALID = 0xFFFFFFFF;
+	static constexpr int CARD_COUNT = 6;
+	static constexpr int ATLAS_SIZE = 2048;
+	static constexpr int MAX_CARD = 128; // Texels along a card's longest side.
+	static constexpr int MIN_CARD = 4;
+	static constexpr float TEXELS_PER_UNIT = 32.0f; // Target density for small meshes (about 3 cm).
+	static constexpr int CAPTURES_PER_FRAME = 16;
+
+	// Matches RTCardSet in ray_tracing_scene_inc.glsl (std430, 80 bytes).
+	struct CardSetGPU {
+		float aabb_min[3] = {};
+		float margin = 0.0f; // Distance from each card's camera to its face of the box.
+		float aabb_size[3] = {};
+		uint32_t ready = 0;
+		uint32_t rects[CARD_COUNT][2] = {}; // Per card: x | y << 16, width | height << 16 (atlas texels).
+	};
+	static_assert(sizeof(CardSetGPU) == 80);
+
+	// The six cards: axis a = card / 2, card % 2 == 0 looks at the +a face (from outside, towards -a).
+	// On a card, u runs along axis (a + 1) % 3 and v along (a + 2) % 3; -a cards are mirrored in u.
+	static int card_axis(int p_card) { return p_card / 2; }
+	static bool card_positive(int p_card) { return (p_card % 2) == 0; }
+
+	struct Rect {
+		int x = 0;
+		int y = 0;
+		int w = 0;
+		int h = 0;
+	};
+
+	// Shelf packer for card rects (1 texel of padding around each).
+	class Packer {
+		struct Shelf {
+			int y = 0;
+			int height = 0;
+			int x = 0;
+		};
+		LocalVector<Shelf> shelves;
+		int size = 0;
+		int next_y = 0;
+
+	public:
+		void reset(int p_size);
+		bool allocate(int p_w, int p_h, Rect &r_rect);
+		int get_used_height() const { return next_y; }
+	};
+
+	// Card sizes (in texels) for a box, from its extent along each card's u and v axes.
+	static void card_sizes(const Vector3 &p_size, Size2i r_sizes[CARD_COUNT]);
+
+	struct Stats {
+		uint32_t card_sets = 0;
+		uint32_t pending = 0;
+		uint32_t atlas_full = 0; // Card sets that found no room and use material constants.
+		float atlas_used = 0.0f; // Fraction of atlas rows in use.
+	};
+
+	// What the cache needs from the scene renderer: a standalone instance of a mesh, and the material pass.
+	class Capturer {
+	public:
+		virtual RenderGeometryInstance *card_instance_create(RID p_mesh, RID p_material_override, const Vector<RID> &p_surface_materials) = 0;
+		virtual void card_instance_free(RenderGeometryInstance *p_instance) = 0;
+		virtual void card_render(RenderGeometryInstance *p_instance, const Transform3D &p_cam_transform, const Projection &p_projection, RID p_framebuffer, const Rect2i &p_region) = 0;
+		virtual ~Capturer() {}
+	};
+
+private:
+	struct Key {
+		RID mesh;
+		RID material_override;
+		Vector<RID> surface_materials;
+
+		bool operator==(const Key &p_other) const {
+			return mesh == p_other.mesh && material_override == p_other.material_override && surface_materials == p_other.surface_materials;
+		}
+		uint32_t hash() const;
+	};
+	struct KeyHasher {
+		static uint32_t hash(const Key &p_key) { return p_key.hash(); }
+	};
+
+	struct CardSet {
+		Key key;
+		AABB aabb;
+		Rect rects[CARD_COUNT];
+		bool allocated = false;
+		bool captured = false;
+	};
+
+	Capturer *capturer = nullptr;
+	bool initialized = false;
+
+	HashMap<Key, uint32_t, KeyHasher> lookup;
+	LocalVector<CardSet> card_sets;
+	LocalVector<CardSetGPU> card_sets_gpu;
+	LocalVector<uint32_t> pending;
+	uint32_t atlas_full_count = 0;
+	bool gpu_dirty = false;
+
+	Packer packer;
+
+	// Atlas (sampled by ray traced passes).
+	RID albedo_atlas; // RGBA8, alpha = coverage.
+	RID emission_atlas; // RGBA16F.
+	RID depth_atlas; // R32F, distance from the card's camera.
+	RID card_buffer;
+	uint32_t card_buffer_capacity = 0;
+
+	// Scratch target the cards are drawn into before they are copied to the atlas.
+	RID scratch_textures[6];
+	RID scratch_framebuffer;
+
+	void _capture(uint32_t p_set);
+
+public:
+	void init(Capturer *p_capturer);
+	void free();
+	bool is_initialized() const { return initialized; }
+
+	// Card set of a mesh drawn with these materials; queues its capture the first time. INVALID if the mesh
+	// has no usable bounds.
+	uint32_t get_card_set(RID p_mesh, const AABB &p_aabb, RID p_material_override, const Vector<RID> &p_surface_materials);
+	// Captures up to CAPTURES_PER_FRAME pending card sets and uploads the card buffer.
+	void update();
+	// Forgets every card (the atlas is repacked as meshes come back into view).
+	void clear();
+
+	RID get_albedo_atlas() const { return albedo_atlas; }
+	RID get_emission_atlas() const { return emission_atlas; }
+	RID get_depth_atlas() const { return depth_atlas; }
+	RID get_card_buffer() const { return card_buffer; }
+
+	Stats get_stats() const;
+};
+
+} // namespace RendererRD

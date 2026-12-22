@@ -3334,6 +3334,11 @@ void RendererSceneCull::_update_ray_tracing_scenario(Scenario *p_scenario, const
 		rt_instance.geometry = idata.instance_geometry;
 		rt_instance.visible = !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY);
 		rt_instance.casts_shadows = idata.flags & InstanceData::FLAG_CAST_SHADOWS;
+		if (idata.instance->lightmap) {
+			rt_instance.lightmap_instance = static_cast<InstanceLightmapData *>(idata.instance->lightmap->base_data)->instance;
+			rt_instance.lightmap_uv_scale = idata.instance->lightmap_uv_scale;
+			rt_instance.lightmap_slice = idata.instance->lightmap_slice_index;
+		}
 		ray_tracing_instances.push_back(rt_instance);
 	}
 	scene_render->ray_tracing_update_scenario(p_scenario->self, Span<RendererSceneRender::RayTracingInstance>(ray_tracing_instances.ptr(), ray_tracing_instances.size()));

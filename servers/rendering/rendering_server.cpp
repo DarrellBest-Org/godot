@@ -3726,6 +3726,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF_RST("rendering/ray_tracing/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/ray_tracing/debug_view", PROPERTY_HINT_ENUM, "Lit,Albedo,Normals,Instances"), 0);
+	GLOBAL_DEF("rendering/ray_tracing/reflections", true);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/voxel_gi/quality", PROPERTY_HINT_ENUM, "Low (4 Cones - Fast),High (6 Cones - Slow)"), 0);
 

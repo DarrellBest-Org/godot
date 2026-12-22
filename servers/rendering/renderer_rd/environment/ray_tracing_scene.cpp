@@ -33,7 +33,9 @@
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs_binary.h"
 #include "servers/rendering/renderer_geometry_instance.h"
+#include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -55,7 +57,7 @@ bool RayTracingScene::is_supported() {
 	return rd != nullptr && rd->has_feature(RD::SUPPORTS_RAY_QUERY) && rd->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS);
 }
 
-void RayTracingScene::init() {
+void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer) {
 	if (!GLOBAL_GET("rendering/ray_tracing/enabled")) {
 		return;
 	}
@@ -71,6 +73,14 @@ void RayTracingScene::init() {
 	debug_shader_version = debug_shader.version_create();
 	debug_pipeline.create_compute_pipeline(debug_shader.version_get_shader(debug_shader_version, 0));
 	debug_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(DebugUBO));
+
+	reflections_shader.initialize(modes);
+	reflections_shader_version = reflections_shader.version_create();
+	reflections_pipeline.create_compute_pipeline(reflections_shader.version_get_shader(reflections_shader_version, 0));
+	reflections_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ReflectionUBO));
+
+	frame_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(FrameUBO));
+	surface_cache.init(p_capturer);
 
 	_grow_heaps(MIN_HEAP_VERTICES, MIN_HEAP_INDICES);
 
@@ -107,12 +117,21 @@ void RayTracingScene::free() {
 		}
 	}
 
+	surface_cache.free();
+
 	debug_pipeline.free();
-	if (debug_ubo.is_valid()) {
-		rd->free_rid(debug_ubo);
+	reflections_pipeline.free();
+	for (RID *ubo : { &debug_ubo, &reflections_ubo, &frame_ubo }) {
+		if (ubo->is_valid()) {
+			rd->free_rid(*ubo);
+			*ubo = RID();
+		}
 	}
 	if (debug_shader_version.is_valid()) {
 		debug_shader.version_free(debug_shader_version);
+	}
+	if (reflections_shader_version.is_valid()) {
+		reflections_shader.version_free(reflections_shader_version);
 	}
 	enabled = false;
 }
@@ -200,6 +219,7 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 	const PackedVector3Array vertices = arrays[RSE::ARRAY_VERTEX];
 	const PackedVector3Array normals = arrays[RSE::ARRAY_NORMAL];
 	const PackedVector2Array uvs = arrays[RSE::ARRAY_TEX_UV];
+	const PackedVector2Array uv2s = arrays[RSE::ARRAY_TEX_UV2];
 	PackedInt32Array indices = arrays[RSE::ARRAY_INDEX];
 
 	const uint32_t vertex_count = vertices.size();
@@ -235,6 +255,7 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 	attributes.resize(vertex_count);
 	const bool has_normals = normals.size() == int(vertex_count);
 	const bool has_uvs = uvs.size() == int(vertex_count);
+	const bool has_uv2s = uv2s.size() == int(vertex_count);
 	for (uint32_t i = 0; i < vertex_count; i++) {
 		const Vector3 &v = vertices[i];
 		positions[i * 3 + 0] = v.x;
@@ -250,6 +271,7 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 		}
 		a.uv[0] = has_uvs ? uvs[i].x : 0.0f;
 		a.uv[1] = has_uvs ? uvs[i].y : 0.0f;
+		a.uv2 = has_uv2s ? _pack_half2(uv2s[i].x, uv2s[i].y) : 0;
 	}
 
 	LocalVector<uint32_t> local_indices;
@@ -412,6 +434,7 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 	material_cache.clear();
 	tlas_instances.clear();
 	instance_records.clear();
+	sd->lightmap_count = 0;
 
 	for (const RendererSceneRender::RayTracingInstance &instance : p_instances) {
 		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(instance.geometry);
@@ -427,6 +450,21 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 		const RID *surface_materials = mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
 		if (!surface_materials) {
 			continue;
+		}
+
+		// One card set per mesh and material set, shared by every instance drawn the same way.
+		const uint32_t card_set = surface_cache.get_card_set(mesh, mesh_storage->mesh_get_aabb(mesh), geometry->data->material_override, geometry->data->surface_materials);
+
+		uint32_t lightmap = NO_LIGHTMAP;
+		uint32_t lightmap_uv_scale[2] = {};
+		if (instance.lightmap_instance.is_valid()) {
+			const uint32_t slot = _lightmap_slot(*sd, instance.lightmap_instance);
+			if (slot != NO_LIGHTMAP) {
+				lightmap = slot | (uint32_t(MAX(instance.lightmap_slice, 0)) << 16);
+				const Rect2 &uv_scale = instance.lightmap_uv_scale;
+				lightmap_uv_scale[0] = _pack_half2(uv_scale.position.x, uv_scale.position.y);
+				lightmap_uv_scale[1] = _pack_half2(uv_scale.size.x, uv_scale.size.y);
+			}
 		}
 
 		for (uint32_t i = 0; i < surface_count; i++) {
@@ -449,6 +487,10 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 			record.vertex_offset = g.vertex_offset;
 			record.index_offset = g.index_offset;
 			record.layer_mask = geometry->layer_mask;
+			record.card_set = card_set;
+			record.lightmap = lightmap;
+			record.lightmap_uv_scale[0] = lightmap_uv_scale[0];
+			record.lightmap_uv_scale[1] = lightmap_uv_scale[1];
 			instance_records.push_back(record);
 
 			RD::AccelerationStructureInstance as_instance;
@@ -460,6 +502,9 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 			tlas_instances.push_back(as_instance);
 		}
 	}
+
+	surface_cache.update();
+	_update_frame_ubo(*sd);
 
 	const uint32_t count = tlas_instances.size();
 	sd->instance_count = count;
@@ -493,6 +538,67 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 	}
 }
 
+uint32_t RayTracingScene::_lightmap_slot(ScenarioData &p_data, RID p_lightmap_instance) {
+	for (uint32_t i = 0; i < p_data.lightmap_count; i++) {
+		if (p_data.lightmaps[i] == p_lightmap_instance) {
+			return i;
+		}
+	}
+	LightStorage *light_storage = LightStorage::get_singleton();
+	if (p_data.lightmap_count >= MAX_LIGHTMAPS || !light_storage->owns_lightmap_instance(p_lightmap_instance)) {
+		return NO_LIGHTMAP; // Beyond eight lightmaps, hits fall back to the environment ambient.
+	}
+	const RID lightmap = light_storage->lightmap_instance_get_lightmap(p_lightmap_instance);
+	if (lightmap.is_null() || light_storage->lightmap_get_texture(lightmap).is_null()) {
+		return NO_LIGHTMAP;
+	}
+	p_data.lightmaps[p_data.lightmap_count] = p_lightmap_instance;
+	return p_data.lightmap_count++;
+}
+
+void RayTracingScene::_update_frame_ubo(const ScenarioData &p_data) {
+	FrameUBO ubo = {};
+	const Vector3 sun = frame_lighting.sun_direction.normalized();
+	ubo.sun_direction[0] = sun.x;
+	ubo.sun_direction[1] = sun.y;
+	ubo.sun_direction[2] = sun.z;
+	ubo.sun_direction[3] = frame_lighting.has_sun ? 1.0f : 0.0f;
+	ubo.sun_color[0] = frame_lighting.sun_color.r;
+	ubo.sun_color[1] = frame_lighting.sun_color.g;
+	ubo.sun_color[2] = frame_lighting.sun_color.b;
+	ubo.sun_color[3] = frame_lighting.sun_baked ? 1.0f : 0.0f;
+	ubo.ambient_color[0] = frame_lighting.ambient_color.r;
+	ubo.ambient_color[1] = frame_lighting.ambient_color.g;
+	ubo.ambient_color[2] = frame_lighting.ambient_color.b;
+
+	LightStorage *light_storage = LightStorage::get_singleton();
+	for (uint32_t i = 0; i < p_data.lightmap_count; i++) {
+		const RID lightmap = light_storage->lightmap_instance_get_lightmap(p_data.lightmaps[i]);
+		const Basis to_lightmap = light_storage->lightmap_instance_get_transform(p_data.lightmaps[i]).basis.inverse();
+		FrameUBO::Lightmap &lm = ubo.lightmaps[i];
+		for (int row = 0; row < 3; row++) {
+			lm.to_lightmap[row][0] = to_lightmap.rows[row].x;
+			lm.to_lightmap[row][1] = to_lightmap.rows[row].y;
+			lm.to_lightmap[row][2] = to_lightmap.rows[row].z;
+		}
+		// Physical light units would scale this by the camera's exposure normalization over the baked one.
+		lm.params[0] = 1.0f;
+		lm.params[1] = light_storage->lightmap_uses_spherical_harmonics(lightmap) ? 1.0f : 0.0f;
+	}
+	RD::get_singleton()->buffer_update(frame_ubo, 0, sizeof(FrameUBO), &ubo);
+}
+
+void RayTracingScene::set_frame_lighting(const FrameLighting &p_lighting) {
+	if (!enabled) {
+		return;
+	}
+	frame_lighting = p_lighting;
+	const ScenarioData *sd = scenarios.getptr(current_scenario);
+	if (sd) {
+		_update_frame_ubo(*sd);
+	}
+}
+
 void RayTracingScene::scenario_free(RID p_scenario) {
 	ScenarioData *sd = scenarios.getptr(p_scenario);
 	if (!sd) {
@@ -523,6 +629,30 @@ Vector<RD::Uniform> RayTracingScene::get_scene_uniforms() const {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, index_heap));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, attribute_heap));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, sd->instance_buffer));
+
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	const RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, surface_cache.get_card_buffer()));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>{ linear, surface_cache.get_albedo_atlas() }));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>{ linear, surface_cache.get_emission_atlas() }));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 8, Vector<RID>{ nearest, surface_cache.get_depth_atlas() }));
+
+	LightStorage *light_storage = LightStorage::get_singleton();
+	const RID black = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK);
+	RD::Uniform lightmap_textures;
+	lightmap_textures.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+	lightmap_textures.binding = 9;
+	for (uint32_t i = 0; i < MAX_LIGHTMAPS; i++) {
+		RID texture;
+		if (i < sd->lightmap_count) {
+			texture = light_storage->lightmap_get_texture(light_storage->lightmap_instance_get_lightmap(sd->lightmaps[i]));
+		}
+		lightmap_textures.append_id(texture.is_valid() ? texture : black);
+	}
+	uniforms.push_back(lightmap_textures);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, linear));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 11, frame_ubo));
 	return uniforms;
 }
 
@@ -535,14 +665,6 @@ void RayTracingScene::draw_debug(RID p_output, const Size2i &p_size, const Debug
 	DebugUBO ubo = {};
 	MaterialStorage::store_camera(p_params.projection.inverse(), ubo.inv_projection);
 	MaterialStorage::store_transform(p_params.cam_transform, ubo.cam_to_world);
-	const Vector3 sun = p_params.sun_direction.normalized();
-	ubo.sun_direction[0] = sun.x;
-	ubo.sun_direction[1] = sun.y;
-	ubo.sun_direction[2] = sun.z;
-	ubo.sun_direction[3] = p_params.has_sun ? 1.0f : 0.0f;
-	ubo.sun_color[0] = p_params.sun_color.r;
-	ubo.sun_color[1] = p_params.sun_color.g;
-	ubo.sun_color[2] = p_params.sun_color.b;
 	ubo.sky_color[0] = p_params.sky_color.r;
 	ubo.sky_color[1] = p_params.sky_color.g;
 	ubo.sky_color[2] = p_params.sky_color.b;
@@ -579,6 +701,52 @@ void RayTracingScene::draw_debug(RID p_output, const Size2i &p_size, const Debug
 	rd->draw_command_end_label();
 }
 
+/* REFLECTIONS */
+
+void RayTracingScene::trace_reflections(const ReflectionParams &p_params) {
+	if (!has_current_tlas()) {
+		return;
+	}
+	RenderingDevice *rd = RD::get_singleton();
+
+	ReflectionUBO ubo = {};
+	MaterialStorage::store_camera(p_params.projection.inverse(), ubo.inv_projection);
+	MaterialStorage::store_transform(p_params.cam_transform, ubo.cam_to_world);
+	ubo.eye_offset[0] = p_params.eye_offset.x;
+	ubo.eye_offset[1] = p_params.eye_offset.y;
+	ubo.eye_offset[2] = p_params.eye_offset.z;
+	ubo.size[0] = p_params.size.x;
+	ubo.size[1] = p_params.size.y;
+	ubo.cull_mask = p_params.cull_mask;
+	ubo.orthogonal = p_params.orthogonal ? 1 : 0;
+	ubo.max_distance = p_params.max_distance;
+	rd->buffer_update(reflections_ubo, 0, sizeof(ReflectionUBO), &ubo);
+
+	const RID shader = reflections_shader.version_get_shader(reflections_shader_version, 0);
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	const Vector<RD::Uniform> scene_uniforms = get_scene_uniforms();
+	LocalVector<RD::Uniform> scene_uniform_list;
+	for (const RD::Uniform &u : scene_uniforms) {
+		scene_uniform_list.push_back(u);
+	}
+	const RID nearest = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID scene_set = cache->get_cache_vec(shader, 0, scene_uniform_list);
+	const RID pass_set = cache->get_cache(shader, 1,
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ nearest, p_params.depth }),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ nearest, p_params.normal_roughness }),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, p_params.ssr),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, reflections_ubo));
+
+	rd->draw_command_begin_label("Ray Traced Reflections");
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, reflections_pipeline.get_rid());
+	rd->compute_list_bind_uniform_set(compute_list, scene_set, 0);
+	rd->compute_list_bind_uniform_set(compute_list, pass_set, 1);
+	rd->compute_list_dispatch_threads(compute_list, p_params.size.x, p_params.size.y, 1);
+	rd->compute_list_end();
+	rd->draw_command_end_label();
+}
+
 RayTracingScene::Stats RayTracingScene::get_stats() const {
 	Stats stats;
 	if (!enabled) {
@@ -589,6 +757,8 @@ RayTracingScene::Stats RayTracingScene::get_stats() const {
 	stats.pending_blas = pending_blas.size();
 	const ScenarioData *sd = scenarios.getptr(current_scenario);
 	stats.instances = sd ? sd->instance_count : 0;
+	stats.lightmaps = sd ? sd->lightmap_count : 0;
+	stats.cards = surface_cache.get_stats();
 	stats.heap_bytes = uint64_t(vertex_allocator.get_capacity()) * (sizeof(float) * 3 + sizeof(VertexAttributes)) + uint64_t(index_allocator.get_capacity()) * sizeof(uint32_t);
 	return stats;
 }

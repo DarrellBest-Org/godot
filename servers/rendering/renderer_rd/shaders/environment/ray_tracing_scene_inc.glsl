@@ -27,13 +27,19 @@ rt_attributes;
 // TLAS instance mask bit of shadow casters (RayTracingScene::MASK_SHADOW_CASTER). Bits 0-6 are visual layers.
 #define RT_MASK_SHADOW_CASTER 0x80u
 
+#define RT_INVALID 0xFFFFFFFFu
+#define RT_NO_LIGHTMAP 0xFFu
+
 struct RTInstance {
 	uint vertex_offset;
 	uint index_offset;
 	uint flags;
 	uint layer_mask;
-	uvec2 albedo; // half4: linear rgb, alpha.
+	uvec2 albedo; // half4: linear rgb, alpha. Used when the mesh has no card set yet.
 	uvec2 emission; // half4: linear rgb * energy, unused.
+	uint card_set; // RTCardSet index or RT_INVALID.
+	uint lightmap; // Bits 0-7: RTFrame lightmap slot (RT_NO_LIGHTMAP if none), bits 16-31: slice.
+	uvec2 lightmap_uv_scale; // half4: offset xy, scale zw (as the scene shader's lightmap_uv_scale).
 };
 
 // One record per TLAS instance, indexed by rayQueryGet*InstanceIdEXT.
@@ -42,11 +48,51 @@ layout(set = RT_SCENE_SET, binding = 4, std430) restrict readonly buffer RTInsta
 }
 rt_instances;
 
+// Surface cache (RayTracingSurfaceCache): six orthographic captures of each mesh's material output.
+struct RTCardSet {
+	vec3 aabb_min;
+	float margin;
+	vec3 aabb_size;
+	uint ready;
+	uvec2 rects[6]; // x | y << 16, width | height << 16 (atlas texels).
+};
+
+layout(set = RT_SCENE_SET, binding = 5, std430) restrict readonly buffer RTCardSets {
+	RTCardSet data[];
+}
+rt_card_sets;
+
+layout(set = RT_SCENE_SET, binding = 6) uniform sampler2D rt_card_albedo; // Linear filtering.
+layout(set = RT_SCENE_SET, binding = 7) uniform sampler2D rt_card_emission; // Linear filtering.
+layout(set = RT_SCENE_SET, binding = 8) uniform sampler2D rt_card_depth; // Nearest filtering.
+
+#define RT_MAX_LIGHTMAPS 8
+
+layout(set = RT_SCENE_SET, binding = 9) uniform texture2DArray rt_lightmap_textures[RT_MAX_LIGHTMAPS];
+layout(set = RT_SCENE_SET, binding = 10) uniform sampler rt_linear_clamp;
+
+struct RTLightmap {
+	vec4 to_lightmap[3]; // Rows of the world to lightmap basis (for SH lightmaps).
+	vec4 params; // x: exposure normalization, y: 1.0 if spherical harmonics.
+};
+
+// Frame lighting shared by every ray traced pass.
+layout(set = RT_SCENE_SET, binding = 11, std140) uniform RTFrame {
+	vec4 sun_direction; // xyz: towards the sun, w: 1.0 if there is a sun.
+	vec4 sun_color; // rgb * energy, w: 1.0 if the sun is baked into lightmaps (static bake mode).
+	vec4 ambient_color; // Environment ambient (rgb * energy), used by hits without a lightmap.
+	RTLightmap lightmaps[RT_MAX_LIGHTMAPS];
+}
+rt_frame;
+
 struct RTSurface {
 	vec3 position;
 	vec3 normal; // World space, facing the ray.
 	vec3 geometric_normal; // World space, facing the ray.
 	vec2 uv;
+	vec2 uv2;
+	vec3 object_position;
+	vec3 object_normal; // Interpolated vertex normal in the mesh's own space (not flipped).
 	vec3 albedo;
 	vec3 emission;
 };
@@ -61,6 +107,86 @@ vec3 rt_oct_to_normal(uint p_packed) {
 
 vec3 rt_fetch_position(uint p_vertex) {
 	return vec3(rt_positions.data[p_vertex * 3u + 0u], rt_positions.data[p_vertex * 3u + 1u], rt_positions.data[p_vertex * 3u + 2u]);
+}
+
+vec4 rt_unpack_half4(uvec2 p_packed) {
+	return vec4(unpackHalf2x16(p_packed.x), unpackHalf2x16(p_packed.y));
+}
+
+// Samples one card of a card set at an object space point. False when the card saw something else there
+// (its depth disagrees) or nothing at all.
+bool rt_card_sample(RTCardSet p_set, uint p_card, vec3 p_object_position, out vec3 r_albedo, out vec3 r_emission) {
+	uint a = p_card / 2u;
+	bool positive = (p_card & 1u) == 0u;
+	uint ua = (a + 1u) % 3u;
+	uint va = (a + 2u) % 3u;
+
+	vec3 rel = p_object_position - p_set.aabb_min;
+	float un = clamp(rel[ua] / p_set.aabb_size[ua], 0.0, 1.0);
+	float vn = clamp(rel[va] / p_set.aabb_size[va], 0.0, 1.0);
+	if (!positive) {
+		un = 1.0 - un;
+	}
+
+	uvec2 packed_rect = p_set.rects[p_card];
+	vec2 origin = vec2(float(packed_rect.x & 0xFFFFu), float(packed_rect.x >> 16u));
+	vec2 size = vec2(float(packed_rect.y & 0xFFFFu), float(packed_rect.y >> 16u));
+	vec2 texel = origin + vec2(un, 1.0 - vn) * size; // Image rows go down, v goes up.
+
+	ivec2 nearest = ivec2(clamp(floor(texel), origin, origin + size - 1.0));
+	float depth = texelFetch(rt_card_depth, nearest, 0).r;
+	float expected = (positive ? (p_set.aabb_size[a] - rel[a]) : rel[a]) + p_set.margin;
+	// A card texel spans this much of the box; slanted surfaces move that much in depth across it.
+	float texel_size = max(p_set.aabb_size[ua] / size.x, p_set.aabb_size[va] / size.y);
+	if (abs(depth - expected) > texel_size * 2.0 + p_set.aabb_size[a] * 0.01) {
+		return false;
+	}
+
+	vec2 atlas_size = vec2(textureSize(rt_card_albedo, 0));
+	vec2 filtered = clamp(texel, origin + 0.5, origin + size - 0.5) / atlas_size;
+	vec4 albedo = textureLod(rt_card_albedo, filtered, 0.0);
+	if (albedo.a < 0.05) {
+		return false;
+	}
+	// Coverage-weighted: empty texels next to an edge have zero alpha and would darken the filtered colour.
+	r_albedo = albedo.rgb / albedo.a;
+	r_emission = textureLod(rt_card_emission, filtered, 0.0).rgb / albedo.a;
+	return true;
+}
+
+// Fills albedo and emission from the instance's card set, trying the cards that face the surface the most first.
+// Falls back to the material's constants until the mesh is captured (or if no card saw this point).
+void rt_surface_material(inout RTSurface s, RTInstance p_instance) {
+	vec4 constant_albedo = rt_unpack_half4(p_instance.albedo);
+	s.albedo = constant_albedo.rgb;
+	s.emission = rt_unpack_half4(p_instance.emission).rgb;
+	if (p_instance.card_set == RT_INVALID) {
+		return;
+	}
+	RTCardSet set = rt_card_sets.data[p_instance.card_set];
+	if (set.ready == 0u) {
+		return;
+	}
+
+	vec3 n = s.object_normal;
+	vec3 an = abs(n);
+	// Axes ordered by how much the surface faces them.
+	uvec3 order = an.x >= an.y ? (an.y >= an.z ? uvec3(0u, 1u, 2u) : (an.x >= an.z ? uvec3(0u, 2u, 1u) : uvec3(2u, 0u, 1u)))
+							   : (an.x >= an.z ? uvec3(1u, 0u, 2u) : (an.y >= an.z ? uvec3(1u, 2u, 0u) : uvec3(2u, 1u, 0u)));
+	for (uint i = 0u; i < 3u; i++) {
+		uint axis = order[i];
+		if (an[axis] < 0.05 && i > 0u) {
+			break; // Seen edge-on from this side: the card holds nothing useful.
+		}
+		uint card = axis * 2u + (n[axis] >= 0.0 ? 0u : 1u);
+		vec3 albedo;
+		vec3 emission;
+		if (rt_card_sample(set, card, s.object_position, albedo, emission)) {
+			s.albedo = albedo;
+			s.emission = emission;
+			return;
+		}
+	}
 }
 
 // Rebuilds the surface at a committed triangle hit from the values the ray query reports.
@@ -83,11 +209,12 @@ RTSurface rt_surface_from_hit(uint p_instance, uint p_primitive, vec2 p_barycent
 	vec3 p0 = rt_fetch_position(i0);
 	vec3 p1 = rt_fetch_position(i1);
 	vec3 p2 = rt_fetch_position(i2);
-	vec3 geometric = normalize(normal_matrix * cross(p1 - p0, p2 - p0));
+	vec3 object_geometric = cross(p1 - p0, p2 - p0);
+	vec3 geometric = normalize(normal_matrix * object_geometric);
 
-	vec3 n = rt_oct_to_normal(a0.x) * bary.x + rt_oct_to_normal(a1.x) * bary.y + rt_oct_to_normal(a2.x) * bary.z;
-	n = normal_matrix * n;
-	n = dot(n, n) > 1e-12 ? normalize(n) : geometric;
+	vec3 object_n = rt_oct_to_normal(a0.x) * bary.x + rt_oct_to_normal(a1.x) * bary.y + rt_oct_to_normal(a2.x) * bary.z;
+	object_n = dot(object_n, object_n) > 1e-12 ? normalize(object_n) : normalize(object_geometric);
+	vec3 n = normalize(normal_matrix * object_n);
 
 	// Face the ray: the winding of the triangle says nothing reliable about the outside (two-sided and open meshes,
 	// mirrored instances), so the geometric normal is turned towards the ray and the shading normal follows it.
@@ -103,7 +230,65 @@ RTSurface rt_surface_from_hit(uint p_instance, uint p_primitive, vec2 p_barycent
 	s.normal = n;
 	s.geometric_normal = geometric;
 	s.uv = uintBitsToFloat(a0.zw) * bary.x + uintBitsToFloat(a1.zw) * bary.y + uintBitsToFloat(a2.zw) * bary.z;
-	s.albedo = vec3(unpackHalf2x16(inst.albedo.x), unpackHalf2x16(inst.albedo.y).x);
-	s.emission = vec3(unpackHalf2x16(inst.emission.x), unpackHalf2x16(inst.emission.y).x);
+	s.uv2 = unpackHalf2x16(a0.y) * bary.x + unpackHalf2x16(a1.y) * bary.y + unpackHalf2x16(a2.y) * bary.z;
+	s.object_position = p0 * bary.x + p1 * bary.y + p2 * bary.z;
+	s.object_normal = object_n;
+	rt_surface_material(s, inst);
 	return s;
+}
+
+// True if nothing that casts shadows lies between p_origin and p_origin + p_dir * p_max_t.
+bool rt_visible(vec3 p_origin, vec3 p_dir, float p_max_t) {
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, rt_tlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, RT_MASK_SHADOW_CASTER, p_origin, 0.0, p_dir, p_max_t);
+	while (rayQueryProceedEXT(rq)) {
+	}
+	return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// Irradiance arriving at the surface from everything but real-time lights: the instance's lightmap (as the scene
+// shader reads it), else the environment's ambient colour.
+vec3 rt_surface_indirect(RTSurface s, RTInstance p_instance, out bool r_lightmapped) {
+	uint slot = p_instance.lightmap & 0xFFu;
+	r_lightmapped = slot < uint(RT_MAX_LIGHTMAPS);
+	if (!r_lightmapped) {
+		return rt_frame.ambient_color.rgb;
+	}
+
+	RTLightmap lm = rt_frame.lightmaps[slot];
+	vec4 uv_scale = rt_unpack_half4(p_instance.lightmap_uv_scale);
+	vec3 uvw = vec3(s.uv2 * uv_scale.zw + uv_scale.xy, float(p_instance.lightmap >> 16u));
+	float exposure = lm.params.x;
+
+	if (lm.params.y > 0.5) {
+		uvw.z *= 4.0; // SH lightmaps use four layers per slice.
+		vec3 l0 = textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw, 0.0).rgb;
+		vec3 l1n1 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 1.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 l1_0 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 2.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 l1p1 = (textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw + vec3(0.0, 0.0, 3.0), 0.0).rgb - vec3(0.5)) * 2.0;
+		vec3 n = normalize(vec3(dot(lm.to_lightmap[0].xyz, s.normal), dot(lm.to_lightmap[1].xyz, s.normal), dot(lm.to_lightmap[2].xyz, s.normal)));
+		vec3 irradiance = l0 * exposure;
+		irradiance += l1n1 * n.y * (l0 * exposure * 4.0);
+		irradiance += l1_0 * n.z * (l0 * exposure * 4.0);
+		irradiance += l1p1 * n.x * (l0 * exposure * 4.0);
+		return max(irradiance, vec3(0.0));
+	}
+	return textureLod(sampler2DArray(rt_lightmap_textures[slot], rt_linear_clamp), uvw, 0.0).rgb * exposure;
+}
+
+// Outgoing diffuse radiance of a hit: the sun (with a ray traced shadow, unless the lightmap already holds it),
+// the indirect light and the emission. Units match the scene shader's.
+vec3 rt_shade_surface(RTSurface s, uint p_instance) {
+	RTInstance inst = rt_instances.data[p_instance];
+	bool lightmapped;
+	vec3 light = rt_surface_indirect(s, inst, lightmapped);
+
+	bool sun_baked = lightmapped && rt_frame.sun_color.w > 0.5;
+	if (rt_frame.sun_direction.w > 0.0 && !sun_baked) {
+		float n_dot_l = dot(s.normal, rt_frame.sun_direction.xyz);
+		if (n_dot_l > 0.0 && rt_visible(s.position + s.geometric_normal * 0.01, rt_frame.sun_direction.xyz, 1e5)) {
+			light += rt_frame.sun_color.rgb * n_dot_l;
+		}
+	}
+	return s.albedo * light + s.emission;
 }

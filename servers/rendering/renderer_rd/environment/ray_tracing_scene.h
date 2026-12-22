@@ -34,8 +34,10 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/span.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_range_allocator.h"
+#include "servers/rendering/renderer_rd/environment/ray_tracing_surface_cache.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_debug.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_device.h"
@@ -53,7 +55,10 @@ namespace RendererRD {
 // Needs RenderingDevice::SUPPORTS_RAY_QUERY and the project setting rendering/ray_tracing/enabled.
 class RayTracingScene : public MeshStorage::RayTracingGeometryListener {
 public:
-	// Matches RTInstance in ray_tracing_scene_inc.glsl (std430, 32 bytes).
+	static constexpr uint32_t NO_LIGHTMAP = 0xFF;
+	static constexpr uint32_t MAX_LIGHTMAPS = 8;
+
+	// Matches RTInstance in ray_tracing_scene_inc.glsl (std430, 48 bytes).
 	struct InstanceRecord {
 		uint32_t vertex_offset = 0;
 		uint32_t index_offset = 0;
@@ -61,8 +66,11 @@ public:
 		uint32_t layer_mask = 0;
 		uint32_t albedo[2] = {};
 		uint32_t emission[2] = {};
+		uint32_t card_set = RayTracingSurfaceCache::INVALID;
+		uint32_t lightmap = NO_LIGHTMAP; // Bits 0-7: lightmap slot, bits 16-31: slice.
+		uint32_t lightmap_uv_scale[2] = {}; // half4: offset xy, scale zw.
 	};
-	static_assert(sizeof(InstanceRecord) == 32);
+	static_assert(sizeof(InstanceRecord) == 48);
 
 	// TLAS instance mask: bits 0-6 are visual layers 1-7 (layers 8-20 share bit 6), bit 7 marks shadow casters.
 	// Camera and reflection rays use layers_to_mask(cull layers); shadow rays use MASK_SHADOW_CASTER.
@@ -78,7 +86,7 @@ public:
 	// Matches the attribute layout in ray_tracing_scene_inc.glsl (one uvec4 per vertex).
 	struct VertexAttributes {
 		uint32_t normal_oct = 0;
-		uint32_t reserved = 0;
+		uint32_t uv2 = 0; // half2, for lightmaps.
 		float uv[2] = {};
 	};
 	static_assert(sizeof(VertexAttributes) == 16);
@@ -90,18 +98,38 @@ public:
 		DEBUG_MODE_INSTANCE,
 	};
 
+	// Lighting shared by every ray traced pass of a frame (the RTFrame UBO).
+	struct FrameLighting {
+		bool has_sun = false;
+		bool sun_baked = false; // Static bake mode: lightmapped hits already hold the sun.
+		Vector3 sun_direction; // Towards the sun.
+		Color sun_color; // Linear, energy applied.
+		Color ambient_color; // Linear, energy applied; hits without a lightmap.
+	};
+
 	struct DebugParams {
 		Projection projection;
 		Transform3D cam_transform;
 		bool orthogonal = false;
 		uint32_t cull_mask = 0xFF;
-		bool has_sun = false;
-		Vector3 sun_direction; // Towards the sun.
-		Color sun_color; // Linear, energy applied.
 		Color sky_color = Color(0.5, 0.6, 0.75);
 		Color ground_color = Color(0.2, 0.18, 0.15);
 		float exposure = 1.0;
 		DebugMode mode = DEBUG_MODE_LIT;
+	};
+
+	// One view of the reflection pass; textures at the SSR buffer's resolution.
+	struct ReflectionParams {
+		Projection projection; // Depth-corrected, as SSEffects passes it to the SSR pass.
+		Transform3D cam_transform;
+		Vector3 eye_offset;
+		bool orthogonal = false;
+		uint32_t cull_mask = 0xFF;
+		float max_distance = 1000.0;
+		Size2i size;
+		RID depth; // Raw depth (the SSR Hi-Z level 0).
+		RID normal_roughness;
+		RID ssr; // RGBA16F storage, read and written.
 	};
 
 	struct Stats {
@@ -110,6 +138,8 @@ public:
 		uint32_t pending_blas = 0;
 		uint32_t instances = 0;
 		uint64_t heap_bytes = 0;
+		RayTracingSurfaceCache::Stats cards;
+		uint32_t lightmaps = 0;
 	};
 
 private:
@@ -135,6 +165,32 @@ private:
 		uint32_t instance_count = 0;
 		uint64_t built_frame = UINT64_MAX;
 		uint64_t built_geometry_version = 0;
+		// Lightmap slots used by this scenario's instance records.
+		RID lightmaps[MAX_LIGHTMAPS];
+		uint32_t lightmap_count = 0;
+	};
+
+	// Matches RTFrame in ray_tracing_scene_inc.glsl (std140).
+	struct FrameUBO {
+		float sun_direction[4];
+		float sun_color[4];
+		float ambient_color[4];
+		struct Lightmap {
+			float to_lightmap[3][4];
+			float params[4];
+		} lightmaps[MAX_LIGHTMAPS];
+	};
+	static_assert(sizeof(FrameUBO) == 48 + 64 * MAX_LIGHTMAPS);
+
+	struct ReflectionUBO {
+		float inv_projection[16];
+		float cam_to_world[16];
+		float eye_offset[4];
+		int32_t size[2];
+		uint32_t cull_mask;
+		uint32_t orthogonal;
+		float max_distance;
+		float pad[3];
 	};
 
 	struct DebugUBO {
@@ -175,6 +231,15 @@ private:
 	LocalVector<InstanceRecord> instance_records;
 	HashMap<RID, InstanceRecord> material_cache;
 
+	RayTracingSurfaceCache surface_cache;
+	FrameLighting frame_lighting;
+	RID frame_ubo;
+
+	RayTracingReflectionsShaderRD reflections_shader;
+	RID reflections_shader_version;
+	PipelineDeferredRD reflections_pipeline;
+	RID reflections_ubo;
+
 	RayTracingDebugShaderRD debug_shader;
 	RID debug_shader_version;
 	PipelineDeferredRD debug_pipeline;
@@ -185,13 +250,16 @@ private:
 	void _build_pending_blas();
 	void _free_scenario(ScenarioData &p_data);
 	void _material_record(RID p_material, InstanceRecord &r_record);
+	uint32_t _lightmap_slot(ScenarioData &p_data, RID p_lightmap_instance);
+	void _update_frame_ubo(const ScenarioData &p_data);
 
 public:
 	static bool is_supported();
 
 	bool is_enabled() const { return enabled; }
 
-	void init();
+	// p_capturer draws meshes for the surface cache (the scene renderer).
+	void init(RayTracingSurfaceCache::Capturer *p_capturer);
 	void free();
 
 	// MeshStorage::RayTracingGeometryListener
@@ -203,11 +271,17 @@ public:
 	void scenario_free(RID p_scenario);
 	bool has_current_tlas() const;
 
-	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario (bindings 0 to 4).
+	// Lighting for this frame's ray traced passes. Call before tracing.
+	void set_frame_lighting(const FrameLighting &p_lighting);
+
+	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario (bindings 0 to 11).
 	Vector<RD::Uniform> get_scene_uniforms() const;
 
 	// Traces the debug view into p_output (RGBA16F storage, display-referred sRGB).
 	void draw_debug(RID p_output, const Size2i &p_size, const DebugParams &p_params);
+
+	// Traces reflections for the pixels SSR left uncovered and blends them into the SSR buffer (one view).
+	void trace_reflections(const ReflectionParams &p_params);
 
 	Stats get_stats() const;
 };
