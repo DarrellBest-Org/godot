@@ -156,16 +156,20 @@ int CompressedTexture2D::get_streaming_tail_mip(const ImageHeader &p_header, int
 		return 0; // Not a full chain, or a damaged file.
 	}
 
+	const int block = Image::is_format_compressed(p_header.format) ? Image::get_format_block_size(p_header.format) : 1;
+	return get_streaming_tail_mip(p_header.width, p_header.height, p_header.mipmaps, block, p_tail_size);
+}
+
+int CompressedTexture2D::get_streaming_tail_mip(int p_width, int p_height, int p_mipmaps, int p_block_size, int p_tail_size) {
 	// Every mip that can become the first one of a texture must be made of whole blocks, as some graphics APIs
 	// require it.
-	const int block = Image::is_format_compressed(p_header.format) ? Image::get_format_block_size(p_header.format) : 1;
-	int w = p_header.width;
-	int h = p_header.height;
+	int w = p_width;
+	int h = p_height;
 	int mip = 0;
-	while (mip < int(p_header.mipmaps) && MAX(w, h) > p_tail_size) {
+	while (mip < p_mipmaps && MAX(w, h) > p_tail_size) {
 		w = MAX(w >> 1, 1);
 		h = MAX(h >> 1, 1);
-		if (w % block != 0 || h % block != 0) {
+		if (w % p_block_size != 0 || h % p_block_size != 0) {
 			break;
 		}
 		mip++;

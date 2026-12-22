@@ -272,7 +272,7 @@ Vector<uint8_t> basis_universal_packer(const Ref<Image> &p_image, Image::UsedCha
 }
 #endif // TOOLS_ENABLED
 
-Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
+Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size, int p_skip_mips) {
 	uint64_t start_time = OS::get_singleton()->get_ticks_msec();
 
 	Ref<Image> image;
@@ -421,19 +421,24 @@ Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
 
 		transcoder.start_transcoding();
 
+		const uint32_t first_level = CLAMP(p_skip_mips, 0, MAX(int(transcoder.get_levels()) - 1, 0));
+		const int width = MAX(transcoder.get_width() >> first_level, 1u);
+		const int height = MAX(transcoder.get_height() >> first_level, 1u);
+		const bool has_mipmaps = transcoder.get_levels() - first_level > 1;
+
 		// Create the buffer for transcoded/decompressed data.
 		Vector<uint8_t> out_data;
-		out_data.resize(Image::get_image_data_size(transcoder.get_width(), transcoder.get_height(), image_format, transcoder.get_levels() > 1));
+		out_data.resize(Image::get_image_data_size(width, height, image_format, has_mipmaps));
 
 		uint8_t *dst = out_data.ptrw();
 		memset(dst, 0, out_data.size());
 
-		for (uint32_t i = 0; i < transcoder.get_levels(); i++) {
+		for (uint32_t i = first_level; i < transcoder.get_levels(); i++) {
 			basist::ktx2_image_level_info basisu_level;
 			transcoder.get_image_level_info(basisu_level, i, 0, 0);
 
 			uint32_t mip_block_or_pixel_count = Image::is_format_compressed(image_format) ? basisu_level.m_total_blocks : basisu_level.m_orig_width * basisu_level.m_orig_height;
-			int64_t ofs = Image::get_image_mipmap_offset(transcoder.get_width(), transcoder.get_height(), image_format, i);
+			int64_t ofs = Image::get_image_mipmap_offset(width, height, image_format, i - first_level);
 
 			bool result = transcoder.transcode_image_level(i, 0, 0, dst + ofs, mip_block_or_pixel_count, basisu_format);
 
@@ -443,7 +448,7 @@ Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
 			}
 		}
 
-		image = Image::create_from_data(transcoder.get_width(), transcoder.get_height(), transcoder.get_levels() > 1, image_format, out_data);
+		image = Image::create_from_data(width, height, has_mipmaps, image_format, out_data);
 	} else {
 		basist::basisu_transcoder transcoder;
 		ERR_FAIL_COND_V(!transcoder.validate_header(src_ptr, src_size), image);
@@ -453,19 +458,24 @@ Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
 		basist::basisu_image_info basisu_info;
 		transcoder.get_image_info(src_ptr, src_size, basisu_info, 0);
 
+		const uint32_t first_level = CLAMP(p_skip_mips, 0, MAX(int(basisu_info.m_total_levels) - 1, 0));
+		const int width = MAX(basisu_info.m_width >> first_level, 1u);
+		const int height = MAX(basisu_info.m_height >> first_level, 1u);
+		const bool has_mipmaps = basisu_info.m_total_levels - first_level > 1;
+
 		// Create the buffer for transcoded/decompressed data.
 		Vector<uint8_t> out_data;
-		out_data.resize(Image::get_image_data_size(basisu_info.m_width, basisu_info.m_height, image_format, basisu_info.m_total_levels > 1));
+		out_data.resize(Image::get_image_data_size(width, height, image_format, has_mipmaps));
 
 		uint8_t *dst = out_data.ptrw();
 		memset(dst, 0, out_data.size());
 
-		for (uint32_t i = 0; i < basisu_info.m_total_levels; i++) {
+		for (uint32_t i = first_level; i < basisu_info.m_total_levels; i++) {
 			basist::basisu_image_level_info basisu_level;
 			transcoder.get_image_level_info(src_ptr, src_size, basisu_level, 0, i);
 
 			uint32_t mip_block_or_pixel_count = Image::is_format_compressed(image_format) ? basisu_level.m_total_blocks : basisu_level.m_orig_width * basisu_level.m_orig_height;
-			int64_t ofs = Image::get_image_mipmap_offset(basisu_info.m_width, basisu_info.m_height, image_format, i);
+			int64_t ofs = Image::get_image_mipmap_offset(width, height, image_format, i - first_level);
 
 			bool result = transcoder.transcode_image_level(src_ptr, src_size, 0, i, dst + ofs, mip_block_or_pixel_count, basisu_format);
 
@@ -475,7 +485,7 @@ Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
 			}
 		}
 
-		image = Image::create_from_data(basisu_info.m_width, basisu_info.m_height, basisu_info.m_total_levels > 1, image_format, out_data);
+		image = Image::create_from_data(width, height, has_mipmaps, image_format, out_data);
 	}
 
 	if (needs_ra_rg_swap) {

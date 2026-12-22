@@ -56,5 +56,6 @@ struct BasisRGBAF {
 Vector<uint8_t> basis_universal_packer(const Ref<Image> &p_image, Image::UsedChannels p_channels, const Image::BasisUniversalPackerParams &p_basisu_params);
 #endif
 
-Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size);
+// Returns the image without its first p_skip_mips mips. The last mip is always kept.
+Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size, int p_skip_mips = 0);
 Ref<Image> basis_universal_unpacker(const Vector<uint8_t> &p_buffer);
