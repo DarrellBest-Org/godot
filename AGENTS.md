@@ -251,7 +251,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R9 | [Sky, atmosphere and clouds](aaa/docs/features/R9-sky-atmosphere-and-clouds.md) | 60 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](aaa/docs/features/R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](aaa/docs/features/R11-decals.md) | 64 | Add-on |
-| R12 | [Subsurface scattering](aaa/docs/features/R12-subsurface-scattering.md) | 48 | Engine C++ |
+| R12 | [Subsurface scattering](aaa/docs/features/R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](aaa/docs/features/R13-water.md) | 24 | Add-on |
 | R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
 | R15 | [Light cookies and IES profiles](aaa/docs/features/R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
@@ -297,7 +297,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 66 | Add-on |
 | G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 50 | Add-on |
 | G10 | [Animation](aaa/docs/features/G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 34 | Engine C++ and add-ons; RigLogic is MIT |
+| G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 37 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](aaa/docs/features/G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 26 | Add-on first, engine if needed |

@@ -330,7 +330,7 @@ def _roots(p: np.ndarray, beard: np.ndarray, who: Person) -> np.ndarray:
     dots = np.exp(-((away / 0.013) ** 2)) * (0.4 + 0.9 * dice[..., 0])
     dark = 1.0 - smooth(0.0, 0.35, float(np.dot(who.hair_colour, LUMINANCE)))
     dark = dark * (1.0 - 0.6 * who.grey)
-    return beard * dark * (0.10 + 0.16 * smooth(0.0, 0.5, np.array(who.beard))) * (0.55 + 1.1 * dots)
+    return beard * dark * (0.10 + 0.16 * float(smooth(0.0, 0.5, np.array(who.beard)))) * (0.55 + 1.1 * dots)
 
 
 def _lip_colour(
