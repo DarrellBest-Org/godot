@@ -1,7 +1,11 @@
 # Trees and bushes
 
-**`white_alder.glb` and its `_far` files: CC BY 4.0, a game that ships them must credit "White alder leaves: Zack Abbey,
-iNaturalist, CC BY 4.0". Everything else here is CC0 1.0.**
+**`white_alder.glb` and its `_far` files are CC BY 4.0. Everything else here is CC0 1.0.** A game that ships the alder must
+carry this credit:
+
+> White alder leaves from photographs by Zack Abbey (iNaturalist [8858883](https://www.inaturalist.org/photos/8858883),
+> [8858884](https://www.inaturalist.org/photos/8858884)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+> changed: cropped, leaves cut out, light evened, recoloured, arranged into sprigs on a grown tree.
 
 ## Scanned (Poly Haven, CC0 1.0)
 
