@@ -117,7 +117,7 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_r
 	probe_lights_buffer = RD::get_singleton()->storage_buffer_create(ProbeGI::MAX_VOLUMES * ProbeGI::MAX_LIGHTS * ProbeGI::LIGHT_FLOATS * sizeof(float));
 	surface_cache.init(p_capturer);
 
-	_grow_heaps(MIN_HEAP_VERTICES, MIN_HEAP_INDICES);
+	_grow_heaps({ RayTracingGeometryTable::MIN_VERTICES, RayTracingGeometryTable::MIN_INDICES });
 
 	MeshStorage::get_singleton()->set_ray_tracing_geometry_listener(this);
 	print_verbose("Ray tracing: ray query scene enabled.");
@@ -135,17 +135,14 @@ void RayTracingScene::free() {
 	scenarios.clear();
 
 	RenderingDevice *rd = RD::get_singleton();
-	for (Geometry &g : geometries) {
-		if (g.blas.is_valid()) {
-			rd->free_rid(g.blas);
-			g.blas = RID();
+	for (uint32_t i = 0; i < geometries.size(); i++) {
+		if (geometries[i].blas.is_valid()) {
+			rd->free_rid(geometries[i].blas);
 		}
 	}
 	geometries.clear();
 	geometry_uploads.clear();
-	free_geometry_ids.clear();
-	geometry_id_count = 0;
-	pending_blas.clear();
+	_free_retired_heaps();
 
 	for (RID *heap : { &position_heap, &index_heap, &attribute_heap }) {
 		if (heap->is_valid()) {
@@ -192,71 +189,161 @@ void RayTracingScene::free() {
 
 /* GEOMETRY */
 
-void RayTracingScene::_grow_heaps(uint32_t p_vertex_capacity, uint32_t p_index_capacity) {
-	RenderingDevice *rd = RD::get_singleton();
-	const BitField<RD::BufferCreationBits> build_input = RD::BUFFER_CREATION_AS_STORAGE_BIT | RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT | RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT;
+uint64_t RayTracingScene::_heap_bytes(const RayTracingGeometryTable::Capacity &p_capacity) {
+	return uint64_t(p_capacity.vertices) * (sizeof(float) * 3 + sizeof(VertexAttributes)) + uint64_t(p_capacity.indices) * sizeof(uint32_t);
+}
 
-	const uint32_t old_vertices = vertex_allocator.get_capacity();
-	const uint32_t old_indices = index_allocator.get_capacity();
-	const bool vertices_grow = p_vertex_capacity > old_vertices;
-	const bool indices_grow = p_index_capacity > old_indices;
+static constexpr BitField<RD::BufferCreationBits> BLAS_INPUT_BITS = RD::BUFFER_CREATION_AS_STORAGE_BIT | RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT | RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT;
+
+bool RayTracingScene::_create_vertex_heaps(uint32_t p_capacity, RID &r_positions, RID &r_attributes) {
+	RenderingDevice *rd = RD::get_singleton();
+	r_positions = rd->vertex_buffer_create(p_capacity * sizeof(float) * 3, {}, BLAS_INPUT_BITS);
+	ERR_FAIL_COND_V(r_positions.is_null(), false);
+	r_attributes = rd->storage_buffer_create(p_capacity * sizeof(VertexAttributes));
+	if (r_attributes.is_null()) {
+		rd->free_rid(r_positions);
+		ERR_FAIL_V(false);
+	}
+	return true;
+}
+
+RID RayTracingScene::_create_index_heap(uint32_t p_capacity) {
+	return RD::get_singleton()->index_buffer_create(p_capacity, RD::INDEX_BUFFER_FORMAT_UINT32, {}, false, BLAS_INPUT_BITS);
+}
+
+void RayTracingScene::_grow_heaps(const RayTracingGeometryTable::Capacity &p_capacity) {
+	RenderingDevice *rd = RD::get_singleton();
+	const RayTracingGeometryTable::Capacity old = geometries.get_capacity();
+	const bool vertices_grow = p_capacity.vertices > old.vertices;
+	const bool indices_grow = p_capacity.indices > old.indices;
 	if (!vertices_grow && !indices_grow) {
 		return;
 	}
 
-	// Every BLAS reads its heap ranges by device address, so a moved heap means every BLAS is rebuilt.
+	RID positions;
+	RID attributes;
+	RID indices;
+	if (vertices_grow && !_create_vertex_heaps(p_capacity.vertices, positions, attributes)) {
+		return;
+	}
+	if (indices_grow) {
+		indices = _create_index_heap(p_capacity.indices);
+		if (indices.is_null()) {
+			if (vertices_grow) {
+				rd->free_rid(positions);
+				rd->free_rid(attributes);
+			}
+			ERR_FAIL();
+		}
+	}
+
+	// RenderingDevice frees a BLAS along with its build inputs, so replaced heaps mean every BLAS is built again.
 	for (uint32_t i = 0; i < geometries.size(); i++) {
 		Geometry &g = geometries[i];
 		if (g.blas.is_valid()) {
 			rd->free_rid(g.blas);
 			g.blas = RID();
 		}
-		_queue_blas_build(i);
 	}
+	_free_retired_heaps();
+	geometries.grow(p_capacity);
 
 	if (vertices_grow) {
-		RID positions = rd->vertex_buffer_create(p_vertex_capacity * sizeof(float) * 3, {}, build_input);
-		RID attributes = rd->storage_buffer_create(p_vertex_capacity * sizeof(VertexAttributes));
 		if (position_heap.is_valid()) {
-			rd->buffer_copy(position_heap, positions, 0, 0, old_vertices * sizeof(float) * 3);
-			rd->buffer_copy(attribute_heap, attributes, 0, 0, old_vertices * sizeof(VertexAttributes));
+			rd->buffer_copy(position_heap, positions, 0, 0, old.vertices * sizeof(float) * 3);
+			rd->buffer_copy(attribute_heap, attributes, 0, 0, old.vertices * sizeof(VertexAttributes));
 			rd->free_rid(position_heap);
 			rd->free_rid(attribute_heap);
 		}
 		position_heap = positions;
 		attribute_heap = attributes;
-		if (old_vertices == 0) {
-			vertex_allocator.reset(p_vertex_capacity);
-		} else {
-			vertex_allocator.grow(p_vertex_capacity);
-		}
 	}
-
 	if (indices_grow) {
-		RID indices = rd->index_buffer_create(p_index_capacity, RD::INDEX_BUFFER_FORMAT_UINT32, {}, false, build_input);
 		if (index_heap.is_valid()) {
-			rd->buffer_copy(index_heap, indices, 0, 0, old_indices * sizeof(uint32_t));
+			rd->buffer_copy(index_heap, indices, 0, 0, old.indices * sizeof(uint32_t));
 			rd->free_rid(index_heap);
 		}
 		index_heap = indices;
-		if (old_indices == 0) {
-			index_allocator.reset(p_index_capacity);
-		} else {
-			index_allocator.grow(p_index_capacity);
-		}
 	}
 }
 
-void RayTracingScene::_ensure_heaps(uint32_t p_vertex_count, uint32_t p_index_count) {
-	uint32_t vertex_capacity = vertex_allocator.get_capacity();
-	uint32_t index_capacity = index_allocator.get_capacity();
-	if (vertex_allocator.get_largest_free() < p_vertex_count) {
-		vertex_capacity = RayTracingRangeAllocator::grown_capacity(vertex_capacity, p_vertex_count, MIN_HEAP_VERTICES);
+// Moves the geometry into smaller heaps. Shaders read the new ones at once, through the offsets of this frame's instance
+// records. The BLASes stay as they are: a built BLAS does not read its inputs again, and holds the same triangles
+// wherever those are. But RenderingDevice ties it to the buffers it was built from, so these are only retired here, and
+// freed once _maintain_heaps() has replaced the BLASes a few at a time. Everything freed outlives the frames in flight.
+void RayTracingScene::_shrink_heaps(const RayTracingGeometryTable::Capacity &p_capacity) {
+	RenderingDevice *rd = RD::get_singleton();
+	const RayTracingGeometryTable::Capacity old = geometries.get_capacity();
+	const bool vertices_shrink = p_capacity.vertices < old.vertices;
+	const bool indices_shrink = p_capacity.indices < old.indices;
+
+	RID positions;
+	RID attributes;
+	RID indices;
+	if (vertices_shrink && !_create_vertex_heaps(p_capacity.vertices, positions, attributes)) {
+		return;
 	}
-	if (index_allocator.get_largest_free() < p_index_count) {
-		index_capacity = RayTracingRangeAllocator::grown_capacity(index_capacity, p_index_count, MIN_HEAP_INDICES);
+	if (indices_shrink) {
+		indices = _create_index_heap(p_capacity.indices);
+		if (indices.is_null()) {
+			if (vertices_shrink) {
+				rd->free_rid(positions);
+				rd->free_rid(attributes);
+			}
+			ERR_FAIL();
+		}
 	}
-	_grow_heaps(vertex_capacity, index_capacity);
+
+	LocalVector<RayTracingGeometryTable::Move> vertex_moves;
+	LocalVector<RayTracingGeometryTable::Move> index_moves;
+	geometries.shrink(p_capacity, vertex_moves, index_moves);
+
+	const auto copy = [rd](RID p_from, RID p_to, const LocalVector<RayTracingGeometryTable::Move> &p_moves, uint32_t p_stride) {
+		for (const RayTracingGeometryTable::Move &move : p_moves) {
+			rd->buffer_copy(p_from, p_to, move.from * p_stride, move.to * p_stride, move.size * p_stride);
+		}
+	};
+	if (vertices_shrink) {
+		copy(position_heap, positions, vertex_moves, sizeof(float) * 3);
+		copy(attribute_heap, attributes, vertex_moves, sizeof(VertexAttributes));
+		rd->free_rid(attribute_heap);
+		retired_position_heap = position_heap;
+		retired_bytes += uint64_t(old.vertices) * sizeof(float) * 3;
+		position_heap = positions;
+		attribute_heap = attributes;
+	}
+	if (indices_shrink) {
+		copy(index_heap, indices, index_moves, sizeof(uint32_t));
+		retired_index_heap = index_heap;
+		retired_bytes += uint64_t(old.indices) * sizeof(uint32_t);
+		index_heap = indices;
+	}
+	print_verbose(vformat("Ray tracing: geometry heaps shrank from %d to %d KiB.", _heap_bytes(old) / 1024, _heap_bytes(p_capacity) / 1024));
+}
+
+void RayTracingScene::_free_retired_heaps() {
+	for (RID *heap : { &retired_position_heap, &retired_index_heap }) {
+		if (heap->is_valid()) {
+			RD::get_singleton()->free_rid(*heap);
+			*heap = RID();
+		}
+	}
+	retired_bytes = 0;
+}
+
+void RayTracingScene::_maintain_heaps() {
+	if (retired_bytes == 0) {
+		const RayTracingGeometryTable::Capacity capacity = geometries.update_shrinking();
+		if (capacity == geometries.get_capacity()) {
+			return;
+		}
+		_shrink_heaps(capacity);
+	}
+	geometries.queue_outdated(OUTDATED_TRIANGLES_PER_FRAME);
+	_build_pending_blas();
+	if (!geometries.has_outdated()) {
+		_free_retired_heaps();
+	}
 }
 
 uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::SurfaceData &p_surface) {
@@ -328,28 +415,10 @@ uint32_t RayTracingScene::ray_tracing_geometry_add(const RenderingServerTypes::S
 		local_indices[i] = (index >= 0 && uint32_t(index) < vertex_count) ? uint32_t(index) : 0;
 	}
 
+	const uint32_t id = geometries.reserve_id();
 	MutexLock lock(geometry_upload_mutex);
-	const uint32_t id = _reserve_geometry_id();
 	geometry_uploads.insert(id, GeometryUpload())->value = std::move(upload);
 	return id;
-}
-
-uint32_t RayTracingScene::_reserve_geometry_id() {
-	if (free_geometry_ids.is_empty()) {
-		return geometry_id_count++;
-	}
-	const uint32_t id = free_geometry_ids[free_geometry_ids.size() - 1];
-	free_geometry_ids.resize(free_geometry_ids.size() - 1);
-	return id;
-}
-
-void RayTracingScene::_set_geometry(uint32_t p_id, const Geometry &p_geometry) {
-	Geometry &g = geometries[p_id];
-	g = p_geometry;
-	g.used = true;
-	pending_blas.push_back(p_id);
-	triangle_count += g.index_count / 3;
-	geometry_version++;
 }
 
 void RayTracingScene::upload_geometries() {
@@ -360,9 +429,6 @@ void RayTracingScene::upload_geometries() {
 			return;
 		}
 		uploads = std::move(geometry_uploads);
-		if (geometries.size() < geometry_id_count) {
-			geometries.resize(geometry_id_count);
-		}
 	}
 	for (const KeyValue<uint32_t, GeometryUpload> &E : uploads) {
 		_upload_geometry(E.key, E.value);
@@ -373,38 +439,21 @@ void RayTracingScene::upload_geometries() {
 void RayTracingScene::_upload_geometry(uint32_t p_geometry, const GeometryUpload &p_upload) {
 	const uint32_t vertex_count = p_upload.attributes.size();
 	const uint32_t index_count = p_upload.indices.size();
+	_grow_heaps(geometries.get_capacity_for(vertex_count, index_count));
+	ERR_FAIL_COND_MSG(!geometries.add(p_geometry, vertex_count, index_count), "Ray tracing: no room for a mesh surface. It is not traced.");
 
-	geometries[p_geometry] = Geometry();
-	geometries[p_geometry].used = true;
-
-	_ensure_heaps(vertex_count, index_count);
-	const uint32_t vertex_offset = vertex_allocator.allocate(vertex_count);
-	const uint32_t index_offset = index_allocator.allocate(index_count);
-	if (vertex_offset == RayTracingRangeAllocator::INVALID || index_offset == RayTracingRangeAllocator::INVALID) {
-		vertex_allocator.free(vertex_offset, vertex_count);
-		index_allocator.free(index_offset, index_count);
-		ERR_FAIL_MSG("Ray tracing: no room for a mesh surface. It is not traced.");
-	}
-
+	const Geometry &g = geometries[p_geometry];
 	RenderingDevice *rd = RD::get_singleton();
-	rd->buffer_update(position_heap, vertex_offset * sizeof(float) * 3, vertex_count * sizeof(float) * 3, p_upload.positions.ptr());
-	rd->buffer_update(attribute_heap, vertex_offset * sizeof(VertexAttributes), vertex_count * sizeof(VertexAttributes), p_upload.attributes.ptr());
-	rd->buffer_update(index_heap, index_offset * sizeof(uint32_t), index_count * sizeof(uint32_t), p_upload.indices.ptr());
-
-	Geometry g;
-	g.vertex_offset = vertex_offset;
-	g.rest_vertex_offset = vertex_offset;
-	g.vertex_count = vertex_count;
-	g.index_offset = index_offset;
-	g.index_count = index_count;
-	_set_geometry(p_geometry, g);
+	rd->buffer_update(position_heap, g.vertex_offset * sizeof(float) * 3, vertex_count * sizeof(float) * 3, p_upload.positions.ptr());
+	rd->buffer_update(attribute_heap, g.vertex_offset * sizeof(VertexAttributes), vertex_count * sizeof(VertexAttributes), p_upload.attributes.ptr());
+	rd->buffer_update(index_heap, g.index_offset * sizeof(uint32_t), index_count * sizeof(uint32_t), p_upload.indices.ptr());
 }
 
 void RayTracingScene::ray_tracing_geometry_free(uint32_t p_geometry) {
 	{
 		MutexLock lock(geometry_upload_mutex);
 		if (geometry_uploads.erase(p_geometry)) {
-			free_geometry_ids.push_back(p_geometry);
+			geometries.release_id(p_geometry);
 			return;
 		}
 	}
@@ -415,20 +464,8 @@ void RayTracingScene::ray_tracing_geometry_free(uint32_t p_geometry) {
 	if (g.blas.is_valid()) {
 		RD::get_singleton()->free_rid(g.blas);
 	}
-	vertex_allocator.free(g.vertex_offset, g.vertex_count);
-	if (g.is_deformed()) {
-		deformed_geometry_count--; // The indices belong to the mesh.
-	} else {
-		index_allocator.free(g.index_offset, g.index_count);
-	}
-	triangle_count -= g.index_count / 3;
-
-	pending_blas.erase(p_geometry);
-	g = Geometry();
+	geometries.remove(p_geometry);
 	geometry_version++;
-
-	MutexLock lock(geometry_upload_mutex);
-	free_geometry_ids.push_back(p_geometry);
 }
 
 void RayTracingScene::ray_tracing_geometry_update_positions(uint32_t p_geometry, uint32_t p_offset, Span<uint8_t> p_data) {
@@ -455,29 +492,23 @@ void RayTracingScene::ray_tracing_geometry_update_positions(uint32_t p_geometry,
 	}
 	const uint32_t size = MIN(uint32_t(p_data.size()), positions_size - p_offset);
 	RD::get_singleton()->buffer_update(position_heap, g.vertex_offset * sizeof(float) * 3 + p_offset, size, p_data.ptr());
-	_queue_blas_build(p_geometry);
+	geometries.queue_build(p_geometry);
 	geometry_version++;
 }
 
-void RayTracingScene::_queue_blas_build(uint32_t p_geometry) {
-	Geometry &g = geometries[p_geometry];
-	if (g.built) {
-		g.built = false;
-		pending_blas.push_back(p_geometry);
-	}
-}
-
 void RayTracingScene::_build_pending_blas() {
-	if (pending_blas.is_empty()) {
+	if (geometries.get_build_queue().is_empty()) {
 		return;
 	}
 	RenderingDevice *rd = RD::get_singleton();
 	RD::get_singleton()->draw_command_begin_label("Ray Tracing BLAS Build");
 
-	for (uint32_t id : pending_blas) {
+	for (uint32_t id : geometries.get_build_queue()) {
 		Geometry &g = geometries[id];
-		if (!g.used) {
-			continue;
+		if (g.blas_outdated) {
+			rd->free_rid(g.blas);
+			g.blas = RID();
+			g.blas_outdated = false;
 		}
 
 		// A geometry whose positions changed keeps its BLAS and is built again in place.
@@ -505,7 +536,7 @@ void RayTracingScene::_build_pending_blas() {
 		ERR_CONTINUE(err != OK);
 		g.built = true;
 	}
-	pending_blas.clear();
+	geometries.clear_build_queue();
 
 	RD::get_singleton()->draw_command_end_label();
 }
@@ -558,12 +589,12 @@ void RayTracingScene::_find_deform_candidates(Span<RendererSceneRender::RayTraci
 		const uint32_t surface_count = mesh_storage->mesh_get_surface_count(candidate.mesh);
 		for (uint32_t i = 0; i < surface_count; i++) {
 			const uint32_t rest = mesh_storage->mesh_surface_get_ray_tracing_geometry(mesh_storage->mesh_get_surface(candidate.mesh, i));
-			if (!_has_geometry(rest) || mesh_storage->mesh_instance_surface_get_deformed_buffer(candidate.mesh_instance, i).is_null()) {
+			if (!geometries.has(rest) || mesh_storage->mesh_instance_surface_get_deformed_buffer(candidate.mesh_instance, i).is_null()) {
 				continue;
 			}
 			candidate.triangles += geometries[rest].index_count / 3;
 			const uint32_t id = mesh_storage->mesh_instance_surface_get_ray_tracing_geometry(candidate.mesh_instance, i);
-			if (_has_geometry(id)) {
+			if (geometries.has(id)) {
 				outdated = outdated || geometries[id].deform_version != deform_version;
 				age = MAX(age, frame - geometries[id].updated_frame);
 			} else {
@@ -581,33 +612,18 @@ void RayTracingScene::_find_deform_candidates(Span<RendererSceneRender::RayTraci
 uint32_t RayTracingScene::_ensure_deformed_geometry(RID p_mesh_instance, RID p_mesh, uint32_t p_surface) {
 	MeshStorage *mesh_storage = MeshStorage::get_singleton();
 	const uint32_t existing = mesh_storage->mesh_instance_surface_get_ray_tracing_geometry(p_mesh_instance, p_surface);
-	if (_has_geometry(existing)) {
+	if (geometries.has(existing)) {
 		return existing;
 	}
 	const uint32_t rest = mesh_storage->mesh_surface_get_ray_tracing_geometry(mesh_storage->mesh_get_surface(p_mesh, p_surface));
-	if (!_has_geometry(rest) || geometries[rest].vertex_count == 0) {
+	if (!geometries.has(rest) || geometries[rest].vertex_count == 0) {
 		return INVALID_GEOMETRY; // Not uploaded yet, or there was no room for it.
 	}
 
-	Geometry g;
-	g.vertex_count = geometries[rest].vertex_count;
-	g.rest_vertex_offset = geometries[rest].vertex_offset;
-	g.index_offset = geometries[rest].index_offset;
-	g.index_count = geometries[rest].index_count;
-	_ensure_heaps(g.vertex_count, 0);
-	g.vertex_offset = vertex_allocator.allocate(g.vertex_count);
-	ERR_FAIL_COND_V(g.vertex_offset == RayTracingRangeAllocator::INVALID, INVALID_GEOMETRY);
-
-	uint32_t id;
-	{
-		MutexLock lock(geometry_upload_mutex);
-		id = _reserve_geometry_id();
-	}
-	if (id >= geometries.size()) {
-		geometries.resize(id + 1); // Ids below it may belong to geometry that waits for its upload.
-	}
-	_set_geometry(id, g);
-	deformed_geometry_count++;
+	_grow_heaps(geometries.get_capacity_for(geometries[rest].vertex_count, 0));
+	const uint32_t id = geometries.add_deformed(rest);
+	ERR_FAIL_COND_V(id == RayTracingGeometryTable::INVALID, INVALID_GEOMETRY);
+	geometry_version++;
 	mesh_storage->mesh_instance_surface_set_ray_tracing_geometry(p_mesh_instance, p_surface, id);
 	return id;
 }
@@ -657,9 +673,10 @@ void RayTracingScene::_update_deformed_geometries(Span<RendererSceneRender::RayT
 			g.deform_version = mesh_storage->mesh_instance_get_deform_version(candidate.mesh_instance);
 			g.updated_frame = frame;
 			g.updates++;
-			// The id spreads the builds of instances that appeared together over the frames.
-			if ((g.updates + copy.geometry) % REFITS_PER_BUILD == 0) {
-				_queue_blas_build(copy.geometry);
+			// The id spreads the builds of instances that appeared together over the frames. An outdated BLAS cannot be
+			// refit: that would read the retired heaps, which no longer get the vertices.
+			if (g.blas_outdated || (g.updates + copy.geometry) % REFITS_PER_BUILD == 0) {
+				geometries.queue_build(copy.geometry);
 			}
 		}
 	}
@@ -858,7 +875,7 @@ void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRen
 		if (id == INVALID_GEOMETRY) {
 			id = mesh_storage->mesh_surface_get_ray_tracing_geometry(mesh_storage->mesh_get_surface(mesh, i));
 		}
-		if (id >= geometries.size() || !geometries[id].built) {
+		if (!geometries.is_built(id)) {
 			continue;
 		}
 		const Geometry &g = geometries[id];
@@ -920,6 +937,11 @@ void RayTracingScene::update_scenario(RID p_scenario, Span<RendererSceneRender::
 		sd = &scenarios.insert(p_scenario, ScenarioData())->value;
 	}
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (maintained_frame != frame) {
+		// Before any TLAS and instance record of the frame is made.
+		maintained_frame = frame;
+		_maintain_heaps();
+	}
 	if (sd->built_frame == frame && sd->built_geometry_version == geometry_version) {
 		return; // Another viewport of this scenario already built it this frame.
 	}
@@ -1405,16 +1427,16 @@ RayTracingScene::Stats RayTracingScene::get_stats() const {
 	}
 	{
 		MutexLock lock(geometry_upload_mutex);
-		stats.geometries = geometry_id_count - free_geometry_ids.size();
-		stats.pending_blas = pending_blas.size() + geometry_uploads.size();
+		stats.geometries = geometries.get_geometry_count() + geometry_uploads.size();
+		stats.pending_blas = geometries.get_build_queue().size() + geometry_uploads.size();
 	}
-	stats.deformed_geometries = deformed_geometry_count;
+	stats.deformed_geometries = geometries.get_deformed_count();
 	stats.deformed_updates = deformed_updates;
-	stats.triangles = triangle_count;
+	stats.triangles = geometries.get_triangle_count();
 	const ScenarioData *sd = scenarios.getptr(current_scenario);
 	stats.instances = sd ? sd->instance_count : 0;
 	stats.lightmaps = sd ? sd->lightmap_count : 0;
 	stats.cards = surface_cache.get_stats();
-	stats.heap_bytes = uint64_t(vertex_allocator.get_capacity()) * (sizeof(float) * 3 + sizeof(VertexAttributes)) + uint64_t(index_allocator.get_capacity()) * sizeof(uint32_t);
+	stats.heap_bytes = _heap_bytes(geometries.get_capacity()) + retired_bytes;
 	return stats;
 }
