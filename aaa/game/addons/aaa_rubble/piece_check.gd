@@ -4,6 +4,7 @@ extends SceneTree
 ##     godot --headless --path game --script res://addons/aaa_rubble/piece_check.gd
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
+const HeapFill := preload("res://addons/aaa_rubble/heap_fill.gd")
 const SETS: Array[String] = ["brick", "stucco", "concrete", "timber", "rooftile"]
 
 
@@ -15,6 +16,7 @@ func _initialize() -> void:
 	_check_shapes(report, sets)
 	_check_heap(report, sets)
 	_check_bank(report, sets)
+	_check_fill(report, sets)
 	print("BUILD PIECES %s" % JSON.stringify(report))
 	quit(0)
 
@@ -137,3 +139,28 @@ func _check_bank(report: Dictionary, sets: Array[Resource]) -> void:
 			into_wall = maxf(into_wall, -0.7 - (buffer[i + 11] - reach.z))
 	report["bank_into_wall"] = into_wall
 	bank.free()
+
+
+## Pieces come down until they lie on something: three slabs of 0.4 x 0.1 x 0.4 m, one on the floor, one a meter over it and
+## one a meter over bare floor. And a heap's fines: the steepest slope between two points of its body, which stood up in
+## cones round every piece while each point took the height of one.
+func _check_fill(report: Dictionary, sets: Array[Resource]) -> void:
+	var slabs := PackedFloat32Array()
+	for at: Vector3 in [Vector3(-1, 0.05, 0), Vector3(-1, 1.05, 0), Vector3(1, 1.05, 0)]:
+		slabs.append_array([0.4, 0, 0, at.x, 0, 0.1, 0, at.y, 0, 0, 0.4, at.z, 1, 1, 1, 1, 0, 0, 0, at.y])
+	var buffers: Dictionary[Vector3i, PackedFloat32Array] = {Vector3i.ZERO: slabs}
+	HeapFill.new(Vector2(4.0, 3.0), func(_x: float, _z: float) -> float: return 0.0).settle(buffers, func(_key: Vector3i) -> Vector3: return Vector3.ONE)
+	report["slabs"] = [buffers[Vector3i.ZERO][7], buffers[Vector3i.ZERO][27], buffers[Vector3i.ZERO][47]]
+
+	var heap := _heap(sets)
+	heap.far_range = 30.0
+	heap.generate()
+	var body := (heap.get_node("Body") as MeshInstance3D).mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = body[Mesh.ARRAY_VERTEX]
+	var steepest := 0.0
+	for i in points.size() - 1:
+		var step := points[i + 1] - points[i]
+		if i % 3 < 2 and Vector2(step.x, step.z).length() > 0.01:
+			steepest = maxf(steepest, absf(step.y) / Vector2(step.x, step.z).length())
+	report["fines_slope"] = steepest
+	heap.free()
