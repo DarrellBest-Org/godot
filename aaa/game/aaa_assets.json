@@ -260,6 +260,27 @@
         "gltf"
       ],
       "resolution": "1k"
+    },
+    {
+      "id": "moon_rock_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "moon_rock_02",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "moon_rock_04",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
     }
   ]
 }
