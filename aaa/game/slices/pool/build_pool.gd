@@ -575,8 +575,10 @@ func _build_lighting() -> void:
 	# to face its Sun, MEDIUM bake), RTX 3080; was -5.3 under the old sky.
 	var exposure := AaaAutoExposure.new()
 	exposure.key = -5.55
+	# A film camera's half-open shutter, before the lens so its grain stays sharp. Still views are untouched.
+	var motion := AaaMotionBlur.new()
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [shafts, exposure, lens]
+	compositor.compositor_effects = [shafts, exposure, motion, lens]
 	world.compositor = compositor
 	_add(lighting, world)
 
