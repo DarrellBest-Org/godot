@@ -105,6 +105,66 @@ def test_shafts_stand_still_when_the_camera_turns(settings: Settings, tmp_path: 
     assert turn_change(tmp_path) < 0.06
 
 
+def ray_shots() -> list[dict[str, Any]]:
+    """Small clouds before a sun 5 degrees up, with and without contrast between light and shade in the air."""
+    clouds = {
+        **CLOUDS,
+        "cloud_base_km": 2.8,
+        "cloud_thickness_km": 0.5,
+        "cloud_size_km": 1.0,
+        "cloud_detail_km": 0.4,
+        "weather_size_km": 9.0,
+        "cloud_cover": 0.18,
+        "cloud_offset_km": [3, 6],
+        "sun_elevation": 5.0,
+        "visibility_km": 30.0,
+        "haze_height_km": 2.2,
+    }
+    return [
+        {
+            "name": f"rays{strength}",
+            "size": [480, 270],
+            "fov": 50,
+            "look": [14, 200],
+            "hdr": True,
+            "eye": 30,
+            "set": {**clouds, "shaft_strength": strength},
+        }
+        for strength in (0.0, 2.0)
+    ]
+
+
+def ray_profile(folder: Path) -> np.ndarray:
+    """Stops that the shafts add to the sky in each direction round the sun, half a degree apart, 10 to 20 degrees
+    from it: a ray is brighter over that whole length."""
+    without, rays = ray_shots()
+    stops = np.log2(_frame(folder, rays) @ LUMINANCE) - np.log2(_frame(folder, without) @ LUMINANCE)
+    pixel = np.tan(np.radians(25.0)) / 135.0
+    turn, away = np.meshgrid(
+        np.radians(np.arange(-70.0, 70.0, 0.5)), np.tan(np.radians(np.arange(10.0, 20.0, 0.25))) / pixel
+    )
+    sun = 135.0 + np.tan(np.radians(9.0)) / pixel
+    rows, columns = (sun - away * np.cos(turn)).astype(int), (240.0 + away * np.sin(turn)).astype(int)
+    seen = (rows >= 0) & (columns >= 0) & (columns < 480)
+    ring = np.where(seen, stops[np.clip(rows, 0, 269), np.clip(columns, 0, 479)], np.nan)
+    profile: np.ndarray = np.nanmedian(ring, axis=0)
+    return profile
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_small_clouds_before_a_low_sun_spread_a_fan_of_rays(settings: Settings, tmp_path: Path) -> None:
+    _shots(settings, tmp_path, ray_shots())
+    for shot in ray_shots():
+        assert _frame(tmp_path, shot).min() > 0.0, "the shade once took all red light off clouds near the sun"
+    profile = ray_profile(tmp_path)
+    rays = int(
+        ((profile[1:-1] > profile[:-2]) & (profile[1:-1] >= profile[2:]) & (profile[1:-1] > profile.mean())).sum()
+    )
+    assert profile.max() - profile.min() > 0.2, profile
+    assert rays >= 5, profile
+
+
 @pytest.mark.godot
 @pytest.mark.render
 def test_a_transparent_material_can_take_its_own_haze(settings: Settings, tmp_path: Path) -> None:
