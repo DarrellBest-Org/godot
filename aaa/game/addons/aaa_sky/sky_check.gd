@@ -4,7 +4,7 @@ extends SceneTree
 ##     godot --path game --script res://addons/aaa_sky/sky_check.gd -- <spec.json> <out dir>
 ##
 ## The spec is {"shots": [{"name", "size": [w, h], "fov", "look": [elevation, bearing], "eye": metres up, "set": {AaaSky property:
-## value}, "ground": bool, "places": [[x, z]], "exposure": float, "hdr": bool}]}. Each shot is saved as <name>.png (AgX) or, with "hdr",
+## value}, "ground": bool, "places": [[x, z]], "exposure": float, "hdr": bool, "weather": AaaWeather.Kind}]}. Each shot is saved as <name>.png (AgX) or, with "hdr",
 ## instead <name>.f32 (linear RGB floats, row by row). Prints "BUILD SKY {json}" with, per shot, the sun above the clouds
 ## ("sun"), the light node's energy under them, the shares the clouds leave (also at each of "places" on the ground),
 ## whether they cast shadows, the moon and how many times brighter than real it all is drawn.
@@ -59,12 +59,16 @@ func _run() -> void:
 		_camera.look_at_from_position(eye, eye + look,
 			Vector3.UP if absf(look.y) < 0.99 else Vector3.FORWARD)
 		await process_frame
+		if shot.has("weather"):
+			node.change_weather(AaaWeather.of(shot.weather), 0.0)
 		node._wind_shift = Vector2.ZERO
 		node.refresh()
 		# "run": clouds drift that many frames of a 30th of a second; "redraw" then draws them afresh.
 		node.clouds_move = true
 		for i in int(shot.get("run", 0)):
 			node._process(1.0 / 30.0)
+		if shot.has("film"):
+			await _film(node, shot, args[1])
 		node.clouds_move = false
 		if shot.get("redraw", false):
 			node.refresh()
@@ -84,9 +88,23 @@ func _run() -> void:
 				func(at: Array) -> float: return node.sun_share(Vector3(at[0], 0.0, at[1]), 0.0)),
 			"direction": [node.sun_direction.x, node.sun_direction.y, node.sun_direction.z],
 			"moon": [node.moon.direction.x, node.moon.direction.y, node.moon.direction.z],
-			"moon_lit": node.moon_lit, "moonlight": node.moon_energy, "brighter": node.brighter()}
+			"moon_lit": node.moon_lit, "moonlight": node.moon_energy, "brighter": node.brighter(),
+			"weather": AaaWeather.PROPERTIES.map(func(property: StringName) -> Variant: return node.weather().get(property))}
 	print("BUILD SKY " + JSON.stringify(report))
 	quit(0)
+
+
+## "film": {"to": kind, "seconds", "pictures", "steps"}: eases into that weather, `steps` 30ths of a second to a picture.
+func _film(node: AaaSky, shot: Dictionary, folder: String) -> void:
+	var film: Dictionary = shot.film
+	node.change_weather(AaaWeather.of(film.to), film.seconds)
+	for picture in int(film.pictures):
+		for i in int(film.steps):
+			node._process(1.0 / 30.0)
+		await RenderingServer.frame_post_draw
+		var image := _viewport.get_texture().get_image()
+		image.convert(Image.FORMAT_RGB8)
+		image.save_png(folder.path_join("%s_%04d.png" % [shot.name, picture]))
 
 
 ## Share of the shadow map that gets most of the sun: with the sun overhead, one minus the clouds' cover.

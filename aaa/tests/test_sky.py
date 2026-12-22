@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from aaa_platform import sky_spectral
 from aaa_platform.config import Settings
@@ -348,3 +349,57 @@ def test_a_moon_up_by_day_leaves_the_ground_alone(settings: Settings, tmp_path: 
     ground = {shot["name"]: _frame(tmp_path, shot)[-20:].mean(axis=(0, 1)) for shot in shots}
     np.testing.assert_allclose(ground["again"], ground["with"], rtol=0.01)
     np.testing.assert_allclose(ground["with"], ground["without"], rtol=0.02)
+
+
+WEATHERS = ("clear", "fair", "broken", "overcast", "fog", "wind", "rain", "storm")
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_each_weather_has_its_light(settings: Settings, tmp_path: Path) -> None:
+    """Measured in nine overcast, misty and stormy sky photos: grey air and cloud, not blue; brighter up than along."""
+    common = {"size": [160, 90], "fov": 75, "look": [18, 250], "hdr": True, "ground": True}
+    small = {"sun_elevation": 45.0, "sun_bearing": 190.0, "cloud_resolution": 1024, "cloud_steps": 48}
+    shots = [{**common, "name": name, "weather": i, "set": small} for i, name in enumerate(WEATHERS)]
+    _shots(settings, tmp_path, shots)
+    frames = {name: _frame(tmp_path, shot) for name, shot in zip(WEATHERS, shots, strict=True)}
+    sky = {name: np.median(frame[:50].reshape(-1, 3), axis=0) for name, frame in frames.items()}
+    ground = {name: float(np.median(frame[-20:] @ LUMINANCE)) for name, frame in frames.items()}
+    for name in ("overcast", "fog", "rain", "storm"):
+        red, green, blue = sky[name]
+        assert 0.9 < red / green < 1.1, (name, sky[name])
+        assert 0.9 < blue / green < 1.2, (name, sky[name])  # the photos: 1.0 to 1.2
+    assert sky["clear"][2] / sky["clear"][1] > 1.4
+    assert ground["clear"] > 2.0 * ground["overcast"] > 2.0 * ground["rain"] > 2.0 * ground["storm"]
+    # Hills 28 km away stand out in clear air; fog hides even those 2 km away.
+    detail = {name: float(np.log2(frames[name][56:63] @ LUMINANCE).std()) for name in ("clear", "fog")}
+    assert detail["fog"] < 0.3 * detail["clear"], detail
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_weather_changes_without_a_jump(settings: Settings, tmp_path: Path) -> None:
+    """Clear to storm, every frame, four times as fast as `change_weather` does by itself."""
+    pictures = 330
+    small = {"sun_elevation": 45.0, "sun_bearing": 190.0, "cloud_resolution": 1024, "cloud_steps": 32}
+    film = {"to": WEATHERS.index("storm"), "seconds": 5.0, "pictures": pictures, "steps": 1}
+    shot = {"name": "film", "size": [96, 54], "fov": 75, "look": [18, 250], "ground": True, "frames": 1,
+            "weather": 0, "set": small, "film": film}  # fmt: skip
+    report = _shots(settings, tmp_path, [shot])["film"]
+    levels = np.array(
+        [np.asarray(Image.open(tmp_path / f"film_{i:04d}.png"), float).mean(axis=2) for i in range(pictures)]
+    )
+    whole = levels.mean(axis=(1, 2))
+    assert whole[0] - whole[-1] > 25.0, "it should have got darker"
+    assert np.abs(np.diff(whole)).max() < 2.5, "levels of 255; the shadow of a cloud once came in one frame"
+    # 11 s at 5 s to a step of 1/e: all but a tenth of the way.
+    assert report["weather"][0] == pytest.approx(0.97 * (1.0 - np.exp(-pictures / 30.0 / 5.0)), abs=0.02)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_weather_can_be_set_at_once(settings: Settings, tmp_path: Path) -> None:
+    shot = {"name": "now", "size": [16, 16], "fov": 60, "look": [40, 20], "weather": WEATHERS.index("fog"),
+            "set": {"cloud_resolution": 1024, "cloud_steps": 32}}  # fmt: skip
+    cover, base, _, _, _, _, visibility, *_ = _shots(settings, tmp_path, [shot])["now"]["weather"]
+    assert (cover, base, visibility) == (1.0, 0.5, 1.0)
