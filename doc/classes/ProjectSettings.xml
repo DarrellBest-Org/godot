@@ -3389,6 +3389,11 @@
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">
 			Determines at which interval pipeline cache is saved to disk. The lower the value, the more often it is saved.
 		</member>
+		<member name="rendering/rendering_device/pipeline_precompilation" type="int" setter="" getter="" default="0">
+			Whether the Forward+ renderer compiles every pipeline a surface might need as soon as its mesh or material is loaded, and draws with a general one (an ubershader) until the exact one is ready.
+			[b]Automatic[/b] does so on GPUs, where it prevents stutter. It does not on a software renderer such as llvmpipe, which keeps many megabytes of memory for each pipeline: only the pipelines that are drawn with get compiled, and drawing waits for them.
+			[b]Always[/b] and [b]Never[/b] choose one or the other on every device. The picture is the same.
+		</member>
 		<member name="rendering/rendering_device/staging_buffer/block_size_kb" type="int" setter="" getter="" default="256">
 			The size of a block allocated in the staging buffers. Staging buffers are the intermediate resources the engine uses to upload or download data to the GPU. This setting determines the max amount of data that can be transferred in a copy operation. Increasing this will result in faster data transfers at the cost of extra memory.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
