@@ -858,9 +858,11 @@ class Platform:
         rendering in a live run. Give the result's camera to a survey manifest."""
         photo = self._path(reference)
         destination = (
-            self._path(out, write=True) if out else self.settings.writable(self.settings.artifacts / "fits" / run_id)
+            self._path(out, write=True)
+            if out
+            # A folder for each fit: one live run may match several photos, and each keeps its own report.
+            else self.settings.writable(self.settings.artifacts / "fits" / run_id / new_run_id(photo.stem))
         )
-
         destination.mkdir(parents=True, exist_ok=True)
 
         def capture(pose: dict[str, Any], name: str) -> Path:

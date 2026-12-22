@@ -89,8 +89,9 @@ def test_a_storm_is_as_uneven_as_a_photo_of_one(settings: Settings, tmp_path: Pa
     ]  # fmt: skip
     _shots(settings, tmp_path, shots)
     spreads = [_spread(_frame(tmp_path, shot), 50) for shot in shots]
-    assert 0.5 < np.mean(spreads[:3]) < 0.9, spreads
-    assert np.mean(spreads[:3]) > 1.5 * np.mean(spreads[3:]), spreads
+    assert 0.5 < np.mean(spreads[:3]) < 0.8, spreads
+    # The photo's 0.64 is 1.3 times this overcast's.
+    assert np.mean(spreads[:3]) > 1.25 * np.mean(spreads[3:]), spreads
 
 
 @pytest.mark.godot
