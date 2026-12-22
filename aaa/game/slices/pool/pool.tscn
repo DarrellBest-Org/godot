@@ -2850,7 +2850,6 @@ resource_local_to_scene = false
 resource_name = ""
 enabled = true
 effect_callback_type = 4
-access_resolved_depth = true
 needs_motion_vectors = true
 needs_normal_roughness = false
 script = ExtResource("172_mblur")

@@ -412,9 +412,9 @@ error as a share of the unblurred frame's:
 | Case | No AA | MSAA 4x | TAA | FSR 2 |
 |---|---|---|---|---|
 | object over a still board | 0.08 | 0.06 | 0.27 | 0.36 |
-| object and board moving different ways | 0.09 | 0.09 | 0.28 | 0.29 |
-| camera pan | 0.10 | 0.10 | 0.19 | 0.17 |
-| pan behind something held to the camera | 0.11 | 0.10 | 0.22 | 0.20 |
+| object and board moving different ways | 0.09 | 0.08 | 0.28 | 0.29 |
+| camera pan | 0.10 | 0.09 | 0.19 | 0.17 |
+| pan behind something held to the camera | 0.11 | 0.09 | 0.22 | 0.20 |
 
 What is left under TAA and FSR 2 is about the size of their own softening (TAA on the unblurred pan is 0.0053 from MSAA;
 the blurred pan under TAA is 0.0047 from the truth), so running the blur after them would gain little. GHOST medians: 0 px,

@@ -1,13 +1,26 @@
+#[versions]
+
+single = "";
+msaa = "#define MSAA";
+
 #[compute]
 #version 450
+#VERSION_DEFINES
 // Motion blur, pass 1: a copy of the frame for the gather to read and, beside it, each pixel's smear (how far it
 // travels while the shutter is open, each way from where it is drawn, in pixels) and its distance from the camera.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform sampler2D scene_color;
-layout(set = 0, binding = 1) uniform sampler2D scene_velocity; // last frame's screen position minus this one's, in UV
-layout(set = 0, binding = 2) uniform sampler2D scene_depth; // reversed: 1 near, 0 far
+// Under MSAA the resolved buffers mix the two surfaces of an edge pixel into a vector neither has: one sample's own
+// vector and depth are read instead.
+#ifdef MSAA
+#define SCENE_SAMPLER sampler2DMS
+#else
+#define SCENE_SAMPLER sampler2D
+#endif
+layout(set = 0, binding = 1) uniform SCENE_SAMPLER scene_velocity; // last frame's screen position minus this one's, in UV
+layout(set = 0, binding = 2) uniform SCENE_SAMPLER scene_depth; // reversed: 1 near, 0 far
 layout(rgba16f, set = 0, binding = 3) uniform restrict writeonly image2D copy;
 layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D smear; // xy pixels, z metres
 
@@ -19,8 +32,7 @@ layout(push_constant, std430) uniform Params {
 	float max_pixels;
 	float camera_amount;
 	float object_amount;
-	float no_vector; // a vector with both parts at or under this was never written
-	float pad;
+	vec2 pad;
 } params;
 
 void main() {
@@ -37,7 +49,7 @@ void main() {
 	vec2 velocity = texelFetch(scene_velocity, pixel, 0).xy;
 	vec2 uv = (vec2(pixel) + 0.5) / params.size;
 	// Godot writes no vector for the sky, nor, under FSR 2, for anything that did not itself move.
-	bool unwritten = depth <= 0.0 || all(lessThanEqual(velocity, vec2(params.no_vector)));
+	bool unwritten = depth <= 0.0 || all(lessThanEqual(velocity, vec2(-1.0)));
 	bool split = params.camera_amount != 1.0 || params.object_amount != 1.0;
 	if (unwritten || split) {
 		vec4 last = params.reprojection * vec4(uv * 2.0 - 1.0, depth, 1.0);

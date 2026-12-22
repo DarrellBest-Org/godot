@@ -35,7 +35,7 @@ const MAX_VIEWPORTS := 8
 @export_range(0.0, 360.0, 1.0) var shutter_angle := 180.0:
 	set(value):
 		shutter_angle = value
-		_ask_for_buffers()
+		_ask_for_vectors()
 ## Taps per pixel. More is smoother on long smears and costs more.
 @export_range(2, 64, 2) var samples := 24
 ## The longest smear each way, as a share of the frame's height.
@@ -71,10 +71,12 @@ class History:
 
 var _rd: RenderingDevice
 var _prep_shader: RID
+var _prep_msaa_shader: RID
 var _tiles_shader: RID
 var _neighbours_shader: RID
 var _gather_shader: RID
 var _prep_pipeline: RID
+var _prep_msaa_pipeline: RID
 var _tiles_pipeline: RID
 var _neighbours_pipeline: RID
 var _gather_pipeline: RID
@@ -88,7 +90,7 @@ var _cut_asked := false
 
 func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
-	_ask_for_buffers()
+	_ask_for_vectors()
 	_rd = RenderingServer.get_rendering_device()
 	if _rd != null:
 		RenderingServer.call_on_render_thread(_create_pipelines)
@@ -110,17 +112,17 @@ func cut() -> void:
 
 
 ## Motion vectors cost a pass, so the renderer is asked for them only while the shutter opens.
-func _ask_for_buffers() -> void:
+func _ask_for_vectors() -> void:
 	needs_motion_vectors = shutter_angle > 0.0
-	access_resolved_depth = shutter_angle > 0.0
 
 
 func _create_pipelines() -> void:
-	_prep_shader = _compile(PREP_SHADER)
+	_prep_shader = _compile(PREP_SHADER, &"single")
+	_prep_msaa_shader = _compile(PREP_SHADER, &"msaa")
 	_tiles_shader = _compile(TILES_SHADER)
 	_neighbours_shader = _compile(NEIGHBOURS_SHADER)
 	_gather_shader = _compile(GATHER_SHADER)
-	var shaders: Array[RID] = [_prep_shader, _tiles_shader, _neighbours_shader, _gather_shader]
+	var shaders: Array[RID] = [_prep_shader, _prep_msaa_shader, _tiles_shader, _neighbours_shader, _gather_shader]
 	_owned.append_array(shaders)
 	for shader in shaders:
 		if not shader.is_valid():
@@ -128,6 +130,7 @@ func _create_pipelines() -> void:
 	_nearest = _sampler(RenderingDevice.SAMPLER_FILTER_NEAREST)
 	_linear = _sampler(RenderingDevice.SAMPLER_FILTER_LINEAR)
 	_prep_pipeline = _rd.compute_pipeline_create(_prep_shader)
+	_prep_msaa_pipeline = _rd.compute_pipeline_create(_prep_msaa_shader)
 	_tiles_pipeline = _rd.compute_pipeline_create(_tiles_shader)
 	_neighbours_pipeline = _rd.compute_pipeline_create(_neighbours_shader)
 	_gather_pipeline = _rd.compute_pipeline_create(_gather_shader)
@@ -144,12 +147,12 @@ func _sampler(filter: RenderingDevice.SamplerFilter) -> RID:
 	return sampler
 
 
-func _compile(path: String) -> RID:
+func _compile(path: String, version := &"") -> RID:
 	var file := load(path) as RDShaderFile
 	if file == null:
 		push_error("AaaMotionBlur: cannot load %s" % path)
 		return RID()
-	var spirv := file.get_spirv()
+	var spirv := file.get_spirv(version)
 	if not spirv.compile_error_compute.is_empty():
 		push_error("AaaMotionBlur: %s: %s" % [path, spirv.compile_error_compute])
 		return RID()
@@ -186,8 +189,7 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	_ensure_textures(buffers, size, tiles)
 
 	var temporal := buffers.get_use_taa() or buffers.get_scaling_3d_mode() == RenderingServer.VIEWPORT_SCALING_3D_MODE_FSR2
-	# FSR 2 clears vectors to -1; MSAA then averages those with written ones along edges.
-	var no_vector := -1.0 if buffers.get_msaa_3d() == RenderingServer.VIEWPORT_MSAA_DISABLED else -0.2
+	var msaa := buffers.get_msaa_3d() != RenderingServer.VIEWPORT_MSAA_DISABLED
 	var taps := samples if sample_limit <= 0 else mini(samples, sample_limit)
 	var moved := last.camera.affine_inverse() * now.camera
 	_rd.draw_command_begin_label("AaaMotionBlur", Color.WHITE)
@@ -205,11 +207,11 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		prep.append_array([
 			inverse.z.z, inverse.w.z, inverse.z.w, inverse.w.w,
 			size.x, size.y, reach, max_pixels,
-			camera_amount, object_amount, no_vector, 0.0,
+			camera_amount, object_amount, 0.0, 0.0,
 		])
-		_dispatch(_prep_pipeline, _prep_shader, [
-			_sampled(0, _nearest, color), _sampled(1, _nearest, buffers.get_velocity_layer(view)),
-			_sampled(2, _nearest, buffers.get_depth_layer(view)), _image(3, copy), _image(4, smear),
+		_dispatch(_prep_msaa_pipeline if msaa else _prep_pipeline, _prep_msaa_shader if msaa else _prep_shader, [
+			_sampled(0, _nearest, color), _sampled(1, _nearest, buffers.get_velocity_layer(view, msaa)),
+			_sampled(2, _nearest, buffers.get_depth_layer(view, msaa)), _image(3, copy), _image(4, smear),
 		], prep.to_byte_array(), size)
 		var across := Vector2i(tiles.x, size.y)
 		_dispatch(_tiles_pipeline, _tiles_shader, [_sampled(0, _nearest, smear), _image(1, rows)],
