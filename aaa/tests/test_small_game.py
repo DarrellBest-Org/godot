@@ -113,6 +113,14 @@ def test_two_views_of_one_name_do_not_pass_as_two_pictures(rooms: Platform) -> N
 
 
 @pytest.mark.godot
+def test_a_route_that_presses_an_action_the_game_lacks_fails(rooms: Platform) -> None:
+    report = rooms.godot.playtest(shots=False, route="", headless=True)
+    step = next(step for step in report["steps"] if step["step"] == "route")
+    assert report["status"] == "fail" and not step["ok"], step
+    assert step["reason"] == "checkpoint door: no input action 'opne'"
+
+
+@pytest.mark.godot
 @pytest.mark.render
 def test_saving_a_scene_in_the_editor_leaves_the_sky_nodes_haze_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
