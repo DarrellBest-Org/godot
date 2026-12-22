@@ -24,7 +24,7 @@ The first catalog had 52 features at 40. 29 features were added at the 2026 bar,
 | R5 | 50 | 48 |
 | R6 | 52 | 48 |
 | R7 | 5 | 3 |
-| R9 | 30 | 50 |
+| R9 | 30 | 56 |
 | R10 | 52 | 50 |
 | R12 | 25 | 20 |
 | R13 | 22 | 15 |
@@ -130,7 +130,7 @@ is part of the first feature that needs it.
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 29 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
-| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 50 | Add-on (sky shader and compute) first |
+| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 56 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
@@ -171,18 +171,18 @@ is part of the first feature that needs it.
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
 | G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 47 | Add-on |
-| G3 | [Virtual geometry](G3-virtual-geometry.md) | 46 | Engine C++; the largest engine job on the list |
+| G3 | [Virtual geometry](G3-virtual-geometry.md) | 49 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 50 | Engine C++ |
 | G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
-| G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 55 | Add-on and tools |
+| G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 62 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 46 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 23 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
-| G14 | [Destruction](G14-destruction.md) | 8 | Add-on first, engine if needed |
+| G14 | [Destruction](G14-destruction.md) | 18 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](G15-navigation-and-ai.md) | 35 | Add-on |
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
