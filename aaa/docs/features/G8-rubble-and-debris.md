@@ -2,7 +2,7 @@
 
 **Rating: 62 / 100.** Goal: 100. Dense clutter on the ground.
 
-**Rating basis:** Our rubble fields (merged) and collision (PR 23, merged). Not in the bake, no GPU numbers. Re-scored 50 to 53 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 53 to 58 with the fragment kit (PR for `claude/rubble-kit`): fractured concrete, plaster, tile and brick pieces lying at rest, per-kind shading, scanned concrete lumps, soil banked at walls (`aaa_drift`) that the litter lies in, dirt and contact shade on every piece, in place of random-turned boxes scattered evenly in one flat colour. 58 to 62 with timber and tiled slabs on the heaps, the dust bed kept off the debris, a third of the triangles and a distant version of each heap (PR for `claude/heap-timber`). Still 62 with a `wetness` setting for debris and soil, a sunlit crest that keeps its colour, banks of debris along walls, and a quarter of the draw calls per heap: to be scored again on a GPU (PR for `claude/wet-debris`).
+**Rating basis:** Our rubble fields (merged) and collision (PR 23, merged). Not in the bake, no GPU numbers. Re-scored 50 to 53 on 2026-12-21 when its PRs merged (no longer counted at 70%); the remaining gaps keep the rest of the credit out. 53 to 58 with the fragment kit (PR for `claude/rubble-kit`): fractured concrete, plaster, tile and brick pieces lying at rest, per-kind shading, scanned concrete lumps, soil banked at walls (`aaa_drift`) that the litter lies in, dirt and contact shade on every piece, in place of random-turned boxes scattered evenly in one flat colour. 58 to 62 with timber and tiled slabs on the heaps, the dust bed kept off the debris, a third of the triangles and a distant version of each heap (PR for `claude/heap-timber`). Still 62 with a `wetness` setting for debris and soil, a sunlit crest that keeps its colour, banks of debris along walls, and a quarter of the draw calls per heap: to be scored again on a GPU (PR for `claude/wet-debris`). Still 62 with the pool laid out nearer Afterlight's (PR for `claude/open-basin`): smaller, drier heaps against the walls and loose tile shards, plaster and brick over bare tile. Still 62 with soil and soaked debris at the reflectance of real mud, concrete and brick (PR for `claude/debris-albedo`).
 
 ## What 100 looks like
 
@@ -30,6 +30,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - Close and wide frames: [the wet banks beside Afterlight](../images/wet-debris-view5.jpg), [dry and wet](../images/wet-debris-dry-and-wet.jpg)
 - Broken concrete close up, and the pool without its green light, before and after: [sheet](../images/broken-concrete.jpg)
+- Soil and wet debris at real reflectances: [Afterlight, before, after](../images/debris-albedo.jpg), [the light on the heaps, everything grey](../images/debris-light-check.jpg)
+- Open basin floor: [Afterlight, before and after in three views of the new hall](../images/open-basin.jpg)
 - Rebar, sections and sheet: [in the pool and on a bare floor](../images/metal-debris.jpg)
 - Cost table
 

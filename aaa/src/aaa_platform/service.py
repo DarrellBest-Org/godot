@@ -13,7 +13,20 @@ from typing import Any
 
 import numpy as np
 
-from aaa_platform import assets, decals, foliage, glass, impostors, motion_blur, posefit, splats, tilewear, wear
+from aaa_platform import (
+    assets,
+    decals,
+    foliage,
+    glass,
+    impostors,
+    motion_blur,
+    posefit,
+    scan,
+    splats,
+    tilewear,
+    wear,
+    wetness,
+)
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
@@ -44,6 +57,7 @@ GHOST_SETTLE_FRAMES = 30  # GHOST holds the last dolly pose this long before it 
 # light stripe the trail crosses can match by chance).
 GHOST_PERIOD = 6
 GHOST_LEVEL = 0.02
+SKY_DAY = "2026-10-28"  # two days after full moon: it is up at dawn and rises in the evening, so the lamps switch twice
 MOTION_BLUR_CASES = ("object", "cross", "pan", "foreground", "still", "cut", "camera_off", "object_off")
 MOTION_BLUR_MODES = ("off", "msaa", "taa", "fsr2")
 
@@ -60,6 +74,17 @@ def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
         pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
         previous = current
     return pairs, previous
+
+
+def pair_pop(pairs: list[float]) -> dict[str, Any]:
+    """POP: how far the worst pair's SSIM lies below the median pair's."""
+    median, worst = float(np.median(pairs)), int(np.argmin(pairs))
+    return {
+        "pop": round(max(0.0, median - pairs[worst]), 5),
+        "median_pair_ssim": round(median, 5),
+        "worst_pair": [worst, worst + 1],
+        "worst_pair_ssim": round(pairs[worst], 5),
+    }
 
 
 def check_stability_args(frames: int, dolly: float) -> None:
@@ -267,6 +292,42 @@ class Platform:
         self.settings.writable(path.with_name(path.name + "_shape.png"))
         return tilewear.generate(path, seed, tile_pixels, grime_pixels)
 
+    def scan_material(
+        self,
+        albedo: str,
+        out: str,
+        *,
+        source: str,
+        author: str,
+        licence: str,
+        normal: str | None = None,
+        height: str | None = None,
+        roughness: str | None = None,
+        max_clamp: float = scan.DEFAULT_MAX_CLAMP,
+        tile: bool = True,
+    ) -> dict[str, Any]:
+        """Turns a photo-scanned material (scan.py) into de-lit, range-checked, tileable PNGs and a provenance
+        JSON record at ``out`` (a res:// or file prefix)."""
+        albedo_path = self._path(albedo)
+        normal_path = self._path(normal) if normal else None
+        height_path = self._path(height) if height else None
+        roughness_path = self._path(roughness) if roughness else None
+        prefix = self._path(out, write=True)
+        # The files land beside the prefix, so their folder and sibling names must stay inside writable scope.
+        self.settings.writable(prefix.with_name(prefix.name + "_albedo.png"))
+        return scan.ingest(
+            albedo_path,
+            prefix,
+            source=source,
+            author=author,
+            licence=licence,
+            normal=normal_path,
+            height=height_path,
+            roughness=roughness_path,
+            max_clamp=max_clamp,
+            tile=tile,
+        )
+
     def splats(
         self,
         ply: str,
@@ -320,6 +381,11 @@ class Platform:
         """Bakes a scene's geometry-driven wear volume (wear.py) to ``out`` (res:// prefix, default the scene's
         path + ``_wear``): a 3D texture of crevices, run-off, rust run-off and sky exposure for its shaders."""
         return wear.bake(self.godot, scene, out, voxel)
+
+    def wetness(self, scene: str, out: str | None = None) -> dict[str, Any]:
+        """Solves where rain water stands on each AaaWetnessMap floor of a scene (wetness.py) and writes one map per
+        node to ``out`` + ``_<node name>`` (res:// prefix, default the scene's path + ``_wetness``)."""
+        return wetness.bake(self.godot, scene, out)
 
     def ghost_trail(
         self, speed: float = 8.0, modes: list[str] | None = None, alpha: bool = False, out: str | None = None
@@ -522,6 +588,86 @@ class Platform:
             "folder": str(folder),
         }
         (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def sky_day(
+        self,
+        date: str = SKY_DAY,
+        day_seconds: float = 3600.0,
+        frames: int = 160,
+        cover: float = 0.35,
+        out: str | None = None,
+        look: tuple[float, float] = (12.0, 250.0),
+    ) -> dict[str, Any]:
+        """POP of the sky over a whole day (R9): AaaSky by the clock, a day lasting ``day_seconds``, filmed at 30 fps
+        for ``frames`` consecutive frames round each moment where something begins or ends: sunrise, noon, sunset,
+        moonrise, moonset and the switches of the lamp between sun and moon. ``look`` is the view's elevation and
+        bearing. ``pop`` is the worst burst's; ``step`` its largest change of the picture's mean between two frames
+        beyond the usual one, in levels of 255 (SSIM hardly sees a flash in a dark picture)."""
+        if not 3 <= frames <= 2000:
+            raise AaaError("bad_frames", "frames must be 3 to 2000.")
+        if not 10 <= day_seconds <= 86400:
+            raise AaaError("bad_request", "day_seconds is 10 to 86400 (a real day).")
+        try:
+            year, month, day = (int(part) for part in date.split("-"))
+        except ValueError:
+            raise AaaError("bad_request", f"date is YYYY-MM-DD, not {date!r}.") from None
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "sky_day" / date
+        folder.mkdir(parents=True, exist_ok=True)
+        shot = {
+            "name": "day",
+            "size": [320, 180],
+            "fov": 75,
+            "look": list(look),
+            "ground": True,
+            "set": {
+                "sun_from": 1,
+                "year": year,
+                "month": month,
+                "day": day,
+                "cloud_cover": cover,
+                "cloud_resolution": 1024,
+                "cloud_steps": 48,
+            },
+            "film": {"day": day_seconds, "pictures": frames},
+        }
+        spec = folder / "spec.json"
+        spec.write_text(json.dumps({"shots": [shot]}), encoding="utf-8")
+        lines = self.godot.run_script(
+            "res://addons/aaa_sky/sky_check.gd", [str(spec), str(folder)], timeout=1800, rendered=True
+        )["lines"]
+        marker = "BUILD SKY "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("sky_day_failed", "sky_check.gd printed no result.", tail=lines[-20:])
+        bursts = []
+        for burst in json.loads(found[len(marker) :])["shots"]["day"]["bursts"]:
+            paths = [Path(p) for p in burst["pictures"]]
+            pairs, _ = pair_ssim(paths)
+            means = np.array([255 * float(image_compare.luminance(image_compare.load(path)).mean()) for path in paths])
+            steps = np.abs(np.diff(means))
+            bursts.append(
+                {
+                    "name": burst["name"],
+                    "hour": round(burst["hour"], 3),
+                    **pair_pop(pairs),
+                    "step": round(float(steps.max() - np.median(steps)), 3),
+                    "step_pair": [int(np.argmax(steps)), int(np.argmax(steps)) + 1],
+                    "levels": [round(float(means[0]), 1), round(float(means[-1]), 1)],
+                    "worst_frames": [str(p) for p in paths[int(np.argmin(pairs)) :][:2]],
+                }
+            )
+        report = {
+            "ok": True,
+            "date": date,
+            "day_seconds": day_seconds,
+            "frames": frames,
+            "pop": max(burst["pop"] for burst in bursts),
+            "step": max(burst["step"] for burst in bursts),
+            "bursts": bursts,
+            "folder": str(folder),
+        }
+        (folder / "sky_day.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
     def stained_glass(

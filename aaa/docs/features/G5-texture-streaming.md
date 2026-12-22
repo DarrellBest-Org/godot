@@ -72,6 +72,6 @@ below the size of the test yard's 4K textures. Run them with it at 0 or 8192, wh
 
 Next steps, in order:
 
-1. Measure CONA's city with streaming off and on, and stream the textures embedded in its models if they are the larger share
+1. Stream the textures embedded in models: 2.0 of the 2.7 GB of textures on a CONA street (in progress)
 2. GPU timings on Thor
 3. Lightmaps: measured and put off. The pool's whole lightmap is 4.25 MiB. Worth it once a scene has 4096 atlases (64 MiB each)

@@ -4,10 +4,13 @@ extends SceneTree
 ##     godot --path game --script res://addons/aaa_sky/sky_check.gd -- <spec.json> <out dir>
 ##
 ## The spec is {"shots": [{"name", "size": [w, h], "fov", "look": [elevation, bearing], "eye": metres up, "set": {AaaSky property:
-## value}, "ground": bool, "places": [[x, z]], "exposure": float, "hdr": bool}]}. Each shot is saved as <name>.png (AgX) or, with "hdr",
+## value}, "ground": bool, "places": [[x, z]], "exposure": float, "hdr": bool, "weather": AaaWeather.Kind,
+## "pane": [distance, alpha, own haze] a grey pane across the view, "twinkle": seconds the stars flicker on (left out:
+## they do not)}]}. Each shot is saved as <name>.png (AgX) or, with "hdr",
 ## instead <name>.f32 (linear RGB floats, row by row). Prints "BUILD SKY {json}" with, per shot, the sun above the clouds
 ## ("sun"), the light node's energy under them, the shares the clouds leave (also at each of "places" on the ground),
 ## whether they cast shadows, the moon and how many times brighter than real it all is drawn.
+## "film" in a shot saves pictures of something that changes: another weather (`_film`) or the hours of a day (`_film_day`).
 
 const HILLS := [[0.6, 60.0], [2.0, 160.0], [6.0, 420.0], [14.0, 900.0], [28.0, 1700.0]]  # distance km, height m
 
@@ -15,6 +18,7 @@ var _viewport: SubViewport
 var _camera: Camera3D
 var _world: WorldEnvironment
 var _ground: Node3D
+var _pane := MeshInstance3D.new()
 
 
 func _initialize() -> void:
@@ -58,13 +62,26 @@ func _run() -> void:
 		var eye := Vector3(0.0, shot.get("eye", 2.0), 0.0)
 		_camera.look_at_from_position(eye, eye + look,
 			Vector3.UP if absf(look.y) < 0.99 else Vector3.FORWARD)
+		_pane.visible = shot.has("pane")
+		if _pane.visible:
+			_set_pane(node, shot.pane)
 		await process_frame
+		if shot.has("weather"):
+			node.change_weather(AaaWeather.of(shot.weather), 0.0)
 		node._wind_shift = Vector2.ZERO
 		node.refresh()
 		# "run": clouds drift that many frames of a 30th of a second; "redraw" then draws them afresh.
 		node.clouds_move = true
 		for i in int(shot.get("run", 0)):
 			node._process(1.0 / 30.0)
+		if not shot.has("twinkle"):
+			node.twinkling = 0.0
+		node._twinkle(shot.get("twinkle", 0.0))
+		var bursts := []
+		if shot.has("film") and shot.film.has("day"):
+			bursts = await _film_day(node, shot, args[1])
+		elif shot.has("film"):
+			await _film(node, shot, args[1])
 		node.clouds_move = false
 		if shot.get("redraw", false):
 			node.refresh()
@@ -84,9 +101,92 @@ func _run() -> void:
 				func(at: Array) -> float: return node.sun_share(Vector3(at[0], 0.0, at[1]), 0.0)),
 			"direction": [node.sun_direction.x, node.sun_direction.y, node.sun_direction.z],
 			"moon": [node.moon.direction.x, node.moon.direction.y, node.moon.direction.z],
-			"moon_lit": node.moon_lit, "moonlight": node.moon_energy, "brighter": node.brighter()}
+			"eclipsed": node.moon_eclipsed, "moon_lit": node.moon_lit, "moonlight": node.moon_energy, "brighter": node.brighter(),
+			"bursts": bursts,
+			"weather": AaaWeather.PROPERTIES.map(func(property: StringName) -> Variant: return node.weather().get(property))}
 	print("BUILD SKY " + JSON.stringify(report))
 	quit(0)
+
+
+## "film": {"to": kind, "seconds", "pictures", "steps"}: eases into that weather, `steps` 30ths of a second to a picture.
+func _film(node: AaaSky, shot: Dictionary, folder: String) -> void:
+	var film: Dictionary = shot.film
+	node.change_weather(AaaWeather.of(film.to), film.seconds)
+	for picture in int(film.pictures):
+		for i in int(film.steps):
+			node._process(1.0 / 30.0)
+		await _save_picture(folder.path_join("%s_%04d.png" % [shot.name, picture]))
+
+
+## "film": {"day": seconds a whole day takes, "pictures"}: that many consecutive frames, 30 a second, round each moment
+## at which something in the sky begins or ends, a quarter of them before it. The rest of a day is slow and even.
+## Returns [{"name", "hour", "pictures": [path]}]. The shot sets the date and `sun_from` CLOCK.
+func _film_day(node: AaaSky, shot: Dictionary, folder: String) -> Array:
+	var step := 24.0 / float(shot.film.day) / 30.0
+	var pictures := int(shot.film.pictures)
+	var bursts := []
+	for event: Array in _events(node):
+		node.hour = event[1] - step * (pictures / 4)
+		node.refresh()
+		for i in 3:
+			await RenderingServer.frame_post_draw
+		var paths := []
+		for picture in pictures:
+			node.hour += step
+			node._process(1.0 / 30.0)
+			paths.append(folder.path_join("%s_%s_%04d.png" % [shot.name, event[0], picture]))
+			await _save_picture(paths[-1])
+		bursts.append({"name": event[0], "hour": event[1], "pictures": paths})
+	return bursts
+
+
+## The moments of the node's date, [name, hour] in order.
+func _events(node: AaaSky) -> Array:
+	var states := {
+		"sunrise": func() -> bool: return node.sun_direction.y > 0.0,
+		"moonrise": func() -> bool: return node.moon.direction.y > 0.0,
+		"lamp": func() -> bool: return node._by_moon(),
+		"noon": func() -> bool: return node.sun_direction.x < 0.0 and node.sun_direction.y > 0.0,
+	}
+	var ends := {"sunrise": "sunset", "moonrise": "moonset", "lamp": "sun_takes_over", "noon": ""}
+	var begins := {"sunrise": "sunrise", "moonrise": "moonrise", "lamp": "moon_takes_over", "noon": "noon"}
+	var found := []
+	for state: String in states:
+		var is_on := func(hour: float) -> bool:
+			node.hour = hour
+			node._find_sun()
+			node._find_moon()
+			return states[state].call()
+		var was: bool = is_on.call(0.0)
+		for quarter in 96:
+			var low := quarter * 0.25
+			var high := low + 0.25
+			if is_on.call(high) == was:
+				continue
+			for i in 16:
+				var middle := (low + high) * 0.5
+				if is_on.call(middle) == was:
+					low = middle
+				else:
+					high = middle
+			was = not was
+			var event: String = begins[state] if was else ends[state]
+			if not event.is_empty():
+				found.append([event, high])
+	# The moon takes over as it rises, when that is after dusk: one moment, not two.
+	for event: Array in found.duplicate():
+		if event[0] in ["moonrise", "moonset"] and found.any(
+				func(other: Array) -> bool: return other != event and absf(other[1] - event[1]) < 0.001):
+			found.erase(event)
+	found.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
+	return found
+
+
+func _save_picture(path: String) -> void:
+	await RenderingServer.frame_post_draw
+	var image := _viewport.get_texture().get_image()
+	image.convert(Image.FORMAT_RGB8)
+	image.save_png(path)
 
 
 ## Share of the shadow map that gets most of the sun: with the sun overhead, one minus the clouds' cover.
@@ -129,6 +229,32 @@ func _build() -> void:
 	root.add_child(_viewport)
 	node.set_process(false)  # the shots step it
 	_camera.current = true
+	_pane.mesh = QuadMesh.new()
+	_pane.mesh.size = Vector2.ONE
+	_viewport.add_child(_pane)
+
+
+## A pane of even grey light that fills the left half of the view: solid with alpha 1, else transparent, with the haze of
+## its own distance or that of what is behind it.
+func _set_pane(node: AaaSky, pane: Array) -> void:
+	var shader := Shader.new()
+	var code := "shader_type spatial;\nrender_mode unshaded, cull_disabled;\n"
+	if pane[2]:
+		code += "#include \"res://addons/aaa_sky/haze_material.gdshaderinc\"\n"
+	code += "void fragment() {\n\tALBEDO = vec3(0.1);\n"
+	if pane[1] < 1.0:
+		code += "\tALPHA = %f;\n" % pane[1]
+	if pane[2]:
+		code += "\tFOG = aaa_haze(VERTEX, SCREEN_UV, INV_PROJECTION_MATRIX);\n"
+	shader.code = code + "}\n"
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	if pane[2]:
+		node.haze.feed(material)
+	_pane.material_override = material
+	var away: float = pane[0]
+	_pane.global_transform = _camera.global_transform * Transform3D(Basis.from_scale(Vector3(away, away * 4.0, 1.0)),
+		Vector3(-away * 0.5, 0.0, -away))
 
 
 ## Flat land, a few white and grey posts, and rows of hills at known distances to see the haze on.

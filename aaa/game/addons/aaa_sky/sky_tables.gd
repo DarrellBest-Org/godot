@@ -10,6 +10,7 @@ const SHADERS: Dictionary[StringName, String] = {
 	&"cloud_noise": "res://addons/aaa_sky/shaders/cloud_noise.glsl",
 	&"clouds": "res://addons/aaa_sky/shaders/clouds.glsl",
 	&"cloud_shadow": "res://addons/aaa_sky/shaders/cloud_shadow.glsl",
+	&"cloud_shadow_fade": "res://addons/aaa_sky/shaders/cloud_shadow_fade.glsl",
 }
 const TRANSMITTANCE_SIZE := Vector2i(256, 64)
 const MULTIPLE_SIZE := Vector2i(128, 32)
@@ -18,7 +19,7 @@ const NOISE_SIZE := 128
 const DETAIL_SIZE := 64
 const WEATHER_SIZE := 512
 const SHADOW_SIZE := 512
-const PARAM_VECTORS := 16
+const PARAM_VECTORS := 18
 const HALF := RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
 
 ## What materials read. Their contents change in place.
@@ -26,12 +27,16 @@ var transmittance := Texture2DRD.new()
 var sky_view := Texture2DRD.new()
 ## The same sky lit by the moon.
 var moon_view := Texture2DRD.new()
+## The glow of a city on one side, laid out from that side; only drawn while `city_on_one_side`.
+var city_view := Texture2DRD.new()
+var city_on_one_side := false
 ## Three cloud domes: one shown, one it fades from, one being drawn.
 var domes: Array[Texture2DRD] = [Texture2DRD.new(), Texture2DRD.new(), Texture2DRD.new()]
 var shadow := Texture2DRD.new()
 ## Set on the render thread, for AaaSkyHaze, which runs there.
 var params: RID
 var moon_params: RID
+var city_params: RID
 var transmittance_rid: RID
 var multiple_rid: RID
 var linear: RID
@@ -45,12 +50,15 @@ var _shaders: Dictionary[StringName, RID] = {}
 var _pipelines: Dictionary[StringName, RID] = {}
 var _sky_rid: RID
 var _moon_sky_rid: RID
+var _city_sky_rid: RID
 ## Which of the two skies lights the clouds from their own lamp.
 var _clouds_by_moon := false
 var _dome_rids: Array[RID] = []
 ## The parameters a dome began with, so all its tiles agree while the sun and wind go on.
 var _cloud_params: RID
 var _shadow_rid: RID
+## The two last maps, which `_shadow_rid` fades between.
+var _shadow_rids: Array[RID] = []
 var _noise_rids: Array[RID] = []
 var _noise_ready := false
 
@@ -70,7 +78,7 @@ func _notification(what: int) -> void:
 	if what != NOTIFICATION_PREDELETE or _rd == null:
 		return
 	# The materials' textures let go first; then the render thread frees, after any frame still reading them.
-	for texture: Texture2DRD in [transmittance, sky_view, moon_view, shadow, domes[0], domes[1], domes[2]]:
+	for texture: Texture2DRD in [transmittance, sky_view, moon_view, city_view, shadow, domes[0], domes[1], domes[2]]:
 		texture.texture_rd_rid = RID()
 	var rd := _rd
 	var owned := _owned
@@ -80,12 +88,16 @@ func _notification(what: int) -> void:
 				rd.free_rid(rid))
 
 
-## Fills the parameter blocks of the sky and haze, one for each lamp; every later pass sees them.
-func set_params(by_sun: PackedFloat32Array, by_moon: PackedFloat32Array) -> void:
+## Fills the parameter blocks of the sky and haze, one for each lamp; every later pass sees them. `by_city` is empty
+## while no city stands out on one side.
+func set_params(by_sun: PackedFloat32Array, by_moon: PackedFloat32Array, by_city: PackedFloat32Array) -> void:
 	assert(by_sun.size() == PARAM_VECTORS * 4 and by_moon.size() == PARAM_VECTORS * 4)
 	RenderingServer.call_on_render_thread(func() -> void:
 		_fill(params, by_sun.to_byte_array())
-		_fill(moon_params, by_moon.to_byte_array()))
+		_fill(moon_params, by_moon.to_byte_array())
+		city_on_one_side = not by_city.is_empty()
+		if city_on_one_side:
+			_fill(city_params, by_city.to_byte_array()))
 
 
 ## The same for the clouds and their shadow, which one lamp lights.
@@ -105,7 +117,10 @@ func update_air() -> void:
 
 func update_sky() -> void:
 	RenderingServer.call_on_render_thread(func() -> void:
-		for lamp: Array in [[params, _sky_rid], [moon_params, _moon_sky_rid]]:
+		var lamps := [[params, _sky_rid], [moon_params, _moon_sky_rid]]
+		if city_on_one_side:
+			lamps.append([city_params, _city_sky_rid])
+		for lamp: Array in lamps:
 			_run(&"sky_view", [block(lamp[0]), _sampled(1, transmittance_rid), _sampled(2, multiple_rid),
 				_image(3, lamp[1])], SKY_SIZE))
 
@@ -120,23 +135,31 @@ func update_clouds(dome: int, origin: Vector2i, extent: Vector2i, max_steps: int
 			PackedInt32Array([origin.x, origin.y, extent.x, extent.y, max_steps, 0, 0, 0]).to_byte_array(), true))
 
 
-func update_shadow() -> void:
+func update_shadow(map: int) -> void:
 	RenderingServer.call_on_render_thread(func() -> void:
 		_make_noise()
-		_run(&"cloud_shadow", [block(_cloud_params), _image(1, _shadow_rid)], Vector2i(SHADOW_SIZE, SHADOW_SIZE),
+		_run(&"cloud_shadow", [block(_cloud_params), _image(1, _shadow_rids[map])], Vector2i(SHADOW_SIZE, SHADOW_SIZE),
 			PackedByteArray(), true))
 
 
-## Hands the shadow map to `done` as SHADOW_SIZE squared floats: some frames later, or before returning (which waits
+## Makes `shadow` out of `share` of map `newest` and the rest of the other one, which lies `offset` maps from it.
+func fade_shadow(newest: int, offset: Vector2, share: float) -> void:
+	RenderingServer.call_on_render_thread(func() -> void:
+		_run(&"cloud_shadow_fade", [_sampled(1, _shadow_rids[1 - newest]), _sampled(2, _shadow_rids[newest]),
+			_image(3, _shadow_rid)], Vector2i(SHADOW_SIZE, SHADOW_SIZE),
+			PackedFloat32Array([offset.x, offset.y, share, 0.0]).to_byte_array()))
+
+
+## Hands shadow map `map` to `done` as SHADOW_SIZE squared floats: some frames later, or before returning (which waits
 ## for the GPU) when `now`.
-func read_shadow(done: Callable, now: bool) -> void:
+func read_shadow(map: int, done: Callable, now: bool) -> void:
 	RenderingServer.call_on_render_thread(func() -> void:
 		if failed:
 			return
 		if now:
-			done.call_deferred(_rd.texture_get_data(_shadow_rid, 0).to_float32_array())
+			done.call_deferred(_rd.texture_get_data(_shadow_rids[map], 0).to_float32_array())
 		else:
-			_rd.texture_get_data_async(_shadow_rid, 0, func(bytes: PackedByteArray) -> void:
+			_rd.texture_get_data_async(_shadow_rids[map], 0, func(bytes: PackedByteArray) -> void:
 				done.call_deferred(bytes.to_float32_array())))
 
 
@@ -155,13 +178,17 @@ func _create() -> void:
 	params = _rd.uniform_buffer_create(empty.size(), empty)
 	_cloud_params = _rd.uniform_buffer_create(empty.size(), empty)
 	moon_params = _rd.uniform_buffer_create(empty.size(), empty)
-	_owned.append_array([params, moon_params, _cloud_params])
+	city_params = _rd.uniform_buffer_create(empty.size(), empty)
+	_owned.append_array([params, moon_params, city_params, _cloud_params])
 	transmittance_rid = _texture(TRANSMITTANCE_SIZE, RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT)
 	multiple_rid = _texture(MULTIPLE_SIZE, HALF)
 	_sky_rid = _texture(SKY_SIZE, HALF)
 	_moon_sky_rid = _texture(SKY_SIZE, HALF)
-	_shadow_rid = _texture(Vector2i(SHADOW_SIZE, SHADOW_SIZE), RenderingDevice.DATA_FORMAT_R32_SFLOAT)
-	_rd.texture_clear(_shadow_rid, Color.WHITE, 0, 1, 0, 1)
+	_city_sky_rid = _texture(SKY_SIZE, HALF)
+	for i in 3:
+		_shadow_rids.append(_texture(Vector2i(SHADOW_SIZE, SHADOW_SIZE), RenderingDevice.DATA_FORMAT_R32_SFLOAT))
+		_rd.texture_clear(_shadow_rids[i], Color.WHITE, 0, 1, 0, 1)
+	_shadow_rid = _shadow_rids.pop_back()
 	for i in domes.size():
 		_dome_rids.append(_texture(Vector2i(dome_size, dome_size), HALF))
 		_rd.texture_clear(_dome_rids[i], Color(0.0, 0.0, 0.0, 1.0), 0, 1, 0, 1)
@@ -171,6 +198,7 @@ func _create() -> void:
 	transmittance.texture_rd_rid = transmittance_rid
 	sky_view.texture_rd_rid = _sky_rid
 	moon_view.texture_rd_rid = _moon_sky_rid
+	city_view.texture_rd_rid = _city_sky_rid
 	shadow.texture_rd_rid = _shadow_rid
 
 
