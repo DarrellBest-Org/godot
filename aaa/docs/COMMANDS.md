@@ -449,6 +449,21 @@ ground, `tile_tilt`, `tile_offset`, `grout_width`, and the colours. Without the 
 `addons/aaa_render/tile_check.gd` renders the test wall `tests/test_tilewear.py` measures. The wear volume's `wear_runoff_color` and `wear_rust_color` tint the
 streaks; the film uses `grime_color`, not `wear_grime_color`.
 
+## Room damage
+
+Broken rooms for any shader with its own coordinates: plain functions in `addons/aaa_render/shaders/`, no uniforms, no
+wear volume, in meters on the surface. Each include says what its arguments are; `room_damage_check.gd` renders them all.
+
+| Include | Call | Gives |
+|---|---|---|
+| `broken_drywall.gdshaderinc` | `broken_drywall(uv, pixel, wear, seed, eye, lath)` | holes with torn paper, studs and cavity at real depth; `lath` for plaster on wooden laths |
+| `worn_tile.gdshaderinc` | `worn_tile(shape, look, grime, worn_tile_look(kind), uv, dx, dy, wall, wear, seed, eye)` | tile from `aaa tile-wear`: bathroom, kitchen, green, mosaic, floor, or your own `WornTileLook` |
+| `torn_floor.gdshaderinc` | `torn_floor(uv, pixel, wear, seed, eye, carpet)` | vinyl or carpet torn and folded back over old boards |
+| `wall_marks.gdshaderinc` | `wall_marks(uv, pixel, cracks, damp, run_off, seed)`, then `wall_marks_apply()` | fine cracks and damp tide marks on the caller's own wall |
+
+The first three return a `RoomDamage` (`room_damage.gdshaderinc`). Multiply its `ao` into the albedo: the engine's own AO
+dims ambient light only, and a hole must stay dark under a flashlight. GPU cost is not measured yet.
+
 ## Impostors
 
 `aaa impostor res://assets/polyhaven/shrub_04/shrub_04_1k.gltf` (MCP `bake_impostor`) turns a model into an
