@@ -795,6 +795,29 @@ bool RayTracingScene::is_transform_traceable(const Transform3D &p_transform) {
 	return p_transform.is_finite() && p_transform.basis.determinant() != 0;
 }
 
+BitField<RD::AccelerationStructureInstanceFlagBits> RayTracingScene::get_tlas_instance_flags(const InstanceRecord &p_record) {
+	BitField<RD::AccelerationStructureInstanceFlagBits> flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
+	if (p_record.flags & (INSTANCE_FLAG_ALPHA_MASK | INSTANCE_FLAG_NO_PROBE_RAYS)) {
+		// Rays decide in rt_candidate_covered.
+		flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
+	}
+	return flags;
+}
+
+bool RayTracingScene::add_tlas_instances(RD::AccelerationStructureInstance p_instance, const Transform3D &p_transform, const float *p_items, uint32_t p_item_stride, uint32_t p_item_count, LocalVector<RD::AccelerationStructureInstance> &r_instances) {
+	for (uint32_t item = 0; item < p_item_count; item++) {
+		p_instance.transform = p_items ? p_transform * multimesh_item_transform(p_items + item * p_item_stride) : p_transform;
+		if (!is_transform_traceable(p_instance.transform)) {
+			continue;
+		}
+		if (r_instances.size() >= MAX_TLAS_INSTANCES) {
+			return false;
+		}
+		r_instances.push_back(p_instance);
+	}
+	return true;
+}
+
 void RayTracingScene::pack_lightmap_capture(const Color *p_sh, InstanceRecord &r_record) {
 	// Cosine convolution of the first two SH bands, as the scene shader evaluates captures.
 	constexpr float C0 = 0.886227f;
@@ -836,7 +859,7 @@ void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRen
 		items = mesh_storage->multimesh_get_ray_tracing_items(mesh, item_stride);
 		item_count = mesh_storage->multimesh_get_instances_to_draw(mesh);
 		mesh = mesh_storage->multimesh_get_mesh(mesh);
-		if (!items || item_count == 0 || mesh.is_null()) {
+		if (!items || item_count == 0 || !mesh_storage->owns_mesh(mesh)) { // The mesh may have been freed.
 			return;
 		}
 	}
@@ -898,24 +921,13 @@ void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRen
 		RD::AccelerationStructureInstance as_instance;
 		as_instance.id = instance_records.size();
 		as_instance.mask = mask;
-		as_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
-		if (record.flags & (INSTANCE_FLAG_ALPHA_MASK | INSTANCE_FLAG_NO_PROBE_RAYS)) {
-			// Rays decide in rt_candidate_covered.
-			as_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
-		}
+		as_instance.flags = get_tlas_instance_flags(record);
 		as_instance.blas = g.blas;
 		instance_records.push_back(record);
 
-		for (uint32_t item = 0; item < item_count; item++) {
-			as_instance.transform = items ? geometry->transform * multimesh_item_transform(items + item * item_stride) : geometry->transform;
-			if (!is_transform_traceable(as_instance.transform)) {
-				continue;
-			}
-			if (tlas_instances.size() >= MAX_TLAS_INSTANCES) {
-				WARN_PRINT_ONCE(vformat("Ray tracing: the scene has more than %d mesh and multimesh instances. The rest are not traced.", MAX_TLAS_INSTANCES));
-				return;
-			}
-			tlas_instances.push_back(as_instance);
+		if (!add_tlas_instances(as_instance, geometry->transform, items, item_stride, item_count, tlas_instances)) {
+			WARN_PRINT_ONCE(vformat("Ray tracing: the scene has more than %d mesh and multimesh instances. The rest are not traced.", MAX_TLAS_INSTANCES));
+			return;
 		}
 	}
 }

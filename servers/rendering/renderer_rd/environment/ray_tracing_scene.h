@@ -112,6 +112,10 @@ public:
 	static Transform3D multimesh_item_transform(const float *p_item);
 	// Vulkan requires invertible instance transforms, and items are commonly hidden by scaling them to zero.
 	static bool is_transform_traceable(const Transform3D &p_transform);
+	static BitField<RD::AccelerationStructureInstanceFlagBits> get_tlas_instance_flags(const InstanceRecord &p_record);
+	// Adds a surface's TLAS instances: one per multimesh item that can be traced, or a single one if p_items is null.
+	// Returns false once MAX_TLAS_INSTANCES are taken.
+	static bool add_tlas_instances(RD::AccelerationStructureInstance p_instance, const Transform3D &p_transform, const float *p_items, uint32_t p_item_stride, uint32_t p_item_count, LocalVector<RD::AccelerationStructureInstance> &r_instances);
 	// Whether light passes through a material, so probe rays must not stop on it: blended (a shader that casts no
 	// shadows is) and clearly transparent. ProbeGIVolume leaves such materials out of its BVH.
 	static bool is_see_through(bool p_shader_casts_shadows, float p_albedo_alpha) {

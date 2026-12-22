@@ -157,4 +157,50 @@ TEST_CASE("[RayTracingScene] No deformed mesh waits forever") {
 	CHECK(RayTracingScene::deform_urgency(far_bounds, Vector3(), false, RayTracingScene::NEVER_UPDATED) > RayTracingScene::deform_urgency(near_bounds, Vector3(), true, 100000));
 }
 
+TEST_CASE("[RayTracingScene] Each multimesh item that can be traced is one TLAS instance") {
+	const uint32_t stride = 16; // Transform and colour.
+	const Transform3D items[4] = {
+		Transform3D(Basis(), Vector3(1, 0, 0)),
+		Transform3D(Basis::from_scale(Vector3()), Vector3(2, 0, 0)), // Hidden.
+		Transform3D(Basis(), Vector3(3, 0, 0)),
+		Transform3D(Basis(), Vector3(4, 0, 0)),
+	};
+	float buffer[4 * stride] = {};
+	for (int item = 0; item < 4; item++) {
+		for (int row = 0; row < 3; row++) {
+			for (int column = 0; column < 3; column++) {
+				buffer[item * stride + row * 4 + column] = items[item].basis.rows[row][column];
+			}
+			buffer[item * stride + row * 4 + 3] = items[item].origin[row];
+		}
+	}
+	const Transform3D transform(Basis(), Vector3(0, 10, 0));
+	RD::AccelerationStructureInstance instance;
+	instance.id = 7;
+	LocalVector<RD::AccelerationStructureInstance> instances;
+	CHECK(RayTracingScene::add_tlas_instances(instance, transform, buffer, stride, 3, instances));
+	REQUIRE_MESSAGE(instances.size() == 2, "Three are drawn, one of them is scaled to nothing.");
+	CHECK(instances[0].transform.origin.is_equal_approx(Vector3(1, 10, 0)));
+	CHECK(instances[1].transform.origin.is_equal_approx(Vector3(3, 10, 0)));
+	CHECK_MESSAGE(instances[1].id == 7, "All items share the surface's record.");
+
+	CHECK(RayTracingScene::add_tlas_instances(instance, transform, nullptr, 0, 1, instances));
+	REQUIRE_MESSAGE(instances.size() == 3, "A single mesh.");
+	CHECK(instances[2].transform.is_equal_approx(transform));
+
+	instances.resize(RayTracingScene::MAX_TLAS_INSTANCES - 1);
+	CHECK_FALSE(RayTracingScene::add_tlas_instances(instance, transform, buffer, stride, 4, instances));
+	CHECK(instances.size() == RayTracingScene::MAX_TLAS_INSTANCES);
+}
+
+TEST_CASE("[RayTracingScene] Rays stop to look at masked and see-through instances only") {
+	RayTracingScene::InstanceRecord record;
+	record.flags = RayTracingScene::INSTANCE_FLAG_TWO_SIDED;
+	CHECK_FALSE(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT));
+	record.flags = RayTracingScene::INSTANCE_FLAG_ALPHA_MASK | (5 << RayTracingScene::INSTANCE_FLAGS_MASK_LAYER_SHIFT);
+	CHECK(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT));
+	record.flags = RayTracingScene::INSTANCE_FLAG_NO_PROBE_RAYS;
+	CHECK(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT));
+}
+
 } // namespace TestRayTracingScene
