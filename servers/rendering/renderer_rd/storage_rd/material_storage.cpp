@@ -882,6 +882,7 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	streamed_textures.clear();
 	memset(feedback_handles, 0, sizeof(feedback_handles));
 	feedback_slots = 0;
+	virtual_slots = 0;
 	feedback_pass = 0;
 
 	for (int i = 0, k = 0; i < p_texture_uniforms.size(); i++) {
@@ -1012,7 +1013,14 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 						const bool uses_mipmaps = p_texture_uniforms[i].filter != ShaderLanguage::FILTER_NEAREST && p_texture_uniforms[i].filter != ShaderLanguage::FILTER_LINEAR;
 						if (can_stream_textures && p_3d_material && uses_mipmaps && !p_texture_uniforms[i].depends_on_size) {
 							const int slot = p_texture_uniforms[i].first_streaming_slot < 0 ? -1 : p_texture_uniforms[i].first_streaming_slot + j;
-							streamed_textures.push_back({ tex->streaming, p_texture_uniforms[i].uses_uv2, slot >= 0 && !p_texture_uniforms[i].used_by_light });
+							const TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
+							// The feedback doesn't see light(), and without it no page would ever be loaded.
+							if (slot >= 0 && virtual_textures_offset >= 0 && !p_texture_uniforms[i].used_by_light && p_texture_uniforms[i].type == ShaderLanguage::TYPE_SAMPLER2D && texture_streaming->is_virtual(tex->streaming)) {
+								rd_texture = texture_streaming->get_virtual_texture_pool(tex->streaming, srgb);
+								virtual_slots |= 1U << slot;
+							} else {
+								streamed_textures.push_back({ tex->streaming, p_texture_uniforms[i].uses_uv2, slot >= 0 && !p_texture_uniforms[i].used_by_light });
+							}
 							if (slot >= 0) {
 								feedback_handles[slot] = tex->streaming;
 								feedback_slots |= 1U << slot;
@@ -1270,7 +1278,8 @@ void MaterialStorage::MaterialData::update_streaming_min_lods() {
 		return;
 	}
 
-	const uint32_t used_size = MIN(size, uint32_t(data.size() - streaming_min_lods_offset));
+	const int end = virtual_textures_offset >= 0 ? virtual_textures_offset : (int)data.size();
+	const uint32_t used_size = MIN(size, uint32_t(end - streaming_min_lods_offset));
 	float min_lods[ShaderCompiler::MAX_STREAMING_SLOTS] = {};
 	const TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
 	for (uint32_t slot = 0; slot < used_size / sizeof(float); slot++) {
@@ -1281,6 +1290,38 @@ void MaterialStorage::MaterialData::update_streaming_min_lods() {
 	if (memcmp(data.ptr() + streaming_min_lods_offset, min_lods, used_size) != 0) {
 		memcpy(data.ptrw() + streaming_min_lods_offset, min_lods, used_size);
 		RD::get_singleton()->buffer_update(uniform_buffer[1], streaming_min_lods_offset, used_size, min_lods);
+	}
+}
+
+void MaterialStorage::MaterialData::_update_virtual_texture_infos() {
+	Vector<uint8_t> &data = ubo_data[1];
+	if (virtual_textures_offset < 0 || data.size() <= virtual_textures_offset || uniform_buffer[1].is_null()) {
+		return;
+	}
+	const uint32_t size = MIN(sizeof(uint32_t) * ShaderCompiler::MAX_STREAMING_SLOTS, uint64_t(data.size() - virtual_textures_offset));
+	uint32_t infos[ShaderCompiler::MAX_STREAMING_SLOTS] = {};
+	const TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
+	for (uint32_t slot = 0; slot < size / sizeof(uint32_t); slot++) {
+		if (virtual_slots & (1U << slot)) {
+			infos[slot] = texture_streaming->get_virtual_texture_info(feedback_handles[slot]);
+		}
+	}
+	memcpy(data.ptrw() + virtual_textures_offset, infos, size);
+	RD::get_singleton()->buffer_update(uniform_buffer[1], virtual_textures_offset, size, infos);
+}
+
+void MaterialStorage::update_materials_with_virtual_texture(TextureStreaming::Handle p_handle) {
+	for (SelfList<MaterialData> *E = virtual_texture_materials.first(); E; E = E->next()) {
+		const MaterialData *data = E->self();
+		for (int slot = 0; slot < ShaderCompiler::MAX_STREAMING_SLOTS; slot++) {
+			if ((data->virtual_slots & (1U << slot)) && data->feedback_handles[slot] == p_handle) {
+				Material *material = get_material(data->self);
+				if (material) {
+					_material_queue_update(material, false, true);
+				}
+				break;
+			}
+		}
 	}
 }
 
@@ -1390,6 +1431,13 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 			streaming_fade_element.remove_from_list();
 		}
 		update_streaming_min_lods();
+
+		if (virtual_slots != 0 && !virtual_textures_element.in_list()) {
+			MaterialStorage::get_singleton()->virtual_texture_materials.add(&virtual_textures_element);
+		} else if (virtual_slots == 0 && virtual_textures_element.in_list()) {
+			virtual_textures_element.remove_from_list();
+		}
+		_update_virtual_texture_infos();
 	}
 
 	if (has_streamed_textures() && (p_uniform_dirty || p_textures_dirty)) {

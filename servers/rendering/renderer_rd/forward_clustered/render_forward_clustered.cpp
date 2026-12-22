@@ -749,6 +749,11 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		scene_state.ubo.cluster_width = cluster_screen_width;
 	}
 
+	{
+		const RendererRD::MaterialStorage::Samplers &samplers = rd.is_valid() ? rd->get_samplers() : RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default();
+		scene_state.ubo.virtual_texture_sampler = Math::make_half_float(samplers.mipmap_bias) | uint32_t(Math::make_half_float(1 << samplers.anisotropic_filtering_level)) << 16;
+	}
+
 	scene_state.ubo.gi_upscale_for_msaa = false;
 	scene_state.ubo.volumetric_fog_enabled = false;
 
@@ -3609,6 +3614,13 @@ void RenderForwardClustered::_update_render_base_uniform_set() {
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			RID area_light_atlas = RendererRD::TextureStorage::get_singleton()->area_light_atlas_get_texture();
 			u.append_id(area_light_atlas);
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.binding = 21;
+			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+			u.append_id(RendererRD::TextureStorage::get_singleton()->get_texture_streaming()->get_virtual_textures().get_table_buffer());
 			uniforms.push_back(u);
 		}
 

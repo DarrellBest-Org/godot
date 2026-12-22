@@ -35,6 +35,7 @@
 #include "core/object/class_db.h"
 #include "scene/resources/bit_map.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/storage/texture_page_cache.h"
 
 Error CompressedTexture2D::_load_data(const String &p_path, int &r_width, int &r_height, Ref<Image> &image, bool &r_request_3d, bool &r_request_normal, bool &r_request_roughness, int &mipmap_limit, int p_tail_size, RenderingServerTypes::TextureStreamingSource &r_streaming) {
 	alpha_cache.unref();
@@ -94,6 +95,18 @@ Error CompressedTexture2D::_load_data(const String &p_path, int &r_width, int &r
 			r_streaming.width = image_header.width;
 			r_streaming.height = image_header.height;
 			r_streaming.mipmaps = image_header.mipmaps + 1;
+
+			const int virtual_size = RS::get_singleton()->texture_streaming_get_virtual_texture_size();
+			if (virtual_size > 0 && MAX(image_header.width, image_header.height) >= virtual_size && can_load_pages(image_header)) {
+				Vector<RenderingServerTypes::TextureStreamingPage> pages;
+				for (uint32_t mip = TexturePageCache::get_first_single_page_mip(image_header.width, image_header.height); mip < TexturePageCache::get_mip_count(image_header.width, image_header.height); mip++) {
+					pages.push_back({ uint8_t(mip), 0, 0 });
+				}
+				r_streaming.small_pages = load_pages_from_path(p_path, pages, TexturePageCache::PAGE_SIZE, TexturePageCache::PAGE_BORDER);
+				if (!r_streaming.small_pages.is_empty()) {
+					r_streaming.load_pages = load_pages_from_path;
+				}
+			}
 		}
 	}
 
@@ -177,6 +190,64 @@ Vector<Ref<Image>> CompressedTexture2D::load_mips_from_path(const String &p_path
 		return Vector<Ref<Image>>();
 	}
 	return { image };
+}
+
+bool CompressedTexture2D::can_load_pages(const ImageHeader &p_header) {
+	// PNG and WebP can only be read as a whole.
+	if (p_header.data_format != DATA_FORMAT_IMAGE || !TexturePageCache::is_size_supported(p_header.width, p_header.height)) {
+		return false;
+	}
+	ERR_FAIL_INDEX_V(p_header.format, Image::FORMAT_MAX, false);
+	// Larger blocks can't repeat the smallest mips.
+	const int block = Image::is_format_compressed(p_header.format) ? Image::get_format_block_size(p_header.format) : 1;
+	return block <= (1 << TexturePageCache::SMALLEST_MIP_SIZE_LOG2) && int(p_header.mipmaps) == Image::get_image_required_mipmaps(p_header.width, p_header.height, p_header.format);
+}
+
+Vector<Vector<uint8_t>> CompressedTexture2D::load_pages_from_path(const String &p_path, const Vector<RenderingServerTypes::TextureStreamingPage> &p_pages, int p_page_size, int p_border) {
+	using Pages = Vector<Vector<uint8_t>>;
+
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	ERR_FAIL_COND_V_MSG(f.is_null(), Pages(), vformat("Unable to open file: %s.", p_path));
+	uint8_t magic[4];
+	f->get_buffer(magic, 4);
+	ERR_FAIL_COND_V_MSG(memcmp(magic, "GST2", 4) != 0 || f->get_32() > FORMAT_VERSION, Pages(), vformat("Compressed texture file is corrupt or too new: %s.", p_path));
+	// Version was just read. Skip the size, flags, mipmap limit and reserved fields.
+	f->seek(f->get_position() + 7 * sizeof(uint32_t));
+	const ImageHeader header = read_image_header(f);
+	ERR_FAIL_COND_V(!can_load_pages(header), Pages());
+
+	// Everything below counts in blocks, which are single pixels in formats that aren't compressed.
+	const int block = Image::is_format_compressed(header.format) ? Image::get_format_block_size(header.format) : 1;
+	ERR_FAIL_COND_V(p_page_size % block != 0 || p_border % block != 0, Pages());
+	const int64_t block_bytes = Image::get_image_data_size(block, block, header.format, false);
+	const int size = (p_page_size + 2 * p_border) / block;
+	const uint64_t image_position = f->get_position();
+
+	Pages pages;
+	pages.resize(p_pages.size());
+	for (int i = 0; i < p_pages.size(); i++) {
+		const RenderingServerTypes::TextureStreamingPage &page = p_pages[i];
+		ERR_FAIL_COND_V(page.mip > header.mipmaps, Pages());
+		const int width = Math::division_round_up(MAX(header.width >> page.mip, 1), block);
+		const int height = Math::division_round_up(MAX(header.height >> page.mip, 1), block);
+		const uint64_t mip_position = image_position + Image::get_image_mipmap_offset(header.width, header.height, header.format, page.mip);
+
+		pages.write[i].resize(size * size * block_bytes);
+		uint8_t *write = pages.write[i].ptrw();
+		for (int y = 0; y < size; y++) {
+			const int from_y = Math::posmod((page.y * p_page_size - p_border) / block + y, height);
+			for (int x = 0; x < size;) {
+				const int from_x = Math::posmod((page.x * p_page_size - p_border) / block + x, width);
+				const int count = MIN(size - x, width - from_x);
+				const uint64_t bytes = count * block_bytes;
+				f->seek(mip_position + (uint64_t(from_y) * width + from_x) * block_bytes);
+				ERR_FAIL_COND_V_MSG(f->get_buffer(write, bytes) != bytes, Pages(), vformat("Compressed texture file is too short: %s.", p_path));
+				write += bytes;
+				x += count;
+			}
+		}
+	}
+	return pages;
 }
 
 void CompressedTexture2D::set_path(const String &p_path, bool p_take_over) {

@@ -55,10 +55,19 @@ namespace RenderingServerTypes {
 typedef void (*TextureDetectCallback)(void *);
 typedef void (*TextureDetectRoughnessCallback)(void *, const String &, RSE::TextureDetectRoughnessChannel);
 
-// Where the renderer can read the mips of a streamed texture. The callback runs on worker threads and must
-// not depend on the resource that registered it, which may be gone by then.
+// A square part of one mip of a virtual texture, counted in pages.
+struct TextureStreamingPage {
+	uint8_t mip = 0;
+	uint16_t x = 0;
+	uint16_t y = 0;
+};
+
+// Where the renderer can read the mips of a streamed texture. The callbacks run on worker threads and must
+// not depend on the resource that registered them, which may be gone by then.
 struct TextureStreamingSource {
 	typedef Vector<Ref<Image>> (*LoadCallback)(const String &p_path, int p_first_layer, int p_layer_count, int p_skip_mips);
+	// Returns the data of each page with p_border texels around it, wrapped at the edges of the texture. Nothing on failure.
+	typedef Vector<Vector<uint8_t>> (*LoadPagesCallback)(const String &p_path, const Vector<TextureStreamingPage> &p_pages, int p_page_size, int p_border);
 
 	LoadCallback load = nullptr; // Returns one image per layer without its first p_skip_mips mips, or nothing on failure.
 	String path;
@@ -67,6 +76,9 @@ struct TextureStreamingSource {
 	int mipmaps = 0; // Number of levels, including the first.
 	int layers = 1; // More than one for texture arrays, whose layers always have the same mips in video memory.
 	bool layered = false; // Whether it is a texture array, even if it only has one layer.
+
+	LoadPagesCallback load_pages = nullptr; // Only set if it can be a virtual texture.
+	Vector<Vector<uint8_t>> small_pages; // The pages of the mips that fit into a single one, from the largest to the smallest.
 };
 
 struct TextureInfo {

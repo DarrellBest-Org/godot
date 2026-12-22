@@ -137,6 +137,7 @@ public:
 
 	// Largest side of the mips a streamed texture must be created with. 0 when the renderer doesn't stream textures.
 	virtual int texture_streaming_get_tail_size() const = 0;
+	virtual int texture_streaming_get_virtual_texture_size() const = 0;
 	virtual void texture_streaming_set_budget(uint64_t p_bytes) = 0;
 	virtual void texture_set_streaming_source(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source) = 0;
 	virtual void texture_set_streaming_pinned(RID p_texture, bool p_pinned) = 0;

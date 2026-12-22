@@ -102,6 +102,7 @@ public:
 		// on screen. Streamed textures used by any other material are kept at full resolution.
 		bool can_stream_textures = false;
 		int streaming_min_lods_offset = -1; // In the uniform buffer, see ShaderCompiler::GeneratedCode.
+		int virtual_textures_offset = -1;
 
 		_FORCE_INLINE_ bool has_streamed_textures() const { return !streamed_textures.is_empty(); }
 		// p_pixels_per_meter is measured where the surface is closest to the camera, p_model_scale is the
@@ -153,11 +154,14 @@ public:
 		TextureStreaming::Handle feedback_handles[ShaderCompiler::MAX_STREAMING_SLOTS] = {};
 		uint32_t feedback_slots = 0; // Bit mask of the slots that have a handle.
 		SelfList<MaterialData> streaming_fade_element{ this };
+		uint32_t virtual_slots = 0; // Those of them that bind the pool of a virtual texture instead of the texture.
+		SelfList<MaterialData> virtual_textures_element{ this };
 		uint64_t feedback_pass = 0;
 		uint32_t feedback_material = 0;
 		UVMapping uv_mapping[2];
 		bool uv_mapping_known = false; // False for custom shaders, which can do anything with the coordinates.
 
+		void _update_virtual_texture_infos();
 		void _update_uv_mapping(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms);
 
 		//internally by update_parameters_uniform_set
@@ -360,11 +364,14 @@ private:
 	Mutex material_update_list_mutex;
 
 	SelfList<MaterialData>::List streaming_fade_materials; // All that have room for it in their uniform buffer.
+	SelfList<MaterialData>::List virtual_texture_materials; // All that use one.
 
 	static void _material_uniform_set_erased(void *p_material);
 
 public:
 	void update_streaming_min_lods();
+	// The texture isn't virtual anymore, or gone.
+	void update_materials_with_virtual_texture(TextureStreaming::Handle p_handle);
 
 	static MaterialStorage *get_singleton();
 

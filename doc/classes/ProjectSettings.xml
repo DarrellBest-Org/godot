@@ -3534,6 +3534,16 @@
 		<member name="rendering/textures/streaming/mipmap_bias" type="float" setter="" getter="" default="0.0">
 			Offset added to the mipmap level that texture streaming loads. Positive values load smaller mipmaps than the screen resolution calls for, which saves memory but makes textures blurrier. Negative values load larger ones.
 		</member>
+		<member name="rendering/textures/streaming/virtual_texture_pool_mb" type="int" setter="" getter="" default="64">
+			The video memory, in mebibytes, that the loaded parts of virtual textures share. There is one pool of this size for each texture format in use, for example one for color textures and one for normal maps, and it counts toward [member rendering/textures/streaming/budget_mb]. It is allocated when the first virtual texture of that format is loaded. When a view needs more than fits, virtual textures lose detail everywhere on screen. See [member rendering/textures/streaming/virtual_texture_size].
+		</member>
+		<member name="rendering/textures/streaming/virtual_texture_size" type="int" setter="" getter="" default="0">
+			Streamed textures whose longer side has at least this many pixels are virtual: they are cut into pages of 128×128 pixels, and materials only load the pages that are on screen, at the resolution they are seen at. This saves the most for large textures that don't repeat, such as the ground of a landscape or a scanned building. [code]0[/code] disables virtual textures, and saves the cost of a check in each texture lookup of materials.
+			Any material can use them, and textures don't need to be imported again. Both sides must be powers of two, and the texture must be imported as VRAM Compressed or VRAM Uncompressed, with mipmaps. Texture arrays are never virtual.
+			[b]Note:[/b] Uses that need the full resolution of the texture, which are listed in [member rendering/textures/streaming/enabled], and shaders that sample it in [code]light()[/code], don't load pages but whole mipmaps.
+			[b]Note:[/b] Pages are loaded for what cameras in the main viewport and other viewports see. Reflection probes, ray tracing and XR only show the pages that are already there.
+			[b]Note:[/b] Virtual textures are only supported in the Forward+ renderer, and need [member rendering/textures/streaming/enabled] and [member rendering/textures/streaming/gpu_feedback].
+		</member>
 		<member name="rendering/textures/vram_compression/cache_gpu_compressor" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the GPU texture compressor will cache the local RenderingDevice and its resources (shaders and pipelines), making subsequent imports faster at the cost of increased memory usage.
 		</member>

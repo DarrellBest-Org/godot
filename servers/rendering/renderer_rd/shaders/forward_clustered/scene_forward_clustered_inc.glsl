@@ -313,6 +313,13 @@ layout(set = 0, binding = 18) uniform sampler2D ltc_lut1;
 layout(set = 0, binding = 19) uniform sampler2D ltc_lut2;
 
 layout(set = 0, binding = 20) uniform texture2D area_light_atlas;
+
+// See TexturePageCache.
+layout(set = 0, binding = 21, std430) restrict readonly buffer VirtualTextureTable {
+	uint data[];
+}
+virtual_texture_table;
+
 /* Set 1: Render Pass (changes per render pass) */
 
 layout(set = 1, binding = 0, std140) uniform SceneDataBlock {
@@ -330,7 +337,7 @@ struct ImplementationData {
 	uint ss_effects_flags;
 	float ssao_light_affect;
 	float ssao_ao_affect;
-	uint pad1;
+	uint virtual_texture_sampler; // Mipmap bias and anisotropy of the material samplers, as half floats.
 
 	mat4 sdf_to_bounds;
 

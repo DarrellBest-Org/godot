@@ -91,6 +91,9 @@ public:
 	static Ref<Image> load_image_from_file(Ref<FileAccess> p_file, int p_skip_mips = 0);
 	// Same, for a texture file. Doesn't depend on the resource, so the renderer can call it from any thread.
 	static Vector<Ref<Image>> load_mips_from_path(const String &p_path, int p_first_layer, int p_layer_count, int p_skip_mips);
+	// Reads square parts of single mips, see RenderingServerTypes::TextureStreamingSource. Can be called from any thread too.
+	static Vector<Vector<uint8_t>> load_pages_from_path(const String &p_path, const Vector<RenderingServerTypes::TextureStreamingPage> &p_pages, int p_page_size, int p_border);
+	static bool can_load_pages(const ImageHeader &p_header);
 	// Moves the file's position past the header of the image there, or past the whole image.
 	static ImageHeader read_image_header(const Ref<FileAccess> &p_file);
 	static Error skip_image(const Ref<FileAccess> &p_file);
