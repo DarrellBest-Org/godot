@@ -39,7 +39,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P4 | Entrance exposure: the pool's entrance corridor is 90% near-black on the renderer; find why auto exposure leaves it dark, fix it and the threshold flicker with a test | Claude (Angel's thread) | claimed | `claude/entrance-exposure` | | 2026-12-22 04:30 | film look #74 merged |
 | R2, R3, T3 | Baked light vs Cycles: sky light in the bake comes from about 180 degrees off (known engine bug, `test_bake_sky.py`); fix it, measure every pool view against Cycles in one run, close the largest bounce gaps | Claude (Angel's thread) | in progress | `feature/project-thread-y51345` | | 2026-12-22 04:32 | touches `aaa_bake`, `reference.py`, the pool's lightmap |
 | R5, R15 | Stained glass step 3: the window's lead bars and mullions shadow the patch, and its tint is checked against Cycles; stays soft and diffused | Claude (Angel's thread) | claimed | `claude/glass-bar-shadows` | | 2026-12-22 04:32 | follows #77 |
-
+| G5, T13 | Texture streaming, step 1 of 4: mip streaming in the engine for imported textures within a fixed memory budget (per-texture wanted mip from camera distance and texel density, async loads, memory stats). Then GPU sampler feedback, then arrays/lightmaps/MultiMesh coverage, then virtual textures. Engine C++ on `aaa/4.7` | Claude (Angel's thread) | claimed | `feature/project-thread-xh1kez` | | 2026-12-22 04:30 | base `aaa/4.7`; touches texture and material storage, not mesh storage (G3, R7) |
 
 ## Free to claim (highest impact first)
 
@@ -48,7 +48,6 @@ From the catalog's build order. Claim one by adding a row above.
 - T5, T2: frame times and GPU baselines on Thor for the pool and CONA
 - R3, R4: dynamic GI and probe volumes
 - T8: first engine patches (script-bound lightmap bake, froxel fog resolution)
-- G5: texture streaming
 - R7: hardware ray-traced reflections
 - G6: large-world streaming layer
 - R14, R13: terrain and water
