@@ -250,6 +250,12 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - `aaa playtest` waits 240 s for `HARNESS READY`; with RT on the pool can miss that on a software renderer. Allow a longer first run.
 - With texture streaming on, check whether a card can keep a low mip of a texture that was not resident when it was captured.
 
+## Owed or small, from the R7 step 3 review (PR 120)
+
+- Owed on Thor: GPU time of the sun shadow passes, and a clip with a moving camera (motion is the weak spot).
+- Skip the sun's shadow map for opaque surfaces when nothing else needs it; until then the traced shadow is extra cost.
+- The pool takes 200 to 270 s to load on a software renderer with a cold shader cache and ray tracing on.
+
 ## Owed or small, from the G5 reviews (PRs 83, 93, 115 and 125)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
