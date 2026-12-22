@@ -19,6 +19,13 @@ uniform int frames = 12;
 // The model's bounding sphere in its own space: the frames were shot with this centre and radius.
 uniform vec3 center = vec3(0.0);
 uniform float radius = 1.0;
+// How hard the nearest frame wins over the other three (1: a plain blend). A plain blend fills a leafy crown's gaps with
+// the other frames' leaves and smears its grain; higher keeps both, and turns from frame to frame over a shorter arc.
+uniform float frame_focus : hint_range(1.0, 8.0) = 1.0;
+// How far the cut varies from texel to texel (0: one cut everywhere). A texel half covered by leaves is drawn whole or
+// not at all; with one cut a crown's small gaps all close, with a spread the share of texels drawn follows the cover
+// (after Wyman and McGuire, "Hashed Alpha Testing", 2017). The pattern is fixed to the frames, so it does not crawl.
+uniform float cut_spread : hint_range(0.0, 1.0) = 0.0;
 uniform float alpha_scissor : hint_range(0.0, 1.0) = 0.5;
 // How much alpha grows per mip level, so thin parts keep their coverage far off (0 turns it off).
 uniform float mip_coverage : hint_range(0.0, 1.0) = 0.15;
@@ -154,6 +161,10 @@ void fragment() {
 		frame_blend.x * (1.0 - frame_blend.y),
 		(1.0 - frame_blend.x) * frame_blend.y,
 		frame_blend.x * frame_blend.y);
+	if (frame_focus > 1.0) {
+		weights = pow(weights, vec4(frame_focus));
+		weights /= weights.x + weights.y + weights.z + weights.w;
+	}
 	// Light, shadows and depth at the surface the frames show, not on the flat quad: otherwise the quad facing the
 	// camera and the quad facing the sun (the shadow pass) cross, and the half of the camera's quad behind the
 	// sun's is shadowed in straight-edged wedges (seen on the pool's trees from outside, review on PR 15).
@@ -183,6 +194,14 @@ void fragment() {
 	float lod = 0.5 * log2(max(max(dot(dFdx(texels), dFdx(texels)), dot(dFdy(texels), dFdy(texels))), 1e-8));
 	ALPHA = albedo.a * dot(settled, weights) * (1.0 + max(lod, 0.0) * mip_coverage);
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
+	if (cut_spread > 0.0) {
+		vec2 nearest = weights.x >= max(weights.y, max(weights.z, weights.w)) ? uv00
+			: (weights.y >= max(weights.z, weights.w) ? uv10 : (weights.z >= weights.w ? uv01 : uv11));
+		float across = float(textureSize(albedo_atlas, 0).x / frames);
+		vec2 cell = floor(nearest * across * exp2(-floor(max(lod, 0.0))));
+		float hash = fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
+		ALPHA_SCISSOR_THRESHOLD = clamp(alpha_scissor + (hash - 0.5) * cut_spread, 0.02, 0.98);
+	}
 	vec3 world_normal = normalize(normal * 2.0 - 1.0);
 	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(world_normal, 0.0)).xyz);
 	ROUGHNESS = roughness;
