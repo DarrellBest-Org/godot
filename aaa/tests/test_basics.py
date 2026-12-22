@@ -285,6 +285,19 @@ def test_a_slow_start_that_shows_progress_is_not_a_hang(
     assert runs.stop(run_id)["processes_left"] is False
 
 
+def test_the_first_frame_may_take_longer_than_the_harness_to_load() -> None:
+    """With a cold shader cache the pool's first frame alone took over 240 s after "scene loaded" (2026-12-22)."""
+    child = [sys.executable, "-c", FAKE_GAME]
+    ready: dict[str, Any] = {"timeout": 50, "ready_marker": "HARNESS READY", "ready_timeout": 2}
+    process.run([*child, "0|HARNESS STARTING scene loaded", "4|HARNESS READY run=x"], frame_timeout=20, **ready)
+    started = time.monotonic()
+    with pytest.raises(AaaError, match="nothing for 4 s"):  # still a limit
+        process.run([*child, "0|HARNESS STARTING scene loaded", "60|"], frame_timeout=4, **ready)
+    with pytest.raises(AaaError, match="no sign of the test harness within 2 s"):  # a harness that never loads
+        process.run([*child, "60|"], frame_timeout=30, **ready)
+    assert time.monotonic() - started < 25
+
+
 @pytest.mark.parametrize(
     ("steps", "reason"),
     [
