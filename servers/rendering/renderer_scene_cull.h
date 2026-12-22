@@ -1160,6 +1160,10 @@ public:
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
 
+	// All of a scenario's mesh instances that a ray may hit (not only those in the camera's frustum).
+	LocalVector<RenderGeometryInstance *> ray_tracing_instances;
+	void _update_ray_tracing_scenario(Scenario *p_scenario, const Vector3 &p_camera_position);
+
 	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);
 
@@ -1395,6 +1399,7 @@ public:
 
 	PASS0R(Ref<RenderSceneBuffers>, render_buffers_create)
 	PASS1(gi_set_use_half_resolution, bool)
+	PASS0RC(Dictionary, ray_tracing_get_stats)
 
 	/* Misc */
 	PASS1(set_debug_draw_mode, RSE::ViewportDebugDraw)

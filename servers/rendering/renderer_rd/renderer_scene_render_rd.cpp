@@ -1013,6 +1013,7 @@ bool RendererSceneRenderRD::_debug_draw_can_use_effects(RSE::ViewportDebugDraw p
 		case RSE::VIEWPORT_DEBUG_DRAW_CLUSTER_DECALS:
 		case RSE::VIEWPORT_DEBUG_DRAW_CLUSTER_REFLECTION_PROBES:
 		case RSE::VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER:
+		case RSE::VIEWPORT_DEBUG_DRAW_RAY_TRACING:
 			can_use_effects = false;
 			break;
 		// Modes that draws information over part of the viewport needs camera effects because we see partially the normal draw mode.
@@ -1126,6 +1127,10 @@ void RendererSceneRenderRD::_render_buffers_debug_draw(const RenderDataRD *p_ren
 		}
 	}
 
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_RAY_TRACING && ray_tracing_scene.has_current_tlas()) {
+		_render_ray_tracing_debug(p_render_data);
+	}
+
 	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER) {
 		Size2 rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(rb->get_internal_texture(), texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false);
@@ -1167,6 +1172,81 @@ bool RendererSceneRenderRD::_render_buffers_can_be_storage() {
 
 void RendererSceneRenderRD::gi_set_use_half_resolution(bool p_enable) {
 	gi.half_resolution = p_enable;
+}
+
+void RendererSceneRenderRD::_render_ray_tracing_debug(const RenderDataRD *p_render_data) {
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	const Size2i size = rb->get_internal_size();
+
+	const StringName context = SNAME("ray_tracing");
+	const StringName name = SNAME("debug");
+	RID output;
+	if (rb->has_texture(context, name) && rb->get_texture_format(context, name).width == uint32_t(size.x) && rb->get_texture_format(context, name).height == uint32_t(size.y)) {
+		output = rb->get_texture(context, name);
+	} else {
+		if (rb->has_texture(context, name)) {
+			rb->clear_context(context);
+		}
+		output = rb->create_texture(context, name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, size);
+	}
+
+	RendererRD::RayTracingScene::DebugParams params;
+	params.projection = p_render_data->scene_data->cam_projection;
+	params.cam_transform = p_render_data->scene_data->cam_transform;
+	params.orthogonal = p_render_data->scene_data->cam_orthogonal;
+	const uint32_t layers = p_render_data->scene_data->camera_visible_layers;
+	params.cull_mask = (layers & 0xFF) | ((layers & ~0xFFu) ? 0x80 : 0);
+	params.mode = RendererRD::RayTracingScene::DebugMode(CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/ray_tracing/debug_view")), 0, 3));
+
+	for (uint32_t i = 0; i < (uint32_t)p_render_data->lights->size(); i++) {
+		const RID light = light_storage->light_instance_get_base_light((*p_render_data->lights)[i]);
+		if (light_storage->light_get_type(light) != RSE::LIGHT_DIRECTIONAL) {
+			continue;
+		}
+		const Transform3D xform = light_storage->light_instance_get_base_transform((*p_render_data->lights)[i]);
+		params.has_sun = true;
+		params.sun_direction = xform.basis.get_column(Vector3::AXIS_Z).normalized();
+		params.sun_color = light_storage->light_get_color(light).srgb_to_linear() * light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY);
+		break;
+	}
+
+	const RID env = p_render_data->environment;
+	if (env.is_valid()) {
+		params.exposure = environment_get_exposure(env);
+		const Color ambient = environment_get_ambient_light(env).srgb_to_linear() * environment_get_ambient_light_energy(env);
+		if (ambient.get_luminance() > 0.0f) {
+			params.sky_color = ambient;
+			params.ground_color = ambient * 0.4f;
+		}
+	}
+
+	ray_tracing_scene.draw_debug(output, size, params);
+
+	const Size2 rtsize = texture_storage->render_target_get_size(rb->get_render_target());
+	copy_effects->copy_to_fb_rect(output, texture_storage->render_target_get_rd_framebuffer(rb->get_render_target()), Rect2(Vector2(), rtsize), false, false);
+}
+
+void RendererSceneRenderRD::ray_tracing_update_scenario(RID p_scenario, Span<RenderGeometryInstance *> p_instances) {
+	ray_tracing_scene.update_scenario(p_scenario, p_instances);
+}
+
+void RendererSceneRenderRD::ray_tracing_scenario_free(RID p_scenario) {
+	ray_tracing_scene.scenario_free(p_scenario);
+}
+
+Dictionary RendererSceneRenderRD::ray_tracing_get_stats() const {
+	const RendererRD::RayTracingScene::Stats stats = ray_tracing_scene.get_stats();
+	Dictionary d;
+	d["enabled"] = ray_tracing_scene.is_enabled();
+	d["supported"] = RendererRD::RayTracingScene::is_supported();
+	d["geometries"] = stats.geometries;
+	d["triangles"] = stats.triangles;
+	d["pending_blas"] = stats.pending_blas;
+	d["instances"] = stats.instances;
+	d["heap_bytes"] = stats.heap_bytes;
+	return d;
 }
 
 void RendererSceneRenderRD::positional_soft_shadow_filter_set_quality(RSE::ShadowQuality p_quality) {
@@ -1810,6 +1890,9 @@ void RendererSceneRenderRD::init() {
 		gi.init(&sky);
 	}
 
+	// Before any mesh exists: it registers for every surface's geometry.
+	ray_tracing_scene.init();
+
 	{ //decals
 		RendererRD::TextureStorage::get_singleton()->set_max_decals(max_cluster_elements);
 	}
@@ -1932,6 +2015,8 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	if (is_dynamic_gi_supported()) {
 		gi.free();
 	}
+
+	ray_tracing_scene.free();
 
 	if (is_volumetric_supported()) {
 		RendererRD::Fog::get_singleton()->free_fog_shader();

@@ -1000,6 +1000,10 @@ public:
 
 	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
 
+	/* RAY TRACING */
+
+	virtual Dictionary ray_tracing_get_stats() const = 0;
+
 	/* TESTING */
 
 	virtual RID get_test_cube() = 0;

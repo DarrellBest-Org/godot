@@ -767,6 +767,10 @@
 			Draws the atlas used by [AreaLight3D] nodes in the upper left quadrant of the [Viewport].
 			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering method.
 		</constant>
+		<constant name="DEBUG_DRAW_RAY_TRACING" value="29" enum="DebugDraw">
+			Traces one ray per pixel through the hardware ray tracing scene and shows the hit surfaces lit by the first [DirectionalLight3D] with a ray-traced shadow. Use it to check that the ray tracing scene matches the rasterized one.
+			[b]Note:[/b] Only supported when using the Forward+ rendering method, with [member ProjectSettings.rendering/ray_tracing/enabled] on a GPU with ray query support. Otherwise the regular scene is drawn.
+		</constant>
 		<constant name="DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST" value="0" enum="DefaultCanvasItemTextureFilter">
 			The texture filter reads from the nearest pixel only. This makes the texture look pixelated from up close, and grainy from a distance (due to mipmaps not being sampled).
 		</constant>

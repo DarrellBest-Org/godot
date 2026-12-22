@@ -495,6 +495,10 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 
 	s->material = new_surface.material;
 
+	if (ray_tracing_listener && new_surface.primitive == RSE::PRIMITIVE_TRIANGLES && !(new_surface.format & RSE::ARRAY_FLAG_USE_2D_VERTICES)) {
+		s->ray_tracing_geometry = ray_tracing_listener->ray_tracing_geometry_add(new_surface);
+	}
+
 	mesh->surfaces = (Mesh::Surface **)memrealloc(mesh->surfaces, sizeof(Mesh::Surface *) * (mesh->surface_count + 1));
 	mesh->surfaces[mesh->surface_count] = s;
 	mesh->surface_count++;
@@ -543,6 +547,10 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 
 	if (s.blend_shape_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.blend_shape_buffer);
+	}
+
+	if (s.ray_tracing_geometry != RayTracingGeometryListener::INVALID_GEOMETRY && ray_tracing_listener) {
+		ray_tracing_listener->ray_tracing_geometry_free(s.ray_tracing_geometry);
 	}
 
 	memdelete(p_mesh->surfaces[p_surface]);
