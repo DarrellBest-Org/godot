@@ -450,6 +450,18 @@ The deck tile is wetter and glossier (`tile_floor` wetness 0.62 to 0.8, glaze ro
 a mean abs diff of 3.76 of 255 and view_2 by 1.53, mean luma unchanged (92.7 vs 92.8). Evidence
 `docs/images/wet-puddle-coverage.jpg`.
 
+### Tile (`materials/shaders/surface_tile.gdshader`)
+
+Glazed tile left for years, from world position alone. Per tile: tone, lean (`tile_tilt`), chipped edges and corners
+(`chipping`), cracks (`crack_chance`), and clusters of lost tiles over mortar (`missing_chance`, more where the wear
+volume has run-off, crevices or edges). Floors: `silt` lays a scanned soil (`silt_map`, Poly Haven `brown_mud_02`) in
+ragged patches, thickest in crevices and round low spots; water then stands by depth, so tile lean, grout, chips and
+silt break the puddle's shore and its mirror. Walls: `grime` (film and mould blots), `streaks` (runs), and two heights
+that are off unless the scene's material sets them: `ground_y` with `climb_height` (grime climbing from the ground) and
+`waterline` (scum, scale and algae). Grout and cracks are box-filtered over the pixel, so a far floor keeps its true tone
+instead of a dark grid. Defaults are off for `silt`, `ground_y` and `waterline`. `tests/test_tile_materials.py` checks that
+each tile material sets only parameters the shader has and uses only scans in `aaa_assets.json`. GPU cost not measured.
+
 ## Decals
 
 `aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's

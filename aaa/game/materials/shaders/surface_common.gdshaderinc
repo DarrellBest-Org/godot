@@ -84,11 +84,21 @@ vec3 bump_normal(vec3 view_pos, vec3 view_normal, float height) {
 	return normalize(abs(det) * view_normal - grad);
 }
 
+// Where water stands on a floor: a field with its low spots high, and the level above which it is under water for
+// `amount` (0..1). Both are shared by every floor surface, so a puddle runs on from one material to the next.
+float puddle_field(vec2 floor_pos) {
+	return fbm2(floor_pos * 0.42 + vec2(3.1, 8.4), 4) + 0.18 * value_noise2(floor_pos * 2.7);
+}
+
+float puddle_level(float amount) {
+	return mix(0.78, 0.42, clamp(amount, 0.0, 1.0));
+}
+
 // Standing water on an upward-facing surface: x = puddle (0..1), y = damp halo round it (0..1).
 vec2 puddles(vec3 world_pos, vec3 world_normal, float amount) {
 	float up = smoothstep(0.7, 0.95, world_normal.y);
-	float field = fbm2(world_pos.xz * 0.42 + vec2(3.1, 8.4), 4) + 0.18 * value_noise2(world_pos.xz * 2.7);
-	float level = mix(0.78, 0.42, clamp(amount, 0.0, 1.0));
+	float field = puddle_field(world_pos.xz);
+	float level = puddle_level(amount);
 	float puddle = smoothstep(level, level + 0.035, field) * up * step(0.001, amount);
 	float damp = smoothstep(level - 0.14, level + 0.02, field) * up * step(0.001, amount);
 	return vec2(puddle, damp);

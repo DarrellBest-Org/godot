@@ -36,7 +36,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** StandardMaterial3D, ORMMaterial3D, visual shaders, stencil, bent normals; improved clearcoat in 4.7.
-- **Ours:** Procedural PBR templates, Poly Haven materials, anti-tiling projection, geometry-driven wear volume (`aaa wear`, `AaaWearVolume`, `wear.gdshaderinc`).
+- **Ours:** Procedural PBR templates, Poly Haven materials, anti-tiling projection, geometry-driven wear volume (`aaa wear`, `AaaWearVolume`, `wear.gdshaderinc`). Aged tile (`surface_tile.gdshader`): scanned silt patches, depth-based puddles broken by grout and tile lean, chips, cracks, lost-tile clusters, mould, waterline scale. GPU cost not measured.
 - **Gap to 100:** Layering, per-asset wear masks, photo-matched SSIM, cost on a GPU.
 
 ## How it gets built
