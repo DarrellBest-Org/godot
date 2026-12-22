@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://b06kqbcmmgx0r"
+path="res://.godot/imported/haze_apply.glsl-152d8ff3ea4f44f7bb067081af0cc6db.res"
+
+[deps]
+
+source_file="res://addons/aaa_sky/shaders/haze_apply.glsl"
+dest_files=["res://.godot/imported/haze_apply.glsl-152d8ff3ea4f44f7bb067081af0cc6db.res"]
+
+[params]
+
