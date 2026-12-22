@@ -1,8 +1,8 @@
 # G11 Characters and digital humans
 
-**Rating: 25 / 100.** Goal: 100. Believable people.
+**Rating: 32 / 100.** Goal: 100. Believable people.
 
-**Rating basis:** One still head, built from a CC BY scan by a repeatable pipeline: skin (R12), refracting eyes, strand hair, beard, brows and lashes, knit cloth. The face scores SSIM 0.91 against a path-traced render of the same head under the same light. It blinks, looks around, smiles and opens its mouth (55 expressions, checked beside the path tracer), and its skin wrinkles where an expression squeezes it. The open mouth shows a tongue, gums and enamel, lit through the lips as the path tracer lights them. No body, one person, and no GPU time.
+**Rating basis:** Two kinds of head from one repeatable pipeline. One is built from a CC BY scan: skin (R12), refracting eyes, strand hair, beard, brows and lashes, knit cloth. The face scores SSIM 0.91 against a path-traced render of the same head under the same light. It blinks, looks around, smiles and opens its mouth (55 expressions, checked beside the path tracer), and its skin wrinkles where an expression squeezes it. The open mouth shows a tongue, gums and enamel, lit through the lips as the path tracer lights them. The others are made up from a small JSON file (bones, age, skin tone, freckles, hair, beard, eyes) and need no credit: six examples aged 22 to 68. Four of them, beside the path tracer: SSIM 0.93 to 0.97 on cheek and nose, 0.83 to 0.93 over the frame, where hair is the weak part (grey hairs stand out too much, long hair lacks its rim light, red brows come out brown). No body, and no GPU time.
 
 ## What 100 looks like
 
@@ -34,7 +34,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** Skinning and blend shapes.
 - **Ours:** `AaaHead` and `blender/character/` (see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): a photogrammetry head refitted to ICT-FaceKit topology, its photo unlit, hair grown where the photo has hair. Slice: `slices/portrait/`. The kit's 55 expressions, scaled to this head's eyes, move skin, teeth, tears and hair through one 4.6 MB rig; gaze with lids, idle life.
-- **Gap to 100:** Corrective shapes, a tongue that moves, motion vectors for the moving face, body, variety, level of detail, GPU cost.
+- **Gap to 100:** Corrective shapes, a tongue that moves, motion vectors for the moving face, body, women's and men's faces on request, a level of detail below 55,000 triangles, GPU cost.
 
 ## How it gets built
 
@@ -44,5 +44,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Motion vectors for the moving face, GPU time
-2. Bodies and more people from the same pipeline
+2. Bodies; hair closer to the path tracer
 3. Evaluate OpenRigLogic in Godot
