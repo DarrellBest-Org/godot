@@ -508,7 +508,7 @@ func seams() -> Array[Dictionary]:
 		var angles := marker.global_rotation_degrees
 		var forward := -marker.global_basis.z.normalized()
 		found.append({
-			"name": String(marker.name), "position": [at.x, at.y, at.z],
+			"name": String(marker.name), "node": String(marker.get_path()), "position": [at.x, at.y, at.z],
 			"rotation_degrees": [angles.x, angles.y, angles.z], "direction": [forward.x, forward.y, forward.z],
 		})
 	return found

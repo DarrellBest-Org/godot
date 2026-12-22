@@ -10,8 +10,13 @@ extends EditorScenePostImport
 ## mesh that mixes glass with solid surfaces (a window, a roof with a skylight) is split: the glass surfaces
 ## move to a child "<name>_glass" node and the solid ones keep casting shadows and taking the lightmap.
 ## Turning the whole node off instead let sunlight straight through the pool's timber roof.
+##
+## Slots listed in the project setting `aaa/assets/probe_lit_slots` (carved stone, glazing bars, railings) move to a
+## child "<name>_detail" node in the same way: it casts shadows but is lit by the bake's probes. Fine detail holds most
+## of an ornate piece's triangles, and a lightmap bake slows with every one of them without showing it.
 
 const MATERIAL_DIR_SETTING := "aaa/assets/material_dir"
+const PROBE_LIT_SETTING := "aaa/assets/probe_lit_slots"
 const NO_GI_SLOTS: PackedStringArray = ["glass"]
 
 
@@ -32,34 +37,49 @@ func _assign(node: Node, root: Node, material_dir: String, missing: PackedString
 	var instance := node as MeshInstance3D
 	if instance == null or instance.mesh == null:
 		return
+	var probe_lit: PackedStringArray = ProjectSettings.get_setting(PROBE_LIT_SETTING, PackedStringArray())
 	var see_through: Array[int] = []
+	var detail: Array[int] = []
+	var solid: Array[int] = []
 	for surface in instance.mesh.get_surface_count():
 		var imported := instance.mesh.surface_get_material(surface)
 		var slot := imported.resource_name if imported != null else ""
 		if NO_GI_SLOTS.has(slot):
 			see_through.append(surface)
+		elif probe_lit.has(slot):
+			detail.append(surface)
+		else:
+			solid.append(surface)
 		var path := "%s/%s.tres" % [material_dir, slot]
 		if slot.is_empty() or not ResourceLoader.exists(path):
 			if not missing.has(slot):
 				missing.append(slot)
 			continue
 		instance.mesh.surface_set_material(surface, load(path))
-	if see_through.is_empty():
-		return
 	if see_through.size() == instance.mesh.get_surface_count():
 		_no_baked_light(instance)
 		return
-	var solid: Array[int] = []
-	for surface in instance.mesh.get_surface_count():
-		if not see_through.has(surface):
-			solid.append(surface)
-	var glass := MeshInstance3D.new()
-	glass.name = "%s_glass" % instance.name
-	glass.mesh = _subset(instance.mesh, see_through)
-	_no_baked_light(glass)
-	instance.mesh = _subset(instance.mesh, solid)
-	instance.add_child(glass)
-	glass.owner = root
+	if solid.is_empty():  # a piece that is all detail (a railing) keeps its one node
+		solid = detail
+		detail = []
+		instance.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+	if see_through.is_empty() and detail.is_empty():
+		return
+	var whole := instance.mesh
+	instance.mesh = _subset(whole, solid)
+	if not detail.is_empty():
+		_split_off(instance, "detail", _subset(whole, detail), root).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+	if not see_through.is_empty():
+		_no_baked_light(_split_off(instance, "glass", _subset(whole, see_through), root))
+
+
+static func _split_off(instance: MeshInstance3D, part: String, mesh: Mesh, root: Node) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.name = "%s_%s" % [instance.name, part]
+	node.mesh = mesh
+	instance.add_child(node)
+	node.owner = root
+	return node
 
 
 ## A new mesh with only the given surfaces (arrays, lightmap UV2, materials and names kept).
