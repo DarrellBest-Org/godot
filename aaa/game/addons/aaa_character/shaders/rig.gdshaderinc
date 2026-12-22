@@ -24,26 +24,30 @@ ivec3 rig_triangle(int triangle) {
 	return ivec3(texelFetch(rig_corners, rig_texel(triangle), 0).xyz + 0.5);
 }
 
-/** Movement of a corner, or with `block` 1 the turn of its normal. */
-vec3 rig_move(int corner, int block) {
+/** Movement of a corner and in w how much its skin folds, or with `block` 1 the turn of its normal. */
+vec4 rig_move(int corner, int block) {
 	ivec2 at = rig_texel(corner);
-	vec3 sum = vec3(0.0);
+	vec4 sum = vec4(0.0);
 	for (int i = 0; i < rig_used; i++) {
 		int row = (int(rig_strength[i].x) * 2 + block) * rig_rows + at.y;
-		sum += rig_strength[i].y * texelFetch(rig_moves, ivec2(at.x, row), 0).xyz;
+		sum += rig_strength[i].y * texelFetch(rig_moves, ivec2(at.x, row), 0);
 	}
 	return sum;
 }
 
-/** Moves a mesh vertex that lies in a triangle with weights `second` and `third` for those corners. */
-void rig_mesh(float triangle, float second, float third, inout vec3 vertex, inout vec3 normal) {
+/** Moves a mesh vertex that lies in a triangle with weights `second` and `third` for those corners. Returns how much
+ *  the expression folds the skin there. */
+float rig_mesh(float triangle, float second, float third, inout vec3 vertex, inout vec3 normal) {
 	if (rig_used == 0) {
-		return;
+		return 0.0;
 	}
 	ivec3 corner = rig_triangle(int(triangle + 0.5));
 	vec3 share = vec3(1.0 - second - third, second, third);
-	vertex += share.x * rig_move(corner.x, 0) + share.y * rig_move(corner.y, 0) + share.z * rig_move(corner.z, 0);
-	normal = normalize(normal + share.x * rig_move(corner.x, 1) + share.y * rig_move(corner.y, 1) + share.z * rig_move(corner.z, 1));
+	vec4 move = share.x * rig_move(corner.x, 0) + share.y * rig_move(corner.y, 0) + share.z * rig_move(corner.z, 0);
+	vec4 turn = share.x * rig_move(corner.x, 1) + share.y * rig_move(corner.y, 1) + share.z * rig_move(corner.z, 1);
+	vertex += move.xyz;
+	normal = normalize(normal + turn.xyz);
+	return move.w;
 }
 
 /** The turn of a triangle whose edges from its first corner are `b` and `c`. */
@@ -63,9 +67,9 @@ void rig_strand(float triangle, vec3 offset, inout vec3 point, inout vec3 along,
 	vec3 a = texelFetch(rig_rest, rig_texel(corner.x), 0).xyz;
 	vec3 b = texelFetch(rig_rest, rig_texel(corner.y), 0).xyz - a;
 	vec3 c = texelFetch(rig_rest, rig_texel(corner.z), 0).xyz - a;
-	vec3 move = rig_move(corner.x, 0);
-	vec3 moved_b = b + rig_move(corner.y, 0) - move;
-	vec3 moved_c = c + rig_move(corner.z, 0) - move;
+	vec3 move = rig_move(corner.x, 0).xyz;
+	vec3 moved_b = b + rig_move(corner.y, 0).xyz - move;
+	vec3 moved_c = c + rig_move(corner.z, 0).xyz - move;
 	mat3 stretch = mat3(moved_b, moved_c, normalize(cross(moved_b, moved_c))) * inverse(mat3(b, c, normalize(cross(b, c))));
 	mat3 turn = rig_frame(moved_b, moved_c) * transpose(rig_frame(b, c));
 	point = a + move + stretch * (point - offset - a) + turn * offset;

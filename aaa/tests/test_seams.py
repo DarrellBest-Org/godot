@@ -13,7 +13,13 @@ from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
-DOOR = {"name": "door", "position": [1.0, 1.6, 0.0], "rotation_degrees": [0.0, -90.0, 0.0], "direction": [1, 0, 0]}
+DOOR = {
+    "name": "door",
+    "node": "/root/Hall/door",
+    "position": [1.0, 1.6, 0.0],
+    "rotation_degrees": [0.0, -90.0, 0.0],
+    "direction": [1, 0, 0],
+}
 
 
 class StubRun:
@@ -21,11 +27,12 @@ class StubRun:
 
     def __init__(self, folder: Path, pops: bool) -> None:
         self.folder, self.pops = folder, pops
+        self.seams: list[dict[str, Any]] = [DOOR]
         self.poses: list[tuple[list[float], list[float]]] = []
 
     def request(self, run_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if payload["op"] == "seams":
-            return {"seams": [DOOR]}
+            return {"seams": self.seams}
         at, angles = payload["position"], payload["rotation_degrees"]
         self.poses.append((at, angles))
         rng = np.random.default_rng(3)
@@ -61,6 +68,15 @@ def test_a_lamp_that_pops_at_the_threshold_fails_with_its_frames(settings: Setti
     assert report["status"] == "fail"
     assert all(not c["passed"] for c in report["crossings"])
     assert all(Path(c["side_by_side"]).is_file() and Path(c["heatmap"]).is_file() for c in report["crossings"])
+
+
+def test_seams_that_share_a_name_keep_their_own_frames(settings: Settings, tmp_path: Path) -> None:
+    platform, stub = _platform(settings, tmp_path, pops=False)
+    stub.seams = [DOOR, {**DOOR, "node": "/root/Annex/door"}, {**DOOR, "name": "Door", "node": "/root/Shed/Door"}]
+    crossings = platform.seam_test("run")["crossings"]
+    frames = [frame.lower() for crossing in crossings for frame in crossing["frames"]]
+    assert len(set(frames)) == len(frames) == 12
+    assert [c["node"] for c in crossings[::2]] == ["/root/Hall/door", "/root/Annex/door", "/root/Shed/Door"]
 
 
 def test_an_unknown_seam_or_epsilon_is_refused(settings: Settings, tmp_path: Path) -> None:

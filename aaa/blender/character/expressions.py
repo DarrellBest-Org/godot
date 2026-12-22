@@ -13,11 +13,13 @@ from __future__ import annotations
 import struct
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
+import folds
 import ict_face
 import numpy as np
 from scipy.spatial import cKDTree
-from skin_maps import smooth
+from skin_maps import Regions, smooth
 
 STILL = 0.001  # movement below this (cm) is noise: leaving it out keeps the shapes sparse
 LID_SHAPES = ("eyeBlink", "eyeSquint", "eyeLookDown")
@@ -82,7 +84,7 @@ WIDE = 4096  # texels across the rig's textures
 class Rig:
     """The kit's moving parts as triangles, and how each expression moves and turns their corners."""
 
-    def __init__(self, head: ict_face.Head, shapes: dict[str, np.ndarray]) -> None:
+    def __init__(self, head: ict_face.Head, shapes: dict[str, np.ndarray], seed: int) -> None:
         polygons = [i for part in PARTS for i in range(*part)]
         quads = np.array([(f[0], f[1], f[2], f[-1]) for f in (head.faces[i] for i in polygons)])
         used, index = np.unique(quads, return_inverse=True)
@@ -92,6 +94,9 @@ class Rig:
         self.vertices = head.vertices[used]
         self.names = list(shapes)
         self.moves = np.stack([shapes[name][used] for name in self.names])
+        skin = np.isin(used, [i for face in head.faces[slice(*ict_face.FACE)] for i in face])
+        self.gathers = np.zeros(self.moves.shape[:2])
+        self.gathers[:, skin] = folds.gather(self.vertices[skin], self.moves[:, skin], Regions(head.landmarks), seed)
         rest = ict_face.vertex_normals(self.vertices, self.triangles)
         self.turns = np.stack(
             [ict_face.vertex_normals(self.vertices + move, self.triangles) - rest for move in self.moves]
@@ -130,22 +135,31 @@ class Rig:
     def write(self, path: Path) -> None:
         """ "ARG1", uint32 triangles, vertices, expressions and byte length, then that many bytes behind zlib: three
         textures WIDE across, RGBA. Corners (float32, a triangle a texel), rest positions (float32, metres), and for
-        each expression a block of movements and a block of turns (float16; a block starts a new row)."""
+        each expression a block of movements, how much the skin folds in alpha, and a block of turns (float16; a block
+        starts a new row)."""
 
         def texture(values: np.ndarray, kind: str) -> bytes:
             texels = np.zeros((-(-len(values) // WIDE) * WIDE, 4), kind)
-            texels[: len(values), :3] = values
+            texels[: len(values), : values.shape[1]] = values
             return texels.tobytes()
 
         body = texture(self.triangles, "<f4") + texture(self.vertices * 0.01, "<f4")
-        for move, turn in zip(self.moves, self.turns, strict=True):
-            body += texture(move * 0.01, "<f2") + texture(turn, "<f2")
+        for move, gather, turn in zip(self.moves, self.gathers, self.turns, strict=True):
+            body += texture(np.column_stack([move * 0.01, gather]), "<f2") + texture(turn, "<f2")
         counts = struct.pack("<4I", len(self.triangles), len(self.vertices), len(self.names), len(body))
         path.write_bytes(b"ARG1" + counts + zlib.compress(body, 9))
 
 
-def read(path: Path, weights: dict[str, float], names: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Triangle corners, rest positions and positions under these expression weights of a head.rig, in metres."""
+class Face(NamedTuple):
+    """A head.rig under some expression, in metres."""
+
+    corners: np.ndarray  # of each triangle
+    rest: np.ndarray
+    moved: np.ndarray
+    folded: np.ndarray  # how much of its folds each vertex shows
+
+
+def read(path: Path, weights: dict[str, float], names: list[str]) -> Face:
     data = path.read_bytes()
     triangles, vertices, _, length = struct.unpack_from("<4I", data, 4)
     body = memoryview(zlib.decompress(data[20:]))
@@ -153,12 +167,12 @@ def read(path: Path, weights: dict[str, float], names: list[str]) -> tuple[np.nd
     corner_texels, vertex_texels = (-(-n // WIDE) * WIDE for n in (triangles, vertices))
     corners = np.frombuffer(body, "<f4", triangles * 4).reshape(-1, 4)[:, :3].astype(int)
     rest = np.frombuffer(body, "<f4", vertices * 4, corner_texels * 16).reshape(-1, 4)[:, :3]
-    moved = rest.astype(float)
+    posed = np.column_stack([rest, np.zeros(vertices)]).astype(float)
     start = (corner_texels + vertex_texels) * 16
     for name, weight in weights.items():
         at = start + names.index(name) * 2 * vertex_texels * 8
-        moved += weight * np.frombuffer(body, "<f2", vertices * 4, at).reshape(-1, 4)[:, :3]
-    return corners, rest, moved
+        posed += weight * np.frombuffer(body, "<f2", vertices * 4, at).reshape(-1, 4)
+    return Face(corners, rest, posed[:, :3], posed[:, 3])
 
 
 def follow(points: np.ndarray, rest: np.ndarray, moved: np.ndarray) -> np.ndarray:

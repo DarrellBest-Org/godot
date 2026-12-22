@@ -2,11 +2,13 @@ class_name AaaSkyHaze
 extends CompositorEffect
 ## Distance haze from the same air as the sky: far things lose their own light, blue first, and gain the light the air
 ## scatters toward the eye, so they fade into the sky behind them whatever the hour. AaaSky makes and feeds it; put it
-## first on the Compositor (exposure and lens effects should see the hazed frame). It covers opaque surfaces and what
-## is drawn over them; glass and particles get the haze of the surface behind them. Leave Environment's own distance
+## first on the Compositor (exposure and lens effects should see the hazed frame). Under broken clouds their shadows
+## show in it as shafts and dark bands. It covers opaque surfaces and what is drawn over them; a transparent material
+## gets the haze of the surface behind it, unless it asks for its own (see `feed`). Leave Environment's own distance
 ## fog off with it; volumetric fog still adds what is close.
 
-const VOLUME := Vector3i(32, 32, 32)
+## Cells across, down and away; one slice more holds what cloud shadows do to the sky.
+const VOLUME := Vector3i(64, 40, 48)
 const CONTEXT := &"aaa_sky"
 const VOLUME_SHADER := "res://addons/aaa_sky/shaders/haze_volume.glsl"
 const APPLY_SHADER := "res://addons/aaa_sky/shaders/haze_apply.glsl"
@@ -18,6 +20,15 @@ var tables: AaaSkyTables
 ## Kilometres per unit of the world, and the height of the world's origin above the sky's ground.
 var km_per_unit := 0.001
 var origin_height := 0.0
+## Whether the moon lights the haze as well.
+var moonlit := false
+## Whether clouds shade it, which lamp they shade (0 the sun, 1 the moon), and their shadow map: centre (x, z) and side
+## in km.
+var shaded := false
+var shaded_lamp := 0
+var shade := Vector3(0.0, 0.0, 1.0)
+## Toward that lamp.
+var lamp := Vector3.UP
 
 var _rd: RenderingDevice
 var _volume_shader: RID
@@ -26,6 +37,8 @@ var _volume_pipeline: RID
 var _apply_pipeline: RID
 var _nearest: RID
 var _owned: Array[RID] = []
+## Copies of the last frame's volumes for transparent materials, made only once a material asked for them.
+var _for_materials: Array[Texture3DRD] = []
 
 
 func _init() -> void:
@@ -39,12 +52,35 @@ func _init() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _rd != null:
+		for texture in _for_materials:
+			texture.texture_rd_rid = RID()
 		var rd := _rd
 		var owned := _owned
 		RenderingServer.call_on_render_thread(func() -> void:
 			for rid in owned:
 				if rid.is_valid():
 					rd.free_rid(rid))
+
+
+## Lets a transparent material whose shader includes haze_material.gdshaderinc take the haze of its own distance. Once is
+## enough, until the haze is turned off or on again. With several viewports it is the haze of the one drawn last.
+func feed(material: ShaderMaterial) -> void:
+	if _rd == null:
+		return
+	if _for_materials.is_empty():
+		_for_materials = [Texture3DRD.new(), Texture3DRD.new()]
+		RenderingServer.call_on_render_thread(_create_for_materials)
+	material.set_shader_parameter(&"aaa_haze_added", _for_materials[0])
+	material.set_shader_parameter(&"aaa_haze_kept", _for_materials[1])
+	material.set_shader_parameter(&"aaa_haze_fed", enabled)
+
+
+func _create_for_materials() -> void:
+	for i in 2:
+		var rid := _rd.texture_create(_volume_format(), RDTextureView.new())
+		_rd.texture_clear(rid, [Color(0.0, 0.0, 0.0, 1.0), Color(1.0, 1.0, 1.0, 0.001)][i], 0, 1, 0, 1)
+		_owned.append(rid)
+		_for_materials[i].texture_rd_rid = rid
 
 
 func _create() -> void:
@@ -71,7 +107,8 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	if not buffers.has_texture(CONTEXT, &"added_0"):
 		for view in views:
 			for layer in ["added_", "kept_"]:
-				_make_volume(buffers, StringName(layer + str(view)))
+				buffers.create_texture_from_format(CONTEXT, StringName(layer + str(view)), _volume_format(),
+					RDTextureView.new(), true)
 	var camera := scene.get_cam_transform()
 	_rd.draw_command_begin_label("AaaSkyHaze", Color.WHITE)
 	for view in views:
@@ -82,23 +119,37 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 		var eye := camera * scene.get_view_eye_offset(view)
 		var added := buffers.get_texture(CONTEXT, StringName("added_" + str(view)))
 		var kept := buffers.get_texture(CONTEXT, StringName("kept_" + str(view)))
-		_dispatch(_volume_pipeline, _volume_shader, [
-			AaaSkyTables.block(tables.params), AaaSkyTables.sampled(1, tables.linear, tables.transmittance_rid),
-			AaaSkyTables.sampled(2, tables.linear, tables.multiple_rid), AaaSkyTables.image(3, added),
-			AaaSkyTables.image(4, kept),
-		], PackedFloat32Array([
-			corner.x, corner.y, corner.z, 0.0, across.x, across.y, across.z, 0.0, down.x, down.y, down.z, range_km,
-			origin_height + eye.y * km_per_unit, 0.0, 0.0, 0.0,
-		]), Vector2i(VOLUME.x, VOLUME.y))
+		var lamps: Array[RID] = [tables.params]
+		if moonlit:
+			lamps.append(tables.moon_params)
+		if tables.city_on_one_side:
+			lamps.append(tables.city_params)
+		for i in lamps.size():
+			_dispatch(_volume_pipeline, _volume_shader, [
+				AaaSkyTables.block(lamps[i]), AaaSkyTables.sampled(1, tables.linear, tables.transmittance_rid),
+				AaaSkyTables.sampled(2, tables.linear, tables.multiple_rid), AaaSkyTables.image(3, added),
+				AaaSkyTables.image(4, kept), AaaSkyTables.sampled(5, tables.linear, tables.shadow.texture_rd_rid),
+			], PackedFloat32Array([
+				corner.x, corner.y, corner.z, 0.0, across.x, across.y, across.z, 0.0, down.x, down.y, down.z, range_km,
+				origin_height + eye.y * km_per_unit, float(i), km_per_unit, float(shaded and i == shaded_lamp),
+				shade.x - eye.x * km_per_unit, shade.y - eye.z * km_per_unit, shade.z, 0.0,
+			]), Vector2i(VOLUME.x, VOLUME.y))
 		var push := PackedFloat32Array()
 		for column: Vector4 in [unproject.x, unproject.y, unproject.z, unproject.w]:
 			push.append_array([column.x, column.y, column.z, column.w])
-		push.append_array([size.x, size.y, range_km, km_per_unit])
+		var seen_lamp := lamp * camera.basis.orthonormalized()
+		push.append_array([size.x, size.y, range_km, km_per_unit, seen_lamp.x, seen_lamp.y, seen_lamp.z, float(shaded)])
 		_dispatch(_apply_pipeline, _apply_shader, [
-			AaaSkyTables.image(0, buffers.get_color_layer(view)),
+			AaaSkyTables.block(lamps[mini(shaded_lamp, lamps.size() - 1)]),
+			AaaSkyTables.image(4, buffers.get_color_layer(view)),
 			AaaSkyTables.sampled(1, _nearest, buffers.get_depth_layer(view)),
 			AaaSkyTables.sampled(2, tables.linear, added), AaaSkyTables.sampled(3, tables.linear, kept),
 		], push, size)
+		if view == 0 and not _for_materials.is_empty():
+			var whole := Vector3(VOLUME) + Vector3(0.0, 0.0, 1.0)
+			for i in 2:
+				_rd.texture_copy([added, kept][i], _for_materials[i].texture_rd_rid, Vector3.ZERO, Vector3.ZERO, whole,
+					0, 0, 0, 0)
 	_rd.draw_command_end_label()
 
 
@@ -109,15 +160,16 @@ func _ray(unproject: Projection, x: float, y: float) -> Vector3:
 	return point / absf(point.z)
 
 
-func _make_volume(buffers: RenderSceneBuffersRD, volume: StringName) -> void:
+func _volume_format() -> RDTextureFormat:
 	var format := RDTextureFormat.new()
 	format.texture_type = RenderingDevice.TEXTURE_TYPE_3D
 	format.format = AaaSkyTables.HALF
 	format.width = VOLUME.x
 	format.height = VOLUME.y
-	format.depth = VOLUME.z
-	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-	buffers.create_texture_from_format(CONTEXT, volume, format, RDTextureView.new(), true)
+	format.depth = VOLUME.z + 1
+	format.usage_bits = (RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT)
+	return format
 
 
 func _dispatch(pipeline: RID, shader: RID, uniforms: Array, push: PackedFloat32Array, extent: Vector2i) -> void:

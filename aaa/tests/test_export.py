@@ -74,6 +74,7 @@ def test_the_temporary_preset_names_its_platform_and_keeps_the_pck_beside_the_bi
     text = preset_text(TARGETS["linux"], tmp_path / "game.x86_64")
     assert preset_names(text) == ["Linux"]
     assert 'platform="Linux"' in text and "embed_pck=false" in text
+    assert 'include_filter="*.hair, *.rig, *.json"' in text
     assert "bundle_identifier" in preset_text(TARGETS["macos"], tmp_path / "game.zip")
     assert preset_names(preset_text(TARGETS["windows"], tmp_path / "game.exe")) == ["Windows Desktop"]
 
