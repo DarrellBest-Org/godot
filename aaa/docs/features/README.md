@@ -179,7 +179,7 @@ is part of the first feature that needs it.
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 62 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 46 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 20 | Engine C++ and add-ons; RigLogic is MIT |
+| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 23 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 18 | Add-on first, engine if needed |
@@ -189,7 +189,7 @@ is part of the first feature that needs it.
 | G18 | [Cinematics](G18-cinematics.md) | 30 | Add-on |
 | G19 | [Networking](G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
-| G21 | [Save and world state](G21-save-and-world-state.md) (new) | 20 | Add-on |
+| G21 | [Save and world state](G21-save-and-world-state.md) (new) | 40 | Add-on |
 | G22 | [Localization and accessibility](G22-localization-and-accessibility.md) (new) | 45 | Add-on |
 | G23 | [UI framework](G23-ui-framework.md) (new) | 55 | Add-on |
 | G24 | [Input and haptics](G24-input-and-haptics.md) (new) | 45 | GDExtension |

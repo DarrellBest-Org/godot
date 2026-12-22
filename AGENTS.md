@@ -297,7 +297,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 62 | Add-on |
 | G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 46 | Add-on |
 | G10 | [Animation](aaa/docs/features/G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 20 | Engine C++ and add-ons; RigLogic is MIT |
+| G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 23 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](aaa/docs/features/G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 18 | Add-on first, engine if needed |
@@ -307,7 +307,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 30 | Add-on |
 | G19 | [Networking](aaa/docs/features/G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
-| G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 20 | Add-on |
+| G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 40 | Add-on |
 | G22 | [Localization and accessibility](aaa/docs/features/G22-localization-and-accessibility.md) (new) | 45 | Add-on |
 | G23 | [UI framework](aaa/docs/features/G23-ui-framework.md) (new) | 55 | Add-on |
 | G24 | [Input and haptics](aaa/docs/features/G24-input-and-haptics.md) (new) | 45 | GDExtension |
