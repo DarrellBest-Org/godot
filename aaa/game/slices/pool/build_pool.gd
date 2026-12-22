@@ -193,18 +193,20 @@ func _build_props() -> void:
 		_place(props, "starting_block", Vector3(8.75, 0, z))
 	for z in range(-5, 6, 2):
 		_place(props, "pipe_run_2", Vector3(HALF_X - 0.012, 2.6, z), -90)
-	_place(props, "debris_a", Vector3(-3, -DEPTH, -1), 20)
+	_place(props, "debris_a", Vector3(-3, -DEPTH, -1.75), 20)
 	_place(props, "debris_b", Vector3(5, -DEPTH, 1), 140)
 	_place(props, "debris_c", Vector3(7, 0, -5.2), 65)
 	_place(props, "debris_a", Vector3(-11.2, 0, 5.2), 250)
 	_place(props, "debris_b", Vector3(1.5, -DEPTH, -2.4), 300)
-	# Fallen plaster and boarding: one heap on the deck against the north wall, one on the basin floor. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
-	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.18)
-	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1), Vector2(3.0, 2.6), 0.55, 40000, 12, 0.18)
-	# Litter: a thin layer of chips, shards and grit over the basin floor and along both decks.
-	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.4, 5.6), 0.01, 9000, 21, 0.06, 0.3)
-	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.6), Vector2(22.0, 2.4), 0.008, 5000, 22, 0.05, 0.3)
-	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.6), Vector2(22.0, 2.4), 0.008, 5000, 23, 0.05, 0.3)
+	# Fallen plaster, brick and concrete: one heap on the deck against the north wall, one slumped against the basin's
+	# north wall. Fragments are generated when the scene loads (addons/aaa_rubble), never stored.
+	_rubble(props, "RubbleDeck", Vector3(7, 0, -4.7), Vector2(3.4, 2.4), 0.7, 60000, 11, 0.24)
+	_rubble(props, "RubbleBasin", Vector3(-3, -DEPTH, -1.75), Vector2(4.2, 2.5), 0.6, 60000, 12, 0.24)
+	# Litter: crumbs, chips and a few bigger pieces, lying mostly in the soil at the walls and in the corners.
+	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.9, 5.9), 0.01, 16000, 21, 0.2, 0.3, ^"../DriftBasin")
+	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.8, 2.5), 0.008, 10000, 22, 0.16, 0.3, ^"../DriftDeck")
+	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.8, 2.5), 0.008, 10000, 23, 0.16, 0.3, ^"../DriftDeck")
+	_drifts(props)
 	_dress()
 
 
@@ -463,8 +465,9 @@ func _dress() -> void:
 
 
 func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2, peak: float, count: int,
-		pile_seed: int, size_max: float = 0.3, thickness: float = 0.4) -> void:
+		pile_seed: int, size_max: float = 0.3, thickness: float = 0.4, soil: NodePath = ^"") -> void:
 	var field: Node3D = load("res://addons/aaa_rubble/rubble_field.gd").new()
+	var litter := peak < 0.05
 	field.name = node_name
 	field.position = at
 	field.set(&"footprint", footprint)
@@ -472,14 +475,100 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	field.set(&"fragment_count", count)
 	field.set(&"seed", pile_seed)
 	field.set(&"size_max", size_max)
-	field.set(&"size_min", minf(0.02, size_max * 0.5))
+	field.set(&"size_min", 0.01 if litter else 0.02)
 	field.set(&"thickness", thickness)
-	# Fallen plaster (cream), concrete (grey), brick from behind the plaster (red) and glazed tile (green).
-	field.set(&"palette", PackedColorArray([
-		Color(1.05, 1.0, 0.92), Color(1.0, 0.97, 0.9), Color(0.85, 0.85, 0.85), Color(0.72, 0.72, 0.74),
-		Color(0.92, 0.62, 0.52), Color(0.72, 0.9, 0.82)]))
-	field.set(&"material", load("res://materials/rubble.tres"))
+	# Fallen plaster (cream and pale green paint), the hall's green and white tile, brick from behind the plaster and
+	# concrete from the deck: each piece cut from its stock, with its finished face and its breaks.
+	field.set(&"paint_colors", PackedColorArray([Color(0.76, 0.72, 0.63), Color(0.69, 0.72, 0.64), Color(0.78, 0.76, 0.7)]))
+	field.set(&"glaze_colors", PackedColorArray([
+		Color(0.5, 0.66, 0.54), Color(0.4, 0.58, 0.5), Color(0.7, 0.71, 0.67), Color(0.64, 0.66, 0.62)]))
+	field.set(&"soil", soil)
+	field.set(&"rectangular", litter)
+	field.set(&"size_exponent", 2.9 if litter else 2.5)
+	field.set(&"concrete_color", Color(0.47, 0.45, 0.41))
+	field.set(&"cell_size", 8.0 if litter else 4.0)
+	field.set(&"contact_min_size", 0.02 if litter else 0.05)
+	field.set(&"spill", 0.08 if litter else 0.05)
+	field.set(&"large_size", 0.06 if litter else 0.16)  # from here on they cast shadows
+	field.set(&"small_size", 0.025 if litter else 0.06)
+	var scans: Array[PackedScene] = []
+	for rock: String in ["moon_rock_01", "moon_rock_02", "moon_rock_04"]:
+		var scan := "res://assets/polyhaven/%s/%s_1k.gltf" % [rock, rock]
+		if ResourceLoader.exists(scan):
+			scans.append(load(scan))
+	field.set(&"scan_scenes", scans)
+	# Thin litter is grit, crumbs of concrete and plaster and tile chips and the odd bit of brick.
+	field.set(&"kind_shares", PackedFloat32Array([0.4, 0.3, 0.25, 0.05] if litter else [0.25, 0.27, 0.16, 0.32]))
+	field.set(&"patchiness", 0.35 if litter else 0.0)
+	# Heaps sit in a bed of their own dust and grit; thin litter is the bed.
+	field.set(&"dust_bed", not litter)
+	var debris := "res://assets/polyhaven/concrete_debris/concrete_debris_%s_2k.jpg"
+	if ResourceLoader.exists(debris % "nor_gl"):
+		field.set(&"dust_normal", load(debris % "nor_gl"))
+		field.set(&"dust_orm", load(debris % "arm"))
+		var kit := ShaderMaterial.new()
+		kit.shader = load("res://addons/aaa_rubble/rubble_kit.gdshader")
+		kit.set_shader_parameter(&"grain_normal", load(debris % "nor_gl"))
+		kit.set_shader_parameter(&"use_grain_normal", true)
+		field.set(&"material", kit)
 	_add(parent, field)
+
+
+## Soil and silt banked up against the basin's and the hall's walls and round the heaps (addons/aaa_drift), generated
+## when the scene loads. Visual only: the walking route keeps its floor.
+func _drifts(parent: Node3D) -> void:
+	var soil := ShaderMaterial.new()
+	soil.shader = load("res://addons/aaa_drift/drift_soil.gdshader")
+	var scan := "res://assets/polyhaven/%s/%s_%s_2k.jpg"
+	for layer: Array in [["grit", "brown_mud_rocks_01"], ["dry", "brown_mud_dry"]]:
+		for map: Array in [["albedo", "diff"], ["normal", "nor_gl"], ["arm", "arm"], ["height", "disp"]]:
+			var path: String = scan % [layer[1], layer[1], map[1]]
+			if ResourceLoader.exists(path):
+				soil.set_shader_parameter("%s_%s" % [layer[0], map[0]], load(path))
+				soil.set_shader_parameter(&"use_scans", true)
+	var chips := PackedColorArray([Color(0.6, 0.57, 0.5), Color(0.45, 0.55, 0.47), Color(0.5, 0.3, 0.22),
+			Color(0.62, 0.62, 0.58), Color(0.42, 0.4, 0.37)])
+	const FACE := 5.97  # the hall walls' inner faces
+	const END := 11.97
+	const COPING := 0.35
+	var deck_walls := PackedVector2Array([
+		Vector2(-END, -FACE), Vector2(END, -FACE), Vector2(-END, FACE), Vector2(END, FACE),
+		Vector2(END, -FACE), Vector2(END, FACE),
+		# The door (z = -2 to 0) stays clear.
+		Vector2(-END, -FACE), Vector2(-END, -2.1), Vector2(-END, 0.1), Vector2(-END, FACE),
+		# Dirt swept against the coping stones, which stand 4 cm proud.
+		Vector2(-BASIN_X, -BASIN_Z - COPING), Vector2(BASIN_X, -BASIN_Z - COPING),
+		Vector2(-BASIN_X, BASIN_Z + COPING), Vector2(BASIN_X, BASIN_Z + COPING)])
+	var deck_weights := PackedFloat32Array([1, 1, 1, 1, 1, 0.6, 0.6])
+	for x in range(-8, 9, 4):  # the columns' front faces
+		for side: float in [-1.0, 1.0]:
+			deck_walls.append_array([Vector2(x - 0.34, side * (HALF_Z - 0.59)), Vector2(x + 0.34, side * (HALF_Z - 0.59))])
+			deck_weights.append(0.7)
+	for entry: Dictionary in [
+		{
+			"name": "DriftBasin", "position": Vector3(0, -DEPTH, 0), "size": Vector2(2 * BASIN_X, 2 * BASIN_Z),
+			"seed": 51, "peak_height": 0.12, "reach_min": 0.25, "reach_max": 1.5, "patches": 0.62, "gaps": 0.4, "raggedness": 0.75,
+			"walls": PackedVector2Array([
+				Vector2(-BASIN_X, -BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, BASIN_Z),
+				Vector2(-BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(BASIN_X, BASIN_Z)]),
+			# The heap, the debris models, the bags in the corner and the tyre.
+			"mounds": PackedVector4Array([Vector4(-3, -1.75, 1.9, 0.07), Vector4(5, 1, 0.8, 0.04),
+				Vector4(1.5, -2.4, 0.8, 0.05), Vector4(-6.7, -2.3, 0.7, 0.05), Vector4(3.0, 1.6, 0.4, 0.03)]),
+		},
+		{
+			"name": "DriftDeck", "position": Vector3.ZERO, "size": Vector2(2 * END, 2 * FACE),
+			"seed": 52, "peak_height": 0.1, "reach_min": 0.2, "reach_max": 1.3, "patches": 0.55, "gaps": 0.4, "raggedness": 0.75,
+			"walls": deck_walls, "wall_weights": deck_weights,
+			"mounds": PackedVector4Array([Vector4(7, -4.7, 1.75, 0.05), Vector4(-11.2, 5.2, 0.8, 0.04)]),
+			"holes": [Rect2(-BASIN_X - COPING, -BASIN_Z - COPING, 2 * (BASIN_X + COPING), 2 * (BASIN_Z + COPING))] as Array[Rect2],
+		},
+	]:
+		var drift: Node3D = load("res://addons/aaa_drift/drift_bank.gd").new()
+		for key: String in entry:
+			drift.set(key, entry[key])
+		drift.set(&"material", soil)
+		drift.set(&"chip_colors", chips)
+		_add(parent, drift)
 
 
 # --- wear ----------------------------------------------------------------------------------------------

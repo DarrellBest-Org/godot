@@ -140,11 +140,7 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return await _harness.run_route(str(r.get("name", "")))
 		"perf":
 			var recorder := _harness.PerfRecorder.new() as RefCounted
-			recorder.call(&"start", _harness.get_viewport())
-			var sample := Callable(recorder, &"sample")
-			tree.process_frame.connect(sample)
-			await tree.create_timer(clampf(float(r.get("seconds", 3.0)), 0.2, 120.0), true, false, true).timeout
-			tree.process_frame.disconnect(sample)
+			await recorder.call(&"record", tree, _harness.get_viewport(), clampf(float(r.get("seconds", 3.0)), 0.2, 120.0))
 			return recorder.call(&"summary", bool(r.get("samples", false)))
 		"pause", "resume":
 			tree.paused = r["op"] == "pause"

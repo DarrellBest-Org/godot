@@ -198,21 +198,24 @@ func _step_route_and_perf() -> Array[Dictionary]:
 	var recorder: PerfRecorder = null
 	if _args.has("perf"):
 		recorder = PerfRecorder.new()
-		recorder.start(get_viewport())
-		get_tree().process_frame.connect(recorder.sample)
 	if _args.has("route"):
+		if recorder != null:
+			recorder.start(get_viewport())
+			get_tree().process_frame.connect(recorder.sample)
 		var result := await run_route(_args["route"])
 		print("ROUTE %s %s %ss %s" % ["OK" if result["ok"] else "FAIL", result.get("route", ""),
 				result.get("seconds", 0), result.get("reason", "")])
 		result["step"] = "route"
 		steps.append(result)
+		if recorder != null:
+			get_tree().process_frame.disconnect(recorder.sample)
 	else:
-		await get_tree().create_timer(maxf(float(_args["perf"]), 0.1), true, false, true).timeout
+		await recorder.record(get_tree(), get_viewport(), maxf(float(_args["perf"]), 0.1))
 	if recorder != null:
-		get_tree().process_frame.disconnect(recorder.sample)
 		var summary := recorder.summary(true)
 		summary["step"] = "perf"
 		summary["ok"] = summary["frames"] > 0
+		summary["reason"] = "" if summary["ok"] else "no frame was recorded"
 		summary["during"] = "route" if _args.has("route") else "idle"
 		summary["load_ms"] = _load_ms
 		write_json("perf.json", {"run": describe_run(), "perf": summary})
