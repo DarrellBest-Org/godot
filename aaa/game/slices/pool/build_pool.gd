@@ -205,6 +205,7 @@ func _build_props() -> void:
 	_rubble(props, "LitterBasin", Vector3(0, -DEPTH, 0), Vector2(15.4, 5.6), 0.01, 9000, 21, 0.06, 0.3)
 	_rubble(props, "LitterDeckSouth", Vector3(0, 0, 4.6), Vector2(22.0, 2.4), 0.008, 5000, 22, 0.05, 0.3)
 	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.6), Vector2(22.0, 2.4), 0.008, 5000, 23, 0.05, 0.3)
+	_drifts(props)
 	_dress()
 
 
@@ -495,6 +496,63 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 		kit.set_shader_parameter(&"use_grain_normal", true)
 		field.set(&"material", kit)
 	_add(parent, field)
+
+
+## Soil and silt banked up against the basin's and the hall's walls and round the heaps (addons/aaa_drift), generated
+## when the scene loads. Visual only: the walking route keeps its floor.
+func _drifts(parent: Node3D) -> void:
+	var soil := ShaderMaterial.new()
+	soil.shader = load("res://addons/aaa_drift/drift_soil.gdshader")
+	var scan := "res://assets/polyhaven/%s/%s_%s_2k.jpg"
+	for layer: Array in [["grit", "brown_mud_rocks_01"], ["dry", "brown_mud_dry"]]:
+		for map: Array in [["albedo", "diff"], ["normal", "nor_gl"], ["arm", "arm"], ["height", "disp"]]:
+			var path: String = scan % [layer[1], layer[1], map[1]]
+			if ResourceLoader.exists(path):
+				soil.set_shader_parameter("%s_%s" % [layer[0], map[0]], load(path))
+				soil.set_shader_parameter(&"use_scans", true)
+	var chips := PackedColorArray([Color(0.6, 0.57, 0.5), Color(0.45, 0.55, 0.47), Color(0.5, 0.3, 0.22),
+			Color(0.62, 0.62, 0.58), Color(0.42, 0.4, 0.37)])
+	const FACE := 5.97  # the hall walls' inner faces
+	const END := 11.97
+	const COPING := 0.35
+	var deck_walls := PackedVector2Array([
+		Vector2(-END, -FACE), Vector2(END, -FACE), Vector2(-END, FACE), Vector2(END, FACE),
+		Vector2(END, -FACE), Vector2(END, FACE),
+		# The door (z = -2 to 0) stays clear.
+		Vector2(-END, -FACE), Vector2(-END, -2.1), Vector2(-END, 0.1), Vector2(-END, FACE),
+		# Dirt swept against the coping stones, which stand 4 cm proud.
+		Vector2(-BASIN_X, -BASIN_Z - COPING), Vector2(BASIN_X, -BASIN_Z - COPING),
+		Vector2(-BASIN_X, BASIN_Z + COPING), Vector2(BASIN_X, BASIN_Z + COPING)])
+	var deck_weights := PackedFloat32Array([1, 1, 1, 1, 1, 0.6, 0.6])
+	for x in range(-8, 9, 4):  # the columns' front faces
+		for side: float in [-1.0, 1.0]:
+			deck_walls.append_array([Vector2(x - 0.34, side * (HALF_Z - 0.59)), Vector2(x + 0.34, side * (HALF_Z - 0.59))])
+			deck_weights.append(0.7)
+	for entry: Dictionary in [
+		{
+			"name": "DriftBasin", "position": Vector3(0, -DEPTH, 0), "size": Vector2(2 * BASIN_X, 2 * BASIN_Z),
+			"seed": 51, "peak_height": 0.12, "reach_min": 0.25, "reach_max": 1.5, "patches": 0.62, "gaps": 0.4, "raggedness": 0.75,
+			"walls": PackedVector2Array([
+				Vector2(-BASIN_X, -BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, BASIN_Z),
+				Vector2(-BASIN_X, -BASIN_Z), Vector2(-BASIN_X, BASIN_Z), Vector2(BASIN_X, -BASIN_Z), Vector2(BASIN_X, BASIN_Z)]),
+			# The heap, the debris models, the bags in the corner and the tyre.
+			"mounds": PackedVector4Array([Vector4(-3, -1, 1.75, 0.06), Vector4(5, 1, 0.8, 0.04),
+				Vector4(1.5, -2.4, 0.8, 0.05), Vector4(-6.7, -2.3, 0.7, 0.05), Vector4(3.0, 1.6, 0.4, 0.03)]),
+		},
+		{
+			"name": "DriftDeck", "position": Vector3.ZERO, "size": Vector2(2 * END, 2 * FACE),
+			"seed": 52, "peak_height": 0.1, "reach_min": 0.2, "reach_max": 1.3, "patches": 0.55, "gaps": 0.4, "raggedness": 0.75,
+			"walls": deck_walls, "wall_weights": deck_weights,
+			"mounds": PackedVector4Array([Vector4(7, -4.7, 1.75, 0.05), Vector4(-11.2, 5.2, 0.8, 0.04)]),
+			"holes": [Rect2(-BASIN_X - COPING, -BASIN_Z - COPING, 2 * (BASIN_X + COPING), 2 * (BASIN_Z + COPING))] as Array[Rect2],
+		},
+	]:
+		var drift: Node3D = load("res://addons/aaa_drift/drift_bank.gd").new()
+		for key: String in entry:
+			drift.set(key, entry[key])
+		drift.set(&"material", soil)
+		drift.set(&"chip_colors", chips)
+		_add(parent, drift)
 
 
 # --- wear ----------------------------------------------------------------------------------------------

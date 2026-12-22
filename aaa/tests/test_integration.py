@@ -644,6 +644,47 @@ def test_the_player_stands_on_the_rubble_heap_instead_of_sinking_through_it(sett
 
 
 @pytest.mark.godot
+def test_a_soil_drift_banks_up_against_walls_and_thins_to_nothing_at_its_rim(settings: Settings) -> None:
+    def bank(seed: int) -> dict[str, Any]:
+        lines = Platform(settings).build("res://addons/aaa_drift/drift_check.gd", [str(seed)])["lines"]
+        line = next(line for line in lines if line.startswith("BUILD DRIFT "))
+        stats: dict[str, Any] = json.loads(line.removeprefix("BUILD DRIFT "))
+        return stats
+
+    first, again, other = bank(7), bank(7), bank(8)
+    for stats in (first, other):
+        assert stats["corner"] > stats["wall"] > 5 * stats["open"], "most in the corner, little on the open floor"
+        assert 0.03 < stats["wall"] < 0.15 and stats["highest"] < 0.25, "centimeters, not a dune"
+        assert stats["mound"] > 0.03, "soil round the foot of a heap"
+        assert stats["rim_height"] < 0.005, "no step at the outline"
+        assert 0.05 < stats["covered_half_meter_out"] < 0.95, "a broken outline, neither bare nor a stripe"
+        assert stats["triangles_in_hole"] == 0 and stats["facing_down"] == 0
+        assert stats["height_at_error"] < 1e-4, "debris placed with height_at sits on the drawn mesh"
+        assert stats["asked_early_matches"], "height_at works before the bank is generated"
+        assert stats["clods"] > stats["chips"] > 0 and stats["bodies"] == 0
+
+    def same_seed_part(stats: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in stats.items() if key != "seconds"}
+
+    assert same_seed_part(first) == same_seed_part(again), "a seed gives the same bank, debris included"
+    assert first["fingerprint"] != other["fingerprint"], "another seed gives another bank"
+
+
+@pytest.mark.godot
+def test_both_pool_drifts_report_their_state_and_are_not_stored(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        drift = platform.runs.request(run_id, {"op": "state"})["drift"]
+    finally:
+        platform.runs.stop(run_id)
+    assert set(drift) == {"DriftBasin", "DriftDeck"}
+    assert all(bank["covered_m2"] > 20 and bank["clods"] > 0 for bank in drift.values())
+    scene = (ROOT / "game/slices/pool/pool.tscn").read_text(encoding="utf-8")
+    assert 'parent="Props/DriftBasin"' not in scene and 'parent="Props/DriftDeck"' not in scene
+
+
+@pytest.mark.godot
 def test_dressing_generators_are_seeded_and_stay_on_their_wall(settings: Settings) -> None:
     lines = Platform(settings).build("res://addons/aaa_dressing/dressing_check.gd")["lines"]
     stats = json.loads(next(line for line in lines if line.startswith("BUILD DRESSING "))[len("BUILD DRESSING ") :])
