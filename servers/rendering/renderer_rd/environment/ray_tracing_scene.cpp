@@ -57,7 +57,13 @@ bool RayTracingScene::is_supported() {
 	return rd != nullptr && rd->has_feature(RD::SUPPORTS_RAY_QUERY) && rd->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS);
 }
 
-void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_roughness_layers, bool p_radiance_array) {
+void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, const ProbeVolumeUniforms *p_probe_volumes, int p_roughness_layers, bool p_radiance_array) {
+	radiance_array = p_radiance_array;
+	shader_defines = "\n#define RT_MAX_ROUGHNESS_LOD " + itos(p_roughness_layers - 1) + ".0\n";
+	if (radiance_array) {
+		shader_defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
+	}
+
 	if (!GLOBAL_GET("rendering/ray_tracing/enabled")) {
 		return;
 	}
@@ -66,14 +72,10 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_r
 		return;
 	}
 	enabled = true;
+	probe_volumes = p_probe_volumes;
 
 	Vector<String> modes;
 	modes.push_back("\n");
-	radiance_array = p_radiance_array;
-	shader_defines = "\n#define RT_MAX_ROUGHNESS_LOD " + itos(p_roughness_layers - 1) + ".0\n";
-	if (radiance_array) {
-		shader_defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
-	}
 	debug_shader.initialize(modes, shader_defines);
 	debug_shader_version = debug_shader.version_create();
 	debug_pipeline.create_compute_pipeline(debug_shader.version_get_shader(debug_shader_version, 0));
@@ -88,18 +90,6 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_r
 	deform_shader_version = deform_shader.version_create();
 	deform_pipeline.create_compute_pipeline(deform_shader.version_get_shader(deform_shader_version, 0));
 
-	Vector<String> gather_modes;
-	gather_modes.push_back("\n#define MODE_TRACE\n");
-	gather_modes.push_back("\n#define MODE_TEMPORAL\n");
-	gather_modes.push_back("\n#define MODE_BLUR\n");
-	gather_modes.push_back("\n#define MODE_RESOLVE\n");
-	gather_shader.initialize(gather_modes, shader_defines);
-	gather_shader_version = gather_shader.version_create();
-	for (int i = 0; i < GATHER_MODE_MAX; i++) {
-		gather_pipelines[i].create_compute_pipeline(gather_shader.version_get_shader(gather_shader_version, i));
-	}
-	gather_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(GatherUBO));
-
 	Vector<String> sun_shadow_modes;
 	sun_shadow_modes.push_back("\n#define MODE_TRACE\n");
 	sun_shadow_modes.push_back("\n#define MODE_TEMPORAL\n");
@@ -112,9 +102,6 @@ void RayTracingScene::init(RayTracingSurfaceCache::Capturer *p_capturer, int p_r
 	sun_shadows_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(SunShadowUBO));
 
 	frame_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(FrameUBO));
-	const ProbeVolumesUBO no_volumes = {};
-	probe_volumes_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ProbeVolumesUBO), Span<uint8_t>((const uint8_t *)&no_volumes, sizeof(ProbeVolumesUBO)));
-	probe_lights_buffer = RD::get_singleton()->storage_buffer_create(ProbeGI::MAX_VOLUMES * ProbeGI::MAX_LIGHTS * ProbeGI::LIGHT_FLOATS * sizeof(float));
 	surface_cache.init(p_capturer);
 
 	_grow_heaps({ RayTracingGeometryTable::MIN_VERTICES, RayTracingGeometryTable::MIN_INDICES });
@@ -156,13 +143,10 @@ void RayTracingScene::free() {
 	debug_pipeline.free();
 	deform_pipeline.free();
 	reflections_pipeline.free();
-	for (PipelineDeferredRD &pipeline : gather_pipelines) {
-		pipeline.free();
-	}
 	for (PipelineDeferredRD &pipeline : sun_shadows_pipelines) {
 		pipeline.free();
 	}
-	for (RID *ubo : { &debug_ubo, &reflections_ubo, &gather_ubo, &sun_shadows_ubo, &frame_ubo, &probe_volumes_ubo, &probe_lights_buffer }) {
+	for (RID *ubo : { &debug_ubo, &reflections_ubo, &sun_shadows_ubo, &frame_ubo }) {
 		if (ubo->is_valid()) {
 			rd->free_rid(*ubo);
 			*ubo = RID();
@@ -176,10 +160,6 @@ void RayTracingScene::free() {
 	}
 	if (reflections_shader_version.is_valid()) {
 		reflections_shader.version_free(reflections_shader_version);
-	}
-	if (gather_shader_version.is_valid()) {
-		gather_shader.version_free(gather_shader_version);
-		gather_shader_version = RID();
 	}
 	if (sun_shadows_shader_version.is_valid()) {
 		sun_shadows_shader.version_free(sun_shadows_shader_version);
@@ -1077,27 +1057,6 @@ void RayTracingScene::set_frame_lighting(const FrameLighting &p_lighting) {
 	}
 }
 
-void RayTracingScene::set_probe_volumes(const ProbeGI::ActiveVolumes &p_volumes) {
-	if (!enabled) {
-		return;
-	}
-	const bool upload = p_volumes.count > 0 || probe_volumes.count > 0;
-	probe_volumes = p_volumes;
-	if (!upload) {
-		return; // Most scenes have no volumes, and the buffer already says so.
-	}
-	ProbeVolumesUBO ubo = {};
-	for (uint32_t i = 0; i < p_volumes.count; i++) {
-		ubo.volumes[i] = p_volumes.ubos[i];
-		const uint32_t lights_size = p_volumes.lights[i].size() * sizeof(float);
-		if (lights_size > 0) {
-			RD::get_singleton()->buffer_update(probe_lights_buffer, i * ProbeGI::MAX_LIGHTS * ProbeGI::LIGHT_FLOATS * sizeof(float), lights_size, p_volumes.lights[i].ptr());
-		}
-	}
-	ubo.count = p_volumes.count;
-	RD::get_singleton()->buffer_update(probe_volumes_ubo, 0, sizeof(ProbeVolumesUBO), &ubo);
-}
-
 void RayTracingScene::scenario_free(RID p_scenario) {
 	ScenarioData *sd = scenarios.getptr(p_scenario);
 	if (!sd) {
@@ -1159,27 +1118,9 @@ Vector<RD::Uniform> RayTracingScene::get_scene_uniforms(bool p_probe_volumes) co
 		sky = TextureStorage::get_singleton()->texture_rd_get_default(radiance_array ? TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	}
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 13, Vector<RID>{ material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED), sky }));
-	if (!p_probe_volumes) {
-		return uniforms;
+	if (p_probe_volumes) {
+		uniforms.append_array(probe_volumes->get_uniforms());
 	}
-
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 14, probe_volumes_ubo));
-	const RID black_2d = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-	const RID *probe_textures[3] = { probe_volumes.irradiance, probe_volumes.depth, probe_volumes.offsets };
-	for (uint32_t i = 0; i < 3; i++) {
-		RD::Uniform textures;
-		textures.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		textures.binding = 15 + i;
-		for (uint32_t j = 0; j < ProbeGI::MAX_VOLUMES; j++) {
-			textures.append_id(j < probe_volumes.count ? probe_textures[i][j] : black_2d);
-		}
-		uniforms.push_back(textures);
-	}
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, probe_lights_buffer));
-	// The sky may have replaced its texture since the relight.
-	const bool sky_exists = probe_volumes.sky.is_valid() && RD::get_singleton()->texture_is_valid(probe_volumes.sky);
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 19, sky_exists ? probe_volumes.sky : TextureStorage::get_singleton()->texture_rd_get_default(radiance_array ? TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : TextureStorage::DEFAULT_RD_TEXTURE_BLACK)));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 20, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED)));
 	return uniforms;
 }
 
@@ -1280,104 +1221,12 @@ void RayTracingScene::trace_reflections(const ReflectionParams &p_params) {
 
 /* SUN SHADOWS */
 
-template <typename T>
-static void _fill_screen_pass_ubo(const RayTracingScene::ScreenPassParams &p_params, T &r_ubo) {
-	MaterialStorage::store_camera(p_params.projection, r_ubo.projection);
-	MaterialStorage::store_camera(p_params.projection.inverse(), r_ubo.inv_projection);
-	MaterialStorage::store_transform(p_params.cam_transform, r_ubo.cam_to_world);
-	MaterialStorage::store_transform(p_params.prev_cam_transform.affine_inverse() * p_params.cam_transform, r_ubo.view_to_prev_view);
-	MaterialStorage::store_camera(p_params.prev_projection, r_ubo.prev_projection);
-	r_ubo.size[0] = p_params.size.x;
-	r_ubo.size[1] = p_params.size.y;
-	r_ubo.frame = p_params.frame;
-	r_ubo.orthogonal = p_params.orthogonal ? 1 : 0;
-	r_ubo.pixel_size = 2.0f / (Math::abs(p_params.projection.columns[1][1]) * p_params.size.y);
-	r_ubo.lod_threshold = p_params.lod_threshold;
-	r_ubo.history_valid = p_params.history_valid ? 1 : 0;
-}
-
-void RayTracingScene::trace_gather(const GatherParams &p_params) {
-	ERR_FAIL_COND(!has_current_tlas());
-	RenderingDevice *rd = RD::get_singleton();
-
-	const Size2i gather_size = (p_params.size + Size2i(1, 1)) / 2;
-	GatherUBO ubo = {};
-	_fill_screen_pass_ubo(p_params, ubo);
-	ubo.gather_size[0] = gather_size.x;
-	ubo.gather_size[1] = gather_size.y;
-	ubo.output_shift = p_params.ambient_half_size ? 1 : 0;
-	rd->buffer_update(gather_ubo, 0, sizeof(GatherUBO), &ubo);
-
-	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
-	const RID nearest = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const auto input = [&](int p_binding, RID p_texture) {
-		return RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, p_binding, Vector<RID>{ nearest, p_texture });
-	};
-	const auto output = [](int p_binding, RID p_texture) {
-		return RD::Uniform(RD::UNIFORM_TYPE_IMAGE, p_binding, p_texture);
-	};
-	const RD::Uniform u_depth = input(0, p_params.depth);
-	const RD::Uniform u_normal_roughness = input(1, p_params.normal_roughness);
-	const RD::Uniform u_params(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, gather_ubo);
-
-	rd->draw_command_begin_label("Ray Traced Final Gather");
-	RD::ComputeListID compute_list = rd->compute_list_begin();
-	const auto bind_pipeline = [&](GatherMode p_mode) {
-		rd->compute_list_bind_compute_pipeline(compute_list, gather_pipelines[p_mode].get_rid());
-		return gather_shader.version_get_shader(gather_shader_version, p_mode);
-	};
-
-	{
-		const RID shader = bind_pipeline(GATHER_MODE_TRACE);
-		LocalVector<RD::Uniform> scene_uniforms;
-		for (const RD::Uniform &u : get_scene_uniforms()) {
-			scene_uniforms.push_back(u);
-		}
-		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache_vec(shader, 0, scene_uniforms), 0);
-		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader, 1, u_depth, u_normal_roughness, u_params, output(3, p_params.trace)), 1);
-		rd->compute_list_dispatch_threads(compute_list, gather_size.x, gather_size.y, 1);
-		rd->compute_list_add_barrier(compute_list);
-	}
-	{
-		const RID shader = bind_pipeline(GATHER_MODE_TEMPORAL);
-		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader, 0, u_depth, u_normal_roughness, u_params, input(3, p_params.trace), input(4, p_params.prev_history), input(5, p_params.prev_guide), input(6, p_params.prev_stats), output(7, p_params.accumulated), output(8, p_params.guide), output(9, p_params.stats)), 0);
-		rd->compute_list_dispatch_threads(compute_list, gather_size.x, gather_size.y, 1);
-		rd->compute_list_add_barrier(compute_list);
-	}
-	{
-		// The first pass is part of the history, so it repeats every frame and adds up: it has to fade out as the frames do its
-		// work. The second only cleans up what is shown.
-		const RID shader = bind_pipeline(GATHER_MODE_BLUR);
-		const RID sources[2] = { p_params.accumulated, p_params.history };
-		const RID targets[2] = { p_params.history, p_params.filtered };
-		for (int i = 0; i < 2; i++) {
-			GatherBlurPushConstant push_constant = {};
-			push_constant.min_radius = i == 0 ? 0.0f : 2.0f;
-			push_constant.frames_falloff = i == 0 ? 1.0f : 0.05f;
-			push_constant.rotation = Math::fmod(p_params.frame * 0.618034f + i * 0.5f, 1.0f);
-			rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader, 0, u_depth, u_normal_roughness, u_params, input(3, sources[i]), input(4, p_params.guide), output(5, targets[i])), 0);
-			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GatherBlurPushConstant));
-			rd->compute_list_dispatch_threads(compute_list, gather_size.x, gather_size.y, 1);
-			rd->compute_list_add_barrier(compute_list);
-		}
-	}
-	{
-		const RID shader = bind_pipeline(GATHER_MODE_RESOLVE);
-		const Size2i ambient_size = p_params.ambient_half_size ? p_params.size / 2 : p_params.size;
-		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader, 0, u_depth, u_normal_roughness, u_params, input(3, p_params.filtered), output(4, p_params.ambient)), 0);
-		rd->compute_list_dispatch_threads(compute_list, ambient_size.x, ambient_size.y, 1);
-	}
-
-	rd->compute_list_end();
-	rd->draw_command_end_label();
-}
-
 void RayTracingScene::trace_sun_shadows(const SunShadowParams &p_params) {
 	ERR_FAIL_COND(!has_current_tlas());
 	RenderingDevice *rd = RD::get_singleton();
 
 	SunShadowUBO ubo = {};
-	_fill_screen_pass_ubo(p_params, ubo);
+	p_params.fill_ubo(ubo);
 	const Vector3 sun_view = p_params.cam_transform.basis.xform_inv(p_params.sun_direction).normalized();
 	for (int i = 0; i < 3; i++) {
 		ubo.sun_direction[i] = p_params.sun_direction[i];

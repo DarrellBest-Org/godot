@@ -37,10 +37,10 @@
 #include "servers/rendering/renderer_rd/environment/probe_gi.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_geometry_table.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_surface_cache.h"
+#include "servers/rendering/renderer_rd/environment/screen_pass_params.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_debug.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_deform.glsl.gen.h"
-#include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_gather.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_sun_shadows.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -194,36 +194,6 @@ public:
 		uint32_t mipmaps = 1;
 	};
 
-	// One view, for the passes that trace from visible surfaces and accumulate over frames.
-	struct ScreenPassParams {
-		Projection projection; // As the prepass used it: with depth correction and jitter.
-		Transform3D cam_transform;
-		bool orthogonal = false;
-		Projection prev_projection; // The previous frame's, with the jitter of this one.
-		Transform3D prev_cam_transform;
-		bool history_valid = false;
-		uint32_t frame = 0; // Varies the noise.
-		float lod_threshold = 1.0; // Mesh LOD threshold in pixels.
-		Size2i size; // The render buffers' internal size.
-		RID depth;
-		RID normal_roughness;
-	};
-
-	// The final gather. Its own textures are half the internal size, rounded up.
-	struct GatherParams : ScreenPassParams {
-		RID trace; // RGBA16F storage, like the lights below.
-		RID accumulated;
-		RID prev_history;
-		RID history;
-		RID prev_guide; // RG16F storage.
-		RID guide;
-		RID prev_stats; // RGBA16F storage.
-		RID stats;
-		RID filtered;
-		RID ambient; // The GI ambient buffer, which holds the probes' light and gets the result.
-		bool ambient_half_size = false;
-	};
-
 	// The directional light's shadows; textures at the internal size.
 	struct SunShadowParams : ScreenPassParams {
 		Vector3 sun_direction; // World space, towards the sun.
@@ -296,13 +266,6 @@ private:
 	};
 	static_assert(sizeof(FrameUBO) == 96 + 64 * MAX_LIGHTMAPS);
 
-	// Matches RTProbeVolumes in ray_tracing_scene_inc.glsl (std140).
-	struct ProbeVolumesUBO {
-		ProbeGI::VolumeUBO volumes[ProbeGI::MAX_VOLUMES];
-		uint32_t count;
-		uint32_t pad[3];
-	};
-
 	struct ReflectionUBO {
 		float inv_projection[16];
 		float cam_to_world[16];
@@ -313,40 +276,6 @@ private:
 		float max_distance;
 		float mipmaps;
 		float projection_scale[2]; // Clip units per view unit at distance 1.
-	};
-
-	// Matches Params in ray_tracing_gather.glsl (std140).
-	struct GatherUBO {
-		float projection[16];
-		float inv_projection[16];
-		float cam_to_world[16];
-		float view_to_prev_view[16];
-		float prev_projection[16];
-		int32_t size[2];
-		int32_t gather_size[2];
-		uint32_t frame;
-		uint32_t orthogonal;
-		float pixel_size;
-		float lod_threshold;
-		uint32_t history_valid;
-		int32_t output_shift;
-		uint32_t pad[2];
-	};
-	static_assert(sizeof(GatherUBO) == 368);
-
-	struct GatherBlurPushConstant {
-		float min_radius;
-		float frames_falloff;
-		float rotation;
-		float pad;
-	};
-
-	enum GatherMode {
-		GATHER_MODE_TRACE,
-		GATHER_MODE_TEMPORAL,
-		GATHER_MODE_BLUR,
-		GATHER_MODE_RESOLVE,
-		GATHER_MODE_MAX,
 	};
 
 	// Matches Params in ray_tracing_sun_shadows.glsl (std140).
@@ -424,9 +353,7 @@ private:
 	RID frame_ubo;
 	bool radiance_array = false;
 	String shader_defines;
-	ProbeGI::ActiveVolumes probe_volumes;
-	RID probe_volumes_ubo;
-	RID probe_lights_buffer; // ProbeGI::MAX_LIGHTS per volume.
+	const ProbeVolumeUniforms *probe_volumes = nullptr;
 
 	RayTracingDeformShaderRD deform_shader;
 	RID deform_shader_version;
@@ -436,11 +363,6 @@ private:
 	RID reflections_shader_version;
 	PipelineDeferredRD reflections_pipeline;
 	RID reflections_ubo;
-
-	RayTracingGatherShaderRD gather_shader;
-	RID gather_shader_version;
-	PipelineDeferredRD gather_pipelines[GATHER_MODE_MAX];
-	RID gather_ubo;
 
 	RayTracingSunShadowsShaderRD sun_shadows_shader;
 	RID sun_shadows_shader_version;
@@ -477,8 +399,8 @@ public:
 	bool is_enabled() const { return enabled; }
 
 	// p_capturer draws meshes for the surface cache (the scene renderer).
-	// p_roughness_layers and p_radiance_array describe the sky's radiance octmaps.
-	void init(RayTracingSurfaceCache::Capturer *p_capturer, int p_roughness_layers, bool p_radiance_array);
+	// p_probe_volumes light the hits. p_roughness_layers and p_radiance_array describe the sky's radiance octmaps.
+	void init(RayTracingSurfaceCache::Capturer *p_capturer, const ProbeVolumeUniforms *p_probe_volumes, int p_roughness_layers, bool p_radiance_array);
 	void free();
 
 	// MeshStorage::RayTracingGeometryListener
@@ -498,14 +420,10 @@ public:
 	// Lighting for this frame's ray traced passes. Call before tracing.
 	void set_frame_lighting(const FrameLighting &p_lighting);
 
-	// Probe GI volumes that light this view's hits. Call once the probes are relit, for every view (the textures may
-	// be gone by the next).
-	void set_probe_volumes(const ProbeGI::ActiveVolumes &p_volumes);
-
 	// The uniforms of ray_tracing_scene_inc.glsl for the current scenario: bindings 0 to 20, or 0 to 13 without probe
 	// volumes (RT_NO_PROBE_VOLUMES).
 	Vector<RD::Uniform> get_scene_uniforms(bool p_probe_volumes = true) const;
-	// What a shader that includes ray_tracing_scene_inc.glsl must be compiled with.
+	// What a shader that includes ray_tracing_scene_inc.glsl must be compiled with. Set by init even if ray tracing is off.
 	const String &get_shader_defines() const { return shader_defines; }
 
 	// Traces the debug view into p_output (RGBA16F storage, display-referred sRGB).
@@ -516,11 +434,6 @@ public:
 
 	// Traces the sun's shadow for every pixel of the prepass and, if the sun is soft, denoises it.
 	void trace_sun_shadows(const SunShadowParams &p_params);
-
-	// Whether this view's scenario has probe volumes, which the final gather reads.
-	bool has_probe_volumes() const { return probe_volumes.count > 0; }
-	// Replaces the probes' light in the GI ambient buffer with light gathered per pixel.
-	void trace_gather(const GatherParams &p_params);
 
 	Stats get_stats() const;
 };

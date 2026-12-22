@@ -4,7 +4,7 @@
 
 #VERSION_DEFINES
 
-#ifdef MODE_TRACE
+#ifdef TRACE_SCENE
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_nonuniform_qualifier : require
 #endif
@@ -13,7 +13,9 @@
 // around it. The rays read the probes where they land, so the probes' coarse grid only shows after a bounce. Corners,
 // gaps under props and small objects get the light that really reaches them.
 //
-// MODE_TRACE     One cosine distributed ray per 2x2 pixels. Writes the light it finds and how far it went.
+// MODE_TRACE     One cosine distributed ray per 2x2 pixels. Writes the light it finds and how far it went. TRACE_SCENE traces
+//                the ray tracing scene. TRACE_SCREEN is for GPUs that cannot: it follows the ray through the depth buffer,
+//                takes the light of what it hits from the previous frame, and reads the probes where it loses the ray.
 // MODE_TEMPORAL  Reprojects the previous frames' result, and accumulates.
 // MODE_BLUR      Blurs along the surface, less where the rays hit something near. Runs twice; the first result is what the
 //                next frame accumulates onto.
@@ -22,10 +24,15 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #ifdef MODE_TRACE
+#define PROBE_VOLUMES_SET 0
+#include "probe_gi_volumes_inc.glsl"
+
+#ifdef TRACE_SCENE
 // Glass and instances with GI mode Disabled, as the probes see the scene.
 #define RT_IGNORE_INSTANCE_FLAGS RT_INSTANCE_FLAG_NO_PROBE_RAYS
 #define RT_SCENE_SET 0
 #include "ray_tracing_scene_inc.glsl"
+#endif
 
 #define PASS_SET 1
 #else
@@ -52,16 +59,22 @@ layout(set = PASS_SET, binding = 2, std140) uniform Params {
 
 	bool history_valid;
 	int output_shift; // 1 if the GI buffers are half the size of the depth buffer.
-	uvec2 pad;
+	bool screen_space; // TRACE_SCREEN instead of TRACE_SCENE.
+	bool last_frame_valid; // Whether source_last_frame holds the previous frame.
 }
 params;
 
-// Light: rgb, and in alpha the frames accumulated (0.0 for pixels that have no surface).
+// Light: rgb, and in alpha the frames accumulated (0.0 for pixels that gather no light).
 // Guide: linear depth, and the inverse of the rays' hit distance.
 // Stats: of the rays' luminance, never blurred: the mean, the root mean square, and the mean of the last few frames.
 
 #ifdef MODE_TRACE
 layout(rgba16f, set = PASS_SET, binding = 3) uniform restrict writeonly image2D output_light; // a: inverse hit distance, or -1.0.
+#ifdef TRACE_SCREEN
+layout(set = PASS_SET, binding = 4) uniform sampler2D source_last_frame; // Linear filtering. The lit scene.
+layout(set = PASS_SET, binding = 5) uniform sampler2D source_history_guide;
+layout(set = PASS_SET, binding = 6) uniform sampler2D source_history;
+#endif
 #endif
 
 #ifdef MODE_TEMPORAL
@@ -90,7 +103,7 @@ push_constant;
 
 #ifdef MODE_RESOLVE
 layout(set = PASS_SET, binding = 3) uniform sampler2D source_light;
-layout(rgba16f, set = PASS_SET, binding = 4) uniform restrict writeonly image2D ambient_buffer;
+layout(rgba16f, set = PASS_SET, binding = 4) uniform restrict image2D ambient_buffer;
 #endif
 
 #include "ray_tracing_screen_inc.glsl"
@@ -130,7 +143,9 @@ uint pick_volume(vec3 p_position, float p_noise) {
 	}
 	return volume;
 }
+#endif
 
+#ifdef TRACE_SCENE
 // Light that comes straight from light sources. In a volume those are its own lights, as for the probes, sun included.
 vec3 surface_direct(RTSurface s, uint p_volume) {
 	if (p_volume == PROBE_GI_MAX_VOLUMES) {
@@ -154,8 +169,11 @@ vec3 surface_direct(RTSurface s, uint p_volume) {
 	return light;
 }
 
-// The indirect light at a hit this near to where the ray started is not in the probes: they do not see the gap in between,
-// and would light it as if it were open.
+#endif
+
+#ifdef MODE_TRACE
+// The distance between probes. The indirect light at a hit nearer than this to where the ray started is not in the probes: they
+// do not see the gap in between, and would light it as if it were open.
 float near_distance(uint p_volume) {
 	if (p_volume == PROBE_GI_MAX_VOLUMES) {
 		return 1.0;
@@ -164,7 +182,6 @@ float near_distance(uint p_volume) {
 	vec3 spacing = v.probe_spacing * vec3(length(v.to_world[0].xyz), length(v.to_world[1].xyz), length(v.to_world[2].xyz));
 	return min(spacing.x, min(spacing.y, spacing.z));
 }
-
 vec3 cosine_direction(vec3 p_normal, vec3 p_geometric_normal, vec2 p_xi) {
 	vec3 tangent = normalize(cross(abs(p_normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), p_normal));
 	vec3 bitangent = cross(p_normal, tangent);
@@ -189,17 +206,156 @@ vec3 hash_noise(uvec3 p_seed) {
 	v.z += v.x * v.y;
 	return vec3(v >> 8u) / 16777216.0;
 }
+#endif
 
-// The volumes' energy setting scales the light that surfaces inside them receive.
-float volume_energy(vec3 p_position) {
-	float energy = 0.0;
-	float coverage = 0.0;
-	for (uint i = 0u; i < rt_probe_volumes.count && coverage < 0.999; i++) {
-		float weight = probe_volume_fade(rt_probe_volumes.data[i], p_position) * (1.0 - coverage);
-		energy += rt_probe_volumes.data[i].energy * weight;
-		coverage += weight;
+#ifdef TRACE_SCREEN
+#define MARCH_STEPS 24
+#define REFINE_STEPS 4
+#define MAX_MARCH_SPACINGS 8.0 // How far to follow rays, in distances between probes.
+#define HIDDEN_ALBEDO 0.5 // Of surfaces that are not on screen.
+
+vec3 ndc_to_view(vec3 p_ndc) {
+	vec4 pos = params.inv_projection * vec4(p_ndc, 1.0);
+	return pos.xyz / pos.w;
+}
+
+ivec2 ndc_to_pixel(vec2 p_ndc) {
+	return clamp(ivec2((p_ndc * 0.5 + 0.5) * vec2(params.size)), ivec2(0), params.size - 1);
+}
+
+struct ScreenHit {
+	bool found;
+	float distance; // To the hit, or as far as the ray could be followed.
+	ivec2 pixel;
+	float depth_behind; // How far behind the surface at the pixel the ray passed, or -1.0 if it did not.
+};
+
+// Follows a view space ray through the depth buffer. It finds nothing if it leaves the screen or passes behind something:
+// nothing tells how thick that is, or what is behind it.
+ScreenHit march(vec3 p_view_pos, vec3 p_normal, vec3 p_origin, vec3 p_dir, float p_max_distance, float p_jitter) {
+	// Stay in front of the camera.
+	float max_distance = p_dir.z > 0.0 ? min(p_max_distance, -p_origin.z * 0.95 / p_dir.z) : p_max_distance;
+	vec4 clip_start = params.projection * vec4(p_origin, 1.0);
+	vec4 clip_end = params.projection * vec4(p_origin + p_dir * max_distance, 1.0);
+	vec3 start = clip_start.xyz / clip_start.w;
+	vec3 delta = clip_end.xyz / clip_end.w - start;
+
+	// Up to the edge of the screen. Along the projected ray depth is linear, unlike distance.
+	vec2 to_edge = (mix(vec2(-1.0), vec2(1.0), greaterThan(delta.xy, vec2(0.0))) - start.xy) / mix(delta.xy, vec2(1e-6), lessThan(abs(delta.xy), vec2(1e-6)));
+	float s_end = clamp(min(abs(to_edge.x), abs(to_edge.y)), 0.0, 1.0);
+	float pixels = max(length(delta.xy * 0.5 * vec2(params.size)) * s_end, 1e-3);
+
+	// Every pixel near the start, where contacts are, and longer steps further on.
+	float s = 0.0;
+	float s_prev = 0.0;
+	bool behind = false;
+	ScreenHit result = ScreenHit(false, 0.0, ivec2(0), -1.0);
+	for (int i = 0; i < MARCH_STEPS; i++) {
+		float x = float(i) + 0.5 + p_jitter;
+		float walked = x + max(pixels - float(MARCH_STEPS), 0.0) * (x * x) / float(MARCH_STEPS * MARCH_STEPS);
+		if (walked > pixels) {
+			break;
+		}
+		s_prev = s;
+		s = s_end * walked / pixels;
+		vec3 ndc = start + delta * s;
+		result.pixel = ndc_to_pixel(ndc.xy);
+		float scene_depth = texelFetch(source_depth, result.pixel, 0).x;
+		if (scene_depth > ndc.z) {
+			// Pixels of the surface the ray starts from may seem to cover it at grazing angles.
+			vec3 ofs = compute_view_pos(result.pixel, scene_depth) - p_view_pos;
+			if (dot(ofs, p_normal) > 0.02 * length(ofs) + pixel_size_at(p_view_pos)) {
+				behind = true;
+				break;
+			}
+		}
 	}
-	return energy + 1.0 - coverage;
+
+	if (behind) {
+		for (int i = 0; i < REFINE_STEPS; i++) {
+			float s_mid = (s_prev + s) * 0.5;
+			vec3 ndc = start + delta * s_mid;
+			ivec2 mid_pixel = ndc_to_pixel(ndc.xy);
+			if (texelFetch(source_depth, mid_pixel, 0).x > ndc.z) {
+				s = s_mid;
+				result.pixel = mid_pixel;
+			} else {
+				s_prev = s_mid;
+			}
+		}
+		// If the ray went through the surface there, it is close to it now.
+		vec3 scene_pos = fetch_view_pos(result.pixel);
+		vec3 ray_pos = ndc_to_view(start + delta * s);
+		float last_step = length(ray_pos - ndc_to_view(start + delta * s_prev));
+		result.found = abs(dot(ray_pos - scene_pos, fetch_normal(result.pixel))) < last_step + 2.0 * pixel_size_at(scene_pos);
+		if (!result.found) {
+			s = s_prev;
+			result.depth_behind = max(scene_pos.z - ndc_to_view(start + delta * s).z, 0.0);
+		}
+	} else {
+		s = s_end;
+	}
+	// Undo the perspective.
+	result.distance = max_distance * s * clip_start.w / mix(clip_end.w, clip_start.w, s);
+	return result;
+}
+
+// The light a visible surface gave off in the previous frame. False if it was not visible then.
+bool fetch_last_frame(vec3 p_view_pos, vec3 p_world_pos, out vec3 r_light) {
+	r_light = vec3(0.0);
+	if (!params.last_frame_valid) {
+		return false;
+	}
+	vec4 prev_view_pos = params.view_to_prev_view * vec4(p_view_pos, 1.0);
+	vec4 prev_clip = params.prev_projection * prev_view_pos;
+	if (prev_clip.w <= 0.0) {
+		return false;
+	}
+	vec2 uv = prev_clip.xy / prev_clip.w * 0.5 + 0.5;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+		return false;
+	}
+	ivec2 prev_gather_pixel = min(ivec2(uv * vec2(params.size) * 0.5), params.gather_size - 1);
+	float prev_depth = texelFetch(source_history_guide, prev_gather_pixel, 0).x;
+	if (abs(prev_depth + prev_view_pos.z) > -prev_view_pos.z * 0.05 + 4.0 * pixel_size_at(p_view_pos)) {
+		return false;
+	}
+	r_light = textureLod(source_last_frame, uv, 0.0).rgb;
+	if (!(dot(r_light, vec3(1.0)) < MAX_HALF_FLOAT)) {
+		return false; // What is not a number would never leave the feedback again.
+	}
+
+	// The previous frame holds this very light, reflected. That gives the further bounces, and dies down because surfaces
+	// reflect less than they receive. An energy above 1.0 would break that, so take it out. The albedo is not known, but the
+	// surface cannot have reflected more than it received.
+	float energy = volume_energy(p_world_pos);
+	if (energy > 1.0) {
+		vec3 gathered = min(r_light, texelFetch(source_history, prev_gather_pixel, 0).rgb);
+		r_light -= gathered * (1.0 - 1.0 / energy);
+	}
+	return true;
+}
+
+// The light along a ray that was lost on its way, from the probes. The volume is the one the ray started in.
+vec3 lost_ray_light(vec3 p_world_pos, vec3 p_normal, vec3 p_reached, vec3 p_dir, ScreenHit p_ray, uint p_volume, float p_spacing, float p_energy) {
+	vec4 probes = probe_volumes_radiance(p_reached, p_normal, p_dir);
+	// Rays lost at once, as those along the edges of the screen are, leave the light as it is without a gather.
+	float followed = clamp(p_ray.distance / (0.25 * p_spacing), 0.0, 1.0);
+	if (followed < 1.0) {
+		vec3 to_camera = normalize(params.orthogonal ? params.cam_to_world[2].xyz : params.cam_to_world[3].xyz - p_world_pos);
+		probes = mix(probe_volumes_light(p_world_pos, p_normal, to_camera, false), probes, followed);
+	}
+	vec3 sky = probe_sky_light(rt_probe_volumes.data[p_volume], rt_probe_sky, rt_linear_mipmap_clamp, p_dir);
+	vec3 light = probes.rgb + sky * p_energy * (1.0 - probes.a);
+
+	// A ray that passed close behind something most likely hit it, on the side that cannot be seen. That side gets the light
+	// that comes against the ray. Without this, everything would seem to float.
+	if (p_ray.depth_behind >= 0.0 && p_ray.depth_behind < p_spacing) {
+		float relative = p_ray.depth_behind / p_spacing;
+		vec3 hidden = probe_volumes_light(p_reached, -p_dir, vec3(0.0), false).rgb * HIDDEN_ALBEDO * p_energy;
+		light = mix(hidden, light, relative * relative);
+	}
+	return light;
 }
 #endif
 
@@ -242,13 +398,19 @@ void main() {
 #endif
 
 	float depth = texelFetch(source_depth, pixel, 0).x;
-	if (depth == 0.0) {
+	bool gathers = depth != 0.0;
+#ifdef MODE_TEMPORAL
+	vec4 current = texelFetch(source_trace, pos, 0);
+	gathers = gathers && current.a >= 0.0;
+#endif
+	if (!gathers) {
 #ifdef MODE_TRACE
 		imageStore(output_light, pos, vec4(0.0, 0.0, 0.0, -1.0));
 #endif
 #ifdef MODE_TEMPORAL
 		imageStore(output_light, pos, vec4(0.0));
-		imageStore(output_guide, pos, vec4(0.0));
+		// Rays can still hit a surface that gathers no light, and check its depth.
+		imageStore(output_guide, pos, vec4(depth == 0.0 ? 0.0 : min(-compute_view_pos(pixel, depth).z, MAX_HALF_FLOAT), 0.0, 0.0, 0.0));
 		imageStore(output_stats, pos, vec4(0.0));
 #endif
 #ifdef MODE_BLUR
@@ -276,9 +438,14 @@ void main() {
 	// First of all: Mesa's software driver crashes if the volumes are first read by the lookup or the loop below.
 	vec3 throughput = vec3(volume_energy(world_pos));
 	const uint seed = params.frame * (MAX_PATH_RAYS + 1u);
+#ifdef TRACE_SCENE
 	const uint start_volume = pick_volume(world_pos, hash_noise(uvec3(pos, seed)).z);
+#else
+	const uint start_volume = pick_volume(world_pos, 0.0); // Always the same: pixels without one gather nothing.
+#endif
 	vec3 light = vec3(0.0);
 	float inv_hit = 0.0;
+#ifdef TRACE_SCENE
 	for (uint i = 0u; i < MAX_PATH_RAYS; i++) {
 		RTHit hit;
 		if (!rt_trace(origin, dir, 1e5, RT_MASK_VISIBLE, hit)) {
@@ -317,6 +484,22 @@ void main() {
 		origin = s.position + s.geometric_normal * 0.002;
 		dir = cosine_direction(s.normal, s.geometric_normal, noise.xy);
 	}
+#else
+	if (start_volume == PROBE_GI_MAX_VOLUMES) {
+		imageStore(output_light, pos, vec4(0.0, 0.0, 0.0, -1.0)); // There are no probes to fall back to.
+		return;
+	}
+	float spacing = near_distance(start_volume);
+	vec3 view_origin = view_pos + normal * ray_origin_bias(view_pos, world_pos);
+	ScreenHit hit = march(view_pos, normal, view_origin, transpose(to_world) * dir, spacing * MAX_MARCH_SPACINGS, hash_noise(uvec3(pos, seed + 1u)).z);
+	vec3 reached = origin + dir * hit.distance;
+	if (hit.found && fetch_last_frame(fetch_view_pos(hit.pixel), reached, light)) {
+		light *= throughput;
+	} else {
+		light = lost_ray_light(world_pos, world_normal, reached, dir, hit, start_volume, spacing, throughput.x);
+	}
+	inv_hit = 1.0 / max(hit.distance, MIN_HIT_DISTANCE);
+#endif
 	// One value that is not a number would spread through the history to the whole surface.
 	if (!(luminance(light) >= 0.0)) {
 		light = vec3(0.0);
@@ -326,7 +509,6 @@ void main() {
 #endif
 
 #ifdef MODE_TEMPORAL
-	vec4 current = texelFetch(source_trace, pos, 0);
 	float pixel_size = pixel_size_at(view_pos);
 
 	// Light stays where it is in the world when something moves through it, so reproject by position, without the jitter of
@@ -503,7 +685,10 @@ void main() {
 	}
 	// Something thinner than the gather's pixels keeps the light of the probes.
 	if (weight_sum >= 0.01) {
-		imageStore(ambient_buffer, pos, vec4(sum / weight_sum, 1.0));
+		// Rays through the scene bring the environment's light too. Without them the scene shader still blends it in where the
+		// volumes fade out.
+		float coverage = params.screen_space ? imageLoad(ambient_buffer, pos).a : 1.0;
+		imageStore(ambient_buffer, pos, vec4(sum / weight_sum, coverage));
 	}
 #endif
 }

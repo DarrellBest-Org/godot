@@ -770,3 +770,63 @@ void ProbeGI::apply(const ApplyTargets &p_targets, const ApplyPushConstant &p_pu
 	rd->compute_list_end();
 	rd->draw_command_end_label();
 }
+
+/* VOLUME UNIFORMS */
+
+void ProbeVolumeUniforms::init(bool p_radiance_array) {
+	radiance_array = p_radiance_array;
+	const UBO no_volumes = {};
+	ubo = RD::get_singleton()->uniform_buffer_create(sizeof(UBO), Span<uint8_t>((const uint8_t *)&no_volumes, sizeof(UBO)));
+	lights_buffer = RD::get_singleton()->storage_buffer_create(ProbeGI::MAX_VOLUMES * ProbeGI::MAX_LIGHTS * ProbeGI::LIGHT_FLOATS * sizeof(float));
+}
+
+void ProbeVolumeUniforms::free() {
+	for (RID *buffer : { &ubo, &lights_buffer }) {
+		if (buffer->is_valid()) {
+			RD::get_singleton()->free_rid(*buffer);
+			*buffer = RID();
+		}
+	}
+}
+
+void ProbeVolumeUniforms::set_volumes(const ProbeGI::ActiveVolumes &p_volumes) {
+	const bool upload = p_volumes.count > 0 || volumes.count > 0;
+	volumes = p_volumes;
+	if (!upload) {
+		return; // Most scenes have no volumes, and the buffer already says so.
+	}
+	UBO data = {};
+	for (uint32_t i = 0; i < volumes.count; i++) {
+		data.volumes[i] = volumes.ubos[i];
+		const uint32_t lights_size = volumes.lights[i].size() * sizeof(float);
+		if (lights_size > 0) {
+			RD::get_singleton()->buffer_update(lights_buffer, i * ProbeGI::MAX_LIGHTS * ProbeGI::LIGHT_FLOATS * sizeof(float), lights_size, volumes.lights[i].ptr());
+		}
+	}
+	data.count = volumes.count;
+	RD::get_singleton()->buffer_update(ubo, 0, sizeof(UBO), &data);
+}
+
+Vector<RD::Uniform> ProbeVolumeUniforms::get_uniforms() const {
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	Vector<RD::Uniform> uniforms;
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 14, ubo));
+	const RID black = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID *probe_textures[3] = { volumes.irradiance, volumes.depth, volumes.offsets };
+	for (uint32_t i = 0; i < 3; i++) {
+		RD::Uniform textures;
+		textures.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		textures.binding = 15 + i;
+		for (uint32_t j = 0; j < ProbeGI::MAX_VOLUMES; j++) {
+			textures.append_id(j < volumes.count ? probe_textures[i][j] : black);
+		}
+		uniforms.push_back(textures);
+	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, lights_buffer));
+	// The sky may have replaced its texture since the relight.
+	const bool sky_exists = volumes.sky.is_valid() && RD::get_singleton()->texture_is_valid(volumes.sky);
+	const RID no_sky = texture_storage->texture_rd_get_default(radiance_array ? TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 19, sky_exists ? volumes.sky : no_sky));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 20, MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED)));
+	return uniforms;
+}
