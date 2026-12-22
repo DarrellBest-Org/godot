@@ -241,6 +241,22 @@ async def bake_wear(scene: str, out: str | None = None, voxel: float | None = No
 
 
 @server.tool()
+async def import_splats(
+    ply: str,
+    out: str | None = None,
+    min_opacity: float = 0.005,
+    source: str = "",
+    author: str = "",
+    licence: str = "",
+) -> dict[str, Any]:
+    """Converts a standard 3DGS binary little-endian .ply file to a compact Godot-space .splat (ASP1) binary for
+    AaaSplatCloud: validates fields and finiteness, rotates positions, quaternions and spherical harmonics (degrees
+    0..3) from 3DGS (+Y down, +Z forward) to Godot (+Y up, -Z forward), drops splats under min_opacity, writes
+    3-sigma bounds and embeds source/author/licence metadata. Default out: artifacts/splats/<name>.splat."""
+    return await _call(lambda: platform().splats(ply, out, min_opacity, source, author, licence))
+
+
+@server.tool()
 async def bake_impostor(model: str, out: str | None = None, frames: int = 12, frame_size: int = 256) -> dict[str, Any]:
     """Bakes an octahedral impostor of a model (res:// scene or mesh): frames x frames views over the upper
     hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with
@@ -276,6 +292,21 @@ async def make_stained_glass(
     alpha is opacity, for AaaStainedGlass: it colours the glass, the bake's light through it and the sunlight
     patch on the floor. Same seed, same image. Default path: artifacts/decals/stained_glass_<seed>.png."""
     return await _call(lambda: platform().stained_glass(seed, out, (width, height)))
+
+
+@server.tool()
+async def import_ies(
+    source: str,
+    kind: Literal["spot", "omni"] = "spot",
+    out: str | None = None,
+    spot_angle: float | None = None,
+    size: int = 256,
+) -> dict[str, Any]:
+    """Imports an IESNA LM-63 Type C photometric profile (.ies) into an sRGB-encoded projector PNG for Godot's
+    SpotLight3D (square perspective cone) or OmniLight3D (2:1 equirectangular panorama) and a JSON sidecar with
+    peak_candela, total_lumens, beam_angle_deg, field_angle_deg and spot_angle_deg for AaaIesLight. Default path:
+    artifacts/ies/<name>_<kind>.png."""
+    return await _call(lambda: platform().ies(source, kind, out, spot_angle, size))
 
 
 @server.tool()

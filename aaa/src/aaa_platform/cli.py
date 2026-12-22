@@ -158,6 +158,18 @@ def build_parser() -> argparse.ArgumentParser:
     glass.add_argument("--seed", type=int, default=0)
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
     glass.add_argument("--size", type=int, nargs=2, default=(512, 1024), metavar=("W", "H"))
+
+    ies = commands.add_parser("ies", help="IESNA LM-63 Type C profile to a Godot light projector PNG and JSON")
+    ies.add_argument("source", help="IESNA LM-63 .ies file")
+    ies.add_argument("--kind", choices=("spot", "omni"), default="spot", help="projector layout: spot or omni")
+    ies.add_argument("--out", help="PNG path (default: artifacts/ies/<name>_<kind>.png); writes .json beside it")
+    ies.add_argument(
+        "--spot-angle",
+        type=float,
+        metavar="DEG",
+        help="SpotLight3D half-angle in degrees (1-89; default from profile)",
+    )
+    ies.add_argument("--size", type=int, default=256, metavar="PX", help="spot side or omni height in pixels")
     leaf = commands.add_parser("leaf", help="procedural ivy leaf texture (RGBA) for foliage cards")
     leaf.add_argument("--seed", type=int, default=0)
     leaf.add_argument("--out", help="PNG path (default: artifacts/decals/leaf_<seed>.png)")
@@ -214,6 +226,16 @@ def build_parser() -> argparse.ArgumentParser:
     wear.add_argument("scene", help="res:// scene (its AaaWearVolume gives the box and voxel)")
     wear.add_argument("--out", help="res:// prefix (default: the scene's path + _wear)")
     wear.add_argument("--voxel", type=float, help="voxel edge in meters (default: the volume node's)")
+
+    splat = commands.add_parser(
+        "splats", help="convert a 3DGS binary PLY to a compact Godot-space .splat file for AaaSplatCloud (R24)"
+    )
+    splat.add_argument("ply", help="binary little-endian 3DGS .ply file")
+    splat.add_argument("--out", help="res:// or file path (default: artifacts/splats/<name>.splat)")
+    splat.add_argument("--min-opacity", type=float, default=0.005, help="drop splats below this opacity (0..1)")
+    splat.add_argument("--source", default="", help="source URL or pack name recorded in metadata")
+    splat.add_argument("--author", default="", help="author credit recorded in metadata")
+    splat.add_argument("--licence", default="", help="licence string (e.g. 'CC0 1.0', 'CC BY 4.0') in metadata")
 
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
@@ -386,6 +408,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
         ),
         "glass": lambda: platform.stained_glass(args.seed, args.out, tuple(args.size)),
+        "ies": lambda: platform.ies(args.source, args.kind, args.out, args.spot_angle, args.size),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "tile-wear": lambda: platform.tile_wear(args.prefix, args.seed, args.tile_pixels, args.grime_pixels),
         "scan-material": lambda: platform.scan_material(
@@ -404,6 +427,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
+        "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "stain": lambda: platform.stain(args.seed, args.out, tuple(args.size), args.streaks),
