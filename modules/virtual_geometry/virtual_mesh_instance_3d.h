@@ -35,6 +35,9 @@
 #include "scene/3d/visual_instance_3d.h"
 
 class Camera3D;
+class Skeleton3D;
+class Skin;
+class SkinReference;
 
 // Draws a VirtualMesh. Each frame it picks the cut of the cluster hierarchy
 // whose error projects to at most lod_error_pixels on the current camera, and
@@ -43,6 +46,10 @@ class Camera3D;
 // stay closed. The cut is shared by every pass that draws the instance
 // (shadows included), and is computed on the CPU (the GPU path is the next
 // step; see the class reference).
+//
+// A skinned mesh is deformed as in a MeshInstance3D: the renderer skins every
+// vertex once per frame and instance, whatever the cut. Only the cut follows
+// the pose here.
 class VirtualMeshInstance3D : public GeometryInstance3D {
 	GDCLASS(VirtualMeshInstance3D, GeometryInstance3D);
 
@@ -51,6 +58,14 @@ class VirtualMeshInstance3D : public GeometryInstance3D {
 	bool index_16 = false;
 	float lod_error_pixels = 1.0f;
 	bool freeze_cut = false;
+
+	Ref<Skin> skin;
+	Ref<Skin> used_skin; // The one above, or made from the skeleton's rest pose.
+	Ref<SkinReference> skin_reference;
+	NodePath skeleton_path;
+	ObjectID skeleton_id; // Whose updates are followed.
+	VirtualMesh::Pose pose;
+	bool posed = false;
 
 	LocalVector<uint32_t> cut;
 	LocalVector<uint32_t> previous_cut;
@@ -63,6 +78,8 @@ class VirtualMeshInstance3D : public GeometryInstance3D {
 	void _rebuild();
 	void _free_mesh();
 	void _upload_cut();
+	void _resolve_skeleton_path();
+	void _update_pose();
 
 protected:
 	void _notification(int p_what);
@@ -75,6 +92,12 @@ public:
 	float get_lod_error_pixels() const;
 	void set_freeze_cut(bool p_freeze);
 	bool is_cut_frozen() const;
+
+	void set_skin(const Ref<Skin> &p_skin);
+	Ref<Skin> get_skin() const;
+	void set_skeleton_path(const NodePath &p_path);
+	NodePath get_skeleton_path() const;
+	Ref<SkinReference> get_skin_reference() const;
 
 	// Picks the cut for p_camera now (normally done every frame).
 	void update_cut_for_camera(const Camera3D *p_camera);

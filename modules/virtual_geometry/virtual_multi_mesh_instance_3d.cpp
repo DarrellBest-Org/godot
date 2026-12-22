@@ -211,6 +211,11 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 	Array arrays;
 	if (pages.is_null()) {
 		arrays = virtual_mesh->get_arrays().duplicate();
+		if (arrays.size() == Mesh::ARRAY_MAX && arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL) {
+			WARN_PRINT("VirtualMultiMeshInstance3D draws skinned meshes in their bind pose. VirtualMeshInstance3D can follow a skeleton.");
+			arrays[Mesh::ARRAY_BONES] = Variant();
+			arrays[Mesh::ARRAY_WEIGHTS] = Variant();
+		}
 	}
 	int64_t max_triangles = 0;
 	const int64_t root_triangles = int64_t(virtual_mesh->get_root_triangle_count()) * instance_count;

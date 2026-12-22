@@ -39,11 +39,13 @@
 #include "../virtual_mesh_instance_3d.h"
 #include "../virtual_multi_mesh_instance_3d.h"
 
+#include "core/math/face3.h"
 #include "core/math/random_pcg.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/pair.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/skeleton_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/mesh.h"
@@ -905,6 +907,209 @@ TEST_CASE("[SceneTree][VirtualGeometry] VirtualMeshInstance3D follows the camera
 	instance->set_scale(Vector3(10, 10, 10));
 	instance->update_cut_for_camera(camera);
 	CHECK(instance->get_drawn_triangle_count() == far);
+
+	memdelete(camera);
+	memdelete(instance);
+}
+
+// The grid with bones along x that blend over half of the distance between two.
+inline Array make_skinned_grid_arrays(int p_cells, int p_bones) {
+	Array arrays = make_grid_arrays(p_cells);
+	const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+	PackedInt32Array bones;
+	PackedFloat32Array weights;
+	for (const Vector3 &v : vertices) {
+		const float at = v.x / 10.0f * p_bones - 0.5f;
+		const int bone = CLAMP(int(Math::floor(at)), 0, p_bones - 2);
+		const float weight = Math::smoothstep(0.25f, 0.75f, at - bone);
+		bones.append_array({ bone, bone + 1, 0, 0 });
+		weights.append_array({ 1.0f - weight, weight, 0.0f, 0.0f });
+	}
+	arrays[Mesh::ARRAY_BONES] = bones;
+	arrays[Mesh::ARRAY_WEIGHTS] = weights;
+	return arrays;
+}
+
+// Each bone turned by p_angle around z from the one before.
+inline VirtualMesh::Pose make_grid_pose(const VirtualMesh &p_mesh, int p_bones, float p_angle) {
+	VirtualMesh::Pose pose;
+	Transform3D global;
+	for (int i = 0; i < p_bones; i++) {
+		const Vector3 joint(i * 10.0f / p_bones, 0, 0);
+		if (i > 0) {
+			global = global * Transform3D(Basis(), joint) * Transform3D(Basis(Vector3(0, 0, 1), p_angle), Vector3()) * Transform3D(Basis(), -joint);
+		}
+		pose.bones.push_back(global);
+	}
+	CHECK(p_mesh.measure_pose(pose));
+	return pose;
+}
+
+inline PackedInt32Array posed_cut(const VirtualMesh &p_mesh, const VirtualMesh::CameraState &p_camera, const VirtualMesh::Pose *p_pose) {
+	LocalVector<uint32_t> clusters;
+	p_mesh.select_clusters(p_camera, clusters, p_pose);
+	Vector<uint8_t> bytes;
+	p_mesh.write_cut_indices(clusters, false, bytes);
+	PackedInt32Array indices;
+	indices.resize(bytes.size() / sizeof(int32_t));
+	memcpy(indices.ptrw(), bytes.ptr(), bytes.size());
+	return indices;
+}
+
+TEST_CASE("[VirtualGeometry] Skinned meshes have no cracks and small errors in any pose") {
+	constexpr int BONES = 4;
+	const Array arrays = make_skinned_grid_arrays(64, BONES);
+	const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+	const PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	REQUIRE(vm->create_from_arrays(arrays) == OK);
+	REQUIRE(vm->is_skinned());
+	CHECK(vm->get_bone_pairs().size() == (BONES - 1) * VirtualMesh::PAIR_STRIDE);
+
+	int previous = 0;
+	for (float angle : { 0.0f, 0.4f, 1.2f }) {
+		const VirtualMesh::Pose pose = make_grid_pose(**vm, BONES, angle);
+		PackedVector3Array posed;
+		for (int i = 0; i < vertices.size(); i++) {
+			Vector3 position;
+			for (int k = 0; k < 4; k++) {
+				position += pose.bones[bones[i * 4 + k]].xform(vertices[i]) * weights[i * 4 + k];
+			}
+			posed.push_back(position);
+		}
+		VirtualMesh::CameraState camera;
+		camera.pixels_per_unit = 900.0f;
+		for (const Vector3 &position : { Vector3(9, 1, 5), Vector3(0, 0.5f, 0), Vector3(2, 20, -5), Vector3(-60, 40, 5) }) {
+			camera.position = position;
+			CHECK(crack_edges(vertices, posed_cut(**vm, camera, &pose), 10.0f) == 0);
+		}
+		// The same error everywhere: is it kept?
+		camera.orthogonal = true;
+		camera.pixels_per_unit = 1.0f;
+		camera.error_pixels = 0.16f;
+		auto largest_error = [&](const PackedInt32Array &p_cut) {
+			float largest = 0.0f;
+			for (const Vector3 &position : posed) {
+				float nearest = FLT_MAX;
+				for (int t = 0; t < p_cut.size(); t += 3) {
+					nearest = MIN(nearest, float(Face3(posed[p_cut[t]], posed[p_cut[t + 1]], posed[p_cut[t + 2]]).get_closest_point_to(position).distance_to(position)));
+				}
+				largest = MAX(largest, nearest);
+			}
+			return largest;
+		};
+		const PackedInt32Array cut = posed_cut(**vm, camera, &pose);
+		CHECK(cut.size() < vm->get_source_triangle_count() * 3 / 4 * 3);
+		CHECK(cut.size() > previous);
+		previous = cut.size();
+		CHECK(largest_error(cut) < camera.error_pixels);
+		if (angle > 1.0f) {
+			CHECK_MESSAGE(largest_error(posed_cut(**vm, camera, nullptr)) > camera.error_pixels, "The cut has to know the pose.");
+		}
+	}
+
+	// Bones that lengthen the mesh enlarge its errors.
+	VirtualMesh::Pose large;
+	for (int i = 0; i < BONES; i++) {
+		large.bones.push_back(Transform3D(Basis::from_scale(Vector3(1, 5, 1))));
+	}
+	REQUIRE(vm->measure_pose(large));
+	CHECK(large.stretch[0] == doctest::Approx(5.0f));
+	CHECK(large.spread[0] == doctest::Approx(0.0f));
+	VirtualMesh::CameraState camera;
+	camera.orthogonal = true;
+	camera.error_pixels = 0.08f;
+	const int unscaled = posed_cut(**vm, camera, nullptr).size();
+	CHECK(posed_cut(**vm, camera, &large).size() > unscaled);
+
+	// Too few bones.
+	large.bones.resize(BONES - 1);
+	CHECK_FALSE(vm->measure_pose(large));
+}
+
+TEST_CASE("[VirtualGeometry] Skinned meshes keep their bones in a file") {
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	Array arrays = make_skinned_grid_arrays(32, 3);
+	REQUIRE(vm->create_from_arrays(arrays) == OK);
+	const String path = TestUtils::get_temp_path("skinned.res");
+	REQUIRE(ResourceSaver::save(vm, path) == OK);
+	const Ref<VirtualMesh> loaded = ResourceLoader::load(path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(loaded.is_valid());
+	CHECK(loaded->is_skinned());
+	CHECK(loaded->get_cluster_skin() == vm->get_cluster_skin());
+	CHECK(loaded->get_cluster_bend() == vm->get_cluster_bend());
+	CHECK(loaded->get_bone_pairs() == vm->get_bone_pairs());
+	CHECK(loaded->get_arrays()[Mesh::ARRAY_WEIGHTS] == arrays[Mesh::ARRAY_WEIGHTS]);
+
+	// Lists that point outside are not followed.
+	PackedInt32Array skin = vm->get_cluster_skin();
+	skin.set(0, skin.size());
+	loaded->set_cluster_skin(skin);
+	CHECK_FALSE(loaded->is_skinned());
+
+	ERR_PRINT_OFF;
+	CHECK(vm->save_pages(TestUtils::get_temp_path("skinned.vpages")) != OK);
+	PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+	weights.resize(weights.size() - 1);
+	arrays[Mesh::ARRAY_WEIGHTS] = weights;
+	CHECK(vm->create_from_arrays(arrays) != OK);
+	ERR_PRINT_ON;
+
+	// Not skinned any more.
+	REQUIRE(vm->create_from_arrays(make_grid_arrays(16)) == OK);
+	CHECK_FALSE(vm->is_skinned());
+	CHECK(vm->get_cluster_skin().is_empty());
+}
+
+TEST_CASE("[SceneTree][VirtualGeometry] VirtualMeshInstance3D follows a skeleton") {
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	REQUIRE(vm->create_from_arrays(make_skinned_grid_arrays(64, 2)) == OK);
+
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->add_bone("near");
+	skeleton->add_bone("far");
+	skeleton->set_bone_parent(1, 0);
+	skeleton->set_bone_rest(1, Transform3D(Basis(), Vector3(5, 0, 0)));
+	skeleton->reset_bone_poses();
+	VirtualMeshInstance3D *instance = memnew(VirtualMeshInstance3D);
+	instance->set_virtual_mesh(vm);
+	instance->set_skeleton_path(NodePath(".."));
+	skeleton->add_child(instance);
+	Camera3D *camera = memnew(Camera3D);
+	Window *root = SceneTree::get_singleton()->get_root();
+	root->add_child(skeleton);
+	root->add_child(camera);
+	REQUIRE(instance->get_skin_reference().is_valid());
+	CHECK(instance->get_skin().is_null());
+
+	camera->set_global_position(Vector3(5, 60, 5));
+	instance->update_cut_for_camera(camera);
+	const int rest = instance->get_drawn_triangle_count();
+
+	// The far half swings up, next to the camera.
+	skeleton->set_bone_pose_rotation(1, Quaternion(Vector3(0, 0, 1), Math::PI * 0.5f));
+	skeleton->set_bone_pose_scale(1, Vector3(11, 1, 1));
+	skeleton->force_update_all_bone_transforms();
+	skeleton->notification(Skeleton3D::NOTIFICATION_UPDATE_SKELETON);
+	instance->update_cut_for_camera(camera);
+	CHECK(instance->get_drawn_triangle_count() > rest);
+
+	// Without a skeleton it is back in its bind pose.
+	instance->set_skeleton_path(NodePath());
+	CHECK(instance->get_skin_reference().is_null());
+	instance->update_cut_for_camera(camera);
+	CHECK(instance->get_drawn_triangle_count() <= rest);
+
+	// The skeleton can go first.
+	instance->set_skeleton_path(NodePath(".."));
+	instance->reparent(root);
+	memdelete(skeleton);
+	instance->update_cut_for_camera(camera);
+	CHECK(instance->get_drawn_triangle_count() <= rest);
 
 	memdelete(camera);
 	memdelete(instance);
