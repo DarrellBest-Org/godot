@@ -461,6 +461,29 @@ outside), `height_at_global(position)` in the world. They work before the node i
 (triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
 `godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
+## Procedural placement (`addons/aaa_pcg`)
+
+`AaaPcgGraph` (`addons/aaa_pcg/pcg_graph.gd`) is a Resource holding typed `AaaPcgNode` Resources wired by `node_name`,
+with no editor UI yet. Sources (`AaaPcgGridSource`, `AaaPcgPoissonSource`, `AaaPcgCurveSource`) generate points on
+any `AaaPcgGround` (`flat`, `from_callable`, `from_physics`); filters (`AaaPcgSlopeFilter`, `AaaPcgHeightFilter`,
+`AaaPcgNoiseFilter`, `AaaPcgPolygonFilter`, `AaaPcgDistanceFilter` to paths or another node's points,
+`AaaPcgDensityFilter`), `AaaPcgTransform` (align to normal, yaw, scale range, offset), `AaaPcgMerge` and
+`AaaPcgSelfPrune` (footprint radius with priority) shape the streams; `AaaPcgMultiMeshOutput` (weighted mesh choice)
+and `AaaPcgSceneOutput` spawn the results. Cycles, missing inputs, wrong port or node types and bad parameters report
+clear errors naming the node.
+
+Every random draw hashes `(graph_seed, node_name, point_id, channel)` via 64-bit SplitMix64 (`pcg_hash.gd`), never
+call order, so adding an unrelated node leaves other nodes untouched. Evaluating a region cell by cell
+(`evaluate_cells` with `tile_region` for exact float32 boundaries kilometres from the origin) yields the exact same
+points and canonical SHA-256 as evaluating it whole, borders included (Poisson disk uses a 3x3 phase-group grid with
+exact light-cone halos; self-pruning runs Parallel Priority MIS over a certified halo and sets `Result.inexact` /
+`inexact_nodes` with a single `push_warning` if an adversarial chain ever exhausts its round budget). `AaaPcgEdits`
+(`removed`, `moved`, `added` keyed by stable id) applies after evaluation so manual edits survive parameter changes
+and cross-cell moves appear once in their destination cell. Check headless:
+`godot --headless --path game --script res://addons/aaa_pcg/pcg_check.gd`; rendered 60 m street before/after:
+`godot --path game --script res://addons/aaa_pcg/pcg_street_check.gd -- <out dir>`. Test: `tests/test_pcg.py`
+(set `AAA_KEEP_PICTURES` to copy `before.png` and `after.png`).
+
 ## Destruction (`addons/aaa_destruction`)
 
 `voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
