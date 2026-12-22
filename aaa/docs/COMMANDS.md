@@ -450,6 +450,62 @@ median 5.39/5.30 ms without, 5.54/5.44 ms with (two runs each, about +0.15 ms), 
 (the three buffers account for 25 MB; the other 10 MB is not traced). Forward+ only so far (Mobile untested); both
 eyes share one grain pattern in stereo.
 
+## Sky, clouds and haze (`addons/aaa_sky`)
+
+`AaaSky` (`addons/aaa_sky/sky.gd`) is one node for the outdoors: the sun's colour and strength, the sky, volumetric
+clouds and distance haze, from one description of the air and one scale of light. It is physical (Rayleigh, aerosol,
+ozone, multiple scattering after Hillaire 2020), so noon, sunset and dusk need no presets.
+
+```gdscript
+var sky := AaaSky.new()
+sky.world = $WorldEnvironment      # gets the Sky, ambient and reflected light from it, and the haze effect
+sky.sun_light = $Sun               # a DirectionalLight3D: gets direction, colour and energy
+sky.sun_from = AaaSky.SunFrom.CLOCK
+sky.latitude = 34.05; sky.longitude = -118.25; sky.utc_offset = -7; sky.hour = 17.5
+sky.visibility_km = 30             # 200 alpine, 60 clear, 20 a hazy city, 5 mist
+sky.cloud_cover = 0.35             # the share of the sky hidden
+add_child(sky)
+```
+
+| Want | Use |
+|---|---|
+| The game turns its own sun | `sun_from = LIGHT`; the node reads the light's direction and writes its colour and energy |
+| The game sets its own light | `drive_light = false`; read `sun_colour`, `sun_energy`, `sun_direction` and `sun_share()`, on `changed` |
+| Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
+| A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
+| Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
+
+Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
+energy; through clear noon air about 0.8 is left. Sky, ambient light and haze follow from the same number, so do
+not add a flat ambient colour or Environment's own distance fog on top; set the picture's brightness with exposure.
+`white_kelvin` is the camera's white balance (5500, daylight). Volumetric fog can stay on for what is near; mist under
+about 3 km of visibility is its job, and for mist set `haze_height_km` to 0.2 or 0.3.
+
+How it works: compute passes fill tables (transmittance and multiple scattering when the air changes, the sky when the
+sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, which one matrix turns into linear sRGB.
+Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps. The haze is a 32 x 32 x 32
+grid through the frustum, applied by depth after the transparent pass. A sheet of cirrus sits above the clouds.
+
+Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
+
+| Check | Measured (llvmpipe, 2026-12-22) |
+|---|---|
+| light model against 6 measured clear skies (Poly Haven HDRIs, sun at 1 to 50 degrees, 25 directions each) | 0.10 to 0.23 stops mean, each sky with its own exposure and haze |
+| rendered sky and sun against the light model | within 0.02 stops at 45 degrees of sun; at 6 degrees 0.04 in green and 0.12 in blue |
+| four wavelengths against 37 | 0.3 % rms |
+| `cloud_cover` against the share of the sky hidden | within 0.01 |
+
+![A day from dawn to sunset, one frame in 13](images/sky-day.jpg)
+
+`addons/aaa_sky/sky_check.gd` renders any list of shots (see its header). Editing a `.glslinc` file does not make Godot
+import the shaders that include it again: delete `.godot/imported/*.glsl-*` and run `aaa import`.
+
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); cloud shadows dim the whole sun instead of moving over the ground (Godot's
+directional light takes no mask; engine work); no moon or stars (`night_colour` is a floor); the camera must stay below the
+clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
+behind them.
+
 ## Motion blur (`AaaMotionBlur`)
 
 `AaaMotionBlur` (`addons/aaa_render/motion_blur.gd`) is a CompositorEffect that blurs each pixel along its own path on

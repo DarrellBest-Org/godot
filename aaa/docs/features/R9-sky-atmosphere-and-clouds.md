@@ -1,8 +1,8 @@
 # R9 Sky, atmosphere and clouds
 
-**Rating: 25 / 100.** Goal: 100. The sky, sun, atmosphere and clouds.
+**Rating: 52 / 100.** Goal: 100. The sky, sun, atmosphere and clouds.
 
-**Rating basis:** Stock physical sky shader only; no clouds. We have built nothing.
+**Rating basis:** `aaa_sky` (add-on): physical sky at four wavelengths, 0.10 to 0.23 stops from six measured clear skies (target 1); volumetric clouds with wind and sunset light, their brightness close to two measured cloudy skies; a clock; sky light into ambient and reflections every change. Capped by what is missing: no GPU timings (the 1 ms target is untested), cloud shadows dim the whole sun instead of moving over the ground, no moon or stars, no weather link, no POP measure over a day.
 
 ## What 100 looks like
 
@@ -35,8 +35,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Physical and procedural sky shaders, panoramas.
-- **Ours:** Nothing.
-- **Gap to 100:** Clouds, time of day, weather link.
+- **Ours:** `aaa_sky`: atmosphere tables, sun colour, cumulus and cirrus, clock, distance haze, `sun_share()` (see [COMMANDS](../COMMANDS.md)).
+- **Gap to 100:** Moving cloud shadows, GPU timings, moon and stars, weather link, storm clouds, POP over a day.
 
 ## How it gets built
 
@@ -45,6 +45,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Volumetric cloud compute shader
-2. Time-of-day rig
-3. Cloud shadows
+1. Moving cloud shadows on the ground and in the haze (a mask on DirectionalLight3D, engine C++)
+2. PASS-MS on a real GPU
+3. Moon, stars and city glow
+4. Weather states (R18), more cloud types
