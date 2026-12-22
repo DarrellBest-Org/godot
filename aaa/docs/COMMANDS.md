@@ -404,7 +404,8 @@ On a Node3D: electrical cable with perished black, grey and white jackets (`cabl
 thicker), tangles of thin rusty tie wire (`tangle_count`, `wire_*`, `tangle_radius`) and flexible metal conduit
 (`conduit_*`). Set `heap` to a `rubble_field.gd` that shares its transform and comes before it in the tree, and cables come
 out of the heap and lie over its pieces as drawn (`heap_top.gd` reads them back from its MultiMeshes); leave it empty for a
-flat floor or street at Y = 0. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
+flat floor or street at Y = 0. `soil` names a soil bank (`addons/aaa_drift`, anywhere in the scene), and the strands lie on it
+where it is higher; without it a bank buries them. `footprint`, `bounds`, `seed`, `wetness`, `material` and `stats` work as on the steel.
 
 Cables keep the curl of their reel (`coil_radius`). Each strand is laid over the ones before it and over its own turns with
 real height at the crossing, and comes down again over a length set by its stiffness (`wire_settle.gd`).
@@ -418,7 +419,7 @@ draw calls. The defaults make 20,000 to 42,000 triangles; bends get points, stra
 12, wire 5, copper strands 3. The shader (`rubble_wire.gdshader`) never draws a strand thinner than `min_pixels` (1.2):
 it widens far ones, shades them flat and dissolves them when they would be 4 to 8 times too wide. At 720p and a 45 degree
 lens that is about 5 to 11 m for 1.6 mm wire and 24 to 48 m for 8 mm cable, further at higher resolutions; `draw_range`
-(35 m) ends them all. No collision. State: `loose_wire.<node name>`. Check it headless:
+(35 m) ends them all. `shadows` off keeps lying strands out of the shadow passes. No collision. State: `loose_wire.<node name>`. Check it headless:
 `godot --headless --path game --script res://addons/aaa_rubble/wire_check.gd -- 7`.
 
 ## Litter (`addons/aaa_litter`)
@@ -436,7 +437,8 @@ already lies there, so pieces overlap without passing through each other; one th
 `wetness` (0 dry, 1 soaked) leaves more sheets sodden on the floor and darkens paper and card; `dirt`, `soil_color`,
 `paper_colors`, `newspaper_color`, `card_colors` and `bag_colors` set the look (dark bag colours are black sacks, pale ones
 clear film that shows what is in it). `solid_bags` gives each bag a convex hull; paper and card never collide. Same `seed`,
-same litter. State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
+same litter. `flat_shadows` off spares sheets, newspapers and card in every shadow pass, for places with many shadowed lights.
+State: `litter.<node name>` (pieces per kind, skipped, triangles, multimeshes, shapes, widest_gap,
 fingerprint, seconds). Print is drawn in code and says nothing.
 **Cost.** One MultiMesh per mesh variant whatever the counts (at most 32, and one for contact shade); the defaults are about
 90,000 triangles, 13,800 a bag at full detail, so lower `bag_count` first. Not drawn past `draw_range`, scraps past a third of it. Large
@@ -491,20 +493,57 @@ and cross-cell moves appear once in their destination cell. Check headless:
 ## Destruction (`addons/aaa_destruction`)
 
 `voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
-cluster)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex `Mesh`) by neighbouring
-bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs, volume (m^3) and centre
-of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut faces go to surface 1
-(inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an impact point and larger
-slabs farther away. Same seed, byte-identical output (`chunks_digest`).
+cluster, relief, parallel)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex
+`Mesh`) by neighbouring bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs,
+volume (m^3) and centre of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut
+faces go to surface 1 (inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an
+impact point and larger slabs farther away. Passing `relief` (`amplitude`, `step`) subdivides and displaces interior cut
+faces with a deterministic 3D noise field that is identical on both sides of every cut and zero on the solid's outer
+edges (so neighbours fit without gaps before breaking), while keeping `hull_points` as the simple convex hull for
+collision. When `parallel` is true (default) and called from the main thread, per-chunk clipping and relief run over
+`WorkerThreadPool.add_group_task` into pre-sized slots (falling back serially inside pool tasks so concurrent prepares
+never deadlock), producing byte-identical geometry to a single-threaded run (`chunks_digest`).
 
-`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`, prepares the Voronoi
-fracture ahead of time on `WorkerThreadPool` (or synchronously in `_ready` when `prepare_in_thread = false`), and on
-`break_at(point, impulse)` swaps it for `RigidBody3D` chunks with `ConvexPolygonShape3D` collision, mass equal to
-`volume * density`, and an outward impulse falling off with `impulse_falloff`. Chunks farther than `hold_radius` stay
-fixed until hit directly and never count against the live cap; pieces smaller than `small_piece_size` are freed after
-`small_piece_lifetime` seconds; a static `max_live_bodies` cap bounds loose dynamic chunks across every
-`AaaFractureBody` (oldest first), and reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound
-and VFX hooks. Check headless and rendered (`tests/test_fracture.py`):
+`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`. By default
+(`prepare_on_ready = false`), untouched walls hold no pieces until the first `break_at(point, impulse)`, which spreads
+Voronoi fracture and cut relief over `WorkerThreadPool.add_group_task`, shows an immediate crack decal and dust puff,
+and spreads chunk mesh, `RigidBody3D` and `ConvexPolygonShape3D` building across frames (`build_chunks_per_frame`,
+`build_budget_ms`). Set `prepare_on_ready = true` for walls that must break on the exact frame of `break_at()`. Call
+`await AaaFractureBody.prewarm(parent = null)` during scene loading to build shared textures, fragment meshes and
+materials and render each concrete, decal, rubble MultiMesh and `GPUParticles3D` pipeline once in a 16x16 `SubViewport`
+(freeing everything it adds), so the first break costs the same as later breaks.
+
+Cut faces default to the rubble kit's concrete shader (`fracture_concrete.gdshader` on
+`addons/aaa_rubble/rubble_common.gdshaderinc`) with chipped edges and exposed aggregate; `fracture_fx.gd` emits a light
+concrete dust and crumb burst (`GPUParticles3D`, off headless) when loose chunks break, lighter dust puffs where big
+pieces land, and prepares wall-foot small concrete rubble from `aaa_rubble` off the main thread before applying its
+MultiMeshes, dust bed and collision across frames. Fallen pieces rest on any `RubbleField` heap via `surface_at` and
+freeze static after `settle_time` seconds of stillness. Global caps bound both loose (`max_live_bodies`, default 256)
+and settled (`max_settled_bodies` / exported `settled_body_cap`, default 512, 0 unbounded) chunks across all walls,
+retiring the oldest first; retiring a chunk (by small-piece expiry or either cap) transitively wakes any settled pieces
+resting on or stacked above it so nothing stays frozen in mid-air. Chunks farther than `hold_radius` stay fixed until
+hit directly and never count against either cap; pieces smaller than `small_piece_size` expire after
+`small_piece_lifetime` seconds; reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound and
+VFX hooks.
+
+**Measured timing** (4 x 3 x 0.3 m concrete wall, all defaults on — relief, dust, crumbs, foot rubble, lazy thread —
+Godot 4.7.2-stable Forward+ with Jolt Physics on Ubuntu 24.04.5 LTS, AMD Ryzen 9 9950X3D 16-core / 32-thread; rendered
+runs at 1280x720 with sky, directional shadows and textured floor on llvmpipe software Vulkan 1.4.318):
+
+- Cutting (headless): 40 pieces flat ~3.9 ms / with relief ~38.0 ms; 120 pieces flat ~18.1 ms / with relief ~78.3 ms.
+- Headless break (4 s window, ~6.9 ms idle frame): 40 pieces appear in ~76-83 ms, worst frames <= 10.7 ms; 120 pieces
+  appear in ~159-160 ms, worst frames <= 11.2 ms.
+- Rendered break on llvmpipe after `prewarm()` (~1.19 s once at load): first and later breaks match (~213-217 ms to
+  40 pieces, worst frames ~76-82 ms over a ~48-57 ms software-rasterised median; ~388-394 ms to 120 pieces, worst
+  frames ~93-110 ms over a ~56-58 ms median).
+- Rendered on that processor's small built-in GPU (RADV Raphael/Mendocino, 1280x720, ~9-11 ms median) after `prewarm()`:
+  40 pieces in ~96-100 ms, 120 in ~195 ms; worst frame of the first break 20 ms, of later ones 18-22 ms, but for one
+  138 ms frame in one of four runs that was not explained. The machine was busy with other work.
+
+**Determinism and networking.** Only the cut is the same on every machine (same seed, same pieces); the rigid-body
+physics after it is not. For co-op, the server must own the pieces, or they are for show only.
+
+Check headless and rendered (`tests/test_fracture.py`):
 `godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
 `godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
 
@@ -745,7 +784,7 @@ add_child(sky)
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
-| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the haze reads the cloud shadow map, for the sun and the moon. Strongest looking toward the lamp, 8 to 30 degrees up, with `visibility_km` 15 to 30 and `haze_height_km` 1.5 or more. They reach as far as the map (`shadow_side_km`, fading out over its outer third) |
+| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the clouds' shadows show in the air, for the sun and the moon. Many small clouds give a fan of fine rays, a few big ones broad beams: try `cloud_base_km` 2.8, `cloud_thickness_km` 0.5, `cloud_size_km` 1, `cloud_detail_km` 0.4, `weather_size_km` 9 with the sun 5 to 10 degrees up, `visibility_km` 30 and `haze_height_km` 2.2. `shaft_strength` is their contrast (2; 1 is what perfectly even haze gives, 0 none) |
 | Glass, water or smoke with the haze of its own distance | `#include "res://addons/aaa_sky/haze_material.gdshaderinc"`, `FOG = aaa_haze(VERTEX, SCREEN_UV, INV_PROJECTION_MATRIX);` in `fragment()`, and once `sky.haze.feed(material)` (again after turning the haze on or off). Without it a transparent surface gets the haze of what is behind it: fine up to some hundred metres, wrong for far smoke |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
 
@@ -864,7 +903,7 @@ sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, whi
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
 narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
-dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the shadow map leaves it, at four fixed places a cell, so nothing flickers. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the clouds' shadow map for the air leaves it, at four fixed places a cell, so nothing flickers; that map is 64 km long toward the lamp and 24 km across, and knows both cloud layers. The sky takes them from a finer layer of its own, 384 x 216 rays of 96 steps. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
 
 Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
 
@@ -881,6 +920,7 @@ Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 
 | clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
 | POP over a day of 60 minutes, limit 0.02 | 0.0006 (28 October 2026) and 0.0005 (22 October), largest step 0.08 levels |
 | hills all in haze against the sky behind them | 0.023 stops without clouds, 0.032 under broken ones |
+| rays round a sun 5 degrees up, small clouds, 10 to 20 degrees from it | 15 of them, 0.43 stops between brightest and darkest direction |
 | shafts while the camera turns 0.7 to 2.1 degrees | 99 % of the smooth sky changes less than 0.03 stops |
 | half transparent pane 3 km off against half a solid one | 0.0004 stops with `aaa_haze`, 0.19 without |
 | planets against PyEphem, 200 places and dates from 1950 to 2080 | worst 0.08 degrees |
@@ -914,11 +954,23 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
 Not done: GPU cost is unmeasured, and only Forward+ was run; cloud shadows are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the
-ground gets their average; beams in haze are fewer and softer than in photos; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
+ground gets their average; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
 drops on the lens, and splashes fall on anything level, also on water; the clouds' pattern in a flash is noise, not their own shape, and bolts strike level
 ground at `origin_height_m`; a city's distance is fixed; the moon's glare shows beside a hill that hides the moon; no eclipses of the sun; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
+
+## Crowds (`addons/aaa_crowd`)
+
+Hundreds of walkers from one skinned person, drawn as instances. Three parts:
+
+- `AaaVatBake.bake(...)` samples a skinned mesh's clips into two half-float textures (positions and normals), all surfaces in one table; at most 16,384 vertices and 4,096 pixels a side, and it says which limit was broken.
+- `AaaCrowdSim` moves the walkers: goals, stepping aside before a collision, circles and wall segments to walk round, and no walker standing in another. Narrow doorways (gaps of 0.7 to 2.3 m between wall ends with a wall on both sides, detected when `add_segment_obstacle` is called, or added explicitly with `add_door(a, b)`) hold one side at a time while the other side waits beside the opening clear of the exit lane, hand over when empty or after 5 walkers or 8 s, and funnel walkers single-file through openings down to 0.9 m. Everything lives in arrays, including door state, so the same seed gives the same `state_hash()` whether stepped directly or on a worker thread, and dropping an `AaaCrowdSim` while a step is queued cancels and waits cleanly. A walker outside a door that gets nowhere for 45 steps walks off to one side for 45 more, so two queues cannot lock each other at a corner.
+- `AaaCrowd` (a `Node3D`) draws them: `add_body_type(mesh, vat)` gives each surface its own material with the albedo, roughness, metallic and normal map of the original. Steps run on `WorkerThreadPool` and the picture blends between the last two (`threaded`, on by default). Walkers past `slow_distance` refresh less often and past `cull_distance` are not drawn. `hand_over(id, actor)` swaps a walker for a full character at the same place and heading, `take_back(id)` returns it. Calls that change the simulation (goals, new walkers, obstacles, doors, hand-over) wait for the running step first.
+
+Check: `tests/test_crowd.py`. 1,000 walkers in two head-on streams with pillars and walls: 0.09 % of walker-steps overlap by 5 cm or more, none enters an obstacle, 7 are behind their start after 600 steps and all are through by 1,800. Doorways of 0.9, 1.2 and 1.6 m over 5 seeds each (10 one-way, 1v1, 5v5, 20v20), two doors in one wall (20v20) and a room with one door (25 leaving while 25 enter): every walker gets through with 0 wall penetrations and under 0.01 % 5 cm overlaps. A 1,000-walker step is about 19 to 22 ms of one worker thread; the main thread spends about 2 to 4 ms a frame (7 to 9 ms when it steps itself). Ryzen 9950X3D, not timed on a GPU.
+
+Not yet: general paths round large obstacles and mazes (narrow doorways in walls are handled directly; multi-room routes still need waypoints from a navigation path), height from the ground (`heights` is the caller's), sitting, talking or standing groups, a distant sprite level.
 
 ## People (`addons/aaa_character`)
 

@@ -180,6 +180,9 @@ const COVER: Array[Vector2] = [
 @export_group("Haze")
 @export var haze_enabled := true
 @export_range(1.0, 100.0, 0.5) var haze_range_km := 40.0
+## Contrast of the shafts of light that break through clouds: 1 is what perfectly even haze gives. Real haze is
+## patchy and thickest under the clouds, which photographs show as about twice that.
+@export_range(0.0, 4.0, 0.05) var shaft_strength := 2.0
 
 @export_group("World")
 ## Its Environment gets the sky as background, ambient and reflected light, its Compositor the haze.
@@ -252,6 +255,8 @@ var _shade_fade := 1.0
 var _shade_map := 0
 var _shade_place := Vector4.ZERO
 var _shade_side := 1.0
+## Toward the lamp on the ground when the two maps were drawn: the newest one's (x, y) and the other's.
+var _shade_axes := Vector4(1.0, 0.0, 1.0, 0.0)
 var _mean_shade := 1.0
 var _mean_before := 1.0
 var _mean_now := 1.0
@@ -727,7 +732,8 @@ func _cover_setting() -> float:
 
 
 ## Takes shadow map `map` as the newest. It fades in like the clouds, or with `at_once` is there now.
-func _keep_shade(shade: PackedFloat32Array, map: int, place: Vector4, side_km: float, at_once: bool) -> void:
+func _keep_shade(shade: PackedFloat32Array, map: int, place: Vector4, side_km: float, axis: Vector2,
+		at_once: bool) -> void:
 	if map != _shade_map:
 		return  # a newer one was asked for since
 	# Only maps of the same size fade.
@@ -737,6 +743,7 @@ func _keep_shade(shade: PackedFloat32Array, map: int, place: Vector4, side_km: f
 	_shade_offset = Vector2.ZERO if at_once else Vector2(place.z - _shade_place.z + _shade_place.x - place.x,
 		place.w - _shade_place.w + _shade_place.y - place.y) / side_km
 	_shade_place = place
+	_shade_axes = Vector4(axis.x, axis.y, _shade_axes.x, _shade_axes.y)
 	_shade_side = side_km
 	var sum := 0.0
 	for i in range(0, shade.size(), 7):
@@ -751,7 +758,7 @@ func _keep_shade(shade: PackedFloat32Array, map: int, place: Vector4, side_km: f
 func _fade_shade(share: float) -> void:
 	_shade_fade = share
 	_mean_shade = lerpf(_mean_before, _mean_now, share)
-	_tables.fade_shadow(_shade_map, _shade_offset, share)
+	_tables.fade_shadow(_shade_map, _shade_offset * _shade_side, _shade_side, share, _shade_axes)
 
 
 ## `wait`: read the shadow back at once.
@@ -760,8 +767,11 @@ func _begin_dome(wait := false) -> void:
 	var shift := _wind_shift + cloud_offset_km
 	_dome_places[_next] = Vector4(shift.x, shift.y, _eye.x, _eye.z)
 	_shade_map = 1 - _shade_map
+	var axis := Vector2(lamp_direction().x, lamp_direction().z)
+	axis = axis.normalized() if axis.length() > 1e-4 else Vector2.RIGHT
 	_tables.update_shadow(_shade_map)
-	_tables.read_shadow(_shade_map, _keep_shade.bind(_shade_map, _dome_places[_next], shadow_side_km, wait), wait)
+	_tables.read_shadow(_shade_map, _keep_shade.bind(_shade_map, _dome_places[_next], shadow_side_km, axis, wait),
+		wait)
 	_drawing = true
 	_clouds_stale = false
 	_tile = 0
@@ -830,10 +840,12 @@ func _feed_night() -> void:
 
 ## Lays the cloud shadow map over the haze. It has shafts only where some of the light gets through.
 func _shade_haze() -> void:
-	haze.shaded = not _shade.is_empty() and cloud_cover > 0.0 and cloud_cover < 1.0 and lamp_direction().y > 0.0
+	haze.shaded = not _shade.is_empty() and _shading() and cloud_cover < 1.0 and lamp_direction().y > 0.0
 	haze.shaded_lamp = int(_by_moon())
+	haze.shaft_strength = shaft_strength
 	haze.lamp = lamp_direction()
-	haze.shade = cloud_shadow_area() * metres_per_unit * 0.001
+	var area := cloud_shadow_area() * metres_per_unit * 0.001
+	haze.shade = Vector4(area.x, area.y, _shade_axes.x, _shade_axes.y)
 
 
 func _feed_planets() -> void:
