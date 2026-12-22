@@ -5,9 +5,8 @@ extends SceneTree
 ##
 ## (Needs a renderer: compositor effects do not run headless.) The scene is a wall lit on its right half only, seen
 ## straight on by a perspective camera, PIXELS_PER_MM pixels to a millimetre, marked as skin the way skin.gdshader does.
-## Its light is emission, so the edge is perfectly sharp before scattering. Frames (raw RGBA 32-bit floats, linear): "off" (no effect),
-## "edge" (profile 0 on), "texture" (the same with a checker albedo), "step" (the right half 3 cm nearer: the light
-## must not cross the gap), "plain" (not marked as skin), "far" (twice as far away through a lens twice as long).
+## Its light is emission, so the edge is perfectly sharp before scattering. Frames (raw RGBA 32-bit floats, linear): "edge" (profile 0 on), "texture" (the same with a checker albedo), "step" (the right half 3 cm nearer: the light
+## must not cross the gap), "plain" (not marked as skin: the sharp edge), "far" (twice as far away through a lens twice as long).
 ## Prints "BUILD SKIN {json}" with the file names.
 
 const SIZE := Vector2i(384, 64)
@@ -83,11 +82,11 @@ func _render(out_dir: String) -> int:
 	compositor.compositor_effects = [scatter]
 
 	var files := []
-	for frame: String in ["off", "edge", "texture", "step", "plain", "far"]:
+	for frame: String in ["edge", "texture", "step", "plain", "far"]:
 		var distance := 0.2 if frame == "far" else 0.1
 		camera.position = Vector3(0.0, 0.0, distance)
 		camera.fov = rad_to_deg(2.0 * atan(SIZE.y / PIXELS_PER_MM * 0.001 * 0.5 / distance))
-		camera.compositor = null if frame == "off" else compositor
+		camera.compositor = compositor
 		right.position.z = 0.03 if frame == "step" else 0.0
 		material.set_shader_parameter(&"skin", 0.0 if frame == "plain" else 1.0)
 		material.set_shader_parameter(&"checker", 1.0 if frame == "texture" else 0.0)

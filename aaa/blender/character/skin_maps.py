@@ -3,7 +3,8 @@
 Colour follows what skin is made of (Donner and Jensen 2006): melanin darkens, blood reddens, and both vary over the
 face: blood in the cheeks, nose, ears and lips, melanin in freckles and moles, a grey-blue beard shadow, thin dark skin
 under the eyes. Relief is pores (dense on the nose and cheeks), the fine net of lines between them, lip creases and
-faint forehead lines. Everything is a function of position on the head in centimetres, so the maps have no seams, and of a seed.
+faint forehead lines. Everything is a function of position on the head in centimetres, so the maps have no seams, and
+of a seed.
 """
 
 from __future__ import annotations
@@ -75,7 +76,9 @@ def enlarge(atlas: Atlas, factor: int) -> Atlas:
 
 
 class Noise:
-    """Seeded smooth noise over 3D positions: a periodic random lattice read with cubic interpolation. Mean 0, about -1 to 1."""
+    """Seeded smooth noise over 3D positions: a periodic random lattice read with cubic interpolation. Mean 0, about -1
+    to 1.
+    """
 
     def __init__(self, seed: int, lattice: int = 48) -> None:
         values = np.random.default_rng(seed).uniform(-1.0, 1.0, (lattice,) * 3).astype(np.float32)
@@ -153,7 +156,12 @@ class Regions:
         side = np.abs(p[..., 0] - mouth[0])
         # The cheek line runs from the corner of the nose down past the mouth, then up to the sideburn.
         jaw = np.abs(m[2, 0] - mouth[0])
-        line = nose[1] - 0.1 - 2.6 * smooth(1.6, 4.5, side) + (ear[1] - nose[1] + 3.0) * smooth(0.78 * jaw, 1.08 * jaw, side)
+        line = (
+            nose[1]
+            - 0.1
+            - 2.6 * smooth(1.6, 4.5, side)
+            + (ear[1] - nose[1] + 3.0) * smooth(0.78 * jaw, 1.08 * jaw, side)
+        )
         below = 1.0 - smooth(-0.45, 0.35, p[..., 1] - line)
         throat = smooth(chin[1] - 5.5, chin[1] - 2.5, p[..., 1])
         front = smooth(ear[2] - 2.6, ear[2] - 1.2, p[..., 2])
@@ -169,13 +177,17 @@ class Regions:
 
 
 def _pores(atlas: Atlas, regions: Regions, rng: np.random.Generator) -> np.ndarray:
-    """Depth of the pores in millimetres (0 between them): dimples scattered over the skin, bigger on the nose and cheeks."""
+    """Depth of the pores in millimetres (0 between them): dimples scattered over the skin, bigger on the nose and
+    cheeks.
+    """
     size = atlas.position.shape[0]
     p = atlas.position
     texel = _texel_size(p)  # cm
     area = texel[0] * texel[1] * atlas.covered
     m = regions.marks
-    coarse = np.maximum(near(p, m[[29, 30, 31, 35]], 2.4), 0.75 * near(p, m[[31, 35]] + [[-1.6, 0.2, -1], [1.6, 0.2, -1]], 2.8))
+    coarse = np.maximum(
+        near(p, m[[29, 30, 31, 35]], 2.4), 0.75 * near(p, m[[31, 35]] + [[-1.6, 0.2, -1], [1.6, 0.2, -1]], 2.8)
+    )
     coarse = np.maximum(coarse, 0.45 * near(p, (m[[20, 23]] + [[0, 2.5, 0]]), 3.5))
     lips = regions.lips(p)
     density = (110.0 + 60.0 * coarse) * (1.0 - smooth(0.05, 0.4, lips))  # per square centimetre
@@ -205,7 +217,9 @@ def _texel_size(position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _lines(atlas: Atlas, spacing: float, rng: np.random.Generator) -> np.ndarray:
-    """The net of fine lines between pores: 1 on a line, 0 inside a patch (borders of random cells ``spacing`` cm apart)."""
+    """The net of fine lines between pores: 1 on a line, 0 inside a patch (borders of random cells ``spacing`` cm
+    apart).
+    """
     p = atlas.position
     texel = _texel_size(p)
     seeds = p[rng.random(p.shape[:2]) < texel[0] * texel[1] * atlas.covered / spacing**2]
@@ -234,7 +248,9 @@ def paint(
     beard = regions.beard(p)
     nose_tip = near(p, m[[30]], 2.0)
     cheeks = near(p, m[[31, 35]] + [[-2.6, 0.3, -1.6], [2.6, 0.3, -1.6]], 3.6)
-    ears = smooth(0.0, 1.2, np.abs(p[..., 0] - m[27, 0]) - np.abs(m[[0, 16], 0] - m[27, 0]).mean() - 0.1) * smooth(-5.0, -2.0, p[..., 1])
+    ears = smooth(0.0, 1.2, np.abs(p[..., 0] - m[27, 0]) - np.abs(m[[0, 16], 0] - m[27, 0]).mean() - 0.1) * smooth(
+        -5.0, -2.0, p[..., 1]
+    )
     lids = np.max([near(p, eye[None] * [1, 1, 1], 1.9) for eye in regions.eyes()], axis=0)
     under_eyes = np.max([near(p, eye[None] + [[0.0, -1.35, 0.0]], 1.5) for eye in regions.eyes()], axis=0)
 
@@ -260,8 +276,10 @@ def paint(
     lines = _lines(atlas, 0.055, rng)
     blood += 0.10 * (lines - 0.3)
 
-    colour = BASE_ALBEDO * BLOOD ** np.clip(blood, -0.5, 2.5)[..., None] * MELANIN ** np.clip(melanin, 0.0, 3.0)[..., None]
-    colour *= (BEARD ** (0.55 * stubble * beard * (0.85 + 0.4 * mid))[..., None])
+    colour = (
+        BASE_ALBEDO * BLOOD ** np.clip(blood, -0.5, 2.5)[..., None] * MELANIN ** np.clip(melanin, 0.0, 3.0)[..., None]
+    )
+    colour *= BEARD ** (0.55 * stubble * beard * (0.85 + 0.4 * mid))[..., None]
     lip_colour = np.array([0.42, 0.17, 0.145]) * (1.0 + 0.16 * mid + 0.10 * small)[..., None]
     colour = colour * (1.0 - 0.85 * lips[..., None]) + lip_colour * 0.85 * lips[..., None]
     colour *= (1.0 - 1.8 * np.clip(pores, 0.0, 0.1))[..., None]
@@ -286,12 +304,21 @@ def paint(
     height = -pores * (1.0 - 0.8 * lips) - 0.016 * lines * (1.0 - lips) + 0.010 * noise.octaves(p, 22.0, 2) + 0.05 * mid
     mouth = m[48:60].mean(0)
     around = (p[..., 0] - mouth[0]) + 0.10 * noise.octaves(p, 3.0, 2)
-    creases = np.abs(np.sin(around * 17.0 + 2.2 * noise(p, 1.4))) ** 6 + 0.6 * np.abs(np.sin(around * 41.0 + 3.0 * noise(p, 2.3))) ** 4
+    creases = (
+        np.abs(np.sin(around * 17.0 + 2.2 * noise(p, 1.4))) ** 6
+        + 0.6 * np.abs(np.sin(around * 41.0 + 3.0 * noise(p, 2.3))) ** 4
+    )
     height -= 0.055 * creases * smooth(0.45, 0.95, lips)
     brow = m[[19, 24]].mean(0)
-    forehead = smooth(0.8, 1.8, p[..., 1] - brow[1]) * (1.0 - smooth(4.0, 5.5, p[..., 1] - brow[1])) * (1.0 - smooth(3.0, 5.5, np.abs(p[..., 0])))
+    forehead = (
+        smooth(0.8, 1.8, p[..., 1] - brow[1])
+        * (1.0 - smooth(4.0, 5.5, p[..., 1] - brow[1]))
+        * (1.0 - smooth(3.0, 5.5, np.abs(p[..., 0])))
+    )
     waves = (p[..., 1] - brow[1]) * 5.2 + 1.5 * noise(p, 0.45) + 0.12 * p[..., 0] ** 2
-    height -= 0.07 * np.exp(-((np.abs((waves / np.pi) % 1.0 - 0.5) / 0.11) ** 2)) * forehead * (0.6 + 0.6 * noise(p, 0.7))
+    height -= (
+        0.07 * np.exp(-((np.abs((waves / np.pi) % 1.0 - 0.5) / 0.11) ** 2)) * forehead * (0.6 + 0.6 * noise(p, 0.7))
+    )
 
     if photo is not None:
         height = height * (1.0 - 0.45 * trust) + photo.relief * trust * (1.0 - 0.85 * photo.hair)

@@ -2,7 +2,8 @@
 
     python shared_maps.py <out dir>
 
-The iris is grey, for eye.gdshader's ``iris_tint`` to colour, with its pupil at 0.32 of the radius. The knit is cotton jersey, 8 x 8 stitches.
+The iris is grey, for eye.gdshader's ``iris_tint`` to colour, with its pupil at 0.32 of the radius. The knit is cotton
+jersey, 8 x 8 stitches.
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ def _ring_noise(rng: np.random.Generator, angle: np.ndarray, radius: np.ndarray,
     """Noise that wraps around the eye: ``spokes`` cells around, ``rings`` cells from pupil to rim. 0 to 1."""
     grid = rng.random((rings + 3, spokes))
     grid = np.concatenate([grid, grid[:, :3]], 1)
-    return ndimage.map_coordinates(grid, [radius * rings + 0.5, (angle / (2 * np.pi) % 1.0) * spokes], order=1, mode="nearest")
+    return ndimage.map_coordinates(
+        grid, [radius * rings + 0.5, (angle / (2 * np.pi) % 1.0) * spokes], order=1, mode="nearest"
+    )
 
 
 def iris(size: int = 1024, seed: int = 3) -> np.ndarray:
@@ -30,7 +33,8 @@ def iris(size: int = 1024, seed: int = 3) -> np.ndarray:
     y, x = np.mgrid[0:size, 0:size] / (size - 1) * 2.0 - 1.0
     r, angle = np.hypot(x, y), np.arctan2(y, x)
     t = np.clip((r - PUPIL) / (1.0 - PUPIL), 0.0, 1.0)
-    # Fibres run from pupil to rim, waver, part around small pits and meet at the collarette, a ragged ring a third of the way out.
+    # Fibres run from pupil to rim, waver, part around small pits and meet at the collarette, a ragged ring a third of
+    # the way out.
     collarette = 0.30 + 0.07 * (_ring_noise(rng, angle, t * 0, 22, 1) - 0.5)
     waver = angle + 0.05 * (_ring_noise(rng, angle, t, 26, 5) - 0.5)
     fibres = 0.0
@@ -38,19 +42,25 @@ def iris(size: int = 1024, seed: int = 3) -> np.ndarray:
         fibres = fibres + share * _ring_noise(rng, waver, t, spokes, rings)
     fibres = np.clip((fibres - 0.5) * 2.3 + 0.5, 0.0, 1.0)
     pits = smooth(0.70, 0.95, _ring_noise(rng, waver, t, 34, 4)) * smooth(0.0, 0.1, t - collarette)
-    furrows = np.exp(-(((t - 0.62 - 0.03 * _ring_noise(rng, angle, t * 0, 12, 1)) / 0.02) ** 2)) + np.exp(-(((t - 0.8) / 0.018) ** 2))
+    furrows = np.exp(-(((t - 0.62 - 0.03 * _ring_noise(rng, angle, t * 0, 12, 1)) / 0.02) ** 2)) + np.exp(
+        -(((t - 0.8) / 0.018) ** 2)
+    )
     value = 0.16 + 0.62 * fibres**1.4
     value *= 1.0 - 0.6 * pits
     value *= 1.0 - 0.22 * furrows
     value *= 1.0 + 0.55 * np.exp(-(((t - collarette) / 0.05) ** 2))
     value *= 0.65 + 0.5 * smooth(0.0, 0.35, t)
-    warm = np.exp(-(((t - 0.12) / 0.16) ** 2))[..., None] * np.array([0.42, 0.10, -0.22])  # the amber ring around the pupil
+    warm = np.exp(-(((t - 0.12) / 0.16) ** 2))[..., None] * np.array(
+        [0.42, 0.10, -0.22]
+    )  # the amber ring around the pupil
     colour = value[..., None] * (np.array([0.92, 1.0, 1.05]) + warm)
     return _srgb(colour * (r < 1.02)[..., None] + 0.05 * (r >= 1.02)[..., None])
 
 
 def sclera(size: int = 1024, seed: int = 5) -> np.ndarray:
-    """The front of the globe, pupil in the middle: off-white, yellower and redder to the corners, with branching veins."""
+    """The front of the globe, pupil in the middle: off-white, yellower and redder to the corners, with branching
+    veins.
+    """
     rng = np.random.default_rng(seed)
     y, x = np.mgrid[0:size, 0:size] / (size - 1) * 2.0 - 1.0
     r = np.hypot(x, y)

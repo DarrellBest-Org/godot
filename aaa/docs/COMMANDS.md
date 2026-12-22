@@ -496,6 +496,44 @@ directional light takes no mask; engine work); no moon or stars (`night_colour` 
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
 
+## People (`addons/aaa_character`)
+
+`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, skin maps and `*.hair` grooms),
+`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
+The parts also work alone, on any mesh:
+
+- `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
+  real millimetres. `profiles` holds four (light skin, dark skin, lips, wax) as millimetres for red, green and blue;
+  `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
+- `skin.gdshader`: `profile`, `transmission` (light through ears), maps for albedo, normal and roughness/oil/cavity.
+- `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
+  in metres, `pupil`, `lid_shade`.
+- `AaaHair` + `hair.gdshader`: strands from a `.hair` file, lit fibre by fibre (reflection, light through, inner bounce).
+  `density` builds fewer of them.
+- `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
+
+Exports must include `*.hair` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with light
+baking set to Dynamic: the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears.
+
+Make a head (Blender's Python with scipy, Pillow and numpy; a clone of
+[ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT, for the topology). Same inputs give the same files:
+
+```bash
+cd aaa/blender/character; SCAN=../../sources/character/scan
+python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
+    --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
+python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
+aaa build res://slices/portrait/build_portrait.gd
+python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
+```
+
+A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
+
+Against that reference (1000 x 1000, linear, llvmpipe, 2026-12-22), Godot minus Cycles in stops of green light: cheek
+-0.12, forehead -0.13, eye +0.03, beard -0.22, neck -0.34, shirt -0.35, scalp hair -0.61. SSIM: cheeks and nose 0.94,
+forehead 0.98, whole face 0.89, scalp hair 0.60. GPU time is not measured yet. Picture: `docs/images/portrait-vs-cycles.jpg`.
+
 ## Motion blur (`AaaMotionBlur`)
 
 `AaaMotionBlur` (`addons/aaa_render/motion_blur.gd`) is a CompositorEffect that blurs each pixel along its own path on

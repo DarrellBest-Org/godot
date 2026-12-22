@@ -4,7 +4,8 @@ extends Node3D
 ## A person's head and shoulders from a folder that aaa/blender/character/build_head.py wrote: its mesh, skin maps,
 ## grooms and eye measures, put together with this add-on's skin, eye, cloth and hair shaders.
 ##
-## Skin is shaded without its scattering until the camera's Compositor has an AaaSkinScatter effect.
+## The camera or world needs a Compositor with an AaaSkinScatter effect: without it Godot's own, much wider scattering blurs
+## the skin. Exported games must include *.hair and *.json files (export preset, "Filters to export non-resource files").
 
 const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
 const TEXTURES := "res://addons/aaa_character/textures/%s"

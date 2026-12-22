@@ -4,9 +4,9 @@
 
 Landmarks are the 68 Multi-PIE points of the scan's face in its own space after Blender's glTF import (Z up), or null
 for a point that cannot be seen. Three steps: pose and scale from the landmarks; the kit's identity and expression
-shapes, solved against the landmarks and the nearest scan surface; then a smooth free-form pull of every skin vertex onto
-the surface, so the scan's photo lands on the right spot of the mesh. Saves ``vertices`` (kit space, centimetres) and the
-similarity that takes kit space to the scan (``scale``, ``rotation``, ``translation``).
+shapes, solved against the landmarks and the nearest scan surface; then a smooth free-form pull of every skin vertex
+onto the surface, so the scan's photo lands on the right spot of the mesh. Saves ``vertices`` (kit space, centimetres)
+and the similarity that takes kit space to the scan (``scale``, ``rotation``, ``translation``).
 """
 
 from __future__ import annotations
@@ -33,8 +33,8 @@ EXPRESSIONS = (
     "browDown_L", "browDown_R", "browInnerUp_L", "browInnerUp_R", "browOuterUp_L", "browOuterUp_R", "cheekSquint_L",
     "cheekSquint_R", "cheekRaiser_L", "cheekRaiser_R", "eyeSquint_L", "eyeSquint_R", "eyeBlink_L", "eyeBlink_R",
     "mouthSmile_L", "mouthSmile_R", "mouthPress_L", "mouthPress_R", "mouthRollUpper", "mouthRollLower", "mouthDimple_L",
-    "mouthDimple_R", "mouthStretch_L", "mouthStretch_R", "noseSneer_L", "noseSneer_R", "mouthShrugUpper", "mouthShrugLower",
-)  # fmt: skip
+    "mouthDimple_R", "mouthStretch_L", "mouthStretch_R", "noseSneer_L", "noseSneer_R", "mouthShrugUpper",
+    "mouthShrugLower", )  # fmt: skip
 
 
 @dataclass
@@ -97,7 +97,9 @@ class Matcher:
         self.normals = scan.normals @ rotation
         self.tree = cKDTree(self.points)
 
-    def __call__(self, vertices: np.ndarray, normals: np.ndarray, reach: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def __call__(
+        self, vertices: np.ndarray, normals: np.ndarray, reach: float
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         distance, index = self.tree.query(vertices, workers=-1)
         agree = (normals * self.normals[index]).sum(1) > 0.6
         return self.points[index], self.normals[index], agree & (distance < reach)
@@ -108,7 +110,8 @@ def cavities(vertices: np.ndarray, triangles: np.ndarray, reach: float = 1.6) ->
     tree = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist())
     normals = vertex_normals(vertices, triangles)
     return np.array([
-        tree.ray_cast(Vector(v + 0.02 * n), Vector(n), reach)[0] is not None for v, n in zip(vertices, normals, strict=True)
+        tree.ray_cast(Vector(v + 0.02 * n), Vector(n), reach)[0] is not None
+        for v, n in zip(vertices, normals, strict=True)
     ])  # fmt: skip
 
 
@@ -143,7 +146,8 @@ def main(argv: list[str]) -> None:
     names = [f"identity{i:03d}" for i in range(60)] + list(EXPRESSIONS)
     shapes = np.stack([ict_face._vertices(args[2] / f"{name}.obj") - mean for name in names])
     mark_index = np.array(ict_face.LANDMARKS)[seen]
-    triangles = np.array([t for f in head.faces[: ict_face.MOUTH[0]] for t in ([f[0], f[1], f[2]], [f[0], f[2], f[3]])  if len(f) == 4])  # fmt: skip
+    quads = [f for f in head.faces[: ict_face.MOUTH[0]] if len(f) == 4]
+    triangles = np.array([t for f in quads for t in ([f[0], f[1], f[2]], [f[0], f[2], f[3]])])
     top = mean[ict_face.LANDMARKS][:, 1].max() + 4.0
 
     vertices = mean.copy()
@@ -166,16 +170,18 @@ def main(argv: list[str]) -> None:
         weights = np.linalg.lstsq(system, goal, rcond=None)[0]
         weights[60:] = np.clip(weights[60:], 0.0, 1.0)
         vertices = mean + np.tensordot(weights, shapes, 1)
-        print(f"FIT step {step}: landmarks {np.linalg.norm(vertices[mark_index] - mean[mark_index] - mark_goal, axis=1).mean():.3f} cm,"
-              f" surface {np.abs(((vertices[rows] - found[rows]) * found_normals[rows]).sum(1)).mean():.3f} cm")  # fmt: skip
+        marks_off = np.linalg.norm(vertices[mark_index] - mean[mark_index] - mark_goal, axis=1).mean()
+        surface_off = np.abs(((vertices[rows] - found[rows]) * found_normals[rows]).sum(1)).mean()
+        print(f"FIT step {step}: landmarks {marks_off:.3f} cm, surface {surface_off:.3f} cm")
 
-    worst = np.argsort(-np.linalg.norm(vertices[mark_index] - mean[mark_index] - mark_goal, axis=1))[:8]
-    print('FIT worst', [(seen[i], (vertices[mark_index] - mean[mark_index] - mark_goal)[i].round(2).tolist()) for i in worst])
     # Free-form: every skin vertex may move, but neighbours must move alike; the stiffness is let go step by step.
-    edges = np.unique(np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1), axis=0)
+    edges = np.unique(
+        np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1), axis=0
+    )
     ones = np.ones(len(edges))
     spread = sparse.coo_matrix(
-        (np.concatenate([ones, -ones]), (np.tile(np.arange(len(edges)), 2), edges.T.ravel())), (len(edges), SKIN_VERTICES)
+        (np.concatenate([ones, -ones]), (np.tile(np.arange(len(edges)), 2), edges.T.ravel())),
+        (len(edges), SKIN_VERTICES),
     ).tocsr()
     laplacian = spread.T @ spread
     open_air = ~cavities(mean[:SKIN_VERTICES], triangles)  # a scan only sees the outside
@@ -189,7 +195,9 @@ def main(argv: list[str]) -> None:
         found, _, good = match(skin, vertex_normals(skin, triangles), 1.5 if step < 3 else 0.8)
         trust = (good & open_air).astype(float) * (mean[:SKIN_VERTICES, 1] > -13.5)
         near_eye = np.min([np.linalg.norm(skin - e, axis=1) for e in eyes], axis=0)
-        trust *= np.clip((near_eye - 1.95) / 0.6, 0.0, 1.0)  # lids stay with the landmarks: the scan's eyes are a dented surface
+        trust *= np.clip(
+            (near_eye - 1.95) / 0.6, 0.0, 1.0
+        )  # lids stay with the landmarks: the scan's eyes are a dented surface
         pull = sparse.diags(trust)
         system = pull + stiffness * laplacian + 1e-4 * sparse.identity(SKIN_VERTICES)
         goal = trust[:, None] * (found - start[:SKIN_VERTICES])
@@ -200,7 +208,8 @@ def main(argv: list[str]) -> None:
         goal[mark_index[on_skin]] += strength * (mark_goal[on_skin] - start[mark_index[on_skin]])
         moved = splu((system + sparse.diags(anchor)).tocsc()).solve(goal)
         skin = start[:SKIN_VERTICES] + moved
-    print(f"FIT free-form: surface {np.linalg.norm(match(skin, vertex_normals(skin, triangles), 1.5)[0] - skin, axis=1)[trust > 0.5].mean():.4f} cm")
+    nearest = match(skin, vertex_normals(skin, triangles), 1.5)[0]
+    print(f"FIT free-form: surface {np.linalg.norm(nearest - skin, axis=1)[trust > 0.5].mean():.4f} cm")
     # The parts inside the head follow the skin next to them.
     inner = np.arange(SKIN_VERTICES, len(vertices))
     distance, index = cKDTree(start[:SKIN_VERTICES]).query(start[inner], k=24)

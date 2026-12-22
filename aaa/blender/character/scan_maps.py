@@ -1,22 +1,26 @@
 """Moves a scan's photo onto the clean head's UVs and takes the photo's lighting out of it.
 
 A scan's texture is a photo: the light of the day it was taken is in it. Left in, a face lit by the game is lit twice.
-Low, smooth light depends only on which way the skin faces, so it is found by fitting second-order spherical harmonics of
-the surface normal to the photo's log colour, and divided out. What is left (redness, freckles, stubble, wrinkles) is albedo.
+Low, smooth light depends only on which way the skin faces, so it is found by fitting second-order spherical harmonics
+of the surface normal to the photo's log colour, and divided out. What is left (redness, freckles, stubble, wrinkles)
+is albedo.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 import skin_maps
-from fit_scan import Scan
 from PIL import Image
 from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
+
+if TYPE_CHECKING:
+    from fit_scan import Scan  # it needs Blender; the maps do not
 
 SKIN_ALBEDO = np.array([0.52, 0.32, 0.235])  # linear, the median light skin the delit photo is scaled to
 
@@ -36,7 +40,9 @@ def cloud(scan: Scan, photo: Image.Image, fit: dict[str, np.ndarray], low: float
     normals = scan.normals @ fit["rotation"]
     keep = points[scan.triangles][..., 1].max(1) > low
     size = photo.width
-    atlas = skin_maps.rasterize(points[scan.triangles[keep]], normals[scan.triangles[keep]], scan.uvs[keep].copy(), size, fill=False)
+    atlas = skin_maps.rasterize(
+        points[scan.triangles[keep]], normals[scan.triangles[keep]], scan.uvs[keep].copy(), size, fill=False
+    )
     pixels = np.asarray(photo.convert("RGB"), np.float32)[atlas.covered] / 255.0
     linear = np.where(pixels <= 0.04045, pixels / 12.92, ((pixels + 0.055) / 1.055) ** 2.4)
     return ColourCloud(atlas.position[atlas.covered], atlas.normal[atlas.covered], linear.astype(np.float32))
@@ -81,7 +87,9 @@ def fit_light(colour: np.ndarray, normal: np.ndarray, bare: np.ndarray) -> Light
     goal = logs.mean(-1)
     keep = np.ones(len(pick), bool)
     for _ in range(4):  # drop what is not plain skin (moles, stray hair) and fit again
-        harmonics = np.linalg.lstsq(np.vstack([basis[keep], np.eye(9) * 3.0]), np.append(goal[keep], np.zeros(9)), rcond=None)[0]
+        harmonics = np.linalg.lstsq(
+            np.vstack([basis[keep], np.eye(9) * 3.0]), np.append(goal[keep], np.zeros(9)), rcond=None
+        )[0]
         error = np.abs(goal - basis @ harmonics)
         keep = error < np.quantile(error, 0.85)
     return Light(harmonics, float(np.median(basis @ harmonics)), np.median(logs - goal[:, None], axis=0))
@@ -91,7 +99,8 @@ def delight(colour: np.ndarray, normal: np.ndarray, light: Light, strength: floa
     """The photo with its light divided out and its typical skin set to ``SKIN_ALBEDO``.
 
     Only brightness follows the shape of the face. The drift in hue is partly the face itself (a red nose, a tanned
-    forehead) and partly sky and ground, so it is toned down everywhere alike: dividing out a fitted hue leaves blotches.
+    forehead) and partly sky and ground, so it is toned down everywhere alike: dividing out a fitted hue leaves
+    blotches.
     """
     shading = strength * (_harmonics(normal) @ light.harmonics - light.level) + light.level
     logs = np.log(np.maximum(colour, 1e-4)) - shading[..., None] - light.hue
@@ -101,7 +110,9 @@ def delight(colour: np.ndarray, normal: np.ndarray, light: Light, strength: floa
 
 
 def photo_relief(colour: np.ndarray, texel: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
-    """Relief in millimetres guessed from the photo: on evenly lit skin, pores and creases are darker than their surroundings."""
+    """Relief in millimetres guessed from the photo: on evenly lit skin, pores and creases are darker than their
+    surroundings.
+    """
     value = np.log(np.maximum(colour @ np.array([0.3, 0.5, 0.2]), 0.01))
     around = float(np.median(texel[0]))
     fine = ndimage.gaussian_filter(value, 0.010 / around) - ndimage.gaussian_filter(value, 0.05 / around)
@@ -124,8 +135,10 @@ def looks_like_hair(colour: np.ndarray, texel: tuple[np.ndarray, np.ndarray], sk
     return np.maximum(dark, grey * skin_maps.smooth(-0.05, 0.12, deficit))  # a pale shine on the forehead is grey too
 
 
-def garment(scan: Scan, source: ColourCloud, fit: dict[str, np.ndarray], collar: float) -> tuple[np.ndarray, np.ndarray]:
-    """Vertices (kit space) and triangles of what the person wears: scan triangles below ``collar`` that are not skin."""
+def garment(
+    scan: Scan, source: ColourCloud, fit: dict[str, np.ndarray], collar: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vertices (kit space) and triangles of the clothes: scan triangles below ``collar`` that are not skin."""
     points = (scan.points - fit["translation"]) @ fit["rotation"] / float(fit["scale"])
     # Texture charts split the scan's vertices: weld them so smoothing does not open the seams.
     _, first, weld = np.unique(points.round(4), axis=0, return_index=True, return_inverse=True)
@@ -139,7 +152,13 @@ def garment(scan: Scan, source: ColourCloud, fit: dict[str, np.ndarray], collar:
     keep = (cloth > 0.5) & (centres[:, 1] < collar)
     keep &= triangles[:, 0] != triangles[:, 1]
     # One piece only: crumbs of dark skin or hair are not clothes.
-    count, piece = connected_components(coo_matrix((np.ones(3 * keep.sum()), (triangles[keep].ravel(), np.roll(triangles[keep], 1, 1).ravel())), (len(points),) * 2), directed=False)
+    count, piece = connected_components(
+        coo_matrix(
+            (np.ones(3 * keep.sum()), (triangles[keep].ravel(), np.roll(triangles[keep], 1, 1).ravel())),
+            (len(points),) * 2,
+        ),
+        directed=False,
+    )
     piece = piece[triangles[:, 0]]
     keep &= piece == np.bincount(piece[keep], minlength=count).argmax()
     used, index = np.unique(triangles[keep], return_inverse=True)

@@ -4,8 +4,9 @@ hair (``*.hair``) and ``head.json``.
     python build_head.py <ICT-FaceKit/FaceXModel> <out dir> --scan <scan.gltf> --photo <colour.jpg> --fit <fit.npz>
     python build_head.py <ICT-FaceKit/FaceXModel> <out dir> --seed 5
 
-The first form is a scanned person (``fit_scan.py`` makes the fit) and also saves what they wear as ``garment``. The second
-makes up a person: the kit's shapes mixed at random and painted skin. Run with Blender's Python (``bpy`` 5.2, numpy, scipy, Pillow). Same inputs, same files. Metres, +Y up, facing +Z in glTF.
+The first form is a scanned person (``fit_scan.py`` makes the fit) and also saves what they wear as ``garment``. The
+second makes up a person: the kit's shapes mixed at random and painted skin. Run with Blender's Python (``bpy`` 5.2,
+numpy, scipy, Pillow). Same inputs, same files. Metres, +Y up, facing +Z in glTF.
 """
 
 from __future__ import annotations
@@ -17,8 +18,8 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from PIL import Image
 from mathutils import Vector
+from PIL import Image
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
@@ -42,13 +43,17 @@ def to_blender(points: np.ndarray) -> np.ndarray:
     return np.stack([points[..., 0], -points[..., 2], points[..., 1]], -1) * 0.01
 
 
-def add_part(head: ict_face.Head, name: str, ranges: list[tuple[int, int]], materials: list[str], subdivide: int) -> bpy.types.Object:
+def add_part(
+    head: ict_face.Head, name: str, ranges: list[tuple[int, int]], materials: list[str], subdivide: int
+) -> bpy.types.Object:
     """One object from polygon ranges, one material each, UVs moved into the 0-1 tile."""
     picked = [(i, slot) for slot, (start, end) in enumerate(ranges) for i in range(start, end)]
     used = np.unique([v for i, _ in picked for v in head.faces[i]])
     index = {int(v): n for n, v in enumerate(used)}
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(to_blender(head.vertices[used]).tolist(), [], [[index[v] for v in head.faces[i]] for i, _ in picked])
+    mesh.from_pydata(
+        to_blender(head.vertices[used]).tolist(), [], [[index[v] for v in head.faces[i]] for i, _ in picked]
+    )
     layer = mesh.uv_layers.new(name="UVMap")
     for polygon, (i, slot) in zip(mesh.polygons, picked, strict=True):
         polygon.material_index = slot
@@ -70,15 +75,19 @@ def add_part(head: ict_face.Head, name: str, ranges: list[tuple[int, int]], mate
 
 
 def eye_profile(tip: float, iris: float) -> np.ndarray:
-    """Side view of an eyeball (distance from the axis, height along it), ``tip`` from its centre to the front of the cornea.
+    """Side view of an eyeball (distance from the axis, height along it), ``tip`` from its centre to the front of the
+    cornea.
 
-    The cornea has the proportions of the Gullstrand-Le Grand eye: a dome of 7.8 mm radius over an iris of 5.9, set on the globe.
+    The cornea has the proportions of the Gullstrand-Le Grand eye: a dome of 7.8 mm radius over an iris of 5.9, set on
+    the globe.
     """
     dome, limbus = 7.8 / 5.9 * iris, iris
     base = tip - dome + np.sqrt(dome**2 - limbus**2)
     globe = np.hypot(base, limbus)
     centre = tip - dome
-    angle = np.concatenate([np.linspace(0.0, 0.62, EYE_RINGS // 2, endpoint=False), np.linspace(0.62, np.pi, EYE_RINGS // 2 + 1)])
+    angle = np.concatenate(
+        [np.linspace(0.0, 0.62, EYE_RINGS // 2, endpoint=False), np.linspace(0.62, np.pi, EYE_RINGS // 2 + 1)]
+    )
     radius = np.full_like(angle, globe)
     along = centre * np.cos(angle) + np.sqrt(dome**2 - (centre * np.sin(angle)) ** 2)
     blend = 1.0 / (1.0 + np.exp((angle - np.arcsin(limbus / globe)) / 0.022))
@@ -87,7 +96,9 @@ def eye_profile(tip: float, iris: float) -> np.ndarray:
 
 
 def add_eye(name: str, centre: np.ndarray, tip: float, iris: float) -> bpy.types.Object:
-    """An eyeball looking along +Z in kit space. UV: the front of the eye flattened, centre at the pupil, 1 unit = the globe's width."""
+    """An eyeball looking along +Z in kit space. UV: the front of the eye flattened, centre at the pupil, 1 unit = the
+    globe's width.
+    """
     profile = eye_profile(tip, iris)
     turn = np.linspace(0.0, 2.0 * np.pi, EYE_SEGMENTS, endpoint=False)
     points = [[0.0, 0.0, profile[0, 1]]]
@@ -187,18 +198,19 @@ def add_collar(cloth: bpy.types.Object) -> None:
     mesh = bmesh.new()
     mesh.from_mesh(cloth.data)
     bmesh.ops.remove_doubles(mesh, verts=mesh.verts, dist=1e-5)
-    open_edges = {e for e in mesh.edges if e.is_boundary}
+    open_edges = dict.fromkeys(e for e in mesh.edges if e.is_boundary)  # ordered, so every build is the same
     loops = []
     while open_edges:
-        edge = open_edges.pop()
+        edge = next(iter(open_edges))
+        del open_edges[edge]
         loop, last = [edge.verts[0], edge.verts[1]], edge.verts[1]
         while follow := next((e for e in last.link_edges if e in open_edges), None):
-            open_edges.discard(follow)
+            del open_edges[follow]
             last = follow.other_vert(last)
             loop.append(last)
         loops.append(loop)
     # The neck is the long loop highest up.
-    neck = max((l for l in loops if len(l) > 60), key=lambda l: np.mean([v.co.z for v in l]))
+    neck = max((loop for loop in loops if len(loop) > 60), key=lambda loop: np.mean([v.co.z for v in loop]))
     line = np.array([v.co for v in neck])
     even = np.stack([ndimage.gaussian_filter1d(line[:, i], len(line) / 45.0, mode="wrap") for i in range(3)], -1)
     even[:, 2] = ndimage.gaussian_filter1d(even[:, 2], len(line) / 25.0, mode="wrap")
@@ -228,9 +240,15 @@ def add_collar(cloth: bpy.types.Object) -> None:
     turn = np.linspace(0.0, 2.0 * np.pi, 20, endpoint=False)
     rib = 1.0 + 0.16 * np.cos(np.arange(count) * np.pi)  # every other segment stands out
     height, thick = np.sign(np.sin(turn)) * np.abs(np.sin(turn)) ** 0.8 * 0.0075, np.cos(turn) * 0.0013
-    rings = path[:, None] + up[:, None] * (height[None, :, None] + 0.003) + side[:, None] * (thick[None] * rib[:, None])[..., None]
+    rings = (
+        path[:, None]
+        + up[:, None] * (height[None, :, None] + 0.003)
+        + side[:, None] * (thick[None] * rib[:, None])[..., None]
+    )
     faces = [
-        [r * 20 + s, r * 20 + (s + 1) % 20, (r + 1) % count * 20 + (s + 1) % 20, (r + 1) % count * 20 + s] for r in range(count) for s in range(20)
+        [r * 20 + s, r * 20 + (s + 1) % 20, (r + 1) % count * 20 + (s + 1) % 20, (r + 1) % count * 20 + s]
+        for r in range(count)
+        for s in range(20)
     ]
     band = bpy.data.meshes.new("Collar")
     band.from_pydata(rings.reshape(-1, 3).tolist(), [], faces)
@@ -245,8 +263,10 @@ def add_collar(cloth: bpy.types.Object) -> None:
     bpy.context.scene.collection.objects.link(bpy.data.objects.new("Collar", band))
 
 
-def scan_photo(atlas: skin_maps.Atlas, source: scan_maps.ColourCloud, regions: skin_maps.Regions, light: scan_maps.Light | None) -> tuple[skin_maps.Photo, scan_maps.Light]:
-    """The scan's photo on ``atlas``, unlit. The light is fitted on the first atlas (the face) and handed to the next."""
+def scan_photo(
+    atlas: skin_maps.Atlas, source: scan_maps.ColourCloud, regions: skin_maps.Regions, light: scan_maps.Light | None
+) -> tuple[skin_maps.Photo, scan_maps.Light]:
+    """The scan's photo on ``atlas``, unlit. The light is fitted on the first atlas (the face), then handed on."""
     raw, away = scan_maps.transfer(source, atlas)
     skin = scan_maps.looks_like_skin(raw)
     p = atlas.position
@@ -257,7 +277,14 @@ def scan_photo(atlas: skin_maps.Atlas, source: scan_maps.ColourCloud, regions: s
     skin = np.maximum(ndimage.gaussian_filter(hem, 3) * (away < 0.3), above)
     if light is None:
         brows = np.max([skin_maps.near(p, line[::6], 1.2) for line in regions.brows()], axis=0)
-        bare = atlas.covered & (away < 0.1) & (skin > 0.9) & (regions.beard(p) < 0.05) & (regions.lips(p) < 0.05) & (brows < 0.05)
+        bare = (
+            atlas.covered
+            & (away < 0.1)
+            & (skin > 0.9)
+            & (regions.beard(p) < 0.05)
+            & (regions.lips(p) < 0.05)
+            & (brows < 0.05)
+        )
         bare &= p[..., 1] < regions.marks[19, 1] + 3.5  # below the hair
         light = scan_maps.fit_light(raw, atlas.normal, bare)
     # Under hair the skull is well below what the scanner saw.
@@ -326,7 +353,9 @@ def main(argv: list[str]) -> None:
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo.hair if photo else None))
         for kind, image in maps.items():
             if kind != "normal":
-                Image.fromarray(image).save(out / f"{name}_{kind}.jpg", quality=95 if kind == "albedo" else 90, subsampling=0)
+                Image.fromarray(image).save(
+                    out / f"{name}_{kind}.jpg", quality=95 if kind == "albedo" else 90, subsampling=0
+                )
             else:
                 Image.fromarray(image).save(out / f"{name}_{kind}.png")
 
@@ -335,20 +364,35 @@ def main(argv: list[str]) -> None:
         groom.write(out / f"{name}.hair", hair)
 
     bpy.ops.export_scene.gltf(
-        filepath=str(out / "head.glb"), export_format="GLB", export_yup=True, export_tangents=True, export_materials="EXPORT",
-        export_image_format="NONE", export_cameras=False, export_lights=False,
-    )  # fmt: skip
+        filepath=str(out / "head.glb"),
+        export_format="GLB",
+        export_yup=True,
+        export_tangents=True,
+        export_materials="EXPORT",
+        export_image_format="NONE",
+        export_cameras=False,
+        export_lights=False,
+    )
+    rims = (head.landmarks[42:48], head.landmarks[36:42])
     sidecar = {
         "source": options.scan.name if options.scan else f"seed {options.seed}",
         "landmarks": (head.landmarks * 0.01).round(6).tolist(),
         "eyes": [
-            {"centre": (c * 0.01).round(6).tolist(), "tip": round(t * 0.01, 6), "iris": round(iris * 0.01, 6), "lids": lids(head.landmarks[a : a + 6], c, t)}
-            for (c, t), a in zip(eyes, (42, 36), strict=True)
+            {
+                "centre": (centre * 0.01).round(6).tolist(),
+                "tip": round(tip * 0.01, 6),
+                "iris": round(iris * 0.01, 6),
+                "lids": lids(rim, centre, tip),
+            }
+            for (centre, tip), rim in zip(eyes, rims, strict=True)
         ],
     }
     (out / "head.json").write_text(json.dumps(sidecar, indent=1) + "\n", encoding="utf-8")
-    triangles = {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"}
-    print("HEAD", json.dumps({"triangles": triangles, "strands": {k: len(v.points) for k, v in strands.items()}, "eyes": sidecar["eyes"]}))
+    triangles = {
+        o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"
+    }
+    counts = {name: len(hair.points) for name, hair in strands.items()}
+    print("HEAD", json.dumps({"triangles": triangles, "strands": counts, "eyes": sidecar["eyes"]}))
 
 
 if __name__ == "__main__":
