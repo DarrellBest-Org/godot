@@ -171,9 +171,18 @@ async def make_graffiti_decal(
 
 @server.tool()
 async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 256) -> dict[str, Any]:
-    """Draws an ivy leaf (five lobes, veins, mottling, a few bites) as an RGBA PNG for alpha-cut foliage cards
-    such as AaaIvy's leaves; the stalk is at the bottom centre. Default path: artifacts/decals/leaf_<seed>.png."""
+    """Draws an ivy leaf (five lobes, veins, mottling, a few bites) as an RGBA PNG. For AaaVine or your
+    own plants; the stalk is at the bottom centre. Default path: artifacts/decals/leaf_<seed>.png."""
     return await _call(lambda: platform().leaf(seed, out, size))
+
+
+@server.tool()
+async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
+    """Cuts leaves out of scanned plant texture sheets (Poly Haven ids or local files) into an atlas for foliage
+    cards: each leaf turned stalk down in its own cell, neighbours removed, its normals turned with it, colour bled
+    past the edge, optionally dried to brown. The JSON recipe names the sheets and each leaf's tip, stalk and cell
+    (format in foliage.py, examples in sources/foliage/). Writes <out>_albedo.png and <out>_normal.png."""
+    return await _call(lambda: platform().leaf_atlas(recipe, out))
 
 
 @server.tool()
@@ -196,11 +205,30 @@ async def bake_impostor(model: str, out: str | None = None, frames: int = 12, fr
 
 
 @server.tool()
+async def reduce_foliage(
+    source: str,
+    out: str,
+    alpha: str | None = None,
+    only: str = "",
+    leaf_triangles: int = 80_000,
+    wood_triangles: int = 30_000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Makes a light .glb from a heavy scanned plant (millions of triangles): a seeded share of the leaves as small
+    curved cards scaled up to hold the crown's cover, decimated wood, origin at the foot of the trunk. alpha is the
+    leaves' alpha map when the source's colour has none; only picks one plant of a set by name. Same seed, same model.
+    Place the result with AaaTreeStand. Needs Blender."""
+    return await _call(
+        lambda: platform().foliage_reduce(source, out, alpha, only, leaf_triangles, wood_triangles, seed)
+    )
+
+
+@server.tool()
 async def make_stained_glass(
     seed: int = 0, out: str | None = None, width: int = 512, height: int = 1024
 ) -> dict[str, Any]:
-    """Draws a leaded stained-glass window (mirrored Voronoi panes, a warm rose, lead lines) as an RGBA PNG whose
-    alpha is opacity, for AaaStainedGlass: one image colours the glass, the bake's light through it and the sun's
+    """Draws a leaded stained-glass window (irises on opalescent glass, mirrored, lead lines) as an RGBA PNG whose
+    alpha is opacity, for AaaStainedGlass: it colours the glass, the bake's light through it and the sunlight
     patch on the floor. Same seed, same image. Default path: artifacts/decals/stained_glass_<seed>.png."""
     return await _call(lambda: platform().stained_glass(seed, out, (width, height)))
 
@@ -292,6 +320,7 @@ async def render_lighting_reference(
     rows: int = 6,
     cols: int = 8,
     bake: str = "scene",
+    keep_glass: bool = False,
 ) -> dict[str, Any]:
     """Measures the game's lighting against ground truth for one view. Exports the scene's geometry, sun and sky,
     path-traces it in Blender Cycles with every surface the same grey clay, renders the game's own clay frame of
@@ -300,9 +329,10 @@ async def render_lighting_reference(
     largest gaps; side_by_side and heatmap are PNGs to look at. Needs Blender and a display; takes a few
     minutes (most of it the game run). bake: the clay variant's lightmap is baked first (scene = its
     LightmapGI's settings, or low, medium, high, ultra), so its bounce light is clay's; none uses the scene's own
-    real-albedo lightmap instead (quicker, not like for like)."""
+    real-albedo lightmap instead (quicker, not like for like). keep_glass keeps stained glass (AaaStainedGlass) and
+    the coloured light through it in both frames; without it that glass is clear."""
     return await _call(
-        lambda: platform().reference(scene, view, (width, height), samples, out, (rows, cols), bake),
+        lambda: platform().reference(scene, view, (width, height), samples, out, (rows, cols), bake, keep_glass),
         _project_lock,
     )
 
