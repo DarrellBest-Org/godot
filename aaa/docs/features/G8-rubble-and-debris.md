@@ -29,6 +29,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Evidence that proves it
 
 - Close and wide frames: [the wet banks beside Afterlight](../images/wet-debris-view5.jpg), [dry and wet](../images/wet-debris-dry-and-wet.jpg)
+- Broken concrete close up, and the pool without its green light, before and after: [sheet](../images/broken-concrete.jpg)
 - Cost table
 
 ## Where we are

@@ -346,6 +346,10 @@ about 15,000 triangles. The body is one simple mesh that lies under the pieces a
 their dust to mud and films their tops with water. It works on a copy of `material`, so a shared material stays as it
 was. The soil has the same setting as a parameter of its material.
 
+**Concrete.** Close up (a pixel under about 6 mm), a break shows crushed stone and grit in its paste and a cast face
+shows water stains and pinholes. It is worked out in the shader from the piece's `concrete_color`, with no textures, on
+the scanned lumps and the cut pieces alike. Farther off that detail is skipped.
+
 **Banks.** `banked` piles a field against a wall along the footprint's -Z edge, highest at the wall, `footprint.y` deep.
 Turn the node so its -Z points at the wall. No piece reaches into the wall.
 
@@ -751,7 +755,8 @@ and has its own roughness (albedo alone left the grout and the tile's gloss show
 `aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: irises on
 sword leaves against pale streaky glass, a border of small panes, lead wherever two panes meet, mirrored left to
 right. Alpha is opacity (lead 255, glass 240). The seed picks the flowers' colours, heights and the streaks; same
-seed, byte-identical image. Give `--size` the window's own shape. Default path
+seed, byte-identical image. The pale glass adds up to a warm white and the leaves are dark, so the light in the room is
+nearly neutral with colour in it. Give `--size` the window's own shape. Default path
 `artifacts/decals/stained_glass_<seed>.png`.
 
 `AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) lets sunlight through `windows` in the colours of
