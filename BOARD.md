@@ -46,6 +46,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P4 | Auto exposure defects only: `hold` is lost when the render buffers are rebuilt (resize), state kept for freed viewports, the hold test. Not the key, the look or the pool | Claude (Angel's thread) | claimed | `claude/exposure-hold` | | 2026-12-22 04:55 | entrance exposure is a separate row |
 | T6, T1 | Bug pass over the `aaa` tools: confirmed defects with a failing test each, master's lint errors, stale doc lines | Claude (Angel's thread) | claimed | `claude/tool-bugs` | | 2026-12-22 04:55 |  |
 | G9, R12 | Realistic plants: `aaa_foliage` add-on (growth-simulated vines from cracks and openings, translucent leaf shader, moss, weeds and leaf litter placed by light and water, scanned trees outside the windows), used by the pool in its own scripts | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-22 05:40 | replaces `AaaIvy`; waits on `claude/impostor-canopy` for the impostor baker |
+| G7, R10 | Pool architecture and props: a reusable civic-hall kit (columns with capitals, balcony, cornices, multi-pane arched windows, crumbling plaster over brick, enamel signs) and scanned furniture, in its own scripts and scene, instanced by the pool | Claude (Angel's thread) | claimed | `feature/project-thread-nx94c4` | | 2026-12-22 05:45 | not tiles and wear, debris, water, plants, the entrance corridor or engine features; `build_pool.gd` gets one hook |
 
 ## Free to claim (highest impact first)
 
