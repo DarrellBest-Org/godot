@@ -1,8 +1,8 @@
 # R21 Tessellation and displacement (added 2026-12-21)
 
-**Rating: 0 / 100.** Goal: 100. Real geometric detail from displacement maps.
+**Rating: 18 / 100.** Goal: 100. Real geometric detail from displacement maps.
 
-**Rating basis:** No stock tessellation (parallax in materials only). Nothing built.
+**Rating basis:** No stock tessellation. Parallax occlusion mapping is built (`pom.gdshaderinc`, three materials, test scene) and measured against a 2-million-triangle displaced mesh: mean error 1.1 to 2.3 of 255 vs 14.5 to 37.2 for normal mapping, at head-on, 45 and grazing views. Silhouettes and edges stay flat, no tessellation or collision relief, and no GPU numbers, so it is capped low.
 
 ## What 100 looks like
 
