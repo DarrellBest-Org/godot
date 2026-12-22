@@ -340,7 +340,19 @@ and `fingerprint`, a hash of every instance buffer that two builds of one seed s
 **Cost.** Pieces that others cover from every side are left out (`skip_covered`), scanned lumps get simpler shapes in the
 smaller classes (`SCAN_DETAIL`), and from `far_range` (30 m) a heap is its `far_pieces` biggest pieces over its body,
 about 15,000 triangles. The body is one simple mesh that lies under the pieces at every distance, so no light shows through. `stats.triangles` and `stats.far_triangles` give both. For streets full of heaps, lower
-`far_range` first, then `fragment_count`. Debris is on render layer 19, so the dust bed's Decal stays off it.
+`far_range` first, then `fragment_count`. Debris is on render layers 18 and 19, so the dust bed's Decal stays off it.
+
+**Wet or dry.** `wetness` (0 dry, the default, to 1 soaked) on a field and on `large_debris.gd` darkens the pieces, turns
+their dust to mud and films their tops with water. It works on a copy of `material`, so a shared material stays as it
+was. The soil has the same setting as a parameter of its material.
+
+**Banks.** `banked` piles a field against a wall along the footprint's -Z edge, highest at the wall, `footprint.y` deep.
+Turn the node so its -Z points at the wall. No piece reaches into the wall.
+
+**Mirrors.** Small pieces are on render layer 18 (`CRUMB_LAYER`), the rest on 19. Leave 18 out of a mirror's `mirror_layers`
+to skip them there.
+
+**Draw calls.** Cells are centred on the node, so a heap smaller than `cell_size` is one cell: 36 multimeshes at most.
 
 **Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the
 heap named by `heap`: propped on the highest points under them, inside `bounds`. `solid` gives each a collision box (off by default: the heap is solid, and loose
@@ -364,7 +376,7 @@ scene loads: highest along the `walls` (pairs of X, Z points; `wall_weights` for
 to about 1.8 times that). The mesh is drawn twice: solid soil (`drift_soil.gdshader`) cut into grit at the rim, and a
 see-through silt film past it (`drift_film.gdshader`). Clods and chips lie half sunk in it (`clods_per_m2`, `chips_per_m2`,
 `chip_colors`), drawn up to `debris_range`. `material` is a ShaderMaterial of `drift_soil.gdshader` with two scans
-(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings. The pool uses Poly Haven `brown_mud_rocks_01` and
+(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings; `wetness` soaks all three. The pool uses Poly Haven `brown_mud_rocks_01` and
 `brown_mud_dry`.
 
 Visual only: no collision and no shadow casting; light comes from the bake's probes. Same `seed`, same soil. To lay debris
