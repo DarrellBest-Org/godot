@@ -66,6 +66,13 @@ def _resolution(text: str) -> tuple[int, int]:
     return width, height
 
 
+def _region(text: str) -> tuple[float, ...]:
+    try:
+        return tuple(float(part) for part in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected LEFT,TOP,RIGHT,BOTTOM (0 to 1), got {text!r}") from None
+
+
 def _json_file(text: str) -> Any:
     try:
         return json.loads(Path(text).read_text(encoding="utf-8"))
@@ -284,6 +291,9 @@ def build_parser() -> argparse.ArgumentParser:
     stability.add_argument("--view", default="", help="harness view (default: the game camera)")
     stability.add_argument("--frames", type=int, default=30)
     stability.add_argument("--dolly", type=float, default=0.0, help="metres a frame along the view (0: still)")
+    stability.add_argument(
+        "--region", type=_region, help="also measure this part of the frame: LEFT,TOP,RIGHT,BOTTOM, 0 to 1"
+    )
     stability.add_argument("--scene", help="res:// scene to run instead of the main scene")
     stability.add_argument("--resolution", type=_resolution, default=(1280, 720))
     stability.add_argument("--quality", default="medium")
@@ -457,10 +467,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             out=args.out,
         )
     if args.command == "stability":
-        check_stability_args(args.frames, args.dolly)
+        check_stability_args(args.frames, args.dolly, args.region)
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         try:
-            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly)
+            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly, region=args.region)
         finally:
             platform.runs.stop(run_id)
     if args.command == "seams":

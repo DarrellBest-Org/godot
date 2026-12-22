@@ -18,6 +18,9 @@ varying float depth;
 varying float above_ground;
 
 void vertex() {
+	if (!IN_SHADOW_PASS) {
+		VERTEX *= small_piece_scale(MODEL_MATRIX, VIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE);
+	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize(mat3(MODEL_MATRIX) * NORMAL);
 	local_normal = NORMAL;
@@ -29,8 +32,9 @@ void vertex() {
 
 void fragment() {
 	vec3 p = world_pos + piece_random * 17.0;
-	float broad = fbm(p * 6.0);
-	float fine = fbm(p * 45.0);
+	float reach = widest_reach(world_pos);
+	float broad = fbm_filtered(p * 6.0, reach * 6.0);
+	float fine = fbm_filtered(p * 45.0, reach * 45.0);
 	// The smallest mip is the scan's mean colour: dividing by it leaves the mottling.
 	float mean = dot(textureLod(scan_albedo, vec2(0.5), 12.0).rgb, vec3(0.333));
 	float mottle = dot(texture(scan_albedo, UV).rgb, vec3(0.333)) / max(mean, 0.02);

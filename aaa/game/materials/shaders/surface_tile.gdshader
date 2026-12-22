@@ -40,6 +40,43 @@ void vertex() {
 	world_normal = normalize(mat3(MODEL_MATRIX) * NORMAL);
 }
 
+// surface_common's fbm2 and puddles, each octave fading to its mean as a pixel comes to cover its cells
+// (`reach`: units of p under a pixel).
+float fbm2_filtered(vec2 p, int octaves, float reach) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < octaves; i++) {
+		float keep = band_keep(reach);
+		sum += amp * (keep > 0.0 ? mix(0.5, value_noise2(p), keep) : 0.5);
+		p = p * 2.03 + vec2(17.1, 9.7);
+		reach *= 2.03;
+		amp *= 0.5;
+	}
+	return sum;
+}
+
+// The puddles' shapes over the pixel: up to four looks along the way it is stretched (`longways`, the metres it covers
+// that way), so a floor near the horizon keeps its puddles instead of one grey average.
+vec2 puddles_filtered(vec3 at, vec3 normal, float amount, float reach, vec3 longways) {
+	if (surface_filter <= 0.0) {
+		return puddles(at, normal, amount);
+	}
+	int looks = reach > 0.12 ? 4 : 1;
+	reach /= float(looks);
+	float level = mix(0.78, 0.42, clamp(amount, 0.0, 1.0));
+	// The shore is as wide as the field's change across a look (its slope is about 0.4 a metre).
+	float soft = reach * 0.2;
+	vec2 wet = vec2(0.0);
+	for (int i = 0; i < looks; i++) {
+		vec2 here = at.xz + longways.xz * ((float(i) + 0.5) / float(looks) - 0.5);
+		float field = fbm2_filtered(here * 0.42 + vec2(3.1, 8.4), 4, reach * 0.42)
+				+ 0.18 * mix(0.5, value_noise2(here * 2.7), band_keep(reach * 2.7));
+		wet += vec2(smoothstep(level - soft, level + 0.035 + soft, field),
+				smoothstep(level - 0.14 - soft, level + 0.02 + soft, field));
+	}
+	return wet / float(looks) * smoothstep(0.7, 0.95, normal.y) * step(0.001, amount);
+}
+
 void fragment() {
 	vec3 wn = normalize(world_normal);
 	vec3 to_eye = normalize(CAMERA_POSITION_WORLD - world_pos);
@@ -56,7 +93,12 @@ void fragment() {
 	}
 
 	// Standing water collects where the sky (leaks, open roof) reaches the floor.
-	vec2 wet = puddles(world_pos, wn, clamp(wetness + 0.7 * wear_at(world_pos, wn).sky, 0.0, 1.0));
+	vec3 reach3 = pixel_reach3(world_pos);  // metres of floor under the pixel
+	float reach = max(reach3.x, max(reach3.y, reach3.z));
+	vec3 along_x = dFdx(world_pos);
+	vec3 along_y = dFdy(world_pos);
+	vec3 longways = dot(along_x, along_x) > dot(along_y, along_y) ? along_x : along_y;
+	vec2 wet = puddles_filtered(world_pos, wn, clamp(wetness + 0.7 * wear_at(world_pos, wn).sky, 0.0, 1.0), reach, longways);
 	apply_wetness(wet, mix(0.15, 0.9, tile.porosity), albedo, rough);
 
 	NORMAL = normalize(mat3(VIEW_MATRIX) * mix(tile.normal, wn, wet.x));
@@ -70,6 +112,7 @@ void fragment() {
 		vec4 clip = reflection_view_projection * vec4(world_pos, 1.0);
 		if (clip.w > 0.0) {
 			vec2 ripple = vec2(value_noise2(world_pos.xz * 9.0), value_noise2(world_pos.xz * 9.0 + 17.0)) - 0.5;
+			ripple *= band_keep(reach * 9.0);
 			vec2 mirror_uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5 + ripple * 0.004;
 			float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 			float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);

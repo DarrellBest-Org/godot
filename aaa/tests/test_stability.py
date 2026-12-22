@@ -148,6 +148,21 @@ def test_bad_arguments_are_refused(settings: Settings) -> None:
     with pytest.raises(AaaError) as error:
         platform.stability("run", dolly=2.0)
     assert error.value.code == "bad_dolly"
+    for region in ((0.0, 0.5, 1.0), (0.0, 0.5, 1.0, 0.5), (0.0, 0.0, 1.0, 1.1)):
+        with pytest.raises(AaaError) as error:
+            platform.stability("run", region=region)
+        assert error.value.code == "bad_region"
+
+
+def test_a_region_is_measured_on_its_own(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The block that pops in at frame 4 covers rows 30-90 of 120: the band above it stays still.
+    platform = Platform(settings)
+    _fake_frames(platform, tmp_path, monkeypatch, pan=0, pop_at=4)
+    above = platform.stability("run", "view_a", frames=8, region=(0.0, 0.0, 1.0, 0.2))
+    across = platform.stability("run", "view_a", frames=8, region=(0.3, 0.25, 0.7, 0.75))
+    assert above["region"]["tstab"] == 1.0 and above["region"]["mean_change"] == 0.0 and above["tstab"] < 1.0
+    assert across["region"]["tstab"] < across["tstab"] and across["region"]["mean_change"] > across["mean_change"] > 0.0
+    assert platform.stability("run", "view_a", frames=8)["region"] is None
 
 
 @pytest.mark.godot

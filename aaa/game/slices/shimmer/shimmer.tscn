@@ -1,0 +1,188 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://slices/shimmer/shimmer.gd" id="1_ninok"]
+[ext_resource type="Material" path="res://materials/tile_floor.tres" id="2_vyrmi"]
+[ext_resource type="Shader" path="res://materials/shaders/surface_tile.gdshader" id="3_djfry"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_wall_003/concrete_wall_003_diff_2k.jpg" id="4_3exd0"]
+[ext_resource type="Texture2D" path="res://materials/tiles/worn_grime.png" id="5_v33b1"]
+[ext_resource type="CompressedTexture2DArray" path="res://materials/tiles/worn_look.png" id="6_ussg2"]
+[ext_resource type="CompressedTexture2DArray" path="res://materials/tiles/worn_shape.png" id="7_pucal"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_02/brown_mud_02_diff_2k.jpg" id="8_0qmki"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_02/brown_mud_02_nor_gl_2k.jpg" id="9_dor6a"]
+[ext_resource type="Script" path="res://addons/aaa_rubble/rubble_field.gd" id="10_7eklk"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/moon_rock_01/moon_rock_01_1k.gltf" id="11_jfmrb"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/moon_rock_02/moon_rock_02_1k.gltf" id="12_nf3wa"]
+[ext_resource type="PackedScene" path="res://assets/polyhaven/moon_rock_04/moon_rock_04_1k.gltf" id="13_4njs4"]
+[ext_resource type="Shader" path="res://addons/aaa_rubble/rubble_kit.gdshader" id="14_eh8rf"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/concrete_debris/concrete_debris_nor_gl_2k.jpg" id="15_od7os"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/je_gray_02/je_gray_02_4k.hdr" id="16_m47db"]
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_53bmt"]
+material = ExtResource("2_vyrmi")
+size = Vector2(60, 80)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_686td"]
+resource_name = "tile_floor_wet"
+render_priority = 0
+shader = ExtResource("3_djfry")
+shader_parameter/wear_origin = null
+shader_parameter/wear_extent = null
+shader_parameter/wear_voxel = null
+shader_parameter/wear_strength = null
+shader_parameter/wear_grime = null
+shader_parameter/wear_runoff = null
+shader_parameter/wear_rust = null
+shader_parameter/wear_grime_color = null
+shader_parameter/wear_runoff_color = null
+shader_parameter/wear_rust_color = null
+shader_parameter/surface_filter = null
+shader_parameter/wetness = 1.0
+shader_parameter/stain_map = ExtResource("4_3exd0")
+shader_parameter/use_stain_map = true
+shader_parameter/stain_map_size_m = null
+shader_parameter/stain_reference = null
+shader_parameter/stain_strength = 0.35
+shader_parameter/roughness_bias = null
+shader_parameter/reflection_view_projection = null
+shader_parameter/reflection_plane_y = null
+shader_parameter/reflection_strength = null
+shader_parameter/tile_shape_layers = ExtResource("7_pucal")
+shader_parameter/tile_look_layers = ExtResource("6_ussg2")
+shader_parameter/tile_grime_map = ExtResource("5_v33b1")
+shader_parameter/tile_grime_map_size = null
+shader_parameter/tile_size = 0.2
+shader_parameter/grout_width = null
+shader_parameter/tile_color_a = Color(0.66, 0.67, 0.6, 1)
+shader_parameter/tile_color_b = Color(0.56, 0.6, 0.55, 1)
+shader_parameter/grout_color = null
+shader_parameter/tile_body_color = null
+shader_parameter/tile_bed_color = null
+shader_parameter/color_jitter = null
+shader_parameter/glaze_roughness = 0.14
+shader_parameter/tile_tilt = null
+shader_parameter/tile_offset = null
+shader_parameter/floor_override = null
+shader_parameter/floor_tile_size = null
+shader_parameter/floor_color_a = null
+shader_parameter/floor_color_b = null
+shader_parameter/lane_spacing = null
+shader_parameter/lane_width = null
+shader_parameter/lane_color = null
+shader_parameter/tile_damage = 0.19
+shader_parameter/grime = 0.2
+shader_parameter/grime_color = null
+shader_parameter/tile_soil_map = ExtResource("8_0qmki")
+shader_parameter/tile_soil_normal = ExtResource("9_dor6a")
+shader_parameter/tile_soil = 0.8
+shader_parameter/tile_soil_size = null
+shader_parameter/tile_streaks = null
+shader_parameter/tile_settlement = null
+shader_parameter/waterline = null
+shader_parameter/algae_color = null
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_0unbu"]
+material = SubResource("ShaderMaterial_686td")
+size = Vector2(6, 10)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_6sm40"]
+render_priority = 0
+shader = ExtResource("14_eh8rf")
+shader_parameter/grain_normal = ExtResource("15_od7os")
+shader_parameter/use_grain_normal = true
+shader_parameter/grain_size_m = null
+shader_parameter/plaster_core = null
+shader_parameter/tile_biscuit = null
+shader_parameter/tile_adhesive = null
+shader_parameter/surface_filter = null
+shader_parameter/dust_color = null
+shader_parameter/dust = null
+shader_parameter/grime = null
+shader_parameter/buried_darkening = null
+shader_parameter/soil_color = null
+shader_parameter/soiling = null
+shader_parameter/wetness = null
+
+[sub_resource type="PanoramaSkyMaterial" id="PanoramaSkyMaterial_r5par"]
+panorama = ExtResource("16_m47db")
+
+[sub_resource type="Sky" id="Sky_iuk7q"]
+sky_material = SubResource("PanoramaSkyMaterial_r5par")
+
+[sub_resource type="Environment" id="Environment_w4wlm"]
+background_mode = 2
+sky = SubResource("Sky_iuk7q")
+sky_rotation = Vector3(0, 3.5579584, 0)
+ambient_light_source = 3
+ambient_light_energy = 0.8
+reflected_light_source = 2
+tonemap_mode = 4
+tonemap_white = 8.0
+ssao_enabled = true
+ssao_radius = 0.6
+glow_enabled = true
+glow_intensity = 0.15
+glow_hdr_threshold = 1.2
+adjustment_enabled = true
+adjustment_contrast = 1.2
+
+[node name="Shimmer" type="Node3D" unique_id=1440813246]
+script = ExtResource("1_ninok")
+
+[node name="Floor" type="MeshInstance3D" parent="." unique_id=37284654]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -35)
+mesh = SubResource("PlaneMesh_53bmt")
+
+[node name="WetPatch" type="MeshInstance3D" parent="." unique_id=1668218893]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.4, 0.004, -7)
+mesh = SubResource("PlaneMesh_0unbu")
+
+[node name="Debris" type="Node3D" parent="." unique_id=1190291548]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, -8)
+script = ExtResource("10_7eklk")
+footprint = Vector2(11, 13)
+peak_height = 0.01
+rectangular = true
+seed = 11
+fragment_count = 22000
+size_min = 0.01
+size_max = 0.1
+size_exponent = 2.0
+large_size = 0.06
+small_size = 0.025
+cell_size = 8.0
+scan_scenes = Array[PackedScene]([ExtResource("11_jfmrb"), ExtResource("12_nf3wa"), ExtResource("13_4njs4")])
+kind_shares = PackedFloat32Array(0.4, 0.3, 0.25, 0.05)
+paint_colors = PackedColorArray(0.86, 0.82, 0.72, 1, 0.78, 0.8, 0.74, 1)
+glaze_colors = PackedColorArray(0.6, 0.75, 0.68, 1, 0.85, 0.86, 0.82, 1)
+material = SubResource("ShaderMaterial_6sm40")
+dust_bed = false
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1443186784]
+environment = SubResource("Environment_w4wlm")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=443492607]
+transform = Transform3D(-0.9781476, -0.07586215, 0.1935774, 0, 0.9310559, 0.36487678, -0.20791169, 0.35690334, -0.91071004, 7.743096, 14.595071, -36.428402)
+light_color = Color(1, 0.84, 0.66, 1)
+light_energy = 2.0
+light_angular_distance = 0.8
+shadow_enabled = true
+shadow_bias = 0.04
+shadow_normal_bias = 1.2
+shadow_blur = 1.2
+directional_shadow_max_distance = 45.0
+
+[node name="view_1_floor" type="Camera3D" parent="." unique_id=231583712 groups=["aaa_view"]]
+transform = Transform3D(0.9950372, -0.03778271, 0.09205128, 0, 0.9251048, 0.3797119, -0.09950363, -0.37782747, 0.9205137, 14, 1.65, 0)
+current = true
+fov = 68.0
+far = 200.0
+
+[node name="view_2_debris" type="Camera3D" parent="." unique_id=1865299283 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.89965665, 0.43659806, 0, -0.43659806, 0.89965665, -6, 1.65, 0)
+fov = 68.0
+far = 200.0
+
+[node name="view_3_wet" type="Camera3D" parent="." unique_id=613881249 groups=["aaa_view"]]
+transform = Transform3D(0.9971993, 0.028451415, -0.06916684, 0, 0.92481476, 0.38041767, 0.07478994, -0.37935224, 0.92222464, 2.5, 1.65, 0)
+fov = 68.0
+far = 200.0

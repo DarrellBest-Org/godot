@@ -26,9 +26,12 @@ varying vec3 finish;
 #include "res://addons/aaa_rubble/rubble_common.gdshaderinc"
 
 void vertex() {
+	local_pos = VERTEX;
+	if (!IN_SHADOW_PASS) {
+		VERTEX *= small_piece_scale(MODEL_MATRIX, VIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE);
+	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize(mat3(MODEL_MATRIX) * NORMAL);
-	local_pos = VERTEX;
 	kind = INSTANCE_CUSTOM.x;
 	piece_random = INSTANCE_CUSTOM.y;
 	depth = INSTANCE_CUSTOM.z;
@@ -40,9 +43,10 @@ void vertex() {
 void fragment() {
 	vec3 wn = normalize(world_normal);
 	vec3 p = world_pos + piece_random * 17.0;
-	float broad = fbm(p * 6.0);
-	float fine = fbm(p * 45.0);
-	float pits = smoothstep(0.66, 0.74, n3(p * 120.0));
+	float reach = widest_reach(world_pos);
+	float broad = fbm_filtered(p * 6.0, reach * 6.0);
+	float fine = fbm_filtered(p * 45.0, reach * 45.0);
+	float pits = smoothstep(0.66, 0.74, n3_filtered(p * 120.0, reach * 120.0));
 	int k = int(kind + 0.5);
 	bool broken = tag < 0.5;
 	bool front = tag > 0.5 && tag < 1.5;
@@ -53,7 +57,7 @@ void fragment() {
 	float height = 0.0;
 	float spec = 0.5;
 	if (k == 1) {  // plaster: paint on the front, chalky core at the breaks, a rough key coat behind
-		float peeled = smoothstep(0.55, 0.62, fbm(p * 14.0) + 0.15 * piece_random);
+		float peeled = smoothstep(0.55, 0.62, fbm_filtered(p * 14.0, reach * 14.0) + 0.15 * piece_random);
 		vec3 paint = finish * (0.88 + 0.22 * broad);
 		vec3 core = plaster_core * (0.82 + 0.3 * fine);
 		vec3 key_coat = vec3(0.3, 0.27, 0.22) * (0.75 + 0.5 * fine);
@@ -62,14 +66,14 @@ void fragment() {
 		height = (fine - 0.5) * 0.0006 + (front ? peeled * 0.0004 : pits * -0.0008);
 	} else if (k == 2) {  // tile: glaze on the front (and factory sides), biscuit at breaks, adhesive behind
 		vec3 glaze = finish * (0.92 + 0.14 * broad);
-		float crazing = smoothstep(0.48, 0.5, abs(n3(p * 60.0) - 0.5) + 0.48) * 0.25;
+		float crazing = smoothstep(0.48, 0.5, abs(n3_filtered(p * 60.0, reach * 60.0) - 0.5) + 0.48) * 0.25;
 		albedo = (front || tag > 2.5) ? glaze * (1.0 - crazing) : (back ? tile_adhesive * (0.8 + 0.4 * fine) : tile_biscuit * (0.85 + 0.25 * fine));
 		rough = (front || tag > 2.5) ? 0.08 + 0.1 * fine : 0.9;
 		spec = (front || tag > 2.5) ? 0.6 : 0.35;
 		height = (front || tag > 2.5) ? 0.0 : (fine - 0.5) * 0.0008 - pits * 0.0006;
 	} else if (k == 3) {  // brick: fired skin with dark flashes and mortar left on it; brighter clay at breaks
-		float flash = smoothstep(0.55, 0.8, fbm(p * 8.0));
-		float mortar = smoothstep(0.62, 0.7, fbm(p * 11.0 + 5.0)) * (broken ? 0.0 : 1.0);
+		float flash = smoothstep(0.55, 0.8, fbm_filtered(p * 8.0, reach * 8.0));
+		float mortar = smoothstep(0.62, 0.7, fbm_filtered(p * 11.0 + 5.0, reach * 11.0)) * (broken ? 0.0 : 1.0);
 		vec3 skin = finish * mix(1.0, 0.55, flash) * (0.85 + 0.3 * fine);
 		vec3 clay = finish * 1.25 * (0.85 + 0.3 * fine);
 		albedo = mix(broken ? clay : skin, vec3(0.62, 0.6, 0.56) * (0.8 + 0.4 * fine), mortar);
@@ -84,8 +88,8 @@ void fragment() {
 		vec3 mortar = vec3(0.4, 0.38, 0.34) * (0.7 + 0.5 * fine);
 		vec3 glaze = finish * (0.75 + 0.35 * h21(floor(cell) + 3.0));
 		float bare = max(gap, lost);
-		float stones = smoothstep(0.6, 0.66, n3(p * 60.0));
-		vec3 core = mix(vec3(0.33, 0.31, 0.28) * (0.75 + 0.4 * fine), mix(vec3(0.24), vec3(0.45, 0.42, 0.37), n3(p * 23.0)), stones);
+		float stones = smoothstep(0.6, 0.66, n3_filtered(p * 60.0, reach * 60.0));
+		vec3 core = mix(vec3(0.33, 0.31, 0.28) * (0.75 + 0.4 * fine), mix(vec3(0.24), vec3(0.45, 0.42, 0.37), n3_filtered(p * 23.0, reach * 23.0)), stones);
 		albedo = front ? mix(glaze, mortar, bare) : core;
 		rough = front ? mix(0.18 + 0.15 * fine, 0.95, bare) : 0.93;
 		height = front ? -bare * 0.002 + bare * (fine - 0.5) * 0.002 : (fine - 0.5) * 0.002 - pits * 0.0012 + stones * 0.0015;

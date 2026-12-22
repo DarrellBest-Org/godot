@@ -61,13 +61,17 @@ def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
     return pairs, previous
 
 
-def check_stability_args(frames: int, dolly: float) -> None:
+def check_stability_args(frames: int, dolly: float, region: tuple[float, ...] | None = None) -> None:
     """Refuses stability arguments before a run is started for them. Three frames at least: POP compares a pair
     with the median of the others."""
     if not 3 <= frames <= 600:
         raise AaaError("bad_frames", "frames must be 3 to 600.")
     if not 0.0 <= dolly <= 1.0:
         raise AaaError("bad_dolly", "dolly is metres a frame: 0 (still) to 1.")
+    if region is not None and not (
+        len(region) == 4 and 0.0 <= region[0] < region[2] <= 1.0 and 0.0 <= region[1] < region[3] <= 1.0
+    ):
+        raise AaaError("bad_region", "region is left, top, right, bottom as shares of the frame, 0 to 1.")
 
 
 class Platform:
@@ -748,17 +752,32 @@ class Platform:
         }
 
     def stability(
-        self, run_id: str, view: str = "", *, frames: int = STABILITY_FRAMES, dolly: float = 0.0
+        self,
+        run_id: str,
+        view: str = "",
+        *,
+        frames: int = STABILITY_FRAMES,
+        dolly: float = 0.0,
+        region: tuple[float, ...] | None = None,
     ) -> dict[str, Any]:
         """Temporal stability of a view in a rendered live run: ``frames`` consecutive frames, the camera still
         (``dolly`` 0) or moving ``dolly`` metres a frame along its view direction. TSTAB is the mean SSIM of each
         frame against the next (1 = nothing flickers; shimmer, TAA jitter, grain and noisy GI lower it). POP is the
         largest drop of one pair below the median pair (a slow dolly changes every pair a little; a pop, such as a
         LOD swap, a light or probe switch or a streaming hitch, changes one pair a lot). Frames, the per-pair
-        SSIM and the worst pair's side by side are kept in the run's artifacts."""
+        SSIM and the worst pair's side by side are kept in the run's artifacts.
+
+        SSIM divides by the local contrast, so shimmer in a busy picture costs it little, and a blur raises it.
+        Two plain numbers go with it: ``mean_change`` (mean absolute luminance change from frame to frame, in 8-bit
+        levels) and ``sharpness`` (mean luminance gradient of the first frame, 0 to 1 a pixel). Aliasing is sharp
+        too: judge a loss of sharpness against a supersampled frame, not against the aliased one.
+
+        ``region`` (left, top, right, bottom as shares of the frame) adds the same three numbers for that part of
+        it. On a dolly the floor at the viewer's feet moves by a pixel a frame and sets the whole frame's TSTAB; a
+        band over the far floor, which hardly moves, shows its moire."""
         from skimage.metrics import structural_similarity
 
-        check_stability_args(frames, dolly)
+        check_stability_args(frames, dolly, region)
         name = Path(view).name if view else "camera"
         folder = f"stability/{name}_{'dolly' if dolly else 'still'}"
         settle = GHOST_SETTLE_FRAMES if dolly else 0
@@ -768,10 +787,24 @@ class Platform:
         paths = [Path(p) for p in taken["frames"]]
         # Luminance in float32: a third of the work of RGB SSIM, and flicker shows in brightness.
         previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+        sharpness = float(np.hypot(*np.gradient(previous)).mean())
         pairs: list[float] = []
+        changes: list[float] = []
+        height, width = previous.shape
+        left, top, right, bottom = region or (0.0, 0.0, 1.0, 1.0)
+        part = np.s_[
+            int(top * height) : max(int(top * height) + 1, round(bottom * height)),
+            int(left * width) : max(int(left * width) + 1, round(right * width)),
+        ]
+        in_region: list[tuple[float, float]] = []
+        region_sharpness = float(np.hypot(*np.gradient(previous))[part].mean())
         for path in paths[1:]:
             current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
-            pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+            similarity, ssim_map = structural_similarity(previous, current, data_range=1.0, full=True)  # type: ignore[no-untyped-call]
+            pairs.append(float(similarity))
+            change = np.abs(current - previous)
+            changes.append(float(change.mean()))
+            in_region.append((float(ssim_map[part].mean()), float(change[part].mean())))
             previous = current
         median = float(np.median(pairs))
         worst = int(np.argmin(pairs))
@@ -812,6 +845,15 @@ class Platform:
             # pair does not.
             "pair_ssim_p05": round(float(np.percentile(pairs, 5)), 5),
             "pair_ssim": [round(value, 5) for value in pairs],
+            "mean_change": round(255.0 * float(np.mean(changes)), 3),
+            "sharpness": round(sharpness, 5),
+            "region": region
+            and {
+                "box": list(region),
+                "tstab": round(float(np.mean([pair[0] for pair in in_region])), 5),
+                "mean_change": round(255.0 * float(np.mean([pair[1] for pair in in_region])), 3),
+                "sharpness": round(region_sharpness, 5),
+            },
             **ghost,
             "worst_side_by_side": worst_compare["side_by_side"],
             "worst_heatmap": worst_compare["heatmap"],

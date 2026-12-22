@@ -1,5 +1,7 @@
 // What every rubble material shares (rubble_kit, rubble_scan): noise, and the dirt, dust and shade a piece takes from
-// lying where it lies.
+// lying where it lies. Noise fades to its mean where a pixel covers its cells (surface_filter.gdshaderinc).
+
+#include "res://addons/aaa_render/shaders/surface_filter.gdshaderinc"
 
 uniform vec3 dust_color : source_color = vec3(0.44, 0.42, 0.39);
 uniform float dust : hint_range(0.0, 1.0) = 0.45;
@@ -37,6 +39,23 @@ float n3(vec3 p) {
 
 float fbm(vec3 p) {
 	return 0.5 * n3(p) + 0.25 * n3(p * 2.03 + 7.1) + 0.125 * n3(p * 4.07 + 3.3) + 0.0625 * n3(p * 8.1 + 1.7);
+}
+
+// n3 and fbm, fading to their mean as a pixel comes to cover their cells (`reach`: cells a pixel).
+float n3_filtered(vec3 p, float reach) {
+	float keep = band_keep(reach);
+	return keep > 0.0 ? mix(0.5, n3(p), keep) : 0.5;
+}
+
+float fbm_filtered(vec3 p, float reach) {
+	return 0.5 * n3_filtered(p, reach) + 0.25 * n3_filtered(p * 2.03 + 7.1, reach * 2.03)
+			+ 0.125 * n3_filtered(p * 4.07 + 3.3, reach * 4.07) + 0.0625 * n3_filtered(p * 8.1 + 1.7, reach * 8.1);
+}
+
+// The widest reach of a pixel on the piece, in metres.
+float widest_reach(vec3 at) {
+	vec3 reach = pixel_reach3(at);
+	return max(reach.x, max(reach.y, reach.z));
 }
 
 // Instance colours are stored as picked (sRGB) and reach the shader unconverted. Used as they came, 0.7 grey shaded as
@@ -89,7 +108,7 @@ vec2 stone_at(vec3 p) {
 float concrete(inout vec3 albedo, inout float rough, vec3 grey, vec3 at, float broken, float broad, float fine, float footprint) {
 	// Lime and iron tint it warm or cold over a hand's width.
 	vec3 paste = grey * mix(vec3(0.8, 0.84, 0.88), vec3(1.16, 1.06, 0.9), smoothstep(0.3, 0.62, broad)) * (0.72 + 0.6 * fine);
-	float stain = smoothstep(0.42, 0.6, fbm(at * vec3(9.0, 3.5, 9.0) + 4.0));
+	float stain = smoothstep(0.42, 0.6, fbm_filtered(at * vec3(9.0, 3.5, 9.0) + 4.0, footprint * surface_filter * 9.0));
 	vec3 skin = grey * (0.5 + 0.35 * broad) * mix(vec3(1.0), vec3(0.5, 0.46, 0.38), stain);
 	float relief = (fine - 0.5) * 0.002 * broken;
 	float detail = smoothstep(0.006, 0.002, footprint);
