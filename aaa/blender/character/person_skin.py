@@ -43,6 +43,17 @@ YELLOW = np.array([0.0, -0.06, -0.40])  # and of fat and carotene under it
 SHADOW = np.array([-0.32, -0.26, -0.16])  # and of dark hair roots, seen blue through skin
 
 
+def scatter_profile(who: Person) -> int:
+    """Which of AaaSkinScatter's profiles this skin has: 0 light, 1 dark."""
+    return int(who.melanin > 0.5)
+
+
+def eye_white(who: Person) -> list[float]:
+    """Tint (sRGB) of the white of the eye: never white, yellower with age, and browner in dark-skinned people."""
+    tint = np.array([0.90, 0.87, 0.84]) - who.melanin * np.array([0.05, 0.08, 0.13])
+    return (tint - years(who) * np.array([0.02, 0.05, 0.10])).round(3).tolist()
+
+
 class Scatter:
     """Points strewn through space, one in every cube of ``spacing``. Where the skin cuts the ball around one, it has a
     round spot: the same one on every map that shows that place."""
@@ -304,12 +315,13 @@ def _spots_of_blood(p: np.ndarray, at: Places, who: Person, noise: QuickNoise) -
 
 
 def _roots(p: np.ndarray, beard: np.ndarray, who: Person) -> np.ndarray:
-    """Beard roots under the skin: a shadow, and dots where each hair comes out."""
+    """Roots of a shaven beard under the skin: a shadow, and dots where each hair comes out. ``groom.shade_scalp`` does
+    one that is worn."""
     away, dice = Scatter(who.seed + 71)(p, 0.062)
     dots = np.exp(-((away / 0.013) ** 2)) * (0.4 + 0.9 * dice[..., 0])
     dark = 1.0 - smooth(0.0, 0.35, float(np.dot(who.hair_colour, LUMINANCE)))
     dark = dark * (1.0 - 0.6 * who.grey)
-    return beard * dark * (0.10 + 0.90 * who.beard) * (0.55 + 1.1 * dots)
+    return beard * dark * 0.10 * (0.55 + 1.1 * dots)
 
 
 def _lip_colour(

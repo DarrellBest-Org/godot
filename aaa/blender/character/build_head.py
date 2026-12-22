@@ -383,6 +383,7 @@ def main(argv: list[str]) -> None:
     else:
         head = ict_face.load(options.kit, who.seed, who.spread)
         ageing.age(head, who)
+        head.vertices[: fit_scan.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: fit_scan.SKIN_VERTICES]
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     shapes = expressions.load(options.kit, head)
@@ -398,8 +399,7 @@ def main(argv: list[str]) -> None:
     for part, ranges, looks, subdivide in parts:
         tie(add_part(head, part, ranges, looks, subdivide), head, ranges, rig)
     skin = bpy.data.objects["Skin"]
-    if source is not None:  # behind closed lips the teeth must not show through the seam
-        bpy.data.objects["Teeth"].location.y += 0.006
+    bpy.data.objects["Teeth"].location.y += 0.006  # behind closed lips they must not show through the seam
     eyes = ict_face.eyeballs(head)
     # The opening of a real eye is two and a half irises wide.
     corners_ = head.landmarks[[36, 39, 42, 45]]
@@ -424,7 +424,10 @@ def main(argv: list[str]) -> None:
         if name == "face":
             maps["folds"] = folds.paint(atlas, regions, who.seed)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo.hair if photo else None))
-        if source is not None and name == "body":
+        if source is None:
+            crown = head.vertices[: fit_scan.SKIN_VERTICES, 1].max()
+            maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, crown, who)
+        elif name == "body":
             maps["albedo"] = dim_under(maps["albedo"], atlas, garment[0])
         for kind, image in maps.items():
             if kind in ("albedo", "surface"):
@@ -470,6 +473,8 @@ def main(argv: list[str]) -> None:
     }
     if source is None:
         sidecar["widths"] = groom.widths(who)
+        sidecar["sclera_tint"] = person_skin.eye_white(who)
+        sidecar["skin_profile"] = person_skin.scatter_profile(who)
     (out / "head.json").write_text(json.dumps(sidecar, indent=1) + "\n", encoding="utf-8")
     triangles = {
         o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"

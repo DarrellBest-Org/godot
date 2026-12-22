@@ -38,6 +38,8 @@ CLOTH_TINT, FUZZ_TINT = (0.17, 0.175, 0.19), (0.45, 0.46, 0.5)
 WIDTHS = {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
 # Metres. AaaSkinScatter's light-skin profile (0.80, 0.38, 0.20 mm) as the mean free path of Cycles' random walk.
 SKIN_RADIUS = (0.00656, 0.00207, 0.00087)
+# The same for its dark-skin profile (0.55, 0.25, 0.15 mm); less certain, as the two part ways when little light returns.
+DARK_SKIN_RADIUS = (0.0019, 0.0006, 0.0003)
 PUPIL, PHOTO_PUPIL, IRIS_DEPTH = 0.36, 0.32, 0.576  # eye.gdshader's
 # The mouth: mouth.gdshader's colours (sRGB) and kit numbers. Keep them equal.
 TONGUE, TONGUE_COAT, PAPILLAE = (0.72, 0.4, 0.38), (0.76, 0.55, 0.51), (0.7, 0.27, 0.27)
@@ -100,7 +102,7 @@ class Nodes:
         return self.material
 
 
-def skin(folder: Path, part: str) -> Any:
+def skin(folder: Path, part: str, radius: tuple[float, ...]) -> Any:
     n = Nodes(f"skin_{part}")
     surface = n.add("ShaderNodeSeparateColor", {0: n.image(folder / f"{part}_surface.jpg")})
     oil = n.math("SUBTRACT", 1.0, n.math("MULTIPLY", surface.outputs[1], 0.25))
@@ -120,7 +122,7 @@ def skin(folder: Path, part: str) -> Any:
         "Specular IOR Level": n.math("MULTIPLY", surface.outputs[2], 0.35),
         "Normal": n.add("ShaderNodeNormalMap", {"Color": normal}).outputs[0],
         "Subsurface Weight": 1.0,
-        "Subsurface Radius": SKIN_RADIUS,
+        "Subsurface Radius": radius,
         "Subsurface Scale": 1.0,
     }
     return n.done(n.add("ShaderNodeBsdfPrincipled", inputs, subsurface_method="RANDOM_WALK_SKIN").outputs[0])
@@ -230,12 +232,13 @@ def wet(name: str, tissue: str) -> Any:
     return n.done(n.add("ShaderNodeBsdfPrincipled", inputs, subsurface_method="RANDOM_WALK").outputs[0])
 
 
-def eyeball(textures: Path, tip: float, iris: float) -> Any:
+def eyeball(textures: Path, tip: float, iris: float, tint: tuple[float, ...]) -> Any:
     """White tissue with a window of glass over the iris. Shadow rays pass the glass, so the lamps reach the iris."""
     n = Nodes("eyeball")
     uv = n.add("ShaderNodeUVMap").outputs[0]
+    photo = n.image(textures / "sclera.jpg", uv, colour=True, extension="EXTEND")
     inputs = {
-        "Base Color": n.image(textures / "sclera.jpg", uv, colour=True, extension="EXTEND"),
+        "Base Color": n.vector("MULTIPLY", photo, linear(tint)),
         "Roughness": 0.05,
         "Specular IOR Level": 0.42,
         "Subsurface Weight": 1.0,
@@ -387,16 +390,17 @@ def main(argv: list[str]) -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     bpy.ops.import_scene.gltf(filepath=str(head / "head.glb"))
+    measures = json.loads((head / "head.json").read_text(encoding="utf-8"))
+    radius = DARK_SKIN_RADIUS if measures.get("skin_profile") == 1 else SKIN_RADIUS
     looks = {
-        "skin_face": skin(head, "face"),
-        "skin_body": skin(head, "body"),
+        "skin_face": skin(head, "face", radius),
+        "skin_body": skin(head, "body", radius),
         "cloth": cloth(textures),
         "tears": tears(),
         "teeth": wet("teeth", "teeth"),
         "gums": wet("gums", "gums"),
         "lining": wet("lining", "lining"),
     }
-    measures = json.loads((head / "head.json").read_text(encoding="utf-8"))
     rig = expressions.read(head / "head.rig", face, measures["expressions"])
     for name in ("Mouth", "Teeth"):
         mouth_parts(bpy.data.objects[name], rig)
@@ -409,7 +413,7 @@ def main(argv: list[str]) -> None:
     for name, eye in zip(("EyeL", "EyeR"), measures["eyes"], strict=True):
         ball = bpy.data.objects[name]
         ball.data.materials.clear()
-        ball.data.materials.append(eyeball(textures, eye["tip"], eye["iris"]))
+        ball.data.materials.append(eyeball(textures, eye["tip"], eye["iris"], tuple(measures.get("sclera_tint", (1.0, 1.0, 1.0)))))
         add_iris(textures, ball, eye["tip"], eye["iris"], tuple(measures["iris_tint"]))
     for name, width in (WIDTHS | measures.get("widths", {})).items():
         if (head / f"{name}.hair").exists():

@@ -26,8 +26,8 @@ const LOOK := 35.0
 ## Over the eye colour the head came with.
 @export var iris_tint := Color.WHITE
 @export var cloth_tint := Color(0.17, 0.175, 0.19)
-## Which AaaSkinScatter profile the skin uses.
-@export_range(0, 3) var skin_profile := 0
+## Which AaaSkinScatter profile the skin uses; -1 is the one the head came with.
+@export_range(-1, 3) var skin_profile := -1
 ## Share of the strands to build, for heads that are never seen up close.
 @export_range(0.0, 1.0, 0.01) var hair_density := 1.0
 ## Where the eyes look, in degrees to the wearer's left and up from straight ahead.
@@ -225,7 +225,7 @@ func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> Shad
 			"normal_texture": load(part + "_normal.png"),
 			"surface_texture": load(part + "_surface.jpg"),
 			"use_surface_texture": true,
-			"profile": skin_profile,
+			"profile": skin_profile if skin_profile >= 0 else int(measures.get("skin_profile", 0)),
 			# The neck ends under the collar: its open rim looks as thin as an ear to a lamp behind it.
 			"transmission": 4.0 if slot == "skin_face" else 0.0,
 		})
@@ -237,11 +237,13 @@ func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> Shad
 		"eye":
 			var eye: Dictionary = measures["eyes"][0 if mesh.name.begins_with("EyeL") else 1]
 			var tint: Array = measures["iris_tint"]
+			var white: Array = measures.get("sclera_tint", [1.0, 1.0, 1.0])
 			return _shader("eye", {
 				"tip": eye["tip"],
 				"iris_radius": eye["iris"],
 				"lid_shade": Vector3(0.75, eye["lids"][0], eye["lids"][1]),
 				"iris_tint": iris_tint * Color(tint[0], tint[1], tint[2]),
+				"sclera_tint": Color(white[0], white[1], white[2]),
 				"iris_texture": load("res://addons/aaa_character/textures/iris.png"),
 				"sclera_texture": load("res://addons/aaa_character/textures/sclera.jpg"),
 			})
