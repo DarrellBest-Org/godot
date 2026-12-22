@@ -20,6 +20,7 @@ BASE_ALBEDO = np.array([0.60, 0.375, 0.27])  # linear; light skin with little bl
 BLOOD = np.array([0.93, 0.62, 0.62])  # what one unit of extra blood does to it
 MELANIN = np.array([0.66, 0.50, 0.38])
 BEARD = np.array([0.72, 0.76, 0.84])
+LUMINANCE = np.array([0.2126, 0.7152, 0.0722])
 
 
 @dataclass
@@ -128,6 +129,7 @@ class Photo:
     trust: np.ndarray  # 1 where the photo shows this spot, 0 where it does not
     relief: np.ndarray  # millimetres
     hair: np.ndarray  # 1 where the photo shows hair rather than skin
+    skin: np.ndarray  # the usual albedo of skin (3)
 
 
 @dataclass
@@ -288,6 +290,12 @@ def paint(
         # Off the rims of the eyes: the photo has lashes and eyeballs there.
         lid_rims = np.concatenate([polyline(m[[*range(a, a + 6), a]], 60) for a in (36, 42)])
         trust = photo.trust * smooth(0.05, 0.18, cKDTree(lid_rims).query(p, workers=-1)[0].astype(np.float32))
+        # Skin under the brows sees mostly other skin: unlit, the photo is still too orange and too dark there.
+        sockets = np.max([near(p, eye[None] + [[0.0, 0.9, 0.0]], 2.8) for eye in regions.eyes()], axis=0)
+        wide_ = ndimage.gaussian_filter(photo.colour, (0.35 / np.median(texel[1]), 0.35 / np.median(texel[0]), 0))
+        bright = (wide_ @ LUMINANCE / (photo.skin @ LUMINANCE))[..., None]
+        even = photo.skin * np.sqrt(np.clip(bright, 0.05, 1.5)) / np.clip(wide_, 0.01, 1.0)
+        photo.colour = np.clip(photo.colour * even ** (0.8 * smooth(0.0, 0.6, sockets))[..., None], 0.004, 0.85)
         # Strands grow where the photo has hair: keep its tone under them, not its hairs.
         soft = ndimage.gaussian_filter(photo.colour, (0.12 / np.median(texel[1]), 0.12 / np.median(texel[0]), 0))
         seen = photo.colour + (soft - photo.colour) * (0.75 * photo.hair)[..., None]

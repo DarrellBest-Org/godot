@@ -19,6 +19,7 @@ aaa/
     addons/aaa_render/    quality presets, sun shafts, planar reflections, clay mode for lighting checks
     addons/aaa_character/ people: skin scattering, eyes, strand hair, cloth (slice: slices/portrait/)
     addons/aaa_audio/     footsteps from real movement, room tone and reverb zones
+    addons/aaa_destruction/ Voronoi fracture and breakable physics bodies (`AaaFractureBody`)
   engine/         build.sh and install.sh: the .NET editor and templates from a pinned engine ref (docs/ENGINE.md)
   src/aaa_platform/  Python: service layer, CLI, MCP server, Godot and Blender bridges, comparison, the
                      platform's own Godot (gdscripts/) and Blender (blender_scripts/) scripts

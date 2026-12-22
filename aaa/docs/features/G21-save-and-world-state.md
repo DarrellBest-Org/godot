@@ -1,8 +1,8 @@
 # G21 Save and world state (added 2026-12-21)
 
-**Rating: 20 / 100.** Goal: 100. Saving and restoring everything.
+**Rating: 40 / 100.** Goal: 100. Saving and restoring everything.
 
-**Rating basis:** Stock resources and ConfigFile only; no framework. Nothing built.
+**Rating basis:** The `aaa_save` add-on: checksummed save files with backups, step-by-step migrations, world diffs by stable id and hooks for cloud copies, tested with 400 damaged files and hostile lengths. No game uses it yet, and no real level has been timed.
 
 ## What 100 looks like
 
@@ -31,8 +31,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Resources and ConfigFile.
-- **Ours:** Nothing.
-- **Gap to 100:** A framework.
+- **Ours:** `AaaSaveFile`, `AaaSaveMigrations` and `AaaWorldState` (`addons/aaa_save`).
+- **Gap to 100:** A real level saved and loaded within 1 s, saving off the main thread, thumbnails, one cloud service, one game using it.
 
 ## How it gets built
 
@@ -41,4 +41,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Save add-on
+1. Save and load the pool level with the harness, timed (LOAD)
+2. Saving on a worker thread, with thumbnails
+3. One game using it
