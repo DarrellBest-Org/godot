@@ -31,6 +31,11 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 |---|---|---|---|---|---|---|---|
 | G1 | LOD gate: `aaa lod-gate` runs lod-pop over every LOD model under folders, fails over 0.02; the pool's 62 pass | Claude (walkingcorpses) | in review | `claude/lod-gate` | #64 | 2026-12-21 23:45 | |
 | G18 | Camera paths: `playtest --camera-path` plays a fly-through (constant speed, eased ends, no frame inside a wall); the pool's flythrough | Claude (walkingcorpses) | in review | `claude/camera-path` | #63 | 2026-12-21 23:10 | |
+| R10, R11 | Geometry-driven wear: `aaa wear` bakes a wear volume from the scene (crevice occlusion, drip streaks below ledges and openings, rust run-off under metal) that every surface shader reads for grime, streaks and missing tiles; pool before/after | Claude (Angel's thread) | in progress | `claude/wear-volume` | #71 | 2026-12-22 02:55 | stained glass and contrast pass are other rows |
+| G8, R10 | Film-grade rubble: fractured brick, concrete, plaster and tile-shard fragments with scanned faces and broken cores, a dust and soil bed, contact darkening | Claude (Angel's thread) | claimed | `claude/rubble-kit` | | 2026-12-22 02:55 | after the wear volume |
+| R7, R6, R3 | Lumen-class RT lighting, step 1 of 6: scene BVH in the engine (BLAS per mesh surface, TLAS per frame, ray-query capability, RT debug view). Next: RT reflections with hit lighting, RT sun shadows, screen-probe GI over the ProbeGIVolume radiance cache, ProbeGI traced on the TLAS, denoiser | Claude (Angel's thread) | claimed | `feature/project-thread-da1fd0` | | 2026-12-22 03:05 | engine C++, base `aaa/4.7`; GPU evidence needs Thor's driver fixed (reboot) |
+| G3 | Virtual geometry (Nanite-class): cluster DAG builder at import, `VirtualMesh` + `VirtualMeshInstance3D`, per-frame DAG cut by screen error, then GPU culling/compaction, compute raster for micro-triangles, cluster streaming. Engine C++ on `aaa/4.7`, one PR per step | Claude (Angel's thread) | in review | `feature/project-thread-izm380` | #72 | 2026-12-22 03:00 | step 1 of 4 (#72, base aaa/4.7): cluster DAG + CPU cut + index draw count; next: GPU culling/compaction |
+| P3, P7 | Film look: highlight halation, grade LUT with split-toning, per-channel filmic grain and gate weave-free vignette as one game-agnostic `AaaFilmLook` compositor effect, measured on the pool | Claude (Angel's thread) | claimed | `claude/film-look` | | 2026-12-22 02:55 | contrast pass #70 is separate; entrance exposure (P4) follows |
 
 
 ## Free to claim (highest impact first)
@@ -41,7 +46,6 @@ From the catalog's build order. Claim one by adding a row above.
 - R3, R4: dynamic GI and probe volumes
 - T8: first engine patches (script-bound lightmap bake, froxel fog resolution)
 - G5: texture streaming
-- G3: virtual geometry (G2 HLOD first)
 - R7: hardware ray-traced reflections
 - G6: large-world streaming layer
 - R14, R13: terrain and water
