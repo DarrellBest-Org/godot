@@ -45,7 +45,9 @@ extends Node3D
 @export_range(0, 5000) var far_pieces := 600
 ## Share of loose fragments scattered on the floor around the pile, outside the footprint.
 @export_range(0.0, 0.5) var spill := 0.08
-@export_range(0.5, 100.0, 0.5, "or_greater") var cell_size := 4.0
+## Side of the square cells the pieces are drawn in (meters), one multimesh a cell, class, kind and shape. 0: worked out
+## for each of those from its pieces (see `_split`), so a thin scatter is a few dozen draw calls however wide it is.
+@export_range(0.0, 100.0, 0.5, "or_greater") var cell_size := 0.0
 ## How much the fragments gather in drifts and clumps instead of spreading evenly (0 even). Thin litter spread
 ## evenly read as confetti from a distance; real debris lies in drifts swept by water and feet.
 @export_range(0.0, 1.0, 0.01) var patchiness := 0.0
@@ -101,6 +103,11 @@ const CRUMB_LAYER := 1 << 17
 const COVER_MARGIN := 0.02
 const COVER_CELL := 0.02
 const COVER_SHARE := 0.75
+## With `cell_size` 0: a batch of pieces is halved while it has more than CELL_TRIANGLES (what culling the half out of
+## view must save to be worth a draw call) or is wider than CELL_WIDEST, but never into cells narrower than CELL_NARROWEST.
+const CELL_TRIANGLES := 8000
+const CELL_WIDEST := 24.0
+const CELL_NARROWEST := 4.0
 ## Vertex spacing of the distant mesh (meters), widened so a side has no more than FAR_STEPS cells.
 const FAR_CELL := 0.1
 const FAR_STEPS := 48
@@ -142,13 +149,15 @@ func _ready() -> void:
 
 ## Thread-safe offline preparation of fragment buffers, dust-bed Image, and collision faces (no SceneTree or GPU calls).
 ## Pair with `apply_prepared_step()` on the main thread to build the pile across several frames without a main-thread hitch.
+## The same pile as `generate()` (`fracture_check.gd` compares them) for a plain field: no scans, no `soil` bank and no
+## distant version (`far_range` 0).
 func prepare_offline_data() -> Dictionary:
 	var started := Time.get_ticks_usec()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var size_low := maxf(size_min, 0.001)
 	var size_high := maxf(size_max, size_low * 1.001)
-	var cell := maxf(cell_size, 0.1)
+	var cell := maxf(cell_size, 0.1) if cell_size > 0.0 else INF
 	var share := float(OS.get_environment("AAA_RUBBLE_SCALE")) if OS.has_environment("AAA_RUBBLE_SCALE") else 1.0
 	var count := maxi(0, roundi(fragment_count * clampf(share, 0.0, 1.0)))
 	var face_sets := _fragment_face_sets(rng)
@@ -244,6 +253,13 @@ func prepare_offline_data() -> Dictionary:
 		counts[CLASSES[key.z / (KINDS * VARIANTS)]] -= dropped
 		@warning_ignore("integer_division")
 		kind_counts[key.z % (KINDS * VARIANTS) / VARIANTS] -= dropped
+	if cell_size <= 0.0:
+		var each: Dictionary[int, int] = {}
+		for key: Vector3i in buffers:
+			each[key.z] = 0
+			for face: Array in face_sets[key.z % (KINDS * VARIANTS)]:
+				each[key.z] += maxi((face[0] as PackedVector3Array).size() - 2, 0)
+		buffers = _split(buffers, each)
 	var keys := buffers.keys()
 	keys.sort()
 	var fingerprint := 0
@@ -304,7 +320,7 @@ func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 			var piece: int = key.z % (KINDS * VARIANTS)
 			var mesh: Mesh = meshes[piece]
 			tris += (mesh as ArrayMesh).surface_get_array_len(0) / 3 * ((buffers[key] as PackedFloat32Array).size() / 20)
-			add_child(_cell(key, buffers[key], mesh, fill))
+			add_child(_ranged_cell(key, buffers[key], mesh, fill))
 		state["triangles"] = tris
 		state["cell_cursor"] = end_i
 		if end_i >= keys.size():
@@ -405,7 +421,7 @@ func generate() -> Dictionary:
 	rng.seed = seed
 	var size_low := maxf(size_min, 0.001)
 	var size_high := maxf(size_max, size_low * 1.001)
-	var cell := maxf(cell_size, 0.1)
+	var cell := maxf(cell_size, 0.1) if cell_size > 0.0 else INF  # INF: one cell for now, split at the end
 	var share := float(OS.get_environment("AAA_RUBBLE_SCALE")) if OS.has_environment("AAA_RUBBLE_SCALE") else 1.0
 	var count := maxi(0, roundi(fragment_count * clampf(share, 0.0, 1.0)))
 	var meshes := _fragment_meshes(rng)  # KINDS * VARIANTS, kind-major
@@ -528,6 +544,20 @@ func generate() -> Dictionary:
 		@warning_ignore("integer_division")
 		kind_counts[key.z % (KINDS * VARIANTS) / VARIANTS] -= dropped
 	var far := _body_mesh(buffers) if far_range > 0.0 and peak_height >= 0.1 else null
+	var far_triangles := 0
+	if far != null:
+		add_child(_body_node(far))
+		@warning_ignore("integer_division")
+		far_triangles = far.surface_get_array_len(0) / 3 + _add_far_pieces(buffers, meshes, coarse, scan_fills, fill)
+	if cell_size <= 0.0:
+		var each: Dictionary[int, int] = {}
+		for key in buffers:
+			var piece := key.z % (KINDS * VARIANTS)
+			@warning_ignore("integer_division")
+			var shape: ArrayMesh = coarse.get(Vector2i(key.z / (KINDS * VARIANTS), piece), meshes[piece])
+			@warning_ignore("integer_division")
+			each[key.z] = shape.surface_get_array_len(0) / 3
+		buffers = _split(buffers, each)
 	var instances := 0
 	var triangles := 0
 	var keys := buffers.keys()
@@ -542,17 +572,10 @@ func generate() -> Dictionary:
 		var mesh: Mesh = coarse.get(Vector2i(size_class, piece), meshes[piece])
 		@warning_ignore("integer_division")
 		triangles += (mesh as ArrayMesh).surface_get_array_len(0) / 3 * (buffers[key].size() / 20)
-		var node := _cell(key, buffers[key], mesh, scan_fills.get(piece, fill))
+		var node := _ranged_cell(key, buffers[key], mesh, scan_fills.get(piece, fill))
 		if far != null and (node.visibility_range_end <= 0.0 or node.visibility_range_end > far_range):
-			node.visibility_range_end = far_range
-			node.visibility_range_end_margin = far_range * FAR_FADE
-			node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			fade_out(node, far_range)
 		add_child(node)
-	var far_triangles := 0
-	if far != null:
-		add_child(_body_node(far))
-		@warning_ignore("integer_division")
-		far_triangles = far.surface_get_array_len(0) / 3 + _add_far_pieces(buffers, meshes, coarse, scan_fills, fill)
 	if not contacts.is_empty():
 		add_child(_contact_blots(contacts))
 	if dust_bed:
@@ -590,6 +613,54 @@ static func _reach(buffer: PackedFloat32Array, at: int) -> Vector3:
 	return 0.5 * Vector3(absf(buffer[at]) + absf(buffer[at + 1]) + absf(buffer[at + 2]),
 			absf(buffer[at + 4]) + absf(buffer[at + 5]) + absf(buffer[at + 6]),
 			absf(buffer[at + 8]) + absf(buffer[at + 9]) + absf(buffer[at + 10]))
+
+
+## `_cell`, seen as far as its size allows: ranges are measured from a cell's middle, and a wide cell keeps its pieces as
+## long as the narrow ones did.
+func _ranged_cell(key: Vector3i, buffer: PackedFloat32Array, mesh: Mesh, fill: Material) -> MultiMeshInstance3D:
+	var node := _cell(key, buffer, mesh, fill)
+	if cell_size <= 0.0 and node.visibility_range_end > 0.0:
+		var size := _span(buffer).size
+		node.visibility_range_end += maxf(0.0, 0.5 * (maxf(size.x, size.y) - CELL_NARROWEST))
+	return node
+
+
+## The rectangle the middles of a buffer's pieces lie in (X and Z).
+static func _span(buffer: PackedFloat32Array) -> Rect2:
+	var span := Rect2(buffer[3], buffer[11], 0.0, 0.0)
+	for at in range(20, buffer.size(), 20):
+		span = span.expand(Vector2(buffer[at + 3], buffer[at + 11]))
+	return span
+
+
+## Cells sized by what is in them: each buffer is halved across its longer side as CELL_TRIANGLES, CELL_WIDEST and
+## CELL_NARROWEST say (`triangles`: of one piece, by the key's Z). Keys keep their class, kind and shape; X counts the
+## cells. Every piece stays as it was.
+@warning_ignore("integer_division")
+func _split(buffers: Dictionary[Vector3i, PackedFloat32Array],
+		triangles: Dictionary[int, int]) -> Dictionary[Vector3i, PackedFloat32Array]:
+	var cells: Dictionary[Vector3i, PackedFloat32Array] = {}
+	for key in buffers:
+		var each := triangles[key.z]
+		var index := 0
+		var waiting: Array[PackedFloat32Array] = [buffers[key]]
+		while not waiting.is_empty():
+			var buffer: PackedFloat32Array = waiting.pop_back()
+			var span := _span(buffer)
+			var axis := span.size.max_axis_index()
+			var heavy := buffer.size() / 20 * each > CELL_TRIANGLES and span.size[axis] >= 2.0 * CELL_NARROWEST
+			if not heavy and span.size[axis] <= CELL_WIDEST:
+				cells[Vector3i(index, 0, key.z)] = buffer
+				index += 1
+				continue
+			var middle := span.get_center()[axis]
+			var low := PackedFloat32Array()
+			var high := PackedFloat32Array()
+			for at in range(0, buffer.size(), 20):
+				(low if buffer[at + (3 if axis == 0 else 11)] < middle else high).append_array(buffer.slice(at, at + 20))
+			waiting.append(high)
+			waiting.append(low)
+	return cells
 
 
 ## Removes the pieces nobody can see from `buffers`: those whose top lies COVER_MARGIN or more below the middles of other
@@ -1241,6 +1312,13 @@ func _dust_bed_from_image(image: Image) -> Decal:
 ## (deterministic for the seed) so the debris thins out unevenly onto the floor. It leaves the debris itself out.
 func _dust_bed() -> Decal:
 	return _dust_bed_from_image(_dust_bed_image())
+
+
+## Ends a near version at `range` meters, fading over the last FAR_FADE of it, where its distant version is already drawn.
+static func fade_out(node: GeometryInstance3D, range_end: float) -> void:
+	node.visibility_range_end = range_end
+	node.visibility_range_end_margin = range_end * FAR_FADE
+	node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 
 ## `fill` with its shader's `wetness` set, as a copy, so fields that share a material can differ. Materials of other

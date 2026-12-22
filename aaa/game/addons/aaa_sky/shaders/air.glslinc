@@ -25,6 +25,8 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	vec4 cirrus; // height, amount, streak size, cumulus height variation
 	vec4 shadow; // centre x, z and side of the shadow map, unused
 	vec4 city; // light the ground sends up by itself (street lamps), in the units of `solar`
+	vec4 mid; // altocumulus height and amount, how stormy the low clouds are, rain under them
+	vec4 city_side; // toward a city on one side (x, z), as long as that city's share of `city`; unused
 }
 p;
 
@@ -113,6 +115,19 @@ float aerosol_phase(float nu) {
 	return mix(broad, narrow, 0.08);
 }
 
+// What water itself swallows of light that wanders through a cloud, for each unit of the cloud's optical depth.
+const vec4 WATER = vec4(0.0, 0.0001, 0.0004, 0.0014);
+
+// How far each km of the ray goes toward the city on one side; what marches sets it first.
+float city_ahead = 0.0;
+
+// The share of p.city's light at a place `flat_km` from the eye and `ahead_km` of that toward the city, `height` up. The
+// city is 19 km away and some 6 km across: 19^2 + 39 = 400, so straight up it gives as much as lamps all round do.
+float city_at(float flat_km, float ahead_km, float height, float all_round) {
+	float one_side = 400.0 / (flat_km * flat_km - 38.0 * ahead_km + height * height + 400.0);
+	return mix(all_round, one_side, length(p.city_side.xy));
+}
+
 // Light scattered toward the eye between `from` and `to` along a ray, and what is left of the light behind.
 void march_air(sampler2D transmittance, sampler2D multiple, float height, float mu, float nu, float from, float to,
 		int steps, bool even, inout vec4 light, inout vec4 through) {
@@ -121,6 +136,11 @@ void march_air(sampler2D transmittance, sampler2D multiple, float height, float 
 	vec4 forward = p.aerosol * aerosol_phase(nu);
 	vec2 multiple_size = vec2(textureSize(multiple, 0));
 	vec4 city = 0.5 * p.city / max(p.solar, vec4(1e-20));
+	// Below a closed layer the light comes from its grey underside: what is left of sun and sky after so much cloud
+	// (two-stream, droplets scatter 85 % forward), from above and once more from the ground.
+	float thick = 0.5 * p.clouds.w * p.clouds.y;
+	vec4 cloud_left = exp(-WATER * 0.7 * thick) / (1.0 + 0.11 * thick);
+	vec4 grey = cloud_left * 0.2 * sun_through(transmittance, p.clouds.x + p.clouds.y, p.sun.y) * max(p.sun.y, 0.0);
 	for (int i = 0; i < steps; i++) {
 		float a = float(i) / float(steps);
 		float b = float(i + 1) / float(steps);
@@ -137,15 +157,21 @@ void march_air(sampler2D transmittance, sampler2D multiple, float height, float 
 		float layer = clamp((here - p.clouds.x) / p.clouds.y, 0.0, 1.0);
 		float under = mix(p.sun.w, 1.0, layer * layer);
 		vec4 source = (near * density.x + forward * density.y) * sun_through(transmittance, here, sun_mu) * under;
-		source += (p.rayleigh * density.x + p.aerosol * density.y) *
-				textureLod(multiple, multiple_uv(here, sun_mu, multiple_size), 0.0) * (0.4 + 0.6 * under);
+		vec4 around = textureLod(multiple, multiple_uv(here, sun_mu, multiple_size), 0.0);
+		around = mix(cloud_left * around + grey, around, under);
+		source += (p.rayleigh * density.x + p.aerosol * density.y) * around;
 		// The glow over a city: its light fills the air from below, less so high up and far outside it.
 		float reach = (1.0 + here * here / 400.0) * (1.0 + t * t / 1600.0);
-		source += (p.rayleigh * density.x + p.aerosol * density.y) * city / reach;
+		float share = city_at(t * sqrt(max(1.0 - mu * mu, 0.0)), t * city_ahead, here, 1.0 / reach);
+		source += (p.rayleigh * density.x + p.aerosol * density.y) * city * share;
 		vec4 left = exp(-loss * dt);
 		light += through * source * (1.0 - left) / loss;
 		through *= left;
 	}
+}
+
+float toward_city(vec3 eye) {
+	return dot(eye.xz, p.city_side.xy) / max(length(p.city_side.xy), 1e-5);
 }
 
 // The sky table: azimuth from the sun (the sky is the same on both sides of it) and elevation from the horizon,
