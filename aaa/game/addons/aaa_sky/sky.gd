@@ -55,7 +55,8 @@ const COVER: Array[Vector2] = [
 @export var sun_light: DirectionalLight3D
 ## Write the sun's direction, colour and energy to `sun_light` (never its direction when it leads).
 @export var drive_light := true
-## Dim `sun_light` by the clouds over the camera. For an engine without per-pixel cloud shadows.
+## Let clouds take the sun's light away: as shadows that move over the ground (see `can_cast_shadows`), or with any
+## other engine by dimming all of `sun_light` while a cloud stands between the camera and the sun.
 @export var dim_light_under_clouds := true
 
 @export_group("Air")
@@ -146,6 +147,7 @@ var _clouds_stale := false
 var _shade := PackedFloat32Array()
 var _shade_place := Vector4.ZERO
 var _shade_side := 1.0
+var _mean_shade := 1.0
 
 
 func _ready() -> void:
@@ -228,11 +230,12 @@ func sun_share(at: Vector3, radius := 60.0) -> float:
 	return sum / 25.0
 
 
-## Centre (x, z) and side of the shadow map in world units.
+## Centre (x, z) and side of the shadow map in world units, moving with the wind.
 func cloud_shadow_area() -> Vector3:
 	var units := 1000.0 / metres_per_unit
 	var place := _dome_places[_next if _drawing else _now]
-	return Vector3(place.z, place.w, shadow_side_km) * units
+	var drift := _wind_shift + cloud_offset_km - Vector2(place.x, place.y)
+	return Vector3(place.z + drift.x, place.w + drift.y, shadow_side_km) * units
 
 
 func _process(delta: float) -> void:
@@ -247,6 +250,7 @@ func _process(delta: float) -> void:
 			_begin_dome()
 		if _drawing:
 			_draw_tile()
+		_drive_light()  # its shadows move with the wind
 	_feed_material()
 
 
@@ -355,9 +359,35 @@ func _drive_light() -> void:
 		var up := Vector3.UP if absf(sun_direction.y) < 0.999 else Vector3.FORWARD
 		sun_light.global_basis = Basis.looking_at(-sun_direction, up)
 	sun_light.light_color = sun_colour
-	sun_light.light_energy = sun_energy * (sun_share(_eye_units(), 150.0) if dim_light_under_clouds else 1.0)
+	var shade := 1.0
+	if not _cast_shadows() and dim_light_under_clouds:
+		shade = sun_share(_eye_units(), 150.0)
+	sun_light.light_energy = sun_energy * shade
 	sun_light.visible = sun_energy > 1e-4
 	sun_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+
+
+## Lays the cloud shadow map over the ground through the sun's projector. Only the fork's engine can (`aaa/4.7`); with
+## any other this returns false, and the whole light dims with the shade at the camera.
+func _cast_shadows() -> bool:
+	if not can_cast_shadows():
+		return false
+	var cast := dim_light_under_clouds and cloud_cover > 0.0 and _tables != null
+	var map: Texture2D = _tables.shadow if cast else null
+	if sun_light.light_projector != map:
+		sun_light.light_projector = map
+	if cast:
+		var area := cloud_shadow_area()
+		sun_light.set(&"projector_area", Rect2(area.x - area.z * 0.5, area.y - area.z * 0.5, area.z, area.z))
+		sun_light.set(&"projector_height", -origin_height_m / metres_per_unit)
+		sun_light.set(&"projector_outside", _mean_shade)
+	return true
+
+
+## True when clouds cast moving shadows, false when they dim the whole sun.
+static func can_cast_shadows() -> bool:
+	return (ClassDB.class_has_method(&"DirectionalLight3D", &"set_projector_area")
+		and RenderingServer.get_current_rendering_method() == "forward_plus")
 
 
 func _params() -> PackedFloat32Array:
@@ -387,6 +417,10 @@ func _cover_setting() -> float:
 
 func _keep_shade(shade: PackedFloat32Array, place: Vector4, side_km: float) -> void:
 	_shade = shade
+	var sum := 0.0
+	for i in range(0, shade.size(), 7):
+		sum += shade[i]
+	_mean_shade = sum * 7.0 / maxf(shade.size(), 1.0)
 	_shade_place = place
 	_shade_side = side_km
 	_drive_light()
