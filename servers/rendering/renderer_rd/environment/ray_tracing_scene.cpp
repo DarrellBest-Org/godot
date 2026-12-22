@@ -720,7 +720,7 @@ Vector<RD::Uniform> RayTracingScene::get_scene_uniforms() const {
 	for (uint32_t i = 0; i < MAX_LIGHTMAPS; i++) {
 		RID texture;
 		if (i < sd->lightmap_count) {
-			texture = light_storage->lightmap_get_texture(light_storage->lightmap_instance_get_lightmap(sd->lightmaps[i]));
+			texture = TextureStorage::get_singleton()->texture_get_rd_texture(light_storage->lightmap_get_texture(light_storage->lightmap_instance_get_lightmap(sd->lightmaps[i])));
 		}
 		lightmap_textures.append_id(texture.is_valid() ? texture : black);
 	}
