@@ -2,7 +2,7 @@
 
 **Rating: 18 / 100.** Goal: 100. Turning photos and scans of real places and objects into game assets.
 
-**Rating basis:** Step 1: `aaa scan-material` removes baked sun, sky and vignette from a scanned texture, checks its albedo range, makes it tile and records its licence. On three real scans relit with a known sun it removes 80% and 94% of the error on two walls and 24% on a gravel scan that already has light baked in. No photo-to-mesh step, no retopology.
+**Rating basis:** Step 1: `aaa scan-material` removes baked sun, sky and vignette from a scanned texture, checks its albedo range, makes it tile and records its licence. On three real scans relit with a known sun it removes 73% and 94% of the error on two walls and 24% on gravel. On seven scans it was not tuned on, six clean ones stay unchanged and one (roof slates) changes by 7%; on patterned surfaces the sun is often left in. No photo-to-mesh step, no retopology.
 
 ## What 100 looks like
 
