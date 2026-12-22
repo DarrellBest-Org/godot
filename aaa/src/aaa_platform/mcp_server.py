@@ -189,6 +189,39 @@ async def make_tile_wear(
 
 
 @server.tool()
+async def scan_material(
+    albedo: str,
+    out: str,
+    source: str,
+    author: str,
+    licence: str,
+    normal: str | None = None,
+    height: str | None = None,
+    roughness: str | None = None,
+    max_clamp: float = 0.15,
+    tile: bool = True,
+) -> dict[str, Any]:
+    """Turns a photo-scanned material (albedo, plus optional normal, height and roughness maps of the same size)
+    into a de-lit, albedo-range-checked, seamlessly tiled material at `out` (res:// or file prefix): writes
+    `<out>_albedo.png`, any provided maps through the same minimum-error cut (normals renormalised, roughness
+    never invented) and `<out>.json` with provenance. Only CC0 and CC BY licences are accepted."""
+    return await _call(
+        lambda: platform().scan_material(
+            albedo,
+            out,
+            source=source,
+            author=author,
+            licence=licence,
+            normal=normal,
+            height=height,
+            roughness=roughness,
+            max_clamp=max_clamp,
+            tile=tile,
+        )
+    )
+
+
+@server.tool()
 async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
     """Cuts leaves out of scanned plant texture sheets (Poly Haven ids or local files) into an atlas for foliage
     cards: each leaf turned stalk down in its own cell, neighbours removed, its normals turned with it, colour bled

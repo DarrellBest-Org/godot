@@ -217,7 +217,7 @@ is part of the first feature that needs it.
 | T13 | [Memory and load budgets](T13-memory-and-load-budgets.md) (new) | 25 | Tools |
 | T14 | [Generative content pipeline](T14-generative-content-pipeline.md) (new) | 20 | Tools |
 | T15 | [Collaboration and version control](T15-collaboration-and-version-control.md) (new) | 30 | Tools |
-| T16 | [Photogrammetry and scan ingest](T16-photogrammetry-and-scan-ingest.md) (new) | 0 | Tools (external capture apps plus import scripts) |
+| T16 | [Photogrammetry and scan ingest](T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |
 
 ## Sources (opened 2026-12-21)
 

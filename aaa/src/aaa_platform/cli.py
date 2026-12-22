@@ -50,6 +50,8 @@ USAGE_CODES = {
     "bad_manifest",
     "bad_texel_scale",
     "bad_request",
+    "bad_licence",
+    "size_mismatch",
     "missing_extra",
     "no_display",
     "bad_json",
@@ -191,6 +193,26 @@ def build_parser() -> argparse.ArgumentParser:
     tile_wear.add_argument("--seed", type=int, default=0)
     tile_wear.add_argument("--tile-pixels", type=int, default=256, help="pixels per tile: 64, 128, 256 or 512")
     tile_wear.add_argument("--grime-pixels", type=int, default=2048, help="side of the grime map, 256 to 4096")
+
+    scan_mat = commands.add_parser(
+        "scan-material",
+        help="de-light, range-check and tile a photo-scanned material (albedo + optional normal, height, roughness)",
+    )
+    scan_mat.add_argument("albedo", help="scanned albedo image (8- or 16-bit)")
+    scan_mat.add_argument("out", help="res:// or file prefix; writes <out>_albedo.png, optional maps and <out>.json")
+    scan_mat.add_argument("--normal", help="tangent-space normal map (same size as albedo)")
+    scan_mat.add_argument("--height", help="height / displacement map (same size as albedo)")
+    scan_mat.add_argument("--roughness", help="roughness map (passed through the same tile cut, never invented)")
+    scan_mat.add_argument("--source", required=True, help="where the scan came from (URL or capture record)")
+    scan_mat.add_argument("--author", required=True, help="author / creator for attribution")
+    scan_mat.add_argument("--licence", required=True, help="licence: only CC0 or CC BY accepted")
+    scan_mat.add_argument(
+        "--max-clamp",
+        type=float,
+        default=0.15,
+        help="maximum share of pixels allowed outside the valid albedo range (0..1, default 0.15)",
+    )
+    scan_mat.add_argument("--no-tile", action="store_true", help="skip seamless tiling (de-light and range-check only)")
     blur = commands.add_parser("motion-blur", help="AaaMotionBlur against the true exposure, per case and AA mode (P6)")
     blur.add_argument("--case", action="append", choices=MOTION_BLUR_CASES, help="repeatable (default all)")
     blur.add_argument("--mode", action="append", choices=MOTION_BLUR_MODES, help="repeatable (default all)")
@@ -389,6 +411,18 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "ies": lambda: platform.ies(args.source, args.kind, args.out, args.spot_angle, args.size),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "tile-wear": lambda: platform.tile_wear(args.prefix, args.seed, args.tile_pixels, args.grime_pixels),
+        "scan-material": lambda: platform.scan_material(
+            args.albedo,
+            args.out,
+            source=args.source,
+            author=args.author,
+            licence=args.licence,
+            normal=args.normal,
+            height=args.height,
+            roughness=args.roughness,
+            max_clamp=args.max_clamp,
+            tile=not args.no_tile,
+        ),
         "motion-blur": lambda: platform.motion_blur(
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
