@@ -1623,7 +1623,7 @@ void RenderForwardClustered::_process_ray_traced_gather(const RenderDataRD *p_re
 	RendererRD::RayTracingScene::GatherParams params;
 	// The history goes stale while the pass is off, and is of no use in another world.
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
-	const RID scenario = ray_tracing_scene.get_current_scenario();
+	const RID scenario = gi.probe_gi.get_current_scenario();
 	params.history_valid = rb->has_texture(RB_SCOPE_RT_GATHER, light_names[0]) && frame - data.last_drawn <= 8 && data.last_scenario == scenario;
 	data.last_drawn = frame;
 	data.last_scenario = scenario;

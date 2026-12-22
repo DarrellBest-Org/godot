@@ -238,6 +238,7 @@ public:
 
 	// The world being rendered. Everything below only sees its volumes.
 	void set_current_scenario(RID p_scenario) { current_scenario = p_scenario; }
+	RID get_current_scenario() const { return current_scenario; }
 
 	bool has_enabled_volumes() const;
 	// Enabled and updated at least once, so they have something to show.
