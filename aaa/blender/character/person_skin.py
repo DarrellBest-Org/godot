@@ -31,9 +31,9 @@ from skin_maps import (
 
 # Skin with little blood in it, sRGB, by melanin. The last is darker than anyone: spots on the darkest skin reach it.
 TONES = (
-    (0.0, (212, 180, 163)),
-    (0.25, (187, 150, 128)),
-    (0.5, (148, 111, 91)),
+    (0.0, (216, 178, 156)),
+    (0.25, (191, 147, 120)),
+    (0.5, (151, 109, 85)),
     (0.75, (106, 74, 59)),
     (1.0, (67, 45, 36)),
     (1.5, (30, 20, 16)),
@@ -205,11 +205,15 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     flush = 0.75 * at.cheeks * patchy + 0.65 * at.nose + 0.45 * at.wings + 0.85 * at.ears + 0.12 * at.neck
     flush += 0.20 * at.mouth * patchy - 0.10 * at.forehead
     blood = 0.10 + who.redness * (0.25 + flush) + 0.22 * at.lids + 0.35 * at.rims + 0.18 * at.under_eyes
-    blood += 0.20 * other + 0.12 * mid + 0.12 * patches + 0.05 * small + 0.07 * grain
+    # Skin is mottled from a millimetre up, where blood pools in the small vessels: photographs of cheeks have as much
+    # contrast in red as in light at 1 to 3 mm.
+    mottled = 0.22 * noise.octaves(p, 3.1, 2) + 0.24 * noise.octaves(p, 6.3, 2) + 0.16 * noise(p, 13.0, 7.0)
+    blood += 0.20 * other + 0.16 * mid + 0.18 * patches + (0.7 + 0.8 * who.redness) * mottled + 0.12 * grain
     blood += _spots_of_blood(p, at, who, noise)
 
     # The middle of the face is pink to lilac, its rim yellow.
     yellow = 0.22 * wide + 0.24 * other + 0.18 * mid - 0.16 * patches + 0.06 * small + 0.10 * grain + 0.08 * dust
+    yellow += 0.12 * noise.octaves(p, 4.7, 2)
     yellow += 0.12 + 0.12 * at.lids - 0.20 * at.under_eyes - 0.20 * at.nose - 0.14 * at.cheeks * patchy + 0.15 * old
 
     # Relief, in millimetres.
@@ -217,8 +221,11 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     net = _lines(atlas, 0.06, np.random.default_rng(who.seed))
     lines = creases(p, regions, noise)
     fold, valleys = folds.rest(atlas, regions, who)
+    # The net of fine furrows is what breaks a highlight up.
     leather = 0.7 * noise.octaves(p, 7.0, 2) + 0.5 * noise(p, 3.4, 2.0)
-    height = -pores - 0.018 * net * skin + 0.012 * grain + (0.045 + 0.03 * old) * leather + 0.05 * mid + 0.08 * other
+    height = (
+        -1.5 * pores - 0.034 * net * skin + 0.012 * grain + (0.045 + 0.03 * old) * leather + 0.05 * mid + 0.08 * other
+    )
     height -= (0.018 + 0.038 * old) * lines * skin
     height += fold * skin + raised
     across = (p[..., 0] - regions.marks[48:60, 0].mean()) + 0.10 * noise.octaves(p, 3.0, 2)
@@ -247,8 +254,8 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     )
     # Dry skin scatters its shine, oily skin gathers it on the forehead and nose.
     tzone = np.clip(at.forehead * 0.7 + at.nose + 0.6 * at.wings, 0.0, 1.0)
-    rough = 0.55 - 0.07 * (who.oil - 0.5) * (1.0 + tzone) + 0.03 * old - 0.05 * at.lips
-    rough = rough + 0.05 * mid + 0.07 * patches + 0.06 * grain + 0.04 * net * skin
+    rough = 0.52 - 0.07 * (who.oil - 0.5) * (1.0 + tzone) + 0.03 * old - 0.05 * at.lips
+    rough = rough + 0.05 * mid + 0.07 * patches + 0.10 * grain + 0.10 * dust + 0.07 * net * skin
     oil = 0.10 + who.oil * (0.35 + 0.75 * tzone) + 0.30 * at.lips + 0.25 * wide + 0.2 * mid - 0.15 * old
     surface = np.stack([rough, np.clip(oil, 0.0, 1.0), cavity], -1)
     return {
