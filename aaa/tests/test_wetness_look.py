@@ -1,4 +1,4 @@
-"""What the wetness shader draws (wetness.gdshaderinc) on a floor whose water level rises from 8 mm under the glaze to
+"""What the wetness shader draws (wetness.gdshaderinc) on a floor whose water level rises from 24 mm under the glaze to
 8 mm over it, measured by wetness_check.gd's frames, and where AaaFloatingDebris puts its pieces."""
 
 from __future__ import annotations
@@ -34,10 +34,10 @@ def test_standing_water_reflects_by_fresnel_and_dry_floor_does_not(report: dict[
 @pytest.mark.render
 def test_joints_fill_before_the_glaze_goes_under(report: dict[str, Any]) -> None:
     assert report["joint_pixels"] > 100, report
-    # The strip lies 0.6 to 1.6 mm below the glaze: joints 2 mm deep hold water there (0.48 measured, their
-    # anti-aliased edges included), the glaze none (0.0001).
-    assert report["joint_sheet"] > 0.35, report
-    assert report["glaze_sheet"] < 0.05, report
+    # The strip lies 0.6 to 1.6 mm below the glaze: joints 2 mm deep hold water there (0.35 measured, their
+    # softened edges included), the glaze none (0.0001).
+    assert report["joint_sheet"] > 0.2, report
+    assert report["glaze_sheet"] < 0.01, report
 
 
 @pytest.mark.godot

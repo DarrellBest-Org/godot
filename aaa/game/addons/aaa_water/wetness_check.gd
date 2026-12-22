@@ -3,12 +3,11 @@ extends SceneTree
 ##
 ##     godot --path game --script res://addons/aaa_water/wetness_check.gd -- <out dir>
 ##
-## (Needs a renderer.) A 4 x 2 m floor with a 2 mm deep joint every 0.25 m; the map's clearance goes from -8 mm at
-## x = -2 to +8 mm at x = 2. A red wall stands behind it and an AaaPlanarReflection mirrors it. Prints
+## (Needs a renderer.) A 4 x 2 m floor with a 2 mm deep joint every 0.25 m; the map's clearance goes from -24 mm
+## at x = -2 through 0 at x = 1 to +8 mm at x = 2. A red wall stands behind it and an AaaPlanarReflection mirrors it. Prints
 ## "BUILD WETNESS {json}": the red the floor adds by reflection where it is dry and where it is flooded (scene linear),
 ## the exact Fresnel reflectance there, the sheet on glaze and in joints just above the water level, the albedo's
-## share left when wet, and the what is left of all that at strength 0,
-## and how AaaFloatingDebris places its pieces.
+## share left when wet, what is left of all that at strength 0, and how AaaFloatingDebris places its pieces.
 
 const SIZE := Vector2i(640, 360)
 const CAMERA := Vector3(0.0, 1.2, 3.0)
@@ -90,7 +89,7 @@ func _joints(image: Image, camera: Camera3D) -> Dictionary:
 	var joint := Vector2.ZERO
 	for i in 100:
 		for k in 80:
-			var at := Vector3(lerpf(-0.4, -0.15, i / 99.0), 0.0, -0.4 + 0.01 * k)
+			var at := Vector3(lerpf(0.8, 0.925, i / 99.0), 0.0, -0.4 + 0.01 * k)
 			var pixel := image.get_pixelv(Vector2i(camera.unproject_position(at))).srgb_to_linear()
 			if pixel.g > 0.99:
 				joint += Vector2(pixel.r, 1.0)
@@ -200,12 +199,12 @@ func _quad(size: Vector2, at: Vector3, turned: Vector3, material: Material) -> M
 	return instance
 
 
-## Clearance rising from -8 to +8 mm along X, no rain, no silt.
+## Clearance rising from -24 to +8 mm along X, no rain, no silt.
 func _ramp() -> ImageTexture:
 	var image := Image.create(256, 128, false, Image.FORMAT_RGBA8)
 	for x in 256:
-		var clearance := lerpf(AaaWetnessMap.FINE_MIN, AaaWetnessMap.FINE_MAX, (x + 0.5) / 256.0)
-		var fine := inverse_lerp(AaaWetnessMap.FINE_MIN, AaaWetnessMap.FINE_MAX, clearance)
+		var clearance := lerpf(-0.024, 0.008, (x + 0.5) / 256.0)
+		var fine := clampf(inverse_lerp(AaaWetnessMap.FINE_MIN, AaaWetnessMap.FINE_MAX, clearance), 0.0, 1.0)
 		var coarse := inverse_lerp(AaaWetnessMap.COARSE_MIN, AaaWetnessMap.COARSE_MAX, clearance)
 		for z in 128:
 			image.set_pixel(x, z, Color(fine, coarse, 0.0, 0.0))
