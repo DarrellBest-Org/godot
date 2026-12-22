@@ -948,8 +948,12 @@ The face moves:
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
 that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
-Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
-tongue.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement.
+
+`mouth.gdshader` tells tongue, gums, lining and teeth apart by the kit's polygon numbers and follows the lips on the rig:
+they decide how much sky a spot inside the mouth sees and where their shadow falls, as shadow maps are too coarse for it. It
+only works on heads from `build_head.py`. The tongue rests; no expression moves it. Pictures: `docs/images/portrait-mouth.jpg`
+(before, now, path traced).
 
 Wrinkles come with the expression: `face_folds.png` holds every fold fully formed (forehead, frown, nose, crow's feet,
 under the eyes) and the rig says how much of them shows, measured from how far each expression squeezes the skin across
@@ -968,10 +972,19 @@ cd aaa/blender/character; SCAN=../../sources/character/scan
 python fit_scan.py $SCAN/head_scan_13.gltf $SCAN/landmarks.json <ICT-FaceKit>/FaceXModel fit.npz     # 15 s
 python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --scan $SCAN/head_scan_13.gltf \
     --photo $SCAN/head_scan_13_baseColor.jpg --fit fit.npz --size 2048                               # 4 min
+python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/_ann --person ann.json --size 2048
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
 python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
+```
+
+`--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
+nobody's likeness and needs no credit. Skin and hair of made-up people are still rough. To look at heads and expressions:
+
+```bash
+godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
+    /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
 ```
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.

@@ -23,7 +23,8 @@ const LOOK := 35.0
 		folder = value
 		if is_inside_tree():
 			rebuild()
-@export var iris_tint := Color(0.50, 0.53, 0.48)
+## Over the eye colour the head came with.
+@export var iris_tint := Color.WHITE
 @export var cloth_tint := Color(0.17, 0.175, 0.19)
 ## Which AaaSkinScatter profile the skin uses.
 @export_range(0, 3) var skin_profile := 0
@@ -136,7 +137,7 @@ func rebuild() -> bool:
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		for surface in mesh.mesh.get_surface_count():
 			var slot := mesh.mesh.surface_get_material(surface).resource_name
-			var material := _material(slot, str(mesh.name), measures)
+			var material := _material(slot, mesh, measures)
 			mesh.set_surface_override_material(surface, material)
 			if slot != "cloth" and slot != "eye":
 				_rig.drive(material)
@@ -215,7 +216,7 @@ static func _angles(way: Vector3) -> Vector2:
 	return Vector2(rad_to_deg(atan2(way.x, way.z)), rad_to_deg(atan2(way.y, Vector2(way.x, way.z).length())))
 
 
-func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderMaterial:
+func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> ShaderMaterial:
 	if slot.begins_with("skin_"):
 		var part := folder.path_join(slot.trim_prefix("skin_"))
 		var skin := _shader("skin", {
@@ -233,12 +234,13 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderM
 		return skin
 	match slot:
 		"eye":
-			var eye: Dictionary = measures["eyes"][0 if mesh_name.begins_with("EyeL") else 1]
+			var eye: Dictionary = measures["eyes"][0 if mesh.name.begins_with("EyeL") else 1]
+			var tint: Array = measures["iris_tint"]
 			return _shader("eye", {
 				"tip": eye["tip"],
 				"iris_radius": eye["iris"],
 				"lid_shade": Vector3(0.75, eye["lids"][0], eye["lids"][1]),
-				"iris_tint": iris_tint,
+				"iris_tint": iris_tint * Color(tint[0], tint[1], tint[2]),
 				"iris_texture": load("res://addons/aaa_character/textures/iris.png"),
 				"sclera_texture": load("res://addons/aaa_character/textures/sclera.jpg"),
 			})
@@ -251,10 +253,8 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderM
 				"weave_height": load("res://addons/aaa_character/textures/knit_height.png"),
 			})
 	return _shader("mouth", {
-		"colour": Color(0.8, 0.75, 0.65) if slot == "teeth" else Color(0.35, 0.1, 0.08),
-		"front": float(measures["teeth_front"]),
-		# Red flesh hands light on into the dark; between the teeth there is less of it.
-		"falloff": 0.012 if slot == "teeth" else 0.02,
+		"enamel": slot == "teeth",
+		"set_back": mesh.position,
 	})
 
 
