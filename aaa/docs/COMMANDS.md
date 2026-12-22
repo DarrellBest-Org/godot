@@ -162,7 +162,7 @@ from its numbers; a `res://` string loads a resource into a resource property. T
 A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`) and putting nodes in groups:
 
 - `aaa_view`: Camera3D fixed viewpoints (node name = file name)
-- `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
+- `aaa_route`: a node whose Node3D children are checkpoints (reached within 0.45 m across and 2 m up or down), with optional metadata `aaa_face`,
   `aaa_action`, `aaa_expect` (state paths to expected values)
 - `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; a spot's pitch is read
   from the current viewport camera when it belongs to the player
@@ -204,7 +204,8 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 `<project>/baselines/<scene>/<profile>/<view>.png` and `.json` (run, revision, engine, time, note, camera). The
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
 compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
-camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes. Look
+camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
+it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
 
 ## Reality survey
@@ -341,7 +342,23 @@ and `fingerprint`, a hash of every instance buffer that two builds of one seed s
 **Cost.** Pieces that others cover from every side are left out (`skip_covered`), scanned lumps get simpler shapes in the
 smaller classes (`SCAN_DETAIL`), and from `far_range` (30 m) a heap is its `far_pieces` biggest pieces over its body,
 about 15,000 triangles. The body is one simple mesh that lies under the pieces at every distance, so no light shows through. `stats.triangles` and `stats.far_triangles` give both. For streets full of heaps, lower
-`far_range` first, then `fragment_count`. Debris is on render layer 19, so the dust bed's Decal stays off it.
+`far_range` first, then `fragment_count`. Debris is on render layers 18 and 19, so the dust bed's Decal stays off it.
+
+**Wet or dry.** `wetness` (0 dry, the default, to 1 soaked) on a field and on `large_debris.gd` darkens the pieces, turns
+their dust to mud and films their tops with water. It works on a copy of `material`, so a shared material stays as it
+was. The soil has the same setting as a parameter of its material.
+
+**Concrete.** Close up (a pixel under about 6 mm), a break shows crushed stone and grit in its paste and a cast face
+shows water stains and pinholes. It is worked out in the shader from the piece's `concrete_color`, with no textures, on
+the scanned lumps and the cut pieces alike. Farther off that detail is skipped.
+
+**Banks.** `banked` piles a field against a wall along the footprint's -Z edge, highest at the wall, `footprint.y` deep.
+Turn the node so its -Z points at the wall. No piece reaches into the wall.
+
+**Mirrors.** Small pieces are on render layer 18 (`CRUMB_LAYER`), the rest on 19. Leave 18 out of a mirror's `mirror_layers`
+to skip them there.
+
+**Draw calls.** Cells are centred on the node, so a heap smaller than `cell_size` is one cell: 36 multimeshes at most.
 
 **Timber and slabs.** `large_debris.gd` lays broken timbers (splintered or sawn ends) and slabs of tiled screed on the
 heap named by `heap`: propped on the highest points under them, inside `bounds`. `solid` gives each a collision box (off by default: the heap is solid, and loose
@@ -365,7 +382,7 @@ scene loads: highest along the `walls` (pairs of X, Z points; `wall_weights` for
 to about 1.8 times that). The mesh is drawn twice: solid soil (`drift_soil.gdshader`) cut into grit at the rim, and a
 see-through silt film past it (`drift_film.gdshader`). Clods and chips lie half sunk in it (`clods_per_m2`, `chips_per_m2`,
 `chip_colors`), drawn up to `debris_range`. `material` is a ShaderMaterial of `drift_soil.gdshader` with two scans
-(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings. The pool uses Poly Haven `brown_mud_rocks_01` and
+(`grit_*`, `dry_*`; set `use_scans`); film and clods copy its settings; `wetness` soaks all three. The pool uses Poly Haven `brown_mud_rocks_01` and
 `brown_mud_dry`.
 
 Visual only: no collision and no shadow casting; light comes from the bake's probes. Same `seed`, same soil. To lay debris
@@ -569,6 +586,7 @@ add_child(sky)
 | The game sets its own light | `drive_light = false`; read `sun_colour`, `sun_energy`, `sun_direction` and `sun_share()`, on `changed` |
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
+| Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
 
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
@@ -593,6 +611,7 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | rendered sky and sun against the light model | within 0.02 stops at 45 degrees of sun; at 6 degrees 0.04 in green and 0.12 in blue |
 | four wavelengths against 37 | 0.3 % rms |
 | `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
+| ground lit where `sun_share()` is above 0.9 and dark where it is below 0.1, seen from above under two suns | over 95 % of places (the test's limit; needs the fork's engine) |
 | brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
 
 ![Six skies: noon, sun at 8 degrees, sunset and the sky opposite it, broken cloud, overcast](images/sky-day.jpg)
@@ -601,8 +620,13 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 import the shaders that include it again, so each `#include` carries the file's hash in a comment: `tests/test_sky.py` says
 which comment to update, and that change makes Godot (and every project that updates the add-on) import them again.
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows dim the whole sun instead of moving over the ground (Godot's
-directional light takes no mask; engine work); no moon or stars (`night_colour` is a floor); the camera must stay below the
+![Cloud shadows crossing the land: stock Godot dims the whole sun, the fork casts them](images/sky-cloud-shadows.jpg)
+
+The projector takes any picture, in any game: tree shade, blinds, stained glass (`projector_area`, `projector_height`, `projector_outside`).
+
+![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
+
+Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no broken altocumulus sheets or storm towers); distance haze stays blue under an overcast; cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no moon or stars (`night_colour` is a floor); the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
 
@@ -615,11 +639,12 @@ The parts also work alone, on any mesh:
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
   real millimetres. `profiles` holds four (light skin, dark skin, lips, wax) as millimetres for red, green and blue;
   `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
-- `skin.gdshader`: `profile`, `transmission` (light through ears), maps for albedo, normal and roughness/oil/cavity.
+- `skin.gdshader`: `profile`, `transmission` and `transmission_tint` (light through ears and nose), maps for albedo, normal and roughness/oil/cavity.
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
   in metres, `pupil`, `lid_shade`.
 - `AaaHair` + `hair.gdshader`: strands from a `.hair` file, lit fibre by fibre (reflection, light through, inner bounce).
-  `density` builds fewer of them.
+  `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
+  `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
 Exports must include `*.hair` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with light
@@ -640,10 +665,15 @@ python portrait_reference.py ../../game reference.png --view view_1_portrait    
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 
-Against that reference (1000 x 1000, linear, llvmpipe, 2026-12-22), Godot minus Cycles in stops of green light: cheek
--0.12, forehead -0.13, eye +0.03, beard -0.22, neck -0.34, shirt -0.35, scalp hair -0.61. SSIM: cheeks and nose 0.94,
-forehead 0.98, whole face 0.89, scalp hair 0.60. The side view, mostly in shade, comes out darker
-than the reference: real-time shading passes less light between hairs and into folds. GPU time is not measured yet. Picture: `docs/images/portrait-vs-cycles.jpg`.
+Against that reference (1000 x 1000, linear, llvmpipe, 2026-12-22), Godot minus Cycles in stops of green light, front view:
+cheek +0.04, forehead +0.05, scalp hair -0.04, beard +0.14, neck +0.11, shaded cheek -0.18, shirt -0.14, shirt in shadow
+-0.37. Side view, mostly in shade: cheek -0.15, side hair -0.17, ear -0.21, nose -0.23. SSIM: cheeks and nose 0.95, forehead
+0.99, whole face 0.91, scalp hair 0.64. GPU time is not measured yet.
+
+Lighting a person: a spot's shadow edge is much sharper than its `light_size` should give; `shadow_blur` 5 matches the
+path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
+the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
+to sky light (0.45 gives 0.2). Picture: `docs/images/portrait-vs-cycles.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 
@@ -780,7 +810,8 @@ and has its own roughness (albedo alone left the grout and the tile's gloss show
 `aaa glass --seed 3` (MCP `make_stained_glass`) draws a leaded stained-glass window into an RGBA PNG: irises on
 sword leaves against pale streaky glass, a border of small panes, lead wherever two panes meet, mirrored left to
 right. Alpha is opacity (lead 255, glass 240). The seed picks the flowers' colours, heights and the streaks; same
-seed, byte-identical image. Give `--size` the window's own shape. Default path
+seed, byte-identical image. The pale glass adds up to a warm white and the leaves are dark, so the light in the room is
+nearly neutral with colour in it. Give `--size` the window's own shape. Default path
 `artifacts/decals/stained_glass_<seed>.png`.
 
 `AaaStainedGlass` (`addons/aaa_render/stained_glass.gd`, a tool node) lets sunlight through `windows` in the colours of
@@ -910,3 +941,12 @@ under the key to one at it, with the pool's clamp of 2.5 stops (it fails on the 
 +1.5). Largest change 0.0584 stops in a frame against the easing's bound of 0.0617; no reversal; ends 0.004 stop from the
 target. Hovering stays under snap distance (0.9 m), where the dark side's target sits on the clamp and does not flip, so
 the test asserts the exposure stays put instead of averaging a swing.
+
+### TAA history rejection and `aaa ghost-trail`
+
+With the engine's TAA history rejection (engine PR "TAA: reject the history of uncovered pixels"), `aaa ghost-trail` reads
+`trail_px` 0 for TAA at 2 to 16 px a frame on llvmpipe (before 37, 53, 74, 158); the test asserts at most 2. A
+transparent bar (`--alpha`) still trails 73 px (no motion vectors) and the test records it until reactive masks land.
+Render scale 0.75 leaves 10 px and MSAA 2x with TAA 180 px (llvmpipe: the resolved depth is empty at 2x, stock too):
+both to check on the RTX 3080. Evidence `docs/images/taa-history-rejection.png` (before and after). The RTX 3080 numbers
+in the P1 spec (125, 245, 445) need re-measuring on the new engine.

@@ -204,7 +204,7 @@ async def bake_wear(scene: str, out: str | None = None, voxel: float | None = No
     run-off below metal and sky exposure. Writes <out>.png (a lossless Texture3D), its .import and <out>.json;
     the scene's AaaWearVolume hands it to every shader that includes the aaa_render wear.gdshaderinc. Headless,
     seconds. Default prefix: the scene's path + _wear."""
-    return await _call(lambda: platform().wear(scene, out, voxel))
+    return await _call(lambda: platform().wear(scene, out, voxel), _project_lock)
 
 
 @server.tool()
@@ -223,7 +223,7 @@ async def bake_impostor(model: str, out: str | None = None, frames: int = 12, fr
     hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with
     the aaa_render addon's impostor shader, shadows included. For trees and props seen only far off, or as the
     far level of detail. Needs a renderer. Default prefix: res://impostors/<model name>."""
-    return await _call(lambda: platform().impostor(model, out, frames, frame_size))
+    return await _call(lambda: platform().impostor(model, out, frames, frame_size), _project_lock)
 
 
 @server.tool()
@@ -262,7 +262,7 @@ async def measure_ghost_trail(
     """GHOST in pixels: a thin bar slides over a striped board at speed pixels a frame, once per anti-aliasing mode
     (off, taa, fxaa, smaa; default all); trail_px is how far behind the bar its last moving frame differs from the
     same pose once history settled. alpha makes the bar transparent (no motion vectors). Needs a renderer."""
-    return await _call(lambda: platform().ghost_trail(speed, modes, alpha, out))
+    return await _call(lambda: platform().ghost_trail(speed, modes, alpha, out), _project_lock)
 
 
 @server.tool()
@@ -278,7 +278,7 @@ async def measure_motion_blur(
     foreground, still and cut, modes off, msaa, taa and fsr2 (default all), at speed pixels a frame. error_ratio
     below 1 means the blur is closer to the truth than the sharp frame; ghost is pixels past the true smear's end
     (2 or less is the bar); max_change must be 0 where nothing moves. Needs a renderer."""
-    return await _call(lambda: platform().motion_blur(cases, modes, speed, shutter, samples, out))
+    return await _call(lambda: platform().motion_blur(cases, modes, speed, shutter, samples, out), _project_lock)
 
 
 @server.tool()
@@ -286,7 +286,7 @@ async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = 
     """POP at a mesh's automatic LOD switches: the camera dollies away from the model at the LOD threshold (pixels,
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
     the SSIM a switch loses against the same frames at full detail. Needs a renderer."""
-    return await _call(lambda: platform().lod_pop(model, threshold, out))
+    return await _call(lambda: platform().lod_pop(model, threshold, out), _project_lock)
 
 
 @server.tool()
@@ -294,7 +294,7 @@ async def measure_impostor_swap(model: str, impostor: str, fade: str = "off", ou
     """POP where a model hands over to its impostor (visibility ranges): the camera dollies through the swap
     distance and each frame pair is scored with SSIM; POP is the worst pair's drop below the median, swap_window
     the frames where Godot swaps (fade "off") or crossfades (fade "self"). Needs a renderer."""
-    return await _call(lambda: platform().impostor_swap(model, impostor, fade, out))
+    return await _call(lambda: platform().impostor_swap(model, impostor, fade, out), _project_lock)
 
 
 @server.tool()

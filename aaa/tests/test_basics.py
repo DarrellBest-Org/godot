@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -236,6 +239,19 @@ def test_an_import_that_crashes_on_exit_is_run_again(
         assert ("crashed" in error.value.message) is (codes[0] == 0xC0000005)
 
 
+def test_a_failed_import_says_why(settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from aaa_platform.godot import Godot
+
+    project = tmp_path / "game"
+    (project / ".godot").mkdir(parents=True)
+    (project / "project.godot").write_text("", encoding="utf-8")
+    godot = Godot(dataclasses.replace(settings, godot=Path(sys.executable), project=project, artifacts=tmp_path))
+    log = "ERROR: Error importing 'res://moss.jpg'.\n   at: reimport (editor/file_system.cpp:1)\n"
+    monkeypatch.setattr(process, "run", lambda *args, **kwargs: process.Completed(0, log, 1.0))
+    with pytest.raises(AaaError, match=r"moss\.jpg"):
+        godot.import_assets()
+
+
 def test_a_run_that_goes_quiet_is_stopped(tmp_path: Path) -> None:
     """Godot 4.7.2 on Windows sometimes hangs mid-import, printing nothing more (2026-12-20: silent from 316 of about
     396 files for about 15 minutes); a quiet timeout stops it long before the full timeout."""
@@ -353,3 +369,49 @@ def test_imports_elsewhere_have_no_quiet_timeout() -> None:
     from aaa_platform import godot
 
     assert (godot.IMPORT_QUIET_SECONDS is None) is (not process.WINDOWS)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc and sends SIGINT")
+def test_ctrl_c_stops_the_game_a_command_was_waiting_for(tmp_path: Path) -> None:
+    """The child has a session of its own, so the terminal's Ctrl-C reaches only the command."""
+    pid_file = tmp_path / "pid"
+    godot = tmp_path / "godot"
+    godot.write_text(f"#!/bin/sh\necho $$ > {pid_file}.part; mv {pid_file}.part {pid_file}\nexec sleep 25\n")
+    godot.chmod(0o755)
+    env = {**os.environ, "AAA_GODOT": str(godot)}
+    command = subprocess.Popen([sys.executable, "-m", "aaa_platform.cli", "doctor"], env=env, stdout=subprocess.DEVNULL)
+    deadline = time.monotonic() + 20
+    while not pid_file.is_file() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    child = Path("/proc") / pid_file.read_text().strip()
+    assert child.is_dir()
+    command.send_signal(signal.SIGINT)
+    assert command.wait(timeout=20) == 130
+    assert not child.is_dir() or ") Z " in (child / "stat").read_text(), "the game outlived the command"
+
+
+def test_names_an_agent_gives_cannot_move_a_report_out_of_the_artifacts(settings: Settings, tmp_path: Path) -> None:
+    import dataclasses
+
+    from PIL import Image
+
+    from aaa_platform.service import Platform
+
+    settings = dataclasses.replace(settings, artifacts=tmp_path / "artifacts", godot=None)
+    platform = Platform(settings)
+    escape = "x/../../../outside"
+    camera = {"position": [0, 0, 0], "rotation_degrees": [0, 0, 0]}
+    photo = settings.artifacts / "photo.png"
+    photo.parent.mkdir(parents=True)
+    Image.new("RGB", (32, 32)).save(photo)
+    manifest = settings.artifacts / "spots.json"
+    manifest.write_text(json.dumps({"spots": [{"id": "a", "reference": "photo.png", "camera": camera}]}))
+    for call in (
+        lambda: platform.fit_camera(escape, str(photo), camera),
+        lambda: platform.survey(escape, str(manifest)),
+        lambda: platform.reference("res://slices/pool/pool.tscn", escape),
+    ):
+        with pytest.raises(AaaError) as error:
+            call()
+        assert error.value.code == "bad_path", error.value.message
+    assert [p.name for p in tmp_path.iterdir()] == ["artifacts"]

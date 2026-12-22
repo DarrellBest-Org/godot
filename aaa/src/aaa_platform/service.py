@@ -591,7 +591,9 @@ class Platform:
         destination = (
             self._path(out, write=True)
             if out
-            else self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
+            else self.settings.writable(
+                self.settings.artifacts / "reference" / f"{Path(scene).stem}-{view}-{new_run_id('ref')}"
+            )
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
         return runner.run(scene, view, destination, size, samples, grid, bake, keep_glass)
@@ -632,7 +634,9 @@ class Platform:
             {**spot, "reference": str(self.settings.readable(manifest_path.parent / spot["reference"]))}
             for spot in reality.load_manifest(manifest_path)
         ]
-        destination = self._path(out, write=True) if out else self.settings.artifacts / "surveys" / run_id
+        destination = (
+            self._path(out, write=True) if out else self.settings.writable(self.settings.artifacts / "surveys" / run_id)
+        )
 
         def capture(camera: dict[str, Any], name: str) -> Path:
             request = {
@@ -659,7 +663,9 @@ class Platform:
         """Searches around ``camera`` for the game view that matches a reference photo's structure (posefit.py),
         rendering in a live run. Give the result's camera to a survey manifest."""
         photo = self._path(reference)
-        destination = self._path(out, write=True) if out else self.settings.artifacts / "fits" / run_id
+        destination = (
+            self._path(out, write=True) if out else self.settings.writable(self.settings.artifacts / "fits" / run_id)
+        )
 
         destination.mkdir(parents=True, exist_ok=True)
 

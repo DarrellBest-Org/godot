@@ -1,8 +1,8 @@
 # G11 Characters and digital humans
 
-**Rating: 22 / 100.** Goal: 100. Believable people.
+**Rating: 15 / 100.** Goal: 100. Believable people.
 
-**Rating basis:** One still head, built from a CC BY scan by a repeatable pipeline: skin (R12), refracting eyes, strand hair, beard, brows and lashes, knit cloth. The face scores SSIM 0.89 against a path-traced render of the same head under the same light. No facial rig, no animation, no body, one person, and no GPU time.
+**Rating basis:** One still head, built from a CC BY scan by a repeatable pipeline: skin (R12), refracting eyes, strand hair, beard, brows and lashes, knit cloth. The face scores SSIM 0.91 against a path-traced render of the same head under the same light. No facial rig, no animation, no body, one person, and no GPU time.
 
 ## What 100 looks like
 

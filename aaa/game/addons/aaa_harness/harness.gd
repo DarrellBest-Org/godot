@@ -953,6 +953,8 @@ func set_value(kind: String, target: String, key: String, value_text: String) ->
 		var material := load(target) as ShaderMaterial
 		if material == null:
 			return "%s is not a ShaderMaterial" % target
+		if not ("shader_parameter/" + key) in material:
+			return "%s has no shader parameter %s" % [target, key]
 		material.set_shader_parameter(key, value)
 		return ""
 	var scene := get_tree().current_scene
