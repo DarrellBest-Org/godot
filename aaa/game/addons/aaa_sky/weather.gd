@@ -11,29 +11,29 @@ enum Kind { CLEAR, FAIR, BROKEN, OVERCAST, FOG, WIND, RAIN, STORM }
 
 const PROPERTIES: Array[StringName] = [&"cloud_cover", &"cloud_base_km", &"cloud_thickness_km", &"cloud_density",
 	&"cloud_height_variation", &"cirrus", &"visibility_km", &"haze_height_km", &"wind", &"rain", &"wetness", &"gusts",
-	&"lightning"]
+	&"lightning", &"altocumulus", &"storminess"]
 ## What counts as all the way from one end to the other.
 const SPANS: Dictionary[StringName, float] = {
 	&"cloud_cover": 1.0, &"cloud_base_km": 2.0, &"cloud_thickness_km": 5.0, &"cloud_density": 100.0,
 	&"cloud_height_variation": 1.0, &"cirrus": 1.0, &"haze_height_km": 2.0, &"rain": 1.0, &"wetness": 1.0, &"gusts": 1.0,
-	&"lightning": 10.0,
+	&"lightning": 10.0, &"altocumulus": 1.0, &"storminess": 1.0,
 }
 const KINDS: Dictionary[Kind, Dictionary] = {
 	Kind.CLEAR: {cloud_cover = 0.0, cirrus = 0.15},
 	Kind.FAIR: {},
-	Kind.BROKEN: {cloud_cover = 0.65, cloud_thickness_km = 1.4, visibility_km = 45.0},
+	Kind.BROKEN: {cloud_cover = 0.65, cloud_thickness_km = 1.4, altocumulus = 0.4, visibility_km = 45.0},
 	Kind.OVERCAST: {cloud_cover = 1.0, cloud_base_km = 1.0, cloud_thickness_km = 1.0, cloud_height_variation = 0.5,
 		cirrus = 0.0, visibility_km = 25.0},
 	Kind.FOG: {cloud_cover = 1.0, cloud_base_km = 0.5, cloud_thickness_km = 0.5, cloud_height_variation = 0.5,
 		cirrus = 0.0, visibility_km = 1.0, haze_height_km = 0.3, wind = Vector2(1.0, 0.3), gusts = 0.0, wetness = 0.15},
-	Kind.WIND: {cloud_cover = 0.25, cloud_thickness_km = 0.8, cirrus = 0.5, visibility_km = 40.0,
+	Kind.WIND: {cloud_cover = 0.25, cloud_thickness_km = 0.8, cirrus = 0.5, altocumulus = 0.3, visibility_km = 40.0,
 		wind = Vector2(15.0, 5.0), gusts = 0.8},
 	Kind.RAIN: {cloud_cover = 1.0, cloud_base_km = 0.8, cloud_thickness_km = 1.8, cloud_density = 80.0,
 		cloud_height_variation = 0.6, cirrus = 0.0, visibility_km = 11.0, wind = Vector2(8.0, 3.0), gusts = 0.4,
-		rain = 0.35, wetness = 1.0},
-	Kind.STORM: {cloud_cover = 0.97, cloud_base_km = 0.8, cloud_thickness_km = 3.0, cloud_density = 110.0,
+		storminess = 0.4, rain = 0.35, wetness = 1.0},
+	Kind.STORM: {cloud_cover = 0.97, cloud_base_km = 1.0, cloud_thickness_km = 5.0, cloud_density = 110.0,
 		cloud_height_variation = 0.9, cirrus = 0.0, visibility_km = 12.0, wind = Vector2(17.0, 6.0), gusts = 1.0,
-		rain = 1.0, wetness = 1.0, lightning = 4.0},
+		storminess = 1.0, rain = 1.0, wetness = 1.0, lightning = 4.0},
 }
 
 @export_group("Clouds")
@@ -43,6 +43,9 @@ const KINDS: Dictionary[Kind, Dictionary] = {
 @export_range(1.0, 120.0, 1.0) var cloud_density := 90.0
 @export_range(0.0, 1.0, 0.01) var cloud_height_variation := 0.8
 @export_range(0.0, 1.0, 0.01) var cirrus := 0.25
+@export_range(0.0, 1.0, 0.01) var altocumulus := 0.0
+## Towers and dark, ragged bases with thin cloud between them.
+@export_range(0.0, 1.0, 0.01) var storminess := 0.0
 
 @export_group("Air")
 @export_range(0.5, 300.0, 0.5) var visibility_km := 60.0
@@ -51,7 +54,7 @@ const KINDS: Dictionary[Kind, Dictionary] = {
 @export var wind := Vector2(6.0, 2.0)
 
 @export_group("For the game")
-## Millimetres an hour over 25: 0 dry, 0.2 a drizzle, 1 a downpour.
+## Millimetres an hour over 25: 0 dry, 0.2 a drizzle, 1 a downpour. AaaSky draws it as far shafts under the clouds.
 @export_range(0.0, 1.0, 0.01) var rain := 0.0
 ## How wet open ground is once the weather has lasted.
 @export_range(0.0, 1.0, 0.01) var wetness := 0.0

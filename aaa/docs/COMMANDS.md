@@ -28,7 +28,9 @@ review), 2 usage error or missing tool.
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
+| `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
+| `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
@@ -44,6 +46,7 @@ review), 2 usage error or missing tool.
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
+| `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP and LPIPS highest, threshold required) |
@@ -86,7 +89,9 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
+| `scan_material` | service, CLI and MCP (`tests/test_scan.py`) | see "Scanned materials" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
+| `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
@@ -107,6 +112,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
 | `measure_stability` | yes | CLI `aaa stability` too |
+| `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -459,6 +465,29 @@ outside), `height_at_global(position)` in the world. They work before the node i
 (triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
 `godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
+## Procedural placement (`addons/aaa_pcg`)
+
+`AaaPcgGraph` (`addons/aaa_pcg/pcg_graph.gd`) is a Resource holding typed `AaaPcgNode` Resources wired by `node_name`,
+with no editor UI yet. Sources (`AaaPcgGridSource`, `AaaPcgPoissonSource`, `AaaPcgCurveSource`) generate points on
+any `AaaPcgGround` (`flat`, `from_callable`, `from_physics`); filters (`AaaPcgSlopeFilter`, `AaaPcgHeightFilter`,
+`AaaPcgNoiseFilter`, `AaaPcgPolygonFilter`, `AaaPcgDistanceFilter` to paths or another node's points,
+`AaaPcgDensityFilter`), `AaaPcgTransform` (align to normal, yaw, scale range, offset), `AaaPcgMerge` and
+`AaaPcgSelfPrune` (footprint radius with priority) shape the streams; `AaaPcgMultiMeshOutput` (weighted mesh choice)
+and `AaaPcgSceneOutput` spawn the results. Cycles, missing inputs, wrong port or node types and bad parameters report
+clear errors naming the node.
+
+Every random draw hashes `(graph_seed, node_name, point_id, channel)` via 64-bit SplitMix64 (`pcg_hash.gd`), never
+call order, so adding an unrelated node leaves other nodes untouched. Evaluating a region cell by cell
+(`evaluate_cells` with `tile_region` for exact float32 boundaries kilometres from the origin) yields the exact same
+points and canonical SHA-256 as evaluating it whole, borders included (Poisson disk uses a 3x3 phase-group grid with
+exact light-cone halos; self-pruning runs Parallel Priority MIS over a certified halo and sets `Result.inexact` /
+`inexact_nodes` with a single `push_warning` if an adversarial chain ever exhausts its round budget). `AaaPcgEdits`
+(`removed`, `moved`, `added` keyed by stable id) applies after evaluation so manual edits survive parameter changes
+and cross-cell moves appear once in their destination cell. Check headless:
+`godot --headless --path game --script res://addons/aaa_pcg/pcg_check.gd`; rendered 60 m street before/after:
+`godot --path game --script res://addons/aaa_pcg/pcg_street_check.gd -- <out dir>`. Test: `tests/test_pcg.py`
+(set `AAA_KEEP_PICTURES` to copy `before.png` and `after.png`).
+
 ## Destruction (`addons/aaa_destruction`)
 
 `voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
@@ -508,6 +537,46 @@ and the three colours. The node finds every ShaderMaterial under its parent that
 the box and texture on it; `strength` 0 (or no texture) leaves every surface as it was. Re-run `aaa wear` after
 moving geometry, as with a lightmap.
 
+## Wetness maps
+
+`aaa wetness res://SCENE [--out res://PREFIX]` (MCP `bake_wetness`) solves where rain water stands on a scene's level
+floors, so puddles sit in real low spots. Each `AaaWetnessMap` node (`addons/aaa_water/wetness_map.gd`) is one floor
+area centred on the node, its origin on the floor plane, not rotated; a scene may hold several (a deck, a basin
+floor). `wear_dump.gd` (shared with `aaa wear`) gives the triangles, then `wetness.py`:
+
+1. **Floor**: near-level surfaces within 0.15 m of the plane, plus seeded settlement (`settlement_mm`, about peak to
+   peak; `settlement_scale_m`, the longest wavelength) and `fall` (meters of drop per meter along X and Z). Solid
+   geometry crossing 5 cm above the plane is wall; where there is no floor (a pool's edge) water runs off.
+2. **Rain**: the sky each cell sees through roof openings and windows, plus a small base.
+3. **Water**: every cell drains to its depression; each fills, then spills over its lowest saddle into the next one or
+   off an open edge. Volume is conserved. `rainfall` 1 brings as much water as all low spots hold. Floor enclosed by
+   walls on all sides gets an outlet at its median height, so it never floods.
+
+| Channel | Field |
+|---|---|
+| R | fine clearance: water level minus floor height, -8..+8 mm as 0..1 |
+| G | coarse clearance: the same, -40..+120 mm as 0..1 |
+| B | soak: rain and splash, standing water or not |
+| A | silt: where water stands deepest, and along walls and obstacles |
+
+Clearance is positive under water and at most 0 on dry floor, where it follows the nearest puddle's level and falls off
+with distance. Columns are world X, rows world Z. Output per node: `<prefix>_<node_name>.png` and its `.import`
+(lossless, mipmaps, linear; an existing one is kept), and one `<prefix>.json` with settings and statistics. Default
+prefix: the scene's path + `_wetness`. Assign the PNG to the node's `map`. MultiMesh scatter (rubble, litter) and nodes in
+`aaa_no_wear` or `aaa_no_reference` are left out, as in the wear bake.
+
+The node sets `wetness_map`, `wetness_origin` (min corner x, floor y, min corner z), `wetness_extent` (X, Z meters) and
+`wetness_strength` (0 with no map) on its `materials`; a material belongs to one map, a second claimant reports an
+error. `clearance_at(world)` reads the map on the CPU (meters; `OUTSIDE`, -1000, beyond the area) to place floating
+debris. Re-run `aaa wetness` after moving geometry or changing the node's bake settings.
+
+
+To draw it, a shader includes `res://addons/aaa_water/shaders/wetness.gdshaderinc` and makes three calls after its dry
+surface is done: `wet_at(world_pos, normal, relief)`, `wet_apply(...)` and `wet_shade(...)` (`surface_tile.gdshader` is
+the example). `relief` is the surface's height off its face in meters, so water fills joints, chips and holes first.
+Dials per material: `wet_mud`, `wet_silt`, `wet_dust_film`, `wet_absorption`, `wet_drips`. An `AaaPlanarReflection` that
+names the material gives sharp reflections. `AaaFloatingDebris` puts dead leaves on the water of a map.
+
 ## Worn tile
 
 `aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material
@@ -532,6 +601,22 @@ Dials: `tile_damage` (0 = every tile whole), `grime`, `tile_streaks`, `tile_sett
 ground, `tile_tilt`, `tile_offset`, `grout_width`, and the colours. Without the textures the tiles are whole and plain.
 `addons/aaa_render/tile_check.gd` renders the test wall `tests/test_tilewear.py` measures. The wear volume's `wear_runoff_color` and `wear_rust_color` tint the
 streaks; the film uses `grime_color`, not `wear_grime_color`.
+
+## Scanned materials
+
+`aaa scan-material raw_diff.png res://materials/brick/brick --normal raw_nor.png --height raw_disp.png --source "https://..." --author "Name" --licence "CC0 1.0"` (MCP `scan_material`) turns a photo-scanned material into de-lit, range-checked, seamlessly tiled textures plus a provenance sidecar (`<out>.json`). All inputs must have the same dimensions (16-bit grayscale inputs are scaled by 65535 and 16-bit height/roughness maps stay 16-bit on output). Roughness is passed through the same tile cut only when `--roughness` is given and is never invented from albedo.
+
+1. **De-lighting (linear light, log luminance).** Albedo is decoded from sRGB to linear light before removing shading and mean linear reflectance is preserved:
+   - *Directional* (when `--normal` is given): fits six non-isotropic second-order spherical-harmonic modes (`n_x`, `n_y`, `n_x n_y`, `n_y (n_z - z0)`, `n_x (n_z - z0)`, `n_x^2 - n_y^2`) over surface normals by Tukey biweight IRLS (high-passing both luminance and basis identically when local relief is present, and masking deep recessed cavities when `--height` is given so the fit runs on open faces). Radially symmetric steepness terms (`n_z`, `3 n_z^2 - 1`) are excluded because they confound isotropic rough/smooth albedo with overhead light. Beyond 4-quadrant leave-one-out CV, quadrant light-direction consistency and 1st-order dipole dominance, five physics separability checks gate the correction: a Lambertian dipole slope bound, opposite-slope normal support (rejecting one-sided overlapping patterns such as roof tiles or shingles), matched-bin odd-vs-even symmetry (opposite slopes must move in opposite directions rather than both darkening like recessed joints), neutral-light chromaticity invariance (rejecting moss, rust or dirt whose hue tracks slope), and height-class vs direction stratification (comparing pixels at the same normal across local height classes so pattern-by-height contrast is not mistaken for directional light).
+   - *Cavity occlusion* (when `--height` is given): estimates horizon-based ambient occlusion over eight compass directions (inferring relief scale from the normal map when present), regresses how much occlusion is baked into the photo, and undoes a clamped share (at most 75 %, capped at 2x lift per pixel). Gated by 4-quadrant CV, physical ambient-occlusion slope bounds (rejecting unphysically steep black joints and outlier cracks), neutral chromaticity invariance (rejecting coloured dirt, moss or mortar in recessed joints) and horizon-cavity specificity after controlling for raw elevation.
+   - *Low-frequency* (always): fits a smooth degree-2 2D Legendre shading field (`u`, `v`, `u^2`, `uv`, `v^2`) to multi-lag pairwise differences of log luminance on a coarse 20x20 macro grid (averaging out fine repeating brick/tile/grain contrast while masking 1- and 2-cell luminance and chromaticity borders to zero weight), gated by 4-quadrant CV, positive extrapolation in at least 3 of 4 quadrants, and chromaticity invariance across the active smooth pairs.
+2. **When light cannot be separated from the surface pattern.** Leaving light in is a smaller fault than corrupting a clean scan. Whenever a component shows candidate shading that fails its physics separability checks, that component is left completely unchanged (`0` correction) and recorded in `delight.notes` (`"directional light not separable, left as it is"`, `"cavity occlusion not separable, left as it is"`, or `"low-frequency light not separable, left as it is"`) alongside its `*_status` (`"applied"`, `"none_detected"`, `"not_separable"`, or `"not_provided"`).
+   - *How real colour variation survives:* isotropic rough-vs-smooth albedo contrast is excluded from SH; one-sided overlapping geometry fails opposite-slope support and dipole bounds; dark recessed joints fail odd-vs-even symmetry and AO slope bounds; moss, rust, dirt and mortar shift chromaticity alongside the candidate shading and are rejected; hard borders between two materials are masked to zero weight in low-frequency pairwise differences so the reflectance ratio across the border is preserved.
+   - *Where it cannot tell them apart:* a very broad, smooth, achromatic albedo fade at lens-vignette scale (no edge and no hue shift); a repeating pattern whose colour tracks its slope in the same way everywhere (left unchanged and noted as not separable); hard-edged cast shadows; and coloured directional light tinting shaded facets.
+   - *Clean-scan check:* measured across eight Poly Haven CC0 scans (`painted_plaster_wall`, `concrete_wall_003`, `brown_mud_rocks_01`, `roof_tiles_14`, `brick_wall_005`, `cobblestone_floor_08`, `wood_planks_grey`, and `rock_wall_08`) with every available map combination (`albedo` alone, `+normal`, `+height`, `+normal+height`, both full-frame and cropped): clean change is `0.00%` linear RMS (`0.0%` of pixels moved > 10 %), and relighting with a known sun and vignette improves every map combination on all eight scans (`+8.5%` to `+92.8%` error removed, never worse than the lit input). Downscaled 256 px copies of `roof_tiles_14`, `cobblestone_floor_08`, and `wood_planks_grey` live under `aaa/tests/data/scans/` (with `SOURCES.md`) for automated regression tests. Blind check on seven more Poly Haven scans that were not used while tuning (`bark_willow_02`, `brick_wall_006`, `castle_brick_01`, `cobblestone_large_01`, `gravel_floor`, `red_brick_03`, `roof_slates_02`): six clean scans change by `0.0%`; `roof_slates_02` changes by 7.1% (14% of its pixels by more than 10%), because the low-frequency step reads a broad tone drift across the slates as light. All seven relit scans improve under two sun directions with every map combination. Compare the output with the input on scans that have a broad tone drift.
+3. **Albedo range.** Checks linear luminance against `validate.py`'s bounds (`0.01`..`0.95`, and channels `<= 1.0`), reports the out-of-range pixel share, fails with `albedo_out_of_range` when that share exceeds `--max-clamp` (default `0.15`), and clamps out-of-range pixels into bounds while preserving hue (nudging 8-bit boundary rounding so every saved pixel validates cleanly).
+4. **Seamless tiling.** Crops an overlap band (~25 % of each side, kept a multiple of 4 for sides >= 32 px) in X and Y with one shared Efros & Freeman minimum-error boundary cut (periodic along the second pass). For albedo, height and roughness, a two-band split blends only low frequencies across the overlap band with a linear ramp while high frequencies keep the sharp cut, hiding large-area tone steps without blurring detail. Normals keep the sharp cut and are renormalised. Pass `--no-tile` to de-light and range-check without tiling.
+5. **Provenance.** Requires non-empty `--source` and `--author`, accepts only `CC0` and unrestricted `CC BY` (refusing SA, NC, ND and all other licences with `bad_licence`), and writes `<out>.json` beside the textures with `id`, `maps`, `resolution`, `format`, `source`, `author`, `licence` and `files`. Deterministic: identical inputs produce byte-identical outputs.
 
 ## Room damage
 
@@ -650,11 +735,24 @@ add_child(sky)
 | Only the sky, or only the haze | leave `world` empty; use `sky` (a Sky) and `haze` (a CompositorEffect, first on the Compositor) |
 | A jump in time or place | `refresh()`: draws it all in one frame instead of over 64 |
 | Cloud shadows that move over the ground | nothing to set with the fork's engine (`aaa/4.7`, Forward+): the node lays its shadow map over the world through `sun_light.light_projector`, for surfaces and volumetric fog. Any other engine dims all of `sun_light` while a cloud covers the sun at the camera. `AaaSky.can_cast_shadows()` tells which; `dim_light_under_clouds = false` turns both off |
+| Shafts of light and dark bands in hazy air | nothing to set: under broken clouds the haze reads the cloud shadow map, for the sun and the moon. Strongest looking toward the lamp, 8 to 30 degrees up, with `visibility_km` 15 to 30 and `haze_height_km` 1.5 or more. They reach as far as the map (`shadow_side_km`, fading out over its outer third) |
+| Glass, water or smoke with the haze of its own distance | `#include "res://addons/aaa_sky/haze_material.gdshaderinc"`, `FOG = aaa_haze(VERTEX, SCREEN_UV, INV_PROJECTION_MATRIX);` in `fragment()`, and once `sky.haze.feed(material)` (again after turning the haze on or off). Without it a transparent surface gets the haze of what is behind it: fine up to some hundred metres, wrong for far smoke |
 | Is this spot in a cloud's shadow? | `sun_share(position)`, or `cloud_shadow()` (a texture) over `cloud_shadow_area()` |
+
+The include is for the default blend mode (not `blend_add`), replaces volumetric fog on that material, reads the depth texture
+(which costs one copy of the depth buffer a frame), uses the volume of the frame before, and with several viewports the last one's.
+
+### Kinds of cloud
+
+| Want | Use |
+|---|---|
+| Altocumulus: small cloudlets in patches and rows, behind the low clouds | `altocumulus`: 0 none, 0.25 a few patches, 0.5 broken, 1 a closed rippled sheet; `altocumulus_height_km` (4). One lit sheet, not a volume: at most ten texture reads a texel (the cirrus takes three), two where there is none. It takes the sun's light away like the low clouds do (`sun_share()`, cloud shadows), and the moon lights it at night |
+| Storm clouds: towers beside low, thin cloud, dark ragged bases | `storminess` 1 with a deep layer (`cloud_thickness_km` 5) and `cloud_cover` 0.8 (blue gaps) to 0.97. 0 leaves the cumulus exactly as it is; `cloud_cover` is measured at 0 |
+| Rain falling in the distance | `rain`: grey shafts under the heaviest clouds, 1.2 to 40 km away. Nothing falls round the camera: that is for the game to draw |
 
 ### Night
 
-Moon, stars, Milky Way and city light need nothing but the place and date: the moon stands where it does and is lit as it is that
+Moon, planets, stars, Milky Way and city light need nothing but the place and date: the moon stands where it does and is lit as it is that
 night, through the same air and clouds as the sun, and its light casts the clouds' shadows. While the sun is down `sun_light` is the
 moon's (give `moon_light` a light of its own to keep them apart; with `sun_from = LIGHT` it is needed).
 
@@ -666,6 +764,11 @@ moon's (give `moon_light` a light of its own to keep them apart; with `sun_from 
 | How much light pollution | `light_pollution`, Bortle's scale: 1 wilderness, 4 open country, 6 a suburb, 9 the middle of Los Angeles; `city_light` is its colour. It lights air and clouds from below and drowns the stars |
 | A moon for the story | `moon_from = ANGLES`, `moon_elevation`, `moon_bearing`; `moon_strength`, `moon_size`. Its phase still follows from where the sun is, so set the date for a full one |
 | Which lamp now lights the world | `lamp_direction()`; `moon`, `moon_lit`, `moon_colour`, `moon_energy` |
+| Where Venus or Jupiter stands | nothing to set: Mercury, Venus, Mars, Jupiter and Saturn stand and shine as they do that night. `planets[&"venus"].direction` and `.magnitude` |
+| Stars that hold still | `twinkling`: 1 (default) as the eye sees it, more near the horizon, planets hardly; 0 as in a long exposure |
+| A lunar eclipse | set the date and hour of a real one: the shadow crosses the moon, which turns copper, and its light goes. `moon_eclipsed` (0 to 1) tells how much |
+| Less glow round the moon | `moon_glare`: 1 is what lenses add in photographs, 0 leaves it to the game's own bloom. It fades as the view narrows from 34 to 7 degrees, so a telephoto shot shows the moon's face |
+| A city on the horizon | `city_share`: how much of `light_pollution` comes from one city some 19 km away, `city_bearing`: where. 0 is all round. Straight up stays on Bortle's scale |
 | None of it | `night = false` |
 
 ![Five real night photos and the same place, minute and view from AaaSky](images/sky-night-photos.jpg)
@@ -685,15 +788,60 @@ Resource, so a game can change a copy or save its own.
 
 | Want | Use |
 |---|---|
-| Rain, puddles, trees and sound in step with the clouds | read `weather()` each frame: `rain`, `wetness`, `gusts` and `lightning` (flashes a minute) ease along with the rest. AaaSky draws none of these |
+| Rain, puddles, trees and sound in step with the clouds | read `weather()` each frame: `rain`, `wetness`, `gusts` and `lightning` (flashes a minute) ease along with the rest. AaaSky draws only far rain shafts; `AaaRain` and `AaaLightning` below draw the rest, or the game its own |
 | Between two kinds | `a.toward(b, 0.3)` |
 | Its own easing | `change_weather(mixed, 0.0)` redraws everything, so rather set the sky's properties each frame |
+
+`AaaWeather` has `altocumulus` and `storminess` as well, and its `rain` now also drives the shafts. `BROKEN` and `WIND` come with
+some altocumulus, `RAIN` with a little storminess, `STORM` with all of it. `CLEAR`, `FAIR`, `OVERCAST` and `FOG` are as before.
 
 While a weather eases it owns the cloud, air and wind properties; the sun, the night and the rest stay the game's.
 
 ![Overcast, fog, rain and storm beside four photos, each pair shown equally bright](images/sky-weather-photos.jpg)
 
 ![Clear to storm in 100 seconds, `change_weather`'s own pace](images/sky-weather-change.jpg)
+
+### Rain and lightning
+
+```gdscript
+var rain := AaaRain.new()          # falls round the current camera, as hard as the sky's weather says
+rain.sky = sky
+add_child(rain)
+var lightning := AaaLightning.new()
+lightning.sky = sky
+lightning.struck.connect(func(at, distance_m, thunder_delay, bolt): play_thunder(at, thunder_delay))
+add_child(lightning)
+```
+
+| Want | Use |
+|---|---|
+| Rain without an AaaSky | leave `rain.sky` empty and set `amount` (0 to 1), `wind`, `gusts` |
+| Easier or harder to see | `strength`; `shutter` is how long the streaks are (seconds; 1/60 like the eye, 1/250 like a quick photo) |
+| Trees, cloth and sound in the same gusts | read `rain.air` (m/s near the ground, gusts and all) and `rain.falling` |
+| Dry under roofs | done by itself, slant and all: rain blows in under an edge as far as the wind takes it. After building or breaking a roof near the camera call `find_roofs()`; `roofs_move` looks every frame; `roof_layers` leaves things out |
+| Cheaper | `drops`, `splashes`, `reach` |
+| Lightning when the story wants it | `lightning.strike(over, bolt)`; `follow_weather = false` and `flashes_a_minute` for a rate of its own |
+| Where flashes come | `nearest_km`, `farthest_km`, `bolt_share`; the same `random_seed` gives the same ones |
+| Players who must not see flicker | `flash_limit`: `FULL`, `SOFT` (one slow swell, a quarter as bright, never two within 3.4 s), `NONE` (no light; `struck` still tells of thunder). Offer it in the options, before the first storm |
+
+Drops are streaks as long as they fall in one shutter time (Atlas's speeds for Marshall and Palmer's sizes: 5 to 9 m/s in a
+downpour), tilted by the wind and by the camera's own speed. They show the sky's light, blurred, and lamps mostly when seen
+against them, so rain is plain before a dark wall and around a street lamp and all but gone before a bright sky. The scene
+gets one draw for the drops and one for the splashes; at no rain, neither draws nor computes. Roofs are Godot's own height
+map (`GPUParticlesCollisionHeightField3D`, 1024 x 1024), drawn again when the camera has gone 4 m or the slant changed by 8 degrees.
+AaaRain needs that map to itself: Godot gives particles only one.
+
+A flash is 2 to 5 strokes in up to half a second. It lights the clouds from inside (`AaaSky.flash()`, which a game can call
+too), the ground through a DirectionalLight3D with shadows, and for 3 in 10 a branched bolt stands below the cloud; later strokes
+leave its branches dark. Strengths are real ones times `strength`, up to `brightest`: faint by day, strong at night.
+
+![Altocumulus by day and by moonlight, a storm, rain under a lamp, a bolt](images/sky-more.jpg)
+
+![Shafts of light in hazy air beside photos](images/sky-shafts.jpg)
+
+![The storm beside a photo, in three directions](images/sky-storm.jpg)
+
+![Rain by day and under a lamp, then a flash with a bolt](images/sky-rain.gif)
 
 Light units: a white surface facing the sun above the air is `energy` bright, as with a DirectionalLight3D of that
 energy; through clear noon air about 0.8 is left. Sky, ambient light and haze follow from the same number, so do
@@ -706,10 +854,9 @@ sun moves 0.02 degrees) carrying four wavelengths, 440, 520, 580 and 650 nm, whi
 A cloud is a hill in a field of hills
 (jittered points, `cloud_size_km` apart) cut at the height `cloud_cover` sets: wide ones grow into tall domes on a flat base,
 narrow ones are carved away, and 3D noise gives the billows and frayed edges. Clouds are marched into a dome round the camera, an 8 x 8 grid of tiles, one a frame, from frozen parameters; the last
-dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 32 x 32 x 32
-grid through the frustum, applied by depth after the transparent pass. A sheet of cirrus sits above the clouds.
+dome fades into the new one while both are moved by the wind and the camera, so nothing jumps; the map of their shadows fades the same way. The haze is a 64 x 40 x 48 grid through the frustum, applied by depth after the transparent pass. Under broken clouds each cell takes the direct light that the shadow map leaves it, at four fixed places a cell, so nothing flickers. The sky's own table is lit evenly, so the pass adds the difference to the sky and the clouds too, and the shafts run on from the hills into the sky. A sheet of cirrus sits above the clouds.
 
-Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
+Checks: `tests/test_sky*.py`, with `aaa_platform.sky_spectral` (the same air at 37 wavelengths, on the CPU).
 
 | Check | Measured (llvmpipe, 2026-12-22) |
 |---|---|
@@ -722,6 +869,24 @@ Checks: `tests/test_sky.py`, with `aaa_platform.sky_spectral` (the same air at 3
 | dusk, sun 0 to 18 degrees below the horizon | the zenith never gets brighter by more than 3 % from one step of 2 degrees to the next (the test's limit) |
 | overcast, fog, rain and storm against overcast, misty and cloudy photos, red/green and blue/green of the sky | 1.02 to 1.05 and 1.01 to 1.08 (photos: 0.90 to 1.00 and 1.01 to 1.14) |
 | clear to storm, every frame of 14 s at four times the normal pace | POP 0.007 (R18 asks for 0.02 at the normal pace) |
+| POP over a day of 60 minutes, limit 0.02 | 0.0006 (28 October 2026) and 0.0005 (22 October), largest step 0.08 levels |
+| hills all in haze against the sky behind them | 0.023 stops without clouds, 0.032 under broken ones |
+| shafts while the camera turns 0.7 to 2.1 degrees | 99 % of the smooth sky changes less than 0.03 stops |
+| half transparent pane 3 km off against half a solid one | 0.0004 stops with `aaa_haze`, 0.19 without |
+| planets against PyEphem, 200 places and dates from 1950 to 2080 | worst 0.08 degrees |
+| their magnitudes, 15 degrees or more from the sun | Mars, Jupiter, Saturn within 0.16; Venus 71 % and Mercury 92 % within 0.2, worst 0.6, as crescents: there we follow Mallama and Hilton (2018), PyEphem an older formula |
+| five total lunar eclipses 2025 to 2029, shadow contacts against PyEphem's sun and moon | within 6 minutes (the test's limit) |
+| flicker of a star's light (standard deviation) | 0.10 at 83 degrees up, 0.21 at 25, 0.22 at 19 |
+| frame with stars twinkling against still, and against one changed sky parameter | 2 to 3.5 ms, 2 ms, 140 ms (software renderer): no reflection map is drawn again |
+| city on one side against all round, straight up | within 2 %; at 10 degrees over 2.5 times brighter on its side than opposite |
+| the moon's glow in three photos, brightness over that at 20 degrees | equal beyond 5 degrees before and after; at 2 to 3 degrees 3.0 to 7.9 in photos, ours was 2.8 to 3.6, now 4.3 to 6.0 |
+| rain under the middle of a 6 m roof, calm / storm wind | none / 0 to 7 % of the picture's pixels, against 13 to 17 % above it |
+| camera 10 cm aside with time stopped, rain 3 m away | moves 14.7 pixels, as it must (14.7) |
+| change that rain makes to a black wall, a white wall, the sky (rms over its brightness) | 0.49, 0.005, 0.002 |
+| `amount` 0 against a scene without rain | the same picture, the same draw calls |
+| an hour of storm at 4 flashes a minute | 222 flashes, 59 bolts, the same ones again with the same seed |
+| a gust that turns the rain and the roof map with it, change of the ground from frame to frame | 1.17 times the median at most (1.8 before the splashes kept their places) |
+| most flashes in any second, `FULL` / `SOFT` / `NONE` | 5 / 1 / 0 (WCAG 2.3.1 allows 3) |
 | `cloud_cover` against the share of the sky hidden, straight up | within 0.04 (the test's limit) |
 | ground lit where `sun_share()` is above 0.9 and dark where it is below 0.1, seen from above under two suns | over 95 % of places (the test's limit; needs the fork's engine) |
 | brightness of clouds away from the sun over the blue beside them, median | 3.4 (two measured skies: 3.9 and 3.2) |
@@ -738,7 +903,10 @@ The projector takes any picture, in any game: tree shade, blinds, stained glass 
 
 ![A coloured picture on the sun: none, on the floor, and with volumetric fog](images/sun-projector.jpg)
 
-Not done: GPU cost is unmeasured; the clouds are cumulus and cirrus only (no altocumulus sheets, anvils or rain shafts, and a storm has less contrast than the photo); cloud shadows do not darken the distance haze, and they are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the ground gets their average; no planets, no lunar eclipses, stars do not twinkle, and city light comes evenly from all round, not from a skyline; the camera must stay below the
+Not done: GPU cost is unmeasured, and only Forward+ was run; cloud shadows are a map 16 km wide (`shadow_side_km`) with 30 m texels, past which the
+ground gets their average; beams in haze are fewer and softer than in photos; rain shafts slant one way whatever the wind; no rings on puddles, no drips or
+drops on the lens, and splashes fall on anything level, also on water; the clouds' pattern in a flash is noise, not their own shape, and bolts strike level
+ground at `origin_height_m`; a city's distance is fixed; the moon's glare shows beside a hill that hides the moon; no eclipses of the sun; the camera must stay below the
 clouds, and hills never stand in front of haze-free cloud nor poke into one; transparent surfaces take the haze of what is
 behind them.
 
