@@ -232,6 +232,144 @@
         "gltf"
       ],
       "resolution": "1k"
+    },
+    {
+      "id": "red_brick_plaster_patch_02",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "rough_plaster_broken",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "green_metal_rust",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "life_jacket",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "metal_office_desk",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "worn_metal_rack",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "wheelchair_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "fire_alarm",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "korean_fire_extinguisher_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "wooden_broom",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "wooden_bucket_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "garden_hose_wall_mounted_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "vintage_suitcase",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "Megaphone_01",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "folding_wooden_stool",
+      "maps": [
+        "gltf"
+      ],
+      "resolution": "1k"
+    },
+    {
+      "id": "rough_wood",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "rust_coarse_01",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "white_plaster_02",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm"
+      ],
+      "resolution": "2k"
     }
   ]
 }
