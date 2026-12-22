@@ -2,7 +2,7 @@
 #version 450
 // Light that has scattered more than once (Hillaire 2020), over (sun height, height above ground).
 
-// air.glslinc b2539786b3dd
+// air.glslinc f33756aa9b06
 #include "air.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -19,7 +19,8 @@ void main() {
 		return;
 	}
 	vec2 unit = vec2(at) / vec2(size - 1);
-	float sun_mu = unit.x * 2.0 - 1.0;
+	float side = unit.x * 2.0 - 1.0;
+	float sun_mu = side * abs(side);
 	float height = max(unit.y * unit.y * (TOP - GROUND), 1e-3);
 	float r = GROUND + height;
 	vec4 light = vec4(0.0);

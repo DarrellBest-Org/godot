@@ -30,7 +30,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - Close and wide frames: [the wet banks beside Afterlight](../images/wet-debris-view5.jpg), [dry and wet](../images/wet-debris-dry-and-wet.jpg)
 - Broken concrete close up, and the pool without its green light, before and after: [sheet](../images/broken-concrete.jpg)
-- Open basin floor: [Afterlight, before and after in four views](../images/open-basin.jpg)
+- Open basin floor: [Afterlight, before and after in three views of the new hall](../images/open-basin.jpg)
 - Rebar, sections and sheet: [in the pool and on a bare floor](../images/metal-debris.jpg)
 - Cost table
 

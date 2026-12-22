@@ -4,7 +4,7 @@
 // already behind the haze in front of them) and how much sky shows through. The dome is an octahedral map of the
 // upper half of the world, centred on the eye; a frame draws a few tiles, so the cost is spread out.
 
-// air.glslinc b2539786b3dd
+// air.glslinc f33756aa9b06
 #include "air.glslinc"
 // cloud_shape.glslinc 4e127f7f4aa7
 #include "cloud_shape.glslinc"
@@ -13,6 +13,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 1) uniform sampler2D transmittance;
 layout(set = 0, binding = 2) uniform sampler2D multiple;
 layout(set = 0, binding = 3) uniform sampler2D sky_view;
+layout(set = 0, binding = 5) uniform sampler2D other_view; // the sky by the other lamp: the moon by day, the sun at night
 layout(set = 0, binding = 4, rgba16f) uniform restrict writeonly image2D result;
 layout(push_constant, std430) uniform Push {
 	ivec2 origin;
@@ -37,7 +38,8 @@ float lobe(float nu, float g) {
 	return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * nu, 1.5));
 }
 
-// Mean light of the sky's upper half.
+// Mean light of the sky's upper half, by both lamps (the other one's map is only turned the wrong way round, which
+// a mean does not mind).
 vec4 sky_mean() {
 	vec2 size = vec2(textureSize(sky_view, 0));
 	vec4 sum = vec4(0.0);
@@ -45,7 +47,8 @@ vec4 sky_mean() {
 		float up = (float(i) + 0.5) / 12.0;
 		float turn = float(i) * 2.399963;
 		float side = sqrt(1.0 - up * up);
-		sum += textureLod(sky_view, sky_uv(vec3(side * cos(turn), up, side * sin(turn)), size), 0.0);
+		vec2 uv = sky_uv(vec3(side * cos(turn), up, side * sin(turn)), size);
+		sum += textureLod(sky_view, uv, 0.0) + textureLod(other_view, uv, 0.0);
 	}
 	return sum / 12.0;
 }
@@ -64,7 +67,7 @@ void main() {
 	vec4 sky = sky_mean();
 	float sun_height = max(p.sun.y, 0.0);
 	vec4 ground_sun = p.solar * sun_through(transmittance, 0.0, p.sun.y) * sun_height * (1.0 - 0.6 * p.clouds.z);
-	vec4 ground = p.air.z * (ground_sun / PI + sky * (1.0 - 0.5 * p.clouds.z));
+	vec4 ground = p.air.z * (ground_sun / PI + sky * (1.0 - 0.5 * p.clouds.z)) + p.city;
 
 	vec4 light = vec4(0.0);
 	float clear = 1.0;
