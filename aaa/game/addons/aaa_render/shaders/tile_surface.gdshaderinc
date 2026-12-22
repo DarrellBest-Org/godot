@@ -144,7 +144,7 @@ float tile_wear_level(vec2 centre, vec3 world_centre, vec3 n, vec4 rnd, float sc
 	float amount = tile_damage * attack;
 	// The sum of two uniform fields: this maps "amount" to about that share of the tiles. Capped: a wall keeps
 	// enough of them to read as tiled.
-	float level = field - (1.0 - min(0.72 * sqrt(amount), 0.52));
+	float level = field - (1.0 - min(0.72 * sqrt(amount), 0.42));
 	return level + (rnd.x - 0.5) * 0.10 * scatter + step(rnd.y, 0.10 * amount) * 0.3 * scatter;
 }
 
