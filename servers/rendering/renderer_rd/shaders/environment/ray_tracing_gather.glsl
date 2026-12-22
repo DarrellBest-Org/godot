@@ -211,6 +211,7 @@ vec3 hash_noise(uvec3 p_seed) {
 #ifdef TRACE_SCREEN
 #define MARCH_STEPS 24
 #define REFINE_STEPS 4
+#define HIDDEN_STEPS 8 // To see how large the thing is that hides a ray.
 #define MAX_MARCH_SPACINGS 8.0 // How far to follow rays, in distances between probes.
 #define HIDDEN_ALBEDO 0.5 // Of surfaces that are not on screen.
 
@@ -228,6 +229,7 @@ struct ScreenHit {
 	float distance; // To the hit, or as far as the ray could be followed.
 	ivec2 pixel;
 	float depth_behind; // How far behind the surface at the pixel the ray passed, or -1.0 if it did not.
+	float hidden_length; // How far the ray stays behind something from there on.
 };
 
 // Follows a view space ray through the depth buffer. It finds nothing if it leaves the screen or passes behind something:
@@ -249,7 +251,7 @@ ScreenHit march(vec3 p_view_pos, vec3 p_normal, vec3 p_origin, vec3 p_dir, float
 	float s = 0.0;
 	float s_prev = 0.0;
 	bool behind = false;
-	ScreenHit result = ScreenHit(false, 0.0, ivec2(0), -1.0);
+	ScreenHit result = ScreenHit(false, 0.0, ivec2(0), -1.0, 0.0);
 	for (int i = 0; i < MARCH_STEPS; i++) {
 		float x = float(i) + 0.5 + p_jitter;
 		float walked = x + max(pixels - float(MARCH_STEPS), 0.0) * (x * x) / float(MARCH_STEPS * MARCH_STEPS);
@@ -290,7 +292,19 @@ ScreenHit march(vec3 p_view_pos, vec3 p_normal, vec3 p_origin, vec3 p_dir, float
 		result.found = abs(dot(ray_pos - scene_pos, fetch_normal(result.pixel))) < last_step + 2.0 * pixel_size_at(scene_pos);
 		if (!result.found) {
 			s = s_prev;
-			result.depth_behind = max(scene_pos.z - ndc_to_view(start + delta * s).z, 0.0);
+			vec3 lost_pos = ndc_to_view(start + delta * s);
+			result.depth_behind = max(scene_pos.z - lost_pos.z, 0.0);
+			float s_hidden = s;
+			for (int i = 1; i <= HIDDEN_STEPS; i++) {
+				float x = float(i) / float(HIDDEN_STEPS);
+				float s_next = mix(s, s_end, x * x);
+				vec3 ndc = start + delta * s_next;
+				if (texelFetch(source_depth, ndc_to_pixel(ndc.xy), 0).x <= ndc.z) {
+					break;
+				}
+				s_hidden = s_next;
+			}
+			result.hidden_length = distance(ndc_to_view(start + delta * s_hidden), lost_pos);
 		}
 	} else {
 		s = s_end;
@@ -337,7 +351,7 @@ bool fetch_last_frame(vec3 p_view_pos, vec3 p_world_pos, out vec3 r_light) {
 }
 
 // The light along a ray that was lost on its way, from the probes. The volume is the one the ray started in.
-vec3 lost_ray_light(vec3 p_world_pos, vec3 p_normal, vec3 p_reached, vec3 p_dir, ScreenHit p_ray, uint p_volume, float p_spacing, float p_energy) {
+vec3 lost_ray_light(vec3 p_view_pos, vec3 p_world_pos, vec3 p_normal, vec3 p_reached, vec3 p_dir, ScreenHit p_ray, uint p_volume, float p_spacing, float p_energy) {
 	vec4 probes = probe_volumes_radiance(p_reached, p_normal, p_dir);
 	// Rays lost at once, as those along the edges of the screen are, leave the light as it is without a gather.
 	float followed = clamp(p_ray.distance / (0.25 * p_spacing), 0.0, 1.0);
@@ -349,10 +363,18 @@ vec3 lost_ray_light(vec3 p_world_pos, vec3 p_normal, vec3 p_reached, vec3 p_dir,
 	vec3 light = probes.rgb + sky * p_energy * (1.0 - probes.a);
 
 	// A ray that passed close behind something most likely hit it, on the side that cannot be seen. That side gets the light
-	// that comes against the ray. Without this, everything would seem to float.
-	if (p_ray.depth_behind >= 0.0 && p_ray.depth_behind < p_spacing) {
-		float relative = p_ray.depth_behind / p_spacing;
-		vec3 hidden = probe_volumes_light(p_reached, -p_dir, vec3(0.0), false).rgb * HIDDEN_ALBEDO * p_energy;
+	// that comes against the ray. Without this, everything would seem to float. Things are about as thick as they are large.
+	float thickness = max(p_spacing, p_ray.hidden_length);
+	if (p_ray.depth_behind >= 0.0 && p_ray.depth_behind < thickness) {
+		float relative = p_ray.depth_behind / thickness;
+		vec3 hidden = probe_volumes_light(p_reached, -p_dir, vec3(0.0), false).rgb;
+		// Close to where the ray started, that is the light of the surface it left, which the probes do not see get darker
+		// towards the contact.
+		vec3 here;
+		if (followed < 1.0 && fetch_last_frame(p_view_pos, p_world_pos, here)) {
+			hidden = mix(here, hidden, followed);
+		}
+		hidden *= HIDDEN_ALBEDO * p_energy;
 		light = mix(hidden, light, relative * relative);
 	}
 	return light;
@@ -496,7 +518,7 @@ void main() {
 	if (hit.found && fetch_last_frame(fetch_view_pos(hit.pixel), reached, light)) {
 		light *= throughput;
 	} else {
-		light = lost_ray_light(world_pos, world_normal, reached, dir, hit, start_volume, spacing, throughput.x);
+		light = lost_ray_light(view_pos, world_pos, world_normal, reached, dir, hit, start_volume, spacing, throughput.x);
 	}
 	inv_hit = 1.0 / max(hit.distance, MIN_HIT_DISTANCE);
 #endif
