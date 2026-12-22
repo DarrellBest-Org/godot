@@ -42,6 +42,7 @@ using namespace RendererRD;
 static constexpr uint64_t VISIBLE_FRAMES = 8;
 // Each swap makes the materials that use the texture rebuild their uniform sets. Spread them out.
 static constexpr uint32_t MAX_SWAPS_PER_FRAME = 16;
+static constexpr float IMPORTANCE_HYSTERESIS = 1.4f;
 
 TextureStreaming::Entry *TextureStreaming::_get(Handle p_handle) {
 	const uint32_t index = p_handle & 0xFFFFFFFF;
@@ -177,14 +178,16 @@ void TextureStreaming::_apply_finished_jobs() {
 	LocalVector<Job *> ready;
 	{
 		MutexLock lock(finished_mutex);
-		const uint32_t count = MIN(finished.size(), MAX_SWAPS_PER_FRAME);
-		for (uint32_t i = 0; i < count; i++) {
-			ready.push_back(finished[i]);
+		uint32_t kept = 0;
+		for (Job *job : finished) {
+			// A job is in the list a moment before its task ends. Waiting for it here could make this thread run other tasks.
+			if (ready.size() < MAX_SWAPS_PER_FRAME && WorkerThreadPool::get_singleton()->is_task_completed(job->task)) {
+				ready.push_back(job);
+			} else {
+				finished[kept++] = job;
+			}
 		}
-		for (uint32_t i = count; i < finished.size(); i++) {
-			finished[i - count] = finished[i];
-		}
-		finished.resize(finished.size() - count);
+		finished.resize(kept);
 	}
 
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
@@ -226,7 +229,11 @@ void TextureStreaming::_update_wanted() {
 			entry.wanted_mip = mip;
 			dirty = true;
 		}
-		entry.importance = entry.pixels_per_uv;
+		// Under pressure, a different importance changes which textures lose a mip. Ignore small camera moves.
+		if (entry.pixels_per_uv > entry.importance * IMPORTANCE_HYSTERESIS || entry.pixels_per_uv < entry.importance / IMPORTANCE_HYSTERESIS) {
+			entry.importance = entry.pixels_per_uv;
+			dirty = true;
+		}
 		entry.pixels_per_uv = 0.0f;
 	}
 }

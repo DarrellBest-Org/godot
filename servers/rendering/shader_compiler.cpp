@@ -458,8 +458,34 @@ static StringName _get_variable_or_array_name(const SL::Node *p_node) {
 	}
 }
 
+bool ShaderCompiler::_is_used_by_vertex(const StringName &p_function) const {
+	LocalVector<StringName> stack;
+	HashSet<StringName> visited;
+	stack.push_back(SNAME("vertex"));
+	while (!stack.is_empty()) {
+		const StringName name = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		if (name == p_function) {
+			return true;
+		}
+		if (visited.has(name)) {
+			continue;
+		}
+		visited.insert(name);
+		for (const SL::ShaderNode::Function &candidate : shader->vfunctions) {
+			if (candidate.name == name) {
+				for (const StringName &used : candidate.uses_function) {
+					stack.push_back(used);
+				}
+			}
+		}
+	}
+	return false;
+}
+
 void ShaderCompiler::_record_texture_usage(const SL::OperatorNode *p_call, const StringName &p_func_name, bool p_is_texture_func, GeneratedCode &r_gen_code) const {
-	const bool depends_on_size = p_is_texture_func && size_dependent_texture_functions.has(p_func_name);
+	// There are no derivatives outside of the fragment stage, so any lookup there reads the first mip.
+	const bool depends_on_size = p_is_texture_func && (size_dependent_texture_functions.has(p_func_name) || (function && _is_used_by_vertex(function->name)));
 
 	// UV2 can be used directly, or through the variables that BaseMaterial3D copies it to.
 	bool uses_uv2 = false;
@@ -1745,6 +1771,7 @@ void ShaderCompiler::initialize(DefaultIdentifierActions p_actions) {
 	texture_functions.insert("textureQueryLevels");
 	texture_functions.insert("texelFetch");
 
+	size_dependent_texture_functions.insert("textureGather");
 	size_dependent_texture_functions.insert("textureLod");
 	size_dependent_texture_functions.insert("textureProjLod");
 	size_dependent_texture_functions.insert("textureSize");

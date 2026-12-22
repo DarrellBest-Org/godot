@@ -215,7 +215,17 @@ public:
 	FUNCRIDTEX2(texture_2d_layered, const Vector<Ref<Image>> &, RSE::TextureLayeredType)
 	FUNCRIDTEX6(texture_3d, Image::Format, int, int, int, bool, const Vector<Ref<Image>> &)
 	FUNCRIDTEX3(texture_external, int, int, uint64_t)
-	FUNCRIDTEX1(texture_proxy, RID)
+	virtual RID texture_proxy_create(RID p_base) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		// The data of a streamed texture is replaced from the render thread, so it can't be shared from another one.
+		const bool can_initialize_async = RSG::rasterizer->can_create_resources_async() && RSG::texture_storage->texture_streaming_get_tail_size() == 0;
+		if (Thread::get_caller_id() == server_thread || can_initialize_async) {
+			RSG::texture_storage->texture_proxy_initialize(ret, p_base);
+		} else {
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_proxy_initialize, ret, p_base);
+		}
+		return ret;
+	}
 	FUNCRIDTEX5(texture_drawable, int, int, RSE::TextureDrawableFormat, const Color &, bool)
 
 	// Called directly, not through the command queue.

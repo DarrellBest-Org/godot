@@ -43,6 +43,9 @@ namespace RendererRD {
 
 class MeshStorage : public RendererMeshStorage {
 public:
+	// The vertices are edited at runtime, so how large a unit of UV is isn't known.
+	static constexpr float UV_SIZE_DYNAMIC = -1.0f;
+
 	enum DefaultRDBuffer {
 		DEFAULT_RD_BUFFER_VERTEX,
 		DEFAULT_RD_BUFFER_NORMAL,

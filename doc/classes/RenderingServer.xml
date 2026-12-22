@@ -4023,7 +4023,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="texture" type="RID" />
 			<description>
-				Returns the texture streaming state of [param texture], or an empty [Dictionary] if the texture is not streamed. Mipmap levels are given as the first level in video memory, where [code]0[/code] is the full resolution. See [member ProjectSettings.rendering/textures/streaming/enabled].
+				Returns the texture streaming state of [param texture], or an empty [Dictionary] if the texture is not streamed. The keys are [code]width[/code] and [code]height[/code] (of the full resolution), [code]mipmaps[/code], [code]tail_mip[/code] (always resident), [code]resident_mip[/code], [code]wanted_mip[/code] (what the visible surfaces need), [code]target_mip[/code] (what the budget allows), [code]pinned[/code], [code]resident_bytes[/code] and [code]full_bytes[/code]. Mipmap levels are given as the first level in video memory, where [code]0[/code] is the full resolution. See [member ProjectSettings.rendering/textures/streaming/enabled].
 				[b]Note:[/b] This waits for the rendering thread, so it is meant for debugging.
 			</description>
 		</method>
@@ -4091,7 +4091,7 @@
 			<param index="0" name="texture" type="RID" />
 			<param index="1" name="pinned" type="bool" />
 			<description>
-				If [param pinned] is [code]true[/code], a streamed texture is kept at its full resolution whatever its distance to the camera or the streaming budget. Does nothing if the texture is not streamed.
+				If [param pinned] is [code]true[/code], a streamed texture is kept at its full resolution whatever its distance to the camera or the streaming budget. Setting it to [code]false[/code] only undoes this call: textures used in ways that need the full resolution keep it. Does nothing if the texture is not streamed.
 			</description>
 		</method>
 		<method name="texture_streaming_set_budget">

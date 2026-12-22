@@ -901,7 +901,7 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 				ctc.diffuse = texture_rd_get_default(DEFAULT_RD_TEXTURE_WHITE);
 				ct->size_cache = Size2i(1, 1);
 			} else {
-				_texture_streaming_pin(t);
+				texture_streaming_pin(t);
 				ctc.diffuse = t->rd_texture_srgb.is_valid() && p_use_srgb && !p_texture_is_data ? t->rd_texture_srgb : t->rd_texture;
 				ct->size_cache = Size2i(t->width_2d, t->height_2d);
 				if (t->render_target) {
@@ -915,7 +915,7 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 				ctc.normal = texture_rd_get_default(DEFAULT_RD_TEXTURE_NORMAL);
 				ct->use_normal_cache = false;
 			} else {
-				_texture_streaming_pin(t);
+				texture_streaming_pin(t);
 				ctc.normal = t->rd_texture;
 				ct->use_normal_cache = true;
 				if (t->render_target) {
@@ -929,7 +929,7 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 				ctc.specular = texture_rd_get_default(DEFAULT_RD_TEXTURE_WHITE);
 				ct->use_specular_cache = false;
 			} else {
-				_texture_streaming_pin(t);
+				texture_streaming_pin(t);
 				ctc.specular = t->rd_texture;
 				ct->use_specular_cache = true;
 				if (t->render_target) {
@@ -1301,7 +1301,7 @@ void TextureStorage::texture_external_initialize(RID p_texture, int p_width, int
 void TextureStorage::texture_proxy_initialize(RID p_texture, RID p_base) {
 	Texture *tex = texture_owner.get_or_null(p_base);
 	ERR_FAIL_NULL(tex);
-	_texture_streaming_pin(tex);
+	texture_streaming_pin(tex);
 
 	Texture proxy_tex = *tex;
 	proxy_tex.streaming = TextureStreaming::INVALID_HANDLE;
@@ -1628,6 +1628,7 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL(tex);
+	ERR_FAIL_COND_MSG(tex->streaming != TextureStreaming::INVALID_HANDLE, "Streamed textures get their data from their file and can't be updated. Create an ImageTexture instead.");
 	ERR_FAIL_COND(tex->is_render_target);
 	ERR_FAIL_COND(p_image->get_width() != tex->width || p_image->get_height() != tex->height);
 	ERR_FAIL_COND(p_image->get_format() != tex->format);
@@ -1716,7 +1717,7 @@ void TextureStorage::texture_proxy_update(RID p_texture, RID p_proxy_to) {
 	// Copy canvas_texture so it doesn't leak.
 	CanvasTexture *canvas_texture = tex->canvas_texture;
 
-	_texture_streaming_pin(proxy_to);
+	texture_streaming_pin(proxy_to);
 
 	*tex = *proxy_to;
 
@@ -2066,9 +2067,15 @@ void TextureStorage::texture_replace(RID p_texture, RID p_by_texture) {
 	Vector<RID> proxies_to_update = tex->proxies;
 	Vector<RID> proxies_to_redirect = by_tex->proxies;
 
+	const bool pinned_by_use = tex->streaming_pinned_by_use || by_tex->streaming_pinned_by_use;
+	const bool pinned_by_user = tex->streaming_pinned_by_user;
+
 	*tex = *by_tex;
 
 	tex->proxies = proxies_to_update; //restore proxies, so they can be updated
+	tex->streaming_pinned_by_use = pinned_by_use;
+	tex->streaming_pinned_by_user = pinned_by_user;
+	_texture_streaming_apply_pins(tex);
 
 	if (tex->canvas_texture) {
 		tex->canvas_texture->diffuse = p_texture; //update
@@ -2096,10 +2103,8 @@ void TextureStorage::texture_set_size_override(RID p_texture, int p_width, int p
 	tex->height_2d = p_height;
 }
 
-void TextureStorage::_texture_streaming_pin(const Texture *p_texture) const {
-	if (p_texture->streaming != TextureStreaming::INVALID_HANDLE) {
-		texture_streaming->set_pinned(p_texture->streaming, true);
-	}
+void TextureStorage::_texture_streaming_apply_pins(const Texture *p_texture) const {
+	texture_streaming->set_pinned(p_texture->streaming, p_texture->streaming_pinned_by_use || p_texture->streaming_pinned_by_user);
 }
 
 void TextureStorage::texture_set_streaming_source(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source) {
@@ -2110,15 +2115,14 @@ void TextureStorage::texture_set_streaming_source(RID p_texture, const Rendering
 	texture_streaming->unregister_texture(tex->streaming);
 	tex->streaming = texture_streaming->register_texture(p_texture, p_source, tex->validated_format, p_source.mipmaps - tex->mipmaps);
 
-	if (!tex->proxies.is_empty()) {
-		_texture_streaming_pin(tex);
-	}
+	_texture_streaming_apply_pins(tex);
 }
 
 void TextureStorage::texture_set_streaming_pinned(RID p_texture, bool p_pinned) {
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL(tex);
-	texture_streaming->set_pinned(tex->streaming, p_pinned);
+	tex->streaming_pinned_by_user = p_pinned;
+	_texture_streaming_apply_pins(tex);
 }
 
 Dictionary TextureStorage::texture_get_streaming_info(RID p_texture) const {
@@ -2338,7 +2342,7 @@ RID TextureStorage::texture_get_rd_texture(RID p_texture, bool p_srgb) const {
 		return RID();
 	}
 
-	_texture_streaming_pin(tex);
+	texture_streaming_pin(tex);
 
 	return (p_srgb && tex->rd_texture_srgb.is_valid()) ? tex->rd_texture_srgb : tex->rd_texture;
 }
@@ -2347,7 +2351,7 @@ uint64_t TextureStorage::texture_get_native_handle(RID p_texture, bool p_srgb) c
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(tex, 0);
 
-	_texture_streaming_pin(tex);
+	texture_streaming_pin(tex);
 
 	if (p_srgb && tex->rd_texture_srgb.is_valid()) {
 		return RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, tex->rd_texture_srgb);
@@ -3681,7 +3685,7 @@ void TextureStorage::texture_add_to_area_light_atlas(RID p_texture) {
 		area_light_atlas.textures[p_texture] = t;
 		const Texture *texture = texture_owner.get_or_null(p_texture);
 		if (texture) {
-			_texture_streaming_pin(texture);
+			texture_streaming_pin(texture);
 		}
 		area_light_atlas.dirty = true;
 	} else {
@@ -4045,7 +4049,7 @@ void TextureStorage::texture_add_to_decal_atlas(RID p_texture, bool p_panorama_t
 		decal_atlas.textures[p_texture] = t;
 		const Texture *texture = texture_owner.get_or_null(p_texture);
 		if (texture) {
-			_texture_streaming_pin(texture);
+			texture_streaming_pin(texture);
 		}
 		decal_atlas.dirty = true;
 	} else {

@@ -205,6 +205,9 @@ private:
 		CanvasTexture *canvas_texture = nullptr;
 
 		TextureStreaming::Handle streaming = TextureStreaming::INVALID_HANDLE;
+		// Kept here so that they outlive the registration when the texture is reloaded.
+		mutable bool streaming_pinned_by_use = false;
+		bool streaming_pinned_by_user = false;
 
 		void cleanup();
 	};
@@ -215,7 +218,7 @@ private:
 
 	TextureStreaming *texture_streaming = nullptr;
 
-	void _texture_streaming_pin(const Texture *p_texture) const;
+	void _texture_streaming_apply_pins(const Texture *p_texture) const;
 
 	struct TextureToRDFormat {
 		RD::DataFormat format;
@@ -639,6 +642,13 @@ public:
 	virtual Dictionary texture_get_streaming_info(RID p_texture) const override;
 
 	TextureStreaming *get_texture_streaming() const { return texture_streaming; }
+	// For uses that can't report how much detail they need. Lasts for as long as the texture does.
+	void texture_streaming_pin(const Texture *p_texture) const {
+		if (!p_texture->streaming_pinned_by_use) {
+			p_texture->streaming_pinned_by_use = true;
+			_texture_streaming_apply_pins(p_texture);
+		}
+	}
 	// Moves the data of p_mips, a version of the same texture with more or fewer mips, into p_texture and frees p_mips.
 	void texture_streaming_swap_mips(RID p_texture, RID p_mips);
 

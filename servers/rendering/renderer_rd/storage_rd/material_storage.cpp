@@ -37,6 +37,7 @@
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -878,7 +879,6 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	bool uses_global_textures = false;
 	global_textures_pass++;
 
-	TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
 	streamed_textures.clear();
 
 	for (int i = 0, k = 0; i < p_texture_uniforms.size(); i++) {
@@ -1008,7 +1008,7 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 						if (can_stream_textures && p_3d_material && !p_texture_uniforms[i].depends_on_size) {
 							streamed_textures.push_back({ tex->streaming, p_texture_uniforms[i].uses_uv2 });
 						} else {
-							texture_streaming->set_pinned(tex->streaming, true);
+							TextureStorage::get_singleton()->texture_streaming_pin(tex);
 						}
 					}
 					if (tex->render_target) {
@@ -1179,6 +1179,14 @@ static float _get_smallest_uv_scale(const StringName &p_name, const HashMap<Stri
 	return p_triplanar ? MIN(scale.x, MIN(scale.y, scale.z)) : MIN(scale.x, scale.y);
 }
 
+static int _get_int_uniform(const StringName &p_name, const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms) {
+	if (!p_uniforms.has(p_name)) {
+		return 0;
+	}
+	HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(p_name);
+	return V ? int(V->value) : 0;
+}
+
 void MaterialStorage::MaterialData::_update_uv_mapping(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms) {
 	// These uniforms are the ones BaseMaterial3D generates. A ShaderMaterial converted from one has them too.
 	HashMap<StringName, ShaderLanguage::ShaderNode::Uniform>::ConstIterator U = p_uniforms.find(SNAME("uv1_scale"));
@@ -1189,6 +1197,9 @@ void MaterialStorage::MaterialData::_update_uv_mapping(const HashMap<StringName,
 
 	uv_mapping[0].triplanar = p_uniforms.has(SNAME("uv1_blend_sharpness"));
 	uv_mapping[0].scale = _get_smallest_uv_scale(SNAME("uv1_scale"), p_parameters, p_uniforms, uv_mapping[0].triplanar);
+	// Particle flipbooks show one frame of the sheet at a time.
+	const int frames = MAX(_get_int_uniform(SNAME("particles_anim_h_frames"), p_parameters, p_uniforms), _get_int_uniform(SNAME("particles_anim_v_frames"), p_parameters, p_uniforms));
+	uv_mapping[0].scale /= MAX(frames, 1);
 	uv_mapping[1].triplanar = p_uniforms.has(SNAME("uv2_blend_sharpness"));
 	uv_mapping[1].scale = _get_smallest_uv_scale(SNAME("uv2_scale"), p_parameters, p_uniforms, uv_mapping[1].triplanar);
 	if (!uv_mapping[1].triplanar) {
@@ -1200,18 +1211,20 @@ void MaterialStorage::MaterialData::_update_uv_mapping(const HashMap<StringName,
 void MaterialStorage::MaterialData::request_streamed_textures(float p_pixels_per_meter, float p_model_scale, float p_uv_size, float p_uv2_size) const {
 	TextureStreaming *texture_streaming = TextureStorage::get_singleton()->get_texture_streaming();
 
-	const float mesh_uv_size[2] = { p_uv_size * p_model_scale, p_uv2_size * p_model_scale };
+	const float mesh_uv_size[2] = { p_uv_size, p_uv2_size };
 	float pixels_per_uv[2];
 
 	for (int i = 0; i < 2; i++) {
 		float uv_size;
-		if (!uv_mapping_known) {
-			uv_size = MAX(mesh_uv_size[i], texture_streaming->get_unknown_uv_size());
-		} else if (uv_mapping[i].triplanar) {
+		if (uv_mapping_known && uv_mapping[i].triplanar) {
 			// Positions are either local, and scaled with the instance, or global.
 			uv_size = MAX(p_model_scale, 1.0f);
+		} else if (mesh_uv_size[i] == MeshStorage::UV_SIZE_DYNAMIC) {
+			uv_size = 1e6f; // Can be anything: ask for the full resolution.
+		} else if (mesh_uv_size[i] > 0.0f && uv_mapping_known) {
+			uv_size = mesh_uv_size[i] * p_model_scale;
 		} else {
-			uv_size = mesh_uv_size[i] > 0.0f ? mesh_uv_size[i] : texture_streaming->get_unknown_uv_size();
+			uv_size = MAX(mesh_uv_size[i], texture_streaming->get_unknown_uv_size()) * MAX(p_model_scale, 1.0f);
 		}
 		// With a scale of 0 the whole surface shows a single texel, whose color depends on the resolution.
 		const float scale = uv_mapping_known ? MAX(uv_mapping[i].scale, 1e-6f) : 1.0f;
@@ -1219,8 +1232,9 @@ void MaterialStorage::MaterialData::request_streamed_textures(float p_pixels_per
 	}
 
 	for (const StreamedTexture &texture : streamed_textures) {
-		// The same texture can be sampled with both channels, so UV2 only ever adds to the request.
-		texture_streaming->request(texture.handle, texture.uses_uv2 ? MAX(pixels_per_uv[0], pixels_per_uv[1]) : pixels_per_uv[0]);
+		// The same texture can be sampled with both channels, so UV2 only ever adds to the request. A custom shader
+		// can also pass UV2 on through a varying, which isn't detected.
+		texture_streaming->request(texture.handle, (texture.uses_uv2 || !uv_mapping_known) ? MAX(pixels_per_uv[0], pixels_per_uv[1]) : pixels_per_uv[0]);
 	}
 }
 

@@ -122,6 +122,7 @@ private:
 	const ShaderLanguage::ShaderNode *shader = nullptr;
 	const ShaderLanguage::FunctionNode *function = nullptr;
 	StringName current_func_name;
+	bool _is_used_by_vertex(const StringName &p_function) const;
 	void _record_texture_usage(const ShaderLanguage::OperatorNode *p_call, const StringName &p_func_name, bool p_is_texture_func, GeneratedCode &r_gen_code) const;
 	StringName time_name;
 	HashSet<StringName> texture_functions;

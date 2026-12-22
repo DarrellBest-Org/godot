@@ -209,17 +209,17 @@ Error CompressedTexture2D::load(const String &p_path) {
 		return err;
 	}
 
-	if (texture.is_valid()) {
-		RID new_texture = RS::get_singleton()->texture_2d_create(image);
-		RS::get_singleton()->texture_replace(texture, new_texture);
-	} else {
-		texture = RS::get_singleton()->texture_2d_create(image);
-	}
+	RID new_texture = RS::get_singleton()->texture_2d_create(image);
 	if (lw || lh) {
-		RS::get_singleton()->texture_set_size_override(texture, lw, lh);
+		RS::get_singleton()->texture_set_size_override(new_texture, lw, lh);
 	}
 	if (streaming.load) {
-		RS::get_singleton()->texture_set_streaming_source(texture, streaming);
+		RS::get_singleton()->texture_set_streaming_source(new_texture, streaming);
+	}
+	if (texture.is_valid()) {
+		RS::get_singleton()->texture_replace(texture, new_texture);
+	} else {
+		texture = new_texture;
 	}
 
 	w = lw;

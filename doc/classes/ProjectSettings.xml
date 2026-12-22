@@ -3488,7 +3488,7 @@
 			The longest side, in pixels, of the smallest mipmaps that stay in video memory for every streamed texture. These are loaded with the texture and shown until larger mipmaps arrive. Must be a power of two.
 		</member>
 		<member name="rendering/textures/streaming/budget_mb" type="int" setter="" getter="" default="1024">
-			The video memory that streamed textures may use together, in mebibytes. When the visible surfaces need more than this, textures lose their largest mipmaps, starting with those that appear smallest on screen. To change the budget at runtime, use [method RenderingServer.texture_streaming_set_budget].
+			The video memory that streamed textures may use together, in mebibytes. When the visible surfaces need more than this, textures lose their largest mipmaps, starting with those whose surfaces appear smallest on screen, usually the farthest ones. To change the budget at runtime, use [method RenderingServer.texture_streaming_set_budget].
 			[b]Note:[/b] Textures that must keep their full resolution, and the mipmaps kept by [member rendering/textures/streaming/always_resident_size], count toward the budget but are never removed to meet it.
 		</member>
 		<member name="rendering/textures/streaming/custom_shader_uv_size" type="float" setter="" getter="" default="4.0">
@@ -3497,6 +3497,8 @@
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], imported textures that have mipmaps only keep in video memory the mipmaps that the visible 3D surfaces need, within [member rendering/textures/streaming/budget_mb]. The others are read from disk in the background when the camera gets closer. Textures don't need to be imported again.
 			Textures without mipmaps, [CompressedTextureLayered] and [CompressedTexture3D] textures, and textures imported as Basis Universal are always fully loaded.
+			[b]Note:[/b] A texture keeps its full resolution from its first use on when the renderer can't tell how much detail that use needs: 2D and UI, decals, light projectors, sky, fog and particle process materials, and shaders that sample it in [code]vertex()[/code], call functions such as [code]textureSize()[/code], [code]textureLod()[/code] or [code]texelFetch()[/code] on it, or read [code]PROJECTION_MATRIX[/code]. It still appears at a low resolution for the first few frames.
+			[b]Note:[/b] For scenes that are rendered only once, such as a [SubViewport] with [constant SubViewport.UPDATE_ONCE], wait until [constant RenderingServer.RENDERING_INFO_TEXTURE_STREAMING_PENDING] is [code]0[/code] and render again.
 			[b]Note:[/b] Texture streaming is only supported in the Forward+ and Mobile renderers, not Compatibility. It is not active in the editor.
 		</member>
 		<member name="rendering/textures/streaming/max_concurrent_loads" type="int" setter="" getter="" default="4">
