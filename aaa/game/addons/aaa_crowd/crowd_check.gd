@@ -36,10 +36,16 @@ func _run() -> void:
 			"plaza":
 				quit(await _check_plaza(args[1]))
 				return
+			"doors":
+				var door_rep := _check_doors()
+				print("BUILD CROWDDOORS %s" % JSON.stringify(door_rep))
+				quit(0)
+				return
 	var report := {
 		"vat": _check_vat(),
 		"sim": _check_sim(),
 		"async": _check_async_and_timing(),
+		"drop_queued": _check_drop_while_queued(),
 		"order_max_err_mm": _check_order_independence(),
 		"crowd": _check_crowd_node(),
 	}
@@ -394,14 +400,44 @@ func _check_async_and_timing() -> Dictionary:
 	var sync_hash := sim_sync.state_hash()
 	var async_hash := sim_async.state_hash()
 
-	# 2. Main-thread frame time for 1,000 agents (60 frames at 60 Hz): synchronous vs WorkerThreadPool async.
+	# 2. Machine-independent interpolation check on a small crowd with explicit worker wait and fixed half-step.
 	var rig := _build_strip_rig(false)
 	var vat: VatBake = VatBake.bake(rig["mesh"], rig["skeleton"], rig["player"], BAKE_FPS, PackedStringArray(["swing"]), {"swing": 1.4})
 	var strip_mesh: Mesh = (rig["mesh"] as MeshInstance3D).mesh
 	(rig["holder"] as Node).free()
 
-	var results := {}
 	var interp_mid_ok := false
+	var small := Crowd.new()
+	small.auto_step = false
+	small.use_distance_lod = false
+	small.threaded = true
+	root.add_child(small)
+	small.add_body_type(strip_mesh, vat)
+	small.sim.configure_clips(vat.clips)
+	for i in 4:
+		small.sim.add_agent(Vector2(float(i) * 2.0, 0.0), Vector2(float(i) * 2.0, 20.0), 1.4)
+	for _w in 5:
+		small.sim.step()
+	small.sync_multimeshes()
+	# Queue one async step, wait deterministically for it to finish, then drive half a fixed step by hand.
+	small.advance(small.sim.fixed_dt)
+	while small.sim.is_step_running() and not small.sim.is_step_done():
+		OS.delay_usec(100)
+	small.advance(small.sim.fixed_dt * 0.5)
+	var sp0 := small.sim.prev_positions[0]
+	var sp1 := small.sim.positions[0]
+	if sp0.distance_to(sp1) > 0.01:
+		var sbuf := small.body_multimesh(0).buffer
+		var sdrawn := Vector2(sbuf[3], sbuf[11])
+		var sd0 := sdrawn.distance_to(sp0)
+		var sd1 := sdrawn.distance_to(sp1)
+		if sd0 > 1e-4 and sd1 > 1e-4 and absf((sd0 + sd1) - sp0.distance_to(sp1)) < 1e-3:
+			interp_mid_ok = true
+	small.sim.wait_for_step()
+	small.free()
+
+	# 3. Main-thread frame time for 1,000 agents (60 frames at 60 Hz): synchronous vs WorkerThreadPool async.
+	var results := {}
 	for mode: String in ["sync", "async"]:
 		var crowd := Crowd.new()
 		crowd.auto_step = false
@@ -425,16 +461,6 @@ func _check_async_and_timing() -> Dictionary:
 			crowd.advance(1.0 / 60.0)
 			var elapsed_us := Time.get_ticks_usec() - t0
 			frame_ms[f] = float(elapsed_us) * 0.001
-			if mode == "async" and not interp_mid_ok and crowd.sim.step_index > start_steps:
-				var p0 := crowd.sim.prev_positions[0]
-				var p1 := crowd.sim.positions[0]
-				if p0.distance_to(p1) > 0.01:
-					var buf := crowd.body_multimesh(0).buffer
-					var drawn := Vector2(buf[3], buf[11])
-					var d0 := drawn.distance_to(p0)
-					var d1 := drawn.distance_to(p1)
-					if d0 > 1e-4 and d1 > 1e-4 and absf((d0 + d1) - p0.distance_to(p1)) < 1e-3:
-						interp_mid_ok = true
 			if mode == "async" and elapsed_us < 16667:
 				OS.delay_usec(16667 - elapsed_us)
 		crowd.sim.wait_for_step()
@@ -450,6 +476,23 @@ func _check_async_and_timing() -> Dictionary:
 		"sync_main": results["sync"],
 		"async_main": results["async"],
 	}
+
+
+## Verifies dropping AaaCrowdSim while a worker step is queued or running neither errors nor leaks.
+func _check_drop_while_queued() -> Dictionary:
+	var base_mem := 0
+	for r in 20:
+		var sim := CrowdSim.new(r + 1)
+		for i in 400:
+			sim.add_agent(Vector2(float(i % 20), float(i / 20)), Vector2(20.0 - float(i % 20), 20.0 - float(i / 20)))
+		sim.start_step_async()
+		if r % 2 == 0:
+			OS.delay_usec(500)
+		sim = null
+		if r == 4:
+			base_mem = OS.get_static_memory_usage()
+	var end_mem := OS.get_static_memory_usage()
+	return {"rounds": 20, "mem_delta_mb": float(end_mem - base_mem) / 1048576.0}
 
 
 static func _timing_summary(samples: PackedFloat64Array) -> Dictionary:
@@ -1166,3 +1209,256 @@ func _check_plaza(out_dir: String) -> int:
 		"completed_stances": completed_slides.size(),
 	}))
 	return 0
+
+
+# --- 6. Doorway throughput, deadlock-freedom, multi-door, room and invariance checks ----------------------------
+
+
+func _run_door_trial(sim: CrowdSim, max_steps: int) -> Dictionary:
+	var n := sim.count
+	var crossed := PackedInt32Array()
+	crossed.resize(n)
+	crossed.fill(-1)
+	var door_uses := PackedInt32Array()
+	door_uses.resize(sim.door_count)
+	var prev_y := PackedFloat32Array()
+	prev_y.resize(n)
+	for i in n:
+		prev_y[i] = sim.positions[i].y
+	var obs_pens := 0
+	var overlap_steps := 0
+	var nans := 0
+	var steps_run := 0
+	var all_crossed := false
+	for s in max_steps:
+		sim.step()
+		steps_run = s + 1
+		var done := 0
+		for i in n:
+			var p := sim.positions[i]
+			if not (is_finite(p.x) and is_finite(p.y)):
+				nans += 1
+				continue
+			if _penetrates_obstacle(p, sim.radii[i], sim):
+				obs_pens += 1
+			if (prev_y[i] <= 0.0 and p.y > 0.0) or (prev_y[i] >= 0.0 and p.y < 0.0):
+				for d in sim.door_count:
+					if absf(p.x - sim.door_centers[d].x) <= sim.door_widths[d] * 0.5 + 0.5:
+						door_uses[d] += 1
+			prev_y[i] = p.y
+			var want_pos := sim.goals[i].y > 0.0
+			if crossed[i] < 0 and ((want_pos and p.y > 1.0) or (not want_pos and p.y < -1.0)):
+				crossed[i] = steps_run
+			if crossed[i] >= 0:
+				done += 1
+			for j in range(i + 1, n):
+				var min_d := sim.radii[i] + sim.radii[j] - 0.05
+				if p.distance_squared_to(sim.positions[j]) < min_d * min_d:
+					overlap_steps += 2
+		if done == n:
+			all_crossed = true
+			break
+	var not_crossed := 0
+	var last_step := 0
+	for i in n:
+		if crossed[i] < 0:
+			not_crossed += 1
+		else:
+			last_step = maxi(last_step, crossed[i])
+	var agent_steps := maxi(n * steps_run, 1)
+	return {
+		"n": n,
+		"crossed": n - not_crossed,
+		"not_crossed": not_crossed,
+		"all_crossed": all_crossed,
+		"cross_sec": float(last_step if all_crossed else steps_run) * sim.fixed_dt,
+		"steps_run": steps_run,
+		"obs_pens": obs_pens,
+		"nans": nans,
+		"overlap_5cm_fraction": float(overlap_steps) / float(agent_steps),
+		"door_count": sim.door_count,
+		"door_uses": Array(door_uses),
+	}
+
+
+func _make_single_door_sim(seed_v: int, width: float, south_n: int, north_n: int, spread: float) -> CrowdSim:
+	var sim := CrowdSim.new(seed_v)
+	sim.add_segment_obstacle(Vector2(-30.0, 0.0), Vector2(-width * 0.5, 0.0), 0.1)
+	sim.add_segment_obstacle(Vector2(width * 0.5, 0.0), Vector2(30.0, 0.0), 0.1)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v * 7 + int(round(width * 100.0))
+	for i in south_n:
+		var exact_headon := south_n == 1 and north_n == 1 and seed_v == 1
+		var y0 := -6.0 if (south_n == 1 and north_n == 1) else rng.randf_range(-9.0, -3.0)
+		var x0 := 0.0 if exact_headon else rng.randf_range(-spread, spread)
+		var gx := 0.0 if exact_headon else rng.randf_range(-3.0, 3.0)
+		sim.add_agent(Vector2(x0, y0), Vector2(gx, 9.0))
+	for i in north_n:
+		var exact_headon := south_n == 1 and north_n == 1 and seed_v == 1
+		var y0 := 6.0 if (south_n == 1 and north_n == 1) else rng.randf_range(3.0, 9.0)
+		var x0 := 0.0 if exact_headon else rng.randf_range(-spread, spread)
+		var gx := 0.0 if exact_headon else rng.randf_range(-3.0, 3.0)
+		sim.add_agent(Vector2(x0, y0), Vector2(gx, -9.0))
+	return sim
+
+
+func _make_two_door_sim(seed_v: int, width: float, per_side: int) -> CrowdSim:
+	var sim := CrowdSim.new(seed_v)
+	var hw := width * 0.5
+	sim.add_segment_obstacle(Vector2(-30.0, 0.0), Vector2(-4.0 - hw, 0.0), 0.1)
+	sim.add_segment_obstacle(Vector2(-4.0 + hw, 0.0), Vector2(4.0 - hw, 0.0), 0.1)
+	sim.add_segment_obstacle(Vector2(4.0 + hw, 0.0), Vector2(30.0, 0.0), 0.1)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v * 19 + 3
+	for _i in per_side:
+		sim.add_agent(Vector2(rng.randf_range(-7.5, 7.5), rng.randf_range(-9.0, -3.0)), Vector2(rng.randf_range(-7.0, 7.0), 9.0))
+		sim.add_agent(Vector2(rng.randf_range(-7.5, 7.5), rng.randf_range(3.0, 9.0)), Vector2(rng.randf_range(-7.0, 7.0), -9.0))
+	return sim
+
+
+func _make_room_sim(seed_v: int, width: float, leave_n: int, enter_n: int) -> CrowdSim:
+	var sim := CrowdSim.new(seed_v)
+	var hw := width * 0.5
+	sim.add_segment_obstacle(Vector2(-4.0, 0.0), Vector2(-hw, 0.0), 0.1)
+	sim.add_segment_obstacle(Vector2(hw, 0.0), Vector2(4.0, 0.0), 0.1)
+	sim.add_segment_obstacle(Vector2(-4.0, 0.0), Vector2(-4.0, 8.0), 0.1)
+	sim.add_segment_obstacle(Vector2(4.0, 0.0), Vector2(4.0, 8.0), 0.1)
+	sim.add_segment_obstacle(Vector2(-4.0, 8.0), Vector2(4.0, 8.0), 0.1)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v * 29 + 11
+	for i in leave_n:
+		var gx := -3.0 + float(i % 5) * 1.5 + rng.randf_range(-0.15, 0.15)
+		var gy := 1.6 + float(i / 5) * 1.25 + rng.randf_range(-0.15, 0.15)
+		sim.add_agent(Vector2(gx, gy), Vector2(rng.randf_range(-3.0, 3.0), -10.0))
+	for i in enter_n:
+		var sx := rng.randf_range(-4.0, 4.0)
+		var sy := rng.randf_range(-10.0, -3.0)
+		var tx := -3.0 + float(i % 5) * 1.5 + rng.randf_range(-0.15, 0.15)
+		var ty := 1.8 + float(i / 5) * 1.2 + rng.randf_range(-0.15, 0.15)
+		sim.add_agent(Vector2(sx, sy), Vector2(tx, ty))
+	return sim
+
+
+func _summarize_trials(trials: Array[Dictionary]) -> Dictionary:
+	var min_s := INF
+	var max_s := 0.0
+	var sum_s := 0.0
+	var total_not := 0
+	var total_pens := 0
+	var total_nans := 0
+	var max_ov := 0.0
+	var doors_seen := 0
+	for tr in trials:
+		var cs: float = tr["cross_sec"]
+		min_s = minf(min_s, cs)
+		max_s = maxf(max_s, cs)
+		sum_s += cs
+		total_not += int(tr["not_crossed"])
+		total_pens += int(tr["obs_pens"])
+		total_nans += int(tr["nans"])
+		max_ov = maxf(max_ov, float(tr["overlap_5cm_fraction"]))
+		doors_seen = int(tr["door_count"])
+	return {
+		"seeds": trials.size(),
+		"door_count": doors_seen,
+		"not_crossed": total_not,
+		"min_sec": min_s,
+		"mean_sec": sum_s / float(maxi(trials.size(), 1)),
+		"max_sec": max_s,
+		"obs_pens": total_pens,
+		"nans": total_nans,
+		"max_overlap_5cm": max_ov,
+	}
+
+
+func _check_doors() -> Dictionary:
+	const SEEDS: Array[int] = [1, 2, 3, 4, 5]
+	const WIDTHS: Array[float] = [0.9, 1.2, 1.6]
+	var cases: Array[Array] = [
+		["10_one_way", 10, 0, 2.5, 2400],
+		["1v1", 1, 1, 0.5, 1800],
+		["5v5", 5, 5, 3.0, 3000],
+		["20v20", 20, 20, 4.0, 5400],
+	]
+	var matrix := {}
+	for w in WIDTHS:
+		var w_key := "%.1f" % w
+		matrix[w_key] = {}
+		for spec in cases:
+			var trials: Array[Dictionary] = []
+			for sd in SEEDS:
+				var sim := _make_single_door_sim(sd, w, int(spec[1]), int(spec[2]), float(spec[3]))
+				trials.append(_run_door_trial(sim, int(spec[4])))
+			(matrix[w_key] as Dictionary)[spec[0]] = _summarize_trials(trials)
+
+	# Two doors in one long wall (20 vs 20 across 5 seeds), verifying both doors actually carry walkers across y = 0.
+	var two_trials: Array[Dictionary] = []
+	var both_doors_used := true
+	for sd in SEEDS:
+		var sim := _make_two_door_sim(sd, 1.2, 20)
+		var tr := _run_door_trial(sim, 3600)
+		var uses: Array = tr["door_uses"]
+		if uses.size() < 2 or int(uses[0]) < 5 or int(uses[1]) < 5:
+			both_doors_used = false
+		two_trials.append(tr)
+	var two_doors := _summarize_trials(two_trials)
+	two_doors["both_doors_used"] = both_doors_used
+
+	# Room with one door: 25 leave while 25 enter (tested at both 1.2 m and 0.9 m over 5 seeds each).
+	var room_12_trials: Array[Dictionary] = []
+	var room_09_trials: Array[Dictionary] = []
+	for sd in SEEDS:
+		room_12_trials.append(_run_door_trial(_make_room_sim(sd, 1.2, 25, 25), 5400))
+		room_09_trials.append(_run_door_trial(_make_room_sim(sd, 0.9, 25, 25), 5400))
+
+	# Explicit add_door(), worker-thread equivalence, state_hash sensitivity, and order-independence with doors.
+	var exp_sim := CrowdSim.new(11)
+	var d_id := exp_sim.add_door(Vector2(-0.5, 0.0), Vector2(0.5, 0.0))
+	exp_sim.add_agent(Vector2(0.0, -4.0), Vector2(0.0, 4.0))
+	exp_sim.add_agent(Vector2(0.1, 4.0), Vector2(0.0, -4.0))
+	var h_before := exp_sim.state_hash()
+	exp_sim.door_holder[d_id] = 1
+	var h_holder_changed := exp_sim.state_hash()
+
+	var sync_d := _make_single_door_sim(3, 0.9, 5, 5, 2.5)
+	var async_d := _make_single_door_sim(3, 0.9, 5, 5, 2.5)
+	for _s in 180:
+		sync_d.step()
+		async_d.start_step_async()
+		async_d.wait_for_step()
+
+	var ord_specs: Array[Array] = []
+	var orng := RandomNumberGenerator.new()
+	orng.seed = 404
+	for i in 10:
+		var side := -1.0 if i < 5 else 1.0
+		ord_specs.append([Vector2(orng.randf_range(-2.5, 2.5), side * orng.randf_range(3.0, 7.0)),
+				Vector2(orng.randf_range(-2.0, 2.0), -side * 8.0), orng.randf_range(1.25, 1.55), orng.randf()])
+	var fwd := CrowdSim.new(1)
+	var rev := CrowdSim.new(1)
+	for s_sim in [fwd, rev]:
+		s_sim.add_segment_obstacle(Vector2(-30.0, 0.0), Vector2(-0.6, 0.0), 0.1)
+		s_sim.add_segment_obstacle(Vector2(0.6, 0.0), Vector2(30.0, 0.0), 0.1)
+	for sp in ord_specs:
+		fwd.add_agent(sp[0], sp[1], sp[2], 0.3, 0, 1.0, Color.WHITE, 0.0, 0, sp[3])
+	for i in range(ord_specs.size() - 1, -1, -1):
+		var sp := ord_specs[i]
+		rev.add_agent(sp[0], sp[1], sp[2], 0.3, 0, 1.0, Color.WHITE, 0.0, 0, sp[3])
+	for _s in 180:
+		fwd.step()
+		rev.step()
+	var door_ord_err := 0.0
+	for i in ord_specs.size():
+		door_ord_err = maxf(door_ord_err, fwd.positions[i].distance_to(rev.positions[ord_specs.size() - 1 - i]))
+
+	return {
+		"matrix": matrix,
+		"two_doors_1.2": two_doors,
+		"room_25v25_1.2": _summarize_trials(room_12_trials),
+		"room_25v25_0.9": _summarize_trials(room_09_trials),
+		"explicit_door_id": d_id,
+		"explicit_door_count": exp_sim.door_count,
+		"hash_includes_door": h_before != h_holder_changed,
+		"async_eq": sync_d.state_hash() == async_d.state_hash(),
+		"door_order_max_err_mm": door_ord_err * 1000.0,
+	}

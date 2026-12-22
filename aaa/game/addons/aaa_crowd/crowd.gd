@@ -156,7 +156,7 @@ func advance(delta: float, viewer_world: Variant = null) -> int:
 			_interp_time = 0.0 if sim.step_index == 1 else clampf(_interp_time - sim.fixed_dt, 0.0, sim.fixed_dt)
 		_accumulator = minf(_accumulator + dt, sim.fixed_dt * 2.0)
 		if sim.step_index > 0:
-			_interp_time += dt
+			_interp_time = minf(_interp_time + dt, sim.fixed_dt)
 		if not sim.is_step_running() and _accumulator >= sim.fixed_dt:
 			_sync_handed_actors(sim.fixed_dt)
 			_accumulator -= sim.fixed_dt

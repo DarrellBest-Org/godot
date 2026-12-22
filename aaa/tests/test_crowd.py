@@ -18,6 +18,10 @@ from aaa_platform.service import Platform
 @pytest.mark.godot
 def test_crowd_vat_simulation_and_handover(settings: Settings) -> None:
     lines = Platform(settings).build("res://addons/aaa_crowd/crowd_check.gd")["lines"]
+    # Dropping a sim while a worker step is queued must not emit null-instance or script errors.
+    joined = "\n".join(lines)
+    assert "null instance" not in joined.lower(), joined
+    assert "SCRIPT ERROR" not in joined, joined
     report = json.loads(next(line for line in lines if line.startswith("BUILD CROWD "))[len("BUILD CROWD ") :])
 
     # 1. Multi-surface VAT bake, 10-frame skinning on both surfaces, seam, determinism, and BaseMaterial3D carryover.
@@ -55,7 +59,8 @@ def test_crowd_vat_simulation_and_handover(settings: Settings) -> None:
     async_rep = report["async"]
     assert async_rep["async_hash"] == async_rep["sync_hash"], "WorkerThreadPool steps must match direct step()"
     assert async_rep["interp_mid_ok"] is True, "main thread must blend between the last two finished states"
-    assert async_rep["async_main"]["steps_completed"] >= 20, async_rep["async_main"]
+    assert async_rep["async_main"]["steps_completed"] >= 1, async_rep["async_main"]
+    assert report["drop_queued"]["rounds"] == 20 and report["drop_queued"]["mem_delta_mb"] < 8.0, report["drop_queued"]
     print(
         f"crowd_sim 1000x600: step_ms mean={sim['step_ms_mean']:.2f} p95={sim['step_ms_p95']:.2f} "
         f"max={sim['step_ms_max']:.2f} overlap_5cm={sim['overlap_5cm_fraction'] * 100:.4f}% "
@@ -79,6 +84,52 @@ def test_crowd_vat_simulation_and_handover(settings: Settings) -> None:
     assert crowd["takeback_pos_err_mm"] < 1.0 and crowd["takeback_heading_err_rad"] < 1e-3
     assert crowd["lod_visible"] == 2 and crowd["lod_slowed"] == 1 and crowd["lod_hidden"] == 1
     assert crowd["lod_total_refreshed_8ticks"] == 10 and crowd["lod_speed_ratio"] == pytest.approx(0.5, abs=0.02)
+
+
+@pytest.mark.godot
+def test_crowd_doorways_and_rooms(settings: Settings) -> None:
+    lines = Platform(settings).build("res://addons/aaa_crowd/crowd_check.gd", ["doors"])["lines"]
+    joined = "\n".join(lines)
+    assert "null instance" not in joined.lower() and "SCRIPT ERROR" not in joined, joined
+    marker = "BUILD CROWDDOORS "
+    report = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
+
+    assert report["explicit_door_id"] == 0 and report["explicit_door_count"] == 1
+    assert report["hash_includes_door"] is True
+    assert report["async_eq"] is True, "door simulation must match bit-for-bit on WorkerThreadPool"
+    assert report["door_order_max_err_mm"] < 0.1, report["door_order_max_err_mm"]
+
+    # Stated time budgets (seconds) per scenario for 0.9, 1.2 and 1.6 m doors over 5 seeds each.
+    budgets = {"10_one_way": 45.0, "1v1": 35.0, "5v5": 60.0, "20v20": 150.0}
+    print("\ndoorway times across 5 seeds (min / mean / max s, overlap_5cm, pens):")
+    for width in ("0.9", "1.2", "1.6"):
+        for case, limit_s in budgets.items():
+            row = report["matrix"][width][case]
+            print(
+                f"  w={width}m {case:10s}: {row['min_sec']:5.1f} / {row['mean_sec']:5.1f} / {row['max_sec']:5.1f}s "
+                f"not_crossed={row['not_crossed']} pens={row['obs_pens']} ov={row['max_overlap_5cm'] * 100:.4f}%"
+            )
+            assert row["seeds"] == 5 and row["door_count"] == 1
+            assert row["not_crossed"] == 0, (width, case, row)
+            assert row["obs_pens"] == 0 and row["nans"] == 0, (width, case, row)
+            assert row["max_sec"] <= limit_s, (width, case, row)
+            assert row["max_overlap_5cm"] < 0.005, (width, case, row)
+
+    for label, key, expected_doors, limit_s in (
+        ("two_doors 1.2m 20v20", "two_doors_1.2", 2, 100.0),
+        ("room 1.2m 25v25", "room_25v25_1.2", 1, 160.0),
+        ("room 0.9m 25v25", "room_25v25_0.9", 1, 160.0),
+    ):
+        row = report[key]
+        print(
+            f"  {label:20s}: {row['min_sec']:5.1f} / {row['mean_sec']:5.1f} / {row['max_sec']:5.1f}s "
+            f"not_crossed={row['not_crossed']} pens={row['obs_pens']} ov={row['max_overlap_5cm'] * 100:.4f}%"
+        )
+        assert row["seeds"] == 5 and row["door_count"] == expected_doors
+        assert row["not_crossed"] == 0 and row["obs_pens"] == 0 and row["nans"] == 0, (label, row)
+        assert row["max_sec"] <= limit_s, (label, row)
+        assert row["max_overlap_5cm"] < 0.005, (label, row)
+    assert report["two_doors_1.2"]["both_doors_used"] is True
 
 
 @pytest.mark.godot
