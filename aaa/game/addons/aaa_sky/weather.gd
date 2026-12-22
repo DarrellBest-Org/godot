@@ -32,8 +32,8 @@ const KINDS: Dictionary[Kind, Dictionary] = {
 		cloud_height_variation = 0.6, cirrus = 0.0, visibility_km = 11.0, wind = Vector2(8.0, 3.0), gusts = 0.4,
 		storminess = 0.4, rain = 0.35, wetness = 1.0},
 	Kind.STORM: {cloud_cover = 0.97, cloud_base_km = 1.0, cloud_thickness_km = 5.0, cloud_density = 110.0,
-		cloud_height_variation = 0.9, cirrus = 0.0, visibility_km = 12.0, wind = Vector2(17.0, 6.0), gusts = 1.0,
-		storminess = 1.0, rain = 1.0, wetness = 1.0, lightning = 4.0},
+		cloud_height_variation = 0.9, cirrus = 0.0, altocumulus = 0.9, visibility_km = 25.0,
+		wind = Vector2(17.0, 6.0), gusts = 1.0, storminess = 1.0, rain = 1.0, wetness = 1.0, lightning = 4.0},
 }
 
 @export_group("Clouds")
