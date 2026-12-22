@@ -29,6 +29,7 @@ EXPECTED = {
     "make_graffiti_decal",
     "make_leaf_texture",
     "bake_impostor",
+    "bake_wear",
     "make_stained_glass",
     "make_stain_texture",
     "measure_ghost_trail",

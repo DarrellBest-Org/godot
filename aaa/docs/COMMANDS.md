@@ -27,6 +27,7 @@ review), 2 usage error or missing tool.
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
+| `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
@@ -78,6 +79,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
+| `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `make_leaf_texture`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`) | see "Decals" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
@@ -296,6 +298,35 @@ Fragments take light from the bake's probes, not the lightmap. Collision: a pile
 height, plus a convex hull (the fragment's own mesh) per large fragment lying loose outside it. Medium and small
 pieces have none; thin litter stays walk-through. The body's footstep surface is `surface` (default `rubble`), and it
 is left out of the Blender reference export. The state adds `collision_triangles` and `collision_hulls`.
+
+## Wear volumes
+
+`aaa wear res://slices/pool/pool.tscn` (MCP `bake_wear`) bakes where wear goes from the scene's own shape, so
+dirt, water and rust follow the geometry instead of noise. `gdscripts/wear_dump.gd` writes every visible mesh
+triangle in world space with its class (solid; see-through: alpha-blended or alpha-scissor materials; metal:
+`metallic` 0.5 or more, or the material's `aaa_wear_class` meta set to `"metal"`), and the box from the scene's first
+`AaaWearVolume` (`addons/aaa_render/wear_volume.gd`: centre, `size`, `voxel_size`). `wear.py` lays the surface area
+on the voxel grid (two passes: surfaces sealed inside geometry, such as the end caps where wall modules butt,
+are dropped because they face no open air), then writes four fields as RGBA8:
+
+| Channel | Field | How |
+|---|---|---|
+| R | surfaces nearby / 4 | Gaussian-weighted surface area (sigma 0.15 m), normalized so a flat wall reads 1 at 0.15 m: inside corner ~1.7, three-way ~2.1, outside edge < 0.85 |
+| G | run-off | sky share x 2.5 at each near-surface voxel, carried downward along surfaces (never through solids), 1/e after 3 m |
+| B | rust run-off | metal surface nearby, carried straight down (also through air, so it drips onto floors), 1/e after 1.6 m |
+| A | sky exposure | share of 17 upward rays (vertical, rings at 35 and 60 degrees) that leave the box without crossing a solid; see-through and thin metal (frames, mullions) do not block |
+
+Output: `<prefix>.png` (Y slices stacked; rows Z, columns X), `<prefix>.png.import` (Godot's 3D texture importer,
+lossless; an existing one keeps its uid) and `<prefix>.json` (box, voxel, triangle counts, means). The bake is
+deterministic. The pool's (29 x 12.6 x 12.8 m at 0.1 m, 4.7 M voxels, 545 k triangles) takes about 15 s.
+
+Shaders opt in with `#include "res://addons/aaa_render/shaders/wear.gdshaderinc"`, then
+`Wear w = wear_at(world_pos, world_normal)` and `wear_apply(w, world_pos, world_normal, porosity, albedo,
+roughness)`; or read `w.crevice`, `w.edge`, `w.runoff`, `w.rust`, `w.sky` themselves (the pool's tile shader drops
+tiles where water runs, the metal shader rusts there). Per-material dials: `wear_grime`, `wear_runoff`, `wear_rust`
+and the three colours. The node finds every ShaderMaterial under its parent that declares `wear_volume` and sets
+the box and texture on it; `strength` 0 (or no texture) leaves every surface as it was. Re-run `aaa wear` after
+moving geometry, as with a lightmap.
 
 ## Impostors
 

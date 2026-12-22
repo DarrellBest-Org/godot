@@ -176,6 +176,8 @@
 [ext_resource type="Script" path="res://addons/aaa_render/stained_glass.gd" id="174_gi1ti"]
 [ext_resource type="Texture2D" path="res://textures/glass/pool_stained_glass.png" id="175_o81nu"]
 [ext_resource type="LightmapGIData" path="res://slices/pool/pool.lmbake" id="176_a86o6"]
+[ext_resource type="Script" path="res://addons/aaa_render/wear_volume.gd" id="wear_script"]
+[ext_resource type="CompressedTexture3D" path="res://slices/pool/pool_wear.png" id="wear_tex"]
 [ext_resource type="PackedScene" path="res://kit/pool/pool_breaker_box.glb" id="177_eqj0t"]
 [ext_resource type="Script" path="res://slices/pool/breaker.gd" id="178_1b54h"]
 [ext_resource type="PackedScene" path="res://player/player.tscn" id="179_0ggbq"]
@@ -4815,6 +4817,12 @@ mesh = SubResource("SphereMesh_jf4jw")
 bounces = 4
 max_texture_size = 4096
 light_data = ExtResource("176_a86o6")
+
+[node name="Wear" type="Node3D" parent="." unique_id=506896367]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.1, 4.3, 0)
+script = ExtResource("wear_script")
+size = Vector3(29, 12.6, 12.8)
+volume = ExtResource("wear_tex")
 
 [node name="Breaker" type="Node3D" parent="." unique_id=1003923745 instance=ExtResource("177_eqj0t")]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -11.988, 1.4, -4)
