@@ -398,20 +398,54 @@ outside), `height_at_global(position)` in the world. They work before the node i
 ## Destruction (`addons/aaa_destruction`)
 
 `voronoi_fracture.gd` (`AaaVoronoiFracture`) is a pure static Voronoi fracture module: `fracture(solid, seeds, rng_seed,
-cluster)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex `Mesh`) by neighbouring
-bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs, volume (m^3) and centre
-of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut faces go to surface 1
-(inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an impact point and larger
-slabs farther away. Same seed, byte-identical output (`chunks_digest`).
+cluster, relief, parallel)` clips a convex solid (box `Vector3` in meters, outward `Array[Plane]`, or closed convex
+`Mesh`) by neighbouring bisector planes and returns closed convex chunks with vertices, triangles, outward normals, UVs,
+volume (m^3) and centre of mass (m). Outer faces stay on surface 0 with meter UVs continuous with the unbroken face; cut
+faces go to surface 1 (inner material). Passing `cluster` (`point`, `radius`, `share`) clusters smaller chunks near an
+impact point and larger slabs farther away. Passing `relief` (`amplitude`, `step`) subdivides and displaces interior cut
+faces with a deterministic 3D noise field that is identical on both sides of every cut and zero on the solid's outer
+edges (so neighbours fit without gaps before breaking), while keeping `hull_points` as the simple convex hull for
+collision. When `parallel` is true (default) and called from the main thread, per-chunk clipping and relief run over
+`WorkerThreadPool.add_group_task` into pre-sized slots (falling back serially inside pool tasks so concurrent prepares
+never deadlock), producing byte-identical geometry to a single-threaded run (`chunks_digest`).
 
-`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`, prepares the Voronoi
-fracture ahead of time on `WorkerThreadPool` (or synchronously in `_ready` when `prepare_in_thread = false`), and on
-`break_at(point, impulse)` swaps it for `RigidBody3D` chunks with `ConvexPolygonShape3D` collision, mass equal to
-`volume * density`, and an outward impulse falling off with `impulse_falloff`. Chunks farther than `hold_radius` stay
-fixed until hit directly and never count against the live cap; pieces smaller than `small_piece_size` are freed after
-`small_piece_lifetime` seconds; a static `max_live_bodies` cap bounds loose dynamic chunks across every
-`AaaFractureBody` (oldest first), and reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound
-and VFX hooks. Check headless and rendered (`tests/test_fracture.py`):
+`fracture_body.gd` (`AaaFractureBody`, a `Node3D`) shows the unbroken box as one `StaticBody3D`. By default
+(`prepare_on_ready = false`), untouched walls hold no pieces until the first `break_at(point, impulse)`, which spreads
+Voronoi fracture and cut relief over `WorkerThreadPool.add_group_task`, shows an immediate crack decal and dust puff,
+and spreads chunk mesh, `RigidBody3D` and `ConvexPolygonShape3D` building across frames (`build_chunks_per_frame`,
+`build_budget_ms`). Set `prepare_on_ready = true` for walls that must break on the exact frame of `break_at()`. Call
+`await AaaFractureBody.prewarm(parent = null)` during scene loading to build shared textures, fragment meshes and
+materials and render each concrete, decal, rubble MultiMesh and `GPUParticles3D` pipeline once in a 16x16 `SubViewport`
+(freeing everything it adds), so the first break costs the same as later breaks.
+
+Cut faces default to the rubble kit's concrete shader (`fracture_concrete.gdshader` on
+`addons/aaa_rubble/rubble_common.gdshaderinc`) with chipped edges and exposed aggregate; `fracture_fx.gd` emits a light
+concrete dust and crumb burst (`GPUParticles3D`, off headless) when loose chunks break, lighter dust puffs where big
+pieces land, and prepares wall-foot small concrete rubble from `aaa_rubble` off the main thread before applying its
+MultiMeshes, dust bed and collision across frames. Fallen pieces rest on any `RubbleField` heap via `surface_at` and
+freeze static after `settle_time` seconds of stillness. Global caps bound both loose (`max_live_bodies`, default 256)
+and settled (`max_settled_bodies` / exported `settled_body_cap`, default 512, 0 unbounded) chunks across all walls,
+retiring the oldest first; retiring a chunk (by small-piece expiry or either cap) transitively wakes any settled pieces
+resting on or stacked above it so nothing stays frozen in mid-air. Chunks farther than `hold_radius` stay fixed until
+hit directly and never count against either cap; pieces smaller than `small_piece_size` expire after
+`small_piece_lifetime` seconds; reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound and
+VFX hooks.
+
+**Measured timing** (4 x 3 x 0.3 m concrete wall, all defaults on — relief, dust, crumbs, foot rubble, lazy thread —
+Godot 4.7.2-stable Forward+ with Jolt Physics on Ubuntu 24.04.5 LTS, AMD Ryzen 9 9950X3D 16-core / 32-thread; rendered
+runs at 1280x720 with sky, directional shadows and textured floor on llvmpipe software Vulkan 1.4.318):
+
+- Cutting (headless): 40 pieces flat ~3.9 ms / with relief ~38.0 ms; 120 pieces flat ~18.1 ms / with relief ~78.3 ms.
+- Headless break (4 s window, ~6.9 ms idle frame): 40 pieces appear in ~76-83 ms, worst frames <= 10.7 ms; 120 pieces
+  appear in ~159-160 ms, worst frames <= 11.2 ms.
+- Rendered break on llvmpipe after `prewarm()` (~1.19 s once at load): first and later breaks match (~213-217 ms to
+  40 pieces, worst frames ~76-82 ms over a ~48-57 ms software-rasterised median; ~388-394 ms to 120 pieces, worst
+  frames ~93-110 ms over a ~56-58 ms median).
+
+**Determinism and networking.** Only the cut is the same on every machine (same seed, same pieces); the rigid-body
+physics after it is not. For co-op, the server must own the pieces, or they are for show only.
+
+Check headless and rendered (`tests/test_fracture.py`):
 `godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
 `godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
 

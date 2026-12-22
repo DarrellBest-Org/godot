@@ -1,8 +1,8 @@
 # G14 Destruction
 
-**Rating: 18 / 100.** Goal: 100. Breaking things.
+**Rating: 26 / 100.** Goal: 100. Breaking things.
 
-**Rating basis:** Step 1 of the destruction add-on (`aaa_destruction`): Voronoi fracture of boxes and convex solids, clipped off the main thread, and a wall that breaks into rigid pieces round the hit while the rest stands. Not timed on a real GPU, not networked.
+**Rating basis:** Step 2 of the destruction add-on (`aaa_destruction`): broken faces are rough concrete in the rubble kit's own material, the break throws dust and crumbs, and pieces settle onto a heap at the wall's foot. An untouched wall holds no pieces; the first hit cuts it on worker threads and 40 pieces appear about 80 ms later. Not timed on a real GPU, not networked, and only boxes and convex solids break.
 
 ## What 100 looks like
 
@@ -33,8 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `AaaVoronoiFracture` (deterministic, closed convex pieces, pieces small near the hit) and `AaaFractureBody` (break at a point, held pieces, live-piece cap, expiry).
-- **Gap to 100:** Rough detail on broken faces, a support graph so undercut parts fall, networking, light and navigation updates, sound and dust, frame time on the reference GPU.
+- **Ours:** `AaaVoronoiFracture` (deterministic, closed pieces, rough cut faces that still fit their neighbours) and `AaaFractureBody` (break at a point, held pieces, dust, foot rubble, settling, caps on loose and settled pieces, expiry, `prewarm()`).
+- **Gap to 100:** Real walls with openings, plaster, brick and steel inside, a support graph so undercut parts fall, networking, light and navigation updates, sound, frame time on the reference GPU.
 
 ## How it gets built
 

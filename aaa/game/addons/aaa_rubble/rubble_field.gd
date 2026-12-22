@@ -136,7 +136,262 @@ var _shape_noise: FastNoiseLite
 
 func _ready() -> void:
 	add_to_group(&"aaa_state")
-	generate()
+	if not has_meta(&"aaa_defer_generate"):
+		generate()
+
+
+## Thread-safe offline preparation of fragment buffers, dust-bed Image, and collision faces (no SceneTree or GPU calls).
+## Pair with `apply_prepared_step()` on the main thread to build the pile across several frames without a main-thread hitch.
+func prepare_offline_data() -> Dictionary:
+	var started := Time.get_ticks_usec()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var size_low := maxf(size_min, 0.001)
+	var size_high := maxf(size_max, size_low * 1.001)
+	var cell := maxf(cell_size, 0.1)
+	var share := float(OS.get_environment("AAA_RUBBLE_SCALE")) if OS.has_environment("AAA_RUBBLE_SCALE") else 1.0
+	var count := maxi(0, roundi(fragment_count * clampf(share, 0.0, 1.0)))
+	var face_sets := _fragment_face_sets(rng)
+	var shape_noise := _heap_noise()
+	var contacts := PackedFloat32Array()
+	var shares := _cumulative_shares()
+	var power := 1.0 - size_exponent
+	var log_uniform := absf(power) < 1e-6
+	var low := log(size_low) if log_uniform else pow(size_low, power)
+	var high := log(size_high) if log_uniform else pow(size_high, power)
+	var buffers: Dictionary[Vector3i, PackedFloat32Array] = {}
+	var counts := {"large": 0, "medium": 0, "small": 0}
+	var kind_counts := PackedInt32Array([0, 0, 0, 0])
+	var hidden := 0
+	var loose_large: Array = []
+	var half := footprint * 0.5
+	var drifts := FastNoiseLite.new()
+	drifts.seed = seed
+	drifts.frequency = 0.45
+	drifts.fractal_octaves = 3
+	var thinned := 0
+	for i in count:
+		var loose := rng.randf() < spill
+		var angle := rng.randf() * TAU
+		var radius := sqrt(rng.randf()) if not loose else rng.randf_range(1.0, 1.35)
+		var x := cos(angle) * radius * half.x
+		var z := sin(angle) * radius * half.y
+		if rectangular:
+			x = rng.randf_range(-half.x, half.x)
+			z = rng.randf_range(-half.y, half.y)
+		elif banked:
+			z = absf(sin(angle)) * radius * footprint.y - half.y
+		var pick := low + rng.randf() * (high - low)
+		var sz := exp(pick) if log_uniform else pow(pick, 1.0 / power)
+		var surf := _surface_with_noise(x, z, shape_noise)
+		var y := rng.randf() * surf
+		var drift := drifts.get_noise_2d(x, z) * 0.5 + 0.5
+		if rng.randf() > smoothstep(patchiness - 0.3, patchiness + 0.15, drift) and patchiness > 0.0:
+			thinned += 1
+			continue
+		if surf - y > sz:
+			hidden += 1
+			continue
+		var kind := 0 if sz >= large_size else (2 if sz < small_size else 1)
+		counts[CLASSES[kind]] += 1
+		var stock := _pick_kind(shares, rng.randf())
+		kind_counts[stock] += 1
+		var extent := _extent(stock, sz, rng)
+		var basis := Basis.from_euler(Vector3(0.0, rng.randf() * TAU, 0.0))
+		var lean := 0.4 if stock == Kind.CONCRETE else 0.3
+		var tilt := Vector3(rng.randf_range(-lean, lean), 0.0, rng.randf_range(-lean, lean))
+		if stock == Kind.CONCRETE and rng.randf() < 0.5:
+			tilt.x += PI
+		elif stock == Kind.BRICK and rng.randf() < 0.25:
+			tilt.x += PI * 0.5
+		var slope := _slope_with_noise(Vector2(x, z), shape_noise)
+		basis = Basis(Quaternion(Vector3.UP, Vector3(-slope.x, 1.0, -slope.y).normalized())) \
+				* Basis.from_euler(tilt) * basis
+		basis = basis.scaled_local(extent)
+		if banked:
+			z = maxf(z, 0.5 * (absf(basis.x.z) + absf(basis.y.z) + absf(basis.z.z)) - half.y)
+		var above := extent.y * 0.5
+		var origin := Vector3(x, y + above, z)
+		if contact_min_size > 0.0 and sz >= contact_min_size and surf < 0.03:
+			var blot := maxf(extent.x, extent.z) * 1.7
+			contacts.append_array(PackedFloat32Array([
+				blot * cos(angle), 0.0, blot * sin(angle), x,
+				0.0, 1.0, 0.0, y + 0.004,
+				-blot * sin(angle), 0.0, blot * cos(angle), z,
+				1.0, 1.0, 1.0, clampf(extent.y / 0.03, 0.35, 1.0)]))
+		var variant := rng.randi() % VARIANTS
+		var mesh_index := stock * VARIANTS + variant
+		var key := Vector3i(roundi(x / cell), roundi(z / cell), kind * KINDS * VARIANTS + mesh_index)
+		if kind == 0 and loose:
+			loose_large.append([mesh_index, Transform3D(basis, origin)])
+		if not buffers.has(key):
+			buffers[key] = PackedFloat32Array()
+		var finish := _finish(stock, rng)
+		buffers[key].append_array(PackedFloat32Array([
+			basis.x.x, basis.y.x, basis.z.x, origin.x,
+			basis.x.y, basis.y.y, basis.z.y, origin.y,
+			basis.x.z, basis.y.z, basis.z.z, origin.z,
+			finish.r, finish.g, finish.b, 1.0,
+			float(stock), rng.randf(), maxf(0.0, surf - y), above,
+		]))
+	var covered: Dictionary[Vector3i, int] = {}
+	if skip_covered and peak_height > 0.1:
+		covered = _drop_covered(buffers)
+	for key: Vector3i in covered:
+		var dropped: int = covered[key]
+		hidden += dropped
+		@warning_ignore("integer_division")
+		counts[CLASSES[key.z / (KINDS * VARIANTS)]] -= dropped
+		@warning_ignore("integer_division")
+		kind_counts[key.z % (KINDS * VARIANTS) / VARIANTS] -= dropped
+	var keys := buffers.keys()
+	keys.sort()
+	var fingerprint := 0
+	for key: Vector3i in keys:
+		fingerprint = hash([fingerprint, key, hash(buffers[key])])
+	var dust_img: Image = _dust_bed_image() if dust_bed else null
+	var col_faces := _collision_surface_faces(shape_noise) if peak_height >= collision_min_height else PackedVector3Array()
+	var loose_hulls: Array[PackedVector3Array] = []
+	if peak_height >= collision_min_height:
+		for entry: Array in loose_large:
+			var at: Transform3D = entry[1]
+			var pts := PackedVector3Array()
+			for face: Array in face_sets[int(entry[0])]:
+				for p: Vector3 in face[0]:
+					pts.append(at * p)
+			loose_hulls.append(pts)
+	return {
+		"started": started, "count": count, "face_sets": face_sets, "shape_noise": shape_noise,
+		"buffers": buffers, "keys": keys, "fingerprint": fingerprint, "counts": counts, "kind_counts": kind_counts,
+		"hidden": hidden, "thinned": thinned, "contacts": contacts, "dust_image": dust_img,
+		"collision_faces": col_faces, "loose_hulls": loose_hulls,
+	}
+
+
+## Incrementally builds scene nodes from `prepare_offline_data()` on the main thread; returns true once complete.
+@warning_ignore("integer_division")
+func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
+	if not state.has("stage"):
+		for child in get_children():
+			if child.has_meta(&"aaa_rubble"):
+				remove_child(child)
+				child.queue_free()
+		_shape_noise = data["shape_noise"]
+		var meshes: Dictionary[int, Mesh] = {}
+		var face_sets: Array = data["face_sets"]
+		for key: Vector3i in data["keys"]:
+			var piece: int = key.z % (KINDS * VARIANTS)
+			if not meshes.has(piece):
+				meshes[piece] = _mesh_from_faces(face_sets[piece])
+		state["meshes"] = meshes
+		state["fill"] = wetted(material if material != null else _kit_material(), wetness)
+		state["cell_cursor"] = 0
+		state["hull_cursor"] = 0
+		state["triangles"] = 0
+		state["stage"] = 0
+		return false
+	var stage := int(state["stage"])
+	if stage == 0:
+		var keys: Array = data["keys"]
+		var buffers: Dictionary = data["buffers"]
+		var meshes: Dictionary = state["meshes"]
+		var fill: Material = state["fill"]
+		var cursor := int(state["cell_cursor"])
+		var end_i := mini(cursor + 4, keys.size())
+		var tris := int(state["triangles"])
+		for i in range(cursor, end_i):
+			var key: Vector3i = keys[i]
+			var piece: int = key.z % (KINDS * VARIANTS)
+			var mesh: Mesh = meshes[piece]
+			tris += (mesh as ArrayMesh).surface_get_array_len(0) / 3 * ((buffers[key] as PackedFloat32Array).size() / 20)
+			add_child(_cell(key, buffers[key], mesh, fill))
+		state["triangles"] = tris
+		state["cell_cursor"] = end_i
+		if end_i >= keys.size():
+			state["stage"] = 1
+		return false
+	if stage == 1:
+		var contacts: PackedFloat32Array = data["contacts"]
+		if not contacts.is_empty():
+			add_child(_contact_blots(contacts))
+		state["stage"] = 2
+		return false
+	if stage == 2:
+		if data["dust_image"] != null:
+			add_child(_dust_bed_from_image(data["dust_image"] as Image))
+		state["stage"] = 3
+		return false
+	if stage == 3:
+		var faces: PackedVector3Array = data["collision_faces"]
+		if faces.is_empty():
+			_finish_prepared_stats(data, int(state["triangles"]), 0, 0)
+			return true
+		var body := StaticBody3D.new()
+		body.name = "Collision"
+		body.set_meta(&"aaa_rubble", true)
+		body.set_meta(&"aaa_surface", surface)
+		body.add_to_group(&"aaa_no_reference")
+		var surf_shape := ConcavePolygonShape3D.new()
+		surf_shape.set_faces(faces)
+		var shape := CollisionShape3D.new()
+		shape.name = "Surface"
+		shape.shape = surf_shape
+		body.add_child(shape)
+		state["col_body"] = body
+		state["stage"] = 4
+		return false
+	if stage == 4:
+		var body: StaticBody3D = state["col_body"]
+		var hulls: Array = data["loose_hulls"]
+		var hcur := int(state["hull_cursor"])
+		var hend := mini(hcur + 6, hulls.size())
+		for i in range(hcur, hend):
+			var hull := ConvexPolygonShape3D.new()
+			hull.points = hulls[i] as PackedVector3Array
+			var piece := CollisionShape3D.new()
+			piece.name = "Piece%d" % body.get_child_count()
+			piece.shape = hull
+			body.add_child(piece)
+		state["hull_cursor"] = hend
+		if hend >= hulls.size():
+			state["stage"] = 5
+		return false
+	if stage == 5:
+		var body: StaticBody3D = state["col_body"]
+		var faces: PackedVector3Array = data["collision_faces"]
+		var hulls: Array = data["loose_hulls"]
+		add_child(body)
+		_finish_prepared_stats(data, int(state["triangles"]), faces.size() / 3, hulls.size())
+		return true
+	return true
+
+
+@warning_ignore("integer_division")
+func _finish_prepared_stats(data: Dictionary, triangles: int, col_tris: int, col_hulls: int) -> void:
+	var counts: Dictionary = data["counts"]
+	var kind_counts: PackedInt32Array = data["kind_counts"]
+	stats = {
+		"requested": int(data["count"]),
+		"fingerprint": str(data["fingerprint"]),
+		"drawn": counts["large"] + counts["medium"] + counts["small"],
+		"hidden": int(data["hidden"]),
+		"thinned": int(data["thinned"]),
+		"large": counts["large"],
+		"medium": counts["medium"],
+		"small": counts["small"],
+		"multimeshes": (data["keys"] as Array).size(),
+		"triangles": triangles,
+		"far_triangles": 0,
+		"contacts": (data["contacts"] as PackedFloat32Array).size() / 16,
+		"scans": 0,
+		"kinds": {
+			"concrete": kind_counts[Kind.CONCRETE], "plaster": kind_counts[Kind.PLASTER],
+			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK],
+		},
+		"collision_triangles": col_tris,
+		"collision_hulls": col_hulls,
+		"seconds": (Time.get_ticks_usec() - int(data["started"])) / 1000000.0,
+	}
 
 
 ## Rebuilds the fragments from the settings. Returns the stats also kept in `stats`.
@@ -505,6 +760,12 @@ func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
 ## The pile's surface height at a point (meters, from its middle): a dome with a wandering outline, humps and hollows.
 ## Its middle is always `peak_height`; a `banked` pile has it at the middle of the wall's foot.
 func surface_at(x: float, z: float) -> float:
+	if _shape_noise == null:
+		return 0.0
+	return _surface_with_noise(x, z, _shape_noise)
+
+
+func _surface_with_noise(x: float, z: float, shape_noise: FastNoiseLite) -> float:
 	var half := footprint * 0.5
 	if rectangular:
 		return peak_height
@@ -517,10 +778,16 @@ func surface_at(x: float, z: float) -> float:
 	if radius >= 1.0:
 		return 0.0
 	var away := smoothstep(0.0, 0.45, radius) * lumpiness
-	var broad := _shape_noise.get_noise_2d(humps.x, humps.y) * away
-	var lobes := _shape_noise.get_noise_2d(humps.x * 0.6 + 40.0, humps.y * 0.6) * away
+	var broad := shape_noise.get_noise_2d(humps.x, humps.y) * away
+	var lobes := shape_noise.get_noise_2d(humps.x * 0.6 + 40.0, humps.y * 0.6) * away
 	var reach := minf(radius * (1.0 + 0.9 * maxf(lobes + 0.15 * away, 0.0)), 1.0)
 	return peak_height * pow(1.0 - reach * reach, 1.5) * (1.0 + 1.1 * broad)
+
+
+func _slope_with_noise(at: Vector2, shape_noise: FastNoiseLite) -> Vector2:
+	const STEP := 0.05
+	return Vector2(_surface_with_noise(at.x + STEP, at.y, shape_noise) - _surface_with_noise(at.x - STEP, at.y, shape_noise),
+			_surface_with_noise(at.x, at.y + STEP, shape_noise) - _surface_with_noise(at.x, at.y - STEP, shape_noise)) / (2.0 * STEP)
 
 
 func _heap_noise() -> FastNoiseLite:
@@ -529,6 +796,26 @@ func _heap_noise() -> FastNoiseLite:
 	noise.frequency = 1.1  # over a normalized heap: a handful of humps
 	noise.fractal_octaves = 3
 	return noise
+
+
+func _collision_surface_faces(shape_noise: FastNoiseLite) -> PackedVector3Array:
+	var half := footprint * 0.5
+	var point := func(ring: int, segment: int) -> Vector3:
+		var radius := float(ring) / SURFACE_RINGS
+		var angle := (PI if banked else TAU) * segment / SURFACE_SEGMENTS
+		var x := cos(angle) * radius * half.x
+		var z := sin(angle) * radius * half.y if not banked else sin(angle) * radius * footprint.y - half.y
+		return Vector3(x, _surface_with_noise(x, z, shape_noise), z)
+	var faces := PackedVector3Array()
+	for ring in SURFACE_RINGS:
+		for segment in SURFACE_SEGMENTS:
+			var a: Vector3 = point.call(ring, segment)
+			var b: Vector3 = point.call(ring, segment + 1)
+			var c: Vector3 = point.call(ring + 1, segment + 1)
+			var d: Vector3 = point.call(ring + 1, segment)
+			# Godot's front faces are clockwise from above; ring 0's a and b are both the middle, so its fan is a, d, c.
+			faces.append_array([a, d, c] if ring == 0 else [a, c, b, a, d, c])
+	return faces
 
 
 ## One static body: the pile's surface as a triangle mesh over its ellipse, and a convex hull per loose large
@@ -540,22 +827,7 @@ func _collision(meshes: Array[Mesh], loose_large: Array) -> Dictionary:
 	body.set_meta(&"aaa_rubble", true)
 	body.set_meta(&"aaa_surface", surface)
 	body.add_to_group(&"aaa_no_reference")  # the Blender reference export would turn the trimesh into a mesh
-	var half := footprint * 0.5
-	var point := func(ring: int, segment: int) -> Vector3:
-		var radius := float(ring) / SURFACE_RINGS
-		var angle := (PI if banked else TAU) * segment / SURFACE_SEGMENTS
-		var x := cos(angle) * radius * half.x
-		var z := sin(angle) * radius * half.y if not banked else sin(angle) * radius * footprint.y - half.y
-		return Vector3(x, surface_at(x, z), z)
-	var faces := PackedVector3Array()
-	for ring in SURFACE_RINGS:
-		for segment in SURFACE_SEGMENTS:
-			var a: Vector3 = point.call(ring, segment)
-			var b: Vector3 = point.call(ring, segment + 1)
-			var c: Vector3 = point.call(ring + 1, segment + 1)
-			var d: Vector3 = point.call(ring + 1, segment)
-			# Godot's front faces are clockwise from above; ring 0's a and b are both the middle, so its fan is a, d, c.
-			faces.append_array([a, d, c] if ring == 0 else [a, c, b, a, d, c])
+	var faces := _collision_surface_faces(_shape_noise)
 	var surface := ConcavePolygonShape3D.new()
 	surface.set_faces(faces)
 	var shape := CollisionShape3D.new()
@@ -609,8 +881,8 @@ func _cell(key: Vector3i, buffer: PackedFloat32Array, mesh: Mesh, fill: Material
 ## The fragment meshes, KINDS x VARIANTS, kind-major. Each is a unit box ([-0.5, 0.5] on every axis; instances
 ## scale it to the piece's size) cut by random fracture planes: a convex piece whose faces carry a tag in UV.x
 ## (BROKEN, FRONT, BACK, SIDE) for the material.
-static func _fragment_meshes(rng: RandomNumberGenerator) -> Array[Mesh]:
-	var meshes: Array[Mesh] = []
+static func _fragment_face_sets(rng: RandomNumberGenerator) -> Array:
+	var sets: Array = []
 	for stock in KINDS:
 		for variant in VARIANTS:
 			var faces := _box_faces(stock)
@@ -635,7 +907,14 @@ static func _fragment_meshes(rng: RandomNumberGenerator) -> Array[Mesh]:
 						cuts.append(Plane(_random_direction(rng), rng.randf_range(0.4, 0.47)))
 			for plane in cuts:
 				faces = clip_faces(faces, plane)
-			meshes.append(_mesh_from_faces(faces))
+			sets.append(faces)
+	return sets
+
+
+static func _fragment_meshes(rng: RandomNumberGenerator) -> Array[Mesh]:
+	var meshes: Array[Mesh] = []
+	for faces: Array in _fragment_face_sets(rng):
+		meshes.append(_mesh_from_faces(faces))
 	return meshes
 
 
@@ -914,9 +1193,7 @@ func _contact_blots(buffer: PackedFloat32Array) -> MultiMeshInstance3D:
 	return node
 
 
-## The bed of dust and grit: a Decal over the footprint and a third past it, its coverage a noisy falloff
-## (deterministic for the seed) so the debris thins out unevenly onto the floor. It leaves the debris itself out.
-func _dust_bed() -> Decal:
+func _dust_bed_image() -> Image:
 	var size := 256
 	var noise := FastNoiseLite.new()
 	noise.seed = seed
@@ -938,6 +1215,10 @@ func _dust_bed() -> Decal:
 			cover *= lerpf(0.75, 1.0, g)
 			var shade := lerpf(0.8, 1.12, n) * lerpf(0.9, 1.05, g)
 			image.set_pixel(px, py, Color(bed.r * shade, bed.g * shade, bed.b * shade, cover))
+	return image
+
+
+func _dust_bed_from_image(image: Image) -> Decal:
 	var decal := Decal.new()
 	decal.name = "DustBed"
 	decal.set_meta(&"aaa_rubble", true)
@@ -954,6 +1235,12 @@ func _dust_bed() -> Decal:
 	decal.upper_fade = 0.15
 	decal.lower_fade = 0.15
 	return decal
+
+
+## The bed of dust and grit: a Decal over the footprint and a third past it, its coverage a noisy falloff
+## (deterministic for the seed) so the debris thins out unevenly onto the floor. It leaves the debris itself out.
+func _dust_bed() -> Decal:
+	return _dust_bed_from_image(_dust_bed_image())
 
 
 ## `fill` with its shader's `wetness` set, as a copy, so fields that share a material can differ. Materials of other
