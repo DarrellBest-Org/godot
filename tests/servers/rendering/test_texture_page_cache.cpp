@@ -260,6 +260,33 @@ TEST_CASE("[TexturePageCache] A view that needs too many pages gets coarser ones
 	CHECK(_find(cache, texture, 0, 3, 3).mip == 0);
 }
 
+TEST_CASE("[TexturePageCache] Full resolution comes back when most tiles belong to small mips") {
+	TexturePageCache cache;
+	const uint32_t pool = cache.add_pool(16, 16);
+	LocalVector<Tile> tiles;
+	LocalVector<uint32_t> textures;
+	for (int i = 0; i < 30; i++) {
+		textures.push_back(cache.add_texture(pool, 4096, 4096, tiles));
+	}
+	uint64_t frame = 1;
+	for (; frame < 600; frame++) {
+		for (uint32_t texture : textures) {
+			for (uint32_t i = 0; i < 64; i++) {
+				cache.touch({ texture, 0, uint16_t(i % 8 * 4), uint16_t(i / 8 * 4) }, frame);
+			}
+		}
+		_load(cache, frame);
+		cache.update(frame, 1.0f);
+	}
+	CHECK(cache.get_mip_bias(pool) > 0);
+	for (; frame < 1500; frame++) {
+		cache.touch({ textures[0], 0, 3, 3 }, frame);
+		_load(cache, frame);
+		cache.update(frame, 1.0f);
+	}
+	CHECK(cache.get_mip_bias(pool) == 0);
+}
+
 TEST_CASE("[TexturePageCache] Removed textures give back their tiles and table") {
 	TexturePageCache cache;
 	const uint32_t pool = cache.add_pool(4, 4);

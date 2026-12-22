@@ -162,7 +162,8 @@ public:
 
 	Handle register_texture(RID p_texture, const RenderingServerTypes::TextureStreamingSource &p_source, Image::Format p_gpu_format, int p_resident_mip);
 	// Makes it a virtual texture too, if its source can load pages.
-	void add_virtual_texture(Handle p_handle, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view);
+	// The formats of the image in the file and in video memory can differ, see VirtualTextures::add_texture().
+	void add_virtual_texture(Handle p_handle, Image::Format p_file_format, Image::Format p_image_format, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view);
 	void unregister_texture(Handle p_handle);
 	void set_texture(Handle p_handle, RID p_texture); // The registration now belongs to another texture RID.
 

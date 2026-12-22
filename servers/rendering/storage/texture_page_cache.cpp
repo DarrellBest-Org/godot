@@ -168,6 +168,7 @@ uint32_t TexturePageCache::add_texture(uint32_t p_pool, uint32_t p_width, uint32
 		pool.free_tiles.resize(pool.free_tiles.size() - 1);
 		const Page page = { index, uint8_t(mip), 0, 0 };
 		_place(textures[index], page, tile, true);
+		pool.pinned_count++;
 		_set_fade(tile, 1.0f);
 		const uint32_t local = tile - pool.first_tile;
 		r_tiles.push_back({ local % pool.columns, local / pool.columns });
@@ -181,6 +182,7 @@ void TexturePageCache::remove_texture(uint32_t p_texture) {
 	Pool &pool = pools[texture->pool];
 	for (const PageData &page : texture->pages) {
 		if (page.tile != NO_TILE) {
+			pool.pinned_count -= tiles[page.tile].pinned ? 1 : 0;
 			tiles[page.tile] = TileData();
 			pool.free_tiles.push_back(page.tile);
 			for (uint32_t i = 0; i < fading.size(); i++) {
@@ -416,7 +418,7 @@ void TexturePageCache::_count_tiles(Pool &p_pool, uint64_t p_frame) {
 			old_tiles.push_back({ texture.pages[_get_page_index(texture, page.mip, page.x, page.y)].last_seen_frame, page.mip, i });
 		}
 	}
-	p_pool.seen_count += p_pool.tile_count - p_pool.free_tiles.size() - old_tiles.size() + p_pool.loading_count;
+	p_pool.seen_count += p_pool.tile_count - p_pool.pinned_count - p_pool.free_tiles.size() - old_tiles.size() + p_pool.loading_count;
 	old_tiles.sort();
 	p_pool.old_tiles.clear();
 	for (const OldTile &old_tile : old_tiles) {
@@ -428,11 +430,13 @@ void TexturePageCache::_update_mip_bias(Pool &p_pool, uint64_t p_frame) {
 	if (p_frame < p_pool.mip_bias_frame + MIP_BIAS_FRAMES) {
 		return;
 	}
+	// Tiles that are always in use don't depend on the bias.
+	const uint32_t available = p_pool.tile_count - p_pool.pinned_count;
 	// One mip more takes up to four times the pages. The gap in between keeps the bias from going back and forth.
-	if (p_pool.seen_count > p_pool.tile_count && p_pool.mip_bias < MAX_MIP_BIAS) {
+	if (p_pool.seen_count > available && p_pool.mip_bias < MAX_MIP_BIAS) {
 		p_pool.mip_bias++;
 		p_pool.mip_bias_frame = p_frame;
-	} else if (p_pool.mip_bias > 0 && p_pool.seen_count * 4 < p_pool.tile_count) {
+	} else if (p_pool.mip_bias > 0 && (p_pool.seen_count == 0 || p_pool.seen_count * 4 < available)) {
 		p_pool.mip_bias--;
 		p_pool.mip_bias_frame = p_frame;
 	}

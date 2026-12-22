@@ -193,8 +193,13 @@ vec2 streaming_limit_gradients(float min_lod, bool anisotropic, ivec2 size, vec2
 #define STREAMING_DX(m_slot, m_anisotropic, m_sampler, m_dx, m_dy) m_dx
 #define STREAMING_DY(m_slot, m_anisotropic, m_sampler, m_dy) m_dy
 #define STREAMING_NO_BIAS(m_slot, m_sampler)
+#ifdef VIRTUAL_TEXTURES
+#define STREAMING_SLOT_PARAM(m_name) , int m_name
+#define STREAMING_SLOT_ARG(m_slot) , m_slot
+#else
 #define STREAMING_SLOT_PARAM(m_name)
 #define STREAMING_SLOT_ARG(m_slot)
+#endif
 
 #endif
 

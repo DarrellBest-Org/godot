@@ -158,6 +158,7 @@ private:
 	struct Pool {
 		uint32_t first_tile = 0;
 		uint32_t tile_count = 0;
+		uint32_t pinned_count = 0;
 		uint32_t columns = 0;
 		LocalVector<uint32_t> free_tiles;
 		LocalVector<uint32_t> old_tiles; // Not seen for long. The last one goes first.

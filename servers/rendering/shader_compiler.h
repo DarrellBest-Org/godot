@@ -116,6 +116,7 @@ public:
 		bool streaming_feedback = false; // Wrap texture lookups in the macros of streaming_feedback_inc.glsl.
 		bool streaming_fades = false; // The same, and let those macros limit how fine a mip each lookup shows.
 		bool virtual_textures = false; // The same, and let 2D textures come from a pool of pages.
+		float virtual_texture_mip_bias = 0.0f; // Of the pages that are loaded, not of the lookups.
 	};
 
 	// The number of textures that one shader can report in the streaming feedback pass, and fade.
@@ -136,8 +137,10 @@ private:
 	void _assign_streaming_slots(GeneratedCode &r_gen_code, const DefaultIdentifierActions &p_default_actions) const;
 	static bool _uses_streaming_slots(const DefaultIdentifierActions &p_default_actions) { return p_default_actions.streaming_feedback || p_default_actions.streaming_fades || p_default_actions.virtual_textures; }
 	String _get_streaming_slot(const ShaderLanguage::Node *p_sampler, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions);
-	static String _wrap_virtual_texture_lookup(const StringName &p_func_name, const String &p_slot, const String &p_sampler, const Vector<String> &p_arguments, const String &p_code);
-	static String _wrap_streaming_argument(const StringName &p_func_name, int p_argument, const String &p_slot, const String &p_sampler, const String &p_code, const String &p_next_code);
+	static bool _can_be_virtual_texture_lookup(const StringName &p_func_name);
+	static String _get_virtual_texture_argument(const StringName &p_func_name, int p_argument, ShaderLanguage::DataType p_type);
+	static String _wrap_virtual_texture_lookup(const StringName &p_func_name, const String &p_slot, const String &p_sampler, const String &p_sampler_name, const Vector<String> &p_arguments, ShaderLanguage::DataType p_uv_type, const String &p_code);
+	static String _wrap_streaming_argument(const StringName &p_func_name, int p_argument, const String &p_slot, const String &p_sampler, const String &p_sampler_name, const String &p_code, const String &p_next_code);
 	void _record_texture_usage(const ShaderLanguage::OperatorNode *p_call, const StringName &p_func_name, bool p_is_texture_func, GeneratedCode &r_gen_code) const;
 	StringName time_name;
 	HashSet<StringName> texture_functions;

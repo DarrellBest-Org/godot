@@ -66,14 +66,20 @@ private:
 		uint32_t pool = 0;
 		uint64_t page_bytes = 0;
 		RenderingServerTypes::TextureStreamingSource source;
+		Image::Format file_format = Image::FORMAT_MAX;
+		Image::Format image_format = Image::FORMAT_MAX; // In video memory.
+	};
+
+	struct JobPart {
+		uint32_t index = INVALID_TEXTURE; // Invalid if the texture is gone.
+		Texture texture;
+		Vector<RenderingServerTypes::TextureStreamingPage> pages;
+		Vector<Vector<uint8_t>> data; // Empty if loading failed.
 	};
 
 	struct Job {
 		VirtualTextures *owner = nullptr;
-		uint32_t texture = INVALID_TEXTURE; // Invalid if it is gone.
-		RenderingServerTypes::TextureStreamingSource source;
-		Vector<RenderingServerTypes::TextureStreamingPage> pages;
-		Vector<Vector<uint8_t>> data; // Empty if loading failed.
+		LocalVector<JobPart> parts;
 		WorkerThreadPool::TaskID task = WorkerThreadPool::INVALID_TASK_ID;
 	};
 
@@ -99,6 +105,7 @@ private:
 	uint32_t table_buffer_size = 0; // In words.
 
 	static void _load_job(void *p_job);
+	static void _convert_pages(const Texture &p_texture, Vector<Vector<uint8_t>> &r_pages);
 	void _free_job(Job *p_job);
 	int _find_or_create_pool(RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view, uint64_t p_page_bytes);
 	void _upload(const Pool &p_pool, const LocalVector<Upload> &p_uploads);
@@ -113,8 +120,9 @@ public:
 	int get_min_size() const { return min_size; }
 	void enable();
 
-	// Returns INVALID_TEXTURE if the texture can't be a virtual one.
-	uint32_t add_texture(const RenderingServerTypes::TextureStreamingSource &p_source, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view);
+	// Returns INVALID_TEXTURE if the texture can't be a virtual one. The formats are those of the image in the file, and of
+	// the one that is made from it if the GPU doesn't support that. Only formats without compression can be converted.
+	uint32_t add_texture(const RenderingServerTypes::TextureStreamingSource &p_source, Image::Format p_file_format, Image::Format p_image_format, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view);
 	void remove_texture(uint32_t p_texture);
 
 	RID get_pool_texture(uint32_t p_texture, bool p_srgb) const;

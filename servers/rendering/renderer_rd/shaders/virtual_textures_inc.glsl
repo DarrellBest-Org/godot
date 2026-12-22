@@ -2,6 +2,30 @@
 // the texture that is bound is the pool with the pages of many textures, and the table tells where in there the right
 // page is. See TexturePageCache.
 
+#ifdef VIRTUAL_TEXTURES_USED
+
+// Arguments of the current lookup. By the time they are set, those that have lookups in them are done with theirs.
+vec4 virtual_texture_arg_uv;
+vec2 virtual_texture_arg_dx;
+vec2 virtual_texture_arg_dy;
+float virtual_texture_arg_bias;
+
+// Always return true, so that they can be part of an expression.
+bool virtual_texture_set_arguments(vec4 uv, float bias) {
+	virtual_texture_arg_uv = uv;
+	virtual_texture_arg_bias = bias;
+	return true;
+}
+
+bool virtual_texture_set_arguments(vec4 uv, vec2 dx, vec2 dy) {
+	virtual_texture_arg_uv = uv;
+	virtual_texture_arg_dx = dx;
+	virtual_texture_arg_dy = dy;
+	return true;
+}
+
+#endif
+
 #ifdef VIRTUAL_TEXTURES
 
 #define VIRTUAL_TEXTURE_PAGE_SIZE_LOG2 7u
@@ -82,7 +106,7 @@ bool virtual_texture_find(int slot, uint info, bool anisotropic, bool repeat, ve
 		uvec2 pixel = uvec2(gl_FragCoord.xy);
 		uint random = (pixel.x * 73856093u ^ pixel.y * 19349663u ^ (STREAMING_PHASE(draw_call.uv_offset) * 32u + streaming_page_count) * 83492791u) >> 8u;
 		if (streaming_page[slot] == 0u || random % streaming_page_count == 0u) {
-			uint mip = uint(clamp(lod - VIRTUAL_TEXTURE_FEEDBACK_LOD, 0.0, float(last_mip)));
+			uint mip = uint(clamp(lod - VIRTUAL_TEXTURE_FEEDBACK_LOD + VIRTUAL_TEXTURE_MIP_BIAS, 0.0, float(last_mip)));
 			vec2 page_count = max(vec2(uvec2(1u) << (size_log2 - mip)) / VIRTUAL_TEXTURE_PAGE_SIZE, vec2(1.0));
 			uvec2 page = uvec2(min(position * page_count, page_count - 1.0));
 			streaming_page[slot] = 0x80000000u | (mip << 24u) | (page.y << 12u) | page.x;
@@ -127,13 +151,14 @@ vec2 virtual_texture_project(vec4 uv) {
 #define VIRTUAL_TEXTURE_INFO(m_slot) ((m_slot) >= 0 && (m_slot) < STREAMING_FEEDBACK_SLOTS ? material.virtual_textures[max(m_slot, 0) >> 2][max(m_slot, 0) & 3] : 0u)
 #define VIRTUAL_TEXTURE_SAMPLE(m_sampler) (virtual_texture_blend > 0.0 ? mix(textureGrad(m_sampler, virtual_texture_uv[0], virtual_texture_dx[0], virtual_texture_dy[0]), textureGrad(m_sampler, virtual_texture_uv[1], virtual_texture_dx[1], virtual_texture_dy[1]), virtual_texture_blend) : textureGrad(m_sampler, virtual_texture_uv[0], virtual_texture_dx[0], virtual_texture_dy[0]))
 
-// m_code is the lookup in a texture of another kind.
-#define VIRTUAL_TEXTURE(m_slot, m_anisotropic, m_repeat, m_sampler, m_uv, m_bias, m_code) (VIRTUAL_TEXTURE_INFO(m_slot) != 0u && virtual_texture_find(m_slot, VIRTUAL_TEXTURE_INFO(m_slot), m_anisotropic, m_repeat, vec2(textureSize(m_sampler, 0)), m_uv, m_bias) ? VIRTUAL_TEXTURE_SAMPLE(m_sampler) : m_code)
-#define VIRTUAL_TEXTURE_GRAD(m_slot, m_anisotropic, m_repeat, m_sampler, m_uv, m_dx, m_dy, m_code) (VIRTUAL_TEXTURE_INFO(m_slot) != 0u && virtual_texture_find(m_slot, VIRTUAL_TEXTURE_INFO(m_slot), m_anisotropic, m_repeat, vec2(textureSize(m_sampler, 0)), m_uv, m_dx, m_dy, 0.0) ? VIRTUAL_TEXTURE_SAMPLE(m_sampler) : m_code)
+// m_set_arguments is a call of virtual_texture_set_arguments(), and m_code the lookup in a texture of another kind.
+#define VIRTUAL_TEXTURE(m_slot, m_anisotropic, m_repeat, m_sampler, m_set_arguments, m_uv, m_code) (m_set_arguments && VIRTUAL_TEXTURE_INFO(m_slot) != 0u && virtual_texture_find(m_slot, VIRTUAL_TEXTURE_INFO(m_slot), m_anisotropic, m_repeat, vec2(textureSize(m_sampler, 0)), m_uv, virtual_texture_arg_bias) ? VIRTUAL_TEXTURE_SAMPLE(m_sampler) : m_code)
+#define VIRTUAL_TEXTURE_GRAD(m_slot, m_anisotropic, m_repeat, m_sampler, m_set_arguments, m_uv, m_code) (m_set_arguments && VIRTUAL_TEXTURE_INFO(m_slot) != 0u && virtual_texture_find(m_slot, VIRTUAL_TEXTURE_INFO(m_slot), m_anisotropic, m_repeat, vec2(textureSize(m_sampler, 0)), m_uv, virtual_texture_arg_dx, virtual_texture_arg_dy, 0.0) ? VIRTUAL_TEXTURE_SAMPLE(m_sampler) : m_code)
 
 #else
 
-#define VIRTUAL_TEXTURE(m_slot, m_anisotropic, m_repeat, m_sampler, m_uv, m_bias, m_code) m_code
-#define VIRTUAL_TEXTURE_GRAD(m_slot, m_anisotropic, m_repeat, m_sampler, m_uv, m_dx, m_dy, m_code) m_code
+// Vertex stages.
+#define VIRTUAL_TEXTURE(m_slot, m_anisotropic, m_repeat, m_sampler, m_set_arguments, m_uv, m_code) (m_set_arguments ? m_code : vec4(0.0))
+#define VIRTUAL_TEXTURE_GRAD(m_slot, m_anisotropic, m_repeat, m_sampler, m_set_arguments, m_uv, m_code) (m_set_arguments ? m_code : vec4(0.0))
 
 #endif

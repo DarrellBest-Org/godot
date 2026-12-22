@@ -67,7 +67,10 @@ int VirtualTextures::_find_or_create_pool(RD::DataFormat p_format, RD::DataForma
 	pool.format_srgb = p_format_srgb;
 	pool.view = p_view;
 	pool.index = cache.add_pool(columns, rows);
-	ERR_FAIL_COND_V_MSG(pool.index == UINT32_MAX, -1, "Too many virtual texture pages. Lower \"rendering/textures/streaming/virtual_texture_pool_mb\".");
+	if (pool.index == UINT32_MAX) {
+		pools.push_back(pool); // To not try again for each texture.
+		ERR_FAIL_V_MSG(-1, "Too many virtual texture pages. Lower \"rendering/textures/streaming/virtual_texture_pool_mb\".");
+	}
 
 	RD::TextureFormat format;
 	format.format = p_format;
@@ -94,13 +97,25 @@ int VirtualTextures::_find_or_create_pool(RD::DataFormat p_format, RD::DataForma
 	return pools.size() - 1;
 }
 
-uint32_t VirtualTextures::add_texture(const RenderingServerTypes::TextureStreamingSource &p_source, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view) {
+uint32_t VirtualTextures::add_texture(const RenderingServerTypes::TextureStreamingSource &p_source, Image::Format p_file_format, Image::Format p_image_format, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view) {
 	if (min_size == 0 || !p_source.load_pages || p_source.small_pages.is_empty()) {
 		return INVALID_TEXTURE;
 	}
+	if (p_file_format != p_image_format && (Image::is_format_compressed(p_file_format) || Image::is_format_compressed(p_image_format))) {
+		return INVALID_TEXTURE;
+	}
+	Texture texture;
+	texture.source = p_source;
+	texture.source.small_pages.clear();
+	texture.file_format = p_file_format;
+	texture.image_format = p_image_format;
+	Vector<Vector<uint8_t>> small_pages = p_source.small_pages;
+	_convert_pages(texture, small_pages);
+	texture.page_bytes = small_pages[0].size();
+
 	RD::TextureView view = p_view;
 	view.format_override = RD::DATA_FORMAT_MAX;
-	const int pool_index = _find_or_create_pool(p_format, p_format_srgb, view, p_source.small_pages[0].size());
+	const int pool_index = _find_or_create_pool(p_format, p_format_srgb, view, texture.page_bytes);
 	if (pool_index < 0 || pools[pool_index].texture.is_null()) {
 		return INVALID_TEXTURE;
 	}
@@ -111,31 +126,31 @@ uint32_t VirtualTextures::add_texture(const RenderingServerTypes::TextureStreami
 		WARN_PRINT_ONCE("There are too many virtual textures for the size of their pool, so some are streamed as whole mipmaps. Raise \"rendering/textures/streaming/virtual_texture_pool_mb\".");
 		return INVALID_TEXTURE;
 	}
-	if ((int)tiles.size() != p_source.small_pages.size()) {
+	if ((int)tiles.size() != small_pages.size()) {
 		cache.remove_texture(index);
 		ERR_FAIL_V(INVALID_TEXTURE);
 	}
 	LocalVector<Upload> uploads;
 	for (uint32_t i = 0; i < tiles.size(); i++) {
-		uploads.push_back({ tiles[i], p_source.small_pages[i] });
+		uploads.push_back({ tiles[i], small_pages[i] });
 	}
 	_upload(pools[pool_index], uploads);
 
 	if (index >= textures.size()) {
 		textures.resize(index + 1);
 	}
-	textures[index].pool = pool_index;
-	textures[index].page_bytes = p_source.small_pages[0].size();
-	textures[index].source = p_source;
-	textures[index].source.small_pages.clear();
+	texture.pool = pool_index;
+	textures[index] = texture;
 	return index;
 }
 
 void VirtualTextures::remove_texture(uint32_t p_texture) {
 	ERR_FAIL_UNSIGNED_INDEX(p_texture, textures.size());
 	for (Job *job : running) {
-		if (job->texture == p_texture) {
-			job->texture = INVALID_TEXTURE;
+		for (JobPart &part : job->parts) {
+			if (part.index == p_texture) {
+				part.index = INVALID_TEXTURE;
+			}
 		}
 	}
 	cache.remove_texture(p_texture);
@@ -174,9 +189,23 @@ void VirtualTextures::_upload(const Pool &p_pool, const LocalVector<Upload> &p_u
 	rd->free_rid(pages);
 }
 
+void VirtualTextures::_convert_pages(const Texture &p_texture, Vector<Vector<uint8_t>> &r_pages) {
+	if (p_texture.file_format == p_texture.image_format) {
+		return;
+	}
+	for (Vector<uint8_t> &page : r_pages) {
+		const Ref<Image> image = Image::create_from_data(TexturePageCache::TILE_SIZE, TexturePageCache::TILE_SIZE, false, p_texture.file_format, page);
+		image->convert(p_texture.image_format);
+		page = image->get_data();
+	}
+}
+
 void VirtualTextures::_load_job(void *p_job) {
 	Job *job = static_cast<Job *>(p_job);
-	job->data = job->source.load_pages(job->source.path, job->pages, TexturePageCache::PAGE_SIZE, TexturePageCache::PAGE_BORDER);
+	for (JobPart &part : job->parts) {
+		part.data = part.texture.source.load_pages(part.texture.source.path, part.pages, TexturePageCache::PAGE_SIZE, TexturePageCache::PAGE_BORDER);
+		_convert_pages(part.texture, part.data);
+	}
 	MutexLock lock(job->owner->finished_mutex);
 	job->owner->finished.push_back(job);
 }
@@ -196,7 +225,9 @@ void VirtualTextures::_apply_finished_jobs(uint64_t p_frame) {
 		for (Job *job : finished) {
 			// A job is in the list a moment before its task ends. Waiting for it here could make this thread run other tasks.
 			if (page_count < MAX_UPLOADS_PER_FRAME && WorkerThreadPool::get_singleton()->is_task_completed(job->task)) {
-				page_count += job->pages.size();
+				for (const JobPart &part : job->parts) {
+					page_count += part.pages.size();
+				}
 				ready.push_back(job);
 			} else {
 				finished[kept++] = job;
@@ -211,19 +242,21 @@ void VirtualTextures::_apply_finished_jobs(uint64_t p_frame) {
 	LocalVector<LocalVector<Upload>> uploads; // For each pool.
 	uploads.resize(pools.size());
 	for (Job *job : ready) {
-		if (job->texture != INVALID_TEXTURE) {
-			const Texture &texture = textures[job->texture];
-			const bool loaded = job->data.size() == job->pages.size();
-			if (!loaded) {
-				ERR_PRINT(vformat("Texture streaming: could not load parts of \"%s\". They keep a lower resolution.", job->source.path));
+		for (const JobPart &part : job->parts) {
+			if (part.index == INVALID_TEXTURE) {
+				continue;
 			}
-			for (int i = 0; i < job->pages.size(); i++) {
-				const TexturePageCache::Page page = { job->texture, job->pages[i].mip, job->pages[i].x, job->pages[i].y };
+			const bool loaded = part.data.size() == part.pages.size();
+			if (!loaded) {
+				ERR_PRINT(vformat("Texture streaming: could not load parts of \"%s\". They keep a lower resolution.", part.texture.source.path));
+			}
+			for (int i = 0; i < part.pages.size(); i++) {
+				const TexturePageCache::Page page = { part.index, part.pages[i].mip, part.pages[i].x, part.pages[i].y };
 				TexturePageCache::Tile tile;
-				if (!loaded || (uint64_t)job->data[i].size() != texture.page_bytes) {
+				if (!loaded || (uint64_t)part.data[i].size() != part.texture.page_bytes) {
 					cache.cancel(page, false);
 				} else if (cache.commit(page, p_frame, tile)) {
-					uploads[texture.pool].push_back({ tile, job->data[i] });
+					uploads[part.texture.pool].push_back({ tile, part.data[i] });
 				}
 			}
 		}
@@ -239,18 +272,23 @@ void VirtualTextures::_start_jobs(uint64_t p_frame) {
 	LocalVector<TexturePageCache::Page> pages;
 	cache.take_requests(p_frame, free_jobs * MAX_PAGES_PER_JOB, pages);
 
-	// Pages of a texture come one after the other, except where the mip changes.
 	Job *job = nullptr;
 	LocalVector<Job *> jobs;
-	for (const TexturePageCache::Page &page : pages) {
-		if (!job || job->texture != page.texture || job->pages.size() == MAX_PAGES_PER_JOB) {
+	for (uint32_t i = 0; i < pages.size(); i++) {
+		if (i % MAX_PAGES_PER_JOB == 0) {
 			job = memnew(Job);
 			job->owner = this;
-			job->texture = page.texture;
-			job->source = textures[page.texture].source;
 			jobs.push_back(job);
 		}
-		job->pages.push_back({ page.mip, page.x, page.y });
+		// Pages of a texture come one after the other, except where the mip changes.
+		const TexturePageCache::Page &page = pages[i];
+		if (job->parts.is_empty() || job->parts[job->parts.size() - 1].index != page.texture) {
+			JobPart part;
+			part.index = page.texture;
+			part.texture = textures[page.texture];
+			job->parts.push_back(part);
+		}
+		job->parts[job->parts.size() - 1].pages.push_back({ page.mip, page.x, page.y });
 	}
 	for (Job *new_job : jobs) {
 		running.push_back(new_job);

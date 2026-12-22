@@ -936,6 +936,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.streaming_feedback = RendererRD::TextureStreaming::is_feedback_in_project();
 		actions.streaming_fades = RendererRD::TextureStreaming::is_fade_in_project();
 		actions.virtual_textures = RendererRD::VirtualTextures::is_enabled_in_project();
+		actions.virtual_texture_mip_bias = GLOBAL_GET("rendering/textures/streaming/mipmap_bias");
 
 		compiler.initialize(actions);
 	}

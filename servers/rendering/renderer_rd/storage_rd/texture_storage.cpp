@@ -2126,8 +2126,8 @@ void TextureStorage::texture_set_streaming_source(RID p_texture, const Rendering
 
 	texture_streaming->unregister_texture(tex->streaming);
 	tex->streaming = texture_streaming->register_texture(p_texture, p_source, tex->validated_format, p_source.mipmaps - tex->mipmaps);
-	if (p_source.load_pages && tex->format == tex->validated_format) {
-		texture_streaming->add_virtual_texture(tex->streaming, tex->rd_format, tex->rd_format_srgb, tex->rd_view);
+	if (p_source.load_pages) {
+		texture_streaming->add_virtual_texture(tex->streaming, tex->format, tex->validated_format, tex->rd_format, tex->rd_format_srgb, tex->rd_view);
 	}
 
 	_texture_streaming_apply_pins(tex);

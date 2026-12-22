@@ -102,10 +102,10 @@ TextureStreaming::Handle TextureStreaming::register_texture(RID p_texture, const
 	return (uint64_t(generation) << 32) | index;
 }
 
-void TextureStreaming::add_virtual_texture(Handle p_handle, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view) {
+void TextureStreaming::add_virtual_texture(Handle p_handle, Image::Format p_file_format, Image::Format p_image_format, RD::DataFormat p_format, RD::DataFormat p_format_srgb, const RD::TextureView &p_view) {
 	Entry *entry = _get(p_handle);
 	if (entry && entry->virtual_texture == VirtualTextures::INVALID_TEXTURE) {
-		entry->virtual_texture = virtual_textures.add_texture(entry->source, p_format, p_format_srgb, p_view);
+		entry->virtual_texture = virtual_textures.add_texture(entry->source, p_file_format, p_image_format, p_format, p_format_srgb, p_view);
 		dirty = true; // The first one of a format takes a part of the budget.
 	}
 }
