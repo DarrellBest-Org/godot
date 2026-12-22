@@ -586,7 +586,8 @@ behind them.
 
 ## People (`addons/aaa_character`)
 
-`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, skin maps and `*.hair` grooms),
+`AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
+`*.hair` grooms),
 `iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
 The parts also work alone, on any mesh:
 
@@ -601,8 +602,22 @@ The parts also work alone, on any mesh:
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
-Exports must include `*.hair` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with light
-baking set to Dynamic: the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears.
+The face moves:
+
+- `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
+  also a property, `expression/<name>`, for an AnimationPlayer or a face-capture stream.
+- `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
+- `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
+
+The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
+its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
+that file and tie its vertices the way `build_head.py` does. Blend shapes of the finished head would be 64 MB; this is 4.6.
+Limits: Godot's motion vectors do not see it, so expect some ghosting under TAA and FSR 2 on fast movement; there is no
+tongue; no wrinkles appear beyond what the shapes move; the closed lids show the scan's crease stretched.
+
+Exports must include `*.hair`, `*.rig` and `head.json` ("Filters to export non-resource files"). Import `head.glb` with
+light baking set to Dynamic (the lightmap unwrap this project defaults to drops thin triangles at the eyelids and ears)
+and mesh compression off (it rounds the triangle numbers in UV2).
 
 Make a head (Blender's Python with scipy, Pillow and numpy; a clone of
 [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT, for the topology). Same inputs give the same files:
@@ -615,6 +630,7 @@ python build_head.py <ICT-FaceKit>/FaceXModel ../../game/slices/portrait/head --
 python shared_maps.py ../../game/addons/aaa_character/textures                                       # iris, white, knit
 aaa build res://slices/portrait/build_portrait.gd
 python portrait_reference.py ../../game reference.png --view view_1_portrait                         # Cycles, 1 min
+python portrait_reference.py ../../game smile.png --view view_2_close --face mouthSmile_L=0.8,mouthSmile_R=0.8
 ```
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
@@ -627,7 +643,8 @@ cheek +0.04, forehead +0.05, scalp hair -0.04, beard +0.14, neck +0.11, shaded c
 Lighting a person: a spot's shadow edge is much sharper than its `light_size` should give; `shadow_blur` 5 matches the
 path-traced edge (it leaks at narrow gaps, such as a collar with a light behind it). With a plain colour background, dim
 the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: Godot 4.7.2 applies that one twice
-to sky light (0.45 gives 0.2). Picture: `docs/images/portrait-vs-cycles.jpg`.
+to sky light (0.45 gives 0.2). Pictures: `docs/images/portrait-vs-cycles.jpg`,
+`docs/images/portrait-expressions.jpg`.
 
 ## Motion blur (`AaaMotionBlur`)
 

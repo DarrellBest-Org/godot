@@ -9,6 +9,8 @@ render_mode cull_disabled, skip_vertex_transform, diffuse_lambert, specular_schl
 // Strands thinner than a pixel would crawl. They are widened to `min_pixels` and the same share of them is dropped,
 // so the hair covers the same area with fewer, steadier strands the farther it is.
 
+#include "res://addons/aaa_character/shaders/rig.gdshaderinc"
+
 /** Scales every strand's colour; the strands carry their own in vertex colour. */
 uniform vec4 tint : source_color = vec4(1.0);
 /** Thickness at the root, in metres. A scalp hair is 0.00005 to 0.0001. */
@@ -40,10 +42,13 @@ varying flat vec3 pigment;
 varying vec3 skin;  // view-space normal of the skin under the strand
 
 void vertex() {
-	// UV.x: -1 or 1, side of the ribbon. UV.y: 0 root to 1 tip. UV2.x: random per strand. NORMAL: the skin's under it.
+	// UV.x: -1 or 1, side of the ribbon. UV.y: 0 root to 1 tip. UV2.x: random per strand,
+	// UV2.y: the rig triangle it stands on. NORMAL: the skin's under it. CUSTOM0: from the root here.
 	// TANGENT: the strand's direction.
+	vec3 direction = TANGENT;
+	rig_strand(UV2.y, CUSTOM0.xyz, VERTEX, direction, NORMAL);
 	vec3 centre = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	along = normalize((MODELVIEW_MATRIX * vec4(TANGENT, 0.0)).xyz);
+	along = normalize((MODELVIEW_MATRIX * vec4(direction, 0.0)).xyz);
 	rise = UV.y;
 	strand = UV2.x;
 	bool orthogonal = PROJECTION_MATRIX[3][3] > 0.5;

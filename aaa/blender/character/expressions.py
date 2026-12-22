@@ -1,0 +1,180 @@
+"""How a face moves: the kit's expression shapes (ARKit's names) fitted to a head, and the rig its hair follows.
+
+The game keeps the shapes on the kit's own coarse mesh (``head.rig``), and every finer vertex and every hair follows one
+of its triangles in the vertex shader (rig.gdshaderinc). As blend shapes of the finished mesh they would be 60 MB.
+
+The kit's shapes move its average head. On a head whose eyes open less wide a full blink would push the upper lid
+through the lower one, so the lids' travel is scaled to this head's own opening and kept outside the eyeball.
+Kit space (cm) in, metres out.
+"""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from pathlib import Path
+
+import ict_face
+import numpy as np
+from scipy.spatial import cKDTree
+from skin_maps import smooth
+
+STILL = 0.001  # movement below this (cm) is noise: leaving it out keeps the shapes sparse
+LID_SHAPES = ("eyeBlink", "eyeSquint", "eyeLookDown")
+# Landmarks of each eye by the kit's side names: outer and inner column as (upper lid, lower lid).
+LID_COLUMNS = {"L": ((44, 46), (43, 47)), "R": ((37, 41), (38, 40))}
+CORNEA_CLEARANCE = 0.012
+
+
+def load(kit: Path, head: ict_face.Head) -> dict[str, np.ndarray]:
+    """Movement of every kit vertex for each expression at full strength, for this head."""
+    neutral = ict_face._vertices(kit / "generic_neutral_mesh.obj")
+    files = [p for p in sorted(kit.glob("*.obj")) if not p.stem.startswith(("identity", "generic", "PupilDilate"))]
+    shapes = {p.stem: ict_face._vertices(p) - neutral for p in files}
+    for side, columns in LID_COLUMNS.items():
+        travel = _lid_travel(head.vertices, neutral, shapes[f"eyeBlink_{side}"], columns)
+        for name in LID_SHAPES:
+            shapes[f"{name}_{side}"] = shapes[f"{name}_{side}"] * travel[:, None]
+        eye = ict_face.eyeballs(head)["LR".index(side)]
+        blink = shapes[f"eyeBlink_{side}"]
+        shapes[f"eyeBlink_{side}"] = _clear_of_eye(head.vertices, blink, *eye)
+    for shape in shapes.values():
+        shape[np.linalg.norm(shape, axis=1) < STILL] = 0.0
+    return shapes
+
+
+def _lid_travel(
+    vertices: np.ndarray, neutral: np.ndarray, blink: np.ndarray, columns: tuple[tuple[int, int], ...]
+) -> np.ndarray:
+    """Share of the kit's lid movement that just closes this head's eye, per vertex, from its place across the eye."""
+    marks = np.array(ict_face.LANDMARKS)
+    at, share = [], []
+    for upper, lower in columns:
+        up, low = marks[upper], marks[lower]
+        opening = vertices[up, 1] - vertices[low, 1]
+        kit_closes = blink[low, 1] - blink[up, 1]
+        at.append(vertices[[up, low], 0].mean())
+        share.append(opening / kit_closes)
+    order = np.argsort(at)
+    return np.interp(vertices[:, 0], np.array(at)[order], np.array(share)[order])
+
+
+def _clear_of_eye(vertices: np.ndarray, shape: np.ndarray, centre: np.ndarray, tip: float) -> np.ndarray:
+    """Pushes a closing lid out in front of the cornea where it would end inside it."""
+    moving = np.linalg.norm(shape, axis=1) > STILL
+    out = vertices + shape - centre
+    away = np.linalg.norm(out, axis=1)
+    ahead = out[:, 2] / np.maximum(away, 1e-6)
+    # The cornea stands out of the globe over about 25 degrees around the axis.
+    front = tip - 0.1 * tip * smooth(0.98, 0.84, ahead)
+    push = np.where(moving & (ahead > 0.5), np.maximum(front + CORNEA_CLEARANCE - away, 0.0), 0.0)
+    push *= smooth(0.0, 0.1, np.linalg.norm(shape, axis=1))
+    return shape + out / np.maximum(away, 1e-6)[:, None] * push[:, None]
+
+
+PARTS = tuple(
+    getattr(ict_face, part)
+    for part in ("FACE", "HEAD_AND_NECK", "MOUTH", "SOCKETS", "GUMS", "TEETH", "TEARS", "LASHES")
+)
+WIDE = 4096  # texels across the rig's textures
+
+
+class Rig:
+    """The kit's moving parts as triangles, and how each expression moves and turns their corners."""
+
+    def __init__(self, head: ict_face.Head, shapes: dict[str, np.ndarray]) -> None:
+        polygons = [i for part in PARTS for i in range(*part)]
+        quads = np.array([(f[0], f[1], f[2], f[-1]) for f in (head.faces[i] for i in polygons)])
+        used, index = np.unique(quads, return_inverse=True)
+        quads = index.reshape(-1, 4)
+        self.triangles = np.stack([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]], 1).reshape(-1, 3)
+        self.first = {polygon: 2 * n for n, polygon in enumerate(polygons)}
+        self.vertices = head.vertices[used]
+        self.names = list(shapes)
+        self.moves = np.stack([shapes[name][used] for name in self.names])
+        rest = ict_face.vertex_normals(self.vertices, self.triangles)
+        self.turns = np.stack(
+            [ict_face.vertex_normals(self.vertices + move, self.triangles) - rest for move in self.moves]
+        )
+        self.turns[np.linalg.norm(self.turns, axis=2) < 0.002] = 0.0
+
+    def nearest(self, points: np.ndarray, parts: tuple[tuple[int, int], ...]) -> np.ndarray:
+        """The triangle of these parts that each point is tied to."""
+        mine = np.concatenate([np.arange(self.first[a], self.first[b - 1] + 2) for a, b in parts])
+        corners = self.vertices[self.triangles[mine]]
+        wide = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1) > 1e-5
+        return mine[wide][cKDTree(corners[wide].mean(axis=1)).query(points)[1]]
+
+    def place(self, points: np.ndarray, polygons: np.ndarray) -> np.ndarray:
+        """Where points (n, 3) lie on the given kit polygons: triangle, then the weights of its second and third
+        corner."""
+        first = np.array([self.first[int(p)] for p in polygons])
+        best = np.full(len(points), np.inf)
+        out = np.zeros((len(points), 3))
+        for half in (0, 1):
+            corners = self.vertices[self.triangles[first + half]]
+            a, b, p = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0], points - corners[:, 0]
+            aa, ab, bb = (a * a).sum(1), (a * b).sum(1), (b * b).sum(1)
+            pa, pb = (p * a).sum(1), (p * b).sum(1)
+            under = np.maximum(aa * bb - ab * ab, 1e-12)
+            u, v = (bb * pa - ab * pb) / under, (aa * pb - ab * pa) / under
+            u, v = np.clip(u, 0.0, 1.0), np.clip(v, 0.0, 1.0)
+            total = np.maximum(u + v, 1.0)
+            u, v = u / total, v / total
+            off = np.linalg.norm(p - a * u[:, None] - b * v[:, None], axis=1)
+            better = off < best
+            best[better] = off[better]
+            out[better] = np.stack([first + half, u, v], 1)[better]
+        return out
+
+    def write(self, path: Path) -> None:
+        """ "ARG1", uint32 triangles, vertices, expressions and byte length, then that many bytes behind zlib: three
+        textures WIDE across, RGBA. Corners (float32, a triangle a texel), rest positions (float32, metres), and for
+        each expression a block of movements and a block of turns (float16; a block starts a new row)."""
+
+        def texture(values: np.ndarray, kind: str) -> bytes:
+            texels = np.zeros((-(-len(values) // WIDE) * WIDE, 4), kind)
+            texels[: len(values), :3] = values
+            return texels.tobytes()
+
+        body = texture(self.triangles, "<f4") + texture(self.vertices * 0.01, "<f4")
+        for move, turn in zip(self.moves, self.turns, strict=True):
+            body += texture(move * 0.01, "<f2") + texture(turn, "<f2")
+        counts = struct.pack("<4I", len(self.triangles), len(self.vertices), len(self.names), len(body))
+        path.write_bytes(b"ARG1" + counts + zlib.compress(body, 9))
+
+
+def read(path: Path, weights: dict[str, float], names: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Triangle corners, rest positions and positions under these expression weights of a head.rig, in metres."""
+    data = path.read_bytes()
+    triangles, vertices, _, length = struct.unpack_from("<4I", data, 4)
+    body = memoryview(zlib.decompress(data[20:]))
+    assert len(body) == length
+    corner_texels, vertex_texels = (-(-n // WIDE) * WIDE for n in (triangles, vertices))
+    corners = np.frombuffer(body, "<f4", triangles * 4).reshape(-1, 4)[:, :3].astype(int)
+    rest = np.frombuffer(body, "<f4", vertices * 4, corner_texels * 16).reshape(-1, 4)[:, :3]
+    moved = rest.astype(float)
+    start = (corner_texels + vertex_texels) * 16
+    for name, weight in weights.items():
+        at = start + names.index(name) * 2 * vertex_texels * 8
+        moved += weight * np.frombuffer(body, "<f2", vertices * 4, at).reshape(-1, 4)[:, :3]
+    return corners, rest, moved
+
+
+def follow(points: np.ndarray, rest: np.ndarray, moved: np.ndarray) -> np.ndarray:
+    """Strand points (n, p, 3) carried by their triangles (n, 3 corners, 3) from rest to moved, as rig.gdshaderinc
+    does: the root stretches with the skin, the strand only turns."""
+
+    def frames(corner: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        b, c = corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]
+        up = np.cross(b, c)
+        up /= np.linalg.norm(up, axis=1, keepdims=True)
+        along = b / np.linalg.norm(b, axis=1, keepdims=True)
+        return np.stack([b, c, up], -1), np.stack([along, up, np.cross(along, up)], -1)
+
+    (flat, straight), (flat_moved, straight_moved) = frames(rest), frames(moved)
+    stretch = flat_moved @ np.linalg.inv(flat)
+    turn = straight_moved @ straight.transpose(0, 2, 1)
+    root = points[:, :1]
+    base = moved[:, None, 0] + np.einsum("nij,npj->npi", stretch, root - rest[:, None, 0])
+    return base + np.einsum("nij,npj->npi", turn, points - root)
