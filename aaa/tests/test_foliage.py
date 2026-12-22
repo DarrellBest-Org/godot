@@ -128,7 +128,8 @@ def test_a_reduced_plant_is_light_grounded_and_the_same_for_one_seed(settings: S
     for primitive in document["meshes"][0]["primitives"]:
         assert "TEXCOORD_1" not in primitive["attributes"], "Godot reads the first UV set, whatever the material says"
     assert '"texCoord": 1' not in json.dumps(document["materials"])
-    trunk = next(p for p in document["meshes"][0]["primitives"] if document["materials"][p["material"]]["name"] == "bark")
+    primitives = document["meshes"][0]["primitives"]
+    trunk = next(p for p in primitives if document["materials"][p["material"]]["name"] == "bark")
     assert np.ptp(_floats(Path(made["a"]["model"]), trunk["attributes"]["TEXCOORD_0"], 2), axis=0).min() > 0.5, (
         "the bark's own coordinates moved into the first set"
     )
