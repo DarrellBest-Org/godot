@@ -359,7 +359,7 @@ are dropped because they face no open air), then writes four fields as RGBA8:
 | B | rust run-off | metal surface nearby, carried straight down (also through air, so it drips onto floors), 1/e after 1.6 m |
 | A | sky exposure | share of 17 upward rays (vertical, rings at 35 and 60 degrees) that leave the box without crossing a solid; see-through and thin metal (frames, mullions) do not block |
 
-Output: `<prefix>.png` (Y slices stacked; rows Z, columns X), `<prefix>.png.import` (Godot's 3D texture importer,
+Output: `<prefix>.png` (Y slices in a grid, no side over 4096 px; in a slice rows are Z, columns X), `<prefix>.png.import` (Godot's 3D texture importer,
 lossless; an existing one keeps its uid) and `<prefix>.json` (box, voxel, triangle counts, means). The bake is
 deterministic. The pool's (29 x 12.6 x 12.8 m at 0.1 m, 4.7 M voxels, 545 k triangles) takes about 15 s.
 
@@ -380,29 +380,46 @@ octahedral impostor, one camera-facing quad for far-off copies (Ryan Brucks' met
 normals in the model's space and depth (override materials that keep each surface's alpha cut-out). `impostors.py`
 bleeds colours into the clear pixels, packs depth into the normal atlas's alpha and writes `<prefix>_albedo.png`,
 `<prefix>_normal.png` (with lossless, mipmapped import settings) and `<prefix>.tscn`: a MeshInstance3D with a quad
-and `addons/aaa_render/shaders/impostor.gdshader`, the model's bounds as its cull box. Default prefix
+and `addons/aaa_render/shaders/impostor_lit.gdshader`, the model's bounds as its cull box and its mean roughness. Default prefix
 `res://impostors/<model name>`, 12 frames of 256 px (a 3072 px atlas pair).
 
 The shader blends the four frames around the view direction. It reads each frame where that frame's view ray
 meets the stored depth, in three steps, so parallax between frames lines up. It scales alpha with the mip level
 (`mip_coverage`) so thin parts keep their coverage far off. It lights with the baked normals, and casts and
-receives shadows (in the shadow pass the light is the camera). An orthographic camera, such as a directional
+receives shadows (in the shadow pass the light is the camera).
+`impostor_lit.gdshader` has its own light. A far pixel averages leaves that face different ways, so it lights the
+spread of their normals (the averaged normal's length), not one face along the mean (`normal_spread`, 0 to turn off).
+It also finds the model's shade on itself from the stored depth, for directional lights, past the light's shadow
+distance too (`self_shadow`, 0 to turn off; `self_shadow_bias` in radii). Within the shadow distance the darker of
+that and the shadow map counts. Impostors baked before 2026-12-22 use `impostor.gdshader` and look as they did; the atlases are the same, so
+point the material at `impostor_lit.gdshader` to change one over (and set `roughness`). An orthographic camera, such as a directional
 light's shadow cascade, is followed along its axis, not toward its position. Swap a model for it beyond a distance with
-`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: no self-shadowing inside
-the model; the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
+`visibility_range_begin`/`_end`, or use it alone for things only seen far off. Limits: the baker reads the
+model's textures with their mipmaps, so a leaf texture on a black background bakes dark (the jacaranda's committed
+atlas predates its mipmapped imports; a rebake today comes out about 2.3 stops darker); glints of leaves with the sun behind them are too dim (below); the upper hemisphere only (from below, the horizon frames); flat at close range. The baker reads
 MeshInstance3D parts only (no MultiMesh, no skinning). It reads the alpha cut-out of standard materials: a
-A ShaderMaterial (wind foliage) is read through its shader parameters, by their usual names (albedo: `albedo_texture`, `texture_albedo`, `albedo_tex`, `albedo`, `base_color_texture`, `main_texture`; normal: `normal_texture`, `texture_normal`, `normal_tex`, `normal_map`, `normalmap`; colour: `albedo_color`, `albedo`, `base_color`, `color`, `tint`; cut-off: `alpha_scissor_threshold`, `alpha_scissor`, `alpha_cutoff`, `cutoff`, `alpha_threshold`, else 0.5 when there is an albedo texture); a parameter that is not there is skipped, and a shader with no albedo texture bakes as one colour (the bake warns, and `shader_surfaces` in its report counts them). Non-uniform scale on a copy bends
+A ShaderMaterial (wind foliage) is read through its shader parameters, by their usual names (albedo: `albedo_texture`, `texture_albedo`, `albedo_tex`, `albedo`, `base_color_texture`, `main_texture`; normal: `normal_texture`, `texture_normal`, `normal_tex`, `normal_map`, `normalmap`; colour: `albedo_color`, `albedo`, `base_color`, `color`, `tint`; cut-off: `alpha_scissor_threshold`, `alpha_scissor`, `alpha_cutoff`, `cutoff`, `alpha_threshold`, else 0.5 when there is an albedo texture); what the material sets wins, then the shader's own default. The cut-off only applies when the shader's code (its includes too) writes `ALPHA` or `ALPHA_SCISSOR_THRESHOLD` or discards: alpha in an opaque shader's texture is data. A parameter that is not there is skipped, and a shader with no albedo texture bakes as one colour (the bake warns, and `shader_surfaces` in its report counts them). Non-uniform scale on a copy bends
 its normals. Triplanar materials bake normals and depth from plain UVs (the baker warns). A rebake overwrites `<prefix>.tscn` and its import settings. The Compatibility renderer is untested.
 
 Check (`addons/aaa_render/impostor_check.gd`): `model` saves a test model, `compare` draws model and impostor
 from nine far views between frames (silhouette IoU and colour difference): one near the top (85 degrees) and two
-through an orthographic camera 20 radii off-centre. `bench` times a field of copies.
+through an orthographic camera 20 radii off-centre. `canopy` saves a leafy test tree; `light` compares mean luminance
+(stops) and contrast of model and impostor with the sun behind the camera, beside it, against it and high up, and
+the impostor with no shadow map against the shadowed model (past the shadow distance). `bench` times a field of copies.
 Measured on an RTX 3080 (2026-12-20; picture `docs/images/impostors.jpg`):
 - Test model: IoU 0.95-0.98, colour 0.010-0.037. Without the depth step, IoU 0.87-0.97. With a frame upside
   down, IoU 0.39-0.50. The off-centre orthographic views scored 0.51-0.60 before the fix above, and 0.97 after.
 - Poly Haven shrub_04: IoU 0.72-0.80, against 0.40-0.62 without the depth step.
 - 400 shrubs with sun shadows at 1280x720: meshes 2.34 ms GPU and 12.5 M triangles, impostors 0.21 ms and 2,046
   triangles.
+
+Canopy light, measured on llvmpipe (2026-12-22, `light`, two views, stops against the shadowed mesh; picture
+`docs/images/impostor-canopy.jpg`), `impostor.gdshader` -> `impostor_lit.gdshader`:
+- Test canopy: shadow map on -0.53..+0.20 -> -0.33..-0.06; past the shadow distance -0.43..+0.95 -> -0.19..+0.15.
+- Jacaranda, sun not in front: shadow map on -0.68..+0.16 -> -0.64..-0.26; past it +0.03..+0.83 -> -0.34..-0.04.
+  Its atlas alone (ambient light only) is 0.16-0.26 darker than the mesh. Sun in front, where the mesh's leaves
+  glint: -2.6..-1.3 -> -1.5..-1.0.
+- The GPU cost of the light (four texture reads per directional light and pixel) is not measured.
 
 Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
 (through xvfb-run where `AAA_DISPLAY=xvfb`, hidden with `AAA_OFFSCREEN=1`).

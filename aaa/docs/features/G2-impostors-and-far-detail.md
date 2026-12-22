@@ -36,7 +36,11 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `aaa impostor` (PR 14, merged); jacaranda impostor trees (PR 15, merged).
+- **Ours:** `aaa impostor` (PR 14, merged); jacaranda impostor trees (PR 15, merged). Impostors shade
+  themselves and light the spread of their leaves' normals (`impostor_lit.gdshader`, 2026-12-22, llvmpipe): a leafy
+  test tree is within 0.33 stops of its shadowed mesh from four sun directions, 0.19 past the sun's shadow distance
+  (was 0.53 and 0.95). The jacaranda is within 0.34 past the shadow distance and 0.64 inside it, but 1.0-1.5 too dark
+  with the sun in front, where its leaves glint.
 - **Gap to 100:** HLOD, city scale, swap POP on real models.
 
 ## How it gets built
@@ -47,4 +51,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. POP on real models (the pool's trees are impostor-only; a tree with its mesh), and the impostor's card shadow, which appears in one frame where a fade starts
-2. HLOD per cell
+2. STOPS 0.5 for the jacaranda with the sun in front (leaf glints) and inside the shadow distance; the light's GPU cost
+3. HLOD per cell
