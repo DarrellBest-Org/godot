@@ -81,6 +81,28 @@ float worley_sum(vec3 at, int period, uint seed) {
 			worley(at, period * 4, seed + 2u) * 0.125, 0.0, 1.0);
 }
 
+// Where single clouds stand: rounded hills on a jittered grid, each its own height and width, so a cut through them
+// leaves a few whole clouds of different sizes. Close neighbours melt into one.
+float cells(vec2 at, int period, uint seed) {
+	at *= float(period);
+	ivec2 cell = ivec2(floor(at));
+	float together = 0.0;
+	for (int y = -2; y <= 2; y++) {
+		for (int x = -2; x <= 2; x++) {
+			ivec3 other = ivec3(cell + ivec2(x, y), 0);
+			vec3 place = random(other, period, seed);
+			vec3 build = random(other, period, seed + 1u);
+			vec2 away = vec2(other.xy) + place.xy - at;
+			float turn = build.y * 6.2831853;
+			away = vec2(away.x * cos(turn) + away.y * sin(turn), (away.y * cos(turn) - away.x * sin(turn)) * 1.5);
+			float peak = 0.25 + 0.75 * place.z;
+			float hill = peak - dot(away, away) / mix(0.8, 1.8, build.x);
+			together += exp(12.0 * hill);
+		}
+	}
+	return log(together + 1.0) / 12.0;
+}
+
 float remap(float v, float a, float b, float c, float d) {
 	return c + clamp((v - a) / (b - a), 0.0, 1.0) * (d - c);
 }
@@ -103,7 +125,8 @@ void main() {
 	} else {
 		uvw.z = 0.37;
 		value.x = remap(perlin_sum(uvw, 4, 5, 61u), 0.2, 0.8, 0.0, 1.0); // where clouds gather
-		value.y = remap(perlin_sum(uvw, 9, 3, 71u), 0.25, 0.75, 0.0, 1.0); // how tall they grow
+		vec2 bent = uvw.xy + (vec2(perlin_sum(uvw, 16, 3, 71u), perlin_sum(uvw, 16, 3, 77u)) - 0.5) * 0.07;
+		value.y = clamp(cells(bent, 8, 101u), 0.0, 1.0); // the clouds themselves
 		value.z = perlin_sum(uvw, 5, 7, 83u); // cirrus
 		value.w = perlin_sum(uvw, 3, 3, 97u); // cirrus streaks bend by this
 	}

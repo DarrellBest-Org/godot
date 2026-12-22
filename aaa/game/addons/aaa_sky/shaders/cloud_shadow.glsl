@@ -2,7 +2,9 @@
 #version 450
 // Share of the sun the clouds let through to each spot of sea level round the eye.
 
+// air.glslinc b2539786b3dd
 #include "air.glslinc"
+// cloud_shape.glslinc 4e127f7f4aa7
 #include "cloud_shape.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;

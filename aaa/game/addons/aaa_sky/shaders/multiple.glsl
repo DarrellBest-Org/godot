@@ -2,6 +2,7 @@
 #version 450
 // Light that has scattered more than once (Hillaire 2020), over (sun height, height above ground).
 
+// air.glslinc b2539786b3dd
 #include "air.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;
