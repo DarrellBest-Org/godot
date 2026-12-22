@@ -3,11 +3,12 @@
 importer="oggvorbisstr"
 type="AudioStreamOggVorbis"
 uid="uid://ckb6t6pqyux4r"
-valid=false
+path="res://.godot/imported/concrete_shoe_run_01.ogg-4ecb027b5461ad3887ca1e841c40b430.oggvorbisstr"
 
 [deps]
 
 source_file="res://audio/footsteps/concrete_shoe_run_01.ogg"
+dest_files=["res://.godot/imported/concrete_shoe_run_01.ogg-4ecb027b5461ad3887ca1e841c40b430.oggvorbisstr"]
 
 [params]
 

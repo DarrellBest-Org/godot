@@ -3,11 +3,12 @@
 importer="oggvorbisstr"
 type="AudioStreamOggVorbis"
 uid="uid://cln8a7ijxpgrw"
-valid=false
+path="res://.godot/imported/water_shallow_walk_06.ogg-2aead26a15ffde4fe4927d0079140464.oggvorbisstr"
 
 [deps]
 
 source_file="res://audio/footsteps/water_shallow_walk_06.ogg"
+dest_files=["res://.godot/imported/water_shallow_walk_06.ogg-2aead26a15ffde4fe4927d0079140464.oggvorbisstr"]
 
 [params]
 

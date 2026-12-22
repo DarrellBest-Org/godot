@@ -3,11 +3,12 @@
 importer="oggvorbisstr"
 type="AudioStreamOggVorbis"
 uid="uid://q1nknigh7vxo"
-valid=false
+path="res://.godot/imported/ventilation_shaft_loop.ogg-4fe9d31ed87e2b9199c2a8556f374277.oggvorbisstr"
 
 [deps]
 
 source_file="res://audio/ambience/ventilation_shaft_loop.ogg"
+dest_files=["res://.godot/imported/ventilation_shaft_loop.ogg-4fe9d31ed87e2b9199c2a8556f374277.oggvorbisstr"]
 
 [params]
 
