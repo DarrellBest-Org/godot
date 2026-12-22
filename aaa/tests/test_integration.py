@@ -796,3 +796,18 @@ def test_a_live_request_that_changed_nothing_is_not_ok(settings: Settings) -> No
         assert "player" in platform.runs.request(run_id, {"op": "state"})  # and the run still answers
     finally:
         platform.runs.stop(run_id)
+
+
+@pytest.mark.godot
+def test_a_route_does_not_pass_from_a_floor_below_its_checkpoints(settings: Settings) -> None:
+    platform = Platform(settings)
+    run_id = platform.runs.start(headless=True)["run_id"]
+    try:
+        # The checkpoints a storey up, as for a player who fell through the floor: right under one is not there.
+        lift = {"op": "set", "node": "walkthrough", "property": "position", "value": "Vector3(0, 4, 0)"}
+        platform.runs.request(run_id, lift)
+        result = platform.runs.request(run_id, {"op": "route"})
+    finally:
+        platform.runs.stop(run_id)
+    assert not result["ok"], result
+    assert result["checkpoints"] == [] and "4.0 m below" in result["reason"], result

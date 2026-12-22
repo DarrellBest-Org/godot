@@ -154,7 +154,7 @@ from its numbers; a `res://` string loads a resource into a resource property. T
 A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`) and putting nodes in groups:
 
 - `aaa_view`: Camera3D fixed viewpoints (node name = file name)
-- `aaa_route`: a node whose Node3D children are checkpoints, with optional metadata `aaa_face`,
+- `aaa_route`: a node whose Node3D children are checkpoints (reached within 0.45 m across and 2 m up or down), with optional metadata `aaa_face`,
   `aaa_action`, `aaa_expect` (state paths to expected values)
 - `aaa_player`: the player, with `look(yaw, pitch)` and `place(position, yaw_degrees)`; a spot's pitch is read
   from the current viewport camera when it belongs to the player
