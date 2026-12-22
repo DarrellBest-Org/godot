@@ -304,7 +304,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` has no 
 | G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 35 | Add-on |
 | G16 | [VFX](aaa/docs/features/G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](aaa/docs/features/G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
-| G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 35 | Add-on |
+| G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 40 | Add-on |
 | G19 | [Networking](aaa/docs/features/G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 0 | Add-on |
 | G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 20 | Add-on |

@@ -196,6 +196,7 @@
 [ext_resource type="Resource" path="res://slices/pool/audio/drips.tres" id="192_vsehn"]
 [ext_resource type="Resource" path="res://slices/pool/audio/creaks.tres" id="193_4tij4"]
 [ext_resource type="Script" path="res://addons/aaa_cinematics/camera_path.gd" id="186_campath"]
+[ext_resource type="Script" path="res://addons/aaa_cinematics/camera_sequence.gd" id="187_camseq"]
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_vhmb1"]
 _surfaces = [{
@@ -4907,6 +4908,47 @@ transform = Transform3D(0.70371544, -0.014419446, 0.7103356, 0, 0.99979403, 0.02
 
 [node name="k6_basin_backlit" type="Node3D" parent="Views/flythrough" unique_id=643166245]
 transform = Transform3D(-0.8, 0.16177796, 0.57777841, 0, 0.96296402, -0.26962993, -0.6, -0.21570394, -0.77037122, 5, -0.2, -2)
+
+[node name="trailer" type="Node3D" parent="Views" unique_id=955929203]
+script = ExtResource("187_camseq")
+
+[node name="s1_push_in" type="Node3D" parent="Views/trailer" unique_id=953974962]
+script = ExtResource("186_campath")
+speed = 0.8
+
+[node name="a_corridor" type="Node3D" parent="Views/trailer/s1_push_in" unique_id=631550201]
+transform = Transform3D(-0.095712407, -0.034911938, -0.99479661, 0, 0.99938475, -0.035072957, 0.99540903, -0.0033569172, -0.09565352, -15.6, 1.65, -1)
+metadata/fov = 38.0
+
+[node name="b_doorway" type="Node3D" parent="Views/trailer/s1_push_in" unique_id=1998219201]
+transform = Transform3D(-0.11821289, -0.02737919, -0.99261075, 0, 0.99961981, -0.027572521, 0.99298827, -0.0032594274, -0.11816795, -12.6, 1.65, -1)
+metadata/fov = 62.0
+
+[node name="s2_focus_pull" type="Node3D" parent="Views/trailer" unique_id=1952983644]
+script = ExtResource("186_campath")
+speed = 0.25
+
+[node name="a_duck" type="Node3D" parent="Views/trailer/s2_focus_pull" unique_id=543166246]
+transform = Transform3D(0.62469505, -0.090842381, 0.77556673, 0, 0.99321003, 0.11633501, -0.78086881, -0.072673905, 0.62045339, 1.6, -1.5, 0.4)
+metadata/fov = 40.0
+metadata/focus = 1.3
+
+[node name="b_hall" type="Node3D" parent="Views/trailer/s2_focus_pull" unique_id=1040039955]
+transform = Transform3D(0.42950604, 0.27474523, 0.86025556, 0, 0.95259646, -0.30423672, -0.90306398, 0.13067151, 0.40914594, 2.2, -1.4, 0.9)
+metadata/fov = 40.0
+metadata/focus = 9.0
+
+[node name="s3_rise" type="Node3D" parent="Views/trailer" unique_id=1416951823]
+script = ExtResource("186_campath")
+speed = 0.6
+
+[node name="a_basin" type="Node3D" parent="Views/trailer/s3_rise" unique_id=186929789]
+transform = Transform3D(-0.8, 0.16177796, 0.57777841, 0, 0.96296402, -0.26962993, -0.6, -0.21570394, -0.77037122, 5, -0.2, -2)
+metadata/fov = 68.0
+
+[node name="b_deck" type="Node3D" parent="Views/trailer/s3_rise" unique_id=830449443]
+transform = Transform3D(-0.89829873, 0.034217438, 0.43805087, 0, 0.99696308, -0.07787571, -0.43938525, -0.069955651, -0.89557066, 3.5, 1.6, -3.2)
+metadata/fov = 48.0
 
 [node name="Seams" type="Node3D" parent="." unique_id=1169653427]
 

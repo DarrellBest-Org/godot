@@ -187,8 +187,10 @@ func _step_shots() -> Dictionary:
 			"reason": "" if ok else "no Camera3D in group aaa_view"}
 
 
-## Plays a camera path (the first in group aaa_camera_path when no name is given) on its own camera, frame by frame
-## in game time (a recording's fixed steps make it exact), and writes every frame's pose to camera_path.json.
+## Plays a camera path or a sequence of them (the first in group aaa_camera_path when no name is given), each shot
+## on its own camera, frame by frame in game time (a recording's fixed steps make it exact), and writes every
+## frame's pose, fov and focus distance to camera_path.json. A sequence cuts: the next shot's first pose is the
+## frame after the last shot's final pose.
 func _step_camera_path(path_name: String) -> Dictionary:
 	var path: Node3D = null
 	for node in get_tree().get_nodes_in_group(&"aaa_camera_path"):
@@ -198,17 +200,13 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	if path == null:
 		print("CAMERA PATH FAIL no path %s" % path_name)
 		return {"step": "camera_path", "ok": false, "reason": "no camera path %s in group aaa_camera_path" % path_name}
-	path.call(&"rebuild")
+	var shots: Array = path.call(&"shots") if path.has_method(&"shots") else [path]
+	for shot: Node3D in shots:
+		shot.call(&"rebuild")
 	var cannot: String = path.call(&"problem")
 	if not cannot.is_empty():
 		print("CAMERA PATH FAIL %s %s" % [path.name, cannot])
 		return {"step": "camera_path", "ok": false, "path": String(path.name), "reason": cannot}
-	var total: float = path.call(&"duration")
-	var camera: Camera3D = path.call(&"camera")
-	camera.make_current()
-	camera.global_transform = path.call(&"sample", 0.0)
-	var frames: Array = []
-	var seconds := 0.0
 	# Clearance: a 0.25 m sphere at the camera must touch no collision shape, or the frame looks through a wall.
 	var probe := PhysicsShapeQueryParameters3D.new()
 	var ball := SphereShape3D.new()
@@ -219,43 +217,67 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		if body is CollisionObject3D:
 			players.append(body.get_rid())
 	probe.exclude = players  # the player standing at the start is not a wall
+	var frames: Array = []
 	var blocked: Array = []
-	var first := true
-	while seconds < total:
-		if first:
-			first = false  # the start pose (t = 0), set above: recorded and probed like every other frame
-		else:
-			await get_tree().process_frame  # before this frame's nodes process and render: the pose shows this frame
-			seconds = minf(seconds + get_process_delta_time(), total)
-		var pose: Transform3D = path.call(&"sample", seconds)
-		camera.global_transform = pose
-		probe.transform = Transform3D(Basis(), pose.origin)
-		var hits := camera.get_world_3d().direct_space_state.intersect_shape(probe, 1)
-		if not hits.is_empty():
-			blocked.append({"time": snappedf(seconds, 0.001), "collider": String((hits[0]["collider"] as Node).get_path())})
-		frames.append({"time": seconds, "position": [pose.origin.x, pose.origin.y, pose.origin.z],
-				"forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z]})
 	var keys: Array = []
-	var index := 0
-	for key: Node3D in path.call(&"keys"):
-		var at: float = path.call(&"key_time", index)
-		var reached: Transform3D = path.call(&"sample", at)
-		index += 1
-		keys.append({"name": String(key.name), "time": at, "pose_position": [reached.origin.x, reached.origin.y,
-				reached.origin.z], "pose_forward": [-reached.basis.z.x, -reached.basis.z.y, -reached.basis.z.z],
-				"position": [key.global_position.x, key.global_position.y,
-				key.global_position.z], "forward": [-key.global_basis.z.x, -key.global_basis.z.y,
-				-key.global_basis.z.z]})
-	var length: float = path.call(&"length")
-	write_json("camera_path.json", {"path": String(path.name), "seconds": total, "length_m": length,
-			"speed": path.get(&"speed"), "ease_seconds": path.get(&"ease_seconds"), "keys": keys, "frames": frames,
-			"blocked": blocked})
+	var played: Array = []
+	var clock := 0.0  # sequence time at the start of the shot being played
+	var length := 0.0
+	var rendered := false  # the very first pose needs no wait: it is set before its frame renders
+	for shot: Node3D in shots:
+		var total: float = shot.call(&"duration")
+		var camera: Camera3D = shot.call(&"camera")
+		var seconds := 0.0
+		var at_start := true
+		while at_start or seconds < total:
+			if rendered:
+				await get_tree().process_frame  # before this frame's nodes process and render: the pose shows this frame
+			if at_start:
+				camera.make_current()  # the cut, when this is not the first shot
+			else:
+				seconds = minf(seconds + get_process_delta_time(), total)
+			at_start = false
+			rendered = true
+			shot.call(&"pose_camera", seconds)
+			var pose := camera.global_transform
+			probe.transform = Transform3D(Basis(), pose.origin)
+			var hits := camera.get_world_3d().direct_space_state.intersect_shape(probe, 1)
+			if not hits.is_empty():
+				blocked.append({"time": snappedf(clock + seconds, 0.001), "shot": String(shot.name),
+						"collider": String((hits[0]["collider"] as Node).get_path())})
+			# What the camera really has on: the distances its depth of field keeps sharp between ([] when off).
+			var lens := camera.attributes as CameraAttributesPractical
+			var sharp: Array = []
+			if lens != null and lens.dof_blur_near_enabled and lens.dof_blur_far_enabled:
+				sharp = [lens.dof_blur_near_distance, lens.dof_blur_far_distance]
+			frames.append({"time": clock + seconds, "shot": String(shot.name), "position": [pose.origin.x,
+					pose.origin.y, pose.origin.z], "forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z],
+					"fov": camera.fov, "focus": shot.call(&"lens_at", &"focus", seconds), "sharp": sharp})
+		var index := 0
+		for key: Node3D in shot.call(&"keys"):
+			var at: float = shot.call(&"key_time", index)
+			var reached: Transform3D = shot.call(&"sample", at)
+			index += 1
+			keys.append({"name": String(key.name), "shot": String(shot.name), "time": clock + at,
+					"pose_position": [reached.origin.x, reached.origin.y, reached.origin.z],
+					"pose_forward": [-reached.basis.z.x, -reached.basis.z.y, -reached.basis.z.z],
+					"position": [key.global_position.x, key.global_position.y, key.global_position.z],
+					"forward": [-key.global_basis.z.x, -key.global_basis.z.y, -key.global_basis.z.z],
+					"fov": shot.call(&"lens_at", &"fov", at), "focus": shot.call(&"lens_at", &"focus", at)})
+		played.append({"path": String(shot.name), "start": clock, "seconds": total, "length_m": shot.call(&"length"),
+				"speed": shot.get(&"speed"), "ease_seconds": shot.get(&"ease_seconds")})
+		clock += total
+		length += shot.call(&"length")
+	# speed and ease_seconds are the first shot's: one path has no other.
+	write_json("camera_path.json", {"path": String(path.name), "seconds": clock, "length_m": length,
+			"speed": shots[0].get(&"speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
+			"keys": keys, "frames": frames, "blocked": blocked})
 	var ok := blocked.is_empty()
-	print("CAMERA PATH %s %s %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name, total,
-			length, frames.size(), blocked.size()])
-	return {"step": "camera_path", "ok": ok, "path": String(path.name), "seconds": snappedf(total, 0.001),
-			"length_m": snappedf(length, 0.001), "frames": frames.size(), "file": "camera_path.json",
-			"blocked_frames": blocked.size(), "first_blocked": blocked[0] if not ok else {},
+	print("CAMERA PATH %s %s %d shots %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name,
+			shots.size(), clock, length, frames.size(), blocked.size()])
+	return {"step": "camera_path", "ok": ok, "path": String(path.name), "shots": shots.size(),
+			"seconds": snappedf(clock, 0.001), "length_m": snappedf(length, 0.001), "frames": frames.size(),
+			"file": "camera_path.json", "blocked_frames": blocked.size(), "first_blocked": blocked[0] if not ok else {},
 			"reason": "" if ok else "the camera is within %s m of collision geometry in %d frames, from %ss (%s)" % [
 				CAMERA_CLEARANCE, blocked.size(), blocked[0]["time"] if not ok else 0, blocked[0]["collider"] if not ok else ""]}
 

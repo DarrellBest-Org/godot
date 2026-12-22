@@ -1,4 +1,5 @@
-"""Camera paths (addons/aaa_cinematics/camera_path.gd): the pool's fly-through, played by `playtest --camera-path`."""
+"""Camera paths (addons/aaa_cinematics/camera_path.gd): the pool's fly-through, played by `playtest --camera-path`,
+and sequences of them (camera_sequence.gd): the pool's trailer, with its cuts, zooms and focus pull."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
@@ -94,3 +96,96 @@ def test_a_path_that_cannot_play_fails_with_its_reason(settings: Settings) -> No
     )
     step = next(step for step in report["steps"] if step["step"] == "camera_path")
     assert report["status"] == "fail" and "speed must be above 0" in step["reason"]
+
+
+@pytest.mark.godot
+def test_the_trailer_cuts_between_its_shots_zooms_and_pulls_focus(settings: Settings) -> None:
+    report = Platform(settings).playtest(shots=False, route=None, headless=True, camera_path="trailer")
+    assert report["status"] == "pass", report["steps"]
+    played = _played(report)
+    assert [shot["path"] for shot in played["shots"]] == ["s1_push_in", "s2_focus_pull", "s3_rise"]
+    assert not played["blocked"] and played["seconds"] == pytest.approx(sum(s["seconds"] for s in played["shots"]))
+    by_shot = {
+        shot["path"]: [frame for frame in played["frames"] if frame["shot"] == shot["path"]] for shot in played["shots"]
+    }
+    assert [frame["shot"] for frame in played["frames"]] == [f["shot"] for frames in by_shot.values() for f in frames]
+    for shot in played["shots"]:  # every shot runs from its first key to its last, on the sequence's clock
+        frames = by_shot[shot["path"]]
+        keys = [key for key in played["keys"] if key["shot"] == shot["path"]]
+        assert frames[0]["time"] == pytest.approx(shot["start"]) and keys[0]["time"] == pytest.approx(shot["start"])
+        assert frames[-1]["time"] == pytest.approx(shot["start"] + shot["seconds"])
+        assert np.allclose(frames[0]["position"], keys[0]["position"], atol=1e-4)
+        assert np.allclose(frames[-1]["position"], keys[-1]["position"], atol=1e-4)
+        assert frames[0]["fov"] == pytest.approx(keys[0]["fov"]) and frames[-1]["fov"] == pytest.approx(keys[-1]["fov"])
+    # The cuts: one frame is the last pose of a shot, the next the first pose of the following one, metres away.
+    cut = np.subtract(by_shot["s2_focus_pull"][0]["position"], by_shot["s1_push_in"][-1]["position"])
+    assert np.linalg.norm(cut) > 10
+    # Zooms run one way, a little each frame: the push in widens 38 to 62 degrees, the rise tightens 68 to 48.
+    push = np.array([frame["fov"] for frame in by_shot["s1_push_in"]])
+    rise = np.array([frame["fov"] for frame in by_shot["s3_rise"]])
+    assert push[0] == pytest.approx(38) and push[-1] == pytest.approx(62) and (np.diff(push) >= 0).all()
+    assert rise[0] == pytest.approx(68) and rise[-1] == pytest.approx(48) and (np.diff(rise) <= 0).all()
+    assert np.abs(np.diff(push)).max() < 1.0 and np.abs(np.diff(rise)).max() < 1.0
+    # The focus pull: 1.3 m (the duck) out to 9 m, and the camera's depth of field keeps that distance sharp.
+    pull = by_shot["s2_focus_pull"]
+    focus = np.array([frame["focus"] for frame in pull])
+    assert focus[0] == pytest.approx(1.3) and focus[-1] == pytest.approx(9.0) and (np.diff(focus) >= 0).all()
+    assert all(frame["sharp"][0] < frame["focus"] < frame["sharp"][1] for frame in pull)
+    assert pull[0]["sharp"] == pytest.approx([1.3 * 0.75, 1.3 * 1.25])
+    assert all(frame["fov"] == pytest.approx(40) for frame in pull)
+    # Shots without focus keys leave depth of field off.
+    assert all(frame["sharp"] == [] and frame["focus"] == 0 for frame in by_shot["s1_push_in"] + by_shot["s3_rise"])
+
+
+@pytest.mark.godot
+def test_a_key_with_a_bad_fov_fails_with_its_shot_and_key(settings: Settings) -> None:
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        headless=True,
+        camera_path="trailer",
+        overrides=["--aaa-set=Views/trailer/s3_rise/b_deck:metadata/fov=0"],
+    )
+    step = next(step for step in report["steps"] if step["step"] == "camera_path")
+    assert report["status"] == "fail" and "shot s3_rise: key b_deck: fov must be 1 to 179" in step["reason"]
+
+
+def _detail(image: Path, box: tuple[float, float, float, float]) -> float:
+    """Mean absolute difference between neighbouring pixels in a box (shares of the frame): high when that part
+    is in focus."""
+    picture = Image.open(image).convert("L")
+    width, height = picture.size
+    corners = (int(box[0] * width), int(box[1] * height), int(box[2] * width), int(box[3] * height))
+    grey = np.asarray(picture.crop(corners), dtype=np.float64)
+    return float(np.abs(np.diff(grey, axis=0)).mean() + np.abs(np.diff(grey, axis=1)).mean())
+
+
+def _early_pull_frame(settings: Settings, overrides: list[str]) -> Path:
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        camera_path="s2_focus_pull",  # a shot of a sequence is a path: it plays alone by name
+        record_fps=30,
+        resolution=(640, 360),
+        keep_frames=True,
+        overrides=overrides,
+    )
+    assert report["status"] == "pass", report["steps"]
+    frames = sorted(Path(report["recording"]["frames_folder"]).glob("*.png"))
+    # The clip opens with the warm-up frames; the path's frames are its last ones. The fourth: focus still 1.3 m.
+    return frames[len(frames) - len(_played(report)["frames"]) + 3]
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_focus_distance_decides_which_part_of_the_picture_is_sharp(settings: Settings) -> None:
+    # The same frame twice: focused on the duck 1.3 m away as authored, and with that key's focus set to 9 m.
+    on_duck = _early_pull_frame(settings, [])
+    on_hall = _early_pull_frame(settings, ["--aaa-set=Views/trailer/s2_focus_pull/a_duck:metadata/focus=9.0"])
+    duck, far_corner = (0.42, 0.3, 0.62, 0.62), (0.0, 0.0, 0.5, 0.25)  # the duck; the basin's far end and the hall
+    # RTX 3080: the duck 5.24 against 1.88, the far corner 3.19 against 1.97.
+    assert _detail(on_duck, duck) > 2 * _detail(on_hall, duck), (_detail(on_duck, duck), _detail(on_hall, duck))
+    assert _detail(on_hall, far_corner) > 1.3 * _detail(on_duck, far_corner), (
+        _detail(on_hall, far_corner),
+        _detail(on_duck, far_corner),
+    )

@@ -336,7 +336,8 @@ async def playtest(
     spot: "x,y,z,yaw[,pitch]" starts the player there (the spot a bug report carries).
     record_fps (e.g. 15): records the run at that fixed rate; result.recording has clip.mp4 (with audio) and
     sheet.png, eight timed frames in one image to open with view_image. Not with headless or perf_seconds.
-    camera_path: plays that camera path ("" the first) after the shots; every frame's pose is in camera_path.json,
+    camera_path: plays that camera path or sequence of paths ("" the first) after the shots; every frame's shot,
+    pose, fov and focus are in camera_path.json,
     and with record_fps the clip is the fly-through.
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
     with view_image)."""

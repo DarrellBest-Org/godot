@@ -218,7 +218,7 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 8. **Audio**: P0 done in the cloud 2026-12-19 (`addons/aaa_audio`: footsteps from movement, box zones with room
    tone and reverb, buses, event log); owed: listening on Thor and setting levels by ear. P1 occlusion, loudness
    checks (LUFS of a captured mix; done 2026-12-20, `aaa loudness`), one-shot scatter (drips, creaks; done 2026-12-21, `one_shot_scatter.gd`). P2 acoustic simulation.
-9. **Cinematics and UI**: P1 camera paths (done 2026-12-21: `camera_path.gd`, `playtest --camera-path`), timelines, subtitles, themes, controller navigation, localization,
+9. **Cinematics and UI**: P1 camera paths (done 2026-12-21: `camera_path.gd`, `playtest --camera-path`; 2026-12-22: fov and focus per key, cuts between paths with `camera_sequence.gd`), timelines, subtitles, themes, controller navigation, localization,
    accessibility. P2 offline high-resolution capture.
 10. **Editor tooling**: P0 scene assembly (done: builder scripts and scene ops), asset validation (done
     2026-12-20: `aaa validate`), lighting

@@ -9,11 +9,18 @@ extends Node3D
 ## The harness plays it (`aaa playtest --camera-path NAME`; with `--record` that is the clip). `sample(t)` gives
 ## the pose at `t` seconds; `duration()` the time it takes. A Camera3D child is used if there is one (set its fov
 ## or attributes there), else `camera()` makes one.
+##
+## Zooms and focus pulls: a key may carry the metadata `fov` (degrees) and `focus` (metres from the camera to the
+## sharp plane). Between keys the value follows the same curve parameter as the pose (cubic, so it does not stop
+## at a key), kept inside the range the keys give. A key without the value holds the one before it; when no key
+## has it the camera's own fov and attributes are left alone. `pose_camera(t)` puts all of it on the camera.
 
 const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
 
 @export var speed := 2.0  # metres per second while cruising
 @export var ease_seconds := 1.0  # the time spent speeding up at the start and slowing down at the end
+## With `focus` keys: the share of the focus distance that stays sharp on each side of it (0.25 at 4 m: 3 to 5 m).
+@export_range(0.01, 0.9) var sharp_range := 0.25
 
 var _table_lengths := PackedFloat64Array()  # cumulative arc length at each table entry
 var _table_params := PackedFloat64Array()  # the curve parameter (segment index + u) there
@@ -95,6 +102,55 @@ func camera() -> Camera3D:
 	return made
 
 
+## The key value `meta` ("fov" or "focus") `seconds` into the path, or 0 when no key has it.
+func lens_at(meta: StringName, seconds: float) -> float:
+	_ensure_table()
+	var values := PackedFloat64Array()
+	var known := false
+	for key in keys():
+		if key.has_meta(meta):
+			if not known:
+				values.fill(float(key.get_meta(meta)))  # keys before the first that has it start there
+			known = true
+		values.append(float(key.get_meta(meta)) if key.has_meta(meta) else (values[-1] if known else 0.0))
+	if not known:
+		return 0.0
+	if values.size() < 2:
+		return values[0]
+	var parameter := _parameter_at(_distance_at(clampf(seconds, 0.0, duration())))
+	var segment := mini(int(parameter), values.size() - 2)
+	var value := cubic_interpolate(values[segment], values[segment + 1], values[maxi(segment - 1, 0)],
+			values[mini(segment + 2, values.size() - 1)], parameter - segment)
+	var sorted := values.duplicate()
+	sorted.sort()
+	return clampf(value, sorted[0], sorted[-1])  # a cubic overshoots past the widest and tightest key otherwise
+
+
+## Puts the path's camera where it is `seconds` in: pose, and fov and focus when keys carry them.
+func pose_camera(seconds: float) -> void:
+	var view := camera()
+	view.global_transform = sample(seconds)
+	var fov := lens_at(&"fov", seconds)
+	if fov > 0.0:
+		view.fov = fov
+	var focus := lens_at(&"focus", seconds)
+	if focus <= 0.0:
+		return
+	var lens := view.attributes as CameraAttributesPractical
+	if lens == null:
+		# The scene's own attributes (exposure) carry over: a camera's attributes replace the environment's.
+		var shared := view.get_world_3d().camera_attributes as CameraAttributesPractical
+		lens = shared.duplicate() if shared != null else CameraAttributesPractical.new()
+		view.attributes = lens
+	# Negative transitions: Godot's physically scaled blur, growing with distance from the sharp range.
+	lens.dof_blur_near_enabled = true
+	lens.dof_blur_near_distance = focus * (1.0 - sharp_range)
+	lens.dof_blur_near_transition = -1.0
+	lens.dof_blur_far_enabled = true
+	lens.dof_blur_far_distance = focus * (1.0 + sharp_range)
+	lens.dof_blur_far_transition = -1.0
+
+
 ## Why the path cannot play, or "" when it can.
 func problem() -> String:
 	if not speed > 0.0:
@@ -103,6 +159,11 @@ func problem() -> String:
 		return "a path needs at least 2 keys (got %d)" % keys().size()
 	if length() <= 0.0:
 		return "the keys are all at one place"
+	for key in keys():
+		if key.has_meta(&"fov") and not (float(key.get_meta(&"fov")) >= 1.0 and float(key.get_meta(&"fov")) <= 179.0):
+			return "key %s: fov must be 1 to 179 degrees (got %s)" % [key.name, key.get_meta(&"fov")]
+		if key.has_meta(&"focus") and not float(key.get_meta(&"focus")) > 0.0:
+			return "key %s: focus must be above 0 m (got %s)" % [key.name, key.get_meta(&"focus")]
 	return ""
 
 

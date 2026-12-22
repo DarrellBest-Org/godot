@@ -1,8 +1,8 @@
 # G18 Cinematics
 
-**Rating: 35 / 100.** Goal: 100. Cutscenes, trailers and captured footage.
+**Rating: 40 / 100.** Goal: 100. Cutscenes, trailers and captured footage.
 
-**Rating basis:** Stock AnimationPlayer and Movie Maker plus our recorded playtests (merged). No sequencer. 30 to 35 (2026-12-21): camera paths (`aaa_cinematics/camera_path.gd`): keys are camera poses; the camera moves on a centripetal Catmull-Rom curve at constant speed with eased ends and turns with a spherical cubic blend; `aaa playtest --camera-path` plays one (with `--record`, the clip), logs every frame's pose and fails a frame within 0.25 m of collision geometry. The pool's fly-through: 35.6 m, 18.8 s, through all 6 keys at their headings, cruise speed within 5%, no wall (tests). No shots, takes, focus pulls or timing to music yet.
+**Rating basis:** Stock AnimationPlayer and Movie Maker plus our recorded playtests (merged). No sequencer. 30 to 35 (2026-12-21): camera paths (`aaa_cinematics/camera_path.gd`): keys are camera poses; the camera moves on a centripetal Catmull-Rom curve at constant speed with eased ends and turns with a spherical cubic blend; `aaa playtest --camera-path` plays one (with `--record`, the clip), logs every frame's pose and fails a frame within 0.25 m of collision geometry. The pool's fly-through: 35.6 m, 18.8 s, through all 6 keys at their headings, cruise speed within 5%, no wall (tests). 35 to 40 (2026-12-22): shots, zooms and focus pulls. A key's metadata `fov` and `focus` move the lens and the sharp plane between keys (stock depth of field, physically scaled blur outside the sharp range); `camera_sequence.gd` plays its camera paths as shots with a hard cut between them. The pool's `trailer`: 3 shots, 14.3 s: a push in widening 38 to 62 degrees, a focus pull from the duck at 1.3 m to the hall at 9 m, a rise tightening 68 to 48 degrees; cuts, monotonic zooms, the sharp range around the focus distance and no wall are tested, and a render test shows the focus distance deciding which part of the frame has detail (the duck 5.24 against 1.88). No takes, key times, timing to music or offline accumulation yet.
 
 ## What 100 looks like
 
@@ -30,7 +30,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** AnimationPlayer tracks, Movie Maker capture.
-- **Ours:** `playtest --record` (merged); camera paths (`playtest --camera-path`, the pool's `flythrough`).
+- **Ours:** `playtest --record` (merged); camera paths (`playtest --camera-path`, the pool's `flythrough`); shots with cuts, zooms and focus pulls (`camera_sequence.gd`, the pool's `trailer`).
 - **Gap to 100:** Sequencer.
 
 ## How it gets built
@@ -41,4 +41,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Camera path tool (done: `camera_path.gd`)
-2. Shots and takes on a timeline (key times, cuts between paths), focus and fov per key
+2. Shots on a timeline (done: cuts between paths with `camera_sequence.gd`, focus and fov per key)
+3. Key times (a shot's length set in seconds, holds at a key), takes (alternative versions of a shot), the cut frame checked for temporal history (TAA, exposure)
+4. The 30 s 4K trailer from the CLI (the acceptance line), with offline accumulation (P5)

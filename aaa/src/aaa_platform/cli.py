@@ -232,7 +232,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="",
         default=None,
-        help="play a camera path after the shots (default: the first)",
+        help="play a camera path or sequence after the shots (default: the first)",
     )
     play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
     play.add_argument("--smoke", type=float, metavar="SECONDS")
