@@ -243,6 +243,36 @@ class Platform:
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size)
 
+    def foliage_reduce(
+        self,
+        source: str,
+        out: str,
+        alpha: str | None = None,
+        only: str = "",
+        leaf_triangles: int = 80_000,
+        wood_triangles: int = 30_000,
+        seed: int = 0,
+    ) -> dict[str, Any]:
+        """A light game model (.glb) from a heavy scanned plant (.gltf or .glb): a seeded share of its leaves as small
+        curved cards scaled up to hold the crown's cover, decimated wood, the origin at the foot of the trunk.
+        ``alpha`` is the leaves' alpha map when the source leaves it out (Poly Haven's glTF does), ``only`` picks one
+        plant of a set by part of its name."""
+        if leaf_triangles < 4 or wood_triangles < 1:
+            raise AaaError("bad_request", "leaf_triangles must be 4 or more and wood_triangles 1 or more.")
+        target = self._path(out, write=True)
+        if target.suffix != ".glb":
+            raise AaaError("bad_request", "out must be a .glb path.")
+        args = ["--source", str(self._path(source)), "--out", str(target), "--object", only, "--seed", str(seed)]
+        args += ["--leaf-triangles", str(leaf_triangles), "--wood-triangles", str(wood_triangles)]
+        if alpha:
+            args += ["--alpha", str(self._path(alpha))]
+        report = self.blender.run_script(self.settings.root / "blender" / "foliage_reduce.py", args)
+        line = next((text for text in report["lines"] if text.startswith("ASSET ")), None)
+        if line is None:
+            raise AaaError("foliage_empty", "foliage_reduce.py wrote no model.", log=report["log"])
+        stats = {key: float(value) for key, value in (part.split("=") for part in line.split() if "=" in part)}
+        return {"ok": True, "model": str(target), "seconds": report["seconds"], "log": report["log"], **stats}
+
     def wear(self, scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
         """Bakes a scene's geometry-driven wear volume (wear.py) to ``out`` (res:// prefix, default the scene's
         path + ``_wear``): a 3D texture of crevices, run-off, rust run-off and sky exposure for its shaders."""

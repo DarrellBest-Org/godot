@@ -31,6 +31,7 @@ EXPECTED = {
     "bake_impostor",
     "bake_wear",
     "make_stained_glass",
+    "reduce_foliage",
     "make_stain_texture",
     "measure_ghost_trail",
     "measure_motion_blur",
