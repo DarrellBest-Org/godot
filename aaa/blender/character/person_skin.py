@@ -50,8 +50,8 @@ def scatter_profile(who: Person) -> int:
 
 def eye_white(who: Person) -> list[float]:
     """Tint (sRGB) of the white of the eye: never white, yellower with age, and browner in dark-skinned people."""
-    tint = np.array([0.90, 0.87, 0.84]) - who.melanin * np.array([0.05, 0.08, 0.13])
-    return (tint - years(who) * np.array([0.02, 0.05, 0.10])).round(3).tolist()
+    tint = np.array([0.90, 0.885, 0.87]) - who.melanin * np.array([0.06, 0.08, 0.11])
+    return (tint - years(who) * np.array([0.02, 0.04, 0.08])).round(3).tolist()
 
 
 class Scatter:

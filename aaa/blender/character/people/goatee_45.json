@@ -1,0 +1,16 @@
+{
+  "seed": 45,
+  "age": 45,
+  "melanin": 0.62,
+  "redness": 0.3,
+  "freckles": 0.1,
+  "oil": 0.6,
+  "hair_style": "buzz",
+  "hair_colour": [0.01, 0.008, 0.007],
+  "grey": 0.15,
+  "brows": 0.7,
+  "beard": 0.9,
+  "beard_shape": "goatee",
+  "beard_length": 0.6,
+  "iris": [0.3, 0.21, 0.14]
+}

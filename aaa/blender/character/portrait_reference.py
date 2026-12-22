@@ -38,7 +38,7 @@ CLOTH_TINT, FUZZ_TINT = (0.17, 0.175, 0.19), (0.45, 0.46, 0.5)
 WIDTHS = {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
 # Metres. AaaSkinScatter's light-skin profile (0.80, 0.38, 0.20 mm) as the mean free path of Cycles' random walk.
 SKIN_RADIUS = (0.00656, 0.00207, 0.00087)
-# The same for its dark-skin profile (0.55, 0.25, 0.15 mm); less certain, as the two part ways when little light returns.
+# The same for its dark-skin profile (0.55, 0.25, 0.15 mm), less certain: the two part ways in dark skin.
 DARK_SKIN_RADIUS = (0.0019, 0.0006, 0.0003)
 PUPIL, PHOTO_PUPIL, IRIS_DEPTH = 0.36, 0.32, 0.576  # eye.gdshader's
 # The mouth: mouth.gdshader's colours (sRGB) and kit numbers. Keep them equal.
@@ -410,10 +410,11 @@ def main(argv: list[str]) -> None:
         for slot in thing.material_slots:
             look = "lining" if thing.name == "Mouth" else slot.material.name.split(".")[0]
             slot.material = looks.get(look, slot.material)
+    white = tuple(measures.get("sclera_tint", (1.0, 1.0, 1.0)))
     for name, eye in zip(("EyeL", "EyeR"), measures["eyes"], strict=True):
         ball = bpy.data.objects[name]
         ball.data.materials.clear()
-        ball.data.materials.append(eyeball(textures, eye["tip"], eye["iris"], tuple(measures.get("sclera_tint", (1.0, 1.0, 1.0)))))
+        ball.data.materials.append(eyeball(textures, eye["tip"], eye["iris"], white))
         add_iris(textures, ball, eye["tip"], eye["iris"], tuple(measures["iris_tint"]))
     for name, width in (WIDTHS | measures.get("widths", {})).items():
         if (head / f"{name}.hair").exists():

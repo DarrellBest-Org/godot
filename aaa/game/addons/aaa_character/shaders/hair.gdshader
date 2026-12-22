@@ -32,7 +32,7 @@ uniform float scatter : hint_range(0.0, 2.0) = 1.0;
 uniform float root_shade : hint_range(0.0, 1.0) = 0.3;
 /** Share of the strands that cast shadows. Light goes through real hair; solid strands would shade each other too much. */
 uniform float shadow_share : hint_range(0.0, 1.0) = 0.25;
-/** How far light from the sky is passed on between strands: 0 a single strand's colour, 1 its square root. */
+/** How far light from the sky is passed on between strands: 0 a single strand's colour, 1 that of a head of hair. */
 uniform float sky_scatter : hint_range(0.0, 1.0) = 0.9;
 
 varying vec3 along;  // view-space direction root to tip
@@ -73,12 +73,17 @@ void vertex() {
 	pigment = pow(COLOR.rgb, vec3(2.2)) * tint.rgb;  // kept in sRGB so 8 bits are enough for black hair
 }
 
+/** The colour light has once it has gone from hair to hair: paler than one hair's, but nothing comes back out of black. */
+vec3 passed_on(vec3 colour) {
+	return sqrt(colour) * colour / (colour + 0.01);
+}
+
 void fragment() {
 	vec3 t = normalize(along);
 	vec3 round = normalize(VIEW - t * dot(VIEW, t));
 	vec3 colour = pigment * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, rise));
 	// Only the light from the sky uses ALBEDO; it comes from all sides and is passed on from strand to strand.
-	ALBEDO = mix(colour, sqrt(colour), sky_scatter);
+	ALBEDO = mix(colour, passed_on(colour), sky_scatter);
 	NORMAL = normalize(mix(round, NORMAL, 0.6));
 	ROUGHNESS = 0.75;
 	SPECULAR = 0.2;
@@ -126,7 +131,7 @@ void light() {
 	vec3 facing = normalize(VIEW - t * sin_v);
 	float wrapped = clamp((dot(normalize(mix(facing, NORMAL, 0.5)), LIGHT) + 1.0) * 0.25, 0.0, 1.0);
 	float grey = max(dot(colour, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
-	fibre += scatter * sqrt(colour) * wrapped / PI * pow(colour / grey, vec3(1.0 - clamp(ATTENUATION, 0.0, 1.0)));
+	fibre += scatter * passed_on(colour) * wrapped / PI * pow(colour / grey, vec3(1.0 - clamp(ATTENUATION, 0.0, 1.0)));
 
 	// The body hides a light behind it; so close to the skin the shadow map cannot tell.
 	float risen = smoothstep(-0.35, 0.15, dot(normalize(skin), LIGHT));

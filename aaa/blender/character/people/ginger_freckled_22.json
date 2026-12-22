@@ -1,0 +1,13 @@
+{
+  "seed": 22,
+  "age": 22,
+  "melanin": 0.04,
+  "redness": 0.55,
+  "freckles": 0.9,
+  "oil": 0.4,
+  "hair_style": "short",
+  "hair_colour": [0.2, 0.075, 0.03],
+  "grey": 0.0,
+  "brows": 0.5,
+  "iris": [0.45, 0.56, 0.6]
+}

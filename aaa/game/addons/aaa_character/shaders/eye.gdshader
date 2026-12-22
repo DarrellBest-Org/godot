@@ -24,6 +24,9 @@ uniform vec3 lid_shade = vec3(0.75, 0.0, 0.33);
 const float IRIS_DEPTH = 0.576;  // from the cornea's tip back to the iris, in iris radii
 const float IOR = 1.376;
 const float PHOTO_PUPIL = 0.32;  // pupil radius in the iris texture
+const float WHITE_PROFILE = 2.0;  // of AaaSkinScatter
+/** Red light goes deepest into the white of the eye, and some of it never comes back: set against the path tracer. */
+const vec3 KEPT = vec3(0.90, 0.98, 1.0);
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 
 varying vec3 ball;  // position in iris radii
@@ -55,7 +58,7 @@ void fragment() {
 	iris *= smoothstep(pupil - 0.03, pupil + 0.035, r);
 	iris *= 1.0 - 0.72 * smoothstep(0.80, 1.0, r);  // the dark ring at the rim
 
-	vec3 white = texture(sclera_texture, UV).rgb * sclera_tint.rgb;
+	vec3 white = texture(sclera_texture, UV).rgb * sclera_tint.rgb * KEPT;
 	// The rim is soft: white tissue thins out over the edge of the iris.
 	float cover = front * (1.0 - smoothstep(0.87, 1.06, off_axis));
 	iris_amount = cover;
@@ -72,7 +75,7 @@ void fragment() {
 	SPECULAR = 0.42;  // water on the eye, F0 of 0.028
 	AO = mix(1.0, shade, 0.6);
 	AO_LIGHT_AFFECT = 0.0;
-	float code = 4.0 + clamp(dot(ALBEDO, LUMINANCE), 0.02, 0.98);
+	float code = 4.0 + WHITE_PROFILE + clamp(dot(ALBEDO, LUMINANCE), 0.02, 0.98);
 	SSS_STRENGTH = cover < 0.5 ? -code : 0.0;
 }
 

@@ -1,0 +1,14 @@
+{
+  "seed": 35,
+  "age": 35,
+  "melanin": 0.35,
+  "freckles": 0.15,
+  "hair_style": "crop",
+  "hair_colour": [0.017, 0.0095, 0.006],
+  "grey": 0.02,
+  "brows": 0.8,
+  "beard": 0.6,
+  "beard_shape": "stubble",
+  "beard_length": 0.15,
+  "iris": [0.42, 0.32, 0.22]
+}

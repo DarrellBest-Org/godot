@@ -101,18 +101,28 @@ def test_blood_shows_on_pale_skin_more_than_on_dark(atlas: Atlas, regions: Regio
     assert 1.02 < flush(0.95) < flush(0.05)
 
 
-def test_freckles_and_beard_shadow_darken_their_places(atlas: Atlas, regions: Regions) -> None:
+def test_freckles_speckle_the_nose(atlas: Atlas, regions: Regions) -> None:
     p = atlas.position
     nose = near(p, regions.marks[30], 1.8) > 0.2
-    jaw = regions.beard(p) > 0.8
     plain = person_skin.paint(atlas, regions, WHO)
     freckled = person_skin.paint(atlas, regions, replace(WHO, freckles=1.0))
     speckle = [maps["albedo"][nose][:, 0].astype(float).std() for maps in (plain, freckled)]
     assert speckle[1] > 1.3 * speckle[0]
-    bearded = person_skin.paint(atlas, regions, replace(WHO, beard=1.0))
-    assert _colour(bearded, jaw) @ LUMINANCE < 0.92 * (_colour(plain, jaw) @ LUMINANCE)
-    away = regions.beard(p) == 0.0
-    assert np.array_equal(bearded["albedo"][away], plain["albedo"][away])
+
+
+def test_eyes_and_scatter_follow_the_skin() -> None:
+    pale, dark, old = (person_skin.eye_white(replace(WHO, **s)) for s in ({}, {"melanin": 0.95}, {"age": 80}))
+    for white in (pale, dark, old):
+        assert 0.95 > white[0] >= white[1] >= white[2] > 0.6
+    assert dark[2] < pale[2] and old[2] < pale[2]
+    assert [person_skin.scatter_profile(replace(WHO, melanin=m)) for m in (0.1, 0.9)] == [0, 1]
+
+
+@pytest.mark.parametrize(
+    "path", sorted((ROOT / "blender" / "character" / "people").glob("*.json")), ids=lambda p: p.stem
+)
+def test_example_people_load(path: Path) -> None:
+    assert load(path) != Person()
 
 
 def test_oily_skin_is_smoother(atlas: Atlas, regions: Regions) -> None:

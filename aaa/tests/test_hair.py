@@ -179,6 +179,17 @@ def test_scalp_shade_only_darkens_under_hair() -> None:
     assert black[crown].mean() < blond[crown].mean() < 170
 
 
+def test_skin_is_shaded_under_the_beard_a_person_wears() -> None:
+    atlas = SKINS[0].atlas
+    skin = np.full((*atlas.covered.shape, 3), 180, np.uint8)
+    who = replace(WHO, hair_style="bald", hair_colour=(0.006, 0.005, 0.0045), beard=1.0)
+    full, moustache, none = (
+        (groom.shade_scalp(skin, atlas, _Head.landmarks, 15.2, replace(who, **beard)) < 150).sum()
+        for beard in ({"beard_shape": "full"}, {"beard_shape": "moustache"}, {"beard": 0.0})
+    )
+    assert full > 3 * moustache > 0 == none
+
+
 @pytest.mark.parametrize(
     "bad",
     [

@@ -33,6 +33,7 @@ import folds
 import godot_import
 import groom
 import ict_face
+import openness
 import person
 import person_skin
 import scan_maps
@@ -211,12 +212,15 @@ def add_garment(points: np.ndarray, triangles: np.ndarray) -> None:
             bpy.ops.object.modifier_apply(modifier=modifier.name)
 
 
+def skin_triangles(head: ict_face.Head) -> np.ndarray:
+    faces = [f for f in head.faces[: ict_face.MOUTH[0]] if len(f) == 4]
+    return np.array([t for f in faces for t in ([f[0], f[1], f[2]], [f[0], f[2], f[3]])])
+
+
 def tuck(head: ict_face.Head, cloth: np.ndarray) -> None:
     """Pulls the skin under the clothes inwards, so it never pokes through them."""
     skin = slice(0, fit_scan.SKIN_VERTICES)
-    faces = [f for f in head.faces[: ict_face.MOUTH[0]] if len(f) == 4]
-    triangles = np.array([t for f in faces for t in ([f[0], f[1], f[2]], [f[0], f[2], f[3]])])
-    normals = ict_face.vertex_normals(head.vertices[skin], triangles)
+    normals = ict_face.vertex_normals(head.vertices[skin], skin_triangles(head))
     away = cKDTree(cloth).query(head.vertices[skin])[0]
     depth = 0.7 * skin_maps.smooth(1.2, 0.3, away)
     head.vertices[skin] -= normals * depth[:, None]
@@ -360,6 +364,7 @@ def main(argv: list[str]) -> None:
     parser.add_argument("out", type=Path)
     parser.add_argument("--person", type=Path, help="a JSON file of person.Person's settings")
     parser.add_argument("--size", type=int, default=4096, help="pixels across the face maps; the body's are half")
+    parser.add_argument("--light", action="store_true", help="a third of the triangles, for people a few metres away")
     parser.add_argument("--scan", type=Path)
     parser.add_argument("--photo", type=Path)
     parser.add_argument("--fit", type=Path)
@@ -397,7 +402,7 @@ def main(argv: list[str]) -> None:
         ("Tears", [ict_face.TEARS], ["tears"], 1),
     ]
     for part, ranges, looks, subdivide in parts:
-        tie(add_part(head, part, ranges, looks, subdivide), head, ranges, rig)
+        tie(add_part(head, part, ranges, looks, 0 if options.light else subdivide), head, ranges, rig)
     skin = bpy.data.objects["Skin"]
     bpy.data.objects["Teeth"].location.y += 0.006  # behind closed lips they must not show through the seam
     eyes = ict_face.eyeballs(head)
@@ -411,6 +416,9 @@ def main(argv: list[str]) -> None:
 
     regions = skin_maps.Regions(head.landmarks)
     light, skins = None, []
+    if source is None:
+        bare = head.vertices[: fit_scan.SKIN_VERTICES]
+        seen, facing = openness.of_vertices(bare, skin_triangles(head))
     for slot, (name, pixels) in enumerate((("face", options.size), ("body", options.size // 2))):
         atlas = skin_maps.enlarge(skin_maps.rasterize(*corners(skin, slot), pixels // 2), 2)
         photo = None
@@ -421,12 +429,14 @@ def main(argv: list[str]) -> None:
             maps = skin_maps.paint(atlas, regions, who, photo=photo)
         else:
             maps = person_skin.paint(atlas, regions, who)
+            open_ = openness.shade(atlas, bare, seen, facing)
+            maps["albedo"] = np.round(maps["albedo"] * open_[..., None] ** (1.0 / 2.2)).astype(np.uint8)
+            maps["surface"][..., 2] = np.round(maps["surface"][..., 2] * open_)
         if name == "face":
             maps["folds"] = folds.paint(atlas, regions, who.seed)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo.hair if photo else None))
         if source is None:
-            crown = head.vertices[: fit_scan.SKIN_VERTICES, 1].max()
-            maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, crown, who)
+            maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, bare[:, 1].max(), who)
         elif name == "body":
             maps["albedo"] = dim_under(maps["albedo"], atlas, garment[0])
         for kind, image in maps.items():
