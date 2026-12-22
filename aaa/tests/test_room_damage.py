@@ -22,7 +22,7 @@ CAVITY_MM = 89.0
 
 def test_the_functions_bring_no_uniforms_and_can_be_included_twice() -> None:
     """They go into other shaders, which own their parameters and may include them through more than one file."""
-    for name in ("room_damage", "broken_drywall", "worn_tile"):
+    for name in ("room_damage", "broken_drywall", "worn_tile", "torn_floor", "wall_marks"):
         source = (SHADERS / f"{name}.gdshaderinc").read_text(encoding="utf-8")
         assert not re.search(r"^\s*uniform", source, re.MULTILINE)
         assert source.startswith("#ifndef AAA_")
@@ -119,3 +119,40 @@ def test_tiles_fall_as_the_wear_grows(frames: dict[str, np.ndarray]) -> None:
     sound, worn, broken = (float((_depth_mm(frames[name]) > 4.0).mean()) for name in names)
     assert sound < 0.001
     assert 0.002 < worn < 0.12 < broken < 0.5
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.parametrize(("name", "thick_mm"), [("data_vinyl", 3.0), ("data_carpet", 10.0)])
+def test_a_torn_sheet_bares_the_boards_and_shades_what_it_folds_over(
+    frames: dict[str, np.ndarray], name: str, thick_mm: float
+) -> None:
+    assert frames["data_floor_sound"][..., 0].max() == 0.0
+    cover = frames[name][..., 0] > 0.99
+    depth = _depth_mm(frames[name])
+    boards = cover & (depth > 0.4 * thick_mm)
+    folded = cover & (depth < 0.1)  # it lies above the floor, which this frame shows as 0
+    assert 0.02 < boards.mean() < 0.5
+    assert 0.01 < folded.mean() < 0.5
+    assert depth[cover].max() < thick_mm + 9.0  # the gaps between boards
+    # The caller's floor stays its own but for the shadow and curl beside a tear.
+    outside = frames[name][..., 0] == 0.0
+    shadow = frames[name][..., 2][outside]
+    assert shadow.min() < 0.6
+    assert (shadow > 0.98).mean() > 0.7
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_cracks_stay_thin_and_damp_follows_the_run_off(frames: dict[str, np.ndarray]) -> None:
+    none, some, more, run = (frames[f"data_marks_{name}"] for name in ("none", "some", "more", "run"))
+    assert none.max() == 0.0
+    for channel in (0, 1):
+        assert 0.0 < some[..., channel].mean() < more[..., channel].mean()
+    assert more[..., 0].mean() < 0.05
+    left, right = np.s_[:, : some.shape[1] // 2 - 2], np.s_[:, some.shape[1] // 2 + 2 :]
+    assert run[left][..., 1].mean() > 1.5 * some[left][..., 1].mean()
+    assert np.abs(run[right] - some[right]).max() < 0.01
+    # A dried stain keeps its line at the edge, not across its middle.
+    rim = some[..., 2] > 0.3
+    assert 0.0 < rim.mean() < 0.12
