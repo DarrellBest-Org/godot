@@ -468,6 +468,8 @@ def main(argv: list[str]) -> None:
             for (centre, tip), rim in zip(eyes, rims, strict=True)
         ],
     }
+    if source is None:
+        sidecar["widths"] = groom.widths(who)
     (out / "head.json").write_text(json.dumps(sidecar, indent=1) + "\n", encoding="utf-8")
     triangles = {
         o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"

@@ -411,8 +411,9 @@ def main(argv: list[str]) -> None:
         ball.data.materials.clear()
         ball.data.materials.append(eyeball(textures, eye["tip"], eye["iris"]))
         add_iris(textures, ball, eye["tip"], eye["iris"], tuple(measures["iris_tint"]))
-    for name, width in WIDTHS.items():
-        add_hair(head / f"{name}.hair", width, rig)
+    for name, width in (WIDTHS | measures.get("widths", {})).items():
+        if (head / f"{name}.hair").exists():
+            add_hair(head / f"{name}.hair", width, rig)
     add_sky(slice_folder / "studio.hdr")
     for at, energy, colour in LAMPS:
         lamp = bpy.data.lights.new("lamp", "SPOT")

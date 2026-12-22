@@ -12,7 +12,7 @@ extends Node3D
 ## the skin. Exported games must include *.hair, *.rig and *.json files (export preset, "Filters to export non-resource files").
 
 const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
-## Root thickness of each groom's strands, in metres.
+## Root thickness of each groom's strands, in metres; head.json's "widths" goes before it.
 const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
 ## Degrees of gaze at which the lids' look expressions are at full strength, and the farthest an eye turns.
 const LOOK := 35.0
@@ -143,6 +143,7 @@ func rebuild() -> bool:
 				_rig.drive(material)
 	for eye in ["EyeL", "EyeR"]:
 		_eyes.append(model.find_child(eye, true, false) as MeshInstance3D)
+	var widths: Dictionary = WIDTHS.merged(measures.get("widths", {}), true)
 	for groom: String in WIDTHS:
 		var path := folder.path_join(groom + ".hair")
 		if hair_density <= 0.0 or not FileAccess.file_exists(path):
@@ -152,7 +153,7 @@ func rebuild() -> bool:
 		hair.density = hair_density
 		hair.groom = path
 		hair.material_override = _shader("hair", {
-			"width": WIDTHS[groom],
+			"width": widths[groom],
 			"hide_below": 0.12 if groom == "fuzz" else 0.0,
 		})
 		if groom == "fuzz":
