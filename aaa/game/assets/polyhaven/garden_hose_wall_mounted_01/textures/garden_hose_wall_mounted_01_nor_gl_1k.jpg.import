@@ -3,15 +3,16 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bppo0xuemvv5o"
-path="res://.godot/imported/garden_hose_wall_mounted_01_nor_gl_1k.jpg-242fd6d58ff365d778b69c0041480b6e.ctex"
+path.s3tc="res://.godot/imported/garden_hose_wall_mounted_01_nor_gl_1k.jpg-242fd6d58ff365d778b69c0041480b6e.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/polyhaven/garden_hose_wall_mounted_01/textures/garden_hose_wall_mounted_01_nor_gl_1k.jpg"
-dest_files=["res://.godot/imported/garden_hose_wall_mounted_01_nor_gl_1k.jpg-242fd6d58ff365d778b69c0041480b6e.ctex"]
+dest_files=["res://.godot/imported/garden_hose_wall_mounted_01_nor_gl_1k.jpg-242fd6d58ff365d778b69c0041480b6e.s3tc.ctex"]
 
 [params]
 

@@ -3,15 +3,16 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://hjw0tged201q"
-path="res://.godot/imported/moon_rock_01_arm_1k.jpg-23bc9541215d853acc00eb4934a45550.ctex"
+path.s3tc="res://.godot/imported/moon_rock_01_arm_1k.jpg-23bc9541215d853acc00eb4934a45550.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/polyhaven/moon_rock_01/textures/moon_rock_01_arm_1k.jpg"
-dest_files=["res://.godot/imported/moon_rock_01_arm_1k.jpg-23bc9541215d853acc00eb4934a45550.ctex"]
+dest_files=["res://.godot/imported/moon_rock_01_arm_1k.jpg-23bc9541215d853acc00eb4934a45550.s3tc.ctex"]
 
 [params]
 

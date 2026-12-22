@@ -3,15 +3,16 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://6hgtoo3lb4xr"
-path="res://.godot/imported/concrete_debris_nor_gl_2k.jpg-a25c31d41ff363cc2f7bd71cd2feb21e.ctex"
+path.s3tc="res://.godot/imported/concrete_debris_nor_gl_2k.jpg-a25c31d41ff363cc2f7bd71cd2feb21e.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/polyhaven/concrete_debris/concrete_debris_nor_gl_2k.jpg"
-dest_files=["res://.godot/imported/concrete_debris_nor_gl_2k.jpg-a25c31d41ff363cc2f7bd71cd2feb21e.ctex"]
+dest_files=["res://.godot/imported/concrete_debris_nor_gl_2k.jpg-a25c31d41ff363cc2f7bd71cd2feb21e.s3tc.ctex"]
 
 [params]
 
