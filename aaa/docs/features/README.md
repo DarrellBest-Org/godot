@@ -124,16 +124,16 @@ is part of the first feature that needs it.
 |---|---|---|---|
 | R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 66 | Both |
-| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 38 | Engine C++ on `aaa/4.7` |
+| R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 39 | Engine C++ on `aaa/4.7` |
 | R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 44 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](R5-shadows.md) | 56 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
-| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 31 | Engine C++ |
+| R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 34 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
 | R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 60 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
-| R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 48 | Engine C++ |
+| R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](R13-water.md) | 24 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
 | R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
@@ -173,13 +173,13 @@ is part of the first feature that needs it.
 | G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 51 | Add-on |
 | G3 | [Virtual geometry](G3-virtual-geometry.md) | 56 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
-| G5 | [Texture streaming](G5-texture-streaming.md) | 58 | Engine C++ |
+| G5 | [Texture streaming](G5-texture-streaming.md) | 62 | Engine C++ |
 | G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 66 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 54 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 34 | Engine C++ and add-ons; RigLogic is MIT |
+| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 37 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 26 | Add-on first, engine if needed |

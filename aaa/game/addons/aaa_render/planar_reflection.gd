@@ -81,10 +81,7 @@ func _enter_tree() -> void:
 	_camera.cull_mask = mirror_layers
 	if not _oblique():
 		_camera.cull_mask &= ~(1 << (receiver_layer - 1))
-	var world := get_viewport().find_world_3d()
-	if world != null and world.environment != null:
-		_source = world.environment
-		_camera.environment = _mirror_environment(_source)
+	_follow_environment()
 	# Attributes of its own too, all neutral: the scene's auto exposure and depth of field belong to the main camera,
 	# and applied here as well they would expose the reflection twice.
 	_camera.attributes = CameraAttributesPractical.new()
@@ -146,10 +143,16 @@ func _mirror_environment(source: Environment) -> Environment:
 	return environment
 
 
-## Keeps the mirror's light and fog with the scene's (a day going by, weather coming in): the copy is made once, so
-## what changes in the original afterwards is carried over here. Writes only what differs.
+## Keeps the mirror's light and fog with the scene's (a day going by, weather coming in): the copy is made once for each
+## environment the world gets (a WorldEnvironment further down the scene enters after the mirror, and a game may swap
+## it), so what changes in the original afterwards is carried over here. Writes only what differs.
 func _follow_environment() -> void:
-	if _source == null or _camera.environment == null:
+	var world := get_viewport().find_world_3d()
+	var source: Environment = world.environment if world != null else null
+	if source != _source:
+		_source = source
+		_camera.environment = _mirror_environment(source) if source != null else null
+	if _source == null:
 		return
 	var target := _camera.environment
 	for property: StringName in FOLLOWED:
