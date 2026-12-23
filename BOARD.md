@@ -48,7 +48,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | P3, G8 | Near black in the pool's basin: soil, rubble concrete and heap timber at measured reflectances, the final contrast moved out of the clipping adjustment into the grade, one vignette instead of two | Claude (Angel's thread) | in progress | `feature/project-thread-y51345` | | 2026-12-22 22:50 | after #220 |
 | G8 | Rubble against real collapses: fine litter between the scanned pieces (splinters, cloth, paper, dust) in few draws, and the big flat orange sheet in the roof tile heap | Claude (Angel's thread) | in progress | `claude/rubble-fill`, `claude/rubble-litter` | | 2026-12-22 23:25 | |
 | G9, G2 | More LA-native trees for `aaa grow-tree`, Fremont cottonwood first, then by what fills a city's views; the too solid ground shadow of far trees | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-23 00:15 | follow-ups from #247 |
-| G11, R12 | Photoreal people, step 9: faces that hold up in shade, by flashlight and from the side | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-23 00:32 | after #243; `aaa_character` and `blender/character` only |
 
 ## Free to claim (highest impact first)
 
