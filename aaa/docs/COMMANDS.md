@@ -361,12 +361,13 @@ six views.
 `AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce` or `aaa grow-tree`) over a rectangle, seeded and spaced.
 Give it `far_models` (each model's impostor, from `aaa impostor`) and every tree hands over to its stand-in at `far_radii`
 times its own bounding sphere. The handover is a per-pixel dissolve over 10 % of the distance either side
-(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike: Godot's own range fades multiply alpha, so
+(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike and in the shadow map too: Godot's own range fades multiply alpha, so
 cut-out leaves vanish half way in one frame. `viewers` (a box, world space) says where cameras can be; stand-ins nobody
 in it can see are not built. `slices/pool/pool_trees.gd` is the example. Placement check, headless:
 `godot --headless --path game --script res://addons/aaa_foliage/tree_stand_check.gd`. Film of one handover, and the same
 move with the mesh all the way (what the second film does not show is the handover's own):
 `... tree_stand_check.gd -- swap <model.glb> <model_far.tscn> <dir> <radii> <sun yaw>`.
+The ground shadow halfway through it, beside each version's own: `... tree_stand_check.gd -- shadow <model.glb> <model_far.tscn>`.
 
 ## Quality presets and plants (`addons/aaa_render/quality_presets.gd`)
 
