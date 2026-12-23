@@ -972,11 +972,11 @@ def test_repository_pool_audit_report(settings: Settings) -> None:
     assert pool_only["findings"] == full_pool_findings
     assert pool_only["total_savings_bytes"] <= full["total_savings_bytes"]
 
-    # Real ZSTD-compressed RSCC pool resource decompresses cleanly when libzstd is installed.
+    # Real ZSTD-compressed RSCC pool resource decompresses cleanly and yields its embedded res:// refs.
     vines_res = settings.project / "slices" / "pool" / "pool_vines.res"
     if vines_res.is_file() and audit_mod._load_zstd() is not None:
         raw = audit_mod._decompress_rscc(vines_res, 65536)
-        assert raw is not None and raw.startswith(b"RSRC")
+        assert raw is not None and b"res://addons/aaa_foliage/" in raw
 
     print("\n=== POOL REPOSITORY AUDIT PROOF ===")
     print(

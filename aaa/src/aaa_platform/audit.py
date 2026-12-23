@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
-import contextlib
 import ctypes.util
 import hashlib
 import json
@@ -443,6 +442,7 @@ def _decompress_rscc(path: Path, max_bytes: int = BINARY_RES_MAX_SCAN_BYTES) -> 
                 elif cmode == 1:  # MODE_DEFLATE
                     plain = zlib.decompress(comp, 15)
                 elif cmode == 2:  # MODE_ZSTD
+                    assert zstd is not None
                     dst = ctypes.create_string_buffer(expected)
                     ret = zstd.ZSTD_decompress(dst, expected, comp, len(comp))
                     if zstd.ZSTD_isError(ret):
@@ -725,11 +725,16 @@ def _pattern_from_concat_line(line: str, bindings: dict[str, str]) -> list[tuple
     ):
         return patterns
 
-    # Expand single-hop const/var bindings using a lambda replacement so backslashes in `val` are literal.
+    # Expand single-hop const/var bindings using a callable so backslashes in `val` are literal.
     expanded = line
     for name, val in bindings.items():
         if name in expanded:
-            expanded = re.sub(rf"\b{re.escape(name)}\b", lambda _m, v=val: f'"{v}"', expanded)
+            quoted = f'"{val}"'
+
+            def _replace(_match: re.Match[str], literal: str = quoted) -> str:
+                return literal
+
+            expanded = re.sub(rf"\b{re.escape(name)}\b", _replace, expanded)
 
     # 1. DirAccess / Directory listing on a res:// folder.
     for match in DIR_ACCESS_LITERAL.finditer(expanded):
