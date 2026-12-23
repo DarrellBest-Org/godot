@@ -63,6 +63,11 @@ const CLIP_MATCH_SAMPLES := 6
 	set(value):
 		if is_finite(value) and value >= 0.0:
 			max_blend_speed = value
+## Maximum single-frame world-space bone displacement allowed during hand-back (m, 0.0 disables).
+@export_range(0.0, 0.5, 0.005, "suffix:m") var max_frame_jump_m: float = 0.045:
+	set(value):
+		if is_finite(value) and value >= 0.0:
+			max_frame_jump_m = value
 ## Pelvis linear speed below which the ragdoll counts as settled (m/s).
 @export_range(0.01, 2.0, 0.01, "suffix:m/s") var settle_linear_speed: float = 0.15:
 	set(value):
@@ -132,6 +137,7 @@ var _captured_world_poses: Array[Transform3D] = []
 var _captured_local_pos: PackedVector3Array = PackedVector3Array()
 var _captured_local_rot: Array[Quaternion] = []
 var _captured_local_scale: PackedVector3Array = PackedVector3Array()
+var _prev_blend_world: PackedVector3Array = PackedVector3Array()
 
 var _prev_hips_world: Transform3D = Transform3D.IDENTITY
 var _has_prev_hips: bool = false
@@ -145,6 +151,10 @@ var _matched_clip: StringName = &""
 var _matched_time: float = 0.0
 var _last_facing_up: bool = true
 var _modification_calls: int = 0
+var _in_modification_tick: bool = false
+var _pending_clip_start: bool = false
+var _pending_clip_name: StringName = &""
+var _pending_clip_time: float = 0.0
 
 var _debug_node: MeshInstance3D = null
 var _debug_mesh: ImmediateMesh = null
@@ -202,25 +212,49 @@ func start_ragdoll(
 		return false
 
 	var skel := get_skeleton()
-	if not is_instance_valid(skel):
+	if not is_inside_tree() or not is_instance_valid(skel) or not skel.is_inside_tree():
 		return false
 	_sync_cache_if_needed(skel)
 	if _bone_count <= 0:
 		return false
 
 	var sim := _resolve_simulator(skel)
-	if not is_instance_valid(sim):
+	if not is_instance_valid(sim) or not sim.is_inside_tree():
 		return false
 
 	# Ensure this modifier runs after PhysicalBoneSimulator3D so it captures live ragdoll poses.
 	if sim.get_parent() == skel and get_index() < sim.get_index():
 		skel.move_child(self, sim.get_index())
 
+	# Already ragdolling: keep live poses and body velocities intact, apply only the new impulse.
+	if _state == State.RAGDOLL and sim.is_simulating_physics():
+		if world_impulse.length_squared() > 1e-12:
+			var pb_live := _find_physical_bone(sim, skel, hit_bone_name)
+			if is_instance_valid(pb_live):
+				if use_hit_point:
+					pb_live.apply_impulse(world_impulse, world_hit_point - pb_live.global_position)
+				else:
+					pb_live.apply_central_impulse(world_impulse)
+		_ragdoll_elapsed = 0.0
+		_settle_elapsed = 0.0
+		_settled_emitted = false
+		ragdoll_started.emit()
+		return true
+
 	# Clear any sibling hit-reaction springs so they do not fight the ragdoll.
 	for child_i: int in skel.get_child_count():
 		var child: Node = skel.get_child(child_i)
 		if child != self and child.has_method(&"clear_reactions"):
 			child.call(&"clear_reactions")
+
+	# Re-entering ragdoll mid-blend: seed Skeleton3D with the current blended pose so physics bodies do not snap.
+	if _state == State.BLENDING_OUT:
+		if _pending_clip_start:
+			_apply_captured_pose(skel)
+		else:
+			_apply_blend_pose(skel, _last_blend_alpha)
+		skel.force_update_all_bone_transforms()
+		_pending_clip_start = false
 
 	_snapshot_skeleton_world_poses(skel, _live_world_poses)
 	_has_live_poses = true
@@ -264,7 +298,7 @@ func start_get_up(clip_override: StringName = &"") -> bool:
 	if _state != State.RAGDOLL:
 		return false
 	var skel := get_skeleton()
-	if not is_instance_valid(skel):
+	if not is_inside_tree() or not is_instance_valid(skel) or not skel.is_inside_tree():
 		_stop_internal(true)
 		return false
 	_sync_cache_if_needed(skel)
@@ -294,6 +328,7 @@ func start_get_up(clip_override: StringName = &"") -> bool:
 	skel_globals.resize(_bone_count)
 	for i: int in _bone_count:
 		skel_globals[i] = new_skel_inv * _captured_world_poses[i]
+		_prev_blend_world[i] = _captured_world_poses[i].origin
 	for i: int in _bone_count:
 		var p: int = _parents[i]
 		var local_xf: Transform3D = skel_globals[i] if p < 0 else (skel_globals[p].affine_inverse() * skel_globals[i])
@@ -305,9 +340,56 @@ func start_get_up(clip_override: StringName = &"") -> bool:
 		sim.physical_bones_stop_simulation()
 		sim.active = false
 
+	_state = State.BLENDING_OUT
+	_blend_elapsed = 0.0
+	_effective_blend_duration = blend_out_duration
+	_last_blend_alpha = 0.0
+	active = true
+
+	if _in_modification_tick:
+		# Inside Skeleton3D::NOTIFICATION_UPDATE_SKELETON: apply captured pose now (0 mm pop on this frame)
+		# and defer AnimationPlayer.seek() until after BonePoseBackup restores unmodified poses.
+		_apply_captured_pose(skel)
+		_pending_clip_start = true
+		_pending_clip_name = clip_name
+		_pending_clip_time = _matched_time
+		_finish_deferred_clip_start.call_deferred()
+	else:
+		_pending_clip_start = false
+		_start_getup_clip_and_estimate_duration(skel, anim_player, clip_name, _matched_time)
+
+	if debug_draw:
+		_ensure_debug_mesh()
+
+	get_up_started.emit(clip_name, facing_up)
+	state_changed.emit(_state)
+	return true
+
+
+func _deferred_auto_get_up() -> void:
+	if is_inside_tree() and _state == State.RAGDOLL and auto_get_up:
+		start_get_up()
+
+
+func _finish_deferred_clip_start() -> void:
+	if not _pending_clip_start or _state != State.BLENDING_OUT or not is_inside_tree():
+		return
+	_pending_clip_start = false
+	var skel := get_skeleton()
+	if not is_instance_valid(skel) or not skel.is_inside_tree():
+		return
+	_start_getup_clip_and_estimate_duration(skel, _resolve_animation_player(), _pending_clip_name, _pending_clip_time)
+
+
+func _start_getup_clip_and_estimate_duration(
+	skel: Skeleton3D,
+	anim_player: AnimationPlayer,
+	clip_name: StringName,
+	start_time: float
+) -> void:
 	if is_instance_valid(anim_player) and clip_name != &"" and anim_player.has_animation(clip_name):
 		anim_player.play(clip_name)
-		anim_player.seek(_matched_time, true, true)
+		anim_player.seek(start_time, true, true)
 		skel.force_update_all_bone_transforms()
 
 	_effective_blend_duration = blend_out_duration
@@ -318,18 +400,8 @@ func start_get_up(clip_override: StringName = &"") -> bool:
 			var target_pos: Vector3 = aligned_xf * skel.get_bone_global_pose(i).origin
 			max_delta_m = maxf(max_delta_m, _captured_world_poses[i].origin.distance_to(target_pos))
 		var needed_s: float = (1.5 * max_delta_m) / max_blend_speed
-		_effective_blend_duration = clampf(maxf(blend_out_duration, needed_s), blend_out_duration, 1.5)
-
-	_state = State.BLENDING_OUT
-	_blend_elapsed = 0.0
-	_last_blend_alpha = 0.0
-	active = true
-	if debug_draw:
-		_ensure_debug_mesh()
-
-	get_up_started.emit(clip_name, facing_up)
-	state_changed.emit(_state)
-	return true
+		var upper_s: float = maxf(blend_out_duration, 2.5)
+		_effective_blend_duration = clampf(maxf(blend_out_duration, needed_s), blend_out_duration, upper_s)
 
 
 ## Immediately stops ragdoll simulation or blending and returns to zero-cost `ANIMATED` state.
@@ -385,12 +457,18 @@ func reset_modification_call_count() -> void:
 
 
 func _process_modification_with_delta(delta: float) -> void:
+	_in_modification_tick = true
+	_do_process_modification(delta)
+	_in_modification_tick = false
+
+
+func _do_process_modification(delta: float) -> void:
 	_modification_calls += 1
 	if _state == State.ANIMATED:
 		active = false
 		return
 	var skel := get_skeleton()
-	if not is_instance_valid(skel):
+	if not is_instance_valid(skel) or not skel.is_inside_tree():
 		_stop_internal(false)
 		return
 	if skel.get_version() != _cached_skel_version or skel.get_bone_count() != _bone_count:
@@ -440,8 +518,10 @@ func _process_ragdoll_tick(skel: Skeleton3D, dt: float) -> void:
 		_settled_emitted = true
 		_last_facing_up = _compute_facing_up(hips_xf)
 		ragdoll_settled.emit(_last_facing_up)
-		if auto_get_up and _state == State.RAGDOLL:
-			start_get_up()
+		if _state != State.RAGDOLL:
+			return
+		if auto_get_up:
+			_deferred_auto_get_up.call_deferred()
 			return
 
 	if debug_draw:
@@ -449,9 +529,39 @@ func _process_ragdoll_tick(skel: Skeleton3D, dt: float) -> void:
 
 
 func _process_blend_tick(skel: Skeleton3D, dt: float) -> void:
+	if _pending_clip_start:
+		_pending_clip_start = false
+		var ap := _resolve_animation_player()
+		if is_instance_valid(ap) and _pending_clip_name != &"" and ap.has_animation(_pending_clip_name):
+			ap.play(_pending_clip_name)
+			ap.seek(_pending_clip_time + dt, true, true)
+
 	_blend_elapsed += dt
 	var dur: float = maxf(_effective_blend_duration, 1e-4)
-	if _blend_elapsed >= dur - 1e-6:
+	var u: float = clampf(_blend_elapsed / dur, 0.0, 1.0)
+	var target_alpha: float = u * u * (3.0 - 2.0 * u)
+	var alpha: float = target_alpha
+
+	_apply_blend_pose(skel, alpha)
+	if max_frame_jump_m > 0.0 and alpha > _last_blend_alpha + 1e-4:
+		var worst_m: float = _measure_blend_jump_m(skel)
+		if worst_m > max_frame_jump_m:
+			var ratio: float = clampf((max_frame_jump_m * 0.90) / worst_m, 0.02, 1.0)
+			alpha = lerpf(_last_blend_alpha, target_alpha, ratio)
+			_apply_blend_pose(skel, alpha)
+			worst_m = _measure_blend_jump_m(skel)
+			if worst_m > max_frame_jump_m and alpha > _last_blend_alpha + 1e-4:
+				var ratio2: float = clampf((max_frame_jump_m * 0.90) / worst_m, 0.02, 1.0)
+				alpha = lerpf(_last_blend_alpha, alpha, ratio2)
+				_apply_blend_pose(skel, alpha)
+
+	var skel_xf: Transform3D = skel.global_transform
+	for i: int in _bone_count:
+		_prev_blend_world[i] = skel_xf * skel.get_bone_global_pose(i).origin
+	_last_blend_alpha = alpha
+
+	var safety_done: bool = _blend_elapsed >= maxf(dur * 3.0, 3.0)
+	if alpha >= 1.0 - 1e-4 or safety_done:
 		_last_blend_alpha = 1.0
 		_state = State.ANIMATED
 		active = false
@@ -459,13 +569,24 @@ func _process_blend_tick(skel: Skeleton3D, dt: float) -> void:
 		get_up_finished.emit()
 		state_changed.emit(_state)
 		return
-	var u: float = clampf(_blend_elapsed / dur, 0.0, 1.0)
-	var alpha: float = u * u * (3.0 - 2.0 * u)
-	_last_blend_alpha = alpha
 
-	_apply_blend_pose(skel, alpha)
 	if debug_draw:
 		_update_debug_mesh(skel, alpha)
+
+
+func _apply_captured_pose(skel: Skeleton3D) -> void:
+	for i: int in _bone_count:
+		skel.set_bone_pose_position(i, _captured_local_pos[i])
+		skel.set_bone_pose_rotation(i, _captured_local_rot[i])
+
+
+func _measure_blend_jump_m(skel: Skeleton3D) -> float:
+	var skel_xf: Transform3D = skel.global_transform
+	var worst: float = 0.0
+	for i: int in _bone_count:
+		var cur_w: Vector3 = skel_xf * skel.get_bone_global_pose(i).origin
+		worst = maxf(worst, cur_w.distance_to(_prev_blend_world[i]))
+	return worst
 
 
 func _apply_blend_pose(skel: Skeleton3D, alpha: float) -> void:
@@ -530,9 +651,17 @@ func _match_and_align_root(
 	var hips_world: Transform3D = _captured_world_poses[_hips_idx]
 	var ragdoll_spine_xz: Vector3 = _compute_ragdoll_spine_xz()
 	var ground_y: float = _probe_ground_y(skel, sim, root_node, hips_world.origin)
+	var root_valid: bool = is_instance_valid(root_node) and root_node.is_inside_tree()
+	var root_scale: Vector3 = Vector3.ONE
 	var skel_rel: Transform3D = Transform3D.IDENTITY
-	if is_instance_valid(root_node) and root_node != skel:
-		skel_rel = root_node.global_transform.affine_inverse() * skel.global_transform
+	if root_valid:
+		var root_xf_before: Transform3D = root_node.global_transform
+		var raw_scale: Vector3 = root_xf_before.basis.get_scale()
+		if raw_scale.is_finite() and absf(raw_scale.x) > 1e-5 and absf(raw_scale.y) > 1e-5 and absf(raw_scale.z) > 1e-5:
+			root_scale = raw_scale
+		if root_node != skel:
+			skel_rel = root_xf_before.affine_inverse() * skel.global_transform
+	var scale_basis: Basis = Basis.from_scale(root_scale)
 
 	var best_time: float = 0.0
 	var fallback_fwd: Vector3 = -ragdoll_spine_xz if facing_up else ragdoll_spine_xz
@@ -555,10 +684,10 @@ func _match_and_align_root(
 			var root_hips_xf: Transform3D = skel_rel * clip_hips_xf
 			var root_chest_xf: Transform3D = skel_rel * clip_chest_xf
 
-			var clip_spine_xz: Vector3 = root_chest_xf.origin - root_hips_xf.origin
+			var clip_spine_xz: Vector3 = scale_basis * (root_chest_xf.origin - root_hips_xf.origin)
 			clip_spine_xz.y = 0.0
 			if clip_spine_xz.length_squared() < 1e-4:
-				clip_spine_xz = root_hips_xf.basis * hips_up_axis
+				clip_spine_xz = (scale_basis * root_hips_xf.basis) * hips_up_axis
 				clip_spine_xz.y = 0.0
 			if clip_spine_xz.length_squared() < 1e-4:
 				clip_spine_xz = Vector3.FORWARD
@@ -569,7 +698,8 @@ func _match_and_align_root(
 			var pred_hips_rot: Quaternion = (rot_y * root_hips_xf.basis.orthonormalized().get_rotation_quaternion()).normalized()
 			var dot_q: float = clampf(absf(pred_hips_rot.dot(hips_world_rot)), 0.0, 1.0)
 			var ang_err: float = 2.0 * acos(dot_q)
-			var height_err: float = absf((ground_y + root_hips_xf.origin.y) - hips_world.origin.y)
+			var scaled_hips_y: float = (scale_basis * root_hips_xf.origin).y
+			var height_err: float = absf((ground_y + scaled_hips_y) - hips_world.origin.y)
 			var cost: float = ang_err + height_err * 2.0
 			if cost < best_cost:
 				best_cost = cost
@@ -577,8 +707,8 @@ func _match_and_align_root(
 				best_yaw = yaw
 				best_hips_root = root_hips_xf.origin
 
-	if is_instance_valid(root_node):
-		var root_basis := Basis(Vector3.UP, best_yaw)
+	if root_valid:
+		var root_basis: Basis = Basis(Vector3.UP, best_yaw) * scale_basis
 		var rotated_hips: Vector3 = root_basis * best_hips_root
 		var root_origin := Vector3(
 			hips_world.origin.x - rotated_hips.x,
@@ -593,6 +723,8 @@ func _match_and_align_root(
 func _map_animation_tracks(anim: Animation, skel: Skeleton3D) -> Dictionary:
 	var tracks: Dictionary = {}
 	for ti: int in anim.get_track_count():
+		if not anim.track_is_enabled(ti) or anim.track_get_key_count(ti) <= 0:
+			continue
 		var ttype: Animation.TrackType = anim.track_get_type(ti)
 		if ttype != Animation.TYPE_POSITION_3D and ttype != Animation.TYPE_ROTATION_3D:
 			continue
@@ -600,12 +732,49 @@ func _map_animation_tracks(anim: Animation, skel: Skeleton3D) -> Dictionary:
 		if path.get_subname_count() < 1:
 			continue
 		var b_name: StringName = path.get_subname(0)
-		var b_idx: int = skel.find_bone(b_name)
+		var b_idx: int = skel.find_bone(String(b_name))
 		if b_idx < 0:
 			continue
 		var key: String = "%d:%d" % [b_idx, int(ttype)]
 		tracks[key] = ti
 	return tracks
+
+
+func _eval_bone_clip_global(
+	bone_idx: int,
+	anim: Animation,
+	skel: Skeleton3D,
+	track_map: Dictionary,
+	time_sec: float,
+	memo: Dictionary
+) -> Transform3D:
+	if memo.has(bone_idx):
+		return memo[bone_idx] as Transform3D
+	var stack := PackedInt32Array()
+	var cur: int = bone_idx
+	while cur >= 0 and not memo.has(cur):
+		stack.append(cur)
+		cur = _parents[cur]
+	var motion_scale: float = skel.motion_scale
+	for rev: int in range(stack.size() - 1, -1, -1):
+		var b: int = stack[rev]
+		var rest: Transform3D = skel.get_bone_rest(b)
+		var pos_key: String = "%d:%d" % [b, int(Animation.TYPE_POSITION_3D)]
+		var rot_key: String = "%d:%d" % [b, int(Animation.TYPE_ROTATION_3D)]
+		var pos: Vector3 = (
+			anim.position_track_interpolate(int(track_map[pos_key]), time_sec) * motion_scale
+			if track_map.has(pos_key)
+			else rest.origin
+		)
+		var rot: Quaternion = (
+			anim.rotation_track_interpolate(int(track_map[rot_key]), time_sec)
+			if track_map.has(rot_key)
+			else rest.basis.orthonormalized().get_rotation_quaternion()
+		)
+		var local_xf := Transform3D(Basis(rot.normalized()), pos)
+		var p: int = _parents[b]
+		memo[b] = (memo[p] as Transform3D) * local_xf if (p >= 0 and memo.has(p)) else local_xf
+	return memo[bone_idx] as Transform3D
 
 
 func _sample_clip_hips_and_chest(
@@ -614,34 +783,13 @@ func _sample_clip_hips_and_chest(
 	track_map: Dictionary,
 	time_sec: float
 ) -> Dictionary:
-	var chain_idx: PackedInt32Array = PackedInt32Array()
-	var target: int = _chest_idx if _chest_idx >= 0 else _hips_idx
-	var cur: int = target
-	while cur >= 0:
-		chain_idx.append(cur)
-		cur = _parents[cur]
-	# Ensure hips is included even if chest is not its descendant.
-	if not chain_idx.has(_hips_idx):
-		cur = _hips_idx
-		while cur >= 0:
-			if not chain_idx.has(cur):
-				chain_idx.append(cur)
-			cur = _parents[cur]
-
-	var globals: Dictionary = {}
-	for idx_rev: int in range(chain_idx.size() - 1, -1, -1):
-		var b: int = chain_idx[idx_rev]
-		var rest: Transform3D = skel.get_bone_rest(b)
-		var pos_key: String = "%d:%d" % [b, int(Animation.TYPE_POSITION_3D)]
-		var rot_key: String = "%d:%d" % [b, int(Animation.TYPE_ROTATION_3D)]
-		var pos: Vector3 = anim.position_track_interpolate(int(track_map[pos_key]), time_sec) if track_map.has(pos_key) else rest.origin
-		var rot: Quaternion = anim.rotation_track_interpolate(int(track_map[rot_key]), time_sec) if track_map.has(rot_key) else rest.basis.orthonormalized().get_rotation_quaternion()
-		var local_xf := Transform3D(Basis(rot.normalized()), pos)
-		var p: int = _parents[b]
-		globals[b] = (globals[p] as Transform3D) * local_xf if (p >= 0 and globals.has(p)) else local_xf
-
-	var hips_xf: Transform3D = globals.get(_hips_idx, Transform3D.IDENTITY) as Transform3D
-	var chest_xf: Transform3D = globals.get(_chest_idx, hips_xf) as Transform3D
+	var memo: Dictionary = {}
+	var hips_xf: Transform3D = _eval_bone_clip_global(_hips_idx, anim, skel, track_map, time_sec, memo)
+	var chest_xf: Transform3D = (
+		_eval_bone_clip_global(_chest_idx, anim, skel, track_map, time_sec, memo)
+		if _chest_idx >= 0
+		else hips_xf
+	)
 	return {"hips": hips_xf, "chest": chest_xf}
 
 
@@ -697,6 +845,7 @@ func _stop_internal(emit_signal_flag: bool) -> void:
 	_settled_emitted = false
 	_blend_elapsed = 0.0
 	_last_blend_alpha = 0.0
+	_pending_clip_start = false
 	_has_live_poses = false
 	_has_prev_hips = false
 	active = false
@@ -783,6 +932,7 @@ func _clear_cache() -> void:
 	_captured_local_pos.resize(0)
 	_captured_local_rot.clear()
 	_captured_local_scale.resize(0)
+	_prev_blend_world.resize(0)
 	_has_live_poses = false
 	_has_prev_hips = false
 
@@ -797,6 +947,7 @@ func _rebuild_cache(skel: Skeleton3D) -> void:
 	_captured_local_pos.resize(count)
 	_captured_local_rot.resize(count)
 	_captured_local_scale.resize(count)
+	_prev_blend_world.resize(count)
 	for i: int in count:
 		_parents[i] = skel.get_bone_parent(i)
 		_live_world_poses[i] = Transform3D.IDENTITY
@@ -804,6 +955,7 @@ func _rebuild_cache(skel: Skeleton3D) -> void:
 		_captured_local_pos[i] = Vector3.ZERO
 		_captured_local_rot[i] = Quaternion.IDENTITY
 		_captured_local_scale[i] = Vector3.ONE
+		_prev_blend_world[i] = Vector3.ZERO
 	var found_hips: int = skel.find_bone(hips_bone_name)
 	_hips_idx = found_hips if found_hips >= 0 else 0
 	var found_chest: int = skel.find_bone(chest_bone_name)
@@ -856,6 +1008,16 @@ func _update_debug_mesh(skel: Skeleton3D, alpha: float) -> void:
 	if _debug_mesh == null:
 		return
 	_debug_mesh.clear_surfaces()
+	var root_node := _resolve_character_root(skel)
+	var has_root: bool = is_instance_valid(root_node) and root_node.is_inside_tree()
+	var has_bone_lines: bool = false
+	for bi: int in _bone_count:
+		if _parents[bi] >= 0:
+			has_bone_lines = true
+			break
+	if not has_bone_lines and not has_root:
+		_debug_dirty_cleared = true
+		return
 	_debug_dirty_cleared = false
 	var skel_xf: Transform3D = skel.global_transform
 	var live_col: Color = Color(1.0, 0.55, 0.1) if _state == State.RAGDOLL else Color(0.15, 0.85, 0.95).lerp(Color(0.2, 0.95, 0.35), alpha)
@@ -878,8 +1040,7 @@ func _update_debug_mesh(skel: Skeleton3D, alpha: float) -> void:
 			_debug_mesh.surface_add_vertex(g0)
 			_debug_mesh.surface_set_color(ghost_col)
 			_debug_mesh.surface_add_vertex(g1)
-	var root_node := _resolve_character_root(skel)
-	if is_instance_valid(root_node):
+	if has_root:
 		var rp: Vector3 = root_node.global_position
 		var fwd: Vector3 = (-root_node.global_transform.basis.z).normalized() * 0.45
 		_debug_mesh.surface_set_color(Color(1.0, 1.0, 0.2))

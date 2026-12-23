@@ -99,7 +99,7 @@ const MAX_LIMIT_RAD := PI - 0.02
 var _bone_count: int = 0
 var _cached_skel_version: int = -1
 var _running: bool = false
-var _hit_elapsed: float = 0.0
+var _last_hit_elapsed: float = 0.0
 var _modification_calls: int = 0
 
 var _bone_configs: Dictionary = {}  # StringName -> Dictionary of per-bone overrides
@@ -108,6 +108,7 @@ var _child_offsets: PackedInt32Array = PackedInt32Array()
 var _child_indices: PackedInt32Array = PackedInt32Array()
 var _theta: PackedVector3Array = PackedVector3Array()
 var _omega: PackedVector3Array = PackedVector3Array()
+var _bone_elapsed: PackedFloat64Array = PackedFloat64Array()
 var _freq: PackedFloat64Array = PackedFloat64Array()
 var _zeta: PackedFloat64Array = PackedFloat64Array()
 var _inertia: PackedFloat64Array = PackedFloat64Array()
@@ -116,6 +117,7 @@ var _default_lever_vec: PackedVector3Array = PackedVector3Array()
 var _default_length: PackedFloat64Array = PackedFloat64Array()
 var _swing_limit: PackedFloat64Array = PackedFloat64Array()
 var _twist_limit: PackedFloat64Array = PackedFloat64Array()
+var _min_lim: PackedFloat64Array = PackedFloat64Array()
 var _min_lim_sq: PackedFloat64Array = PackedFloat64Array()
 var _active_flags: PackedByteArray = PackedByteArray()
 var _active_list: PackedInt32Array = PackedInt32Array()
@@ -219,10 +221,10 @@ func apply_hit(
 	propagation_depth: int = 2,
 	propagation_falloff: float = 0.55
 ) -> bool:
-	if bone_name == &"":
+	if bone_name == &"" or not is_inside_tree():
 		return false
 	var skel := get_skeleton()
-	if not is_instance_valid(skel):
+	if not is_instance_valid(skel) or not skel.is_inside_tree():
 		return false
 	_sync_cache_if_needed(skel)
 	var bone_idx: int = skel.find_bone(bone_name)
@@ -252,7 +254,7 @@ func apply_hit_bone_index(
 		return false
 
 	var skel := get_skeleton()
-	if not is_instance_valid(skel):
+	if not is_inside_tree() or not is_instance_valid(skel) or not skel.is_inside_tree():
 		return false
 	_sync_cache_if_needed(skel)
 	if bone_idx < 0 or bone_idx >= _bone_count:
@@ -298,7 +300,7 @@ func apply_hit_bone_index(
 	if not injected_any:
 		return false
 
-	_hit_elapsed = 0.0
+	_last_hit_elapsed = 0.0
 	_running = true
 	active = true
 	_last_hit_world_origin = skel_xf * hit_skel_pos
@@ -317,19 +319,21 @@ func apply_local_angular_impulse(bone_idx: int, local_angular_velocity: Vector3)
 	if not local_angular_velocity.is_finite() or local_angular_velocity.length_squared() <= 1e-12:
 		return false
 	var skel := get_skeleton()
-	if not is_instance_valid(skel):
+	if not is_inside_tree() or not is_instance_valid(skel) or not skel.is_inside_tree():
 		return false
 	_sync_cache_if_needed(skel)
 	if bone_idx < 0 or bone_idx >= _bone_count:
 		return false
 
+	_bake_bone_envelope_if_active(bone_idx)
 	var new_om: Vector3 = _omega[bone_idx] + local_angular_velocity
 	var om_len: float = new_om.length()
 	if om_len > max_angular_velocity:
 		new_om = new_om * (max_angular_velocity / om_len)
 	_omega[bone_idx] = new_om
+	_bone_elapsed[bone_idx] = 0.0
 	_mark_bone_active(bone_idx)
-	_hit_elapsed = 0.0
+	_last_hit_elapsed = 0.0
 	_running = true
 	active = true
 	if debug_draw:
@@ -419,10 +423,10 @@ func _process_modification_with_delta(delta: float) -> void:
 		_clear_state_silent()
 		return
 	if is_inside_tree() and get_tree().paused:
-		_apply_current_poses_only(skel, _compute_envelope())
+		_apply_current_poses_only(skel)
 		return
 	if not is_finite(delta) or delta <= 0.0:
-		_apply_current_poses_only(skel, _compute_envelope())
+		_apply_current_poses_only(skel)
 		return
 	if delta > max_delta:
 		delta = max_delta
@@ -433,15 +437,21 @@ func _process_modification_with_delta(delta: float) -> void:
 			_finish_reaction()
 			return
 
-	_hit_elapsed += delta
-	if blend_out_time > 0.0 and _hit_elapsed >= blend_out_time - 1e-6:
-		_finish_reaction()
-		return
-
-	var env_weight: float = _compute_envelope()
+	_last_hit_elapsed += delta
 	var slot: int = 0
 	while slot < _active_count:
 		var b: int = _active_list[slot]
+		var b_elapsed: float = _bone_elapsed[b] + delta
+		_bone_elapsed[b] = b_elapsed
+		if blend_out_time > 0.0 and b_elapsed >= blend_out_time - 1e-6:
+			_theta[b] = Vector3.ZERO
+			_omega[b] = Vector3.ZERO
+			_bone_elapsed[b] = 0.0
+			_active_flags[b] = 0
+			_active_count -= 1
+			_active_list[slot] = _active_list[_active_count]
+			continue
+
 		var prev_th: Vector3 = _theta[b]
 		var prev_om: Vector3 = _omega[b]
 		var w: float = _freq[b]
@@ -450,9 +460,13 @@ func _process_modification_with_delta(delta: float) -> void:
 		var th: Vector3 = _theta[b]
 		var om: Vector3 = _omega[b]
 		var th_sq: float = stepped.x  # squared length returned by _step_spring_write
-		if th_sq > _min_lim_sq[b]:
+		var may_cross: bool = th_sq > _min_lim_sq[b]
+		if not may_cross and delta > LIMIT_SUBSTEP_DT:
+			var peak_est: float = prev_th.length() + prev_om.length() * minf(delta, 2.0 / w)
+			may_cross = peak_est > _min_lim[b]
+		if may_cross:
 			if delta > LIMIT_SUBSTEP_DT:
-				var substeps: int = ceili(delta / LIMIT_SUBSTEP_DT)
+				var substeps: int = mini(32, maxi(ceili(delta / LIMIT_SUBSTEP_DT), ceili((delta * w) / 0.35)))
 				var sub_dt: float = delta / float(substeps)
 				th = prev_th
 				om = prev_om
@@ -474,12 +488,14 @@ func _process_modification_with_delta(delta: float) -> void:
 		if th_sq < ANGLE_EPS_SQ and om.length_squared() < OMEGA_EPS_SQ:
 			_theta[b] = Vector3.ZERO
 			_omega[b] = Vector3.ZERO
+			_bone_elapsed[b] = 0.0
 			_active_flags[b] = 0
 			_active_count -= 1
 			_active_list[slot] = _active_list[_active_count]
 			continue
 
 		if th_sq > 1e-14:
+			var env_weight: float = _compute_bone_envelope(b_elapsed)
 			var angle: float = sqrt(th_sq)
 			var applied: float = angle * env_weight
 			if applied > 1e-7:
@@ -492,26 +508,36 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 
 	if debug_draw:
-		_update_debug_mesh(skel, env_weight)
+		_update_debug_mesh(skel)
 
 
-func _compute_envelope() -> float:
+func _compute_bone_envelope(elapsed: float) -> float:
 	if blend_out_time <= 0.0:
 		return 1.0
 	var tail_start: float = blend_out_time * blend_out_tail_start
-	if _hit_elapsed <= tail_start:
+	if elapsed <= tail_start:
 		return 1.0
 	var span: float = maxf(blend_out_time - tail_start, 1e-6)
-	var u: float = clampf((_hit_elapsed - tail_start) / span, 0.0, 1.0)
+	var u: float = clampf((elapsed - tail_start) / span, 0.0, 1.0)
 	return 1.0 - u * u * (3.0 - 2.0 * u)
 
 
-func _apply_current_poses_only(skel: Skeleton3D, env_weight: float) -> void:
+func _bake_bone_envelope_if_active(bone_idx: int) -> void:
+	if _active_flags[bone_idx] == 0:
+		return
+	var prev_env: float = _compute_bone_envelope(_bone_elapsed[bone_idx])
+	if prev_env < 1.0:
+		_theta[bone_idx] = _theta[bone_idx] * prev_env
+		_omega[bone_idx] = _omega[bone_idx] * prev_env
+
+
+func _apply_current_poses_only(skel: Skeleton3D) -> void:
 	for slot: int in _active_count:
 		var b: int = _active_list[slot]
 		var th: Vector3 = _theta[b]
 		var th_sq: float = th.length_squared()
 		if th_sq > 1e-14:
+			var env_weight: float = _compute_bone_envelope(_bone_elapsed[b])
 			var angle: float = sqrt(th_sq)
 			var applied: float = angle * env_weight
 			if applied > 1e-7:
@@ -640,11 +666,13 @@ func _inject_bone_impulse(
 	var delta_om: Vector3 = local_tau / _inertia[bone_idx]
 	if not delta_om.is_finite() or delta_om.length_squared() <= 1e-12:
 		return false
+	_bake_bone_envelope_if_active(bone_idx)
 	var new_om: Vector3 = _omega[bone_idx] + delta_om
 	var om_len: float = new_om.length()
 	if om_len > max_angular_velocity:
 		new_om = new_om * (max_angular_velocity / om_len)
 	_omega[bone_idx] = new_om
+	_bone_elapsed[bone_idx] = 0.0
 	_mark_bone_active(bone_idx)
 	return true
 
@@ -667,9 +695,10 @@ func _clear_state_silent() -> void:
 		if b >= 0 and b < _bone_count:
 			_theta[b] = Vector3.ZERO
 			_omega[b] = Vector3.ZERO
+			_bone_elapsed[b] = 0.0
 			_active_flags[b] = 0
 	_active_count = 0
-	_hit_elapsed = 0.0
+	_last_hit_elapsed = 0.0
 	_running = false
 	_has_last_hit = false
 	active = false
@@ -689,6 +718,7 @@ func _clear_bone_cache() -> void:
 	_child_indices.resize(0)
 	_theta.resize(0)
 	_omega.resize(0)
+	_bone_elapsed.resize(0)
 	_freq.resize(0)
 	_zeta.resize(0)
 	_inertia.resize(0)
@@ -697,6 +727,7 @@ func _clear_bone_cache() -> void:
 	_default_length.resize(0)
 	_swing_limit.resize(0)
 	_twist_limit.resize(0)
+	_min_lim.resize(0)
 	_min_lim_sq.resize(0)
 	_active_flags.resize(0)
 	_active_list.resize(0)
@@ -715,6 +746,7 @@ func _rebuild_bone_cache() -> void:
 	_child_offsets.resize(count + 1)
 	_theta.resize(count)
 	_omega.resize(count)
+	_bone_elapsed.resize(count)
 	_freq.resize(count)
 	_zeta.resize(count)
 	_inertia.resize(count)
@@ -723,6 +755,7 @@ func _rebuild_bone_cache() -> void:
 	_default_length.resize(count)
 	_swing_limit.resize(count)
 	_twist_limit.resize(count)
+	_min_lim.resize(count)
 	_min_lim_sq.resize(count)
 	_active_flags.resize(count)
 	_active_list.resize(count)
@@ -738,6 +771,7 @@ func _rebuild_bone_cache() -> void:
 			child_counts[p] += 1
 		_theta[i] = Vector3.ZERO
 		_omega[i] = Vector3.ZERO
+		_bone_elapsed[i] = 0.0
 		_active_flags[i] = 0
 
 	var total_children: int = 0
@@ -813,6 +847,7 @@ func _apply_bone_config_index(i: int, bone_name: StringName) -> void:
 	_swing_limit[i] = swing
 	_twist_limit[i] = twist
 	var min_lim: float = minf(swing, twist)
+	_min_lim[i] = min_lim
 	_min_lim_sq[i] = min_lim * min_lim
 
 
@@ -850,11 +885,19 @@ func _free_debug_mesh() -> void:
 	_debug_dirty_cleared = true
 
 
-func _update_debug_mesh(skel: Skeleton3D, env_weight: float) -> void:
+func _update_debug_mesh(skel: Skeleton3D) -> void:
 	_ensure_debug_mesh()
 	if _debug_mesh == null:
 		return
 	_debug_mesh.clear_surfaces()
+	var has_bone_lines: bool = false
+	for bi: int in _bone_count:
+		if _parents[bi] >= 0:
+			has_bone_lines = true
+			break
+	if not has_bone_lines and not _has_last_hit:
+		_debug_dirty_cleared = true
+		return
 	_debug_dirty_cleared = false
 	var skel_xf: Transform3D = skel.global_transform
 	_debug_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
@@ -867,14 +910,16 @@ func _update_debug_mesh(skel: Skeleton3D, env_weight: float) -> void:
 		var ratio: float = 0.0
 		if _active_flags[p] != 0:
 			var lim: float = maxf(_swing_limit[p], 0.05)
-			ratio = clampf(_theta[p].length() * env_weight / lim, 0.0, 1.0)
+			var p_env: float = _compute_bone_envelope(_bone_elapsed[p])
+			ratio = clampf(_theta[p].length() * p_env / lim, 0.0, 1.0)
 		var col: Color = Color(0.15 + 0.85 * ratio, 0.90 - 0.70 * ratio, 0.20 * (1.0 - ratio))
 		_debug_mesh.surface_set_color(col)
 		_debug_mesh.surface_add_vertex(p0)
 		_debug_mesh.surface_set_color(col)
 		_debug_mesh.surface_add_vertex(p1)
 	if _has_last_hit:
-		var tip: Vector3 = _last_hit_world_origin + _last_hit_world_impulse.normalized() * (0.45 * env_weight)
+		var hit_env: float = _compute_bone_envelope(_last_hit_elapsed)
+		var tip: Vector3 = _last_hit_world_origin + _last_hit_world_impulse.normalized() * (0.45 * hit_env)
 		_debug_mesh.surface_set_color(Color(1.0, 0.25, 0.15))
 		_debug_mesh.surface_add_vertex(_last_hit_world_origin)
 		_debug_mesh.surface_set_color(Color(1.0, 0.85, 0.2))
