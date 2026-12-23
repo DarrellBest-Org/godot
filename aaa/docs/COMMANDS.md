@@ -1936,3 +1936,38 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Motion matching (fork engine, `aaa/4.7`)
+
+`MotionMatcher` picks, ten times a second, the frame of recorded motion that best goes on from the current pose towards
+where the player wants to go, and blends to it by inertialization. There is no state machine to draw. `MotionDatabase`
+holds the recordings. Both are engine classes, documented in the editor's help.
+
+```gdscript
+var database := MotionDatabase.new()
+database.animation_library = preload("res://motion/library.res")   # clips with root motion in the hips
+database.animation_tags = {"crouch_idle": ["crouch"]}              # optional, to include or exclude clips
+database.build(skeleton)                                           # once; save it as .res to load it built
+var matcher := MotionMatcher.new()
+matcher.database = database
+skeleton.add_child(matcher)                                        # the skeleton's parent is what moves
+matcher.desired_velocity = Vector3(0, 0, 1.4)                      # each frame, from input or a navigation path
+```
+
+- The data decides how it looks. Record starts, stops, turns at several angles and curved walks; mirrored clips have to be
+  added as clips of their own.
+- `foot_lock` keeps a planted toe where it stands and takes a small step when the body gets too far from it. It takes the
+  ground to be flat: for slopes and stairs put an IK modifier after the matcher.
+- The matcher is a `SkeletonModifier3D`: springs, IK and ragdolls that come after it in the skeleton build on its pose, and
+  `influence` blends it with an `AnimationMixer`.
+
+Check: `tests/test_motion_matching.py`; the engine's `tests/checks/motion_matching` also films a course and plots the feet.
+Measured on a shared 4-core 2.3 GHz Xeon, headless and without a skinned mesh:
+
+| What | Measured | Limit |
+|---|---|---|
+| search, 10 minutes of motion at 30 Hz | 0.003 to 0.009 ms median, 0.013 ms 99th percentile | 0.2 ms |
+| 50 characters, whole frame | 0.50 to 0.65 ms; 0.93 ms with 122 bones each | 10 ms |
+| planted foot, farthest slide over nine courses | 1.5 cm (45 cm without the lock) | 2 cm |
+| path error at 1 s, while the input stays the same | 7.6 cm | 10 cm |
+| memory, 10 minutes of motion | 2.9 MB | |
