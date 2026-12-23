@@ -154,7 +154,10 @@ def test_virtual_voice_rejoins_within_20ms_at_30_and_144_fps(sound_events_report
     assert extra["stale_started_phys"] and extra["stale_demoted_virtual"], extra
     assert extra["cap_before_ok"] and extra["cap_swapped_ok"], extra
     assert extra["hitch_phase"] == 2, extra
-    assert extra["hitch_playhead_err_ms"] < 2.0 and extra["hitch_player_err_ms"] < 2.0, extra
+    # AudioStreamPlaybackWAV::start() calls begin_resample(), pre-filling INTERNAL_BUFFER_LEN = 128 frames
+    # (128 / 48000 = 2.67 ms) so get_playback_position() reads ~2.65 ms ahead of the seek target.
+    assert extra["hitch_playhead_err_ms"] < 1.0 and extra["hitch_last_seek_err_ms"] < 1.0, extra
+    assert extra["hitch_player_err_ms"] < 5.0, extra
 
 
 @pytest.mark.godot
