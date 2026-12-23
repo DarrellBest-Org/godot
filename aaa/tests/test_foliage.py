@@ -190,6 +190,18 @@ def test_a_scanned_bush_hands_over_to_its_impostor_without_a_pop(settings: Setti
     assert (mesh - swap).max() <= 0.02
 
 
+@pytest.mark.render
+def test_a_far_sprig_draws_as_many_pixels_as_its_leaves_cover(settings: Settings) -> None:
+    """A card a quarter covered by leaves stays a quarter covered 40 pixels wide. With one cut it fills in solid, and a
+    crown's sprigs read as big leaves."""
+    lines = Platform(settings).build("res://addons/aaa_foliage/tree_stand_check.gd", ["cover"], rendered=True)["lines"]
+    marker = "BUILD LEAFCOVER "
+    drawn = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
+    assert drawn["1_900"] == pytest.approx(drawn["leaves"], abs=0.03), "near, leaf by leaf"
+    assert drawn["1_40"] == pytest.approx(drawn["leaves"], abs=0.05), "far, the same share"
+    assert drawn["0_40"] > 2 * drawn["leaves"], "the card is far enough for one cut to fill it"
+
+
 def test_the_pool_trees_stand_outside_the_hall_and_cast_no_shadow() -> None:
     """The hall's sun patches and lightmap were made without trees: every stand keeps clear of the walls (z = -6 and 6)
     and casts nothing."""

@@ -548,7 +548,9 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["seconds"] < 120, "generous: slow CI machines vary"
     assert big["multimeshes"] < 250
     kinds = big["kinds"]
-    assert sum(kinds.values()) == big["drawn"] and min(kinds.values()) > 0, "every kind of debris in the heap"
+    assert sum(kinds.values()) == big["drawn"]
+    assert min(kinds[cut] for cut in ("concrete", "plaster", "tile", "brick")) > 0, "every cut kind of debris"
+    assert kinds["timber"] == kinds["roof_tile"] == 0, "those two come only from a set of scanned pieces"
     assert kinds["concrete"] > kinds["brick"], "the default mix: concrete, plaster and tile, a fifth brick"
     # The fragment kit: closed convex pieces, each broken somewhere, and no flat piece narrower than half its
     # width (deep cuts from opposite sides once made needles that read as bristles on the heap).
