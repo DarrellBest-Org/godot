@@ -23,6 +23,11 @@ uniform float transmission : hint_range(0.0, 4.0) = 1.4;
 uniform float roughness : hint_range(0.0, 1.0) = 0.62;
 uniform vec3 dry_colour : source_color = vec3(0.36, 0.22, 0.10);
 uniform float alpha_cut : hint_range(0.05, 0.95) = 0.45;
+/// For cards of many leaves: past the distance where a leaf is a pixel or two wide, how far the cut varies from texel to
+/// texel. 0 keeps one cut and grows alpha with distance instead, which is right for a card of one leaf (it would thin
+/// out) and wrong for a sprig (its gaps close and it reads as one big leaf). At 1 the share of pixels drawn is the
+/// share the leaves cover (after Wyman and McGuire, "Hashed Alpha Testing", 2017). The pattern is fixed to the card.
+uniform float cut_spread : hint_range(0.0, 1.0) = 0.0;
 uniform float wind_amplitude = 0.012;
 uniform float wind_speed = 1.1;
 uniform vec3 wind_direction = vec3(1.0, 0.0, 0.35);
@@ -70,6 +75,18 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = alpha_cut;
 	ALPHA_ANTIALIASING_EDGE = 0.3;
 	ALPHA_TEXTURE_COORDINATE = texel;
+	float far = cut_spread > 0.0 ? smoothstep(1.0, 3.0, level) : 0.0;
+	if (far > 0.0) {
+		vec2 cell = floor(texel * exp2(-floor(level)));
+		float hash = fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
+		if (leaf.a < mix(alpha_cut, clamp(0.5 + (hash - 0.5) * cut_spread, 0.02, 0.98), far)) {
+			discard;
+		}
+		// Cut here, once: the engine's edge smoothing would grow what is left by the mip again and lose half of it.
+		ALPHA = 1.0;
+		ALPHA_SCISSOR_THRESHOLD = 0.0;
+		ALPHA_ANTIALIASING_EDGE = 0.0;
+	}
 
 	vec3 colour = leaf.rgb * tint.rgb * v_tint;
 	float luma = dot(colour, vec3(0.2126, 0.7152, 0.0722));
