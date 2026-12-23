@@ -39,6 +39,11 @@ var _bus_applied_db := PackedFloat32Array()
 var _bus_effects: Array[AudioEffectAmplify] = []
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		detach_audio_server()
+
+
 ## Registers or replaces a ducking rule. Returns false when inputs are empty or non-finite.
 func add_rule(
 	rule_id: StringName,
@@ -200,7 +205,7 @@ func step(delta: float) -> bool:
 					cur = 0.0
 				else:
 					cur = move_toward(cur, 0.0, (maxf(absf(target_db), 1.0) / rel) * rem_dt)
-		if absf(cur) < EPS_DB:
+		if active_dt <= 0.0 and absf(cur) < EPS_DB:
 			cur = 0.0
 		_rule_cur_db[r] = cur
 		var bi: int = _rule_bus_idx[r]
@@ -252,7 +257,7 @@ func is_active() -> bool:
 		if _trig_refcount[t] > 0 or _trig_pulse_rem[t] > 0.0 or _trig_forced[t] != 0:
 			return true
 	for r: int in range(_rule_ids.size()):
-		if _rule_cur_db[r] < -EPS_DB or _rule_hold_rem[r] > 0.0:
+		if _rule_cur_db[r] < 0.0 or _rule_hold_rem[r] > 0.0:
 			return true
 	return false
 

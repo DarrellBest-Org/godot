@@ -16,6 +16,9 @@ const SAMPLE_RATE := 48000
 var _reentrant_pool: VoicePool = null
 var _reentrant_spawned: int = 0
 var _reentrant_child_handle: int = 0
+var _unreg_reentrant_handle: int = -1
+var _duck_reentrant_triggered: bool = false
+var _ml_virtualized_count: int = 0
 
 
 func _initialize() -> void:
@@ -32,6 +35,7 @@ func _run() -> void:
 	var work_dir: String = args[0]
 	DirAccess.make_dir_recursive_absolute(work_dir)
 	var perf: Dictionary = _check_perf_500()
+	var robust: Dictionary = await _check_robustness()
 	var report: Dictionary = {
 		"limits_200": _check_limits_200(),
 		"virtual_rejoin": {
@@ -46,7 +50,7 @@ func _run() -> void:
 		},
 		"mix_and_timeline": _check_mix_and_timeline(work_dir),
 		"perf_500": perf,
-		"robustness": _check_robustness(),
+		"robustness": robust,
 		"cpu_ms": perf["p95_ms"],
 		"memory_bytes": perf["mem_delta_bytes"],
 	}
@@ -106,6 +110,7 @@ func _check_limits_200() -> Dictionary:
 	pool.auto_process = false
 	pool.preallocate_3d = false
 	root.add_child(pool)
+	var children_before: int = pool.get_child_count(true)
 	var tone: AudioStreamWAV = _make_wav(5.0, 440.0, 0.2, true)
 	var per_event_cap: int = 6
 	for e: int in range(4):
@@ -143,6 +148,8 @@ func _check_limits_200() -> Dictionary:
 		"per_event_counts": per_event_counts,
 		"requests": requests,
 		"physical_handles": physical_handles,
+		"children_before": children_before,
+		"children_after": pool.get_child_count(true),
 		"players_created_during_play": pool.get_players_created_during_play(),
 	}
 	pool.stop_all(false)
@@ -202,6 +209,7 @@ func _check_virtual_rejoin(fps: float) -> Dictionary:
 	var expected_body_pos: float = fposmod(t_elapsed * 1.25 - 0.20, 1.00)
 	var err_ms: float = absf(float(info["playhead"]) - expected_body_pos) * 1000.0
 	var seek_err_ms: float = absf(float(info["last_seek"]) - expected_body_pos) * 1000.0
+	var player_err_ms: float = absf(float(info["player_position"]) - expected_body_pos) * 1000.0
 
 	# Trigger outro cleanly via stop(..., true) and advance past outro (0.25 / 1.25 = 0.20 s).
 	pool.stop(h_low, true)
@@ -220,11 +228,14 @@ func _check_virtual_rejoin(fps: float) -> Dictionary:
 		"phase_before_evict": phase_before_evict,
 		"virtual_after_block": virtual_after_block,
 		"physical_after_rejoin": physical_after_rejoin,
+		"player_playing": bool(info["player_playing"]),
 		"playhead": float(info["playhead"]),
 		"last_seek": float(info["last_seek"]),
+		"player_position": float(info["player_position"]),
 		"expected_playhead": expected_body_pos,
 		"error_ms": err_ms,
 		"seek_error_ms": seek_err_ms,
+		"player_error_ms": player_err_ms,
 		"phase_in_outro": phase_in_outro,
 		"finished_after_outro": finished_after_outro,
 	}
@@ -232,14 +243,16 @@ func _check_virtual_rejoin(fps: float) -> Dictionary:
 
 func _check_virtual_expire_and_3d() -> Dictionary:
 	var pool := VoicePool.new()
-	pool.max_voices = 1
+	pool.max_voices = 4
 	pool.auto_process = false
 	pool.preallocate_3d = true
 	root.add_child(pool)
 
+	# 1. Non-looping virtual voice expires cleanly instead of rejoining as a zombie.
 	var ev_short := SoundEvent.new()
 	ev_short.event_name = &"short_oneshot"
 	ev_short.priority = 10
+	ev_short.max_voices = 1
 	ev_short.virtualize = true
 	ev_short.takes.append(_make_wav(0.30, 500.0, 0.2, false))
 	pool.register_event(ev_short)
@@ -247,21 +260,27 @@ func _check_virtual_expire_and_3d() -> Dictionary:
 	var ev_block := SoundEvent.new()
 	ev_block.event_name = &"hold_block"
 	ev_block.priority = 90
+	ev_block.max_voices = 4
 	ev_block.looping = true
 	ev_block.takes.append(_make_wav(2.0, 300.0, 0.2, true))
 	pool.register_event(ev_block)
 
 	var h_short: int = pool.play(&"short_oneshot")
-	var h_blk: int = pool.play(&"hold_block")
+	var b_handles: Array[int] = []
+	for _b: int in range(4):
+		b_handles.append(pool.play(&"hold_block"))
 	var was_virt: bool = pool.is_virtual(h_short)
 	for _i: int in range(25):
-		pool.step(0.02)  # 0.50 s > 0.30 s short_oneshot duration
-	pool.stop(h_blk, false)
+		pool.step(0.02)
+	for bh: int in b_handles:
+		pool.stop(bh, false)
 	var expired_while_virtual: bool = not pool.is_playing(h_short)
 
+	# 2. 3D out-of-range virtualization and rejoin + stale listener position reset (Finding 5B).
 	var ev_3d := SoundEvent.new()
 	ev_3d.event_name = &"beacon_3d"
 	ev_3d.priority = 50
+	ev_3d.max_voices = 4
 	ev_3d.is_3d = true
 	ev_3d.unit_size = 5.0
 	ev_3d.max_distance = 15.0
@@ -274,11 +293,66 @@ func _check_virtual_expire_and_3d() -> Dictionary:
 	var h_3d: int = pool.play(&"beacon_3d", {"position": Vector3(30.0, 0.0, 0.0)})
 	var far_is_virtual: bool = pool.is_virtual(h_3d)
 	for _i: int in range(20):
-		pool.step(0.02)  # 0.40 s while out of range
-	pool.set_listener_position(Vector3(25.0, 0.0, 0.0))  # now 5 m away (< 15 m)
-	pool.step(0.02)  # 0.42 s total
+		pool.step(0.02)
+	pool.set_listener_position(Vector3(25.0, 0.0, 0.0))
+	pool.step(0.02)
 	var near_is_physical: bool = pool.is_physical(h_3d)
-	var rejoin_3d_pos: float = pool.get_playhead(h_3d)
+	var info_3d: Dictionary = pool.get_voice_info(h_3d)
+	var rejoin_3d_pos: float = float(info_3d["playhead"])
+	var rejoin_3d_player_pos: float = float(info_3d["player_position"])
+	pool.stop(h_3d, false)
+
+	# Fresh pool where _last_lx == 0: move listener to 25, spawn at 30 (physical), move listener back to 0 before first step.
+	var stale_pool := VoicePool.new()
+	stale_pool.max_voices = 2
+	stale_pool.auto_process = false
+	stale_pool.preallocate_3d = true
+	root.add_child(stale_pool)
+	stale_pool.register_event(ev_3d)
+	stale_pool.set_listener_position(Vector3(25.0, 0.0, 0.0))
+	var h_stale: int = stale_pool.play(&"beacon_3d", {"position": Vector3(30.0, 0.0, 0.0)})
+	var stale_started_phys: bool = stale_pool.is_physical(h_stale)
+	stale_pool.set_listener_position(Vector3.ZERO)
+	stale_pool.step(0.02)
+	var stale_demoted_virtual: bool = stale_pool.is_virtual(h_stale)
+	stale_pool.stop_all(false)
+	stale_pool.free()
+
+	# 3. 3D per-event cap swap when global physical slots are still free (Finding 5A).
+	var ev_cap := SoundEvent.new()
+	ev_cap.event_name = &"capped_3d"
+	ev_cap.priority = 50
+	ev_cap.max_voices = 1
+	ev_cap.is_3d = true
+	ev_cap.unit_size = 5.0
+	ev_cap.max_distance = 50.0
+	ev_cap.looping = true
+	ev_cap.virtualize = true
+	ev_cap.takes.append(_make_wav(1.0, 440.0, 0.2, true))
+	pool.register_event(ev_cap)
+	pool.set_listener_position(Vector3.ZERO)
+	var h_far_phys: int = pool.play(&"capped_3d", {"position": Vector3(20.0, 0.0, 0.0)})
+	var h_close_virt: int = pool.play(&"capped_3d", {"position": Vector3(30.0, 0.0, 0.0)})
+	var cap_before_ok: bool = pool.is_physical(h_far_phys) and pool.is_virtual(h_close_virt)
+	pool.set_voice_position(h_close_virt, Vector3(1.0, 0.0, 0.0))
+	pool.step(0.02)
+	var cap_swapped_ok: bool = pool.is_physical(h_close_virt) and pool.is_virtual(h_far_phys)
+	pool.stop(h_far_phys, false)
+	pool.stop(h_close_virt, false)
+
+	# 4. Multi-phase hitch step: intro (0.10 s) -> natively-looping body (0.20 s) in one 0.35 s step (Finding 7).
+	var ev_hitch := SoundEvent.new()
+	ev_hitch.event_name = &"hitch_loop"
+	ev_hitch.priority = 50
+	ev_hitch.looping = true
+	ev_hitch.intro = _make_wav(0.10, 330.0, 0.2, false)
+	ev_hitch.takes.append(_make_wav(0.20, 440.0, 0.2, true))
+	pool.register_event(ev_hitch)
+	var h_hitch: int = pool.play(&"hitch_loop")
+	pool.step(0.35)  # 0.10 intro + 0.25 body -> wrapped body playhead = 0.05 s
+	var hitch_info: Dictionary = pool.get_voice_info(h_hitch)
+	var hitch_playhead_err_ms: float = absf(float(hitch_info["playhead"]) - 0.05) * 1000.0
+	var hitch_player_err_ms: float = absf(float(hitch_info["player_position"]) - 0.05) * 1000.0
 
 	pool.stop_all(false)
 	pool.free()
@@ -288,7 +362,16 @@ func _check_virtual_expire_and_3d() -> Dictionary:
 		"far_is_virtual": far_is_virtual,
 		"near_is_physical": near_is_physical,
 		"rejoin_3d_pos": rejoin_3d_pos,
+		"rejoin_3d_player_pos": rejoin_3d_player_pos,
 		"rejoin_3d_err_ms": absf(rejoin_3d_pos - 0.42) * 1000.0,
+		"rejoin_3d_player_err_ms": absf(rejoin_3d_player_pos - 0.42) * 1000.0,
+		"stale_started_phys": stale_started_phys,
+		"stale_demoted_virtual": stale_demoted_virtual,
+		"cap_before_ok": cap_before_ok,
+		"cap_swapped_ok": cap_swapped_ok,
+		"hitch_phase": int(hitch_info["phase"]),
+		"hitch_playhead_err_ms": hitch_playhead_err_ms,
+		"hitch_player_err_ms": hitch_player_err_ms,
 	}
 
 
@@ -364,6 +447,16 @@ func _sample_layered_runs(ev: Resource, seed_val: int, count: int) -> Array:
 	return out
 
 
+func _read_ducking_fx_db(bus_idx: int) -> float:
+	if bus_idx < 0:
+		return 0.0
+	for i: int in range(AudioServer.get_bus_effect_count(bus_idx)):
+		var amp := AudioServer.get_bus_effect(bus_idx, i) as AudioEffectAmplify
+		if amp != null and amp.resource_name == AudioDucking.EFFECT_NAME:
+			return amp.volume_db
+	return 0.0
+
+
 func _check_ducking(fps: float) -> Dictionary:
 	var dt: float = 1.0 / fps
 	var amb_idx: int = AudioServer.get_bus_index(&"Ambience")
@@ -391,12 +484,27 @@ func _check_ducking(fps: float) -> Dictionary:
 		for target_t: float in sample_targets:
 			var key: String = "%.2f" % target_t
 			if not samples.has(key) and t >= target_t - dt * 0.5:
-				samples[key] = {"t": t, "db": duck.get_bus_attenuation_db(&"Ambience")}
+				samples[key] = {
+					"t": t,
+					"db": duck.get_bus_attenuation_db(&"Ambience"),
+					"fx_db": _read_ducking_fx_db(amb_idx),
+				}
 
 	var active_at_end: bool = duck.is_active()
 	var vol_preserved: bool = amb_idx < 0 or absf(AudioServer.get_bus_volume_db(amb_idx) - base_vol_db) < 0.001
 	duck.detach_audio_server()
 	var fx_after: int = AudioServer.get_bus_effect_count(amb_idx) if amb_idx >= 0 else -1
+
+	# Slow attack check (Finding 6): -1 dB over 20 s at 144 fps must not stall at 0 dB.
+	var slow := AudioDucking.new()
+	slow.sync_audio_server = false
+	slow.add_rule(&"slow_rule", &"slow_trig", &"Ambience", -1.0, 20.0, 0.0, 0.5)
+	slow.acquire_trigger(&"slow_trig")
+	var steps_1s: int = int(round(fps))
+	for _s: int in range(steps_1s):
+		slow.step(dt)
+	var slow_db_1s: float = slow.get_bus_attenuation_db(&"Ambience")
+
 	return {
 		"fps": fps,
 		"samples": samples,
@@ -405,6 +513,7 @@ func _check_ducking(fps: float) -> Dictionary:
 		"base_fx_count": base_fx_count,
 		"fx_during": fx_during,
 		"fx_after": fx_after,
+		"slow_db_1s": slow_db_1s,
 	}
 
 
@@ -530,31 +639,57 @@ func _check_perf_500() -> Dictionary:
 	pool.reserve_slots(512)
 	root.add_child(pool)
 
+	var duck: AudioDucking = pool.get_ducking()
+	duck.add_rule(&"perf_duck_amb", &"perf_trig", &"Ambience", -8.0, 0.1, 0.2, 0.4)
+	duck.add_rule(&"perf_duck_sfx", &"perf_trig", &"SFX", -3.0, 0.1, 0.2, 0.4)
+
 	var tone: AudioStreamWAV = _make_wav(10.0, 440.0, 0.1, true)
-	for e: int in range(10):
+	for e: int in range(8):
 		var ev := SoundEvent.new()
-		ev.event_name = StringName("perf_%d" % e)
+		ev.event_name = StringName("perf2d_%d" % e)
 		ev.priority = 10 + e * 10
 		ev.max_voices = 16
 		ev.looping = true
 		ev.virtualize = true
 		ev.takes.append(tone)
 		pool.register_event(ev)
+	for e3: int in range(2):
+		var ev3 := SoundEvent.new()
+		ev3.event_name = StringName("perf3d_%d" % e3)
+		ev3.priority = 40 + e3 * 20
+		ev3.max_voices = 16
+		ev3.is_3d = true
+		ev3.unit_size = 5.0
+		ev3.max_distance = 60.0
+		ev3.looping = true
+		ev3.virtualize = true
+		ev3.takes.append(tone)
+		pool.register_event(ev3)
 
 	var children_before: int = pool.get_child_count(true)
 	var mem_before: int = OS.get_static_memory_usage()
-	for i: int in range(500):
-		pool.play_at(StringName("perf_%d" % (i % 10)), Vector3.ZERO, (i * 17) % 100)
+	for i: int in range(400):
+		pool.play_at(StringName("perf2d_%d" % (i % 8)), Vector3.ZERO, (i * 17) % 100)
+	for j: int in range(100):
+		var pos := Vector3(float((j % 20) * 3) - 30.0, 0.0, float((j / 20) * 5) - 10.0)
+		pool.play_at(StringName("perf3d_%d" % (j % 2)), pos, 30 + (j % 50))
+	pool.pulse_ducking(&"perf_trig", 1.0)
 	var mem_after_spawn: int = OS.get_static_memory_usage()
+
 	var dt: float = 1.0 / 60.0
 	for _w: int in range(10):
 		pool.step(dt)
+
+	# Pre-size timing buffer before measuring heap delta so timing storage allocates 0 bytes.
+	var times_ms := PackedFloat64Array()
+	times_ms.resize(120)
 	var mem_before_loop: int = OS.get_static_memory_usage()
-	var times_ms: Array[float] = []
-	for _f: int in range(120):
+	for f: int in range(120):
+		# Move listener smoothly each frame so 3D scoring, ducking, and arbitration run every frame.
+		pool.set_listener_position(Vector3(float(f) * 0.15, 0.0, 0.0))
 		var t0: int = Time.get_ticks_usec()
 		pool.step(dt)
-		times_ms.append(float(Time.get_ticks_usec() - t0) / 1000.0)
+		times_ms[f] = float(Time.get_ticks_usec() - t0) / 1000.0
 	var mem_after_loop: int = OS.get_static_memory_usage()
 	var children_after: int = pool.get_child_count(true)
 	var phys_during: int = pool.get_physical_count()
@@ -590,11 +725,75 @@ func _check_perf_500() -> Dictionary:
 	}
 
 
+func _spawn_and_drop_standalone_ducking(bus_idx: int) -> int:
+	var tmp_duck := AudioDucking.new()
+	tmp_duck.add_rule(&"ephemeral", &"tag", &"Ambience", -10.0, 0.0, 0.0, 0.2)
+	tmp_duck.acquire_trigger(&"tag")
+	tmp_duck.step(0.05)
+	return AudioServer.get_bus_effect_count(bus_idx) if bus_idx >= 0 else 0
+
+
 func _check_robustness() -> Dictionary:
 	var tone: AudioStreamWAV = _make_wav(2.0, 440.0, 0.2, true)
 	var short_tone: AudioStreamWAV = _make_wav(0.10, 520.0, 0.2, false)
 
-	# 1. Pause/resume, exit & re-enter tree, freed target & listener, NaN/Inf/empty inputs.
+	# 1. Play BEFORE add_child(pool) (Findings 1, 3, 11): players start on POST_ENTER_TREE and _ready() keeps _process on.
+	var pre_pool := VoicePool.new()
+	pre_pool.max_voices = 4
+	pre_pool.auto_process = true
+	pre_pool.preallocate_3d = false
+	var ev_pre := SoundEvent.new()
+	ev_pre.event_name = &"pre_ev"
+	ev_pre.looping = true
+	ev_pre.takes.append(tone)
+	pre_pool.register_event(ev_pre)
+	var h_pre: int = pre_pool.play(&"pre_ev")
+	var lazy_counted: bool = pre_pool.get_players_created_during_play() == 4
+	root.add_child(pre_pool)
+	var pre_ready_processing: bool = pre_pool.is_processing()
+	var pre_ready_player_playing: bool = bool(pre_pool.get_voice_info(h_pre)["player_playing"])
+	pre_pool.stop_all(false)
+	pre_pool.free()
+
+	# 2. Multi-layer over-cap without sibling stealing or handle corruption (Finding 2).
+	var ml_pool := VoicePool.new()
+	ml_pool.max_voices = 4
+	ml_pool.auto_process = false
+	ml_pool.preallocate_3d = false
+	root.add_child(ml_pool)
+	var ev_ml_nv := SoundEvent.new()
+	ev_ml_nv.event_name = &"ml_novirt"
+	ev_ml_nv.max_voices = 2
+	ev_ml_nv.virtualize = false
+	for _l: int in range(4):
+		ev_ml_nv.add_layer(SoundEvent.make_layer([tone], 0.0, 1.0, 0.0, 0.0, true))
+	ml_pool.register_event(ev_ml_nv)
+	var h_ml_nv: int = ml_pool.play(&"ml_novirt")
+	var ml_nv_counts_ok: bool = ml_pool.get_physical_count() == 2 and ml_pool.get_active_count() == 2
+	ml_pool.stop(h_ml_nv, false)
+	var ml_nv_clean_stop: bool = ml_pool.get_physical_count() == 0 and ml_pool.get_active_count() == 0
+
+	var ev_ml_v := SoundEvent.new()
+	ev_ml_v.event_name = &"ml_virt"
+	ev_ml_v.max_voices = 1
+	ev_ml_v.virtualize = true
+	for _lv: int in range(2):
+		ev_ml_v.add_layer(SoundEvent.make_layer([tone], 0.0, 1.0, 0.0, 0.0, true))
+	ml_pool.register_event(ev_ml_v)
+	_ml_virtualized_count = 0
+	ml_pool.voice_virtualized.connect(_on_ml_virtualized)
+	var h_ml_v: int = ml_pool.play(&"ml_virt")
+	var ml_v_ok: bool = (
+		ml_pool.get_physical_count() == 1
+		and ml_pool.get_virtual_count() == 1
+		and _ml_virtualized_count == 0
+		and bool(ml_pool.get_voice_info(h_ml_v, 0)["physical"])
+	)
+	ml_pool.voice_virtualized.disconnect(_on_ml_virtualized)
+	ml_pool.stop_all(false)
+	ml_pool.free()
+
+	# 3. Main pool: idle startup, pause/resume, SceneTree pause preservation (Finding 4), exit/re-enter (Finding 1).
 	var pool := VoicePool.new()
 	pool.max_voices = 8
 	pool.auto_process = true
@@ -608,6 +807,12 @@ func _check_robustness() -> Dictionary:
 	ev_3d.looping = true
 	ev_3d.takes.append(tone)
 	pool.register_event(ev_3d)
+
+	var ev_2d := SoundEvent.new()
+	ev_2d.event_name = &"plain_2d"
+	ev_2d.looping = true
+	ev_2d.takes.append(tone)
+	pool.register_event(ev_2d)
 
 	var ev_short := SoundEvent.new()
 	ev_short.event_name = &"reentrant_trigger"
@@ -636,13 +841,33 @@ func _check_robustness() -> Dictionary:
 	pool.step(0.10)
 	var pos_after_resume: float = pool.get_playhead(h_pause)
 
-	# Exit & re-enter tree without recreating player nodes or leaking processing.
+	# SceneTree pause/unpause preserves per-voice pause and manual pool pause (Finding 4).
+	var h_indiv: int = pool.play(&"plain_2d")
+	var h_live: int = pool.play(&"plain_2d")
+	pool.pause_voice(h_indiv)
+	paused = true
+	await process_frame
+	paused = false
+	await process_frame
+	var indiv_kept_paused: bool = bool(pool.get_voice_info(h_indiv)["player_paused"]) and not bool(pool.get_voice_info(h_live)["player_paused"])
+	pool.set_paused(true)
+	paused = true
+	await process_frame
+	paused = false
+	await process_frame
+	var manual_kept_paused: bool = pool.is_paused() and bool(pool.get_voice_info(h_live)["player_paused"])
+	pool.set_paused(false)
+	pool.stop(h_indiv, false)
+	pool.stop(h_live, false)
+
+	# Exit & re-enter tree: players restart cleanly on NOTIFICATION_POST_ENTER_TREE with zero errors (Finding 1).
 	var children_pre_exit: int = pool.get_child_count(true)
 	root.remove_child(pool)
 	var processing_out_of_tree: bool = pool.is_processing()
 	root.add_child(pool)
 	var children_post_reenter: int = pool.get_child_count(true)
-	var still_playing_after_reenter: bool = pool.is_playing(h_pause)
+	var reenter_info: Dictionary = pool.get_voice_info(h_pause)
+	var still_playing_after_reenter: bool = pool.is_playing(h_pause) and bool(reenter_info["player_playing"])
 
 	# Freed Node3D target & listener.
 	var tgt_keep := Node3D.new()
@@ -663,7 +888,7 @@ func _check_robustness() -> Dictionary:
 	var freed_keep_alive: bool = pool.is_playing(h_keep)
 	var freed_stop_gone: bool = not pool.is_playing(h_stop)
 
-	# NaN / Inf / empty inputs.
+	# NaN / Inf / empty / null-type dictionary inputs (Finding 12).
 	pool.step(NAN)
 	pool.step(INF)
 	pool.step(-1.0)
@@ -672,10 +897,24 @@ func _check_robustness() -> Dictionary:
 	var h_nan_opts: int = pool.play(&"follow_3d", {"position": Vector3(NAN, INF, 0.0), "volume_db": NAN, "pitch_scale": INF})
 	var nan_info: Dictionary = pool.get_voice_info(h_nan_opts)
 	var nan_sanitized: bool = is_finite(float(nan_info["pitch"])) and is_finite(float(nan_info["volume_db"]))
+	var h_null_opts: int = pool.play(&"follow_3d", {"volume_db": null, "pitch_scale": "bad", "priority": null, "position": "bad"})
+	var null_info: Dictionary = pool.get_voice_info(h_null_opts)
+	var null_opts_ok: bool = h_null_opts > 0 and is_finite(float(null_info["pitch"])) and is_finite(float(null_info["volume_db"]))
+	var ev_null_layer := SoundEvent.new()
+	ev_null_layer.event_name = &"null_layer_ev"
+	ev_null_layer.layers.append({"takes": [tone], "volume_db": null, "pitch_scale": null, "no_repeat_window": null})
+	var null_layer_ok: bool = not ev_null_layer.resolved_layers().is_empty()
 	var bad_duck_refused: bool = not pool.get_ducking().add_rule(&"bad", &"a", &"b", NAN)
 	var stop_missing_false: bool = not pool.stop(999999)
 
-	# Re-entrant signal callback mutating pool mid-step.
+	# Malformed & 64x64 timeline snapshots never hang or crash (Finding 12).
+	var bad_snap_inf: Dictionary = {"times": PackedFloat32Array([0.0, INF]), "physical": PackedInt32Array([1]), "active": PackedInt32Array([1, 2, 3]), "duck_db": PackedFloat32Array([0.0]), "max_voices": null}
+	var bad_snap_huge: Dictionary = {"times": PackedFloat32Array([0.0, 1e9]), "physical": PackedInt32Array([1]), "active": PackedInt32Array([2]), "duck_db": PackedFloat32Array([-6.0]), "max_voices": 4}
+	var img_inf: Image = VoiceTimeline.render_image(bad_snap_inf, 64, 64)
+	var img_huge: Image = VoiceTimeline.render_image(bad_snap_huge, 64, 64)
+	var bad_timeline_safe: bool = img_inf.get_size() == Vector2i(64, 64) and img_huge.get_size() == Vector2i(64, 64)
+
+	# Re-entrant signal callback mutating pool mid-step + unregister_event re-entrancy + table reuse (Finding 9).
 	_reentrant_pool = pool
 	_reentrant_spawned = 0
 	_reentrant_child_handle = 0
@@ -684,29 +923,69 @@ func _check_robustness() -> Dictionary:
 	pool.step(0.15)
 	var reentrant_ok: bool = _reentrant_spawned == 1 and pool.is_playing(_reentrant_child_handle)
 	pool.voice_stopped.disconnect(_on_reentrant_stopped)
+
+	var ev_temp := SoundEvent.new()
+	ev_temp.event_name = &"temp_unreg"
+	ev_temp.looping = true
+	ev_temp.takes.append(tone)
+	pool.register_event(ev_temp)
+	pool.play(&"temp_unreg")
+	_unreg_reentrant_handle = -1
+	pool.voice_stopped.connect(_on_unreg_reentrant)
+	pool.unregister_event(&"temp_unreg")
+	pool.voice_stopped.disconnect(_on_unreg_reentrant)
+	var unreg_reentrant_blocked: bool = _unreg_reentrant_handle == 0 and not pool.has_event(&"temp_unreg")
+
+	for _cyc: int in range(20):
+		pool.register_event(ev_temp)
+		pool.unregister_event(&"temp_unreg")
+	var event_table_bounded: bool = pool._event_names.size() <= 10
+
+	# Re-entrant ducking trigger from last voice_stopped keeps _process awake (Finding 9B).
+	pool.stop_all(false)
+	pool.get_ducking().add_rule(&"re_duck", &"re_tag", &"Ambience", -6.0, 0.05, 0.05, 0.2)
+	_duck_reentrant_triggered = false
+	pool.voice_stopped.connect(_on_duck_reentrant)
+	pool.play(&"reentrant_trigger")
+	pool.step(0.15)
+	pool.voice_stopped.disconnect(_on_duck_reentrant)
+	var reentrant_duck_awake: bool = _duck_reentrant_triggered and pool.is_processing()
 	_reentrant_pool = null
 
-	# Debug view idle when hidden, disables when pool freed.
-	var tl := VoiceTimeline.new()
-	tl.visible = false
-	root.add_child(tl)
-	tl.bind_pool(pool, 32)
-	var tl_idle_hidden: bool = not tl.is_processing()
-	tl.visible = true
-	var tl_active_shown: bool = tl.is_processing()
-	tl.visible = false
-	var tl_idle_hidden_again: bool = not tl.is_processing()
-	tl.visible = true
+	# 4. Debug view idle when hidden OR when pool is idle, disables capture when hidden, rolling window (Finding 10).
 	pool.stop_all(false)
 	var idle_after_stop_auto: bool = not pool.is_processing()
+	var tl := VoiceTimeline.new()
+	tl.visible = true
+	root.add_child(tl)
+	tl.bind_pool(pool, 10)
+	var tl_idle_when_pool_idle: bool = not tl.is_processing()
+	var h_tl: int = pool.play(&"plain_2d")
+	var tl_wakes_on_play: bool = tl.is_processing()
+	for _rf: int in range(25):
+		pool.step(0.05)
+	var roll_times: PackedFloat32Array = pool.get_timeline_snapshot()["times"] as PackedFloat32Array
+	var tl_rolling_ok: bool = roll_times.size() == 10 and roll_times[9] > 1.0
+	tl.visible = false
+	var tl_idle_hidden: bool = not tl.is_processing()
+	pool.step(0.05)
+	var tl_capture_stopped_when_hidden: bool = (pool.get_timeline_snapshot()["times"] as PackedFloat32Array).is_empty()
+	tl.visible = true
+	pool.stop(h_tl, false)
+	var tl_idle_after_pool_stops: bool = not tl.is_processing()
 	pool.free()
 	tl._process(0.016)
 	var tl_idle_after_pool_freed: bool = not tl.is_processing()
 	tl.free()
 
-	# 2. Two simultaneous instances sharing the same AaaSoundEvent resource and ducking the same bus.
+	# 5. Standalone AaaAudioDucking cleans up on PREDELETE without manual detach (Finding 8).
 	var amb_idx: int = AudioServer.get_bus_index(&"Ambience")
 	var base_amb_fx: int = AudioServer.get_bus_effect_count(amb_idx) if amb_idx >= 0 else 0
+	var standalone_fx_during: int = _spawn_and_drop_standalone_ducking(amb_idx)
+	var standalone_fx_after: int = AudioServer.get_bus_effect_count(amb_idx) if amb_idx >= 0 else 0
+	var standalone_duck_predelete_ok: bool = amb_idx < 0 or (standalone_fx_during == base_amb_fx + 1 and standalone_fx_after == base_amb_fx)
+
+	# 6. Two simultaneous instances sharing the same AaaSoundEvent resource and ducking the same bus.
 	var shared_ev := SoundEvent.new()
 	shared_ev.event_name = &"shared_clicks"
 	shared_ev.bus = &"SFX"
@@ -746,12 +1025,20 @@ func _check_robustness() -> Dictionary:
 	var two_inst_fx_after: int = AudioServer.get_bus_effect_count(amb_idx) if amb_idx >= 0 else 0
 
 	return {
+		"lazy_counted": lazy_counted,
+		"pre_ready_processing": pre_ready_processing,
+		"pre_ready_player_playing": pre_ready_player_playing,
+		"ml_nv_counts_ok": ml_nv_counts_ok,
+		"ml_nv_clean_stop": ml_nv_clean_stop,
+		"ml_v_ok": ml_v_ok,
 		"idle_initial": idle_initial,
 		"active_processing": active_processing,
 		"idle_after_stop_auto": idle_after_stop_auto,
 		"empty_reg_refused": empty_reg_refused,
 		"pause_froze": absf(pos_while_paused - pos_before_pause) < 0.0001,
 		"resume_advanced": pos_after_resume > pos_while_paused + 0.05,
+		"indiv_kept_paused": indiv_kept_paused,
+		"manual_kept_paused": manual_kept_paused,
 		"processing_out_of_tree": processing_out_of_tree,
 		"children_unchanged_on_reenter": children_pre_exit == children_post_reenter,
 		"still_playing_after_reenter": still_playing_after_reenter,
@@ -759,13 +1046,23 @@ func _check_robustness() -> Dictionary:
 		"freed_stop_gone": freed_stop_gone,
 		"bad_handles_zero": h_bad_empty == 0 and h_bad_missing == 0,
 		"nan_sanitized": nan_sanitized,
+		"null_opts_ok": null_opts_ok,
+		"null_layer_ok": null_layer_ok,
 		"bad_duck_refused": bad_duck_refused,
 		"stop_missing_false": stop_missing_false,
+		"bad_timeline_safe": bad_timeline_safe,
 		"reentrant_ok": reentrant_ok,
+		"unreg_reentrant_blocked": unreg_reentrant_blocked,
+		"event_table_bounded": event_table_bounded,
+		"reentrant_duck_awake": reentrant_duck_awake,
+		"tl_idle_when_pool_idle": tl_idle_when_pool_idle,
+		"tl_wakes_on_play": tl_wakes_on_play,
+		"tl_rolling_ok": tl_rolling_ok,
 		"tl_idle_hidden": tl_idle_hidden,
-		"tl_active_shown": tl_active_shown,
-		"tl_idle_hidden_again": tl_idle_hidden_again,
+		"tl_capture_stopped_when_hidden": tl_capture_stopped_when_hidden,
+		"tl_idle_after_pool_stops": tl_idle_after_pool_stops,
 		"tl_idle_after_pool_freed": tl_idle_after_pool_freed,
+		"standalone_duck_predelete_ok": standalone_duck_predelete_ok,
 		"two_instances_identical_takes": takes_1 == takes_2,
 		"two_instances_fx_stacked": amb_idx < 0 or two_inst_fx_during == base_amb_fx + 2,
 		"two_instances_fx_cleaned": amb_idx < 0 or two_inst_fx_after == base_amb_fx,
@@ -776,3 +1073,18 @@ func _on_reentrant_stopped(_handle: int, ev_name: StringName) -> void:
 	if ev_name == &"reentrant_trigger" and _reentrant_pool != null and _reentrant_spawned == 0:
 		_reentrant_spawned += 1
 		_reentrant_child_handle = _reentrant_pool.play(&"reentrant_child")
+
+
+func _on_unreg_reentrant(_handle: int, ev_name: StringName) -> void:
+	if ev_name == &"temp_unreg" and _reentrant_pool != null and _unreg_reentrant_handle < 0:
+		_unreg_reentrant_handle = _reentrant_pool.play(&"temp_unreg")
+
+
+func _on_duck_reentrant(_handle: int, ev_name: StringName) -> void:
+	if ev_name == &"reentrant_trigger" and _reentrant_pool != null and not _duck_reentrant_triggered:
+		_duck_reentrant_triggered = true
+		_reentrant_pool.pulse_ducking(&"re_tag", 0.20)
+
+
+func _on_ml_virtualized(_handle: int, _ev_name: StringName) -> void:
+	_ml_virtualized_count += 1

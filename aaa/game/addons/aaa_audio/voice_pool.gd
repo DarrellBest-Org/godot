@@ -31,6 +31,7 @@ signal voice_started(handle: int, event_name: StringName, is_physical: bool)
 signal voice_stopped(handle: int, event_name: StringName)
 signal voice_virtualized(handle: int, event_name: StringName)
 signal voice_promoted(handle: int, event_name: StringName, playhead_sec: float)
+signal pool_activity_changed(active: bool)
 
 ## Maximum simultaneous physical audio players driven by this pool.
 @export_range(1, 256) var max_voices: int = 64
@@ -46,7 +47,9 @@ signal voice_promoted(handle: int, event_name: StringName, playhead_sec: float)
 var _rng := RandomNumberGenerator.new()
 var _rng_seeded: bool = false
 var _ducking: AudioDucking = AudioDucking.new()
-var _paused: bool = false
+var _manual_paused: bool = false
+var _tree_paused: bool = false
+var _was_active_signal: bool = false
 var _clock_sec: float = 0.0
 var _next_handle: int = 1
 var _next_seq: int = 1
@@ -79,6 +82,9 @@ var _ev_max_dist := PackedFloat32Array()
 var _ev_dist_weight := PackedFloat32Array()
 var _ev_duck_tags: Array[StringName] = []
 var _event_phys_count := PackedInt32Array()
+var _free_event_ids: Array[int] = []
+var _ev_worst_phys := PackedInt32Array()
+var _ev_best_virt := PackedInt32Array()
 
 # Flat SoA voice slots (zero allocation per frame).
 var _slot_cap: int = 0
@@ -136,6 +142,7 @@ var _listener_right_z: float = 0.0
 var _last_lx: float = 0.0
 var _last_ly: float = 0.0
 var _last_lz: float = 0.0
+var _listener_scores_dirty: bool = false
 var _scores_dirty: bool = false
 
 # Deferred re-entrancy-safe signal queue (pre-allocated).
@@ -178,18 +185,8 @@ func _ready() -> void:
 	if not _rng_seeded:
 		_rng.seed = rng_seed
 		_rng_seeded = true
-	_ensure_players()
-	set_process(false)
-
-
-func _enter_tree() -> void:
-	if _players_built:
-		_ducking.sync_now()
-		for p: int in range(_built_max_voices):
-			var s: int = _phys_owner[p]
-			if s >= 0 and _slot_phase[s] != PHASE_DELAY:
-				_start_player_for_slot(s, p)
-		_update_processing()
+	_ensure_players(false)
+	_update_processing()
 
 
 func _exit_tree() -> void:
@@ -201,10 +198,25 @@ func _exit_tree() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PAUSED:
-		set_paused(true)
+	if what == NOTIFICATION_POST_ENTER_TREE:
+		var tree: SceneTree = get_tree()
+		_tree_paused = tree != null and tree.paused
+		if _players_built:
+			_ducking.sync_now()
+			for p: int in range(_built_max_voices):
+				var s: int = _phys_owner[p]
+				if s >= 0 and _slot_phase[s] != PHASE_DELAY:
+					_start_player_for_slot(s, p)
+			_update_processing()
+	elif what == NOTIFICATION_PAUSED:
+		_tree_paused = true
+		_sync_player_pause_states()
+		_update_processing()
 	elif what == NOTIFICATION_UNPAUSED:
-		set_paused(false)
+		_tree_paused = false
+		_sync_player_pause_states()
+		_sync_player_pause_states.call_deferred()
+		_update_processing()
 
 
 func _process(delta: float) -> void:
@@ -233,6 +245,23 @@ func get_ducking() -> AudioDucking:
 	return _ducking
 
 
+## Pulses a ducking trigger tag and wakes `_process` if the pool was idle.
+func pulse_ducking(trigger_tag: StringName, duration_sec: float) -> void:
+	_ducking.pulse_trigger(trigger_tag, duration_sec)
+	_update_processing()
+
+
+## Sets a manual ducking trigger override and updates idle processing state.
+func set_ducking_trigger(trigger_tag: StringName, active: bool) -> void:
+	_ducking.set_trigger_active(trigger_tag, active)
+	_update_processing()
+
+
+## Returns true while any voice is active or any ducking envelope is active/recovering.
+func is_active() -> bool:
+	return _active_count > 0 or _ducking.is_active()
+
+
 ## Registers an AaaSoundEvent resource under `name_override` (or `event.event_name`).
 func register_event(event: Resource, name_override: StringName = &"") -> bool:
 	if event == null or not event.has_method(&"resolved_layers"):
@@ -250,14 +279,14 @@ func register_event(event: Resource, name_override: StringName = &"") -> bool:
 	var resolved: Array = resolved_v as Array
 	if resolved.is_empty():
 		return false
-	var ev_prio: int = clampi(int(event.get(&"priority")), 0, 255)
-	var ev_max: int = clampi(int(event.get(&"max_voices")), 1, 256)
+	var ev_prio: int = SoundEvent.to_int(event.get(&"priority"), 50, 0, 255)
+	var ev_max: int = SoundEvent.to_int(event.get(&"max_voices"), 8, 1, 256)
 	var ev_virt: int = 1 if bool(event.get(&"virtualize")) else 0
 	var ev_old: int = 1 if bool(event.get(&"steal_oldest")) else 0
 	var ev_3d: int = 1 if bool(event.get(&"is_3d")) else 0
-	var ev_unit: float = SoundEvent.sanitize_float(float(event.get(&"unit_size")), 10.0, 0.1, 500.0)
-	var ev_mdist: float = SoundEvent.sanitize_float(float(event.get(&"max_distance")), 0.0, 0.0, 2000.0)
-	var ev_dw: float = SoundEvent.sanitize_float(float(event.get(&"distance_priority_weight")), 0.5, 0.0, 10.0)
+	var ev_unit: float = SoundEvent.to_float(event.get(&"unit_size"), 10.0, 0.1, 500.0)
+	var ev_mdist: float = SoundEvent.to_float(event.get(&"max_distance"), 0.0, 0.0, 2000.0)
+	var ev_dw: float = SoundEvent.to_float(event.get(&"distance_priority_weight"), 0.5, 0.0, 10.0)
 	var raw_dtag: Variant = event.get(&"ducking_tag")
 	var raw_bus: Variant = event.get(&"bus")
 	var dtag: StringName = StringName(str(raw_dtag)) if raw_dtag != null and not str(raw_dtag).is_empty() else (
@@ -281,6 +310,24 @@ func register_event(event: Resource, name_override: StringName = &"") -> bool:
 		_ev_dist_weight[idx] = ev_dw
 		_ev_duck_tags[idx] = dtag
 		return true
+	if not _free_event_ids.is_empty():
+		var reuse_id: int = int(_free_event_ids.pop_back())
+		_event_map[ev_name] = reuse_id
+		_event_names[reuse_id] = ev_name
+		_event_resources[reuse_id] = event
+		_event_layers[reuse_id] = resolved
+		_event_histories[reuse_id] = hists
+		_ev_priority[reuse_id] = ev_prio
+		_ev_max_voices[reuse_id] = ev_max
+		_ev_virtualize[reuse_id] = ev_virt
+		_ev_steal_oldest[reuse_id] = ev_old
+		_ev_is_3d[reuse_id] = ev_3d
+		_ev_unit_size[reuse_id] = ev_unit
+		_ev_max_dist[reuse_id] = ev_mdist
+		_ev_dist_weight[reuse_id] = ev_dw
+		_ev_duck_tags[reuse_id] = dtag
+		_event_phys_count[reuse_id] = 0
+		return true
 	var new_id: int = _event_names.size()
 	_event_map[ev_name] = new_id
 	_event_names.append(ev_name)
@@ -297,19 +344,23 @@ func register_event(event: Resource, name_override: StringName = &"") -> bool:
 	_ev_dist_weight.append(ev_dw)
 	_ev_duck_tags.append(dtag)
 	_event_phys_count.append(0)
+	_ev_worst_phys.append(-1)
+	_ev_best_virt.append(-1)
 	return true
 
 
-## Unregisters an event name (stopping any active voices of that event first).
+## Unregisters an event name (blocking re-entrant plays before stopping active voices).
 func unregister_event(event_name: StringName) -> bool:
 	if not _event_map.has(event_name):
 		return false
-	stop_event(event_name, false)
 	var idx: int = int(_event_map[event_name])
 	_event_map.erase(event_name)
+	_stop_event_by_id(idx, false)
 	_event_resources[idx] = null
 	_event_layers[idx] = []
 	_event_histories[idx] = []
+	_event_phys_count[idx] = 0
+	_free_event_ids.append(idx)
 	return true
 
 
@@ -344,12 +395,12 @@ func play(event_name: StringName, options: Dictionary = {}) -> int:
 			if target_node.is_inside_tree() and target_node.global_position.is_finite():
 				pos = target_node.global_position
 		if options.has("volume_db"):
-			vol_off = SoundEvent.sanitize_float(float(options["volume_db"]), 0.0, -80.0, 24.0)
+			vol_off = SoundEvent.to_float(options["volume_db"], 0.0, -80.0, 24.0)
 		if options.has("pitch_scale"):
-			pitch_mult = SoundEvent.sanitize_float(float(options["pitch_scale"]), 1.0, 0.05, 8.0)
+			pitch_mult = SoundEvent.to_float(options["pitch_scale"], 1.0, 0.05, 8.0)
 		if options.has("priority"):
-			var raw_p: float = float(options["priority"])
-			if is_finite(raw_p):
+			var raw_p: Variant = options["priority"]
+			if raw_p is int or (raw_p is float and is_finite(float(raw_p))):
 				prio_ovr = clampi(int(raw_p), 0, 255)
 		if options.has("stop_when_target_freed"):
 			stop_on_free = bool(options["stop_when_target_freed"])
@@ -403,7 +454,10 @@ func stop(handle: int, allow_outro: bool = true) -> bool:
 func stop_event(event_name: StringName, allow_outro: bool = false) -> int:
 	if not _event_map.has(event_name):
 		return 0
-	var ev_id: int = int(_event_map[event_name])
+	return _stop_event_by_id(int(_event_map[event_name]), allow_outro)
+
+
+func _stop_event_by_id(ev_id: int, allow_outro: bool) -> int:
 	var handles: Array[int] = []
 	for h_v: Variant in _handle_head.keys():
 		var h: int = int(h_v)
@@ -445,7 +499,7 @@ func resume_voice(handle: int) -> bool:
 	var s: int = int(_handle_head[handle])
 	while s >= 0:
 		_slot_paused[s] = 0
-		if _slot_phys[s] >= 0 and not _paused:
+		if _slot_phys[s] >= 0 and not _effective_paused():
 			_set_player_paused(_slot_phys[s], false)
 		s = _slot_next_sibling[s]
 	_update_processing()
@@ -453,18 +507,27 @@ func resume_voice(handle: int) -> bool:
 
 
 func set_paused(paused: bool) -> void:
-	if _paused == paused:
+	if _manual_paused == paused:
 		return
-	_paused = paused
-	for p: int in range(_built_max_voices):
-		var s: int = _phys_owner[p]
-		if s >= 0:
-			_set_player_paused(p, _paused or _slot_paused[s] != 0)
+	_manual_paused = paused
+	_sync_player_pause_states()
 	_update_processing()
 
 
 func is_paused() -> bool:
-	return _paused
+	return _effective_paused()
+
+
+func _effective_paused() -> bool:
+	return _manual_paused or _tree_paused
+
+
+func _sync_player_pause_states() -> void:
+	var eff_paused: bool = _effective_paused()
+	for p: int in range(_built_max_voices):
+		var s: int = _phys_owner[p]
+		if s >= 0:
+			_set_player_paused(p, eff_paused or _slot_paused[s] != 0)
 
 
 func set_listener(node: Node3D) -> void:
@@ -475,6 +538,7 @@ func set_listener(node: Node3D) -> void:
 			_listener_x = node.global_position.x
 			_listener_y = node.global_position.y
 			_listener_z = node.global_position.z
+			_listener_scores_dirty = true
 			_scores_dirty = true
 	else:
 		_listener_id = 0
@@ -488,6 +552,7 @@ func set_listener_position(pos: Vector3) -> void:
 	_listener_x = pos.x
 	_listener_y = pos.y
 	_listener_z = pos.z
+	_listener_scores_dirty = true
 	_scores_dirty = true
 
 
@@ -573,8 +638,19 @@ func get_voice_info(handle: int, layer_index: int = 0) -> Dictionary:
 		return {}
 	var p: int = _slot_phys[s]
 	var player_pos: float = -1.0
+	var player_playing: bool = false
+	var player_paused: bool = false
 	if p >= 0:
-		player_pos = _players_3d[p].get_playback_position() if _phys_is_3d[p] != 0 else _players_2d[p].get_playback_position()
+		if _phys_is_3d[p] != 0:
+			var p3d: AudioStreamPlayer3D = _players_3d[p]
+			player_pos = p3d.get_playback_position()
+			player_playing = p3d.playing
+			player_paused = p3d.stream_paused
+		else:
+			var p2d: AudioStreamPlayer = _players_2d[p]
+			player_pos = p2d.get_playback_position()
+			player_playing = p2d.playing
+			player_paused = p2d.stream_paused
 	return {
 		"handle": handle,
 		"event": String(_event_names[_slot_event_id[s]]),
@@ -588,6 +664,8 @@ func get_voice_info(handle: int, layer_index: int = 0) -> Dictionary:
 		"elapsed": _slot_elapsed[s],
 		"last_seek": _slot_last_seek[s],
 		"player_position": player_pos,
+		"player_playing": player_playing,
+		"player_paused": player_paused,
 		"take": _slot_take_idx[s],
 		"pitch": _slot_pitch[s],
 		"volume_db": _slot_vol_db[s],
@@ -597,15 +675,17 @@ func get_voice_info(handle: int, layer_index: int = 0) -> Dictionary:
 ## Advances every active/virtual voice clock, 3D score, arbitration and ducking by `delta` seconds.
 ## Zero heap allocation in the steady state (500 requested, 64 playing).
 func step(delta: float) -> void:
-	if not is_finite(delta) or delta <= 0.0 or _paused:
+	if not is_finite(delta) or delta <= 0.0 or _effective_paused():
 		return
-	_ensure_players()
+	_ensure_players(false)
 	_update_listener()
 	var dxl: float = _listener_x - _last_lx
 	var dyl: float = _listener_y - _last_ly
 	var dzl: float = _listener_z - _last_lz
 	var listener_moved: bool = (dxl * dxl + dyl * dyl + dzl * dzl) > 0.0025
-	if listener_moved:
+	var recompute_all_3d: bool = listener_moved or _listener_scores_dirty
+	_listener_scores_dirty = false
+	if recompute_all_3d:
 		_last_lx = _listener_x
 		_last_ly = _listener_y
 		_last_lz = _listener_z
@@ -618,8 +698,8 @@ func step(delta: float) -> void:
 			if sp >= 0:
 				var bname: StringName = _slot_bus[sp]
 				if not _capture_prev_bus_db.has(bname):
-					_capture_prev_bus_db[bname] = _ducking.get_bus_attenuation_db(bname)
-	var duck_active: bool = _ducking.step(delta)
+					_capture_prev_bus_db[bname] = _bus_chain_db(bname)
+	_ducking.step(delta)
 	if _capture_active:
 		_capture_mix_slice(delta)
 
@@ -648,7 +728,7 @@ func step(delta: float) -> void:
 						if _slot_stop_on_free[s] != 0:
 							_finish_slot(s)
 							removed = true
-				if not removed and (pos_changed or listener_moved):
+				if not removed and (pos_changed or recompute_all_3d):
 					_slot_score[s] = _compute_score(s)
 					_scores_dirty = true
 					if pos_changed and _slot_phys[s] >= 0 and _phys_is_3d[_slot_phys[s]] != 0:
@@ -662,8 +742,7 @@ func step(delta: float) -> void:
 	if _timeline_cap > 0:
 		_record_timeline_frame()
 	_flush_signals()
-	if _active_count == 0 and not duck_active:
-		set_process(false)
+	_update_processing()
 
 
 ## Enables (capacity > 0) or disables (capacity == 0) timeline history capture for AaaVoiceTimeline.
@@ -745,7 +824,7 @@ func save_mix_wav(path: String) -> Error:
 	return OK
 
 
-func _ensure_players() -> void:
+func _ensure_players(during_play: bool = false) -> void:
 	if _players_built:
 		return
 	_built_max_voices = clampi(max_voices, 1, 256)
@@ -762,12 +841,16 @@ func _ensure_players() -> void:
 		add_child(p2d, false, Node.INTERNAL_MODE_BACK)
 		_players_2d.append(p2d)
 		_players_created_count += 1
+		if during_play:
+			_players_created_during_play += 1
 		if preallocate_3d:
 			var p3d := AudioStreamPlayer3D.new()
 			p3d.name = "Voice3D_%d" % i
 			add_child(p3d, false, Node.INTERNAL_MODE_BACK)
 			_players_3d.append(p3d)
 			_players_created_count += 1
+			if during_play:
+				_players_created_during_play += 1
 	_players_built = true
 
 
@@ -831,7 +914,7 @@ func _play_internal(
 ) -> int:
 	if not _event_map.has(event_name):
 		return 0
-	_ensure_players()
+	_ensure_players(true)
 	var ev_id: int = int(_event_map[event_name])
 	var ev_layers: Array = _event_layers[ev_id]
 	if ev_layers.is_empty():
@@ -841,8 +924,6 @@ func _play_internal(
 	_next_handle += 1
 	var prio: int = priority_override if priority_override >= 0 else _ev_priority[ev_id]
 	var is_3d_b: int = _ev_is_3d[ev_id]
-	var head_slot: int = -1
-	var prev_slot: int = -1
 	var any_physical: bool = false
 	var spawned_count: int = 0
 
@@ -921,20 +1002,11 @@ func _play_internal(
 		_slot_bus[s] = layer["bus"] as StringName
 		_slot_score[s] = _compute_score(s)
 
-		var saved_prev: int = prev_slot
-		if head_slot < 0:
-			head_slot = s
-		else:
-			_slot_next_sibling[prev_slot] = s
-		prev_slot = s
-		_handle_head[handle] = head_slot
-
 		var got_phys: bool = _assign_or_steal_physical(s)
 		if not got_phys and _ev_virtualize[ev_id] == 0:
 			_unlink_and_free_slot(s)
-			prev_slot = saved_prev
-			head_slot = int(_handle_head[handle]) if _handle_head.has(handle) else -1
 			continue
+		_append_handle_slot(handle, s)
 		if got_phys:
 			any_physical = true
 		spawned_count += 1
@@ -953,12 +1025,24 @@ func _play_internal(
 	return handle
 
 
+func _append_handle_slot(handle: int, s: int) -> void:
+	_slot_next_sibling[s] = -1
+	if not _handle_head.has(handle):
+		_handle_head[handle] = s
+		return
+	var cur: int = int(_handle_head[handle])
+	while _slot_next_sibling[cur] >= 0:
+		cur = _slot_next_sibling[cur]
+	_slot_next_sibling[cur] = s
+
+
 func _assign_or_steal_physical(s: int) -> bool:
 	var score_s: float = _slot_score[s]
 	if score_s <= _OUT_OF_RANGE_SCORE * 0.5:
 		return false
 	var ev_id: int = _slot_event_id[s]
 	var ev_max: int = _ev_max_voices[ev_id]
+	var handle_s: int = _slot_handle[s]
 	var seq_s: int = _slot_seq[s]
 	var steal_old: bool = _ev_steal_oldest[ev_id] != 0
 	var victim_s: int = -1
@@ -969,14 +1053,14 @@ func _assign_or_steal_physical(s: int) -> bool:
 			return true
 		for p: int in range(_built_max_voices):
 			var owner: int = _phys_owner[p]
-			if owner < 0:
+			if owner < 0 or _slot_handle[owner] == handle_s:
 				continue
 			if victim_s < 0 or _beats(_slot_score[victim_s], _slot_seq[victim_s], _slot_score[owner], _slot_seq[owner], steal_old):
 				victim_s = owner
 	else:
 		for p: int in range(_built_max_voices):
 			var owner: int = _phys_owner[p]
-			if owner < 0 or _slot_event_id[owner] != ev_id:
+			if owner < 0 or _slot_event_id[owner] != ev_id or _slot_handle[owner] == handle_s:
 				continue
 			if victim_s < 0 or _beats(_slot_score[victim_s], _slot_seq[victim_s], _slot_score[owner], _slot_seq[owner], steal_old):
 				victim_s = owner
@@ -995,7 +1079,7 @@ func _assign_or_steal_physical(s: int) -> bool:
 	return true
 
 
-func _promote_virtual_voices() -> void:
+func _fill_free_physical_slots() -> void:
 	while _phys_free_count > 0 and _active_count > get_physical_count():
 		var best_s: int = -1
 		for i: int in range(_active_count):
@@ -1012,11 +1096,14 @@ func _promote_virtual_voices() -> void:
 		_phys_free_count -= 1
 		_bind_physical(best_s, _phys_free_stack[_phys_free_count], true)
 
+
+func _promote_virtual_voices() -> void:
+	_fill_free_physical_slots()
 	if not _scores_dirty:
 		return
 	_scores_dirty = false
 
-	# Demote any physical 3D voice that drifted past max_distance.
+	# Demote any physical 3D voice that drifted past max_distance, then fill freed slots.
 	for p: int in range(_built_max_voices):
 		var owner: int = _phys_owner[p]
 		if owner >= 0 and _slot_score[owner] <= _OUT_OF_RANGE_SCORE * 0.5:
@@ -1024,11 +1111,55 @@ func _promote_virtual_voices() -> void:
 				_unbind_physical(owner, true)
 			else:
 				_finish_slot(owner)
+	_fill_free_physical_slots()
+
+	# O(K + N) per-event cap swaps: let a closer/higher-scoring virtual voice replace a weaker
+	# physical voice of the same capped event (even when global physical slots are free).
+	var n_ev: int = _event_names.size()
+	for _ev_pass: int in range(2):
+		for e: int in range(n_ev):
+			_ev_worst_phys[e] = -1
+			_ev_best_virt[e] = -1
+		for p: int in range(_built_max_voices):
+			var owner: int = _phys_owner[p]
+			if owner < 0:
+				continue
+			var ev_id: int = _slot_event_id[owner]
+			if _event_phys_count[ev_id] < _ev_max_voices[ev_id]:
+				continue
+			var cur_w: int = _ev_worst_phys[ev_id]
+			if cur_w < 0 or _slot_score[owner] < _slot_score[cur_w]:
+				_ev_worst_phys[ev_id] = owner
+		for i: int in range(_active_count):
+			var s: int = _active_slots[i]
+			if _slot_phys[s] >= 0 or _slot_paused[s] != 0 or _slot_score[s] <= _OUT_OF_RANGE_SCORE * 0.5:
+				continue
+			var ev_id: int = _slot_event_id[s]
+			if _ev_worst_phys[ev_id] < 0:
+				continue
+			var cur_b: int = _ev_best_virt[ev_id]
+			if cur_b < 0 or _slot_score[s] > _slot_score[cur_b]:
+				_ev_best_virt[ev_id] = s
+		var swapped_ev: bool = false
+		for e: int in range(n_ev):
+			var w_s: int = _ev_worst_phys[e]
+			var b_s: int = _ev_best_virt[e]
+			if w_s >= 0 and b_s >= 0 and _slot_score[b_s] > _slot_score[w_s] + _SWAP_HYSTERESIS:
+				if _ev_virtualize[e] != 0:
+					_unbind_physical(w_s, true)
+				else:
+					_finish_slot(w_s)
+				if _phys_free_count > 0:
+					_phys_free_count -= 1
+					_bind_physical(b_s, _phys_free_stack[_phys_free_count], true)
+					swapped_ev = true
+		if not swapped_ev:
+			break
+
 	if _phys_free_count > 0:
-		_promote_virtual_voices()
 		return
 
-	# Check if any eligible virtual voice clearly overtakes the weakest physical voice.
+	# Check if any eligible virtual voice clearly overtakes the weakest global physical voice.
 	for _swap_pass: int in range(4):
 		var worst_s: int = -1
 		for p: int in range(_built_max_voices):
@@ -1039,19 +1170,20 @@ func _promote_virtual_voices() -> void:
 				worst_s = owner
 		if worst_s < 0:
 			break
+		var worst_ev: int = _slot_event_id[worst_s]
 		var best_v: int = -1
 		for i: int in range(_active_count):
 			var s: int = _active_slots[i]
 			if _slot_phys[s] >= 0 or _slot_paused[s] != 0 or _slot_score[s] <= _slot_score[worst_s] + _SWAP_HYSTERESIS:
 				continue
 			var ev_id: int = _slot_event_id[s]
-			if _event_phys_count[ev_id] >= _ev_max_voices[ev_id]:
+			if ev_id != worst_ev and _event_phys_count[ev_id] >= _ev_max_voices[ev_id]:
 				continue
 			if best_v < 0 or _slot_score[s] > _slot_score[best_v]:
 				best_v = s
 		if best_v < 0:
 			break
-		if _ev_virtualize[_slot_event_id[worst_s]] != 0:
+		if _ev_virtualize[worst_ev] != 0:
 			_unbind_physical(worst_s, true)
 		else:
 			_finish_slot(worst_s)
@@ -1074,6 +1206,8 @@ func _bind_physical(s: int, p: int, is_rejoin: bool) -> void:
 		if _timeline_cap > 0 and _tl_lanes.has(_slot_handle[s]):
 			var lane: Dictionary = _tl_lanes[_slot_handle[s]] as Dictionary
 			var rj: PackedFloat32Array = lane["rejoins"] as PackedFloat32Array
+			if rj.size() >= _timeline_cap:
+				rj.remove_at(0)
 			rj.append(_clock_sec)
 			lane["rejoins"] = rj
 
@@ -1112,9 +1246,9 @@ func _start_player_for_slot(s: int, p: int) -> void:
 		p3d.max_distance = _ev_max_dist[ev_id]
 		_set_player_3d_pos(p, Vector3(_slot_pos_x[s], _slot_pos_y[s], _slot_pos_z[s]))
 		p3d.stream_paused = false
-		if is_inside_tree():
+		if p3d.is_inside_tree():
 			p3d.play(seek_pos)
-			if _paused or _slot_paused[s] != 0:
+			if _effective_paused() or _slot_paused[s] != 0:
 				p3d.stream_paused = true
 	else:
 		var p2d: AudioStreamPlayer = _players_2d[p]
@@ -1123,9 +1257,9 @@ func _start_player_for_slot(s: int, p: int) -> void:
 		p2d.volume_db = out_db
 		p2d.pitch_scale = _slot_pitch[s]
 		p2d.stream_paused = false
-		if is_inside_tree():
+		if p2d.is_inside_tree():
 			p2d.play(seek_pos)
-			if _paused or _slot_paused[s] != 0:
+			if _effective_paused() or _slot_paused[s] != 0:
 				p2d.stream_paused = true
 
 
@@ -1161,6 +1295,7 @@ func _set_player_3d_pos(p: int, pos: Vector3) -> void:
 
 func _advance_slot(s: int, delta: float) -> bool:
 	var rem_dt: float = delta
+	var needs_switch: bool = false
 	if _slot_phase[s] == PHASE_DELAY:
 		if rem_dt < _slot_delay_rem[s]:
 			_slot_delay_rem[s] -= rem_dt
@@ -1169,8 +1304,7 @@ func _advance_slot(s: int, delta: float) -> bool:
 		_slot_delay_rem[s] = 0.0
 		_slot_phase[s] = PHASE_INTRO if _slot_intro[s] != null else (PHASE_BODY if _slot_body[s] != null else PHASE_OUTRO)
 		_slot_phase_pos[s] = 0.0
-		if _slot_phys[s] >= 0:
-			_switch_physical_stream(s)
+		needs_switch = true
 	var audio_dt: float = rem_dt * _slot_pitch[s]
 	_slot_elapsed[s] += audio_dt
 	_slot_phase_pos[s] += audio_dt
@@ -1183,14 +1317,12 @@ func _advance_slot(s: int, delta: float) -> bool:
 				if _slot_body[s] != null:
 					_slot_phase[s] = PHASE_BODY
 					_slot_phase_pos[s] = over
-					if _slot_phys[s] >= 0:
-						_switch_physical_stream(s)
+					needs_switch = true
 					continue
 				if _slot_outro[s] != null:
 					_slot_phase[s] = PHASE_OUTRO
 					_slot_phase_pos[s] = over
-					if _slot_phys[s] >= 0:
-						_switch_physical_stream(s)
+					needs_switch = true
 					continue
 				return false
 			break
@@ -1201,16 +1333,15 @@ func _advance_slot(s: int, delta: float) -> bool:
 			if _slot_looping[s] != 0:
 				if _slot_phase_pos[s] >= blen:
 					_slot_phase_pos[s] = fposmod(_slot_phase_pos[s], blen)
-					if _slot_phys[s] >= 0 and not _is_natively_looping(_slot_body[s]):
-						_switch_physical_stream(s)
+					if not _is_natively_looping(_slot_body[s]):
+						needs_switch = true
 				break
 			if _slot_phase_pos[s] >= blen:
 				var over_b: float = _slot_phase_pos[s] - blen
 				if _slot_outro[s] != null:
 					_slot_phase[s] = PHASE_OUTRO
 					_slot_phase_pos[s] = over_b
-					if _slot_phys[s] >= 0:
-						_switch_physical_stream(s)
+					needs_switch = true
 					continue
 				return false
 			break
@@ -1219,6 +1350,8 @@ func _advance_slot(s: int, delta: float) -> bool:
 			if olen <= 0.0 or _slot_phase_pos[s] >= olen:
 				return false
 			break
+	if needs_switch and _slot_phys[s] >= 0:
+		_switch_physical_stream(s)
 	return true
 
 
@@ -1320,10 +1453,14 @@ func _update_listener() -> void:
 
 
 func _update_processing() -> void:
+	var active_now: bool = is_active()
+	if active_now != _was_active_signal:
+		_was_active_signal = active_now
+		pool_activity_changed.emit(active_now)
 	if not auto_process or not is_inside_tree():
 		set_process(false)
 		return
-	set_process(not _paused and (_active_count > 0 or _ducking.is_active()))
+	set_process(not _effective_paused() and active_now)
 
 
 func _find_handle_layer(handle: int, layer_index: int) -> int:
@@ -1417,7 +1554,34 @@ func _flush_signals() -> void:
 
 func _record_timeline_frame() -> void:
 	if _tl_times.size() >= _timeline_cap:
-		return
+		_tl_times.remove_at(0)
+		_tl_phys.remove_at(0)
+		_tl_active.remove_at(0)
+		_tl_duck.remove_at(0)
+		if not _tl_times.is_empty():
+			var t_floor: float = _tl_times[0]
+			var dead_handles: Array[int] = []
+			for h_v: Variant in _tl_lanes.keys():
+				var h_key: int = int(h_v)
+				var lane_d: Dictionary = _tl_lanes[h_key] as Dictionary
+				var segs_d: Array = lane_d["segments"] as Array
+				while not segs_d.is_empty():
+					var first_s: PackedFloat32Array = segs_d[0] as PackedFloat32Array
+					if first_s[1] < t_floor:
+						segs_d.remove_at(0)
+					else:
+						if first_s[0] < t_floor:
+							first_s[0] = t_floor
+							segs_d[0] = first_s
+						break
+				var rj_d: PackedFloat32Array = lane_d["rejoins"] as PackedFloat32Array
+				while not rj_d.is_empty() and rj_d[0] < t_floor:
+					rj_d.remove_at(0)
+				lane_d["rejoins"] = rj_d
+				if segs_d.is_empty() and not _handle_head.has(h_key):
+					dead_handles.append(h_key)
+			for dh: int in dead_handles:
+				_tl_lanes.erase(dh)
 	_tl_times.append(_clock_sec)
 	_tl_phys.append(get_physical_count())
 	_tl_active.append(_active_count)
@@ -1448,11 +1612,25 @@ func _record_timeline_frame() -> void:
 
 
 func _bus_chain_db(bus_name: StringName) -> float:
-	var total_db: float = _ducking.get_bus_attenuation_db(bus_name)
 	var bus_idx: int = AudioServer.get_bus_index(bus_name)
+	if bus_idx < 0:
+		return _ducking.get_bus_attenuation_db(bus_name)
+	var total_db: float = 0.0
 	var hops: int = 0
 	while bus_idx >= 0 and hops < 16:
+		if AudioServer.is_bus_mute(bus_idx):
+			return -200.0
 		total_db += AudioServer.get_bus_volume_db(bus_idx)
+		var cur_name: StringName = AudioServer.get_bus_name(bus_idx)
+		if _ducking.sync_audio_server:
+			for fx_i: int in range(AudioServer.get_bus_effect_count(bus_idx)):
+				if not AudioServer.is_bus_effect_enabled(bus_idx, fx_i):
+					continue
+				var amp := AudioServer.get_bus_effect(bus_idx, fx_i) as AudioEffectAmplify
+				if amp != null:
+					total_db += amp.volume_db
+		else:
+			total_db += _ducking.get_bus_attenuation_db(cur_name)
 		if bus_idx == 0:
 			break
 		var send_name: StringName = AudioServer.get_bus_send(bus_idx)
@@ -1478,18 +1656,39 @@ func _capture_mix_slice(delta: float) -> void:
 		var s: int = _phys_owner[p]
 		if s < 0 or _slot_paused[s] != 0 or _slot_phase[s] == PHASE_DELAY:
 			continue
-		var wav := _phase_stream(s) as AudioStreamWAV
+		var p_playing: bool = false
+		var p_paused: bool = false
+		var p_stream: AudioStream = null
+		var p_vol_db: float = 0.0
+		var p_pitch: float = 1.0
+		var p_bus: StringName = &"Master"
+		if _phys_is_3d[p] != 0:
+			var p3d: AudioStreamPlayer3D = _players_3d[p]
+			p_playing = p3d.playing
+			p_paused = p3d.stream_paused
+			p_stream = p3d.stream
+			p_vol_db = p3d.volume_db
+			p_pitch = p3d.pitch_scale
+			p_bus = p3d.bus
+		else:
+			var p2d: AudioStreamPlayer = _players_2d[p]
+			p_playing = p2d.playing
+			p_paused = p2d.stream_paused
+			p_stream = p2d.stream
+			p_vol_db = p2d.volume_db
+			p_pitch = p2d.pitch_scale
+			p_bus = p2d.bus
+		if not p_playing or p_paused:
+			continue
+		var wav := p_stream as AudioStreamWAV
 		if wav == null or wav.format != AudioStreamWAV.FORMAT_16_BITS or wav.data.is_empty():
 			continue
 		var src_channels: int = 2 if wav.stereo else 1
 		var src_frames: int = wav.data.size() / (2 * src_channels)
 		if src_frames <= 1:
 			continue
-		var bus_name: StringName = _slot_bus[s]
-		var bus_db_end: float = _bus_chain_db(bus_name)
-		var bus_duck_end: float = _ducking.get_bus_attenuation_db(bus_name)
-		var bus_duck_start: float = float(_capture_prev_bus_db.get(bus_name, bus_duck_end))
-		var bus_db_start: float = bus_db_end - bus_duck_end + bus_duck_start
+		var bus_db_end: float = _bus_chain_db(p_bus)
+		var bus_db_start: float = float(_capture_prev_bus_db.get(p_bus, bus_db_end))
 		var dist_gain: float = 1.0
 		var pan: float = 0.0
 		if _slot_is_3d[s] != 0:
@@ -1503,7 +1702,7 @@ func _capture_mix_slice(delta: float) -> void:
 				pan = clampf((dx * _listener_right_x + dz * _listener_right_z) / dist, -1.0, 1.0)
 		var pan_l: float = cos((pan + 1.0) * PI * 0.25) * 1.41421356 if _slot_is_3d[s] != 0 else 1.0
 		var pan_r: float = sin((pan + 1.0) * PI * 0.25) * 1.41421356 if _slot_is_3d[s] != 0 else 1.0
-		var src_step: float = (_slot_pitch[s] * float(wav.mix_rate)) / float(_capture_rate)
+		var src_step: float = (p_pitch * float(wav.mix_rate)) / float(_capture_rate)
 		var src_pos: float = _slot_phase_pos[s] * float(wav.mix_rate)
 		var looping: bool = _slot_looping[s] != 0 and _slot_phase[s] == PHASE_BODY
 		var data: PackedByteArray = wav.data
@@ -1521,7 +1720,7 @@ func _capture_mix_slice(delta: float) -> void:
 			var off1: int = idx1 * 2 * src_channels
 			var s_l: float = lerpf(float(data.decode_s16(off0)), float(data.decode_s16(off1)), frac) / 32768.0
 			var s_r: float = s_l if src_channels == 1 else lerpf(float(data.decode_s16(off0 + 2)), float(data.decode_s16(off1 + 2)), frac) / 32768.0
-			var db_i: float = _slot_vol_db[s] + master_volume_db + lerpf(bus_db_start, bus_db_end, float(i) * inv_n)
+			var db_i: float = p_vol_db + lerpf(bus_db_start, bus_db_end, float(i) * inv_n)
 			var gain: float = db_to_linear(db_i) * dist_gain
 			_capture_left[base + i] += s_l * gain * pan_l
 			_capture_right[base + i] += s_r * gain * pan_r

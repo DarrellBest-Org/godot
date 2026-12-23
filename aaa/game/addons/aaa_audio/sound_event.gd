@@ -107,9 +107,9 @@ func add_sound_set_layer(
 	var set_takes_v: Variant = sound_set.get(&"takes")
 	if not (set_takes_v is Array):
 		return
-	var set_vol: float = float(sound_set.get(&"volume_db")) if &"volume_db" in sound_set else 0.0
-	var set_vj: float = float(sound_set.get(&"volume_jitter_db")) if &"volume_jitter_db" in sound_set else 0.0
-	var set_pj: float = float(sound_set.get(&"pitch_jitter")) if &"pitch_jitter" in sound_set else 0.0
+	var set_vol: float = to_float(sound_set.get(&"volume_db"), 0.0, MIN_VOLUME_DB, MAX_VOLUME_DB) if &"volume_db" in sound_set else 0.0
+	var set_vj: float = to_float(sound_set.get(&"volume_jitter_db"), 0.0, 0.0, 24.0) if &"volume_jitter_db" in sound_set else 0.0
+	var set_pj: float = to_float(sound_set.get(&"pitch_jitter"), 0.0, 0.0, 0.9) if &"pitch_jitter" in sound_set else 0.0
 	layers.append(
 		make_layer(
 			set_takes_v as Array,
@@ -222,6 +222,22 @@ static func sanitize_float(value: float, fallback: float, lo: float, hi: float) 
 	return clampf(value, lo, hi)
 
 
+## Safely converts an untrusted Variant (`int` or `float`) to a finite clamped float.
+static func to_float(value: Variant, fallback: float, lo: float, hi: float) -> float:
+	if value is float or value is int:
+		return sanitize_float(float(value), fallback, lo, hi)
+	return clampf(fallback, lo, hi)
+
+
+## Safely converts an untrusted Variant (`int` or finite `float`) to a clamped int.
+static func to_int(value: Variant, fallback: int, lo: int, hi: int) -> int:
+	if value is int:
+		return clampi(int(value), lo, hi)
+	if value is float and is_finite(float(value)):
+		return clampi(int(value), lo, hi)
+	return clampi(fallback, lo, hi)
+
+
 static func _in_recent(idx: int, history: PackedInt32Array, recent_n: int) -> bool:
 	for k: int in range(recent_n):
 		if history[k] == idx:
@@ -262,12 +278,12 @@ static func _normalize_layer(
 		outro_len = 0.0
 	if clean_takes.is_empty() and intro_s == null and outro_s == null:
 		return {}
-	var l_vol: float = sanitize_float(float(raw.get("volume_db", 0.0)), 0.0, MIN_VOLUME_DB, MAX_VOLUME_DB)
-	var l_vj: float = sanitize_float(float(raw.get("volume_jitter_db", 0.0)), 0.0, 0.0, 24.0)
-	var l_pitch: float = sanitize_float(float(raw.get("pitch_scale", 1.0)), 1.0, MIN_PITCH, MAX_PITCH)
-	var l_pj: float = sanitize_float(float(raw.get("pitch_jitter", 0.0)), 0.0, 0.0, 0.9)
-	var l_delay: float = sanitize_float(float(raw.get("delay_sec", 0.0)), 0.0, 0.0, 60.0)
-	var l_win: int = clampi(int(raw.get("no_repeat_window", 1)), 0, 16)
+	var l_vol: float = to_float(raw.get("volume_db", 0.0), 0.0, MIN_VOLUME_DB, MAX_VOLUME_DB)
+	var l_vj: float = to_float(raw.get("volume_jitter_db", 0.0), 0.0, 0.0, 24.0)
+	var l_pitch: float = to_float(raw.get("pitch_scale", 1.0), 1.0, MIN_PITCH, MAX_PITCH)
+	var l_pj: float = to_float(raw.get("pitch_jitter", 0.0), 0.0, 0.0, 0.9)
+	var l_delay: float = to_float(raw.get("delay_sec", 0.0), 0.0, 0.0, 60.0)
+	var l_win: int = to_int(raw.get("no_repeat_window", 1), 1, 0, 16)
 	var raw_bus: Variant = raw.get("bus", &"")
 	var l_bus: StringName = StringName(str(raw_bus)) if raw_bus != null and not str(raw_bus).is_empty() else ev_bus
 	var take_lengths := PackedFloat32Array()
