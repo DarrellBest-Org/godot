@@ -205,6 +205,10 @@ func _build_humanoid_rig(with_physics: bool = false, manual_mode: bool = true) -
 			pb.collision_layer = 2
 			pb.collision_mask = 1
 			pb.joint_type = PhysicalBone3D.JOINT_TYPE_NONE if parent_name == "" else PhysicalBone3D.JOINT_TYPE_CONE
+			if parent_name != "":
+				var is_torso: bool = b_name == "spine" or b_name == "chest" or b_name == "neck" or b_name == "head"
+				pb.set(&"joint_constraints/swing_span", 18.0 if is_torso else 35.0)
+				pb.set(&"joint_constraints/twist_span", 18.0 if is_torso else 40.0)
 			var shape := CollisionShape3D.new()
 			if b_name == "hips" or b_name == "chest":
 				var box := BoxShape3D.new()
@@ -712,8 +716,8 @@ func _compare_30_144_case(impulse: Vector3, heavy_clamp: bool) -> float:
 
 func _check_ragdoll_blend() -> Dictionary:
 	var floor_body := _make_floor()
-	var supine_rep: Dictionary = await _run_ragdoll_case(0.45, 20.0, true)
-	var prone_rep: Dictionary = await _run_ragdoll_case(-0.55, -20.0, false)
+	var supine_rep: Dictionary = await _run_ragdoll_case(0.45, 28.0, true)
+	var prone_rep: Dictionary = await _run_ragdoll_case(-0.55, -28.0, false)
 	floor_body.get_parent().remove_child(floor_body)
 	floor_body.free()
 	return {"supine": supine_rep, "prone": prone_rep}
@@ -757,6 +761,7 @@ func _run_ragdoll_case(start_yaw: float, back_impulse_ns: float, expect_supine: 
 
 	# Hand back to pose-matched get-up clip and measure EVERY bone jump on EVERY skeleton_updated tick.
 	var actual_facing_up: bool = ragdoll.is_facing_up()
+	var hips_front_dot_up: float = (ragdoll._live_world_poses[hips_idx].basis * ragdoll.hips_forward_axis).normalized().dot(Vector3.UP)
 	rec.begin_jump_tracking()
 	var getup_ok: bool = ragdoll.start_get_up()
 	var root_after_align: Vector3 = holder.global_position
@@ -786,6 +791,7 @@ func _run_ragdoll_case(start_yaw: float, back_impulse_ns: float, expect_supine: 
 		"settled_signals": probe.settled,
 		"expect_supine": expect_supine,
 		"actual_facing_up": actual_facing_up,
+		"hips_front_dot_up": hips_front_dot_up,
 		"facing_up": probe.settled_facing_up,
 		"hips_drop_m": hips_drop_m,
 		"hips_drift_m": hips_drift_m,
