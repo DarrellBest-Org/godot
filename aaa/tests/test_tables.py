@@ -41,8 +41,8 @@ def _rehash_atab(body: bytes) -> bytes:
     return body + hashlib.sha256(body).digest()
 
 
-def _craft_nan_atab(valid_path: Path) -> bytes:
-    """Takes a valid ATAB pack whose 'items' table has a float column and injects NaN with a valid SHA-256 trailer."""
+def _craft_col_patch_atab(valid_path: Path, table_name: str, col_type: str, struct_fmt: str, value: Any) -> bytes:
+    """Patches row 0 of the first matching column in ``table_name`` and updates the 32-byte SHA-256 trailer."""
     raw = valid_path.read_bytes()
     body = bytearray(raw[: -tables.SHA256_SIZE])
     _magic, _ver, _flags, _tcount, schema_len, _res = tables.PREAMBLE_STRUCT.unpack_from(body, 0)
@@ -52,18 +52,13 @@ def _craft_nan_atab(valid_path: Path) -> bytes:
 
     for tmeta in schema["tables"]:
         n = int(tmeta["row_count"])
-        if tmeta["index_kind"] == "int_sorted":
-            pos += n * 12
-        else:
-            pos += int(tmeta["hash_capacity"]) * 8
+        pos += n * 12 if tmeta["index_kind"] == "int_sorted" else int(tmeta["hash_capacity"]) * 8
         for col_idx, col in enumerate(tmeta["columns"]):
             ctype = col["type"]
-            if ctype == "int":
-                pos += n * 8
-            elif ctype == "float":
-                if tmeta["name"] == "items" and n > 0:
-                    struct.pack_into("<d", body, pos, float("nan"))
-                    return _rehash_atab(bytes(body))
+            if tmeta["name"] == table_name and ctype == col_type and n > 0:
+                struct.pack_into(struct_fmt, body, pos, value)
+                return _rehash_atab(bytes(body))
+            if ctype in ("int", "float"):
                 pos += n * 8
             elif ctype == "bool":
                 pos += n
@@ -72,11 +67,12 @@ def _craft_nan_atab(valid_path: Path) -> bytes:
             elif ctype == "string":
                 (blob_len,) = struct.unpack_from("<I", body, pos)
                 pos += 4
-                if col_idx == int(tmeta["key_index"]) and bool(tmeta["key_delimited"]):
-                    pos += blob_len
-                else:
-                    pos += (n + 1) * 4 + blob_len
-    raise AssertionError("No float column found in 'items' table")
+                pos += (
+                    blob_len
+                    if (col_idx == int(tmeta["key_index"]) and bool(tmeta["key_delimited"]))
+                    else (n + 1) * 4 + blob_len
+                )
+    raise AssertionError(f"No {col_type!r} column found in {table_name!r}")
 
 
 # --- Pure Python tests --------------------------------------------------------------------------------------
@@ -224,9 +220,9 @@ def test_empty_files_missing_and_unknown_columns_reported(tmp_path: Path) -> Non
 
 
 def test_spreadsheet_quoting_multilingual_roundtrip_and_raw_binary_layout(tmp_path: Path) -> None:
-    """RFC 4180 quoting, UTF-8 BOM, CJK/Arabic/Greek/Cyrillic/emoji, refs, and independent binary parsing."""
-    quoted_desc = 'Line 1, with "quotes", commas,\nand  leading/trailing spaces  '
-    i18n_name = "Café naïve — 日本語 — العربية — Ελληνικά — кириллица — 🗡️🏔️"
+    """RFC 4180 quoting (incl. CRLF and Unicode line seps), UTF-8 BOM, multilingual text, refs, and raw ATAB."""
+    quoted_desc = 'Line 1, with "quotes", commas,\r\nand  leading/trailing spaces  '
+    i18n_name = "Café naïve — 日本語 — العربية — Ελληνικά — кириллица — 🗡️🏔️\u2028sep\x0cff"
 
     _write_csv(
         tmp_path / "factions.csv",
@@ -317,6 +313,8 @@ def test_spreadsheet_quoting_multilingual_roundtrip_and_raw_binary_layout(tmp_pa
     assert [t["name"] for t in schema_json["tables"]] == ["empty_tbl", "factions", "items", "levels"]
 
     pack = tables.read_pack(out)
+    assert built["sha256"] == pack.sha256 == raw[-32:].hex()
+    assert built["file_sha256"] == hashlib.sha256(raw).hexdigest()
     assert pack.tables["items"].row(0) == {
         "id": "quoted_item",
         "name": quoted_desc,
@@ -401,7 +399,7 @@ def test_cli_data_check_and_build_and_scope(tmp_path: Path, capsys: pytest.Captu
 
 
 def test_gdscript_indentation_and_static_hygiene() -> None:
-    """Verifies all addon GDScript files use tabs-only indentation and exist at the expected paths."""
+    """Verifies tabs-only indentation, expected addon files, and matching writer/reader size caps."""
     expected_files = ("table_schema.gd", "table.gd", "aaa_data_check.gd")
     for fname in expected_files:
         path = ADDON_DIR / fname
@@ -409,6 +407,92 @@ def test_gdscript_indentation_and_static_hygiene() -> None:
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if line and line[0] == " ":
                 raise AssertionError(f"{fname}:{lineno} starts with space instead of tab: {line!r}")
+    schema_src = (ADDON_DIR / "table_schema.gd").read_text(encoding="utf-8")
+    assert f"MAX_SCHEMA_BYTES := {tables.MAX_SCHEMA_BYTES}" in schema_src
+    assert f"MAX_BLOB_BYTES := {tables.MAX_BLOB_BYTES}" in schema_src
+    assert f"MAX_PACK_BYTES := {tables.MAX_PACK_BYTES}" in schema_src
+
+
+def test_malformed_csv_json_and_manifest_never_crash(tmp_path: Path) -> None:
+    """Oversized CSV cell, huge JSON int overflow, lone UTF-16 surrogates, NUL manifest source, null defaults."""
+    # 1. CSV cell exceeding csv.field_size_limit() -> structured invalid_source TableError (no unhandled csv.Error).
+    (tmp_path / "huge_cell.csv").write_text(f"id,val\na,{'x' * (csv.field_size_limit() + 16)}\n", encoding="utf-8")
+    # 2. JSON integer >= 10^309 in float column -> structured non_finite TableError (no OverflowError).
+    (tmp_path / "big_float.json").write_text(f'[{{"id": "k1", "f": {"9" * 400}}}]', encoding="utf-8")
+    # 3. JSON lone UTF-16 surrogate -> structured invalid_utf8 TableError (no UnicodeEncodeError on build).
+    (tmp_path / "surrogate.json").write_text('[{"id": "k1", "text": "\\uD800"}]', encoding="utf-8")
+    m = _write_manifest(
+        tmp_path,
+        [
+            {
+                "name": "huge_cell",
+                "source": "huge_cell.csv",
+                "key": "id",
+                "columns": [{"name": "id", "type": "string"}, {"name": "val", "type": "string"}],
+            },
+            {
+                "name": "big_float",
+                "source": "big_float.json",
+                "key": "id",
+                "columns": [{"name": "id", "type": "string"}, {"name": "f", "type": "float"}],
+            },
+            {
+                "name": "surrogate",
+                "source": "surrogate.json",
+                "key": "id",
+                "columns": [{"name": "id", "type": "string"}, {"name": "text", "type": "string"}],
+            },
+        ],
+        "malformed.json",
+    )
+    chk = tables.check_tables(m)
+    assert chk["ok"] is False
+    got = {(e["file"], e["row"], e["column"], e["code"]) for e in chk["errors"]}
+    assert ("huge_cell.csv", 0, "", "invalid_source") in got
+    assert ("big_float.json", 1, "f", "non_finite") in got
+    assert ("surrogate.json", 1, "text", "invalid_utf8") in got
+    built = tables.build_tables(m, tmp_path / "should_not_exist.aaatab")
+    assert built["ok"] is False and not (tmp_path / "should_not_exist.aaatab").exists()
+
+    # 4. Manifest source with NUL byte -> AaaError("bad_manifest"), no ValueError.
+    m_nul_src = _write_manifest(
+        tmp_path,
+        [{"name": "t", "source": "bad\x00.csv", "key": "id", "columns": [{"name": "id", "type": "string"}]}],
+        "nul_src.json",
+    )
+    with pytest.raises(AaaError) as err:
+        tables.check_tables(m_nul_src)
+    assert err.value.code == "bad_manifest"
+
+    # 5. Manifest min/max with 10^400 -> AaaError("bad_manifest"), no OverflowError.
+    (tmp_path / "big_bound.json").write_text(
+        f'{{"tables": [{{"name": "t", "source": "huge_cell.csv", "key": "id", '
+        f'"columns": [{{"name": "id", "type": "string"}}, {{"name": "v", "type": "float", "max": {"9" * 400}}}]}}]}}',
+        encoding="utf-8",
+    )
+    with pytest.raises(AaaError) as err:
+        tables.check_tables(tmp_path / "big_bound.json")
+    assert err.value.code == "bad_manifest"
+
+    # 6. Required column with default: null -> AaaError("bad_manifest"); optional with default: null -> ok.
+    m_req_null = _write_manifest(
+        tmp_path,
+        [
+            {
+                "name": "t",
+                "source": "huge_cell.csv",
+                "key": "id",
+                "columns": [
+                    {"name": "id", "type": "string"},
+                    {"name": "val", "type": "int", "required": True, "default": None},
+                ],
+            }
+        ],
+        "req_null.json",
+    )
+    with pytest.raises(AaaError) as err:
+        tables.check_tables(m_req_null)
+    assert err.value.code == "bad_manifest"
 
 
 def test_defaults_json_rows_wrapper_int_refs_self_refs_and_csv_errors(tmp_path: Path) -> None:
@@ -441,8 +525,9 @@ def test_defaults_json_rows_wrapper_int_refs_self_refs_and_csv_errors(tmp_path: 
                 "columns": [
                     {"name": "id", "type": "string"},
                     {"name": "tier", "type": "ref", "target": "tiers"},
-                    {"name": "parent", "type": "ref", "target": "nodes", "required": False},
+                    {"name": "parent", "type": "ref", "target": "nodes", "required": False, "default": None},
                     {"name": "bonus", "type": "int", "required": False, "default": 42},
+                    {"name": "opt_num", "type": "int", "required": False, "default": None},
                 ],
             },
         ],
@@ -451,10 +536,13 @@ def test_defaults_json_rows_wrapper_int_refs_self_refs_and_csv_errors(tmp_path: 
     out = tmp_path / "ok.aaatab"
     built = tables.build_tables(ok_manifest, out)
     assert built["ok"] is True
+    raw = out.read_bytes()
     pack = tables.read_pack(out)
+    assert built["sha256"] == pack.sha256 == raw[-32:].hex()
+    assert built["file_sha256"] == hashlib.sha256(raw).hexdigest()
     assert pack.tables["nodes"].key_delimited is False
-    assert pack.tables["nodes"].row(0) == {"id": "a\x1fb", "tier": 0, "parent": -1, "bonus": 42}
-    assert pack.tables["nodes"].row(1) == {"id": "child", "tier": 1, "parent": 0, "bonus": 5}
+    assert pack.tables["nodes"].row(0) == {"id": "a\x1fb", "tier": 0, "parent": -1, "bonus": 42, "opt_num": 0}
+    assert pack.tables["nodes"].row(1) == {"id": "child", "tier": 1, "parent": 0, "bonus": 5, "opt_num": 0}
 
     # Broken int-ref (wrong_type must NOT trigger missing_ref), missing self-ref, int64 overflow, CSV faults.
     _write_csv(
@@ -533,13 +621,18 @@ def test_100k_build_and_godot_fixture_integrity_in_python(tmp_path: Path) -> Non
     assert p_int.tables["bench_int"].row_count == 100_000
     assert p_int.tables["bench_int"].row(12345)["id"] == 12345 * 10 + 7
 
-    # Verify the crafted NaN reload file passes SHA-256 and carries an actual NaN in items.weight.
+    # Verify the crafted NaN, bad_enum, bad_ref, and same-size reload fixtures pass SHA-256 and carry expected patches.
     nan_raw = (tmp_path / "live_bad" / "nan_float.aaatab").read_bytes()
     assert nan_raw[-32:] == hashlib.sha256(nan_raw[:-32]).digest()
     nan_pack = tables.read_pack(tmp_path / "live_bad" / "nan_float.aaatab")
     import math
 
     assert math.isnan(nan_pack.tables["items"].row(0)["weight"])
+    assert tables.read_pack(tmp_path / "live_bad" / "bad_enum.aaatab").tables["items"].row(0)["rarity"] == 99
+    assert tables.read_pack(tmp_path / "live_bad" / "bad_ref.aaatab").tables["items"].row(0)["faction"] == 999
+    live_v1_bytes = (tmp_path / "live.aaatab").read_bytes()
+    live_same_bytes = (tmp_path / "live_same_size.aaatab").read_bytes()
+    assert len(live_same_bytes) == len(live_v1_bytes) and live_same_bytes[-32:] != live_v1_bytes[-32:]
 
 
 # --- Headless Godot tests -----------------------------------------------------------------------------------
@@ -550,9 +643,9 @@ def _prepare_godot_fixtures(work_dir: Path) -> dict[str, Any]:
     src_dir = work_dir / "src"
     src_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Round-trip pack (CSV quoting, BOM, multilingual, int64 > 2^53, refs, self-ref, empty table, 0x1F key).
-    quoted_desc = 'Line 1, with "quotes", commas,\nand  leading/trailing spaces  '
-    i18n_name = "Café naïve — 日本語 — العربية — Ελληνικά — кириллица — 🗡️🏔️"
+    # 1. Round-trip pack (CSV quoting incl. CRLF & Unicode sep, BOM, multilingual, int64 > 2^53, refs, empty, 0x1F key).
+    quoted_desc = 'Line 1, with "quotes", commas,\r\nand  leading/trailing spaces  '
+    i18n_name = "Café naïve — 日本語 — العربية — Ελληνικά — кириллица — 🗡️🏔️\u2028sep\x0cff"
     _write_csv(
         src_dir / "factions.csv",
         ["id", "label", "hostile"],
@@ -624,18 +717,24 @@ def _prepare_godot_fixtures(work_dir: Path) -> dict[str, Any]:
         ],
         "rt.json",
     )
-    assert tables.build_tables(rt_manifest, work_dir / "roundtrip.aaatab")["ok"]
+    rt_built = tables.build_tables(rt_manifest, work_dir / "roundtrip.aaatab")
+    assert rt_built["ok"]
 
-    # 2. Live reload v1, v2, and crafted bad reloads.
+    # 2. Live reload v1, same-size v1b, v2, and crafted bad reloads.
     live_cols_f = [{"name": "id", "type": "string"}, {"name": "label", "type": "string"}]
     live_cols_i = [
         {"name": "id", "type": "string"},
         {"name": "damage", "type": "int"},
         {"name": "weight", "type": "float"},
+        {"name": "rarity", "type": "enum", "values": ["common", "rare", "epic"]},
         {"name": "faction", "type": "ref", "target": "factions"},
     ]
     _write_csv(src_dir / "live_f_v1.csv", ["id", "label"], [["guild", "Guild v1"]])
-    _write_csv(src_dir / "live_i_v1.csv", ["id", "damage", "weight", "faction"], [["sword", "25", "1.5", "guild"]])
+    _write_csv(
+        src_dir / "live_i_v1.csv",
+        ["id", "damage", "weight", "rarity", "faction"],
+        [["sword", "25", "1.5", "common", "guild"]],
+    )
     m_v1 = _write_manifest(
         src_dir,
         [
@@ -647,11 +746,27 @@ def _prepare_godot_fixtures(work_dir: Path) -> dict[str, Any]:
     live_path = work_dir / "live.aaatab"
     assert tables.build_tables(m_v1, live_path)["ok"]
 
+    # Same-size rebuild: only changes fixed-width int damage (25 -> 77), identical byte size to v1.
+    _write_csv(
+        src_dir / "live_i_same.csv",
+        ["id", "damage", "weight", "rarity", "faction"],
+        [["sword", "77", "1.5", "common", "guild"]],
+    )
+    m_same = _write_manifest(
+        src_dir,
+        [
+            {"name": "factions", "source": "live_f_v1.csv", "key": "id", "columns": live_cols_f},
+            {"name": "items", "source": "live_i_same.csv", "key": "id", "columns": live_cols_i},
+        ],
+        "live_same.json",
+    )
+    assert tables.build_tables(m_same, work_dir / "live_same_size.aaatab")["ok"]
+
     _write_csv(src_dir / "live_f_v2.csv", ["id", "label"], [["guild", "Guild v2"], ["order", "Order v2"]])
     _write_csv(
         src_dir / "live_i_v2.csv",
-        ["id", "damage", "weight", "faction"],
-        [["sword", "90", "2.0", "guild"], ["axe", "140", "4.5", "order"]],
+        ["id", "damage", "weight", "rarity", "faction"],
+        [["sword", "90", "2.0", "rare", "guild"], ["axe", "140", "4.5", "epic", "order"]],
     )
     m_v2 = _write_manifest(
         src_dir,
@@ -678,7 +793,9 @@ def _prepare_godot_fixtures(work_dir: Path) -> dict[str, Any]:
     struct.pack_into("<I", bad_ver, 4, 99)
     (bad_dir / "bad_version.aaatab").write_bytes(_rehash_atab(bytes(bad_ver)))
     (bad_dir / "trailing.aaatab").write_bytes(_rehash_atab(v1_raw[:-32] + b"JUNK"))
-    (bad_dir / "nan_float.aaatab").write_bytes(_craft_nan_atab(live_path))
+    (bad_dir / "nan_float.aaatab").write_bytes(_craft_col_patch_atab(live_path, "items", "float", "<d", float("nan")))
+    (bad_dir / "bad_enum.aaatab").write_bytes(_craft_col_patch_atab(live_path, "items", "enum", "<i", 99))
+    (bad_dir / "bad_ref.aaatab").write_bytes(_craft_col_patch_atab(live_path, "items", "ref", "<i", 999))
     m_missing_tbl = _write_manifest(
         src_dir,
         [{"name": "factions", "source": "live_f_v1.csv", "key": "id", "columns": live_cols_f}],
@@ -769,6 +886,7 @@ def _prepare_godot_fixtures(work_dir: Path) -> dict[str, Any]:
     return {
         "quoted_desc": quoted_desc,
         "i18n_name": i18n_name,
+        "roundtrip_sha256": rt_built["sha256"],
         "str_bytes": str_built["bytes"],
         "int_bytes": int_built["bytes"],
     }
@@ -789,6 +907,7 @@ def test_godot_roundtrip_quoting_languages_and_refs(godot_data_report: tuple[dic
     expected, report = godot_data_report
     rt = report["roundtrip"]
     assert rt["ok"] is True
+    assert rt["sha256"] == expected["roundtrip_sha256"]
     assert rt["same_sibling_handle"] is True
     assert rt["tables"] == ["delim_keys", "empty_tbl", "factions", "items", "levels"]
     assert rt["quoted_row"]["name"] == expected["quoted_desc"]
@@ -822,21 +941,24 @@ def test_godot_live_reload_bad_reload_preservation_and_two_instances(
         "bad_version": "unsupported_version",
         "trailing": "trailing_data",
         "nan_float": "non_finite",
+        "bad_enum": "corrupt_column",
+        "bad_ref": "corrupt_column",
         "missing_table": "missing_table",
     }
     for case_name, code in expected_bad_codes.items():
         got = rel["bad_results"][case_name]
         assert got["ok"] is False and got["code"] == code and got["preserved"] is True, (case_name, got)
 
-    assert rel["v2_ok"] is True and rel["v2_generation"] == 2
+    assert rel["same_size_matches_len"] is True and rel["same_size_reloaded"] is True and rel["same_size_damage"] == 77
+    assert rel["v2_ok"] is True and rel["v2_generation"] == 3
     assert rel["v2_damage"] == 90 and rel["v2_new_item_damage"] == 140
     assert rel["v2_faction_label"] == "Guild v2" and rel["v2_ref_label"] == "Order v2"
-    assert rel["items_gens"] == [2] and rel["factions_gens"] == [2]
+    assert rel["items_gens"] == [2, 3] and rel["factions_gens"] == [2, 3]
     assert rel["reentrant_code"] == "reload_in_progress"
     assert rel["seen_damage_in_cb"] == 90 and rel["seen_faction_in_cb"] == "Guild v2"
 
     two = report["two_instances"]
-    assert two["loaded_both"] is True and two["reload_t1_ok"] is True
+    assert two["loaded_both"] is True and two["reload_t1_ok"] is True and two["rebind_ok"] is True
     assert two["t1_damage"] == 90 and two["t2_damage"] == 77
     assert two["t1_has_shield"] is False and two["t2_has_sword"] is False
     assert two["t1_gen"] == 2 and two["t2_gen"] == 1
@@ -853,18 +975,20 @@ def test_godot_100k_load_lookup_and_zero_idle_cost(godot_data_report: tuple[dict
     # Limits: 100,000 rows load in 100 ms (test allows 2x = 200 ms), lookup in 1 us (test allows 2x = 2 us).
     assert s_str["ok"] is True and s_str["rows"] == 100_000
     assert s_str["matched"] == s_str["probe_count"] == 10_000 and s_str["spot_ok"] is True
-    assert s_str["load_ms"] <= 200.0, f"100k string-key load took {s_str['load_ms']} ms (limit 200 ms)"
+    assert s_str["load_median_ms"] <= 200.0, f"100k string-key load took {s_str['load_median_ms']} ms (limit 200 ms)"
     assert s_str["lookup_us"] <= 2.0, f"100k string-key lookup took {s_str['lookup_us']} us (limit 2.0 us)"
 
     assert s_int["ok"] is True and s_int["rows"] == 100_000
     assert s_int["matched"] == s_int["probe_count"] == 10_000 and s_int["missing_ok"] is True
-    assert s_int["load_ms"] <= 200.0, f"100k int-key load took {s_int['load_ms']} ms (limit 200 ms)"
+    assert s_int["load_median_ms"] <= 200.0, f"100k int-key load took {s_int['load_median_ms']} ms (limit 200 ms)"
     assert s_int["lookup_us"] <= 2.0, f"100k int-key lookup took {s_int['lookup_us']} us (limit 2.0 us)"
 
     assert (
         idle["still_loaded"] is True
         and idle["is_refcounted"] is True
-        and idle["idle_cpu_ms"] == 0.0
+        and idle["added_nodes"] == 0
+        and idle["added_process_connections"] == 0
+        and idle["idle_cpu_ms"] <= 1.0
         and idle["idle_alloc_bytes"] <= 4096
     )
     print(

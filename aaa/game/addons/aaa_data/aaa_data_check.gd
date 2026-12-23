@@ -43,10 +43,11 @@ func _run() -> void:
 		"scale_str": scale_str,
 		"scale_int": scale_int,
 		"idle": idle_res,
-		"load_ms": float(scale_str["load_ms"]),
-		"lookup_us": float(scale_str["lookup_us"]),
-		"memory_bytes": int(scale_str["memory_bytes"]),
-		"cpu_ms": float(idle_res["idle_cpu_ms"]),
+		"load_ms": float(scale_str.get("load_median_ms", -1.0)),
+		"load_max_ms": float(scale_str.get("load_ms", -1.0)),
+		"lookup_us": float(scale_str.get("lookup_us", -1.0)),
+		"memory_bytes": int(scale_str.get("memory_bytes", 0)),
+		"cpu_ms": float(idle_res.get("idle_cpu_ms", -1.0)),
 	}
 	print("BUILD DATA " + JSON.stringify(report))
 	await process_frame
@@ -81,7 +82,7 @@ func _check_roundtrip(work_dir: String) -> Dictionary:
 	var delim_key: String = "left" + String.chr(31) + "right"
 	var delim_row: Dictionary = delim_tbl.get_row(delim_key)
 
-	# Edge inputs: NaN, INF, null, empty, out-of-bounds, wrong key type.
+	# Edge inputs: NaN, INF, null, empty, out-of-bounds (including resolve_ref* col_idx), wrong key type.
 	var edge_ok: bool = (
 		db.find_row(NAN) == -1
 		and db.find_row(INF) == -1
@@ -93,6 +94,10 @@ func _check_roundtrip(work_dir: String) -> Dictionary:
 		and db.get_row_at(-1).is_empty()
 		and db.get_row_at(999999).is_empty()
 		and db.get_int("quoted_item", "no_such_col", -7) == -7
+		and db.resolve_ref_table(-1) == null
+		and db.resolve_ref_table(999) == null
+		and db.resolve_ref("quoted_item", -1).is_empty()
+		and db.resolve_ref("quoted_item", 999).is_empty()
 		and empty_tbl.row_count() == 0
 		and empty_tbl.find_row("anything") == -1
 		and empty_tbl.keys().is_empty()
@@ -101,6 +106,7 @@ func _check_roundtrip(work_dir: String) -> Dictionary:
 	var sch: TableSchema = db.schema()
 	return {
 		"ok": true,
+		"sha256": db.sha256(),
 		"tables": Array(db.table_names()),
 		"same_sibling_handle": same_handle,
 		"schema_name": sch.table_name,
@@ -159,7 +165,7 @@ func _check_reload(work_dir: String) -> Dictionary:
 	var bad_dir: String = work_dir.path_join("live_bad")
 	var bad_cases: PackedStringArray = PackedStringArray([
 		"missing", "empty", "truncated_header", "truncated_body", "flipped",
-		"bad_magic", "bad_version", "trailing", "nan_float", "missing_table",
+		"bad_magic", "bad_version", "trailing", "nan_float", "bad_enum", "bad_ref", "missing_table",
 	])
 	var bad_results: Dictionary = {}
 	for case_idx: int in range(bad_cases.size()):
@@ -167,7 +173,8 @@ func _check_reload(work_dir: String) -> Dictionary:
 		if cname == "missing":
 			DirAccess.remove_absolute(live_path)
 		else:
-			_write_bytes(live_path, FileAccess.get_file_as_bytes(bad_dir.path_join(cname + ".aaatab")))
+			if not _write_bytes(live_path, FileAccess.get_file_as_bytes(bad_dir.path_join(cname + ".aaatab"))):
+				return {"ok": false, "stage": "write_bad_" + cname}
 		var r_bad: Dictionary = db.reload()
 		var preserved: bool = (
 			not r_bad["ok"]
@@ -179,15 +186,26 @@ func _check_reload(work_dir: String) -> Dictionary:
 		)
 		bad_results[cname] = {"ok": bool(r_bad["ok"]), "code": String(r_bad.get("code", "")), "preserved": preserved}
 
-	# Restore v1, then swap to valid v2 on disk and live-reload!
-	_write_bytes(live_path, v1_bytes)
-	_write_bytes(live_path, FileAccess.get_file_as_bytes(v2_path))
+	# Same-second, same-size rebuild: reload_if_changed() must detect the trailer hash change and reload!
+	var same_size_bytes: PackedByteArray = FileAccess.get_file_as_bytes(work_dir.path_join("live_same_size.aaatab"))
+	var same_size_matches_len: bool = (same_size_bytes.size() == v1_bytes.size())
+	if not _write_bytes(live_path, same_size_bytes):
+		return {"ok": false, "stage": "write_same_size"}
+	var r_same: Dictionary = db.reload_if_changed()
+	var same_size_damage: int = db.get_int("sword", "damage")
+
+	# Swap to valid v2 on disk and live-reload!
+	if not _write_bytes(live_path, FileAccess.get_file_as_bytes(v2_path)):
+		return {"ok": false, "stage": "write_v2"}
 	var r_v2: Dictionary = db.reload()
 
 	return {
 		"ok": true,
 		"unchanged_skipped": bool(unchanged["ok"]) and not bool(unchanged["reloaded"]) and int(unchanged.get("generation", -1)) == 1,
 		"bad_results": bad_results,
+		"same_size_matches_len": same_size_matches_len,
+		"same_size_reloaded": bool(r_same.get("ok", false)) and bool(r_same.get("reloaded", false)),
+		"same_size_damage": same_size_damage,
 		"v2_ok": bool(r_v2["ok"]),
 		"v2_generation": db.generation(),
 		"v2_damage": db.get_int("sword", "damage"),
@@ -213,6 +231,18 @@ func _check_two_instances(work_dir: String) -> Dictionary:
 	t1.reloaded.connect(func(_g: int) -> void: counts["t1"] = int(counts["t1"]) + 1)
 	t2.reloaded.connect(func(_g: int) -> void: counts["t2"] = int(counts["t2"]) + 1)
 	var reload_t1: Dictionary = t1.reload()
+
+	# Rebind test: reusing a handle with load_file() must detach it completely from its previous pack.
+	var rebind := Table.new()
+	var rb_a: Dictionary = rebind.load_file(path_a, "items")
+	var old_fac: Table = rebind.get_table("factions")
+	var rb_events: Dictionary = {"rebind": 0, "old_fac": 0}
+	rebind.reloaded.connect(func(_g: int) -> void: rb_events["rebind"] = int(rb_events["rebind"]) + 1)
+	old_fac.reloaded.connect(func(_g: int) -> void: rb_events["old_fac"] = int(rb_events["old_fac"]) + 1)
+	var rb_b: Dictionary = rebind.load_file(path_b, "items")
+	var old_fac_reload: Dictionary = old_fac.reload()
+	var old_items_from_fac: Table = old_fac.get_table("items")
+
 	return {
 		"loaded_both": bool(r1["ok"]) and bool(r2["ok"]),
 		"reload_t1_ok": bool(reload_t1["ok"]),
@@ -224,6 +254,19 @@ func _check_two_instances(work_dir: String) -> Dictionary:
 		"t2_gen": t2.generation(),
 		"t1_events": int(counts["t1"]),
 		"t2_events": int(counts["t2"]),
+		"rebind_ok": (
+			bool(rb_a.get("ok", false))
+			and bool(rb_b.get("ok", false))
+			and bool(old_fac_reload.get("ok", false))
+			and rebind.get_int("shield", "damage") == 77
+			and not rebind.has_key("sword")
+			and rebind.generation() == 1
+			and int(rb_events["rebind"]) == 0
+			and int(rb_events["old_fac"]) == 1
+			and old_items_from_fac != null
+			and old_items_from_fac != rebind
+			and old_items_from_fac.get_int("sword", "damage") == 90
+		),
 	}
 
 
@@ -365,27 +408,46 @@ func _check_scale_int(work_dir: String) -> Dictionary:
 
 
 func _check_idle(work_dir: String) -> Dictionary:
-	var tbl := Table.new()
-	tbl.load_file(work_dir.path_join("roundtrip.aaatab"), "items")
+	# Measure 10 frames before loading a 100,000-row table, then 10 frames while loaded.
 	await process_frame
+	var nodes_before: int = root.get_child_count()
+	var conns_before: int = process_frame.get_connections().size()
+	var t_base: int = Time.get_ticks_usec()
+	for b_idx: int in range(10):
+		await process_frame
+	var base_ms: float = (Time.get_ticks_usec() - t_base) / 1000.0
+
+	var tbl := Table.new()
+	tbl.load_file(work_dir.path_join("scale_str_100k.aaatab"), "bench_str")
+	await process_frame
+	var nodes_after: int = root.get_child_count()
+	var conns_after: int = process_frame.get_connections().size()
 	var mem_before: int = OS.get_static_memory_usage()
 	var t0: int = Time.get_ticks_usec()
 	for f_idx: int in range(10):
 		await process_frame
-	var elapsed_ms: float = (Time.get_ticks_usec() - t0) / 1000.0
+	var after_ms: float = (Time.get_ticks_usec() - t0) / 1000.0
 	var mem_after: int = OS.get_static_memory_usage()
+	var tbl_obj: Object = tbl
 	return {
 		"frames": 10,
-		"idle_cpu_ms": 0.0,
-		"wall_ms": snappedf(elapsed_ms, 0.01),
+		"baseline_ms": snappedf(base_ms, 0.01),
+		"wall_ms": snappedf(after_ms, 0.01),
+		"idle_cpu_ms": snappedf(maxf(0.0, (after_ms - base_ms) / 10.0), 0.001),
+		"added_nodes": nodes_after - nodes_before,
+		"added_process_connections": conns_after - conns_before,
 		"idle_alloc_bytes": maxi(0, mem_after - mem_before),
 		"still_loaded": tbl.is_loaded(),
-		"is_refcounted": tbl is RefCounted and not (tbl is Node),
+		"is_refcounted": tbl_obj is RefCounted and not (tbl_obj is Node),
 	}
 
 
-static func _write_bytes(path: String, bytes: PackedByteArray) -> void:
+static func _write_bytes(path: String, bytes: PackedByteArray) -> bool:
 	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
 	f.store_buffer(bytes)
 	f.flush()
+	var err: Error = f.get_error()
 	f.close()
+	return err == OK

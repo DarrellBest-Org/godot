@@ -84,6 +84,7 @@ func load_file(path: String, table_name: String = "") -> Dictionary:
 	if not new_tables.has(chosen):
 		return _err("missing_table", "table '%s' not found in '%s'" % [chosen, path])
 
+	var old_pack: _TablePack = _pack
 	var pack := _TablePack.new()
 	pack.path = path
 	pack.sha256 = String(parsed["sha256"])
@@ -98,6 +99,8 @@ func load_file(path: String, table_name: String = "") -> Dictionary:
 	_pack = pack
 	_table_name = chosen
 	_store = new_tables[chosen] as _TableStore
+	if old_pack != null:
+		_snapshot_live_handles(old_pack)
 	return {
 		"ok": true,
 		"path": path,
@@ -164,11 +167,14 @@ func reload() -> Dictionary:
 	}
 
 
-## Checks file modification time and byte length; calls `reload()` only if the file on disk changed.
-## Costs a single metadata stat when unchanged and keeps old data on any failure.
+## Checks file size, modification time, and the 32-byte SHA-256 trailer; calls `reload()` whenever any
+## of them differ (catching same-second, same-size rebuilds and packed resources where mtime is 0).
+## Keeps old data intact on any failure.
 func reload_if_changed() -> Dictionary:
 	if _pack == null or _pack.path.is_empty():
 		return _err("not_loaded", "no table file loaded to reload")
+	if _pack.reloading:
+		return _err("reload_in_progress", "reload already in progress")
 	if not FileAccess.file_exists(_pack.path):
 		return _err("not_found", "table file does not exist: %s" % _pack.path)
 	var mtime: int = FileAccess.get_modified_time(_pack.path)
@@ -176,8 +182,12 @@ func reload_if_changed() -> Dictionary:
 	if f == null:
 		return _err("io_error", "cannot open table file: %s" % _pack.path)
 	var sz: int = f.get_length()
+	var trailer_hex: String = ""
+	if sz >= TableSchema.PREAMBLE_SIZE + TableSchema.SHA256_SIZE:
+		f.seek(sz - TableSchema.SHA256_SIZE)
+		trailer_hex = f.get_buffer(TableSchema.SHA256_SIZE).hex_encode()
 	f.close()
-	if mtime == _pack.mtime and sz == _pack.file_size:
+	if mtime == _pack.mtime and sz == _pack.file_size and trailer_hex == _pack.sha256:
 		return {"ok": true, "reloaded": false, "generation": _pack.generation, "sha256": _pack.sha256}
 	return reload()
 
@@ -363,17 +373,26 @@ func get_enum_index_at(row: int, col_idx: int) -> int:
 		return -1
 	if st.col_types[col_idx] != TableSchema.ColumnType.ENUM:
 		return -1
-	return st.col_i32s[col_idx][row]
+	var ev_idx: int = st.col_i32s[col_idx][row]
+	var values: PackedStringArray = st.schema.enum_values(col_idx)
+	return ev_idx if ev_idx >= 0 and ev_idx < values.size() else -1
 
 
 ## Returns the resolved zero-based row index in the target table for a `ref` cell, or `-1` if empty.
 func get_ref_row_at(row: int, col_idx: int) -> int:
 	var st: _TableStore = _store
-	if st == null or row < 0 or row >= st.row_count or col_idx < 0 or col_idx >= st.col_types.size():
+	if st == null or _pack == null or row < 0 or row >= st.row_count or col_idx < 0 or col_idx >= st.col_types.size():
 		return -1
 	if st.col_types[col_idx] != TableSchema.ColumnType.REF:
 		return -1
-	return st.col_i32s[col_idx][row]
+	var target_row: int = st.col_i32s[col_idx][row]
+	if target_row < 0:
+		return -1
+	var target_name: String = st.schema.ref_target(col_idx)
+	if not _pack.tables.has(target_name):
+		return -1
+	var target_store: _TableStore = _pack.tables[target_name] as _TableStore
+	return target_row if target_row < target_store.row_count else -1
 
 
 func get_value_at(row: int, col_idx: int) -> Variant:
@@ -446,7 +465,7 @@ func resolve_ref_table(col: Variant) -> AaaTable:
 	if st == null:
 		return null
 	var col_idx: int = _resolve_col(col)
-	if col_idx < 0 or st.col_types[col_idx] != TableSchema.ColumnType.REF:
+	if col_idx < 0 or col_idx >= st.col_types.size() or st.col_types[col_idx] != TableSchema.ColumnType.REF:
 		return null
 	return get_table(st.schema.ref_target(col_idx))
 
@@ -457,7 +476,7 @@ func resolve_ref(key: Variant, col: Variant) -> Dictionary:
 	if st == null or _pack == null:
 		return {}
 	var col_idx: int = _resolve_col(col)
-	if col_idx < 0 or st.col_types[col_idx] != TableSchema.ColumnType.REF:
+	if col_idx < 0 or col_idx >= st.col_types.size() or st.col_types[col_idx] != TableSchema.ColumnType.REF:
 		return {}
 	var row: int = find_row(key)
 	if row < 0:
@@ -588,7 +607,7 @@ static func _snapshot_live_handles(pack: _TablePack) -> Array[AaaTable]:
 	for ref_idx: int in range(pack.handles.size()):
 		var wr: WeakRef = pack.handles[ref_idx]
 		var obj: Variant = wr.get_ref()
-		if obj != null and obj is AaaTable:
+		if obj != null and obj is AaaTable and (obj as AaaTable)._pack == pack:
 			live.append(obj as AaaTable)
 			kept_refs.append(wr)
 	pack.handles = kept_refs
@@ -602,36 +621,59 @@ static func _parse_pack_file(path: String) -> Dictionary:
 		return _err("not_found", "table file does not exist: %s" % path)
 	var t0: int = Time.get_ticks_usec()
 	var mtime: int = FileAccess.get_modified_time(path)
-	var raw: PackedByteArray = FileAccess.get_file_as_bytes(path)
-	var raw_len: int = raw.size()
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return _err("io_error", "cannot open table file: %s" % path)
+	var raw_len: int = f.get_length()
 	if raw_len == 0:
+		f.close()
 		return _err("truncated", "table file is empty: %s" % path)
 	if raw_len < TableSchema.PREAMBLE_SIZE + TableSchema.SHA256_SIZE:
+		f.close()
 		return _err("truncated", "table file too short (%d bytes)" % raw_len)
+	if raw_len > TableSchema.MAX_PACK_BYTES:
+		f.close()
+		return _err("limit_exceeded", "table file %d bytes exceeds cap %d" % [raw_len, TableSchema.MAX_PACK_BYTES])
 
-	if raw.slice(0, 4).get_string_from_ascii() != TableSchema.MAGIC:
+	# Validate the 24-byte preamble before allocating the full file buffer.
+	var preamble: PackedByteArray = f.get_buffer(TableSchema.PREAMBLE_SIZE)
+	if preamble.size() != TableSchema.PREAMBLE_SIZE:
+		f.close()
+		return _err("truncated", "failed to read preamble from %s" % path)
+	if preamble.slice(0, 4).get_string_from_ascii() != TableSchema.MAGIC:
+		f.close()
 		return _err("bad_magic", "not an ATAB table file (bad magic)")
-	var version: int = raw.decode_u32(4)
-	var flags: int = raw.decode_u32(8)
-	var table_count: int = raw.decode_u32(12)
-	var schema_len: int = raw.decode_u32(16)
-	var reserved: int = raw.decode_u32(20)
+	var version: int = preamble.decode_u32(4)
+	var flags: int = preamble.decode_u32(8)
+	var table_count: int = preamble.decode_u32(12)
+	var schema_len: int = preamble.decode_u32(16)
+	var reserved: int = preamble.decode_u32(20)
 	if version != TableSchema.VERSION:
+		f.close()
 		return _err("unsupported_version", "unsupported ATAB version %d" % version)
 	if flags != 0 or reserved != 0:
+		f.close()
 		return _err("unsupported_flags", "unsupported header flags %d / reserved %d" % [flags, reserved])
 	if table_count > TableSchema.MAX_TABLES:
+		f.close()
 		return _err("limit_exceeded", "table_count %d exceeds cap %d" % [table_count, TableSchema.MAX_TABLES])
 	if schema_len > TableSchema.MAX_SCHEMA_BYTES:
+		f.close()
 		return _err("limit_exceeded", "schema_len %d exceeds cap %d" % [schema_len, TableSchema.MAX_SCHEMA_BYTES])
 
 	var body_len: int = raw_len - TableSchema.SHA256_SIZE
 	if TableSchema.PREAMBLE_SIZE + schema_len > body_len:
+		f.close()
 		return _err("truncated", "truncated inside schema block")
 
-	# Verify full-file SHA-256 trailer before parsing schema or allocating column arrays.
-	var body_bytes: PackedByteArray = raw.slice(0, body_len)
-	var expected_sha: PackedByteArray = raw.slice(body_len, raw_len)
+	# Single-copy read: body and 32-byte trailer read directly without duplicating the full file in RAM.
+	f.seek(0)
+	var body_bytes: PackedByteArray = f.get_buffer(body_len)
+	var expected_sha: PackedByteArray = f.get_buffer(TableSchema.SHA256_SIZE)
+	f.close()
+	if body_bytes.size() != body_len or expected_sha.size() != TableSchema.SHA256_SIZE:
+		return _err("truncated", "short read on %s" % path)
+
 	var actual_sha: PackedByteArray = _sha256_bytes(body_bytes)
 	if actual_sha != expected_sha:
 		return _err("checksum_mismatch", "SHA-256 verification failed for %s" % path)
@@ -733,8 +775,14 @@ static func _parse_pack_file(path: String) -> Dictionary:
 					var need_e: int = n * 4
 					if pos + need_e > body_len:
 						return _err("truncated", "table '%s': truncated i32 column #%d" % [sch.table_name, c_idx])
-					store.col_i32s[c_idx] = PackedInt32Array() if n == 0 else body_bytes.slice(pos, pos + need_e).to_int32_array()
+					var i32_arr: PackedInt32Array = PackedInt32Array() if n == 0 else body_bytes.slice(pos, pos + need_e).to_int32_array()
 					pos += need_e
+					if ctype == TableSchema.ColumnType.ENUM:
+						var ev_limit: int = sch.enum_values(c_idx).size()
+						for ev_val: int in i32_arr:
+							if ev_val < -1 or ev_val >= ev_limit:
+								return _err("corrupt_column", "table '%s': enum index %d out of range in column #%d" % [sch.table_name, ev_val, c_idx])
+					store.col_i32s[c_idx] = i32_arr
 				TableSchema.ColumnType.STRING:
 					if pos + 4 > body_len:
 						return _err("truncated", "table '%s': truncated string header #%d" % [sch.table_name, c_idx])
@@ -773,7 +821,7 @@ static func _parse_pack_file(path: String) -> Dictionary:
 	if pos != body_len:
 		return _err("trailing_data", "unexpected %d trailing bytes in %s" % [body_len - pos, path])
 
-	# Verify every ref column's target table exists in the pack.
+	# Verify every ref column's target table exists in the pack and every target row index is in bounds.
 	for check_idx: int in range(order.size()):
 		var chk_store: _TableStore = parsed_tables[order[check_idx]] as _TableStore
 		for col_chk: int in range(chk_store.schema.column_count()):
@@ -781,6 +829,11 @@ static func _parse_pack_file(path: String) -> Dictionary:
 				var tgt: String = chk_store.schema.ref_target(col_chk)
 				if not parsed_tables.has(tgt):
 					return _err("invalid_schema", "table '%s': ref target '%s' missing from pack" % [chk_store.schema.table_name, tgt])
+				var tgt_rows: int = (parsed_tables[tgt] as _TableStore).row_count
+				var ref_arr: PackedInt32Array = chk_store.col_i32s[col_chk]
+				for ref_val: int in ref_arr:
+					if ref_val < -1 or ref_val >= tgt_rows:
+						return _err("corrupt_column", "table '%s': ref index %d out of range for '%s'" % [chk_store.schema.table_name, ref_val, tgt])
 
 	var load_ms: float = snappedf((Time.get_ticks_usec() - t0) / 1000.0, 0.01)
 	return {

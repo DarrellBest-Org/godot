@@ -59,6 +59,9 @@ INT64_MAX = (1 << 63) - 1
 MAX_TABLES = 256
 MAX_COLUMNS = 512
 MAX_ROWS = 10_000_000
+MAX_SCHEMA_BYTES = 4_194_304  # 4 MiB, matches AaaTableSchema.MAX_SCHEMA_BYTES
+MAX_BLOB_BYTES = 268_435_456  # 256 MiB, matches AaaTableSchema.MAX_BLOB_BYTES
+MAX_PACK_BYTES = 536_870_912  # 512 MiB, matches AaaTableSchema.MAX_PACK_BYTES
 MAX_ERRORS = 500
 
 _CSV_TRUE = frozenset({"true", "1", "yes"})
@@ -186,8 +189,30 @@ def _reject_json_constant(token: str) -> Any:
     raise ValueError(f"non-finite JSON number {token!r}")
 
 
+def _is_valid_utf8_str(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _safe_finite_float(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        num = float(value)
+    except OverflowError:
+        return None
+    return num if math.isfinite(num) else None
+
+
 def _parse_manifest(manifest_path: Path, readable: Callable[[Path], Path] | None = None) -> list[TableSpec]:
-    if not manifest_path.is_file():
+    try:
+        is_file = manifest_path.is_file()
+    except ValueError as exc:
+        raise AaaError("bad_path", f"Invalid manifest path {manifest_path}: {exc}.") from None
+    if not is_file:
         raise AaaError("bad_path", f"Table manifest not found: {manifest_path}.")
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
@@ -207,15 +232,15 @@ def _parse_manifest(manifest_path: Path, readable: Callable[[Path], Path] | None
         if not isinstance(entry, dict):
             raise AaaError("bad_manifest", f"Manifest table entry #{idx} must be an object.")
         name = entry.get("name")
-        if not isinstance(name, str) or not name or "\x00" in name:
-            raise AaaError("bad_manifest", f"Manifest table entry #{idx} needs a non-empty string 'name'.")
+        if not isinstance(name, str) or not name or "\x00" in name or not _is_valid_utf8_str(name):
+            raise AaaError("bad_manifest", f"Manifest table entry #{idx} needs a non-empty valid UTF-8 string 'name'.")
         if name in seen_names:
             raise AaaError("bad_manifest", f"Duplicate table name {name!r} in manifest.")
         seen_names.add(name)
 
         src_raw = entry.get("source")
-        if not isinstance(src_raw, str) or not src_raw:
-            raise AaaError("bad_manifest", f"Table {name!r} needs a non-empty 'source' path.")
+        if not isinstance(src_raw, str) or not src_raw or "\x00" in src_raw or not _is_valid_utf8_str(src_raw):
+            raise AaaError("bad_manifest", f"Table {name!r} needs a non-empty valid UTF-8 'source' path without NUL.")
         src_path = Path(src_raw)
         if not src_path.is_absolute():
             src_path = manifest_path.parent / src_path
@@ -274,8 +299,8 @@ def _parse_column(table_name: str, raw: Any) -> ColumnSpec:
         raise AaaError("bad_manifest", f"Table {table_name!r}: column entry must be an object.")
     name = raw.get("name")
     col_type = raw.get("type")
-    if not isinstance(name, str) or not name or "\x00" in name:
-        raise AaaError("bad_manifest", f"Table {table_name!r}: column needs a non-empty string 'name'.")
+    if not isinstance(name, str) or not name or "\x00" in name or not _is_valid_utf8_str(name):
+        raise AaaError("bad_manifest", f"Table {table_name!r}: column needs a non-empty valid UTF-8 string 'name'.")
     if not isinstance(col_type, str) or col_type not in VALID_TYPES:
         raise AaaError("bad_manifest", f"Table {table_name!r}, column {name!r}: unknown type {col_type!r}.")
 
@@ -285,17 +310,21 @@ def _parse_column(table_name: str, raw: Any) -> ColumnSpec:
 
     min_v = raw.get("min")
     max_v = raw.get("max")
+    min_f: float | None = None
+    max_f: float | None = None
     if min_v is not None:
-        if isinstance(min_v, bool) or not isinstance(min_v, (int, float)) or not math.isfinite(float(min_v)):
+        min_f = _safe_finite_float(min_v)
+        if min_f is None:
             raise AaaError("bad_manifest", f"Table {table_name!r}, column {name!r}: 'min' must be a finite number.")
         if col_type not in ("int", "float"):
             raise AaaError("bad_manifest", f"Table {table_name!r}, column {name!r}: 'min' only applies to int/float.")
     if max_v is not None:
-        if isinstance(max_v, bool) or not isinstance(max_v, (int, float)) or not math.isfinite(float(max_v)):
+        max_f = _safe_finite_float(max_v)
+        if max_f is None:
             raise AaaError("bad_manifest", f"Table {table_name!r}, column {name!r}: 'max' must be a finite number.")
         if col_type not in ("int", "float"):
             raise AaaError("bad_manifest", f"Table {table_name!r}, column {name!r}: 'max' only applies to int/float.")
-    if min_v is not None and max_v is not None and float(min_v) > float(max_v):
+    if min_f is not None and max_f is not None and min_f > max_f:
         raise AaaError("bad_manifest", f"Table {table_name!r}, column {name!r}: min ({min_v}) > max ({max_v}).")
 
     min_len = raw.get("min_length")
@@ -317,7 +346,7 @@ def _parse_column(table_name: str, raw: Any) -> ColumnSpec:
         if (
             not isinstance(vals_raw, list)
             or not vals_raw
-            or not all(isinstance(v, str) and v for v in vals_raw)
+            or not all(isinstance(v, str) and v and _is_valid_utf8_str(v) for v in vals_raw)
             or len(set(vals_raw)) != len(vals_raw)
         ):
             raise AaaError(
@@ -328,12 +357,16 @@ def _parse_column(table_name: str, raw: Any) -> ColumnSpec:
     target = ""
     if col_type == "ref":
         target_raw = raw.get("target")
-        if not isinstance(target_raw, str) or not target_raw:
+        if not isinstance(target_raw, str) or not target_raw or not _is_valid_utf8_str(target_raw):
             raise AaaError("bad_manifest", f"Table {table_name!r}, column {name!r}: ref needs a 'target' table name.")
         target = target_raw
 
     has_default = "default" in raw
     default = raw.get("default")
+    if required and has_default and default is None:
+        raise AaaError(
+            "bad_manifest", f"Table {table_name!r}, column {name!r}: required column cannot default to null."
+        )
     return ColumnSpec(
         name=name,
         col_type=col_type,
@@ -370,84 +403,96 @@ def _load_raw_rows(spec: TableSpec, errors: list[TableError]) -> list[tuple[int,
 def _load_csv_rows(spec: TableSpec, errors: list[TableError]) -> list[tuple[int, dict[str, Any]]] | None:
     label = spec.source_label
     try:
-        text = spec.source.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
+        with spec.source.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.reader(fh)
+            try:
+                header = next(reader)
+            except StopIteration:
+                _add_error(
+                    errors, TableError(label, spec.name, 1, "", "empty_file", "CSV file is empty (missing header row)")
+                )
+                return None
+
+            if not header or (len(header) == 1 and not header[0].strip()):
+                _add_error(
+                    errors, TableError(label, spec.name, 1, "", "empty_file", "CSV file is empty (missing header row)")
+                )
+                return None
+
+            if len(set(header)) != len(header):
+                seen: set[str] = set()
+                for col_name in header:
+                    if col_name in seen:
+                        _add_error(
+                            errors,
+                            TableError(
+                                label, spec.name, 1, col_name, "duplicate_column", f"Duplicate CSV column {col_name!r}"
+                            ),
+                        )
+                    seen.add(col_name)
+                return None
+
+            schema_names = {c.name for c in spec.columns}
+            header_set = set(header)
+            header_ok = True
+            for col in spec.columns:
+                if col.name not in header_set and (col.required and not col.has_default):
+                    _add_error(
+                        errors,
+                        TableError(
+                            label,
+                            spec.name,
+                            1,
+                            col.name,
+                            "missing_column",
+                            f"Required column {col.name!r} missing from CSV header",
+                        ),
+                    )
+                    header_ok = False
+            for col_name in header:
+                if col_name not in schema_names:
+                    _add_error(
+                        errors,
+                        TableError(
+                            label,
+                            spec.name,
+                            1,
+                            col_name,
+                            "unknown_column",
+                            f"Column {col_name!r} is not declared in schema",
+                        ),
+                    )
+                    header_ok = False
+            if not header_ok:
+                return None
+
+            rows: list[tuple[int, dict[str, Any]]] = []
+            width = len(header)
+            for row_num, cells in enumerate(reader, start=2):
+                if len(rows) >= MAX_ROWS:
+                    _add_error(
+                        errors,
+                        TableError(label, spec.name, row_num, "", "limit_exceeded", f"Row count exceeds {MAX_ROWS}"),
+                    )
+                    return None
+                if len(cells) != width:
+                    _add_error(
+                        errors,
+                        TableError(
+                            label,
+                            spec.name,
+                            row_num,
+                            "",
+                            "column_count_mismatch",
+                            f"Expected {width} columns, got {len(cells)}",
+                        ),
+                    )
+                    continue
+                rows.append((row_num, dict(zip(header, cells, strict=True))))
+            return rows
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
         _add_error(errors, TableError(label, spec.name, 0, "", "invalid_source", f"Cannot read CSV: {exc}"))
         return None
-    if not text.strip():
-        _add_error(errors, TableError(label, spec.name, 1, "", "empty_file", "CSV file is empty (missing header row)"))
-        return None
-
-    reader = csv.reader(text.splitlines(keepends=True))
-    try:
-        header = next(reader)
-    except StopIteration:
-        _add_error(errors, TableError(label, spec.name, 1, "", "empty_file", "CSV file has no header row"))
-        return None
-
-    if len(set(header)) != len(header):
-        seen: set[str] = set()
-        for col_name in header:
-            if col_name in seen:
-                _add_error(
-                    errors,
-                    TableError(label, spec.name, 1, col_name, "duplicate_column", f"Duplicate CSV column {col_name!r}"),
-                )
-            seen.add(col_name)
-        return None
-
-    schema_names = {c.name for c in spec.columns}
-    header_set = set(header)
-    header_ok = True
-    for col in spec.columns:
-        if col.name not in header_set and (col.required and not col.has_default):
-            _add_error(
-                errors,
-                TableError(
-                    label,
-                    spec.name,
-                    1,
-                    col.name,
-                    "missing_column",
-                    f"Required column {col.name!r} missing from CSV header",
-                ),
-            )
-            header_ok = False
-    for col_name in header:
-        if col_name not in schema_names:
-            _add_error(
-                errors,
-                TableError(
-                    label, spec.name, 1, col_name, "unknown_column", f"Column {col_name!r} is not declared in schema"
-                ),
-            )
-            header_ok = False
-    if not header_ok:
-        return None
-
-    rows: list[tuple[int, dict[str, Any]]] = []
-    width = len(header)
-    for row_num, cells in enumerate(reader, start=2):
-        if len(rows) >= MAX_ROWS:
-            _add_error(
-                errors, TableError(label, spec.name, row_num, "", "limit_exceeded", f"Row count exceeds {MAX_ROWS}")
-            )
-            return None
-        if len(cells) != width:
-            _add_error(
-                errors,
-                TableError(
-                    label,
-                    spec.name,
-                    row_num,
-                    "",
-                    "column_count_mismatch",
-                    f"Expected {width} columns, got {len(cells)}",
-                ),
-            )
-            continue
-        rows.append((row_num, dict(zip(header, cells, strict=True))))
-    return rows
 
 
 def _load_json_rows(spec: TableSpec, errors: list[TableError]) -> list[tuple[int, dict[str, Any]]] | None:
@@ -529,7 +574,7 @@ def _parse_cell(
     is_empty = (not present) or (raw_val is None) or (is_csv and raw_val == "" and col.col_type != "string")
 
     if is_empty:
-        if col.has_default:
+        if col.has_default and col.default is not None:
             raw_val = col.default
             is_csv = False
         elif not col.required:
@@ -587,6 +632,12 @@ def _parse_cell(
             TableError(
                 label, spec.name, row_num, col.name, "missing_value", f"Missing required ref value for {col.name!r}"
             ),
+        )
+        return False, None
+    if not _is_valid_utf8_str(raw_val):
+        _add_error(
+            errors,
+            TableError(label, spec.name, row_num, col.name, "invalid_utf8", f"Invalid UTF-8 in ref {col.name!r}"),
         )
         return False, None
     return True, raw_val
@@ -680,7 +731,16 @@ def _parse_float(
                 TableError(label, table_name, row_num, col.name, "wrong_type", f"Expected float, got {raw_val!r}"),
             )
             return False, 0.0
-        val = float(raw_val)
+        try:
+            val = float(raw_val)
+        except OverflowError:
+            _add_error(
+                errors,
+                TableError(
+                    label, table_name, row_num, col.name, "non_finite", f"Float overflow for {raw_val!r} is not allowed"
+                ),
+            )
+            return False, 0.0
 
     if not math.isfinite(val):
         _add_error(
@@ -755,6 +815,12 @@ def _parse_string(
             TableError(
                 label, table_name, row_num, col.name, "wrong_type", f"Expected string, got {type(raw_val).__name__}"
             ),
+        )
+        return False, ""
+    if not _is_valid_utf8_str(raw_val):
+        _add_error(
+            errors,
+            TableError(label, table_name, row_num, col.name, "invalid_utf8", "String contains invalid UTF-8 surrogate"),
         )
         return False, ""
     if is_key and (raw_val == "" or "\x00" in raw_val):
@@ -972,8 +1038,10 @@ def _pack_binary(tables: list[ParsedTable]) -> bytes:
             elif col.col_type == "string":
                 if col_idx == spec.key_index and key_delimited:
                     blob = KEY_DELIM.join(vals).encode("utf-8") if n > 0 else b""
-                    if len(blob) > 0x7FFFFFFF:
-                        raise AaaError("limit_exceeded", f"Table {spec.name!r} key blob exceeds 2 GiB.")
+                    if len(blob) > MAX_BLOB_BYTES:
+                        raise AaaError(
+                            "limit_exceeded", f"Table {spec.name!r} key blob exceeds {MAX_BLOB_BYTES} bytes."
+                        )
                     buf += struct.pack("<I", len(blob))
                     buf += blob
                 else:
@@ -984,8 +1052,11 @@ def _pack_binary(tables: list[ParsedTable]) -> bytes:
                         pos += len(part)
                         offsets[i + 1] = pos
                     blob = b"".join(parts)
-                    if len(blob) > 0x7FFFFFFF:
-                        raise AaaError("limit_exceeded", f"Table {spec.name!r} column {col.name!r} blob exceeds 2 GiB.")
+                    if len(blob) > MAX_BLOB_BYTES:
+                        raise AaaError(
+                            "limit_exceeded",
+                            f"Table {spec.name!r} column {col.name!r} blob exceeds {MAX_BLOB_BYTES} bytes.",
+                        )
                     buf += struct.pack("<I", len(blob))
                     buf += struct.pack(f"<{n + 1}i", *offsets)
                     buf += blob
@@ -1005,10 +1076,14 @@ def _pack_binary(tables: list[ParsedTable]) -> bytes:
         table_blobs.append(bytes(buf))
 
     schema_bytes = json.dumps({"tables": schema_tables}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(schema_bytes) > MAX_SCHEMA_BYTES:
+        raise AaaError("limit_exceeded", f"Pack schema exceeds {MAX_SCHEMA_BYTES} bytes.")
     body = bytearray(PREAMBLE_STRUCT.pack(MAGIC, VERSION, 0, len(tables), len(schema_bytes), 0))
     body += schema_bytes
     for blob in table_blobs:
         body += blob
+    if len(body) + SHA256_SIZE > MAX_PACK_BYTES:
+        raise AaaError("limit_exceeded", f"Pack exceeds {MAX_PACK_BYTES} bytes.")
     digest = hashlib.sha256(body).digest()
     body += digest
     return bytes(body)
@@ -1054,16 +1129,16 @@ def build_tables(manifest_path: Path, out_path: Path, readable: Callable[[Path],
     tmp_path = out_path.with_name(out_path.name + ".tmp")
     tmp_path.write_bytes(payload)
     tmp_path.replace(out_path)
-    sha256 = hashlib.sha256(payload).hexdigest()
-    body_sha256 = payload[-SHA256_SIZE:].hex()
+    content_sha256 = payload[-SHA256_SIZE:].hex()
+    file_sha256 = hashlib.sha256(payload).hexdigest()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return {
         "ok": True,
         "manifest": str(manifest_path),
         "out": str(out_path),
         "bytes": len(payload),
-        "sha256": sha256,
-        "body_sha256": body_sha256,
+        "sha256": content_sha256,
+        "file_sha256": file_sha256,
         "tables": [{"name": t.spec.name, "source": t.spec.source_label, "rows": t.row_count} for t in parsed],
         "total_rows": sum(t.row_count for t in parsed),
         "error_count": 0,
@@ -1157,4 +1232,4 @@ def read_pack(path: Path) -> LoadedPack:
 
     if pos != len(body):
         raise AaaError("bad_table_binary", f"{path}: {len(body) - pos} trailing bytes.")
-    return LoadedPack(version=version, sha256=hashlib.sha256(raw).hexdigest(), tables=loaded, order=tuple(order))
+    return LoadedPack(version=version, sha256=trailer.hex(), tables=loaded, order=tuple(order))

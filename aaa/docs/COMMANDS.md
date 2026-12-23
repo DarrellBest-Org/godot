@@ -1958,8 +1958,10 @@ checksum.
   pre-built open-addressing 31-bit DJB2 hash index matching Godot's `String.hash() & 0x7FFFFFFF`; integer keys use
   sorted `PackedInt64Array.bsearch()`. Sibling tables in the same pack (`get_table(name)`, `resolve_ref(key, col)`)
   share storage without reference cycles (`WeakRef`).
-- **Live reload**: `reload()` and `reload_if_changed()` verify the SHA-256 trailer, schema, bounds and float finiteness
-  into temporary stores before swapping `self` and all sibling handles atomically and emitting `reloaded(generation)`.
+- **Live reload**: `reload()` and `reload_if_changed()` check file size, mtime and the 32-byte SHA-256 trailer
+  (catching same-second, same-size rebuilds), then verify the header, SHA-256, schema, bounds, float finiteness,
+  and enum/ref index ranges into temporary stores before swapping `self` and all sibling handles atomically and
+  emitting `reloaded(generation)`. Both Python and GDScript report the verified 32-byte trailer digest as `sha256`.
   Any failure keeps the previous table and generation intact and emits nothing; recursive reloads from inside a
   `reloaded` listener are refused as `reload_in_progress`.
 - **Exports**: include `*.aaatab` in the export preset's non-resource filters.
