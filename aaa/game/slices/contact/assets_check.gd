@@ -6,7 +6,9 @@ extends SceneTree
 ##     godot --path game --script res://slices/contact/assets_check.gd -- <out png> '<case json>'
 ##
 ## Case keys: engine (bool), length (0 to 2), thickness, blur, effect (AaaContactShadows properties), tight (bool),
-## reference (bool: a 16384 shadow map, next to no bias), time_of_day is fixed. Needs a renderer.
+## reference (bool: a 16384 shadow map, next to no bias). Prints GPU_MS, the mean GPU time of frames 3 to 5 (real on a
+## GPU, meaningless on llvmpipe). Needs a renderer. Do not leave an override.cfg with the contact_shadow setting in the
+## project: the case sets the project setting itself, and an override would turn the engine's on in every case.
 
 const SIZE := Vector2i(960, 540)
 const ASSETS := "res://assets/polyhaven/"
@@ -113,8 +115,15 @@ func _run() -> void:
 		var compositor := Compositor.new()
 		compositor.compositor_effects = [contact]
 		camera.compositor = compositor
+	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
+	var gpu := 0.0
+	var counted := 0
 	for i in 8:
 		await RenderingServer.frame_post_draw
+		if i >= 3 and i < 6:
+			gpu += RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid())
+			counted += 1
+	print("GPU_MS %.3f" % (gpu / counted))
 	root.get_texture().get_image().save_png(args[0])
 	quit(0)
 
