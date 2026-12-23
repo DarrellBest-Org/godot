@@ -22,6 +22,22 @@ class _ClockPlayer extends Node:
 		return pos
 
 
+## AaaLipSync subclass that supplies its own deterministic audio-driver mix clock instead of host AudioServer ticks.
+class _DrivenClockLipSync extends AaaLipSync:
+	var sim_since_mix := 0.0
+	var sim_to_next_mix := 0.020
+	var sim_latency := 0.015
+
+	func _get_time_since_last_mix() -> float:
+		return sim_since_mix
+
+	func _get_time_to_next_mix() -> float:
+		return sim_to_next_mix
+
+	func _get_output_latency() -> float:
+		return sim_latency
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -218,43 +234,71 @@ func _run() -> void:
 	report["freed_safety"] = {"active_after_free": freed_active}
 
 	# 5. 60-second audio clock sync through `_process(biased_delta)`: +11% delta bias (+6.6 s if integrated)
-	# must produce < 1 frame drift against the audio clock and hit late PP/AA markers at 58.5 s / 59.0 s.
+	# must produce < 1 frame drift against its own deterministic mix clock, clamp a 400 ms late mix without
+	# leaping ahead or stalling the mouth on recovery, and hit late PP/AA markers at 58.5 s / 59.0 s.
 	var clock := _ClockPlayer.new()
 	root.add_child(clock)
-	lip.audio_player = clock
-	var long_loaded := lip.load_file(args[2])
+	var drift_lip := _DrivenClockLipSync.new()
+	drift_lip.target = head
+	drift_lip.audio_player = clock
+	root.add_child(drift_lip)
+	var long_loaded := drift_lip.load_file(args[2])
 	var long_data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args[2]))
 	var long_mids := _segment_midpoints(long_data["segments"])
 	var t_pp := float(long_mids.get("PP", 58.5))
 	var t_aa := float(long_mids.get("AA", 59.0))
+	var mix_period := 0.020
+	var sim_latency := 0.015
+	drift_lip.sim_latency = sim_latency
 	var max_clock_err_ms := 0.0
 	var late_pp := 0.0
 	var late_aa := 0.0
 	var prev_drift_t := -1.0
 	var drift_reversals := 0
-	lip.play("", false)
+	drift_lip.play("", false)
 	for f in 3600:
 		var biased_delta := 0.0185 + 0.004 * float((f * 37) % 100 - 50) / 100.0
-		clock.pos = float(f) / 60.0
-		var before := maxf(0.0, clock.pos + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency())
-		lip._process(biased_delta)
-		var after := maxf(0.0, clock.pos + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency())
-		var got := lip.get_last_time()
+		var audio_t := float(f) / 60.0
+		var mix_pos := floorf(audio_t / mix_period) * mix_period
+		var since_mix := audio_t - mix_pos
+		clock.pos = mix_pos
+		drift_lip.sim_since_mix = since_mix
+		drift_lip.sim_to_next_mix = mix_period - since_mix
+		var expected := maxf(0.0, audio_t - sim_latency)
+		drift_lip._process(biased_delta)
+		var got := drift_lip.get_last_time()
 		if prev_drift_t >= 0.0 and got < prev_drift_t - 1e-6:
 			drift_reversals += 1
 		prev_drift_t = got
-		var lo := minf(before, after)
-		var hi := maxf(before, after)
-		var err := 0.0 if (got >= lo and got <= hi) else minf(absf(got - lo), absf(got - hi))
-		max_clock_err_ms = maxf(max_clock_err_ms, err * 1000.0)
+		max_clock_err_ms = maxf(max_clock_err_ms, absf(got - expected) * 1000.0)
 		if absf(got - t_pp) <= 0.012:
 			head._process(0.0)
 			late_pp = maxf(late_pp, float(_strengths(head).get("mouthClose", 0.0)))
 		if absf(got - t_aa) <= 0.012:
 			head._process(0.0)
 			late_aa = maxf(late_aa, float(_strengths(head).get("jawOpen", 0.0)))
-	lip.stop()
-	lip.audio_player = player
+	drift_lip.stop()
+
+	# Simulate a 400 ms late mix (busy CPU): time_since_last_mix grows far past mix_period while playback_pos
+	# stalls at 30.000 s. Must clamp to the end of the current mix buffer and resume immediately when the next
+	# mix arrives instead of leaping 400 ms ahead or freezing the mouth on recovery.
+	drift_lip.play("", false)
+	clock.pos = 30.000
+	drift_lip.sim_since_mix = 0.005
+	drift_lip.sim_to_next_mix = mix_period - 0.005
+	drift_lip._process(0.016)
+	drift_lip.sim_since_mix = 0.400
+	drift_lip.sim_to_next_mix = mix_period - 0.400
+	drift_lip._process(0.016)
+	var late_mix_clamped_t := drift_lip.get_last_time()
+	clock.pos = 30.020
+	drift_lip.sim_since_mix = 0.005
+	drift_lip.sim_to_next_mix = mix_period - 0.005
+	drift_lip._process(0.016)
+	var late_mix_recovered_t := drift_lip.get_last_time()
+	drift_lip.stop()
+	root.remove_child(drift_lip)
+	drift_lip.free()
 	root.remove_child(clock)
 	clock.free()
 	head._process(0.0)
@@ -262,6 +306,8 @@ func _run() -> void:
 		"loaded": long_loaded,
 		"max_clock_err_ms": snappedf(max_clock_err_ms, 0.001),
 		"monotonic_reversals": drift_reversals,
+		"late_mix_clamped_t": snappedf(late_mix_clamped_t, 0.001),
+		"late_mix_recovered_t": snappedf(late_mix_recovered_t, 0.001),
 		"late_pp_close": snappedf(late_pp, 0.001),
 		"late_aa_jaw": snappedf(late_aa, 0.001),
 	}

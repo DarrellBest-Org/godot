@@ -60,6 +60,8 @@ const MAX_FRAMES := 1_080_000
 const MAX_JSON_BYTES := 64 * 1024 * 1024
 ## Drop in raw `get_playback_position()` (seconds) treated as an intentional seek/loop rather than mix-clock jitter.
 const SEEK_BACK_THRESHOLD := 0.05
+## Upper bound (seconds) on sub-buffer extrapolation from `get_time_since_last_mix()` during a late audio mix.
+const MAX_MIX_EXTRAPOLATION := 0.05
 const _VISEME_COUNT := 12
 
 ## Target face: an AaaHead, a MeshInstance3D with ARKit blend shapes, or any node implementing `set_expression`.
@@ -386,16 +388,19 @@ func sample_at(time_sec: float) -> void:
 	_sample_time(time_sec)
 
 
-## Latency-compensated audio-clock evaluation: `t = playback_pos + (time_since_mix - output_latency) * pitch_scale`.
-## Never integrates frame `delta` (zero cumulative drift), and clamps small backward jitter from mix-boundary resets
-## or output-latency shifts while still allowing intentional backward seeks/loops (`playback_pos` drop > 50 ms).
+## Latency-compensated audio-clock evaluation: `t = playback_pos + (clamped_since_mix - output_latency) * pitch_scale`.
+## Never integrates frame `delta` (zero cumulative drift), clamps `time_since_mix` to `max_mix_extrap` so a late mix
+## on a busy CPU never leaps ahead or stalls the mouth on recovery, and clamps small backward jitter while still
+## allowing intentional backward seeks/loops (`playback_pos` drop > 50 ms).
 func sync_audio_clock(
 	playback_pos: float,
 	time_since_mix: float,
 	output_latency: float,
 	pitch_scale: float = 1.0,
+	max_mix_extrap: float = MAX_MIX_EXTRAPOLATION,
 ) -> float:
-	var raw_t := maxf(0.0, playback_pos + (time_since_mix - output_latency) * pitch_scale)
+	var clamped_mix := clampf(time_since_mix, 0.0, maxf(0.0, max_mix_extrap))
+	var raw_t := maxf(0.0, playback_pos + (clamped_mix - output_latency) * pitch_scale)
 	var t := raw_t
 	if _has_clock_sample:
 		var sought_back := playback_pos < _last_playback_pos - SEEK_BACK_THRESHOLD
@@ -480,7 +485,12 @@ func _process(delta: float) -> void:
 	if _mode == Mode.BAKED:
 		var pos := float(audio_player.call(&"get_playback_position"))
 		var pitch := maxf(0.0, float(audio_player.get(&"pitch_scale")))
-		var t := sync_audio_clock(pos, AudioServer.get_time_since_last_mix(), AudioServer.get_output_latency(), pitch)
+		var since_mix := _get_time_since_last_mix()
+		# `since_mix + time_to_next_mix` equals the audio driver's mix buffer length; capping extrapolation there
+		# prevents a delayed audio thread from leaping ahead of real playback or freezing the mouth on recovery.
+		var mix_period := maxf(0.0, since_mix + _get_time_to_next_mix())
+		var max_extrap := minf(mix_period, MAX_MIX_EXTRAPOLATION)
+		var t := sync_audio_clock(pos, since_mix, _get_output_latency(), pitch, max_extrap)
 		if t > _duration + (1.0 / _fps):
 			stop()
 	else:
@@ -492,6 +502,18 @@ func _process(delta: float) -> void:
 		var mid_high := _band_level(1200.0, 3000.0)
 		var high := _band_level(3500.0, 7500.0)
 		drive_live_bands(low, mid_low, mid_high, high, delta)
+
+
+func _get_time_since_last_mix() -> float:
+	return AudioServer.get_time_since_last_mix()
+
+
+func _get_time_to_next_mix() -> float:
+	return AudioServer.get_time_to_next_mix()
+
+
+func _get_output_latency() -> float:
+	return AudioServer.get_output_latency()
 
 
 func _band_level(lo_hz: float, hi_hz: float) -> float:

@@ -438,11 +438,14 @@ def test_godot_lipsync_runtime_drift_fallback_and_budget(settings: Settings, tmp
     # 5. Freed `target` and `audio_player` produce no runtime errors and stop cleanly.
     assert report["freed_safety"] == {"active_after_free": False}
 
-    # 6. 60-second clock sync via `_process(biased_delta)`: drift strictly < 1 frame (16.67 ms) and late markers hit.
+    # 6. 60-second clock sync via `_process(biased_delta)`: drift strictly < 1 frame (16.67 ms), late mix clamped
+    # to the current mix buffer without stalling recovery, and late markers hit.
     drift = report["drift_60s"]
     assert drift["loaded"] is True
     assert drift["monotonic_reversals"] == 0, drift
     assert drift["max_clock_err_ms"] < 16.67, drift
+    assert drift["late_mix_clamped_t"] == pytest.approx(30.005, abs=1e-3), drift
+    assert drift["late_mix_recovered_t"] == pytest.approx(30.010, abs=1e-3), drift
     assert drift["late_pp_close"] >= 0.95 and drift["late_aa_jaw"] > 0.55, drift
 
     # 7. Live spectrum fallback via `_process()` + AudioEffectSpectrumAnalyzer on Master bus, plus band checks.
