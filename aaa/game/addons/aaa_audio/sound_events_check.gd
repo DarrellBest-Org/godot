@@ -902,7 +902,14 @@ func _check_robustness() -> Dictionary:
 	var null_opts_ok: bool = h_null_opts > 0 and is_finite(float(null_info["pitch"])) and is_finite(float(null_info["volume_db"]))
 	var ev_null_layer := SoundEvent.new()
 	ev_null_layer.event_name = &"null_layer_ev"
-	ev_null_layer.layers.append({"takes": [tone], "volume_db": null, "pitch_scale": null, "no_repeat_window": null})
+	ev_null_layer.layers.append({
+		"takes": [tone, 123, "bad"],
+		"intro": "bad_stream",
+		"outro": 42,
+		"volume_db": null,
+		"pitch_scale": null,
+		"no_repeat_window": null,
+	})
 	var null_layer_ok: bool = not ev_null_layer.resolved_layers().is_empty()
 	var bad_duck_refused: bool = not pool.get_ducking().add_rule(&"bad", &"a", &"b", NAN)
 	var stop_missing_false: bool = not pool.stop(999999)

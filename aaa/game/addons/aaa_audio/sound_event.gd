@@ -251,9 +251,10 @@ static func _collect_streams(raw_takes: Variant) -> Array[AudioStream]:
 		return clean
 	var src: Array = raw_takes as Array
 	for item: Variant in src:
-		var stream := item as AudioStream
-		if stream != null and stream_length(stream) > 0.0:
-			clean.append(stream)
+		if item is AudioStream:
+			var stream := item as AudioStream
+			if stream_length(stream) > 0.0:
+				clean.append(stream)
 	return clean
 
 
@@ -266,8 +267,10 @@ static func _normalize_layer(
 	ev_bus: StringName
 ) -> Dictionary:
 	var clean_takes: Array[AudioStream] = _collect_streams(raw.get("takes", []))
-	var intro_s: AudioStream = raw.get("intro", null) as AudioStream
-	var outro_s: AudioStream = raw.get("outro", null) as AudioStream
+	var intro_v: Variant = raw.get("intro", null)
+	var outro_v: Variant = raw.get("outro", null)
+	var intro_s: AudioStream = intro_v as AudioStream if intro_v is AudioStream else null
+	var outro_s: AudioStream = outro_v as AudioStream if outro_v is AudioStream else null
 	var intro_len: float = stream_length(intro_s)
 	var outro_len: float = stream_length(outro_s)
 	if intro_len <= 0.0:

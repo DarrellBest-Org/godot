@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 
 from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,7 +105,12 @@ def test_bus_layout_and_addon_scripts_present() -> None:
 def sound_events_report(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
     work_dir = tmp_path_factory.mktemp("aaa_sound_events")
     settings = replace(Settings.load(), root=ROOT, project=ROOT / "game", artifacts=work_dir / "artifacts")
-    lines = Platform(settings).build("res://addons/aaa_audio/sound_events_check.gd", [str(work_dir)])["lines"]
+    try:
+        lines = Platform(settings).build("res://addons/aaa_audio/sound_events_check.gd", [str(work_dir)])["lines"]
+    except AaaError as exc:
+        errs = exc.details.get("errors") or []
+        tail = exc.details.get("tail") or ""
+        raise AssertionError(f"{exc}\nerrors: {errs}\ntail:\n{tail}") from exc
     marker = "BUILD SOUNDEVENTS "
     line = next(entry for entry in lines if entry.startswith(marker))
     return work_dir, dict(json.loads(line[len(marker) :]))

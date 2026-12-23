@@ -41,7 +41,19 @@ var _bus_effects: Array[AudioEffectAmplify] = []
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
-		detach_audio_server()
+		# RefCounted cannot re-reference `self` once refcount reaches 0 (`self` is null inside
+		# PREDELETE in GDScript), so detach owned effects directly from member storage.
+		for b: int in range(_bus_names.size()):
+			var fx: AudioEffectAmplify = _bus_effects[b]
+			if fx != null:
+				var bus_idx: int = AudioServer.get_bus_index(_bus_names[b])
+				if bus_idx >= 0:
+					for i: int in range(AudioServer.get_bus_effect_count(bus_idx) - 1, -1, -1):
+						if AudioServer.get_bus_effect(bus_idx, i) == fx:
+							AudioServer.remove_bus_effect(bus_idx, i)
+							break
+				_bus_effects[b] = null
+			_bus_applied_db[b] = 0.0
 
 
 ## Registers or replaces a ducking rule. Returns false when inputs are empty or non-finite.

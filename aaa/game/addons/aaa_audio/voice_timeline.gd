@@ -49,6 +49,8 @@ func bind_pool(pool: Node, capacity: int = 360) -> void:
 	if is_instance_valid(voice_pool) and voice_pool != pool:
 		_disconnect_pool(voice_pool)
 		_release_owned_timeline()
+	elif not is_instance_valid(voice_pool):
+		_owns_timeline = false
 	voice_pool = pool
 	_capacity = maxi(capacity, 0)
 	_last_revision = -1

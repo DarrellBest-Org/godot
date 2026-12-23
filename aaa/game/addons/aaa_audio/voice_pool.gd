@@ -1713,7 +1713,7 @@ func _capture_mix_slice(delta: float) -> void:
 				sp = fposmod(sp, float(src_frames))
 			elif sp >= float(src_frames - 1):
 				break
-			var idx0: int = int(floor(sp))
+			var idx0: int = clampi(int(floor(sp)), 0, src_frames - 1)
 			var frac: float = sp - float(idx0)
 			var idx1: int = (idx0 + 1) % src_frames if looping else mini(idx0 + 1, src_frames - 1)
 			var off0: int = idx0 * 2 * src_channels
