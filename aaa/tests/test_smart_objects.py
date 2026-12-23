@@ -170,6 +170,8 @@ def test_reentrant_slot_released_listeners(smart_object_report: dict[str, Any]) 
     assert reent["prune_reent_ok"]
     assert reent["rel_all_reent_ok"]
     assert reent["stale_unreg_ok"]
+    assert reent["predelete_detached"]
+    assert reent["rereg_after_drop"]
 
 
 @pytest.mark.godot

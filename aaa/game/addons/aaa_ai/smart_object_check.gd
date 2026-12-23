@@ -449,13 +449,13 @@ func _check_reentrancy() -> Dictionary:
 		if r == &"timeout" or r == &"released":
 			idx3.release_all_for_agent(ag_b))
 	idx3.advance(3.0)
-	var prune_reent_ok := idx3.active_claim_count() == 0 and idx3.stats()["free"] == 4
+	var prune_reent_ok: bool = idx3.active_claim_count() == 0 and int(idx3.stats()["free"]) == 4
 	idx3.claim(p_hs[0], ag_a, 0.0)
 	idx3.claim(p_hs[1], ag_b, 0.0)
 	idx3.claim(p_hs[2], ag_a, 0.0)
 	idx3.claim(p_hs[3], ag_b, 0.0)
 	idx3.release_all_for_agent(ag_a)
-	var rel_all_reent_ok := idx3.active_claim_count() == 0 and idx3.stats()["free"] == 4
+	var rel_all_reent_ok: bool = idx3.active_claim_count() == 0 and int(idx3.stats()["free"]) == 4
 
 	# 4. Listener unregisters object during _check_slot_stale inside claim().
 	var idx4 := SmartObjectIndex.new(8.0, 5.0)
@@ -471,6 +471,16 @@ func _check_reentrancy() -> Dictionary:
 	var claim_after_unreg := idx4.claim(ch, ag_grab, 0.0)
 	var stale_unreg_ok := not claim_after_unreg and idx4.slot_count() == 0
 
+	# 5. Dropping a RefCounted AaaSmartObjectIndex while objects are registered detaches them cleanly on PREDELETE.
+	var drop_obj := SmartObject.new()
+	drop_obj.tags = PackedStringArray([SmartObject.TAG_SIT])
+	_register_into_ephemeral_index(drop_obj)
+	var predelete_detached: bool = not drop_obj.is_transform_notification_enabled() and not drop_obj.is_local_transform_notification_enabled()
+	var idx5 := SmartObjectIndex.new(8.0, 5.0)
+	var rereg_after_drop: bool = idx5.register(drop_obj).size() == 1
+	idx5.unregister(drop_obj)
+	drop_obj.free()
+
 	for po in p_objs:
 		po.free()
 	ag_a.free()
@@ -485,7 +495,13 @@ func _check_reentrancy() -> Dictionary:
 		"query_reent_ok": query_reent_ok, "unreg_reent_ok": unreg_reent_ok,
 		"prune_reent_ok": prune_reent_ok, "rel_all_reent_ok": rel_all_reent_ok,
 		"stale_unreg_ok": stale_unreg_ok,
+		"predelete_detached": predelete_detached, "rereg_after_drop": rereg_after_drop,
 	}
+
+
+func _register_into_ephemeral_index(obj: SmartObject) -> void:
+	var tmp_idx := SmartObjectIndex.new(8.0, 5.0)
+	tmp_idx.register(obj)
 
 
 func _check_large_nonfinite_and_cell_size() -> Dictionary:

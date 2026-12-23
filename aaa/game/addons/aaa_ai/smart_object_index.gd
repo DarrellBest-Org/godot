@@ -51,6 +51,7 @@ var cell_size: float = DEFAULT_CELL_SIZE:
 var default_claim_timeout: float = DEFAULT_CLAIM_TIMEOUT
 
 var _inv_cell_size: float = 1.0 / DEFAULT_CELL_SIZE
+var _self_id: int = 0
 var _now_sec: float = 0.0
 var _next_stable_id: int = 1
 
@@ -111,6 +112,7 @@ class _DebugBuf extends RefCounted:
 
 
 func _init(p_cell_size: float = DEFAULT_CELL_SIZE, p_default_timeout: float = DEFAULT_CLAIM_TIMEOUT) -> void:
+	_self_id = get_instance_id()
 	cell_size = maxf(p_cell_size, 0.5) if is_finite(p_cell_size) else DEFAULT_CELL_SIZE
 	_inv_cell_size = 1.0 / cell_size
 	default_claim_timeout = maxf(p_default_timeout, 0.0) if is_finite(p_default_timeout) else DEFAULT_CLAIM_TIMEOUT
@@ -128,10 +130,13 @@ func _init(p_cell_size: float = DEFAULT_CELL_SIZE, p_default_timeout: float = DE
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
-		var my_id := get_instance_id()
-		for oid in _objects.size():
-			if _obj_alive[oid] == 1 and _objects[oid] != null and is_instance_valid(_objects[oid]):
-				_objects[oid]._detach_index(my_id)
+		_detach_all_objects(_objects, _obj_alive, _self_id)
+
+
+static func _detach_all_objects(objs: Array[SmartObject], alive: PackedByteArray, index_id: int) -> void:
+	for oid in objs.size():
+		if alive[oid] == 1 and objs[oid] != null and is_instance_valid(objs[oid]):
+			objs[oid]._detach_index(index_id)
 
 
 ## Registers `obj` and all of its slots (adding one default identity slot if empty). Idempotent per index.
@@ -139,7 +144,7 @@ func register(obj: SmartObject) -> PackedInt32Array:
 	if obj == null or not is_instance_valid(obj):
 		push_error("AaaSmartObjectIndex: cannot register null or freed object.")
 		return PackedInt32Array()
-	var my_id := get_instance_id()
+	var my_id := _self_id
 	if obj._index_id == my_id and obj._index_obj_id >= 0 and obj._index_obj_id < _objects.size() and _obj_alive[obj._index_obj_id] == 1:
 		return handles_for(obj)
 	if obj._index_id != 0 and obj._index_id != my_id and is_instance_id_valid(obj._index_id):
@@ -180,13 +185,13 @@ func register(obj: SmartObject) -> PackedInt32Array:
 
 
 func unregister(obj: SmartObject) -> bool:
-	if obj == null or not is_instance_valid(obj) or obj._index_id != get_instance_id():
+	if obj == null or not is_instance_valid(obj) or obj._index_id != _self_id:
 		return false
 	return _unregister_obj_id(obj._index_obj_id, false)
 
 
 func handles_for(obj: SmartObject) -> PackedInt32Array:
-	if obj == null or not is_instance_valid(obj) or obj._index_id != get_instance_id():
+	if obj == null or not is_instance_valid(obj) or obj._index_id != _self_id:
 		return PackedInt32Array()
 	var oid := obj._index_obj_id
 	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0:
@@ -601,9 +606,9 @@ func _query_core(
 		var qz := origin.z
 		var r2 := radius * radius
 		var inv := _inv_cell_size
-		var span_x_f := ceil((qx + radius) * inv) - floor((qx - radius) * inv) + 1.0
-		var span_z_f := ceil((qz + radius) * inv) - floor((qz - radius) * inv) + 1.0
-		var use_linear := (
+		var span_x_f: float = ceilf((qx + radius) * inv) - floorf((qx - radius) * inv) + 1.0
+		var span_z_f: float = ceilf((qz + radius) * inv) - floorf((qz - radius) * inv) + 1.0
+		var use_linear: bool = (
 			span_x_f * span_z_f > float(_slot_count)
 			or (absf(qx) + radius) * inv > 2.0e9
 			or (absf(qz) + radius) * inv > 2.0e9
@@ -837,7 +842,7 @@ func _unregister_obj_id_no_emit(oid: int, from_predelete: bool, pending: Array) 
 	_free_obj_ids.append(oid)
 	_alive_obj_count -= 1
 	if not from_predelete and obj != null and is_instance_valid(obj):
-		obj._detach_index(get_instance_id())
+		obj._detach_index(_self_id)
 	for s in sids:
 		_free_slot_no_emit(s, obj, pending)
 	return true
