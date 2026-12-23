@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Draws one copy of a [VirtualMesh] for each transform in [member instance_transforms]. Every frame a compute shader tests every cluster of every copy and keeps the cut whose simplification error projects to at most [member lod_error_pixels] pixels, so near copies get the source detail and far copies get coarse clusters, with no cracks inside a copy. The chosen triangles of all copies are packed into one index buffer, see [member triangle_budget], and drawn with one indirect draw command per copy. All copies share one vertex buffer and one material.
-		The import option [b]Meshes &gt; Virtual Geometry[/b] of a 3D scene uses this node for its detailed static meshes, with one node per surface. Meshes that are skinned or have blend shapes, a script, or an animated material stay ordinary meshes.
+		The import option [b]Meshes &gt; Virtual Geometry[/b] of a 3D scene uses this node for its detailed static meshes, with one node per surface. With [b]Meshes &gt; Virtual Geometry Skinned[/b], skinned meshes become [VirtualMeshInstance3D] nodes that follow the same [Skeleton3D]; without it they stay ordinary meshes. So do meshes with blend shapes, a script, or an animated material.
 		[b]Note:[/b] [LightmapGI] and [VoxelGI] leave this node out of their bakes.
 		For a single copy, or when the cut has to be frozen and inspected, use [VirtualMeshInstance3D].
 		The camera of the viewport the node is in, normally the main viewport, picks the cut and draws only the clusters it can see, see [member frustum_culling] and [member occlusion_culling]. Everything else that draws the node, such as shadows, reflection probes and other viewports, uses the same cut and draws all of it.

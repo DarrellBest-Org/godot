@@ -48,6 +48,7 @@
 #include "scene/3d/skeleton_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/3d/skin.h"
 #include "scene/resources/mesh.h"
 #include "tests/test_macros.h"
 #include "tests/test_tools.h"
@@ -684,7 +685,7 @@ TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
 	const PackedByteArray good = FileAccess::get_file_as_bytes(path);
 	const String broken_path = TestUtils::get_temp_path("broken.vpages");
 	ERR_PRINT_OFF;
-	for (int size : { 0, 40, 64, 1000, int(good.size()) / 4 }) {
+	for (int size : { 0, 40, 80, 1000, int(good.size()) / 4 }) {
 		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
 		f->store_buffer(good.ptr(), size);
 		f.unref();
@@ -731,7 +732,7 @@ TEST_CASE("[VirtualGeometry] Pages in a file hold the same mesh") {
 	RandomPCG random(7);
 	for (int i = 0; i < 300; i++) {
 		PackedByteArray bad = good;
-		bad.write[random.rand() % (i < 150 ? 64 : 4000)] = random.rand();
+		bad.write[random.rand() % (i < 150 ? 80 : 4000)] = random.rand();
 		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
 		f->store_buffer(bad.ptr(), bad.size());
 		f.unref();
@@ -1327,7 +1328,6 @@ TEST_CASE("[VirtualGeometry] Skinned meshes keep their bones in a file") {
 	CHECK_FALSE(loaded->is_skinned());
 
 	ERR_PRINT_OFF;
-	CHECK(vm->save_pages(TestUtils::get_temp_path("skinned.vpages")) != OK);
 	PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
 	weights.resize(weights.size() - 1);
 	arrays[Mesh::ARRAY_WEIGHTS] = weights;
@@ -1338,6 +1338,251 @@ TEST_CASE("[VirtualGeometry] Skinned meshes keep their bones in a file") {
 	REQUIRE(vm->create_from_arrays(make_grid_arrays(16)) == OK);
 	CHECK_FALSE(vm->is_skinned());
 	CHECK(vm->get_cluster_skin().is_empty());
+}
+
+// The grid with 8 bones along x, all of which move every vertex.
+inline Array make_wide_skinned_grid_arrays(int p_cells) {
+	constexpr int BONES = 8;
+	Array arrays = make_grid_arrays(p_cells);
+	const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+	PackedInt32Array bones;
+	PackedFloat32Array weights;
+	for (const Vector3 &v : vertices) {
+		float sum = 0.0f;
+		float weight[BONES];
+		for (int b = 0; b < BONES; b++) {
+			const float distance = v.x / 10.0f * BONES - 0.5f - b;
+			weight[b] = Math::exp(-distance * distance * 0.2f);
+			sum += weight[b];
+		}
+		for (int b = 0; b < BONES; b++) {
+			bones.push_back(b);
+			weights.push_back(weight[b] / sum);
+		}
+	}
+	arrays[Mesh::ARRAY_BONES] = bones;
+	arrays[Mesh::ARRAY_WEIGHTS] = weights;
+	return arrays;
+}
+
+// The corners of the cut for p_camera, moved by p_pose the way the vertex shader does it.
+inline PackedVector3Array posed_corners(const VirtualMesh &p_mesh, const VirtualMesh::CameraState &p_camera, const VirtualMesh::Pose &p_pose) {
+	const Array arrays = p_mesh.get_arrays();
+	const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+	const PackedByteArray skin = VirtualGeometryCuller::build_vertex_skin(arrays[Mesh::ARRAY_BONES], arrays[Mesh::ARRAY_WEIGHTS]);
+	const int stride = skin.size() / vertices.size() / sizeof(uint16_t);
+	PackedVector3Array corners;
+	for (int index : posed_cut(p_mesh, p_camera, &p_pose)) {
+		const uint16_t *values = reinterpret_cast<const uint16_t *>(skin.ptr()) + index * stride;
+		Vector3 moved;
+		for (int k = 0; k < stride; k += 8) {
+			for (int j = k; j < k + 4; j++) {
+				moved += p_pose.bones[values[j]].xform(vertices[index]) * (values[j + 4] / 65535.0f);
+			}
+		}
+		corners.push_back(moved);
+	}
+	return corners;
+}
+
+TEST_CASE("[VirtualGeometry] Skinned meshes in a file of pages are the same in every pose") {
+	for (const int influences : { 4, 8 }) {
+		CAPTURE(influences);
+		const int bone_count = influences == 8 ? 8 : 4;
+		const Array arrays = influences == 8 ? make_wide_skinned_grid_arrays(96) : make_skinned_grid_arrays(96, bone_count);
+		Ref<VirtualMesh> mesh;
+		mesh.instantiate();
+		REQUIRE(mesh->create_from_arrays(arrays) == OK);
+		const String path = TestUtils::get_temp_path("skinned.vpages");
+		REQUIRE(mesh->save_pages(path) == OK);
+		const Ref<VirtualGeometryPages> in_memory = mesh->get_pages();
+
+		Ref<VirtualGeometryPages> in_file;
+		in_file.instantiate();
+		REQUIRE(in_file->open(path) == OK);
+		REQUIRE(in_file->page_count > in_file->root_page_count);
+		CHECK(in_file->skin_stride == uint32_t(influences) * 4);
+		CHECK(in_file->get_bone_count() == uint32_t(bone_count));
+		CHECK(in_file->bone_bounds == VirtualGeometryPages::measure_bone_bounds(mesh->get_arrays(), bone_count));
+		LocalVector<uint32_t> numbers;
+		for (uint32_t i = 0; i < in_file->page_count; i++) {
+			numbers.push_back(i);
+		}
+		const uint32_t page_size = in_file->get_page_size();
+		LocalVector<uint8_t> bytes;
+		bytes.resize(in_file->page_count * page_size);
+		REQUIRE(in_file->read_pages(numbers, bytes.ptr()) == OK);
+		bool same = true;
+		for (uint32_t i = 0; i < in_file->page_count; i++) {
+			same = same && memcmp(&bytes[i * page_size], in_memory->get_page(i), page_size) == 0;
+		}
+		CHECK(same);
+
+		Ref<VirtualMeshPages> resource;
+		resource.instantiate();
+		resource->set_pages(in_file);
+		Ref<VirtualMesh> paged;
+		paged.instantiate();
+		paged->set_pages_resource(resource);
+		REQUIRE_FALSE(paged->is_in_memory());
+		REQUIRE(paged->is_skinned());
+		CHECK(paged->get_bone_count() == mesh->get_bone_count());
+		CHECK(paged->get_cluster_skin() == mesh->get_cluster_skin());
+		CHECK(paged->get_bone_pairs() == mesh->get_bone_pairs());
+
+		// Every corner of every cluster has the bones and weights it had, as the renderer gets them.
+		const Array paged_arrays = paged->get_arrays();
+		const PackedByteArray skin = VirtualGeometryCuller::build_vertex_skin(arrays[Mesh::ARRAY_BONES], mesh->get_arrays()[Mesh::ARRAY_WEIGHTS]);
+		const PackedByteArray paged_skin = VirtualGeometryCuller::build_vertex_skin(paged_arrays[Mesh::ARRAY_BONES], paged_arrays[Mesh::ARRAY_WEIGHTS]);
+		const PackedInt32Array ranges = mesh->get_cluster_ranges();
+		const PackedInt32Array paged_ranges = paged->get_cluster_ranges();
+		const PackedInt32Array indices = mesh->get_cluster_indices();
+		const PackedInt32Array paged_indices = paged->get_cluster_indices();
+		REQUIRE(paged_ranges.size() == ranges.size());
+		int different = 0;
+		for (int c = 0; c < mesh->get_cluster_count(); c++) {
+			for (int i = 0; i < ranges[c * 3 + 1]; i++) {
+				const int from = indices[ranges[c * 3] + i] * influences * 4;
+				const int paged_from = paged_indices[paged_ranges[c * 3] + i] * influences * 4;
+				different += memcmp(skin.ptr() + from, paged_skin.ptr() + paged_from, influences * 4) != 0;
+			}
+		}
+		CHECK(different == 0);
+
+		HashSet<int> sizes;
+		for (const float angle : { 0.0f, 0.2f, -0.35f, 0.6f, 1.1f }) {
+			const VirtualMesh::Pose pose = make_grid_pose(*mesh.ptr(), bone_count, angle);
+			const VirtualMesh::Pose paged_pose = make_grid_pose(*paged.ptr(), bone_count, angle);
+			for (const float distance : { 3.0f, 30.0f, 300.0f }) {
+				VirtualMesh::CameraState camera;
+				camera.position = Vector3(5, distance, 5);
+				camera.pixels_per_unit = 200.0f;
+				const PackedVector3Array corners = posed_corners(*mesh.ptr(), camera, pose);
+				CHECK(corners == posed_corners(*paged.ptr(), camera, paged_pose));
+				sizes.insert(corners.size());
+			}
+		}
+		CHECK(sizes.size() > 5); // The poses and distances really give different cuts.
+	}
+}
+
+TEST_CASE("[VirtualGeometry] Broken and older files of skinned pages are refused") {
+	Ref<VirtualMesh> mesh;
+	mesh.instantiate();
+	REQUIRE(mesh->create_from_arrays(make_skinned_grid_arrays(64, 3)) == OK);
+	const String path = TestUtils::get_temp_path("skinned.vpages");
+	REQUIRE(mesh->save_pages(path) == OK);
+	const PackedByteArray good = FileAccess::get_file_as_bytes(path);
+	const String broken_path = TestUtils::get_temp_path("broken.vpages");
+	const auto open_changed = [&](int p_at, uint8_t p_value) {
+		PackedByteArray bad = good;
+		bad.write[p_at] = p_value;
+		Ref<FileAccess> f = FileAccess::open(broken_path, FileAccess::WRITE);
+		f->store_buffer(bad);
+		f.unref();
+		Ref<VirtualGeometryPages> pages;
+		pages.instantiate();
+		const Error err = pages->open(broken_path);
+		CHECK((err == OK) == (pages->page_count > 0));
+		if (err == OK) {
+			LocalVector<uint32_t> all;
+			for (uint32_t i = 0; i < pages->page_count; i++) {
+				all.push_back(i);
+			}
+			LocalVector<uint8_t> bytes;
+			bytes.resize(pages->page_count * pages->get_page_size());
+			pages->read_pages(all, bytes.ptr());
+		}
+		return err;
+	};
+	ERR_PRINT_OFF;
+	CHECK(open_changed(4, VirtualGeometryPages::FILE_VERSION) == OK); // Not changed.
+	CHECK(open_changed(4, 2) == ERR_FILE_UNRECOGNIZED); // The version before bones.
+	CHECK(open_changed(64, 0) == ERR_FILE_CORRUPT); // Bones without a size.
+	CHECK(open_changed(64, 12) == ERR_FILE_CORRUPT);
+	CHECK(open_changed(64, 32) == ERR_FILE_CORRUPT);
+	CHECK(open_changed(76, 2) == ERR_FILE_CORRUPT); // Fewer bones than the clusters have.
+	RandomPCG random(7);
+	for (int i = 0; i < 300; i++) {
+		open_changed(random.rand() % (i < 100 ? 80 : good.size()), random.rand()); // Must not crash.
+	}
+
+	// Vertices that refer to a bone no pose has.
+	Array arrays = mesh->get_arrays().duplicate();
+	PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+	bones.fill(99);
+	arrays[Mesh::ARRAY_BONES] = bones;
+	mesh->set_arrays(arrays);
+	REQUIRE(mesh->is_skinned());
+	REQUIRE(mesh->get_pages().is_valid());
+	REQUIRE(mesh->get_pages()->save(broken_path) == OK);
+	Ref<VirtualGeometryPages> pages;
+	pages.instantiate();
+	CHECK(pages->open(broken_path) == ERR_FILE_CORRUPT);
+	ERR_PRINT_ON;
+}
+
+TEST_CASE("[SceneTree][VirtualGeometry] A skinned mesh from pages is drawn like one in memory") {
+	Ref<VirtualMesh> meshes[2]; // In memory and in a file.
+	meshes[0].instantiate();
+	REQUIRE(meshes[0]->create_from_arrays(make_skinned_grid_arrays(96, 2)) == OK);
+	const String path = TestUtils::get_temp_path("skinned.vpages");
+	REQUIRE(meshes[0]->save_pages(path) == OK);
+	const String mesh_path = TestUtils::get_temp_path("skinned_paged.res");
+	REQUIRE(ResourceSaver::save(meshes[0], mesh_path) == OK);
+	meshes[1] = ResourceLoader::load(mesh_path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(meshes[1].is_valid());
+	REQUIRE_FALSE(meshes[1]->is_in_memory());
+
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->add_bone("near");
+	skeleton->add_bone("far");
+	skeleton->set_bone_parent(1, 0);
+	skeleton->set_bone_rest(1, Transform3D(Basis(), Vector3(5, 0, 0)));
+	skeleton->reset_bone_poses();
+	Camera3D *camera = memnew(Camera3D);
+	Window *root = SceneTree::get_singleton()->get_root();
+	root->add_child(skeleton);
+	root->add_child(camera);
+	camera->set_global_position(Vector3(5, 60, 5));
+	VirtualMeshInstance3D *instances[2];
+	VirtualMultiMeshInstance3D *copies[2];
+	TypedArray<Transform3D> transforms;
+	transforms.resize(1);
+	ERR_PRINT_OFF; // It says that it can't show poses here.
+	for (int i = 0; i < 2; i++) {
+		instances[i] = memnew(VirtualMeshInstance3D);
+		instances[i]->set_virtual_mesh(meshes[i]);
+		instances[i]->set_skeleton_path(NodePath(".."));
+		skeleton->add_child(instances[i]);
+		copies[i] = memnew(VirtualMultiMeshInstance3D);
+		copies[i]->set_instance_transforms(transforms);
+		copies[i]->set_virtual_mesh(meshes[i]);
+		root->add_child(copies[i]);
+	}
+	ERR_PRINT_ON;
+	ErrorDetector errors;
+	HashSet<int> counts;
+	for (const float angle : { 0.0f, 0.4f, 0.9f, 1.5f }) {
+		skeleton->set_bone_pose_rotation(1, Quaternion(Vector3(0, 0, 1), angle));
+		skeleton->set_bone_pose_scale(1, Vector3(1.0f + angle * 7.0f, 1, 1));
+		skeleton->force_update_all_bone_transforms();
+		skeleton->notification(Skeleton3D::NOTIFICATION_UPDATE_SKELETON);
+		for (int i = 0; i < 2; i++) {
+			instances[i]->update_cut_for_camera(camera);
+			copies[i]->set_instance_pose_from_skeleton(0, skeleton);
+		}
+		CHECK(instances[1]->get_drawn_triangle_count() == instances[0]->get_drawn_triangle_count());
+		counts.insert(instances[1]->get_drawn_triangle_count());
+	}
+	CHECK_FALSE(errors.has_error);
+	CHECK(counts.size() > 1); // The cut follows the pose.
+	CHECK(copies[1]->get_page_count() > 0);
+	for (int i = 0; i < 2; i++) {
+		memdelete(copies[i]);
+	}
+	memdelete(skeleton);
+	memdelete(camera);
 }
 
 TEST_CASE("[SceneTree][VirtualGeometry] Meshes with custom vertex data are drawn without it") {
@@ -1736,6 +1981,84 @@ TEST_CASE("[SceneTree][VirtualGeometry] The import option for leaves grows them"
 		memdelete(scene);
 	}
 	CHECK(vertex_counts[1] > vertex_counts[0]);
+}
+
+TEST_CASE("[SceneTree][VirtualGeometry] The import option for skinned meshes keeps their skeleton") {
+	Array halves[2];
+	split_grid(64, halves);
+	Ref<ArrayMesh> mesh;
+	mesh.instantiate();
+	for (Array &half : halves) {
+		PackedInt32Array bones;
+		PackedFloat32Array weights;
+		for (int i = 0; i < PackedVector3Array(half[Mesh::ARRAY_VERTEX]).size(); i++) {
+			bones.append_array({ 0, 1, 0, 0 });
+			weights.append_array({ 0.5f, 0.5f, 0.0f, 0.0f });
+		}
+		half[Mesh::ARRAY_BONES] = bones;
+		half[Mesh::ARRAY_WEIGHTS] = weights;
+		mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, half);
+	}
+	Ref<Skin> skin;
+	skin.instantiate();
+	skin->add_bind(0, Transform3D());
+	skin->add_bind(1, Transform3D());
+	Node3D *scene = memnew(Node3D);
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->set_name("Skeleton");
+	skeleton->add_bone("near");
+	skeleton->add_bone("far");
+	scene->add_child(skeleton);
+	skeleton->set_owner(scene);
+	for (const char *name : { "Body", "Rock" }) { // The second one has no bones.
+		MeshInstance3D *instance = memnew(MeshInstance3D);
+		instance->set_name(name);
+		if (String(name) == "Body") {
+			instance->set_mesh(mesh);
+			instance->set_skin(skin);
+			instance->set_skeleton_path(NodePath(".."));
+		} else {
+			Ref<ArrayMesh> rock;
+			rock.instantiate();
+			rock->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, make_grid_arrays(64));
+			instance->set_mesh(rock);
+		}
+		skeleton->add_child(instance);
+		instance->set_owner(scene);
+	}
+
+	Ref<VirtualGeometryImportPlugin> plugin;
+	plugin.instantiate();
+	plugin->set_scene_import_type("PackedScene");
+	List<ResourceImporter::ImportOption> import_options;
+	plugin->get_import_options("", &import_options);
+	bool off = false;
+	for (const ResourceImporter::ImportOption &option : import_options) {
+		off = off || (option.option.name == "meshes/virtual_geometry_skinned" && option.default_value == Variant(false));
+	}
+	CHECK(off);
+	HashMap<StringName, Variant> options;
+	options["meshes/virtual_geometry"] = true;
+	plugin->pre_process(scene, options);
+	plugin->post_process(scene, options);
+	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Skeleton/Body"))) != nullptr);
+
+	options["meshes/virtual_geometry_skinned"] = true;
+	plugin->pre_process(scene, options);
+	plugin->post_process(scene, options);
+	CHECK(Object::cast_to<MeshInstance3D>(scene->get_node(NodePath("Skeleton/Rock"))) != nullptr);
+	int triangles = 0;
+	for (const char *path : { "Skeleton/Body", "Skeleton/Body/Body_surface_1" }) {
+		const VirtualMeshInstance3D *body = Object::cast_to<VirtualMeshInstance3D>(scene->get_node(NodePath(path)));
+		REQUIRE(body != nullptr);
+		CHECK(body->get_skin() == skin);
+		CHECK(body->get_node_or_null(body->get_skeleton_path()) == skeleton);
+		CHECK(body->get_owner() == scene);
+		CHECK(body->get_virtual_mesh()->is_skinned());
+		triangles += body->get_virtual_mesh()->get_source_triangle_count();
+	}
+	CHECK(triangles == 64 * 64 * 2);
+	memdelete(scene);
 }
 
 TEST_CASE("[SceneTree][VirtualGeometry] The import option builds from uncompressed positions") {
