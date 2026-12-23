@@ -298,11 +298,12 @@ class Platform:
         out: str | None = None,
         frames: int = impostors.DEFAULT_FRAMES,
         frame_size: int = impostors.DEFAULT_FRAME_SIZE,
+        shade_density: float = 0.0,
     ) -> dict[str, Any]:
         """Bakes an octahedral impostor of a model (impostors.py): atlases and a scene at ``out`` (a res:// prefix,
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
-        return impostors.bake(self.godot, model, prefix, frames, frame_size)
+        return impostors.bake(self.godot, model, prefix, frames, frame_size, shade_density)
 
     def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
         """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
