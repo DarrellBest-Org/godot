@@ -12,15 +12,14 @@ shader_parameter/albedo_atlas = ExtResource("2_albedo")
 shader_parameter/normal_atlas = ExtResource("3_normal")
 shader_parameter/leaf_atlas = ExtResource("4_leaf")
 shader_parameter/frames = 8
-shader_parameter/center = Vector3(-0.272725, 2.77408, -0.103838)
-shader_parameter/radius = 5.09437
-shader_parameter/roughness = 0.622
-shader_parameter/self_shadow_density = 4.5
+shader_parameter/center = Vector3(-0.427798, 2.72267, -0.0358355)
+shader_parameter/radius = 5.12967
+shader_parameter/roughness = 0.61
 
 [sub_resource type="QuadMesh" id="QuadMesh_impostor"]
 material = SubResource("ShaderMaterial_impostor")
 size = Vector2(2, 2)
 
 [node name="toyon_far" type="MeshInstance3D"]
-custom_aabb = AABB(-3.09274, -0.35, -2.97441, 5.64002, 6.24817, 5.74115)
+custom_aabb = AABB(-3.33076, -0.35, -2.94187, 5.80592, 6.14535, 5.81206)
 mesh = SubResource("QuadMesh_impostor")

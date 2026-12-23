@@ -53,6 +53,5 @@ From the catalog's build order. Claim one by adding a row above.
 - R14, R13: terrain and water
 - G14: destruction
 - G18, G16: cinematics sequencer, VFX graph
-| G9 | Grown trees' crowns: how deep a leaf sits darkens the sky it sees and mirrors (near and far), and crowns as dense as photographs of the species | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-23 03:50 | follows #261; `aaa_foliage`, `aaa_render` impostors, `treegrow.py`, `sources/trees`, `foliage/trees` |
 | G15 | Perception add-on: sight, hearing, memory, debug view | Antigravity swarm (Angel, on Thor) | claimed | `aaa/perception` | | 2026-12-23 04:43 | |
 | G17 | Sound through rooms and doorways, reverb from the room | Antigravity swarm (Angel, on Thor) | claimed | `aaa/acoustics` | | 2026-12-23 04:43 | |

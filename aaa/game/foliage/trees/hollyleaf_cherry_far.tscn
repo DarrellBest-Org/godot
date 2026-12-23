@@ -12,14 +12,14 @@ shader_parameter/albedo_atlas = ExtResource("2_albedo")
 shader_parameter/normal_atlas = ExtResource("3_normal")
 shader_parameter/leaf_atlas = ExtResource("4_leaf")
 shader_parameter/frames = 8
-shader_parameter/center = Vector3(-0.06953, 3.26232, -0.111082)
-shader_parameter/radius = 5.4626
-shader_parameter/roughness = 0.624
+shader_parameter/center = Vector3(-0.124826, 3.30686, 0.0764329)
+shader_parameter/radius = 5.51086
+shader_parameter/roughness = 0.613
 
 [sub_resource type="QuadMesh" id="QuadMesh_impostor"]
 material = SubResource("ShaderMaterial_impostor")
 size = Vector2(2, 2)
 
 [node name="hollyleaf_cherry_far" type="MeshInstance3D"]
-custom_aabb = AABB(-2.88504, -0.35, -3.08833, 5.63101, 7.22465, 5.9545)
+custom_aabb = AABB(-2.96441, -0.35, -2.91251, 5.67916, 7.31372, 5.97788)
 mesh = SubResource("QuadMesh_impostor")

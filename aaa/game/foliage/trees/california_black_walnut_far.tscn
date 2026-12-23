@@ -12,14 +12,14 @@ shader_parameter/albedo_atlas = ExtResource("2_albedo")
 shader_parameter/normal_atlas = ExtResource("3_normal")
 shader_parameter/leaf_atlas = ExtResource("4_leaf")
 shader_parameter/frames = 8
-shader_parameter/center = Vector3(-0.285869, 4.25096, -0.0999274)
-shader_parameter/radius = 9.20852
-shader_parameter/roughness = 0.631
+shader_parameter/center = Vector3(-0.485332, 4.28109, 0.144423)
+shader_parameter/radius = 9.10465
+shader_parameter/roughness = 0.615
 
 [sub_resource type="QuadMesh" id="QuadMesh_impostor"]
 material = SubResource("ShaderMaterial_impostor")
 size = Vector2(2, 2)
 
 [node name="california_black_walnut_far" type="MeshInstance3D"]
-custom_aabb = AABB(-5.85227, -0.35, -5.81335, 11.1328, 9.20193, 11.4268)
+custom_aabb = AABB(-5.81614, -0.35, -5.60277, 10.6616, 9.26217, 11.4944)
 mesh = SubResource("QuadMesh_impostor")
