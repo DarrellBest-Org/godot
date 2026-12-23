@@ -74,12 +74,15 @@ func _run_self_checks(out_dir: String) -> Dictionary:
 
 	var cases := {
 		"clean": await _run_case(_build_clean_menu()),
+		"option_and_quit": await _run_option_and_quit_case(),
 		"unreachable_button": await _run_case(_build_unreachable_menu()),
 		"focus_trap": await _run_case(_build_trap_menu()),
 		"popup_focus_lost": await _run_case(_build_popup_lost_menu()),
 		"popup_window_focus_lost": await _run_case(_build_popup_window_lost_menu()),
+		"popup_contents": await _run_case(_build_popup_contents_fault_menu()),
 		"clipped_label": await _run_case(_build_clipped_menu()),
 		"missing_screen_reader_name": await _run_case(_build_missing_sr_menu()),
+		"missing_initial_focus": await _run_case(_build_missing_initial_focus_menu()),
 	}
 
 	var scale_menu := _build_scale_50_menu()
@@ -114,7 +117,43 @@ func _run_case(menu: Control) -> Dictionary:
 	var title := menu.get_node_or_null("VBox/TitleLabel") as Label
 	if title != null:
 		result["title_after_audit"] = title.text
+	var slider := menu.get_node_or_null("VBox/VolumeSlider") as HSlider
+	if slider != null:
+		result["slider_value_after"] = slider.value
 	menu.free()
+	await process_frame
+	return result
+
+
+func _run_option_and_quit_case() -> Dictionary:
+	var panel := _base_menu()
+	var vbox := panel.get_node("VBox") as VBoxContainer
+	var opt_btn := vbox.get_node("OptionsButton") as Button
+
+	# Place OptionButton BEFORE OptionsButton so leaving its internal PopupMenu open would swallow OptionsButton.
+	var quality := OptionButton.new()
+	quality.name = "QualityOption"
+	quality.add_item("Low")
+	quality.add_item("Medium")
+	quality.add_item("High")
+	quality.custom_minimum_size = Vector2(240.0, 36.0)
+	vbox.add_child(quality)
+	vbox.move_child(quality, opt_btn.get_index())
+
+	_attach_modal_popup(panel, true)
+
+	# Real-world quit/exit buttons whose names and labels are not exact "quit"/"exit".
+	var quit_hit := [false]
+	var quit_btn := _add_btn(vbox, "QuitButton", "Quit Game")
+	quit_btn.pressed.connect(func() -> void: quit_hit[0] = true)
+	var exit_btn := _add_btn(vbox, "ExitButton", "Exit to Desktop")
+	exit_btn.pressed.connect(func() -> void: quit_hit[0] = true)
+
+	root.add_child(panel)
+	var result: Dictionary = await UiAudit.audit(panel)
+	result["quit_triggered"] = quit_hit[0]
+	result["option_popup_visible"] = quality.get_popup().visible
+	panel.free()
 	await process_frame
 	return result
 
@@ -158,6 +197,7 @@ func _base_menu() -> Control:
 
 	var slider := HSlider.new()
 	slider.name = "VolumeSlider"
+	slider.value = 0.0
 	slider.custom_minimum_size = Vector2(240.0, 24.0)
 	slider.accessibility_name = "Master Volume"
 	vbox.add_child(slider)
@@ -207,6 +247,32 @@ func _attach_modal_popup(panel: Control, restore_focus: bool) -> void:
 func _build_clean_menu() -> Control:
 	var panel := _base_menu()
 	_attach_modal_popup(panel, true)
+	# Wrapped label with AUTOWRAP_WORD_SMART and a long unspaced word: must wrap cleanly, not false-positive.
+	var wrapped := _add_lbl(panel, "SmartWrapLabel", "Superlongpseudoword", Vector2.ZERO)
+	wrapped.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	wrapped.position = Vector2(560.0, 60.0)
+	wrapped.size = Vector2(160.0, 120.0)
+	return panel
+
+
+func _build_popup_contents_fault_menu() -> Control:
+	var panel := _base_menu()
+	_attach_modal_popup(panel, true)
+	var popup_box := panel.get_node("OptionsPopup/PopupVBox") as VBoxContainer
+	# Fault 1 inside hidden popup: clipped label.
+	var tight := _add_lbl(popup_box, "PopupTightLabel", "Settings", Vector2(68.0, 26.0))
+	tight.clip_text = true
+	tight.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	# Fault 2 inside hidden popup: icon-only button with no screen-reader name.
+	_add_btn(popup_box, "PopupIconButton", "", Vector2(48.0, 34.0))
+	return panel
+
+
+func _build_missing_initial_focus_menu() -> Control:
+	var panel := _base_menu()
+	# Disconnect startup grab_focus so opening the menu leaves no focus owner (dead to a real pad).
+	var play_btn := panel.get_node("VBox/PlayButton") as Button
+	play_btn.ready.disconnect(play_btn.grab_focus)
 	return panel
 
 
@@ -282,11 +348,15 @@ func _build_popup_window_lost_menu() -> Control:
 
 func _build_clipped_menu() -> Control:
 	var panel := _base_menu()
+	var vbox := panel.get_node("VBox") as VBoxContainer
+
+	# Fault 1: fixed narrow Label with clip_text=true.
 	var tight := _add_lbl(panel, "TightLabel", "Settings", Vector2.ZERO)
 	tight.clip_text = true
 	tight.position = Vector2(560.0, 80.0)
 	tight.size = Vector2(76.0, 26.0)
 
+	# Fault 2: Label inside a narrow clip_contents Panel.
 	var clip_box := Panel.new()
 	clip_box.name = "NarrowPanel"
 	clip_box.clip_contents = true
@@ -295,6 +365,32 @@ func _build_clipped_menu() -> Control:
 	panel.add_child(clip_box)
 	var inner := _add_lbl(clip_box, "OverflowLabel", "Volume", Vector2.ZERO)
 	inner.position = Vector2(4.0, 4.0)
+
+	# Fault 3: default RichTextLabel (scroll_active=true) overflowing horizontally.
+	var rtl := RichTextLabel.new()
+	rtl.name = "ScrollRichText"
+	rtl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	rtl.text = "Horizontal overflow notice"
+	rtl.position = Vector2(560.0, 200.0)
+	rtl.size = Vector2(96.0, 60.0)
+	panel.add_child(rtl)
+
+	# Fault 4: LinkButton overflowing its fixed box (focus_mode=FOCUS_ALL so it stays pad-reachable).
+	var tight_link := LinkButton.new()
+	tight_link.name = "TightLink"
+	tight_link.text = "Details"
+	tight_link.focus_mode = Control.FOCUS_ALL
+	tight_link.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	tight_link.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	tight_link.custom_minimum_size = Vector2(68.0, 26.0)
+	vbox.add_child(tight_link)
+
+	# Fault 5: 2-line Label whose height fits 2*line_height without line_spacing but clips once line_spacing is added.
+	var ml := _add_lbl(panel, "TightMultiLineLabel", "Line One\nLine Two", Vector2.ZERO)
+	ml.clip_text = true
+	ml.position = Vector2(560.0, 290.0)
+	var line_h := ThemeDB.fallback_font.get_height(ThemeDB.fallback_font_size)
+	ml.size = Vector2(320.0, floor(line_h * 2.0))
 	return panel
 
 

@@ -266,11 +266,24 @@ def test_clean_menu_reports_no_faults(ui_audit_self_report: tuple[Path, dict[str
     _, report = ui_audit_self_report
     clean = report["cases"]["clean"]
     assert clean["ok"] is True and clean["faults"] == [], clean["faults"]
+    assert clean["initial_focus_missing"] is False
     assert clean["stats"]["interactive_total"] == 5
     assert clean["stats"]["reachable_total"] == 5
     assert clean["stats"]["popups_tested"] == 1
     assert clean["popups"][0]["focus_restored"] is True
     assert clean["title_after_audit"] == "Main Menu", "pseudo-localized text must be restored after audit"
+    assert clean["slider_value_after"] == 0.0, "HSlider value mutated during BFS must be restored"
+
+
+@pytest.mark.godot
+def test_option_button_internal_popup_and_quit_skip(ui_audit_self_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = ui_audit_self_report
+    case = report["cases"]["option_and_quit"]
+    assert case["ok"] is True and case["faults"] == [], case["faults"]
+    assert case["quit_triggered"] is False, "QuitButton / ExitButton must not be clicked by popup audit"
+    assert case["option_popup_visible"] is False, "OptionButton internal PopupMenu must be closed cleanly"
+    assert case["stats"]["popups_tested"] == 2, case["popups"]
+    assert all(p["focus_restored"] for p in case["popups"]), case["popups"]
 
 
 @pytest.mark.godot
@@ -298,17 +311,39 @@ def test_seeded_faults_are_each_found(ui_audit_self_report: tuple[Path, dict[str
         pop_faults = [f for f in pop["faults"] if f["kind"] == "popup_focus_lost"]
         assert len(pop_faults) == 1 and pop_faults[0]["node"] == "VBox/OptionsButton", (case_name, pop["faults"])
 
-    # 4. Clipped label under pseudo-localization (clip_text narrow label + clip_contents parent panel).
+    # 3b. Faults hidden inside a popup are audited while the popup is open.
+    pop_in = cases["popup_contents"]
+    assert not pop_in["ok"]
+    pop_clipped = {f["node"] for f in pop_in["faults"] if f["kind"] == "clipped_label"}
+    pop_no_sr = {f["node"] for f in pop_in["faults"] if f["kind"] == "missing_screen_reader_name"}
+    assert pop_clipped == {"OptionsPopup/PopupVBox/PopupTightLabel"}, pop_in["faults"]
+    assert pop_no_sr == {"OptionsPopup/PopupVBox/PopupIconButton"}, pop_in["faults"]
+
+    # 4. Clipped text under pseudo-localization (Label clip_text, parent clip_contents, default scroll RichTextLabel
+    # horizontal overflow, LinkButton overflow, and multi-line Label line_spacing overflow).
     clipped = cases["clipped_label"]
     assert not clipped["ok"]
     clipped_nodes = {f["node"] for f in clipped["faults"] if f["kind"] == "clipped_label"}
-    assert clipped_nodes == {"TightLabel", "NarrowPanel/OverflowLabel"}, clipped["faults"]
+    assert clipped_nodes == {
+        "TightLabel",
+        "NarrowPanel/OverflowLabel",
+        "ScrollRichText",
+        "VBox/TightLink",
+        "TightMultiLineLabel",
+    }, clipped["faults"]
 
     # 5. Text / controls with no screen-reader name (bare LineEdit, focusable Label, icon-only Button).
     no_sr = cases["missing_screen_reader_name"]
     assert not no_sr["ok"]
     sr_nodes = {f["node"] for f in no_sr["faults"] if f["kind"] == "missing_screen_reader_name"}
     assert sr_nodes == {"VBox/UnnamedLineEdit", "VBox/UnnamedFocusLabel", "VBox/IconOnlyButton"}, no_sr["faults"]
+
+    # 6. Menu with no initial focus (dead to D-pad on open) is flagged instead of silently masked.
+    no_init = cases["missing_initial_focus"]
+    assert not no_init["ok"] and no_init["initial_focus_missing"] is True
+    init_faults = [f for f in no_init["faults"] if f["kind"] == "missing_initial_focus"]
+    assert len(init_faults) == 1 and init_faults[0]["node"] == "VBox/PlayButton", no_init["faults"]
+    assert no_init["stats"]["reachable_total"] == 5, "audit should still walk the rest of the menu after fallback"
 
     # Proof map renders cleanly from real Godot audit output with faults marked.
     proof = ui_audit.render_focus_map(trap, work_dir / "trap_focus_map.png")

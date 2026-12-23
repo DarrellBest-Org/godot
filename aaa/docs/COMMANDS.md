@@ -1951,10 +1951,14 @@ Faults reported in `faults` (exit 1 when any fault is found, 0 on a clean menu):
 | Kind | What it catches |
 |---|---|
 | `unreachable_control` | A visible enabled interactive `Control` that cannot be reached via D-pad (`ui_up`/`ui_down`/`ui_left`/`ui_right`) from the initial focus (`focus_mode != FOCUS_ALL`, disabled recursive focus, or broken focus neighbors) |
+| `missing_initial_focus` | Opening the menu left no focus owner and pressing D-pad Down focused nothing (the audit then falls back to the first focusable control to inspect the rest of the focus graph) |
 | `focus_trap` | Reachable controls forming a terminal strongly-connected component (Tarjan SCC) strictly smaller than the reachable set (1-node dead end / self-loop or multi-node cycle with no exit back to the rest of the menu) |
-| `popup_focus_lost` | Activating a reachable button opened a `Window`/`Popup` or Control modal overlay, and closing it (`ui_cancel` or its Close/OK button) left the viewport with no valid visible focus owner |
-| `clipped_label` | After deterministic pseudo-localization (Latin-1 accents, brackets `[...]`, `+40%` default expansion, preserving `%s`/`{0}` placeholders and BBCode tags), a `Label`, `Button` or `RichTextLabel` overflows its content box, an ancestor with `clip_contents`, or the viewport |
+| `popup_focus_lost` | Activating a reachable button opened a `Window`/`Popup` (including internal `OptionButton`/`MenuButton`/`ColorPickerButton` popups) or Control modal overlay, and closing it (`ui_cancel` or its Close/OK button) left the viewport with no valid visible focus owner; newly revealed popup controls are also audited while open |
+| `clipped_label` | After deterministic pseudo-localization (Latin-1 accents, brackets `[...]`, `+40%` default expansion, preserving `%s`/`{0}` placeholders and BBCode tags), a `Label` (matching `autowrap_mode` break flags and `line_spacing`), `Button`, `LinkButton`, or `RichTextLabel` (horizontal overflow even when `scroll_active` is true) overflows its content box, an ancestor with `clip_contents`, or the viewport |
 | `missing_screen_reader_name` | A focusable or interactive `Control` whose effective AccessKit screen-reader name is empty (no `accessibility_name`, no `accessibility_labeled_by_nodes` target with text, and no class fallback such as `Button.text`/`tooltip_text` or `LineEdit.placeholder_text`) |
+
+`Range` values (`HSlider`/`VSlider`) and `TabBar` tabs mutated during D-pad traversal are restored afterwards, and
+buttons whose name or text contains `quit` or `exit` (or metadata `aaa_audit_skip`) are skipped when probing popups.
 
 Writes `ui_audit.json` and `focus_map.png` (control boxes, `START` marker, color-coded directed focus arrows, and
 fault badges; with `--rendered`, overlaid directly over the rendered menu and alongside `focus_map_rendered.png` from

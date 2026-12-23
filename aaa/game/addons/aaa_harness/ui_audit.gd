@@ -19,6 +19,7 @@ const FAULT_TRAP := "focus_trap"
 const FAULT_POPUP_FOCUS_LOST := "popup_focus_lost"
 const FAULT_CLIPPED := "clipped_label"
 const FAULT_NO_SR_NAME := "missing_screen_reader_name"
+const FAULT_NO_INITIAL_FOCUS := "missing_initial_focus"
 
 const DEFAULT_EXPANSION := 0.4
 const BUDGET_50_CONTROLS_MS := 60000.0
@@ -124,10 +125,22 @@ static func audit(root: Node, options: Dictionary = {}) -> Dictionary:
 	var edges: Array[Dictionary] = []
 	var reachable: Dictionary[Control, bool] = {}
 	var initial_focus: Control = null
+	var initial_focus_missing := false
 	if viewport != null and not focusable_all.is_empty():
-		initial_focus = _resolve_initial_focus(root, viewport, focusable_all)
+		var init_res := _resolve_initial_focus(root, viewport, focusable_all)
+		initial_focus = init_res["control"] as Control
+		initial_focus_missing = bool(init_res["missing"])
+		if initial_focus_missing and initial_focus != null:
+			faults.append(_make_fault(
+				FAULT_NO_INITIAL_FOCUS,
+				root,
+				initial_focus,
+				"menu has no initial focus and did not focus any control on D-pad input"
+			))
 		if initial_focus != null:
-			_walk_focus_bfs(root, viewport, initial_focus, reachable, edges)
+			var saved_state := _snapshot_interactive_state(all_controls)
+			_walk_focus_bfs(root, root, viewport, initial_focus, reachable, edges)
+			_restore_interactive_state(saved_state)
 			_detect_focus_traps(root, reachable, edges, faults)
 
 	for ctrl in interactive:
@@ -138,6 +151,8 @@ static func audit(root: Node, options: Dictionary = {}) -> Dictionary:
 				reason = "focus_mode is FOCUS_NONE (cannot receive gamepad focus)"
 			elif mode == Control.FOCUS_CLICK:
 				reason = "focus_mode is FOCUS_CLICK (mouse-only, unreachable by gamepad)"
+			elif mode == Control.FOCUS_ACCESSIBILITY:
+				reason = "focus_mode is FOCUS_ACCESSIBILITY (screen-reader only, unreachable by gamepad)"
 			elif initial_focus == null:
 				reason = "no focusable control found to start pad navigation"
 			faults.append(_make_fault(FAULT_UNREACHABLE, root, ctrl, reason))
@@ -151,7 +166,7 @@ static func audit(root: Node, options: Dictionary = {}) -> Dictionary:
 
 	var popups_tested: Array[Dictionary] = []
 	if test_popups and viewport != null and tree != null:
-		await _audit_popups(root, viewport, tree, reachable, skip_names, popups_tested, faults)
+		await _audit_popups(root, viewport, tree, reachable, skip_names, expansion, popups_tested, faults)
 		if initial_focus != null and is_instance_valid(initial_focus) and initial_focus.is_visible_in_tree():
 			initial_focus.grab_focus()
 
@@ -195,7 +210,8 @@ static func audit(root: Node, options: Dictionary = {}) -> Dictionary:
 		})
 
 	var counts := {
-		FAULT_UNREACHABLE: 0, FAULT_TRAP: 0, FAULT_POPUP_FOCUS_LOST: 0, FAULT_CLIPPED: 0, FAULT_NO_SR_NAME: 0,
+		FAULT_UNREACHABLE: 0, FAULT_TRAP: 0, FAULT_POPUP_FOCUS_LOST: 0,
+		FAULT_CLIPPED: 0, FAULT_NO_SR_NAME: 0, FAULT_NO_INITIAL_FOCUS: 0,
 	}
 	for f in faults:
 		var k := str(f["kind"])
@@ -206,6 +222,7 @@ static func audit(root: Node, options: Dictionary = {}) -> Dictionary:
 		"ok": faults.is_empty(),
 		"viewport": [int(round(vp_rect.size.x)), int(round(vp_rect.size.y))],
 		"initial_focus": _rel_path(root, initial_focus) if initial_focus != null else "",
+		"initial_focus_missing": initial_focus_missing,
 		"controls": control_entries, "edges": edges, "popups": popups_tested,
 		"faults": faults, "fault_counts": counts,
 		"stats": {
@@ -254,20 +271,46 @@ static func effective_screen_reader_name(ctrl: Control) -> String:
 
 # --- focus traversal and Tarjan SCC trap detection -----------------------------------------------------------
 
-static func _resolve_initial_focus(root: Node, viewport: Viewport, focusable: Array[Control]) -> Control:
+static func _resolve_initial_focus(root: Node, viewport: Viewport, focusable: Array[Control]) -> Dictionary:
 	var cur := viewport.gui_get_focus_owner()
 	if cur != null and _is_descendant_or_self(root, cur) and cur.is_visible_in_tree():
-		return cur
+		return {"control": cur, "missing": false}
 	_send_pad_button(JOY_BUTTON_DPAD_DOWN)
 	cur = viewport.gui_get_focus_owner()
 	if cur != null and _is_descendant_or_self(root, cur) and cur.is_visible_in_tree():
-		return cur
+		return {"control": cur, "missing": false}
 	focusable[0].grab_focus()
-	return viewport.gui_get_focus_owner() if viewport.gui_get_focus_owner() != null else focusable[0]
+	var fallback := viewport.gui_get_focus_owner() if viewport.gui_get_focus_owner() != null else focusable[0]
+	return {"control": fallback, "missing": true}
+
+
+static func _snapshot_interactive_state(controls: Array[Control]) -> Dictionary:
+	var ranges: Dictionary[Range, float] = {}
+	var tabs: Dictionary[TabBar, int] = {}
+	for ctrl in controls:
+		if ctrl is Range:
+			ranges[ctrl as Range] = (ctrl as Range).value
+		elif ctrl is TabBar:
+			tabs[ctrl as TabBar] = (ctrl as TabBar).current_tab
+	return {"ranges": ranges, "tabs": tabs}
+
+
+static func _restore_interactive_state(saved: Dictionary) -> void:
+	var ranges: Dictionary = saved["ranges"]
+	for r_var: Variant in ranges:
+		var r := r_var as Range
+		if is_instance_valid(r):
+			r.set_value_no_signal(float(ranges[r_var]))
+	var tabs: Dictionary = saved["tabs"]
+	for t_var: Variant in tabs:
+		var t := t_var as TabBar
+		if is_instance_valid(t) and t.current_tab != int(tabs[t_var]):
+			t.current_tab = int(tabs[t_var])
 
 
 static func _walk_focus_bfs(
-	root: Node, viewport: Viewport, start: Control, reachable: Dictionary[Control, bool], edges: Array[Dictionary],
+	path_root: Node, scope_root: Node, viewport: Viewport, start: Control,
+	reachable: Dictionary[Control, bool], edges: Array[Dictionary],
 ) -> void:
 	var queue: Array[Control] = [start]
 	reachable[start] = true
@@ -277,7 +320,7 @@ static func _walk_focus_bfs(
 		idx += 1
 		if not is_instance_valid(u) or not u.is_visible_in_tree():
 			continue
-		var u_path := _rel_path(root, u)
+		var u_path := _rel_path(path_root, u)
 		for dir_spec in _DIRECTIONS:
 			if viewport.gui_get_focus_owner() != u:
 				u.grab_focus()
@@ -285,8 +328,8 @@ static func _walk_focus_bfs(
 				(u as LineEdit).unedit()
 			_send_pad_button(dir_spec["button"] as JoyButton)
 			var v := viewport.gui_get_focus_owner()
-			if v != null and is_instance_valid(v) and v != u and _is_descendant_or_self(root, v) and v.is_visible_in_tree():
-				edges.append({"from": u_path, "to": _rel_path(root, v), "direction": str(dir_spec["name"])})
+			if v != null and is_instance_valid(v) and v != u and _is_descendant_or_self(scope_root, v) and v.is_visible_in_tree():
+				edges.append({"from": u_path, "to": _rel_path(path_root, v), "direction": str(dir_spec["name"])})
 				if not reachable.has(v):
 					reachable[v] = true
 					queue.append(v)
@@ -387,7 +430,7 @@ static func _tarjan(
 
 static func _audit_popups(
 	root: Node, viewport: Viewport, tree: SceneTree, reachable: Dictionary[Control, bool],
-	skip_names: Array[String], popups_tested: Array[Dictionary], faults: Array[Dictionary],
+	skip_names: Array[String], expansion: float, popups_tested: Array[Dictionary], faults: Array[Dictionary],
 ) -> void:
 	var buttons: Array[BaseButton] = []
 	for ctrl: Control in reachable:
@@ -415,8 +458,11 @@ static func _audit_popups(
 		var popup_node: Node = opened_win if opened_win != null else _popup_root(root, new_ctrls[0], before_ctrls)
 		var popup_path := _rel_path(root, popup_node)
 		var opener_path := _rel_path(root, btn)
-		var closed_by := "ui_cancel"
 
+		# Audit newly revealed popup controls (screen-reader names, focus traps, clipping) while open.
+		await _audit_popup_contents(root, popup_node, popup_path, opened_win, new_ctrls, viewport, tree, expansion, faults)
+
+		var closed_by := "ui_cancel"
 		_send_ui_action(&"ui_cancel")
 		await tree.process_frame
 		if _is_popup_open(opened_win, new_ctrls):
@@ -447,16 +493,96 @@ static func _audit_popups(
 				btn.grab_focus()
 
 
+static func _audit_popup_contents(
+	root: Node, popup_node: Node, popup_path: String, opened_win: Window, new_ctrls: Array[Control],
+	parent_viewport: Viewport, tree: SceneTree, expansion: float, faults: Array[Dictionary],
+) -> void:
+	var popup_vp: Viewport = opened_win if opened_win != null else parent_viewport
+	var popup_ctrls: Array[Control] = []
+	if opened_win != null:
+		_collect_visible_controls(opened_win, popup_ctrls)
+	else:
+		popup_ctrls = new_ctrls
+	if popup_ctrls.is_empty():
+		return
+
+	var focus_before := popup_vp.gui_get_focus_owner()
+	for ctrl in popup_ctrls:
+		if _requires_screen_reader_name(ctrl) and effective_screen_reader_name(ctrl).strip_edges().is_empty():
+			var sr_fault := _make_fault(FAULT_NO_SR_NAME, root, ctrl, "%s has no screen-reader name" % ctrl.get_class())
+			sr_fault["popup"] = popup_path
+			faults.append(sr_fault)
+
+	var p_interactive: Array[Control] = []
+	var p_focusable: Array[Control] = []
+	for ctrl in popup_ctrls:
+		if _is_interactive_control(ctrl):
+			p_interactive.append(ctrl)
+		if _can_pad_focus(ctrl):
+			p_focusable.append(ctrl)
+
+	if not p_focusable.is_empty():
+		var p_start := focus_before if (focus_before != null and focus_before in popup_ctrls) else p_focusable[0]
+		var p_reach: Dictionary[Control, bool] = {}
+		var p_edges: Array[Dictionary] = []
+		var saved_state := _snapshot_interactive_state(popup_ctrls)
+		_walk_focus_bfs(root, popup_node, popup_vp, p_start, p_reach, p_edges)
+		_restore_interactive_state(saved_state)
+		var traps_before := faults.size()
+		_detect_focus_traps(root, p_reach, p_edges, faults)
+		for ti in range(traps_before, faults.size()):
+			faults[ti]["popup"] = popup_path
+		for ctrl in p_interactive:
+			if not p_reach.has(ctrl):
+				var uf := _make_fault(FAULT_UNREACHABLE, root, ctrl, "unreachable control inside popup '%s'" % popup_path)
+				uf["popup"] = popup_path
+				faults.append(uf)
+
+	var p_records: Dictionary[Control, Dictionary] = {}
+	var p_originals := _apply_pseudo_localization(popup_ctrls, expansion, p_records)
+	if not p_originals.is_empty():
+		await tree.process_frame
+		await tree.process_frame
+		var p_vp_rect := popup_vp.get_visible_rect()
+		for ctrl in popup_ctrls:
+			if not is_instance_valid(ctrl) or not ctrl.is_visible_in_tree():
+				continue
+			var clip := _check_text_clipping(root, ctrl, p_vp_rect)
+			if not clip.is_empty():
+				var cf := _make_fault(FAULT_CLIPPED, root, ctrl, str(clip["message"]))
+				cf["measured_px"] = clip["measured_px"]
+				cf["available_px"] = clip["available_px"]
+				cf["text"] = clip["text"]
+				cf["popup"] = popup_path
+				if clip.has("clipped_by"):
+					cf["clipped_by"] = clip["clipped_by"]
+				faults.append(cf)
+		for entry in p_originals:
+			var c: Control = entry["ctrl"] as Control
+			if is_instance_valid(c):
+				c.set(&"text", str(entry["value"]))
+		await tree.process_frame
+
+	if focus_before != null and is_instance_valid(focus_before) and focus_before.is_visible_in_tree():
+		focus_before.grab_focus()
+	elif focus_before == null:
+		popup_vp.gui_release_focus()
+
+
 static func _should_skip_popup(ctrl: Control, skip_names: Array[String]) -> bool:
 	if ctrl.has_meta(&"aaa_audit_skip"):
 		return true
 	var nm := String(ctrl.name).to_lower()
 	var txt := (ctrl as Button).text.strip_edges().to_lower() if ctrl is Button else ""
-	return nm in skip_names or txt in skip_names
+	for token in skip_names:
+		if not token.is_empty() and (nm.contains(token) or txt.contains(token)):
+			return true
+	return false
 
 
 static func _collect_visible_windows(node: Node, out: Dictionary[Window, bool]) -> void:
-	for child in node.get_children():
+	# Include internal children (true) so OptionButton/MenuButton/ColorPickerButton internal popups are detected.
+	for child in node.get_children(true):
 		if child is Window and (child as Window).visible:
 			out[child as Window] = true
 		_collect_visible_windows(child, out)
@@ -516,7 +642,7 @@ static func _find_close_button(win: Window, new_ctrls: Array[Control]) -> BaseBu
 			return ok_btn
 	var candidates: Array[Control] = []
 	if win != null:
-		_collect_visible_controls(win, candidates)
+		_collect_visible_controls(win, candidates, true)
 	else:
 		candidates = new_ctrls
 	var fallback: BaseButton = null
@@ -569,11 +695,18 @@ static func _check_text_clipping(root: Node, ctrl: Control, vp_rect: Rect2) -> D
 		if font == null:
 			font = ThemeDB.fallback_font
 		var font_size := lbl.label_settings.font_size if lbl.label_settings != null else lbl.get_theme_font_size(&"font_size")
+		var line_spacing := (
+			lbl.label_settings.line_spacing
+			if lbl.label_settings != null
+			else (float(lbl.get_theme_constant(&"line_spacing")) if lbl.has_theme_constant(&"line_spacing") else 3.0)
+		)
 		var pad := _stylebox_min_size(lbl, &"normal")
 		avail = Vector2(maxf(0.0, lbl.size.x - pad.x), maxf(0.0, lbl.size.y - pad.y))
 		var disp := text.to_upper() if lbl.uppercase else text
 		var wrap_w := -1.0 if lbl.autowrap_mode == TextServer.AUTOWRAP_OFF else maxf(avail.x, 1.0)
-		measured = font.get_multiline_string_size(disp, lbl.horizontal_alignment, wrap_w, font_size)
+		var brk := _autowrap_break_flags(lbl.autowrap_mode)
+		measured = font.get_multiline_string_size(disp, lbl.horizontal_alignment, wrap_w, font_size, -1, brk)
+		measured.y += maxf(0.0, float(lbl.get_line_count() - 1)) * line_spacing
 		var line_clip := lbl.autowrap_mode != TextServer.AUTOWRAP_OFF and lbl.get_visible_line_count() < lbl.get_line_count()
 		if line_clip or measured.x > avail.x + OVERFLOW_EPSILON_PX or measured.y > avail.y + OVERFLOW_EPSILON_PX:
 			clipped = true
@@ -589,18 +722,37 @@ static func _check_text_clipping(root: Node, ctrl: Control, vp_rect: Rect2) -> D
 		var pad := _stylebox_min_size(btn, &"normal")
 		avail = Vector2(maxf(0.0, btn.size.x - pad.x - _button_chrome_width(btn)), maxf(0.0, btn.size.y - pad.y))
 		var wrap_w := -1.0 if btn.autowrap_mode == TextServer.AUTOWRAP_OFF else maxf(avail.x, 1.0)
-		measured = font.get_multiline_string_size(text, btn.alignment, wrap_w, btn.get_theme_font_size(&"font_size"))
+		var brk := _autowrap_break_flags(btn.autowrap_mode)
+		measured = font.get_multiline_string_size(text, btn.alignment, wrap_w, btn.get_theme_font_size(&"font_size"), -1, brk)
 		if measured.x > avail.x + OVERFLOW_EPSILON_PX or measured.y > avail.y + OVERFLOW_EPSILON_PX:
 			clipped = true
 			reason = "button text (%.0fx%.0f px) overflows box (%.0fx%.0f px)" % [measured.x, measured.y, avail.x, avail.y]
+	elif ctrl is LinkButton:
+		var link := ctrl as LinkButton
+		if link.text.strip_edges().is_empty():
+			return {}
+		text = link.text
+		var font := link.get_theme_font(&"font")
+		if font == null:
+			font = ThemeDB.fallback_font
+		var font_size := link.get_theme_font_size(&"font_size")
+		measured = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+		if measured.x > avail.x + OVERFLOW_EPSILON_PX or measured.y > avail.y + OVERFLOW_EPSILON_PX:
+			clipped = true
+			reason = "link text (%.0fx%.0f px) overflows box (%.0fx%.0f px)" % [measured.x, measured.y, avail.x, avail.y]
 	elif ctrl is RichTextLabel:
 		var rtl := ctrl as RichTextLabel
-		if rtl.text.strip_edges().is_empty() or rtl.scroll_active:
+		if rtl.text.strip_edges().is_empty():
 			return {}
 		text = rtl.get_parsed_text()
+		var pad := _stylebox_min_size(rtl, &"normal")
+		avail = Vector2(maxf(0.0, rtl.size.x - pad.x), maxf(0.0, rtl.size.y - pad.y))
 		measured = Vector2(float(rtl.get_content_width()), float(rtl.get_content_height()))
-		if measured.x > avail.x + OVERFLOW_EPSILON_PX or measured.y > avail.y + OVERFLOW_EPSILON_PX \
-				or rtl.get_visible_line_count() < rtl.get_line_count():
+		var horiz_clip := measured.x > avail.x + OVERFLOW_EPSILON_PX
+		var vert_clip := not rtl.scroll_active and (
+			measured.y > avail.y + OVERFLOW_EPSILON_PX or rtl.get_visible_line_count() < rtl.get_line_count()
+		)
+		if horiz_clip or vert_clip:
 			clipped = true
 			reason = "rich text (%.0fx%.0f px) overflows box (%.0fx%.0f px)" % [measured.x, measured.y, avail.x, avail.y]
 	else:
@@ -639,6 +791,17 @@ static func _check_text_clipping(root: Node, ctrl: Control, vp_rect: Rect2) -> D
 			"available_px": [snappedf(vp_rect.size.x, 0.1), snappedf(vp_rect.size.y, 0.1)],
 		}
 	return {}
+
+
+static func _autowrap_break_flags(mode: TextServer.AutowrapMode) -> int:
+	match mode:
+		TextServer.AUTOWRAP_WORD_SMART:
+			return TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE | TextServer.BREAK_MANDATORY
+		TextServer.AUTOWRAP_WORD:
+			return TextServer.BREAK_WORD_BOUND | TextServer.BREAK_MANDATORY
+		TextServer.AUTOWRAP_ARBITRARY:
+			return TextServer.BREAK_GRAPHEME_BOUND | TextServer.BREAK_MANDATORY
+	return TextServer.BREAK_MANDATORY
 
 
 static func _rect_overflows(inner: Rect2, outer: Rect2) -> bool:
@@ -698,7 +861,7 @@ static func _send_ui_action(action: StringName) -> void:
 		Input.flush_buffered_events()
 
 
-static func _collect_visible_controls(node: Node, out: Array[Control]) -> void:
+static func _collect_visible_controls(node: Node, out: Array[Control], include_internal: bool = false) -> void:
 	if node is FocusOverlay:
 		return
 	if node is CanvasLayer and not (node as CanvasLayer).visible:
@@ -710,8 +873,8 @@ static func _collect_visible_controls(node: Node, out: Array[Control]) -> void:
 		if not (node as Control).is_visible_in_tree():
 			return
 		out.append(node as Control)
-	for child in node.get_children():
-		_collect_visible_controls(child, out)
+	for child in node.get_children(include_internal):
+		_collect_visible_controls(child, out, include_internal)
 
 
 static func _is_interactive_control(ctrl: Control) -> bool:
@@ -768,7 +931,7 @@ class FocusOverlay extends Control:
 	const _COLOR_START := Color(0.18, 0.88, 0.95, 0.98)
 	const _COLOR_ERR := Color(0.95, 0.22, 0.22, 0.96)
 	const _COLOR_WARN := Color(0.98, 0.68, 0.14, 0.96)
-	const _FOCUS_ERR_KINDS := ["unreachable_control", "focus_trap", "popup_focus_lost"]
+	const _FOCUS_ERR_KINDS := ["unreachable_control", "focus_trap", "popup_focus_lost", "missing_initial_focus"]
 	const _DIR_COLORS := {
 		"up": Color(0.28, 0.72, 1.0, 0.9), "down": Color(0.24, 0.92, 0.56, 0.9),
 		"left": Color(0.96, 0.76, 0.22, 0.9), "right": Color(0.84, 0.46, 1.0, 0.9),
