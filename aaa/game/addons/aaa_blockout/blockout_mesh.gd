@@ -18,6 +18,7 @@ const TAG_SOLID := 6
 const MAGIC := "AAAB"
 const FORMAT_VERSION := 1
 const SNAP_EPS := 1e-4
+const COLLINEAR_EPS := 2e-5
 const AREA_EPS := 1e-6
 const MIN_DIM := 0.02
 const MIN_VOL := 1e-5
@@ -36,6 +37,17 @@ var max_undo := 64
 var _cells: Array[Dictionary] = []
 var _exposed: Array[Dictionary] = []
 var _dirty := true
+var _cache_ready := false
+var _dirty_cell_idx := -1
+var _dirty_old_cell: Dictionary = {}
+var _bucket_meta := {}
+var _bucket_cells := {}
+var _bucket_raw := {}
+var _bucket_stitched := {}
+var _bucket_one_sided := {}
+var _ordered_bucket_keys: Array[Vector4i] = []
+var _cell_bucket_keys: Array[Array] = []
+var _tri_data_cache: Dictionary = {}
 var _undo_stack: Array[PackedByteArray] = []
 var _redo_stack: Array[PackedByteArray] = []
 
@@ -44,7 +56,7 @@ var _redo_stack: Array[PackedByteArray] = []
 func clear() -> void:
 	_cells.clear()
 	_exposed.clear()
-	_dirty = true
+	_invalidate_full()
 
 
 ## Clears undo and redo stacks.
@@ -237,7 +249,7 @@ func deserialize_bytes(data: PackedByteArray) -> bool:
 		return false
 	_cells = loaded
 	_exposed.clear()
-	_dirty = true
+	_invalidate_full()
 	return true
 
 
@@ -420,7 +432,7 @@ func push_pull_face(exposed_face_idx: int, distance: float) -> bool:
 			else:
 				next_cells.append(_cells[idx])
 		_cells = next_cells
-		_dirty = true
+		_invalidate_full()
 		return true
 	var all_perp := _neighbors_perpendicular(faces, fi, normal)
 	if distance > 0.0:
@@ -445,8 +457,10 @@ func push_pull_face(exposed_face_idx: int, distance: float) -> bool:
 		if updated.is_empty() or _cell_volume(updated) <= MIN_VOL:
 			return false
 		_cells[ci] = updated
-		_subtract_cell_from_others(ci)
-		_dirty = true
+		if _subtract_cell_from_others(ci):
+			_invalidate_full()
+		else:
+			_mark_single_cell_dirty(ci, cell)
 		return true
 	# Pull inward (`distance < 0`): fast O(1) vertex slide if all adjacent faces are perpendicular and no other vertex
 	# crosses the moved plane; otherwise exact half-space clip.
@@ -469,14 +483,14 @@ func push_pull_face(exposed_face_idx: int, distance: float) -> bool:
 			var slid := {"verts": new_verts, "faces": new_faces, "aabb": _compute_aabb(new_verts)}
 			if _cell_volume(slid) > MIN_VOL:
 				_cells[ci] = slid
-				_dirty = true
+				_mark_single_cell_dirty(ci, cell)
 				return true
 			return false
 	var clipped := _clip_cell_by_plane(cell, Plane(normal, new_d), int(face["tag"]))
 	if clipped.is_empty() or _cell_volume(clipped) <= MIN_VOL:
 		return false
 	_cells[ci] = clipped
-	_dirty = true
+	_mark_single_cell_dirty(ci, cell)
 	return true
 
 
@@ -509,7 +523,7 @@ func cut_box(center: Vector3, size: Vector3, basis: Basis = Basis.IDENTITY) -> b
 	if not changed:
 		return false
 	_cells = next_cells
-	_dirty = true
+	_invalidate_full()
 	return true
 
 
@@ -750,13 +764,23 @@ func build_debug_wireframe_mesh(selected_face: int = -1, normal_length: float = 
 	return mesh
 
 
-## Independently verifies closedness, 2-manifold edge pairing, outward winding, component volumes, and UV metre scale.
+## Independently verifies closedness, 2-manifold edge pairing, outward winding (including enclosed cavity shells of
+## sealed hollow rooms while rejecting freestanding inside-out shells), component volumes, and UV metre scale.
 func validate_manifold() -> Dictionary:
 	var tri_data := _triangulate_exposed(false, 0.1)
-	var verts: PackedVector3Array = tri_data["vertices"]
-	var normals: PackedVector3Array = tri_data["normals"]
-	var uvs: PackedVector2Array = tri_data["uvs"]
-	var indices: PackedInt32Array = tri_data["indices"]
+	return validate_mesh_manifold(
+		tri_data["vertices"] as PackedVector3Array,
+		tri_data["normals"] as PackedVector3Array,
+		tri_data["uvs"] as PackedVector2Array,
+		tri_data["indices"] as PackedInt32Array,
+		_exposed.size(),
+	)
+
+
+## Independently verifies closedness, 2-manifold edge pairing, outward winding, cavity nesting, and UV metre scale on
+## raw triangle arrays (welding vertices by position before edge-pairing).
+static func validate_mesh_manifold(verts: PackedVector3Array, normals: PackedVector3Array, uvs: PackedVector2Array,
+		indices: PackedInt32Array, exposed_count: int = 0) -> Dictionary:
 	@warning_ignore("integer_division")
 	var tri_count := indices.size() / 3
 	var pos_to_id := {}
@@ -833,7 +857,8 @@ func validate_manifold() -> Dictionary:
 		if fwd > 1:
 			non_manifold += fwd - 1
 
-	# Per-connected-component signed volume so a flipped detached shell cannot hide behind a larger positive shell.
+	# Per-connected-component signed volume and nesting check: positive shells are outer boundaries; negative shells
+	# are valid ONLY when strictly enclosed inside an outer solid (such as a sealed hollow room's interior shell).
 	var comp_id := PackedInt32Array()
 	comp_id.resize(unique_pos.size())
 	comp_id.fill(-1)
@@ -852,30 +877,117 @@ func validate_manifold() -> Dictionary:
 		num_comps += 1
 	var comp_vols := PackedFloat64Array()
 	comp_vols.resize(num_comps)
+	var comp_tris: Array[Array] = []
+	comp_tris.resize(num_comps)
+	var comp_aabbs: Array[AABB] = []
+	comp_aabbs.resize(num_comps)
+	var comp_has_box: Array[bool] = []
+	comp_has_box.resize(num_comps)
+	for c in num_comps:
+		comp_tris[c] = []
+		comp_aabbs[c] = AABB()
+		comp_has_box[c] = false
 	for ti in tri_count:
 		var c := comp_id[tri_v0[ti]]
 		comp_vols[c] += tri_vols[ti]
+		comp_tris[c].append(ti)
+		var p0 := verts[indices[ti * 3]]
+		var p1 := verts[indices[ti * 3 + 1]]
+		var p2 := verts[indices[ti * 3 + 2]]
+		var tbox := AABB(p0, Vector3.ZERO).expand(p1).expand(p2)
+		if not comp_has_box[c]:
+			comp_aabbs[c] = tbox
+			comp_has_box[c] = true
+		else:
+			comp_aabbs[c] = comp_aabbs[c].merge(tbox)
+
 	var min_comp_vol := INF if num_comps > 0 else 0.0
+	var all_comps_outward := num_comps > 0
+	var cavity_comps := 0
 	for c in num_comps:
 		min_comp_vol = minf(min_comp_vol, comp_vols[c])
+		if absf(comp_vols[c]) <= MIN_VOL:
+			all_comps_outward = false
+		elif comp_vols[c] < -MIN_VOL:
+			if _is_cavity_enclosed(c, comp_vols, comp_aabbs, comp_tris, verts, indices):
+				cavity_comps += 1
+			else:
+				all_comps_outward = false
 
 	return {
 		"closed": tri_count > 0 and open_edges == 0,
 		"manifold": tri_count > 0 and open_edges == 0 and non_manifold == 0 and degenerate == 0,
-		"outward": tri_count > 0 and flipped == 0 and signed_vol > MIN_VOL and min_comp_vol > MIN_VOL,
+		"outward": tri_count > 0 and flipped == 0 and signed_vol > MIN_VOL and all_comps_outward,
 		"open_edges": open_edges,
 		"non_manifold_edges": non_manifold,
 		"degenerate_triangles": degenerate,
 		"flipped_normals": flipped,
 		"triangle_count": tri_count,
 		"vertex_count": unique_pos.size(),
-		"exposed_faces": _exposed.size(),
+		"exposed_faces": exposed_count,
 		"signed_volume": signed_vol,
 		"surface_area": area,
 		"components": num_comps,
+		"cavity_components": cavity_comps,
 		"min_component_volume": min_comp_vol,
 		"max_uv_metre_error": max_uv_err,
 	}
+
+
+static func _is_cavity_enclosed(comp_idx: int, comp_vols: PackedFloat64Array, comp_aabbs: Array[AABB],
+		comp_tris: Array[Array], verts: PackedVector3Array, indices: PackedInt32Array) -> bool:
+	var ctris: Array = comp_tris[comp_idx]
+	if ctris.is_empty():
+		return false
+	var ti0 := int(ctris[0])
+	var probe := (verts[indices[ti0 * 3]] + verts[indices[ti0 * 3 + 1]] + verts[indices[ti0 * 3 + 2]]) / 3.0
+	var dirs: Array[Vector3] = [
+		Vector3(0.7131, 0.5273, 0.4619).normalized(),
+		Vector3(-0.3719, 0.8123, 0.4491).normalized(),
+		Vector3(0.4891, -0.3117, 0.8147).normalized(),
+	]
+	var nesting := 0
+	for other in comp_vols.size():
+		if other == comp_idx:
+			continue
+		if not comp_aabbs[other].has_point(probe):
+			continue
+		var otris: Array = comp_tris[other]
+		var odd_votes := 0
+		for d in dirs:
+			var hits := 0
+			for k in otris.size():
+				var oti := int(otris[k])
+				var p0 := verts[indices[oti * 3]]
+				var p1 := verts[indices[oti * 3 + 1]]
+				var p2 := verts[indices[oti * 3 + 2]]
+				if _ray_hits_triangle(probe, d, p0, p1, p2):
+					hits += 1
+			if (hits & 1) == 1:
+				odd_votes += 1
+		if odd_votes >= 2:
+			nesting += 1 if comp_vols[other] > 0.0 else -1
+	return nesting == 1
+
+
+static func _ray_hits_triangle(orig: Vector3, dir: Vector3, a: Vector3, b: Vector3, c: Vector3) -> bool:
+	var e1 := b - a
+	var e2 := c - a
+	var h := dir.cross(e2)
+	var det := e1.dot(h)
+	if absf(det) < 1e-8:
+		return false
+	var f := 1.0 / det
+	var s := orig - a
+	var u := f * s.dot(h)
+	if u < -1e-6 or u > 1.0 + 1e-6:
+		return false
+	var q := s.cross(e1)
+	var v := f * dir.dot(q)
+	if v < -1e-6 or u + v > 1.0 + 1e-6:
+		return false
+	var t := f * e2.dot(q)
+	return t > 1e-6
 
 
 ## Independently verifies lightmap UV2 bounds, finiteness, positive area, and non-overlapping chart packing on `mesh`.
@@ -955,19 +1067,62 @@ static func validate_uv2(mesh: ArrayMesh) -> Dictionary:
 # --- internal: manifold shell construction (plane bucketing + 2D subtraction + T-junction stitch) ----------------
 
 
+func _invalidate_full() -> void:
+	_dirty = true
+	_cache_ready = false
+	_dirty_cell_idx = -1
+	_dirty_old_cell = {}
+	_tri_data_cache = {}
+
+
+func _mark_single_cell_dirty(cell_idx: int, old_cell: Dictionary) -> void:
+	if _cache_ready and _dirty_cell_idx == -1:
+		_dirty = true
+		_dirty_cell_idx = cell_idx
+		_dirty_old_cell = old_cell
+		_tri_data_cache = {}
+	else:
+		_invalidate_full()
+
+
 func _ensure_exposed() -> void:
 	if not _dirty:
 		return
 	_dirty = false
-	_exposed.clear()
+	_tri_data_cache = {}
 	if _cells.is_empty():
+		_exposed.clear()
+		_bucket_meta.clear()
+		_bucket_cells.clear()
+		_bucket_raw.clear()
+		_bucket_stitched.clear()
+		_bucket_one_sided.clear()
+		_ordered_bucket_keys.clear()
+		_cell_bucket_keys.clear()
+		_cache_ready = false
+		_dirty_cell_idx = -1
+		_dirty_old_cell = {}
 		return
-	# Step 1: bucket every cell face by canonical plane key so coplanar opposite faces meet in the same bucket.
-	var buckets := {}
+	if _cache_ready and _dirty_cell_idx >= 0 and _dirty_cell_idx < _cells.size():
+		_update_exposed_incremental()
+		return
+	_rebuild_exposed_full()
+
+
+func _rebuild_exposed_full() -> void:
+	_bucket_meta.clear()
+	_bucket_cells.clear()
+	_bucket_raw.clear()
+	_bucket_stitched.clear()
+	_bucket_one_sided.clear()
+	_cell_bucket_keys.clear()
+	_cell_bucket_keys.resize(_cells.size())
+
+	# Step 1: map every cell to its canonical plane buckets so coplanar opposite faces meet in the same bucket.
 	for ci in _cells.size():
 		var cell: Dictionary = _cells[ci]
-		var verts: PackedVector3Array = cell["verts"]
 		var faces: Array = cell["faces"]
+		var ckeys: Array[Vector4i] = []
 		for fi in faces.size():
 			var f: Dictionary = faces[fi]
 			var n: Vector3 = f["normal"]
@@ -976,50 +1131,292 @@ func _ensure_exposed() -> void:
 			var key: Vector4i = canon["key"]
 			var cn: Vector3 = canon["n"]
 			var cd := float(canon["d"])
-			var matched_key := _find_plane_bucket(buckets, key, n, d)
-			var bucket: Dictionary
-			if buckets.has(matched_key):
-				bucket = buckets[matched_key]
+			var matched_key := _find_plane_bucket(_bucket_meta, key, n, d)
+			if not _bucket_meta.has(matched_key):
+				_bucket_meta[key] = {"n": cn, "d": cd}
+				_bucket_cells[key] = []
+				matched_key = key
+			var cell_list: Array = _bucket_cells[matched_key]
+			if cell_list.is_empty() or int(cell_list[cell_list.size() - 1]) != ci:
+				cell_list.append(ci)
+			if not ckeys.has(matched_key):
+				ckeys.append(matched_key)
+		_cell_bucket_keys[ci] = ckeys
+
+	_ordered_bucket_keys = _sorted_plane_keys(_bucket_meta)
+
+	# Step 2: cancel/subtract coplanar opposite faces per plane bucket.
+	for key in _ordered_bucket_keys:
+		var solved := _solve_bucket_raw(key)
+		_bucket_raw[key] = solved["raw"]
+		_bucket_one_sided[key] = bool(solved["one_sided"])
+
+	# Step 3: stitch T-junctions and populate per-face triangulation cache in canonical bucket order.
+	var vert_by_key := {}
+	var uverts: Array[Vector3] = []
+	for key in _ordered_bucket_keys:
+		var raw_list: Array = _bucket_raw[key]
+		for ri in raw_list.size():
+			var fv: PackedVector3Array = (raw_list[ri] as Dictionary)["verts"]
+			for vi in fv.size():
+				var vk := _pos_key(fv[vi])
+				if not vert_by_key.has(vk):
+					vert_by_key[vk] = uverts.size()
+					uverts.append(fv[vi])
+	var hash_data := _build_vertex_edge_hashes(uverts)
+	var by_yz: Dictionary = hash_data["by_yz"]
+	var by_xz: Dictionary = hash_data["by_xz"]
+	var by_xy: Dictionary = hash_data["by_xy"]
+	var x_order: Array[Array] = hash_data["x_order"]
+
+	for key in _ordered_bucket_keys:
+		var raw_list: Array = _bucket_raw[key]
+		var st_list: Array[Dictionary] = []
+		st_list.resize(raw_list.size())
+		for ri in raw_list.size():
+			var st := _stitch_single_face(raw_list[ri] as Dictionary, uverts, by_yz, by_xz, by_xy, x_order)
+			_populate_face_tri_cache(st)
+			st_list[ri] = st
+		_bucket_stitched[key] = st_list
+
+	_flatten_exposed()
+	_cache_ready = true
+	_dirty_cell_idx = -1
+	_dirty_old_cell = {}
+
+
+## Incremental single-cell update for `push_pull_face`: re-solves only the plane buckets touched by the moved cell
+## and re-stitches/re-triangulates only faces intersecting its old+new AABB, producing bit-for-bit identical output.
+func _update_exposed_incremental() -> void:
+	var ci := _dirty_cell_idx
+	var old_cell := _dirty_old_cell
+	_dirty_cell_idx = -1
+	_dirty_old_cell = {}
+	var new_cell: Dictionary = _cells[ci]
+	var affected_aabb := (old_cell["aabb"] as AABB).merge(new_cell["aabb"] as AABB).grow(SNAP_EPS * 4.0)
+
+	var dirty_keys := {}
+	var old_keys: Array = _cell_bucket_keys[ci]
+	for ki in old_keys.size():
+		var ok: Vector4i = old_keys[ki]
+		dirty_keys[ok] = true
+		if _bucket_cells.has(ok):
+			var clist: Array = _bucket_cells[ok]
+			var pos := clist.find(ci)
+			if pos >= 0:
+				clist.remove_at(pos)
+
+	var new_keys: Array[Vector4i] = []
+	var new_faces: Array = new_cell["faces"]
+	for fi in new_faces.size():
+		var f: Dictionary = new_faces[fi]
+		var n: Vector3 = f["normal"]
+		var d := float(f["d"])
+		var canon := _canonical_plane(n, d)
+		var key: Vector4i = canon["key"]
+		var cn: Vector3 = canon["n"]
+		var cd := float(canon["d"])
+		var matched_key := _find_plane_bucket(_bucket_meta, key, n, d)
+		if not _bucket_meta.has(matched_key):
+			_bucket_meta[key] = {"n": cn, "d": cd}
+			_bucket_cells[key] = []
+			matched_key = key
+		_insert_sorted_unique_int(_bucket_cells[matched_key] as Array, ci)
+		if not new_keys.has(matched_key):
+			new_keys.append(matched_key)
+		dirty_keys[matched_key] = true
+	_cell_bucket_keys[ci] = new_keys
+
+	var surviving_dirty: Array[Vector4i] = []
+	for dk: Vector4i in dirty_keys:
+		if not _bucket_cells.has(dk) or (_bucket_cells[dk] as Array).is_empty():
+			_bucket_meta.erase(dk)
+			_bucket_cells.erase(dk)
+			_bucket_raw.erase(dk)
+			_bucket_stitched.erase(dk)
+			_bucket_one_sided.erase(dk)
+		else:
+			surviving_dirty.append(dk)
+
+	_ordered_bucket_keys = _sorted_plane_keys(_bucket_meta)
+
+	var to_stitch: Array[Array] = []
+	for dk in surviving_dirty:
+		var prev_map := {}
+		if bool(_bucket_one_sided.get(dk, false)) and _bucket_stitched.has(dk):
+			var prev_st: Array = _bucket_stitched[dk]
+			for pi in prev_st.size():
+				var pf: Dictionary = prev_st[pi]
+				prev_map[Vector2i(int(pf["cell"]), int(pf["local_face"]))] = pf
+		var solved := _solve_bucket_raw(dk)
+		var raw_list: Array = solved["raw"]
+		var now_one_sided := bool(solved["one_sided"])
+		_bucket_raw[dk] = raw_list
+		_bucket_one_sided[dk] = now_one_sided
+		var st_list: Array[Dictionary] = []
+		st_list.resize(raw_list.size())
+		for ri in raw_list.size():
+			var rf: Dictionary = raw_list[ri]
+			var ref := Vector2i(int(rf["cell"]), int(rf["local_face"]))
+			if now_one_sided and prev_map.has(ref) and int(rf["cell"]) != ci and not _aabb_touches(rf["aabb"] as AABB, affected_aabb):
+				st_list[ri] = prev_map[ref] as Dictionary
 			else:
-				bucket = {"n": cn, "d": cd, "pos": [], "neg": []}
-				buckets[key] = bucket
+				to_stitch.append([dk, ri])
+		_bucket_stitched[dk] = st_list
+
+	for key in _ordered_bucket_keys:
+		if dirty_keys.has(key):
+			continue
+		var raw_list: Array = _bucket_raw[key]
+		for ri in raw_list.size():
+			var rf: Dictionary = raw_list[ri]
+			if _aabb_touches(rf["aabb"] as AABB, affected_aabb):
+				to_stitch.append([key, ri])
+
+	if not to_stitch.is_empty():
+		var first_pair: Array = to_stitch[0]
+		var first_rf: Dictionary = (_bucket_raw[first_pair[0] as Vector4i] as Array)[int(first_pair[1])]
+		var stitch_aabb: AABB = first_rf["aabb"]
+		for si in range(1, to_stitch.size()):
+			var pair: Array = to_stitch[si]
+			var rf: Dictionary = (_bucket_raw[pair[0] as Vector4i] as Array)[int(pair[1])]
+			stitch_aabb = stitch_aabb.merge(rf["aabb"] as AABB)
+		stitch_aabb = stitch_aabb.grow(SNAP_EPS * 4.0)
+
+		var vert_by_key := {}
+		var uverts: Array[Vector3] = []
+		for key in _ordered_bucket_keys:
+			var raw_list: Array = _bucket_raw[key]
+			for ri in raw_list.size():
+				var rf: Dictionary = raw_list[ri]
+				if not _aabb_touches(rf["aabb"] as AABB, stitch_aabb):
+					continue
+				var fv: PackedVector3Array = rf["verts"]
+				for vi in fv.size():
+					var vk := _pos_key(fv[vi])
+					if not vert_by_key.has(vk):
+						vert_by_key[vk] = uverts.size()
+						uverts.append(fv[vi])
+		var hash_data := _build_vertex_edge_hashes(uverts)
+		var by_yz: Dictionary = hash_data["by_yz"]
+		var by_xz: Dictionary = hash_data["by_xz"]
+		var by_xy: Dictionary = hash_data["by_xy"]
+		var x_order: Array[Array] = hash_data["x_order"]
+
+		for si in to_stitch.size():
+			var pair: Array = to_stitch[si]
+			var k: Vector4i = pair[0]
+			var ri := int(pair[1])
+			var rf: Dictionary = (_bucket_raw[k] as Array)[ri]
+			var st := _stitch_single_face(rf, uverts, by_yz, by_xz, by_xy, x_order)
+			_populate_face_tri_cache(st)
+			var st_arr: Array = _bucket_stitched[k]
+			st_arr[ri] = st
+
+	_flatten_exposed()
+
+
+func _solve_bucket_raw(key: Vector4i) -> Dictionary:
+	var meta: Dictionary = _bucket_meta[key]
+	var bn: Vector3 = meta["n"]
+	var bd := float(meta["d"])
+	var cell_list: Array = _bucket_cells[key]
+	var pos_list: Array[Dictionary] = []
+	var neg_list: Array[Dictionary] = []
+	for idx in cell_list.size():
+		var ci := int(cell_list[idx])
+		var cell: Dictionary = _cells[ci]
+		var verts: PackedVector3Array = cell["verts"]
+		var faces: Array = cell["faces"]
+		for fi in faces.size():
+			var f: Dictionary = faces[fi]
+			var n: Vector3 = f["normal"]
+			var d := float(f["d"])
+			if not _plane_matches_bucket(meta, n, d):
+				continue
 			var fv: PackedInt32Array = f["verts"]
 			var poly3 := PackedVector3Array()
 			poly3.resize(fv.size())
 			for k in fv.size():
 				poly3[k] = verts[fv[k]]
-			var entry := {"verts": poly3, "normal": n, "d": d, "tag": int(f["tag"]), "cell": ci, "local_face": fi}
-			if (bucket["n"] as Vector3).dot(n) >= 0.0:
-				(bucket["pos"] as Array).append(entry)
+			var entry := {
+				"verts": poly3, "normal": n, "d": d, "tag": int(f["tag"]),
+				"cell": ci, "local_face": fi, "aabb": _compute_aabb(poly3),
+			}
+			if bn.dot(n) >= 0.0:
+				pos_list.append(entry)
 			else:
-				(bucket["neg"] as Array).append(entry)
+				neg_list.append(entry)
+	var raw_out: Array[Dictionary] = []
+	if neg_list.is_empty():
+		return {"raw": pos_list, "one_sided": true}
+	if pos_list.is_empty():
+		return {"raw": neg_list, "one_sided": true}
+	var frame := _plane_frame(bn)
+	var u: Vector3 = frame["u"]
+	var v: Vector3 = frame["v"]
+	var pos_2d := _project_entries(pos_list, u, v)
+	var neg_2d := _project_entries(neg_list, u, v)
+	_emit_subtracted_side(pos_2d, neg_2d, bn, bd, u, v, true, raw_out)
+	_emit_subtracted_side(neg_2d, pos_2d, -bn, -bd, u, v, false, raw_out)
+	return {"raw": raw_out, "one_sided": false}
 
-	# Step 2: cancel/subtract coplanar opposite faces only inside buckets that have both orientations.
-	var raw_exposed: Array[Dictionary] = []
-	for key: Vector4i in buckets:
-		var bucket: Dictionary = buckets[key]
-		var pos_list: Array = bucket["pos"]
-		var neg_list: Array = bucket["neg"]
-		if neg_list.is_empty():
-			for entry: Dictionary in pos_list:
-				raw_exposed.append(entry)
-			continue
-		if pos_list.is_empty():
-			for entry: Dictionary in neg_list:
-				raw_exposed.append(entry)
-			continue
-		var bn: Vector3 = bucket["n"]
-		var bd := float(bucket["d"])
-		var frame := _plane_frame(bn)
-		var u: Vector3 = frame["u"]
-		var v: Vector3 = frame["v"]
-		var pos_2d: Array[Dictionary] = _project_entries(pos_list, u, v)
-		var neg_2d: Array[Dictionary] = _project_entries(neg_list, u, v)
-		_emit_subtracted_side(pos_2d, neg_2d, bn, bd, u, v, true, raw_exposed)
-		_emit_subtracted_side(neg_2d, pos_2d, -bn, -bd, u, v, false, raw_exposed)
 
-	# Step 3: stitch T-junctions across all exposed polygon edges in O(E) using quantized axis hashes.
-	_exposed = _stitch_t_junctions(raw_exposed)
+func _flatten_exposed() -> void:
+	var total := 0
+	for key in _ordered_bucket_keys:
+		total += (_bucket_stitched[key] as Array).size()
+	_exposed.resize(total)
+	var dst := 0
+	for key in _ordered_bucket_keys:
+		var st_list: Array = _bucket_stitched[key]
+		for si in st_list.size():
+			_exposed[dst] = st_list[si] as Dictionary
+			dst += 1
+
+
+static func _sorted_plane_keys(meta_dict: Dictionary) -> Array[Vector4i]:
+	var keys: Array[Vector4i] = []
+	for k: Vector4i in meta_dict:
+		keys.append(k)
+	keys.sort_custom(func(a: Vector4i, b: Vector4i) -> bool:
+		if a.x != b.x:
+			return a.x < b.x
+		if a.y != b.y:
+			return a.y < b.y
+		if a.z != b.z:
+			return a.z < b.z
+		return a.w < b.w)
+	return keys
+
+
+static func _insert_sorted_unique_int(arr: Array, value: int) -> void:
+	for i in arr.size():
+		var cur := int(arr[i])
+		if cur == value:
+			return
+		if cur > value:
+			arr.insert(i, value)
+			return
+	arr.append(value)
+
+
+static func _aabb_touches(a: AABB, b: AABB) -> bool:
+	return (a.position.x <= b.end.x and a.end.x >= b.position.x
+			and a.position.y <= b.end.y and a.end.y >= b.position.y
+			and a.position.z <= b.end.z and a.end.z >= b.position.z)
+
+
+static func _poly_bounds_2d(poly: PackedVector2Array) -> Array[Vector2]:
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for k in poly.size():
+		var pt := poly[k]
+		lo.x = minf(lo.x, pt.x)
+		lo.y = minf(lo.y, pt.y)
+		hi.x = maxf(hi.x, pt.x)
+		hi.y = maxf(hi.y, pt.y)
+	return [lo, hi]
 
 
 func _project_entries(entries: Array, u: Vector3, v: Vector3) -> Array[Dictionary]:
@@ -1046,7 +1443,7 @@ func _emit_subtracted_side(subject_list: Array[Dictionary], cutter_list: Array[D
 	for si in subject_list.size():
 		var subj: Dictionary = subject_list[si]
 		var entry: Dictionary = subj["entry"]
-		var pieces: Array[PackedVector2Array] = [subj["p2"] as PackedVector2Array]
+		var pieces: Array[Dictionary] = [{"poly": subj["p2"] as PackedVector2Array, "lo": subj["lo"] as Vector2, "hi": subj["hi"] as Vector2}]
 		var slo: Vector2 = subj["lo"]
 		var shi: Vector2 = subj["hi"]
 		for ci in cutter_list.size():
@@ -1060,16 +1457,23 @@ func _emit_subtracted_side(subject_list: Array[Dictionary], cutter_list: Array[D
 			var cut_poly: PackedVector2Array = cut["p2"]
 			# Ensure cutter is CCW in (u, v) for consistent outward edge normals.
 			var cut_ccw := cut_poly if _poly_signed_area_2d(cut_poly) > 0.0 else _reverse_vec2(cut_poly)
-			var next_pieces: Array[PackedVector2Array] = []
-			for poly in pieces:
-				var sub := _subtract_convex_2d(poly, cut_ccw)
+			var next_pieces: Array[Dictionary] = []
+			for pitem in pieces:
+				var plo: Vector2 = pitem["lo"]
+				var phi: Vector2 = pitem["hi"]
+				if phi.x <= clo.x + SNAP_EPS or chi.x <= plo.x + SNAP_EPS or phi.y <= clo.y + SNAP_EPS or chi.y <= plo.y + SNAP_EPS:
+					next_pieces.append(pitem)
+					continue
+				var sub := _subtract_convex_2d(pitem["poly"] as PackedVector2Array, cut_ccw)
 				for sp in sub:
-					next_pieces.append(sp)
+					var sb := _poly_bounds_2d(sp)
+					next_pieces.append({"poly": sp, "lo": sb[0], "hi": sb[1]})
 			pieces = next_pieces
 			if pieces.is_empty():
 				break
 		var origin_on_plane := normal * d_val
-		for poly in pieces:
+		for pitem in pieces:
+			var poly: PackedVector2Array = pitem["poly"]
 			if poly.size() < 3 or absf(_poly_signed_area_2d(poly)) <= AREA_EPS:
 				continue
 			# Guarantee Godot CW winding when viewed from `normal`.
@@ -1081,24 +1485,12 @@ func _emit_subtracted_side(subject_list: Array[Dictionary], cutter_list: Array[D
 			for k in ordered.size():
 				p3[k] = origin_on_plane + u * ordered[k].x + v * ordered[k].y
 			out.append({
-				"verts": p3, "normal": normal, "d": d_val,
+				"verts": p3, "normal": normal, "d": d_val, "aabb": _compute_aabb(p3),
 				"tag": int(entry["tag"]), "cell": int(entry["cell"]), "local_face": int(entry["local_face"]),
 			})
 
 
-func _stitch_t_junctions(raw: Array[Dictionary]) -> Array[Dictionary]:
-	if raw.is_empty():
-		return []
-	# Collect unique snapped 3D vertices and index them into axis-line hash buckets + X-sorted fallback.
-	var vert_by_key := {}
-	var uverts: Array[Vector3] = []
-	for fi in raw.size():
-		var fv: PackedVector3Array = raw[fi]["verts"]
-		for vi in fv.size():
-			var key := _pos_key(fv[vi])
-			if not vert_by_key.has(key):
-				vert_by_key[key] = uverts.size()
-				uverts.append(fv[vi])
+static func _build_vertex_edge_hashes(uverts: Array[Vector3]) -> Dictionary:
 	var by_yz := {}
 	var by_xz := {}
 	var by_xy := {}
@@ -1112,47 +1504,52 @@ func _stitch_t_junctions(raw: Array[Dictionary]) -> Array[Dictionary]:
 		_hash_axis_pair(by_xy, p.x, p.y, idx)
 	x_order.sort_custom(func(a: Array, b: Array) -> bool:
 		return float(a[0]) < float(b[0]) if float(a[0]) != float(b[0]) else int(a[1]) < int(b[1]))
+	return {"by_yz": by_yz, "by_xz": by_xz, "by_xy": by_xy, "x_order": x_order}
 
-	var out: Array[Dictionary] = []
-	out.resize(raw.size())
-	for fi in raw.size():
-		var f: Dictionary = raw[fi]
-		var fv: PackedVector3Array = f["verts"]
-		var count := fv.size()
-		var stitched := PackedVector3Array()
-		var cen := Vector3.ZERO
-		for vi in count:
-			var a := fv[vi]
-			var b := fv[(vi + 1) % count]
+
+static func _stitch_single_face(f: Dictionary, uverts: Array[Vector3], by_yz: Dictionary, by_xz: Dictionary,
+		by_xy: Dictionary, x_order: Array[Array]) -> Dictionary:
+	var fv: PackedVector3Array = f["verts"]
+	var count := fv.size()
+	var stitched := PackedVector3Array()
+	var cen := Vector3.ZERO
+	var snap_sq := SNAP_EPS * SNAP_EPS
+	for vi in count:
+		var a := fv[vi]
+		var b := fv[(vi + 1) % count]
+		if stitched.is_empty() or stitched[stitched.size() - 1].distance_squared_to(a) > snap_sq:
 			stitched.append(a)
-			cen += a
-			var ab := b - a
-			var len_sq := ab.length_squared()
-			if len_sq <= 1e-10:
+		cen += a
+		var ab := b - a
+		var len_sq := ab.length_squared()
+		if len_sq <= 1e-10:
+			continue
+		var candidates := _edge_vertex_candidates(a, b, ab, by_yz, by_xz, by_xy, x_order)
+		var inserts: Array[Array] = []
+		for cidx_raw in candidates:
+			var cidx := int(cidx_raw)
+			var p := uverts[cidx]
+			if p.distance_squared_to(a) <= snap_sq or p.distance_squared_to(b) <= snap_sq:
 				continue
-			var candidates := _edge_vertex_candidates(a, b, ab, by_yz, by_xz, by_xy, x_order)
-			var inserts: Array[Array] = []
-			for cidx_raw in candidates:
-				var cidx := int(cidx_raw)
-				var p := uverts[cidx]
-				if p.distance_squared_to(a) <= SNAP_EPS * SNAP_EPS or p.distance_squared_to(b) <= SNAP_EPS * SNAP_EPS:
-					continue
-				var t := (p - a).dot(ab) / len_sq
-				if t <= 1e-5 or t >= 1.0 - 1e-5:
-					continue
-				var proj := a + ab * t
-				if p.distance_squared_to(proj) <= SNAP_EPS * SNAP_EPS:
-					inserts.append([t, p])
-			if inserts.size() > 1:
-				inserts.sort_custom(func(x: Array, y: Array) -> bool: return float(x[0]) < float(y[0]))
-			for item in inserts:
-				stitched.append(item[1] as Vector3)
-		out[fi] = {
-			"verts": stitched, "normal": f["normal"], "d": float(f["d"]),
-			"tag": int(f["tag"]), "cell": int(f["cell"]), "local_face": int(f["local_face"]),
-			"centroid": cen / float(count),
-		}
-	return out
+			var t := (p - a).dot(ab) / len_sq
+			if t <= 0.0 or t >= 1.0:
+				continue
+			var proj := a + ab * t
+			if p.distance_squared_to(proj) <= snap_sq:
+				inserts.append([t, p])
+		if inserts.size() > 1:
+			inserts.sort_custom(func(x: Array, y: Array) -> bool: return float(x[0]) < float(y[0]))
+		for item in inserts:
+			var pt: Vector3 = item[1]
+			if stitched.is_empty() or stitched[stitched.size() - 1].distance_squared_to(pt) > snap_sq:
+				stitched.append(pt)
+	if stitched.size() >= 2 and stitched[0].distance_squared_to(stitched[stitched.size() - 1]) <= snap_sq:
+		stitched.resize(stitched.size() - 1)
+	return {
+		"verts": stitched, "normal": f["normal"], "d": float(f["d"]), "aabb": f["aabb"],
+		"tag": int(f["tag"]), "cell": int(f["cell"]), "local_face": int(f["local_face"]),
+		"centroid": cen / float(count),
+	}
 
 
 static func _hash_axis_pair(table: Dictionary, c0: float, c1: float, idx: int) -> void:
@@ -1203,59 +1600,89 @@ static func _edge_vertex_candidates(a: Vector3, b: Vector3, ab: Vector3, by_yz: 
 # --- triangulation, level-metre UV1 & deterministic shelf-packed lightmap UV2 -----------------------------------
 
 
+static func _populate_face_tri_cache(f: Dictionary) -> void:
+	var fv: PackedVector3Array = f["verts"]
+	var vcount := fv.size()
+	var n: Vector3 = f["normal"]
+	var col := _tag_color(int(f["tag"]))
+	var uv_axes := _world_metre_axes(n)
+	var ux: Vector3 = uv_axes["u"]
+	var vy: Vector3 = uv_axes["v"]
+	var frame := _plane_frame(n)
+	var fu: Vector3 = frame["u"]
+	var fv_axis: Vector3 = frame["v"]
+	var fn := PackedVector3Array()
+	fn.resize(vcount)
+	var fuv := PackedVector2Array()
+	fuv.resize(vcount)
+	var fcol := PackedColorArray()
+	fcol.resize(vcount)
+	var p2 := PackedVector2Array()
+	p2.resize(vcount)
+	var min_u := INF
+	var min_v := INF
+	var max_u := -INF
+	var max_v := -INF
+	for vi in vcount:
+		var p := fv[vi]
+		fn[vi] = n
+		fuv[vi] = Vector2(p.dot(ux), p.dot(vy))
+		fcol[vi] = col
+		var lu := p.dot(fu)
+		var lv := p.dot(fv_axis)
+		p2[vi] = Vector2(lu, lv)
+		min_u = minf(min_u, lu)
+		min_v = minf(min_v, lv)
+		max_u = maxf(max_u, lu)
+		max_v = maxf(max_v, lv)
+	f["tri_normals"] = fn
+	f["tri_uvs"] = fuv
+	f["tri_colors"] = fcol
+	f["tri_indices"] = _ear_clip_cw_convex(p2)
+	f["p2"] = p2
+	f["p2_min"] = Vector2(min_u, min_v)
+	f["p2_size"] = Vector2(maxf(max_u - min_u, 1e-4), maxf(max_v - min_v, 1e-4))
+
+
 func _triangulate_exposed(include_uv2: bool, texel_size: float) -> Dictionary:
 	_ensure_exposed()
+	if not include_uv2 and not _tri_data_cache.is_empty():
+		return _tri_data_cache
+
+	var total_indices := 0
+	for fi in _exposed.size():
+		total_indices += ((_exposed[fi] as Dictionary)["tri_indices"] as PackedInt32Array).size()
+
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var uv2s := PackedVector2Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
+	indices.resize(total_indices)
 	var charts: Array[Dictionary] = []
 	var face_vert_ranges: Array[Vector2i] = []
+	var idx_cursor := 0
 
 	for fi in _exposed.size():
 		var f: Dictionary = _exposed[fi]
 		var fv: PackedVector3Array = f["verts"]
-		var n: Vector3 = f["normal"]
-		var tag := int(f["tag"])
-		var uv_axes := _world_metre_axes(n)
-		var ux: Vector3 = uv_axes["u"]
-		var vy: Vector3 = uv_axes["v"]
-		var frame := _plane_frame(n)
-		var fu: Vector3 = frame["u"]
-		var fv_axis: Vector3 = frame["v"]
-		var p2 := PackedVector2Array()
-		p2.resize(fv.size())
-		var min_u := INF
-		var min_v := INF
-		var max_u := -INF
-		var max_v := -INF
 		var base := verts.size()
-		var col := _tag_color(tag)
-		for vi in fv.size():
-			var p := fv[vi]
-			verts.append(p)
-			normals.append(n)
-			var uv := Vector2(p.dot(ux), p.dot(vy))
-			uvs.append(uv)
-			colors.append(col)
-			var lu := p.dot(fu)
-			var lv := p.dot(fv_axis)
-			p2[vi] = Vector2(lu, lv)
-			min_u = minf(min_u, lu)
-			min_v = minf(min_v, lv)
-			max_u = maxf(max_u, lu)
-			max_v = maxf(max_v, lv)
-		face_vert_ranges.append(Vector2i(base, fv.size()))
+		verts.append_array(fv)
+		normals.append_array(f["tri_normals"] as PackedVector3Array)
+		uvs.append_array(f["tri_uvs"] as PackedVector2Array)
+		colors.append_array(f["tri_colors"] as PackedColorArray)
+		var lt: PackedInt32Array = f["tri_indices"]
+		for k in lt.size():
+			indices[idx_cursor] = base + lt[k]
+			idx_cursor += 1
 		if include_uv2:
+			face_vert_ranges.append(Vector2i(base, fv.size()))
+			var p2_sz: Vector2 = f["p2_size"]
 			charts.append({
-				"fi": fi, "p2": p2, "min": Vector2(min_u, min_v),
-				"w": maxf(max_u - min_u, 1e-4), "h": maxf(max_v - min_v, 1e-4),
+				"fi": fi, "p2": f["p2"] as PackedVector2Array, "min": f["p2_min"] as Vector2,
+				"w": p2_sz.x, "h": p2_sz.y,
 			})
-		var local_tris := _ear_clip_cw_convex(p2)
-		for k in local_tris.size():
-			indices.append(base + local_tris[k])
 
 	var lm_hint := Vector2i(64, 64)
 	if include_uv2 and not verts.is_empty():
@@ -1263,10 +1690,13 @@ func _triangulate_exposed(include_uv2: bool, texel_size: float) -> Dictionary:
 		uv2s = packed["uv2s"]
 		lm_hint = packed["hint"]
 
-	return {
+	var res := {
 		"vertices": verts, "normals": normals, "uvs": uvs, "uv2s": uv2s,
 		"colors": colors, "indices": indices, "lightmap_size_hint": lm_hint,
 	}
+	if not include_uv2:
+		_tri_data_cache = res
+	return res
 
 
 ## Deterministic shelf packing of planar face charts into [0, 1]^2 with uniform texel density and 2-texel gutters.
@@ -1337,6 +1767,8 @@ static func _run_shelf_pack(charts: Array[Dictionary], order: Array[int], shelf_
 
 
 ## Ear-clips a convex CW 2D polygon (possibly containing collinear T-junction vertices) with zero degenerate triangles.
+## Uses chord-normalized perpendicular distances so 1-ULP float32 jitter on long collinear chains never tricks the
+## clipper into removing the last non-collinear corner.
 static func _ear_clip_cw_convex(p2: PackedVector2Array) -> PackedInt32Array:
 	var n := p2.size()
 	if n < 3:
@@ -1358,17 +1790,19 @@ static func _ear_clip_cw_convex(p2: PackedVector2Array) -> PackedInt32Array:
 			var a := p2[ia]
 			var b := p2[ib]
 			var c := p2[ic]
+			var ac_len := a.distance_to(c)
 			var cross2 := (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-			if cross2 < -1e-7:
+			if ac_len > 1e-8 and cross2 < -ac_len * 1e-6:
 				# Do not clip an apex whose removal would collapse all remaining vertices onto chord a->c.
 				var leaves_area := false
+				var rem_thresh := ac_len * COLLINEAR_EPS
 				for oi in sz:
 					var id_o := loop[oi]
 					if id_o == ia or id_o == ib or id_o == ic:
 						continue
 					var o := p2[id_o]
 					var rem_cross := (c.x - a.x) * (o.y - a.y) - (c.y - a.y) * (o.x - a.x)
-					if absf(rem_cross) > 1e-7:
+					if absf(rem_cross) > rem_thresh:
 						leaves_area = true
 						break
 				if not leaves_area:
@@ -1386,7 +1820,7 @@ static func _ear_clip_cw_convex(p2: PackedVector2Array) -> PackedInt32Array:
 		var b := p2[loop[1]]
 		var c := p2[loop[2]]
 		var cross2 := (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-		if cross2 < -1e-7:
+		if cross2 < -1e-9:
 			out.append(loop[0])
 			out.append(loop[1])
 			out.append(loop[2])
@@ -1415,14 +1849,15 @@ func _insert_cell_disjoint(new_cell: Dictionary) -> void:
 			next_cells.append(existing)
 	next_cells.append(new_cell)
 	_cells = next_cells
-	_dirty = true
+	_invalidate_full()
 
 
-func _subtract_cell_from_others(source_idx: int) -> void:
+func _subtract_cell_from_others(source_idx: int) -> bool:
 	var src: Dictionary = _cells[source_idx]
 	var src_aabb: AABB = src["aabb"]
 	var planes := _cell_planes(src)
 	var next_cells: Array[Dictionary] = []
+	var others_changed := false
 	for ci in _cells.size():
 		if ci == source_idx:
 			next_cells.append(src)
@@ -1433,11 +1868,13 @@ func _subtract_cell_from_others(source_idx: int) -> void:
 			continue
 		var res := _subtract_planes_from_cell(other, planes, TAG_SOLID)
 		if res["changed"]:
+			others_changed = true
 			for piece: Dictionary in res["pieces"]:
 				next_cells.append(piece)
 		else:
 			next_cells.append(other)
 	_cells = next_cells
+	return others_changed
 
 
 static func _subtract_planes_from_cell(cell: Dictionary, planes: Array[Plane], cut_tag: int) -> Dictionary:
@@ -1874,8 +2311,10 @@ static func _point_in_convex_face(point: Vector3, fv: PackedVector3Array, normal
 	for i in count:
 		var a := fv[i]
 		var b := fv[(i + 1) % count]
-		# For CW face seen from +normal, interior lies on the right of a->b: (b - a).cross(point - a).dot(normal) <= 0.
-		if (b - a).cross(point - a).dot(normal) > SNAP_EPS:
+		var edge := b - a
+		var elen := edge.length()
+		# For CW face seen from +normal, interior lies on the right of a->b: edge.cross(point - a).dot(normal) <= 0.
+		if elen > 1e-8 and edge.cross(point - a).dot(normal) > elen * SNAP_EPS:
 			return false
 	return true
 
@@ -2033,8 +2472,12 @@ static func _tri_separated_on_edge(e0: Vector2, e1: Vector2, a0: Vector2, a1: Ve
 		b0: Vector2, b1: Vector2, b2: Vector2) -> bool:
 	var ax := -(e1.y - e0.y)
 	var ay := e1.x - e0.x
-	if ax * ax + ay * ay <= 1e-16:
+	var len_sq := ax * ax + ay * ay
+	if len_sq <= 1e-16:
 		return false
+	var inv_len := 1.0 / sqrt(len_sq)
+	ax *= inv_len
+	ay *= inv_len
 	var pa0 := ax * a0.x + ay * a0.y
 	var pa1 := ax * a1.x + ay * a1.y
 	var pa2 := ax * a2.x + ay * a2.y

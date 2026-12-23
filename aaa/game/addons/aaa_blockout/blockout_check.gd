@@ -477,6 +477,12 @@ func _check_perf_200_faces() -> Dictionary:
 	var median_ms := float(sorted[sorted.size() / 2])
 	var final_manifold := m.validate_manifold()
 
+	# Verify the incremental push/pull cache produces a bit-for-bit identical ArrayMesh to a full fresh rebuild.
+	var fresh := BlockoutMesh.new()
+	var fresh_ok := fresh.deserialize_bytes(m.serialize_bytes())
+	var incremental_matches_fresh := fresh_ok and (
+			_array_mesh_digest(m.build_array_mesh(false)) == _array_mesh_digest(fresh.build_array_mesh(false)))
+
 	return {
 		"face_count": f_count,
 		"cpu_ms": worst_ms,
@@ -486,6 +492,7 @@ func _check_perf_200_faces() -> Dictionary:
 		"memory_bytes": maxi(0, mem_after - mem_before),
 		"initial_manifold": initial_manifold["manifold"] and initial_manifold["outward"],
 		"final_manifold": final_manifold["manifold"] and final_manifold["outward"],
+		"incremental_matches_fresh": incremental_matches_fresh,
 	}
 
 
@@ -647,6 +654,36 @@ func _check_edge_cases(_work_dir: String) -> Dictionary:
 		var c_f: Vector3 = plugin_script.call(&"cardinal_direction", Vector3(0.1, 0.0, -0.9))
 		plugin_cardinal_ok = c_r == Vector3.RIGHT and c_f == Vector3.FORWARD
 
+	# Verify validate_mesh_manifold rejects a detached inverted shell hiding next to a larger valid box, while
+	# accepting a valid enclosed hollow cavity (sealed room).
+	var outer_box := BlockoutMesh.new()
+	outer_box.add_box(Vector3.ZERO, Vector3(2.0, 2.0, 2.0))
+	var detached_box := BlockoutMesh.new()
+	detached_box.add_box(Vector3(5.0, 0.0, 0.0), Vector3(6.0, 1.0, 1.0))
+	var arr_o := outer_box.build_array_mesh(false).surface_get_arrays(0)
+	var arr_d := detached_box.build_array_mesh(false).surface_get_arrays(0)
+	var comb_v := (arr_o[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+	var comb_n := (arr_o[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
+	var comb_u := (arr_o[Mesh.ARRAY_TEX_UV] as PackedVector2Array).duplicate()
+	var comb_i := (arr_o[Mesh.ARRAY_INDEX] as PackedInt32Array).duplicate()
+	var base_d := comb_v.size()
+	var dv: PackedVector3Array = arr_d[Mesh.ARRAY_VERTEX]
+	var dn: PackedVector3Array = arr_d[Mesh.ARRAY_NORMAL]
+	var du: PackedVector2Array = arr_d[Mesh.ARRAY_TEX_UV]
+	var di: PackedInt32Array = arr_d[Mesh.ARRAY_INDEX]
+	comb_v.append_array(dv)
+	for ni in dn.size():
+		comb_n.append(-dn[ni])
+	comb_u.append_array(du)
+	@warning_ignore("integer_division")
+	var d_tris := di.size() / 3
+	for ti in d_tris:
+		comb_i.append(base_d + di[ti * 3])
+		comb_i.append(base_d + di[ti * 3 + 2])
+		comb_i.append(base_d + di[ti * 3 + 1])
+	var inv_check := BlockoutMesh.validate_mesh_manifold(comb_v, comb_n, comb_u, comb_i, 12)
+	var inverted_detached_rejected := bool(inv_check["closed"]) and (not bool(inv_check["outward"]))
+
 	holder.queue_free()
 	await process_frame
 
@@ -675,6 +712,7 @@ func _check_edge_cases(_work_dir: String) -> Dictionary:
 		"plugin_loaded": plugin_loaded,
 		"plugin_door_cuts_thin_wall": plugin_door_cuts_thin_wall,
 		"plugin_cardinal_ok": plugin_cardinal_ok,
+		"inverted_detached_rejected": inverted_detached_rejected,
 	}
 
 

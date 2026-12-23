@@ -244,7 +244,8 @@ def test_every_operation_leaves_closed_outward_manifold_and_exact_geometry(
         assert m["max_uv_metre_error"] < 1e-3, (key, m)
 
     # Analytical volumes verified independently from exact dimensions (metres^3):
-    # Room: outer (6.5 * 3.4 * 5.5 = 121.55) - inner (6.0 * 3.0 * 5.0 = 90.0) = 31.55 m^3
+    # Room: outer (6.5 * 3.4 * 5.5 = 121.55) - inner cavity (6.0 * 3.0 * 5.0 = 90.0) = 31.55 m^3
+    assert ops["room"]["manifold"]["components"] == 2 and ops["room"]["manifold"]["cavity_components"] == 1
     assert math.isclose(ops["room"]["manifold"]["signed_volume"], 31.55, abs_tol=1e-3)
     # Push North wall (+0.5 m over 6.5 x 3.0 m = +9.75 m^3) -> 41.30 m^3
     assert math.isclose(ops["push"]["manifold"]["signed_volume"], 41.30, abs_tol=1e-3)
@@ -342,7 +343,7 @@ def test_push_pull_200_face_room_meets_cost_budget(blockout_report: tuple[Path, 
     _, report = blockout_report
     perf = report["perf"]
     assert perf["face_count"] >= 200, perf
-    assert perf["initial_manifold"] and perf["final_manifold"], perf
+    assert perf["initial_manifold"] and perf["final_manifold"] and perf["incremental_matches_fresh"], perf
     # Single worst tick must stay within 2x of the 5 ms desktop budget (10 ms), median within 5 ms, memory < 32 MiB.
     assert report["cpu_ms"] <= PUSH_PULL_TEST_LIMIT_MS, perf
     assert perf["median_ms"] <= PUSH_PULL_DESKTOP_BUDGET_MS, perf
@@ -368,6 +369,7 @@ def test_edge_cases_idle_zero_cost_debug_view_isolation_plugin_and_export_strip(
     assert edge["export_kept_baked"] and edge["export_promoted_child"] and edge["export_root_replaced"]
     assert edge["export_skips_addon_path"] and edge["export_keeps_game_path"]
     assert edge["plugin_loaded"] and edge["plugin_door_cuts_thin_wall"] and edge["plugin_cardinal_ok"]
+    assert edge["inverted_detached_rejected"]
 
 
 @pytest.mark.godot
