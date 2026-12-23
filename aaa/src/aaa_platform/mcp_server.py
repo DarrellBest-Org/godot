@@ -612,6 +612,50 @@ async def baseline_list() -> dict[str, Any]:
 
 
 @server.tool()
+async def perf_gate(
+    runs: list[str] | None = None,
+    budget: str | None = None,
+    against: list[str] | None = None,
+    use_baseline: bool = True,
+    repeats: int = 7,
+    seconds: float = 10.0,
+    route: str | None = None,
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    scene: str | None = None,
+    headless: bool = False,
+) -> dict[str, Any]:
+    """Holds finished perf runs of one setup (or, without `runs`, `repeats` new ones) to the scene's budget file and
+    its approved baseline (or the runs in `against`, e.g. from before a change). status: pass, fail or cannot_tell
+    (too few or too noisy runs: never a pass). `report` is the text, one line per limit; view chart.png too. On a
+    software renderer GPU limits stay not_checked. Refuses to mix hardware, resolution, quality or engine builds."""
+    return await _call(
+        lambda: platform().perf_gate(
+            runs,
+            budget=budget,
+            against=against,
+            use_baseline=use_baseline,
+            repeats=repeats,
+            seconds=seconds,
+            route=route,
+            quality=quality,
+            resolution=(width, height),
+            scene=scene,
+            headless=headless,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def perf_approve(runs: list[str], note: str = "") -> dict[str, Any]:
+    """Makes finished perf runs (5 or more of one setup, 10 is better) the performance baseline of their scene and
+    profile. Only when their speed is accepted; say why in `note`."""
+    return await _call(lambda: platform().perf_approve(runs, note), _project_lock)
+
+
+@server.tool()
 async def compare_images(
     reference: str,
     candidate: str,

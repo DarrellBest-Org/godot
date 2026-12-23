@@ -53,6 +53,7 @@ from aaa_platform.godot import (
     new_run_id,
     require_lfs_files,
 )
+from aaa_platform.perf_gate import DEFAULT_BASELINE_REPEATS, DEFAULT_REPEATS, PerfGate, load_budget
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -116,6 +117,7 @@ class Platform:
         self.blender = Blender(self.settings)
         self.runs = RunManager(self.settings)
         self.baselines = BaselineStore(self.settings)
+        self.gate = PerfGate(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
         self.validator = AssetValidator(self.settings, self.godot)
         self.auditor = AssetAuditor(self.settings)
@@ -950,6 +952,86 @@ class Platform:
 
     def baseline_list(self) -> dict[str, Any]:
         return self.baselines.entries()
+
+    # --- performance gate -----------------------------------------------------------------------------------
+
+    def perf_gate(
+        self,
+        runs: list[str] | None = None,
+        *,
+        budget: str | None = None,
+        against: list[str] | None = None,
+        use_baseline: bool = True,
+        out: str | None = None,
+        repeats: int = DEFAULT_REPEATS,
+        seconds: float = 10.0,
+        route: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Holds finished ``--perf`` runs of one setup (or, without ``runs``, new ones: ``repeats`` of ``seconds``
+        each) to the scene's budget and approved baseline (perf_gate.py). ``status``: pass, fail or cannot_tell."""
+        # The files first: a budget misspelt must not cost ten minutes of runs.
+        budget_path = self._path(budget) if budget else None
+        folder = self._path(out, write=True) if out else None
+        if budget_path is not None or (scene and (budget_path := self.gate.find_budget(scene))):
+            load_budget(budget_path)
+        if not runs:
+            runs = self._perf_runs(repeats, seconds, route, quality, resolution, scene, headless)
+        return self.gate.check(
+            runs, budget=budget_path, against=against, use_baseline=use_baseline and not against, out=folder
+        )
+
+    def perf_approve(
+        self,
+        runs: list[str] | None = None,
+        note: str = "",
+        *,
+        repeats: int = DEFAULT_BASELINE_REPEATS,
+        seconds: float = 10.0,
+        route: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Makes finished ``--perf`` runs (or new ones) the performance baseline of their scene and profile."""
+        if not runs:
+            runs = self._perf_runs(repeats, seconds, route, quality, resolution, scene, headless)
+        return self.gate.approve(runs, note)
+
+    def _perf_runs(
+        self,
+        repeats: int,
+        seconds: float,
+        route: str | None,
+        quality: str,
+        resolution: tuple[int, int],
+        scene: str | None,
+        headless: bool,
+    ) -> list[str]:
+        """Runs the game ``repeats`` times, one after another, and once before that uncounted: the first run after a
+        change compiles shaders and reads files that later ones find cached."""
+        if not 1 <= repeats <= 50:
+            raise AaaError("bad_request", "repeats is 1 to 50.")
+        if not math.isfinite(seconds) or not 0 < seconds <= 3600:
+            raise AaaError("bad_request", "seconds is above 0, to 3600.")
+        found = []
+        for index in range(repeats + 1):
+            report = self.playtest(
+                shots=False,
+                route=route if index else None,
+                perf_seconds=seconds if index else 0.5,
+                quality=quality,
+                resolution=resolution,
+                scene=scene,
+                headless=headless,
+            )
+            if index:
+                found.append(str(report["run"]["run_id"]))
+        return found
 
     # --- reality survey -------------------------------------------------------------------------------------
 

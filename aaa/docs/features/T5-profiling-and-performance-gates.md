@@ -1,8 +1,8 @@
 # T5 Profiling and performance gates
 
-**Rating: 50 / 100.** Goal: 100. Knowing what everything costs, and failing builds that get slower.
+**Rating: 56 / 100.** Goal: 100. Knowing what everything costs, and failing builds that get slower.
 
-**Rating basis:** Stock profilers plus our `--perf` runs. No budget gate, no Thor numbers. 45 to 50 (2026-12-21): per-pass GPU timings in every `--perf` run (Godot's RenderingDevice timestamps, per viewport; pool 1080p: the main view's passes sum to 2.947 ms against 2.964 ms measured).
+**Rating basis:** Stock profilers plus our `--perf` runs. `aaa perf-gate` (2026-12-23) holds repeated runs to a budget file and an approved baseline, and says "cannot tell" when they are too noisy: in 200 simulated trials with runs 1% apart it caught every 10% slowdown, with 1 false alarm. No numbers from Thor or any real GPU yet. 45 to 50 (2026-12-21): per-pass GPU timings in every `--perf` run (Godot's RenderingDevice timestamps, per viewport; pool 1080p: the main view's passes sum to 2.947 ms against 2.964 ms measured).
 
 ## What 100 looks like
 
@@ -32,7 +32,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** GPU and visual profilers, monitors.
 - **Ours:** `--perf` runs (median, p95, p99, VRAM, per-pass GPU ms) on RTX 3080.
-- **Gap to 100:** Budgets (per pass too), Thor, per-thread CPU, live-run pass timings.
+- **Gap to 100:** Numbers from Thor, an approved baseline on a real GPU, long-session tests, live-run pass timings.
 
 ## How it gets built
 
@@ -42,4 +42,4 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Thor numbers
-2. Budget gate
+2. The pool's budget and baseline approved on a real GPU
