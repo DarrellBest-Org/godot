@@ -20,20 +20,34 @@ Every finding carries ``size_bytes``, ``savings_bytes``, ``vram_savings_bytes``,
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import contextlib
+import ctypes.util
 import hashlib
 import json
 import math
 import os
+import posixpath
 import re
-import resource
+import secrets
 import struct
+import sys
+import threading
 import time
+import zlib
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from PIL import Image
+
+try:
+    import resource as _resource_mod
+except ImportError:  # Windows has no POSIX resource module
+    _resource_mod = None  # type: ignore[assignment]
 
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
@@ -52,11 +66,16 @@ from aaa_platform.validate import (
     _any_image_size,
 )
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 DEFAULT_MAX_MATERIALS = 8
 DEFAULT_MAX_TEXELS_PER_METER = 2048.0
 MIN_TEXTURE_FOR_MIP_COMPRESS = 32
 HIDPI_FACTOR = 2.0
+MAX_TEMPLATE_WILDCARDS = 3
+BINARY_RES_MAX_SCAN_BYTES = 4 * 1024 * 1024
+_PILLOW_LOCK = threading.Lock()
+_ZSTD_UNSET = object()
+_zstd_lib: Any = _ZSTD_UNSET
 VRAM_COMPRESSED_MODES = frozenset({VRAM_COMPRESSED, 4})  # 2 = VRAM Compressed, 4 = Basis Universal
 HDR_SUFFIXES = frozenset({".hdr", ".exr"})
 MODEL_SUFFIXES = frozenset({".glb", ".gltf", ".obj"})
@@ -92,17 +111,19 @@ OBJ_USEMTL = re.compile(r"^\s*usemtl\s+(\S+)", re.MULTILINE)
 STRING_LITERAL = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"|\'([^\'\\]*(?:\\.[^\'\\]*)*)\'')
 TEMPLATE_PLACEHOLDER = re.compile(r"(%%|%(?:[-+0 #]*\d*(?:\.\d+)?[diuoxXeEfFgGcrs])|\{[^{}]*\})")
 GDSCRIPT_BINDING = re.compile(
-    r'^\s*(?:const|var)\s+([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*:?=\s*(?:"(res://[^"]+)"|\'(res://[^\']+)\')',
+    r"^\s*(?:@export\w*(?:\([^)]*\))?\s+)*(?:static\s+)?(?:const|var)\s+([A-Za-z_]\w*)"
+    r'(?:\s*:\s*[^=]+)?\s*:?=\s*(?:"(res://[^"]+)"|\'(res://[^\']+)\')',
     re.MULTILINE,
 )
 CS_BINDING = re.compile(
-    r'\b(?:const|readonly|static|var|string)\s+(?:string\s+)?([A-Za-z_]\w*)\s*=\s*"(res://[^"]+)"',
+    r'\b(?:const|readonly|static|var|string)\s+(?:string\s+)?([A-Za-z_]\w*)\s*=\s*@?"(res://[^"]+)"',
 )
 DIR_ACCESS_LITERAL = re.compile(
-    r'(?:DirAccess\.(?:open|get_files_at|get_directories_at)|Directory\.(?:GetFiles|EnumerateFiles))\s*\(\s*"(res://[^"]+)"'
+    r"""(?:DirAccess\.(?:open|get_files_at|get_directories_at)|Directory\.(?:GetFiles|EnumerateFiles))"""
+    r"""\s*\(\s*(["'])(res://[^"']+)\1"""
 )
-PATH_JOIN_LITERAL = re.compile(r'"(res://[^"]+)"\.path_join\s*\(')
-CS_PATH_COMBINE = re.compile(r'Path\.Combine\s*\(\s*"(res://[^"]+)"')
+PATH_JOIN_LITERAL = re.compile(r"""(["'])(res://[^"']+)\1\.path_join\s*\(""")
+CS_PATH_COMBINE = re.compile(r'Path\.Combine\s*\(\s*@?"(res://[^"]+)"')
 
 # Scene / resource parsing for texture display bounds and material slot counts.
 TSCN_SECTION = re.compile(r"^\[(\w+)([^\]]*)\]", re.MULTILINE)
@@ -110,12 +131,12 @@ ATTR_ID = re.compile(r'\bid="([^"]+)"')
 ATTR_PATH = re.compile(r'\bpath="(res://[^"]+)"')
 ATTR_TYPE = re.compile(r'\btype="([^"]+)"')
 ATTR_NAME = re.compile(r'\bname="([^"]+)"')
+ATTR_PARENT = re.compile(r'\bparent="([^"]+)"')
 EXT_REF = re.compile(r'ExtResource\(\s*"([^"]+)"\s*\)')
 SUB_REF = re.compile(r'SubResource\(\s*"([^"]+)"\s*\)')
 PROP_LINE = re.compile(r"^([A-Za-z0-9_/]+)\s*=\s*(.+)$", re.MULTILINE)
 VEC2 = re.compile(r"Vector2\(\s*([-+\d.eE]+)\s*,\s*([-+\d.eE]+)\s*\)")
 VEC3 = re.compile(r"Vector3\(\s*([-+\d.eE]+)\s*,\s*([-+\d.eE]+)\s*,\s*([-+\d.eE]+)\s*\)")
-RECT2 = re.compile(r"Rect2\(\s*[-+\d.eE]+\s*,\s*[-+\d.eE]+\s*,\s*([-+\d.eE]+)\s*,\s*([-+\d.eE]+)\s*\)")
 TRANSFORM3D = re.compile(
     r"Transform3D\(\s*"
     r"([-+\d.eE]+)\s*,\s*([-+\d.eE]+)\s*,\s*([-+\d.eE]+)\s*,\s*"
@@ -128,7 +149,7 @@ SURFACE_MAT_PROP = re.compile(r"^surface_material_override/(\d+)$")
 GD_PROCESS_DEF = re.compile(r"^([ \t]*)func\s+(_(?:physics_)?process)\s*\(")
 CS_PROCESS_DEF = re.compile(r"\bvoid\s+(_(?:Physics)?Process)\s*\([^)]*\)\s*\{")
 
-UI_TEX_NODES = frozenset({"TextureRect", "NinePatchRect", "TextureButton", "TouchScreenButton"})
+UI_TEX_NODES = frozenset({"TextureRect", "NinePatchRect", "TextureButton"})
 UI_TEX_PROPS = frozenset({"texture", "texture_normal", "texture_pressed", "texture_hover", "texture_disabled"})
 PRIMITIVE_MESH_TYPES = frozenset({"QuadMesh", "PlaneMesh", "BoxMesh", "SphereMesh", "CylinderMesh"})
 MATERIAL_TEX_PROPS = frozenset(
@@ -162,10 +183,38 @@ class Finding:
 
 
 def _current_memory_bytes() -> int:
-    """Peak resident set size of the current process in bytes (zero-overhead OS lookup)."""
-    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # On Linux ru_maxrss is KiB; on macOS it is bytes.
-    return int(usage * 1024 if os.uname().sysname == "Linux" else usage)
+    """Peak resident set size of the current process in bytes (portable across Linux, macOS and Windows)."""
+    if _resource_mod is not None:
+        usage = _resource_mod.getrusage(_resource_mod.RUSAGE_SELF).ru_maxrss
+        # On Linux ru_maxrss is KiB; on macOS/BSD it is bytes.
+        return int(usage * 1024 if sys.platform == "linux" else usage)
+    if sys.platform == "win32":
+        try:
+
+            class _ProcessMemoryCounters(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_uint32),
+                    ("PageFaultCount", ctypes.c_uint32),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            counters = _ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(_ProcessMemoryCounters)
+            kernel32 = getattr(ctypes, "windll", None)
+            if kernel32 is not None:
+                handle = kernel32.kernel32.GetCurrentProcess()
+                if kernel32.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                    return int(counters.PeakWorkingSetSize)
+        except (AttributeError, OSError):
+            return 0
+    return 0
 
 
 def _scan_lfs(path: Path, stat_size: int) -> tuple[int, str | None]:
@@ -186,7 +235,7 @@ def _scan_lfs(path: Path, stat_size: int) -> tuple[int, str | None]:
 
 
 def _fast_image_size(path: Path) -> tuple[int, int] | None:
-    """Reads image dimensions from header bytes (fast path for PNG/BMP, Pillow fallback for everything else)."""
+    """Reads image dimensions from header bytes (PNG/BMP/HDR/EXR fast paths, locked Pillow fallback)."""
     try:
         with path.open("rb") as fh:
             head = fh.read(32)
@@ -198,10 +247,13 @@ def _fast_image_size(path: Path) -> tuple[int, int] | None:
     if len(head) >= 26 and head[:2] == b"BM":
         w, h = struct.unpack("<ii", head[18:26])
         return (abs(w), abs(h)) if w != 0 and h != 0 else None
-    if path.suffix.lower() in HDR_SUFFIXES:
+    suffix = path.suffix.lower()
+    if suffix == ".hdr":
         return _hdr_size(path)
+    if suffix == ".exr":
+        return _exr_size(path)
     try:
-        with _any_image_size(), Image.open(path) as img:
+        with _PILLOW_LOCK, _any_image_size(), Image.open(path) as img:
             w, h = img.size
             return (w, h) if w > 0 and h > 0 else None
     except (OSError, ValueError):
@@ -224,6 +276,190 @@ def _hdr_size(path: Path) -> tuple[int, int] | None:
     return None
 
 
+def _exr_size(path: Path) -> tuple[int, int] | None:
+    """Reads OpenEXR ``dataWindow`` (``box2i``) header dimensions without decoding pixels."""
+    try:
+        with path.open("rb") as fh:
+            chunk = fh.read(65536)
+    except OSError:
+        return None
+    if len(chunk) < 12 or chunk[:4] != b"\x76\x2f\x31\x01":
+        return None
+    pos = 8  # magic (4) + version/flags (4)
+    limit = len(chunk)
+    while pos < limit:
+        name_end = chunk.find(b"\x00", pos)
+        if name_end == -1 or name_end == pos:
+            break  # empty attribute name marks end of header
+        name = chunk[pos:name_end]
+        pos = name_end + 1
+        type_end = chunk.find(b"\x00", pos)
+        if type_end == -1:
+            break
+        attr_type = chunk[pos:type_end]
+        pos = type_end + 1
+        if pos + 4 > limit:
+            break
+        (attr_size,) = struct.unpack("<I", chunk[pos : pos + 4])
+        pos += 4
+        if pos + attr_size > limit:
+            break
+        if name == b"dataWindow" and attr_type == b"box2i" and attr_size == 16:
+            x_min, y_min, x_max, y_max = struct.unpack("<iiii", chunk[pos : pos + 16])
+            w, h = x_max - x_min + 1, y_max - y_min + 1
+            return (w, h) if w > 0 and h > 0 else None
+        pos += attr_size
+    return None
+
+
+def _load_zstd() -> Any:
+    """Lazily loads system libzstd via ctypes (zero new Python dependencies)."""
+    global _zstd_lib
+    if _zstd_lib is not _ZSTD_UNSET:
+        return _zstd_lib
+    candidates = [ctypes.util.find_library("zstd"), "libzstd.so.1", "libzstd.dylib", "libzstd.dll", "zstd.dll"]
+    for name in candidates:
+        if not name:
+            continue
+        try:
+            lib = ctypes.CDLL(name)
+            lib.ZSTD_decompress.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+            lib.ZSTD_decompress.restype = ctypes.c_size_t
+            lib.ZSTD_isError.argtypes = [ctypes.c_size_t]
+            lib.ZSTD_isError.restype = ctypes.c_uint
+            _zstd_lib = lib
+            return lib
+        except (OSError, AttributeError):
+            continue
+    _zstd_lib = None
+    return None
+
+
+def _fastlz_decompress(data: bytes, max_out: int) -> bytes:
+    """Decompresses one FastLZ Level 1 or Level 2 block (matches Godot ``thirdparty/misc/fastlz.c``)."""
+    if not data or max_out <= 0:
+        return b""
+    level = (data[0] >> 5) + 1
+    if level not in (1, 2):
+        return b""
+    out = bytearray()
+    ip = 0
+    n = len(data)
+    ctrl = data[ip] & 31
+    ip += 1
+    while True:
+        if ctrl >= 32:
+            length = (ctrl >> 5) - 1
+            ofs = (ctrl & 31) << 8
+            if level == 1:
+                if length == 6:
+                    if ip >= n:
+                        return b""
+                    length += data[ip]
+                    ip += 1
+                if ip >= n:
+                    return b""
+                ref = len(out) - ofs - 1 - data[ip]
+                ip += 1
+                length += 3
+            else:
+                if length == 6:
+                    while True:
+                        if ip >= n:
+                            return b""
+                        code = data[ip]
+                        ip += 1
+                        length += code
+                        if code != 255:
+                            break
+                if ip >= n:
+                    return b""
+                code = data[ip]
+                ip += 1
+                ref = len(out) - ofs - 1 - code
+                length += 3
+                if code == 255 and ofs == (31 << 8):
+                    if ip + 1 >= n:
+                        return b""
+                    ofs = (data[ip] << 8) + data[ip + 1]
+                    ip += 2
+                    ref = len(out) - ofs - 8191 - 1
+            if ref < 0 or len(out) + length > max_out:
+                return b""
+            for _ in range(length):
+                out.append(out[ref])
+                ref += 1
+        else:
+            count = ctrl + 1
+            if ip + count > n or len(out) + count > max_out:
+                return b""
+            out.extend(data[ip : ip + count])
+            ip += count
+        if ip >= n:
+            break
+        ctrl = data[ip]
+        ip += 1
+    return bytes(out)
+
+
+def _decompress_rscc(path: Path, max_bytes: int = BINARY_RES_MAX_SCAN_BYTES) -> bytes | None:
+    """Decompresses up to ``max_bytes`` from a Godot ``RSCC`` compressed binary resource
+    (``core/io/file_access_compressed.cpp``). Returns ``None`` if unsupported or corrupt."""
+    try:
+        with path.open("rb") as fh:
+            hdr = fh.read(16)
+            if len(hdr) < 16 or hdr[:4] != b"RSCC":
+                return None
+            cmode, block_size, read_total = struct.unpack("<III", hdr[4:16])
+            if block_size == 0 or block_size > 16 * 1024 * 1024 or read_total == 0:
+                return None
+            block_count = (read_total // block_size) + 1
+            if block_count > 262144:
+                return None
+            sizes_raw = fh.read(block_count * 4)
+            if len(sizes_raw) < block_count * 4:
+                return None
+            csizes = struct.unpack(f"<{block_count}I", sizes_raw)
+            out = bytearray()
+            remaining = min(read_total, max_bytes)
+            zstd = _load_zstd() if cmode == 2 else None
+            if cmode == 2 and zstd is None:
+                return None
+            for idx, csize in enumerate(csizes):
+                if remaining <= 0:
+                    break
+                if csize > 32 * 1024 * 1024:
+                    return None
+                comp = fh.read(csize)
+                if len(comp) < csize:
+                    return None
+                expected = read_total - idx * block_size if idx == block_count - 1 else block_size
+                if expected <= 0:
+                    break
+                if cmode == 0:  # MODE_FASTLZ
+                    plain = _fastlz_decompress(comp, expected)
+                    if not plain and expected > 0:
+                        return None
+                elif cmode == 1:  # MODE_DEFLATE
+                    plain = zlib.decompress(comp, 15)
+                elif cmode == 2:  # MODE_ZSTD
+                    dst = ctypes.create_string_buffer(expected)
+                    ret = zstd.ZSTD_decompress(dst, expected, comp, len(comp))
+                    if zstd.ZSTD_isError(ret):
+                        return None
+                    plain = dst.raw[:ret]
+                elif cmode == 3:  # MODE_GZIP
+                    plain = zlib.decompress(comp, 31)
+                else:
+                    return None
+                take = min(len(plain), remaining)
+                out.extend(plain[:take])
+                remaining -= take
+            return bytes(out)
+    except (OSError, zlib.error, struct.error):
+        return None
+
+
 def _estimate_vram_bytes(width: int, height: int, *, compressed: bool, mipmaps: bool, hdr: bool) -> int:
     """Approximate GPU texture memory in bytes (BC7/BC6H ~1 B/px, RGBA8 4 B/px, RGBA16F 8 B/px; +33% for mips)."""
     bpp = 1 if compressed else (8 if hdr else 4)
@@ -242,7 +478,10 @@ def _round_target_dim(value: float, ceiling: int) -> int:
 
 def _scan_import(path: Path, res_import: str) -> dict[str, Any]:
     """Extracts texture, mesh LOD and reference metadata from one ``.import`` file."""
-    text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
     importer_m = IMPORTER.search(text)
     importer = importer_m.group(1) if importer_m else ""
     uid_m = UID.search(text)
@@ -326,14 +565,16 @@ def _scan_model(path: Path) -> dict[str, Any]:
     total_mats = len(materials) if isinstance(materials, list) else 0
     max_mesh_mats = 0
     max_mesh_name = ""
-    for mesh in doc.get("meshes", []) or []:
-        if not isinstance(mesh, dict):
-            continue
-        prims = mesh.get("primitives", [])
-        count = len(prims) if isinstance(prims, list) else 0
-        if count > max_mesh_mats:
-            max_mesh_mats = count
-            max_mesh_name = str(mesh.get("name", ""))
+    meshes = doc.get("meshes")
+    if isinstance(meshes, list):
+        for mesh in meshes:
+            if not isinstance(mesh, dict):
+                continue
+            prims = mesh.get("primitives", [])
+            count = len(prims) if isinstance(prims, list) else 0
+            if count > max_mesh_mats:
+                max_mesh_mats = count
+                max_mesh_name = str(mesh.get("name", ""))
 
     # Own-LOD check (matches validate._brings_own_levels).
     own_lods = False
@@ -347,11 +588,13 @@ def _scan_model(path: Path) -> dict[str, Any]:
     # External image URIs for .gltf transitive dependency tracking.
     imgs: list[str] = []
     if suffix == ".gltf":
-        for img in doc.get("images", []) or []:
-            if isinstance(img, dict):
-                uri = img.get("uri", "")
-                if isinstance(uri, str) and uri and not uri.startswith("data:"):
-                    imgs.append(uri)
+        images = doc.get("images")
+        if isinstance(images, list):
+            for img in images:
+                if isinstance(img, dict):
+                    uri = img.get("uri", "")
+                    if isinstance(uri, str) and uri and not uri.startswith("data:"):
+                        imgs.append(uri)
 
     return {"mc": total_mats, "mm": max_mesh_mats, "mn": max_mesh_name, "imgs": imgs, "own": own_lods}
 
@@ -380,7 +623,8 @@ def _strip_gdscript_comments(line: str) -> str:
 
 
 def _strip_gdscript_multiline_strings(text: str) -> list[str]:
-    """Splits GDScript into lines, blanking out interior lines of triple-quoted strings (preserving line numbers)."""
+    """Splits GDScript into lines, blanking out interior lines of triple-quoted strings (preserving line numbers)
+    while respecting regular single- and double-quoted strings so ``'\"\"\"'`` does not trigger multiline mode."""
     lines = text.splitlines()
     out: list[str] = []
     delim: str | None = None
@@ -393,9 +637,23 @@ def _strip_gdscript_multiline_strings(text: str) -> list[str]:
             delim = None
             line = line[pos + 3 :]
         cleaned = _strip_gdscript_comments(line)
-        # Check if a triple-quoted string opens and stays open on this line.
         idx = 0
-        while idx < len(cleaned):
+        n = len(cleaned)
+        in_quote = ""
+        escaped = False
+        while idx < n:
+            ch = cleaned[idx]
+            if escaped:
+                escaped = False
+                idx += 1
+                continue
+            if in_quote:
+                if ch == "\\":
+                    escaped = True
+                elif ch == in_quote:
+                    in_quote = ""
+                idx += 1
+                continue
             if cleaned[idx : idx + 3] in ('"""', "'''"):
                 token = cleaned[idx : idx + 3]
                 end = cleaned.find(token, idx + 3)
@@ -404,6 +662,9 @@ def _strip_gdscript_multiline_strings(text: str) -> list[str]:
                     cleaned = cleaned[:idx]
                     break
                 idx = end + 3
+            elif ch in ('"', "'"):
+                in_quote = ch
+                idx += 1
             else:
                 idx += 1
         out.append(cleaned)
@@ -411,32 +672,42 @@ def _strip_gdscript_multiline_strings(text: str) -> list[str]:
 
 
 def _template_to_regex(template: str) -> str | None:
-    """Converts a ``res://`` string containing ``%s``/``%d`` or ``{...}`` placeholders into a regex string."""
+    """Converts a ``res://`` template (``%s``/``%d`` or ``{...}``) into a backtracking-safe regex."""
     if not template.startswith("res://"):
         return None
     parts: list[str] = []
     pos = 0
-    found = False
+    wildcards = 0
     first_match: re.Match[str] | None = None
+    last_end = 0
     for match in TEMPLATE_PLACEHOLDER.finditer(template):
-        if first_match is None:
-            first_match = match
-        parts.append(re.escape(template[pos : match.start()]))
+        lit_seg = template[pos : match.start()]
+        if lit_seg:
+            parts.append(re.escape(lit_seg))
         tok = match.group(0)
         if tok == "%%":
             parts.append("%")
         else:
-            parts.append(".+")
-            found = True
+            if first_match is None:
+                first_match = match
+            last_end = match.end()
+            # Collapse adjacent placeholders (`%s%s`, `{a}{b}`) into one `.+` to prevent ReDoS backtracking.
+            if not parts or parts[-1] != ".+":
+                parts.append(".+")
+                wildcards += 1
         pos = match.end()
-    if not found or first_match is None:
+    if wildcards == 0 or first_match is None:
         return None
-    parts.append(re.escape(template[pos:]))
-    # Guard against an unconstrained "res://%s" matching every file in the entire project.
     literal_prefix = template[: first_match.start()]
-    literal_suffix = template[pos:]
+    literal_suffix = template[last_end:]
     if literal_prefix == "res://" and not literal_suffix:
         return None
+    # Cap distinct wildcards to avoid polynomial/exponential backtracking on crafted templates.
+    if wildcards > MAX_TEMPLATE_WILDCARDS:
+        return f"^{re.escape(literal_prefix)}.+{re.escape(literal_suffix)}$"
+    tail = template[pos:]
+    if tail:
+        parts.append(re.escape(tail))
     return "^" + "".join(parts) + "$"
 
 
@@ -454,49 +725,43 @@ def _pattern_from_concat_line(line: str, bindings: dict[str, str]) -> list[tuple
     ):
         return patterns
 
-    # Expand single-hop const/var bindings on this line (e.g. `DIR + name + ".png"` -> `"res://dir/" + name + ".png"`).
+    # Expand single-hop const/var bindings using a lambda replacement so backslashes in `val` are literal.
     expanded = line
     for name, val in bindings.items():
         if name in expanded:
-            expanded = re.sub(rf"\b{re.escape(name)}\b", f'"{val}"', expanded)
+            expanded = re.sub(rf"\b{re.escape(name)}\b", lambda _m, v=val: f'"{v}"', expanded)
 
     # 1. DirAccess / Directory listing on a res:// folder.
     for match in DIR_ACCESS_LITERAL.finditer(expanded):
+        folder = match.group(2).rstrip("/")
+        if folder != "res:/":
+            patterns.append((f"^{re.escape(folder)}/.+$", match.group(2)))
+
+    # 2. "res://...".path_join(...) or Path.Combine("res://...", ...).
+    for match in PATH_JOIN_LITERAL.finditer(expanded):
+        folder = match.group(2).rstrip("/")
+        if folder != "res:/":
+            patterns.append((f"^{re.escape(folder)}/.+$", match.group(2)))
+    for match in CS_PATH_COMBINE.finditer(expanded):
         folder = match.group(1).rstrip("/")
         if folder != "res:/":
             patterns.append((f"^{re.escape(folder)}/.+$", match.group(1)))
 
-    # 2. "res://...".path_join(...) or Path.Combine("res://...", ...).
-    for pat in (PATH_JOIN_LITERAL, CS_PATH_COMBINE):
-        for match in pat.finditer(expanded):
-            folder = match.group(1).rstrip("/")
-            if folder != "res:/":
-                patterns.append((f"^{re.escape(folder)}/.+$", match.group(1)))
-
     # 3. String concatenation containing a res:// literal: `"res://dir/pre_" + x + ".png"`.
     if "+" in expanded and "res://" in expanded:
-        # Walk string literals and '+' operators in order inside the expression.
-        tokens = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"|\'([^\'\\]*(?:\\.[^\'\\]*)*)\'|(\+)', expanded)
-        # Find any res:// literal adjacent to a '+' operator.
-        for idx, (dq, sq, plus) in enumerate(tokens):
-            if plus:
+        for match in STRING_LITERAL.finditer(expanded):
+            lit = match.group(1) if match.group(1) is not None else match.group(2)
+            if not lit or not lit.startswith("res://"):
                 continue
-            lit = dq or sq
-            if not lit.startswith("res://"):
+            rest = expanded[match.end() :].lstrip()
+            if not rest.startswith("+"):
                 continue
-            # Check if followed by '+' (meaning dynamic suffix).
-            if idx + 1 < len(tokens) and tokens[idx + 1][2] == "+":
-                # Collect any trailing literal suffix like `".png"` after another `+`.
-                suffix = ""
-                for j in range(idx + 2, len(tokens)):
-                    other = tokens[j][0] or tokens[j][1]
-                    if other and not other.startswith("res://") and "." in other:
-                        suffix = other
-                        break
-                if lit == "res://" and not suffix:
-                    continue
-                regex = f"^{re.escape(lit)}.+{re.escape(suffix)}$" if suffix else f"^{re.escape(lit)}.+$"
-                patterns.append((regex, lit + ("..." + suffix if suffix else "...")))
+            # Scan only within this `+`-chained expression, stopping at statement/call delimiters.
+            suffix = _concat_trailing_suffix(rest)
+            if lit == "res://" and not suffix:
+                continue
+            regex = f"^{re.escape(lit)}.+{re.escape(suffix)}$" if suffix else f"^{re.escape(lit)}.+$"
+            patterns.append((regex, lit + ("..." + suffix if suffix else "...")))
 
     # 4. Template strings using expanded bindings: `DIR % x` or `DIR.format(...)`.
     for match in STRING_LITERAL.finditer(expanded):
@@ -507,6 +772,47 @@ def _pattern_from_concat_line(line: str, bindings: dict[str, str]) -> list[tuple
                 patterns.append((rx, lit))
 
     return patterns
+
+
+def _concat_trailing_suffix(rest: str) -> str:
+    """Given the tail immediately starting with ``+`` after a ``res://`` literal, returns a literal extension
+    suffix (e.g. ``".png"``) joined by ``+`` in the same expression, stopping at ``;``, ``,``, or closing brackets."""
+    depth = 0
+    idx = 0
+    n = len(rest)
+    saw_plus = False
+    suffix = ""
+    while idx < n:
+        ch = rest[idx]
+        if ch in " \t":
+            idx += 1
+            continue
+        if ch in ('"', "'"):
+            m = STRING_LITERAL.match(rest, idx)
+            if not m:
+                break
+            if depth == 0 and saw_plus:
+                lit = m.group(1) if m.group(1) is not None else m.group(2)
+                if lit and not lit.startswith("res://") and "." in lit:
+                    suffix = lit
+            saw_plus = False
+            idx = m.end()
+            continue
+        if ch in "([{":
+            depth += 1
+            saw_plus = False
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and ch in ";,":
+            break
+        elif depth == 0 and ch == "+":
+            saw_plus = True
+        elif depth == 0:
+            saw_plus = False
+        idx += 1
+    return suffix
 
 
 def _find_empty_gdscript_processes(lines: list[str]) -> list[tuple[str, int]]:
@@ -524,24 +830,48 @@ def _find_empty_gdscript_processes(lines: list[str]) -> list[tuple[str, int]]:
         func_name = match.group(2)
         start_line = idx + 1  # 1-indexed
 
-        # Advance past a possibly multi-line signature to the ':' ending it.
-        sig_line = line
-        paren_depth = sig_line.count("(") - sig_line.count(")")
+        # Walk forward from the parameter list's opening '(' to find its matching ')', respecting string literals.
         sig_end = idx
-        while paren_depth > 0 and sig_end + 1 < n:
+        pos = match.end() - 1
+        paren_depth = 0
+        close_idx = -1
+        while sig_end < n:
+            cur = lines[sig_end]
+            in_quote = ""
+            escaped = False
+            while pos < len(cur):
+                ch = cur[pos]
+                if escaped:
+                    escaped = False
+                elif in_quote:
+                    if ch == "\\":
+                        escaped = True
+                    elif ch == in_quote:
+                        in_quote = ""
+                elif ch in ('"', "'"):
+                    in_quote = ch
+                elif ch == "(":
+                    paren_depth += 1
+                elif ch == ")":
+                    paren_depth -= 1
+                    if paren_depth == 0:
+                        close_idx = pos
+                        break
+                pos += 1
+            if close_idx != -1:
+                break
             sig_end += 1
-            sig_line = lines[sig_end]
-            paren_depth += sig_line.count("(") - sig_line.count(")")
-        colon_pos = sig_line.find(":")
-        # Handle inline single-line body: `func _process(_d) -> void: pass`
-        after_colon = ""
-        if colon_pos != -1:
-            # Find the last ':' outside type annotations (after the closing ')').
-            close_paren = sig_line.rfind(")")
-            search_from = close_paren + 1 if close_paren != -1 else 0
-            body_colon = sig_line.find(":", search_from)
-            if body_colon != -1:
-                after_colon = sig_line[body_colon + 1 :].strip()
+            pos = 0
+        if close_idx == -1:
+            idx = sig_end + 1
+            continue
+
+        sig_line = lines[sig_end]
+        body_colon = sig_line.find(":", close_idx + 1)
+        if body_colon == -1:
+            idx = sig_end + 1
+            continue
+        after_colon = sig_line[body_colon + 1 :].strip()
 
         if after_colon:
             if _is_noop_gd_statement(after_colon):
@@ -736,17 +1066,24 @@ def _scan_scene_or_resource(
     material_overruns: list[list[Any]] = []  # [node_or_res_name, slot_count]
 
     sections = list(TSCN_SECTION.finditer(text))
+    file_type = ""
     ext_map: dict[str, tuple[str, str]] = {}  # id -> (type, res:// path)
     sub_meshes: dict[str, tuple[str, dict[str, str]]] = {}  # id -> (type, props)
     sub_materials: dict[str, tuple[str, dict[str, str], list[str]]] = {}  # id -> (type, props, tex_paths)
     # Track which textures are assigned via sub_materials so we know if any remain unused by bounded nodes.
     bound_sub_mats: set[str] = set()
 
-    # Pass 1: ext_resource and sub_resource definitions.
+    # Pass 1: gd_resource header, ext_resource, sub_resource and standalone resource definitions.
     for idx, sec in enumerate(sections):
         kind, header = sec.group(1), sec.group(2)
         end = sections[idx + 1].start() if idx + 1 < len(sections) else len(text)
         body = text[sec.end() : end]
+
+        if kind == "gd_resource":
+            ft_m = ATTR_TYPE.search(header)
+            if ft_m:
+                file_type = ft_m.group(1)
+            continue
 
         if kind == "ext_resource":
             path_m = ATTR_PATH.search(header)
@@ -763,7 +1100,7 @@ def _scan_scene_or_resource(
             sub_type_m = ATTR_TYPE.search(header)
             sub_id = sub_id_m.group(1) if sub_id_m else ""
             sub_type = sub_type_m.group(1) if sub_type_m else ""
-            # Avoid regex-scanning giant inline vertex/data arrays: skip lines > 2048 chars.
+            # Avoid regex-scanning giant inline vertex/data arrays: skip lines > 512 chars.
             props = {m.group(1): m.group(2).strip() for m in PROP_LINE.finditer(body) if len(m.group(2)) < 512}
             if sub_type in PRIMITIVE_MESH_TYPES and sub_id:
                 sub_meshes[sub_id] = (sub_type, props)
@@ -786,36 +1123,73 @@ def _scan_scene_or_resource(
             continue
 
         if kind == "resource" and suffix in (".tres", ".material"):
+            if file_type == "ArrayMesh":
+                surfaces = body.count('"primitive":')
+                if surfaces > 0:
+                    material_overruns.append(["ArrayMesh", surfaces])
             # Standalone .tres material/resource: textures referenced here can be used anywhere unless bounded.
             for ext_m in EXT_REF.finditer(body):
                 if ext_m.group(1) in ext_map:
                     unbounded.add(ext_map[ext_m.group(1)][1])
 
-    # Any raw res:// or uid:// tokens in the file (skip huge binary/packed array lines for speed).
+    # Any raw res:// or uid:// tokens in the file.
     if "res://" in text or "uid://" in text:
         for token in RES_TOKEN.findall(text):
             refs.add(token)
 
     # Pass 2: [node] sections for UI, Sprite, Decal, MeshInstance3D bounds & material counts.
+    # Godot serializes nodes in preorder, so ancestor transforms/scales are always known before children.
+    node_scales_3d: dict[str, tuple[float, float, float]] = {}
+    node_scales_2d: dict[str, tuple[float, float]] = {}
+
     for idx, sec in enumerate(sections):
         if sec.group(1) != "node":
             continue
         header = sec.group(2)
         node_type_m = ATTR_TYPE.search(header)
         node_name_m = ATTR_NAME.search(header)
+        parent_m = ATTR_PARENT.search(header)
         node_type = node_type_m.group(1) if node_type_m else ""
         node_name = node_name_m.group(1) if node_name_m else "Node"
+        parent_attr = parent_m.group(1) if parent_m else None
+        if parent_attr is None:
+            node_key = "."
+            parent_s3 = (1.0, 1.0, 1.0)
+            parent_s2 = (1.0, 1.0)
+        else:
+            node_key = node_name if parent_attr == "." else f"{parent_attr}/{node_name}"
+            parent_s3 = node_scales_3d.get(parent_attr, (1.0, 1.0, 1.0))
+            parent_s2 = node_scales_2d.get(parent_attr, (1.0, 1.0))
+
         end = sections[idx + 1].start() if idx + 1 < len(sections) else len(text)
         body = text[sec.end() : end]
         props = {m.group(1): m.group(2).strip() for m in PROP_LINE.finditer(body) if len(m.group(2)) < 512}
+
+        lx, ly, lz = _transform_scale(props.get("transform", ""))
+        tx, ty, tz = parent_s3[0] * lx, parent_s3[1] * ly, parent_s3[2] * lz
+        node_scales_3d[node_key] = (tx, ty, tz)
+
+        sc2_m = VEC2.search(props.get("scale", ""))
+        l2x, l2y = (
+            (abs(_safe_float(sc2_m.group(1), 1.0)), abs(_safe_float(sc2_m.group(2), 1.0))) if sc2_m else (1.0, 1.0)
+        )
+        s2x, s2y = parent_s2[0] * l2x, parent_s2[1] * l2y
+        node_scales_2d[node_key] = (s2x, s2y)
 
         # Check material slot overrides on any MeshInstance3D / node.
         slot_indices = {int(sm.group(1)) for key in props if (sm := SURFACE_MAT_PROP.match(key))}
         if slot_indices:
             material_overruns.append([node_name, len(slot_indices)])
 
-        # 1. UI texture controls (TextureRect, NinePatchRect, TextureButton, TouchScreenButton).
+        # 1. UI texture controls (Control subclasses: TextureRect, NinePatchRect, TextureButton).
+        # Per Godot Control/TextureRect/TextureButton: default TextureRect expand_mode=0 (EXPAND_KEEP_SIZE) and
+        # TextureButton ignore_texture_size=false expand to native texture size, so offsets do not cap them.
         if node_type in UI_TEX_NODES:
+            caps_size = (
+                (node_type == "TextureRect" and props.get("expand_mode", "0") != "0")
+                or (node_type == "TextureButton" and props.get("ignore_texture_size") == "true")
+                or node_type == "NinePatchRect"
+            )
             al = _safe_float(props.get("anchor_left", "0"))
             ar = _safe_float(props.get("anchor_right", "0"))
             at = _safe_float(props.get("anchor_top", "0"))
@@ -824,12 +1198,9 @@ def _scan_scene_or_resource(
             or_ = _safe_float(props.get("offset_right", "0"))
             ot = _safe_float(props.get("offset_top", "0"))
             ob = _safe_float(props.get("offset_bottom", "0"))
-            sc_m = VEC2.search(props.get("scale", ""))
-            sx, sy = (
-                (abs(_safe_float(sc_m.group(1), 1.0)), abs(_safe_float(sc_m.group(2), 1.0))) if sc_m else (1.0, 1.0)
-            )
-            w = abs(or_ - ol) if abs(ar - al) < 1e-6 else abs(ar - al) * viewport[0] + abs(or_ - ol)
-            h = abs(ob - ot) if abs(ab - at) < 1e-6 else abs(ab - at) * viewport[1] + abs(ob - ot)
+            # Godot Control::get_rect(): edge = offset + anchor * parent_size.
+            w = (ar - al) * viewport[0] + (or_ - ol)
+            h = (ab - at) * viewport[1] + (ob - ot)
             if w <= 0 or h <= 0:
                 min_m = VEC2.search(props.get("custom_minimum_size", ""))
                 if min_m:
@@ -841,41 +1212,34 @@ def _scan_scene_or_resource(
                 if not ext_m or ext_m.group(1) not in ext_map:
                     continue
                 tpath = ext_map[ext_m.group(1)][1]
-                if w > 0 and h > 0 and sx > 0 and sy > 0:
-                    bounds[tpath].append(["px", w * sx * HIDPI_FACTOR, h * sy * HIDPI_FACTOR])
+                if caps_size and w > 0 and h > 0 and s2x > 0 and s2y > 0:
+                    bounds[tpath].append(["px", w * s2x * HIDPI_FACTOR, h * s2y * HIDPI_FACTOR])
                 else:
                     unbounded.add(tpath)
             continue
 
-        # 2. Sprite2D: bounded when explicitly downscaled (`scale < 1`).
-        if node_type == "Sprite2D" and "texture" in props:
-            ext_m = EXT_REF.search(props["texture"])
-            if ext_m and ext_m.group(1) in ext_map:
+        # 2. Sprite2D / TouchScreenButton (Node2D): bounded only by scale (region_rect crops an atlas 1:1).
+        if node_type in ("Sprite2D", "TouchScreenButton"):
+            tex_keys = ("texture",) if node_type == "Sprite2D" else ("texture_normal", "texture_pressed")
+            for key in tex_keys:
+                if key not in props:
+                    continue
+                ext_m = EXT_REF.search(props[key])
+                if not ext_m or ext_m.group(1) not in ext_map:
+                    continue
                 tpath = ext_map[ext_m.group(1)][1]
-                sc_m = VEC2.search(props.get("scale", ""))
-                if sc_m:
-                    sx, sy = abs(_safe_float(sc_m.group(1), 1.0)), abs(_safe_float(sc_m.group(2), 1.0))
-                    if props.get("region_enabled") == "true":
-                        rm = RECT2.search(props.get("region_rect", ""))
-                        if rm:
-                            rw = abs(_safe_float(rm.group(1)))
-                            rh = abs(_safe_float(rm.group(2)))
-                            if rw > 0 and rh > 0 and sx > 0 and sy > 0:
-                                bounds[tpath].append(["px", rw * sx * HIDPI_FACTOR, rh * sy * HIDPI_FACTOR])
-                                continue
-                    if 0.0 < sx < 1.0 or 0.0 < sy < 1.0:
-                        bounds[tpath].append(["scale", (sx or 1.0) * HIDPI_FACTOR, (sy or 1.0) * HIDPI_FACTOR])
-                        continue
-                unbounded.add(tpath)
+                if 0.0 < s2x < 1.0 or 0.0 < s2y < 1.0:
+                    bounds[tpath].append(["scale", (s2x or 1.0) * HIDPI_FACTOR, (s2y or 1.0) * HIDPI_FACTOR])
+                else:
+                    unbounded.add(tpath)
             continue
 
-        # 3. Decal (3D): projected face is size.x by size.z metres.
+        # 3. Decal (3D): projected face is size.x by size.z metres (including ancestor scale).
         if node_type == "Decal":
             sz_m = VEC3.search(props.get("size", ""))
             dx, dz = (
                 (abs(_safe_float(sz_m.group(1), 2.0)), abs(_safe_float(sz_m.group(3), 2.0))) if sz_m else (2.0, 2.0)
             )
-            tx, _ty, tz = _transform_scale(props.get("transform", ""))
             for key in ("texture_albedo", "texture_normal", "texture_orm", "texture_emission"):
                 if key not in props:
                     continue
@@ -884,13 +1248,12 @@ def _scan_scene_or_resource(
                     bounds[ext_map[ext_m.group(1)][1]].append(["m", dx * tx, dz * tz])
             continue
 
-        # 4. Sprite3D: world size is pixel_size * texture_px * scale.
+        # 4. Sprite3D: world size is pixel_size * texture_px * scale (invariant to region_rect).
         if node_type == "Sprite3D" and "texture" in props:
             ext_m = EXT_REF.search(props["texture"])
             if ext_m and ext_m.group(1) in ext_map:
                 tpath = ext_map[ext_m.group(1)][1]
                 px_size = abs(_safe_float(props.get("pixel_size", "0.01"), 0.01))
-                tx, ty, _tz = _transform_scale(props.get("transform", ""))
                 bounds[tpath].append(["sp3d", px_size * tx, px_size * ty])
             continue
 
@@ -899,10 +1262,11 @@ def _scan_scene_or_resource(
             mesh_sub = SUB_REF.search(props.get("mesh", ""))
             mesh_entry = sub_meshes.get(mesh_sub.group(1)) if mesh_sub else None
             extent = _primitive_extent_m(*mesh_entry) if mesh_entry else None
-            tx, ty, tz = _transform_scale(props.get("transform", ""))
             max_scale = max(tx, ty, tz)
             mat_vals = [
-                pval for pkey, pval in props.items() if pkey == "material_override" or SURFACE_MAT_PROP.match(pkey)
+                pval
+                for pkey, pval in props.items()
+                if pkey in ("material_override", "material_overlay") or SURFACE_MAT_PROP.match(pkey)
             ]
             if mesh_entry and "material" in mesh_entry[1]:
                 mat_vals.append(mesh_entry[1]["material"])
@@ -925,11 +1289,15 @@ def _scan_scene_or_resource(
                     bounds[tpath].append(["m", span_w, span_h])
             continue
 
-        # Any other node referencing a texture directly (e.g. script property, Light3D projector, Sky) -> unbounded.
+        # Any other node referencing a texture or sub-material (e.g. MultiMeshInstance3D, CSGMesh3D, Sky) -> unbounded.
         for ext_m in EXT_REF.finditer(body):
             eid = ext_m.group(1)
             if eid in ext_map and "Texture" in ext_map[eid][0]:
                 unbounded.add(ext_map[eid][1])
+        for sub_m in SUB_REF.finditer(body):
+            sid = sub_m.group(1)
+            if sid in sub_materials:
+                unbounded.update(sub_materials[sid][2])
 
     # Any sub_material not attached to a bounded MeshInstance3D -> its textures are unbounded.
     for mat_id, (_mtype, _mprops, mtex) in sub_materials.items():
@@ -1091,7 +1459,8 @@ class AssetAuditor:
 
         # --- Reference graph (exact references + computed-path patterns) -----------------------------------
         direct_used: set[str] = set()
-        dynamic_patterns: list[tuple[re.Pattern[str], str, str]] = []  # (compiled, snippet, script_res)
+        # (literal_prefix, compiled_regex, snippet, script_res)
+        dynamic_patterns: list[tuple[str, re.Pattern[str], str, str]] = []
         tex_bounds: dict[str, list[Any]] = defaultdict(list)
         tex_unbounded: set[str] = set()
 
@@ -1101,11 +1470,18 @@ class AssetAuditor:
         for rel, _path, _m, _s in all_files:
             entry = new_cache[rel]
             res = "res://" + rel
+            rel_suffix = Path(rel).suffix.lower()
             # 1. Exact tokens in scenes, resources, scripts, config, binary resources.
             for tok in entry.get("r", ()):
                 resolved = resolve_ref(tok)
                 if resolved != res:
                     direct_used.add(resolved)
+                    if (
+                        rel_suffix in SCRIPT_SUFFIXES
+                        or rel_suffix in BINARY_RESOURCE_SUFFIXES
+                        or rel == "project.godot"
+                    ) and Path(resolved).suffix.lower() in IMAGE_SUFFIXES:
+                        tex_unbounded.add(resolved)
             # 2. Extra refs from .import (import_script/path, roughness/src_normal).
             imp = entry.get("imp")
             if imp:
@@ -1116,10 +1492,11 @@ class AssetAuditor:
                 folder_rel = folder_res.removeprefix("res://").strip("/")
                 for child_res in folder_children.get(folder_rel, ()):
                     direct_used.add(child_res)
-            # 4. Computed path patterns from scripts.
+            # 4. Computed path patterns from scripts (with literal prefix for O(1) fast reject).
             for rx_str, snippet in entry.get("p", ()):
                 try:
-                    dynamic_patterns.append((re.compile(rx_str), snippet, res))
+                    prefix = _regex_literal_prefix(rx_str)
+                    dynamic_patterns.append((prefix, re.compile(rx_str), snippet, res))
                 except re.error:
                     continue
             # 5. Texture display bounds from scenes/resources.
@@ -1127,12 +1504,6 @@ class AssetAuditor:
                 tex_bounds[resolve_ref(tpath)].extend(items)
             for tpath in entry.get("u", ()):
                 tex_unbounded.add(resolve_ref(tpath))
-            # Textures referenced in scripts or configs have unconstrained display sizes.
-            if Path(rel).suffix.lower() in SCRIPT_SUFFIXES or rel == "project.godot":
-                for tok in entry.get("r", ()):
-                    resolved = resolve_ref(tok)
-                    if Path(resolved).suffix.lower() in IMAGE_SUFFIXES:
-                        tex_unbounded.add(resolved)
 
         # Transitive closure:
         # - A used .gltf uses its external image URIs (and those textures are unconstrained by our scene bounds).
@@ -1149,9 +1520,13 @@ class AssetAuditor:
                 continue
             model = cur_entry.get("mod")
             if model and model.get("imgs"):
-                base_dir = Path(cur_rel).parent
+                base_dir = posixpath.dirname(cur_rel)
                 for uri in model["imgs"]:
-                    target_rel = os.path.normpath((base_dir / uri).as_posix())
+                    decoded = unquote(uri)
+                    joined = f"{base_dir}/{decoded}" if base_dir else decoded
+                    target_rel = posixpath.normpath(joined).lstrip("./")
+                    if not target_rel or target_rel == "." or target_rel.startswith(("../", "/")) or target_rel == "..":
+                        continue
                     target_res = "res://" + target_rel
                     tex_unbounded.add(target_res)
                     if target_res not in used:
@@ -1273,7 +1648,7 @@ class AssetAuditor:
                                 img_sz[0],
                                 img_sz[1],
                                 compressed=imp.get("cm") in VRAM_COMPRESSED_MODES,
-                                mipmaps=bool(imp.get("mip", True)),
+                                mipmaps=imp.get("mip") is not False,
                                 hdr=suffix in HDR_SUFFIXES,
                             )
                         findings.append(
@@ -1296,7 +1671,7 @@ class AssetAuditor:
                 is_hdr = suffix in HDR_SUFFIXES
                 is_2d_tex = imp is not None and imp.get("imp") == "texture"
                 compressed = (imp.get("cm") in VRAM_COMPRESSED_MODES) if is_2d_tex and imp else True
-                mipmaps = bool(imp.get("mip", True)) if is_2d_tex and imp else True
+                mipmaps = (imp.get("mip") is not False) if is_2d_tex and imp else True
 
                 # 2a. Oversized texture (larger than it can show).
                 oversized = self._check_oversized_texture(
@@ -1527,14 +1902,15 @@ class AssetAuditor:
 
     @staticmethod
     def _save_cache(path: Path, viewport: tuple[int, int], entries: dict[str, dict[str, Any]]) -> None:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
             payload = {"version": CACHE_VERSION, "viewport": list(viewport), "files": entries}
             tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
             tmp.replace(path)
         except OSError:
-            pass
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
 
     @staticmethod
     def _analyze_file(rel: str, path: Path, mtime_ns: int, stat_size: int, viewport: tuple[int, int]) -> dict[str, Any]:
@@ -1598,11 +1974,18 @@ class AssetAuditor:
             return entry
 
         if suffix in BINARY_RESOURCE_SUFFIXES and stat_size > 0:
+            raw: bytes | None = None
             try:
-                raw = path.read_bytes()
+                with path.open("rb") as fh:
+                    magic = fh.read(4)
+                if magic == b"RSCC":
+                    raw = _decompress_rscc(path, BINARY_RES_MAX_SCAN_BYTES)
+                else:
+                    with path.open("rb") as fh:
+                        raw = fh.read(BINARY_RES_MAX_SCAN_BYTES)
             except OSError:
                 return entry
-            if b"res://" in raw or b"uid://" in raw:
+            if raw and (b"res://" in raw or b"uid://" in raw):
                 found = {m.decode("ascii", errors="ignore") for m in BYTES_TOKEN.findall(raw)}
                 found.discard(res)
                 if found:
@@ -1612,8 +1995,10 @@ class AssetAuditor:
         return entry
 
     @staticmethod
-    def _match_dynamic(res: str, patterns: list[tuple[re.Pattern[str], str, str]]) -> tuple[str, str] | None:
-        for compiled, snippet, script_res in patterns:
+    def _match_dynamic(res: str, patterns: list[tuple[str, re.Pattern[str], str, str]]) -> tuple[str, str] | None:
+        for prefix, compiled, snippet, script_res in patterns:
+            if prefix and not res.startswith(prefix):
+                continue
             if compiled.match(res):
                 return snippet, script_res
         return None
@@ -1634,25 +2019,29 @@ class AssetAuditor:
         mipmaps: bool,
         hdr: bool,
     ) -> Finding | None:
-        reason = ""
-        target_w, target_h = w, h
-
-        # 1. Explicit import process/size_limit smaller than the source image on disk.
+        # Compute effective GPU dimensions after Godot's import process/size_limit clamp.
         size_limit = int(imp.get("lim", 0)) if imp else 0
-        if size_limit > 0 and max(w, h) > size_limit:
-            scale = size_limit / max(w, h)
-            target_w = max(1, round(w * scale))
-            target_h = max(1, round(h * scale))
-            reason = f"{w}x{h} source exceeds import process/size_limit={size_limit}"
+        clamped_by_limit = size_limit > 0 and max(w, h) > size_limit
+        if clamped_by_limit:
+            lim_scale = size_limit / max(w, h)
+            gpu_w = max(1, round(w * lim_scale))
+            gpu_h = max(1, round(h * lim_scale))
+        else:
+            gpu_w, gpu_h = w, h
 
-        # 2. Global texture dimension budget.
-        elif max(w, h) > max_texture:
-            scale = max_texture / max(w, h)
-            target_w = max(1, round(w * scale))
-            target_h = max(1, round(h * scale))
-            reason = f"{w}x{h} exceeds max_texture budget ({max_texture} px)"
+        reason = ""
+        target_w, target_h = gpu_w, gpu_h
+        gpu_over = False
 
-        # 3. Every usage of the texture has a known display size strictly smaller than the texture.
+        # 1. Global texture dimension budget checked on the effective GPU texture dimensions.
+        if max(gpu_w, gpu_h) > max_texture:
+            scale = max_texture / max(gpu_w, gpu_h)
+            target_w = max(1, round(gpu_w * scale))
+            target_h = max(1, round(gpu_h * scale))
+            reason = f"{gpu_w}x{gpu_h} exceeds max_texture budget ({max_texture} px)"
+            gpu_over = True
+
+        # 2. Every usage of the texture has a known display size strictly smaller than the GPU texture.
         elif bounds and not is_unbounded:
             max_show_w = 0.0
             max_show_h = 0.0
@@ -1661,12 +2050,12 @@ class AssetAuditor:
                 if bkind == "px":
                     sw, sh = float(item[1]), float(item[2])
                 elif bkind == "scale":
-                    sw, sh = w * float(item[1]), h * float(item[2])
+                    sw, sh = gpu_w * float(item[1]), gpu_h * float(item[2])
                 elif bkind == "m":
                     sw, sh = float(item[1]) * max_texels_per_meter, float(item[2]) * max_texels_per_meter
                 elif bkind == "sp3d":
-                    sw = w * float(item[1]) * max_texels_per_meter
-                    sh = h * float(item[2]) * max_texels_per_meter
+                    sw = gpu_w * float(item[1]) * max_texels_per_meter
+                    sh = gpu_h * float(item[2]) * max_texels_per_meter
                 else:
                     continue
                 if sw > max_show_w:
@@ -1676,22 +2065,37 @@ class AssetAuditor:
             if max_show_w > 0.0 and max_show_h > 0.0:
                 tw = _round_target_dim(max_show_w, max_texture)
                 th = _round_target_dim(max_show_h, max_texture)
-                if tw < w and th < h and (tw * th) <= 0.5 * (w * h):
+                if tw <= gpu_w and th <= gpu_h and (tw * th) <= 0.5 * (gpu_w * gpu_h):
                     target_w, target_h = tw, th
                     reason = (
-                        f"{w}x{h} texture is larger than its largest display size "
+                        f"{gpu_w}x{gpu_h} texture is larger than its largest display size "
                         f"(at most ~{round(max_show_w)}x{round(max_show_h)} px)"
                     )
+                    gpu_over = True
 
-        if not reason:
-            return None
+        # 3. GPU dimensions already fit, but source file on disk still exceeds import process/size_limit.
+        if not gpu_over:
+            if not clamped_by_limit:
+                return None
+            reason = f"{w}x{h} source exceeds import process/size_limit={size_limit}"
+            ratio = (gpu_w * gpu_h) / max(1, w * h)
+            disk_saved = max(0, round(eff_size * (1.0 - ratio)))
+            return Finding(
+                kind="oversized_texture",
+                severity="warning",
+                path=res,
+                size_bytes=eff_size,
+                savings_bytes=disk_saved,
+                vram_savings_bytes=0,
+                detail=reason,
+                fix=f"Downscale {res} on disk to {gpu_w}x{gpu_h} (already clamped by process/size_limit={size_limit}).",
+            )
 
         ratio = (target_w * target_h) / max(1, w * h)
         disk_saved = max(0, round(eff_size * (1.0 - ratio)))
-        cur_vram = _estimate_vram_bytes(w, h, compressed=compressed, mipmaps=mipmaps, hdr=hdr)
+        cur_vram = _estimate_vram_bytes(gpu_w, gpu_h, compressed=compressed, mipmaps=mipmaps, hdr=hdr)
         tgt_vram = _estimate_vram_bytes(target_w, target_h, compressed=compressed, mipmaps=mipmaps, hdr=hdr)
-        # If process/size_limit already clamps GPU upload, VRAM saving is 0; disk saving is real.
-        vram_saved = 0 if (size_limit > 0 and max(w, h) > size_limit) else max(0, cur_vram - tgt_vram)
+        vram_saved = max(0, cur_vram - tgt_vram)
         return Finding(
             kind="oversized_texture",
             severity="warning",
@@ -1702,6 +2106,16 @@ class AssetAuditor:
             detail=reason,
             fix=(
                 f"Downscale {res} to {target_w}x{target_h} "
-                f"(or set process/size_limit={max(target_w, target_h)} in {res}.import)."
+                f"(setting process/size_limit={max(target_w, target_h)} in {res}.import caps VRAM immediately)."
             ),
         )
+
+
+def _regex_literal_prefix(rx_str: str) -> str:
+    """Extracts the unescaped literal prefix before the first wildcard in an anchored ``^...$`` regex."""
+    if not rx_str.startswith("^"):
+        return ""
+    stop = rx_str.find(".+")
+    raw = rx_str[1:] if stop == -1 else rx_str[1:stop]
+    # Unescape `re.escape` backslashes.
+    return re.sub(r"\\(.)", r"\1", raw)

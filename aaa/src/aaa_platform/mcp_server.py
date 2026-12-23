@@ -528,7 +528,8 @@ async def audit_assets(
             max_texels_per_meter=max_texels_per_meter,
             use_cache=use_cache,
             strict=strict,
-        )
+        ),
+        _project_lock,
     )
 
 

@@ -321,10 +321,10 @@ and warm in under 3 s.
 
 | Kind | Meaning | Size / savings |
 |---|---|---|
-| `unused` | An asset that no scene, resource, script, config or used `.gltf`/`.lmbake` references directly or transitively | Disk size and estimated VRAM saved by deleting it |
+| `unused` | An asset that no scene, resource (including compressed `RSCC` binary `.res`/`.scn`), script, config or used `.gltf`/`.lmbake` references directly or transitively | Disk size and estimated VRAM saved by deleting it |
 | `unsure` | Unreferenced asset matched by a computed path in a script (`%`, `+`, `.format`, `.path_join`, `DirAccess`, `Path.Combine`) — listed under `unsure`, never as `unused`, and excluded from guaranteed savings | File size reported under `unsure_bytes` |
 | `duplicate` | Byte-identical file (or matching Git LFS SHA-256 OID) keeping one canonical copy (preferring a used copy) | Disk bytes saved by removing extra copies |
-| `oversized_texture` | Texture larger than it can show: exceeds import `process/size_limit`, `--max-texture` (default 4096), or every bounded UI (`TextureRect`/`Sprite2D`) / 3D (`Decal`/`Sprite3D`/primitive `MeshInstance3D` at `--max-texels-per-meter`, default 2048 px/m) display size | Estimated disk and VRAM bytes saved by downscaling |
+| `oversized_texture` | Texture (including `.hdr`/`.exr`) larger than it can show: exceeds import `process/size_limit`, `--max-texture` (default 4096), or every bounded UI (`TextureRect` with `expand_mode!=0`, `TextureButton` with `ignore_texture_size=true`, `NinePatchRect`), scaled `Sprite2D`, or 3D (`Decal`/`Sprite3D`/primitive `MeshInstance3D` at `--max-texels-per-meter`, default 2048 px/m, including ancestor scale) display size | Estimated disk and VRAM bytes saved by downscaling |
 | `missing_mipmaps` | 2D texture (`importer="texture"`, >= 32 px) with `mipmaps/generate=false` | File size; fix enables mipmaps |
 | `uncompressed_texture` | 2D texture (`importer="texture"`, >= 32 px) with `compress/mode` neither 2 (VRAM Compressed) nor 4 (Basis Universal) | File size and estimated VRAM bytes saved by switching to `compress/mode=2` |
 | `no_lods` | Imported 3D mesh (`.glb`/`.gltf`/`.obj`) with LOD generation disabled (skipping `.glb` models with their own `_mid`/`_far` meshes) | Model file size; fix enables LODs |
