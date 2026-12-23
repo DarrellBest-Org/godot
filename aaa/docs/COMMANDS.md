@@ -1960,9 +1960,10 @@ whenever idle so `Skeleton3D` skips them in C++ at 0 ms cost.
   stale body velocities, activates `PhysicalBoneSimulator3D`, tracks pelvis speed until settled (`ragdoll_settled`), and
   caches live world-space bone poses. `start_get_up(clip_override)` snapshots every bone in world space, detects supine
   vs prone from `hips_forward_axis`, samples the opening `clip_match_window` of `get_up_back` / `get_up_front` to match
-  start time and spine yaw, probes the floor beneath the hips, moves `character_root` to match, re-expresses the captured
-  ragdoll pose in the new skeleton space (0 mm frame-0 pop), stops physics, and smoothsteps into the get-up clip (capped
-  by `max_blend_speed` so no bone jumps > 5 cm in a frame). Signals: `ragdoll_started`, `ragdoll_settled`,
+  start time and spine yaw, probes the floor beneath the hips, moves `character_root` to match (preserving scale),
+  re-expresses the captured ragdoll pose in the new skeleton space (0 mm frame-0 pop), stops physics, and smoothsteps
+  into the get-up clip (capped by `max_blend_speed` and per-frame `max_frame_jump_m` so no bone jumps > 5 cm in a
+  frame at 30 or 60 fps). Signals: `ragdoll_started`, `ragdoll_settled`,
   `get_up_started`, `get_up_finished`, `state_changed`. Set `debug_draw = true` to draw live ragdoll/blended skeletons,
   captured ghost pose, and root alignment arrow.
 - Headless check: `godot --headless --path game --script res://addons/aaa_motion/hit_check.gd` (prints

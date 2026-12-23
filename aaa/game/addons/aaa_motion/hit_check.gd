@@ -134,7 +134,9 @@ func _run() -> void:
 		"two_hits_add": _check_two_hits_add(),
 		"joint_limits": _check_joint_limits(),
 		"fps_30_vs_144": _check_fps_30_vs_144(),
+		"tail_fade_no_pop": _check_tail_fade_no_pop(),
 		"ragdoll_blend": await _check_ragdoll_blend(),
+		"ragdoll_advanced": await _check_ragdoll_advanced(),
 		"edge_cases": await _check_edge_cases(),
 		"two_instances": _check_two_instances(),
 		"determinism": _check_determinism(),
@@ -563,9 +565,91 @@ func _check_joint_limits() -> Dictionary:
 func _check_fps_30_vs_144() -> Dictionary:
 	var unclamped_mm: float = _compare_30_144_case(Vector3(0.0, 0.0, 14.0), false)
 	var clamped_mm: float = _compare_30_144_case(Vector3(120.0, 30.0, 160.0), true)
+	# Coarse mid-step overshoot case (Fault 9): freq=60 rad/s, twist_limit=0.25 rad, omega=50 rad/s peaks > 0.25
+	# mid-step at 30 fps while decaying below 0.25 by t=1/30 s. Both 30 and 144 fps must clamp and agree.
+	var r30 := _build_humanoid_rig(false, true)
+	var r144 := _build_humanoid_rig(false, true)
+	var bi: int = (r30["skel"] as Skeleton3D).find_bone(&"upper_arm_r")
+	for r: Dictionary in [r30, r144]:
+		var h: HitReaction = r["hit"] as HitReaction
+		h.blend_out_time = 0.0
+		h.configure_bone(&"upper_arm_r", 60.0, 1.0, 2.0, 0.25, 0.25)
+		h.apply_local_angular_impulse(bi, Vector3(0.0, 50.0, 0.0))
+	var worst_midstep_mm: float = 0.0
+	var worst_midstep_rad: float = 0.0
+	for _block: int in 2:
+		var p30 := PackedVector3Array()
+		for _k30: int in 5:
+			p30 = _step_manual(r30, 1.0 / 30.0, false)
+		var p144 := PackedVector3Array()
+		for _k144: int in 24:
+			p144 = _step_manual(r144, 1.0 / 144.0, false)
+		worst_midstep_mm = maxf(worst_midstep_mm, _max_pos_diff_mm(p30, p144))
+		worst_midstep_rad = maxf(
+			worst_midstep_rad,
+			(r30["hit"] as HitReaction).get_bone_angle(bi).distance_to((r144["hit"] as HitReaction).get_bone_angle(bi))
+		)
+	# Also verify at t=1/30 s vs 5/144 s (0.0333 vs 0.0347 s) that 30 fps actually clamped below unconstrained 0.226 rad.
+	var r30_one := _build_humanoid_rig(false, true)
+	var r144_one := _build_humanoid_rig(false, true)
+	for r: Dictionary in [r30_one, r144_one]:
+		var h: HitReaction = r["hit"] as HitReaction
+		h.blend_out_time = 0.0
+		h.configure_bone(&"upper_arm_r", 60.0, 1.0, 2.0, 0.25, 0.25)
+		h.apply_local_angular_impulse(bi, Vector3(0.0, 50.0, 0.0))
+	_step_manual(r30_one, 1.0 / 30.0, false)
+	for _k: int in 5:
+		_step_manual(r144_one, 1.0 / 144.0, false)
+	var ang30_1tick: float = (r30_one["hit"] as HitReaction).get_bone_angle(bi).y
+	var ang144_5ticks: float = (r144_one["hit"] as HitReaction).get_bone_angle(bi).y
+	for r: Dictionary in [r30, r144, r30_one, r144_one]:
+		_free_rig(r)
 	return {
 		"max_diff_unclamped_mm": unclamped_mm,
 		"max_diff_clamped_mm": clamped_mm,
+		"midstep_overshoot_mm": worst_midstep_mm,
+		"midstep_overshoot_rad": worst_midstep_rad,
+		"midstep_ang30_1tick": ang30_1tick,
+		"midstep_ang144_5ticks": ang144_5ticks,
+	}
+
+
+# --- 5b. Overlapping hit on bone B during bone A's tail fade must not pop bone A outward (Fault 4) --------------
+
+
+func _check_tail_fade_no_pop() -> Dictionary:
+	var dt: float = 1.0 / 60.0
+	var rig := _build_humanoid_rig(false, true)
+	var skel: Skeleton3D = rig["skel"] as Skeleton3D
+	var hit: HitReaction = rig["hit"] as HitReaction
+	hit.blend_out_time = 0.5
+	hit.blend_out_tail_start = 0.75
+	hit.configure_bone(&"upper_arm_l", 6.0, 0.25, 2.0, 2.0, 2.0)
+	var arm_idx: int = skel.find_bone(&"upper_arm_l")
+	var fore_idx: int = skel.find_bone(&"forearm_l")
+	var rest_fore: Vector3 = skel.get_bone_global_rest(fore_idx).origin
+
+	hit.apply_local_angular_impulse(arm_idx, Vector3(8.0, 0.0, 0.0))
+	var poses := PackedVector3Array()
+	for _s: int in 28:  # t = 0.4667 s (deep inside tail fade, env ~ 0.17)
+		poses = _step_manual(rig, dt, false)
+	var disp_before_mm: float = poses[fore_idx].distance_to(rest_fore) * 1000.0
+	var raw_angle_before: float = hit.get_bone_angle(arm_idx).length()
+
+	# Hit unrelated bone B (head) with propagation_depth=0.
+	hit.apply_hit(&"head", Vector3(0.0, 0.0, 12.0), Vector3(NAN, NAN, NAN), 0, 0.0)
+	var p_next := _step_manual(rig, dt, false)  # t = 0.4833 s
+	var disp_after_mm: float = p_next[fore_idx].distance_to(rest_fore) * 1000.0
+	var p_end := _step_manual(rig, dt, false)  # t = 0.5000 s (bone A done, bone B still active)
+	var disp_at_0_5s_mm: float = p_end[fore_idx].distance_to(rest_fore) * 1000.0
+	var still_reacting_for_b: bool = hit.is_reacting() and hit.get_bone_angle(skel.find_bone(&"head")).length() > 1e-3
+	_free_rig(rig)
+	return {
+		"raw_angle_before_rad": raw_angle_before,
+		"disp_before_mm": disp_before_mm,
+		"disp_after_mm": disp_after_mm,
+		"disp_at_0_5s_mm": disp_at_0_5s_mm,
+		"still_reacting_for_b": still_reacting_for_b,
 	}
 
 
@@ -636,7 +720,7 @@ func _run_ragdoll_case(impulse: Vector3, expect_supine: bool) -> Dictionary:
 	probe.ragdoll_ref = ragdoll
 	ragdoll.blend_out_duration = 0.35
 	ragdoll.settle_hold_time = 0.20
-	ragdoll.max_ragdoll_time = 2.0
+	ragdoll.max_ragdoll_time = 0.0  # must settle by real velocity detection, never timeout
 	ragdoll.auto_get_up = false
 	ragdoll.ragdoll_settled.connect(probe.on_ragdoll_settled)
 	ragdoll.get_up_started.connect(probe.on_getup_started)
@@ -647,8 +731,8 @@ func _run_ragdoll_case(impulse: Vector3, expect_supine: bool) -> Dictionary:
 	var start_hips_pos: Vector3 = rec.world_pos[hips_idx]
 	var started_ok: bool = ragdoll.start_ragdoll(impulse, &"chest")
 
-	# Step physics until settled (or max 150 physics ticks = 2.5 s).
-	for _f: int in 150:
+	# Step physics until settled by real velocity (max 240 ticks = 4.0 s).
+	for _f: int in 240:
 		await physics_frame
 		if probe.settled > 0:
 			break
@@ -701,6 +785,272 @@ func _run_ragdoll_case(impulse: Vector3, expect_supine: bool) -> Dictionary:
 		"getup_finished_signals": probe.getup_finished,
 		"final_state": final_state,
 		"final_active": final_active,
+	}
+
+
+# --- 6b. Advanced ragdoll cases (Faults 1, 3, 5, 6, 7) ----------------------------------------------------------
+
+
+func _check_ragdoll_advanced() -> Dictionary:
+	var floor_body := _make_floor()
+
+	# Fault 1A: auto_get_up = true -> deferred start_get_up, 0 mm pop, clip advances after NOTIFICATION_UPDATE_SKELETON.
+	var auto_rep: Dictionary = await _run_ragdoll_auto_or_listener(true)
+	# Fault 1B: ragdoll_settled listener calls start_get_up() synchronously during NOTIFICATION_UPDATE_SKELETON.
+	var listener_rep: Dictionary = await _run_ragdoll_auto_or_listener(false)
+
+	# Fault 3: start_ragdoll() while in BLENDING_OUT (no snap) and while already in RAGDOLL (keeps velocity & live poses).
+	var reenter_rep: Dictionary = await _run_ragdoll_reenter_cases()
+
+	# Fault 6: scaled character_root preserves scale across get-up.
+	var scale_rep: Dictionary = await _run_scaled_root_case()
+
+	# Fault 5: motion_scale != 1.0 + disabled track + 0-key track + sibling root->hips, root->chest topology.
+	var clip_match_rep: Dictionary = _run_clip_matching_edge_case()
+
+	# Fault 7: blend_out_duration = 1.8 is not clamped down to 1.5, and 30 fps splayed hand-back stays <= 5 cm/frame.
+	var blend7_rep: Dictionary = _run_long_blend_and_30fps_case()
+
+	floor_body.get_parent().remove_child(floor_body)
+	floor_body.free()
+	return {
+		"auto_get_up": auto_rep,
+		"listener_get_up": listener_rep,
+		"reenter": reenter_rep,
+		"scaled_root": scale_rep,
+		"clip_matching": clip_match_rep,
+		"blend_bounds": blend7_rep,
+	}
+
+
+func _run_ragdoll_auto_or_listener(use_auto: bool) -> Dictionary:
+	var rig := _build_humanoid_rig(true, false)
+	var ragdoll: RagdollBlend = rig["ragdoll"] as RagdollBlend
+	var player: AnimationPlayer = rig["player"] as AnimationPlayer
+	var rec: _PoseRecorder = rig["rec"] as _PoseRecorder
+	var probe := _SignalProbe.new()
+	probe.ragdoll_ref = ragdoll
+	probe.getup_on_settle = not use_auto
+	ragdoll.auto_get_up = use_auto
+	ragdoll.blend_out_duration = 0.35
+	ragdoll.settle_hold_time = 0.20
+	ragdoll.max_ragdoll_time = 1.5
+	ragdoll.ragdoll_settled.connect(probe.on_ragdoll_settled)
+	ragdoll.get_up_started.connect(probe.on_getup_started)
+	ragdoll.get_up_finished.connect(probe.on_getup_finished)
+
+	await physics_frame
+	ragdoll.start_ragdoll(Vector3(4.0, 0.0, 36.0), &"chest")
+	var tracking: bool = false
+	var anim_time_after_start: float = -1.0
+	var anim_time_later: float = -1.0
+	var post_finish: int = 0
+	for _f: int in 240:
+		await physics_frame
+		if not tracking and ragdoll.get_state() == RagdollBlend.State.RAGDOLL and _f >= 60:
+			rec.begin_jump_tracking()
+			tracking = true
+		if probe.getup_started > 0 and anim_time_after_start < 0.0 and player.is_playing():
+			anim_time_after_start = player.current_animation_position
+		if probe.getup_finished > 0:
+			if anim_time_later < 0.0:
+				anim_time_later = player.current_animation_position
+			post_finish += 1
+			if post_finish >= 4:
+				break
+	var max_jump_cm: float = rec.max_jump_cm
+	var finished_ok: bool = probe.getup_finished == 1 and ragdoll.get_state() == RagdollBlend.State.ANIMATED
+	var anim_advanced: bool = anim_time_after_start >= 0.0 and anim_time_later > anim_time_after_start + 0.1
+	_free_rig(rig)
+	return {
+		"settled": probe.settled,
+		"getup_started": probe.getup_started,
+		"getup_finished": probe.getup_finished,
+		"max_jump_cm": max_jump_cm,
+		"finished_ok": finished_ok,
+		"anim_advanced": anim_advanced,
+	}
+
+
+func _run_ragdoll_reenter_cases() -> Dictionary:
+	var rig := _build_humanoid_rig(true, false)
+	var skel: Skeleton3D = rig["skel"] as Skeleton3D
+	var sim: PhysicalBoneSimulator3D = rig["sim"] as PhysicalBoneSimulator3D
+	var ragdoll: RagdollBlend = rig["ragdoll"] as RagdollBlend
+	var rec: _PoseRecorder = rig["rec"] as _PoseRecorder
+	await physics_frame
+	var hips_pb: PhysicalBone3D = sim.get_node("PB_hips") as PhysicalBone3D
+
+	# Case 3B: second start_ragdoll while already falling in RAGDOLL preserves vertical velocity and live poses.
+	ragdoll.start_ragdoll(Vector3(0.0, 0.0, 25.0), &"chest")
+	for _f1: int in 14:
+		await physics_frame
+	var vel_before: Vector3 = hips_pb.linear_velocity
+	var hips_y_before: float = rec.world_pos[skel.find_bone(&"hips")].y
+	var second_ok: bool = ragdoll.start_ragdoll(Vector3(12.0, 0.0, 0.0), &"chest")
+	var vel_after: Vector3 = hips_pb.linear_velocity
+	var preserved_vel: bool = second_ok and vel_before.length() > 0.3 and vel_after.distance_to(vel_before) < 2.0 and vel_after.length() > 0.25
+	var live_pose_kept: bool = absf(ragdoll._live_world_poses[skel.find_bone(&"hips")].origin.y - hips_y_before) < 0.05
+
+	# Let it settle, begin get-up blend, then re-enter ragdoll mid-BLENDING_OUT without a pose pop.
+	for _f2: int in 110:
+		await physics_frame
+	ragdoll.start_get_up()
+	for _f3: int in 7:
+		await physics_frame
+	var in_blend_before: bool = ragdoll.get_state() == RagdollBlend.State.BLENDING_OUT
+	rec.begin_jump_tracking()
+	var reenter_ok: bool = ragdoll.start_ragdoll(Vector3(0.0, 0.0, 10.0), &"chest")
+	await physics_frame
+	await physics_frame
+	var reenter_jump_cm: float = rec.first_jump_cm
+	var back_in_ragdoll: bool = reenter_ok and ragdoll.get_state() == RagdollBlend.State.RAGDOLL and sim.is_simulating_physics()
+	_free_rig(rig)
+	return {
+		"preserved_vel": preserved_vel,
+		"live_pose_kept": live_pose_kept,
+		"in_blend_before": in_blend_before,
+		"back_in_ragdoll": back_in_ragdoll,
+		"reenter_jump_cm": reenter_jump_cm,
+	}
+
+
+func _run_scaled_root_case() -> Dictionary:
+	var rig := _build_humanoid_rig(true, false)
+	var holder: Node3D = rig["holder"] as Node3D
+	var ragdoll: RagdollBlend = rig["ragdoll"] as RagdollBlend
+	var rec: _PoseRecorder = rig["rec"] as _PoseRecorder
+	var target_scale := Vector3(1.25, 1.25, 1.25)
+	holder.scale = target_scale
+	await physics_frame
+	ragdoll.start_ragdoll(Vector3(4.0, 0.0, 32.0), &"chest")
+	for _f: int in 80:
+		await physics_frame
+	rec.begin_jump_tracking()
+	ragdoll.start_get_up()
+	await physics_frame
+	await physics_frame
+	var scale_err: float = holder.scale.distance_to(target_scale)
+	var frame0_cm: float = rec.first_jump_cm
+	_free_rig(rig)
+	return {"scale_err": scale_err, "frame0_jump_cm": frame0_cm}
+
+
+func _run_clip_matching_edge_case() -> Dictionary:
+	# Sibling topology: root -> hips, root -> chest; motion_scale = 1.5; disabled + 0-key tracks.
+	var holder := Node3D.new()
+	var skel := Skeleton3D.new()
+	skel.name = "Skeleton3D"
+	skel.motion_scale = 1.5
+	var b_root: int = skel.add_bone("root")
+	skel.set_bone_rest(b_root, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.30, 0.0)))
+	var b_hips: int = skel.add_bone("hips")
+	skel.set_bone_parent(b_hips, b_root)
+	skel.set_bone_rest(b_hips, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.65, 0.0)))
+	var b_chest: int = skel.add_bone("chest")
+	skel.set_bone_parent(b_chest, b_root)
+	skel.set_bone_rest(b_chest, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.05, 0.0)))
+	skel.reset_bone_poses()
+	skel.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	holder.add_child(skel)
+
+	var sim := PhysicalBoneSimulator3D.new()
+	sim.active = false
+	skel.add_child(sim)
+	var ragdoll := RagdollBlend.new()
+	skel.add_child(ragdoll)
+
+	var anim := Animation.new()
+	anim.length = 1.0
+	# Scaled hips pos track: raw (0.2, 0.0, 0.4) * motion_scale(1.5) = (0.3, 0.0, 0.6) relative to root.
+	var tp := anim.add_track(Animation.TYPE_POSITION_3D)
+	anim.track_set_path(tp, NodePath("Skeleton3D:hips"))
+	anim.position_track_insert_key(tp, 0.0, Vector3(0.2, 0.0, 0.4))
+	# Disabled bogus rotation track (must be ignored).
+	var t_dis := anim.add_track(Animation.TYPE_ROTATION_3D)
+	anim.track_set_path(t_dis, NodePath("Skeleton3D:hips"))
+	anim.rotation_track_insert_key(t_dis, 0.0, Quaternion(Vector3.UP, PI))
+	anim.track_set_enabled(t_dis, false)
+	# Empty 0-key rotation track on chest (must be skipped without engine error).
+	var t_empty := anim.add_track(Animation.TYPE_ROTATION_3D)
+	anim.track_set_path(t_empty, NodePath("Skeleton3D:chest"))
+
+	var player := AnimationPlayer.new()
+	var lib := AnimationLibrary.new()
+	lib.add_animation(&"get_up_back", anim)
+	player.add_animation_library(&"", lib)
+	holder.add_child(player)
+	root.add_child(holder)
+	ragdoll.setup(sim, player, holder)
+
+	var track_map: Dictionary = ragdoll._map_animation_tracks(anim, skel)
+	var sample: Dictionary = ragdoll._sample_clip_hips_and_chest(anim, skel, track_map, 0.0)
+	var hips_xf: Transform3D = sample["hips"] as Transform3D
+	var chest_xf: Transform3D = sample["chest"] as Transform3D
+	# Expected: root (0,0.3,0) + scaled hips pos (0.3, 0.0, 0.6) = (0.3, 0.3, 0.6); chest = (0, 1.35, 0).
+	var hips_err_mm: float = hips_xf.origin.distance_to(Vector3(0.3, 0.3, 0.6)) * 1000.0
+	var chest_err_mm: float = chest_xf.origin.distance_to(Vector3(0.0, 1.35, 0.0)) * 1000.0
+	var disabled_skipped: bool = not track_map.has("%d:%d" % [b_hips, int(Animation.TYPE_ROTATION_3D)])
+	var empty_skipped: bool = not track_map.has("%d:%d" % [b_chest, int(Animation.TYPE_ROTATION_3D)])
+
+	root.remove_child(holder)
+	holder.free()
+	return {
+		"hips_err_mm": hips_err_mm,
+		"chest_err_mm": chest_err_mm,
+		"disabled_skipped": disabled_skipped,
+		"empty_skipped": empty_skipped,
+	}
+
+
+func _run_long_blend_and_30fps_case() -> Dictionary:
+	# 7A: blend_out_duration = 1.8 must not be shortened to 1.5.
+	var rig_long := _build_humanoid_rig(true, true)
+	var rag_long: RagdollBlend = rig_long["ragdoll"] as RagdollBlend
+	rag_long.blend_out_duration = 1.8
+	rag_long.max_blend_speed = 2.4
+	rag_long.max_frame_jump_m = 0.0
+	rag_long.start_ragdoll(Vector3.ZERO, &"chest")
+	rag_long.start_get_up()
+	for _t1: int in 96:  # 1.60 s at 60 Hz
+		_step_manual(rig_long, 1.0 / 60.0, true)
+	var still_blending_at_1_6s: bool = rag_long.get_state() == RagdollBlend.State.BLENDING_OUT
+	for _t2: int in 16:  # up to 1.87 s
+		_step_manual(rig_long, 1.0 / 60.0, true)
+	var finished_by_1_9s: bool = rag_long.get_state() == RagdollBlend.State.ANIMATED
+	_free_rig(rig_long)
+
+	# 7B: 30 fps splayed hand-back must stay <= 5 cm/frame via max_frame_jump_m.
+	var rig_30 := _build_humanoid_rig(true, true)
+	var skel_30: Skeleton3D = rig_30["skel"] as Skeleton3D
+	var rag_30: RagdollBlend = rig_30["ragdoll"] as RagdollBlend
+	var rec_30: _PoseRecorder = rig_30["rec"] as _PoseRecorder
+	rag_30.blend_out_duration = 0.35
+	rag_30.max_blend_speed = 2.4
+	rag_30.max_frame_jump_m = 0.045
+	# Splay arms and legs wildly on the floor before capture.
+	skel_30.set_bone_pose_position(skel_30.find_bone(&"hips"), Vector3(0.0, 0.16, 0.0))
+	skel_30.set_bone_pose_rotation(skel_30.find_bone(&"hips"), Quaternion(Vector3.RIGHT, PI * 0.5))
+	skel_30.set_bone_pose_rotation(skel_30.find_bone(&"upper_arm_l"), Quaternion(Vector3.BACK, 1.4))
+	skel_30.set_bone_pose_rotation(skel_30.find_bone(&"upper_arm_r"), Quaternion(Vector3.BACK, -1.4))
+	skel_30.set_bone_pose_rotation(skel_30.find_bone(&"thigh_l"), Quaternion(Vector3.BACK, 0.9))
+	skel_30.force_update_all_bone_transforms()
+	rec_30.snapshot_now()
+	rag_30.start_ragdoll(Vector3.ZERO, &"chest")
+	rec_30.begin_jump_tracking()
+	rag_30.start_get_up()
+	for _f30: int in 60:
+		_step_manual(rig_30, 1.0 / 30.0, true)
+		if rag_30.get_state() == RagdollBlend.State.ANIMATED:
+			break
+	var max_jump_30fps_cm: float = rec_30.max_jump_cm
+	var finished_30fps: bool = rag_30.get_state() == RagdollBlend.State.ANIMATED
+	_free_rig(rig_30)
+	return {
+		"still_blending_at_1_6s": still_blending_at_1_6s,
+		"finished_by_1_9s": finished_by_1_9s,
+		"max_jump_30fps_cm": max_jump_30fps_cm,
+		"finished_30fps": finished_30fps,
 	}
 
 
@@ -771,12 +1121,19 @@ func _check_edge_cases() -> Dictionary:
 	hit.clear_reactions()
 	var stop_hit_ok: bool = not hit.is_reacting() and not hit.active and hit.get_bone_angle(sh_idx) == Vector3.ZERO
 
-	# Leave and re-enter tree resets transient state and preserves per-bone config.
+	# Leave and re-enter tree resets transient state, rejects out-of-tree calls (Fault 8), and preserves config.
 	hit.configure_bone(&"head", 25.0, 1.0, 4.0, 0.40, 0.30)
 	hit.apply_hit(&"head", Vector3(0.0, 0.0, 14.0))
 	_step_manual(rig, 1.0 / 60.0, false)
 	root.remove_child(holder)
 	var clean_after_exit: bool = not hit.is_reacting() and not hit.active
+	var out_of_tree_rejected: bool = (
+		not hit.apply_hit(&"head", Vector3(0.0, 0.0, 10.0))
+		and not hit.apply_local_angular_impulse(0, Vector3(0.0, 5.0, 0.0))
+		and not ragdoll.start_ragdoll(Vector3(0.0, 0.0, 10.0), &"chest")
+		and not hit.active
+		and not ragdoll.active
+	)
 	root.add_child(holder)
 	var reenter_hit_ok: bool = hit.apply_hit(&"head", Vector3(120.0, 0.0, 120.0))
 	for _re: int in 3:
@@ -786,6 +1143,36 @@ func _check_edge_cases() -> Dictionary:
 	var head_st: Vector2 = HitReaction.decompose_swing_twist(Quaternion(head_th / head_ang, head_ang), hit.twist_axis) if head_ang > 1e-8 else Vector2.ZERO
 	var reenter_config_preserved: bool = reenter_hit_ok and head_ang > 0.05 and head_st.x <= 0.402 and absf(head_st.y) <= 0.302
 	hit.clear_reactions()
+
+	# True mid-RAGDOLL tree exit (auto_get_up = false): stops active physics simulation cleanly.
+	ragdoll.auto_get_up = false
+	ragdoll.max_ragdoll_time = 0.0
+	ragdoll.start_ragdoll(Vector3(0.0, 0.0, 8.0), &"chest")
+	var was_simulating_mid_ragdoll: bool = ragdoll.get_state() == RagdollBlend.State.RAGDOLL and sim.is_simulating_physics()
+	root.remove_child(holder)
+	var rag_exit_clean: bool = (
+		was_simulating_mid_ragdoll
+		and ragdoll.get_state() == RagdollBlend.State.ANIMATED
+		and not ragdoll.active
+		and not sim.is_simulating_physics()
+	)
+	root.add_child(holder)
+
+	# 1-bone skeleton with debug_draw = true + apply_local_angular_impulse must not log ImmediateMesh error (Fault 10).
+	var one_skel := Skeleton3D.new()
+	one_skel.add_bone("root")
+	one_skel.reset_bone_poses()
+	one_skel.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	var one_hit := HitReaction.new()
+	one_hit.debug_draw = true
+	one_skel.add_child(one_hit)
+	root.add_child(one_skel)
+	var one_bone_ok: bool = one_hit.apply_local_angular_impulse(0, Vector3(0.0, 8.0, 0.0))
+	for _ob: int in 3:
+		one_skel.advance(1.0 / 60.0)
+		one_skel.notification(Skeleton3D.NOTIFICATION_UPDATE_SKELETON)
+	root.remove_child(one_skel)
+	one_skel.free()
 
 	# Re-entrant signal listeners: hit_applied adds another hit, hit_finished restarts a hit.
 	var probe := _SignalProbe.new()
@@ -805,8 +1192,7 @@ func _check_edge_cases() -> Dictionary:
 	hit.hit_finished.disconnect(probe.on_hit_finished)
 	hit.clear_reactions()
 
-	# Re-entrant ragdoll_settled listener + auto_get_up must trigger start_get_up only once,
-	# and leave/re-enter tree mid-ragdoll must stop simulation cleanly.
+	# Re-entrant ragdoll_settled listener + auto_get_up must trigger start_get_up only once.
 	var rag_probe := _SignalProbe.new()
 	rag_probe.ragdoll_ref = ragdoll
 	rag_probe.getup_on_settle = true
@@ -817,10 +1203,9 @@ func _check_edge_cases() -> Dictionary:
 	ragdoll.start_ragdoll(Vector3(0.0, 0.0, 5.0), &"chest")
 	for _rs: int in 5:
 		_step_manual(rig, 1.0 / 60.0, false)
+	await process_frame
 	var rag_reentrant_ok: bool = rag_probe.settled == 1 and rag_probe.getup_started == 1 and ragdoll.get_state() == RagdollBlend.State.BLENDING_OUT
-	root.remove_child(holder)
-	var rag_exit_clean: bool = ragdoll.get_state() == RagdollBlend.State.ANIMATED and not ragdoll.active and not sim.is_simulating_physics()
-	root.add_child(holder)
+	ragdoll.stop()
 	ragdoll.ragdoll_settled.disconnect(rag_probe.on_ragdoll_settled)
 	ragdoll.get_up_started.disconnect(rag_probe.on_getup_started)
 	ragdoll.auto_get_up = false
@@ -853,7 +1238,9 @@ func _check_edge_cases() -> Dictionary:
 		"pause_ok": pause_ok,
 		"stop_hit_ok": stop_hit_ok,
 		"clean_after_exit": clean_after_exit,
+		"out_of_tree_rejected": out_of_tree_rejected,
 		"reenter_config_preserved": reenter_config_preserved,
+		"one_bone_debug_ok": one_bone_ok,
 		"reentrant_apply_ok": reentrant_apply_ok,
 		"reentrant_finish_ok": reentrant_finish_ok,
 		"rag_reentrant_ok": rag_reentrant_ok,
@@ -928,7 +1315,22 @@ func _check_perf() -> Dictionary:
 	var ragdoll: RagdollBlend = rig["ragdoll"] as RagdollBlend
 	var mem_after_setup: int = OS.get_static_memory_usage()
 
-	# Idle measurement: 300 ticks with no active hit/ragdoll -> must record 0 modifier calls.
+	# Idle measurement: 300 ticks with idle modifiers vs bare skeleton without modifiers (no hardcoded 0.0).
+	var bare_rig := _build_humanoid_rig(false, true)
+	var bare_skel: Skeleton3D = bare_rig["skel"] as Skeleton3D
+	var bare_hit: HitReaction = bare_rig["hit"] as HitReaction
+	var bare_rag: RagdollBlend = bare_rig["ragdoll"] as RagdollBlend
+	bare_skel.remove_child(bare_hit)
+	bare_hit.free()
+	bare_skel.remove_child(bare_rag)
+	bare_rag.free()
+	var bare_t0: int = Time.get_ticks_usec()
+	for _b: int in 300:
+		bare_skel.advance(dt)
+		bare_skel.notification(Skeleton3D.NOTIFICATION_UPDATE_SKELETON)
+	var bare_idle_ms: float = (float(Time.get_ticks_usec() - bare_t0) / 300.0) / 1000.0
+	_free_rig(bare_rig)
+
 	hit.reset_modification_call_count()
 	ragdoll.reset_modification_call_count()
 	var idle_mem_before: int = OS.get_static_memory_usage()
@@ -936,7 +1338,7 @@ func _check_perf() -> Dictionary:
 	for _i: int in 300:
 		skel.advance(dt)
 		skel.notification(Skeleton3D.NOTIFICATION_UPDATE_SKELETON)
-	var idle_elapsed_us: int = Time.get_ticks_usec() - idle_t0
+	var idle_with_ms: float = (float(Time.get_ticks_usec() - idle_t0) / 300.0) / 1000.0
 	var idle_mem_after: int = OS.get_static_memory_usage()
 	var idle_calls: int = hit.get_modification_call_count() + ragdoll.get_modification_call_count()
 
@@ -952,6 +1354,7 @@ func _check_perf() -> Dictionary:
 	var samples_us := PackedFloat64Array()
 	samples_us.resize(600)
 	var active_mem_before: int = OS.get_static_memory_usage()
+	var active_objs_before: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 	for s: int in 600:
 		if s % 20 == 0:
 			hit.apply_hit(&"shoulder_r", Vector3(0.0, 0.0, 12.0), Vector3(NAN, NAN, NAN), 2, 0.55)
@@ -960,6 +1363,7 @@ func _check_perf() -> Dictionary:
 		skel.notification(Skeleton3D.NOTIFICATION_UPDATE_SKELETON)
 		samples_us[s] = float(Time.get_ticks_usec() - t0)
 	var active_mem_after: int = OS.get_static_memory_usage()
+	var active_objs_after: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 
 	var sorted: Array[float] = []
 	sorted.resize(600)
@@ -972,8 +1376,27 @@ func _check_perf() -> Dictionary:
 	var p95_ms: float = sorted[570] / 1000.0
 	var worst_ms: float = sorted[599] / 1000.0
 	var mean_ms: float = (sum_us / 600.0) / 1000.0
-
 	_free_rig(rig)
+
+	# RagdollBlend BLENDING_OUT active tick cost (200 ticks).
+	var rag_rig := _build_humanoid_rig(true, true)
+	var rag_skel: Skeleton3D = rag_rig["skel"] as Skeleton3D
+	var rag_mod: RagdollBlend = rag_rig["ragdoll"] as RagdollBlend
+	rag_mod.blend_out_duration = 1.8
+	rag_mod.max_frame_jump_m = 0.045
+	rag_mod.start_ragdoll(Vector3.ZERO, &"chest")
+	rag_mod.start_get_up()
+	var rag_samples: Array[float] = []
+	rag_samples.resize(100)
+	for rs: int in 100:
+		var rt0: int = Time.get_ticks_usec()
+		rag_skel.advance(dt)
+		rag_skel.notification(Skeleton3D.NOTIFICATION_UPDATE_SKELETON)
+		rag_samples[rs] = float(Time.get_ticks_usec() - rt0)
+	rag_samples.sort()
+	var rag_blend_median_ms: float = rag_samples[50] / 1000.0
+	_free_rig(rag_rig)
+
 	return {
 		"active_bones": active_bones,
 		"ticks": 600,
@@ -981,9 +1404,13 @@ func _check_perf() -> Dictionary:
 		"mean_ms": mean_ms,
 		"p95_ms": p95_ms,
 		"worst_ms": worst_ms,
+		"ragdoll_blend_ms": rag_blend_median_ms,
 		"idle_calls": idle_calls,
-		"idle_cpu_ms": (float(idle_elapsed_us) / 300.0) / 1000.0 if idle_calls > 0 else 0.0,
+		"idle_bare_ms": bare_idle_ms,
+		"idle_cpu_ms": idle_with_ms,
+		"idle_overhead_ms": maxf(0.0, idle_with_ms - bare_idle_ms),
 		"idle_mem_delta_bytes": maxi(0, idle_mem_after - idle_mem_before),
 		"active_mem_delta_bytes": maxi(0, active_mem_after - active_mem_before),
+		"active_objects_delta": maxi(0, active_objs_after - active_objs_before),
 		"memory_bytes": maxi(0, mem_after_setup - mem_before_setup),
 	}

@@ -137,6 +137,8 @@ var _captured_world_poses: Array[Transform3D] = []
 var _captured_local_pos: PackedVector3Array = PackedVector3Array()
 var _captured_local_rot: Array[Quaternion] = []
 var _captured_local_scale: PackedVector3Array = PackedVector3Array()
+var _blend_anim_pos: PackedVector3Array = PackedVector3Array()
+var _blend_anim_rot: Array[Quaternion] = []
 var _prev_blend_world: PackedVector3Array = PackedVector3Array()
 
 var _prev_hips_world: Transform3D = Transform3D.IDENTITY
@@ -542,18 +544,23 @@ func _process_blend_tick(skel: Skeleton3D, dt: float) -> void:
 	var target_alpha: float = u * u * (3.0 - 2.0 * u)
 	var alpha: float = target_alpha
 
-	_apply_blend_pose(skel, alpha)
+	# Cache unmodified animation poses once so any jump-cap refinement blends from the true target pose.
+	for i: int in _bone_count:
+		_blend_anim_pos[i] = skel.get_bone_pose_position(i)
+		_blend_anim_rot[i] = skel.get_bone_pose_rotation(i)
+
+	_apply_cached_blend_pose(skel, alpha)
 	if max_frame_jump_m > 0.0 and alpha > _last_blend_alpha + 1e-4:
 		var worst_m: float = _measure_blend_jump_m(skel)
 		if worst_m > max_frame_jump_m:
 			var ratio: float = clampf((max_frame_jump_m * 0.90) / worst_m, 0.02, 1.0)
 			alpha = lerpf(_last_blend_alpha, target_alpha, ratio)
-			_apply_blend_pose(skel, alpha)
+			_apply_cached_blend_pose(skel, alpha)
 			worst_m = _measure_blend_jump_m(skel)
 			if worst_m > max_frame_jump_m and alpha > _last_blend_alpha + 1e-4:
 				var ratio2: float = clampf((max_frame_jump_m * 0.90) / worst_m, 0.02, 1.0)
 				alpha = lerpf(_last_blend_alpha, alpha, ratio2)
-				_apply_blend_pose(skel, alpha)
+				_apply_cached_blend_pose(skel, alpha)
 
 	var skel_xf: Transform3D = skel.global_transform
 	for i: int in _bone_count:
@@ -587,6 +594,17 @@ func _measure_blend_jump_m(skel: Skeleton3D) -> float:
 		var cur_w: Vector3 = skel_xf * skel.get_bone_global_pose(i).origin
 		worst = maxf(worst, cur_w.distance_to(_prev_blend_world[i]))
 	return worst
+
+
+func _apply_cached_blend_pose(skel: Skeleton3D, alpha: float) -> void:
+	for i: int in _bone_count:
+		var anim_pos: Vector3 = _blend_anim_pos[i]
+		var anim_rot: Quaternion = _blend_anim_rot[i]
+		var cap_rot: Quaternion = _captured_local_rot[i]
+		if cap_rot.dot(anim_rot) < 0.0:
+			cap_rot = -cap_rot
+		skel.set_bone_pose_position(i, _captured_local_pos[i].lerp(anim_pos, alpha))
+		skel.set_bone_pose_rotation(i, cap_rot.slerp(anim_rot, alpha).normalized())
 
 
 func _apply_blend_pose(skel: Skeleton3D, alpha: float) -> void:
@@ -932,6 +950,8 @@ func _clear_cache() -> void:
 	_captured_local_pos.resize(0)
 	_captured_local_rot.clear()
 	_captured_local_scale.resize(0)
+	_blend_anim_pos.resize(0)
+	_blend_anim_rot.clear()
 	_prev_blend_world.resize(0)
 	_has_live_poses = false
 	_has_prev_hips = false
@@ -947,6 +967,8 @@ func _rebuild_cache(skel: Skeleton3D) -> void:
 	_captured_local_pos.resize(count)
 	_captured_local_rot.resize(count)
 	_captured_local_scale.resize(count)
+	_blend_anim_pos.resize(count)
+	_blend_anim_rot.resize(count)
 	_prev_blend_world.resize(count)
 	for i: int in count:
 		_parents[i] = skel.get_bone_parent(i)
@@ -955,6 +977,8 @@ func _rebuild_cache(skel: Skeleton3D) -> void:
 		_captured_local_pos[i] = Vector3.ZERO
 		_captured_local_rot[i] = Quaternion.IDENTITY
 		_captured_local_scale[i] = Vector3.ONE
+		_blend_anim_pos[i] = Vector3.ZERO
+		_blend_anim_rot[i] = Quaternion.IDENTITY
 		_prev_blend_world[i] = Vector3.ZERO
 	var found_hips: int = skel.find_bone(hips_bone_name)
 	_hips_idx = found_hips if found_hips >= 0 else 0

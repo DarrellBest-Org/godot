@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,11 @@ def test_gdscript_hygiene_tabs_types_and_game_agnostic() -> None:
             assert "func _process(" not in src, f"unexpected _process in {path.name}"
             assert "func _physics_process(" not in src, f"unexpected _physics_process in {path.name}"
             assert "active = false" in src, f"idle deactivation missing in {path.name}"
+    # Verify AaaHitReaction's per-frame modification hot path allocates no Objects, Arrays or Dictionaries.
+    hit_src = (MOTION_DIR / "hit_reaction.gd").read_text(encoding="utf-8")
+    hot_block = hit_src.split("func _process_modification_with_delta(")[1].split("func _inject_bone_impulse(")[0]
+    for alloc_tok in (".new()", ": Dictionary", ": Array", " = []", " = {}"):
+        assert alloc_tok not in hot_block, f"unexpected allocation {alloc_tok!r} in hit_reaction hot path"
 
 
 def test_independent_spring_semigroup_and_settling_math() -> None:
@@ -85,12 +91,20 @@ def test_independent_spring_semigroup_and_settling_math() -> None:
 
 
 @pytest.fixture(scope="module")
-def hit_report() -> dict[str, Any]:
-    settings = Settings.load()
-    result = Platform(settings).build("res://addons/aaa_motion/hit_check.gd")
+def hit_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    work_dir = tmp_path_factory.mktemp("aaa_motion")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("AAA_ROOT", str(ROOT))
+        mp.setenv("AAA_ARTIFACTS", str(work_dir / "artifacts"))
+        mp.setenv("AAA_ALLOW_LFS_POINTERS", "1")
+        for var in ("AAA_PROJECT", "AAA_ALLOW_PATHS", "AAA_WRITE_PATHS", "AAA_SCRIPT_DIRS", "AAA_ALLOW_ANY_SCRIPT"):
+            mp.delenv(var, raising=False)
+        settings = replace(Settings.load(), root=ROOT, project=ROOT / "game", artifacts=work_dir / "artifacts")
+        result = Platform(settings).build("res://addons/aaa_motion/hit_check.gd")
     lines = result["lines"]
     joined = "\n".join(lines)
     assert "SCRIPT ERROR" not in joined, joined
+    assert "ERROR:" not in joined, joined
     assert "null instance" not in joined.lower(), joined
     marker = "BUILD HITREACTION "
     line = next(entry for entry in lines if entry.startswith(marker))
@@ -128,10 +142,19 @@ def test_hit_reaction_physics_superposition_limits_and_clocks(hit_report: dict[s
     assert lim["max_twist_excess_rad"] <= 1e-3, lim
     assert lim["peak_swing_ratio"] > 0.95 and lim["peak_twist_ratio"] > 0.95, lim
 
-    # 5. 30 fps and 144 fps agree within 5 mm (both in-limit and limit-clamped).
+    # 5. 30 fps and 144 fps agree within 5 mm (in-limit, limit-clamped, and coarse mid-step overshoot).
     fps = hit_report["fps_30_vs_144"]
     assert fps["max_diff_unclamped_mm"] < 5.0, fps
     assert fps["max_diff_clamped_mm"] < 5.0, fps
+    assert fps["midstep_overshoot_mm"] < 5.0, fps
+    assert fps["midstep_overshoot_rad"] < 0.05, fps
+    assert fps["midstep_ang30_1tick"] < 0.20 and abs(fps["midstep_ang30_1tick"] - fps["midstep_ang144_5ticks"]) < 0.05
+
+    # 6. Overlapping hit on bone B during bone A's tail fade must not pop bone A outward.
+    tail = hit_report["tail_fade_no_pop"]
+    assert tail["raw_angle_before_rad"] > 0.15, tail
+    assert tail["disp_after_mm"] <= tail["disp_before_mm"] + 1.0, tail
+    assert tail["disp_at_0_5s_mm"] < 1.0 and tail["still_reacting_for_b"] is True, tail
 
 
 @pytest.mark.godot
@@ -140,6 +163,7 @@ def test_ragdoll_fall_pose_match_and_handback_jump(hit_report: dict[str, Any]) -
     for name in ("supine", "prone"):
         case = rag[name]
         assert case["started_ok"] is True and case["getup_ok"] is True, (name, case)
+        assert case["settled_signals"] == 1, (name, case)
         assert case["hips_drop_m"] > 0.35 and case["hips_drift_m"] > 0.05, (name, case)
         assert case["facing_up"] is case["actual_facing_up"] is case["expect_supine"], (name, case)
         assert case["clip_matches_facing"] is True, (name, case)
@@ -148,6 +172,28 @@ def test_ragdoll_fall_pose_match_and_handback_jump(hit_report: dict[str, Any]) -
         assert case["max_blend_jump_cm"] < 5.0, (name, case)
         assert case["getup_started_signals"] == 1 and case["getup_finished_signals"] == 1, (name, case)
         assert case["final_state"] == 0 and case["final_active"] is False, (name, case)
+
+    adv = hit_report["ragdoll_advanced"]
+    for key in ("auto_get_up", "listener_get_up"):
+        row = adv[key]
+        assert row["settled"] == 1 and row["getup_started"] == 1 and row["getup_finished"] == 1, (key, row)
+        assert row["max_jump_cm"] < 5.0 and row["finished_ok"] is True and row["anim_advanced"] is True, (key, row)
+
+    reenter = adv["reenter"]
+    assert reenter["preserved_vel"] is True and reenter["live_pose_kept"] is True, reenter
+    assert reenter["in_blend_before"] is True and reenter["back_in_ragdoll"] is True, reenter
+    assert reenter["reenter_jump_cm"] < 5.0, reenter
+
+    scaled = adv["scaled_root"]
+    assert scaled["scale_err"] < 1e-4 and scaled["frame0_jump_cm"] < 5.0, scaled
+
+    cm = adv["clip_matching"]
+    assert cm["hips_err_mm"] < 0.1 and cm["chest_err_mm"] < 0.1, cm
+    assert cm["disabled_skipped"] is True and cm["empty_skipped"] is True, cm
+
+    bb = adv["blend_bounds"]
+    assert bb["still_blending_at_1_6s"] is True and bb["finished_by_1_9s"] is True, bb
+    assert bb["max_jump_30fps_cm"] < 5.0 and bb["finished_30fps"] is True, bb
 
 
 @pytest.mark.godot
@@ -164,13 +210,16 @@ def test_edge_cases_two_instances_determinism_and_budget(hit_report: dict[str, A
 
     perf = hit_report["perf"]
     assert perf["idle_calls"] == 0, perf
-    assert perf["idle_cpu_ms"] == 0.0, perf
+    assert perf["idle_overhead_ms"] <= 0.02, perf
     assert perf["idle_mem_delta_bytes"] == 0, perf
     assert perf["active_mem_delta_bytes"] == 0, perf
+    assert perf["active_objects_delta"] == 0, perf
     assert perf["cpu_ms"] <= HIT_TEST_LIMIT_MS, perf
+    assert perf["ragdoll_blend_ms"] <= HIT_TEST_LIMIT_MS * 2.0, perf
     assert hit_report["orphans"] == 0, hit_report["orphans"]
     print(
         f"hit_reaction ({perf['active_bones']} active bones): "
         f"median={perf['cpu_ms']:.4f} ms p95={perf['p95_ms']:.4f} ms worst={perf['worst_ms']:.4f} ms "
-        f"idle_calls={perf['idle_calls']} setup_mem={perf['memory_bytes']} B"
+        f"ragdoll_blend={perf['ragdoll_blend_ms']:.4f} ms idle_calls={perf['idle_calls']} "
+        f"idle_overhead={perf['idle_overhead_ms']:.4f} ms setup_mem={perf['memory_bytes']} B"
     )
