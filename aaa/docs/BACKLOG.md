@@ -271,12 +271,32 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Compare the gather with a reference from another renderer (Cycles). The one used so far is our own path tracer.
 - The TLAS stops at 131072 instances, which the pool with plants exceeds. The rest are not traced.
 
-## Owed or small, from the ray traced characters, upkeep and fallback (PRs 218, 222 and 227)
+## Owed or small, from the ray traced characters, upkeep and fallback (PRs 218, 222, 227 and 251)
 
 - Owed on Thor: GPU time of the character refits, the material recaptures and the screen space gather.
-- The pool without ray tracing was rendered only by the author, at half size and without plants. Render it again independently.
-- The screen space gather can leave a thin bright edge where the floor disappears behind a large object.
-- SSAO or SSIL on top of a gather darkens corners, or counts nearby light, twice. Turn them off where it runs.
+- Without ray tracing the pool's view 5 stays 0.79 stops off a path traced reference with probes alone, against 0.35 with ray tracing
+  (view 2: 0.52 against 0.55). The cause is not known. Measured with PRs 251 and 262, plants hidden, exposure, glow and grade off.
+
+### Bounce light: next steps, ready to pick up
+
+Engine C++ and GLSL on `aaa/4.7`. The gather is `servers/rendering/renderer_rd/shaders/environment/ray_tracing_gather.glsl`, driven by
+`environment/ray_tracing_scene.cpp`; the probes are `scene/3d/probe_gi_volume.cpp`. For each: measure before and after with
+[`aaa/engine/gi_compare`](../engine/gi_compare/README.md), run the engine tests (`--headless --test`, from the engine's folder) and look at
+the pool. Pictures with ray tracing off must stay identical when only ray tracing changes, and the other way round.
+
+1. **Time everything on a real GPU.** None of the ray traced passes, the screen space gather or `rebuild_geometry()` has a GPU time. Done
+   when each pass has a time at 1440p in its feature's spec. Needs the graphics card on Thor, which waits for a reboot.
+2. **Contacts without ray tracing are too bright.** A lost screen space ray falls back to the coarse probes (`MODE_TRACE`). Try a short
+   ray in the probes' triangle BVH there instead. Done when `sun_gather` gets closer to the reference, at the worst 5% too.
+3. **Light history for moving objects.** `MODE_TEMPORAL` finds the last frame's light by position only, so moving things start over every
+   frame. Reproject them with motion vectors. Done when a moving box has no more grain than a still one and leaves no trail.
+4. **Compare normals in the light history.** `fetch_history` checks depth only, so light smears across sharp edges for a few frames.
+   Done when a moving camera leaves no smear at the table edge and a still picture is no worse.
+5. **Many lights.** Every ray hit traces a shadow ray to each light of its volume (`light_count` loop). Pick a few by estimated
+   brightness instead. Done when a room with 64 lamps needs a fixed number of shadow rays and its average stays the same.
+6. **Cheaper `rebuild_geometry()`.** It renders every shader material again (PR 262): about 6 ms in a small room and 2 s in the pool on
+   a software driver. Keep the colours of meshes and materials that have not changed. Done when rebuilding after moving one wall
+   renders nothing, and changing a material still shows. Extend `tests/scene/test_probe_gi_volume.cpp`.
 
 ## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125, 142 and 196)
 
