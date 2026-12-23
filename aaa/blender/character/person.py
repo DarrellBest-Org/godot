@@ -11,9 +11,23 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 HAIR_STYLES = ("bald", "buzz", "crop", "short", "swept", "long", "tied", "curly", "coily")
+HAIRLINE_SHAPES = ("rounded", "straight", "peak", "m_shaped")
 BEARD_SHAPES = ("full", "stubble", "moustache", "goatee")
 # Share of these: 0 none, 1 most.
-SHARES = ("melanin", "redness", "freckles", "grey", "beard", "brows", "brow_ridge", "lips", "lean", "oil", "receding")
+SHARES = (
+    "melanin",
+    "redness",
+    "freckles",
+    "grey",
+    "beard",
+    "brows",
+    "brow_ridge",
+    "lips",
+    "lean",
+    "oil",
+    "receding",
+    "hairline",
+)
 
 
 @dataclass(frozen=True)
@@ -33,6 +47,8 @@ class Person:
     hair_colour: tuple[float, float, float] = (0.085, 0.052, 0.034)
     hair_length: float = 0.0  # cm on top of the head; 0 is the style's own
     parting: float = 0.45  # short and long hair: -1 far on the wearer's right, 0 in the middle, 1 far on the left
+    hairline: float = 0.5  # front hairline height: 0 low forehead, 0.5 average, 1 high
+    hairline_shape: str = "rounded"  # front contour: rounded, straight, peak (widow's peak) or m_shaped
     receding: float = 0.0  # 0 a full hairline, 0.4 bare temples, 1 a wreath above the ears
     brow_ridge: float = 0.4  # how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men
     lips: float = 0.5  # how full: about 0.2 for many men, 0.7 for full ones
@@ -50,6 +66,8 @@ class Person:
                 raise ValueError(f"{name} must be 0 to 1, not {getattr(self, name)}")
         if self.hair_style not in HAIR_STYLES:
             raise ValueError(f"hair_style must be one of {', '.join(HAIR_STYLES)}, not {self.hair_style}")
+        if self.hairline_shape not in HAIRLINE_SHAPES:
+            raise ValueError(f"hairline_shape must be one of {', '.join(HAIRLINE_SHAPES)}, not {self.hairline_shape}")
         if self.beard_shape not in BEARD_SHAPES:
             raise ValueError(f"beard_shape must be one of {', '.join(BEARD_SHAPES)}, not {self.beard_shape}")
         for name, low, high in (("hair_length", 0.0, 60.0), ("beard_length", 0.05, 20.0), ("parting", -1.0, 1.0)):

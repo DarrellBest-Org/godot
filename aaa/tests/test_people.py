@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+import time
+import tracemalloc
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -16,8 +18,10 @@ sys.path.insert(0, str(ROOT / "blender" / "character"))
 
 import ageing  # noqa: E402
 import bones  # noqa: E402
+import expressions  # noqa: E402
 import folds  # noqa: E402
 import groom  # noqa: E402
+import ict_face  # noqa: E402
 import person_skin  # noqa: E402
 from person import Person, load  # noqa: E402
 from skin_maps import LUMINANCE, Atlas, Noise, QuickNoise, Regions, bounced, near  # noqa: E402
@@ -298,3 +302,187 @@ def test_unknown_settings_are_refused(tmp_path: Path) -> None:
     file.write_text('{"age": 40, "shoe_size": 44}', encoding="utf-8")
     with pytest.raises(ValueError, match="shoe_size"):
         load(file)
+
+
+def _srgb_to_linear(srgb: np.ndarray) -> np.ndarray:
+    c = srgb / 255.0
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def _linear_to_lab(rgb: np.ndarray) -> np.ndarray:
+    """Linear sRGB to CIE 1976 L*a*b* (D65), independently of person_skin."""
+    matrix = np.array(
+        [[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]]
+    )
+    xyz = rgb @ matrix.T / np.array([0.95047, 1.0, 1.08883])
+    delta = 6.0 / 29.0
+    f = np.where(xyz > delta**3, np.cbrt(np.maximum(xyz, 0.0)), xyz / (3.0 * delta**2) + 4.0 / 29.0)
+    return np.stack([116.0 * f[..., 1] - 16.0, 500.0 * (f[..., 0] - f[..., 1]), 200.0 * (f[..., 1] - f[..., 2])], -1)
+
+
+def _scatter_red_clamp(rgb: np.ndarray, reddest: float = 2.0) -> np.ndarray:
+    """Reproduces skin_scatter.glsl's red-over-luminance clamp so warm-light greying is caught directly."""
+    grey = float(rgb @ LUMINANCE)
+    ratio = float(rgb[0]) / max(grey, 1e-6)
+    keep = min(1.0, (reddest - 1.0) / max(ratio - 1.0, 1e-6))
+    return grey + (rgb - grey) * keep
+
+
+def test_lip_colour_in_lab_matches_published_ranges_and_holds_in_warm_light(atlas: Atlas, regions: Regions) -> None:
+    lip_mask = regions.lips(atlas.position, soft=0.05) > 0.85
+    cheek_mask = near(atlas.position, regions.marks[35] + [2.4, 0.4, -1.0], 1.5) > 0.2
+    assert lip_mask.sum() > 200
+
+    def lip_linear(who: Person) -> np.ndarray:
+        albedo = person_skin.paint(atlas, regions, who)["albedo"]
+        return _srgb_to_linear(albedo[lip_mask]).mean(0)
+
+    # Published bare-lip Lab ranges (Caisey et al. 2008; Gozalo-Diaz et al. 2007):
+    # fair L* 46..60, a* 14..22, b* 10..17; medium L* 39..53, a* 12..20, b* 10..17; dark L* 23..40, a* 8..17, b* 7..15.
+    fair_lab = _linear_to_lab(lip_linear(replace(WHO, melanin=0.04, age=22)))
+    med_lab = _linear_to_lab(lip_linear(replace(WHO, melanin=0.35, age=35)))
+    dark_who = replace(WHO, melanin=0.95, age=30)
+    dark_maps = person_skin.paint(atlas, regions, dark_who)
+    dark_lab = _linear_to_lab(_srgb_to_linear(dark_maps["albedo"][lip_mask]).mean(0))
+    dark_cheek_lab = _linear_to_lab(_srgb_to_linear(dark_maps["albedo"][cheek_mask]).mean(0))
+    old_lab = _linear_to_lab(lip_linear(replace(WHO, melanin=0.10, age=68)))
+    young_lab = _linear_to_lab(lip_linear(replace(WHO, melanin=0.10, age=22)))
+
+    assert 46.0 <= fair_lab[0] <= 60.0 and 14.0 <= fair_lab[1] <= 22.0 and 10.0 <= fair_lab[2] <= 17.0, fair_lab
+    assert 39.0 <= med_lab[0] <= 53.0 and 12.0 <= med_lab[1] <= 20.0 and 10.0 <= med_lab[2] <= 17.0, med_lab
+    assert 23.0 <= dark_lab[0] <= 40.0 and 8.0 <= dark_lab[1] <= 17.0 and 7.0 <= dark_lab[2] <= 15.0, dark_lab
+    assert dark_lab[0] - dark_cheek_lab[0] < 12.0, "dark-skin lips must not wash out far brighter than the cheek"
+    assert old_lab[0] <= young_lab[0] and old_lab[1] >= 12.0 and old_lab[2] >= 10.0, (young_lab, old_lab)
+
+    # Every example person stays inside published ranges and keeps rich chroma under warm sun and warm room light.
+    warm_sun = np.array([1.0, 0.82, 0.60])
+    for path in sorted((ROOT / "blender" / "character" / "people").glob("*.json")):
+        who = load(path)
+        rgb = lip_linear(who)
+        lab = _linear_to_lab(rgb)
+        assert 23.0 <= lab[0] <= 60.0 and 8.0 <= lab[1] <= 22.0 and 7.0 <= lab[2] <= 17.5, (path.stem, lab)
+        # Keep R/Y below skin_scatter's red clamp in white light so warm light does not grey the lips out.
+        assert float(rgb[0] / (rgb @ LUMINANCE)) < 1.95, (path.stem, rgb)
+        lit = rgb * warm_sun
+        clamped = _scatter_red_clamp(lit)
+        c_raw = float(np.hypot(*_linear_to_lab(lit)[1:]))
+        c_out = float(np.hypot(*_linear_to_lab(clamped)[1:]))
+        assert c_out >= 0.85 * c_raw, (path.stem, c_out, c_raw)
+
+
+def test_resting_expression_is_alert_asymmetric_aged_and_never_smiles() -> None:
+    people = [load(p) for p in sorted((ROOT / "blender" / "character" / "people").glob("*.json"))]
+    for who in people:
+        lids = expressions.rest_lid_heights(who)
+        pose = expressions.rest_pose(who)
+        assert lids == expressions.rest_lid_heights(who) and pose == expressions.rest_pose(who)
+        # Alert MRD1 (3.3 to 4.4 mm, higher for young adults, settling slightly with age) and slight L/R asymmetry.
+        assert 0.33 <= lids["L"] <= 0.44 and 0.33 <= lids["R"] <= 0.44, (who.seed, lids)
+        assert 0.005 <= abs(lids["L"] - lids["R"]) <= 0.03, (who.seed, lids)
+        assert not (expressions.REST_FORBIDDEN & set(pose)), "never a smile or parted lips at rest"
+        assert all(0.0 <= weight <= 0.22 for weight in pose.values()), pose
+        # Left and right sides of paired resting muscles differ subtly.
+        for prefix in ("eyeSquint", "browDown", "mouthPress"):
+            assert abs(pose[f"{prefix}_L"] - pose[f"{prefix}_R"]) > 0.003, (who.seed, prefix, pose)
+
+    # Young vs old at the same seed: older face settles its upper lids and carries more brow/mouth corner weight.
+    young, older = replace(WHO, seed=17, age=22), replace(WHO, seed=17, age=75)
+    assert np.mean(list(expressions.rest_lid_heights(older).values())) < (
+        np.mean(list(expressions.rest_lid_heights(young).values())) - 0.03
+    )
+    py, po = expressions.rest_pose(young), expressions.rest_pose(older)
+    assert po["browDown_L"] + po["browDown_R"] > py["browDown_L"] + py["browDown_R"] + 0.05
+    assert po["mouthFrown_L"] + po["mouthFrown_R"] > py["mouthFrown_L"] + py["mouthFrown_R"] + 0.05
+    # Different seeds produce distinct resting expressions, and 50 seeds never smile.
+    assert expressions.rest_pose(replace(WHO, seed=17)) != expressions.rest_pose(replace(WHO, seed=18))
+    for seed in range(50):
+        assert not (expressions.REST_FORBIDDEN & set(expressions.rest_pose(replace(WHO, seed=seed))))
+
+
+def _write_obj(path: Path, vertices: np.ndarray) -> None:
+    lines = [f"v {x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in vertices]
+    path.write_text("".join(lines), encoding="utf-8")
+
+
+def test_rest_lids_applies_alert_lids_and_resting_expression_on_mesh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Minimal synthetic kit with landmarks and two rigid eyeball spheres so rest_lids is verified geometrically.
+    n_skin = 80
+    n_eye = 20
+    n_total = n_skin + 2 * n_eye
+    marks = _marks()
+    neutral = np.zeros((n_total, 3))
+    neutral[:68] = marks
+    l_centre, r_centre, tip = np.array([3.2, 3.4, 8.6]), np.array([-3.2, 3.4, 8.6]), 1.25
+    rng = np.random.default_rng(7)
+    unit_ball = rng.normal(size=(n_eye, 3))
+    unit_ball /= np.linalg.norm(unit_ball, axis=1, keepdims=True)
+    neutral[n_skin : n_skin + n_eye] = l_centre + tip * unit_ball
+    neutral[n_skin + n_eye :] = r_centre + tip * unit_ball
+
+    monkeypatch.setattr(ict_face, "LANDMARKS", list(range(68)))
+    monkeypatch.setattr(ict_face, "EYE_VERTICES", ((n_skin, n_skin + n_eye), (n_skin + n_eye, n_total)))
+    monkeypatch.setattr(ict_face, "eyeballs", lambda _: [(l_centre, tip), (r_centre, tip)])
+
+    _write_obj(tmp_path / "generic_neutral_mesh.obj", neutral)
+    for side, cols in expressions.LID_COLUMNS.items():
+        up_ids = [up for up, _ in cols]
+        low_ids = [low for _, low in cols]
+        blink = neutral.copy()
+        blink[up_ids, 1] -= 0.9
+        blink[low_ids, 1] += 0.1
+        _write_obj(tmp_path / f"eyeBlink_{side}.obj", blink)
+        wide = neutral.copy()
+        wide[up_ids, 1] += 0.6
+        _write_obj(tmp_path / f"eyeWide_{side}.obj", wide)
+        squint = neutral.copy()
+        squint[low_ids, 1] += 0.25
+        _write_obj(tmp_path / f"eyeSquint_{side}.obj", squint)
+    for name, idx, dy in (("browDown_L", 24, -0.4), ("browDown_R", 19, -0.4), ("mouthPress_L", 54, 0.2)):
+        shape = neutral.copy()
+        shape[idx, 1] += dy
+        _write_obj(tmp_path / f"{name}.obj", shape)
+
+    who = replace(WHO, seed=11, age=24)
+    # 1) Staring head (upper lid too high at +0.55 cm over eye centre): lowered toward alert MRD1.
+    staring = ict_face.Head(neutral.copy(), np.zeros((0, 2)), [], [])
+    staring.vertices[[37, 38, 43, 44], 1] = l_centre[1] + 0.55
+    before_l = float(staring.landmarks[[43, 44], 1].mean() - l_centre[1])
+    expressions.rest_lids(tmp_path, staring, who)
+    after_l = float(staring.landmarks[[43, 44], 1].mean() - l_centre[1])
+    after_r = float(staring.landmarks[[37, 38], 1].mean() - r_centre[1])
+    assert after_l < before_l - 0.05 and after_l > 0.36, (before_l, after_l)
+    assert after_l != pytest.approx(after_r, abs=1e-4), "left and right rest lids differ slightly"
+    assert np.array_equal(staring.vertices[n_skin:], neutral[n_skin:]), "eyeballs stay rigid"
+    assert staring.landmarks[24, 1] < neutral[24, 1] - 0.005, "resting brow tone applied"
+
+    # 2) Sleepy head (upper lid too low at +0.29 cm): lifted to a more alert opening.
+    sleepy = ict_face.Head(neutral.copy(), np.zeros((0, 2)), [], [])
+    sleepy.vertices[[37, 38, 43, 44], 1] = l_centre[1] + 0.29
+    expressions.rest_lids(tmp_path, sleepy, who)
+    lifted_l = float(sleepy.landmarks[[43, 44], 1].mean() - l_centre[1])
+    assert lifted_l > 0.35, f"sleepy lid was not lifted to alert height: {lifted_l:.3f} cm"
+
+    # 3) Deterministic: same head + person gives identical vertices.
+    again = ict_face.Head(neutral.copy(), np.zeros((0, 2)), [], [])
+    again.vertices[[37, 38, 43, 44], 1] = l_centre[1] + 0.29
+    expressions.rest_lids(tmp_path, again, who)
+    assert np.array_equal(sleepy.vertices, again.vertices)
+
+
+def test_skin_and_rest_efficiency_budget(atlas: Atlas, regions: Regions) -> None:
+    people = [load(p) for p in sorted((ROOT / "blender" / "character" / "people").glob("*.json"))]
+    tracemalloc.start()
+    t0 = time.perf_counter()
+    for who in people:
+        maps = person_skin.paint(atlas, regions, who)
+        assert maps["albedo"].shape == (SIZE, SIZE, 3)
+        assert expressions.rest_pose(who)
+        assert expressions.rest_lid_heights(who)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    _, peak_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    print(f"SKIN_REST_BUDGET {len(people)} people (256x256): {elapsed_ms:.0f} ms, peak={peak_bytes / 1e6:.1f} MB")
+    assert elapsed_ms < 15_000.0, f"painting {len(people)} faces took {elapsed_ms:.0f} ms"
+    assert peak_bytes < 150 * 1024 * 1024, f"peak memory {peak_bytes / 1e6:.1f} MB exceeds 150 MB"

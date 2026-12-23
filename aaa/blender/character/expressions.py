@@ -15,18 +15,23 @@ import zlib
 from pathlib import Path
 from typing import NamedTuple
 
+import ageing
 import folds
 import ict_face
 import numpy as np
+from person import Person
 from scipy.spatial import cKDTree
 from skin_maps import Regions, smooth
 
 STILL = 0.001  # movement below this (cm) is noise: leaving it out keeps the shapes sparse
-LID_SHAPES = ("eyeBlink", "eyeSquint", "eyeLookDown")
+LID_SHAPES = ("eyeBlink", "eyeSquint", "eyeLookDown", "eyeWide")
 # Landmarks of each eye by the kit's side names: outer and inner column as (upper lid, lower lid).
 LID_COLUMNS = {"L": ((44, 46), (43, 47)), "R": ((37, 41), (38, 40))}
 CORNEA_CLEARANCE = 0.012
-CALM = 0.31  # how far (cm) over the middle of the eye a calm upper lid stands: it covers 2 mm of the iris
+ALERT = 0.41  # cm above eye centre for a young alert upper lid (normal adult MRD1 is 4.0 to 4.5 mm)
+AGE_DROOP = 0.06  # cm the upper lid settles between 28 and 80 years
+LID_ASYMMETRY = 0.022  # cm max left-right difference in resting upper lid height
+REST_FORBIDDEN = frozenset({"mouthSmile_L", "mouthSmile_R", "jawOpen", "mouthFunnel"})
 
 
 def load(kit: Path, head: ict_face.Head) -> dict[str, np.ndarray]:
@@ -46,17 +51,98 @@ def load(kit: Path, head: ict_face.Head) -> dict[str, np.ndarray]:
     return shapes
 
 
-def rest_lids(kit: Path, head: ict_face.Head) -> None:
-    """Lowers the lids to where a calm person holds them: many of the kit's faces stare, with the whole iris bare."""
+def rest_lid_heights(who: Person) -> dict[str, float]:
+    """Target upper-lid height (cm) above each eye's centre for an alert face at rest, slightly different left and
+    right and settling gently with age."""
+    rng = np.random.default_rng(who.seed + 92)
+    base = ALERT - AGE_DROOP * ageing.years(who)
+    shift = float(rng.uniform(-0.015, 0.015))
+    asym = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.008, LID_ASYMMETRY))
+    return {"L": base + shift + 0.5 * asym, "R": base + shift - 0.5 * asym}
+
+
+def rest_pose(who: Person) -> dict[str, float]:
+    """Slight resting expression for a living, alert face: subtle brow, lower-lid and mouth tone, a little different
+    left and right, shaped by seed and age. Never a smile and never parts the lips."""
+    rng = np.random.default_rng(who.seed + 91)
+    old = ageing.years(who)
+
+    def pair(low: float, high: float, diff: float) -> tuple[float, float]:
+        mean = float(rng.uniform(low, high))
+        skew = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.35 * diff, diff))
+        return float(np.clip(mean + 0.5 * skew, 0.0, 0.22)), float(np.clip(mean - 0.5 * skew, 0.0, 0.22))
+
+    # Alert lower-lid tone (orbicularis oculi) keeps the eyes focused rather than vacant.
+    squint_l, squint_r = pair(0.05 + 0.03 * old, 0.11 + 0.04 * old, 0.03)
+    cheek_l, cheek_r = pair(0.015, 0.045, 0.018)
+    # Habitual brow set: older faces carry slightly more brow weight; one brow rests a touch higher than the other.
+    brow_down_l, brow_down_r = pair(0.02 + 0.06 * old, 0.08 + 0.08 * old, 0.03)
+    brow_out_l, brow_out_r = pair(0.01, 0.065 * (1.0 - 0.35 * old), 0.035)
+    brow_in_l, brow_in_r = pair(0.0, 0.045, 0.022)
+    # Composed mouth: gentle lip press and age-modulated corner weight, never a smile.
+    press_l, press_r = pair(0.035, 0.095, 0.025)
+    frown_l, frown_r = pair(0.01 + 0.05 * old, 0.04 + 0.07 * old, 0.025)
+    dimple_l, dimple_r = pair(0.01, 0.04, 0.018)
+    return {
+        "eyeSquint_L": squint_l,
+        "eyeSquint_R": squint_r,
+        "cheekSquint_L": cheek_l,
+        "cheekSquint_R": cheek_r,
+        "browDown_L": brow_down_l,
+        "browDown_R": brow_down_r,
+        "browOuterUp_L": brow_out_l,
+        "browOuterUp_R": brow_out_r,
+        "browInnerUp_L": brow_in_l,
+        "browInnerUp_R": brow_in_r,
+        "mouthPress_L": press_l,
+        "mouthPress_R": press_r,
+        "mouthFrown_L": frown_l,
+        "mouthFrown_R": frown_r,
+        "mouthDimple_L": dimple_l,
+        "mouthDimple_R": dimple_r,
+        "mouthShrugLower": float(rng.uniform(0.015, 0.055)),
+    }
+
+
+def rest_lids(kit: Path, head: ict_face.Head, who: Person | None = None) -> None:
+    """Sets the lids to an alert resting height and bakes a slight, asymmetric resting expression into ``head``."""
+    who = who or Person()
     neutral = ict_face._vertices(kit / "generic_neutral_mesh.obj")
+    targets = rest_lid_heights(who)
+    pose = rest_pose(who)
+    eyes = dict(zip(("L", "R"), ict_face.eyeballs(head), strict=True))
+    travel: dict[str, np.ndarray] = {}
     moved = np.zeros_like(head.vertices)
-    for (side, columns), eye in zip(LID_COLUMNS.items(), ict_face.eyeballs(head), strict=True):
+    for side, columns in LID_COLUMNS.items():
         blink = ict_face._vertices(kit / f"eyeBlink_{side}.obj") - neutral
-        opening = np.mean([head.landmarks[up, 1] - head.landmarks[low, 1] for up, low in columns])
-        over = np.mean([head.landmarks[up, 1] for up, _ in columns]) - eye[0][1]
-        share = np.clip((over - CALM) / opening, 0.0, 0.25)
-        blink *= share * _lid_travel(head.vertices, neutral, blink, columns)[:, None]
-        moved += _clear_of_eye(head.vertices, blink, *eye)
+        travel[side] = _lid_travel(head.vertices, neutral, blink, columns)
+        opening = float(np.mean([head.landmarks[up, 1] - head.landmarks[low, 1] for up, low in columns]))
+        over = float(np.mean([head.landmarks[up, 1] for up, _ in columns]) - eyes[side][0][1])
+        target = targets[side]
+        if over > target:
+            share = float(np.clip((over - target) / max(opening, 0.1), 0.0, 0.22))
+            delta = blink * (share * travel[side])[:, None]
+            moved += _clear_of_eye(head.vertices, delta, *eyes[side])
+        elif over < target and (kit / f"eyeWide_{side}.obj").exists():
+            wide = ict_face._vertices(kit / f"eyeWide_{side}.obj") - neutral
+            marks = np.array(ict_face.LANDMARKS)
+            lift = float(np.mean([wide[marks[up], 1] for up, _ in columns]))
+            share = float(np.clip((target - over) / max(lift, 0.1), 0.0, 0.22))
+            delta = wide * (share * travel[side])[:, None]
+            moved += _clear_of_eye(head.vertices, delta, *eyes[side])
+    for name, weight in pose.items():
+        if weight <= 0.0:
+            continue
+        path = kit / f"{name}.obj"
+        if not path.exists():
+            continue
+        delta = (ict_face._vertices(path) - neutral) * weight
+        if name.startswith(LID_SHAPES):
+            side = name[-1]
+            delta = _clear_of_eye(head.vertices, delta * travel[side][:, None], *eyes[side])
+        moved += delta
+    for start, end in ict_face.EYE_VERTICES:
+        moved[start:end] = 0.0
     head.vertices = head.vertices + moved
 
 

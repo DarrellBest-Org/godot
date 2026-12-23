@@ -347,14 +347,21 @@ def _roots(p: np.ndarray, beard: np.ndarray, who: Person) -> np.ndarray:
 def _lip_colour(
     at: Places, who: Person, old: float, mid: np.ndarray, small: np.ndarray, patches: np.ndarray
 ) -> np.ndarray:
-    """Linear albedo of the red of the lips. On dark skin its outside is as brown as the face and its inside pink."""
-    fair, tan, dark = np.array([0.40, 0.140, 0.125]), np.array([0.29, 0.081, 0.073]), np.array([0.105, 0.048, 0.040])
-    pale = fair + (tan - fair) * min(who.melanin / 0.3, 1.0)
-    inside = np.array([0.33, 0.105, 0.090]) * (1.0 - 0.45 * who.melanin)
-    share = smooth(0.15, 1.0, np.array(who.melanin))
-    colour = np.exp(np.log(pale) * (1.0 - share) + np.log(dark) * share) * (
-        1.0 + 0.10 * old * np.array([0.0, 1.0, 1.0])
-    )
-    pink = (at.lip_inside * (0.2 + 0.55 * share))[..., None]
-    varied = 1.0 + 0.16 * mid + 0.13 * small + 0.16 * patches
+    """Linear albedo of the red of the lips. Calibrated to published bare-lip Lab ranges across skin tones and ages,
+    keeping enough green and yellow-red warmth that warm light and skin scattering never desaturate them to grey."""
+    fair = np.array([0.325, 0.140, 0.104], np.float32)
+    tan = np.array([0.235, 0.098, 0.070], np.float32)
+    dark = np.array([0.070, 0.033, 0.022], np.float32)
+    inside_fair = np.array([0.305, 0.122, 0.092], np.float32)
+    inside_dark = np.array([0.125, 0.053, 0.038], np.float32)
+    m = float(who.melanin)
+    step = min(m / 0.35, 1.0)
+    pale = np.exp(np.log(fair) * (1.0 - step) + np.log(tan) * step)
+    share = float(smooth(0.20, 1.0, np.array(m)))
+    colour = np.exp(np.log(pale) * (1.0 - share) + np.log(dark) * share)
+    # Ageing slightly darkens and softens lip redness (Caisey et al. 2008) instead of paling or greying it.
+    colour = colour * np.array([1.0 - 0.14 * old, 1.0 - 0.06 * old, 1.0 - 0.08 * old], np.float32)
+    inside = np.exp(np.log(inside_fair) * (1.0 - m) + np.log(inside_dark) * m)
+    pink = (at.lip_inside**1.6 * (0.18 + 0.42 * share))[..., None]
+    varied = 1.0 + 0.14 * mid + 0.11 * small + 0.14 * patches
     return np.clip((colour * (1.0 - pink) + inside * pink) * varied[..., None], 0.01, 0.8)

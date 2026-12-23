@@ -442,7 +442,7 @@ def main(argv: list[str]) -> None:
         bones.shape(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
-        expressions.rest_lids(options.kit, head)
+        expressions.rest_lids(options.kit, head, who)
         if options.neck:
             join = neck.Neck(options.neck, head)
             join.fit(head, skin_triangles(head))

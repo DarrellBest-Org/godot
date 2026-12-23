@@ -63,7 +63,7 @@ def face(kit: Path, neutral: ict_face.Head, shapes: list[np.ndarray], who: perso
     ageing.age(head, who)
     skin = slice(ict_face.SKIN_VERTICES)
     head.vertices[skin] = fit_scan.close_lips(head.vertices)[skin]
-    expressions.rest_lids(kit, head)
+    expressions.rest_lids(kit, head, who)
     return head
 
 

@@ -56,7 +56,11 @@ class Skin:
         """
         across, down = skin_maps._texel_size(self.atlas.position)
         chance = per_cm2 * across * down * self.atlas.covered
-        at = np.nonzero(rng.random(chance.shape) < chance)
+        whole = np.floor(chance).astype(np.int32)
+        counts = whole + (rng.random(chance.shape) < (chance - whole))
+        rows, cols = np.nonzero(counts)
+        reps = counts[rows, cols]
+        at = (np.repeat(rows, reps), np.repeat(cols, reps))
         shift = rng.uniform(-0.5, 0.5, (len(at[0]), 2))
         position = self.atlas.position[at]
         position = (
@@ -170,12 +174,20 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
     )
 
     def roots(
-        per_cm2: float, share: Callable[[np.ndarray], np.ndarray], rng: np.random.Generator
+        per_cm2: float | Callable[[np.ndarray], np.ndarray],
+        share: Callable[[np.ndarray], np.ndarray],
+        rng: np.random.Generator,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Roots and their normals over both atlases, kept with the chance ``share`` gives each place."""
         found = []
         for skin in skins:
-            at = skin.roots(np.full(skin.atlas.covered.shape, per_cm2, np.float32), rng)
+            if callable(per_cm2):
+                density = np.zeros(skin.atlas.covered.shape, np.float32)
+                on = skin.atlas.covered
+                density[on] = per_cm2(skin.atlas.position[on].astype(np.float64))
+            else:
+                density = np.full(skin.atlas.covered.shape, per_cm2, np.float32)
+            at = skin.roots(density, rng)
             keep = rng.random(len(at[0])) < share(at[0])
             found.append([part[keep].astype(np.float64) for part in at[:2]])
         return tuple(np.concatenate(parts) for parts in zip(*found, strict=True))
@@ -183,7 +195,7 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
     out: dict[str, Strands] = {}
     if who.hair_style != "bald":
         rng = streams["scalp"]
-        root, normal = roots(hairdo.CUTS[who.hair_style].per_cm2, lambda p: hairdo.growth(p, skull, who), rng)
+        root, normal = roots(lambda p: hairdo.scalp_density(p, skull, who), lambda p: hairdo.growth(p, skull, who), rng)
         long = who.hair_style == "long"
         points, lock, tall = hairdo.comb_scalp(root, normal, skull, surface, who, rng)
         # Grey starts at the temples. Locks differ a little, as the sun and age leave them.
@@ -210,7 +222,12 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
     if who.brows > 0.0:
         rng = streams["brows"]
         lines = brow_lines(regions, who)
-        root, normal = roots(620.0, lambda p: _brow_growth(p, lines, who), rng)
+        brow_mid = np.mean([line[30] for line in lines], axis=0)
+        root, normal = roots(
+            lambda p: np.where(np.linalg.norm(p - brow_mid, axis=1) < 8.5, 620.0, 0.0).astype(np.float32),
+            lambda p: _brow_growth(p, lines, who),
+            rng,
+        )
         points = _comb_brows(root, normal, lines, surface, who, rng)
         # Brows are darker than the hair, which the sun bleaches, and less red.
         dark = 0.75 * base * [0.85, 1.0, 1.05]

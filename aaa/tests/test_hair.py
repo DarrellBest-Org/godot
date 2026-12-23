@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import sys
+import time
+import tracemalloc
 from dataclasses import replace
 from functools import cache
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.spatial import cKDTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender" / "character"))
@@ -266,10 +270,12 @@ def test_skin_is_shaded_under_the_beard_a_person_wears() -> None:
     "bad",
     [
         {"hair_style": "mullet"},
+        {"hairline_shape": "zigzag"},
         {"beard_shape": "chops"},
         {"hair_length": -1.0},
         {"beard_length": 0.0},
         {"parting": 2.0},
+        {"hairline": 1.5},
         {"receding": 1.5},
         {"hair_colour": (0.1, 0.1)},
         {"hair_colour": (0.1, 0.1, 7.0)},
@@ -278,3 +284,189 @@ def test_skin_is_shaded_under_the_beard_a_person_wears() -> None:
 def test_bad_settings_are_refused(bad: dict[str, object]) -> None:
     with pytest.raises(ValueError, match=next(iter(bad))):
         person.Person(**bad)
+
+
+def _parting_metrics(strands: groom.Strands, who: person.Person) -> tuple[float, float, float, float]:
+    """Nearest-neighbour root spacing (mm), median/p90, bare parting strip width (mm) and nearby top-down coverage."""
+    skull = hairdo.Skull(_Head.landmarks, 15.2)
+    points = strands.points
+    roots = points[:, 0]
+    side = hairdo.parting_line(roots, skull, who)
+    z0, z1 = skull.whorl[2] + 3.5, 8.5
+    in_strip = (np.abs(side) < 0.4) & (roots[:, 2] > z0) & (roots[:, 2] < z1) & (roots[:, 1] > skull.middle[1] + 4.0)
+    assert in_strip.sum() > 80
+    nn_cm = cKDTree(roots[in_strip]).query(roots[in_strip], k=2)[0][:, 1]
+    median_nn_mm, p90_nn_mm = float(np.median(nn_cm) * 10.0), float(np.quantile(nn_cm, 0.90) * 10.0)
+
+    # Top-down (+Y) coverage raster at 0.25 mm resolution across [-1.2, +1.2] cm around the parting line.
+    cell = 0.025  # cm (0.25 mm)
+    half_x = 1.2
+    nx, nz = round(2.0 * half_x / cell), round((z1 - z0) / cell)
+    covered = np.zeros((nz, nx), bool)
+    width_cm = groom.widths(who)["scalp"] * 100.0
+    pad = max(1, int(np.ceil(0.5 * width_cm / cell)))
+    top_strands = points[(points[:, 0, 1] > skull.middle[1] + 2.0) & (points[:, 0, 2] > z0 - 4.0)]
+    # Subdivide each segment along the crown so every 0.25 mm cell crossed by a strand is marked.
+    starts, ends = top_strands[:, :-1], top_strands[:, 1:]
+    seg_len = np.linalg.norm(ends - starts, axis=-1)
+    steps = max(4, int(np.ceil(float(np.quantile(seg_len, 0.95)) / cell)))
+    t = np.linspace(0.0, 1.0, steps)[None, None, :, None]
+    samples = (starts[:, :, None, :] + (ends - starts)[:, :, None, :] * t).reshape(-1, 3)
+    in_box = (samples[:, 2] >= z0) & (samples[:, 2] < z1) & (samples[:, 1] > skull.middle[1] + 3.5)
+    samples = samples[in_box]
+    rel_x = hairdo.parting_line(samples, skull, who)
+    keep = np.abs(rel_x) < half_x
+    ix = np.floor((rel_x[keep] + half_x) / cell).astype(int)
+    iz = np.floor((samples[keep, 2] - z0) / cell).astype(int)
+    for dx in range(-pad, pad + 1):
+        covered[iz, np.clip(ix + dx, 0, nx - 1)] = True
+
+    xs = (np.arange(nx) + 0.5) * cell - half_x
+    center_band = np.abs(xs) < 0.4  # +/-4 mm window around the parting centre
+    bare_width_mm = float((~covered[:, center_band]).sum(axis=1).mean() * cell * 10.0)
+    beside_band = (np.abs(xs) >= 0.20) & (np.abs(xs) <= 1.0)
+    beside_coverage = float(covered[:, beside_band].mean())
+    return median_nn_mm, p90_nn_mm, bare_width_mm, beside_coverage
+
+
+@pytest.mark.parametrize("style", ("short", "long"))
+def test_parting_roots_and_scalp_coverage_from_above(style: str) -> None:
+    who = replace(WHO, hair_style=style)
+    strands = _grow(hair_style=style)["scalp"]
+    median_nn_mm, p90_nn_mm, bare_width_mm, beside_coverage = _parting_metrics(strands, who)
+    # Real scalp follicles (~200-300/cm^2) sit ~0.3-0.5 mm apart and show 1 to 2 mm of bare scalp at a parting.
+    assert median_nn_mm < 0.55, f"{style}: parting root median NN {median_nn_mm:.2f} mm too sparse"
+    assert p90_nn_mm < 0.95, f"{style}: parting root p90 NN {p90_nn_mm:.2f} mm too sparse"
+    assert bare_width_mm <= 2.5, f"{style}: bare strip at parting is {bare_width_mm:.2f} mm (target <= 2.5 mm)"
+    assert beside_coverage >= 0.70, f"{style}: scalp coverage beside parting is {beside_coverage:.2f}"
+
+
+def test_sideburn_lower_edge_is_ragged_thinning_and_blends() -> None:
+    skull, regions = hairdo.Skull(_Head.landmarks, 15.2), skin_maps.Regions(_Head.landmarks)
+    p = np.concatenate([skin.atlas.position[skin.atlas.covered].astype(float) for skin in SKINS])
+    round_, up = skull.angles(p)
+    sideburn_box = (round_ > 77.0) & (round_ < 92.0) & (up > -32.0) & (up < 12.0)
+    pts, r_sb, u_sb = p[sideburn_box], round_[sideburn_box], up[sideburn_box]
+
+    # Clean-shaven: sideburn thins progressively down and its lower edge is ragged/sloped, not a straight bar.
+    clean = replace(WHO, hair_style="short", beard=0.0)
+    g_clean = hairdo.growth(pts, skull, clean)
+    upper_mean = float(g_clean[(u_sb > 0.0) & (u_sb < 10.0)].mean())
+    lower_mean = float(g_clean[(u_sb > -22.0) & (u_sb < -14.0)].mean())
+    assert upper_mean > 0.65 and lower_mean < 0.65 * upper_mean, (upper_mean, lower_mean)
+
+    # Measure vertical feather width and edge-height variation across profile angles.
+    edge_ups = []
+    for angle in (79.0, 82.0, 85.0, 88.0, 90.5):
+        col = np.abs(r_sb - angle) < 1.3
+        levels = np.round(u_sb[col] / 1.5) * 1.5
+        uniq = np.unique(levels)
+        means = np.array([g_clean[col][levels == lv].mean() for lv in uniq])
+        above = uniq[means >= 0.30]
+        if len(above):
+            edge_ups.append(float(above.min()))
+    assert len(edge_ups) >= 4
+    assert np.ptp(edge_ups) >= 4.0, f"sideburn lower edge is too straight in profile: {edge_ups}"
+
+    # Gradual thinning across the lower edge (at least 1.0 cm transition span).
+    mid_col = (r_sb > 82.0) & (r_sb < 89.0)
+    ys = np.round(pts[mid_col, 1] / 0.25) * 0.25
+    y_levels = np.unique(ys)
+    y_means = np.array([g_clean[mid_col][ys == lv].mean() for lv in y_levels])
+    fading = y_levels[(y_means > 0.08) & (y_means < 0.70)]
+    assert np.ptp(fading) >= 1.0, f"sideburn lower edge cuts too sharply: {np.ptp(fading):.2f} cm"
+
+    # Bearded: scalp sideburn above cross-fades smoothly into beard below without a gap or double-density dark bar.
+    bearded = person.load(ROOT / "blender" / "character" / "people" / "short_beard_38.json")
+    ear_y = float(_Head.landmarks[[0, 16], 1].mean())
+    zone = (
+        (round_ > 79.0)
+        & (round_ < 85.0)
+        & (p[:, 2] > skull.middle[2] + 1.0)
+        & (p[:, 1] > ear_y - 3.5)
+        & (p[:, 1] < ear_y + 3.0)
+    )
+    zp = p[zone]
+    scalp_d = hairdo.growth(zp, skull, bearded)
+    beard_d = hairdo.beard_growth(zp, skull, regions, bearded)
+    assert scalp_d[zp[:, 1] > ear_y + 1.5].mean() > 0.55
+    assert beard_d[zp[:, 1] < ear_y - 2.0].mean() > 0.50
+    slices = np.linspace(ear_y - 1.8, ear_y + 1.6, 8)
+    combined = [float((scalp_d + beard_d)[(zp[:, 1] >= a) & (zp[:, 1] < b)].mean()) for a, b in pairwise(slices)]
+    assert min(combined) >= 0.35, f"gap between scalp sideburn and beard: {combined}"
+    assert max(combined) < 1.35, f"scalp and beard stack into a dark double strip: {combined}"
+
+
+def test_hairline_height_matches_anthropometry_and_shapes() -> None:
+    skull = hairdo.Skull(_Head.landmarks, 15.2)
+    nasion_y = float(_Head.landmarks[27, 1])
+    p = SKINS[0].atlas.position[SKINS[0].atlas.covered].astype(float)
+    round_, _ = skull.angles(p)
+
+    def edge_y(who: person.Person, r_low: float, r_high: float) -> float:
+        band = (round_ >= r_low) & (round_ <= r_high) & (p[:, 1] > nasion_y + 3.0) & (p[:, 2] > 4.0)
+        q = p[band]
+        g = hairdo.growth(q, skull, who)
+        ys = np.round(q[:, 1] / 0.2) * 0.2
+        levels = np.unique(ys)
+        means = np.array([g[ys == lv].mean() for lv in levels])
+        return float(levels[means >= 0.5].min())
+
+    # Farkas (1994) adult trichion-to-nasion (tr-n): mean 6.3 cm (F) to 7.0 cm (M), typical range 5.0 to 8.5 cm.
+    low_h = edge_y(replace(WHO, hair_style="crop", hairline=0.0), 0.0, 6.0) - nasion_y
+    mid_h = edge_y(replace(WHO, hair_style="crop", hairline=0.5), 0.0, 6.0) - nasion_y
+    high_h = edge_y(replace(WHO, hair_style="crop", hairline=1.0), 0.0, 6.0) - nasion_y
+    assert 5.0 <= low_h <= 6.2, f"low hairline tr-n {low_h:.2f} cm outside anthropometric range"
+    assert 6.0 <= mid_h <= 7.4, f"average hairline tr-n {mid_h:.2f} cm outside anthropometric range"
+    assert 7.2 <= high_h <= 8.6, f"high hairline tr-n {high_h:.2f} cm outside anthropometric range"
+    assert low_h + 0.8 < mid_h and mid_h + 0.8 < high_h
+
+    # Front hairline shapes: rounded (default), straight, peak (widow's peak) and m_shaped.
+    rounded_c = edge_y(replace(WHO, hair_style="crop", hairline_shape="rounded"), 0.0, 6.0)
+    rounded_t = edge_y(replace(WHO, hair_style="crop", hairline_shape="rounded"), 34.0, 42.0)
+    peak_c = edge_y(replace(WHO, hair_style="crop", hairline_shape="peak"), 0.0, 6.0)
+    peak_side = edge_y(replace(WHO, hair_style="crop", hairline_shape="peak"), 18.0, 26.0)
+    m_c = edge_y(replace(WHO, hair_style="crop", hairline_shape="m_shaped"), 0.0, 6.0)
+    m_t = edge_y(replace(WHO, hair_style="crop", hairline_shape="m_shaped"), 34.0, 42.0)
+    straight_t = edge_y(replace(WHO, hair_style="crop", hairline_shape="straight"), 34.0, 42.0)
+    assert peak_side - peak_c >= 0.5 and peak_c < rounded_c - 0.4, "widow's peak dips at the centre"
+    assert m_t - rounded_t >= 0.5 and m_c <= rounded_c + 0.2, "m_shaped lifts the temple corners"
+    assert straight_t < rounded_t - 0.2, "straight lowers the temple corners into a level line"
+
+
+def test_all_example_people_grow_within_budget_and_deterministically() -> None:
+    people_dir = ROOT / "blender" / "character" / "people"
+    paths = sorted(people_dir.glob("*.json"))
+    assert len(paths) >= 7
+    for path in paths:
+        who = person.load(path)
+        hair = groom.grow(*SKINS, _Head(), who)
+        if who.hair_style != "bald":
+            strands = len(hair["scalp"].points)
+            assert 15_000 < strands <= 65_000, (path.stem, strands)
+        payload = sum(len(h.points) * (8 + 6 * h.points.shape[1]) for h in hair.values())
+        assert payload < 6.5e6, (path.stem, payload)
+        for part in hair.values():
+            assert np.isfinite(part.points).all()
+        if who.hair_style in ("short", "long"):
+            nn_mm, _, bare_mm, cover = _parting_metrics(hair["scalp"], who)
+            assert nn_mm < 0.55 and bare_mm <= 2.5 and cover >= 0.70, (path.stem, nn_mm, bare_mm, cover)
+
+    # Efficiency budget on a realistic full-groom load (short_beard_38: scalp + beard + brows + fuzz).
+    sample = person.load(people_dir / "short_beard_38.json")
+    tracemalloc.start()
+    t0 = time.perf_counter()
+    first = groom.grow(*SKINS, _Head(), sample)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    _, peak_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    second = groom.grow(*SKINS, _Head(), sample)
+    for name in first:
+        assert np.array_equal(first[name].points, second[name].points), name
+        assert np.array_equal(first[name].colours, second[name].colours), name
+    payload_mb = sum(len(h.points) * (8 + 6 * h.points.shape[1]) for h in first.values()) / (1024.0 * 1024.0)
+    peak_mb = peak_bytes / (1024.0 * 1024.0)
+    print(f"GROOM_BUDGET short_beard_38: {elapsed_ms:.0f} ms, peak={peak_mb:.1f} MB, hair={payload_mb:.2f} MB")
+    assert elapsed_ms < 25_000.0, f"groom build took {elapsed_ms:.0f} ms (budget 25000 ms)"
+    assert peak_mb < 350.0, f"groom peak Python memory {peak_mb:.1f} MB (budget 350 MB)"
+    assert payload_mb < 6.2, f"runtime .hair payload {payload_mb:.2f} MB (budget 6.2 MB)"
