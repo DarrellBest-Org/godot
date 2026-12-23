@@ -144,8 +144,9 @@ public:
 			uint64_t last_drawn = 0; // Render frame number.
 			RID last_scenario;
 			RID diffuse;
+			RID lambert;
 			RID specular;
-			bool active = false; // Whether the two textures hold this frame's light.
+			bool active = false; // Whether the three textures hold this frame's light.
 			bool all_lights = false; // They hold every light but the directional ones.
 		} many_lights_data;
 

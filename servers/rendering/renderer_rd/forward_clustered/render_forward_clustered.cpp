@@ -1795,6 +1795,7 @@ void RenderForwardClustered::_process_many_lights(const RenderDataRD *p_render_d
 		return rb->create_texture(RB_SCOPE_RT_MANY_LIGHTS, p_name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
 	};
 	params.diffuse = create(SNAME("diffuse"));
+	params.lambert = create(SNAME("lambert"));
 	params.specular = create(SNAME("specular"));
 	params.ratio_diffuse[0] = create(SNAME("ratio_diffuse_0"));
 	params.ratio_specular[0] = create(SNAME("ratio_specular_0"));
@@ -1829,6 +1830,7 @@ void RenderForwardClustered::_process_many_lights(const RenderDataRD *p_render_d
 
 	many_lights.process(params, ray_tracing_scene);
 	data.diffuse = params.diffuse;
+	data.lambert = params.lambert;
 	data.specular = params.specular;
 	data.all_lights = light_storage->are_all_lights_sampled();
 	data.active = true;
@@ -4230,6 +4232,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		const RID black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 39, has_many_lights ? rb_data->many_lights_data.diffuse : black));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 40, has_many_lights ? rb_data->many_lights_data.specular : black));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 41, has_many_lights ? rb_data->many_lights_data.lambert : black));
 	}
 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.default_shader_rd, RENDER_PASS_UNIFORM_SET, uniforms);

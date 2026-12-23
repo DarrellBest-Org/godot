@@ -59,6 +59,7 @@ public:
 		RID ltc_lut2;
 
 		RID diffuse; // The result: light without the albedo, a: visibility for materials with a light model of their own.
+		RID lambert; // The result: the diffuse light for materials with the Lambert model.
 		RID specular; // The result: light without Fresnel, a: weight of f90 against f0.
 		RID ratio_diffuse[2];
 		RID ratio_specular[2];

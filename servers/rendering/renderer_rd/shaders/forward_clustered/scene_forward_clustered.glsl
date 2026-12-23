@@ -2785,7 +2785,7 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifndef USE_VERTEX_LIGHTING
 	// Lights that the many lights pass took over have no shadow map. Their light on this pixel is in its buffers, computed
-	// with the default light model. Materials with another one add the lights here, and only take the shadows from there.
+	// with the Burley and Lambert light models. Materials with another one add the lights here, and only take the shadows from there.
 #if !defined(SHADOWS_DISABLED) && !defined(USE_SHADOW_TO_OPACITY)
 #define USE_MANY_LIGHTS
 #if !defined(LIGHT_CODE_USED) && !defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_TRANSMITTANCE_USED) && !defined(LIGHT_RIM_USED) && !defined(LIGHT_CLEARCOAT_USED) && !defined(LIGHT_ANISOTROPY_USED) && !defined(DIFFUSE_LAMBERT_WRAP) && !defined(DIFFUSE_TOON) && !defined(SPECULAR_TOON)
@@ -2801,7 +2801,11 @@ void fragment_shader(in SceneData scene_data) {
 		many_lights_diffuse = texelFetch(sampler2D(many_lights_diffuse_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0);
 #ifdef USE_MANY_LIGHTS_SHADING
 		use_light_clusters = !bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_MANY_LIGHTS_HAS_ALL);
+#ifdef DIFFUSE_BURLEY
 		diffuse_light += many_lights_diffuse.rgb;
+#else
+		diffuse_light += texelFetch(sampler2D(many_lights_lambert_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0).rgb;
+#endif
 #ifndef SPECULAR_DISABLED
 		vec4 many_lights_specular = texelFetch(sampler2D(many_lights_specular_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0);
 		float many_lights_f90 = clamp(dot(f0, vec3(50.0 * 0.33)), metallic, 1.0);

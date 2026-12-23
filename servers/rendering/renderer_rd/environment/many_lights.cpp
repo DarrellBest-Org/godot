@@ -119,7 +119,7 @@ void ManyLights::process(const Params &p_params, const RayTracingScene &p_scene)
 			scene_uniforms.push_back(u);
 		}
 		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache_vec(mode_shader, 0, scene_uniforms), 0);
-		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(mode_shader, 1, u_depth, u_normal_roughness, u_params, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, light_storage->get_omni_light_buffer()), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, light_storage->get_spot_light_buffer()), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, light_storage->get_area_light_buffer()), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_params.cluster_buffer), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>{ linear, p_params.ltc_lut1 }), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 8, Vector<RID>{ linear, p_params.ltc_lut2 }), RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, texture_storage->area_light_atlas_get_texture()), RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, texture_storage->decal_atlas_get_texture_srgb()), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, linear_mipmaps), input(12, p_params.seen), output(13, p_params.hits), output(14, p_params.diffuse), output(15, p_params.specular), output(16, p_params.ratio_diffuse[0]), output(17, p_params.ratio_specular[0])), 1);
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(mode_shader, 1, u_depth, u_normal_roughness, u_params, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, light_storage->get_omni_light_buffer()), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, light_storage->get_spot_light_buffer()), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, light_storage->get_area_light_buffer()), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_params.cluster_buffer), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>{ linear, p_params.ltc_lut1 }), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 8, Vector<RID>{ linear, p_params.ltc_lut2 }), RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, texture_storage->area_light_atlas_get_texture()), RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, texture_storage->decal_atlas_get_texture_srgb()), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, linear_mipmaps), input(12, p_params.seen), output(13, p_params.hits), output(14, p_params.diffuse), output(15, p_params.specular), output(16, p_params.ratio_diffuse[0]), output(17, p_params.ratio_specular[0]), output(18, p_params.lambert)), 1);
 		rd->compute_list_dispatch_threads(compute_list, p_params.size.x, p_params.size.y, 1);
 		rd->compute_list_add_barrier(compute_list);
 	}
@@ -145,7 +145,7 @@ void ManyLights::process(const Params &p_params, const RayTracingScene &p_scene)
 	}
 	{
 		const RID mode_shader = bind_pipeline(MODE_RESOLVE);
-		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(mode_shader, 0, u_depth, u_normal_roughness, u_params, input(3, p_params.ratio_diffuse[result]), input(4, p_params.ratio_specular[result]), output(5, p_params.diffuse), output(6, p_params.specular)), 0);
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(mode_shader, 0, u_depth, u_normal_roughness, u_params, input(3, p_params.ratio_diffuse[result]), input(4, p_params.ratio_specular[result]), output(5, p_params.diffuse), output(6, p_params.specular), output(7, p_params.lambert)), 0);
 		rd->compute_list_dispatch_threads(compute_list, p_params.size.x, p_params.size.y, 1);
 	}
 

@@ -507,6 +507,7 @@ layout(set = 1, binding = 37) uniform texture2D rt_sun_shadow_buffer; // Never u
 // Written by ray_tracing_many_lights.glsl. Never used with multiview.
 layout(set = 1, binding = 39) uniform texture2D many_lights_diffuse_buffer; // Without albedo, a: how much of the light is not in shadow.
 layout(set = 1, binding = 40) uniform texture2D many_lights_specular_buffer; // Without Fresnel, a: weight of f90 against f0.
+layout(set = 1, binding = 41) uniform texture2D many_lights_lambert_buffer; // As the diffuse buffer's rgb, for materials with the Lambert model.
 
 #endif
 

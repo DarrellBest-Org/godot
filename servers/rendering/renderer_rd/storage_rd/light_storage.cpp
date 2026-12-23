@@ -514,9 +514,9 @@ bool LightStorage::light_can_be_sampled(RID p_light) const {
 
 	// The pass works on what is on screen and does not know which object a pixel belongs to, and the rays do not know which
 	// lights an object casts shadows for. So lights that leave out some layers, or that surfaces with a lightmap already
-	// hold, are left to the scene shader.
+	// hold, are left to the scene shader. The rays also always skip the faces that shadow maps skip by default.
 	const uint32_t all_layers = (1 << 20) - 1;
-	return light->type != RSE::LIGHT_DIRECTIONAL && !light->negative && light->bake_mode != RSE::LIGHT_BAKE_STATIC && (light->cull_mask & all_layers) == all_layers && (light->shadow_caster_mask & all_layers) == all_layers;
+	return light->type != RSE::LIGHT_DIRECTIONAL && !light->negative && !light->reverse_cull && light->bake_mode != RSE::LIGHT_BAKE_STATIC && (light->cull_mask & all_layers) == all_layers && (light->shadow_caster_mask & all_layers) == all_layers;
 }
 
 bool LightStorage::sampled_light_needs_shadow_map(RID p_light, bool p_volumetric_fog) const {

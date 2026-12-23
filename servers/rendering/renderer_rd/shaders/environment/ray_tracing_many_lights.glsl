@@ -184,6 +184,7 @@ layout(rgba16f, set = PASS_SET, binding = 14) uniform restrict writeonly image2D
 layout(rgba16f, set = PASS_SET, binding = 15) uniform restrict writeonly image2D output_unshadowed_specular; // Without Fresnel, a: the mean Fresnel weight of f90.
 layout(rgba16f, set = PASS_SET, binding = 16) uniform restrict writeonly image2D output_diffuse; // Shadowed / unshadowed, a: the same for materials with a light model of their own.
 layout(rgba16f, set = PASS_SET, binding = 17) uniform restrict writeonly image2D output_specular; // Shadowed / unshadowed.
+layout(rgba16f, set = PASS_SET, binding = 18) uniform restrict writeonly image2D output_unshadowed_lambert; // As the diffuse light, for materials with the Lambert model.
 
 #define LIGHT_OMNI 0u
 #define LIGHT_SPOT 1u
@@ -207,7 +208,8 @@ struct Surface {
 };
 
 struct Contribution {
-	vec3 diffuse;
+	vec3 diffuse; // Burley.
+	vec3 lambert;
 	vec3 specular; // Without Fresnel.
 	float fresnel; // Weight of f90 against f0.
 	float any_side; // Brightness without regard to the surface's orientation.
@@ -253,7 +255,8 @@ Contribution punctual_contribution(Surface s, vec3 L, float A, vec3 p_color, flo
 	float fd90_minus_1 = 2.0 * l_dot_h * l_dot_h * s.roughness - 0.5;
 	float fd_v = 1.0 + fd90_minus_1 * schlick_fresnel(n_dot_v);
 	float fd_l = 1.0 + fd90_minus_1 * schlick_fresnel(n_dot_l);
-	c.diffuse = p_color * (fd_v * fd_l * n_dot_l * p_attenuation / M_PI);
+	c.lambert = p_color * (n_dot_l * p_attenuation / M_PI);
+	c.diffuse = c.lambert * (fd_v * fd_l);
 
 	float specular = 0.0;
 	if (s.roughness > 0.0) {
@@ -276,7 +279,7 @@ vec3 sample_projector(vec2 p_uv) {
 }
 
 Contribution light_contribution(LightData p_light, uint p_type, Surface s) {
-	Contribution none = Contribution(vec3(0.0), vec3(0.0), 0.0, 0.0);
+	Contribution none = Contribution(vec3(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0);
 
 	if (p_type == LIGHT_AREA) {
 		vec3 to_vertex = s.position - p_light.position;
@@ -312,6 +315,7 @@ Contribution light_contribution(LightData p_light, uint p_type, Surface s) {
 
 		Contribution c;
 		c.diffuse = diffuse_color * p_light.color * (diffuse * attenuation);
+		c.lambert = c.diffuse; // Area lights do not tell them apart.
 		c.specular = specular_color * p_light.color * (specular * fresnel.x * attenuation * p_light.specular_amount);
 		c.fresnel = fresnel.y / max(fresnel.x, 1e-4);
 		c.any_side = luminance(p_light.color) * attenuation * quad_solid_angle(points) / M_TAU;
@@ -406,6 +410,7 @@ void main() {
 	vec4 normal_roughness = texelFetch(source_normal_roughness, pixel, 0);
 	if (depth == 0.0) {
 		imageStore(output_unshadowed_diffuse, pixel, vec4(0.0));
+		imageStore(output_unshadowed_lambert, pixel, vec4(0.0));
 		imageStore(output_unshadowed_specular, pixel, vec4(0.0));
 		imageStore(output_diffuse, pixel, vec4(1.0, 1.0, 1.0, NO_SURFACE));
 		imageStore(output_specular, pixel, vec4(1.0));
@@ -439,6 +444,7 @@ void main() {
 	vec2 weight_sum = vec2(0.0);
 
 	vec3 unshadowed_diffuse = vec3(0.0);
+	vec3 unshadowed_lambert = vec3(0.0);
 	vec3 unshadowed_specular = vec3(0.0);
 	float unshadowed_any_side = 0.0;
 	float fresnel_sum = 0.0;
@@ -468,6 +474,7 @@ void main() {
 				}
 
 				unshadowed_diffuse += c.diffuse;
+				unshadowed_lambert += c.lambert;
 				unshadowed_specular += c.specular;
 				unshadowed_any_side += c.any_side;
 				float specular_weight = (c.specular.r + c.specular.g + c.specular.b) / 3.0;
@@ -559,6 +566,7 @@ void main() {
 
 	float specular_total = (unshadowed_specular.r + unshadowed_specular.g + unshadowed_specular.b) / 3.0;
 	imageStore(output_unshadowed_diffuse, pixel, vec4(min(unshadowed_diffuse, vec3(MAX_HALF_FLOAT)), 1.0));
+	imageStore(output_unshadowed_lambert, pixel, vec4(min(unshadowed_lambert, vec3(MAX_HALF_FLOAT)), 1.0));
 	imageStore(output_unshadowed_specular, pixel, vec4(min(unshadowed_specular, vec3(MAX_HALF_FLOAT)), specular_total > 0.0 ? fresnel_sum / specular_total : 0.0));
 	imageStore(output_diffuse, pixel, vec4(safe_ratio(diffuse, unshadowed_diffuse), safe_ratio(vec3(any_side), vec3(unshadowed_any_side)).x));
 	imageStore(output_specular, pixel, vec4(safe_ratio(specular, unshadowed_specular), 0.0));
@@ -821,6 +829,7 @@ layout(set = PASS_SET, binding = 3) uniform sampler2D source_diffuse;
 layout(set = PASS_SET, binding = 4) uniform sampler2D source_specular;
 layout(rgba16f, set = PASS_SET, binding = 5) uniform restrict image2D diffuse_image; // In: unshadowed, out: shadowed.
 layout(rgba16f, set = PASS_SET, binding = 6) uniform restrict image2D specular_image;
+layout(rgba16f, set = PASS_SET, binding = 7) uniform restrict image2D lambert_image; // Takes the diffuse ratio: the two models differ little in how the lights share the total.
 
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -831,6 +840,7 @@ void main() {
 	vec3 specular_ratio = max(texelFetch(source_specular, pixel, 0).rgb, vec3(0.0));
 	vec4 specular = imageLoad(specular_image, pixel);
 	imageStore(diffuse_image, pixel, vec4(imageLoad(diffuse_image, pixel).rgb * diffuse_ratio.rgb, min(diffuse_ratio.a, 1.0)));
+	imageStore(lambert_image, pixel, vec4(imageLoad(lambert_image, pixel).rgb * diffuse_ratio.rgb, 1.0));
 	imageStore(specular_image, pixel, vec4(specular.rgb * specular_ratio, specular.a));
 }
 #endif // MODE_RESOLVE
