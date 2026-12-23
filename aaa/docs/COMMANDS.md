@@ -1328,7 +1328,6 @@ twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/por
 | engine, length 2, thickness 0.03 | 0.0636 | 0.00759 |
 | engine, length 2, blur 0 / 4 | 0.0535 / 0.0528 | |
 | engine, thickness 0.003 and blur 0 | 0.0442 | 0.00303 |
-| tuning only and engine | not run | |
 
 On the synthetic scene of thin slats, stones, a box and feet the add-on halves the slat error (0.088 to 0.040) and the engine's feature does not, while the engine's darkens feet, the box edge and the stones past the reference. So the add-on's gain is real but narrow, and the engine's, untuned, is a loss against a bias-free shadow map in both scenes (a reference is not a preference; look at [the sheet](images/contact-shadows-assets.png)). Run one case per process (`assets_check.gd -- out.png '{"engine":true,"length":2}'`, scored by `assets_compare.py`): toggling the project setting between cases in one process gave order-dependent frames. GPU cost of either is owed on Thor.
 
