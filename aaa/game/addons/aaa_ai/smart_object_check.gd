@@ -31,7 +31,8 @@ func _run() -> void:
 		"memory_bytes": scale["memory_bytes"], "slots_and_poses": _check_slots_and_poses(),
 		"exclusivity": _check_exclusivity(), "freed_agent": _check_freed_agent(),
 		"timeout": _check_timeout(), "determinism": _check_determinism(),
-		"moving_objects": _check_moving_objects(), "scale_5000": scale, "debug_view": _check_debug_view(),
+		"moving_objects": _check_moving_objects(), "reentrancy": _check_reentrancy(),
+		"edge_queries": _check_large_nonfinite_and_cell_size(), "scale_5000": scale, "debug_view": _check_debug_view(),
 	}
 	print("BUILD SMARTOBJECTS " + JSON.stringify(report))
 	await process_frame
@@ -260,7 +261,7 @@ func _check_determinism() -> Dictionary:
 			names.append(String(idx.slot_object(h).name))
 		run_orders.append(names)
 		for o in objs:
-		o.free()
+			o.free()
 
 	var idx_a := SmartObjectIndex.new(7.5)
 	var idx_b := SmartObjectIndex.new(7.5)
@@ -339,6 +340,10 @@ func _check_moving_objects() -> Dictionary:
 	var veh_old := idx.query(Vector3(2.0, 0.0, 1.0), 2.0, SmartObject.TAG_SIT)
 	var veh_new := idx.query(Vector3(-59.0, 0.0, 38.0), 1.0, SmartObject.TAG_SIT)
 	var veh_err := idx.slot_world_pose(sh).origin.distance_to(Vector3(-59.0, 0.0, 38.0))
+	veh.remove_child(seat)
+	var veh_exit_old := idx.query(Vector3(-59.0, 0.0, 38.0), 1.0, SmartObject.TAG_SIT)
+	var veh_exit_local := idx.query(Vector3(2.0, 0.0, 1.0), 1.0, SmartObject.TAG_SIT)
+	seat.free()
 
 	var loose := SmartObject.new()
 	loose.tags = PackedStringArray([SmartObject.TAG_REPAIR])
@@ -361,8 +366,172 @@ func _check_moving_objects() -> Dictionary:
 		"new_found_move1": new1.size() == 1 and new1[0] == ch, "mid_empty_move2": mid2.is_empty(),
 		"new_found_move2": new2.size() == 1 and new2[0] == ch, "veh_old_empty": veh_old.is_empty(),
 		"veh_new_found": veh_new.size() == 1 and veh_new[0] == sh, "veh_pose_err_m": veh_err,
+		"veh_exit_old_empty": veh_exit_old.is_empty(),
+		"veh_exit_local_found": veh_exit_local.size() == 1 and veh_exit_local[0] == sh,
 		"loose_old_empty": loose_old.is_empty(), "loose_new_found": loose_new.size() == 1 and loose_new[0] == lh,
 		"after_obj_free_valid": after_valid, "after_obj_free_hits": after_hits, "active_after_obj_free": after_act,
+	}
+
+
+func _check_reentrancy() -> Dictionary:
+	# 1. Listener runs inner query AND claims freshly-released slot during outer query().
+	var idx := SmartObjectIndex.new(8.0, 5.0)
+	var o0 := SmartObject.new()
+	o0.tags = PackedStringArray([SmartObject.TAG_SIT])
+	o0.position = Vector3(1.0, 0.0, 0.0)
+	var o1 := SmartObject.new()
+	o1.tags = PackedStringArray([SmartObject.TAG_SIT])
+	o1.position = Vector3(3.0, 0.0, 0.0)
+	var o_far := SmartObject.new()
+	o_far.tags = PackedStringArray([SmartObject.TAG_REPAIR])
+	o_far.position = Vector3(50.0, 0.0, 0.0)
+	var h0 := idx.register(o0)[0]
+	var h1 := idx.register(o1)[0]
+	var h_far := idx.register(o_far)[0]
+	var ag_dead := Node.new()
+	var ag_grab := Node.new()
+	idx.claim(h0, ag_dead, 0.0)
+	ag_dead.free()
+	var cap := {"inner": PackedInt32Array(), "grab_ok": false}
+	idx.slot_released.connect(func(h: int, _o: Node3D, _i: int, _r: StringName) -> void:
+		if h == h0 and not bool(cap["grab_ok"]):
+			cap["inner"] = idx.query(Vector3(50.0, 0.0, 0.0), 5.0, SmartObject.TAG_REPAIR)
+			cap["grab_ok"] = idx.claim(h0, ag_grab, 0.0))
+	var outer_res := idx.query(Vector3.ZERO, 6.0, SmartObject.TAG_SIT)
+	var inner_res: PackedInt32Array = cap["inner"]
+	var query_reent_ok := (
+		bool(cap["grab_ok"]) and inner_res.size() == 1 and inner_res[0] == h_far
+		and outer_res.size() == 1 and outer_res[0] == h1
+		and idx.slot_claimer(h0) == ag_grab
+	)
+	idx.release(h0, ag_grab)
+
+	# 2. Listener calls unregister(obj) re-entrantly during unregister() and NOTIFICATION_PREDELETE.
+	var idx2 := SmartObjectIndex.new(8.0, 5.0)
+	var uo1 := SmartObject.new()
+	uo1.tags = PackedStringArray([SmartObject.TAG_HIDE])
+	var uh1 := idx2.register(uo1)[0]
+	var uo2 := SmartObject.new()
+	uo2.tags = PackedStringArray([SmartObject.TAG_HIDE])
+	var uh2 := idx2.register(uo2)[0]
+	idx2.claim(uh1, ag_grab, 0.0)
+	idx2.claim(uh2, ag_grab, 0.0)
+	var unreg_emits: Array[int] = []
+	idx2.slot_released.connect(func(_h: int, o: Node3D, _i: int, r: StringName) -> void:
+		if r == &"unregistered":
+			unreg_emits.append(1)
+			if o != null and is_instance_valid(o):
+				idx2.unregister(o as SmartObject))
+	idx2.unregister(uo1)
+	uo2.free()
+	var unreg_reent_ok := (
+		unreg_emits.size() == 2 and idx2.object_count() == 0
+		and idx2.slot_count() == 0 and idx2.active_claim_count() == 0
+	)
+
+	# 3. Listener releases another agent's slots during prune() and release_all_for_agent().
+	var idx3 := SmartObjectIndex.new(8.0, 5.0)
+	var p_objs: Array[SmartObject] = []
+	var p_hs: Array[int] = []
+	for i in 4:
+		var po := SmartObject.new()
+		po.tags = PackedStringArray([SmartObject.TAG_SEARCH])
+		po.position = Vector3(float(i) * 2.0, 0.0, 0.0)
+		p_objs.append(po)
+		p_hs.append(idx3.register(po)[0])
+	var ag_a := Node.new()
+	var ag_b := Node.new()
+	idx3.claim(p_hs[0], ag_a, 2.0)
+	idx3.claim(p_hs[1], ag_b, 20.0)
+	idx3.claim(p_hs[2], ag_a, 2.0)
+	idx3.claim(p_hs[3], ag_b, 20.0)
+	idx3.slot_released.connect(func(_h: int, _o: Node3D, _i: int, r: StringName) -> void:
+		if r == &"timeout" or r == &"released":
+			idx3.release_all_for_agent(ag_b))
+	idx3.advance(3.0)
+	var prune_reent_ok := idx3.active_claim_count() == 0 and idx3.stats()["free"] == 4
+	idx3.claim(p_hs[0], ag_a, 0.0)
+	idx3.claim(p_hs[1], ag_b, 0.0)
+	idx3.claim(p_hs[2], ag_a, 0.0)
+	idx3.claim(p_hs[3], ag_b, 0.0)
+	idx3.release_all_for_agent(ag_a)
+	var rel_all_reent_ok := idx3.active_claim_count() == 0 and idx3.stats()["free"] == 4
+
+	# 4. Listener unregisters object during _check_slot_stale inside claim().
+	var idx4 := SmartObjectIndex.new(8.0, 5.0)
+	var co := SmartObject.new()
+	co.tags = PackedStringArray([SmartObject.TAG_SIT])
+	var ch := idx4.register(co)[0]
+	var ag_dead2 := Node.new()
+	idx4.claim(ch, ag_dead2, 0.0)
+	ag_dead2.free()
+	idx4.slot_released.connect(func(_h: int, o: Node3D, _i: int, _r: StringName) -> void:
+		if o != null and is_instance_valid(o):
+			idx4.unregister(o as SmartObject))
+	var claim_after_unreg := idx4.claim(ch, ag_grab, 0.0)
+	var stale_unreg_ok := not claim_after_unreg and idx4.slot_count() == 0
+
+	for po in p_objs:
+		po.free()
+	ag_a.free()
+	ag_b.free()
+	ag_grab.free()
+	co.free()
+	uo1.free()
+	o0.free()
+	o1.free()
+	o_far.free()
+	return {
+		"query_reent_ok": query_reent_ok, "unreg_reent_ok": unreg_reent_ok,
+		"prune_reent_ok": prune_reent_ok, "rel_all_reent_ok": rel_all_reent_ok,
+		"stale_unreg_ok": stale_unreg_ok,
+	}
+
+
+func _check_large_nonfinite_and_cell_size() -> Dictionary:
+	var idx := SmartObjectIndex.new(12.0, 5.0)
+	var objs: Array[SmartObject] = []
+	var ground: Array[Dictionary] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 98765
+	for i in 24:
+		var o := SmartObject.new()
+		var pos := Vector3(rng.randf_range(-50.0, 50.0), 0.0, rng.randf_range(-50.0, 50.0))
+		o.tags = PackedStringArray([SmartObject.TAG_REPAIR])
+		o.position = pos
+		objs.append(o)
+		var h := idx.register(o)[0]
+		ground.append({"pos": pos, "tag": SmartObject.TAG_REPAIR, "id": i, "handle": h})
+	var ag := Node.new()
+	var nan_claim := idx.claim(int(ground[0]["handle"]), ag, NAN)
+	var inf_claim := idx.claim(int(ground[0]["handle"]), ag, INF)
+	var inf_r := idx.query(Vector3.ZERO, INF, SmartObject.TAG_REPAIR).size()
+	var nan_r := idx.query(Vector3.ZERO, NAN, SmartObject.TAG_REPAIR).size()
+	var nan_o := idx.query(Vector3(NAN, 0.0, 0.0), 10.0, SmartObject.TAG_REPAIR).size()
+	var inf_o := idx.query(Vector3(INF, 0.0, 0.0), 10.0, SmartObject.TAG_REPAIR).size()
+
+	var t0 := Time.get_ticks_usec()
+	var huge_res := idx.query(Vector3.ZERO, 1.0e6, SmartObject.TAG_REPAIR)
+	var huge_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var huge_exp := _brute_force_handles(ground, Vector3.ZERO, 1.0e6, SmartObject.TAG_REPAIR, 0)
+
+	# Mutating cell_size after registration must update _inv_cell_size and rehash all slots cleanly.
+	idx.cell_size = 4.0
+	var rehash_mismatches := 0
+	for q_i in 10:
+		var qp := Vector3(rng.randf_range(-40.0, 40.0), 0.0, rng.randf_range(-40.0, 40.0))
+		if idx.query(qp, 15.0, SmartObject.TAG_REPAIR) != _brute_force_handles(ground, qp, 15.0, SmartObject.TAG_REPAIR, 0):
+			rehash_mismatches += 1
+
+	ag.free()
+	for o in objs:
+		o.free()
+	return {
+		"nan_claim": nan_claim, "inf_claim": inf_claim,
+		"nonfinite_all_empty": inf_r == 0 and nan_r == 0 and nan_o == 0 and inf_o == 0,
+		"huge_radius_matches": huge_res == huge_exp and huge_res.size() == 24,
+		"huge_radius_ms": snappedf(huge_ms, 0.001),
+		"rehash_mismatches": rehash_mismatches,
 	}
 
 

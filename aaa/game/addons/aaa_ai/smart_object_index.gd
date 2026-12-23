@@ -38,7 +38,16 @@ const COLOR_DISABLED := Color(0.42, 0.45, 0.50, 1.0)
 const COLOR_ENTER := Color(0.20, 0.75, 0.95, 1.0)
 const COLOR_EXIT := Color(0.76, 0.48, 0.96, 1.0)
 
-var cell_size: float = DEFAULT_CELL_SIZE
+var cell_size: float = DEFAULT_CELL_SIZE:
+	set(value):
+		var clamped := maxf(value, 0.5) if is_finite(value) else DEFAULT_CELL_SIZE
+		if is_equal_approx(cell_size, clamped):
+			return
+		cell_size = clamped
+		_inv_cell_size = 1.0 / cell_size
+		if not _bucket_head.is_empty():
+			_rehash_all_buckets()
+
 var default_claim_timeout: float = DEFAULT_CLAIM_TIMEOUT
 
 var _inv_cell_size: float = 1.0 / DEFAULT_CELL_SIZE
@@ -89,6 +98,11 @@ var _q_handles := PackedInt32Array()
 var _q_dists := PackedFloat64Array()
 var _q_ids := PackedInt32Array()
 var _q_cap: int = 64
+var _empty_tags := PackedStringArray()
+var _q_overflow := PackedStringArray()
+var _stale_s := PackedInt32Array()
+var _stale_r: Array[StringName] = []
+var _stale_count: int = 0
 
 
 class _DebugBuf extends RefCounted:
@@ -97,9 +111,9 @@ class _DebugBuf extends RefCounted:
 
 
 func _init(p_cell_size: float = DEFAULT_CELL_SIZE, p_default_timeout: float = DEFAULT_CLAIM_TIMEOUT) -> void:
-	cell_size = maxf(p_cell_size, 0.5)
+	cell_size = maxf(p_cell_size, 0.5) if is_finite(p_cell_size) else DEFAULT_CELL_SIZE
 	_inv_cell_size = 1.0 / cell_size
-	default_claim_timeout = maxf(p_default_timeout, 0.0)
+	default_claim_timeout = maxf(p_default_timeout, 0.0) if is_finite(p_default_timeout) else DEFAULT_CLAIM_TIMEOUT
 	_bucket_head.resize(_INIT_BUCKETS)
 	_bucket_head.fill(-1)
 	_bucket_mask = _INIT_BUCKETS - 1
@@ -108,6 +122,8 @@ func _init(p_cell_size: float = DEFAULT_CELL_SIZE, p_default_timeout: float = DE
 	_q_ids.resize(_q_cap)
 	_dirty_objects.resize(64)
 	_active_claims.resize(64)
+	_stale_s.resize(16)
+	_stale_r.resize(16)
 
 
 func _notification(what: int) -> void:
@@ -202,6 +218,7 @@ func sync_transforms() -> int:
 	var flushed := 0
 	var count := _dirty_count
 	_dirty_count = 0
+	var pending: Variant = null
 	for k in count:
 		var oid := _dirty_objects[k]
 		if oid < 0 or oid >= _objects.size():
@@ -211,7 +228,9 @@ func sync_transforms() -> int:
 			continue
 		var obj := _objects[oid]
 		if obj == null or not is_instance_valid(obj):
-			_unregister_obj_id(oid, true)
+			if pending == null:
+				pending = []
+			_unregister_obj_id_no_emit(oid, true, pending as Array)
 			continue
 		var xf := obj.world_transform()
 		var sids := _obj_slots[oid]
@@ -221,12 +240,14 @@ func sync_transforms() -> int:
 			if slot != null:
 				_update_slot_position(s, (xf * slot.pose).origin)
 		flushed += 1
+	if pending != null and not (pending as Array).is_empty():
+		_emit_pending_releases(pending as Array)
 	return flushed
 
 
 ## Free slot handles within `radius` m of `origin` matching `required_tag` (empty = any), deterministic order.
 func query(origin: Vector3, radius: float, required_tag: String = "", max_results: int = 0) -> PackedInt32Array:
-	var found := _query_core(origin, radius, required_tag, PackedStringArray(), max_results)
+	var found := _query_core(origin, radius, required_tag, _empty_tags, max_results)
 	return _q_handles.slice(0, found) if found > 0 else PackedInt32Array()
 
 
@@ -238,29 +259,30 @@ func query_tags(
 	return _q_handles.slice(0, found) if found > 0 else PackedInt32Array()
 
 
-## Writes matching free slot handles into caller-owned `out_slots` and returns count.
+## Writes matching free slot handles into caller-owned `out_slots` and returns count. Zero allocation on hot path.
 func query_into(
 	origin: Vector3, radius: float, out_slots: Array[int], required_tag: String = "", max_results: int = 0
 ) -> int:
-	var found := _query_core(origin, radius, required_tag, PackedStringArray(), max_results)
+	var found := _query_core(origin, radius, required_tag, _empty_tags, max_results)
 	out_slots.resize(found)
 	for i in found:
 		out_slots[i] = _q_handles[i]
 	return found
 
 
-## Nearest free matching slot handle within `radius` m, or `INVALID_HANDLE`. Zero allocation.
+## Nearest free matching slot handle within `radius` m, or `INVALID_HANDLE`. Zero allocation on hot path.
 func query_nearest(origin: Vector3, radius: float, required_tag: String = "") -> int:
-	var found := _query_core(origin, radius, required_tag, PackedStringArray(), 1)
+	var found := _query_core(origin, radius, required_tag, _empty_tags, 1)
 	return _q_handles[0] if found > 0 else INVALID_HANDLE
 
 
 ## Exclusively reserves `slot_handle` for `agent` (`timeout_sec < 0` uses default; `0` disables timeout).
 func claim(slot_handle: int, agent: Object, timeout_sec: float = -1.0) -> bool:
 	var s := _decode_handle(slot_handle)
-	if s == -1 or agent == null or not is_instance_valid(agent):
+	if s == -1 or agent == null or not is_instance_valid(agent) or not is_finite(timeout_sec):
 		return false
-	_check_slot_stale(s)
+	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+		return false
 	if _slot_state[s] != STATE_FREE:
 		return false
 	var eff := default_claim_timeout if timeout_sec < 0.0 else timeout_sec
@@ -274,9 +296,10 @@ func claim(slot_handle: int, agent: Object, timeout_sec: float = -1.0) -> bool:
 
 func renew_claim(slot_handle: int, agent: Object, timeout_sec: float = -1.0) -> bool:
 	var s := _decode_handle(slot_handle)
-	if s == -1 or agent == null or not is_instance_valid(agent):
+	if s == -1 or agent == null or not is_instance_valid(agent) or not is_finite(timeout_sec):
 		return false
-	_check_slot_stale(s)
+	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+		return false
 	if _slot_state[s] != STATE_CLAIMED or _slot_claimer_id[s] != agent.get_instance_id():
 		return false
 	var eff := default_claim_timeout if timeout_sec < 0.0 else timeout_sec
@@ -287,9 +310,10 @@ func renew_claim(slot_handle: int, agent: Object, timeout_sec: float = -1.0) -> 
 ## Transitions a claimed slot to `STATE_USED` (clears travel timeout unless `use_timeout_sec > 0`).
 func begin_use(slot_handle: int, agent: Object, use_timeout_sec: float = 0.0) -> bool:
 	var s := _decode_handle(slot_handle)
-	if s == -1 or agent == null or not is_instance_valid(agent):
+	if s == -1 or agent == null or not is_instance_valid(agent) or not is_finite(use_timeout_sec):
 		return false
-	_check_slot_stale(s)
+	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+		return false
 	if _slot_state[s] != STATE_CLAIMED or _slot_claimer_id[s] != agent.get_instance_id():
 		return false
 	_slot_state[s] = STATE_USED
@@ -303,7 +327,8 @@ func release(slot_handle: int, agent: Object = null) -> bool:
 	var s := _decode_handle(slot_handle)
 	if s == -1:
 		return false
-	_check_slot_stale(s)
+	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+		return false
 	var st := _slot_state[s]
 	if st != STATE_CLAIMED and st != STATE_USED:
 		return false
@@ -314,41 +339,56 @@ func release(slot_handle: int, agent: Object = null) -> bool:
 
 
 func release_all_for_agent(agent: Object) -> int:
-	if agent == null or not is_instance_valid(agent):
+	if agent == null or not is_instance_valid(agent) or _active_claim_count == 0:
 		return 0
 	var aid := agent.get_instance_id()
-	var released := 0
+	var pending: Variant = null
 	var i := _active_claim_count - 1
 	while i >= 0:
 		var s := _active_claims[i]
 		if _slot_claimer_id[s] == aid:
-			_release_internal(s, &"released")
-			released += 1
+			if pending == null:
+				pending = []
+			_release_slot_no_emit(s, &"released", pending as Array)
 		i -= 1
+	if pending == null:
+		return 0
+	var list := pending as Array
+	var released := list.size()
+	_emit_pending_releases(list)
 	return released
 
 
 ## Advances the deterministic simulation clock by `delta_sec` s and releases expired or freed-agent claims.
 func advance(delta_sec: float) -> int:
-	if delta_sec > 0.0:
+	if is_finite(delta_sec) and delta_sec > 0.0:
 		_now_sec += delta_sec
 	return prune() if _active_claim_count > 0 else 0
 
 
 ## Sweeps active claims in O(active_claims), releasing freed agents and expired timeouts.
 func prune() -> int:
-	var released := 0
+	if _active_claim_count == 0:
+		return 0
 	var now := _now_sec
+	var pending: Variant = null
 	var i := _active_claim_count - 1
 	while i >= 0:
 		var s := _active_claims[i]
 		if not is_instance_id_valid(_slot_claimer_id[s]):
-			_release_internal(s, &"freed")
-			released += 1
+			if pending == null:
+				pending = []
+			_release_slot_no_emit(s, &"freed", pending as Array)
 		elif _slot_deadline[s] > 0.0 and now >= _slot_deadline[s]:
-			_release_internal(s, &"timeout")
-			released += 1
+			if pending == null:
+				pending = []
+			_release_slot_no_emit(s, &"timeout", pending as Array)
 		i -= 1
+	if pending == null:
+		return 0
+	var list := pending as Array
+	var released := list.size()
+	_emit_pending_releases(list)
 	return released
 
 
@@ -360,7 +400,8 @@ func slot_state(slot_handle: int) -> int:
 	var s := _decode_handle(slot_handle)
 	if s == -1:
 		return -1
-	_check_slot_stale(s)
+	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+		return -1
 	return _slot_state[s]
 
 
@@ -378,7 +419,8 @@ func slot_claimer(slot_handle: int) -> Object:
 	var s := _decode_handle(slot_handle)
 	if s == -1:
 		return null
-	_check_slot_stale(s)
+	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+		return null
 	var cid := _slot_claimer_id[s]
 	return instance_from_id(cid) if cid != 0 and is_instance_id_valid(cid) else null
 
@@ -521,119 +563,190 @@ func update_debug_mesh(target: MeshInstance3D) -> Dictionary:
 func _query_core(
 	origin: Vector3, radius: float, single_tag: String, multi_tags: PackedStringArray, max_results: int
 ) -> int:
-	if _dirty_count > 0:
-		sync_transforms()
-	if radius < 0.0 or _alive_slot_count == 0:
+	if not is_finite(radius) or radius < 0.0 or not origin.is_finite():
 		return 0
-	var req_mask: int = 0
-	var overflow := PackedStringArray()
-	if not single_tag.is_empty():
-		if not _tag_bits.has(single_tag):
-			return 0
-		var bit: int = _tag_bits[single_tag]
-		if bit >= 0:
-			req_mask = 1 << bit
-		else:
-			overflow.append(single_tag)
-	elif not multi_tags.is_empty():
-		for tag in multi_tags:
-			if tag.is_empty():
-				continue
-			if not _tag_bits.has(tag):
-				return 0
-			var bit: int = _tag_bits[tag]
-			if bit >= 0:
-				req_mask |= (1 << bit)
-			else:
-				overflow.append(tag)
-	var has_ov := not overflow.is_empty()
-	var qx := origin.x
-	var qy := origin.y
-	var qz := origin.z
-	var r2 := radius * radius
-	var inv := _inv_cell_size
-	var min_cx := floori((qx - radius) * inv)
-	var max_cx := floori((qx + radius) * inv)
-	var min_cz := floori((qz - radius) * inv)
-	var max_cz := floori((qz + radius) * inv)
-	var head := _bucket_head
-	var nxt := _slot_next
-	var keys := _slot_cell_key
-	var states := _slot_state
-	var masks := _slot_tag_mask
-	var px := _slot_x
-	var py := _slot_y
-	var pz := _slot_z
-	var sids := _slot_stable_id
-	var handles := _slot_handle
-	var claimers := _slot_claimer_id
-	var deadlines := _slot_deadline
-	var mask := _bucket_mask
-	var now := _now_sec
 	var limit := max_results if max_results > 0 else 0
-	var found := 0
-	var stale_s: Array[int] = []
-	var stale_r: Array[StringName] = []
-	for cx in range(min_cx, max_cx + 1):
-		var hx := cx * _PRIME_X
-		var cx_hi := cx << 32
-		for cz in range(min_cz, max_cz + 1):
-			var ckey := cx_hi | (cz & 0xFFFFFFFF)
-			var s := head[(hx ^ (cz * _PRIME_Z)) & mask]
-			while s != -1:
-				if (masks[s] & req_mask) == req_mask and keys[s] == ckey:
-					var st := states[s]
-					if st != STATE_DISABLED:
-						var dx := px[s] - qx
-						var dy := py[s] - qy
-						var dz := pz[s] - qz
-						var d2 := dx * dx + dy * dy + dz * dz
-						if d2 <= r2:
-							var usable := st == STATE_FREE
-							if not usable:
-								if not is_instance_id_valid(claimers[s]):
-									usable = true
-									stale_s.append(s)
-									stale_r.append(&"freed")
-								elif deadlines[s] > 0.0 and now >= deadlines[s]:
-									usable = true
-									stale_s.append(s)
-									stale_r.append(&"timeout")
-							if usable and (not has_ov or _slot_has_all_overflow_tags(s, overflow)):
-								var sid := sids[s]
-								if limit > 0 and found == limit:
-									var ld2 := _q_dists[found - 1]
-									if d2 > ld2 or (d2 == ld2 and sid >= _q_ids[found - 1]):
-										s = nxt[s]
-										continue
-								else:
-									if found >= _q_cap:
-										_q_cap *= 2
-										_q_handles.resize(_q_cap)
-										_q_dists.resize(_q_cap)
-										_q_ids.resize(_q_cap)
-									found += 1
-								var pos := found - 1
-								while pos > 0:
-									var pd2 := _q_dists[pos - 1]
-									if d2 < pd2 or (d2 == pd2 and sid < _q_ids[pos - 1]):
-										_q_dists[pos] = pd2
-										_q_ids[pos] = _q_ids[pos - 1]
-										_q_handles[pos] = _q_handles[pos - 1]
-										pos -= 1
-									else:
-										break
-								_q_dists[pos] = d2
-								_q_ids[pos] = sid
-								_q_handles[pos] = handles[s]
-				s = nxt[s]
-	if not stale_s.is_empty():
+	var passes := 0
+	while passes < 8:
+		passes += 1
+		if _dirty_count > 0:
+			sync_transforms()
+		if _alive_slot_count == 0:
+			return 0
+		var req_mask: int = 0
+		if not _q_overflow.is_empty():
+			_q_overflow.clear()
+		if not single_tag.is_empty():
+			if not _tag_bits.has(single_tag):
+				return 0
+			var bit: int = _tag_bits[single_tag]
+			if bit >= 0:
+				req_mask = 1 << bit
+			else:
+				_q_overflow.append(single_tag)
+		elif not multi_tags.is_empty():
+			for tag in multi_tags:
+				if tag.is_empty():
+					continue
+				if not _tag_bits.has(tag):
+					return 0
+				var bit: int = _tag_bits[tag]
+				if bit >= 0:
+					req_mask |= (1 << bit)
+				else:
+					_q_overflow.append(tag)
+		var has_ov := not _q_overflow.is_empty()
+		var qx := origin.x
+		var qy := origin.y
+		var qz := origin.z
+		var r2 := radius * radius
+		var inv := _inv_cell_size
+		var span_x_f := ceil((qx + radius) * inv) - floor((qx - radius) * inv) + 1.0
+		var span_z_f := ceil((qz + radius) * inv) - floor((qz - radius) * inv) + 1.0
+		var use_linear := (
+			span_x_f * span_z_f > float(_slot_count)
+			or (absf(qx) + radius) * inv > 2.0e9
+			or (absf(qz) + radius) * inv > 2.0e9
+		)
+		var states := _slot_state
+		var masks := _slot_tag_mask
+		var px := _slot_x
+		var py := _slot_y
+		var pz := _slot_z
+		var sids := _slot_stable_id
+		var handles := _slot_handle
+		var claimers := _slot_claimer_id
+		var deadlines := _slot_deadline
+		var now := _now_sec
+		var found := 0
+		_stale_count = 0
+		if use_linear:
+			var alive := _slot_alive
+			for s in _slot_count:
+				if alive[s] == 0 or (masks[s] & req_mask) != req_mask:
+					continue
+				var st := states[s]
+				if st == STATE_DISABLED:
+					continue
+				var dx := px[s] - qx
+				var dy := py[s] - qy
+				var dz := pz[s] - qz
+				var d2 := dx * dx + dy * dy + dz * dz
+				if d2 <= r2:
+					if st != STATE_FREE:
+						if not is_instance_id_valid(claimers[s]):
+							_record_stale(s, &"freed")
+						elif deadlines[s] > 0.0 and now >= deadlines[s]:
+							_record_stale(s, &"timeout")
+						continue
+					if has_ov and not _slot_has_all_overflow_tags(s, _q_overflow):
+						continue
+					var sid := sids[s]
+					if limit > 0 and found == limit:
+						var ld2 := _q_dists[found - 1]
+						if d2 > ld2 or (d2 == ld2 and sid >= _q_ids[found - 1]):
+							continue
+					else:
+						if found >= _q_cap:
+							_grow_q_scratch()
+						found += 1
+					var pos := found - 1
+					while pos > 0:
+						var pd2 := _q_dists[pos - 1]
+						if d2 < pd2 or (d2 == pd2 and sid < _q_ids[pos - 1]):
+							_q_dists[pos] = pd2
+							_q_ids[pos] = _q_ids[pos - 1]
+							_q_handles[pos] = _q_handles[pos - 1]
+							pos -= 1
+						else:
+							break
+					_q_dists[pos] = d2
+					_q_ids[pos] = sid
+					_q_handles[pos] = handles[s]
+		else:
+			var min_cx := floori((qx - radius) * inv)
+			var max_cx := floori((qx + radius) * inv)
+			var min_cz := floori((qz - radius) * inv)
+			var max_cz := floori((qz + radius) * inv)
+			var head := _bucket_head
+			var nxt := _slot_next
+			var keys := _slot_cell_key
+			var mask := _bucket_mask
+			for cx in range(min_cx, max_cx + 1):
+				var hx := cx * _PRIME_X
+				var cx_hi := cx << 32
+				for cz in range(min_cz, max_cz + 1):
+					var ckey := cx_hi | (cz & 0xFFFFFFFF)
+					var s := head[(hx ^ (cz * _PRIME_Z)) & mask]
+					while s != -1:
+						if (masks[s] & req_mask) == req_mask and keys[s] == ckey:
+							var st := states[s]
+							if st != STATE_DISABLED:
+								var dx := px[s] - qx
+								var dy := py[s] - qy
+								var dz := pz[s] - qz
+								var d2 := dx * dx + dy * dy + dz * dz
+								if d2 <= r2:
+									if st != STATE_FREE:
+										if not is_instance_id_valid(claimers[s]):
+											_record_stale(s, &"freed")
+										elif deadlines[s] > 0.0 and now >= deadlines[s]:
+											_record_stale(s, &"timeout")
+									elif not has_ov or _slot_has_all_overflow_tags(s, _q_overflow):
+										var sid := sids[s]
+										if limit > 0 and found == limit:
+											var ld2 := _q_dists[found - 1]
+											if d2 > ld2 or (d2 == ld2 and sid >= _q_ids[found - 1]):
+												s = nxt[s]
+												continue
+										else:
+											if found >= _q_cap:
+												_grow_q_scratch()
+											found += 1
+										var pos := found - 1
+										while pos > 0:
+											var pd2 := _q_dists[pos - 1]
+											if d2 < pd2 or (d2 == pd2 and sid < _q_ids[pos - 1]):
+												_q_dists[pos] = pd2
+												_q_ids[pos] = _q_ids[pos - 1]
+												_q_handles[pos] = _q_handles[pos - 1]
+												pos -= 1
+											else:
+												break
+										_q_dists[pos] = d2
+										_q_ids[pos] = sid
+										_q_handles[pos] = handles[s]
+						s = nxt[s]
+		if _stale_count == 0:
+			return found
+		# Release stale slots first without CoW aliasing, emit signals, then re-scan so listeners can safely claim/query.
 		states = PackedByteArray()
 		claimers = PackedInt64Array()
 		deadlines = PackedFloat64Array()
-		for i in stale_s.size():
-			_release_internal(stale_s[i], stale_r[i])
-	return found
+		var n_stale := _stale_count
+		_stale_count = 0
+		var pending: Array = []
+		for i in n_stale:
+			_release_slot_no_emit(_stale_s[i], _stale_r[i], pending)
+		_emit_pending_releases(pending)
+	return 0
+
+
+func _grow_q_scratch() -> void:
+	_q_cap *= 2
+	_q_handles.resize(_q_cap)
+	_q_dists.resize(_q_cap)
+	_q_ids.resize(_q_cap)
+
+
+func _record_stale(s: int, reason: StringName) -> void:
+	if _stale_count >= _stale_s.size():
+		var next_cap := maxi(_stale_s.size() * 2, 16)
+		_stale_s.resize(next_cap)
+		_stale_r.resize(next_cap)
+	_stale_s[_stale_count] = s
+	_stale_r[_stale_count] = reason
+	_stale_count += 1
 
 
 func _alloc_slot(oid: int, local_idx: int, obj: SmartObject, xf: Transform3D) -> int:
@@ -675,19 +788,24 @@ func _alloc_slot(oid: int, local_idx: int, obj: SmartObject, xf: Transform3D) ->
 	_slot_state[s] = STATE_FREE if obj.is_slot_enabled(local_idx) else STATE_DISABLED
 	_apply_slot_tags(s, obj.effective_tags(local_idx))
 	var pos := (xf * obj.get_slot(local_idx).pose).origin
-	_slot_x[s] = pos.x
-	_slot_y[s] = pos.y
-	_slot_z[s] = pos.z
-	var cx := floori(pos.x * _inv_cell_size)
-	var cz := floori(pos.z * _inv_cell_size)
-	_link_bucket(s, cx, cz, (cx << 32) | (cz & 0xFFFFFFFF))
+	if pos.is_finite():
+		_slot_x[s] = pos.x
+		_slot_y[s] = pos.y
+		_slot_z[s] = pos.z
+		var cx := floori(pos.x * _inv_cell_size)
+		var cz := floori(pos.z * _inv_cell_size)
+		_link_bucket(s, cx, cz, (cx << 32) | (cz & 0xFFFFFFFF))
+	else:
+		_slot_x[s] = NAN
+		_slot_y[s] = NAN
+		_slot_z[s] = NAN
 	_alive_slot_count += 1
 	return s
 
 
-func _free_slot(s: int) -> void:
+func _free_slot_no_emit(s: int, obj: SmartObject, pending: Array) -> void:
 	if _slot_state[s] == STATE_CLAIMED or _slot_state[s] == STATE_USED:
-		_release_internal(s, &"unregistered")
+		_release_slot_no_emit(s, &"unregistered", pending, obj)
 	_unlink_bucket(s)
 	_slot_overflow_tags.erase(s)
 	_slot_alive[s] = 0
@@ -700,19 +818,28 @@ func _free_slot(s: int) -> void:
 
 
 func _unregister_obj_id(oid: int, from_predelete: bool) -> bool:
+	var pending: Array = []
+	var ok := _unregister_obj_id_no_emit(oid, from_predelete, pending)
+	if not pending.is_empty():
+		_emit_pending_releases(pending)
+	return ok
+
+
+func _unregister_obj_id_no_emit(oid: int, from_predelete: bool, pending: Array) -> bool:
 	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0:
 		return false
 	var obj := _objects[oid]
-	for s in _obj_slots[oid]:
-		_free_slot(s)
-	if not from_predelete and obj != null and is_instance_valid(obj):
-		obj._detach_index(get_instance_id())
+	var sids := _obj_slots[oid]
 	_objects[oid] = null
 	_obj_alive[oid] = 0
 	_obj_dirty[oid] = 0
 	_obj_slots[oid] = PackedInt32Array()
 	_free_obj_ids.append(oid)
 	_alive_obj_count -= 1
+	if not from_predelete and obj != null and is_instance_valid(obj):
+		obj._detach_index(get_instance_id())
+	for s in sids:
+		_free_slot_no_emit(s, obj, pending)
 	return true
 
 
@@ -725,29 +852,47 @@ func _decode_handle(slot_handle: int) -> int:
 	return s
 
 
-func _check_slot_stale(s: int) -> void:
+func _check_slot_stale(s: int) -> bool:
 	var st := _slot_state[s]
 	if st != STATE_CLAIMED and st != STATE_USED:
-		return
+		return false
 	if not is_instance_id_valid(_slot_claimer_id[s]):
 		_release_internal(s, &"freed")
-	elif _slot_deadline[s] > 0.0 and _now_sec >= _slot_deadline[s]:
+		return true
+	if _slot_deadline[s] > 0.0 and _now_sec >= _slot_deadline[s]:
 		_release_internal(s, &"timeout")
+		return true
+	return false
 
 
 func _release_internal(s: int, reason: StringName) -> void:
+	var pending: Array = []
+	if _release_slot_no_emit(s, reason, pending):
+		_emit_pending_releases(pending)
+
+
+func _release_slot_no_emit(s: int, reason: StringName, pending: Array, obj_override: SmartObject = null) -> bool:
 	if _slot_state[s] != STATE_CLAIMED and _slot_state[s] != STATE_USED:
-		return
+		return false
 	var handle := _slot_handle[s]
 	var oid := _slot_obj[s]
-	var obj: SmartObject = _objects[oid] if oid >= 0 and oid < _objects.size() else null
+	var obj: SmartObject = obj_override
+	if obj == null and oid >= 0 and oid < _objects.size():
+		obj = _objects[oid]
 	var local_idx := _slot_local[s]
 	var keep := reason != &"disabled" and reason != &"unregistered" and obj != null and is_instance_valid(obj) and obj.is_slot_enabled(local_idx)
 	_slot_state[s] = STATE_FREE if keep else STATE_DISABLED
 	_slot_claimer_id[s] = 0
 	_slot_deadline[s] = 0.0
 	_remove_active_claim(s)
-	slot_released.emit(handle, obj if is_instance_valid(obj) else null, local_idx, reason)
+	pending.append([handle, obj if is_instance_valid(obj) else null, local_idx, reason])
+	return true
+
+
+func _emit_pending_releases(pending: Array) -> void:
+	for ev: Array in pending:
+		var obj: Node3D = (ev[1] as Node3D) if ev[1] != null and is_instance_valid(ev[1]) else null
+		slot_released.emit(int(ev[0]), obj, int(ev[2]), ev[3] as StringName)
 
 
 func _add_active_claim(s: int) -> void:
@@ -811,13 +956,19 @@ func _slot_has_all_overflow_tags(s: int, required: PackedStringArray) -> bool:
 
 
 func _update_slot_position(s: int, pos: Vector3) -> void:
+	if not pos.is_finite():
+		_unlink_bucket(s)
+		_slot_x[s] = NAN
+		_slot_y[s] = NAN
+		_slot_z[s] = NAN
+		return
 	_slot_x[s] = pos.x
 	_slot_y[s] = pos.y
 	_slot_z[s] = pos.z
 	var cx := floori(pos.x * _inv_cell_size)
 	var cz := floori(pos.z * _inv_cell_size)
 	var new_key := (cx << 32) | (cz & 0xFFFFFFFF)
-	if new_key != _slot_cell_key[s]:
+	if _slot_bucket[s] == -1 or new_key != _slot_cell_key[s]:
 		_unlink_bucket(s)
 		_link_bucket(s, cx, cz, new_key)
 
@@ -858,13 +1009,21 @@ func _maybe_grow_buckets() -> void:
 	while _alive_slot_count * 2 > target:
 		target *= 2
 	_bucket_head.resize(target)
-	_bucket_head.fill(-1)
 	_bucket_mask = target - 1
+	_rehash_all_buckets()
+
+
+func _rehash_all_buckets() -> void:
+	_bucket_head.fill(-1)
 	for s in _slot_count:
-		if _slot_alive[s] == 1:
+		if _slot_alive[s] == 1 and is_finite(_slot_x[s]) and is_finite(_slot_z[s]):
 			var cx := floori(_slot_x[s] * _inv_cell_size)
 			var cz := floori(_slot_z[s] * _inv_cell_size)
 			_link_bucket(s, cx, cz, (cx << 32) | (cz & 0xFFFFFFFF))
+		elif _slot_alive[s] == 1:
+			_slot_prev[s] = -1
+			_slot_next[s] = -1
+			_slot_bucket[s] = -1
 
 
 func _mark_object_dirty(oid: int) -> void:
@@ -891,13 +1050,17 @@ func _on_object_tags_changed(oid: int) -> void:
 func _on_object_enabled_changed(oid: int) -> void:
 	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0 or not is_instance_valid(_objects[oid]):
 		return
+	var obj := _objects[oid]
+	var pending: Array = []
 	for s in _obj_slots[oid]:
-		if not _objects[oid].is_slot_enabled(_slot_local[s]):
+		if not obj.is_slot_enabled(_slot_local[s]):
 			if _slot_state[s] == STATE_CLAIMED or _slot_state[s] == STATE_USED:
-				_release_internal(s, &"disabled")
+				_release_slot_no_emit(s, &"disabled", pending, obj)
 			_slot_state[s] = STATE_DISABLED
 		elif _slot_state[s] == STATE_DISABLED:
 			_slot_state[s] = STATE_FREE
+	if not pending.is_empty():
+		_emit_pending_releases(pending)
 
 
 func _on_object_slot_added(oid: int, local_idx: int) -> void:

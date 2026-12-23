@@ -109,14 +109,19 @@ func world_exit_pose(index: int) -> Transform3D:
 func _notification(what: int) -> void:
 	if _index_id == 0:
 		return
-	if what == NOTIFICATION_TRANSFORM_CHANGED or what == NOTIFICATION_ENTER_TREE:
+	if what == NOTIFICATION_TRANSFORM_CHANGED or what == NOTIFICATION_ENTER_TREE or what == NOTIFICATION_EXIT_TREE:
 		_notify_index(&"_mark_object_dirty")
 	elif what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED and not is_inside_tree():
 		_notify_index(&"_mark_object_dirty")
 	elif what == NOTIFICATION_PREDELETE:
-		_notify_index(&"_on_object_predelete")
+		var idx_id := _index_id
+		var oid := _index_obj_id
 		_index_id = 0
 		_index_obj_id = -1
+		if idx_id != 0 and is_instance_id_valid(idx_id):
+			var idx := instance_from_id(idx_id)
+			if idx != null:
+				idx.call(&"_on_object_predelete", oid)
 
 
 func _attach_index(index_id: int, obj_id: int) -> void:

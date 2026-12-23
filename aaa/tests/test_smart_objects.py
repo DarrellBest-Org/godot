@@ -59,6 +59,45 @@ def test_smart_object_addon_is_idle_free_and_game_agnostic() -> None:
     assert "addons/aaa_ai" in commands_doc and "AaaSmartObjectIndex" in commands_doc
 
 
+def _extract_gd_function(src: str, func_name: str) -> str:
+    m = re.search(rf"^func\s+{re.escape(func_name)}\b", src, re.MULTILINE)
+    assert m is not None, func_name
+    rest = src[m.start() :]
+    nxt = re.search(r"^(?:static\s+)?func\s+", rest[1:], re.MULTILINE)
+    return rest if nxt is None else rest[: nxt.start() + 1]
+
+
+def test_gdscript_indentation_and_hot_path_allocations() -> None:
+    """Static GDScript audit (no Godot needed): catches missing block indentation and hot-path allocations."""
+    block_opener = re.compile(r"^\t*(?:if|elif|else|for|while|match|func|static\s+func|class|set|get)\b.*:\s*$")
+    for name in ("smart_object.gd", "smart_object_index.gd", "smart_object_check.gd"):
+        lines = (ADDON_DIR / name).read_text(encoding="utf-8").splitlines()
+        for idx_line, raw in enumerate(lines):
+            code = raw.split("#", 1)[0].rstrip()
+            if not block_opener.match(code):
+                continue
+            indent = len(raw) - len(raw.lstrip("\t"))
+            for nxt_line in range(idx_line + 1, len(lines)):
+                nxt_code = lines[nxt_line].split("#", 1)[0].strip()
+                if not nxt_code:
+                    continue
+                nxt_indent = len(lines[nxt_line]) - len(lines[nxt_line].lstrip("\t"))
+                assert nxt_indent > indent, (
+                    f"{name}:{nxt_line + 1}: expected indented block after '{code.strip()}' at line {idx_line + 1}"
+                )
+                break
+
+    idx_src = (ADDON_DIR / "smart_object_index.gd").read_text(encoding="utf-8")
+    for fn_name in ("query_into", "query_nearest"):
+        body = _extract_gd_function(idx_src, fn_name)
+        assert "PackedStringArray()" not in body and "[]" not in body, (fn_name, body)
+
+    core_body = _extract_gd_function(idx_src, "_query_core")
+    hot_path = core_body.split("if _stale_count == 0:", 1)[0]
+    for forbidden in ("PackedStringArray()", "PackedInt32Array()", "PackedFloat64Array()", "= []"):
+        assert forbidden not in hot_path, (forbidden, hot_path)
+
+
 @pytest.fixture(scope="module")
 def smart_object_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     work_dir = tmp_path_factory.mktemp("aaa_smart_objects")
@@ -118,8 +157,28 @@ def test_deterministic_query_order_and_moving_objects(smart_object_report: dict[
     assert mv["found_at_start"] and mv["old_empty_move1"] and mv["new_found_move1"]
     assert mv["mid_empty_move2"] and mv["new_found_move2"]
     assert mv["veh_old_empty"] and mv["veh_new_found"] and mv["veh_pose_err_m"] < 1e-4
+    assert mv["veh_exit_old_empty"] and mv["veh_exit_local_found"]
     assert mv["loose_old_empty"] and mv["loose_new_found"]
     assert not mv["after_obj_free_valid"] and mv["after_obj_free_hits"] == 0 and mv["active_after_obj_free"] == 0
+
+
+@pytest.mark.godot
+def test_reentrant_slot_released_listeners(smart_object_report: dict[str, Any]) -> None:
+    reent = smart_object_report["reentrancy"]
+    assert reent["query_reent_ok"]
+    assert reent["unreg_reent_ok"]
+    assert reent["prune_reent_ok"]
+    assert reent["rel_all_reent_ok"]
+    assert reent["stale_unreg_ok"]
+
+
+@pytest.mark.godot
+def test_large_nonfinite_queries_and_cell_size_rehash(smart_object_report: dict[str, Any]) -> None:
+    eq = smart_object_report["edge_queries"]
+    assert not eq["nan_claim"] and not eq["inf_claim"]
+    assert eq["nonfinite_all_empty"]
+    assert eq["huge_radius_matches"] and eq["huge_radius_ms"] < 5.0
+    assert eq["rehash_mismatches"] == 0
 
 
 @pytest.mark.godot
