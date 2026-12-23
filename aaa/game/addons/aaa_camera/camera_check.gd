@@ -12,6 +12,22 @@ const OrbitRig := preload("res://addons/aaa_camera/orbit_rig.gd")
 const WallAvoid := preload("res://addons/aaa_camera/wall_avoid.gd")
 const CameraShake := preload("res://addons/aaa_camera/shake.gd")
 
+const MINIMAL_CUSTOM_RIG_SRC := """extends Node3D
+var rig_pos: Vector3 = Vector3(3.0, 2.0, -4.0)
+
+func is_rig_available() -> bool:
+	return is_inside_tree()
+
+func step_rig(_dt: float) -> void:
+	pass
+
+func get_pivot_position() -> Vector3:
+	return Vector3(3.0, 1.5, -1.0)
+
+func get_camera_transform() -> Transform3D:
+	return Transform3D(Basis.IDENTITY, rig_pos)
+"""
+
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -157,6 +173,60 @@ func _check_corridors() -> Dictionary:
 			total_corridors += 1
 		batch_root.free()
 
+	# Near-wall overlap check (Fault #3): pivot within 0.10 m (< probe_radius 0.22 m) of a multi-shape StaticBody3D wall.
+	var nw_root := Node3D.new()
+	root.add_child(nw_root)
+	var nw_rng := RandomNumberGenerator.new()
+	nw_rng.seed = 40404
+	var nw_spec := _build_near_wall_corridor(nw_root, Vector3.ZERO)
+	var nw_boxes: Array[AABB] = nw_spec["boxes"]
+	await physics_frame
+	await physics_frame
+	var nw_target := Node3D.new()
+	nw_root.add_child(nw_target)
+	var nw_cam := Camera3D.new()
+	nw_cam.near = 0.05
+	nw_root.add_child(nw_cam)
+	var nw_brain := CameraBrain.new()
+	nw_brain.manual_step = true
+	nw_brain.camera = nw_cam
+	nw_brain.wall_probe_radius = 0.22
+	nw_root.add_child(nw_brain)
+	var nw_orbit := OrbitRig.new()
+	nw_orbit.priority = 10
+	nw_orbit.target = nw_target
+	nw_orbit.distance = 3.0
+	nw_orbit.pivot_offset = Vector3(0.0, 1.4, 0.0)
+	nw_orbit.set_angles(deg_to_rad(-75.0), deg_to_rad(-8.0), true)
+	nw_brain.add_child(nw_orbit)
+	var nw_follow := FollowRig.new()
+	nw_follow.priority = 20
+	nw_follow.active = false
+	nw_follow.target = nw_target
+	nw_follow.distance = 3.0
+	nw_follow.shoulder_offset = Vector3(0.45, 0.1, 0.0)
+	nw_follow.pivot_offset = Vector3(0.0, 1.4, 0.0)
+	nw_follow.blend_duration = 0.3
+	nw_brain.add_child(nw_follow)
+	# Corridor interior X is [-0.7, +0.7]; place target at x = +0.60 (0.10 m from right wall, overlapping probe sphere!).
+	nw_target.global_transform = Transform3D(Basis.IDENTITY, Vector3(0.60, 0.0, -1.0))
+	nw_brain.snap_to_active()
+	var nw_inside := 0
+	var nw_steps := 0
+	var nw_max_casts := 0
+	for k: int in range(30):
+		if k == 15:
+			nw_follow.active = true
+		nw_target.global_position = Vector3(0.60, 0.0, -1.0 - float(k) * 0.2)
+		nw_orbit.add_look_input(0.04, 0.0)
+		nw_brain.step(DT)
+		nw_steps += 1
+		if nw_brain.last_frame_shape_casts > nw_max_casts:
+			nw_max_casts = nw_brain.last_frame_shape_casts
+		if _min_distance_to_boxes(nw_cam.global_position, nw_boxes) <= 0.0:
+			nw_inside += 1
+	nw_root.free()
+
 	return {
 		"corridors": total_corridors,
 		"steps": total_steps,
@@ -167,7 +237,34 @@ func _check_corridors() -> Dictionary:
 		"max_shape_casts_per_frame": max_casts,
 		"min_clearance_m": snappedf(min_clearance, 0.0001),
 		"control_without_avoid_inside_wall": control_inside_wall,
+		"near_wall_steps": nw_steps,
+		"near_wall_inside_count": nw_inside,
+		"near_wall_max_casts": nw_max_casts,
 	}
+
+
+func _build_near_wall_corridor(parent: Node3D, origin: Vector3) -> Dictionary:
+	var hw := 0.7
+	var h := 2.6
+	var t := 0.4
+	var boxes: Array[AABB] = [
+		_make_box(origin, Vector3(-hw - t, 0.0, -12.0), Vector3(-hw, h, 2.0)),
+		_make_box(origin, Vector3(hw, 0.0, -12.0), Vector3(hw + t, h, 2.0)),
+		_make_box(origin, Vector3(-hw - t, 0.0, 2.0), Vector3(hw + t, h, 2.0 + t)),
+		_make_box(origin, Vector3(-hw - t, h, -12.0), Vector3(hw + t, h + t, 2.0 + t)),
+		_make_box(origin, Vector3(-hw - t, -t, -12.0), Vector3(hw + t, 0.0, 2.0 + t)),
+	]
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	parent.add_child(body)
+	for box: AABB in boxes:
+		var cs := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = box.size
+		cs.shape = shape
+		cs.position = box.position + box.size * 0.5
+		body.add_child(cs)
+	return {"boxes": boxes}
 
 
 func _build_corridor(parent: Node3D, origin: Vector3, rng: RandomNumberGenerator) -> Dictionary:
@@ -269,7 +366,8 @@ func _check_blends() -> Dictionary:
 	container.add_child(cam)
 	var brain := CameraBrain.new()
 	brain.manual_step = true
-	brain.wall_avoid_enabled = false
+	# Keep wall avoidance enabled in open space to ensure unobstructed blends and cuts are never damped (Fault #4).
+	brain.wall_avoid_enabled = true
 	brain.camera = cam
 	container.add_child(brain)
 
@@ -303,13 +401,17 @@ func _check_blends() -> Dictionary:
 	rig_c.set_angles(deg_to_rad(-40.0), deg_to_rad(-8.0), true)
 	brain.add_child(rig_c)
 
-	# Scenario A: clean moving blend Follow -> Orbit.
+	# Scenario A: clean moving blend Follow -> Orbit (position + angular speed continuity).
 	target.global_position = Vector3.ZERO
 	brain.snap_to_active()
 	var prev_pos := cam.global_position
 	var prev_vel := Vector3.ZERO
+	var prev_rot := cam.global_basis.get_rotation_quaternion().normalized()
+	var prev_ang_speed := 0.0
 	var start_dv := 0.0
 	var end_dv := 0.0
+	var start_ang_dv := 0.0
+	var end_ang_dv := 0.0
 	var max_step_a := 0.0
 	var max_dv_a := 0.0
 	for frame: int in range(1, 95):
@@ -321,6 +423,9 @@ func _check_blends() -> Dictionary:
 		var vel := (pos - prev_pos) / DT
 		var step_m := pos.distance_to(prev_pos)
 		var dv := vel.distance_to(prev_vel)
+		var rot := cam.global_basis.get_rotation_quaternion().normalized()
+		var ang_speed := rad_to_deg(prev_rot.angle_to(rot)) / DT
+		var ang_dv := absf(ang_speed - prev_ang_speed)
 		if frame > 2:
 			if step_m > max_step_a:
 				max_step_a = step_m
@@ -328,10 +433,14 @@ func _check_blends() -> Dictionary:
 				max_dv_a = dv
 			if frame == 30:
 				start_dv = dv
+				start_ang_dv = ang_dv
 			if frame == 60:
 				end_dv = dv
+				end_ang_dv = ang_dv
 		prev_pos = pos
 		prev_vel = vel
+		prev_rot = rot
+		prev_ang_speed = ang_speed
 
 	# Scenario B: mid-blend interruption (A -> B interrupted at frame 15 of blend by C).
 	rig_b.active = false
@@ -341,7 +450,10 @@ func _check_blends() -> Dictionary:
 	brain.snap_to_active()
 	prev_pos = cam.global_position
 	prev_vel = Vector3.ZERO
+	prev_rot = cam.global_basis.get_rotation_quaternion().normalized()
+	prev_ang_speed = 0.0
 	var interrupt_dv := 0.0
+	var interrupt_ang_dv := 0.0
 	var max_dv_b := 0.0
 	for frame: int in range(1, 85):
 		target.global_position = Vector3(float(frame) * DT * 5.0, 0.0, 0.0)
@@ -353,26 +465,80 @@ func _check_blends() -> Dictionary:
 		var pos := cam.global_position
 		var vel := (pos - prev_pos) / DT
 		var dv := vel.distance_to(prev_vel)
+		var rot := cam.global_basis.get_rotation_quaternion().normalized()
+		var ang_speed := rad_to_deg(prev_rot.angle_to(rot)) / DT
+		var ang_dv := absf(ang_speed - prev_ang_speed)
 		if frame > 2:
 			if dv > max_dv_b:
 				max_dv_b = dv
 			if frame == 35:
 				interrupt_dv = dv
+				interrupt_ang_dv = ang_dv
 		prev_pos = pos
 		prev_vel = vel
+		prev_rot = rot
+		prev_ang_speed = ang_speed
 	var ended_on_c := (brain.get_active_rig() == rig_c) and (not brain.is_blending())
 	var final_fov_c := cam.fov
+
+	# Scenario C: 0-second cut (2.0 m -> 5.0 m) in open space with wall_avoid_enabled = true must land immediately.
+	rig_a.active = true
+	rig_b.active = false
+	rig_c.active = false
+	rig_a.distance = 2.0
+	rig_a.shoulder_offset = Vector3.ZERO
+	var rig_cut := OrbitRig.new()
+	rig_cut.priority = 40
+	rig_cut.active = false
+	rig_cut.target = target
+	rig_cut.distance = 5.0
+	rig_cut.blend_duration = 0.0
+	rig_cut.set_angles(0.0, 0.0, true)
+	brain.add_child(rig_cut)
+	brain.reset()
+	target.global_position = Vector3.ZERO
+	brain.snap_to_active()
+	brain.step(DT)
+	rig_cut.active = true
+	brain.step(DT)
+	var cut_dist := cam.global_position.distance_to(rig_cut.get_pivot_position())
+	var cut_dist_err_m := absf(cut_dist - 5.0)
+
+	# Scenario D (Fault #7): stale velocity after empty period must NOT inject velocity on reactivation.
+	rig_cut.active = false
+	rig_b.active = false
+	rig_c.active = false
+	rig_a.active = true
+	brain.reset()
+	target.global_position = Vector3.ZERO
+	brain.snap_to_active()
+	for frame: int in range(1, 20):
+		target.global_position = Vector3(float(frame) * DT * 5.0, 0.0, 0.0)
+		brain.step(DT)
+	rig_a.active = false
+	for _idle_f: int in range(5):
+		brain.step(DT)
+	var pos_before_reactivate := cam.global_position
+	rig_b.active = true
+	rig_b.blend_duration = 0.4
+	brain.step(DT)
+	var reactivate_first_speed_mps := cam.global_position.distance_to(pos_before_reactivate) / DT
 	container.free()
 
 	return {
 		"clean_start_dv_mps": snappedf(start_dv, 0.0001),
 		"clean_end_dv_mps": snappedf(end_dv, 0.0001),
+		"clean_start_ang_dv_dps": snappedf(start_ang_dv, 0.01),
+		"clean_end_ang_dv_dps": snappedf(end_ang_dv, 0.01),
 		"clean_max_step_m": snappedf(max_step_a, 0.0001),
 		"clean_max_dv_mps": snappedf(max_dv_a, 0.0001),
 		"interrupt_dv_mps": snappedf(interrupt_dv, 0.0001),
+		"interrupt_ang_dv_dps": snappedf(interrupt_ang_dv, 0.01),
 		"interrupt_max_dv_mps": snappedf(max_dv_b, 0.0001),
 		"ended_on_c": ended_on_c,
 		"final_fov_c": snappedf(final_fov_c, 0.01),
+		"cut_dist_err_m": snappedf(cut_dist_err_m, 0.0001),
+		"reactivate_first_speed_mps": snappedf(reactivate_first_speed_mps, 0.0001),
 	}
 
 
@@ -575,6 +741,39 @@ func _check_freed_target_and_rig() -> Dictionary:
 	brain.step(DT)
 	var empty_after_last_free := brain.get_active_rig() == null and cam.global_position.is_finite()
 	var casts_when_empty := brain.last_frame_shape_casts
+
+	# Fault #1a: non-child rig registered via register_rig() freed mid-blend must coast cleanly (no teleport to origin).
+	var far_target_a := Node3D.new()
+	far_target_a.position = Vector3(50.0, 0.0, -30.0)
+	var far_target_b := Node3D.new()
+	far_target_b.position = Vector3(53.0, 0.0, -30.0)
+	container.add_child(far_target_a)
+	container.add_child(far_target_b)
+	var ext_rig_a := FollowRig.new()
+	ext_rig_a.priority = 10
+	ext_rig_a.target = far_target_a
+	ext_rig_a.distance = 3.0
+	var ext_rig_b := OrbitRig.new()
+	ext_rig_b.priority = 20
+	ext_rig_b.active = false
+	ext_rig_b.target = far_target_b
+	ext_rig_b.distance = 3.5
+	ext_rig_b.blend_duration = 0.5
+	container.add_child(ext_rig_a)
+	container.add_child(ext_rig_b)
+	brain.reset()
+	brain.register_rig(ext_rig_a)
+	brain.register_rig(ext_rig_b)
+	brain.snap_to_active()
+	for _k: int in range(5):
+		brain.step(DT)
+	ext_rig_b.active = true
+	for _k: int in range(5):
+		brain.step(DT)
+	var pos_before_ext_free := cam.global_position
+	ext_rig_a.free()
+	brain.step(DT)
+	var mid_blend_free_step_m := cam.global_position.distance_to(pos_before_ext_free)
 	container.free()
 
 	return {
@@ -586,6 +785,7 @@ func _check_freed_target_and_rig() -> Dictionary:
 		"prev_null_after_rig_free": prev_null_after_rig_free,
 		"empty_after_last_free": empty_after_last_free,
 		"casts_when_empty": casts_when_empty,
+		"mid_blend_free_step_m": snappedf(mid_blend_free_step_m, 0.0001),
 		"event_count": events.size(),
 	}
 
@@ -674,13 +874,21 @@ func _check_robustness() -> Dictionary:
 	var container := Node3D.new()
 	root.add_child(container)
 
-	# 1. Idle brain has zero processing and zero debug nodes.
+	# 1. Idle brain defaults to UpdateMode.PHYSICS, has zero processing, and zero debug nodes.
 	var idle_brain := CameraBrain.new()
 	container.add_child(idle_brain)
-	var idle_no_proc := (not idle_brain.is_processing()) and (not idle_brain.is_physics_processing())
-	var idle_no_debug := not idle_brain.has_debug_view()
+	var default_physics_mode: bool = idle_brain.update_mode == CameraBrain.UpdateMode.PHYSICS
+	var idle_no_proc: bool = (not idle_brain.is_processing()) and (not idle_brain.is_physics_processing())
+	var idle_no_debug: bool = not idle_brain.has_debug_view()
 
-	# 2. NaN / Inf / empty inputs + pause + tree exit/re-enter + debug toggle.
+	# Fault #9: WallAvoid.new(NAN) keeps both property and SphereShape3D radius synced at 0.22 m.
+	var wa_nan_ctor := WallAvoid.new(NAN)
+	var nan_ctor_radius_ok: bool = (
+		absf(wa_nan_ctor.probe_radius - 0.22) < 1e-5
+		and absf(wa_nan_ctor.get_probe_shape_radius() - 0.22) < 1e-5
+	)
+
+	# 2. NaN / Inf / empty inputs + pause velocity-spike guard + tree exit/re-enter + debug toggle.
 	var target := Node3D.new()
 	target.position = Vector3(1.0, 0.0, -2.0)
 	container.add_child(target)
@@ -709,28 +917,43 @@ func _check_robustness() -> Dictionary:
 	brain.step(0.0)
 	var wa_nan := brain.wall_avoid.resolve(null, Vector3(NAN, 0.0, 0.0), Vector3(1.0, INF, 0.0), NAN)
 	brain.step(1.0 / 60.0)
-	var nan_safe := cam.global_transform.is_finite() and is_finite(cam.fov) and wa_nan.is_finite()
+	var nan_safe: bool = cam.global_transform.is_finite() and is_finite(cam.fov) and wa_nan.is_finite()
 
-	# Pause/unpause + tree exit/re-enter clears state cleanly.
+	# Pause/unpause with target teleport during pause must not inject a huge coast velocity on immediate switch.
 	brain.add_trauma(0.9)
 	brain.step(1.0 / 60.0)
 	brain.notification(Node.NOTIFICATION_PAUSED)
+	target.position += Vector3(10.0, 0.0, 0.0)
 	brain.notification(Node.NOTIFICATION_UNPAUSED)
 	brain.step(1.0 / 60.0)
-	var pause_safe := cam.global_transform.is_finite()
+	var pos_after_unpause := cam.global_position
+	var pause_alt_rig := OrbitRig.new()
+	pause_alt_rig.priority = 15
+	pause_alt_rig.target = target
+	pause_alt_rig.distance = 4.0
+	pause_alt_rig.blend_duration = 0.4
+	brain.add_child(pause_alt_rig)
+	brain.step(1.0 / 60.0)
+	var pause_safe: bool = (
+		cam.global_transform.is_finite()
+		and cam.global_position.distance_to(pos_after_unpause) < 0.25
+	)
+	brain.remove_child(pause_alt_rig)
+	pause_alt_rig.free()
+
 	container.remove_child(brain)
-	var clean_after_exit := (not brain.is_blending()) and brain.shake.get_trauma() == 0.0 and brain.get_active_rig() == null
+	var clean_after_exit: bool = (not brain.is_blending()) and brain.shake.get_trauma() == 0.0 and brain.get_active_rig() == null
 	container.add_child(brain)
 	brain.step(1.0 / 60.0)
-	var works_after_reenter := brain.get_active_rig() == orbit and cam.global_transform.is_finite()
+	var works_after_reenter: bool = brain.get_active_rig() == orbit and cam.global_transform.is_finite()
 
 	# Debug view lifecycle (zero cost off, creates on demand, tears down cleanly).
 	brain.debug_draw = true
 	brain.step(1.0 / 60.0)
-	var debug_created := brain.has_debug_view()
+	var debug_created: bool = brain.has_debug_view()
 	brain.debug_draw = false
 	await process_frame
-	var debug_torn_down := not brain.has_debug_view()
+	var debug_torn_down: bool = not brain.has_debug_view()
 
 	# 3. Re-entrant listener modifying rig list and calling step() inside signal callbacks.
 	var rig_extra := FollowRig.new()
@@ -755,14 +978,88 @@ func _check_robustness() -> Dictionary:
 	)
 	rig_extra.active = true
 	brain.step(1.0 / 60.0)
-	var reentrant_ok := (
-		reentrant_log["changed"] == 1
-		and reentrant_log["blend"] == 1
+	var reentrant_ok: bool = (
+		int(reentrant_log["changed"]) == 1
+		and int(reentrant_log["blend"]) == 1
 		and brain.get_active_rig() == rig_extra
 		and cam.global_transform.is_finite()
 	)
 
-	# 4. Two independent CameraBrain instances at once with zero cross-talk.
+	# 4. Fault #2: minimal custom rig implementing only the 4 documented methods (no priority property).
+	var custom_script := GDScript.new()
+	custom_script.source_code = MINIMAL_CUSTOM_RIG_SRC
+	custom_script.reload()
+	var custom_rig := Node3D.new()
+	custom_rig.set_script(custom_script)
+	var custom_cam := Camera3D.new()
+	var custom_brain := CameraBrain.new()
+	custom_brain.manual_step = true
+	custom_brain.wall_avoid_enabled = false
+	custom_brain.camera = custom_cam
+	container.add_child(custom_cam)
+	container.add_child(custom_brain)
+	custom_brain.add_child(custom_rig)
+	custom_brain.snap_to_active()
+	custom_brain.step(1.0 / 60.0)
+	var custom_rig_ok: bool = (
+		custom_brain.get_active_rig() == custom_rig
+		and custom_cam.global_position.distance_to(Vector3(3.0, 2.0, -4.0)) < 0.001
+	)
+
+	# 5. Faults #1b, #5, #6: automatic _physics_process mode — unregister and freeing last rig clear state & stop ticking.
+	var auto_target := Node3D.new()
+	var auto_cam := Camera3D.new()
+	var auto_brain := CameraBrain.new()
+	auto_brain.camera = auto_cam
+	container.add_child(auto_target)
+	container.add_child(auto_cam)
+	container.add_child(auto_brain)
+	var auto_events: Array[Dictionary] = []
+	auto_brain.active_rig_changed.connect(func(p: Node3D, c: Node3D) -> void:
+		auto_events.append({"prev_null": p == null, "curr_null": c == null})
+	)
+	var auto_rig_1 := FollowRig.new()
+	auto_rig_1.priority = 10
+	auto_rig_1.target = auto_target
+	container.add_child(auto_rig_1)
+	auto_brain.register_rig(auto_rig_1)
+	await physics_frame
+	await physics_frame
+	var auto_activated: bool = auto_brain.get_active_rig() == auto_rig_1 and auto_brain.is_physics_processing()
+	auto_brain.unregister_rig(auto_rig_1)
+	await physics_frame
+	await physics_frame
+	var auto_unreg_cleared: bool = (
+		auto_brain.get_active_rig() == null
+		and not auto_brain.is_physics_processing()
+		and not auto_brain.is_processing()
+	)
+	# Now start a blend to a second rig, free the first (so only second remains), then free the last active rig mid-blend!
+	var auto_rig_2 := OrbitRig.new()
+	auto_rig_2.priority = 20
+	auto_rig_2.target = auto_target
+	auto_rig_2.blend_duration = 1.0
+	container.add_child(auto_rig_2)
+	auto_brain.register_rig(auto_rig_1)
+	await physics_frame
+	auto_brain.register_rig(auto_rig_2)
+	await physics_frame
+	auto_brain.unregister_rig(auto_rig_1)
+	var events_before_last_free := auto_events.size()
+	auto_rig_2.free()
+	await physics_frame
+	await physics_frame
+	var auto_last_free_ok: bool = (
+		auto_brain.get_active_rig() == null
+		and not auto_brain.is_blending()
+		and not auto_brain.is_physics_processing()
+		and not auto_brain.is_processing()
+		and auto_events.size() > events_before_last_free
+		and bool(auto_events[auto_events.size() - 1]["prev_null"])
+		and bool(auto_events[auto_events.size() - 1]["curr_null"])
+	)
+
+	# 6. Two independent CameraBrain instances at once with zero cross-talk.
 	var t1 := Node3D.new()
 	t1.position = Vector3(-20.0, 0.0, 0.0)
 	var t2 := Node3D.new()
@@ -796,7 +1093,7 @@ func _check_robustness() -> Dictionary:
 	b1.add_trauma(0.8)
 	b1.step(1.0 / 60.0)
 	b2.step(1.0 / 60.0)
-	var two_instances_ok := (
+	var two_instances_ok: bool = (
 		c1.global_position.x < -15.0
 		and c2.global_position.x > 15.0
 		and b1.shake.is_active()
@@ -805,8 +1102,10 @@ func _check_robustness() -> Dictionary:
 	container.free()
 
 	return {
+		"default_physics_mode": default_physics_mode,
 		"idle_no_proc": idle_no_proc,
 		"idle_no_debug": idle_no_debug,
+		"nan_ctor_radius_ok": nan_ctor_radius_ok,
 		"nan_safe": nan_safe,
 		"pause_safe": pause_safe,
 		"clean_after_exit": clean_after_exit,
@@ -814,6 +1113,10 @@ func _check_robustness() -> Dictionary:
 		"debug_created": debug_created,
 		"debug_torn_down": debug_torn_down,
 		"reentrant_ok": reentrant_ok,
+		"custom_rig_ok": custom_rig_ok,
+		"auto_activated": auto_activated,
+		"auto_unreg_cleared": auto_unreg_cleared,
+		"auto_last_free_ok": auto_last_free_ok,
 		"two_instances_ok": two_instances_ok,
 	}
 

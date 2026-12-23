@@ -36,8 +36,9 @@ signal blend_finished(current_rig: Node3D)
 	set(value):
 		manual_step = value
 		_update_processing()
-## Selects `_process` (`IDLE`) or `_physics_process` (`PHYSICS`) for automatic stepping.
-@export var update_mode: UpdateMode = UpdateMode.IDLE:
+## Selects `_physics_process` (`PHYSICS`, default — safe for single- and multi-threaded 3D physics) or `_process`
+## (`IDLE`, requires single-threaded physics when `wall_avoid_enabled` is true).
+@export var update_mode: UpdateMode = UpdateMode.PHYSICS:
 	set(value):
 		update_mode = value
 		_update_processing()
@@ -111,7 +112,9 @@ var last_resolved_position: Vector3 = Vector3.ZERO
 
 var _rigs: Array[Node3D] = []
 var _active_rig: Node3D = null
+var _has_active_rig: bool = false
 var _from_rig: Node3D = null
+var _has_from_rig: bool = false
 var _blend_active: bool = false
 var _blend_elapsed: float = 0.0
 var _blend_duration: float = 0.0
@@ -208,9 +211,10 @@ func unregister_rig(rig: Node3D) -> void:
 	var idx := _rigs.find(rig)
 	if idx >= 0:
 		_rigs.remove_at(idx)
-	if is_instance_valid(_from_rig) and _from_rig == rig:
+	if _has_from_rig and is_instance_valid(_from_rig) and _from_rig == rig:
 		_promote_from_to_coast()
 		_from_rig = null
+		_has_from_rig = false
 	_update_processing()
 
 
@@ -271,9 +275,11 @@ func snap_to_active() -> void:
 	var best := _pick_best_rig()
 	_blend_active = false
 	_from_rig = null
+	_has_from_rig = false
 	_blend_elapsed = 0.0
 	_blend_duration = 0.0
 	_active_rig = best
+	_has_active_rig = best != null
 	wall_avoid.reset()
 	last_frame_shape_casts = 0
 	if best == null:
@@ -317,11 +323,12 @@ func step(dt: float) -> void:
 
 	_prune_invalid_rigs()
 	var best := _pick_best_rig()
-	var active_valid := is_instance_valid(_active_rig)
+	var active_valid := _has_active_rig and is_instance_valid(_active_rig)
 	var prev_valid: Node3D = _active_rig if active_valid else null
-	var active_was_freed := (_active_rig != null) and (not active_valid)
+	var active_was_freed := _has_active_rig and (not active_valid)
 	if active_was_freed:
 		_active_rig = null
+		_has_active_rig = false
 
 	if best != prev_valid or active_was_freed:
 		emit_changed = true
@@ -329,23 +336,34 @@ func step(dt: float) -> void:
 		sig_curr_rig = best
 		if best == null:
 			_active_rig = null
+			_has_active_rig = false
 			_from_rig = null
+			_has_from_rig = false
 			_blend_active = false
+			_out_vel = Vector3.ZERO
+			_out_ang_vel = Vector3.ZERO
+			_out_pivot_vel = Vector3.ZERO
+			_out_fov_vel = 0.0
 		else:
 			var dur := _rig_blend_duration(best)
 			if not _has_pose or dur <= 1e-5:
 				_blend_active = false
 				_from_rig = null
+				_has_from_rig = false
 				_active_rig = best
+				_has_active_rig = true
+				wall_avoid.reset()
 				_reset_rig(best)
 			else:
-				var was_from := is_instance_valid(_from_rig) and best == _from_rig
+				var was_from := _has_from_rig and is_instance_valid(_from_rig) and best == _from_rig
 				var can_live_from := (not _blend_active) and prev_valid != null and _is_rig_available(prev_valid)
 				if can_live_from:
 					_from_rig = prev_valid
+					_has_from_rig = true
 					_seed_from_last_from_output()
 				else:
 					_from_rig = null
+					_has_from_rig = false
 					_seed_coast_from_output()
 				if not was_from:
 					_reset_rig(best)
@@ -354,6 +372,7 @@ func step(dt: float) -> void:
 					if prev_tgt != null and prev_tgt == next_tgt:
 						_seed_rig_pivot_velocity(best, _out_pivot_vel)
 				_active_rig = best
+				_has_active_rig = true
 				_blend_active = true
 				_blend_elapsed = 0.0
 				_blend_duration = dur
@@ -361,7 +380,7 @@ func step(dt: float) -> void:
 				sig_from_rig = _from_rig
 				sig_blend_dur = dur
 
-	if _active_rig == null:
+	if not _has_active_rig:
 		shake.step(safe_dt)
 		_in_step = false
 		_update_processing()
@@ -384,13 +403,14 @@ func step(dt: float) -> void:
 		if _blend_elapsed >= _blend_duration:
 			_blend_active = false
 			_from_rig = null
+			_has_from_rig = false
 			emit_blend_end = true
 		else:
 			var from_pos: Vector3
 			var from_rot: Quaternion
 			var from_pivot: Vector3
 			var from_fov: float
-			if _from_rig != null and is_instance_valid(_from_rig) and _is_rig_available(_from_rig):
+			if _has_from_rig and is_instance_valid(_from_rig) and _is_rig_available(_from_rig):
 				_step_rig(_from_rig, safe_dt)
 				var fx := _rig_transform(_from_rig)
 				from_pos = fx.origin
@@ -407,9 +427,10 @@ func step(dt: float) -> void:
 				_from_last_pivot = from_pivot
 				_from_last_fov = from_fov
 			else:
-				if _from_rig != null:
+				if _has_from_rig:
 					_promote_from_to_coast()
 					_from_rig = null
+					_has_from_rig = false
 				_coast_elapsed += safe_dt
 				var factor := (1.0 - exp(-COAST_DECAY * _coast_elapsed)) / COAST_DECAY
 				from_pos = _coast_pos + _coast_vel * factor
@@ -488,7 +509,9 @@ func _reset_runtime_state(exiting_tree: bool) -> void:
 	set_process(false)
 	set_physics_process(false)
 	_active_rig = null
+	_has_active_rig = false
 	_from_rig = null
+	_has_from_rig = false
 	_blend_active = false
 	_blend_elapsed = 0.0
 	_blend_duration = 0.0
@@ -521,7 +544,7 @@ func _update_processing() -> void:
 		set_process(false)
 		set_physics_process(false)
 		return
-	var need_tick := not _rigs.is_empty() or _blend_active or shake.is_active()
+	var need_tick := not _rigs.is_empty() or _has_active_rig or _blend_active or shake.is_active()
 	set_process(need_tick and update_mode == UpdateMode.IDLE)
 	set_physics_process(need_tick and update_mode == UpdateMode.PHYSICS)
 
@@ -628,7 +651,11 @@ func _rig_priority(rig: Node3D) -> int:
 		return (rig as FollowRig).priority
 	if rig is OrbitRig:
 		return (rig as OrbitRig).priority
-	return int(rig.get(&"priority"))
+	if &"priority" in rig:
+		var raw: Variant = rig.get(&"priority")
+		if raw is int or raw is float:
+			return int(raw)
+	return 0
 
 
 func _rig_blend_duration(rig: Node3D) -> float:
@@ -638,7 +665,9 @@ func _rig_blend_duration(rig: Node3D) -> float:
 	elif rig is OrbitRig:
 		raw = (rig as OrbitRig).blend_duration
 	elif &"blend_duration" in rig:
-		raw = float(rig.get(&"blend_duration"))
+		var raw_val: Variant = rig.get(&"blend_duration")
+		if raw_val is int or raw_val is float:
+			raw = float(raw_val)
 	return maxf(raw, 0.0) if is_finite(raw) else 0.0
 
 
@@ -705,7 +734,10 @@ func _rig_fov(rig: Node3D) -> float:
 	if rig is OrbitRig:
 		return (rig as OrbitRig).get_camera_fov()
 	if rig.has_method(&"get_camera_fov"):
-		return float(rig.call(&"get_camera_fov"))
+		var raw_fov: Variant = rig.call(&"get_camera_fov")
+		if raw_fov is int or raw_fov is float:
+			var f := float(raw_fov)
+			return clampf(f, 10.0, 140.0) if is_finite(f) else 65.0
 	return 65.0
 
 

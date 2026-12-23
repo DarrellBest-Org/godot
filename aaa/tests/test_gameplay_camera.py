@@ -102,6 +102,8 @@ def test_never_inside_wall_across_1000_seeded_corridors(camera_report: dict[str,
     # Confirm wall avoidance actually engaged and that disabling it causes real wall penetrations.
     assert c["pulled_in_count"] > 1000, c
     assert c["control_without_avoid_inside_wall"] > 50, c
+    # Near-wall overlap case: pivot 0.10 m (< probe_radius 0.22 m) from a multi-shape StaticBody3D corridor wall.
+    assert c["near_wall_steps"] == 30 and c["near_wall_inside_count"] == 0 and c["near_wall_max_casts"] <= 1, c
 
 
 @pytest.mark.godot
@@ -110,12 +112,19 @@ def test_blends_have_no_jump_in_position_or_speed(camera_report: dict[str, Any])
     # Quintic smootherstep has zero first and second derivatives at endpoints, so start/end velocity deltas are tiny.
     assert b["clean_start_dv_mps"] < 0.5, b
     assert b["clean_end_dv_mps"] < 0.5, b
+    assert b["clean_start_ang_dv_dps"] < 15.0, b
+    assert b["clean_end_ang_dv_dps"] < 15.0, b
     assert b["clean_max_step_m"] < 0.35, b
     assert b["clean_max_dv_mps"] < 2.0, b
-    # Mid-blend interruption coasts smoothly from current velocity with no speed discontinuity.
+    # Mid-blend interruption coasts smoothly from current linear and angular velocity with no discontinuity.
     assert b["interrupt_dv_mps"] < 1.2, b
+    assert b["interrupt_ang_dv_dps"] < 45.0, b
     assert b["interrupt_max_dv_mps"] < 3.5, b
     assert b["ended_on_c"] is True and b["final_fov_c"] == pytest.approx(75.0, abs=0.05), b
+    # Open-space 0-second cut (2 m -> 5 m) with wall_avoid_enabled=true must not be damped.
+    assert b["cut_dist_err_m"] < 0.001, b
+    # Reactivating after an idle/empty period must not inject stale pre-stop velocity.
+    assert b["reactivate_first_speed_mps"] < 0.5, b
 
 
 @pytest.mark.godot
@@ -135,6 +144,7 @@ def test_freed_target_and_rig_hand_over_cleanly(camera_report: dict[str, Any]) -
     assert h["settled_on_b_mm"] < 1.0, h
     assert h["switched_to_c"] is True and h["prev_null_after_rig_free"] is True, h
     assert h["empty_after_last_free"] is True and h["casts_when_empty"] == 0, h
+    assert h["mid_blend_free_step_m"] < 0.25, h
     assert h["event_count"] >= 3, h
 
 
@@ -152,8 +162,10 @@ def test_shake_determinism_falloff_and_zero_scale(camera_report: dict[str, Any])
 def test_robustness_idle_nan_pause_reenter_reentrancy_and_multi_instance(camera_report: dict[str, Any]) -> None:
     r = camera_report["robustness"]
     for key in (
+        "default_physics_mode",
         "idle_no_proc",
         "idle_no_debug",
+        "nan_ctor_radius_ok",
         "nan_safe",
         "pause_safe",
         "clean_after_exit",
@@ -161,6 +173,10 @@ def test_robustness_idle_nan_pause_reenter_reentrancy_and_multi_instance(camera_
         "debug_created",
         "debug_torn_down",
         "reentrant_ok",
+        "custom_rig_ok",
+        "auto_activated",
+        "auto_unreg_cleared",
+        "auto_last_free_ok",
         "two_instances_ok",
     ):
         assert r[key] is True, (key, r)
