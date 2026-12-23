@@ -35,4 +35,4 @@ func _ready() -> void:
 
 	var cam := get_node_or_null("view_1_valley") as Camera3D
 	if cam != null:
-		terrain.step(cam.global_position, 0.0)
+		terrain.flush_streaming(cam.global_position)

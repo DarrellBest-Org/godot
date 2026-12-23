@@ -1,23 +1,31 @@
 class_name AaaTerrainTile
 extends RefCounted
 ## One square height-field tile of `(tile_cells + 1) x (tile_cells + 1)` vertices plus helpers for exact bilinear
-## sampling, border-seamless normals, and 16-bit PNG / EXR height image decoding.
+## sampling, border-seamless normals, and hardened 16-bit PNG / EXR height image decoding.
 ##
 ## Adjacent tiles duplicate their shared edge vertices (`lx = tile_cells` matches neighbor `lx = 0`), so linear
 ## sampling inside any tile produces zero seams across tile boundaries.
 
 const PNG_SIG := [137, 80, 78, 71, 13, 10, 26, 10]
+const MAX_PNG_DIM := 16384
+const MAX_PNG_PIXELS := 67108864  # 8192 x 8192 cap against decompression/memory bombs
 
 var coord := Vector2i.ZERO
 var cells := 128
 var samples := 129
 var heights := PackedFloat32Array()
+## Pre-packed float32 byte view of `heights` (filled off-thread to avoid main-thread conversion allocations).
+var height_bytes := PackedByteArray()
 ## RGBA8: R = nx * 0.5 + 0.5, G = nz * 0.5 + 0.5, B = 0, A = hole mask (255 = hole, 0 = solid).
 var normals_holes := PackedByteArray()
 ## RGBA8 material weights for layers 0..3 (sum across weights_a + weights_b = 255).
 var weights_a := PackedByteArray()
 ## RGBA8 material weights for layers 4..7.
 var weights_b := PackedByteArray()
+## Finite min/max height (metres) over non-hole vertices, used by physics shapes without NaN AABB poisoning.
+var min_height := 0.0
+var max_height := 0.0
+var has_holes := false
 ## Layer index in the GPU `Texture2DArray` pool (`0` when not resident on GPU).
 var gpu_slot := 0
 ## True when edited so unloaded tiles retain modifications in the backing store.
@@ -40,11 +48,17 @@ func reset(tile_coord: Vector2i) -> void:
 	coord = tile_coord
 	gpu_slot = 0
 	dirty = false
+	min_height = 0.0
+	max_height = 0.0
+	has_holes = false
 
 
 ## Fills default flat ground (height 0 m, upward normal, no holes, layer 0 = 1.0).
 func fill_flat(base_height: float = 0.0) -> void:
 	heights.fill(base_height)
+	min_height = base_height
+	max_height = base_height
+	has_holes = false
 	var count := samples * samples
 	for i in count:
 		var o := i * 4
@@ -60,6 +74,30 @@ func fill_flat(base_height: float = 0.0) -> void:
 		weights_b[o + 1] = 0
 		weights_b[o + 2] = 0
 		weights_b[o + 3] = 0
+	height_bytes = heights.to_byte_array()
+
+
+## Recomputes finite min/max height (excluding holes), `has_holes`, and `height_bytes`.
+func refresh_bounds() -> void:
+	var lo := INF
+	var hi := -INF
+	var any_hole := false
+	var any_solid := false
+	var count := samples * samples
+	for i in count:
+		if normals_holes[i * 4 + 3] >= 128:
+			any_hole = true
+		else:
+			var h := heights[i]
+			if h < lo:
+				lo = h
+			if h > hi:
+				hi = h
+			any_solid = true
+	has_holes = any_hole
+	min_height = lo if any_solid else 0.0
+	max_height = hi if any_solid else 0.0
+	height_bytes = heights.to_byte_array()
 
 
 ## Exact bilinear height (metres) at tile-local cell coordinates `(lx, lz)` in `[0, cells]`.
@@ -140,6 +178,30 @@ func recompute_normals(cell_size: float, border_height_fn: Callable) -> void:
 			normals_holes[o + 1] = clampi(roundi((nz * 0.5 + 0.5) * 255.0), 0, 255)
 
 
+## Recomputes central-difference normals only on the 4 outer border rings of the tile (fast refresh when an adjacent
+## tile was edited).
+func recompute_border_normals(cell_size: float, border_height_fn: Callable) -> void:
+	var inv_2s := 1.0 / (2.0 * cell_size)
+	var gx0 := coord.x * cells
+	var gz0 := coord.y * cells
+	for z in samples:
+		var row := z * samples
+		var x_step := 1 if (z == 0 or z == cells) else cells
+		var x := 0
+		while x <= cells:
+			var hl: float = heights[row + x - 1] if x > 0 else float(border_height_fn.call(gx0 + x - 1, gz0 + z))
+			var hr: float = heights[row + x + 1] if x < cells else float(border_height_fn.call(gx0 + x + 1, gz0 + z))
+			var hd: float = heights[row - samples + x] if z > 0 else float(border_height_fn.call(gx0 + x, gz0 + z - 1))
+			var hu: float = heights[row + samples + x] if z < cells else float(border_height_fn.call(gx0 + x, gz0 + z + 1))
+			var dh_dx := (hr - hl) * inv_2s
+			var dh_dz := (hu - hd) * inv_2s
+			var inv_len := 1.0 / sqrt(dh_dx * dh_dx + 1.0 + dh_dz * dh_dz)
+			var o := (row + x) * 4
+			normals_holes[o] = clampi(roundi((-dh_dx * inv_len * 0.5 + 0.5) * 255.0), 0, 255)
+			normals_holes[o + 1] = clampi(roundi((-dh_dz * inv_len * 0.5 + 0.5) * 255.0), 0, 255)
+			x += x_step
+
+
 ## Decodes a height image (`Image`, 16-bit PNG path, or EXR/image path) into float32 metres
 ## (`raw * height_scale + height_offset`). Returns `{"ok": true, "width", "height", "heights"}` or `{"ok": false, "error"}`.
 static func decode_height_image(source: Variant, height_scale: float, height_offset: float) -> Dictionary:
@@ -164,6 +226,10 @@ static func decode_height_image(source: Variant, height_scale: float, height_off
 
 
 static func _decode_godot_image(img: Image, height_scale: float, height_offset: float) -> Dictionary:
+	var w := img.get_width()
+	var h := img.get_height()
+	if w <= 0 or h <= 0 or w > MAX_PNG_DIM or h > MAX_PNG_DIM or w * h > MAX_PNG_PIXELS:
+		return {"ok": false, "error": "invalid height image dimensions: %dx%d" % [w, h]}
 	var rf := img
 	if rf.get_format() != Image.FORMAT_RF:
 		rf = img.duplicate() as Image
@@ -172,15 +238,17 @@ static func _decode_godot_image(img: Image, height_scale: float, height_offset: 
 		rf.convert(Image.FORMAT_RF)
 	var raw := rf.get_data().to_float32_array()
 	var n := raw.size()
+	if n != w * h:
+		return {"ok": false, "error": "decoded height buffer size mismatch"}
 	var out := PackedFloat32Array()
 	out.resize(n)
 	for i in n:
 		out[i] = raw[i] * height_scale + height_offset
-	return {"ok": true, "width": rf.get_width(), "height": rf.get_height(), "heights": out}
+	return {"ok": true, "width": w, "height": h, "heights": out}
 
 
-## Exact 16-bit PNG decoder (color types 0, 2, 4, 6; bit depth 16) so full 1/65535 precision is preserved even if the
-## engine's PNG loader strips 16-bit images to 8-bit. Returns `{}` for 8-bit PNGs (handled by `Image.load_from_file`).
+## Hardened 16-bit PNG decoder (color types 0, 2, 4, 6; bit depth 16) preserving exact 1/65535 precision with strict
+## IHDR, dimension, bounded-decompression, and filter validation. Returns `{}` for non-16-bit PNGs.
 static func _try_decode_png16(path: String, height_scale: float, height_offset: float) -> Dictionary:
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if bytes.size() < 33:
@@ -188,33 +256,43 @@ static func _try_decode_png16(path: String, height_scale: float, height_offset: 
 	for i in 8:
 		if bytes[i] != PNG_SIG[i]:
 			return {}
+	var ihdr_len := _u32be(bytes, 8)
+	if ihdr_len != 13 or bytes.slice(12, 16).get_string_from_ascii() != "IHDR":
+		return {"ok": false, "error": "invalid PNG IHDR chunk"}
 	var width := _u32be(bytes, 16)
 	var height := _u32be(bytes, 20)
 	var bit_depth := bytes[24]
 	var color_type := bytes[25]
 	var interlace := bytes[28]
-	if bit_depth != 16 or interlace != 0:
+	if bit_depth != 16:
 		return {}
+	if interlace != 0:
+		return {"ok": false, "error": "interlaced 16-bit PNG is not supported"}
+	if width <= 0 or height <= 0 or width > MAX_PNG_DIM or height > MAX_PNG_DIM or width * height > MAX_PNG_PIXELS:
+		return {"ok": false, "error": "invalid 16-bit PNG dimensions: %dx%d" % [width, height]}
 	var channels := 1 if color_type == 0 else (3 if color_type == 2 else (2 if color_type == 4 else (4 if color_type == 6 else 0)))
 	if channels == 0:
-		return {}
+		return {"ok": false, "error": "unsupported 16-bit PNG color type %d" % color_type}
 	var idat := PackedByteArray()
 	var pos := 8
 	while pos + 12 <= bytes.size():
 		var clen := _u32be(bytes, pos)
+		if clen < 0 or clen > bytes.size() - pos - 12:
+			return {"ok": false, "error": "truncated PNG chunk"}
 		var ctype := bytes.slice(pos + 4, pos + 8).get_string_from_ascii()
-		if pos + 12 + clen > bytes.size():
-			break
 		if ctype == "IDAT":
 			idat.append_array(bytes.slice(pos + 8, pos + 8 + clen))
 		elif ctype == "IEND":
 			break
 		pos += 12 + clen
-	var raw := idat.decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
+	if idat.is_empty():
+		return {"ok": false, "error": "missing PNG IDAT data"}
 	var bpp := channels * 2
 	var stride := width * bpp
-	if raw.size() < height * (stride + 1):
-		return {"ok": false, "error": "truncated 16-bit PNG IDAT data"}
+	var expected := height * (stride + 1)
+	var raw := idat.decompress_dynamic(expected, FileAccess.COMPRESSION_DEFLATE)
+	if raw.size() != expected:
+		return {"ok": false, "error": "invalid 16-bit PNG IDAT payload size (got %d, expected %d)" % [raw.size(), expected]}
 	var prev := PackedByteArray()
 	prev.resize(stride)
 	var cur := PackedByteArray()
@@ -225,6 +303,8 @@ static func _try_decode_png16(path: String, height_scale: float, height_offset: 
 	for y in height:
 		var row_off := y * (stride + 1)
 		var flt := raw[row_off]
+		if flt > 4:
+			return {"ok": false, "error": "invalid PNG scanline filter %d" % flt}
 		for x in stride:
 			var v := raw[row_off + 1 + x]
 			var a := cur[x - bpp] if x >= bpp else 0

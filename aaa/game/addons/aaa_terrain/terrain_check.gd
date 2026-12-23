@@ -1,10 +1,13 @@
 extends SceneTree
-## Headless verification and performance benchmark for `addons/aaa_terrain`:
-## checks bilinear height & normal math, clipmap seam crack elimination & grid snapping, 16-bit PNG & EXR import,
-## all 6 rectangle edit ops + undo, localized `HeightMapShape3D` collision (< 1 mm accuracy & hole pass-through),
-## 40 m/s straight drive over 4 x 4 km (tile budget, CPU ms/frame, MB memory), and the example scene.
+## Headless verification, rendered shader check, and 40 m/s performance benchmark for `addons/aaa_terrain`:
+## checks bilinear height & normal math, clipmap seam crack elimination & grid snapping, hardened 16-bit PNG & EXR
+## import, all 6 rectangle edit ops + undo + border-adjacent normal seams + overview sync, localized `HeightMapShape3D`
+## collision (< 1 mm accuracy, `(0, 0)` corner hole AABB safety, freed body safety), GPU slot exhaustion settling,
+## post-`_ready` config resizing, async 40 m/s drive over 4 x 4 km (budget, median/p95/max CPU ms/frame, MB memory),
+## and rendered `terrain.tscn` shader + hole verification (`-- render`).
 ##
 ##     godot --headless --path game --script res://addons/aaa_terrain/terrain_check.gd -- <tmp_dir>
+##     godot --path game --script res://addons/aaa_terrain/terrain_check.gd -- <tmp_dir> render
 
 const Terrain := preload("res://addons/aaa_terrain/terrain.gd")
 const Clipmap := preload("res://addons/aaa_terrain/terrain_clipmap.gd")
@@ -18,7 +21,16 @@ func _initialize() -> void:
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var tmp_dir := args[0] if args.size() > 0 else OS.get_user_data_dir()
+	var do_render := args.has("render")
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	if do_render:
+		var render_report := await _check_render(tmp_dir)
+		await process_frame
+		render_report["orphans_added"] = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) - orphans_before
+		print("BUILD TERRAIN_RENDER " + JSON.stringify(render_report))
+		quit(0)
+		return
 
 	var report := {
 		"bilinear": _check_bilinear(),
@@ -26,7 +38,9 @@ func _run() -> void:
 		"import": _check_import(tmp_dir),
 		"edits": _check_edits(),
 		"collision": await _check_collision(),
-		"drive_40ms": _check_drive_40ms(),
+		"slot_exhaustion": _check_slot_exhaustion(),
+		"post_ready_resize": _check_post_ready_resize(),
+		"drive_40ms": await _check_drive_40ms(),
 		"example_scene": await _check_example_scene(),
 	}
 	await process_frame
@@ -39,11 +53,11 @@ func _run() -> void:
 func _check_bilinear() -> Dictionary:
 	var t := Terrain.new()
 	t.auto_follow_camera = false
+	t.async_tile_loads = false
 	t.grid_size = Vector2i(2, 2)
 	t.tile_cells = 16
 	t.cell_size = 1.0
 	root.add_child(t)
-	# Specific 2x2 cell at (3,5)-(4,6) with non-zero twist + tilted plane elsewhere.
 	t.set_generator(func(x: float, z: float) -> float:
 		var ix := roundi(x)
 		var iz := roundi(z)
@@ -53,9 +67,7 @@ func _check_bilinear() -> Dictionary:
 		if ix == 4 and iz == 6: return 9.0
 		return 0.3 * x - 0.5 * z + 2.0
 	)
-	t.step(Vector3(16.0, 20.0, 16.0), 0.0)
-	for _i in 4:
-		t.step(Vector3(16.0, 20.0, 16.0), 0.016)
+	t.flush_streaming(Vector3(16.0, 20.0, 16.0))
 	var n_mid := t.normal_at(3.5, 5.5)
 	var n_sub := t.normal_at(3.25, 5.75)
 	var n_plane := t.normal_at(16.25, 10.75)
@@ -80,6 +92,7 @@ func _check_bilinear() -> Dictionary:
 func _check_clipmap() -> Dictionary:
 	var t := Terrain.new()
 	t.auto_follow_camera = false
+	t.async_tile_loads = false
 	t.grid_size = Vector2i(32, 32)
 	t.tile_cells = 128
 	t.cell_size = 1.0
@@ -87,9 +100,7 @@ func _check_clipmap() -> Dictionary:
 	root.add_child(t)
 	t.step(Vector3(2048.3, 100.0, 2048.7), 0.0)
 	var st := t.stats()
-	# Small move inside snap cell (16 m) must NOT move clipmap instances (no swimming).
 	var tiny_step := t.step(Vector3(2048.6, 100.0, 2048.9), 0.016)
-	# Move across snap boundary must update clipmap instances cleanly.
 	var big_step := t.step(Vector3(2090.0, 100.0, 2048.9), 0.016)
 
 	var origin := Vector2.ZERO
@@ -112,8 +123,7 @@ func _check_clipmap() -> Dictionary:
 			var x_max := ox + 6.0 * pw
 			var z_min := oz - 4.0 * pw
 			var z_max := oz + 6.0 * pw
-			var steps_across := 10 * 8
-			for k in steps_across + 1:
+			for k in 10 * 8 + 1:
 				var edges := [
 					Vector2(x_min + float(k) * step_m, z_min),
 					Vector2(x_min + float(k) * step_m, z_max),
@@ -121,15 +131,10 @@ func _check_clipmap() -> Dictionary:
 					Vector2(x_max, z_min + float(k) * step_m),
 				]
 				for p: Vector2 in edges:
-					var cheb_fine := maxf(absf(p.x - cam.x), absf(p.y - cam.y))
-					var alpha_fine := clampf((cheb_fine - 3.1 * pw) / (0.8 * pw), 0.0, 1.0)
-					min_outer_alpha = minf(min_outer_alpha, alpha_fine)
-					var cheb_coarse := cheb_fine
-					var pw_c := pw * 2.0
-					var alpha_coarse := clampf((cheb_coarse - 3.1 * pw_c) / (0.8 * pw_c), 0.0, 1.0)
-					max_inner_alpha = maxf(max_inner_alpha, alpha_coarse)
+					var cheb := maxf(absf(p.x - cam.x), absf(p.y - cam.y))
+					min_outer_alpha = minf(min_outer_alpha, clampf((cheb - 3.1 * pw) / (0.8 * pw), 0.0, 1.0))
+					max_inner_alpha = maxf(max_inner_alpha, clampf((cheb - 6.2 * pw) / (1.6 * pw), 0.0, 1.0))
 					var m_fine := Clipmap.morph_vertex(p.x, p.y, origin, size, cam, step_m, 8, true)
-					# Level l+1 vertex snapped by floor(g / 2) * 2*step_m:
 					var c_step := step_m * 2.0
 					var cx := floor(round(p.x / step_m) * 0.5) * c_step
 					var cz := floor(round(p.y / step_m) * 0.5) * c_step
@@ -156,7 +161,6 @@ func _check_clipmap() -> Dictionary:
 
 
 func _check_import(tmp_dir: String) -> Dictionary:
-	# 1. Real 16-bit grayscale PNG with consecutive 16-bit values (1000 vs 1001) that 8-bit would collapse.
 	var png_path := tmp_dir.path_join("h16.png")
 	var vals16 := PackedInt32Array([
 		0, 1000, 1001, 32768,
@@ -175,7 +179,22 @@ func _check_import(tmp_dir: String) -> Dictionary:
 		t.height_at(3.0, 0.0), t.height_at(0.0, 1.0),
 	]
 
-	# 2. Real 32-bit float EXR with negative and > 1.0 values.
+	# Malformed 16-bit PNGs must be rejected cleanly without crashing or OOM.
+	var zero_path := tmp_dir.path_join("zero.png")
+	_write_raw_png16(zero_path, 0, 0, PackedByteArray())
+	var err_zero := t.import_height_image(zero_path, 100.0, 0.0, 1.0)
+
+	var bad_flt_path := tmp_dir.path_join("bad_flt.png")
+	var bad_flt_raw := PackedByteArray([9, 0, 0, 0, 0])  # 2x1, invalid filter 9
+	_write_raw_png16(bad_flt_path, 2, 1, bad_flt_raw)
+	var err_bad_flt := t.import_height_image(bad_flt_path, 100.0, 0.0, 1.0)
+
+	var bomb_path := tmp_dir.path_join("bomb.png")
+	var bomb_raw := PackedByteArray()
+	bomb_raw.resize(4096)  # declares 2x1 (5 bytes expected) but payload expands to 4096 bytes
+	_write_raw_png16(bomb_path, 2, 1, bomb_raw)
+	var err_bomb := t.import_height_image(bomb_path, 100.0, 0.0, 1.0)
+
 	var exr_path := tmp_dir.path_join("h32.exr")
 	var exr_img := Image.create_empty(4, 4, false, Image.FORMAT_RF)
 	var exr_vals := [-0.5, 0.25, 1.75, 4.125]
@@ -193,6 +212,9 @@ func _check_import(tmp_dir: String) -> Dictionary:
 	return {
 		"png_err": err_png,
 		"png_samples": png_samples,
+		"err_zero": err_zero,
+		"err_bad_flt": err_bad_flt,
+		"err_bomb": err_bomb,
 		"exr_save_err": save_err,
 		"exr_err": err_exr,
 		"exr_samples": exr_samples,
@@ -202,20 +224,35 @@ func _check_import(tmp_dir: String) -> Dictionary:
 func _check_edits() -> Dictionary:
 	var t := Terrain.new()
 	t.auto_follow_camera = false
+	t.async_tile_loads = false
 	t.grid_size = Vector2i(4, 4)
 	t.tile_cells = 32
 	t.cell_size = 1.0
+	t.load_radius = 200.0
 	root.add_child(t)
 	t.set_generator(func(x: float, z: float) -> float: return 10.0 + 0.05 * x + 0.02 * z)
-	t.step(Vector3(64.0, 30.0, 64.0), 0.0)
+	t.flush_streaming(Vector3(64.0, 30.0, 64.0))
 
 	var h_before := t.height_at(45.0, 45.0)
 	var h_other := t.height_at(80.0, 80.0)
 	var u_raise := t.raise_rect(Rect2(40.0, 40.0, 10.0, 10.0), 5.0, 0.0)
 	var h_raised := t.height_at(45.0, 45.0)
 	var h_other_after := t.height_at(80.0, 80.0)
+	# Overview must reflect the raise immediately (128 m terrain -> 128 overview cells => 1:1 texel at (45, 45)).
+	var ov_raised := t._overview_height_img.get_pixel(45, 45).r
 	t.apply_undo(u_raise)
 	var h_raise_undone := t.height_at(45.0, 45.0)
+	var ov_raise_undone := t._overview_height_img.get_pixel(45, 45).r
+
+	# Edit 1 cell inside tile (0, 0) at gx = 31 (lx = 31): adjacent tile (1, 0)'s lx = 0 normal must match tile (0, 0)'s lx = 32!
+	var u_edge := t.raise_rect(Rect2(31.0, 10.0, 0.0, 12.0), 12.0, 0.0)
+	var tile_l: Variant = t._edited_tiles[Vector2i(0, 0)]
+	var tile_r: Variant = t._loaded_tiles[Vector2i(1, 0)]
+	var idx_l: int = (16 * tile_l.samples + 32) * 4
+	var idx_r: int = (16 * tile_r.samples + 0) * 4
+	var border_nx_diff := absi(int(tile_l.normals_holes[idx_l]) - int(tile_r.normals_holes[idx_r]))
+	var border_nz_diff := absi(int(tile_l.normals_holes[idx_l + 1]) - int(tile_r.normals_holes[idx_r + 1]))
+	t.apply_undo(u_edge)
 
 	# Stamp straddling border x = 64 between tiles (1, 1) and (2, 1).
 	var stamp := Image.create_empty(4, 4, false, Image.FORMAT_RF)
@@ -231,7 +268,6 @@ func _check_edits() -> Dictionary:
 	t.apply_undo(u_flat)
 	var h_flat_undone := t.height_at(45.0, 45.0)
 
-	# Spike one vertex to verify exact 3x3 smoothing + undo.
 	var u_spike := t.raise_rect(Rect2(45.0, 45.0, 0.0, 0.0), 9.0, 0.0)
 	var h_spiked := t.height_at(45.0, 45.0)
 	var u_smooth := t.smooth_rect(Rect2(44.0, 44.0, 2.0, 2.0), 1.0, 1)
@@ -243,6 +279,7 @@ func _check_edits() -> Dictionary:
 	var w_before := t.weights_at(45.0, 45.0)
 	var u_paint := t.paint_rect(Rect2(40.0, 40.0, 10.0, 10.0), 5, 0.8, 1.0, 0.0)
 	var w_after := t.weights_at(45.0, 45.0)
+	var ov_paint_l5 := t._overview_wb_img.get_pixel(45, 45).g
 	var w_sum := 0.0
 	for v in w_after:
 		w_sum += v
@@ -252,8 +289,20 @@ func _check_edits() -> Dictionary:
 	var u_hole := t.set_hole_rect(Rect2(42.0, 42.0, 6.0, 6.0), true)
 	var hole_on := t.is_hole(45.0, 45.0)
 	var hole_nan := is_nan(t.height_at(45.0, 45.0))
+	var ov_hole_a := t._overview_normal_img.get_pixel(45, 45).a
 	t.apply_undo(u_hole)
 	var hole_off := t.is_hole(45.0, 45.0)
+
+	# Check weights_at on an unloaded steep cliff tile returns procedural cliff rock (layer 4 > 0.5), not hardcoded grass.
+	var t_cliff := Terrain.new()
+	t_cliff.auto_follow_camera = false
+	t_cliff.grid_size = Vector2i(32, 32)
+	t_cliff.tile_cells = 128
+	root.add_child(t_cliff)
+	t_cliff.set_generator(Demo.demo_height)
+	var w_unloaded_cliff := t_cliff.weights_at(1980.0, 2048.0)
+	root.remove_child(t_cliff)
+	t_cliff.free()
 
 	root.remove_child(t)
 	t.free()
@@ -262,6 +311,10 @@ func _check_edits() -> Dictionary:
 		"raise_before": h_before,
 		"raise_after": h_raised,
 		"raise_undone": h_raise_undone,
+		"ov_raised": ov_raised,
+		"ov_raise_undone": ov_raise_undone,
+		"border_nx_diff": border_nx_diff,
+		"border_nz_diff": border_nz_diff,
 		"other_unchanged": absf(h_other_after - h_other) < 1e-6,
 		"stamp_tiles": _coords_to_list(u_stamp["touched_tiles"]),
 		"stamp_delta": h_border_after - h_border_before,
@@ -273,17 +326,21 @@ func _check_edits() -> Dictionary:
 		"smooth_undone": absf(h_smooth_undone - h_spiked) < 1e-5,
 		"paint_tiles": _coords_to_list(u_paint["touched_tiles"]),
 		"paint_layer5": w_after[5],
+		"ov_paint_l5": ov_paint_l5,
 		"paint_sum": w_sum,
 		"paint_undone_err": absf(w_undone[5] - w_before[5]),
 		"hole_on": hole_on,
 		"hole_nan": hole_nan,
+		"ov_hole_a": ov_hole_a,
 		"hole_off": hole_off,
+		"unloaded_cliff_rock": w_unloaded_cliff[4],
 	}
 
 
 func _check_collision() -> Dictionary:
 	var t := Terrain.new()
 	t.auto_follow_camera = false
+	t.async_tile_loads = false
 	t.grid_size = Vector2i(32, 32)
 	t.tile_cells = 128
 	t.cell_size = 1.0
@@ -315,26 +372,45 @@ func _check_collision() -> Dictionary:
 		var hit := space.intersect_ray(q)
 		if not hit.is_empty():
 			hits += 1
-			var err_mm := absf((hit["position"] as Vector3).y - t.height_at(p.x, p.y)) * 1000.0
-			max_err_mm = maxf(max_err_mm, err_mm)
+			max_err_mm = maxf(max_err_mm, absf((hit["position"] as Vector3).y - t.height_at(p.x, p.y)) * 1000.0)
 
-	# Punch a hole and verify the physics ray falls through it, then undo and verify it hits again.
-	var u_hole := t.set_hole_rect(Rect2(2044.0, 2044.0, 8.0, 8.0), true)
+	# Punch a hole specifically covering tile (16, 16)'s local (0, 0) corner at (2048, 2048)!
+	# Must cut a hole at (2049, 2049) WITHOUT poisoning the rest of tile (16, 16) at (2090.6, 2080.3).
+	var u_corner := t.set_hole_rect(Rect2(2048.0, 2048.0, 4.0, 4.0), true)
 	await physics_frame
 	await physics_frame
-	var q_hole := PhysicsRayQueryParameters3D.create(Vector3(2048.0, 400.0, 2048.0), Vector3(2048.0, -200.0, 2048.0))
-	var hole_hit := not space.intersect_ray(q_hole).is_empty()
-	t.apply_undo(u_hole)
+	var q_corner_hole := PhysicsRayQueryParameters3D.create(Vector3(2049.5, 400.0, 2049.5), Vector3(2049.5, -200.0, 2049.5))
+	var corner_hole_hit := not space.intersect_ray(q_corner_hole).is_empty()
+	var q_same_tile := PhysicsRayQueryParameters3D.create(Vector3(2090.6, 400.0, 2080.3), Vector3(2090.6, -200.0, 2080.3))
+	var same_tile_res := space.intersect_ray(q_same_tile)
+	var same_tile_hit := not same_tile_res.is_empty()
+	var same_tile_err_mm := (
+		absf((same_tile_res["position"] as Vector3).y - t.height_at(2090.6, 2080.3)) * 1000.0
+		if same_tile_hit else 9999.0
+	)
+	t.apply_undo(u_corner)
 	await physics_frame
 	await physics_frame
-	var undone_hit := not space.intersect_ray(q_hole).is_empty()
+	var undone_hit := not space.intersect_ray(q_corner_hole).is_empty()
 
-	# Move body far away and verify old collision tiles drop and new ones appear only nearby.
-	body.position = Vector3(500.0, 80.0, 500.0)
-	t.update_collision()
-	var col_after_move := int(t.stats()["collision_tiles"])
+	# Freeing a registered body and adding another must NOT crash and must prune orphan collision tiles.
+	var body_a := Node3D.new()
+	body_a.position = Vector3(1000.0, 80.0, 1000.0)
+	root.add_child(body_a)
+	t.add_collision_body(body_a)
 	t.remove_collision_body(body)
-	var col_after_remove := int(t.stats()["collision_tiles"])
+	root.remove_child(body_a)
+	body_a.free()
+	var body_b := Node3D.new()
+	body_b.position = Vector3(500.0, 80.0, 500.0)
+	root.add_child(body_b)
+	t.add_collision_body(body_b)
+	t.step(Vector3(500.0, 80.0, 500.0), 0.016)
+	var col_after_freed_swap := int(t.stats()["collision_tiles"])
+	root.remove_child(body_b)
+	body_b.free()
+	t.step(Vector3(500.0, 80.0, 500.0), 0.016)
+	var col_after_all_freed := int(t.stats()["collision_tiles"])
 
 	root.remove_child(body)
 	body.free()
@@ -343,20 +419,78 @@ func _check_collision() -> Dictionary:
 	return {
 		"col_no_body": col_no_body,
 		"col_with_body": col_with_body,
-		"col_after_move": col_after_move,
-		"col_after_remove": col_after_remove,
+		"col_after_freed_swap": col_after_freed_swap,
+		"col_after_all_freed": col_after_all_freed,
 		"ray_hits": hits,
 		"ray_total": pts.size(),
 		"max_error_mm": max_err_mm,
-		"hole_ray_hit": hole_hit,
+		"corner_hole_hit": corner_hole_hit,
+		"same_tile_hit": same_tile_hit,
+		"same_tile_err_mm": same_tile_err_mm,
 		"undone_ray_hit": undone_hit,
 	}
+
+
+func _check_slot_exhaustion() -> Dictionary:
+	var t := Terrain.new()
+	t.auto_follow_camera = false
+	t.async_tile_loads = false
+	t.grid_size = Vector2i(32, 32)
+	t.tile_cells = 128
+	t.load_radius = 450.0
+	t.unload_radius = 580.0
+	t.max_gpu_slots = 16
+	t.tile_budget_per_frame = 2
+	root.add_child(t)
+	t.set_generator(Demo.demo_height)
+
+	t.flush_streaming(Vector3(1024.0, 80.0, 1024.0), 128)
+	var idle_a := bool(t.step(Vector3(1024.0, 80.0, 1024.0), 0.016)["idle"])
+	var under_a := t.is_tile_loaded(Vector2i(8, 8))
+	var loaded_a := int(t.stats()["loaded_tiles"])
+
+	# Move within unload_radius to (1400, 1024): new close tiles must evict farther ones and then settle idle.
+	t.flush_streaming(Vector3(1400.0, 80.0, 1024.0), 128)
+	var idle_b := bool(t.step(Vector3(1400.0, 80.0, 1024.0), 0.016)["idle"])
+	var under_b := t.is_tile_loaded(Vector2i(10, 8))
+	var loaded_b := int(t.stats()["loaded_tiles"])
+
+	root.remove_child(t)
+	t.free()
+	return {
+		"idle_a": idle_a,
+		"under_a": under_a,
+		"loaded_a": loaded_a,
+		"idle_b": idle_b,
+		"under_b": under_b,
+		"loaded_b": loaded_b,
+	}
+
+
+func _check_post_ready_resize() -> Dictionary:
+	var t := Terrain.new()
+	t.auto_follow_camera = false
+	t.async_tile_loads = false
+	t.grid_size = Vector2i(2, 2)
+	t.tile_cells = 64
+	root.add_child(t)
+	t.step(Vector3(64.0, 40.0, 64.0), 0.0)
+	# Resize after _ready() — must rebuild page table & clipmap without crashing out-of-bounds.
+	t.grid_size = Vector2i(8, 8)
+	t.flush_streaming(Vector3(7.0 * 64.0 + 32.0, 40.0, 7.0 * 64.0 + 32.0))
+	var loaded_corner := t.is_tile_loaded(Vector2i(7, 7))
+	var page_w := t._page_image.get_width()
+	var page_h := t._page_image.get_height()
+	root.remove_child(t)
+	t.free()
+	return {"loaded_corner": loaded_corner, "page_w": page_w, "page_h": page_h}
 
 
 func _check_drive_40ms() -> Dictionary:
 	var mem_before := OS.get_static_memory_usage()
 	var t := Terrain.new()
 	t.auto_follow_camera = false
+	t.async_tile_loads = true
 	t.grid_size = Vector2i(32, 32)
 	t.tile_cells = 128
 	t.cell_size = 1.0
@@ -371,21 +505,20 @@ func _check_drive_40ms() -> Dictionary:
 	body.position = Vector3(400.0, 80.0, 2048.0)
 	root.add_child(body)
 	t.add_collision_body(body)
-
-	# Settle initial ring before timing idle and driving.
-	for _i in 60:
-		t.step(Vector3(400.0, 80.0, 2048.0), 1.0 / 60.0)
+	t.flush_streaming(Vector3(400.0, 80.0, 2048.0))
 
 	var idle_ms: Array[float] = []
+	var idle_all_idle := true
 	for _i in 60:
 		var t0 := Time.get_ticks_usec()
-		t.step(Vector3(400.0, 80.0, 2048.0), 1.0 / 60.0)
+		var r := t.step(Vector3(400.0, 80.0, 2048.0), 1.0 / 60.0)
 		idle_ms.append(float(Time.get_ticks_usec() - t0) / 1000.0)
+		if not bool(r["idle"]):
+			idle_all_idle = false
 
-	# Straight 40 m/s drive across 3,200 m (480 frames at 60 Hz = 8 s -> 320 m, plus 450 frames at 60 Hz across
-	# 1000+ m -> 80 seconds at 40 m/s sampled every 0.1 s = 800 steps -> 3200 m). Let's run 360 frames at 60 Hz
-	# (240 m) for realistic per-frame timing + 180 frames at 40 m/s with dt = 0.25 s (1800 m) to churn tiles!
-	var drive_60hz_ms: Array[float] = []
+	# Real async 40 m/s drive: 360 frames at 60 Hz (240 m) + 180 frames at 40 m/s (dt = 0.25 s -> 1800 m)
+	# with `await process_frame` so WorkerThreadPool tasks complete concurrently across frames.
+	var drive_ms: Array[float] = []
 	var x := 400.0
 	var dt := 1.0 / 60.0
 	for _i in 360:
@@ -393,18 +526,23 @@ func _check_drive_40ms() -> Dictionary:
 		body.position.x = x
 		var t0 := Time.get_ticks_usec()
 		t.step(Vector3(x, 80.0, 2048.0), dt)
-		drive_60hz_ms.append(float(Time.get_ticks_usec() - t0) / 1000.0)
+		drive_ms.append(float(Time.get_ticks_usec() - t0) / 1000.0)
+		await process_frame
 
 	var dt_sweep := 0.25
 	for _i in 180:
 		x += 40.0 * dt_sweep
 		body.position.x = x
+		var t0 := Time.get_ticks_usec()
 		t.step(Vector3(x, 80.0, 2048.0), dt_sweep)
+		drive_ms.append(float(Time.get_ticks_usec() - t0) / 1000.0)
+		await process_frame
 
+	t.flush_streaming(Vector3(x, 80.0, 2048.0))
 	var st := t.stats()
 	var mem_after := OS.get_static_memory_usage()
 	idle_ms.sort()
-	drive_60hz_ms.sort()
+	drive_ms.sort()
 
 	root.remove_child(body)
 	body.free()
@@ -414,11 +552,12 @@ func _check_drive_40ms() -> Dictionary:
 		"distance_m": x - 400.0,
 		"speed_mps": 40.0,
 		"budget": 2,
+		"idle_all_idle": idle_all_idle,
 		"idle_median_ms": idle_ms[idle_ms.size() / 2],
 		"idle_max_ms": idle_ms[idle_ms.size() - 1],
-		"drive_median_ms": drive_60hz_ms[drive_60hz_ms.size() / 2],
-		"drive_p95_ms": drive_60hz_ms[int(drive_60hz_ms.size() * 0.95)],
-		"drive_max_ms": drive_60hz_ms[drive_60hz_ms.size() - 1],
+		"drive_median_ms": drive_ms[drive_ms.size() / 2],
+		"drive_p95_ms": drive_ms[int(drive_ms.size() * 0.95)],
+		"drive_max_ms": drive_ms[drive_ms.size() - 1],
 		"peak_loads_in_frame": st["peak_loads_in_frame"],
 		"peak_unloads_in_frame": st["peak_unloads_in_frame"],
 		"total_loads": st["total_loads"],
@@ -456,6 +595,77 @@ func _check_example_scene() -> Dictionary:
 	return out
 
 
+func _check_render(tmp_dir: String) -> Dictionary:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(256, 256)
+	vp.own_world_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+
+	var packed := load("res://slices/terrain/terrain.tscn") as PackedScene
+	var inst := packed.instantiate()
+	vp.add_child(inst)
+	var terrain := inst.get_node("Terrain") as Terrain
+	var cam_valley := inst.get_node("view_1_valley") as Camera3D
+	var cam_hole := inst.get_node("view_3_hole") as Camera3D
+	cam_valley.current = true
+	terrain.flush_streaming(cam_valley.global_position)
+	for _i in 4:
+		await process_frame
+	var img_valley := vp.get_texture().get_image()
+	img_valley.save_png(tmp_dir.path_join("valley.png"))
+	var valley_stats := _image_luma_stats(img_valley)
+
+	# Switch to hole view (hole open vs hole closed) to prove fragment discard works on GPU.
+	cam_hole.current = true
+	var hole_y := terrain.height_at(2050.0, 2050.0)
+	cam_hole.look_at_from_position(Vector3(2041.0, hole_y + 18.0, 2048.0), Vector3(2041.0, hole_y - 2.0, 2041.0))
+	terrain.flush_streaming(cam_hole.global_position)
+	for _i in 3:
+		await process_frame
+	var img_open := vp.get_texture().get_image()
+	img_open.save_png(tmp_dir.path_join("hole_open.png"))
+
+	terrain.set_hole_rect(Rect2(2036.0, 2036.0, 10.0, 10.0), false)
+	for _i in 3:
+		await process_frame
+	var img_closed := vp.get_texture().get_image()
+	img_closed.save_png(tmp_dir.path_join("hole_closed.png"))
+
+	var diff_sum := 0.0
+	var n_px := 0
+	for y in range(112, 144):
+		for x in range(112, 144):
+			var a := img_open.get_pixel(x, y)
+			var b := img_closed.get_pixel(x, y)
+			diff_sum += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+			n_px += 1
+
+	root.remove_child(vp)
+	vp.free()
+	return {
+		"valley_mean": valley_stats.x,
+		"valley_std": valley_stats.y,
+		"hole_center_diff": diff_sum / float(maxi(n_px, 1)),
+	}
+
+
+static func _image_luma_stats(img: Image) -> Vector2:
+	var sum := 0.0
+	var sum2 := 0.0
+	var w := img.get_width()
+	var h := img.get_height()
+	var n := float(w * h)
+	for y in h:
+		for x in w:
+			var c := img.get_pixel(x, y)
+			var l := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+			sum += l
+			sum2 += l * l
+	var mean := sum / n
+	return Vector2(mean, sqrt(maxf(sum2 / n - mean * mean, 0.0)))
+
+
 static func _coords_to_list(arr: Array) -> Array:
 	var out := []
 	for c: Vector2i in arr:
@@ -467,12 +677,16 @@ static func _coords_to_list(arr: Array) -> Array:
 static func _write_png16(path: String, w: int, h: int, vals: PackedInt32Array) -> void:
 	var raw := PackedByteArray()
 	for y in h:
-		raw.append(0)  # filter None
+		raw.append(0)
 		for x in w:
 			var v := clampi(vals[y * w + x], 0, 65535)
 			raw.append((v >> 8) & 255)
 			raw.append(v & 255)
-	var idat := raw.compress(FileAccess.COMPRESSION_DEFLATE)
+	_write_raw_png16(path, w, h, raw)
+
+
+static func _write_raw_png16(path: String, w: int, h: int, raw_scanlines: PackedByteArray) -> void:
+	var idat := raw_scanlines.compress(FileAccess.COMPRESSION_DEFLATE) if not raw_scanlines.is_empty() else PackedByteArray()
 	var ihdr := PackedByteArray()
 	_push_u32be(ihdr, w)
 	_push_u32be(ihdr, h)

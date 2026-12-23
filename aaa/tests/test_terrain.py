@@ -1,7 +1,8 @@
 """Height-field geometry-clipmap terrain (R14, addons/aaa_terrain): pure arithmetic proofs (bilinear heights/normals,
 clipmap snapping, morph band separation, zero-crack seam agreement, triangle/draw-call counts, non-inversion) plus
-Godot verification of streaming, 16-bit PNG / EXR import, rectangle edits + undo, HeightMapShape3D collision (< 1 mm),
-and a 40 m/s drive over 4 x 4 km."""
+Godot verification of async streaming, hardened 16-bit PNG / EXR import, rectangle edits + undo + border normals +
+overview sync, localized HeightMapShape3D collision (< 1 mm, (0, 0) corner hole safety, freed-body safety), GPU slot
+exhaustion, post-_ready resize, a 40 m/s drive over 4 x 4 km (median/p95/max ms), and rendered shader verification."""
 
 from __future__ import annotations
 
@@ -82,7 +83,6 @@ def test_clipmap_snapping_and_zero_crack_seams() -> None:
 
             x0, x1 = ox - 4.0 * pw, ox + 6.0 * pw
             z0, z1 = oz - 4.0 * pw, oz + 6.0 * pw
-            # Outer boundary of level l == inner cutout boundary of level l + 1.
             assert x0 == pytest.approx(ox_next + (dx - 2) * pw_next)
             assert x1 == pytest.approx(ox_next + (dx + 3) * pw_next)
             assert z0 == pytest.approx(oz_next + (dz - 2) * pw_next)
@@ -114,10 +114,8 @@ def test_clipmap_triangles_draw_calls_and_non_inversion() -> None:
     tris_per_patch = patch_cells * patch_cells * 2
     assert max_instances == 625
     assert max_instances * tris_per_patch == 80_000
-    # Min reach of outermost level >= 4096 m from any corner of a 4 x 4 km terrain.
     assert 4 * patch_cells * (1 << (levels - 1)) == 4096
 
-    # Check signed 2D area of all 8 triangles inside [0, 2]^2 across varied vertex alpha values in [0, 1].
     samples = (0.0, 0.25, 0.5, 0.875, 1.0)
     for ab in samples:
         for ad in samples:
@@ -208,9 +206,10 @@ def test_clipmap_zero_cracks_snapping_and_counts(report: dict[str, Any]) -> None
 
 
 @pytest.mark.godot
-def test_import_16bit_png_and_exr_with_scale(report: dict[str, Any]) -> None:
+def test_import_16bit_png_exr_and_malformed_rejection(report: dict[str, Any]) -> None:
     imp = report["import"]
     assert imp["png_err"] == 0 and imp["exr_save_err"] == 0 and imp["exr_err"] == 0
+    assert imp["err_zero"] != 0 and imp["err_bad_flt"] != 0 and imp["err_bomb"] != 0
     expected_png = [v / 65535.0 * 655.35 - 10.0 for v in (0, 1000, 1001, 32768, 65535)]
     assert imp["png_samples"] == pytest.approx(expected_png, abs=1e-4)
     assert imp["png_samples"][2] - imp["png_samples"][1] == pytest.approx(0.01, abs=1e-4), "must preserve 16-bit step"
@@ -219,43 +218,80 @@ def test_import_16bit_png_and_exr_with_scale(report: dict[str, Any]) -> None:
 
 
 @pytest.mark.godot
-def test_rectangle_edits_touch_only_concerned_tiles_and_undo(report: dict[str, Any]) -> None:
+def test_rectangle_edits_border_normals_overview_and_undo(report: dict[str, Any]) -> None:
     e = report["edits"]
     assert e["raise_tiles"] == [[1, 1]] and e["other_unchanged"]
     assert e["raise_after"] - e["raise_before"] == pytest.approx(5.0, abs=1e-5)
     assert e["raise_undone"] == pytest.approx(e["raise_before"], abs=1e-5)
+    assert e["ov_raised"] == pytest.approx(e["raise_after"], abs=1e-3)
+    assert e["ov_raise_undone"] == pytest.approx(e["raise_before"], abs=1e-3)
+    assert e["border_nx_diff"] <= 1 and e["border_nz_diff"] <= 1, "adjacent tile border normals must match"
     assert e["stamp_tiles"] == [[1, 1], [2, 1]]
     assert e["stamp_delta"] == pytest.approx(5.0, abs=1e-5) and e["stamp_undone"]
     assert e["flatten_after"] == pytest.approx(22.5, abs=1e-5) and e["flatten_undone"]
-    # Smoothing a +9 m spike at center of 3x3 average reduces it by 8/9 * 9 = 8 m -> +1 m above base.
     assert e["smooth_before"] - e["smooth_after"] == pytest.approx(8.0, abs=1e-4) and e["smooth_undone"]
     assert e["paint_tiles"] == [[1, 1]]
     assert e["paint_layer5"] == pytest.approx(0.8, abs=0.01)
+    assert e["ov_paint_l5"] == pytest.approx(0.8, abs=0.02)
     assert e["paint_sum"] == pytest.approx(1.0, abs=0.01) and e["paint_undone_err"] < 1e-4
-    assert e["hole_on"] and e["hole_nan"] and not e["hole_off"]
+    assert e["hole_on"] and e["hole_nan"] and e["ov_hole_a"] > 0.5 and not e["hole_off"]
+    assert e["unloaded_cliff_rock"] > 0.5, "weights_at on unloaded steep cliff must compute procedural rock weight"
 
 
 @pytest.mark.godot
-def test_localized_collision_within_1mm_and_holes(report: dict[str, Any]) -> None:
+def test_localized_collision_corner_hole_and_freed_body(report: dict[str, Any]) -> None:
     col = report["collision"]
     assert col["col_no_body"] == 0 and 1 <= col["col_with_body"] <= 16
-    assert 1 <= col["col_after_move"] <= 16 and col["col_after_remove"] == 0
+    assert 1 <= col["col_after_freed_swap"] <= 16 and col["col_after_all_freed"] == 0
     assert col["ray_hits"] == col["ray_total"]
     assert col["max_error_mm"] < 1.0, f"collision deviated by {col['max_error_mm']} mm"
-    assert not col["hole_ray_hit"] and col["undone_ray_hit"]
+    assert not col["corner_hole_hit"], "hole at tile (0, 0) corner must let rays pass"
+    assert col["same_tile_hit"] and col["same_tile_err_mm"] < 1.0, "non-hole part of same tile must keep collision"
+    assert col["undone_ray_hit"]
 
 
 @pytest.mark.godot
-def test_40ms_drive_budget_cpu_memory_and_example_scene(report: dict[str, Any]) -> None:
+def test_slot_exhaustion_and_post_ready_resize(report: dict[str, Any]) -> None:
+    se = report["slot_exhaustion"]
+    assert se["idle_a"] and se["under_a"] and se["loaded_a"] == 16
+    assert se["idle_b"] and se["under_b"] and se["loaded_b"] == 16
+    rs = report["post_ready_resize"]
+    assert rs["loaded_corner"] and rs["page_w"] == 8 and rs["page_h"] == 8
+
+
+@pytest.mark.godot
+def test_40ms_drive_budget_hitch_memory_and_example_scene(report: dict[str, Any]) -> None:
     d = report["drive_40ms"]
     assert d["distance_m"] > 1500.0
+    assert d["idle_all_idle"] and d["idle_median_ms"] < 0.2
     assert d["peak_loads_in_frame"] <= d["budget"] and d["peak_unloads_in_frame"] <= d["budget"]
     assert d["total_loads"] > 40 and d["total_unloads"] > 30, "tiles must stream in and drop during the drive"
-    assert d["peak_loaded_tiles"] <= 128 and d["collision_tiles"] <= 16
-    assert d["idle_median_ms"] < 0.2
+    assert d["peak_loaded_tiles"] <= 112 and d["collision_tiles"] <= 16
     assert d["drive_median_ms"] < 2.0
+    assert d["drive_p95_ms"] < 5.0
+    assert d["drive_max_ms"] < 25.0, f"hitched at {d['drive_max_ms']} ms (R14 budget: 0 frames > 25 ms)"
     assert d["cpu_tile_mb"] + d["gpu_pool_mb"] < 64.0
     ex = report["example_scene"]
     assert ex["loaded"] and ex["size_x"] == 4096.0 and ex["size_z"] == 4096.0
     assert ex["draw_calls"] == 1 and ex["hole_present"] and ex["collision_tiles"] >= 1
     assert report["orphans_added"] == 0
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_rendered_terrain_shader_and_hole_discard(settings: Settings, tmp_path: Path) -> None:
+    """Compiles and renders `terrain.gdshader` on `slices/terrain/terrain.tscn` and verifies non-blank terrain output
+    and visible fragment discard when a hole is open vs closed."""
+    result = Platform(settings).build(
+        "res://addons/aaa_terrain/terrain_check.gd", [str(tmp_path), "render"], rendered=True
+    )
+    log_text = Path(result["log"]).read_text(encoding="utf-8", errors="replace") if result.get("log") else ""
+    assert "SHADER ERROR" not in log_text and "Parse Error" not in log_text, log_text
+    marker = "BUILD TERRAIN_RENDER "
+    parsed: dict[str, Any] = json.loads(
+        next(line for line in result["lines"] if line.startswith(marker))[len(marker) :]
+    )
+    print(json.dumps(parsed, indent=2))
+    assert parsed["valley_mean"] > 0.05 and parsed["valley_std"] > 0.02, "terrain shader must render lit detail"
+    assert parsed["hole_center_diff"] > 0.05, "hole discard must visibly reveal background when open vs closed"
+    assert parsed["orphans_added"] == 0
