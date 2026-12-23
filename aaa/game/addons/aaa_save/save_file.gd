@@ -113,15 +113,19 @@ func save_file(
 ## Snapshots `sections`, `header` and optional `thumbnail` on the main thread (O(1) copy-on-write for packed arrays
 ## and image bytes) and queues encoding, compression, checksumming and atomic disk I/O on `WorkerThreadPool`.
 ## Multiple calls execute strictly in FIFO order, one worker task at a time; produces bytes identical to `save_file()`.
+## Set `clone_sections = false` only when transferring ownership of a freshly built detached snapshot (such as
+## `AaaWorldState.capture_diff()`) that the caller will not mutate while the save runs.
 func save_file_async(
-	path: String, sections: Dictionary, header: Dictionary = {}, version: int = -1, thumbnail: Image = null
+	path: String, sections: Dictionary, header: Dictionary = {}, version: int = -1,
+	thumbnail: Image = null, clone_sections: bool = true
 ) -> SaveJob:
 	var t0 := Time.get_ticks_usec()
-	var prepared := _prepare_payload(path, sections, header, version, thumbnail, true)
+	var prepared := _prepare_payload(path, sections, header, version, thumbnail, clone_sections)
 	var snap_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	if not prepared["ok"]:
 		return SaveJob._create_failed(path, prepared, snap_ms)
-	var job := SaveJob._create_queued(path, _worker_callable(), prepared["payload"], snap_ms, weakref(self))
+	var prev: SaveJob = _save_queue[_save_queue.size() - 1] if not _save_queue.is_empty() else _active_job
+	var job := SaveJob._create_queued(path, _worker_callable(), prepared["payload"], snap_ms, weakref(self), prev)
 	_save_queue.append(job)
 	_pump_queue()
 	return job
@@ -169,15 +173,26 @@ func wait_for(target: SaveJob) -> Dictionary:
 ## Cancels all queued jobs immediately and asks any running job to abort before renaming `<path>.tmp`.
 func cancel_pending() -> int:
 	var count := 0
-	while not _save_queue.is_empty():
-		var queued := _save_queue.pop_front() as SaveJob
-		if not queued.is_done():
-			queued.cancel()
+	var queued_copy := _save_queue.duplicate()
+	_save_queue.clear()
+	for queued in queued_copy:
+		var q := queued as SaveJob
+		if not q.is_done():
+			q._prev_job = null
+			q.cancel()
 			count += 1
 	if _active_job != null and not _active_job.is_done():
 		_active_job.cancel()
 		count += 1
 	return count
+
+
+## Cancels all queued jobs and waits for any running worker task to abort cleanly before shutdown.
+func shutdown() -> void:
+	cancel_pending()
+	if _active_job != null:
+		_finalize_active(true)
+	_save_queue.clear()
 
 
 func has_pending_saves() -> bool:
@@ -195,9 +210,11 @@ func read_header(path: String, fallback_to_backup: bool = false) -> Dictionary:
 
 
 ## Reads and verifies the header and `_thumbnail` section without decompressing or loading other sections.
+## Only falls back to backups when the file is missing or damaged, never when an intact save simply has no thumbnail.
 func read_thumbnail(path: String, fallback_to_backup: bool = true) -> Dictionary:
 	return _with_backups(path, fallback_to_backup, func(p: String) -> Dictionary:
-		return _read_thumbnail_from_file(p, max_header_bytes, max_section_bytes))
+		return _read_thumbnail_from_file(p, max_header_bytes, max_section_bytes),
+		PackedStringArray(["no_thumbnail"]))
 
 
 ## Decodes the `_thumbnail` section from a `load_file()` result (or raw sections Dictionary) into an `Image`.
@@ -218,6 +235,15 @@ func load_file(path: String, fallback_to_backup: bool = true) -> Dictionary:
 	return res
 
 
+func _remove_queued_job(job: SaveJob) -> void:
+	var idx := _save_queue.find(job)
+	if idx < 0:
+		return
+	_save_queue.remove_at(idx)
+	if idx < _save_queue.size():
+		_save_queue[idx]._prev_job = _save_queue[idx - 1] if idx > 0 else _active_job
+
+
 func _pump_queue() -> void:
 	if _active_job != null:
 		return
@@ -225,6 +251,7 @@ func _pump_queue() -> void:
 		var next := _save_queue.pop_front() as SaveJob
 		if next.is_done():
 			continue
+		next._prev_job = null
 		_active_job = next
 		_active_job._start_worker()
 		return
@@ -237,6 +264,8 @@ func _finalize_active(blocking: bool) -> bool:
 		return false
 	var done_job := _active_job
 	_active_job = null
+	if not _save_queue.is_empty():
+		_save_queue[0]._prev_job = null
 	if done_job.is_ok():
 		var res := done_job.result
 		cloud_upload_ready.emit(done_job.path, res["sha256"], res["bytes"], (res["header"] as Dictionary).duplicate(true))
@@ -247,12 +276,10 @@ func _finalize_active(blocking: bool) -> bool:
 func _notification(what: int) -> void:
 	if what != NOTIFICATION_PREDELETE:
 		return
-	for queued in _save_queue:
-		queued._abort_for_shutdown()
+	# Detach without cancelling: any job still held by a caller keeps running and finishes via `_pump_detached()`,
+	# while unreferenced jobs drop to refcount 0 immediately and abort cleanly in `AaaSaveJob._notification`.
 	_save_queue.clear()
-	if _active_job != null:
-		_active_job._abort_for_shutdown()
-		_active_job = null
+	_active_job = null
 
 
 func _prepare_payload(
@@ -361,10 +388,14 @@ static func _execute_save_payload(payload: Dictionary, cancel_check: Callable = 
 	}
 
 
-func _with_backups(path: String, fallback: bool, reader: Callable) -> Dictionary:
+func _with_backups(
+	path: String, fallback: bool, reader: Callable, stop_codes: PackedStringArray = PackedStringArray()
+) -> Dictionary:
 	var primary: Dictionary = reader.call(path)
-	if primary["ok"]:
+	if primary["ok"] or stop_codes.has(String(primary.get("code", ""))):
 		primary.merge({"path": path, "loaded_from": path, "used_backup": false, "backup_index": 0}, true)
+		if not primary["ok"]:
+			primary["failed_backups"] = []
 		return primary
 	var failed: Array[Dictionary] = []
 	if fallback and backup_count > 0:
@@ -373,7 +404,7 @@ func _with_backups(path: String, fallback: bool, reader: Callable) -> Dictionary
 			if not FileAccess.file_exists(bak):
 				continue
 			var res: Dictionary = reader.call(bak)
-			if res["ok"]:
+			if res["ok"] or stop_codes.has(String(res.get("code", ""))):
 				res.merge({"path": path, "loaded_from": bak, "used_backup": true, "backup_index": idx,
 						"primary_error": primary, "failed_backups": failed}, true)
 				return res
@@ -460,6 +491,7 @@ static func _build_container_cfg(
 static func _commit_container_cfg(
 	path: String, container: PackedByteArray, bak_count: int, hdr_cap: int, sec_cap: int, cancel_check: Callable
 ) -> Dictionary:
+	# Prepare phase: write temporary files only; cancelling or failing here leaves `path` and all backups untouched.
 	if _is_cancelled(cancel_check):
 		return _err("cancelled", "save cancelled before write")
 	var dir := path.get_base_dir()
@@ -471,16 +503,37 @@ static func _commit_container_cfg(
 		return write_res
 	if _is_cancelled(cancel_check):
 		_remove_if_exists(tmp)
-		return _err("cancelled", "save cancelled before backup rotation")
-	if bak_count > 0 and FileAccess.file_exists(path) and _read_container_cfg(path, true, false, hdr_cap, sec_cap)["ok"]:
-		var rot_res := _rotate_backups_cfg(path, bak_count, cancel_check)
-		if not rot_res["ok"]:
+		return _err("cancelled", "save cancelled before backup preparation")
+
+	var need_backup := bak_count > 0 and FileAccess.file_exists(path) and _read_container_cfg(path, true, false, hdr_cap, sec_cap)["ok"]
+	var bak1 := backup_path(path, 1)
+	var bak1_tmp := bak1 + ".tmp"
+	if need_backup:
+		var copy_res := _copy_file_chunked(path, bak1_tmp, cancel_check)
+		if not copy_res["ok"]:
+			_remove_if_exists(bak1_tmp)
 			_remove_if_exists(tmp)
-			return rot_res
+			return copy_res
 	if _is_cancelled(cancel_check):
+		if need_backup:
+			_remove_if_exists(bak1_tmp)
 		_remove_if_exists(tmp)
-		return _err("cancelled", "save cancelled before rename")
+		return _err("cancelled", "save cancelled before commit")
+
+	# Commit point: all payloads are flushed on disk; perform metadata renames without mid-commit cancellation.
+	if need_backup:
+		for idx in range(bak_count, 1, -1):
+			var older := backup_path(path, idx - 1)
+			if FileAccess.file_exists(older) and DirAccess.rename_absolute(older, backup_path(path, idx)) != OK:
+				_remove_if_exists(bak1_tmp)
+				_remove_if_exists(tmp)
+				return _err("io_error", "cannot rotate backup %s" % older)
+		if DirAccess.rename_absolute(bak1_tmp, bak1) != OK:
+			_remove_if_exists(bak1_tmp)
+			_remove_if_exists(tmp)
+			return _err("io_error", "cannot install backup %s" % bak1)
 	if DirAccess.rename_absolute(tmp, path) != OK:
+		_remove_if_exists(tmp)
 		return _err("io_error", "cannot rename %s to %s" % [tmp, path])
 	return {"ok": true}
 
@@ -689,21 +742,35 @@ static func _read_section_cfg(
 	return {"ok": true, "name": sec_name, "value": decoded["value"]}
 
 
-static func _rotate_backups_cfg(path: String, bak_count: int, cancel_check: Callable) -> Dictionary:
-	for idx in range(bak_count, 1, -1):
-		var older := backup_path(path, idx - 1)
-		if FileAccess.file_exists(older) and DirAccess.rename_absolute(older, backup_path(path, idx)) != OK:
-			return _err("io_error", "cannot rotate backup %s" % older)
-	var bak1 := backup_path(path, 1)
-	var bak1_tmp := bak1 + ".tmp"
-	var write_res := _write_and_flush_chunked(bak1_tmp, FileAccess.get_file_as_bytes(path), cancel_check)
-	if not write_res["ok"]:
-		return write_res
-	if _is_cancelled(cancel_check):
-		_remove_if_exists(bak1_tmp)
-		return _err("cancelled", "save cancelled during backup rotation")
-	if DirAccess.rename_absolute(bak1_tmp, bak1) != OK:
-		return _err("io_error", "cannot install backup %s" % bak1)
+static func _copy_file_chunked(src_path: String, dst_path: String, cancel_check: Callable) -> Dictionary:
+	var src := FileAccess.open(src_path, FileAccess.READ)
+	if src == null:
+		return _err("io_error", "cannot open %s for backup copy" % src_path)
+	var dst := FileAccess.open(dst_path, FileAccess.WRITE)
+	if dst == null:
+		src.close()
+		return _err("io_error", "cannot open %s for writing" % dst_path)
+	var total := src.get_length()
+	var copied := 0
+	while copied < total:
+		if _is_cancelled(cancel_check):
+			src.close()
+			dst.close()
+			_remove_if_exists(dst_path)
+			return _err("cancelled", "save cancelled during backup copy")
+		var chunk := src.get_buffer(mini(_WRITE_CHUNK_BYTES, total - copied))
+		if chunk.is_empty():
+			break
+		dst.store_buffer(chunk)
+		copied += chunk.size()
+	dst.flush()
+	var src_err := src.get_error()
+	var dst_err := dst.get_error()
+	src.close()
+	dst.close()
+	if copied != total or (src_err != OK and src_err != ERR_FILE_EOF) or dst_err != OK:
+		_remove_if_exists(dst_path)
+		return _err("io_error", "backup copy failed for %s (%d/%d bytes)" % [src_path, copied, total])
 	return {"ok": true}
 
 
@@ -728,6 +795,7 @@ static func _write_and_flush_chunked(path: String, bytes: PackedByteArray, cance
 	var err := file.get_error()
 	file.close()
 	if err != OK:
+		_remove_if_exists(path)
 		return _err("io_error", "write error %d on %s" % [err, path])
 	return {"ok": true}
 

@@ -29,10 +29,12 @@ var _task_id := -1
 var _submitted_usec := 0
 var _worker: _Worker = null
 var _owner_ref: WeakRef = null
+var _prev_job: AaaSaveJob = null
 
 
 static func _create_queued(
-	target_path: String, worker_fn: Callable, payload: Dictionary, snap_ms: float, owner_ref: WeakRef
+	target_path: String, worker_fn: Callable, payload: Dictionary, snap_ms: float,
+	owner_ref: WeakRef, prev_job: AaaSaveJob = null
 ) -> AaaSaveJob:
 	var job := AaaSaveJob.new()
 	job.path = target_path
@@ -40,6 +42,7 @@ static func _create_queued(
 	job.snapshot_ms = snap_ms
 	job._submitted_usec = Time.get_ticks_usec()
 	job._owner_ref = owner_ref
+	job._prev_job = prev_job
 	job._worker = _Worker.new(worker_fn, payload)
 	return job
 
@@ -98,8 +101,8 @@ func poll() -> bool:
 	var owner: Variant = _owner_ref.get_ref() if _owner_ref != null else null
 	if owner != null:
 		owner.call(&"poll_async")
-	elif state == State.RUNNING and _collect_worker(false):
-		_emit_finished()
+	else:
+		_pump_detached(false)
 	return is_done()
 
 
@@ -110,13 +113,13 @@ func wait() -> Dictionary:
 	var owner: Variant = _owner_ref.get_ref() if _owner_ref != null else null
 	if owner != null:
 		owner.call(&"wait_for", self)
-	elif state == State.RUNNING and _collect_worker(true):
-		_emit_finished()
+	else:
+		_pump_detached(true)
 	return result
 
 
-## Requests cancellation before the atomic rename commits to disk. Queued jobs fail immediately; running jobs abort
-## before renaming `<path>.tmp` so the last good save stays intact.
+## Requests cancellation before the atomic rename commits to disk. Queued jobs fail immediately and detach from their
+## queue; running jobs abort before renaming `<path>.tmp` so the last good save and backup ring stay intact.
 func cancel() -> void:
 	if is_done():
 		return
@@ -127,10 +130,39 @@ func cancel() -> void:
 		state = State.FAILED
 		total_ms = (Time.get_ticks_usec() - _submitted_usec) / 1000.0
 		result = {"ok": false, "code": "cancelled", "error": "save cancelled before start", "path": path}
+		_prev_job = null
+		var owner: Variant = _owner_ref.get_ref() if _owner_ref != null else null
+		if owner != null:
+			owner.call(&"_remove_queued_job", self)
 		_emit_finished()
 		return
 	if _worker != null:
 		_worker.request_cancel()
+
+
+func _pump_detached(blocking: bool) -> void:
+	var chain: Array[AaaSaveJob] = []
+	var cur: AaaSaveJob = self
+	while cur != null:
+		chain.append(cur)
+		cur = cur._prev_job
+	for i in range(chain.size() - 1, -1, -1):
+		var j := chain[i]
+		if j.is_done():
+			if i > 0:
+				chain[i - 1]._prev_job = null
+			continue
+		if j._prev_job != null and not j._prev_job.is_done():
+			return
+		j._prev_job = null
+		if j.state == State.QUEUED:
+			j._start_worker()
+		if j.state == State.RUNNING:
+			if not j._collect_worker(blocking):
+				return
+			j._emit_finished()
+			if i > 0:
+				chain[i - 1]._prev_job = null
 
 
 func _start_worker() -> void:
@@ -178,6 +210,7 @@ func _emit_finished() -> void:
 
 
 func _abort_for_shutdown() -> void:
+	_prev_job = null
 	if _worker != null:
 		_worker.request_cancel()
 	if _task_id != -1:

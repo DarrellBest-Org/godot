@@ -1808,15 +1808,18 @@ bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` 
   decoding (no `str_to_var` or object decoding), length caps before decompression/allocation, and `allowed_scenes` keep
   untrusted files from running code or exhausting memory, but do not prove who wrote the data.
 - `save_job.gd` (`AaaSaveJob`): off-thread save handle returned by `AaaSaveFile.save_file_async(...)`. Snapshots mutable
-  containers and takes O(1) copy-on-write references to packed arrays and thumbnail pixel bytes on the main thread, then
-  runs PNG encoding, Variant serialization, Zstd/Deflate compression, SHA-256 hashing, chunked `.tmp` writes, backup
-  rotation and atomic rename on `WorkerThreadPool` through a self-contained worker with no back-reference. Multiple
-  `save_file_async` calls queue strictly FIFO (one worker task at a time), emit `cloud_upload_ready` and `job.finished`
-  on the main thread when collected via `poll_async()` / `job.poll()` / `wait_all()`, and produce files byte-identical
-  to blocking `save_file()`. Costs nothing when unused (pure `RefCounted`, no autoload, no `_process`). Cancelling or
-  quitting/killing mid-save aborts before rename and leaves the last good save intact. Budget for a 20 MiB world: <= 2 ms
-  main-thread work in any frame and <= 1 s load. `AaaSaveJob.render_frame_time_chart()` renders a before/after frame-time
-  comparison PNG on demand.
+  containers and takes O(1) copy-on-write references to packed arrays and thumbnail pixel bytes on the main thread (or
+  accepts a pre-detached snapshot via `clone_sections = false`, e.g. from `AaaWorldState.capture_diff()`), then runs PNG
+  encoding, Variant serialization, Zstd/Deflate compression, SHA-256 hashing, chunked `.tmp` and `.bak.1.tmp` writes,
+  backup rotation and atomic rename on `WorkerThreadPool` through a self-contained worker with no back-reference.
+  Multiple `save_file_async` calls queue strictly FIFO (one worker task at a time), emit `cloud_upload_ready` and
+  `job.finished` on the main thread when collected via `poll_async()` / `job.poll()` / `wait_all()`, and produce files
+  byte-identical to blocking `save_file()`. Held `AaaSaveJob` handles keep running if `AaaSaveFile` is dropped;
+  unreferenced jobs abort cleanly on destruction, and `shutdown()` cancels and joins explicitly. Costs nothing when
+  unused (pure `RefCounted`, no autoload, no `_process`). Cancelling or quitting/killing mid-save aborts before touching
+  existing backups or renaming `<path>.tmp`, leaving the last good save and backup ring intact. Budget for a 20 MiB
+  world: <= 2 ms main-thread work in any frame and <= 1 s load. `AaaSaveJob.render_frame_time_chart()` renders a
+  before/after frame-time comparison PNG on demand.
 - `save_migrations.gd` (`AaaSaveMigrations`): registry of `n -> n + 1` Callables; `newer_version`, `missing_step`, and
   `step_failed` each return their own error code and leave the file on disk untouched.
 - `world_state.gd` (`AaaWorldState`): diff-based persistence for nodes in group `aaa_world_state` (`aaa_save_state` /

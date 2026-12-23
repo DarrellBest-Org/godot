@@ -61,6 +61,8 @@ func _run_main(work_dir: String) -> Dictionary:
 	var mut := await _check_mutation_isolation(work_dir)
 	var q := await _check_queue(work_dir)
 	var thumb := await _check_thumbnail(work_dir)
+	var det := await _check_detached_owner(work_dir)
+	var bak := await _check_backup_integrity(work_dir)
 	var can := await _check_cancel_and_drop(work_dir)
 	var perf := await _check_perf_20mb(work_dir)
 	return {
@@ -71,6 +73,8 @@ func _run_main(work_dir: String) -> Dictionary:
 		"mutation": mut,
 		"queue": q,
 		"thumbnail": thumb,
+		"detached_owner": det,
+		"backup_integrity": bak,
 		"cancel": can,
 		"perf_20mb": perf,
 	}
@@ -230,6 +234,22 @@ func _check_queue(work_dir: String) -> Dictionary:
 	var rb := jb.wait()
 	var la := sf.load_file(pa, false)
 	var lb := sf.load_file(pb, false)
+	# Third queue check: cancelling a middle queued job directly removes it immediately from pending_save_count().
+	var pm := work_dir.path_join("queue_mid_cancel.aaasave")
+	var mid_order: Array[String] = []
+	var jm1 := sf.save_file_async(pm, {"meta": {"gen": 1}, "buf": _noise_bytes(35, 2048, 2048)}, {"time": 1735000221, "label": "M1"})
+	var jm2 := sf.save_file_async(pm, {"meta": {"gen": 2}, "buf": _noise_bytes(36, 1024, 1024)}, {"time": 1735000222, "label": "M2"})
+	var jm3 := sf.save_file_async(pm, {"meta": {"gen": 3}, "buf": _noise_bytes(37, 1024, 1024)}, {"time": 1735000223, "label": "M3"})
+	jm1.finished.connect(func(_r: Dictionary) -> void: mid_order.append("j1"))
+	jm3.finished.connect(func(_r: Dictionary) -> void: mid_order.append("j3"))
+	jm2.cancel()
+	var pending_after_mid_cancel := sf.pending_save_count()
+	while sf.has_pending_saves():
+		await process_frame
+		sf.poll_async()
+	var lm_primary := sf.load_file(pm, false)
+	var lm_bak1 := sf.load_file(SaveFile.backup_path(pm, 1), false)
+
 	return {
 		"j1_running": j1_running,
 		"j2_queued": j2_queued,
@@ -244,6 +264,11 @@ func _check_queue(work_dir: String) -> Dictionary:
 		"primary_thumb_exact": thumb_primary["ok"] and _max_pixel_diff(t2, thumb_primary["image"] as Image) == 0,
 		"backup1_thumb_exact": thumb_bak1["ok"] and _max_pixel_diff(t1, thumb_bak1["image"] as Image) == 0,
 		"two_paths_ok": ja.is_ok() and bool(rb.get("ok", false)) and two_order == ["A", "B"] and la["ok"] and lb["ok"] and la["sections"]["id"] == "A" and lb["sections"]["id"] == "B",
+		"pending_after_mid_cancel": pending_after_mid_cancel,
+		"mid_cancel_code": jm2.get_error_code(),
+		"mid_cancel_order": mid_order,
+		"mid_primary_gen": lm_primary["sections"]["meta"]["gen"] if lm_primary["ok"] else -1,
+		"mid_bak1_gen": lm_bak1["sections"]["meta"]["gen"] if lm_bak1["ok"] else -1,
 	}
 
 
@@ -264,6 +289,20 @@ func _check_thumbnail(work_dir: String) -> Dictionary:
 	var no_thumb_path := work_dir.path_join("no_thumb.aaasave")
 	sf.save_file(no_thumb_path, {"s": {"v": 1}}, {"time": 1735000303})
 	var missing_thumb := sf.read_thumbnail(no_thumb_path, false)
+
+	# Stale backup thumbnail guard: gen=1 has a thumbnail (.bak.1), gen=2 is intact without a thumbnail (primary).
+	var stale_path := work_dir.path_join("thumb_stale.aaasave")
+	sf.save_file(stale_path, {"meta": {"gen": 1}}, {"time": 1735000310, "label": "With Thumb"}, -1, orig)
+	sf.save_file(stale_path, {"meta": {"gen": 2}}, {"time": 1735000311, "label": "No Thumb"}, -1, null)
+	var intact_no_thumb := sf.read_thumbnail(stale_path, true)
+
+	# Corrupt primary -> fallback MUST recover gen=1's thumbnail from .bak.1.
+	var damaged := FileAccess.get_file_as_bytes(stale_path)
+	damaged[0] ^= 0xFF
+	var f_dmg := FileAccess.open(stale_path, FileAccess.WRITE)
+	f_dmg.store_buffer(damaged)
+	f_dmg.close()
+	var corrupt_fallback := sf.read_thumbnail(stale_path, true)
 	return {
 		"saved_ok": job.is_ok(),
 		"header_size": hdr.get("header", {}).get("thumbnail_size", []),
@@ -275,6 +314,105 @@ func _check_thumbnail(work_dir: String) -> Dictionary:
 		"empty_thumb_code": empty_job.get_error_code(),
 		"reserved_section_code": reserved_job.get_error_code(),
 		"no_thumb_code": missing_thumb.get("code", ""),
+		"intact_no_thumb_ok": intact_no_thumb["ok"],
+		"intact_no_thumb_code": intact_no_thumb.get("code", ""),
+		"intact_no_thumb_used_backup": bool(intact_no_thumb.get("used_backup", false)),
+		"corrupt_fallback_ok": corrupt_fallback["ok"],
+		"corrupt_fallback_used_backup": bool(corrupt_fallback.get("used_backup", false)),
+		"corrupt_fallback_index": int(corrupt_fallback.get("backup_index", 0)),
+		"corrupt_fallback_diff": _max_pixel_diff(orig, corrupt_fallback["image"] as Image) if corrupt_fallback["ok"] else 999,
+	}
+
+
+func _check_detached_owner(work_dir: String) -> Dictionary:
+	# 1. Dropping a temporary SaveFile while keeping the returned AaaSaveJob must NOT abort the save.
+	var p_single := work_dir.path_join("detached_single.aaasave")
+	var p_ref := work_dir.path_join("detached_ref.aaasave")
+	var secs := {"meta": {"gen": 7}, "blob": _noise_bytes(81, 2048, 2048)}
+	var hdr := {"time": 1735000350, "play_time": 15.0, "label": "Detached Single"}
+	var thumb := _make_pattern_image(160, 90, 15)
+	SaveFile.new().save_file(p_ref, secs, hdr, -1, thumb)
+
+	var job := SaveFile.new().save_file_async(p_single, secs, hdr, -1, thumb)
+	var single_running := job.is_running()
+	var single_finished := false
+	job.finished.connect(func(r: Dictionary) -> void: single_finished = bool(r.get("ok", false)))
+	while not job.is_done():
+		await process_frame
+		job.poll()
+
+	# 2. Dropping SaveFile AND job1 while holding only queued job2 must still finish job1 then job2 in FIFO order.
+	var p_chain := work_dir.path_join("detached_chain.aaasave")
+	var job2 := _queue_two_and_drop_owner(p_chain)
+	var chain_queued := job2.is_queued()
+	var chain_res := job2.wait()
+	var sf_verify := SaveFile.new()
+	var chain_primary := sf_verify.load_file(p_chain, false)
+	var chain_bak1 := sf_verify.load_file(SaveFile.backup_path(p_chain, 1), false)
+	return {
+		"single_running": single_running,
+		"single_ok": job.is_ok(),
+		"single_finished": single_finished,
+		"single_bytes_match": SaveFile.file_sha256(p_single) == SaveFile.file_sha256(p_ref),
+		"chain_queued": chain_queued,
+		"chain_ok": bool(chain_res.get("ok", false)) and job2.is_ok(),
+		"chain_primary_gen": chain_primary["sections"]["meta"]["gen"] if chain_primary["ok"] else -1,
+		"chain_bak1_gen": chain_bak1["sections"]["meta"]["gen"] if chain_bak1["ok"] else -1,
+	}
+
+
+func _queue_two_and_drop_owner(path: String) -> SaveJob:
+	var sf := SaveFile.new()
+	sf.backup_count = 2
+	var _j1 := sf.save_file_async(path, {"meta": {"gen": 1}, "buf": _noise_bytes(82, 1024, 1024)}, {"time": 1735000361, "label": "C1"})
+	return sf.save_file_async(path, {"meta": {"gen": 2}, "buf": _noise_bytes(83, 1024, 1024)}, {"time": 1735000362, "label": "C2"})
+
+
+func _check_backup_integrity(work_dir: String) -> Dictionary:
+	var sf := SaveFile.new()
+	sf.backup_count = 2
+	var path := work_dir.path_join("bak_ring.aaasave")
+	for gen in range(1, 4):
+		sf.save_file(path, {"meta": {"gen": gen}, "buf": _noise_bytes(90 + gen, 512, 512)}, {"time": 1735000370 + gen, "label": "G%d" % gen})
+	var bak1 := SaveFile.backup_path(path, 1)
+	var bak2 := SaveFile.backup_path(path, 2)
+	var sha_p := SaveFile.file_sha256(path)
+	var sha_b1 := SaveFile.file_sha256(bak1)
+	var sha_b2 := SaveFile.file_sha256(bak2)
+
+	# Build a gen=4 container and trigger cancel right after .tmp and .bak.1.tmp have both been written/flushed.
+	var built := SaveFile._build_container_cfg(
+		{"meta": {"gen": 4}, "buf": _noise_bytes(94, 512, 512)},
+		{"time": 1735000374, "label": "G4 Cancelled"}, 1, sf.game_version, sf.compression_codec,
+		sf.max_header_bytes, sf.max_section_bytes
+	)
+	var cancel_state := {"bak_checks": 0}
+	var bak1_tmp := bak1 + ".tmp"
+	var cancel_right_before_commit := func() -> bool:
+		if FileAccess.file_exists(bak1_tmp):
+			cancel_state["bak_checks"] = int(cancel_state["bak_checks"]) + 1
+			return int(cancel_state["bak_checks"]) >= 2
+		return false
+	var commit_res := SaveFile._commit_container_cfg(
+		path, built["bytes"] as PackedByteArray, 2, sf.max_header_bytes, sf.max_section_bytes, cancel_right_before_commit
+	)
+
+	# Missing source during chunked backup copy must fail cleanly without creating a 0-byte file.
+	var missing_dst := work_dir.path_join("missing_copy.tmp")
+	var copy_err := SaveFile._copy_file_chunked(work_dir.path_join("does_not_exist.aaasave"), missing_dst, Callable())
+
+	# Explicit shutdown() cancels and joins an in-flight save while preserving the entire backup ring.
+	var big := _build_20mb_world(95)
+	var _j_shut := sf.save_file_async(path, big, {"time": 1735000375, "label": "Shutdown"})
+	sf.shutdown()
+	return {
+		"seen_bak_tmp": int(cancel_state["bak_checks"]) >= 2,
+		"commit_cancel_code": commit_res.get("code", ""),
+		"ring_preserved": SaveFile.file_sha256(path) == sha_p and SaveFile.file_sha256(bak1) == sha_b1 and SaveFile.file_sha256(bak2) == sha_b2,
+		"temps_cleaned": not FileAccess.file_exists(SaveFile.temp_path(path)) and not FileAccess.file_exists(bak1_tmp),
+		"copy_missing_code": copy_err.get("code", ""),
+		"copy_missing_no_file": not FileAccess.file_exists(missing_dst),
+		"shutdown_idle": not sf.has_pending_saves() and sf.pending_save_count() == 0,
 	}
 
 
@@ -408,6 +546,19 @@ func _check_perf_20mb(work_dir: String) -> Dictionary:
 	var chart_path := work_dir.path_join("frame_times.png")
 	var chart_err := chart_img.save_png(chart_path)
 
+	# Detached large Dictionary tree handoff (`clone_sections = false`, e.g. AaaWorldState.capture_diff()): O(1) submit.
+	var big_dict := {}
+	for i in 5000:
+		big_dict["e_%04d" % i] = {"hp": 50 + (i % 50), "pos": Vector3(float(i), 0.5, -float(i)), "open": (i % 2) == 0}
+	var p_dict_sync := work_dir.path_join("dict_5000_sync.aaasave")
+	var p_dict_async := work_dir.path_join("dict_5000_async.aaasave")
+	var dhdr := {"time": 1735000510, "play_time": 100.0, "label": "5000 Entity Dicts"}
+	sf.save_file(p_dict_sync, {"world": big_dict}, dhdr)
+	var td0 := Time.get_ticks_usec()
+	var dict_job := sf.save_file_async(p_dict_async, {"world": big_dict}, dhdr, -1, null, false)
+	var dict_submit_ms := (Time.get_ticks_usec() - td0) / 1000.0
+	dict_job.wait()
+
 	var sync_max := _max_f64(sync_frames)
 	var async_max := _max_f64(async_frames)
 	var loaded_matches: bool = (
@@ -444,6 +595,8 @@ func _check_perf_20mb(work_dir: String) -> Dictionary:
 		"async_frame_ms": _to_plain_array(async_frames),
 		"chart_saved": chart_err == OK and FileAccess.file_exists(chart_path),
 		"chart_size": [chart_img.get_width(), chart_img.get_height()],
+		"dict_handoff_ok": dict_job.is_ok() and SaveFile.file_sha256(p_dict_sync) == SaveFile.file_sha256(p_dict_async),
+		"dict_handoff_submit_ms": snappedf(dict_submit_ms, 0.001),
 	}
 
 

@@ -63,6 +63,11 @@ def test_save_async_addon_contracts_and_zero_idle_cost() -> None:
         for match in re.findall(r"res://[^\s\"']+", src):
             assert match.startswith("res://addons/aaa_save/"), (name, match)
 
+    # Write-error paths clean up partial temporary files; no silent get_file_as_bytes in backup rotation.
+    assert "get_file_as_bytes" not in save_file_src
+    assert "_copy_file_chunked" in save_file_src
+    assert "_remove_if_exists(path)" in save_file_src
+
     # Check script emits required BUILD line and top-level cost keys.
     assert "BUILD SAVE_ASYNC " in check_src
     for key in ('"cpu_ms"', '"memory_bytes"', '"load_ms"'):
@@ -124,6 +129,8 @@ def test_two_saves_queue_in_fifo_order(async_save_report: tuple[Path, dict[str, 
     assert q["primary_gen"] == 2 and q["backup1_gen"] == 1, q
     assert q["primary_thumb_exact"] and q["backup1_thumb_exact"], q
     assert q["two_paths_ok"], q
+    assert q["pending_after_mid_cancel"] == 2 and q["mid_cancel_code"] == "cancelled", q
+    assert q["mid_cancel_order"] == ["j1", "j3"] and q["mid_primary_gen"] == 3 and q["mid_bak1_gen"] == 1, q
 
 
 @pytest.mark.godot
@@ -137,6 +144,28 @@ def test_thumbnail_survives_async_round_trip(async_save_report: tuple[Path, dict
     assert t["empty_thumb_code"] == "invalid_thumbnail", t
     assert t["reserved_section_code"] == "invalid_section", t
     assert t["no_thumb_code"] == "no_thumbnail", t
+    assert not t["intact_no_thumb_ok"] and t["intact_no_thumb_code"] == "no_thumbnail", t
+    assert not t["intact_no_thumb_used_backup"], t
+    assert t["corrupt_fallback_ok"] and t["corrupt_fallback_used_backup"] and t["corrupt_fallback_index"] == 1, t
+    assert t["corrupt_fallback_diff"] == 0, t
+
+
+@pytest.mark.godot
+def test_dropped_save_file_does_not_abort_held_jobs(async_save_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = async_save_report
+    d = report["detached_owner"]
+    assert d["single_running"] and d["single_ok"] and d["single_finished"] and d["single_bytes_match"], d
+    assert d["chain_queued"] and d["chain_ok"] and d["chain_primary_gen"] == 2 and d["chain_bak1_gen"] == 1, d
+
+
+@pytest.mark.godot
+def test_cancel_and_backup_errors_preserve_backup_ring(async_save_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = async_save_report
+    b = report["backup_integrity"]
+    assert b["seen_bak_tmp"] and b["commit_cancel_code"] == "cancelled", b
+    assert b["ring_preserved"] and b["temps_cleaned"], b
+    assert b["copy_missing_code"] == "io_error" and b["copy_missing_no_file"], b
+    assert b["shutdown_idle"], b
 
 
 @pytest.mark.godot
@@ -172,6 +201,7 @@ def test_20mb_world_main_thread_budget_and_load_limit(async_save_report: tuple[P
     assert p["load_ms"] <= LOAD_LIMIT_MS, p
     assert p["async_max_frame_ms"] < p["sync_max_frame_ms"], p
     assert p["retained_memory_bytes"] < 8 * 1024 * 1024, p
+    assert p["dict_handoff_ok"] and p["dict_handoff_submit_ms"] <= MAIN_FRAME_LIMIT_MS, p
     print(
         f"20 MiB save: sync_max={p['sync_max_frame_ms']:.3f} ms vs async_max={p['async_max_frame_ms']:.3f} ms "
         f"(snapshot={p['snapshot_ms']:.3f} ms, poll_max={p['poll_max_ms']:.3f} ms, worker={p['worker_ms']:.1f} ms, "
@@ -195,7 +225,7 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
     assert not verified_quit["tmp_exists"], verified_quit
     assert hashlib.sha256((quit_dir / "quit_slot.aaasave").read_bytes()).hexdigest() == quit_good_sha
 
-    # 2. Hard OS SIGKILL while 20 MiB async saves are actively running on WorkerThreadPool.
+    # 2. Hard OS SIGKILL while 20 MiB async saves are actively writing `.tmp` on WorkerThreadPool.
     kill_dir = tmp_path / "kill_case"
     kill_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -211,11 +241,16 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     flag_path = kill_dir / "kill_now.flag"
+    tmp_path_file = kill_dir / "kill_slot.aaasave.tmp"
     deadline = time.monotonic() + 60.0
+    flag_seen_at: float | None = None
     killed = False
     try:
         while time.monotonic() < deadline:
-            if flag_path.exists():
+            if flag_seen_at is None and flag_path.exists():
+                flag_seen_at = time.monotonic()
+            # Prefer killing once `.tmp` is actively being written on disk; fall back after 2 s if still encoding.
+            if flag_seen_at is not None and (tmp_path_file.exists() or time.monotonic() - flag_seen_at >= 2.0):
                 proc.kill()
                 killed = True
                 break
@@ -233,8 +268,12 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
 
     good_sha = json.loads((kill_dir / "kill_ready.json").read_text(encoding="utf-8"))["good_sha"]
     _, verified_kill = _run_async_check(settings, kill_dir, "verify_slot", "kill_slot.aaasave")
-    assert verified_kill["ok"] and verified_kill["gen"] == 1 and verified_kill["label"] == "Last Good Save", (
-        verified_kill
-    )
-    assert verified_kill["sha256"] == good_sha and verified_kill["thumb_ok"], verified_kill
-    assert hashlib.sha256((kill_dir / "kill_slot.aaasave").read_bytes()).hexdigest() == good_sha
+    disk_sha = hashlib.sha256((kill_dir / "kill_slot.aaasave").read_bytes()).hexdigest()
+    assert verified_kill["ok"] and verified_kill["thumb_ok"] and verified_kill["sha256"] == disk_sha, verified_kill
+    if verified_kill["gen"] == 1:
+        assert verified_kill["label"] == "Last Good Save" and verified_kill["sha256"] == good_sha, verified_kill
+    else:
+        # Fast machine atomically committed an earlier queued generation before SIGKILL hit the next `.tmp` write.
+        assert verified_kill["gen"] in (2, 3) and verified_kill["label"] == f"In Flight {verified_kill['gen']}"
+        _, verified_bak = _run_async_check(settings, kill_dir, "verify_slot", "kill_slot.aaasave.bak.1")
+        assert verified_bak["ok"] and verified_bak["gen"] == verified_kill["gen"] - 1, verified_bak
