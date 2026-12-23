@@ -109,13 +109,21 @@ func _run_bench(work_dir: String) -> Dictionary:
 	var fp_b := CrashReporter.crash_fingerprint(bt_b, {})
 	var fp_other := CrashReporter.crash_fingerprint(bt_other, {})
 
-	# 3. RotatedFileLogger test (no log_path_override): picks rotated backup over empty current godot.log.
+	# 3. RotatedFileLogger + script-backtrace-before-crash test (no log_path_override).
+	var script_bt := "ERROR: earlier script fault\n   at: earlier_fn (res://foo.gd:12)\n" \
+			+ "   GDScript backtrace (most recent call first):\n" \
+			+ "       [0] earlier_fn (res://foo.gd:12)\n       [1] caller_fn (res://foo.gd:4)\n" \
+			+ "================================================================\n"
+	var script_only_empty := CrashReporter.extract_backtrace(script_bt).is_empty()
+	var after_script_bt := CrashReporter.extract_backtrace(script_bt + bt_a + "\n")
+	var ignores_script_bt_before_crash := after_script_bt.begins_with("handle_crash:") \
+			and not after_script_bt.contains("earlier_fn") and after_script_bt.contains("(main+2a1b3c)")
 	var rot_dir := work_dir.path_join("rot_logs")
 	DirAccess.make_dir_recursive_absolute(rot_dir)
 	var old_log := rot_dir.path_join("godot2026-12-23T05.00.00.log")
 	var new_log := rot_dir.path_join("godot.log")
 	var f_old := FileAccess.open(old_log, FileAccess.WRITE)
-	f_old.store_string("boot\n" + bt_a + "\n")
+	f_old.store_string("boot\n" + script_bt + bt_a + "\n")
 	f_old.close()
 	var f_new := FileAccess.open(new_log, FileAccess.WRITE)
 	f_new.store_string("fresh launch\n")
@@ -124,7 +132,9 @@ func _run_bench(work_dir: String) -> Dictionary:
 	var rot_rep := CrashReporter.new(rot_store)
 	rot_rep.start_run({"version": "1.0.0", "scene": "res://rot.tscn", "log_path": new_log}, false)
 	var rot_rec := CrashReporter.new(rot_store).check_previous_run("", new_log)
-	var rotated_picked_bt := str(rot_rec.get("backtrace", "")).contains("(main+2a1b3c)")
+	var rotated_picked_bt := str(rot_rec.get("backtrace", "")).begins_with("handle_crash:") \
+			and str(rot_rec.get("backtrace", "")).contains("(main+2a1b3c)") \
+			and not str(rot_rec.get("backtrace", "")).contains("earlier_fn")
 
 	# 4. Write-failure safety: if pending dir cannot be written, active_run.json is NOT deleted.
 	var fail_store := work_dir.path_join("fail_store")
@@ -201,6 +211,8 @@ func _run_bench(work_dir: String) -> Dictionary:
 		"idle_mem_bytes": idle_mem_delta,
 		"default_in_user_dir": default_in_user_dir,
 		"fp_aslr_stable": fp_a == fp_b and fp_a != fp_other,
+		"script_only_empty": script_only_empty,
+		"ignores_script_bt_before_crash": ignores_script_bt_before_crash,
 		"rotated_picked_bt": rotated_picked_bt,
 		"marker_preserved_on_write_fail": marker_preserved_on_write_fail,
 		"types_scrubbed_ok": types_scrubbed_ok,

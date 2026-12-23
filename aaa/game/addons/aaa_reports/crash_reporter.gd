@@ -668,7 +668,7 @@ static func extract_backtrace(log_text: String) -> String:
 	for line: String in lines:
 		var s := line.strip_edges()
 		if not capturing:
-			if s.begins_with("handle_crash:") or s.begins_with("Dumping the backtrace") or s.begins_with("[1] "):
+			if s.begins_with("handle_crash:") or s.begins_with("Dumping the backtrace"):
 				capturing = true
 				out.append(line)
 		else:

@@ -279,8 +279,15 @@ def test_collector_size_rate_slowloris_poisoning_and_path_tricks(tmp_path: Path)
 
 
 def test_symbolize_backtrace_addr2line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Real Godot Linux crash handler format: skips libc.so.6, extracts (main+<bare_hex>) with 0x prefix.
-    extracted = reports.extract_backtrace_addresses(LINUX_CRASH_BT_A + "\n[4] --version not-an-address\n")
+    # Real Godot Linux crash handler format (even if preceded by a GDScript [0]/[1] backtrace).
+    script_prefix = (
+        "GDScript backtrace (most recent call first):\n"
+        "    [0] earlier_fn (res://foo.gd:12)\n"
+        "    [1] caller_fn (res://foo.gd:4)\n"
+    )
+    extracted = reports.extract_backtrace_addresses(
+        script_prefix + LINUX_CRASH_BT_A + "\n[4] --version not-an-address\n"
+    )
     assert [addr for _, addr in extracted] == ["0x2a1b3c", "0x401234"]
 
     sym_file = tmp_path / "build-123.debug"
@@ -415,6 +422,8 @@ def test_reporter_efficiency_and_rate_limit_in_godot(settings: Settings, tmp_pat
     bench = json.loads(next(line for line in lines if line.startswith("BUILD REPORTS "))[len("BUILD REPORTS ") :])
     assert bench["default_in_user_dir"] is True and bench["error_report_ok"] is True
     assert bench["fp_aslr_stable"] is True
+    assert bench["script_only_empty"] is True
+    assert bench["ignores_script_bt_before_crash"] is True
     assert bench["rotated_picked_bt"] is True
     assert bench["marker_preserved_on_write_fail"] is True
     assert bench["types_scrubbed_ok"] is True
