@@ -280,12 +280,15 @@ async def import_splats(
 
 
 @server.tool()
-async def bake_impostor(model: str, out: str | None = None, frames: int = 12, frame_size: int = 256) -> dict[str, Any]:
+async def bake_impostor(
+    model: str, out: str | None = None, frames: int = 12, frame_size: int = 256, shade_density: float = 0.0
+) -> dict[str, Any]:
     """Bakes an octahedral impostor of a model (res:// scene or mesh): frames x frames views over the upper
     hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with
     the aaa_render addon's impostor shader, shadows included. For trees and props seen only far off, or as the
-    far level of detail. Needs a renderer. Default prefix: res://impostors/<model name>."""
-    return await _call(lambda: platform().impostor(model, out, frames, frame_size), _project_lock)
+    far level of detail. shade_density: for a tree, how fast light dies behind the first leaves of its crown
+    (4 to 7, matched to the model by eye or measure). Needs a renderer. Default prefix: res://impostors/<model name>."""
+    return await _call(lambda: platform().impostor(model, out, frames, frame_size, shade_density), _project_lock)
 
 
 @server.tool()
