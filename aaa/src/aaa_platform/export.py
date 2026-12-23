@@ -94,6 +94,8 @@ def templates_root(editor: Path, env: dict[str, str] | None = None) -> Path:
 
 # Files add-ons read themselves, which Godot does not count as resources: grooms and face rigs, and their measures.
 RAW_FILES = "*.hair, *.rig, *.json"
+# Editor-only add-ons that must never ship in a packaged game export.
+EDITOR_ONLY_EXCLUDES = "addons/aaa_blockout/*"
 
 
 def preset_text(target: Target, export_path: Path) -> str:
@@ -108,7 +110,7 @@ def preset_text(target: Target, export_path: Path) -> str:
         "runnable=true",
         'export_filter="all_resources"',
         f'include_filter="{RAW_FILES}"',
-        'exclude_filter=""',
+        f'exclude_filter="{EDITOR_ONLY_EXCLUDES}"',
         f'export_path="{export_path.as_posix()}"',
         "",
         "[preset.0.options]",
@@ -272,6 +274,7 @@ class Exporter:
             presets.write_text(preset_text(spec, binary), encoding="utf-8")
             temporary = True
             preset_name = spec.godot_platform
+            excluded = EDITOR_ONLY_EXCLUDES
 
         # Godot keeps the scenes it converted for the last export and does not open one again while its own file is
         # unchanged, so a scene that lost a texture or script since then exported without an error.

@@ -147,6 +147,14 @@ async def bake(scene: str, quality: str | None = None, texel_scale: float | None
 
 
 @server.tool()
+async def blockout_bake(scene: str, out: str | None = None, node: str = "", texel_size: float = 0.1) -> dict[str, Any]:
+    """Merges `AaaBlockout` nodes in `scene` (res:// path) into one static MeshInstance3D with ConcavePolygonShape3D
+    collision, non-overlapping lightmap UV2 (at texel_size metres) and level-metre UV1, removing the source editor
+    blockout nodes. Saves to `out` (res:// path, default overwrites `scene`)."""
+    return await _call(lambda: platform().blockout_bake(scene, out, node=node, texel_size=texel_size), _project_lock)
+
+
+@server.tool()
 async def export(
     target: str = "linux", mode: str = "release", preset: str | None = None, smoke_seconds: float | None = 3.0
 ) -> dict[str, Any]:
