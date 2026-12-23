@@ -197,6 +197,20 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
   and a floor `surface`. Highest `priority` wins, then the smallest. `for_listener = false`: footsteps only.
 - `audio_director.gd`, one per scene: puts the current camera in a zone, crossfades room tone on the `Ambience`
   bus, moves the `SFX` bus reverb to the zone's settings, logs `audio_zone` events, reports `audio.zone` state.
+- `sound_event.gd` (`AaaSoundEvent`): data resource for playing one sound by name with layers (`make_layer`,
+  `add_sound_set_layer`), random pitch and level jitter, no-repeat take windows, onset delays, and optional
+  intro / looping body / outro phases. Immutable at run time so multiple pools share one asset without cross-talk.
+- `voice_pool.gd` (`AaaVoicePool`): priority-arbitrated player pool enforcing global (`max_voices`) and per-event
+  physical limits across pre-allocated `AudioStreamPlayer` / `AudioStreamPlayer3D` nodes (zero nodes made during
+  play, `set_process(false)` when idle, zero per-frame allocation). Over-limit or stolen voices advance virtually
+  and rejoin physical playback at their playhead within 20 ms. Includes opt-in offline stereo WAV mix capture
+  (`start_mix_capture`, `save_mix_wav`) and timeline sampling (`enable_timeline`).
+- `ducking.gd` (`AaaAudioDucking`): frame-rate-independent bus ducking (attack, hold, release in seconds, depth
+  in dB) applied via per-instance `AudioEffectAmplify` effects so base bus levels are preserved and cleaned up on
+  detach.
+- `voice_timeline.gd` (`AaaVoiceTimeline`): idle-free debug overlay and headless `render_image()` renderer for
+  per-voice physical/virtual/intro/outro lanes, voice counts against the limit line, and ducking curves. Check:
+  `godot --headless --path game --script res://addons/aaa_audio/sound_events_check.gd -- <work_dir>` (`tests/test_sound_events.py`).
 - Buses (`default_bus_layout.tres`): Master, SFX (reverb), Ambience. Sounds in `audio/`, credits in
   `audio/CREDITS.md` (all CC0, from the owner's packs).
 
