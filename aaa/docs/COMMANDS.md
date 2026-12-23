@@ -203,8 +203,10 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
 - `voice_pool.gd` (`AaaVoicePool`): priority-arbitrated player pool enforcing global (`max_voices`) and per-event
   physical limits across pre-allocated `AudioStreamPlayer` / `AudioStreamPlayer3D` nodes (zero nodes made during
   play, `set_process(false)` when idle, zero per-frame allocation). Over-limit or stolen voices advance virtually
-  and rejoin physical playback at their playhead within 20 ms. Includes opt-in offline stereo WAV mix capture
-  (`start_mix_capture`, `save_mix_wav`) and timeline sampling (`enable_timeline`).
+  and rejoin physical playback at their playhead within 20 ms. Exposes `pulse_ducking` / `set_ducking_trigger`,
+  rolling timeline sampling (`enable_timeline`), and opt-in offline stereo WAV mix capture (`start_mix_capture`,
+  `save_mix_wav` — reads live player properties and the `AudioServer` bus/mute/amplify chain for 16-bit
+  `AudioStreamWAV` streams; compressed Ogg/MP3 and live reverb use Movie Maker `--record`).
 - `ducking.gd` (`AaaAudioDucking`): frame-rate-independent bus ducking (attack, hold, release in seconds, depth
   in dB) applied via per-instance `AudioEffectAmplify` effects so base bus levels are preserved and cleaned up on
   detach.
