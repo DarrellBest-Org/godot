@@ -610,29 +610,39 @@ func _check_scale_5000() -> Dictionary:
 		q_pos[i] = Vector3(rng.randf_range(-200.0, 200.0), 0.0, rng.randf_range(-200.0, 200.0))
 		q_tag[i] = TAGS[i % TAGS.size()]
 
+	# The best of five passes: what the queries cost, not what else the computer was doing.
 	var total_hits := 0
-	var t0 := Time.get_ticks_usec()
-	for i in QUERY_COUNT:
-		total_hits += idx.query(q_pos[i], 12.0, q_tag[i], 8).size()
-	var cpu_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var cpu_ms := INF
+	for _pass in 5:
+		total_hits = 0
+		var t0 := Time.get_ticks_usec()
+		for i in QUERY_COUNT:
+			total_hits += idx.query(q_pos[i], 12.0, q_tag[i], 8).size()
+		cpu_ms = minf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0)
 
 	var reusable: Array[int] = []
 	idx.query_into(q_pos[0], 12.0, reusable, q_tag[0], 8)
 	var mem_i0 := OS.get_static_memory_usage()
-	var ti0 := Time.get_ticks_usec()
 	var into_hits := 0
-	for i in QUERY_COUNT:
-		into_hits += idx.query_into(q_pos[i], 12.0, reusable, q_tag[i], 8)
-	var cpu_into_ms := (Time.get_ticks_usec() - ti0) / 1000.0
+	var cpu_into_ms := INF
+	for _pass in 5:
+		into_hits = 0
+		var ti0 := Time.get_ticks_usec()
+		for i in QUERY_COUNT:
+			into_hits += idx.query_into(q_pos[i], 12.0, reusable, q_tag[i], 8)
+		cpu_into_ms = minf(cpu_into_ms, (Time.get_ticks_usec() - ti0) / 1000.0)
 	var alloc_into := maxi(OS.get_static_memory_usage() - mem_i0, 0)
 
 	var mem_n0 := OS.get_static_memory_usage()
-	var tn0 := Time.get_ticks_usec()
 	var near_hits := 0
-	for i in QUERY_COUNT:
-		if idx.query_nearest(q_pos[i], 12.0, q_tag[i]) != SmartObjectIndex.INVALID_HANDLE:
-			near_hits += 1
-	var cpu_nearest_ms := (Time.get_ticks_usec() - tn0) / 1000.0
+	var cpu_nearest_ms := INF
+	for _pass in 5:
+		near_hits = 0
+		var tn0 := Time.get_ticks_usec()
+		for i in QUERY_COUNT:
+			if idx.query_nearest(q_pos[i], 12.0, q_tag[i]) != SmartObjectIndex.INVALID_HANDLE:
+				near_hits += 1
+		cpu_nearest_ms = minf(cpu_nearest_ms, (Time.get_ticks_usec() - tn0) / 1000.0)
 	var alloc_near := maxi(OS.get_static_memory_usage() - mem_n0, 0)
 
 	var brute_err := 0
