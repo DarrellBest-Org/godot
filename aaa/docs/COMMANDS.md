@@ -1795,6 +1795,54 @@ flat surface Gaussians vs the unshaded textured mesh at 1280 x 720 on llvmpipe: 
 bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` to a folder to keep `view1/mesh.png`,
 `view1/splats.png`, `view2/mesh.png`, `view2/splats.png` and `closeup.png`).
 
+## State trees (`addons/aaa_ai`)
+
+How a character decides. An `AaaStateTree` is a Resource, one for each kind of character: states nested in states, each
+an `AaaStateTreeState` with enter conditions, tasks, transitions and children. All states from the root to the innermost
+one are active together. What belongs to one agent is in its `AaaStateTreeRunner` (about 5 KB). Build trees in the inspector or in code
+(`state_tree_example_guard.gd` is a whole one: 15 states, patrol, investigate, chase, search, return); there is no graph editor.
+
+```gdscript
+var run := manager.add(self, tree)              # an AaaStateTreeManager node in the scene; null if the tree is bad
+run.blackboard.set_value(&"noise_at", place)    # any sense or script may write
+run.send_event(&"noise")                        # seen by the agent's next tick only
+run.history()                                   # last 16 changes: time, from, to, reason
+```
+
+- **Extend** `AaaStateTreeTask` (`enter`, `tick` -> RUNNING, SUCCEEDED or FAILED, `exit`), `AaaStateTreeCondition` (`test`),
+  `AaaStateTreeScore` (`score`) and `AaaStateTreeEvaluator` (`update`, run first in each tick; where a sense plugs in). They are shared by all agents:
+  what a task remembers for one agent goes in `run.memory[slot]`. Ready-made: `AaaStateTreeCall` and `AaaStateTreeCallEvaluator` (methods
+  of the agent), `AaaStateTreeWait`, `AaaStateTreeCompare` (a blackboard value against a fixed one).
+- **Transitions** fire when tasks succeed, fail or finish, on an event, or while conditions hold, each with a `priority` and a `delay`. Highest
+  priority first, then the deepest state, then list order. A finished state that nothing answers for chooses again from the top.
+  A condition whose target is already active is ignored, so "when I see you: chase" can sit on the root.
+- **Children** are chosen in order, by best score (with `switch_margin` also while running) or at random by score.
+- **Ticks**: 10 a second by default (`default_interval`, `set_interval` for one agent, say far away), spread over the frames by taking
+  turns. The manager does not process without agents. A freed agent is dropped by itself, without `exit` calls.
+- **Repeatable**: use `run.random()`, never `randf()`. The same `random_seed`, order of adding and frame times give the same decisions; set `in_physics`
+  for fixed frame times.
+- **`tree.validate()`** returns each problem with its state's path. Fatal, and refused by `add`: missing or ambiguous target, a
+  loop of instant transitions within one tick, a state inside itself, bad names or settings. Only told: unreachable states,
+  transitions never taken, unknown blackboard keys. A loop made by custom conditions is not foreseen; it is cut off
+  after 8 changes a tick with a warning. Call `rebuild()` after changing a tree in code.
+- **Debug view**: add an `AaaStateTreeLabel` (a `Label3D`) under the agent and set its `run`.
+
+Check: `godot --headless --path game --script res://addons/aaa_ai/state_tree_check.gd -- <work dir>`; picture sheet:
+`godot --path game --script res://addons/aaa_ai/state_tree_render_check.gd -- <out dir>`. Test: `tests/test_state_tree.py`
+(set `AAA_KEEP_PICTURES` to keep the pictures).
+
+Cost at 60 frames a second, 10 ticks a second an agent, the guard's 15 states and its simple sight, without moving bodies
+(Xeon 2.30 GHz shared with an engine build, middle of five runs of 900 frames):
+
+| Agents | mean a frame | p99 | longest |
+|---|---|---|---|
+| 100 | 0.12 ms | 0.17 to 0.19 ms | 0.2 to 1.0 ms |
+| 1,000 | 1.4 to 1.5 ms | 2.2 to 2.4 ms | 5.5 to 5.7 ms |
+
+The limit is 1 ms for 100 agents, mean and p99; the test allows twice that.
+
+Not yet: a graph editor, saving a running agent, trees inside trees, ready-made movement tasks.
+
 ## Save and world state (`addons/aaa_save`)
 
 - `save_file.gd` (`AaaSaveFile`): versioned `*.aaasave` container (`AAAS` magic, format version, game version, sorted
