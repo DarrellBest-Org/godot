@@ -69,9 +69,9 @@ void VirtualMeshInstance3D::_rebuild() {
 	const int vertex_count = virtual_mesh->get_vertex_count();
 	index_16 = vertex_count <= (1 << 16);
 
-	VirtualMesh::CameraState far;
-	far.pixels_per_unit = 0.0f; // Every finite error is acceptable: the root cut.
-	virtual_mesh->select_clusters(far, cut);
+	VirtualMesh::CameraState far_camera;
+	far_camera.pixels_per_unit = 0.0f; // Every finite error is acceptable: the root cut.
+	virtual_mesh->select_clusters(far_camera, cut);
 	const PackedInt32Array root = virtual_mesh->get_cut_indices(Vector3(), 0.0f, 1.0f);
 
 	PackedInt32Array indices;
