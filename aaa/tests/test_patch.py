@@ -9,6 +9,7 @@ import os
 import shutil
 import struct
 import zipfile
+import zlib
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -452,6 +453,283 @@ def test_pack_creation_verification_and_scope_sandbox(
         patch.inspect_archive_entries(rem_pck)
     assert exc_info.value.code == "scope_violation"
 
+    # Finding 1: ZIP/PCK polyglot with safe ZIP entries + trailing PCK + GDPC footer in ZIP comment is refused.
+    poly_zip = tmp_path / "polyglot.zip"
+    with zipfile.ZipFile(poly_zip, "w") as zf:
+        zf.writestr("packs/poly/safe.txt", b"ok")
+        hidden_pck = pck_buf  # any GDPC payload
+        zf.comment = hidden_pck + struct.pack("<QI", len(hidden_pck), patch.PCK_MAGIC)
+    poly_bytes = poly_zip.read_bytes()
+    poly_m = {
+        "allowed_folder": "packs/poly",
+        "archive": poly_zip.name,
+        "archive_sha256": hashlib.sha256(poly_bytes).hexdigest(),
+        "archive_size": len(poly_bytes),
+        "entry_count": 1,
+        "format_version": 1,
+        "game_version": "1.0.0",
+        "pack_id": "poly",
+        "version": "1.0.0",
+    }
+    poly_mj = json.dumps(poly_m, sort_keys=True, separators=(",", ":"))
+    poly_sig = patch.sign_digest(hashlib.sha256(poly_mj.encode("utf-8")).digest(), priv_key)
+    poly_mf = tmp_path / "polyglot.aaapack.json"
+    poly_mf.write_text(
+        json.dumps(
+            {
+                "algorithm": patch.SIGN_ALGORITHM,
+                "manifest_json": poly_mj,
+                "signature_b64": base64.b64encode(poly_sig).decode(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AaaError) as e_poly:
+        patch.verify_pack(poly_mf, public_key_pem=pub_pem)
+    assert e_poly.value.code == "scope_violation"
+
+    # Finding 2: Trailing-slash ZIP directory entry targeting an outside game file (project.godot/) is refused.
+    tslash_zip = tmp_path / "tslash.zip"
+    with zipfile.ZipFile(tslash_zip, "w") as zf:
+        zf.writestr("packs/tslash/a.txt", b"ok")
+        zf.writestr("project.godot/", b"")
+    tslash_bytes = tslash_zip.read_bytes()
+    tslash_m = {
+        "allowed_folder": "packs/tslash",
+        "archive": tslash_zip.name,
+        "archive_sha256": hashlib.sha256(tslash_bytes).hexdigest(),
+        "archive_size": len(tslash_bytes),
+        "entry_count": 1,
+        "format_version": 1,
+        "game_version": "1.0.0",
+        "pack_id": "tslash",
+        "version": "1.0.0",
+    }
+    tslash_mj = json.dumps(tslash_m, sort_keys=True, separators=(",", ":"))
+    tslash_sig = patch.sign_digest(hashlib.sha256(tslash_mj.encode("utf-8")).digest(), priv_key)
+    tslash_mf = tmp_path / "tslash.aaapack.json"
+    tslash_mf.write_text(
+        json.dumps(
+            {
+                "algorithm": patch.SIGN_ALGORITHM,
+                "manifest_json": tslash_mj,
+                "signature_b64": base64.b64encode(tslash_sig).decode(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AaaError) as e_tslash:
+        patch.verify_pack(tslash_mf, public_key_pem=pub_pem)
+    assert e_tslash.value.code == "scope_violation"
+
+    # Finding 3: In-scope ZIP entry path >= 256 UTF-8 bytes is refused (avoids Godot ZipArchive stack over-read).
+    long_mf = _signed_zip("longpath", "longpath", {"packs/longpath/" + "a" * 245 + ".txt": b"x"})
+    with pytest.raises(AaaError) as e_long:
+        patch.verify_pack(long_mf, public_key_pem=pub_pem)
+    assert e_long.value.code == "limit_exceeded"
+
+    # Finding 8 (bool-as-int in verify_pack): JSON boolean `true` for format_version / entry_count is refused.
+    bool_zip = tmp_path / "bool_pack.zip"
+    with zipfile.ZipFile(bool_zip, "w") as zf:
+        zf.writestr("packs/boolp/a.txt", b"ok")
+    bb = bool_zip.read_bytes()
+    bool_m = {
+        "allowed_folder": "packs/boolp",
+        "archive": bool_zip.name,
+        "archive_sha256": hashlib.sha256(bb).hexdigest(),
+        "archive_size": len(bb),
+        "entry_count": True,
+        "format_version": 1,
+        "game_version": "1.0.0",
+        "pack_id": "boolp",
+        "version": "1.0.0",
+    }
+    bmj = json.dumps(bool_m, sort_keys=True, separators=(",", ":"))
+    bsig = patch.sign_digest(hashlib.sha256(bmj.encode("utf-8")).digest(), priv_key)
+    bmf = tmp_path / "bool_pack.aaapack.json"
+    bmf.write_text(
+        json.dumps(
+            {
+                "algorithm": patch.SIGN_ALGORITHM,
+                "manifest_json": bmj,
+                "signature_b64": base64.b64encode(bsig).decode(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AaaError) as e_bool:
+        patch.verify_pack(bmf, public_key_pem=pub_pem)
+    assert e_bool.value.code == "bad_pack"
+
+
+def test_patch_file_dir_transitions_bounded_fds_fsync_order_and_crafted_manifests(
+    tmp_path: Path, keypair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression tests for Findings 4, 5, 6 and 8c."""
+    priv_pem, pub_pem = keypair
+    priv_key = patch.load_private_key(priv_pem)
+
+    # Finding 4: file -> directory (`data/swap_a` -> `data/swap_a/child.txt`) AND directory -> file
+    # (`data/swap_b/inner.txt` -> `data/swap_b`) must succeed on apply, forward recovery and rollback recovery.
+    old_td = tmp_path / "td_old"
+    new_td = tmp_path / "td_new"
+    (old_td / "data" / "swap_b").mkdir(parents=True)
+    (old_td / "data" / "swap_a").write_bytes(b"was-a-file")
+    (old_td / "data" / "swap_b" / "inner.txt").write_bytes(b"was-inside-dir")
+    (new_td / "data" / "swap_a").mkdir(parents=True)
+    (new_td / "data" / "swap_a" / "child.txt").write_bytes(b"now-inside-dir")
+    (new_td / "data" / "swap_b").write_bytes(b"now-a-file")
+
+    td_patch = tmp_path / "td.aaapatch"
+    assert patch.make_patch(old_td, new_td, td_patch, private_key_pem=priv_pem)["ok"]
+
+    td_work = tmp_path / "td_work"
+    _copy_build(old_td, td_work)
+    assert patch.apply_patch(td_patch, td_work, public_key_pem=pub_pem)["ok"]
+    assert _tree_snapshot(td_work) == _tree_snapshot(new_td)
+
+    # Crash during delete or mid-replace on file<->dir transition -> forward AND rollback both succeed cleanly.
+    for crash_stage in ("apply_delete_0", "apply_replace_mid"):
+        for prefer, expected_dir in (("forward", new_td), ("rollback", old_td)):
+            td_crash = tmp_path / f"td_crash_{crash_stage}_{prefer}"
+            _copy_build(old_td, td_crash)
+
+            def _trip_stage(stage: str, want: str = crash_stage) -> None:
+                if stage == want:
+                    raise _PowerLoss(stage)
+
+            with pytest.raises(_PowerLoss):
+                patch.apply_patch(td_patch, td_crash, public_key_pem=pub_pem, _fault_hook=_trip_stage)
+            assert patch.recover_build(td_crash, prefer=prefer)["ok"]
+            assert _tree_snapshot(td_crash) == _tree_snapshot(expected_dir)
+
+    # Finding 6: staged/, backup/ subdirs, tx_dir and root must all be fsynced BEFORE journal state="committed".
+    fsynced_before_commit: list[Path] = []
+    commit_seen = False
+    real_fsync_dir = patch._fsync_dir
+    real_write_atomic = patch._write_atomic
+
+    def _spy_fsync_dir(p: Path) -> None:
+        if not commit_seen:
+            fsynced_before_commit.append(p.resolve())
+        real_fsync_dir(p)
+
+    def _spy_write_atomic(p: Path, data: bytes) -> None:
+        nonlocal commit_seen
+        if p.name == patch.JOURNAL_NAME and b'"state":"committed"' in data:
+            commit_seen = True
+        real_write_atomic(p, data)
+
+    td_sync = tmp_path / "td_sync"
+    _copy_build(old_td, td_sync)
+    monkeypatch.setattr(patch, "_fsync_dir", _spy_fsync_dir)
+    monkeypatch.setattr(patch, "_write_atomic", _spy_write_atomic)
+    assert patch.apply_patch(td_patch, td_sync, public_key_pem=pub_pem)["ok"]
+    monkeypatch.setattr(patch, "_fsync_dir", real_fsync_dir)
+    monkeypatch.setattr(patch, "_write_atomic", real_write_atomic)
+    assert commit_seen
+    tx = (td_sync / patch.TX_DIR_NAME).resolve()
+    for must_sync in (
+        tx / "staged",
+        tx / "staged" / "data",
+        tx / "staged" / "data" / "swap_a",
+        tx / "backup",
+        tx / "backup" / "data",
+        tx / "backup" / "data" / "swap_b",
+        tx,
+        td_sync.resolve(),
+    ):
+        assert must_sync in fsynced_before_commit, f"{must_sync} was not fsynced before commit marker"
+
+    # Finding 5: Repacking 1,100 deleted >= 16 KiB files into 1 combined file must stay within bounded open FDs.
+    many_old = tmp_path / "many_old"
+    many_new = tmp_path / "many_new"
+    many_old.mkdir()
+    many_new.mkdir()
+    rng = np.random.default_rng(5050)
+    combined_parts: list[bytes] = []
+    for i in range(1100):
+        # 16 KiB unique chunks so every deleted file is indexed and copied into the single combined output.
+        chunk = struct.pack("<I", i) + rng.bytes(16 * 1024 - 4)
+        (many_old / f"f_{i:04d}.bin").write_bytes(chunk)
+        combined_parts.append(chunk)
+    (many_new / "packed.bin").write_bytes(b"".join(combined_parts))
+    many_patch = tmp_path / "repack.aaapatch"
+    mp_res = patch.make_patch(many_old, many_new, many_patch, private_key_pem=priv_pem)
+    assert mp_res["ok"]
+    many_work = tmp_path / "many_work"
+    _copy_build(many_old, many_work)
+    assert patch.apply_patch(many_patch, many_work, public_key_pem=pub_pem)["ok"]
+    assert _tree_snapshot(many_work) == _tree_snapshot(many_new)
+
+    # Finding 8c: Zlib bomb (decompressed size > declared raw_size), delete_files referencing unknown file,
+    # and bool-as-int in signed patch manifests are all rejected as AaaError (no raw exceptions / OOM).
+    def _sign_crafted(manifest_obj: dict[str, Any], payload: bytes, name: str) -> Path:
+        mb = json.dumps(manifest_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        prefix = struct.pack("<4sII", patch.PATCH_MAGIC, 1, len(mb)) + mb
+        sig = patch.sign_digest(hashlib.sha256(prefix).digest(), priv_key)
+        out_p = tmp_path / name
+        out_p.write_bytes(struct.pack("<4sIII", patch.PATCH_MAGIC, 1, len(mb), len(sig)) + mb + sig + payload)
+        return out_p
+
+    # Zlib bomb: claims raw_size=16, actually decompresses to 8 MiB of zeros.
+    bomb_comp = zlib.compress(b"\x00" * (8 * 1024 * 1024), level=9)
+    bomb_m = {
+        "algorithm": patch.SIGN_ALGORITHM,
+        "chunks": [
+            {
+                "offset": 0,
+                "comp_size": len(bomb_comp),
+                "raw_size": 16,
+                "codec": patch.CODEC_ZLIB,
+                "sha256": hashlib.sha256(b"\x00" * 16).hexdigest(),
+            }
+        ],
+        "delete_files": [],
+        "format_version": 1,
+        "from_version": "1.0.0",
+        "key_id": patch.public_key_id(priv_key.public),
+        "new_build_sha256": "0" * 64,
+        "old_build_sha256": "0" * 64,
+        "old_files": [],
+        "ops": [{"kind": "delta", "path": "a.bin", "size": 16, "sha256": "0" * 64, "steps": [["d", 0, 16]]}],
+        "payload_sha256": hashlib.sha256(bomb_comp).hexdigest(),
+        "payload_size": len(bomb_comp),
+        "to_version": "1.0.1",
+    }
+    bomb_p = _sign_crafted(bomb_m, bomb_comp, "bomb.aaapatch")
+    with pytest.raises(AaaError) as e_bomb:
+        patch.check_patch(bomb_p, public_key_pem=pub_pem)
+    assert e_bomb.value.code == "bad_checksum"
+
+    # Unknown delete_files entry rejected as bad_patch (never KeyError/FileNotFoundError).
+    unk_del_m = {
+        "algorithm": patch.SIGN_ALGORITHM,
+        "chunks": [],
+        "delete_files": ["does_not_exist.bin"],
+        "format_version": 1,
+        "from_version": "1.0.0",
+        "key_id": patch.public_key_id(priv_key.public),
+        "new_build_sha256": "0" * 64,
+        "old_build_sha256": "0" * 64,
+        "old_files": [],
+        "ops": [],
+        "payload_sha256": hashlib.sha256(b"").hexdigest(),
+        "payload_size": 0,
+        "to_version": "1.0.1",
+    }
+    unk_del_p = _sign_crafted(unk_del_m, b"", "unk_del.aaapatch")
+    with pytest.raises(AaaError) as e_del:
+        patch.check_patch(unk_del_p, public_key_pem=pub_pem)
+    assert e_del.value.code == "bad_patch"
+
+    # JSON bool-as-int in format_version rejected as bad_patch.
+    bool_patch_m = {**unk_del_m, "delete_files": [], "format_version": True}
+    bool_patch_p = _sign_crafted(bool_patch_m, b"", "bool_patch.aaapatch")
+    with pytest.raises(AaaError) as e_bp:
+        patch.check_patch(bool_patch_p, public_key_pem=pub_pem)
+    assert e_bp.value.code == "bad_patch"
+
 
 def test_cli_patch_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -709,13 +987,15 @@ def test_godot_pack_loader_check(tmp_path: Path, keypair: tuple[str, str]) -> No
     report = dict(json.loads(line[len("BUILD PACKS ") :]))
 
     assert report["ok"], report
-    assert report["python_pack"]["ok"] and report["python_pack"]["text"] == "hello from python signed pck"
+    assert report["python_pack"]["ok"] and not report["python_pack"].get("skipped")
+    assert report["python_pack"]["text"] == "hello from python signed pck"
     assert report["godot_pck"]["ok"] and report["godot_pck"]["content_ok"]
     assert report["zip_pack"]["ok"] and report["zip_pack"]["text"] == "zip pack ok"
     assert report["refusals"]["ok"]
     assert report["refusals"]["outside_not_mounted"]
     assert report["refusals"]["sibling_not_mounted"]
     assert report["refusals"]["trav_not_mounted"]
+    assert report["refusals"]["poly_not_mounted"]
     assert report["reentrancy"]["ok"]
     assert report["two_instances"]["ok"]
     assert report["debug_view"]["ok"] and not report["debug_view"]["idle_processing"]

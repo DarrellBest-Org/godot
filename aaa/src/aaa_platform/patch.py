@@ -26,6 +26,7 @@ import struct
 import time
 import zipfile
 import zlib
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,6 +54,8 @@ MAX_SIGNATURE_BYTES = 4096
 MAX_PACK_MANIFEST_BYTES = 256 * 1024
 MAX_PACK_ENTRIES = 100_000
 MAX_PATH_BYTES = 1024
+ZIP_MAX_PATH_BYTES = 255  # Godot ZipArchive::try_open_pack uses char filename_inzip[256]
+MAX_OPEN_OLD_FILES = 32  # Bounded LRU handle cache during delta reconstruction
 
 # Godot PCK binary format constants (matches core/io/file_access_pack.h).
 PCK_MAGIC = 0x43504447  # "GDPC"
@@ -992,33 +995,37 @@ def _read_and_verify_patch(patch_path: Path, pub_key: RsaPublicKey) -> tuple[dic
         # Verify whole payload SHA-256 and every chunk's SHA-256 and decompression before touching any build.
         payload_hash = hashlib.sha256()
         chunks: list[dict[str, Any]] = manifest["chunks"]
+        actual_payload_len = file_size - payload_start
         expected_offset = 0
         for idx, chunk in enumerate(chunks):
-            c_off = int(chunk["offset"])
-            c_comp = int(chunk["comp_size"])
-            c_raw = int(chunk["raw_size"])
-            c_codec = int(chunk["codec"])
-            c_sha = str(chunk["sha256"])
-            if c_off != expected_offset or c_comp < 0 or c_raw < 0:
-                raise AaaError("bad_patch", f"Invalid chunk {idx} offsets or lengths.")
+            c_off = _require_nonneg_int(chunk.get("offset"), f"chunks[{idx}].offset")
+            c_comp = _require_nonneg_int(chunk.get("comp_size"), f"chunks[{idx}].comp_size")
+            c_raw = _require_nonneg_int(chunk.get("raw_size"), f"chunks[{idx}].raw_size")
+            c_codec = _require_nonneg_int(chunk.get("codec"), f"chunks[{idx}].codec")
+            c_sha = chunk.get("sha256")
+            if not isinstance(c_sha, str) or len(c_sha) != 64:
+                raise AaaError("bad_patch", f"Invalid chunk {idx} sha256.")
+            if c_off != expected_offset:
+                raise AaaError("bad_patch", f"Invalid chunk {idx} offset.")
+            if c_off + c_comp > actual_payload_len:
+                raise AaaError("truncated", f"Patch payload truncated inside chunk {idx}.")
             stored = fh.read(c_comp)
             if len(stored) != c_comp:
                 raise AaaError("truncated", f"Patch payload truncated inside chunk {idx}.")
             payload_hash.update(stored)
             if c_codec == CODEC_ZLIB:
-                try:
-                    raw = zlib.decompress(stored)
-                except zlib.error as exc:
-                    raise AaaError("bad_checksum", f"Corrupt zlib stream in chunk {idx}: {exc}") from None
+                raw = _decompress_bounded(stored, c_raw, idx)
             elif c_codec == CODEC_RAW:
+                if len(stored) != c_raw:
+                    raise AaaError("bad_checksum", f"Raw chunk {idx} length mismatch.")
                 raw = stored
             else:
                 raise AaaError("bad_patch", f"Unknown chunk codec {c_codec}.")
-            if len(raw) != c_raw or hashlib.sha256(raw).hexdigest() != c_sha:
-                raise AaaError("bad_checksum", f"Chunk {idx} checksum or length mismatch.")
+            if hashlib.sha256(raw).hexdigest() != c_sha:
+                raise AaaError("bad_checksum", f"Chunk {idx} checksum mismatch.")
             expected_offset += c_comp
 
-        if expected_offset != int(manifest["payload_size"]):
+        if expected_offset != manifest["payload_size"]:
             raise AaaError("truncated", "Patch payload length does not match manifest.")
         if fh.read(1):
             raise AaaError("bad_patch", "Unexpected trailing bytes after patch payload.")
@@ -1028,14 +1035,35 @@ def _read_and_verify_patch(patch_path: Path, pub_key: RsaPublicKey) -> tuple[dic
     return manifest, payload_start
 
 
+def _require_nonneg_int(val: Any, label: str, code: str = "bad_patch") -> int:
+    if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+        raise AaaError(code, f"Field {label} must be a non-negative integer.")
+    return val
+
+
+def _decompress_bounded(stored: bytes, expected_len: int, idx: int) -> bytes:
+    """Decompresses a zlib chunk without allowing output to exceed ``expected_len`` bytes."""
+    decomp = zlib.decompressobj()
+    try:
+        raw = decomp.decompress(stored, expected_len + 1)
+        if decomp.unconsumed_tail or len(raw) > expected_len:
+            raise AaaError("bad_checksum", f"Chunk {idx} decompressed size exceeds declared {expected_len} bytes.")
+        tail = decomp.flush()
+    except zlib.error as exc:
+        raise AaaError("bad_checksum", f"Corrupt zlib stream in chunk {idx}: {exc}") from None
+    raw += tail
+    if not decomp.eof or decomp.unused_data or len(raw) != expected_len:
+        raise AaaError("bad_checksum", f"Chunk {idx} zlib stream length or framing mismatch.")
+    return raw
+
+
 def _validate_patch_manifest(manifest: dict[str, Any], actual_payload_len: int) -> None:
-    if manifest.get("format_version") != PATCH_FORMAT_VERSION:
+    fmt_ver = _require_nonneg_int(manifest.get("format_version"), "format_version")
+    if fmt_ver != PATCH_FORMAT_VERSION:
         raise AaaError("bad_patch", "Manifest format_version mismatch.")
     if manifest.get("algorithm") != SIGN_ALGORITHM:
         raise AaaError("bad_patch", f"Unsupported signing algorithm {manifest.get('algorithm')!r}.")
-    payload_size = manifest.get("payload_size")
-    if not isinstance(payload_size, int) or isinstance(payload_size, bool) or payload_size < 0:
-        raise AaaError("bad_patch", "Invalid payload_size in manifest.")
+    payload_size = _require_nonneg_int(manifest.get("payload_size"), "payload_size")
     if payload_size != actual_payload_len:
         raise AaaError("truncated", f"Payload size mismatch: expected {payload_size}, got {actual_payload_len}.")
 
@@ -1052,13 +1080,31 @@ def _validate_patch_manifest(manifest: dict[str, Any], actual_payload_len: int) 
         raise AaaError("bad_patch", "Manifest is missing required list fields.")
 
     old_paths: set[str] = set()
-    for entry in old_files:
+    old_sizes: list[int] = []
+    for idx, entry in enumerate(old_files):
         if not isinstance(entry, dict):
             raise AaaError("bad_patch", "Invalid old_files entry.")
         p = _validate_relpath(str(entry.get("path", "")))
         if p in old_paths:
             raise AaaError("bad_patch", f"Duplicate old_files path {p!r}.")
         old_paths.add(p)
+        old_sizes.append(_require_nonneg_int(entry.get("size"), f"old_files[{idx}].size"))
+
+    chunk_raw_sizes: list[int] = []
+    expected_off = 0
+    for idx, chunk in enumerate(chunks):
+        if not isinstance(chunk, dict):
+            raise AaaError("bad_patch", f"Invalid chunks[{idx}] entry.")
+        c_off = _require_nonneg_int(chunk.get("offset"), f"chunks[{idx}].offset")
+        c_comp = _require_nonneg_int(chunk.get("comp_size"), f"chunks[{idx}].comp_size")
+        c_raw = _require_nonneg_int(chunk.get("raw_size"), f"chunks[{idx}].raw_size")
+        c_codec = _require_nonneg_int(chunk.get("codec"), f"chunks[{idx}].codec")
+        if c_off != expected_off or c_off + c_comp > payload_size or c_codec not in (CODEC_RAW, CODEC_ZLIB):
+            raise AaaError("bad_patch", f"Invalid chunks[{idx}] metadata.")
+        expected_off += c_comp
+        chunk_raw_sizes.append(c_raw)
+    if expected_off != payload_size:
+        raise AaaError("truncated", "Chunk sizes do not sum to payload_size.")
 
     seen_ops: set[str] = set()
     for op in ops:
@@ -1068,6 +1114,7 @@ def _validate_patch_manifest(manifest: dict[str, Any], actual_payload_len: int) 
         if p in seen_ops:
             raise AaaError("bad_patch", f"Duplicate op path {p!r}.")
         seen_ops.add(p)
+        op_size = _require_nonneg_int(op.get("size"), f"ops[{p!r}].size")
         kind = op.get("kind")
         if kind == "copy_file":
             fp = _validate_relpath(str(op.get("from_path", "")))
@@ -1077,22 +1124,44 @@ def _validate_patch_manifest(manifest: dict[str, Any], actual_payload_len: int) 
             steps = op.get("steps")
             if not isinstance(steps, list):
                 raise AaaError("bad_patch", f"delta op for {p!r} has invalid steps.")
+            total_step_bytes = 0
             for step in steps:
                 if not isinstance(step, list) or not step:
                     raise AaaError("bad_patch", f"Malformed delta step for {p!r}.")
                 if step[0] == "c":
-                    if len(step) != 4 or not (0 <= step[1] < len(old_files)) or step[2] < 0 or step[3] <= 0:
+                    if len(step) != 4:
+                        raise AaaError("bad_patch", f"Malformed copy step for {p!r}.")
+                    o_idx = _require_nonneg_int(step[1], f"ops[{p!r}].copy.idx")
+                    o_off = _require_nonneg_int(step[2], f"ops[{p!r}].copy.offset")
+                    o_len = _require_nonneg_int(step[3], f"ops[{p!r}].copy.length")
+                    if o_idx >= len(old_files) or o_len == 0 or o_off + o_len > old_sizes[o_idx]:
                         raise AaaError("bad_patch", f"Out-of-bounds copy step for {p!r}.")
+                    total_step_bytes += o_len
                 elif step[0] == "d":
-                    if len(step) != 3 or not (0 <= step[1] < len(chunks)) or step[2] <= 0:
+                    if len(step) != 3:
+                        raise AaaError("bad_patch", f"Malformed data step for {p!r}.")
+                    c_idx = _require_nonneg_int(step[1], f"ops[{p!r}].data.idx")
+                    d_len = _require_nonneg_int(step[2], f"ops[{p!r}].data.length")
+                    if c_idx >= len(chunks) or d_len == 0 or d_len != chunk_raw_sizes[c_idx]:
                         raise AaaError("bad_patch", f"Out-of-bounds data step for {p!r}.")
+                    total_step_bytes += d_len
                 else:
                     raise AaaError("bad_patch", f"Unknown step kind {step[0]!r}.")
+            if total_step_bytes != op_size:
+                raise AaaError("bad_patch", f"Delta steps sum to {total_step_bytes}, expected {op_size} for {p!r}.")
         elif kind != "keep":
             raise AaaError("bad_patch", f"Unknown op kind {kind!r}.")
 
+    seen_deletes: set[str] = set()
     for dpath in delete_files:
-        _validate_relpath(str(dpath))
+        if not isinstance(dpath, str):
+            raise AaaError("bad_patch", "delete_files entry must be a string.")
+        dp = _validate_relpath(dpath)
+        if dp not in old_paths:
+            raise AaaError("bad_patch", f"delete_files references unknown old file {dp!r}.")
+        if dp in seen_deletes:
+            raise AaaError("bad_patch", f"Duplicate delete_files path {dp!r}.")
+        seen_deletes.add(dp)
 
 
 def check_patch(patch_path: Path, *, public_key_pem: str, build_dir: Path | None = None) -> dict[str, Any]:
@@ -1168,6 +1237,14 @@ def _atomic_install_from(src: Path, dst: Path, executable: bool) -> None:
     _fsync_dir(dst.parent)
 
 
+def _fsync_tree_dirs(root_dir: Path) -> None:
+    """Fsyncs every directory inside ``root_dir`` (bottom-up) so newly linked/staged entries survive power loss."""
+    if not root_dir.is_dir():
+        return
+    for dirpath, _dirnames, _filenames in os.walk(root_dir, topdown=False):
+        _fsync_dir(Path(dirpath))
+
+
 def _apply_from_journal(
     root: Path,
     tx_dir: Path,
@@ -1177,6 +1254,17 @@ def _apply_from_journal(
     staged_dir = tx_dir / "staged"
     replace_items: list[dict[str, Any]] = journal["replace"]
     delete_items: list[str] = journal["delete"]
+    # Delete obsolete files and prune empty parent dirs BEFORE installing replacements so file<->dir transitions
+    # (e.g., regular file `data/foo` -> directory `data/foo/bar.txt` and vice versa) succeed atomically.
+    for idx, rel_raw in enumerate(delete_items):
+        rel = _validate_relpath(str(rel_raw))
+        if idx == 0:
+            fault("apply_delete_0")
+        target = root / rel
+        if target.is_file():
+            target.unlink()
+            _fsync_dir(target.parent)
+            _prune_empty_parents(target, root)
     for idx, item in enumerate(replace_items):
         rel = _validate_relpath(str(item["path"]))
         if idx == 0:
@@ -1184,15 +1272,6 @@ def _apply_from_journal(
         elif idx == len(replace_items) // 2:
             fault("apply_replace_mid")
         _atomic_install_from(staged_dir / rel, root / rel, bool(item.get("executable", False)))
-    for idx, rel_raw in enumerate(delete_items):
-        rel = _validate_relpath(str(rel_raw))
-        if idx == 0:
-            fault("apply_delete_0")
-        target = root / rel
-        if target.exists():
-            target.unlink()
-            _fsync_dir(target.parent)
-            _prune_empty_parents(target, root)
     fault("before_cleanup")
     journal["state"] = "done"
     _write_atomic(tx_dir / JOURNAL_NAME, json.dumps(journal, sort_keys=True).encode("utf-8"))
@@ -1205,7 +1284,7 @@ def _rollback_from_journal(root: Path, tx_dir: Path, journal: dict[str, Any]) ->
     for item in journal.get("added", []):
         rel = _validate_relpath(str(item))
         target = root / rel
-        if target.exists():
+        if target.is_file():
             target.unlink()
             _fsync_dir(target.parent)
             _prune_empty_parents(target, root)
@@ -1377,13 +1456,18 @@ def apply_patch(
                             h.update(blk)
                             written += len(blk)
                 else:
-                    open_old: dict[int, Any] = {}
+                    open_old: OrderedDict[int, Any] = OrderedDict()
                     try:
                         for step in op["steps"]:
                             if step[0] == "c":
                                 o_idx, o_off, length = int(step[1]), int(step[2]), int(step[3])
                                 fh_old = open_old.get(o_idx)
-                                if fh_old is None:
+                                if fh_old is not None:
+                                    open_old.move_to_end(o_idx)
+                                else:
+                                    if len(open_old) >= MAX_OPEN_OLD_FILES:
+                                        _evict_idx, evict_fh = open_old.popitem(last=False)
+                                        evict_fh.close()
                                     fh_old = (root / str(old_files_meta[o_idx]["path"])).open("rb")
                                     open_old[o_idx] = fh_old
                                 fh_old.seek(o_off)
@@ -1401,7 +1485,11 @@ def apply_patch(
                                 cm = chunks_meta[c_idx]
                                 patch_fh.seek(payload_start + int(cm["offset"]))
                                 stored = patch_fh.read(int(cm["comp_size"]))
-                                raw = zlib.decompress(stored) if int(cm["codec"]) == CODEC_ZLIB else stored
+                                raw = (
+                                    _decompress_bounded(stored, expected_raw, c_idx)
+                                    if int(cm["codec"]) == CODEC_ZLIB
+                                    else stored
+                                )
                                 if len(raw) != expected_raw:
                                     raise AaaError("bad_checksum", f"Chunk {c_idx} decoded length mismatch.")
                                 out_fh.write(raw)
@@ -1433,7 +1521,11 @@ def apply_patch(
         journal["backed_up"].append({"path": rel, "executable": bool(cur_by_path[rel]["executable"])})
     fault("backup_done")
 
-    # Phase 3: Atomic commit marker -> apply staged files & deletions -> clean up.
+    # Phase 3: Fsync every staged/backup directory, tx_dir and root before persisting the commit marker.
+    _fsync_tree_dirs(staged_dir)
+    _fsync_tree_dirs(backup_dir)
+    _fsync_dir(tx_dir)
+    _fsync_dir(root)
     fault("before_commit")
     journal["state"] = "committed"
     _write_atomic(tx_dir / JOURNAL_NAME, json.dumps(journal, sort_keys=True).encode("utf-8"))
@@ -1482,8 +1574,30 @@ def validate_pack_scope(raw_path: str, allowed_folder: str) -> str:
     return stripped
 
 
-def inspect_archive_entries(archive_path: Path) -> list[str]:
-    """Reads all entry paths from a Godot ``.pck`` (V2/V3/V4) or ``.zip`` archive without mounting it."""
+def _validate_pack_dir_scope(raw_dir: str, allowed_folder: str) -> str:
+    """Validates a trailing-slash ZIP directory entry against ``allowed_folder``."""
+    folder = allowed_folder.strip("/")
+    if not folder or ".." in folder.split("/") or "\\" in folder or ":" in folder:
+        raise AaaError("scope_violation", f"Invalid allowed_folder {allowed_folder!r}.")
+    if not raw_dir.endswith("/"):
+        raise AaaError("scope_violation", f"Expected trailing slash on directory entry {raw_dir!r}.")
+    if len(raw_dir.encode("utf-8")) > ZIP_MAX_PATH_BYTES:
+        raise AaaError("limit_exceeded", f"ZIP directory entry exceeds {ZIP_MAX_PATH_BYTES} UTF-8 bytes.")
+    if "\x00" in raw_dir or "\\" in raw_dir or any(ord(c) < 32 for c in raw_dir):
+        raise AaaError("scope_violation", f"Control characters or backslash in ZIP directory entry {raw_dir!r}.")
+    trimmed = raw_dir[:-1]
+    if "://" in trimmed or ":" in trimmed or trimmed.startswith("/"):
+        raise AaaError("scope_violation", f"Forbidden scheme or absolute path in ZIP directory entry {raw_dir!r}.")
+    parts = trimmed.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise AaaError("scope_violation", f"Path traversal or empty segment in ZIP directory entry {raw_dir!r}.")
+    if trimmed != folder and not trimmed.startswith(folder + "/"):
+        raise AaaError("scope_violation", f"ZIP directory entry {raw_dir!r} escapes allowed folder {folder + '/'!r}.")
+    return trimmed
+
+
+def _inspect_archive_full(archive_path: Path) -> tuple[list[str], list[str]]:
+    """Reads all file and directory entry paths from a Godot ``.pck`` (V2/V3/V4) or ``.zip`` archive."""
     if not archive_path.is_file():
         raise AaaError("bad_pack", f"Pack archive not found: {archive_path}")
     size = archive_path.stat().st_size
@@ -1491,15 +1605,31 @@ def inspect_archive_entries(archive_path: Path) -> list[str]:
         raise AaaError("bad_pack", "Pack archive is truncated.")
     with archive_path.open("rb") as fh:
         magic = fh.read(4)
-        if magic == b"PK\x03\x04" or magic == b"PK\x05\x06":
+        if magic in (b"PK\x03\x04", b"PK\x05\x06"):
+            if archive_path.suffix.lower() not in (".zip", ".pcz"):
+                raise AaaError("bad_pack", f"ZIP pack must have .zip or .pcz extension, got {archive_path.name!r}.")
+            fh.seek(size - 4)
+            if struct.unpack("<I", fh.read(4))[0] == PCK_MAGIC:
+                raise AaaError("scope_violation", "ZIP/PCK polyglot with trailing GDPC footer is refused.")
             try:
                 with zipfile.ZipFile(archive_path, "r") as zf:
-                    entries = [info.filename for info in zf.infolist() if not info.is_dir()]
+                    entries: list[str] = []
+                    dir_entries: list[str] = []
+                    for info in zf.infolist():
+                        if len(info.filename.encode("utf-8")) > ZIP_MAX_PATH_BYTES:
+                            raise AaaError(
+                                "limit_exceeded",
+                                f"ZIP entry path exceeds {ZIP_MAX_PATH_BYTES} UTF-8 bytes.",
+                            )
+                        if info.is_dir():
+                            dir_entries.append(info.filename)
+                        else:
+                            entries.append(info.filename)
+                            if len(entries) > MAX_PACK_ENTRIES:
+                                raise AaaError("bad_pack", "ZIP pack exceeds maximum entry count.")
             except zipfile.BadZipFile as exc:
                 raise AaaError("bad_pack", f"Corrupt ZIP pack: {exc}") from None
-            if len(entries) > MAX_PACK_ENTRIES:
-                raise AaaError("bad_pack", "ZIP pack exceeds maximum entry count.")
-            return entries
+            return entries, dir_entries
 
         if struct.unpack("<I", magic)[0] != PCK_MAGIC:
             raise AaaError("bad_pack", f"Unsupported pack archive format (magic {magic!r}).")
@@ -1515,7 +1645,7 @@ def inspect_archive_entries(archive_path: Path) -> list[str]:
         _file_base = struct.unpack("<Q", fh.read(8))[0]
         if fmt_ver in (PCK_V3, PCK_V4):
             dir_offset = struct.unpack("<Q", fh.read(8))[0]
-            if dir_offset >= size:
+            if dir_offset > size - 4:
                 raise AaaError("truncated", "PCK directory offset out of bounds.")
             fh.seek(dir_offset)
         else:
@@ -1553,12 +1683,31 @@ def inspect_archive_entries(archive_path: Path) -> list[str]:
             if fflags & PCK_FILE_DELTA:
                 raise AaaError("scope_violation", f"PCK delta entry {entry_path!r} is forbidden in add-on packs.")
             entries.append(entry_path)
-        return entries
+        return entries, []
+
+
+def inspect_archive_entries(archive_path: Path) -> list[str]:
+    """Reads all file entry paths from a Godot ``.pck`` (V2/V3/V4) or ``.zip`` archive without mounting it."""
+    entries, _dirs = _inspect_archive_full(archive_path)
+    return entries
 
 
 def _pad_to(n: int, align: int) -> int:
     rem = n % align
     return align - rem if rem else 0
+
+
+def _md5_file_stream(path: Path) -> tuple[bytes, int]:
+    h = hashlib.md5()
+    total = 0
+    with path.open("rb") as fh:
+        while True:
+            blk = fh.read(IO_BLOCK)
+            if not blk:
+                break
+            h.update(blk)
+            total += len(blk)
+    return h.digest(), total
 
 
 def make_pack(
@@ -1571,7 +1720,7 @@ def make_pack(
     game_version: str = "1.0.0",
     allowed_folder: str | None = None,
 ) -> dict[str, Any]:
-    """Builds a deterministic Godot ``.pck`` (V2) archive scoped to ``allowed_folder`` and signs its manifest."""
+    """Builds a deterministic Godot ``.pck`` (V2) archive scoped to ``allowed_folder`` by streaming, and signs it."""
     t0 = time.perf_counter()
     if not _SAFE_PACK_ID.fullmatch(pack_id):
         raise AaaError("bad_pack", f"Invalid pack_id {pack_id!r}: use 1..64 ASCII letters, digits, '-' or '_'.")
@@ -1585,7 +1734,8 @@ def make_pack(
     if not src_root.is_dir():
         raise AaaError("bad_path", f"Pack source directory does not exist: {source_dir}")
 
-    files: list[tuple[str, bytes, bytes]] = []  # (pck_path, data, md5)
+    # Pass 1: stream each source file to compute size and MD5 without loading whole packs into RAM.
+    files: list[tuple[str, Path, int, bytes]] = []  # (pck_path, src_path, size, md5)
     for dirpath, dirnames, filenames in os.walk(src_root):
         cur = Path(dirpath)
         dirnames.sort()
@@ -1596,14 +1746,14 @@ def make_pack(
                 raise AaaError("bad_path", f"Symlinks are not allowed inside packs: {full}")
             rel = full.relative_to(src_root).as_posix()
             entry_path = validate_pack_scope(f"{folder}/{rel}", folder)
-            data = full.read_bytes()
-            files.append((entry_path, data, hashlib.md5(data).digest()))
+            md5_bytes, fsize = _md5_file_stream(full)
+            files.append((entry_path, full, fsize, md5_bytes))
     files.sort(key=lambda item: item[0])
 
-    # Build Godot PCK V2: header (96B) + file_count (4B) + directory entries + alignment pad + file payloads.
+    # Build Godot PCK V2: header (96B) + file_count (4B) + directory entries + alignment pad + streamed payloads.
     dir_entries_size = 0
     encoded_paths: list[bytes] = []
-    for entry_path, _data, _md5 in files:
+    for entry_path, _src, _fsize, _md5 in files:
         raw_p = entry_path.encode("utf-8")
         padded_p = raw_p + (b"\x00" * _pad_to(len(raw_p), 4))
         encoded_paths.append(padded_p)
@@ -1614,35 +1764,65 @@ def make_pack(
 
     rel_offsets: list[int] = []
     cur_rel = 0
-    for _entry_path, data, _md5 in files:
+    for _entry_path, _src, fsize, _md5 in files:
         rel_offsets.append(cur_rel)
-        cur_rel += len(data)
+        cur_rel += fsize
         cur_rel += _pad_to(cur_rel, PCK_ALIGNMENT)
 
+    # Pass 2: stream header, directory and file payloads directly to a temp file while hashing SHA-256.
     out_pck = out_pck.resolve()
     out_pck.parent.mkdir(parents=True, exist_ok=True)
-    buf = bytearray()
-    buf += struct.pack("<IIIIIIQ", PCK_MAGIC, PCK_V2, 4, 0, 0, PCK_FLAG_REL_FILEBASE, file_base)
-    buf += b"\x00" * 64  # 16 reserved u32
-    buf += struct.pack("<I", len(files))
-    for padded_p, (_entry_path, data, md5), rel_ofs in zip(encoded_paths, files, rel_offsets, strict=True):
-        buf += struct.pack("<I", len(padded_p))
-        buf += padded_p
-        buf += struct.pack("<QQ16sI", rel_ofs, len(data), md5, 0)
-    buf += b"\x00" * (file_base - len(buf))
-    for _entry_path, data, _md5 in files:
-        buf += data
-        buf += b"\x00" * _pad_to(len(data), PCK_ALIGNMENT)
+    tmp_pck = out_pck.with_name(f".{out_pck.name}.tmp.{os.getpid()}")
+    pck_hash = hashlib.sha256()
+    pck_size = 0
 
-    pck_bytes = bytes(buf)
-    _write_atomic(out_pck, pck_bytes)
-    pck_sha = hashlib.sha256(pck_bytes).hexdigest()
+    def _emit(fh: Any, data: bytes) -> None:
+        nonlocal pck_size
+        if not data:
+            return
+        fh.write(data)
+        pck_hash.update(data)
+        pck_size += len(data)
+
+    try:
+        with tmp_pck.open("wb") as out_fh:
+            _emit(out_fh, struct.pack("<IIIIIIQ", PCK_MAGIC, PCK_V2, 4, 0, 0, PCK_FLAG_REL_FILEBASE, file_base))
+            _emit(out_fh, b"\x00" * 64)  # 16 reserved u32
+            _emit(out_fh, struct.pack("<I", len(files)))
+            for padded_p, (_entry_path, _src, fsize, md5_bytes), rel_ofs in zip(
+                encoded_paths, files, rel_offsets, strict=True
+            ):
+                _emit(out_fh, struct.pack("<I", len(padded_p)))
+                _emit(out_fh, padded_p)
+                _emit(out_fh, struct.pack("<QQ16sI", rel_ofs, fsize, md5_bytes, 0))
+            _emit(out_fh, b"\x00" * (file_base - pck_size))
+            for _entry_path, src_path, fsize, _md5 in files:
+                copied = 0
+                with src_path.open("rb") as in_fh:
+                    while True:
+                        blk = in_fh.read(IO_BLOCK)
+                        if not blk:
+                            break
+                        _emit(out_fh, blk)
+                        copied += len(blk)
+                if copied != fsize:
+                    raise AaaError("io_error", f"Source file changed while packing: {src_path}")
+                _emit(out_fh, b"\x00" * _pad_to(fsize, PCK_ALIGNMENT))
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
+        tmp_pck.replace(out_pck)
+        _fsync_dir(out_pck.parent)
+    finally:
+        if tmp_pck.exists():
+            tmp_pck.unlink()
+
+    pck_sha = pck_hash.hexdigest()
 
     manifest_obj: dict[str, Any] = {
         "allowed_folder": folder,
         "archive": out_pck.name,
         "archive_sha256": pck_sha,
-        "archive_size": len(pck_bytes),
+        "archive_size": pck_size,
         "entry_count": len(files),
         "format_version": PACK_MANIFEST_VERSION,
         "game_version": game_version,
@@ -1668,7 +1848,7 @@ def make_pack(
         "allowed_folder": folder,
         "archive": str(out_pck),
         "manifest": str(manifest_path),
-        "archive_size": len(pck_bytes),
+        "archive_size": pck_size,
         "archive_sha256": pck_sha,
         "entry_count": len(files),
         "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
@@ -1706,7 +1886,10 @@ def verify_pack(
         raise AaaError("bad_signature", "Pack manifest RSA signature verification failed.")
 
     manifest = _strict_json_loads(manifest_json)
-    if not isinstance(manifest, dict) or manifest.get("format_version") != PACK_MANIFEST_VERSION:
+    if not isinstance(manifest, dict):
+        raise AaaError("bad_pack", "Signed manifest_json must be a JSON object.")
+    fmt_ver = _require_nonneg_int(manifest.get("format_version"), "format_version", code="bad_pack")
+    if fmt_ver != PACK_MANIFEST_VERSION:
         raise AaaError("bad_pack", "Unsupported pack manifest version.")
     pack_id = str(manifest.get("pack_id", ""))
     if not _SAFE_PACK_ID.fullmatch(pack_id):
@@ -1727,20 +1910,22 @@ def verify_pack(
     archive_name = str(manifest.get("archive", ""))
     if not archive_name or "/" in archive_name or "\\" in archive_name or ".." in archive_name:
         raise AaaError("scope_violation", f"Unsafe archive filename {archive_name!r}.")
+    expected_size = _require_nonneg_int(manifest.get("archive_size"), "archive_size", code="bad_pack")
+    expected_entries = _require_nonneg_int(manifest.get("entry_count"), "entry_count", code="bad_pack")
     archive_path = mpath.parent / archive_name
     if not archive_path.is_file():
         raise AaaError("bad_pack", f"Pack archive missing: {archive_path}")
     actual_sha, actual_size = _sha256_file(archive_path)
-    if actual_size != manifest.get("archive_size") or not hmac.compare_digest(
-        actual_sha, str(manifest.get("archive_sha256", ""))
-    ):
+    if actual_size != expected_size or not hmac.compare_digest(actual_sha, str(manifest.get("archive_sha256", ""))):
         raise AaaError("bad_checksum", "Pack archive size or SHA-256 mismatch.")
 
-    entries = inspect_archive_entries(archive_path)
-    if len(entries) != manifest.get("entry_count"):
+    entries, dir_entries = _inspect_archive_full(archive_path)
+    if len(entries) != expected_entries:
         raise AaaError("bad_pack", "Pack entry count mismatch.")
     for entry in entries:
         validate_pack_scope(entry, allowed_folder)
+    for dentry in dir_entries:
+        _validate_pack_dir_scope(dentry, allowed_folder)
 
     return {
         "ok": True,

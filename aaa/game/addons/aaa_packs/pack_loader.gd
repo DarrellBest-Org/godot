@@ -30,6 +30,7 @@ const HASH_CHUNK_BYTES := 262144  # 256 KiB streaming read buffer
 const DEFAULT_MAX_MANIFEST_BYTES := 262144  # 256 KiB
 const DEFAULT_MAX_ENTRIES := 100000
 const DEFAULT_MAX_PATH_BYTES := 1024
+const ZIP_MAX_PATH_BYTES := 255  # Godot ZipArchive::try_open_pack uses char filename_inzip[256]
 
 ## Emitted after a pack has been verified, mounted and recorded in the registry.
 signal pack_mounted(info: Dictionary)
@@ -184,12 +185,11 @@ func clear_registry() -> void:
 		pack_unregistered.emit(pack_id)
 
 
-## Signs a manifest dictionary with an RSA private ``CryptoKey`` and returns a ``.aaapack.json`` envelope.
-static func sign_manifest(manifest: Dictionary, private_key: CryptoKey) -> Dictionary:
+## Signs a raw manifest JSON string with an RSA private ``CryptoKey`` and returns a ``.aaapack.json`` envelope.
+static func sign_raw_manifest_json(canonical_json: String, private_key: CryptoKey) -> Dictionary:
 	if private_key == null or private_key.is_public_only():
 		return _err("bad_key", "signing requires a private RSA CryptoKey")
-	var canonical: String = JSON.stringify(manifest, "", true)
-	var digest: PackedByteArray = _sha256_bytes(canonical.to_utf8_buffer())
+	var digest: PackedByteArray = _sha256_bytes(canonical_json.to_utf8_buffer())
 	var crypto := Crypto.new()
 	var sig: PackedByteArray = crypto.sign(HashingContext.HASH_SHA256, digest, private_key)
 	if sig.is_empty():
@@ -198,10 +198,15 @@ static func sign_manifest(manifest: Dictionary, private_key: CryptoKey) -> Dicti
 		"ok": true,
 		"envelope": {
 			"algorithm": SIGN_ALGORITHM,
-			"manifest_json": canonical,
+			"manifest_json": canonical_json,
 			"signature_b64": Marshalls.raw_to_base64(sig),
 		},
 	}
+
+
+## Signs a manifest dictionary with an RSA private ``CryptoKey`` and returns a ``.aaapack.json`` envelope.
+static func sign_manifest(manifest: Dictionary, private_key: CryptoKey) -> Dictionary:
+	return sign_raw_manifest_json(JSON.stringify(manifest, "", true), private_key)
 
 
 ## Computes the SHA-256 hex digest and exact byte size of a file by streaming in 256 KiB chunks.
@@ -263,6 +268,38 @@ static func normalize_and_check_scope(raw_path: String, allowed_folder: String, 
 	return {"ok": true, "path": stripped}
 
 
+## Validates a trailing-slash ZIP directory entry against ``allowed_folder`` so ZipArchive cannot clobber outside paths.
+static func validate_zip_dir_scope(raw_dir: String, allowed_folder: String) -> Dictionary:
+	var folder: String = allowed_folder.trim_prefix("/").trim_suffix("/")
+	if folder.is_empty() or folder.find("..") >= 0 or folder.find("\\") >= 0 or folder.find(":") >= 0:
+		return _err("scope_violation", "invalid allowed_folder: %s" % allowed_folder)
+	if not raw_dir.ends_with("/"):
+		return _err("scope_violation", "expected trailing slash on directory entry: %s" % raw_dir)
+	var utf8: PackedByteArray = raw_dir.to_utf8_buffer()
+	if utf8.size() > ZIP_MAX_PATH_BYTES:
+		return _err("limit_exceeded", "ZIP directory entry exceeds %d UTF-8 bytes" % ZIP_MAX_PATH_BYTES)
+	for i: int in range(utf8.size()):
+		if utf8[i] < 32:
+			return _err("scope_violation", "control byte in ZIP directory entry")
+	if raw_dir.find("\\") >= 0:
+		return _err("scope_violation", "backslash not permitted in ZIP directory entry")
+	var trimmed: String = raw_dir.substr(0, raw_dir.length() - 1)
+	if trimmed.is_empty() or trimmed.find("://") >= 0 or trimmed.find(":") >= 0 or trimmed.begins_with("/"):
+		return _err("scope_violation", "forbidden scheme or absolute path in ZIP directory entry: %s" % raw_dir)
+	var segments: PackedStringArray = trimmed.split("/")
+	for seg_i: int in range(segments.size()):
+		var seg: String = segments[seg_i]
+		if seg.is_empty() or seg == "." or seg == "..":
+			return _err("scope_violation", "path traversal or empty segment in ZIP directory entry: %s" % raw_dir)
+	var simplified: String = raw_dir.simplify_path().trim_prefix("res://").trim_prefix("/").trim_suffix("/")
+	var prefix: String = folder + "/"
+	var raw_ok: bool = trimmed == folder or trimmed.begins_with(prefix)
+	var simp_ok: bool = simplified == folder or simplified.begins_with(prefix)
+	if not raw_ok or not simp_ok:
+		return _err("scope_violation", "ZIP directory entry %s escapes folder %s" % [raw_dir, prefix])
+	return {"ok": true, "path": trimmed}
+
+
 ## Inspects every entry path in a Godot ``.pck`` (V2/V3/V4) or ``.zip`` archive without mounting it.
 static func inspect_archive_entries(
 	archive_path: String,
@@ -280,7 +317,16 @@ static func inspect_archive_entries(
 		return _err("truncated", "pack archive smaller than 4 bytes")
 	var magic: int = file.get_32()
 	if magic == ZIP_LOCAL_MAGIC or magic == ZIP_EMPTY_MAGIC:
+		var ext: String = archive_path.get_extension().to_lower()
+		if ext != "zip" and ext != "pcz":
+			file.close()
+			return _err("bad_pack", "ZIP pack must use .zip or .pcz extension: %s" % archive_path.get_file())
+		# Refuse ZIP/PCK polyglots: PackedSourcePCK checks EOF - 4 for GDPC before ZipArchive runs.
+		file.seek(file_len - 4)
+		var tail_magic: int = file.get_32()
 		file.close()
+		if tail_magic == PCK_MAGIC:
+			return _err("scope_violation", "ZIP/PCK polyglot with trailing GDPC footer refused")
 		return _inspect_zip(archive_path, entry_cap)
 	if magic != PCK_MAGIC:
 		file.close()
@@ -309,10 +355,10 @@ func _verify_internal(manifest_path: String) -> Dictionary:
 	if mf_bytes.size() != mf_len or not _is_valid_utf8(mf_bytes):
 		return _err("bad_manifest", "manifest is truncated or invalid UTF-8")
 
-	var parsed_env: Variant = JSON.parse_string(mf_bytes.get_string_from_utf8())
-	if typeof(parsed_env) != TYPE_DICTIONARY:
-		return _err("bad_manifest", "manifest envelope must be a JSON object")
-	var env: Dictionary = parsed_env as Dictionary
+	var parsed_env: Dictionary = _parse_json_dict_quiet(mf_bytes.get_string_from_utf8())
+	if not bool(parsed_env.get("ok", false)):
+		return _err("bad_manifest", "manifest envelope must be a valid JSON object")
+	var env: Dictionary = parsed_env["data"] as Dictionary
 	if String(env.get("algorithm", "")) != SIGN_ALGORITHM:
 		return _err("bad_manifest", "unsupported signing algorithm")
 	var raw_manifest_v: Variant = env.get("manifest_json")
@@ -321,8 +367,8 @@ func _verify_internal(manifest_path: String) -> Dictionary:
 		return _err("bad_manifest", "manifest_json and signature_b64 must be strings")
 	var raw_manifest: String = String(raw_manifest_v)
 	var sig_b64: String = String(sig_b64_v)
-	if raw_manifest.is_empty() or sig_b64.is_empty():
-		return _err("bad_signature", "empty manifest or signature")
+	if raw_manifest.is_empty() or sig_b64.is_empty() or not _is_valid_base64(sig_b64):
+		return _err("bad_signature", "empty or malformed base64 signature")
 
 	var sig_bytes: PackedByteArray = Marshalls.base64_to_raw(sig_b64)
 	if sig_bytes.is_empty():
@@ -331,10 +377,10 @@ func _verify_internal(manifest_path: String) -> Dictionary:
 	if not _crypto.verify(HashingContext.HASH_SHA256, manifest_digest, sig_bytes, public_key):
 		return _err("bad_signature", "RSA signature verification failed")
 
-	var parsed_m: Variant = JSON.parse_string(raw_manifest)
-	if typeof(parsed_m) != TYPE_DICTIONARY:
-		return _err("bad_manifest", "signed manifest_json must decode to a JSON object")
-	var m: Dictionary = parsed_m as Dictionary
+	var parsed_m: Dictionary = _parse_json_dict_quiet(raw_manifest)
+	if not bool(parsed_m.get("ok", false)):
+		return _err("bad_manifest", "signed manifest_json must decode to a valid JSON object")
+	var m: Dictionary = parsed_m["data"] as Dictionary
 
 	var fmt_ver: int = _json_nonneg_int(m.get("format_version"))
 	if fmt_ver != MANIFEST_FORMAT_VERSION:
@@ -388,6 +434,11 @@ func _verify_internal(manifest_path: String) -> Dictionary:
 		var scope_res: Dictionary = normalize_and_check_scope(String(raw_entries[i]), allowed_folder, max_path_bytes)
 		if not bool(scope_res.get("ok", false)):
 			return scope_res
+	var raw_dirs: Array = inspected.get("dir_entries", [])
+	for d_i: int in range(raw_dirs.size()):
+		var dir_res: Dictionary = validate_zip_dir_scope(String(raw_dirs[d_i]), allowed_folder)
+		if not bool(dir_res.get("ok", false)):
+			return dir_res
 	var t_inspect_done: int = Time.get_ticks_usec()
 
 	return {
@@ -412,14 +463,18 @@ static func _inspect_zip(archive_path: String, entry_cap: int) -> Dictionary:
 	var raw_files: PackedStringArray = zr.get_files()
 	zr.close()
 	var entries: Array[String] = []
+	var dir_entries: Array[String] = []
 	for i: int in range(raw_files.size()):
 		var p: String = raw_files[i]
+		if p.to_utf8_buffer().size() > ZIP_MAX_PATH_BYTES:
+			return _err("limit_exceeded", "ZIP entry path exceeds %d UTF-8 bytes" % ZIP_MAX_PATH_BYTES)
 		if p.ends_with("/"):
+			dir_entries.append(p)
 			continue
 		entries.append(p)
 		if entries.size() > entry_cap:
 			return _err("limit_exceeded", "ZIP pack exceeds entry cap %d" % entry_cap)
-	return {"ok": true, "entries": entries}
+	return {"ok": true, "entries": entries, "dir_entries": dir_entries}
 
 
 static func _inspect_pck(file: FileAccess, file_len: int, entry_cap: int, path_cap: int) -> Dictionary:
@@ -440,12 +495,12 @@ static func _inspect_pck(file: FileAccess, file_len: int, entry_cap: int, path_c
 
 	if fmt_ver == PCK_V3 or fmt_ver == PCK_V4:
 		var dir_offset: int = file.get_64()
-		if dir_offset < 0 or dir_offset + 4 > file_len:
+		if dir_offset < 0 or file_len < 4 or dir_offset > file_len - 4:
 			return _err("truncated", "PCK directory offset out of bounds")
 		file.seek(dir_offset)
 	else:
 		# V2: 16 reserved u32 values (64 bytes) directly precede the directory table.
-		if file.get_position() + 68 > file_len:
+		if file.get_position() > file_len - 68:
 			return _err("truncated", "PCK V2 header truncated")
 		file.seek(file.get_position() + 64)
 
@@ -455,10 +510,11 @@ static func _inspect_pck(file: FileAccess, file_len: int, entry_cap: int, path_c
 
 	var entries: Array[String] = []
 	for _i: int in range(file_count):
-		if file.get_position() + 4 > file_len:
+		if file.get_position() > file_len - 4:
 			return _err("truncated", "PCK truncated inside directory entry header")
 		var sl: int = file.get_32()
-		if sl <= 0 or sl > path_cap or file.get_position() + sl + 36 > file_len:
+		var rem_bytes: int = file_len - file.get_position()
+		if sl <= 0 or sl > path_cap or sl > rem_bytes - 36:
 			return _err("limit_exceeded", "PCK entry path length %d out of bounds" % sl)
 		var path_raw: PackedByteArray = file.get_buffer(sl)
 		var trim_end: int = path_raw.size()
@@ -483,7 +539,45 @@ static func _inspect_pck(file: FileAccess, file_len: int, entry_cap: int, path_c
 			return _err("scope_violation", "PCK file delta entry refused: %s" % entry_path)
 		entries.append(entry_path)
 
-	return {"ok": true, "entries": entries}
+	return {"ok": true, "entries": entries, "dir_entries": []}
+
+
+static func _parse_json_dict_quiet(text: String) -> Dictionary:
+	var jp := JSON.new()
+	if jp.parse(text) != OK:
+		return {"ok": false}
+	if typeof(jp.data) != TYPE_DICTIONARY:
+		return {"ok": false}
+	return {"ok": true, "data": jp.data}
+
+
+static func _is_valid_base64(text: String) -> bool:
+	var raw: PackedByteArray = text.to_ascii_buffer()
+	var n: int = raw.size()
+	if n == 0 or (n % 4) != 0:
+		return false
+	var pad_started: bool = false
+	var pad_count: int = 0
+	for i: int in range(n):
+		var c: int = raw[i]
+		if c == 61:  # '='
+			pad_started = true
+			pad_count += 1
+			if pad_count > 2 or i < n - 2:
+				return false
+		else:
+			if pad_started:
+				return false
+			var ok_char: bool = (
+				(c >= 65 and c <= 90)
+				or (c >= 97 and c <= 122)
+				or (c >= 48 and c <= 57)
+				or c == 43
+				or c == 47
+			)
+			if not ok_char:
+				return false
+	return true
 
 
 static func _sha256_bytes(data: PackedByteArray) -> PackedByteArray:

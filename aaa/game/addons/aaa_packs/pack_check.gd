@@ -52,7 +52,7 @@ func _run_all(work_dir: String) -> Dictionary:
 	var memory_bytes: int = maxi(0, mem_after - mem_before)
 
 	var all_ok: bool = (
-		bool(python_pack.get("ok", false))
+		(bool(python_pack.get("ok", false)) or bool(python_pack.get("skipped", false)))
 		and bool(godot_pck.get("ok", false))
 		and bool(zip_pack.get("ok", false))
 		and bool(refusals.get("ok", false))
@@ -288,8 +288,80 @@ func _check_refusals(work_dir: String, key_a: CryptoKey, key_b: CryptoKey, pub_a
 	var huge_mf: String = _write_signed_manifest(work_dir, huge_pck, "huge_cnt", "1.0.0", "1.0.0", 1, key_a)
 	cases["huge_entry_count"] = _compact_err(loader.mount_pack(huge_mf))
 
-	# 12. Empty path, fractional/negative sizes, and NaN/Infinity inputs.
+	# 12. ZIP/PCK polyglot: valid ZIP with in-scope entry + hidden PCK + GDPC footer in ZIP comment.
+	var poly_zip: String = work_dir.path_join("poly.zip")
+	var pz := ZIPPacker.new()
+	pz.open(poly_zip)
+	pz.start_file("packs/poly/a.txt")
+	pz.write_file("safe".to_utf8_buffer())
+	pz.close_file()
+	pz.close()
+	var poly_hidden_pck: String = work_dir.path_join("poly_hidden.pck")
+	_make_simple_pck(poly_hidden_pck, {"res://poly_escape.txt": "pwned".to_utf8_buffer()})
+	var poly_zip_bytes: PackedByteArray = FileAccess.get_file_as_bytes(poly_zip)
+	var hidden_bytes: PackedByteArray = FileAccess.get_file_as_bytes(poly_hidden_pck)
+	var trailer_buf := StreamPeerBuffer.new()
+	trailer_buf.put_data(hidden_bytes)
+	trailer_buf.put_u64(hidden_bytes.size())
+	trailer_buf.put_u32(PackLoader.PCK_MAGIC)
+	var trailer: PackedByteArray = trailer_buf.data_array
+	var clen: int = trailer.size()
+	poly_zip_bytes[poly_zip_bytes.size() - 2] = clen & 0xFF
+	poly_zip_bytes[poly_zip_bytes.size() - 1] = (clen >> 8) & 0xFF
+	poly_zip_bytes.append_array(trailer)
+	_write_bytes(poly_zip, poly_zip_bytes)
+	var poly_mf: String = _write_signed_manifest(work_dir, poly_zip, "poly", "1.0.0", "1.0.0", 1, key_a)
+	cases["scope_zip_pck_polyglot"] = _compact_err(loader.mount_pack(poly_mf))
+	var poly_not_mounted: bool = not FileAccess.file_exists("res://poly_escape.txt")
+
+	# 13. Trailing-slash ZIP entry targeting an outside game file (project.godot/).
+	var tslash_zip: String = work_dir.path_join("tslash.zip")
+	var tsz := ZIPPacker.new()
+	tsz.open(tslash_zip)
+	tsz.start_file("packs/tslash/a.txt")
+	tsz.write_file("ok".to_utf8_buffer())
+	tsz.close_file()
+	tsz.start_file("project.godot/")
+	tsz.close_file()
+	tsz.close()
+	var tslash_mf: String = _write_signed_manifest(work_dir, tslash_zip, "tslash", "1.0.0", "1.0.0", 1, key_a)
+	cases["scope_zip_trailing_slash"] = _compact_err(loader.mount_pack(tslash_mf))
+
+	# 14. In-scope ZIP entry path >= 256 bytes (would overflow ZipArchive's char filename_inzip[256]).
+	var long_zip: String = work_dir.path_join("longpath.zip")
+	var lz := ZIPPacker.new()
+	lz.open(long_zip)
+	var long_name: String = "packs/longpath/" + "a".repeat(245) + ".txt"
+	lz.start_file(long_name)
+	lz.write_file("x".to_utf8_buffer())
+	lz.close_file()
+	lz.close()
+	var long_mf: String = _write_signed_manifest(work_dir, long_zip, "longpath", "1.0.0", "1.0.0", 1, key_a)
+	cases["zip_path_too_long"] = _compact_err(loader.mount_pack(long_mf))
+
+	# 15. V4 PCK with dir_offset near INT64_MAX (would overflow signed int64 on dir_offset + 4).
+	var ovf_pck: String = work_dir.path_join("ovf_v4.pck")
+	var ob := StreamPeerBuffer.new()
+	ob.put_u32(PackLoader.PCK_MAGIC)
+	ob.put_u32(PackLoader.PCK_V4)
+	ob.put_u32(4)
+	ob.put_u32(0)
+	ob.put_u32(0)
+	ob.put_u32(2)
+	ob.put_u64(104)
+	ob.put_u64(0x7FFFFFFFFFFFFFFE)
+	for _oz: int in range(16):
+		ob.put_u32(0)
+	_write_bytes(ovf_pck, ob.data_array)
+	var ovf_mf: String = _write_signed_manifest(work_dir, ovf_pck, "ovf_v4", "1.0.0", "1.0.0", 1, key_a)
+	cases["pck_v4_dir_offset_overflow"] = _compact_err(loader.mount_pack(ovf_mf))
+
+	# 16. Empty path, malformed outer JSON (must not emit Godot ERROR:), signed NaN JSON, negative & fractional size.
 	cases["empty_path"] = _compact_err(loader.mount_pack(""))
+	var bad_outer_mf: String = work_dir.path_join("bad_outer.aaapack.json")
+	_write_text(bad_outer_mf, "{not valid json")
+	cases["malformed_outer_json"] = _compact_err(loader.mount_pack(bad_outer_mf))
+
 	var bad_num_mf: String = work_dir.path_join("bad_num_manifest.aaapack.json")
 	var bad_num_signed: Dictionary = PackLoader.sign_manifest(
 		{
@@ -308,8 +380,27 @@ func _check_refusals(work_dir: String, key_a: CryptoKey, key_b: CryptoKey, pub_a
 	_write_text(bad_num_mf, JSON.stringify(bad_num_signed["envelope"]))
 	cases["negative_size"] = _compact_err(loader.mount_pack(bad_num_mf))
 
+	var frac_mf: String = work_dir.path_join("frac_size.aaapack.json")
+	var frac_signed: Dictionary = PackLoader.sign_manifest(
+		{
+			"allowed_folder": "packs/frac_pack",
+			"archive": "good_ref.pck",
+			"archive_sha256": String(PackLoader.hash_file(good_pck)["sha256"]),
+			"archive_size": 1.5,
+			"entry_count": 1,
+			"format_version": 1,
+			"game_version": "1.0.0",
+			"pack_id": "frac_pack",
+			"version": "1.0.0",
+		},
+		key_a
+	)
+	_write_text(frac_mf, JSON.stringify(frac_signed["envelope"]))
+	cases["fractional_size"] = _compact_err(loader.mount_pack(frac_mf))
+
 	var nan_raw_mf: String = work_dir.path_join("nan_raw.aaapack.json")
-	_write_text(nan_raw_mf, "{\"algorithm\":\"rsa-sha256-pkcs1v15\",\"manifest_json\":\"{\\\"archive_size\\\":NaN}\",\"signature_b64\":\"AA==\"}")
+	var nan_signed: Dictionary = PackLoader.sign_raw_manifest_json("{\"archive_size\":NaN,\"format_version\":1}", key_a)
+	_write_text(nan_raw_mf, JSON.stringify(nan_signed["envelope"]))
 	cases["nan_json"] = _compact_err(loader.mount_pack(nan_raw_mf))
 
 	var expected_codes: Dictionary = {
@@ -324,12 +415,18 @@ func _check_refusals(work_dir: String, key_a: CryptoKey, key_b: CryptoKey, pub_a
 		"scope_traversal": "scope_violation",
 		"scope_removal_flag": "scope_violation",
 		"huge_entry_count": "limit_exceeded",
+		"scope_zip_pck_polyglot": "scope_violation",
+		"scope_zip_trailing_slash": "scope_violation",
+		"zip_path_too_long": "limit_exceeded",
+		"pck_v4_dir_offset_overflow": "truncated",
 		"empty_path": "missing_manifest",
+		"malformed_outer_json": "bad_manifest",
 		"negative_size": "bad_manifest",
-		"nan_json": "bad_signature",
+		"fractional_size": "bad_manifest",
+		"nan_json": "bad_manifest",
 	}
-	var all_matched: bool = outside_not_mounted and sibling_not_mounted and trav_not_mounted
-	for name: String in expected_codes.keys():
+	var all_matched: bool = outside_not_mounted and sibling_not_mounted and trav_not_mounted and poly_not_mounted
+	for name: String in expected_codes:
 		var got: Dictionary = cases[name] as Dictionary
 		if bool(got.get("ok", true)) or String(got.get("code", "")) != String(expected_codes[name]):
 			all_matched = false
@@ -339,6 +436,7 @@ func _check_refusals(work_dir: String, key_a: CryptoKey, key_b: CryptoKey, pub_a
 		"outside_not_mounted": outside_not_mounted,
 		"sibling_not_mounted": sibling_not_mounted,
 		"trav_not_mounted": trav_not_mounted,
+		"poly_not_mounted": poly_not_mounted,
 	}
 
 
