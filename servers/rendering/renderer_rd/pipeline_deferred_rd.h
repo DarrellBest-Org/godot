@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/object/worker_thread_pool.h"
+#include "servers/rendering/renderer_rd/pipeline_compilation_pool.h"
 #include "servers/rendering/rendering_device.h"
 
 // Helper class for automatically deferring compilation of a pipeline to a background task.
@@ -66,12 +68,12 @@ protected:
 
 	void _start(const CreationParameters &c) {
 		free();
-		task = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineDeferredRD::_create, c, true, "PipelineCompilation");
+		task = PipelineCompilationPool::get()->add_template_task(this, &PipelineDeferredRD::_create, c, true, "PipelineCompilation");
 	}
 
 	void _wait() {
 		if (task != WorkerThreadPool::INVALID_TASK_ID) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
+			PipelineCompilationPool::get()->wait_for_task_completion(task);
 			task = WorkerThreadPool::INVALID_TASK_ID;
 		}
 	}

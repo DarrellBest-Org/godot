@@ -3399,6 +3399,10 @@
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">
 			Determines at which interval pipeline cache is saved to disk. The lower the value, the more often it is saved.
 		</member>
+		<member name="rendering/rendering_device/pipeline_compilation/max_threads" type="int" setter="" getter="" default="0">
+			The most pipelines that are compiled at the same time. If [code]0[/code], one for each logical CPU core, up to 8.
+			Graphics drivers can hold hundreds of megabytes of memory for each pipeline they are compiling. A higher value can shorten the first launch, when no pipeline is cached yet, on a CPU with many cores, but it uses more memory. Other tasks run on the threads set by [member threading/worker_pool/max_threads] and are not affected.
+		</member>
 		<member name="rendering/rendering_device/pipeline_precompilation" type="int" setter="" getter="" default="0">
 			Whether the Forward+ renderer compiles every pipeline a surface might need as soon as its mesh or material is loaded, and draws with a general one (an ubershader) until the exact one is ready.
 			[b]Automatic[/b] does so on GPUs, where it prevents stutter. It does not on a software renderer such as llvmpipe, which keeps many megabytes of memory for each pipeline: only the pipelines that are drawn with get compiled, and drawing waits for them.
