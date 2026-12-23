@@ -93,7 +93,7 @@ def test_nav_tiles_destruction_blocking_merge_and_safety(settings: Settings) -> 
         msg = json.dumps(case, sort_keys=True)
         assert case["all_same_map"] is True and case["all_edge_connections"] is True, msg
         assert case["all_non_empty"] is True and len(case["regions"]) == 9, msg
-        assert case["center"]["polys"] > 0 and case["center"]["connections_count"] >= 4, msg
+        assert case["center"]["polys"] > 0 and case["map_edge_connections"] >= 12, msg
         assert case["path_end_x"] > 13.0, msg
     assert rdiag["wall_gone"]["center"]["rebuild_count"] == 2, json.dumps(rdiag["wall_gone"], sort_keys=True)
 
