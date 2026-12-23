@@ -123,45 +123,79 @@ void find_bone_pairs(const uint32_t *p_indices, uint32_t p_index_count, uint32_t
 // The skinned surface under a triangle is curved if the weights of its corners differ.
 // In the middle of an edge it is a quarter of the difference between the weights, times
 // what the difference between the bones' transforms makes of the edge, off the triangle.
-Vector3 triangle_bend(const Mesh &p_mesh, const uint32_t *p_triangle) {
+// Weight that leaves one bone goes to another one: with the pairs of bones that takes,
+// the whole is at most what the pair that differs most would make of all of the weight.
+void add_bends(const Mesh &p_mesh, const uint32_t *p_triangle, HashMap<uint64_t, float> &r_bends) {
 	const VirtualGeometryBuilder::Skinning &skinning = *p_mesh.skinning;
-	Vector3 largest;
+	struct Change {
+		uint32_t bone;
+		float weight;
+	};
 	for (int k = 0; k < 3; k++) {
 		const uint32_t ends[2] = { p_triangle[k], p_triangle[(k + 1) % 3] };
+		LocalVector<Change> changes[2]; // What each end has more of.
 		float difference = 0.0f;
 		for (int e = 0; e < 2; e++) {
 			for (uint32_t i = 0; i < skinning.influences; i++) {
 				const int32_t bone = skinning.bones[ends[e] * skinning.influences + i];
-				float weight = skinning.weights[ends[e] * skinning.influences + i];
+				float weight = 0.0f;
+				bool listed = false; // A vertex can have a bone twice.
 				for (uint32_t j = 0; j < skinning.influences; j++) {
+					if (skinning.bones[ends[e] * skinning.influences + j] == bone) {
+						weight += skinning.weights[ends[e] * skinning.influences + j];
+						listed = listed || j < i;
+					}
 					if (skinning.bones[ends[1 - e] * skinning.influences + j] == bone) {
 						weight -= skinning.weights[ends[1 - e] * skinning.influences + j];
 					}
 				}
-				difference += MAX(weight, 0.0f) * 0.5f;
+				if (weight > 0.0f && !listed) {
+					changes[e].push_back({ uint32_t(bone), weight });
+					difference += weight * 0.5f;
+				}
 			}
 		}
 		const float *a = p_mesh.positions + ends[0] * 3;
 		const float *b = p_mesh.positions + ends[1] * 3;
-		largest = largest.max(Vector3(a[0] - b[0], a[1] - b[1], a[2] - b[2]).abs() * (difference * 0.25f));
+		const float bend = Vector3(a[0] - b[0], a[1] - b[1], a[2] - b[2]).length() * (difference * 0.25f);
+		uint32_t at[2] = {};
+		while (at[0] < changes[0].size() && at[1] < changes[1].size()) {
+			Change &from = changes[0][at[0]];
+			Change &to = changes[1][at[1]];
+			float &largest = r_bends[pair_key(from.bone, to.bone)];
+			largest = MAX(largest, bend);
+			const float moved = MIN(from.weight, to.weight);
+			from.weight -= moved;
+			to.weight -= moved;
+			at[0] += from.weight <= 0.0f ? 1 : 0;
+			at[1] += to.weight <= 0.0f ? 1 : 0;
+		}
 	}
-	return largest;
 }
 
 struct SkinList {
 	LocalVector<uint32_t> bones; // Sorted, like the pairs.
 	LocalVector<uint32_t> pairs;
+	LocalVector<float> bends; // Of each pair.
 
 	void sort_unique() {
-		for (LocalVector<uint32_t> *list : { &bones, &pairs }) {
-			list->sort();
-			uint32_t count = 0;
-			for (uint32_t i = 0; i < list->size(); i++) {
-				if (i == 0 || (*list)[i] != (*list)[count - 1]) {
-					(*list)[count++] = (*list)[i];
-				}
+		bones.sort();
+		uint32_t count = 0;
+		for (uint32_t i = 0; i < bones.size(); i++) {
+			if (i == 0 || bones[count - 1] != bones[i]) {
+				bones[count++] = bones[i];
 			}
-			list->resize(count);
+		}
+		bones.resize(count);
+	}
+
+	void add_pairs(const HashMap<uint32_t, float> &p_bends) {
+		for (const KeyValue<uint32_t, float> &E : p_bends) {
+			pairs.push_back(E.key);
+		}
+		pairs.sort();
+		for (uint32_t pair : pairs) {
+			bends.push_back(p_bends[pair]);
 		}
 	}
 
@@ -175,19 +209,22 @@ struct SkinList {
 		for (uint32_t pair : pairs) {
 			r_lists.push_back(pair);
 		}
+		for (float bend : bends) {
+			r_lists.push_back(VirtualGeometryBuilder::float_to_bits(bend));
+		}
 	}
 };
 
 void make_skin_list(const Mesh &p_mesh, const LocalVector<uint32_t> &p_indices, SkinList &r_list) {
 	HashSet<uint32_t> bones;
-	HashSet<uint32_t> pairs;
+	HashMap<uint32_t, float> pairs;
 	LocalVector<uint32_t> corners;
 	for (uint32_t t = 0; t < p_indices.size(); t += 3) {
 		triangle_bones(*p_mesh.skinning, &p_indices[t], corners);
 		for (uint32_t i = 0; i < corners.size(); i++) {
 			bones.insert(corners[i]);
 			for (uint32_t j = i + 1; j < corners.size(); j++) {
-				pairs.insert(p_mesh.pair_ids[pair_key(corners[i], corners[j])]);
+				pairs[p_mesh.pair_ids[pair_key(corners[i], corners[j])]] = 0.0f; // Source triangles cut no corners.
 			}
 		}
 	}
@@ -197,10 +234,22 @@ void make_skin_list(const Mesh &p_mesh, const LocalVector<uint32_t> &p_indices, 
 	for (uint32_t bone : bones) {
 		r_list.bones.push_back(bone);
 	}
-	for (uint32_t pair : pairs) {
-		r_list.pairs.push_back(pair);
-	}
 	r_list.sort_unique();
+	r_list.add_pairs(pairs);
+}
+
+// Bones that share a large triangle, but none of the source, become a pair that only bends.
+uint32_t get_pair_id(uint64_t p_key, Mesh &r_mesh, LocalVector<VirtualGeometryBuilder::BonePair> &r_pairs) {
+	const HashMap<uint64_t, uint32_t>::Iterator it = r_mesh.pair_ids.find(p_key);
+	if (it) {
+		return it->value;
+	}
+	VirtualGeometryBuilder::BonePair pair;
+	pair.bones[0] = int32_t(p_key >> 32);
+	pair.bones[1] = int32_t(p_key & UINT32_MAX);
+	r_pairs.push_back(pair);
+	r_mesh.pair_ids.insert(p_key, r_pairs.size() - 1);
+	return r_pairs.size() - 1;
 }
 
 struct PendingCluster {
@@ -317,7 +366,8 @@ struct LevelJob {
 
 	// Per group output.
 	LocalVector<LocalVector<VirtualGeometryBuilder::MovedVertex>> moved;
-	LocalVector<SkinList> group_skin;
+	LocalVector<SkinList> group_skin; // Without the pairs: large triangles can add new ones.
+	LocalVector<HashMap<uint64_t, float>> group_bends; // Of the new triangles, by pair_key().
 	LocalVector<bool> simplified;
 	LocalVector<VirtualGeometryBuilder::Sphere> group_sphere;
 	LocalVector<LocalVector<LocalVector<uint32_t>>> new_clusters;
@@ -375,8 +425,8 @@ struct LevelJob {
 			SkinList &skin = group_skin[p_group];
 			for (uint32_t id : members) {
 				const VirtualGeometryBuilder::Sphere &s = (*pending)[id].self;
-				for (uint32_t i = 0; i < s.bone_count + s.pair_count; i++) {
-					(i < s.bone_count ? skin.bones : skin.pairs).push_back((*skin_lists)[s.skin_offset + i]);
+				for (uint32_t i = 0; i < s.bone_count; i++) {
+					skin.bones.push_back((*skin_lists)[s.skin_offset + i]);
 				}
 			}
 			skin.sort_unique();
@@ -411,7 +461,6 @@ struct LevelJob {
 		// least every child's: both stay monotonic up the DAG.
 		LocalVector<float> spheres;
 		float max_child_error = 0.0f;
-		Vector3 bend;
 		for (uint32_t id : members) {
 			const VirtualGeometryBuilder::Sphere &s = (*pending)[id].self;
 			spheres.push_back(s.center.x);
@@ -419,7 +468,6 @@ struct LevelJob {
 			spheres.push_back(s.center.z);
 			spheres.push_back(s.radius);
 			max_child_error = MAX(max_child_error, s.error);
-			bend = bend.max(s.bend);
 		}
 		const meshopt_Bounds b = meshopt_computeSphereBounds(spheres.ptr(), members.size(), sizeof(float) * 4, spheres.ptr() + 3, sizeof(float) * 4);
 		VirtualGeometryBuilder::Sphere gs;
@@ -429,10 +477,9 @@ struct LevelJob {
 		if (mesh->skinning && group_skin[p_group].bones.size() > 1) {
 			for (size_t i = 0; i < out_count; i += 3) {
 				const uint32_t triangle[3] = { local.global_of_local[out[i]], local.global_of_local[out[i + 1]], local.global_of_local[out[i + 2]] };
-				bend = bend.max(triangle_bend(*mesh, triangle));
+				add_bends(*mesh, triangle, group_bends[p_group]);
 			}
 		}
-		gs.bend = bend;
 		group_sphere[p_group] = gs;
 
 		out.resize(out_count);
@@ -762,6 +809,7 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 		job.vertex_count = position_remap.size();
 		job.moved.resize(group_count);
 		job.group_skin.resize(group_count);
+		job.group_bends.resize(group_count);
 		job.simplified.resize(group_count);
 		job.group_sphere.resize(group_count);
 		job.new_clusters.resize(group_count);
@@ -816,6 +864,21 @@ bool VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32_t p_vertex
 			mesh.vertex_count = position_remap.size();
 			Sphere &gs = job.group_sphere[g];
 			if (mesh.skinning) {
+				// The bends of the clusters it replaces too, so they grow up the DAG like the error.
+				HashMap<uint32_t, float> bends;
+				for (uint32_t id : groups[g]) {
+					const Sphere &s = pending[id].self;
+					const uint32_t *list = r_result.skin_lists.ptr() + s.skin_offset + s.bone_count;
+					for (uint32_t i = 0; i < s.pair_count; i++) {
+						float &largest = bends[list[i]];
+						largest = MAX(largest, bits_to_float(list[s.pair_count + i]));
+					}
+				}
+				for (const KeyValue<uint64_t, float> &E : job.group_bends[g]) {
+					float &largest = bends[get_pair_id(E.key, mesh, r_result.bone_pairs)];
+					largest = MAX(largest, E.value);
+				}
+				job.group_skin[g].add_pairs(bends);
 				job.group_skin[g].store(r_result.skin_lists, gs);
 			}
 			for (uint32_t id : groups[g]) {

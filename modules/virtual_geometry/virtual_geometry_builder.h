@@ -33,6 +33,8 @@
 #include "core/math/vector3.h"
 #include "core/templates/local_vector.h"
 
+#include <cstring>
+
 // Builds a Nanite-style cluster hierarchy from an indexed triangle mesh.
 //
 // The mesh is split into clusters of up to 128 triangles. Clusters are then
@@ -67,22 +69,32 @@ public:
 		Vector3 center;
 		float radius = 0.0f;
 		float error = 0.0f;
-		// How far triangles cut corners where bones bend the mesh: along each axis, per
-		// unit that the transforms of two bones differ there.
-		Vector3 bend;
-		// Into Result::skin_lists: first the bones, then the bone pairs.
+		// Into Result::skin_lists: first the bones, then the bone pairs, then for each pair,
+		// as the bits of a float, how far triangles cut corners where the pair bends the
+		// mesh, per unit that the transforms of its bones differ.
 		uint32_t skin_offset = 0;
 		uint32_t bone_count = 0;
 		uint32_t pair_count = 0;
 	};
 
-	// Bones that meet in at least one source triangle, and a sphere around all of those.
+	// Bones that meet in at least one triangle, and a sphere around those of the source.
 	struct BonePair {
 		int32_t bones[2] = {};
 		Vector3 center;
 		float radius = 0.0f;
-		float reach = 0.0f; // What the error of these bones' weights was measured with.
+		float reach = 0.0f; // What the error of these bones' weights was measured with; 0 without a source triangle.
 	};
+
+	static uint32_t float_to_bits(float p_value) {
+		uint32_t bits;
+		memcpy(&bits, &p_value, sizeof(bits));
+		return bits;
+	}
+	static float bits_to_float(uint32_t p_bits) {
+		float value;
+		memcpy(&value, &p_bits, sizeof(value));
+		return value;
+	}
 
 	struct Skinning {
 		const int32_t *bones = nullptr; // influences per vertex, like the weights.

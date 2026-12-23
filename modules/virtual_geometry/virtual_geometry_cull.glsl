@@ -161,7 +161,7 @@ poses;
 
 layout(set = 0, binding = 21, std430) restrict readonly buffer Skin {
 	// A pose is the rows of the bones' transforms, how much each bone stretches, and
-	// how far each pair of bones pulls the surface apart.
+	// for each pair of bones how far it pulls the surface apart and how much the two differ.
 	vec4 data[];
 }
 skin;
@@ -355,14 +355,9 @@ float error_at(vec3 relative, float radius, float error, float scale) {
 }
 
 #if defined(SKINNED) && !defined(MODE_LATE)
-layout(set = 0, binding = 23, std430) restrict readonly buffer ClusterBend {
-	float data[]; // As cluster_skin.
-}
-cluster_bend;
-
 // VirtualMesh::_posed_error_acceptable() explains it. An error that is in two
 // clusters has to come out the same, so the compiler may not reorder this.
-float posed_error(vec3 center, float radius, float error, uint skin_at, uint bend_at, uint inst) {
+float posed_error(vec3 center, float radius, float error, uint skin_at, uint inst) {
 	if (error >= NO_PARENT) {
 		return error;
 	}
@@ -373,9 +368,6 @@ float posed_error(vec3 center, float radius, float error, uint skin_at, uint ben
 	precise float stretch = 0.0;
 	precise vec3 from = vec3(1e30);
 	precise vec3 to = vec3(-1e30);
-	// Of the rows. Each component of these vectors is for one column.
-	vec3 least[3] = vec3[3](vec3(1e30), vec3(1e30), vec3(1e30));
-	vec3 most[3] = vec3[3](vec3(-1e30), vec3(-1e30), vec3(-1e30));
 	for (uint i = 0; i < bone_count; i++) {
 		uint bone = cluster_skin.data[list + i];
 		precise vec3 moved = move_by_bone(pose, bone, center);
@@ -384,24 +376,19 @@ float posed_error(vec3 center, float radius, float error, uint skin_at, uint ben
 		from = min(from, moved - extent);
 		to = max(to, moved + extent);
 		stretch = max(stretch, bone_stretch);
-		for (uint row = 0; row < 3; row++) {
-			vec3 basis = get_bone_row(pose, bone, row).xyz;
-			least[row] = min(least[row], basis);
-			most[row] = max(most[row], basis);
-		}
 	}
 	float spread = 0.0;
-	uint spreads = pose + poses.bone_count * 3 + (poses.bone_count + 3) / 4;
+	precise float bend = 0.0;
+	uint pairs = pose + poses.bone_count * 3 + (poses.bone_count + 3) / 4;
 	for (uint i = 0; i < pair_count; i++) {
 		uint pair = cluster_skin.data[list + bone_count + i];
-		spread = max(spread, skin.data[spreads + (pair >> 2)][pair & 3]);
+		vec4 two = skin.data[pairs + (pair >> 1)];
+		vec2 differ = (pair & 1) == 0 ? two.xy : two.zw;
+		spread = max(spread, differ.x);
+		precise float pair_bend = differ.y * uintBitsToFloat(cluster_skin.data[list + bone_count + pair_count + i]);
+		bend = max(bend, pair_bend);
 	}
-	precise vec3 x = most[0] - least[0];
-	precise vec3 y = most[1] - least[1];
-	precise vec3 z = most[2] - least[2];
-	precise vec3 turn = sqrt(x * x + y * y + z * z);
-	precise vec3 bend = vec3(cluster_bend.data[bend_at], cluster_bend.data[bend_at + 1], cluster_bend.data[bend_at + 2]);
-	precise float posed = error * sqrt(stretch * stretch + spread * spread) + dot(bend, turn);
+	precise float posed = error * sqrt(stretch * stretch + spread * spread) + bend;
 	posed *= params.pixels_per_unit;
 	if (params.orthogonal != 0) {
 		return posed * instances.data[inst].scale.x;
@@ -430,8 +417,8 @@ float error_in_pixels(Group group, Instance instance) {
 
 void get_errors(uint cluster, uint inst, Group finer, Group group, out float self_error, out float parent_error) {
 #ifdef SKINNED
-	self_error = posed_error(vec3(finer.x, finer.y, finer.z), finer.radius, finer.error, cluster * 6, cluster * 6, inst);
-	parent_error = posed_error(vec3(group.x, group.y, group.z), group.radius, group.error, cluster * 6 + 3, cluster * 6 + 3, inst);
+	self_error = posed_error(vec3(finer.x, finer.y, finer.z), finer.radius, finer.error, cluster * 6, inst);
+	parent_error = posed_error(vec3(group.x, group.y, group.z), group.radius, group.error, cluster * 6 + 3, inst);
 #else
 	self_error = error_in_pixels(finer, instances.data[inst]);
 	parent_error = error_in_pixels(group, instances.data[inst]);
@@ -554,7 +541,7 @@ void main() {
 	if (c.error.x < NO_PARENT) {
 		// If even the parents are fine enough everywhere, so is something coarser.
 #ifdef SKINNED
-		float error = posed_error(c.sphere.xyz, c.sphere.w, c.error.x, poses.chunk_skin + chunk * 3, params.cluster_count * 6 + chunk * 3, inst);
+		float error = posed_error(c.sphere.xyz, c.sphere.w, c.error.x, poses.chunk_skin + chunk * 3, inst);
 #else
 		Instance instance = instances.data[inst];
 		float error = error_at(to_view_origin(instance, c.sphere.xyz), c.sphere.w, c.error.x, instance.scale.x);

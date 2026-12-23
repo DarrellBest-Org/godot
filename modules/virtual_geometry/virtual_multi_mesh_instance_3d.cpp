@@ -223,7 +223,7 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 			vertex_skin_size = vertex_count * vertex_skin_stride;
 			const uint32_t bone_count = virtual_mesh->get_bone_count();
 			const uint32_t pair_count = virtual_mesh->get_bone_pairs().size() / VirtualMesh::PAIR_STRIDE;
-			pose_stride = bone_count * 3 + Math::division_round_up(bone_count, 4u) + Math::division_round_up(pair_count, 4u);
+			pose_stride = bone_count * 3 + Math::division_round_up(bone_count, 4u) + Math::division_round_up(pair_count, 2u);
 			posed = gpu && virtual_mesh->is_skinned() && OS::get_singleton()->get_current_rendering_method() == "forward_plus" && (vertex_skin_size + uint64_t(pose_stride) * instance_count * 2) * 4 * sizeof(float) <= VG_MAX_STORAGE;
 			if (posed) {
 				vertex_skin = VirtualGeometryCuller::build_vertex_skin(bones, weights);
@@ -309,9 +309,9 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		geometry_memory += tables.get_size();
 		rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init).bind(uint64_t(gpu_cut), uint64_t(p_previous), tables.groups, tables.clusters, tables.spheres, tables.chunks, pages.is_valid() ? PackedInt32Array() : virtual_mesh->get_cluster_indices()));
 		if (posed) {
-			const VirtualGeometryCuller::SkinTables skin = VirtualGeometryCuller::build_skin_tables(virtual_mesh->get_cluster_skin(), virtual_mesh->get_cluster_bend());
-			geometry_memory += vertex_skin.size() + 2 * uint64_t(pose_stride) * instance_count * 4 * sizeof(float) + (skin.clusters.size() + skin.bends.size()) * sizeof(float);
-			rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init_skin).bind(uint64_t(gpu_cut), vertex_skin, skin.clusters, skin.bends, skin.first_chunk));
+			const VirtualGeometryCuller::SkinTables skin = VirtualGeometryCuller::build_skin_tables(virtual_mesh->get_cluster_skin(), settings.cluster_count);
+			geometry_memory += vertex_skin.size() + 2 * uint64_t(pose_stride) * instance_count * 4 * sizeof(float) + skin.clusters.size() * sizeof(int32_t);
+			rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init_skin).bind(uint64_t(gpu_cut), vertex_skin, skin.clusters, skin.first_chunk));
 		}
 	}
 	update_gizmos();
@@ -472,7 +472,11 @@ void VirtualMultiMeshInstance3D::_upload_poses() {
 				}
 			}
 			memcpy(o, pose.stretch.ptr(), bone_count * sizeof(float));
-			memcpy(o + Math::division_round_up(bone_count, 4u) * 4, pose.spread.ptr(), pose.spread.size() * sizeof(float));
+			o += Math::division_round_up(bone_count, 4u) * 4;
+			for (uint32_t p = 0; p < pose.spread.size(); p++) {
+				*o++ = pose.spread[p];
+				*o++ = pose.turn[p];
+			}
 		}
 		if (pose_sets_empty) { // Motion vectors read the other one too.
 			RS::get_singleton()->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_set_poses).bind(uint64_t(gpu_cut), data, 1 - pose_set));
