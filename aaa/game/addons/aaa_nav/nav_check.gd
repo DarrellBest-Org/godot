@@ -99,15 +99,27 @@ func _check_convex_hull_unit() -> Dictionary:
 		Vector3(0, 1, 1), Vector3(1, 1, 1),
 	])
 	var wedge_faces := NavTiles.convex_hull_faces(wedge_pts)
+	# Thin 6-sided wall-chunk prism (x in [-0.25, 0.25], regular-ish hexagon in YZ, area = 1.5, vol = 0.75).
+	var prism_pts := PackedVector3Array([
+		Vector3(-0.25, 0.0, -0.5), Vector3(-0.25, 0.0, 0.5), Vector3(-0.25, 0.5, 1.0),
+		Vector3(-0.25, 1.0, 0.5), Vector3(-0.25, 1.0, -0.5), Vector3(-0.25, 0.5, -1.0),
+		Vector3(0.25, 0.0, -0.5), Vector3(0.25, 0.0, 0.5), Vector3(0.25, 0.5, 1.0),
+		Vector3(0.25, 1.0, 0.5), Vector3(0.25, 1.0, -0.5), Vector3(0.25, 0.5, -1.0),
+	])
+	var prism_faces := NavTiles.convex_hull_faces(prism_pts)
 	@warning_ignore("integer_division")
 	var cube_tris := cube_faces.size() / 3
 	@warning_ignore("integer_division")
 	var wedge_tris := wedge_faces.size() / 3
+	@warning_ignore("integer_division")
+	var prism_tris := prism_faces.size() / 3
 	return {
 		"cube_tris": cube_tris,
 		"cube_volume": _signed_mesh_volume_cw(cube_faces),
 		"wedge_tris": wedge_tris,
 		"wedge_volume": _signed_mesh_volume_cw(wedge_faces),
+		"prism_tris": prism_tris,
+		"prism_volume": _signed_mesh_volume_cw(prism_faces),
 	}
 
 
@@ -245,8 +257,10 @@ func _check_arena_lifecycle() -> Dictionary:
 
 
 ## Tests partial fracture (`hold_radius > 0`): hole opens while frozen held RigidBody3D flanks still block pathing.
+## Impact at doorway height y=1.0 m with hold_radius=3.2 m and impact clustering guarantees physical opening > 1.75 m
+## (2 * 0.50 m agent radius + 2 * 0.25 m voxel rounding + 0.25 m corridor) while leaving solid ~2.8 m held flanks.
 func _check_held_chunks() -> Dictionary:
-	var world := _make_arena(true, 12.0, 2.5)
+	var world := _make_arena(true, 12.0, 3.2)
 	root.add_child(world)
 	await process_frame
 	var tiles := _make_tiles(world)
@@ -257,25 +271,59 @@ func _check_held_chunks() -> Dictionary:
 
 	var iter_before := NavigationServer3D.map_get_iteration_id(world_map)
 	var wall := world.get_node(^"BreakableWall")
-	wall.call(&"break_at", Vector3(0.0, 1.5, 0.0), 120.0)
+	wall.call(&"break_at", Vector3(0.0, 1.0, 0.0), 120.0)
 	var held_count := int(wall.call(&"held_count"))
+	var hole_bounds := _measure_held_hole_width(wall, 1.75)
 	await _wait_tiles_idle(tiles)
 	await _wait_nav_sync(world_map, iter_before)
 
 	var hole_path := NavigationServer3D.map_get_path(world_map, AGENT_START, AGENT_GOAL, true)
-	var flank_path := NavigationServer3D.map_get_path(world_map, Vector3(-4.0, 0.0, 4.5), Vector3(4.0, 0.0, 4.5), true)
-	var hole_end_x := hole_path[hole_path.size() - 1].x if not hole_path.is_empty() else -999.0
-	var flank_end_x := flank_path[flank_path.size() - 1].x if not flank_path.is_empty() else -999.0
+	var flank_path := NavigationServer3D.map_get_path(world_map, Vector3(-4.0, 0.0, 4.8), Vector3(4.0, 0.0, 4.8), true)
+	var hole_end_x: float = hole_path[hole_path.size() - 1].x if not hole_path.is_empty() else -999.0
+	var flank_end_x: float = flank_path[flank_path.size() - 1].x if not flank_path.is_empty() else -999.0
 	var hole_crossing_z := _path_crossing_z(hole_path, 0.0)
 	var flank_crossing_z := _path_crossing_z(flank_path, 0.0)
+	var parsed_bodies := int(tiles.stats()["last_parsed_bodies"])
 	await _cleanup_world(world)
 	return {
 		"held_count": held_count,
+		"parsed_bodies": parsed_bodies,
+		"held_max_z_neg": float(hole_bounds["max_z_neg"]),
+		"held_min_z_pos": float(hole_bounds["min_z_pos"]),
+		"physical_hole_width_m": float(hole_bounds["width_m"]),
 		"hole_end_x": hole_end_x,
 		"hole_crossing_z": hole_crossing_z,
 		"flank_end_x": flank_end_x,
 		"flank_crossing_z": flank_crossing_z,
 	}
+
+
+## Measures the exact physical Z opening between held chunks at agent height (`y <= max_y`).
+static func _measure_held_hole_width(wall: Node, max_y: float) -> Dictionary:
+	var max_z_neg := -6.0
+	var min_z_pos := 6.0
+	var chunks: Variant = wall.call(&"live_chunks")
+	if chunks is Array:
+		for body_v: Variant in (chunks as Array):
+			if not (body_v is RigidBody3D):
+				continue
+			var body := body_v as RigidBody3D
+			if not body.freeze:
+				continue
+			var com_z := body.global_position.z
+			var hull_v: Variant = body.get_meta(&"aaa_hull", PackedVector3Array())
+			if not (hull_v is PackedVector3Array):
+				continue
+			var xf := body.global_transform
+			for p: Vector3 in (hull_v as PackedVector3Array):
+				var wp := xf * p
+				if wp.y > max_y:
+					continue
+				if com_z < 0.0:
+					max_z_neg = maxf(max_z_neg, wp.z)
+				else:
+					min_z_pos = minf(min_z_pos, wp.z)
+	return {"max_z_neg": max_z_neg, "min_z_pos": min_z_pos, "width_m": min_z_pos - max_z_neg}
 
 
 ## Tests O(colliders in tile) spatial query: 400 static bodies in outer tiles must not be parsed when centre tile rebuilds.
@@ -526,10 +574,14 @@ func _make_arena(with_breakable_wall: bool, wall_width: float, hold_radius_m: fl
 		wall.name = "BreakableWall"
 		wall.position = Vector3(0.0, 1.5, 0.0)
 		wall.set(&"size", Vector3(0.5, 3.0, wall_width))
-		wall.set(&"chunk_count", 36 if hold_radius_m > 0.0 else 16)
+		wall.set(&"chunk_count", 48 if hold_radius_m > 0.0 else 16)
 		wall.set(&"rng_seed", 42)
 		wall.set(&"cut_relief", 0.0)
 		wall.set(&"hold_radius", hold_radius_m)
+		if hold_radius_m > 0.0:
+			wall.set(&"cluster_point", Vector3(0.0, -0.5, 0.0))
+			wall.set(&"cluster_radius", hold_radius_m)
+			wall.set(&"cluster_share", 0.6)
 		wall.set(&"prepare_in_thread", false)
 		wall.set(&"prepare_on_ready", true)
 		wall.set(&"enable_dust", false)

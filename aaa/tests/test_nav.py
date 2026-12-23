@@ -84,6 +84,7 @@ def test_nav_tiles_destruction_blocking_merge_and_safety(settings: Settings) -> 
     hu = report["hull_unit"]
     assert hu["cube_tris"] == 12 and hu["cube_volume"] == pytest.approx(1.0, abs=1e-4), hu
     assert hu["wedge_tris"] == 8 and hu["wedge_volume"] == pytest.approx(0.5, abs=1e-4), hu
+    assert hu["prism_tris"] == 20 and hu["prism_volume"] == pytest.approx(0.75, abs=1e-4), hu
 
     # 2. Arena setup, idle zero-cost, and wall-break -> path opens -> untouched tiles keep exact NavigationMesh.
     arena = report["arena"]
@@ -111,12 +112,12 @@ def test_nav_tiles_destruction_blocking_merge_and_safety(settings: Settings) -> 
     # 5. Debug overlay and top-view camera.
     assert arena["debug_nodes_on"] == 11 and arena["debug_nodes_off"] == 0 and arena["top_cam_ok"] is True, arena
 
-    # 6. Partial break (`hold_radius = 2.5`): hole opens while frozen held RigidBody3D flanks still block pathing.
+    # 6. Partial break (`hold_radius = 3.2`): hole opens (> 1.75 m physical clearance) while frozen held flanks block.
     held = report["held_chunks"]
-    assert held["held_count"] > 0, held
-    assert held["hole_end_x"] > 13.0 and abs(held["hole_crossing_z"]) < 2.8, held
-    assert held["flank_end_x"] > 3.0 and abs(held["flank_crossing_z"]) < 2.8, (
-        "frozen held chunks at z=4.5 must force path to detour through the central hole",
+    assert held["held_count"] > 0 and held["physical_hole_width_m"] > 1.75, held
+    assert held["hole_end_x"] > 13.0 and abs(held["hole_crossing_z"]) < 3.4, held
+    assert held["flank_end_x"] > 3.0 and abs(held["flank_crossing_z"]) < 3.4, (
+        "frozen held chunks at z=4.8 must force path to detour through the central hole",
         held,
     )
 
