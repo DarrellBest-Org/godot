@@ -3919,12 +3919,7 @@ void GI::setup_voxel_gi_instances(RenderDataRD *p_render_data, Ref<RenderSceneBu
 	}
 
 	if (voxel_gi_instances_changed) {
-		for (uint32_t v = 0; v < RendererSceneRender::MAX_RENDER_VIEWS; v++) {
-			if (RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
-				RD::get_singleton()->free_rid(rbgi->uniform_set[v]);
-			}
-			rbgi->uniform_set[v] = RID();
-		}
+		rbgi->free_uniform_sets();
 
 		if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
 			// VoxelGI instances have changed, so we need to update volumetric fog.
@@ -3949,13 +3944,17 @@ RID GI::RenderBuffersGI::get_voxel_gi_buffer() {
 	return voxel_gi_buffer;
 }
 
-void GI::RenderBuffersGI::free_data() {
+void GI::RenderBuffersGI::free_uniform_sets() {
 	for (uint32_t v = 0; v < RendererSceneRender::MAX_RENDER_VIEWS; v++) {
 		if (RD::get_singleton()->uniform_set_is_valid(uniform_set[v])) {
 			RD::get_singleton()->free_rid(uniform_set[v]);
 		}
 		uniform_set[v] = RID();
 	}
+}
+
+void GI::RenderBuffersGI::free_data() {
+	free_uniform_sets();
 
 	if (scene_data_ubo.is_valid()) {
 		RD::get_singleton()->free_rid(scene_data_ubo);
@@ -4062,6 +4061,10 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	Ref<SDFGI> sdfgi;
 	if (use_sdfgi) {
 		sdfgi = p_render_buffers->get_custom_data(RB_SCOPE_SDFGI);
+	}
+	if (rbgi->uniform_sets_have_sdfgi != use_sdfgi) {
+		rbgi->free_uniform_sets();
+		rbgi->uniform_sets_have_sdfgi = use_sdfgi;
 	}
 
 	uint32_t pipeline_specialization = 0;
