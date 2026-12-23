@@ -166,10 +166,10 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 	RS *rs = RS::get_singleton();
 	const int instance_count = instance_transforms.size();
 	const int64_t chunk_count = Math::division_round_up(uint32_t(virtual_mesh->get_cluster_count()), VirtualGeometryCuller::CHUNK_SIZE);
-	VirtualMesh::CameraState far;
-	far.pixels_per_unit = 0.0f; // Every finite error is acceptable: the root cut.
+	VirtualMesh::CameraState far_camera;
+	far_camera.pixels_per_unit = 0.0f; // Every finite error is acceptable: the root cut.
 	LocalVector<uint32_t> root_clusters;
-	virtual_mesh->select_clusters(far, root_clusters);
+	virtual_mesh->select_clusters(far_camera, root_clusters);
 	gpu = false;
 #ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
 	const RenderingDevice *rd = rs->get_rendering_device();

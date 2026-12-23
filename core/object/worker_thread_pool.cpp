@@ -842,7 +842,8 @@ void WorkerThreadPool::init(int p_thread_count, float p_low_priority_task_ratio)
 		p_thread_count = OS::get_singleton()->get_default_thread_pool_size();
 	}
 
-	max_low_priority_threads = CLAMP(p_thread_count * p_low_priority_task_ratio, 1, p_thread_count - 1);
+	// Low priority tasks always get a thread, even if there is only one.
+	max_low_priority_threads = CLAMP(p_thread_count * p_low_priority_task_ratio, 1, MAX(1, p_thread_count - 1));
 
 	print_verbose(vformat("WorkerThreadPool: %d threads, %d max low-priority.", p_thread_count, max_low_priority_threads));
 
@@ -924,13 +925,13 @@ void WorkerThreadPool::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_caller_group_id"), &WorkerThreadPool::get_caller_group_id);
 }
 
-WorkerThreadPool *WorkerThreadPool::get_named_pool(const StringName &p_name) {
+WorkerThreadPool *WorkerThreadPool::get_named_pool(const StringName &p_name, int p_thread_count, float p_low_priority_task_ratio) {
 	WorkerThreadPool **pool_ptr = named_pools.getptr(p_name);
 	if (pool_ptr) {
 		return *pool_ptr;
 	} else {
 		WorkerThreadPool *pool = memnew(WorkerThreadPool(false));
-		pool->init();
+		pool->init(p_thread_count, p_low_priority_task_ratio);
 		named_pools[p_name] = pool;
 		return pool;
 	}

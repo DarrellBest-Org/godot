@@ -279,4 +279,43 @@ TEST_CASE("[WorkerThreadPool] Help a group while every thread is blocked on the 
 	CHECK_MESSAGE(wait.elements_run.get() == 20, "Every element should have run exactly once.");
 }
 
+static void static_count_running(void *p_arg) {
+	SafeNumeric<int> *running = static_cast<SafeNumeric<int> *>(p_arg);
+	running[1].exchange_if_greater(running[0].increment());
+	OS::get_singleton()->delay_usec(2'000);
+	running[0].decrement();
+}
+
+TEST_CASE("[WorkerThreadPool] A named pool runs no more tasks at once than the threads it was created with") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_named_pool("TestLimitedPool", 2, 1.0);
+	REQUIRE(pool->get_thread_count() == 2);
+	CHECK_MESSAGE(WorkerThreadPool::get_named_pool("TestLimitedPool") == pool, "The same name should give the same pool.");
+
+	SafeNumeric<int> running[2]; // Now, and the most so far.
+	LocalVector<WorkerThreadPool::TaskID> tasks;
+	for (int i = 0; i < 40; i++) {
+		tasks.push_back(pool->add_native_task(static_count_running, running, i % 2 == 0));
+	}
+	for (WorkerThreadPool::TaskID id : tasks) {
+		pool->wait_for_task_completion(id);
+	}
+
+	CHECK(running[0].get() == 0);
+	CHECK(running[1].get() == 2);
+}
+
+TEST_CASE("[WorkerThreadPool] A pool with one thread runs low priority tasks") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_named_pool("TestOneThreadPool", 1, 1.0);
+	SafeNumeric<int> running[2];
+	WorkerThreadPool::TaskID task = pool->add_native_task(static_count_running, running, false);
+
+	// Waiting for a task that never starts would hang, so give up after 5 seconds.
+	for (int i = 0; i < 5000 && !pool->is_task_completed(task); i++) {
+		OS::get_singleton()->delay_usec(1'000);
+	}
+	REQUIRE(pool->is_task_completed(task));
+	pool->wait_for_task_completion(task);
+	CHECK(running[1].get() == 1);
+}
+
 } // namespace TestWorkerThreadPool

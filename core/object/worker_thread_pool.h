@@ -284,7 +284,8 @@ public:
 	}
 
 	// Note: Do not use this unless you know what you are doing, and it is absolutely necessary. Main thread pool (`get_singleton()`) should be preferred instead.
-	static WorkerThreadPool *get_named_pool(const StringName &p_name);
+	// The thread count and ratio only matter to the call that creates the pool.
+	static WorkerThreadPool *get_named_pool(const StringName &p_name, int p_thread_count = -1, float p_low_priority_task_ratio = 0.3);
 
 	static WorkerThreadPool *get_singleton() { return singleton; }
 	int get_thread_index() const;
