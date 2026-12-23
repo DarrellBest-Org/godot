@@ -553,14 +553,20 @@ func _process_blend_tick(skel: Skeleton3D, dt: float) -> void:
 	if max_frame_jump_m > 0.0 and alpha > _last_blend_alpha + 1e-4:
 		var worst_m: float = _measure_blend_jump_m(skel)
 		if worst_m > max_frame_jump_m:
-			var ratio: float = clampf((max_frame_jump_m * 0.90) / worst_m, 0.02, 1.0)
-			alpha = lerpf(_last_blend_alpha, target_alpha, ratio)
-			_apply_cached_blend_pose(skel, alpha)
-			worst_m = _measure_blend_jump_m(skel)
-			if worst_m > max_frame_jump_m and alpha > _last_blend_alpha + 1e-4:
-				var ratio2: float = clampf((max_frame_jump_m * 0.90) / worst_m, 0.02, 1.0)
-				alpha = lerpf(_last_blend_alpha, alpha, ratio2)
-				_apply_cached_blend_pose(skel, alpha)
+			# Bisect [lo, hi] so affine motion from the underlying clip is accounted for exactly.
+			var lo: float = _last_blend_alpha
+			var hi: float = target_alpha
+			_apply_cached_blend_pose(skel, lo)
+			if _measure_blend_jump_m(skel) <= max_frame_jump_m:
+				for _iter: int in 6:
+					var mid: float = 0.5 * (lo + hi)
+					_apply_cached_blend_pose(skel, mid)
+					if _measure_blend_jump_m(skel) <= max_frame_jump_m:
+						lo = mid
+					else:
+						hi = mid
+				_apply_cached_blend_pose(skel, lo)
+			alpha = lo
 
 	var skel_xf: Transform3D = skel.global_transform
 	for i: int in _bone_count:
