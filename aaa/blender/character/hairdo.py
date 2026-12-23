@@ -320,8 +320,9 @@ def comb_scalp(
             return unit(knot - p)
         way = round_whorl + down * 0.8 * smooth(0.95, 0.3, n[:, 1])[:, None]
         if who.hair_style == "swept":
-            front = smooth(whorl[2] + 1.5, whorl[2] + 6.0, p[:, 2]) * smooth(0.0, 0.5, n[:, 1] + 0.35 * n[:, 2])
-            brushed = np.stack([0.25 * np.tanh(0.4 * root_side), np.full(len(p), 0.45), np.full(len(p), -1.0)], -1)
+            # Over the whorl too: hair that fans out from it leaves a crater there.
+            front = smooth(whorl[2] - 3.5, whorl[2] + 1.0, p[:, 2]) * smooth(0.0, 0.5, n[:, 1] + 0.35 * n[:, 2])
+            brushed = np.stack([0.10 * np.tanh(0.25 * root_side), np.full(len(p), 0.45), np.full(len(p), -1.0)], -1)
             way = way * (1.0 - front)[:, None] + unit(brushed) * front[:, None]
         if who.hair_style in ("short", "long"):
             across = np.where(root_side > 0.0, 1.0, -1.0)  # a hair stays on the side it grew on

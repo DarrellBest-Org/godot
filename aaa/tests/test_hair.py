@@ -149,6 +149,17 @@ def test_swept_hair_leaves_the_forehead_backwards() -> None:
     assert front("crop")[2] > front("swept")[2] + 1.0, "where a crop falls forward"
 
 
+def test_swept_hair_leaves_no_crater_at_the_crown() -> None:
+    hair = _grow(hair_style="swept")["scalp"].points
+    whorl = hairdo.Skull(_Head.landmarks, 15.2).whorl
+    way = hair[:, -1] - hair[:, 0]
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    near = np.linalg.norm(hair[:, 0] - whorl, axis=1) < 2.5
+    assert near.sum() > 50
+    # Hair that fans out has no direction in common; brushed over the crown it has.
+    assert np.linalg.norm(way[near].mean(0)) > 0.6
+
+
 def test_turning_hairs_keeps_their_length() -> None:
     offsets = np.array([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.5]]])
     turned = hairdo.turn_about(offsets, np.array([[0.0, 0.0, 1.0]]), np.array([np.pi / 2]))
