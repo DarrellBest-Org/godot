@@ -174,7 +174,7 @@ is part of the first feature that needs it.
 | G3 | [Virtual geometry](G3-virtual-geometry.md) | 56 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 62 | Engine C++ |
-| G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 36 | Add-on first; engine C++ for loading priorities |
+| G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 40 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 72 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 54 | Add-on |
