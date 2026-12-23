@@ -487,11 +487,15 @@ private:
 		VkShaderStageFlags vk_push_constant_stages = 0;
 		TightLocalVector<VkPipelineShaderStageCreateInfo> vk_stages_create_info;
 		TightLocalVector<VkDescriptorSetLayout> vk_descriptor_set_layouts;
-		TightLocalVector<respv::Shader> respv_stage_shaders;
+		// Set instead of the stages' modules for shaders whose code re-spirv optimizes for each pipeline: kept as compressed as it was
+		// loaded, and unpacked only while one of its pipelines is created.
+		Ref<RenderingShaderContainer> packed_stages;
 		TightLocalVector<Vector<uint8_t>> spirv_stage_bytes;
 		TightLocalVector<uint64_t> original_stage_size;
 		VkPipelineLayout vk_pipeline_layout = VK_NULL_HANDLE;
 	};
+
+	static bool _shader_stage_decode(const Ref<RenderingShaderContainer> &p_shader_container, uint32_t p_stage, PackedByteArray &r_spirv);
 
 public:
 	virtual ShaderID shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) override final;
