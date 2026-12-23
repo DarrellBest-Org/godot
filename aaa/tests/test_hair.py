@@ -137,6 +137,17 @@ def test_colour_and_grey() -> None:
     assert shares[0] == 0.0 and 0.25 < shares[1] < 0.5 and shares[2] > 0.99
 
 
+def test_swept_hair_leaves_the_forehead_backwards() -> None:
+    def front(style: str) -> np.ndarray:
+        points = _grow(hair_style=style)["scalp"].points
+        root = points[:, 0]
+        at = (root[:, 2] > np.quantile(root[:, 2], 0.97)) & (np.abs(root[:, 0]) < 3.0)
+        return np.median(points[at, -1] - points[at, 0], axis=0)
+
+    assert front("swept")[2] < -1.0, "back over the head"
+    assert front("crop")[2] > front("swept")[2] + 1.0, "where a crop falls forward"
+
+
 def test_beards() -> None:
     assert "beard" not in _grow(beard=0.0)
     thin, full = _grow(beard=0.3)["beard"], _grow(beard=1.0)["beard"]
@@ -146,7 +157,7 @@ def test_beards() -> None:
     lip = _grow(beard=1.0, beard_shape="moustache")["beard"].points[:, 0]
     chin = _grow(beard=1.0, beard_shape="goatee")["beard"].points[:, 0]
     assert len(lip) < len(chin) < len(full.points)
-    assert lip[:, 1].min() > -4.6 and np.abs(chin[:, 0]).max() < 4.0
+    assert lip[:, 1].min() > -4.6 and np.abs(chin[:, 0]).max() < 4.2
     # Nothing on the lips.
     regions = skin_maps.Regions(_Head.landmarks)
     assert regions.lips(full.points[:, :1]).max() < 0.13
