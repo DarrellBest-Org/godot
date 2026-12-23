@@ -1,7 +1,7 @@
 class_name AaaMemoryInspector
 extends RefCounted
 ## On-demand listing of the largest textures, meshes and audio streams currently referenced in a scene tree,
-## with their resource paths and estimated memory footprints in bytes.
+## plus estimated render-target VRAM from active viewports and shadow atlases, with resource paths and byte sizes.
 ##
 ## Free when unused: not an autoload, owns no Node, runs no per-frame code and caches nothing between calls.
 ## Call `AaaMemoryInspector.inspect(get_tree().root, 5)` only when a report or diagnostic asks for it.
@@ -11,10 +11,12 @@ extends RefCounted
 
 const MIB := 1048576.0
 const MAX_SCRIPT_DEPTH := 2
+const MAX_CONTAINER_DEPTH := 6
 
 
-## Inspects `root` and its descendants and returns the top `limit` textures, meshes and audio streams by size
-## in bytes, plus the top `limit` overall (`largest`), category totals and `inspect_ms`.
+## Inspects `root` and all descendants (including internal children) and returns the top `limit` textures,
+## meshes and audio streams by size in bytes, top `limit` overall (`largest`), render-target breakdown
+## (`render_targets`), category totals (`totals.render_target_bytes`, etc.) and `inspect_ms`.
 static func inspect(root: Node, limit: int = 5) -> Dictionary:
 	var began_usec := Time.get_ticks_usec()
 	var cap := maxi(limit, 1)
@@ -22,20 +24,39 @@ static func inspect(root: Node, limit: int = 5) -> Dictionary:
 	var textures: Dictionary[int, Dictionary] = {}
 	var meshes: Dictionary[int, Dictionary] = {}
 	var audio: Dictionary[int, Dictionary] = {}
+	var render_targets: Array[Dictionary] = []
 	var visited_resources: Dictionary[int, bool] = {}
+	var has_dir_shadow := false
 
 	if root != null:
 		var stack: Array[Node] = [root]
 		while not stack.is_empty():
 			var node: Node = stack.pop_back()
 			var owner_path := str(node.get_path()) if node.is_inside_tree() else String(node.name)
-			_scan_node(node, owner_path, rd, textures, meshes, audio, visited_resources)
-			for i in range(node.get_child_count() - 1, -1, -1):
-				stack.append(node.get_child(i))
+			if node is DirectionalLight3D and (node as DirectionalLight3D).shadow_enabled:
+				has_dir_shadow = true
+			_scan_node(node, owner_path, rd, textures, meshes, audio, render_targets, visited_resources)
+			for i in range(node.get_child_count(true) - 1, -1, -1):
+				stack.append(node.get_child(i, true))
+
+	if has_dir_shadow:
+		var dir_size := int(ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/size", 4096))
+		var dir_16 := bool(ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/16_bits", true))
+		if dir_size > 0:
+			var dir_bytes := dir_size * dir_size * (2 if dir_16 else 4)
+			render_targets.append({
+				"kind": "render_target",
+				"path": "<directional_shadow_atlas>",
+				"bytes": dir_bytes,
+				"mb": snappedf(float(dir_bytes) / MIB, 0.001),
+				"users": 1,
+				"detail": "%dx%d %dbit" % [dir_size, dir_size, 16 if dir_16 else 32],
+			})
 
 	var tex_list := _sorted_entries(textures)
 	var mesh_list := _sorted_entries(meshes)
 	var audio_list := _sorted_entries(audio)
+	render_targets.sort_custom(_by_bytes_desc)
 	var combined: Array[Dictionary] = []
 	combined.append_array(tex_list)
 	combined.append_array(mesh_list)
@@ -47,6 +68,7 @@ static func inspect(root: Node, limit: int = 5) -> Dictionary:
 		"textures": tex_list.slice(0, cap),
 		"meshes": mesh_list.slice(0, cap),
 		"audio": audio_list.slice(0, cap),
+		"render_targets": render_targets.slice(0, cap),
 		"largest": combined.slice(0, cap),
 		"totals": {
 			"texture_bytes": _sum_bytes(tex_list),
@@ -55,6 +77,8 @@ static func inspect(root: Node, limit: int = 5) -> Dictionary:
 			"mesh_count": mesh_list.size(),
 			"audio_bytes": _sum_bytes(audio_list),
 			"audio_count": audio_list.size(),
+			"render_target_bytes": _sum_bytes(render_targets),
+			"render_target_count": render_targets.size(),
 		},
 		"inspect_ms": snappedf(elapsed_ms, 0.001),
 	}
@@ -67,9 +91,12 @@ static func _scan_node(
 	textures: Dictionary[int, Dictionary],
 	meshes: Dictionary[int, Dictionary],
 	audio: Dictionary[int, Dictionary],
+	render_targets: Array[Dictionary],
 	visited: Dictionary[int, bool],
 ) -> void:
-	if node is MeshInstance3D:
+	if node is Viewport:
+		_record_viewport(node as Viewport, owner_path, rd, render_targets)
+	elif node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null:
 			_record_mesh(mi.mesh, owner_path, rd, textures, meshes, visited)
@@ -128,9 +155,69 @@ static func _scan_node(
 	elif node is AudioStreamPlayer3D:
 		_record_audio((node as AudioStreamPlayer3D).stream, owner_path, audio, visited)
 
-	# Scripted nodes can hold resources (e.g. AaaSoundSet, procedural Texture3D/Texture2D) in script variables.
+	# Scripted nodes can hold resources in typed or untyped (Variant) script variables.
 	if node.get_script() != null:
 		_scan_script_object(node, owner_path, rd, textures, meshes, audio, visited, 0)
+
+
+static func _record_viewport(
+	vp: Viewport,
+	owner_path: String,
+	rd: RenderingDevice,
+	render_targets: Array[Dictionary],
+) -> void:
+	var vtex := vp.get_texture()
+	var w := 0
+	var h := 0
+	if vp is SubViewport:
+		var sz := (vp as SubViewport).size
+		w = sz.x
+		h = sz.y
+	else:
+		if vtex != null and vtex.get_width() > 0 and vtex.get_height() > 0:
+			w = vtex.get_width()
+			h = vtex.get_height()
+		else:
+			var rect := vp.get_visible_rect().size
+			w = int(rect.x)
+			h = int(rect.y)
+	if w <= 0 or h <= 0:
+		return
+
+	var color_bytes := 0
+	if rd != null and vtex != null and vtex.get_rid().is_valid():
+		var rd_rid := RenderingServer.texture_get_rd_texture(vtex.get_rid())
+		if rd_rid.is_valid():
+			var tf := rd.texture_get_format(rd_rid)
+			color_bytes = _rd_mip_bytes(tf.width, tf.height, tf.depth, tf.array_layers, tf.mipmaps, tf.format)
+	if color_bytes == 0:
+		color_bytes = w * h * (8 if (vp.use_hdr_2d or not vp.disable_3d) else 4)
+
+	var total := color_bytes
+	var samples := 1
+	var atlas := 0
+	if not vp.disable_3d:
+		samples = 1 << clampi(int(vp.msaa_3d), 0, 3)
+		total += w * h * 4 * samples  # 3D depth/stencil attachment (D32F / D24S8)
+		if samples > 1:
+			total += w * h * 8 * samples  # Forward+ HDR MSAA color target before resolve
+		atlas = vp.positional_shadow_atlas_size
+		if atlas > 0:
+			total += atlas * atlas * (2 if vp.positional_shadow_atlas_16_bits else 4)
+
+	var detail := "%dx%d" % [w, h]
+	if samples > 1:
+		detail += " MSAA%dx" % samples
+	if atlas > 0:
+		detail += " shadow=%d" % atlas
+	render_targets.append({
+		"kind": "render_target",
+		"path": owner_path,
+		"bytes": total,
+		"mb": snappedf(float(total) / MIB, 0.001),
+		"users": 1,
+		"detail": detail,
+	})
 
 
 static func _scan_script_object(
@@ -146,13 +233,15 @@ static func _scan_script_object(
 	if depth >= MAX_SCRIPT_DEPTH:
 		return
 	for info: Dictionary in obj.get_property_list():
-		if (int(info["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0:
+		var usage := int(info["usage"])
+		if (usage & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0:
 			continue
 		var prop_type := int(info["type"])
-		if prop_type != TYPE_OBJECT and prop_type != TYPE_ARRAY and prop_type != TYPE_DICTIONARY:
+		var is_variant := prop_type == TYPE_NIL and (usage & PROPERTY_USAGE_NIL_IS_VARIANT) != 0
+		if not is_variant and prop_type != TYPE_OBJECT and prop_type != TYPE_ARRAY and prop_type != TYPE_DICTIONARY:
 			continue
 		var value: Variant = obj.get(StringName(info["name"]))
-		_scan_variant(value, owner_path, rd, textures, meshes, audio, visited, depth)
+		_scan_variant(value, owner_path, rd, textures, meshes, audio, visited, depth, 0)
 
 
 static func _scan_variant(
@@ -163,8 +252,11 @@ static func _scan_variant(
 	meshes: Dictionary[int, Dictionary],
 	audio: Dictionary[int, Dictionary],
 	visited: Dictionary[int, bool],
-	depth: int,
+	script_depth: int,
+	container_depth: int,
 ) -> void:
+	if value == null or container_depth > MAX_CONTAINER_DEPTH:
+		return
 	if value is Texture:
 		_record_texture(value as Texture, owner_path, rd, textures)
 	elif value is Mesh:
@@ -178,13 +270,19 @@ static func _scan_variant(
 		var rid := res.get_instance_id()
 		if not visited.has(rid) and res.get_script() != null:
 			visited[rid] = true
-			_scan_script_object(res, owner_path, rd, textures, meshes, audio, visited, depth + 1)
+			_scan_script_object(res, owner_path, rd, textures, meshes, audio, visited, script_depth + 1)
 	elif value is Array:
-		for item: Variant in value as Array:
-			_scan_variant(item, owner_path, rd, textures, meshes, audio, visited, depth)
+		if container_depth < MAX_CONTAINER_DEPTH:
+			for item: Variant in value as Array:
+				_scan_variant(
+					item, owner_path, rd, textures, meshes, audio, visited, script_depth, container_depth + 1
+				)
 	elif value is Dictionary:
-		for item: Variant in (value as Dictionary).values():
-			_scan_variant(item, owner_path, rd, textures, meshes, audio, visited, depth)
+		if container_depth < MAX_CONTAINER_DEPTH:
+			for item: Variant in (value as Dictionary).values():
+				_scan_variant(
+					item, owner_path, rd, textures, meshes, audio, visited, script_depth, container_depth + 1
+				)
 
 
 static func _scan_material(
@@ -405,6 +503,20 @@ static func _texture_size(tex: Texture, rd: RenderingDevice) -> Dictionary:
 	return {"bytes": 0, "detail": tex.get_class()}
 
 
+static func _surface_bytes(fmt: int, vcount: int, icount: int, blend_count: int) -> int:
+	if vcount <= 0:
+		return 0
+	var v_stride := RenderingServer.mesh_surface_get_format_vertex_stride(fmt, vcount)
+	var nt_stride := RenderingServer.mesh_surface_get_format_normal_tangent_stride(fmt, vcount)
+	var attr_stride := RenderingServer.mesh_surface_get_format_attribute_stride(fmt, vcount)
+	var skin_stride := RenderingServer.mesh_surface_get_format_skin_stride(fmt, vcount)
+	var idx_stride := RenderingServer.mesh_surface_get_format_index_stride(fmt, vcount)
+	var total := vcount * (v_stride + nt_stride + attr_stride + skin_stride) + icount * idx_stride
+	if blend_count > 0:
+		total += blend_count * vcount * (v_stride + nt_stride)
+	return total
+
+
 static func _mesh_size(mesh: Mesh) -> Dictionary:
 	var surfaces := mesh.get_surface_count()
 	var total_bytes := 0
@@ -416,49 +528,39 @@ static func _mesh_size(mesh: Mesh) -> Dictionary:
 		for s in surfaces:
 			var vcount := am.surface_get_array_len(s)
 			var icount := am.surface_get_array_index_len(s)
-			var fmt := am.surface_get_format(s)
-			var stride := _vertex_stride(fmt)
-			var idx_bytes := 4 if vcount > 65535 else 2
-			total_bytes += vcount * stride + icount * idx_bytes
-			if blend_count > 0:
-				var blend_stride := 12 + (4 if (fmt & Mesh.ARRAY_FORMAT_NORMAL) != 0 else 0)
-				total_bytes += blend_count * vcount * blend_stride
+			var fmt := int(am.surface_get_format(s))
+			total_bytes += _surface_bytes(fmt, vcount, icount, blend_count)
 			total_verts += vcount
 			total_indices += icount
 	elif mesh is PrimitiveMesh:
 		var arrays := (mesh as PrimitiveMesh).get_mesh_arrays()
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		total_verts = verts.size()
-		total_indices = idx.size()
-		total_bytes = total_verts * 32 + total_indices * (4 if total_verts > 65535 else 2)
+		if arrays.size() == Mesh.ARRAY_MAX:
+			var fmt_bits := 0
+			if arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+				total_verts = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+				fmt_bits |= Mesh.ARRAY_FORMAT_VERTEX
+			elif arrays[Mesh.ARRAY_VERTEX] is PackedVector2Array:
+				total_verts = (arrays[Mesh.ARRAY_VERTEX] as PackedVector2Array).size()
+				fmt_bits |= Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FLAG_USE_2D_VERTICES
+			if arrays[Mesh.ARRAY_NORMAL] != null:
+				fmt_bits |= Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
+			if arrays[Mesh.ARRAY_TANGENT] != null:
+				fmt_bits |= Mesh.ARRAY_FORMAT_TANGENT
+			if arrays[Mesh.ARRAY_COLOR] != null:
+				fmt_bits |= Mesh.ARRAY_FORMAT_COLOR
+			if arrays[Mesh.ARRAY_TEX_UV] != null:
+				fmt_bits |= Mesh.ARRAY_FORMAT_TEX_UV
+			if arrays[Mesh.ARRAY_TEX_UV2] != null:
+				fmt_bits |= Mesh.ARRAY_FORMAT_TEX_UV2
+			if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array:
+				total_indices = (arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+				if total_indices > 0:
+					fmt_bits |= Mesh.ARRAY_FORMAT_INDEX
+			total_bytes = _surface_bytes(fmt_bits, total_verts, total_indices, 0)
 	return {
 		"bytes": total_bytes,
 		"detail": "%d verts, %d idx, %d surf" % [total_verts, total_indices, surfaces],
 	}
-
-
-static func _vertex_stride(fmt: int) -> int:
-	var compressed := (fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0
-	var stride := 0
-	if (fmt & Mesh.ARRAY_FORMAT_VERTEX) != 0:
-		stride += 8 if (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES) != 0 else 12
-	if (fmt & Mesh.ARRAY_FORMAT_NORMAL) != 0:
-		stride += 4 if compressed else 12
-	if (fmt & Mesh.ARRAY_FORMAT_TANGENT) != 0:
-		stride += 4 if compressed else 16
-	if (fmt & Mesh.ARRAY_FORMAT_COLOR) != 0:
-		stride += 4 if compressed else 16
-	if (fmt & Mesh.ARRAY_FORMAT_TEX_UV) != 0:
-		stride += 4 if compressed else 8
-	if (fmt & Mesh.ARRAY_FORMAT_TEX_UV2) != 0:
-		stride += 4 if compressed else 8
-	var bone_bytes := 16 if (fmt & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS) != 0 else 8
-	if (fmt & Mesh.ARRAY_FORMAT_BONES) != 0:
-		stride += bone_bytes
-	if (fmt & Mesh.ARRAY_FORMAT_WEIGHTS) != 0:
-		stride += bone_bytes
-	return stride
 
 
 static func _audio_size(stream: AudioStream) -> Dictionary:

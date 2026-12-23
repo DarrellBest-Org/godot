@@ -11,6 +11,7 @@ const MIN_FRAMES := 5
 ## How often soak memory/node/resource counters are sampled during a perf run (0.5 s = zero per-frame heap cost).
 const SOAK_INTERVAL_USEC := 500000
 
+var soak_interval_usec := SOAK_INTERVAL_USEC
 var frame_ms: PackedFloat32Array = []
 var cpu_ms: PackedFloat32Array = []
 var gpu_ms: PackedFloat32Array = []
@@ -75,7 +76,7 @@ func sample() -> void:
 				+ RenderingServer.get_frame_setup_time_cpu())
 		gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(_viewport))
 		_sample_passes()
-	if now - _last_soak_usec >= SOAK_INTERVAL_USEC:
+	if now - _last_soak_usec >= soak_interval_usec:
 		_sample_soak(now)
 	_last_usec = now
 
@@ -136,16 +137,21 @@ func summary(include_samples: bool, root: Node = null) -> Dictionary:
 	var video_bytes := int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED))
 	var texture_bytes := int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED))
 	var buffer_bytes := int(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED))
+	# Note: Godot 4.7's RENDER_TEXTURE_MEM_USED counts all RD textures including render-target attachments, while
+	# RENDER_VIDEO_MEM_USED is the driver/VMA total. Render-target bytes come from active viewports and shadow
+	# atlases via MemoryInspector; the residual is allocator/driver overhead, not render targets.
 	var memory := {
 		"static_bytes": OS.get_static_memory_usage(),
 		"static_peak_bytes": OS.get_static_memory_peak_usage(),
 		"video_bytes": video_bytes,
 		"texture_bytes": texture_bytes,
 		"buffer_bytes": buffer_bytes,
-		"render_target_bytes": maxi(0, video_bytes - texture_bytes - buffer_bytes),
+		"allocator_overhead_bytes": maxi(0, video_bytes - texture_bytes - buffer_bytes),
 	}
 	if root != null:
-		memory["holders"] = MemoryInspector.inspect(root, 5)
+		var holders := MemoryInspector.inspect(root, 5)
+		memory["holders"] = holders
+		memory["render_target_bytes"] = int((holders["totals"] as Dictionary).get("render_target_bytes", 0))
 	var result := {
 		"frames": frame_ms.size(),
 		"frame_ms": _stats(frame_ms),

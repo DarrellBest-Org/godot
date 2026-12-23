@@ -76,6 +76,7 @@ METRICS: tuple[MetricSpec, ...] = (
     MetricSpec("vram_textures_mb", "VRAM textures", "MB", kind="memory"),
     MetricSpec("vram_buffers_mb", "VRAM buffers", "MB", kind="memory"),
     MetricSpec("vram_render_targets_mb", "VRAM render targets", "MB", kind="memory"),
+    MetricSpec("vram_allocator_overhead_mb", "VRAM allocator overhead", "MB", kind="memory"),
     MetricSpec("ram_mb", "RAM static", "MB", kind="memory"),
     MetricSpec("ram_peak_mb", "RAM peak", "MB", kind="memory"),
     MetricSpec("load_ms", "Load time", "ms", kind="timing"),
@@ -166,11 +167,10 @@ def extract_metrics(report: dict[str, Any]) -> dict[str, float]:
     put("vram_mb", memory.get("video_bytes"), 1.0 / MIB)
     put("vram_textures_mb", memory.get("texture_bytes"), 1.0 / MIB)
     put("vram_buffers_mb", memory.get("buffer_bytes"), 1.0 / MIB)
-    if "render_target_bytes" in memory:
-        put("vram_render_targets_mb", memory.get("render_target_bytes"), 1.0 / MIB)
-    elif all(k in memory for k in ("video_bytes", "texture_bytes", "buffer_bytes")):
-        rem = max(0.0, float(memory["video_bytes"]) - float(memory["texture_bytes"]) - float(memory["buffer_bytes"]))
-        values["vram_render_targets_mb"] = rem / MIB
+    # Render-target bytes come directly from active viewports and shadow atlases (never video - texture - buffer,
+    # because Godot 4.7 counts RD render targets inside RENDER_TEXTURE_MEM_USED while the residual is VMA overhead).
+    put("vram_render_targets_mb", memory.get("render_target_bytes"), 1.0 / MIB)
+    put("vram_allocator_overhead_mb", memory.get("allocator_overhead_bytes"), 1.0 / MIB)
     put("ram_mb", memory.get("static_bytes"), 1.0 / MIB)
     put("ram_peak_mb", memory.get("static_peak_bytes"), 1.0 / MIB)
 
@@ -214,7 +214,12 @@ def extract_holders(report: dict[str, Any], limit: int = TOP_HOLDERS) -> list[di
     cleaned: list[dict[str, Any]] = []
     for row in items:
         size = row.get("bytes")
-        if not isinstance(size, int | float) or isinstance(size, bool):
+        if (
+            not isinstance(size, int | float)
+            or isinstance(size, bool)
+            or not math.isfinite(float(size))
+            or float(size) < 0.0
+        ):
             continue
         entry: dict[str, Any] = {
             "kind": str(row.get("kind", "unknown")),
@@ -329,6 +334,8 @@ def _select_tier_preset(
         if not isinstance(raw, int | float) or isinstance(raw, bool) or not math.isfinite(float(raw)) or float(raw) < 0:
             raise AaaError("bad_budget", f"Budget {key!r} must be a non-negative number, got {raw!r}.")
         limits[key] = float(raw)
+    if not limits:
+        raise AaaError("bad_budget", f"Budget table [tiers.{chosen_tier}.{chosen_preset}] defines no metrics.")
     return chosen_tier, chosen_preset, limits
 
 
@@ -479,8 +486,12 @@ def check_budget(
 
 
 def _toml_string(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    # JSON string escaping (\n, \r, \t, \uXXXX, \\, \") produces valid TOML 1.0 basic strings.
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _toml_key(segment: str) -> str:
+    return segment if re.fullmatch(r"[A-Za-z0-9_-]+", segment) else _toml_string(segment)
 
 
 def _serialize_budget_toml(data: dict[str, Any]) -> str:
@@ -498,13 +509,14 @@ def _serialize_budget_toml(data: dict[str, Any]) -> str:
         tier_entry = tiers[tier_name]
         if not isinstance(tier_entry, dict):
             continue
+        tier_key = _toml_key(tier_name)
         matches = tier_entry.get("match")
         if isinstance(matches, list) and matches:
             rendered = ", ".join(_toml_string(str(m)) for m in matches)
-            lines.extend(["", f"[tiers.{tier_name}]", f"match = [{rendered}]"])
+            lines.extend(["", f"[tiers.{tier_key}]", f"match = [{rendered}]"])
         for preset_name in sorted(k for k, v in tier_entry.items() if isinstance(v, dict)):
             section = tier_entry[preset_name]
-            lines.extend(["", f"[tiers.{tier_name}.{preset_name}]"])
+            lines.extend(["", f"[tiers.{tier_key}.{_toml_key(preset_name)}]"])
             ordered = [spec.key for spec in METRICS if spec.key in section]
             for key in ordered:
                 spec = METRIC_BY_KEY[key]
@@ -589,6 +601,8 @@ def theil_sen_slope(
     """
     if times_hours.size < 4 or times_hours.size != values.size:
         raise AaaError("bad_soak", "Need at least 4 post-warmup samples to estimate a soak trend.")
+    if not (np.all(np.isfinite(times_hours)) and np.all(np.isfinite(values))):
+        raise AaaError("bad_soak", "Soak timestamps and metric values must be finite numbers.")
     if not 0.5 <= confidence < 1.0:
         raise AaaError("bad_request", f"confidence must be in [0.5, 1.0), got {confidence}.")
 
@@ -628,6 +642,25 @@ def theil_sen_slope(
     return slope, ci_low, ci_high, baseline
 
 
+def _to_float_array(raw: Any, label: str, *, error_code: str = "bad_soak") -> npt.NDArray[np.float64]:
+    if not isinstance(raw, list):
+        raise AaaError(error_code, f"Expected a list of numbers for {label}.")
+    if any(type(item) is bool for item in raw):
+        raise AaaError(error_code, f"Boolean entry not allowed in {label}.")
+    try:
+        arr = np.asarray(raw)
+    except ValueError:
+        raise AaaError(error_code, f"Malformed array in {label}.") from None
+    if arr.size == 0:
+        return np.empty(0, dtype=np.float64)
+    if arr.dtype.kind not in ("i", "u", "f"):
+        raise AaaError(error_code, f"Non-numeric entry in {label}.")
+    out = arr.astype(np.float64, copy=False)
+    if not np.all(np.isfinite(out)):
+        raise AaaError(error_code, f"Non-finite value in {label}.")
+    return out
+
+
 def _extract_soak_series(run: dict[str, Any]) -> tuple[npt.NDArray[np.float64], dict[str, npt.NDArray[np.float64]]]:
     """Reads soak time series from ``perf.json`` (``perf.soak``), a standalone soak file, or ``world-stream``'s run."""
     # Case 1: perf.json ({"perf": {"soak": {"t_s": [...], "ram_bytes": [...], ...}}}) or top-level columnar.
@@ -638,7 +671,7 @@ def _extract_soak_series(run: dict[str, Any]) -> tuple[npt.NDArray[np.float64], 
         source = run
 
     if isinstance(source, dict) and isinstance(source.get("t_s"), list):
-        times = np.asarray(source["t_s"], dtype=np.float64)
+        times = _to_float_array(source["t_s"], "t_s")
         mapping = {
             "ram": ("ram_bytes", "ram_mb", "static_bytes", "memory_mb"),
             "vram": ("vram_bytes", "vram_mb", "video_bytes"),
@@ -648,9 +681,13 @@ def _extract_soak_series(run: dict[str, Any]) -> tuple[npt.NDArray[np.float64], 
         series: dict[str, npt.NDArray[np.float64]] = {}
         for metric, keys in mapping.items():
             for key in keys:
-                raw = source.get(key)
-                if isinstance(raw, list) and len(raw) == times.size:
-                    series[metric] = np.asarray(raw, dtype=np.float64)
+                if key in source:
+                    arr = _to_float_array(source[key], key)
+                    if arr.size != times.size:
+                        raise AaaError(
+                            "bad_soak", f"Soak series {key!r} length ({arr.size}) does not match t_s ({times.size})."
+                        )
+                    series[metric] = arr
                     break
         if series:
             return times, series
@@ -660,7 +697,10 @@ def _extract_soak_series(run: dict[str, Any]) -> tuple[npt.NDArray[np.float64], 
     if isinstance(rows, list) and rows and isinstance(rows[0], dict):
         t_key = next((k for k in ("t_s", "t", "time_s", "seconds") if k in rows[0]), None)
         if t_key is not None:
-            times = np.asarray([float(r[t_key]) for r in rows], dtype=np.float64)
+            for idx, row in enumerate(rows):
+                if not isinstance(row, dict) or t_key not in row:
+                    raise AaaError("bad_soak", f"Soak sample {idx} is missing timestamp key {t_key!r}.")
+            times = _to_float_array([r[t_key] for r in rows], f"samples.{t_key}")
             series = {}
             for metric, keys in (
                 ("ram", ("ram_bytes", "ram_mb", "static_bytes", "memory_mb")),
@@ -670,14 +710,24 @@ def _extract_soak_series(run: dict[str, Any]) -> tuple[npt.NDArray[np.float64], 
             ):
                 chosen = next((k for k in keys if k in rows[0]), None)
                 if chosen is not None:
-                    series[metric] = np.asarray([float(r[chosen]) for r in rows], dtype=np.float64)
+                    for idx, row in enumerate(rows):
+                        if chosen not in row:
+                            raise AaaError("bad_soak", f"Soak sample {idx} is missing {chosen!r}.")
+                    series[metric] = _to_float_array([r[chosen] for r in rows], f"samples.{chosen}")
             if series:
                 return times, series
 
     # Case 3: world-stream run.json ({"columns": [...], "frames": [[...]]})
     if isinstance(run.get("columns"), list) and isinstance(run.get("frames"), list) and run["frames"]:
         cols = [str(c) for c in run["columns"]]
-        table = np.asarray(run["frames"], dtype=np.float64).reshape(-1, len(cols))
+        width = len(cols)
+        if width == 0:
+            raise AaaError("bad_soak", "Soak frames table has no columns.")
+        for idx, row in enumerate(run["frames"]):
+            if not isinstance(row, list) or len(row) != width:
+                raise AaaError("bad_soak", f"Soak frame row {idx} has wrong length (expected {width}).")
+        flat = _to_float_array([cell for row in run["frames"] for cell in row], "frames")
+        table = flat.reshape(-1, width)
         col_map = {name: table[:, i] for i, name in enumerate(cols)}
         if "t" in col_map:
             series = {}
@@ -732,8 +782,12 @@ def analyze_soak(
             "bad_soak",
             f"Only {kept_times.size} sample(s) left after {cutoff - t_start:.1f} s warm-up (need at least 4).",
         )
-    times_hours = (kept_times - float(kept_times[0])) / 3600.0
-    analyzed_hours = float(times_hours[-1] - times_hours[0])
+    t_min = float(np.min(kept_times))
+    t_max = float(np.max(kept_times))
+    analyzed_hours = (t_max - t_min) / 3600.0
+    if analyzed_hours <= 0.0:
+        raise AaaError("bad_soak", "Post-warmup soak samples do not span positive time.")
+    times_hours = (kept_times - t_min) / 3600.0
 
     results: dict[str, dict[str, Any]] = {}
     leaks: list[str] = []
@@ -829,7 +883,7 @@ def _sample_array(report: dict[str, Any], key: str) -> tuple[npt.NDArray[np.floa
         field, qkind = frame_map[key]
         raw = samples.get(field)
         if isinstance(raw, list) and len(raw) >= 4:
-            return np.asarray(raw, dtype=np.float64), qkind
+            return _to_float_array(raw, f"samples.{field}", error_code="bad_perf"), qkind
     soak = _as_dict(perf, "soak")
     soak_map = {
         "ram_mb": ("ram_bytes", 1.0 / MIB),
@@ -841,7 +895,7 @@ def _sample_array(report: dict[str, Any], key: str) -> tuple[npt.NDArray[np.floa
         field, scale = soak_map[key]
         raw = soak.get(field)
         if isinstance(raw, list) and len(raw) >= 4:
-            return np.asarray(raw, dtype=np.float64) * scale, "p50"
+            return _to_float_array(raw, f"soak.{field}", error_code="bad_perf") * scale, "p50"
     return None, "p50"
 
 

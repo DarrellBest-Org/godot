@@ -16,6 +16,7 @@ import pytest
 
 from aaa_platform import budgets, cli, process
 from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
 from aaa_platform.reference import tagged
 from aaa_platform.service import Platform
 
@@ -149,8 +150,7 @@ orphan_nodes = 0
         {"kind": "mesh", "path": "res://mesh/floor.glb", "bytes": 16 * MIB},
     ]
 
-    # Passing report: omit render_target_bytes to verify fallback video - texture - buffer = 1200 - 450 - 200 = 550?
-    # Keep video=1050, tex=450, buf=200 => derived rt = 400 <= 450.
+    # Passing report with explicit render_target_bytes (400 MB <= 450 MB).
     ok_perf = tmp_path / "perf_ok.json"
     ok_perf.write_text(
         json.dumps(
@@ -158,7 +158,7 @@ orphan_nodes = 0
                 video_mb=1050.0,
                 texture_mb=450.0,
                 buffer_mb=200.0,
-                rt_mb=None,
+                rt_mb=400.0,
                 ram_mb=480.0,
                 holders=holders,
             )
@@ -171,6 +171,11 @@ orphan_nodes = 0
     assert ok_out["tier"] == "rtx_3080" and ok_out["preset"] == "high"
     rt_row = next(r for r in ok_out["checks"] if r["metric"] == "vram_render_targets_mb")
     assert rt_row["actual"] == pytest.approx(400.0, abs=1e-3)
+
+    # Omitting render_target_bytes must NOT fabricate video - texture - buffer (that residual is VMA overhead).
+    no_rt = budgets.check_budget(_sample_perf(rt_mb=None), budget_file)
+    assert no_rt["passed"] is False
+    assert any(v["metric"] == "vram_render_targets_mb" and v["status"] == "missing" for v in no_rt["violations"])
     # Top 5 holders sorted descending by size; smallest 4 MB dropped.
     assert [h["path"] for h in ok_out["largest_holders"]] == [
         "res://tex/huge.png",
@@ -252,6 +257,52 @@ def test_budget_init_applies_margin_and_merges_tiers(tmp_path: Path, capsys: pyt
     # Checking the originating runs against the initialized budget passes.
     assert cli.main(["budget", "check", str(perf_hi), "--budget", str(out)]) == 0
     assert cli.main(["budget", "check", str(perf_lo), "--budget", str(out)]) == 0
+
+
+def test_budget_init_escapes_control_chars_and_preserves_quoted_keys(tmp_path: Path) -> None:
+    out = tmp_path / "quoted.budget.toml"
+    out.write_text(
+        'schema = 1\n\n[tiers."RTX 3080 (Lab)"."ultra.1"]\nram_mb = 2048.0\n',
+        encoding="utf-8",
+    )
+    perf = _sample_perf(scene="res://slices/a\tb/pool.tscn", gpu="Vendor\nGPU\t3080", quality="high")
+    budgets.init_budget(perf, out, margin_pct=10.0)
+    parsed = tomllib.loads(out.read_text(encoding="utf-8"))
+    assert parsed["tiers"]["RTX 3080 (Lab)"]["ultra.1"]["ram_mb"] == pytest.approx(2048.0)
+    assert parsed["scene"] == "res://slices/a\tb/pool.tscn"
+    assert parsed["tiers"]["vendor_gpu_3080"]["match"] == ["Vendor\nGPU\t3080"]
+
+
+def test_soak_handles_unsorted_timestamps_and_rejects_nan_or_malformed_inputs() -> None:
+    # Unsorted timestamps for an exact 1.0 %/h leak over 1 hour must report positive duration_hours == 1.0 and fail.
+    t_sorted = np.array([0.0, 900.0, 1800.0, 2700.0, 3600.0])
+    y_sorted = 100.0 * (1.0 + 0.01 * t_sorted / 3600.0)
+    order = [3, 0, 4, 1, 2]
+    res = budgets.analyze_soak(
+        {"soak": {"t_s": t_sorted[order].tolist(), "ram_bytes": y_sorted[order].tolist()}},
+        warmup_fraction=0.0,
+    )
+    assert res["duration_hours"] == pytest.approx(1.0, abs=1e-4)
+    assert res["passed"] is False and res["leaks"] == ["ram"]
+    assert res["metrics"]["ram"]["growth_pct_per_hour"] == pytest.approx(1.0, abs=1e-4)
+
+    # NaN, non-numeric entries and ragged world-stream frames must raise AaaError("bad_soak"), never silently pass.
+    for bad in (
+        {"soak": {"t_s": [0, 10, 20, 30], "ram_bytes": [100.0, float("nan"), 102.0, 103.0]}},
+        {"soak": {"t_s": [0, 10, 20, 30], "ram_bytes": [100.0, None, 102.0, 103.0]}},
+        {"soak": {"t_s": [0, 10, "x", 30], "ram_bytes": [100.0, 101.0, 102.0, 103.0]}},
+        {"columns": ["t", "memory_mb"], "frames": [[0.0, 100.0], [10.0]]},
+    ):
+        with pytest.raises(AaaError) as exc:
+            budgets.analyze_soak(bad, warmup_fraction=0.0)
+        assert exc.value.code == "bad_soak"
+
+    # Non-finite samples in diff_runs must raise AaaError("bad_perf").
+    bad_diff = _sample_perf()
+    bad_diff["perf"]["samples"] = {"frame_ms": [10.0, float("nan"), 10.0, 10.0]}
+    with pytest.raises(AaaError) as diff_exc:
+        budgets.diff_runs(bad_diff, _sample_perf())
+    assert diff_exc.value.code == "bad_perf"
 
 
 # --- 2. Soak leak detection: Theil-Sen + Sen CI (hand-computed) ----------------------------------------------------
@@ -529,28 +580,42 @@ def test_memory_inspector_exact_sizes_and_efficiency_in_godot(settings: Settings
     data = tagged(lines, "MEMORY_CHECK")
 
     exact = data["exact"]
-    # Exact hand-computed bytes: 512*512*4 = 1048576 (used by mat + Sprite3D => 2),
-    # 128*128*16 = 262144 (1), 256*256*2 = 131072 (1).
+    # Exact hand-computed texture bytes:
+    # 512*512*4 = 1048576 (mat + Sprite3D => 2), 128*128*16 = 262144 (1), 256*256*2 = 131072 (1),
+    # 64*64*4 = 16384 for internal child AND untyped GDScript var (1 each).
     assert [(t["path"], t["bytes"], t["users"]) for t in exact["textures"]] == [
         ("res://synthetic/big_albedo.png", 512 * 512 * 4, 2),
         ("res://synthetic/hdr_mask.exr", 128 * 128 * 16, 1),
         ("res://synthetic/rg_detail.png", 256 * 256 * 2, 1),
+        ("res://synthetic/internal_child.png", 64 * 64 * 4, 1),
+        ("res://synthetic/untyped_var.png", 64 * 64 * 4, 1),
     ]
-    # Exact hand-computed mesh bytes: 4000*32 + 6000*2 = 140000; 100*32 + 150*2 = 3500.
+    # Exact Godot 4 GPU mesh bytes (RenderingServer.mesh_surface_make_offsets_from_format):
+    # uncompressed with normal+uv (Godot adds tangent): 12 + 4 + 4 + 8 = 28 B/v;
+    # compressed (ARRAY_FLAG_COMPRESS_ATTRIBUTES): 8 + 4 + 0 + 4 = 16 B/v;
+    # PointMesh (1 vertex, no index array): 12 B.
     assert [(m["path"], m["bytes"], m["users"]) for m in exact["meshes"]] == [
-        ("res://synthetic/big_mesh.res", 4000 * 32 + 6000 * 2, 25),
-        ("res://synthetic/small_mesh.res", 100 * 32 + 150 * 2, 1),
+        ("res://synthetic/big_mesh.res", 4000 * 28 + 6000 * 2, 25),
+        ("res://synthetic/comp_mesh.res", 1000 * 16 + 1500 * 2, 1),
+        ("res://synthetic/small_mesh.res", 100 * 28 + 150 * 2, 1),
+        ("res://synthetic/point.res", 12, 1),
     ]
     assert [(a["path"], a["bytes"]) for a in exact["audio"]] == [
         ("res://synthetic/ambience.wav", 200000),
         ("res://synthetic/click.wav", 16000),
     ]
+    # SubViewport (512x256, 3D, MSAA 4x, 1024^2 16-bit shadow atlas):
+    # color (8 B/px) + depth (4*4 B/px) + MSAA color (8*4 B/px) + shadow atlas (1024^2*2) = 9,437,184 B.
+    expected_rt = 512 * 256 * (8 + 16 + 32) + 1024 * 1024 * 2
+    assert exact["totals"]["render_target_bytes"] == expected_rt
     assert exact["largest"][0]["path"] == "res://synthetic/big_albedo.png"
 
     bench = data["bench"]
     assert bench["perf_has_buffer_bytes"] and bench["perf_has_render_target_bytes"]
+    assert bench["perf_has_allocator_overhead_bytes"]
     assert bench["perf_has_orphan_nodes"] and bench["perf_has_resources"]
     assert bench["perf_has_holders"] and bench["perf_has_soak"]
+    assert bench["soak_sample_count"] >= 600, "soak sampling must actually execute during the 600-frame benchmark"
     # Stated Godot budgets: on-demand inspect of 500 nodes < 50 ms, zero retained memory (< 64 KB allocator jitter),
     # PerfRecorder.sample() < 0.2 ms/frame and < 256 KB over 600 frames.
     assert bench["inspect_median_ms"] < 50.0
@@ -561,6 +626,7 @@ def test_memory_inspector_exact_sizes_and_efficiency_in_godot(settings: Settings
         f"EFFICIENCY godot inspect(500 nodes)={bench['inspect_median_ms']:.3f} ms "
         f"retained={bench['inspect_retained_bytes']} B; "
         f"PerfRecorder.sample={bench['sample_ms_per_frame']:.4f} ms/frame "
+        f"soak_samples={bench['soak_sample_count']} "
         f"delta_600f={bench['sample_mem_delta_bytes'] / 1024.0:.1f} KB"
     )
 
@@ -576,12 +642,21 @@ def test_playtest_perf_and_budget_roundtrip_headless(settings: Settings, tmp_pat
     assert perf_path.is_file()
     perf_data = budgets.load_json_file(perf_path)
     assert "buffer_bytes" in perf_data["perf"]["memory"]
+    assert "render_target_bytes" in perf_data["perf"]["memory"]
+    assert "allocator_overhead_bytes" in perf_data["perf"]["memory"]
     assert "orphan_nodes" in perf_data["perf"]["scene"]
     assert "holders" in perf_data["perf"]["memory"]
     assert len(perf_data["perf"]["soak"]["t_s"]) >= 2
 
+    # Standard 10% margin budget passes against the run that created it.
+    strict_budget = tmp_path / "pool_10pct.budget.toml"
+    init_strict = platform.budget_init(str(perf_path), out=str(strict_budget), margin_pct=10.0)
+    assert init_strict["ok"] is True and strict_budget.is_file()
+    assert platform.budget_check(str(perf_path), str(strict_budget))["passed"] is True
+
+    # Generous margin for a second live headless run (absorbs cloud CPU frame-max jitter): gated playtest must PASS.
     budget_file = tmp_path / "pool.budget.toml"
-    init_res = platform.budget_init(str(perf_path), out=str(budget_file), margin_pct=50.0)
+    init_res = platform.budget_init(str(perf_path), out=str(budget_file), margin_pct=500.0)
     assert init_res["ok"] is True and budget_file.is_file()
 
     gated = platform.playtest(
@@ -592,5 +667,23 @@ def test_playtest_perf_and_budget_roundtrip_headless(settings: Settings, tmp_pat
         scene="res://slices/pool/pool.tscn",
         budget=str(budget_file),
     )
+    assert gated["status"] == "pass"
+    assert gated["budget"]["passed"] is True
     assert gated["budget"]["budget_file"] == str(budget_file)
     assert math.isfinite(gated["budget"]["checks"][0]["actual"])
+
+    # Tight budget (impossible 0.001 MB RAM): the gated playtest must FAIL on ram_mb.
+    tight_budget = tmp_path / "tight.budget.toml"
+    tight_budget.write_text("[tiers.default.medium]\nram_mb = 0.001\n", encoding="utf-8")
+    gated_fail = platform.playtest(
+        shots=False,
+        route=None,
+        perf_seconds=0.5,
+        headless=True,
+        scene="res://slices/pool/pool.tscn",
+        budget=str(tight_budget),
+        budget_tier="default",
+    )
+    assert gated_fail["status"] == "fail"
+    assert gated_fail["budget"]["passed"] is False
+    assert [v["metric"] for v in gated_fail["budget"]["violations"]] == ["ram_mb"]
