@@ -467,10 +467,14 @@ public:
 		/* GI buffers */
 		bool using_half_size_gi = false;
 
+		// Without SDFGI the uniform sets hold white textures in its place. Those stay valid when it is enabled again.
+		bool uniform_sets_have_sdfgi = false;
 		RID uniform_set[RendererSceneRender::MAX_RENDER_VIEWS];
 		RID scene_data_ubo;
 
 		RID get_voxel_gi_buffer();
+
+		void free_uniform_sets();
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
 		virtual void free_data() override;
