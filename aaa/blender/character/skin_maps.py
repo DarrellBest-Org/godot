@@ -129,6 +129,13 @@ def smooth(low: float, high: float, value: np.ndarray) -> np.ndarray:
     return t * t * (3.0 - 2.0 * t)
 
 
+def bounced(seen: np.ndarray, albedo: float = 0.3) -> np.ndarray:
+    """The light in a hollow that sees this share of the sky, with what its own skin throws back into it (the fit of
+    Jimenez et al. 2016, "Practical Realtime Strategies for Accurate Indirect Occlusion")."""
+    a, b, c = 2.0404 * albedo - 0.3324, -4.7951 * albedo + 0.6417, 2.7552 * albedo + 0.6903
+    return np.maximum(seen, ((seen * a + b) * seen + c) * seen)
+
+
 def near(position: np.ndarray, points: np.ndarray, radius: float) -> np.ndarray:
     """1 on any of the points, falling smoothly to 0 at ``radius`` centimetres."""
     distance = np.min([np.linalg.norm(position - p, axis=-1) for p in np.atleast_2d(points)], axis=0)
