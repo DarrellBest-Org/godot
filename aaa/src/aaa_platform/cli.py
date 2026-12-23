@@ -368,6 +368,17 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
     validate.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
 
+    ui_audit_cmd = commands.add_parser(
+        "ui-audit",
+        help="walk pad focus, test popup focus restore, pseudo-localize for clipped labels, check screen-reader names",
+    )
+    ui_audit_cmd.add_argument("scene", help="res:// UI scene to audit")
+    ui_audit_cmd.add_argument(
+        "--expansion", type=float, default=0.4, help="pseudo-localization length expansion (0.0 to 2.0, default 0.4)"
+    )
+    ui_audit_cmd.add_argument("--rendered", action="store_true", help="render the menu and overlay the focus map on it")
+    ui_audit_cmd.add_argument("--out", help="folder for ui_audit.json and focus_map.png (default: artifacts/ui_audit)")
+
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
@@ -549,6 +560,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
+        "ui-audit": lambda: platform.ui_audit(args.scene, args.out, args.expansion, args.rendered),
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,

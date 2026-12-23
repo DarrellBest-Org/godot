@@ -24,6 +24,7 @@ EXPECTED = {
     "export",
     "export_templates",
     "validate_assets",
+    "ui_audit",
     "measure_loudness",
     "render_lighting_reference",
     "make_graffiti_decal",
@@ -147,6 +148,7 @@ async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: st
         ("measure_impostor_swap", {"model": "res://a.tscn", "impostor": "res://b.tscn"}, "impostor_swap"),
         ("measure_ghost_trail", {}, "ghost_trail"),
         ("measure_motion_blur", {}, "motion_blur"),
+        ("ui_audit", {"scene": "res://menu.tscn"}, "ui_audit"),
     ],
 )
 async def test_tools_that_run_godot_on_the_project_take_turns(
