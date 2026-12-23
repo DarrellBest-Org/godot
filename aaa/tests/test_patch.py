@@ -616,7 +616,7 @@ def test_patch_file_dir_transitions_bounded_fds_fsync_order_and_crafted_manifest
 
     def _spy_write_atomic(p: Path, data: bytes) -> None:
         nonlocal commit_seen
-        if p.name == patch.JOURNAL_NAME and b'"state":"committed"' in data:
+        if p.name == patch.JOURNAL_NAME and json.loads(data).get("state") == "committed":
             commit_seen = True
         real_write_atomic(p, data)
 
