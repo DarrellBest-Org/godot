@@ -23,6 +23,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from aaa_platform import process
+from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
 from aaa_platform.world import Flight
@@ -403,6 +404,49 @@ async def measure_world_stream(
         naive=naive,
     )
     return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
+
+
+@server.tool()
+async def audit_animation(
+    target: str,
+    sample_fps: float = 60.0,
+    ground_y: float = 0.0,
+    foot_sole_offset: float = 0.0,
+    plant_height_cm: float = 2.0,
+    max_slide_cm: float = 1.5,
+    max_penetration_cm: float = 0.5,
+    max_loop_pos_cm: float = 1.0,
+    max_loop_deg: float = 2.0,
+    pop_pos_cm: float = 4.0,
+    pop_deg: float = 15.0,
+    foot_bones: list[str] | None = None,
+    joint_limits: dict[str, dict[str, Any]] | None = None,
+    use_default_limits: bool = True,
+    allow_root_motion_xz: bool = True,
+    plot: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Audits every Skeleton3D animation clip in a res:// scene/model or folder (addons/aaa_motion/anim_audit.gd):
+    reports planted foot slide, feet through the ground, loops that do not close, joints past limits, pops and
+    non-finite keyframes, and writes foot height/speed PNG plots. Headless."""
+    cfg = AuditConfig(
+        sample_fps=sample_fps,
+        ground_y=ground_y,
+        foot_sole_offset=foot_sole_offset,
+        plant_height_m=plant_height_cm / 100.0,
+        max_foot_slide_m=max_slide_cm / 100.0,
+        max_penetration_m=max_penetration_cm / 100.0,
+        max_loop_pos_m=max_loop_pos_cm / 100.0,
+        max_loop_rot_deg=max_loop_deg,
+        allow_root_motion_xz=allow_root_motion_xz,
+        max_pop_pos_m=pop_pos_cm / 100.0,
+        max_pop_rot_deg=pop_deg,
+        foot_bones=tuple(foot_bones or ()),
+        joint_limits=joint_limits or {},
+        use_default_limits=use_default_limits,
+        include_traces=plot,
+    )
+    return await _call(lambda: platform().anim_audit(target, cfg, out=out, plot=plot), _project_lock)
 
 
 @server.tool()

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from aaa_platform import __version__, process
+from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
     DOF_CASES,
@@ -317,6 +318,38 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument("--rendered", action="store_true", help="draw it too (default: headless)")
     world.add_argument("--out", help="folder for the report, frames and plot (default: artifacts/world_stream)")
 
+    audit = commands.add_parser(
+        "anim-audit",
+        help="audit animations in a scene or folder: foot slide, penetration, open loops, joint limits, pops (G10)",
+    )
+    audit.add_argument("target", help="res:// scene/model or folder inside the project")
+    audit.add_argument("--fps", type=float, default=60.0, help="sample rate in Hz (default 60)")
+    audit.add_argument("--ground-y", type=float, default=0.0, help="ground plane height in metres")
+    audit.add_argument("--foot-sole-offset", type=float, default=0.0, help="bone-to-sole offset in metres")
+    audit.add_argument("--plant-height-cm", type=float, default=2.0, help="plant detection clearance in cm (default 2)")
+    audit.add_argument("--max-slide-cm", type=float, default=1.5, help="max planted foot slide in cm (default 1.5)")
+    audit.add_argument(
+        "--max-penetration-cm", type=float, default=0.5, help="max ground penetration in cm (default 0.5)"
+    )
+    audit.add_argument("--max-loop-pos-cm", type=float, default=1.0, help="max loop position gap in cm (default 1)")
+    audit.add_argument("--max-loop-deg", type=float, default=2.0, help="max loop rotation gap in degrees (default 2)")
+    audit.add_argument("--pop-pos-cm", type=float, default=4.0, help="max linear pop jump in cm (default 4)")
+    audit.add_argument("--pop-deg", type=float, default=15.0, help="max rotational pop jump in degrees (default 15)")
+    audit.add_argument("--foot-bone", action="append", default=[], help="foot bone name (repeatable; auto if omitted)")
+    audit.add_argument(
+        "--stride-velocity",
+        type=float,
+        nargs=3,
+        default=(0.0, 0.0, 0.0),
+        metavar=("VX", "VY", "VZ"),
+        help="in-place clip travel velocity in m/s",
+    )
+    audit.add_argument("--limits", help="JSON file of per-bone joint limits in degrees")
+    audit.add_argument("--no-default-limits", action="store_true", help="disable default humanoid anatomical limits")
+    audit.add_argument("--no-root-motion", action="store_true", help="require root XZ to close on looping clips")
+    audit.add_argument("--no-plot", action="store_true", help="skip writing foot height/speed PNG plots")
+    audit.add_argument("--out", help="output folder for report.json and plots (default: artifacts/anim_audit/<name>)")
+
     sky_day = commands.add_parser("sky-day", help="POP of the sky over a day, sunrise to moonrise (R9)")
     sky_day.add_argument("--date", default=SKY_DAY, help="YYYY-MM-DD, in Los Angeles")
     sky_day.add_argument("--day-seconds", type=float, default=3600.0, help="how long the game's day lasts")
@@ -530,6 +563,29 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             cell_size=args.cell_size,
             rendered=args.rendered,
             out=args.out,
+        ),
+        "anim-audit": lambda: platform.anim_audit(
+            args.target,
+            AuditConfig(
+                sample_fps=args.fps,
+                ground_y=args.ground_y,
+                foot_sole_offset=args.foot_sole_offset,
+                plant_height_m=args.plant_height_cm / 100.0,
+                max_foot_slide_m=args.max_slide_cm / 100.0,
+                max_penetration_m=args.max_penetration_cm / 100.0,
+                max_loop_pos_m=args.max_loop_pos_cm / 100.0,
+                max_loop_rot_deg=args.max_loop_deg,
+                allow_root_motion_xz=not args.no_root_motion,
+                max_pop_pos_m=args.pop_pos_cm / 100.0,
+                max_pop_rot_deg=args.pop_deg,
+                stride_velocity=tuple(args.stride_velocity),
+                foot_bones=tuple(args.foot_bone),
+                joint_limits=_json_file(args.limits) if args.limits else {},
+                use_default_limits=not args.no_default_limits,
+                include_traces=not args.no_plot,
+            ),
+            out=args.out,
+            plot=not args.no_plot,
         ),
         "sky-day": lambda: platform.sky_day(
             args.date, args.day_seconds, args.frames, args.cover, args.out, tuple(args.look)

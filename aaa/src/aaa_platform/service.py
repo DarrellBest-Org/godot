@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from aaa_platform import anim_audit as motion_audit
 from aaa_platform import (
     assets,
     decals,
@@ -704,6 +705,66 @@ class Platform:
         report["plot"] = str(world.plot(run, flight, title, folder / "world_stream.png"))
         report |= {"folder": str(folder), "log": log}
         (folder / "world_stream.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def anim_audit(
+        self,
+        target: str,
+        config: motion_audit.AuditConfig | None = None,
+        *,
+        out: str | None = None,
+        plot: bool = True,
+    ) -> dict[str, Any]:
+        """Audits animation clips in a scene or folder (G10): foot slide while planted, ground penetration, open
+        loops, joints past limits, pops and non-finite keyframes. Headless; writes report JSON and foot-trace plots."""
+        cfg = config or motion_audit.AuditConfig()
+        cfg.check()
+        project = self.settings.require_project().resolve()
+        if target.startswith("res://"):
+            resolved = self.settings.inside_project(target).resolve()
+            res_target = target
+        else:
+            candidate = self.settings.readable(Path(target))
+            if not candidate.is_relative_to(project):
+                raise AaaError("bad_path", f"Animation audit target must be inside the project: {target!r}.")
+            resolved = candidate
+            rel = resolved.relative_to(project).as_posix()
+            res_target = "res://" if rel == "." else f"res://{rel}"
+        if not resolved.exists():
+            raise AaaError("not_found", f"No scene or folder at {target!r}.")
+
+        slug = resolved.stem if resolved.is_file() else (resolved.name or "project")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "anim_audit" / slug
+        folder.mkdir(parents=True, exist_ok=True)
+        run_file = folder / "report.json"
+        run_file.unlink(missing_ok=True)
+        request_file = folder / "request.json"
+        request_file.write_text(
+            json.dumps({"target": res_target, "out": str(run_file), "config": cfg.to_godot_dict()}),
+            encoding="utf-8",
+        )
+        run = self.godot.run_script(
+            "res://addons/aaa_motion/anim_audit_check.gd", ["audit", str(request_file)], timeout=600
+        )
+        if not run_file.is_file():
+            raise AaaError("anim_audit_failed", "anim_audit_check.gd wrote no report.", tail=run["lines"][-20:])
+        report: dict[str, Any] = json.loads(run_file.read_text(encoding="utf-8"))
+        plots: list[str] = []
+        if plot:
+            for idx, clip in enumerate(report.get("clips", [])):
+                safe = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(clip.get("clip", idx)))
+                plotted = motion_audit.plot_clip_feet(
+                    clip,
+                    folder / f"foot_{idx:02d}_{safe}.png",
+                    ground_y=cfg.ground_y,
+                    plant_height_m=cfg.plant_height_m,
+                )
+                if plotted is not None:
+                    plots.append(str(plotted))
+        report["plots"] = plots
+        report["folder"] = str(folder)
+        report["log"] = run["log"]
+        run_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
     def sky_day(
