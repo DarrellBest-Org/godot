@@ -57,4 +57,3 @@ From the catalog's build order. Claim one by adding a row above.
 - R14, R13: terrain and water
 - G14: destruction
 - G18, G16: cinematics sequencer, VFX graph
-| G9 | Leaves that shine like the photographs (waxed upper faces, near and far); hollyleaf cherry and Southern California black walnut for `aaa grow-tree`; toyon berries and elderberry flowers if they fit | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-23 02:20 | follow-ups from #256; `aaa_foliage`, `treegrow.py`, `sprigs.py`, `foliage/trees` |

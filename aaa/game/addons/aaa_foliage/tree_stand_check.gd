@@ -72,6 +72,7 @@ func _run() -> void:
 			shadows += int(part.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		stats[name] = {"trees": trees, "built": stand.get_child_count(true), "leafy": leafy, "shadows": shadows}
 	stats["impostors"] = await _impostors_for_viewers()
+	stats["gloss"] = _gloss()
 	stats["white"] = _white_colours()
 	stats["thinning"] = _thinning()
 	stats["presets"] = await _presets()
@@ -105,6 +106,28 @@ func _impostors_for_viewers() -> Dictionary:
 	AaaQuality.apply("high", root, null)
 	await process_frame
 	out["near_high_again"] = _impostor_count(stand)
+	return out
+
+
+## Roughness and specular of a tree's leaves and of its impostor's.
+func _gloss() -> Dictionary:
+	var stand := AaaTreeStand.new()
+	stand.models = [load("res://foliage/trees/searsia_lucida_a.glb")] as Array[PackedScene]
+	stand.far_models = [load("res://foliage/trees/searsia_lucida_a_far.tscn")] as Array[PackedScene]
+	stand.region = Vector2.ZERO
+	stand.count = 1
+	root.add_child(stand)
+	var out := {}
+	var parts: Array[Node] = []
+	for tree in stand.get_children(true):
+		parts.append_array([tree] + tree.find_children("*", "MeshInstance3D", true, false))
+	for part: MeshInstance3D in parts.filter(func(node: Node) -> bool: return node is MeshInstance3D):
+		for surface in part.mesh.get_surface_count():
+			var material := part.get_active_material(surface) as ShaderMaterial
+			var kind := "far" if part.mesh is QuadMesh else "near"
+			if material == null or (kind == "near" and material.shader != AaaTreeStand.LEAF_SHADER):
+				continue
+			out[kind] = [material.get_shader_parameter(&"roughness"), material.get_shader_parameter(&"specular")]
 	return out
 
 

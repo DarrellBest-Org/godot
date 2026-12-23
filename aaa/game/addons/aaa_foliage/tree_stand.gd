@@ -116,7 +116,7 @@ const FAR_CUT_SPREAD := 1.0
 const FAR_FOCUS := 4.0
 ## How light dies inside a far crown, per radius of it, all of it in flecks as the sun comes through leaves, for an
 ## impostor that does not bring its own (`aaa impostor --shade-density`). With the sun in front, at the side and behind,
-## seven grown trees come within 13 % of their mesh's light; the oak, the densest, is 18 % over with the sun in front.
+## nine grown trees come within 15 % of their mesh's light, but for the oak, the densest: 18 % over with the sun in front.
 const FAR_SHADE_DENSITY := 4.5
 const FAR_SHADE_FLECKS := 1.0
 ## How much the spread of a far pixel's leaves softens its light.

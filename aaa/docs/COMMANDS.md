@@ -348,16 +348,16 @@ and seed give the same bytes; another seed is another tree. Then:
     aaa import
     aaa impostor res://foliage/trees/white_alder.glb --out res://foliage/trees/white_alder_far --frames 8 --frame-size 256
 
-`--shade-density` sets how fast light dies inside the far crown. A tree stand uses 7 without it, right for the dense oak
-and alder; the cottonwood and the three small trees need 4.5 (at 7 they come out 6 to 17 % darker than their mesh).
+`--shade-density` sets how fast light dies inside the far crown. A tree stand uses 4.5 without it, which
+suits every tree here (within 15 % of the mesh's light with the sun in front, at the side and behind; the oak 18 % over in front).
 
 In the new `.glb.import` set `meshes/light_baking=0`, `import_script/path=""` and `gltf/embedded_image_handling=2`, as the
 other trees have: no lightmap coordinates for leaves, and no second copy of the textures. Knobs that matter most for a
 crown's look: `crown.clumped` and `clump_radius` (billows and gaps), `sprigs.length`, `spacing` and `most` with `leaves.spacing` and `side_twigs` (grain and cost: a sprig whose leaves touch blurs into one big leaf from 20 m, so leave gaps a few leaves wide),
 `sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m.
 
-Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the seven kinds in dry grass with 34 more behind,
-eight views. Another `--seed` is another tree of the same species: grow two or three of a kind that fills a street.
+Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the nine kinds in dry grass with 34 more behind,
+nine views. Another `--seed` is another tree of the same species: grow two or three of a kind that fills a street.
 
 ## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
 
