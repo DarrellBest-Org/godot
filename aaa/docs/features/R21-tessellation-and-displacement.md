@@ -1,8 +1,8 @@
 # R21 Tessellation and displacement (added 2026-12-21)
 
-**Rating: 0 / 100.** Goal: 100. Real geometric detail from displacement maps.
+**Rating: 18 / 100.** Goal: 100. Real geometric detail from displacement maps.
 
-**Rating basis:** No stock tessellation (parallax in materials only). Nothing built.
+**Rating basis:** No stock tessellation. Parallax occlusion mapping is built (`pom.gdshaderinc`, three materials, test scene) and measured against a 2-million-triangle displaced mesh: mean error 1.1 to 2.3 of 255 vs 14.5 to 37.2 for normal mapping, at head-on, 45 and grazing views. Silhouettes and edges stay flat, no tessellation or collision relief, and no GPU numbers, so it is capped low.
 
 ## What 100 looks like
 
@@ -31,8 +31,13 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Nothing.
-- **Gap to 100:** Everything.
+- **Ours (2026-12-22):** Parallax occlusion mapping, no new geometry: `addons/aaa_render/shaders/pom.gdshaderinc` (any
+  height function, box or UV projection, adaptive steps, soft self-shadow, corrected depth) and three materials (cobble
+  street, brick wall, gravel), see [COMMANDS.md](../COMMANDS.md#displacement-pomgdshaderinc). Against a mesh of 2 million
+  triangles displaced by the same height field, mean error falls from 14.5-37.2 (normal mapping) to 1.1-2.3 8-bit steps
+  at four angles (`tests/test_displacement.py`, llvmpipe).
+- **Gap to 100:** All of sub-features 1 and 3 (no tessellation, no subdivision). Outlines and mesh edges stay flat, so the
+  silhouette test would fail; collisions ignore the relief; PASS-MS is unmeasured (needs a GPU).
 
 ## How it gets built
 

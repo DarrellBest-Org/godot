@@ -548,7 +548,9 @@ def test_a_million_fragment_rubble_pile_keeps_only_what_shows(
     assert big["seconds"] < 120, "generous: slow CI machines vary"
     assert big["multimeshes"] < 250
     kinds = big["kinds"]
-    assert sum(kinds.values()) == big["drawn"] and min(kinds.values()) > 0, "every kind of debris in the heap"
+    assert sum(kinds.values()) == big["drawn"]
+    assert min(kinds[cut] for cut in ("concrete", "plaster", "tile", "brick")) > 0, "every cut kind of debris"
+    assert kinds["timber"] == kinds["roof_tile"] == 0, "those two come only from a set of scanned pieces"
     assert kinds["concrete"] > kinds["brick"], "the default mix: concrete, plaster and tile, a fifth brick"
     # The fragment kit: closed convex pieces, each broken somewhere, and no flat piece narrower than half its
     # width (deep cuts from opposite sides once made needles that read as bristles on the heap).
@@ -625,6 +627,11 @@ def test_both_pool_rubble_piles_report_their_state(settings: Settings) -> None:
     litter_names = {f"{kind}{floor}" for kind in ("Litter", "Scatter") for floor in ("Basin", "DeckSouth", "DeckNorth")}
     assert set(rubble) == {"RubbleDeck", "RubbleBasin"} | banks | litter_names
     piles = {name: rubble[name] for name in {"RubbleDeck", "RubbleBasin"} | banks}
+    # Paper, card and bags on both floors, and cable out of the three open heaps.
+    assert set(state["litter"]) == {"PaperBasin", "PaperDeck"}
+    assert all(floor["skipped"] == 0 and floor["bags"] > 0 for floor in state["litter"].values())
+    assert set(state["loose_wire"]) == {"WireRubbleDeck", "WireRubbleBasin", "WireBank1"}
+    assert all(wire["cables"] >= 5 for wire in state["loose_wire"].values())
     assert all(0 < pile["drawn"] < pile["requested"] for pile in piles.values()), "big piles cull hidden fragments"
     assert all(0 < pile["drawn"] <= pile["requested"] for pile in rubble.values())
     litter = [rubble[name]["kinds"] for name in rubble if name.startswith("Litter")]
@@ -771,6 +778,7 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
         "view_background_energy": pytest.approx(0.25),
         "view_ssr": False,
         "view_auto_exposure": False,
+        "view_late_environment_linear": True,
     }
 
 

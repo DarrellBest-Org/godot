@@ -1,8 +1,8 @@
 # R12 Subsurface scattering
 
-**Rating: 48 / 100.** Goal: 100. Light passing through skin, leaves, wax and marble.
+**Rating: 50 / 100.** Goal: 100. Light passing through skin, leaves, wax and marble.
 
-**Rating basis:** AaaSkinScatter spreads light by Burley profiles in real millimetres, within 1.5% RMS of the profile in an automatic test, at any distance and with no leak across depth gaps. Against Cycles random-walk skin under the same light, bare skin scores SSIM 0.95 (cheeks and nose) and 0.99 (forehead). Four profiles. Missing: leaves (with the plants work), a check under TAA and upscalers, ray-traced SSS, and any GPU time (capped at 70 until then).
+**Rating basis:** AaaSkinScatter spreads light by Burley profiles in real millimetres, within 1.5% RMS of the profile in an automatic test, at any distance and with no leak across depth gaps. Blotches and freckles keep their colour: a checker of two equally bright skin colours painted with a red to green ratio 2.0 times as high in one as in the other keeps over 1.9 (1.6 before), in the same test. Against Cycles random-walk skin under the same light, bare skin scores SSIM 0.95 (cheeks and nose) and 0.99 (forehead). Four profiles. Missing: leaves (with the plants work), a check under TAA and upscalers, ray-traced SSS, and any GPU time (capped at 70 until then).
 
 ## What 100 looks like
 
@@ -32,7 +32,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Basic screen-space SSS and transmittance in BaseMaterial3D.
-- **Ours:** `AaaSkinScatter` and `skin.gdshader` (`addons/aaa_character`, see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): per-pixel profiles (two skins, lips, wax), albedo kept sharp, thin parts lit from behind through the shadow map.
+- **Ours:** `AaaSkinScatter` and `skin.gdshader` (`addons/aaa_character`, see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): per-pixel profiles (two skins, the white of the eye, wax), albedo kept sharp, thin parts lit from behind through the shadow map.
 - **Gap to 100:** GPU cost, leaves, upscaler stability, marble and leaf profiles, ray-traced option.
 
 ## How it gets built

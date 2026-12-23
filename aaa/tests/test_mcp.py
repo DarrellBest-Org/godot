@@ -28,9 +28,11 @@ EXPECTED = {
     "render_lighting_reference",
     "make_graffiti_decal",
     "make_leaf_texture",
+    "grow_tree",
     "make_leaf_atlas",
     "bake_impostor",
     "bake_wear",
+    "bake_wetness",
     "import_splats",
     "make_tile_wear",
     "scan_material",
@@ -42,6 +44,8 @@ EXPECTED = {
     "measure_motion_blur",
     "measure_impostor_swap",
     "measure_lod_pop",
+    "measure_sky_day",
+    "measure_world_stream",
     "make_poster_texture",
     "make_crack_texture",
     "playtest",
@@ -138,6 +142,8 @@ async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: st
         ("bake_wear", {"scene": "res://a.tscn"}, "wear"),
         ("bake_impostor", {"model": "res://a.tscn"}, "impostor"),
         ("measure_lod_pop", {"model": "res://a.tscn"}, "lod_pop"),
+        ("measure_sky_day", {}, "sky_day"),
+        ("measure_world_stream", {}, "world_stream"),
         ("measure_impostor_swap", {"model": "res://a.tscn", "impostor": "res://b.tscn"}, "impostor_swap"),
         ("measure_ghost_trail", {}, "ghost_trail"),
         ("measure_motion_blur", {}, "motion_blur"),
@@ -151,7 +157,7 @@ async def test_tools_that_run_godot_on_the_project_take_turns(
     class Fake:
         def __getattr__(self, name: str) -> object:
             assert name == method
-            return lambda *_: held.append(mcp_server._project_lock.locked()) or {}
+            return lambda *_, **__: held.append(mcp_server._project_lock.locked()) or {}
 
     monkeypatch.setattr(mcp_server, "platform", Fake)
     async with Client(mcp_server.server) as client:

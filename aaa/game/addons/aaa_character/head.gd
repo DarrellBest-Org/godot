@@ -8,12 +8,18 @@ extends Node3D
 ## `set_expression`, or animate the properties expression/<name>. `gaze` or `look_at_point` turns the eyes, and the lids go
 ## with them. `alive` adds blinks and the small movements of a face at rest.
 ##
+## A head built to sit on another body's neck (build_head.py --neck) hangs from that body's head bone by `mount`, and
+## `neck_movement` lets the end of its neck go with the body.
+##
 ## The camera or world needs a Compositor with an AaaSkinScatter effect: without it Godot's own, much wider scattering blurs
 ## the skin. Exported games must include *.hair, *.rig and *.json files (export preset, "Filters to export non-resource files").
 
 const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
-## Root thickness of each groom's strands, in metres.
+## Root thickness of each groom's strands, in metres; head.json's "widths" goes before it.
 const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
+## Share of the light that strands pass on to each other: all of it in a thick head of hair, little in thin growth, where
+## it is lost to the skin. head.json's "scatter" goes before it.
+const SCATTER := {"lashes": 0.3}
 ## Degrees of gaze at which the lids' look expressions are at full strength, and the farthest an eye turns.
 const LOOK := 35.0
 
@@ -23,10 +29,11 @@ const LOOK := 35.0
 		folder = value
 		if is_inside_tree():
 			rebuild()
-@export var iris_tint := Color(0.50, 0.53, 0.48)
+## Over the eye colour the head came with.
+@export var iris_tint := Color.WHITE
 @export var cloth_tint := Color(0.17, 0.175, 0.19)
-## Which AaaSkinScatter profile the skin uses.
-@export_range(0, 3) var skin_profile := 0
+## Which AaaSkinScatter profile the skin uses; -1 is the one the head came with.
+@export_range(-1, 3) var skin_profile := -1
 ## Share of the strands to build, for heads that are never seen up close.
 @export_range(0.0, 1.0, 0.01) var hair_density := 1.0
 ## Where the eyes look, in degrees to the wearer's left and up from straight ahead.
@@ -38,6 +45,18 @@ const LOOK := 35.0
 @export_range(0.0, 1.0, 0.01) var alive := 0.0
 ## Two heads with the same number blink together.
 @export var alive_seed := 1
+
+## How far the body's neck has moved against the head since the rest pose, in this node's space (`follow_neck` works it
+## out from two bones). Only heads built for a body's neck follow it.
+var neck_movement := Transform3D.IDENTITY:
+	set(value):
+		if value == neck_movement:
+			return
+		neck_movement = value
+		if _rig != null:
+			_rig.bend_neck(value)
+## Where this head goes on the body it was built for, in the space its neck was measured in; the identity for others.
+var mount := Transform3D.IDENTITY
 
 var _rig: AaaFaceRig
 var _names: PackedStringArray = []
@@ -92,6 +111,14 @@ func look_at_point(point: Vector3) -> void:
 	gaze = _angles(to_local(point) - between)
 
 
+## Bends the neck with a body: the poses of its neck and head bones now and at rest, all in the skeleton's space.
+## `mount` must be in the head bone's space.
+func follow_neck(neck: Transform3D, head: Transform3D, neck_rest: Transform3D, head_rest: Transform3D) -> void:
+	var here := head * mount
+	var at_rest := head_rest * mount
+	neck_movement = here.affine_inverse() * neck * neck_rest.affine_inverse() * at_rest
+
+
 func _get_property_list() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for expression in _names:
@@ -129,6 +156,10 @@ func rebuild() -> bool:
 	_names = PackedStringArray(measures["expressions"])
 	_eye_measures = measures["eyes"]
 	_eyes.clear()
+	mount = Transform3D.IDENTITY
+	if measures.has("mount"):
+		var axes: Array = measures["mount"]
+		mount = Transform3D(_vector(axes[0]), _vector(axes[1]), _vector(axes[2]), _vector(axes[3]))
 	notify_property_list_changed()
 	var model := packed.instantiate() as Node3D
 	model.set_meta(&"aaa_head", true)
@@ -136,28 +167,36 @@ func rebuild() -> bool:
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		for surface in mesh.mesh.get_surface_count():
 			var slot := mesh.mesh.surface_get_material(surface).resource_name
-			var material := _material(slot, str(mesh.name), measures)
+			var material := _material(slot, mesh, measures)
 			mesh.set_surface_override_material(surface, material)
 			if slot != "cloth" and slot != "eye":
 				_rig.drive(material)
 	for eye in ["EyeL", "EyeR"]:
 		_eyes.append(model.find_child(eye, true, false) as MeshInstance3D)
+	var widths: Dictionary = WIDTHS.merged(measures.get("widths", {}), true)
+	var scatter: Dictionary = SCATTER.merged(measures.get("scatter", {}), true)
 	for groom: String in WIDTHS:
 		var path := folder.path_join(groom + ".hair")
 		if hair_density <= 0.0 or not FileAccess.file_exists(path):
 			continue
+		var passed: float = scatter.get(groom, 1.0)
 		var hair := AaaHair.new()
 		hair.name = groom.capitalize()
 		hair.density = hair_density
 		hair.groom = path
 		hair.material_override = _shader("hair", {
-			"width": WIDTHS[groom],
+			"width": widths[groom],
 			"hide_below": 0.12 if groom == "fuzz" else 0.0,
+			"scatter": passed,
+			"sky_scatter": 0.9 * passed,
+			# Short hairs lie bent every way, so they never line up into one bright streak.
+			"specular": 1.0 if groom == "scalp" else 0.45,
 		})
 		if groom == "fuzz":
 			hair.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		model.add_child(hair)
 		_rig.drive(hair.material_override)
+	_rig.bend_neck(neck_movement)
 	_show()
 	return true
 
@@ -207,15 +246,18 @@ static func _add(strengths: Dictionary, expression: String, amount: float) -> vo
 
 
 func _centre(eye: int) -> Vector3:
-	var at: Array = _eye_measures[eye]["centre"]
-	return Vector3(at[0], at[1], at[2])
+	return _vector(_eye_measures[eye]["centre"])
+
+
+static func _vector(numbers: Array) -> Vector3:
+	return Vector3(numbers[0], numbers[1], numbers[2])
 
 
 static func _angles(way: Vector3) -> Vector2:
 	return Vector2(rad_to_deg(atan2(way.x, way.z)), rad_to_deg(atan2(way.y, Vector2(way.x, way.z).length())))
 
 
-func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderMaterial:
+func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> ShaderMaterial:
 	if slot.begins_with("skin_"):
 		var part := folder.path_join(slot.trim_prefix("skin_"))
 		var skin := _shader("skin", {
@@ -223,7 +265,7 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderM
 			"normal_texture": load(part + "_normal.png"),
 			"surface_texture": load(part + "_surface.jpg"),
 			"use_surface_texture": true,
-			"profile": skin_profile,
+			"profile": skin_profile if skin_profile >= 0 else int(measures.get("skin_profile", 0)),
 			# The neck ends under the collar: its open rim looks as thin as an ear to a lamp behind it.
 			"transmission": 4.0 if slot == "skin_face" else 0.0,
 		})
@@ -233,12 +275,15 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderM
 		return skin
 	match slot:
 		"eye":
-			var eye: Dictionary = measures["eyes"][0 if mesh_name.begins_with("EyeL") else 1]
+			var eye: Dictionary = measures["eyes"][0 if mesh.name.begins_with("EyeL") else 1]
+			var tint: Array = measures["iris_tint"]
+			var white: Array = measures.get("sclera_tint", [1.0, 1.0, 1.0])
 			return _shader("eye", {
 				"tip": eye["tip"],
 				"iris_radius": eye["iris"],
 				"lid_shade": Vector3(0.75, eye["lids"][0], eye["lids"][1]),
-				"iris_tint": iris_tint,
+				"iris_tint": iris_tint * Color(tint[0], tint[1], tint[2]),
+				"sclera_tint": Color(white[0], white[1], white[2]),
 				"iris_texture": load("res://addons/aaa_character/textures/iris.png"),
 				"sclera_texture": load("res://addons/aaa_character/textures/sclera.jpg"),
 			})
@@ -251,10 +296,8 @@ func _material(slot: String, mesh_name: String, measures: Dictionary) -> ShaderM
 				"weave_height": load("res://addons/aaa_character/textures/knit_height.png"),
 			})
 	return _shader("mouth", {
-		"colour": Color(0.8, 0.75, 0.65) if slot == "teeth" else Color(0.35, 0.1, 0.08),
-		"front": float(measures["teeth_front"]),
-		# Red flesh hands light on into the dark; between the teeth there is less of it.
-		"falloff": 0.012 if slot == "teeth" else 0.02,
+		"enamel": slot == "teeth",
+		"set_back": mesh.position,
 	})
 
 

@@ -72,6 +72,14 @@
       "resolution": "2k"
     },
     {
+      "id": "brown_mud_02",
+      "maps": [
+        "Diffuse",
+        "nor_gl"
+      ],
+      "resolution": "2k"
+    },
+    {
       "id": "jacaranda_tree",
       "maps": [
         "gltf"
@@ -466,6 +474,26 @@
         "Diffuse",
         "nor_gl",
         "arm"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "cobblestone_floor_08",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm",
+        "Displacement"
+      ],
+      "resolution": "2k"
+    },
+    {
+      "id": "red_brick_03",
+      "maps": [
+        "Diffuse",
+        "nor_gl",
+        "arm",
+        "Displacement"
       ],
       "resolution": "2k"
     }

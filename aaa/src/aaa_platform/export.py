@@ -12,13 +12,14 @@ import platform as host_platform
 import re
 import sys
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 from aaa_platform import process
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.godot import Godot, engine_errors, new_run_id
+from aaa_platform.godot import Godot, engine_errors, new_run_id, project_files
 
 PRESETS_FILE = "export_presets.cfg"
 # First line of a temporary preset. A file that starts with it was left by an export that was killed before
@@ -51,6 +52,20 @@ TARGETS = {
     "macos": Target("macos", "macOS", "game.zip", ("macos.zip",), ("macos.zip",), "darwin"),
 }
 MODES = ("release", "debug")
+# How the export log names each file it packs; a colour code may follow.
+STORED = re.compile(r"Storing File: res://([^\x1b\r\n]+)")
+# Strings and comments of the files that can name another one; group 1 is a string's text.
+GDSCRIPT_TEXT = re.compile(r'"""(.*?)"""|"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|#[^\n]*', re.DOTALL)
+CSHARP_TEXT = re.compile(r'"((?:\\.|[^"\\\n])*)"|//[^\n]*|/\*.*?\*/', re.DOTALL)
+SCENE_TEXT = re.compile(r'"((?:\\.|[^"\\])*)"')
+SOURCES = {".gd": GDSCRIPT_TEXT, ".cs": CSHARP_TEXT, ".tscn": SCENE_TEXT, ".tres": SCENE_TEXT}
+# Scripts an exported game never runs: editor plugins, and tools started with --script (templates refuse it).
+TOOL_SCRIPT = re.compile(r"^extends\s+(?:Editor\w+|SceneTree|MainLoop)\b", re.MULTILINE)
+# What a script fills in later: %s, %03d, {name}, and the * of a file filter.
+FILLED_IN = re.compile(r"%[-+0-9.]*[a-zA-Z]|\{[^{}]*\}|\*")
+# Files the editor lists as text (its textfile_extensions). A script that writes any .txt does not read the project's
+# readme, so these count only when named in full.
+TEXT_FILES = {".txt", ".md", ".cfg", ".ini", ".log", ".json", ".yml", ".yaml", ".toml", ".xml"}
 
 
 def template_version(version_line: str) -> str:
@@ -110,13 +125,64 @@ def preset_names(text: str) -> list[str]:
     return re.findall(r'^name="([^"]*)"', text, re.MULTILINE)
 
 
-def preset_platform(text: str, name: str) -> str | None:
-    """The Godot platform of the preset called ``name``, or None when its block has none."""
+def preset_value(text: str, name: str, key: str) -> str | None:
+    """A text setting of the preset called ``name``, or None when its block has none."""
     for block in re.split(r"^\[preset\.\d+\]", text, flags=re.MULTILINE)[1:]:
         if name in preset_names(block):
-            platform = re.search(r'^platform="([^"]*)"', block, re.MULTILINE)
-            return platform.group(1) if platform else None
+            value = re.search(rf'^{key}="([^"]*)"', block, re.MULTILINE)
+            return value.group(1) if value else None
     return None
+
+
+def preset_platform(text: str, name: str) -> str | None:
+    """The Godot platform of the preset called ``name``, or None when its block has none."""
+    return preset_value(text, name, "platform")
+
+
+def names_file(text: str, file: str) -> bool:
+    """Whether a string in a script or scene names the project file ``file`` (its path without res://): in full
+    ("res://data/level.bin", "level.bin"), or with a part filled in later ("res://data/%s.bin", ".bin")."""
+    absolute = text.startswith("res://")
+    name = text.removeprefix("res://").strip("/")
+    kind = Path(file).suffix
+    if "://" in name or not kind or not name.endswith(kind):
+        return False
+    if name == kind:
+        name = "*" + name
+    parts = FILLED_IN.split(name)
+    if len(parts) > 1 and not absolute and kind.lower() in TEXT_FILES:
+        return False
+    pattern = ".*".join(re.escape(part) for part in parts)
+    return re.fullmatch(pattern if absolute else f"(?:.*/)?{pattern}", file) is not None
+
+
+def left_out(project: Path, log: str, excluded: str = "") -> list[dict[str, str]]:
+    """Project files that an exported script or scene names but the export did not pack: Godot packs resources, and a
+    file it has no loader for (.bin, .hair) only when the preset's include filter lists it. The game then finds
+    nothing at run time. ``excluded`` is the preset's exclude filter: those files are left out on purpose."""
+    stored = {name.strip().removesuffix(".import").removesuffix(".remap") for name in STORED.findall(log)}
+    filters = [f.strip().removeprefix("res://") for f in excluded.split(",") if f.strip()]
+    files = [path.relative_to(project).as_posix() for path in project_files(project)]
+    missing = [
+        file
+        for file in files
+        if file not in stored
+        and not file.endswith((".import", ".uid"))
+        and not any(fnmatchcase(file, f) or fnmatchcase(Path(file).name, f) for f in filters)
+    ]
+    found: dict[str, str] = {}
+    for source in files if missing else []:
+        strings = SOURCES.get(Path(source).suffix)
+        if strings is None or source not in stored:
+            continue
+        text = (project / source).read_text(encoding="utf-8", errors="replace")
+        if source.endswith(".gd") and TOOL_SCRIPT.search(text):
+            continue
+        named = {next((g for g in match.groups() if g), "") for match in strings.finditer(text)}
+        for file in missing:
+            if file not in found and any(names_file(string, file) for string in named):
+                found[file] = source
+    return [{"file": file, "named_in": found[file]} for file in sorted(found)]
 
 
 def host_can_run(target: Target) -> bool:
@@ -181,6 +247,7 @@ class Exporter:
 
         presets = self.settings.writable(project / PRESETS_FILE)
         temporary = False
+        excluded = ""
         stale = presets.is_file() and presets.read_text(encoding="utf-8").startswith(TEMPORARY_MARK)
         if stale:
             presets.unlink()
@@ -198,12 +265,18 @@ class Exporter:
             if platform != spec.godot_platform:
                 raise AaaError("wrong_preset", f"Preset {preset!r} is for {platform}, not {target}.", platform=platform)
             preset_name = preset
+            excluded = preset_value(text, preset, "exclude_filter") or ""
         else:
             if preset is not None:
                 raise AaaError("no_preset", f"The project has no {PRESETS_FILE}, so there is no preset {preset!r}.")
             presets.write_text(preset_text(spec, binary), encoding="utf-8")
             temporary = True
             preset_name = spec.godot_platform
+
+        # Godot keeps the scenes it converted for the last export and does not open one again while its own file is
+        # unchanged, so a scene that lost a texture or script since then exported without an error.
+        for cache in (project / ".godot" / "exported").glob("*/file_cache"):
+            self.settings.writable(cache).unlink()
 
         log = out_dir.parent / f"export-{target}.log"
         try:
@@ -234,8 +307,9 @@ class Exporter:
                 tail=process.tail(result.output),
             )
         files = sorted(p.name for p in out_dir.iterdir())
+        lost = left_out(project, result.output, excluded)
         report: dict[str, Any] = {
-            "ok": True,
+            "ok": not lost,
             "run_id": run_id,
             "target": target,
             "mode": mode,
@@ -248,13 +322,15 @@ class Exporter:
             "seconds": round(result.seconds, 1),
             "log": str(log),
         }
+        if lost:
+            report["left_out"] = lost
         if smoke_seconds is None:
             report["smoke"] = {"status": "skipped"}
         elif not host_can_run(spec):
             report["smoke"] = {"status": "blocked", "reason": f"a {target} build does not run on this machine"}
         else:
             report["smoke"] = self._smoke(binary, mode, out_dir.parent / f"smoke-{target}", smoke_seconds)
-            report["ok"] = report["smoke"]["status"] == "pass"
+            report["ok"] = not lost and report["smoke"]["status"] == "pass"
         return report
 
     def _smoke(self, binary: Path, mode: str, artifacts: Path, seconds: float) -> dict[str, Any]:

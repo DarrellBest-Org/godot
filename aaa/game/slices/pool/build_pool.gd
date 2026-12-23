@@ -48,6 +48,7 @@ func _initialize() -> void:
 	load("res://slices/pool/pool_vines.gd").build(_root)
 	_build_lighting()
 	_build_wear()
+	_build_wetness()
 	_build_gameplay()
 	load("res://slices/pool/pool_trees.gd").build(_root)
 	_build_audio()
@@ -102,6 +103,19 @@ func _build_shell() -> void:
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, -2 - WALL_OFFSET))
 		_place(corridor, "wall_solid_2x4", Vector3(x, 0, WALL_OFFSET))
 	_place(corridor, "wall_solid_2x4", Vector3(-16.3 - WALL_OFFSET, 0, -1), 90)
+	# The hall's plaster, so the passage and the wall round its door are one job.
+	_replace_material(corridor, "plaster", load("res://materials/hall_plaster.tres"))
+
+
+## Swaps a kit material (by its slot's name) on every piece under `parent`.
+func _replace_material(parent: Node3D, slot: String, material: Material) -> void:
+	for piece in parent.get_children():
+		for mesh: MeshInstance3D in piece.find_children("*", "MeshInstance3D", true, false):
+			for surface in mesh.mesh.get_surface_count():
+				var own := mesh.mesh.surface_get_material(surface)
+				if own != null and own.resource_name == slot:
+					_root.set_editable_instance(piece, true)  # so the override is saved
+					mesh.set_surface_override_material(surface, material)
 
 
 func _build_basin() -> void:
@@ -122,13 +136,13 @@ func _build_basin() -> void:
 	_place(basin, "ladder", Vector3(4, 0, -BASIN_Z))
 	_place(basin, "ladder", Vector3(-3, 0, BASIN_Z), 180)
 
-	# Drained: the basin floor holds puddles (tile_pool's wetness), not a water sheet. They mirror the hall.
+	# Drained: the basin floor holds puddles (the wetness map below), not a water sheet. They mirror the hall.
 	var mirror := AaaPlanarReflection.new()
 	mirror.name = "PuddleMirror"
 	mirror.position = Vector3(0.0, -DEPTH, 0.0)
 	mirror.materials = [load("res://materials/tile_pool.tres")]
 	mirror.receiver_layer = MIRROR_LAYER
-	mirror.strength = 1.5
+	mirror.strength = 1.0
 	mirror.mirror_layers = MIRRORED_LAYERS
 	_add(basin, mirror)
 
@@ -187,9 +201,10 @@ func _build_props() -> void:
 	_rubble(props, "LitterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.8, 2.5), 0.008, 10000, 23, 0.16, 0.3, ^"../DriftDeck")
 	# Fallen wall tile, plaster and brick lying loose on the open floor, in drifts with bare tile between them.
 	_loose_shards(props, "ScatterBasin", Vector3(0, -DEPTH, 0), Vector2(15.6, 5.6), 2600, 24)
-	_loose_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.66), Vector2(23.4, 2.3), 1700, 25)
-	_loose_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.66), Vector2(23.4, 2.3), 1700, 26)
+	_deck_shards(props, "ScatterDeckSouth", Vector3(0, 0, 4.4), Vector2(23.6, 2.6), 4500, 24)
+	_deck_shards(props, "ScatterDeckNorth", Vector3(0, 0, -4.4), Vector2(23.6, 2.6), 4500, 25)
 	_drifts(props)
+	load("res://slices/pool/pool_litter.gd").build(props, _add, DEBRIS_WETNESS, DRESSING)
 	_dress()
 
 
@@ -487,7 +502,7 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	field.set(&"wetness", DEBRIS_WETNESS)
 	field.set(&"rectangular", litter)
 	field.set(&"size_exponent", 2.9 if litter else 2.5)
-	field.set(&"concrete_color", Color(0.4, 0.38, 0.35))
+	field.set(&"concrete_color", Color(0.551, 0.524, 0.484))
 	field.set(&"cell_size", 8.0)
 	field.set(&"contact_min_size", 0.02 if litter else 0.05)
 	field.set(&"spill", 0.08 if litter else 0.05)
@@ -525,8 +540,21 @@ func _loose_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2
 	field.set(&"kind_shares", PackedFloat32Array([0.12, 0.26, 0.44, 0.18]))
 	field.set(&"glaze_colors", PackedColorArray([Color(0.5, 0.66, 0.54), Color(0.8, 0.8, 0.74), Color(0.74, 0.73, 0.66)]))
 	field.set(&"patchiness", 0.45)
-	field.set(&"cell_size", 24.0)  # one cell: few pieces, and each cell is up to 36 draw calls
+	field.set(&"cell_size", 0.0)  # a few dozen draw calls however wide the floor
 	field.set(&"wetness", DEBRIS_WETNESS * 0.5)
+
+
+## The deck's own scatter: flat shards of its pale floor tile, hardly any lumps, clean enough to read on the wet floor.
+func _deck_shards(parent: Node3D, node_name: String, at: Vector3, area: Vector2, count: int, scatter_seed: int) -> void:
+	_loose_shards(parent, node_name, at, area, count, scatter_seed)
+	var field := parent.get_node(node_name)
+	field.set(&"size_min", 0.025)
+	field.set(&"size_max", 0.12)
+	field.set(&"size_exponent", 1.6)
+	field.set(&"thickness", 0.3)
+	field.set(&"kind_shares", PackedFloat32Array([0.0, 0.05, 0.94, 0.01]))
+	field.set(&"glaze_colors", PackedColorArray([Color(0.82, 0.86, 0.85), Color(0.71, 0.77, 0.76), Color(0.5, 0.66, 0.54)]))
+	field.set(&"wetness", 0.1)
 
 
 ## Soil and silt banked up against the basin's and the hall's walls and round the heaps (addons/aaa_drift), generated
@@ -606,6 +634,38 @@ func _build_wear() -> void:
 	_add(_root, volume)
 
 
+# --- water ---------------------------------------------------------------------------------------------
+
+## Rain water on the two floors (addons/aaa_water/wetness_map.gd): solved from the built scene into its low spots by
+## `aaa wetness res://slices/pool/pool.tscn`; rebuild, then solve again, after moving geometry.
+func _build_wetness() -> void:
+	_wetness("WetDeck", Vector3.ZERO, Vector2(2.0 * HALF_X, 2.0 * HALF_Z), "tile_floor", 0.9, 1.0)
+	var basin := _wetness("WetBasin", Vector3(0.0, -DEPTH, 0.0), Vector2(2.0 * BASIN_X, 2.0 * BASIN_Z), "tile_pool", 0.8, 1.0)
+	basin.fall = Vector2(0.0012, 0.0)  # laid to the old drain at the east end
+
+
+func _wetness(label: String, at: Vector3, size: Vector2, material: String, rainfall: float, strength: float) -> AaaWetnessMap:
+	var wetness := AaaWetnessMap.new()
+	wetness.name = label
+	wetness.position = at
+	wetness.size = size
+	wetness.rainfall = rainfall
+	wetness.strength = strength
+	wetness.seed = SEED
+	wetness.materials = [load("res://materials/%s.tres" % material)]
+	var map := "res://slices/pool/pool_wetness_%s.png" % label.to_snake_case()
+	if ResourceLoader.exists(map):
+		wetness.map = load(map)
+	_add(_root, wetness)
+	var leaves := AaaFloatingDebris.new()
+	leaves.name = label + "Floating"
+	leaves.wetness = NodePath("../" + label)
+	leaves.density = 9.0
+	leaves.seed = SEED
+	_add(_root, leaves)
+	return wetness
+
+
 # --- light ---------------------------------------------------------------------------------------------
 
 func _build_lighting() -> void:
@@ -631,7 +691,8 @@ func _build_lighting() -> void:
 	environment.tonemap_exposure = 4.0
 	environment.tonemap_white = 8.0
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.2
+	# Contrast is the grade's alone (below). This one works on display values about 0.5: at 1.2 it cut everything under
+	# 8 % to black, a tenth of the frame.
 	environment.adjustment_saturation = 1.0
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.6
@@ -670,13 +731,12 @@ func _build_lighting() -> void:
 	# shadows were 2.5 times redder than blue), and the windows brought down so the panes and trees read.
 	var grade := AaaGrade.new()
 	grade.middle_grey = 0.18 / environment.tonemap_exposure
-	grade.contrast = 1.15
+	grade.contrast = 1.45
 	grade.shadow_stops = 0.5
 	grade.shadow_tint = Color(0.7, 0.9, 1.0)
 	grade.shadow_saturation = 0.55
-	grade.midtone_stops = -0.45
+	grade.midtone_stops = -0.8
 	grade.midtone_saturation = 0.9
-	grade.highlight_stops = 0.4
 	grade.highlight_tint = Color(1.0, 0.91, 0.67)
 	grade.highlight_saturation = 1.15
 	grade.local_highlights = 0.35
@@ -689,7 +749,8 @@ func _build_lighting() -> void:
 	lens.streak_threshold = 6.0
 	lens.aberration = 0.0015
 	lens.grain = 0.04
-	# Film look: a red-orange halation round the windows, a gentle vignette.
+	# Film look: a red-orange halation round the windows, a gentle vignette (the only one: a second, drawn over
+	# the picture, blackened the corners).
 	lens.halation_intensity = 0.35
 	lens.halation_threshold = 2.0
 	lens.vignette = 0.8
@@ -707,18 +768,6 @@ func _build_lighting() -> void:
 	compositor.compositor_effects = [shafts, exposure, motion, grade, lens]
 	world.compositor = compositor
 	_add(lighting, world)
-
-	var post := CanvasLayer.new()
-	post.name = "Post"
-	var vignette := ColorRect.new()
-	vignette.name = "Vignette"
-	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var vignette_material := ShaderMaterial.new()
-	vignette_material.shader = load("res://materials/shaders/vignette.gdshader")
-	vignette.material = vignette_material
-	_add(lighting, post)
-	_add(post, vignette)
 
 	# Late afternoon: the sun 21 degrees up (as in the sky photo), shining in through the +Z windows and along the hall.
 	var sun := DirectionalLight3D.new()
@@ -759,12 +808,12 @@ func _build_lighting() -> void:
 	lightmap.name = "LightmapGI"
 	lightmap.quality = LightmapGI.BAKE_QUALITY_MEDIUM
 	lightmap.bounces = 4
-	lightmap.texel_scale = 1.0
+	lightmap.texel_scale = 0.5  # 10 cm a texel on the hall kit; coarser bakes smear light down the window walls
 	lightmap.max_texture_size = 4096
 	lightmap.use_denoiser = true
 	lightmap.interior = false
 	lightmap.environment_mode = LightmapGI.ENVIRONMENT_MODE_SCENE
-	lightmap.generate_probes_subdiv = LightmapGI.GENERATE_PROBES_SUBDIV_8
+	lightmap.generate_probes_subdiv = LightmapGI.GENERATE_PROBES_SUBDIV_16
 	if ResourceLoader.exists(OUT.get_basename() + ".lmbake"):
 		lightmap.light_data = load(OUT.get_basename() + ".lmbake")
 	# The editor bakes everything under the LightmapGI's parent, so it must sit directly under the root.
@@ -774,10 +823,9 @@ func _build_lighting() -> void:
 	_probe(lighting, "BasinProbe", Vector3(0, -0.85, 0), Vector3(16, 1.9, 6))
 	_probe(lighting, "CorridorProbe", Vector3(-14.3, 2, -1), Vector3(4, 4, 2))
 
-	# STAND-IN, delete when the baked bounce lands ("Match pool lighting to path-traced reference"): the corridor's own
-	# light, so the door is not the only thing lit there: the hall's bounce spilling in through the door (warm, from the
-	# doorway). Dynamic and shadowed, so the walls stop it. If the lightmap lights the corridor by itself this would
-	# light it twice, so it is in the group "stand_in_light" for whoever bakes to find and remove.
+	# The corridor's own light: the hall's bounce spilling in through the door (warm, from the doorway), dynamic and
+	# shadowed, so the walls stop it. It is a stand-in (group "stand_in_light"), kept after the 2026-12-22 rebake: with
+	# the baked light alone the auto exposure lifts the corridor until the doorway burns out (docs/COMMANDS.md).
 	var spill := OmniLight3D.new()
 	spill.name = "CorridorSpill"
 	spill.position = Vector3(-12.6, 1.5, -1.0)

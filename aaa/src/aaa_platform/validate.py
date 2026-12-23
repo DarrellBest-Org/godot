@@ -39,6 +39,8 @@ MESH_IMPORTERS = frozenset({"scene", "wavefront_obj"})
 IMPORTER = re.compile(r'^importer="([^"]+)"', re.MULTILINE)
 LODS_SWITCH = re.compile(r"^((?:meshes/)?generate_lods)=(true|false)", re.MULTILINE)
 MESH_LODS = re.compile(r'"([^"]+)": \{[^{}]*"generate/lods": (\d)')
+# A mesh that brings its own levels of detail has these beside it in its .glb, as rubble_piece_set.gd reads them.
+OWN_LEVELS = ("_mid", "_far")
 MARKER = "BUILD DEPENDENCIES "
 # Files whose uses Godot's dependency list already has (the pool's scene is 23 MB): not read again for names.
 # Scripts are read: a load("res://...") is not in their dependency list. Buffers are binary.
@@ -79,6 +81,23 @@ class Issue:
     kind: str
     path: str  # res:// path of the file the issue is in
     detail: str
+
+
+def _brings_own_levels(model: Path) -> bool:
+    """Whether every mesh in a .glb comes with a `_mid` and a `_far` version. False for a file that cannot be read."""
+    if model.suffix != ".glb" or not model.is_file():
+        return False
+    with model.open("rb") as file:
+        header = file.read(20)
+        if len(header) < 20 or header[:4] != b"glTF" or header[16:20] != b"JSON":
+            return False  # a Git LFS pointer, say
+        try:
+            nodes = json.loads(file.read(int.from_bytes(header[12:16], "little"))).get("nodes", [])
+        except ValueError:
+            return False
+    names = {node.get("name", "") for node in nodes if "mesh" in node}
+    full = {name for name in names if not name.endswith(OWN_LEVELS)}
+    return bool(full) and names == full | {name + level for name in full for level in OWN_LEVELS}
 
 
 class AssetValidator:
@@ -135,7 +154,8 @@ class AssetValidator:
     @staticmethod
     def _lod_issues(settings: Path, res: str) -> list[Issue]:
         """A warning for a mesh import whose meshes get no LODs, all of them or some (G1: every imported mesh has
-        LODs). A warning, not an error: a mesh of a few dozen triangles has nothing to reduce."""
+        LODs, made by Godot or its own). A warning, not an error: a mesh of a few dozen triangles has nothing to
+        reduce."""
         text = settings.read_text(errors="replace", encoding="utf-8")
         importer = IMPORTER.search(text)
         if importer is None or importer.group(1) not in MESH_IMPORTERS:
@@ -143,6 +163,8 @@ class AssetValidator:
         switch = LODS_SWITCH.search(text)
         overrides = {name: int(value) for name, value in MESH_LODS.findall(text)}
         if switch is not None and switch.group(2) == "false":
+            if _brings_own_levels(settings.with_suffix("")):
+                return []
             # Every mesh without its own Enable follows the switch, including meshes the file never lists.
             enabled = sorted(name for name, value in overrides.items() if value == 1)
             but = f"; only {', '.join(enabled)} override it to Enable" if enabled else ""

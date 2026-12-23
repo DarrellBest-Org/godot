@@ -10,6 +10,8 @@ what the game rendered. Everything runs locally; the server opens no network por
 from __future__ import annotations
 
 import json
+import os
+import signal
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -20,8 +22,10 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from aaa_platform import process
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import SKY_DAY, Platform
+from aaa_platform.world import Flight
 
 T = TypeVar("T")
 
@@ -231,6 +235,15 @@ async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
 
 
 @server.tool()
+async def grow_tree(recipe: str, out: str, seed: int = 0) -> dict[str, Any]:
+    """Grows a tree of a species nobody has scanned and writes it as a .glb. The JSON recipe (format in treegrow.py,
+    examples in sources/trees/) gives the trunk, the crown's envelope, how branches compete for light, a Poly Haven
+    bark scan and photographs of the leaves with their outlines. Another seed is another tree of the species. Place it
+    with AaaTreeStand; make its distance version with the impostor tool."""
+    return await _call(lambda: platform().grow_tree(recipe, out, seed))
+
+
+@server.tool()
 async def bake_wear(scene: str, out: str | None = None, voxel: float | None = None) -> dict[str, Any]:
     """Bakes a scene's geometry-driven wear volume: its triangles on a voxel grid give, per point near a surface,
     how many surfaces are close (crevices, edges), water run-off from openings and see-through roofs, rust
@@ -238,6 +251,16 @@ async def bake_wear(scene: str, out: str | None = None, voxel: float | None = No
     the scene's AaaWearVolume hands it to every shader that includes the aaa_render wear.gdshaderinc. Headless,
     seconds. Default prefix: the scene's path + _wear."""
     return await _call(lambda: platform().wear(scene, out, voxel), _project_lock)
+
+
+@server.tool()
+async def bake_wetness(scene: str, out: str | None = None) -> dict[str, Any]:
+    """Solves where rain water stands on a scene's level floors, so puddles sit in real low spots. Each
+    AaaWetnessMap node (addons/aaa_water) names one floor area and its settlement, fall and rainfall; rain comes in
+    where the sky shows, runs downhill, fills the depressions and spills over open edges. Writes
+    <out>_<node name>.png per node (RGBA8: fine and coarse water clearance, soak, silt), its .import and one
+    <out>.json with the puddle statistics. Headless, seconds. Default prefix: the scene's path + _wetness."""
+    return await _call(lambda: platform().wetness(scene, out))
 
 
 @server.tool()
@@ -341,6 +364,52 @@ async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = 
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
     the SSIM a switch loses against the same frames at full detail. Needs a renderer."""
     return await _call(lambda: platform().lod_pop(model, threshold, out), _project_lock)
+
+
+@server.tool()
+async def measure_world_stream(
+    manifest: str | None = None,
+    speed: float = 60.0,
+    distance: float = 3000.0,
+    laps: int = 2,
+    view: float = 512.0,
+    load_radius: float | None = None,
+    unload_radius: float | None = None,
+    budget_ms: float = 2.0,
+    origin_threshold: float = 2048.0,
+    shift_every: float = 2.5,
+    naive: bool = False,
+    rendered: bool = False,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """A camera flown through a streamed world (addons/aaa_world) at speed m/s, laps of distance metres: worst and p99
+    frame time, the streamer's share against budget_ms, tiles, memory, pop_in_m (how near a tile appeared; must be
+    beyond view), thrash and shift_frames: the frames in which the floating origin moved, one every shift_every seconds
+    by origin_threshold metres. manifest is a tile manifest; without one a synthetic city is made. naive is the control
+    without a budget. passed gives each gate. Headless unless rendered."""
+    flight = Flight(
+        speed=speed,
+        distance=distance,
+        laps=laps,
+        view=view,
+        load_radius=load_radius,
+        unload_radius=unload_radius,
+        budget_ms=budget_ms,
+        origin_threshold=origin_threshold,
+        shift_every=shift_every,
+        naive=naive,
+    )
+    return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
+
+
+@server.tool()
+async def measure_sky_day(
+    date: str = SKY_DAY, day_seconds: float = 3600.0, frames: int = 160, cover: float = 0.35, out: str | None = None
+) -> dict[str, Any]:
+    """POP of the physical sky (addons/aaa_sky) over a whole day that lasts day_seconds, filmed at 30 fps round sunrise,
+    noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon; the budget is 0.02. step is
+    the largest jump of the picture's mean (levels of 255). Needs a renderer."""
+    return await _call(lambda: platform().sky_day(date, day_seconds, frames, cover, out), _project_lock)
 
 
 @server.tool()
@@ -703,11 +772,17 @@ async def run_capture_at(
 
 
 @server.tool()
-async def measure_stability(run_id: str, view: str = "", frames: int = 30, dolly: float = 0.0) -> dict[str, Any]:
+async def measure_stability(
+    run_id: str, view: str = "", frames: int = 30, dolly: float = 0.0, region: list[float] | None = None
+) -> dict[str, Any]:
     """Temporal stability of a view in a rendered live run: `frames` consecutive frames, still or moving `dolly`
     metres a frame. Returns TSTAB (mean SSIM of each frame against the next; 1 = no flicker) and POP (the worst
-    pair's drop below the median pair: a LOD swap, light switch or hitch), with the worst pair's side by side."""
-    return await _call(lambda: platform().stability(run_id, view, frames=frames, dolly=dolly), _run_lock(run_id))
+    pair's drop below the median pair: a LOD swap, light switch or hitch), with the worst pair's side by side.
+    `region` (left, top, right, bottom, 0 to 1) measures a part of the frame as well."""
+    box = tuple(region) if region else None
+    return await _call(
+        lambda: platform().stability(run_id, view, frames=frames, dolly=dolly, region=box), _run_lock(run_id)
+    )
 
 
 @server.tool()
@@ -790,7 +865,18 @@ async def run_stop(run_id: str) -> dict[str, Any]:
     return await _call(lambda: platform().runs.stop(run_id))
 
 
+def _terminated(signum: int, _frame: object) -> None:
+    """A client that quits closes stdin, waits about 2 s and terminates the server, which may still be waiting for a
+    playtest or a bake: end every game it started, at once (a polite stop takes longer than the client waits)."""
+    process.stop_running()
+    if _platform is not None:
+        _platform.runs.kill_all()
+    os._exit(128 + signum)
+
+
 def main() -> None:
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, _terminated)
     server.run("stdio")
 
 

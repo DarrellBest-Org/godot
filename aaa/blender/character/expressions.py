@@ -26,6 +26,7 @@ LID_SHAPES = ("eyeBlink", "eyeSquint", "eyeLookDown")
 # Landmarks of each eye by the kit's side names: outer and inner column as (upper lid, lower lid).
 LID_COLUMNS = {"L": ((44, 46), (43, 47)), "R": ((37, 41), (38, 40))}
 CORNEA_CLEARANCE = 0.012
+CALM = 0.41  # height of the opening between calm lids, in eye radii
 
 
 def load(kit: Path, head: ict_face.Head) -> dict[str, np.ndarray]:
@@ -43,6 +44,19 @@ def load(kit: Path, head: ict_face.Head) -> dict[str, np.ndarray]:
     for shape in shapes.values():
         shape[np.linalg.norm(shape, axis=1) < STILL] = 0.0
     return shapes
+
+
+def rest_lids(kit: Path, head: ict_face.Head) -> None:
+    """Lowers the lids to where a calm person holds them: many of the kit's faces stare, with the whole iris bare."""
+    neutral = ict_face._vertices(kit / "generic_neutral_mesh.obj")
+    moved = np.zeros_like(head.vertices)
+    for (side, columns), eye in zip(LID_COLUMNS.items(), ict_face.eyeballs(head), strict=True):
+        blink = ict_face._vertices(kit / f"eyeBlink_{side}.obj") - neutral
+        opening = np.mean([head.landmarks[up, 1] - head.landmarks[low, 1] for up, low in columns])
+        share = np.clip(1.0 - CALM * eye[1] / opening, 0.0, 0.25)
+        blink *= share * _lid_travel(head.vertices, neutral, blink, columns)[:, None]
+        moved += _clear_of_eye(head.vertices, blink, *eye)
+    head.vertices = head.vertices + moved
 
 
 def _lid_travel(
@@ -92,6 +106,7 @@ class Rig:
         self.triangles = np.stack([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]], 1).reshape(-1, 3)
         self.first = {polygon: 2 * n for n, polygon in enumerate(polygons)}
         self.vertices = head.vertices[used]
+        self.follows = np.zeros(len(used))  # share of a neck's movement each vertex goes along with
         self.names = list(shapes)
         self.moves = np.stack([shapes[name][used] for name in self.names])
         skin = np.isin(used, [i for face in head.faces[slice(*ict_face.FACE)] for i in face])
@@ -134,16 +149,16 @@ class Rig:
 
     def write(self, path: Path) -> None:
         """ "ARG1", uint32 triangles, vertices, expressions and byte length, then that many bytes behind zlib: three
-        textures WIDE across, RGBA. Corners (float32, a triangle a texel), rest positions (float32, metres), and for
-        each expression a block of movements, how much the skin folds in alpha, and a block of turns (float16; a block
-        starts a new row)."""
+        textures WIDE across, RGBA. Corners (float32, a triangle a texel), rest positions (float32, metres) with the
+        share of the neck's movement they follow in alpha, and for each expression a block of movements, how much the
+        skin folds in alpha, and a block of turns (float16; a block starts a new row)."""
 
         def texture(values: np.ndarray, kind: str) -> bytes:
             texels = np.zeros((-(-len(values) // WIDE) * WIDE, 4), kind)
             texels[: len(values), : values.shape[1]] = values
             return texels.tobytes()
 
-        body = texture(self.triangles, "<f4") + texture(self.vertices * 0.01, "<f4")
+        body = texture(self.triangles, "<f4") + texture(np.column_stack([self.vertices * 0.01, self.follows]), "<f4")
         for move, gather, turn in zip(self.moves, self.gathers, self.turns, strict=True):
             body += texture(np.column_stack([move * 0.01, gather]), "<f2") + texture(turn, "<f2")
         counts = struct.pack("<4I", len(self.triangles), len(self.vertices), len(self.names), len(body))

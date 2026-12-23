@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import struct
 from pathlib import Path
@@ -14,9 +15,10 @@ from PIL import Image
 
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.service import Platform
+from aaa_platform.service import Platform, pair_ssim
 
 LEAVES = 400
+BARK_UV = [(i % 4 / 4, i // 4) for i in range(8)]
 
 
 def _plant(folder: Path) -> Path:
@@ -60,6 +62,8 @@ def _plant(folder: Path) -> Path:
         }
 
     primitives = [part(trunk, np.zeros((8, 2)), trunk_faces, 0), part(leaf_points, leaf_uv, leaf_faces, 1)]
+    # The bark reads its picture through the second UV set, as some scans do.
+    primitives[0]["attributes"]["TEXCOORD_1"] = add(np.asarray(BARK_UV, np.float32), "VEC2", 5126)
     Image.new("RGB", (32, 32), (60, 120, 40)).save(folder / "leaf.png")
     Image.new("L", (32, 32), 255).save(folder / "alpha.png")
     (folder / "plant.bin").write_bytes(blob)
@@ -70,7 +74,7 @@ def _plant(folder: Path) -> Path:
         "nodes": [{"mesh": 0, "name": "plant"}],
         "meshes": [{"primitives": primitives}],
         "materials": [
-            {"name": "bark"},
+            {"name": "bark", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1}}},
             {"name": "plant_leaves", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
         ],
         "textures": [{"source": 0}],
@@ -89,6 +93,15 @@ def _document(glb: Path) -> dict[str, Any]:
     length = struct.unpack_from("<I", data, 12)[0]
     parsed: dict[str, Any] = json.loads(data[20 : 20 + length])
     return parsed
+
+
+def _floats(glb: Path, accessor: int, width: int) -> np.ndarray:
+    data, document = glb.read_bytes(), _document(glb)
+    start = 28 + struct.unpack_from("<I", data, 12)[0]
+    entry = document["accessors"][accessor]
+    view = document["bufferViews"][entry["bufferView"]]
+    offset = start + view.get("byteOffset", 0) + entry.get("byteOffset", 0)
+    return np.frombuffer(data, np.float32, entry["count"] * width, offset).reshape(-1, width)
 
 
 @pytest.mark.blender
@@ -113,6 +126,14 @@ def test_a_reduced_plant_is_light_grounded_and_the_same_for_one_seed(settings: S
     bark = by_name["bark"]
     assert np.allclose(bark["min"], [-0.1, 0.0, -0.1], atol=1e-3), "origin on the ground, mid trunk"
     assert np.allclose(bark["max"], [0.1, 2.0, 0.1], atol=1e-3)
+    for primitive in document["meshes"][0]["primitives"]:
+        assert "TEXCOORD_1" not in primitive["attributes"], "Godot reads the first UV set, whatever the material says"
+    assert '"texCoord": 1' not in json.dumps(document["materials"])
+    primitives = document["meshes"][0]["primitives"]
+    trunk = next(p for p in primitives if document["materials"][p["material"]]["name"] == "bark")
+    assert np.ptp(_floats(Path(made["a"]["model"]), trunk["attributes"]["TEXCOORD_0"], 2), axis=0).min() > 0.5, (
+        "the bark's own coordinates moved into the first set"
+    )
     assert "plant_leaves" in by_name, "the leaf material keeps its name, which AaaTreeStand looks for"
 
 
@@ -136,6 +157,49 @@ def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Sett
     leafy = sum(1 for *_at, model in stats["a"]["trees"] if model == 0)
     assert stats["a"]["leafy"] == leafy > 0, "only the leaf material gets the leaf shader"
     assert stats["a"]["shadows"] == 0
+    # An impostor is built only where some camera position is past the swap distance, whatever preset is applied.
+    assert stats["impostors"] == {"anywhere": 1, "near": 0, "across": 1, "near_low": 1, "near_high_again": 0}
+    assert stats["white"] == [True, False], "all-white vertex colours are dropped, others kept"
+
+    thinning = stats["thinning"]
+    assert thinning["whole"], "full density draws the stored plants untouched"
+    some, few = thinning["0.75"]["kept"], thinning["0.45"]["kept"]
+    assert abs(len(some) - 750) <= 5 and abs(len(few) - 450) <= 5
+    assert set(few) < set(some), "a lower density only takes away"
+    assert max(b - a for a, b in itertools.pairwise(few)) <= 5, "thinned evenly, no bare patches"
+    assert thinning["0.45"]["size"] == 1.5
+
+    # The presets reach nodes already in the scene, and HIGH after LOW is HIGH again.
+    presets = stats["presets"]
+    assert presets["low"]["distance"] < presets["medium"]["distance"] < presets["high"]["distance"]
+    assert presets["high"]["drawn"] == 1000 and presets["low"]["drawn"] < presets["medium"]["drawn"] < 1000
+
+
+@pytest.mark.render
+def test_a_scanned_bush_hands_over_to_its_impostor_without_a_pop(settings: Settings, tmp_path: Path) -> None:
+    """The camera backs away through LOW's swap distance twice: once with the handover, once with the mesh all the way.
+    No pair of frames may differ more than the 0.02 budget beyond what the camera's own move does to that pair."""
+    tree = "res://foliage/trees/searsia_lucida_a"
+    arguments = ["swap", f"{tree}.glb", f"{tree}_far.tscn", str(tmp_path / "film"), "6.1", "180"]
+    lines = Platform(settings).build("res://addons/aaa_foliage/tree_stand_check.gd", arguments, rendered=True)["lines"]
+    marker = "BUILD STANDSWAP "
+    run = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
+    assert run["triangles"][0] > 10_000 and run["triangles"][-1] == 2, "the film crosses the handover"
+    swap, mesh = (np.array(pair_ssim([Path(frame) for frame in run["frames"][film]])[0]) for film in ("swap", "mesh"))
+    print("DROP", float((mesh - swap).max()))
+    assert (mesh - swap).max() <= 0.02
+
+
+@pytest.mark.render
+def test_a_far_sprig_draws_as_many_pixels_as_its_leaves_cover(settings: Settings) -> None:
+    """A card a quarter covered by leaves stays a quarter covered 40 pixels wide. With one cut it fills in solid, and a
+    crown's sprigs read as big leaves."""
+    lines = Platform(settings).build("res://addons/aaa_foliage/tree_stand_check.gd", ["cover"], rendered=True)["lines"]
+    marker = "BUILD LEAFCOVER "
+    drawn = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
+    assert drawn["1_900"] == pytest.approx(drawn["leaves"], abs=0.03), "near, leaf by leaf"
+    assert drawn["1_40"] == pytest.approx(drawn["leaves"], abs=0.05), "far, the same share"
+    assert drawn["0_40"] > 2 * drawn["leaves"], "the card is far enough for one cut to fill it"
 
 
 def test_the_pool_trees_stand_outside_the_hall_and_cast_no_shadow() -> None:

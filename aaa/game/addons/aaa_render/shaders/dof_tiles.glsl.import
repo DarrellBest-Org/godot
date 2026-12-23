@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cey272468f2fi"
+path="res://.godot/imported/dof_tiles.glsl-1b2e97ae4f4b9d8936747f5450188cce.res"
+
+[deps]
+
+source_file="res://addons/aaa_render/shaders/dof_tiles.glsl"
+dest_files=["res://.godot/imported/dof_tiles.glsl-1b2e97ae4f4b9d8936747f5450188cce.res"]
+
+[params]
+

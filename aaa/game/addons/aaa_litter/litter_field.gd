@@ -58,7 +58,7 @@ const HULL_DIRECTIONS := 40
 @export_range(0.0, 1.0, 0.01) var wetness := 0.0
 ## 0 fresh, 1 trodden in, stained and grey.
 @export_range(0.0, 1.0, 0.01) var dirt := 0.6
-@export var soil_color := Color(0.4, 0.345, 0.28)
+@export var soil_color := Color(0.57, 0.495, 0.405)
 @export var paper_colors := PackedColorArray([Color(0.86, 0.85, 0.81), Color(0.82, 0.80, 0.74), Color(0.84, 0.80, 0.68),
 		Color(0.74, 0.77, 0.77)])
 @export var newspaper_color := Color(0.74, 0.72, 0.66)
@@ -69,6 +69,9 @@ const HULL_DIRECTIONS := 40
 @export_group("Cost")
 ## Not drawn past this distance (meters); scraps go at a third of it. 0: always.
 @export_range(0.0, 500.0, 0.5, "or_greater") var draw_range := 45.0
+## Off: what lies flat (sheets, newspapers, card) casts no shadow, which saves its triangles in every light's shadow
+## pass. Boxes and bags always do.
+@export var flat_shadows := true
 ## A convex hull for each bag. Paper and card never have collision.
 @export var solid_bags := false
 ## Footstep surface of the bags' collision.
@@ -301,7 +304,7 @@ func _draw(label: StringName, shapes: Array, buffers: Array[PackedFloat32Array],
 		node.visibility_range_end = reach
 		# The bags' simpler shapes cut across their folds: keep the full one longer.
 		node.lod_bias = 4.0
-		if layer == RubbleField.CRUMB_LAYER:
+		if layer == RubbleField.CRUMB_LAYER or (not flat_shadows and label in [&"Sheet", &"News", &"Card"]):
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 		stats["triangles"] += multimesh.instance_count * (shapes[i] as Mesh).get_faces().size() / 3
