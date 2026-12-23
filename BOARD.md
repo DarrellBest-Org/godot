@@ -40,6 +40,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R3 | Ray traced lighting, open items from the reviews of #227: the bright edge the screen space gather leaves behind large objects, SSAO and SSIL counted twice with a gather, the pool without ray tracing beside a reference | Claude (Angel's thread) | in progress | `feature/project-thread-da1fd0` | | 2026-12-22 22:32 | engine C++, base `aaa/4.7`; GPU times owed on Thor |
 | R3, R4 | `ProbeGIVolume` without ray tracing: read the real colour of custom shader materials instead of assuming 60% grey (follows PR 251) | Claude (Angel's thread) | in progress | `feature/project-thread-da1fd0` | | 2026-12-23 02:10 | engine C++, base `aaa/4.7` |
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
+| R16 | Many lights: stochastic light sampling with reservoirs and shadow rays, so many shadowed lamps light one scene at a steady cost; test scene, reference compare and docs | Claude (Angel's thread) | claimed | `feature/project-thread-vgrkr6` | | 2026-12-23 09:00 | engine C++, base `aaa/4.7`; GPU times owed on Thor |
 
 ## Free to claim (highest impact first)
 
