@@ -1,5 +1,9 @@
-"""Compares frames of the many lights checks: FLIP and mean error against a reference, or the stability of a sequence."""
-import glob, sys
+"""Compares frames of the many lights checks: error against a reference, or the stability of a sequence."""
+
+import sys
+from itertools import pairwise
+from pathlib import Path
+
 import numpy as np
 from PIL import Image
 
@@ -26,11 +30,15 @@ def ssim(a, b):
 
 if __name__ == "__main__":
     if sys.argv[1] == "stability":
-        frames = [load(f) for f in sorted(glob.glob(sys.argv[2]))]
-        scores = [ssim(a, b) for a, b in zip(frames, frames[1:])]
+        frames = [load(f) for f in sorted(Path(sys.argv[2]).parent.glob(Path(sys.argv[2]).name))]
+        scores = [ssim(a, b) for a, b in pairwise(frames)]
         print(f"{sys.argv[2]}: {len(frames)} frames, TSTAB {np.mean(scores):.4f}, worst {min(scores):.4f}")
     else:
         reference = load(sys.argv[1])
         for path in sys.argv[2:]:
             image = load(path)
-            print(f"{path}: FLIP {flip(reference, image):.4f}, mean abs {np.abs(reference - image).mean() * 255:.3f}/255, max {np.abs(reference - image).max() * 255:.0f}, brightness {image.mean() / reference.mean():.4f}")
+            error = np.abs(reference - image) * 255
+            print(
+                f"{path}: FLIP {flip(reference, image):.4f}, mean abs {error.mean():.3f}/255, "
+                f"max {error.max():.0f}, brightness {image.mean() / reference.mean():.4f}"
+            )
