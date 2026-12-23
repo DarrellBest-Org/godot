@@ -47,7 +47,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G19 | Networking add-on | Antigravity swarm (Angel, on Thor) | claimed | `aaa/netcode` | | 2026-12-23 09:15 | |
 | G11 | Hair and the resting face | Antigravity swarm (Angel, on Thor) | claimed | `aaa/hair` | | 2026-12-23 09:15 | |
 | G9 | Valley oak, toyon, elderberry and dead trees | Antigravity swarm (Angel, on Thor) | claimed | `aaa/trees` | | 2026-12-23 09:15 | |
-| T5 | Budget gate: `aaa perf-gate` holds a run to per-scene limits (frame, pass, memory, load) and fails on a seeded 10% slowdown | Claude (Angel's thread) | in review | `claude/perf-gate` | #275 | 2026-12-23 09:20 |  |
 | G10 | Motion matching in C++: pose database, search, inertialization; foot slide measured | Claude (Angel's thread) | in review | `claude/motion-matching`, `claude/motion-matching-tests` | #278, #279 | 2026-12-23 09:20 | engine C++, base `aaa/4.7` |
 | G15 | The navmesh follows destruction (piece 1) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/nav-tiles` | | 2026-12-23 09:20 | |
 | G15 | Smart objects (piece 2) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/smart-objects` | | 2026-12-23 09:20 | |

@@ -44,7 +44,7 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; after the first 20 frames only as many frames are read as keep it under 0.05 ms a frame on average. Also in the summary: `gpu_total_ms` (every pass of every viewport), `process_ms`, `physics_ms`, `threads`, `first_frame_ms`, peaks of memory and draw calls, `record_ms` (what recording cost a frame) and `conditions`; see "Performance gate". Vsync is off in these runs; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
@@ -55,6 +55,8 @@ review), 2 usage error or missing tool.
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP and LPIPS highest, threshold required) |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
 | `aaa baseline list` | The approved frames and where they came from |
+| `aaa perf-gate [RUN ...] [--budget FILE] [--against RUN ...] [--no-baseline] [--repeats N] [--perf S] [--route [NAME]] [--scene res://...] [--quality Q] [--resolution WxH] [--headless] [--out DIR]` | Holds `--perf` runs (given, or N new ones; default 7 of 10 s) to the scene's budget and approved baseline; writes `report.txt`, `report.json` and `chart.png`. Exit 0 pass, 1 fail, 3 cannot tell, 2 refused or a mistake in the budget. See "Performance gate" |
+| `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 
@@ -68,7 +70,7 @@ render scaled into a smaller window turns at the same rate.
 
 ## MCP tools
 
-All 37 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -103,6 +105,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
+| `perf_gate`, `perf_approve` | service, CLI and MCP (`tests/test_perf_gate.py`) | see "Performance gate" |
 | `survey` | service yes (tests), MCP wrapper no | |
 | `compare_images` | yes | |
 | `view_image` | yes | |
@@ -221,6 +224,87 @@ camera pose changed since approval) or `new` (nothing approved). A run passes on
 it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed);
 a run that itself failed (errors, a crash) fails, whatever its frames look like (`run_failed`). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
+
+## Performance gate
+
+`aaa perf-gate` answers one question: may this build be this slow? It takes repeated `--perf` runs of one setup and holds
+them to two things, each kept with the game under `<project>/perf/` (which carries a `.gdignore`):
+
+- **a budget**, `perf/budgets/<scene>.toml` (or `.json`; `<scene>` is the path with `__` for `/`), written by hand;
+- **a baseline**, `perf/baselines/<scene>/<profile>.json`, written by `--approve` from 5 runs or more (10 is better).
+  `--against RUN ...` compares with other finished runs instead, such as those from before a change.
+
+```toml
+[for]                      # optional: runs of another setup are refused
+quality = "high"
+resolution = "2560x1440"
+gpu = "RTX 3080"           # part of the GPU's name
+
+[limits]
+frame_median_ms = 16.6     # also gpu_, render_cpu_, process_ and physics_, each _median_ms, _p95_ms or _p99_ms
+gpu_median_ms = 14.0
+main_thread_cpu_ms = 8.0   # also all_threads_cpu_ms
+video_memory_mb = 6000     # also texture_memory_mb: the highest of the recording
+draw_calls = 3000          # the most in one frame
+load_ms = 8000
+
+[passes]
+Glow = 0.5                 # one pass of the main viewport
+[passes."Reflections"]     # or several together
+limit_ms = 1.0
+passes = ["Process SSR", "other/*", "frame/*ReflectionProbe*"]
+
+[[hitches]]
+over_ms = 50
+max = 0                    # frames in a run
+
+[baseline]                 # optional
+tolerance_percent = 3      # a smaller change never fails
+detect_percent = 10        # a pass means a slowdown this big is ruled out
+metrics = ["frame_median_ms", "gpu_median_ms"]   # default: medians, frame p95, main thread CPU, load, memory, draw calls
+```
+
+Pass names are Godot's timestamp names, as `passes_gpu_ms` lists them; `other/` means the other viewports (mirrors,
+SubViewports), `frame/` what is drawn outside any, `all/` everywhere, and `*` any text. A name neither the runs nor
+Godot know is an error that gives the closest one, as is any unknown key. A pass limit is compared with the baseline
+too. `perf/budgets/slices__pool__pool.toml` holds the per-pass table of `features/README.md`.
+
+What each number is:
+
+| Metric | From | Limits |
+|---|---|---|
+| `process_*` | the main thread from `process_frame` to `frame_pre_draw`: every `_process`, deferred call, timer, tween, navigation | Script time alone is not to be had: Godot times scripts only under a debugger |
+| `physics_*` | a physics step, from `physics_frame` to its end | leaves out contact callbacks of a frame's first step, flushed before that signal |
+| `main_thread_cpu_ms`, `all_threads_cpu_ms` | the system's own count per thread (`threads` in the summary lists each by name), a frame's mean | Linux only. Time on the CPU, so a wait does not count, and another program's work hardly shows |
+| `load_ms` | process start to the first frame drawn with the scene loaded (`first_frame_ms`) | the first run after a change also compiles shaders: runs the gate makes start with an uncounted one |
+| `gpu_*` | all passes of all viewports | needs a GPU |
+
+**Verdicts.** The run is the unit: each run gives one number per metric, and the measured value is their median. For a
+limit, `pass` and `fail` need the whole 95 % interval of that median on one side of it; for a baseline, `fail` needs a
+slowdown that is surely above zero (5 % false alarms over all lines together) and at least the tolerance, `pass` needs
+a slowdown of `detect_percent` ruled out at 95 % by runs even enough to have shown it. The 95 % does not hold against a mildly
+uneven baseline: with half its runs 5 to 15 % slow, about 1 in 7 slowdowns of 11.5 % still passed in simulation. Everything else is `cannot_tell`, exit 3: fewer than 5 runs, runs too
+noisy, a limit inside the interval, no approved baseline (use `--no-baseline` to judge the budget alone). The report
+gives for each comparison the smallest slowdown it would catch. A small change fails nothing by itself, so slow creep
+under the tolerance shows only against an old baseline: re-approve for a reason, not by habit.
+
+On recorded noise (`tests/test_perf_gate.py`, 200 simulated gates each, 7 runs against 10): with runs 1 % apart an
+unchanged game passed 171 times, 28 could not be told and 1 was a false alarm; a GPU 10 % slower failed all 200. When
+half the baseline came from a slow stretch of the machine, a main thread 11 % slower passed 1 time in 300. With the
+9 % spread of a container that was compiling, an unchanged game gave 3 false alarms and no slower one passed; most gates
+there say `cannot_tell`. Measure on a machine that does nothing else.
+
+**Refused** (`perf_mismatch`, exit 2): runs that differ in scene, renderer, GPU, CPU, preset, resolution, engine build,
+route, spot, overrides, frame cap or revision among themselves; a baseline or `[for]` of another setup. A changed driver
+or system version is only noted. So the approved baseline cannot judge a change to the engine itself: another build is
+another setup. Compare the frame times of two engine builds by hand until there is a switch for it.
+
+**`--approve` warns** (`warnings`) of each metric whose own runs lie too far apart to show a 10 % slowdown. Approve
+again on a quiet machine then: gates against such a baseline mostly say `cannot_tell`.
+
+**Software renderer** (llvmpipe): GPU, frame time and hitch limits are `not checked`, whatever was measured, and so are
+GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread and the load time are checked. If
+nothing could be checked the gate cannot tell.
 
 ## Reality survey
 
