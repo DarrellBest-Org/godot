@@ -1936,3 +1936,29 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Smart objects (`addons/aaa_ai`)
+
+Places in the world that advertise how AI agents can use them (`sit`, `hide`, `search`, `repair`, or any game-defined
+tags), with exclusive slot claims, enter/exit poses, deterministic spatial queries and an on-demand 3D debug view (G15).
+
+- `AaaSmartObject` (`smart_object.gd`, a `Node3D`): carries object-wide `tags`, `enabled`, and one or more local-space
+  slots (`add_slot(pose, slot_tags, enter_pose, exit_pose, metadata)`), each with `world_pose`, `world_enter_pose` and
+  `world_exit_pose`. Defines no `_process` or `_physics_process`; transform notifications stay off until registered in an
+  index and turn back off on unregister, so unused objects cost nothing.
+- `AaaSmartObjectIndex` (`smart_object_index.gd`, a `RefCounted`): flat packed-array XZ spatial hash (`cell_size` 12 m by
+  default) with O(1) doubly-linked bucket updates for moving objects (lazy flush on query), 64-bit tag bitmasks,
+  generational 32-bit slot handles, and deterministic ordering (ascending 3D distance squared, ties broken by
+  registration order). `query_into()` and `query_nearest()` run with zero per-frame allocation.
+- Exclusive claims and lifecycle: `claim(handle, agent, timeout_sec)` reserves a `STATE_FREE` slot (`STATE_CLAIMED`),
+  `begin_use(handle, agent, use_timeout_sec)` marks it `STATE_USED`, `renew_claim()` extends travel timeout, and
+  `release()` / `release_all_for_agent()` free it. Agents are tracked by `Object.get_instance_id()` (no strong
+  reference), so freed `Node` or `RefCounted` agents release automatically on query, claim, state check, `prune()` or
+  deterministic `advance(delta_sec)`. Emits `slot_claimed`, `slot_used` and `slot_released(handle, obj, idx, reason)`.
+- Debug view: `build_debug_mesh()` / `update_debug_mesh(target)` builds a single-draw-call unshaded `ArrayMesh` showing
+  free (green), claimed (amber), used (red) and disabled (grey) slots, `-Z` facing arrows, height-coded beacons, and
+  cyan/violet enter/exit markers. Costs nothing until created.
+- Budget and checks (`tests/test_smart_objects.py`, `addons/aaa_ai/smart_object_check.gd`):
+  - Target limit: 200 queries over 5,000 objects in <= 1.0 ms on one 2020 desktop core (test allows 2.0 ms).
+  - Headless check: `godot --headless --path game --script res://addons/aaa_ai/smart_object_check.gd`.
+  - Rendered debug picture: `godot --path game --script res://addons/aaa_ai/smart_object_check.gd -- debug <out_dir>`.
