@@ -7,3 +7,7 @@ white_alder.glb filter=lfs diff=lfs merge=lfs -text
 white_alder_far_albedo.png filter=lfs diff=lfs merge=lfs -text
 white_alder_far_leaf.png filter=lfs diff=lfs merge=lfs -text
 white_alder_far_normal.png filter=lfs diff=lfs merge=lfs -text
+coast_live_oak.glb filter=lfs diff=lfs merge=lfs -text
+coast_live_oak_far_albedo.png filter=lfs diff=lfs merge=lfs -text
+coast_live_oak_far_leaf.png filter=lfs diff=lfs merge=lfs -text
+coast_live_oak_far_normal.png filter=lfs diff=lfs merge=lfs -text

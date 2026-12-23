@@ -328,7 +328,6 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Owed on Thor: GPU time of the pool on each preset, plants shown and hidden; what the dissolve's overdraw costs.
 - Owed on Thor (the cloud cannot push Git LFS): move `foliage/trees/tree_small_02.glb` back to LFS, with its line in `aaa/.gitattributes`.
 - Owed on Thor: GPU time of `slices/grove` (the oak is 152,000 triangles before its distance version): the leaf shader's hashed cut and the stand-ins' flecked shade add to it. The oak's swap with TAA on is checked in software only.
-- Owed on Thor (the cloud cannot push Git LFS): move `foliage/trees/coast_live_oak.glb` and its `_far_*.png` back to LFS (their lines in `foliage/trees/.gitattributes`).
 - Small: a stand-in throws a more solid shadow on the ground than the full tree (seen past the oak's swap).
 - Small: a stand-in's shaded side keeps its few sun flecks inside another object's shadow (`impostor.gdshaderinc`, `light()`).
 - Next species for `aaa grow-tree`: Fremont cottonwood, California bay laurel, toyon; then a second seed of each kind.
