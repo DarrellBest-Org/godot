@@ -11,6 +11,9 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	_script = GDScript.new()
+	_script.source_code = SCRIPTED
+	_script.reload()
 	var report := {
 		"teleport": await _teleport(),
 		"edge": await _edge(400.0, 0.2, 1.0),
@@ -22,6 +25,9 @@ func _run() -> void:
 		"tile_place_error_mm": await _tile_place(),
 		"wander_mm": _wander(),
 		"physics": await _physics(),
+		"late": await _late(2048.0, false),
+		"late_mirror": await _late(2048.0, true),
+		"late_short_shift": await _late(300.0, false),
 	}
 	await process_frame
 	report["orphans"] = Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
@@ -108,18 +114,18 @@ func _edge(far: float, delay: float, update: float) -> Dictionary:
 	return {"loads": counts[0], "unloads": counts[1], "edge_tile_loaded": kept}
 
 
+static var _script: GDScript  # compiled once, on the main thread: on several workers at once Godot 4.7.2 can crash
+
+
 static func _scripted(_cell: Vector2i) -> Node:
 	var tile := Node3D.new()
 	var folder := Node3D.new()
 	folder.name = "Folder"
 	tile.add_child(folder)
 	folder.owner = tile
-	var script := GDScript.new()
-	script.source_code = SCRIPTED
-	script.reload()
 	var door := Node3D.new()
 	door.name = "Door"
-	door.set_script(script)
+	door.set_script(_script)
 	folder.add_child(door)
 	door.owner = tile
 	for part in ["Handle", "Hinge"]:
@@ -371,6 +377,117 @@ func _physics() -> Dictionary:
 	return report
 
 
+static func _solid(cell: Vector2i) -> Node:
+	var tile := Node3D.new()
+	tile.name = "%d_%d" % [cell.x, cell.y]
+	var ground := StaticBody3D.new()
+	tile.add_child(ground)
+	_shape(ground, Vector3(128, 1, 128))
+	ground.position = Vector3(64, -0.5, 64)
+	var box := RigidBody3D.new()
+	box.name = "Box"
+	tile.add_child(box)
+	_shape(box, Vector3.ONE)
+	box.position = Vector3(64, 0.5, 64)
+	return tile
+
+
+## Origin shifts with tiles left for later: whether any tile that is out of place, there or where it belongs, could be
+## seen when it is drawn, or is near the camera, while that turns 25 degrees a frame. Looked for with points all over the tiles, not
+## with the streamer's own planes. Then the same for a turn after `_process`, before and after the check at drawing.
+func _late(shift: float, mirror: bool) -> Dictionary:
+	root.size = Vector2i(1280, 720)
+	var world := Node3D.new()
+	root.add_child(world)
+	var streamer := _streamer(128.0, 640.0, 768.0, _solid)
+	var origin := AaaFloatingOrigin.new()
+	origin.enabled = false
+	var cameras: Array[Camera3D] = [Camera3D.new()]
+	var focus := cameras[0]
+	world.add_child(focus)
+	if mirror:  # another viewport that shows the same world, from the same place, backwards
+		var viewport := SubViewport.new()
+		viewport.size = Vector2i(256, 256)
+		world.add_child(viewport)
+		cameras.append(Camera3D.new())
+		viewport.add_child(cameras[1])
+	for camera in cameras:
+		camera.far = 512.0
+		camera.position = Vector3(1000, 30, 20)
+		camera.make_current()
+	streamer.add_focus(focus)
+	world.add_child(streamer)
+	world.add_child(origin)
+	await _settle(streamer)
+	for tick in 60:
+		await physics_frame
+	var boxes := {}
+	for cell in streamer.loaded_cells():
+		boxes[cell] = origin.to_world(streamer.tile_at(cell).get_node("Box").global_position)
+	var report := {
+		"tiles": boxes.size(), "most_late": 0, "wrong": 0, "wrong_before_drawing": 0, "wrong_at_drawing": 0,
+		"frames": 0, "moved_at_once": 0,
+	}
+	for trial in 12:
+		await physics_frame
+		if mirror:
+			cameras[1].global_transform = focus.global_transform.rotated_local(Vector3.UP, PI)
+		origin.shift_by(Vector3(shift, 0, 0).rotated(Vector3.UP, trial * 0.5) * (1.0 if trial % 2 == 0 else -1.0))
+		report["moved_at_once"] = maxi(report["moved_at_once"], streamer.stats()["moved_at_once"])
+		report["most_late"] = maxi(report["most_late"], streamer.stats()["late"])
+		report["wrong"] += _out_of_place(streamer, cameras)
+		if trial % 3 == 2:
+			focus.rotate_y(PI)
+			report["wrong_before_drawing"] += _out_of_place(streamer, cameras)
+			RenderingServer.frame_pre_draw.emit()
+			report["wrong_at_drawing"] += _out_of_place(streamer, cameras)
+		var frames := 0
+		while streamer.stats()["late"] > 0:
+			await process_frame
+			RenderingServer.frame_pre_draw.emit()  # as before every drawn frame; headless there are none
+			report["wrong"] += _out_of_place(streamer, cameras)
+			for camera in cameras:
+				camera.rotate_y(deg_to_rad(25))
+			frames += 1
+		report["frames"] = maxi(report["frames"], frames)
+		await _settle(streamer)
+	for tick in 30:
+		await physics_frame
+	var moved := 0.0
+	var error := 0.0
+	for cell: Vector2i in boxes:
+		var tile := streamer.tile_at(cell) as Node3D
+		error = maxf(error, (tile.position - streamer.cell_position(cell)).length())
+		var now := origin.to_world(tile.get_node("Box").global_position)
+		var was: PackedFloat64Array = boxes[cell]
+		moved = maxf(moved, Vector3(now[0] - was[0], now[1] - was[1], now[2] - was[2]).length())
+	report["place_error_mm"] = error * 1000.0
+	report["boxes_moved_mm"] = moved * 1000.0
+	world.free()
+	return report
+
+
+## Tiles out of place that a camera could see, where they are or where they belong, or that lie within 192 m of it.
+func _out_of_place(streamer: AaaWorldStreamer, cameras: Array[Camera3D]) -> int:
+	var wrong := 0
+	for tile: Node3D in streamer.get_children():
+		var part := tile.name.split("_")
+		var belongs := streamer.cell_position(Vector2i(part[0].to_int(), part[1].to_int()))
+		if (tile.position - belongs).length() < 0.01:
+			continue
+		var seen := false
+		for x in 9:
+			for z in 9:
+				for y: float in [0.0, 15.0, 30.0, 80.0]:
+					var point := Vector3(x * 16.0, y, z * 16.0)
+					for camera in cameras:
+						seen = seen or camera.is_position_in_frustum(tile.position + point)
+						seen = seen or camera.is_position_in_frustum(belongs + point)
+						seen = seen or (belongs + point - camera.global_position).length() < 192.0
+		wrong += int(seen)
+	return wrong
+
+
 func _box(world: Node3D, at: Vector3) -> RigidBody3D:
 	var body := RigidBody3D.new()
 	world.add_child(body)
@@ -379,7 +496,7 @@ func _box(world: Node3D, at: Vector3) -> RigidBody3D:
 	return body
 
 
-func _shape(body: Node3D, size: Vector3) -> void:
+static func _shape(body: Node3D, size: Vector3) -> void:
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = size
