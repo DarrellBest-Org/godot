@@ -3,8 +3,9 @@ extends SceneTree
 ##
 ##     godot --headless --path game --script res://addons/aaa_data/aaa_data_check.gd -- <work_dir>
 ##
-## Prints one JSON line "BUILD DATA {json}" carrying round-trip, live-reload, bad-reload, isolation,
-## idle-cost, and 100,000-row load/lookup benchmark metrics.
+## Writes the full report to `<work_dir>/report.json` (preserving arbitrary Unicode such as U+2028
+## intact without stdout line-splitting) and prints one ASCII summary line "BUILD DATA {json}"
+## carrying `load_ms`, `lookup_us`, `memory_bytes`, and `cpu_ms`.
 
 const Table := preload("res://addons/aaa_data/table.gd")
 const TableSchema := preload("res://addons/aaa_data/table_schema.gd")
@@ -49,9 +50,20 @@ func _run() -> void:
 		"memory_bytes": int(scale_str.get("memory_bytes", 0)),
 		"cpu_ms": float(idle_res.get("idle_cpu_ms", -1.0)),
 	}
-	print("BUILD DATA " + JSON.stringify(report))
+	var report_path: String = work_dir.path_join("report.json")
+	var wrote_report: bool = _write_bytes(report_path, JSON.stringify(report).to_utf8_buffer())
+	var summary_line: Dictionary = {
+		"ok": wrote_report and bool(roundtrip.get("ok", false)) and bool(reload_res.get("ok", false)),
+		"report": "report.json",
+		"load_ms": float(scale_str.get("load_median_ms", -1.0)),
+		"load_max_ms": float(scale_str.get("load_ms", -1.0)),
+		"lookup_us": float(scale_str.get("lookup_us", -1.0)),
+		"memory_bytes": int(scale_str.get("memory_bytes", 0)),
+		"cpu_ms": float(idle_res.get("idle_cpu_ms", -1.0)),
+	}
+	print("BUILD DATA " + JSON.stringify(summary_line))
 	await process_frame
-	quit(0)
+	quit(0 if wrote_report else 1)
 
 
 func _check_roundtrip(work_dir: String) -> Dictionary:

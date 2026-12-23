@@ -899,7 +899,12 @@ def godot_data_report(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[st
     settings = replace(Settings.load(), root=ROOT, project=ROOT / "game", artifacts=work_dir / "artifacts")
     lines = Platform(settings).build("res://addons/aaa_data/aaa_data_check.gd", [str(work_dir)])["lines"]
     line = next(entry for entry in lines if entry.startswith("BUILD DATA "))
-    return expected, dict(json.loads(line[len("BUILD DATA ") :]))
+    summary = dict(json.loads(line[len("BUILD DATA ") :]))
+    assert summary["ok"] is True
+    report = dict(json.loads((work_dir / str(summary["report"])).read_text(encoding="utf-8")))
+    assert summary["load_ms"] == report["load_ms"] and summary["lookup_us"] == report["lookup_us"]
+    assert summary["memory_bytes"] == report["memory_bytes"] and summary["cpu_ms"] == report["cpu_ms"]
+    return expected, report
 
 
 @pytest.mark.godot
