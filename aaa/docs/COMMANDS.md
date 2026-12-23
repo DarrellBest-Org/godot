@@ -1321,6 +1321,46 @@ the sky with its material's `energy_multiplier`, not `background_energy_multipli
 twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/portrait-vs-cycles.jpg`,
 `docs/images/portrait-expressions.jpg`, `docs/images/portrait-wrinkles.jpg`.
 
+## Shadow tuning (`AaaShadowTuning`) and contact shadows
+
+**Which to use (measured 2026-12-23, software renderer).** Tune the sun's shadow map first: `AaaShadowTuning.tighten(sun)`
+(`addons/aaa_render/shadow_tuning.gd`) sets a directional light's bias, normal bias and blur (0.06, 0.6, 0.6). Nothing
+calls it by itself. On real assets (`slices/contact/assets_check.gd`: a railing, a fence, a ladder, a rack, a crate,
+chairs and plants from `assets/polyhaven`, the pool sun's shadow settings, 4096 atlas, 960x540, no MSAA) it halves the
+error on the pixels shadows change, as mean linear luminance error against a 16384 shadow map fitted to the view
+(26,821 pixels; a reviewer reproduced these to the fourth digit):
+
+| Setup | Shadow pixels | Whole frame |
+|---|---|---|
+| no effect | 0.0435 | 0.00239 |
+| `AaaShadowTuning` only | **0.0197** | **0.00118** |
+| engine contact shadows, length 0 / 1 / 2 | 0.0496 / 0.0532 / 0.0544 | 0.0036 to 0.0042 |
+| engine, length 2, thickness 0.003 | 0.0449 | 0.00264 |
+| engine, length 2, thickness 0.03 | 0.0636 | 0.00759 |
+| engine, length 2, blur 0 / 4 | 0.0535 / 0.0528 | |
+
+The engine's own contact shadows (this fork's master only: `rendering/lights_and_shadows/contact_shadow/enabled`, which
+4.7.2 and `aaa/4.7` do not have) move the frame further from the reference than having none. On Thor's integrated AMD
+GPU (RADV, 960x540, one process per case, 3 rounds, median, 2026-12-23) they cost 3.05 ms off, 6.19 ms at length 2
+(+3.1) and 4.28 ms at length 0 (+1.2); they change 1.9% to 2.7% of the pixels and score 0.0471 (length 0) and 0.0611
+(length 2) on the shadow pixels against 0.0386 with nothing. Do not switch them on to ground props; tune the shadow map.
+
+A screen-space add-on (`AaaContactShadows`, a CompositorEffect marching a ray per pixel through the depth buffer) was
+built for this and left out: on these assets it changed 0.07% of the pixels and the error stayed 0.0438; its only gain was
+on a synthetic stair of 2 cm slats (0.088 to 0.040), at +0.8 to 1.0 ms on the iGPU. It can come back when a real scene
+needs it (commit 8a44751d5b of the PR that carried it, fork #203). Picture of the cases:
+`docs/images/contact-shadows-assets.png`.
+
+Reproduce: one case per process, because toggling the engine's project setting in one process gave order-dependent frames:
+
+    godot --path game --script res://slices/contact/assets_check.gd -- out.png '{"msaa":0,"tight":true}'
+
+Case keys are in the script's header (`engine`, `length`, `thickness`, `blur`, `tight`, `reference`, `msaa`); it prints
+`GPU_MS`. `slices/contact/assets_compare.py DIR off reference tight` scores the frames. `pytest tests/test_contact_shadows.py`
+renders `off`, `tight` and `reference` and checks tuning closes at least 30% of the error.
+
+llvmpipe leaves the depth buffer empty at 2x MSAA, so a screen-space effect does nothing there: use `"msaa":0`.
+
 ## Motion blur (`AaaMotionBlur`)
 
 `AaaMotionBlur` (`addons/aaa_render/motion_blur.gd`) is a CompositorEffect that blurs each pixel along its own path on
