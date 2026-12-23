@@ -158,15 +158,16 @@ class Regions:
 
     marks: np.ndarray
 
-    def lips(self, p: np.ndarray) -> np.ndarray:
-        """The red of the lips, as a soft mask: inside the outer lip outline seen from the front."""
+    def lips(self, p: np.ndarray, soft: float = 0.05) -> np.ndarray:
+        """The red of the lips, as a soft mask: inside the outer lip outline seen from the front. ``soft``: blur of its
+        edge in centimetres."""
         outline = np.vstack([polyline(self.marks[48:55], 40), polyline(self.marks[[54, 55, 56, 57, 58, 59, 48]], 40)])
         low, high = outline[:, :2].min(0) - 0.6, outline[:, :2].max(0) + 0.6
         scale = 120.0
         size = np.ceil((high - low) * scale).astype(int)
         image = Image.new("L", tuple(size))
         ImageDraw.Draw(image).polygon([tuple(q) for q in (outline[:, :2] - low) * scale], fill=255)
-        mask = ndimage.gaussian_filter(np.asarray(image, np.float32) / 255.0, 0.05 * scale)
+        mask = ndimage.gaussian_filter(np.asarray(image, np.float32) / 255.0, soft * scale)
         at = (p[..., :2] - low) * scale
         flat = ndimage.map_coordinates(mask, [at[..., 1], at[..., 0]], order=1, mode="constant")
         return flat * (p[..., 2] > outline[:, 2].min() - 1.0)

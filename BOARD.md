@@ -42,8 +42,6 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G3 | Virtual geometry (Nanite-class): score after step 6c (#255). Next: skinned meshes in page files and from import. Compute raster for micro-triangles once Thor's GPU can time it. Engine C++ on `aaa/4.7` | Claude (Angel's thread) | in review | `feature/project-thread-izm380` | #255 | 2026-12-23 01:25 | steps 1 to 7b merged (#72, #82, #107, #118, #130, #148, #171, #184, #200, #208, #231, #238, #252); GPU times owed on Thor |
 | R5 | Contact shadows and shadow softness: screen-space contact shadows from depth (game-agnostic compositor effect) so props, debris and tile edges ground themselves where shadow maps are too coarse, with a penumbra that widens with distance from the caster | Claude (Angel's thread, Opus subagent) | claimed | `claude/contact-shadows` | | 2026-12-22 13:10 | needs no engine build |
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
-| G11, R12 | Photoreal people, step 8: eyes, mouths, cheeks and short hair that hold up at arm's length in daylight | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 22:48 | `aaa_character` and `blender/character` only |
-| G11, R12 | Photoreal people, step 9: faces that hold up in shade, by flashlight and from the side | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-23 00:32 | after #243; `aaa_character` and `blender/character` only |
 
 ## Free to claim (highest impact first)
 
@@ -57,3 +55,4 @@ From the catalog's build order. Claim one by adding a row above.
 - R14, R13: terrain and water
 - G14: destruction
 - G18, G16: cinematics sequencer, VFX graph
+| G11, R12 | Photoreal people, step 11: heads on a body that another shader draws (neck shine), softer front hairline, thinner brows | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-23 02:45 | after #257; `aaa_character` and `blender/character` only |

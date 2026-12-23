@@ -406,9 +406,10 @@ irregular slump instead of a dome.
 kind: `res://addons/aaa_rubble/pieces/brick.tres` (whole, half and chipped bricks, mortared lumps of 3 to 12),
 `stucco.tres` (cement stucco up to 0.9 m with its wire, and plaster on wood lath), `concrete.tres` (chips, chunks, slabs
 up to 1.9 m, two with bent bars, and whole and broken block), `timber.tres` (splinters, broken studs, joists up to 2.4 m,
-boards, plywood and a piece of framing) and `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
-stack). Timber and roof tile have no cut shape: give them the fifth and sixth entries of `kind_shares`, which count only with
-those sets. From code: `field.piece_sets = [load(...)]`,
+boards, plywood and a piece of framing), `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
+stack) and `shingle.tres` (composition shingles: scraps, strips, torn mats, and pieces of the deck up to 2.4 m on snapped
+rafters, for the heap of a wood house). Timber, roof tile and shingles have no cut shape: give them the fifth, sixth and
+eighth entries of `kind_shares` (the seventh is the litter's and stays 0), which count only with those sets. From code: `field.piece_sets = [load(...)]`,
 before `prepare_offline_data()` where that is used. `litter.tres` is not rubble but what lies on it: handfuls of splinters,
 crumbs and paper scraps, single sheets and rags. With it in `piece_sets` a heap gets `litter_density` handfuls a square meter
 (20), laid on the highest thing under them, never over a gap, and thinning out on the floor round the heap; `cloth_colors`
@@ -416,7 +417,7 @@ colours the rags, and the `litter` count in the state is apart from the fragment
 `aaa_litter` does it. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
 block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
 `paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
-`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The paint on concrete has flaked and faded
+`brick_color` and `roof_tile_color` the clay, `shingle_color` the granules; broken cement, mortar, wood and wire keep the scan's colour. The paint on concrete has flaked and faded
 (`finish_wear` of the set's material, 0 for none). The heap's body becomes dust and grit (`pieces/fines_*.jpg`) in the
 colour of the pieces that fills the hollows between them, and every piece is let down until it lies on it or on another
 piece (`heap_fill.gd`; not on a `soil` bank). The threaded path has no such body, as before. Each piece holds three levels
@@ -426,7 +427,7 @@ frame draws. All shapes of a set about as long are one draw a cell: the mesh onl
 of three sets takes 119 multimeshes. Large pieces, and medium ones within about 12 m, cast shadows from their far version.
 A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material of
 that shader. The sets are made by `blender/rubble_brick.py`, `rubble_stucco.py`, `rubble_concrete.py`,
-`rubble_timber.py`, `rubble_rooftile.py` and `rubble_litter.py`; sources are in
+`rubble_timber.py`, `rubble_rooftile.py`, `rubble_litter.py` and `rubble_shingle.py`; sources are in
 `pieces/SOURCES_*.md`. Godot 4.7.2 counts the triangles of a multimesh with levels of detail for one instance only, so
 do not measure heaps by its primitive counter.
 `piece_check.gd` checks them headless.
@@ -1272,7 +1273,10 @@ python portrait_reference.py ../../game smile.png --view view_2_close --face mou
 `--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
 nobody's likeness and needs no credit. Six examples are in
 `blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
-`brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men. `--size 4096` needs more
+`brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
+`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` "swept"
+is short hair brushed back from the forehead, without a parting. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
+and after the eyes, mouths and cheeks of 2026-12-22. `--size 4096` needs more
 than 15 GB of memory, 3072 about 9 GB, 2048 about 4 GB. `--light` leaves out the subdivision: 55,000 triangles
 instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
 
@@ -1869,5 +1873,11 @@ Limits:
 - `max_loads` is 1: in Godot 4.7.2 without a renderer, `ResourceLoader` threads that load scenes at the same time now and then
   mix up RIDs ("Attempting to initialize the wrong RID", then "Parameter "material" is null"). Not seen with Vulkan. With one load at a time it still happened once in about 40
   flights here (a tile was being freed while another loaded), and `aaa world-stream` then fails with that error: run it again.
+  Fixed on `aaa/4.7` by PR 193 (threads can create resources at the same time) for the several-loads case: with 144 city-like
+  tiles of 264 nodes each (`slices/world/build_city.gd`, `ResourceLoader.load_threaded_request` only, no add-on, headless), the
+  4.7.2-based build used until now failed 3 of 8 runs with 4 loads at once, and a build of `aaa/4.7` at 02ceca30ea gave 0 errors
+  in 8 runs with 4 loads and 0 in 8 runs with 8 loads. Simple box tiles did not reproduce the error on either build. The
+  one-load "material is null" above is neither reproduced nor claimed fixed. Use that build before raising `max_loads`; the
+  default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
