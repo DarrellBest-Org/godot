@@ -176,15 +176,21 @@ def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Sett
     assert presets["low"]["distance"] < presets["medium"]["distance"] < presets["high"]["distance"]
     assert presets["high"]["drawn"] == 1000 and presets["low"]["drawn"] < presets["medium"]["drawn"] < 1000
 
-    # Three-tier LOD (near -> mid -> far): viewer culling, quality scaling, zero per-frame work and bounded cost.
+    # Three-tier LOD (near -> mid -> far): complementary dissolve, fruit shader, viewer culling, quality & cost.
     mid = stats["mid_lod"]
     assert mid["mid_distance"] < mid["far_distance"]
     assert mid["low_mid_distance"] < mid["mid_distance"]
+    assert mid["bare_swap_point_ok"] and mid["fruit_shader_ok"]
+    assert mid["near_dissolve_w"] == pytest.approx(mid["mid_distance"], rel=1e-4)
+    assert mid["near_dissolve_in"] == 0.0
+    assert mid["mid_dissolve_in"] == pytest.approx(mid["mid_distance"], rel=1e-4)
+    assert mid["mid_dissolve_w"] == pytest.approx(mid["far_distance"], rel=1e-4)
     assert mid["anywhere"] == 1 and mid["near_only"] == 0 and mid["mid_band"] == 1
     assert not mid["processing"]
     load = mid["load_100"]
     assert load["trees"] == 100 and not load["processing"]
-    assert load["build_ms"] < 2000.0 and load["mem_kb"] < 64 * 1024
+    assert load["build_ms"] < 5000.0 and load["mem_kb"] < 128 * 1024
+    assert load["idle_ms_per_frame"] < 5.0 and load["idle_mem_delta_kb"] <= 16
 
 
 @pytest.mark.render

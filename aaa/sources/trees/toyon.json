@@ -23,11 +23,11 @@
    0.62,
    0.25
   ],
-  "points": 3000,
-  "clumps": 30,
-  "clumped": 0.8,
-  "clump_radius": 0.25,
-  "shell": 0.6,
+  "points": 3200,
+  "clumps": 34,
+  "clumped": 0.78,
+  "clump_radius": 0.26,
+  "shell": 0.32,
   "uneven": 0.28
  },
  "branching": {
@@ -41,8 +41,8 @@
   "smooth": 2
  },
  "sprigs": {
-  "bearing_radius": 0.0085,
-  "spacing": 0.055,
+  "bearing_radius": 0.013,
+  "spacing": 0.052,
   "length": 0.44,
   "aspect": 1.0,
   "angle": [20, 65],
@@ -53,7 +53,7 @@
   "bends": 1,
   "scatter": 0.5,
   "round": 0.7,
-  "bare_inner": 0.62,
+  "bare_inner": 0.24,
   "most": 6000,
   "grid": [2, 2],
   "bunch": 0.4
@@ -62,14 +62,16 @@
   "kind": "panicle",
   "size": 512,
   "grid": [2, 2],
-  "span": 0.095,
-  "berry_radius": 0.0035,
-  "berries": 28,
-  "colour": [0.76, 0.08, 0.06],
+  "span": 0.145,
+  "berry_radius": 0.0046,
+  "berries": 72,
+  "colour": [0.94, 0.1, 0.05],
   "stem_colour": [0.36, 0.25, 0.16],
-  "roughness": 0.32,
-  "min_shell": 0.56,
-  "most": 320
+  "roughness": 0.3,
+  "min_shell": 0.52,
+  "outward_offset": 0.10,
+  "shade_scale": 0.25,
+  "most": 880
  },
  "bark": {
   "polyhaven": "chinese_hackberry_bark",

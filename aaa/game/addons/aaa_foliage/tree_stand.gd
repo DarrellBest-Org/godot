@@ -10,7 +10,9 @@ extends Node3D
 ## size, so big trees keep their mesh for longer than bushes. AaaQuality shortens that distance on lower presets.
 
 const LEAF_SHADER := preload("res://addons/aaa_foliage/shaders/leaf.gdshader")
+const FRUIT_SHADER := preload("res://addons/aaa_foliage/shaders/fruit.gdshader")
 const BARK_SHADER := preload("res://addons/aaa_foliage/shaders/bark.gdshader")
+const BARK_CUTOUT_SHADER := preload("res://addons/aaa_foliage/shaders/bark_cutout.gdshader")
 const TWIGS_SHADER := preload("res://addons/aaa_foliage/shaders/twigs.gdshader")
 ## What the bark shaders read from the imported material, by the same names.
 const BARK_PARAMETERS: Array[StringName] = [&"albedo_texture", &"normal_texture", &"normal_scale", &"roughness",
@@ -88,6 +90,8 @@ const TRIES_PER_TREE := 40
 		_queue()
 @export_group("Leaves")
 @export var leaf_material := "leaves"
+## Material name substring for cut-out fruit surfaces (berries, umbels): alpha-scissor, repeat_disable, no green tint.
+@export var fruit_material := "fruit"
 ## One tint per tree is picked between these two, so a stand is not one green. A few steps (TINT_STEPS), to share materials.
 @export var tint_a := Color(1.0, 1.0, 1.0):
 	set(value):
@@ -177,11 +181,17 @@ func mid_distance(index: int) -> float:
 	return _mid_gates[index].get_meta(&"radius") * mid_radii * float(AaaQuality.value("foliage_distance"))
 
 
-## The point swap_distance() is measured to, in world space: the middle of the tree, not its foot.
+## The point swap_distance() or mid_distance() is measured to, in world space: the middle of the tree, not its foot.
 func swap_point(index: int) -> Vector3:
+	if index < 0:
+		return global_position
 	if index < _gates.size() and _gates[index] != null:
 		return _gates[index].global_position
-	return _mid_gates[index].global_position
+	if index < _mid_gates.size() and _mid_gates[index] != null:
+		return _mid_gates[index].global_position
+	if index < _trees.size() and _trees[index] != null:
+		return _trees[index].global_position
+	return global_position
 
 
 ## AaaQuality calls this when a preset is applied.
@@ -197,7 +207,11 @@ func quality_changed() -> void:
 		var far_wanted := far_gate != null and _seen_from_afar(center, far_dist * (1.0 - FAR_MARGIN))
 		var mid_limit := far_dist * (1.0 - FAR_MARGIN) if far_wanted else NEVER
 		var mid_end := far_dist * (1.0 + FAR_MARGIN) if far_wanted else NEVER
-		var mid_wanted := mid_gate != null and mid_dist < mid_limit and _seen_in_band(center, mid_dist, mid_end)
+		var mid_wanted := (
+			mid_gate != null
+			and mid_dist * (1.0 + FAR_MARGIN) < mid_limit
+			and _seen_in_band(center, mid_dist * (1.0 - FAR_MARGIN), mid_end)
+		)
 		if mid_wanted and _mid[i] == null:
 			_mid[i] = _add_mid(_entries[i], far_gate)
 		elif not mid_wanted and _mid[i] != null:
@@ -209,25 +223,29 @@ func quality_changed() -> void:
 			_far[i].queue_free()
 			_far[i] = null
 		if mid_gate != null:
-			mid_gate.visibility_range_begin = mid_dist if mid_wanted else (far_dist * (1.0 + FAR_MARGIN) if far_wanted else NEVER)
+			mid_gate.visibility_range_begin = (
+				mid_dist * (1.0 + FAR_MARGIN) if mid_wanted else (far_dist * (1.0 + FAR_MARGIN) if far_wanted else NEVER)
+			)
 			if mid_wanted:
-				var mid_begin := maxf(mid_dist - float(mid_gate.get_meta(&"radius")), 0.01)
+				var mid_begin := maxf(mid_dist * (1.0 - FAR_MARGIN) - float(mid_gate.get_meta(&"radius")), 0.01)
 				for part: GeometryInstance3D in _parts(_mid[i]):
 					part.visibility_range_begin = mid_begin
 		if far_gate != null:
 			if far_wanted:
 				_far[i].visibility_range_begin = maxf(far_dist * (1.0 - FAR_MARGIN) - float(far_gate.get_meta(&"radius")), 0.01)
 			far_gate.visibility_range_begin = far_dist * (1.0 + FAR_MARGIN) if far_wanted else NEVER
-		# A swap distance of 0 tells the shaders there is nothing to hand over to.
-		var dissolve := Vector4(center.x, center.y, center.z, far_dist if far_wanted else 0.0)
-		var near_dissolve := Vector4(center.x, center.y, center.z, 0.0) if mid_wanted else dissolve
+		# Complementary dithered dissolve across both near->mid and mid->far: no two tiers draw at 100% together.
+		var far_dissolve := Vector4(center.x, center.y, center.z, far_dist if far_wanted else 0.0)
+		var near_dissolve := Vector4(center.x, center.y, center.z, mid_dist) if mid_wanted else far_dissolve
 		for part: GeometryInstance3D in _parts(_trees[i]):
 			part.set_instance_shader_parameter(&"dissolve", near_dissolve)
+			part.set_instance_shader_parameter(&"dissolve_in", 0.0)
 		if mid_wanted:
 			for part: GeometryInstance3D in _parts(_mid[i]):
-				part.set_instance_shader_parameter(&"dissolve", dissolve)
+				part.set_instance_shader_parameter(&"dissolve", far_dissolve)
+				part.set_instance_shader_parameter(&"dissolve_in", mid_dist)
 		if far_wanted:
-			_far[i].set_instance_shader_parameter(&"dissolve", dissolve)
+			_far[i].set_instance_shader_parameter(&"dissolve", far_dissolve)
 
 
 ## Whether some camera position is farther than `distance` from `point`.
@@ -329,11 +347,11 @@ func _build() -> void:
 		_mid.append(null)  # quality_changed() builds those that can be seen
 		_far.append(null)
 		var near_parent := mid_gate if mid_gate != null else gate
-		_configure_parts(tree, entry[2], near_parent, gate != null)
+		_configure_parts(tree, entry[2], near_parent, near_parent != null)
 	quality_changed()
 
 
-func _configure_parts(tree: Node3D, tint_step: int, parent_gate: MeshInstance3D, has_far: bool) -> void:
+func _configure_parts(tree: Node3D, tint_step: int, parent_gate: MeshInstance3D, has_lod: bool) -> void:
 	for part: MeshInstance3D in _parts(tree):
 		part.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		part.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows
@@ -346,7 +364,9 @@ func _configure_parts(tree: Node3D, tint_step: int, parent_gate: MeshInstance3D,
 				continue
 			if leaf_material in material.resource_name:
 				part.set_surface_override_material(surface, _leaves(material, tint_step))
-			elif has_far:
+			elif fruit_material in material.resource_name:
+				part.set_surface_override_material(surface, _fruit(material))
+			elif has_lod:
 				part.set_surface_override_material(surface, _bark(material))
 
 
@@ -383,7 +403,7 @@ func _add_mid_gate(entry: Array, far_gate: MeshInstance3D, near_tree: Node3D) ->
 	var box := AABB()
 	var first := true
 	for part: MeshInstance3D in _parts(near_tree):
-		var part_box := part.get_aabb()
+		var part_box := _local_to(part, near_tree) * part.get_aabb()
 		box = part_box if first else box.merge(part_box)
 		first = false
 	gate.position = placed * box.get_center()
@@ -391,12 +411,22 @@ func _add_mid_gate(entry: Array, far_gate: MeshInstance3D, near_tree: Node3D) ->
 	return gate
 
 
-## The middle-distance mesh of one placed tree, sharing the stand's leaf and bark materials.
+## Transform from `node`'s local space to its ancestor `root_node`'s local space.
+func _local_to(node: Node3D, root_node: Node3D) -> Transform3D:
+	var xform := Transform3D.IDENTITY
+	var cur: Node3D = node
+	while cur != null and cur != root_node:
+		xform = cur.transform * xform
+		cur = cur.get_parent() as Node3D
+	return xform
+
+
+## The middle-distance mesh of one placed tree, sharing the stand's leaf, fruit and bark materials.
 func _add_mid(entry: Array, far_gate: MeshInstance3D) -> Node3D:
 	var mid := _mid_model(entry).instantiate() as Node3D
 	add_child(mid, false, Node.INTERNAL_MODE_FRONT)
 	mid.transform = entry[0]
-	_configure_parts(mid, entry[2], far_gate, far_gate != null)
+	_configure_parts(mid, entry[2], far_gate, true)
 	return mid
 
 
@@ -472,12 +502,35 @@ func _leaves(source: BaseMaterial3D, step: int) -> ShaderMaterial:
 	return _materials[key]
 
 
-## The model's own bark or twigs, able to dissolve into the impostor.
+## Cut-out fruit clusters (berries, umbels): alpha-scissor, repeat_disable, crown shade and LOD dissolve, no leaf tint.
+func _fruit(source: BaseMaterial3D) -> ShaderMaterial:
+	var key := "fruit_%d" % source.get_instance_id()
+	if not _materials.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = FRUIT_SHADER
+		material.set_shader_parameter(&"albedo", source.albedo_color)
+		material.set_shader_parameter(&"albedo_texture", source.albedo_texture)
+		material.set_shader_parameter(&"normal_texture", source.normal_texture)
+		material.set_shader_parameter(&"normal_scale", source.normal_scale)
+		material.set_shader_parameter(&"roughness", source.roughness)
+		material.set_shader_parameter(&"specular", source.metallic_specular)
+		material.set_shader_parameter(&"crown_shade", crown_shade)
+		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
+		_materials[key] = material
+	return _materials[key]
+
+
+## The model's own bark or twigs, able to dissolve across LOD handovers.
 func _bark(source: BaseMaterial3D) -> ShaderMaterial:
 	var key := "bark_%d" % source.get_instance_id()
 	if not _materials.has(key):
 		var material := ShaderMaterial.new()
-		material.shader = BARK_SHADER if source.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED else TWIGS_SHADER
+		if source.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+			material.shader = BARK_SHADER
+		elif source.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+			material.shader = BARK_CUTOUT_SHADER
+		else:
+			material.shader = TWIGS_SHADER
 		for parameter in BARK_PARAMETERS:
 			material.set_shader_parameter(parameter, source.get(parameter))
 		material.set_shader_parameter(&"albedo", source.albedo_color)

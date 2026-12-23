@@ -50,9 +50,12 @@ varying flat vec3 v_tint;
 varying float v_sky;  // share of the sky a point of the plant sees
 
 varying flat float dissolved;
+varying flat float dissolved_in;
 
 void vertex() {
-	dissolved = dissolve_share(dissolve, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, false);
+	vec3 viewer = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
+	dissolved = dissolve_share(dissolve, viewer, false);
+	dissolved_in = dissolve_in_share(dissolve, dissolve_in, viewer);
 	v_dry = 0.0;
 	v_open = 1.0;
 	v_tint = vec3(1.0);
@@ -80,7 +83,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (lod_dissolved(dissolved, FRAGCOORD.xy, false)) {
+	if (lod_dissolved(dissolved, FRAGCOORD.xy, false) || lod_dissolved(dissolved_in, FRAGCOORD.xy, true)) {
 		discard;
 	}
 	vec4 leaf = texture(albedo_texture, UV);

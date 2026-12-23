@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 from scipy import ndimage
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
 
 from aaa_platform import foliage, glb, sprigs
 from aaa_platform.errors import AaaError
@@ -40,6 +40,7 @@ class Tree:
     stats: dict[str, float]
     fruit: Part | None = None
     bare_wood: Part | None = None
+    dead_limb_ends: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -59,18 +60,23 @@ def mid_recipe(recipe: dict[str, Any]) -> dict[str, Any]:
     out["wood_simplify"] = float(recipe.get("wood_simplify", 1.0)) * 2.4
     if recipe.get("dead"):
         dead = dict(recipe["dead"])
-        # Keep min_radius intact so the trunk and primary snag height match the near model; save tris via coarser tubes.
+        # Drop fine secondary twigs below mid_min_radius for ~5k mid budget while keeping main limb reach intact.
+        dead["min_radius"] = max(float(dead["min_radius"]), float(dead.get("mid_min_radius", 0.015)))
+        dead["trunk_min_radius"] = float(recipe["dead"]["min_radius"])
         dead["peel_flaps"] = max(8, round(float(dead.get("peel_flaps", 30)) * 0.4))
         dead["texture_size"] = min(int(dead.get("texture_size", 512)), 256)
+        dead["bark_mask_size"] = min(int(dead.get("bark_mask_size", 1024)), 512)
         out["dead"] = dead
+        out["wood_simplify"] = float(recipe.get("wood_simplify", 1.0)) * 3.2
+        out["detail"] = float(recipe.get("detail", 1.0)) * 0.38
         return out
     out["thinnest"] = max(float(recipe.get("thinnest", 0.0)), float(recipe["trunk"]["radius"]) * 0.08, 0.016)
     sp = dict(recipe["sprigs"])
-    # Area-preserving card reduction: 34% of sprigs scaled by 1.58x in length keeps ~85% of projected leaf area
-    # without pushing the outer crown silhouette past the near tree's spread.
-    sp["most"] = max(120, round(float(sp["most"]) * 0.34))
-    sp["spacing"] = float(sp["spacing"]) * 1.70
-    sp["length"] = float(sp["length"]) * 1.58
+    # Area-preserving card reduction: ~41% of sprigs scaled by 1.62x in length preserves projected leaf cover
+    # across both dense and airy crowns while keeping spacing-limited species under half the near triangle count.
+    sp["most"] = max(120, round(float(sp["most"]) * 0.41))
+    sp["spacing"] = float(sp["spacing"]) * 1.62
+    sp["length"] = float(sp["length"]) * 1.62
     sp["bends"] = 1
     out["sprigs"] = sp
     lv = dict(recipe["leaves"])
@@ -95,10 +101,12 @@ def build(recipe_path: Path, out: Path, seed: int = 0, mid: bool = False) -> dic
         tree = grow(recipe, seed, 0.0)
         assert tree.bare_wood is not None
         bare_tex = sprigs.bare_wood_textures(recipe["dead"], int(recipe["dead"].get("texture_size", 512)), seed)
-        parts = [
-            glb.Surface(f"{out.stem}_bark", tree.wood, *bark),
-            glb.Surface(f"{out.stem}_bare_wood", tree.bare_wood, *bare_tex, roughness=0.9),
-        ]
+        peeled_albedo, _ = sprigs.peeled_bark_texture(bark[0], recipe["dead"], seed)
+        parts = []
+        if len(tree.wood.triangles) > 0:
+            parts.append(glb.Surface(f"{out.stem}_bark", tree.wood, peeled_albedo, bark[1], cut_out=True))
+        if len(tree.bare_wood.triangles) > 0:
+            parts.append(glb.Surface(f"{out.stem}_bare_wood", tree.bare_wood, *bare_tex, roughness=0.9))
     else:
         leaf = sprigs.compose(recipe, recipe_path.parent)
         tree = grow(recipe, seed, float(np.mean(np.asarray(leaf[0].getchannel("A")) > 127)))
@@ -106,7 +114,7 @@ def build(recipe_path: Path, out: Path, seed: int = 0, mid: bool = False) -> dic
             glb.Surface(f"{out.stem}_bark", tree.wood, *bark),
             glb.Surface(f"{out.stem}_leaves", tree.leaves, *leaf, roughness=0.6, cut_out=True),
         ]
-        if tree.fruit is not None:
+        if tree.fruit is not None and len(tree.fruit.triangles) > 0:
             fruit_tex = sprigs.compose_fruit(recipe, seed)
             rough = float(recipe["fruit"].get("roughness", 0.42))
             parts.append(glb.Surface(f"{out.stem}_fruit", tree.fruit, *fruit_tex, roughness=rough, cut_out=True))
@@ -182,9 +190,12 @@ def grow(recipe: dict[str, Any], seed: int = 0, leafy: float = 0.4) -> Tree:
     skeleton = _skeleton(recipe, rng)
     chains = _chains(skeleton)
     if recipe.get("dead"):
-        wood, bare_wood, dead_stats = _dead_wood(skeleton, chains, recipe, rng)
+        wood, bare_wood, dead_stats, limb_ends = _dead_wood(skeleton, chains, recipe, seed)
         empty = Part(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 3), int))
-        both = np.concatenate([wood.points, bare_wood.points]) if len(bare_wood.points) else wood.points
+        non_empty = [p.points for p in (wood, bare_wood) if len(p.points)]
+        if not non_empty:
+            raise AaaError("bad_recipe", "Dead tree recipe pruned all wood.")
+        both = np.concatenate(non_empty)
         return Tree(
             wood,
             empty,
@@ -199,6 +210,7 @@ def grow(recipe: dict[str, Any], seed: int = 0, leafy: float = 0.4) -> Tree:
                 **dead_stats,
             },
             bare_wood=bare_wood,
+            dead_limb_ends=limb_ends,
         )
     wood = _tubes(skeleton, chains, recipe, rng)
     leaves, count, dead_inner = _sprigs(skeleton, chains, recipe, rng)
@@ -206,6 +218,11 @@ def grow(recipe: dict[str, Any], seed: int = 0, leafy: float = 0.4) -> Tree:
     leaves, wood = _in_shade(leaves, leaves, leafy), _in_shade(wood, leaves, leafy)
     if fruit is not None:
         fruit = _in_shade(fruit, leaves, leafy)
+        shade_scale = float(recipe["fruit"].get("shade_scale", 0.35))
+        if fruit.second_uvs is not None and shade_scale != 1.0:
+            fruit = replace(
+                fruit, second_uvs=fruit.second_uvs * np.array([shade_scale, 1.0], dtype=fruit.second_uvs.dtype)
+            )
     top = max(float(wood.points[:, 1].max()), float(leaves.points[:, 1].max()))
     reach = leaves.points[:, [0, 2]]
     tri_count = len(wood.triangles) + len(leaves.triangles) + (len(fruit.triangles) if fruit is not None else 0)
@@ -250,7 +267,28 @@ def _crown_points(crown: dict[str, Any], rng: np.random.Generator) -> np.ndarray
         return np.stack([out * np.cos(angle), base + share * (top - base), out * np.sin(angle)], axis=1)
 
     total, clumped = int(crown["points"]), crown.get("clumped", 0.6)
-    middles = scatter(int(crown.get("clumps", 40)), 0.55)
+    masses = int(crown.get("masses", 0))
+    if masses > 0:
+        # Distinct heavy limb masses separated by real sky bays (e.g. open-grown valley oak).
+        mass_angles = (
+            np.linspace(0.0, 2 * np.pi, masses, endpoint=False)
+            + rng.uniform(-0.24, 0.24, masses)
+            + rng.uniform(0.0, 2 * np.pi)
+        )
+        mass_shares = np.linspace(0.14, 0.86, masses)
+        rng.shuffle(mass_shares)
+        mass_shares = np.clip(mass_shares + rng.uniform(-0.08, 0.08, masses), 0.10, 0.92)
+        mass_reach = limit(mass_shares, mass_angles) * rng.uniform(0.84, 1.18, masses)
+        mass_centers = np.stack(
+            [mass_reach * np.cos(mass_angles), base + mass_shares * (top - base), mass_reach * np.sin(mass_angles)],
+            axis=1,
+        )
+        m_size = crown.get("mass_radius", 0.26) * radius
+        n_clumps = int(crown.get("clumps", 32))
+        parent_m = mass_centers[rng.integers(0, masses, n_clumps)]
+        middles = parent_m + rng.normal(0, m_size * 0.45, parent_m.shape) * np.array([1.0, 0.6, 1.0])
+    else:
+        middles = scatter(int(crown.get("clumps", 40)), 0.55)
     pick = middles[rng.integers(0, len(middles), int(total * clumped))]
     size = crown.get("clump_radius", 0.16) * radius
     clumps = pick + rng.normal(0, size / 2, pick.shape) * np.array([1.0, 0.7, 1.0])
@@ -264,15 +302,17 @@ def _stems(recipe: dict[str, Any], rng: np.random.Generator) -> tuple[list[np.nd
     nodes: list[np.ndarray] = []
     parent: list[int] = []
 
-    def run(start: np.ndarray, at: int, heading: np.ndarray, length: float, wander: float, rise: float) -> int:
+    def run(start: np.ndarray, at: int, heading: np.ndarray, length: float, wander: float, rise: float) -> list[int]:
         here, last = start, at
+        made = []
         for _ in range(max(1, round(length / step))):
             heading = _unit(heading + rng.normal(0, wander, 3) + UP * rise)
             here = here + heading * step
             nodes.append(here)
             parent.append(last)
             last = len(nodes) - 1
-        return last
+            made.append(last)
+        return made
 
     turn = rng.uniform(0, 2 * np.pi)
     for stem in range(int(trunk.get("stems", 1))):
@@ -283,7 +323,8 @@ def _stems(recipe: dict[str, Any], rng: np.random.Generator) -> tuple[list[np.nd
         nodes.append(foot)
         parent.append(-1)
         heading = _unit(UP * np.cos(lean) + aside * np.sin(lean))
-        fork = run(foot, len(nodes) - 1, heading, trunk["clear"], trunk.get("wander", 0.04), trunk.get("rise", 0.0))
+        bole = run(foot, len(nodes) - 1, heading, trunk["clear"], trunk.get("wander", 0.04), trunk.get("rise", 0.0))
+        fork = bole[-1]
         for leader in range(int(trunk.get("leaders", 0))):
             around = angle + (leader + rng.uniform(-0.25, 0.25)) * 2 * np.pi / int(trunk["leaders"])
             low = np.radians(rng.uniform(*trunk["leader_angle"]))
@@ -294,6 +335,45 @@ def _stems(recipe: dict[str, Any], rng: np.random.Generator) -> tuple[list[np.nd
                 leader, int(trunk["clear"] / step / 3)
             )  # leaders leave one above another, not from a point
             run(nodes[off], off, heading, length, trunk.get("leader_wander", 0.12), trunk.get("leader_rise", 0.02))
+        whorls = trunk.get("whorls")
+        if whorls and bole:
+            # Conifer branch whorls: lower short broken stubs, longer sagging upper limbs with dead twigs.
+            h_start = float(whorls["start"]) * trunk["clear"]
+            h_end = float(whorls["end"]) * trunk["clear"]
+            spacing = float(whorls["spacing"])
+            bole_y = np.array([nodes[idx][1] for idx in bole])
+            w_num = 0
+            y_cur = h_start
+            while y_cur <= h_end:
+                w_idx = bole[int(np.argmin(np.abs(bole_y - y_cur)))]
+                frac = float(np.clip((y_cur - h_start) / max(h_end - h_start, 0.5), 0.0, 1.0))
+                k_min, k_max = whorls["per_whorl"]
+                k_limbs = int(rng.integers(k_min, k_max + 1))
+                w_az = turn + w_num * GOLDEN
+                for j in range(k_limbs):
+                    az = w_az + j * 2 * np.pi / k_limbs + rng.uniform(-0.32, 0.32)
+                    away = np.array([np.cos(az), 0.0, np.sin(az)])
+                    tilt = np.radians(rng.uniform(*whorls["angle"]))
+                    b_head = _unit(UP * np.cos(tilt) + away * np.sin(tilt))
+                    # Longer limbs in mid/upper crown, shorter broken stubs lower down and right at the apex.
+                    l_low, l_mid, l_top = whorls["length"]
+                    base_len = float(np.interp(frac, [0.0, 0.55, 1.0], [l_low, l_mid, l_top]))
+                    b_len = base_len * float(rng.uniform(0.45, 1.25))
+                    droop = -float(whorls.get("droop", 0.12)) * (1.15 - 0.5 * frac)
+                    limb_nodes = run(nodes[w_idx], w_idx, b_head, b_len, float(whorls.get("wander", 0.14)), droop)
+                    # Secondary dead twigs off longer upper whorl limbs.
+                    if frac > 0.25 and len(limb_nodes) >= 4:
+                        n_forks = int(rng.integers(1, int(whorls.get("forks", 2)) + 2))
+                        for _ in range(n_forks):
+                            at_i = limb_nodes[int(rng.integers(1, len(limb_nodes) - 1))]
+                            p_node = nodes[parent[at_i]]
+                            l_dir = _unit(nodes[at_i] - p_node)
+                            side_v = _unit(np.cross(l_dir, UP if abs(l_dir[1]) < 0.9 else np.array([1.0, 0.0, 0.0])))
+                            sign = 1.0 if rng.uniform() < 0.5 else -1.0
+                            s_head = _unit(l_dir * 0.65 + side_v * (sign * 0.7) + UP * rng.uniform(-0.25, 0.12))
+                            run(nodes[at_i], at_i, s_head, b_len * float(rng.uniform(0.28, 0.52)), 0.18, -0.08)
+                y_cur += spacing * float(rng.uniform(0.75, 1.25))
+                w_num += 1
     return nodes, parent
 
 
@@ -372,18 +452,20 @@ def _radii(parent: np.ndarray, recipe: dict[str, Any]) -> np.ndarray:
 
 
 def _chains(skeleton: Skeleton) -> list[np.ndarray]:
-    """Runs of nodes that make one tube each: at a fork the thickest child carries on, the others start their own
-    tube at the fork's node, inside the wood."""
+    """Runs of nodes that make one tube each, ordered strictly parent-before-child: at a fork the thickest child
+    carries on, the others start their own tube at the fork's node, inside the wood."""
     children: list[list[int]] = [[] for _ in skeleton.parent]
-    starts = []
+    starts: list[tuple[int, int]] = []
     for node, up in enumerate(skeleton.parent):
         if up < 0:
             starts.append((node, -1))
         else:
             children[up].append(node)
     chains = []
-    while starts:
-        node, inside = starts.pop()
+    head = 0
+    while head < len(starts):
+        node, inside = starts[head]
+        head += 1
         run = [inside] if inside >= 0 else []
         while True:
             run.append(node)
@@ -446,8 +528,11 @@ def _tubes(skeleton: Skeleton, chains: list[np.ndarray], recipe: dict[str, Any],
         if foot:
             low = np.exp(-np.maximum(line[:, 1], 0.0) / trunk.get("flare_height", 0.4))[:, None]
             lobes = int(trunk.get("roots", 5))
-            wave = 0.5 + 0.5 * np.cos(lobes * angle + rng.uniform(0, 6.28) + 0.6 * np.sin(angle + rng.uniform(0, 6.28)))
-            width = width * (1.0 + trunk.get("flare", 0.4) * low * (0.45 + 0.9 * wave[None]))
+            wave = (
+                0.5
+                + 0.5 * np.cos(lobes * angle + rng.uniform(0, 6.28) + 0.5 * np.sin(2.0 * angle + rng.uniform(0, 6.28)))
+            ) ** 2.2
+            width = width * (1.0 + trunk.get("flare", 0.4) * low * (0.08 + 1.15 * wave[None]))
         around = max(1, round(2 * np.pi * float(np.median(size)) / bark["width"]))
         along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]) / bark["height"]
         ring_points = line[:, None] + ring * width[:, :, None]
@@ -472,15 +557,31 @@ def _tubes(skeleton: Skeleton, chains: list[np.ndarray], recipe: dict[str, Any],
     return Part(every, facing, np.concatenate(uvs), faces)
 
 
+def _compact(part: Part) -> Part:
+    """Drops unreferenced vertices and remaps triangle indices to 0..N-1."""
+    if not len(part.triangles):
+        return Part(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 2)), np.zeros((0, 3), int), np.zeros((0, 2)))
+    used, remap = np.unique(part.triangles, return_inverse=True)
+    second = part.second_uvs[used] if part.second_uvs is not None else None
+    return Part(part.points[used], part.normals[used], part.uvs[used], remap.reshape(-1, 3), second)
+
+
 def _dead_wood(
-    skeleton: Skeleton, chains: list[np.ndarray], recipe: dict[str, Any], rng: np.random.Generator
-) -> tuple[Part, Part, dict[str, float]]:
-    """Standing dead snag: fine twigs pruned off, limbs snapped into jagged splinters, bark patched off and peeling."""
+    skeleton: Skeleton, chains: list[np.ndarray], recipe: dict[str, Any], seed: int
+) -> tuple[Part, Part, dict[str, float], np.ndarray]:
+    """Standing dead snag: per-chain deterministic RNG (identical breaks in near and mid), welded parent-first
+    connectivity (zero floating branches), continuous bare heartwood inner tube (zero slits), and a compact
+    cut-out outer bark shell with ragged vertical bark plates and 3D peeling flaps."""
     bark, trunk, dead = recipe["bark"], recipe["trunk"], recipe["dead"]
     detail = float(recipe.get("detail", 1.0))
+    simplify = float(recipe.get("wood_simplify", 1.0))
     min_r = float(dead["min_radius"])
-    break_chance = float(dead.get("break_chance", 0.75))
-    bark_loss = float(dead.get("bark_loss", 0.45))
+    trunk_min_r = float(dead.get("trunk_min_radius", min_r))
+    break_chance = float(dead.get("break_chance", 0.45))
+    big_break_chance = float(dead.get("big_break_chance", break_chance))
+    big_break_r = float(dead.get("big_break_radius", 0.035))
+    bark_loss = float(np.clip(dead.get("bark_loss", 0.45), 0.0, 1.0))
+    bark_min_r = float(dead.get("bark_min_radius", 0.024))
     flap_budget = int(dead.get("peel_flaps", 30))
 
     b_pts, b_nrm, b_uv, b_tri = [], [], [], []
@@ -489,151 +590,202 @@ def _dead_wood(
     kept, broken, flaps = 0, 0, 0
     min_tip = float("inf")
     flap_sites: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]] = []
+    kept_nodes: dict[int, float] = {}
+    kept_pos: dict[int, np.ndarray] = {}
+    kept_ends: list[np.ndarray] = []
+    max_joint_gap = 0.0
+    broken_top_y: float | None = None
 
     for chain in chains:
-        line = _smooth(skeleton.points[chain], recipe["branching"].get("smooth", 2))
-        size = skeleton.radius[chain].copy()
         foot = skeleton.parent[chain[0]] < 0
+        if not foot and int(chain[0]) not in kept_nodes:
+            continue
+        # Per-chain RNG keyed by stable skeleton node ids: near and mid draw identical limb breaks and root flare.
+        key1 = int(chain[1]) if len(chain) > 1 else 0
+        limb_rng = np.random.default_rng([seed, 1009, int(chain[0]), key1])
+        detail_rng = np.random.default_rng([seed, 2027, int(chain[0]), key1])
+
+        raw_line = _smooth(skeleton.points[chain], recipe["branching"].get("smooth", 2))
+        size = skeleton.radius[chain].copy()
         if not foot:
-            inside, size[0] = size[0], min(size[1], size[0])
-        # Prune every fine twig below min_radius: a standing snag keeps only stout limbs and stubs.
-        thick = size >= min_r
+            inside = kept_nodes[int(chain[0])]
+            size[0] = min(size[1], inside * 0.92)
+            raw_line[0] = kept_pos[int(chain[0])]
+            max_joint_gap = max(max_joint_gap, float(np.linalg.norm(raw_line[0] - kept_pos[int(chain[0])])))
+        if not foot and float(size.max()) < min_r:
+            continue
+        thick = size >= trunk_min_r
         if not thick.any():
             continue
         last_thick = int(len(thick) - 1 - np.argmax(thick[::-1]))
         if last_thick < 1:
             continue
-        line, size = line[: last_thick + 1], size[: last_thick + 1]
-        # Snap off outer portions of limbs (and optionally the main snag top) for irregular broken ends.
-        if foot and dead.get("broken_top", True) and len(line) > 4:
-            cut = max(3, round(len(line) * float(rng.uniform(0.76, 0.90))))
-            line, size = line[:cut], size[:cut]
-            broken += 1
-        elif not foot and len(line) > 3 and rng.uniform() < break_chance:
-            cut = max(2, round(len(line) * float(rng.uniform(0.58, 0.88))))
-            line, size = line[:cut], size[:cut]
-            broken += 1
-        else:
+        chain_kept = chain[: last_thick + 1]
+        line, size = raw_line[: last_thick + 1], size[: last_thick + 1]
+        if not foot and broken_top_y is not None:
+            below_top = line[:, 1] <= broken_top_y + 0.25
+            if not below_top.all():
+                first_over = int(np.argmax(~below_top))
+                if first_over < 2:
+                    continue
+                chain_kept, line, size = chain_kept[:first_over], line[:first_over], size[:first_over]
+        was_broken = False
+        if foot and dead.get("broken_top", True) and len(line) > 5:
+            cut = max(4, round(len(line) * float(limb_rng.uniform(0.78, 0.92))))
+            chain_kept, line, size = chain_kept[:cut], line[:cut], size[:cut]
+            was_broken = True
+            broken_top_y = float(line[-1, 1])
+        elif not foot and len(line) > 3:
+            is_big = float(size[0]) >= big_break_r
+            chance = big_break_chance if is_big else break_chance
+            if limb_rng.uniform() < chance:
+                lo, hi = (0.28, 0.70) if is_big else (0.50, 0.88)
+                cut = max(2, round(len(line) * float(limb_rng.uniform(lo, hi))))
+                chain_kept, line, size = chain_kept[:cut], line[:cut], size[:cut]
+                was_broken = True
+        if was_broken:
             broken += 1
         kept += 1
         reach = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
         size = _eased(size, reach)
         if not foot:
-            size = np.minimum(size * (1.0 + 0.65 * np.exp(-reach / (3.0 * size[0]))), max(inside, float(size[0])))
-        size = np.maximum(size, min_r)
+            size = np.minimum(
+                size * (1.0 + 0.55 * np.exp(-reach / (3.0 * max(size[0], 0.005)))), max(inside, float(size[0]))
+            )
+        elif was_broken and dead.get("taper_top", True) and len(size) > 4:
+            top_frac = np.clip((reach / max(reach[-1], 1e-6) - 0.68) / 0.32, 0.0, 1.0)
+            target_tip = max(trunk_min_r * 1.4, float(trunk["radius"]) * 0.14)
+            taper = 1.0 - (1.0 - target_tip / max(float(size[-1]), target_tip)) * (top_frac**1.6)
+            size = np.maximum(size * taper, trunk_min_r)
+        if not was_broken:
+            size[-1] = max(size[-1] * 0.48, trunk_min_r * 0.45)
+        else:
+            size = np.maximum(size, trunk_min_r * 0.8)
+        attach_end = len(chain_kept) - 2 if (foot and was_broken and len(chain_kept) > 3) else len(chain_kept)
+        for node_id, r_val, pos_val in zip(chain_kept[:attach_end], size[:attach_end], line[:attach_end], strict=True):
+            nid = int(node_id)
+            if float(r_val) >= kept_nodes.get(nid, 0.0):
+                kept_nodes[nid] = float(r_val)
+                kept_pos[nid] = pos_val.copy()
         min_tip = min(min_tip, float(size[-1]))
-        keep = _worth_keeping(line, size, float(recipe.get("wood_simplify", 1.0)))
+        kept_ends.append(line[-1])
+
+        keep = _worth_keeping(line, size, simplify)
         line, size = line[keep], size[keep]
         if foot:
             line, size = _denser_foot(line, size)
-        sides = int(np.clip(round(4 + 24 * detail * float(size.max()) ** 0.62), 4, 24))
+        base_sides = round(3 + 22 * detail * float(size.max()) ** 0.62)
+        min_foot_sides = 18 if simplify <= 1.5 else 10
+        sides = int(np.clip(max(base_sides, min_foot_sides) if foot else base_sides, 3, 24))
         heading, side, other = _frames(line)
         angle = np.linspace(0, 2 * np.pi, sides + 1)
         ring = np.cos(angle)[None, :, None] * side[:, None] + np.sin(angle)[None, :, None] * other[:, None]
         width = np.repeat(size[:, None], sides + 1, axis=1)
         if foot:
-            low = np.exp(-np.maximum(line[:, 1], 0.0) / trunk.get("flare_height", 0.4))[:, None]
-            lobes = int(trunk.get("roots", 5))
-            wave = 0.5 + 0.5 * np.cos(lobes * angle + rng.uniform(0, 6.28))
-            width = width * (1.0 + trunk.get("flare", 0.4) * low * (0.45 + 0.9 * wave[None]))
+            low = np.exp(-np.maximum(line[:, 1], 0.0) / trunk.get("flare_height", 0.95))[:, None]
+            lobes = int(trunk.get("roots", 6))
+            p1, p2 = float(limb_rng.uniform(0, 6.28)), float(limb_rng.uniform(0, 6.28))
+            ridge = (0.5 + 0.5 * np.cos(lobes * angle + p1 + 0.45 * np.sin(2.0 * angle + p2))) ** 2.6
+            width = width * (1.0 + trunk.get("flare", 0.65) * low * (0.04 + 1.15 * ridge[None]))
         around = max(1, round(2 * np.pi * float(np.median(size)) / bark["width"]))
         along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]) / bark["height"]
         slope = np.gradient(size, np.maximum(along * bark["height"], np.arange(len(size)) * 1e-6))
         facing = _unit(ring - heading[:, None] * np.clip(slope, -1.0, 1.0)[:, None, None])
-        u = np.broadcast_to(angle / (2 * np.pi) * around + rng.uniform(), (len(line), sides + 1))
-        v = np.broadcast_to((along + rng.uniform())[:, None], u.shape)
+        u_off, v_off = float(limb_rng.uniform()), float(limb_rng.uniform())
+        u = np.broadcast_to(angle / (2 * np.pi) * around + u_off, (len(line), sides + 1))
+        v = np.broadcast_to((along + v_off)[:, None], u.shape)
         uv = np.stack([u, -v], axis=2).reshape(-1, 2)
 
-        # Split faces into retained bark vs exposed bare wood (inset radially by bark thickness).
         rows, columns = np.meshgrid(np.arange(len(line) - 1), np.arange(sides), indexing="ij")
         a = (rows * (sides + 1) + columns).reshape(-1)
-        quads = np.stack([a, a + sides + 1, a + 1, a + 1, a + sides + 1, a + sides + 2], axis=1).reshape(-1, 2, 3)
-        mid_along = (along[rows] + along[rows + 1]) * 0.5
-        mid_ang = (angle[columns] + angle[columns + 1]) * 0.5
-        ph = rng.uniform(0.0, 2 * np.pi, 3)
-        patch = (
-            np.sin(mid_along * 2.1 + ph[0]) * np.cos(mid_ang + ph[1])
-            + 0.6 * np.sin(mid_along * 4.5 + mid_ang * 2.0 + ph[2])
-        ).reshape(-1)
-        is_bare = patch < np.quantile(patch, bark_loss) if len(patch) > 1 else np.zeros(len(patch), bool)
-        bark_pts = (line[:, None] + ring * width[:, :, None]).reshape(-1, 3)
-        inset = np.minimum(0.012, width * 0.14)
-        bare_pts = (line[:, None] + ring * np.maximum(width - inset, 0.005)[:, :, None]).reshape(-1, 3)
-        if (~is_bare).any():
+        quads = np.stack([a, a + sides + 1, a + 1, a + 1, a + sides + 1, a + sides + 2], axis=1).reshape(-1, 3)
+
+        # Continuous inner bare-wood tube (zero open slits, zero orphan vertices).
+        bare_pts = (line[:, None] + ring * width[:, :, None]).reshape(-1, 3)
+        w_pts.append(bare_pts)
+        w_nrm.append(facing.reshape(-1, 3))
+        w_uv.append(uv)
+        w_tri.append(quads + w_at)
+        w_at += len(bare_pts)
+
+        # Outer cut-out bark shell on stout wood (uses ragged vertical bark-plate alpha mask, zero stair-steps).
+        if bark_loss < 1.0 and float(size.max()) >= bark_min_r:
+            thick_bark = np.minimum(0.006, width * 0.06)
+            bark_pts = (line[:, None] + ring * (width + thick_bark)[:, :, None]).reshape(-1, 3)
             b_pts.append(bark_pts)
             b_nrm.append(facing.reshape(-1, 3))
             b_uv.append(uv)
-            b_tri.append(quads[~is_bare].reshape(-1, 3) + b_at)
+            b_tri.append(quads + b_at)
             b_at += len(bark_pts)
-        if is_bare.any():
-            w_pts.append(bare_pts)
-            w_nrm.append(facing.reshape(-1, 3))
-            w_uv.append(uv)
-            w_tri.append(quads[is_bare].reshape(-1, 3) + w_at)
-            w_at += len(bare_pts)
-        # Collect anchor sites for peeling bark flaps along stout trunk and primary limbs (~2 per metre).
-        if size.max() >= 0.06 and len(line) > 2:
+
+        if bark_loss < 1.0 and size.max() >= 0.065 and len(line) > 2:
             for r_idx in range(len(line) - 1):
-                if size[r_idx] < 0.06:
+                if size[r_idx] < 0.065:
                     continue
                 seg_len = float(np.linalg.norm(line[r_idx + 1] - line[r_idx]))
-                for sub in range(max(1, round(seg_len / 0.55))):
-                    frac = (sub + float(rng.uniform(0.15, 0.85))) / max(1, round(seg_len / 0.55))
+                n_sub = max(1, round(seg_len / 0.55))
+                for sub in range(n_sub):
+                    frac = (sub + float(detail_rng.uniform(0.15, 0.85))) / n_sub
                     pos = line[r_idx] * (1.0 - frac) + line[r_idx + 1] * frac
-                    if pos[1] <= 0.35:
+                    if pos[1] <= 0.45:
                         continue
                     r_here = float(size[r_idx] * (1.0 - frac) + size[r_idx + 1] * frac)
-                    ang = float(rng.uniform(0.0, 2 * np.pi))
+                    ang = float(detail_rng.uniform(0.0, 2 * np.pi))
                     rad_dir = np.cos(ang) * side[r_idx] + np.sin(ang) * other[r_idx]
                     tang_dir = -np.sin(ang) * side[r_idx] + np.cos(ang) * other[r_idx]
                     flap_sites.append((pos, heading[r_idx], rad_dir, tang_dir, r_here))
 
-        # Jagged splintered wood cap closing the broken end of the limb (on the bare_wood surface).
+        # Jagged splintered wood cap on broken limbs and snapped trunk tops.
         tip_r = float(size[-1])
-        prong = rng.uniform(0.55, 2.25, sides) * tip_r
-        base_ring = line[-1] + ring[-1, :sides] * max(tip_r - min(0.012, tip_r * 0.14), 0.005)
-        jagged = base_ring + heading[-1] * prong[:, None]
-        apex = line[-1] + heading[-1] * (tip_r * 1.1)
-        cap_pts = np.vstack([base_ring, jagged, apex[None]])
-        cap_nrm = np.vstack([ring[-1, :sides], _unit(ring[-1, :sides] * 0.6 + heading[-1] * 0.8), heading[-1][None]])
-        cap_uv = np.zeros((len(cap_pts), 2))
-        cap_uv[:sides, 0] = np.linspace(0.0, 1.0, sides, endpoint=False)
-        cap_uv[sides : 2 * sides, 0] = cap_uv[:sides, 0]
-        cap_uv[sides : 2 * sides, 1] = 0.5
-        cap_uv[-1] = [0.5, 1.0]
-        idx = np.arange(sides)
-        nxt = (idx + 1) % sides
-        cap_tri = np.vstack(
-            [
-                np.stack([idx, nxt, sides + idx], axis=1),
-                np.stack([nxt, sides + nxt, sides + idx], axis=1),
-                np.stack([sides + idx, sides + nxt, np.full(sides, 2 * sides)], axis=1),
-            ]
-        )
-        w_pts.append(cap_pts)
-        w_nrm.append(cap_nrm)
-        w_uv.append(cap_uv)
-        w_tri.append(cap_tri + w_at)
-        w_at += len(cap_pts)
+        base_ring = line[-1] + ring[-1, :sides] * tip_r
+        if was_broken and tip_r >= 0.014:
+            cap_rng = np.random.default_rng([seed, 4049, int(chain[0]), key1])
+            prong = cap_rng.uniform(0.7, 2.8 if foot else 2.2, sides) * tip_r
+            jagged = base_ring + heading[-1] * prong[:, None]
+            apex = line[-1] + heading[-1] * (tip_r * (1.8 if foot else 1.2))
+            cap_pts = np.vstack([base_ring, jagged, apex[None]])
+            cap_nrm = np.vstack(
+                [ring[-1, :sides], _unit(ring[-1, :sides] * 0.6 + heading[-1] * 0.8), heading[-1][None]]
+            )
+            cap_uv = np.zeros((len(cap_pts), 2))
+            cap_uv[:sides, 0] = np.linspace(0.0, 1.0, sides, endpoint=False)
+            cap_uv[sides : 2 * sides, 0] = cap_uv[:sides, 0]
+            cap_uv[sides : 2 * sides, 1] = 0.5
+            cap_uv[-1] = [0.5, 1.0]
+            idx = np.arange(sides)
+            nxt = (idx + 1) % sides
+            cap_tri = np.vstack(
+                [
+                    np.stack([idx, nxt, sides + idx], axis=1),
+                    np.stack([nxt, sides + nxt, sides + idx], axis=1),
+                    np.stack([sides + idx, sides + nxt, np.full(sides, 2 * sides)], axis=1),
+                ]
+            )
+            w_pts.append(cap_pts)
+            w_nrm.append(cap_nrm)
+            w_uv.append(cap_uv)
+            w_tri.append(cap_tri + w_at)
+            w_at += len(cap_pts)
 
     # Peeling bark flaps curling radially off the trunk and primary limbs.
+    flap_rng = np.random.default_rng([seed, 3037])
     if flap_sites and flap_budget > 0:
-        picks = rng.permutation(len(flap_sites))[: min(flap_budget, len(flap_sites))]
+        picks = flap_rng.permutation(len(flap_sites))[: min(flap_budget, len(flap_sites))]
         for pick in picks:
             center, h_dir, r_dir, t_dir, r_local = flap_sites[int(pick)]
-            flap_w = min(r_local * 0.55, float(rng.uniform(0.055, 0.13)))
-            flap_l = float(rng.uniform(0.18, 0.42))
-            curl = float(rng.uniform(0.035, 0.085))
+            flap_w = min(r_local * 0.5, float(flap_rng.uniform(0.045, 0.11)))
+            flap_l = float(flap_rng.uniform(0.22, 0.48))
+            curl = float(flap_rng.uniform(0.025, 0.065))
             ts = np.array([0.0, 0.38, 0.72, 1.0])
             f_pts, f_nrm, f_uv = [], [], []
             for t in ts:
                 lift = curl * (t**1.8)
                 down = -h_dir * (flap_l * t)
-                mid = center + r_dir * (r_local + 0.004 + lift) + down
+                mid = center + r_dir * (r_local + 0.005 + lift) + down
                 for s_sign, u_val in ((-0.5, 0.0), (0.5, 0.35)):
                     f_pts.append(mid + t_dir * (s_sign * flap_w))
                     f_nrm.append(_unit(r_dir - h_dir * (0.4 * t)))
-                    f_uv.append([u_val, t * 0.4])
+                    f_uv.append([u_val, t * 0.45])
             f_tri = np.array([[0, 2, 1], [1, 2, 3], [2, 4, 3], [3, 4, 5], [4, 6, 5], [5, 6, 7]])
             b_pts.append(np.asarray(f_pts))
             b_nrm.append(np.asarray(f_nrm))
@@ -654,11 +806,18 @@ def _dead_wood(
             "ij,ij->i", np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), facing[faces[:, 0]]
         )
         faces[out < 0] = faces[out < 0][:, ::-1]
-        return Part(every, facing, np.concatenate(uv_l), faces, np.zeros((len(every), 2)))
+        return _compact(Part(every, facing, np.concatenate(uv_l), faces, np.zeros((len(every), 2))))
 
     bark_part = _finish(b_pts, b_nrm, b_uv, b_tri)
     bare_part = _finish(w_pts, w_nrm, w_uv, w_tri)
-    total_tri = max(len(bark_part.triangles) + len(bare_part.triangles), 1)
+    crown = recipe["crown"]
+    crown_vol = max(
+        4.0 / 3.0 * np.pi * (float(crown["radius"]) ** 2) * (float(crown["top"]) - float(crown["base"])) * 0.5, 1.0
+    )
+    ends_per_100m3 = len(kept_ends) / (crown_vol / 100.0)
+    shelled_share = min(1.0, len(bark_part.triangles) / max(len(bare_part.triangles), 1))
+    effective_bare = round(1.0 - shelled_share * (1.0 - bark_loss), 3)
+    ends_arr = np.asarray(kept_ends, float) if kept_ends else np.zeros((0, 3))
     return (
         bark_part,
         bare_part,
@@ -666,9 +825,12 @@ def _dead_wood(
             "kept_chains": float(kept),
             "broken_limbs": float(broken),
             "peel_flaps": float(flaps),
-            "bare_wood_share": round(len(bare_part.triangles) / total_tri, 3),
+            "bare_wood_share": effective_bare,
             "min_tip_radius": round(0.0 if min_tip == float("inf") else min_tip, 4),
+            "max_joint_gap": round(max_joint_gap, 5),
+            "ends_per_100m3": round(ends_per_100m3, 2),
         },
+        ends_arr,
     )
 
 
@@ -813,18 +975,33 @@ def _fruit(skeleton: Skeleton, recipe: dict[str, Any], rng: np.random.Generator)
     half_h = max((crown["top"] - crown["base"]) * 0.5, 0.5)
     pts = skeleton.points
     shell = np.sqrt((pts[:, 0] ** 2 + pts[:, 2] ** 2) / (crown["radius"] ** 2) + ((pts[:, 1] - mid_y) / half_h) ** 2)
-    outer = childless & (shell >= float(rules.get("min_shell", 0.58))) & (pts[:, 1] >= crown["base"] + 0.3)
-    seats = pts[outer]
+    min_shell = float(rules.get("min_shell", 0.54))
+    # Prefer terminal outer twig tips; when more clusters are wanted (winter toyon), also include outer twig nodes.
+    outer_tips = childless & (shell >= min_shell) & (pts[:, 1] >= crown["base"] + 0.25)
+    seats = pts[outer_tips]
+    most = int(rules["most"])
+    if len(seats) < most:
+        outer_twigs = (
+            (~outer_tips)
+            & (skeleton.radius <= recipe["sprigs"]["bearing_radius"] * 1.15)
+            & (shell >= min_shell + 0.06)
+            & (pts[:, 1] >= crown["base"] + 0.3)
+        )
+        extra = pts[outer_twigs]
+        if len(extra):
+            need = min(most - len(seats), len(extra))
+            seats = np.concatenate([seats, extra[np.sort(rng.permutation(len(extra))[:need])]])
     if not len(seats):
         seats = pts[childless]
-    most = int(rules["most"])
     if len(seats) > most:
         seats = seats[np.sort(rng.permutation(len(seats))[:most])]
     count = len(seats)
     columns, rows = rules.get("grid", [2, 2])
     cell = rng.integers(0, columns * rows, count)
     outward = _unit(seats - np.array([0.0, mid_y, 0.0]))
-    span = float(rules["span"]) * rng.uniform(0.78, 1.22, count)
+    span = float(rules["span"]) * rng.uniform(0.82, 1.25, count)
+    # Sit proud on the outer crown surface so berries are not buried behind leaf sprig cards.
+    proud = float(rules.get("outward_offset", float(recipe["sprigs"]["length"]) * 0.52))
     all_pts: list[np.ndarray] = []
     all_nrm: list[np.ndarray] = []
     all_uv: list[np.ndarray] = []
@@ -832,7 +1009,7 @@ def _fruit(skeleton: Skeleton, recipe: dict[str, Any], rng: np.random.Generator)
     quad_uv = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
     quad_tri = np.array([[0, 1, 2], [0, 2, 3]])
     for i in range(count):
-        base = seats[i] + outward[i] * (span[i] * 0.35)
+        base = seats[i] + outward[i] * (proud * float(rng.uniform(0.75, 1.2)) + span[i] * 0.35)
         u0, v0 = (cell[i] % columns) / columns, (cell[i] // columns) / rows
         uv = np.stack([u0 + quad_uv[:, 0] / columns, v0 + quad_uv[:, 1] / rows], axis=1)
         s = float(span[i])
@@ -949,12 +1126,13 @@ def crown_metrics(tree: Tree, recipe: dict[str, Any], leafy: float = 0.4) -> dic
     )
     all_pts = np.concatenate([tree.wood.points, tree.leaves.points]) if len(tree.leaves.points) else tree.wood.points
     r_max = float(np.hypot(all_pts[:, 0], all_pts[:, 2]).max()) + 2 * pixel
-    y_min, y_max = float(crown["base"]), float(all_pts[:, 1].max()) + 2 * pixel
+    y_min = float(crown["base"])
+    y_max = max(float(all_pts[:, 1].max()) + 2 * pixel, y_min + pixel)
     nx = max(16, int(np.ceil(2 * r_max / pixel)))
     ny = max(16, int(np.ceil((y_max - y_min) / pixel)))
     x_edges = np.linspace(-r_max, r_max, nx + 1)
     y_edges = np.linspace(y_min, y_max, ny + 1)
-    skies, irreg = [], []
+    skies, irreg, solidities = [], [], []
     wood_tri = tree.wood.points[tree.wood.triangles]
     leaf_tri = tree.leaves.points[tree.leaves.triangles] if len(tree.leaves.triangles) else np.zeros((0, 3, 3))
     for angle in (0.0, np.pi * 0.25, np.pi * 0.5, np.pi * 0.75):
@@ -996,13 +1174,22 @@ def crown_metrics(tree: Tree, recipe: dict[str, Any], leafy: float = 0.4) -> dic
         if interior.any():
             skies.append(float(sky_map[interior].mean()))
         # Measure outline irregularity on the true crown outline (1-px close only) using Cauchy-Crofton perimeter.
-        outline = np.pad(ndimage.binary_fill_holes(ndimage.binary_closing(occupied, iterations=1)), 1)
+        closed_1 = ndimage.binary_closing(occupied, iterations=1)
+        outline = np.pad(ndimage.binary_fill_holes(closed_1), 1)
         hv = float((outline[1:, :] != outline[:-1, :]).sum() + (outline[:, 1:] != outline[:, :-1]).sum())
         diag = float((outline[1:, 1:] != outline[:-1, :-1]).sum() + (outline[1:, :-1] != outline[:-1, 1:]).sum())
         perim = (np.pi / 8.0) * (hv + diag / np.sqrt(2.0))
         area = float(outline.sum())
         irreg.append(perim / max(2.0 * np.sqrt(np.pi * area), 1.0))
+        pts_2d = np.argwhere(closed_1)
+        if len(pts_2d) >= 4:
+            hull_area = float(ConvexHull(pts_2d).volume)  # in 2D, ConvexHull.volume is area
+            solidities.append(float(closed_1.sum()) / max(hull_area, float(closed_1.sum())))
+    # Clear visible trunk height: 5th percentile of leaf vertex height (ignores stray lowest tip).
+    trunk_clear = float(np.percentile(tree.leaves.points[:, 1], 3)) if len(tree.leaves.points) else float(crown["base"])
     return {
         "open_sky": round(float(np.mean(skies)) if skies else 1.0, 4),
         "irregularity": round(float(np.mean(irreg)) if irreg else 1.0, 3),
+        "solidity": round(float(np.mean(solidities)) if solidities else 1.0, 3),
+        "trunk_clear": round(trunk_clear, 2),
     }

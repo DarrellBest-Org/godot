@@ -1,49 +1,66 @@
 {
  "trunk": {
   "radius": 0.36,
-  "clear": 16.5,
-  "lean": 3,
-  "wander": 0.03,
-  "rise": 0.05,
-  "flare": 0.55,
-  "flare_height": 0.45,
-  "roots": 5
+  "clear": 19.5,
+  "lean": 1.0,
+  "wander": 0.012,
+  "rise": 0.14,
+  "flare": 0.65,
+  "flare_height": 0.95,
+  "roots": 6,
+  "whorls": {
+   "start": 0.18,
+   "end": 0.92,
+   "spacing": 0.62,
+   "per_whorl": [4, 6],
+   "angle": [84, 112],
+   "length": [0.9, 3.6, 1.4],
+   "droop": 0.16,
+   "wander": 0.16,
+   "forks": 3
+  }
  },
  "crown": {
-  "base": 5.5,
-  "top": 20.5,
-  "radius": 3.5,
-  "profile": [0.75, 1.0, 0.92, 0.78, 0.6, 0.38, 0.14],
-  "points": 3200,
+  "base": 4.0,
+  "top": 18.2,
+  "radius": 4.0,
+  "profile": [0.55, 0.85, 1.0, 0.92, 0.72, 0.45, 0.18],
+  "points": 1600,
   "clumps": 28,
-  "clumped": 0.82,
-  "clump_radius": 0.22,
+  "clumped": 0.8,
+  "clump_radius": 0.24,
   "shell": 0.45,
-  "uneven": 0.26
+  "uneven": 0.28
  },
  "branching": {
-  "step": 0.28,
-  "influence": 2.8,
-  "kill": 0.48,
+  "step": 0.30,
+  "influence": 2.2,
+  "kill": 0.52,
   "stiffness": 0.55,
-  "gnarl": 0.14,
-  "lift": -0.1,
-  "twig_radius": 0.006,
+  "gnarl": 0.16,
+  "lift": -0.12,
+  "twig_radius": 0.011,
   "smooth": 2
  },
+ "detail": 0.62,
  "bark": {
   "polyhaven": "bark_willow_02",
-  "width": 1.2,
+  "width": 1.1,
   "height": 1.4,
-  "saturation": 0.22,
-  "gain": [0.88, 0.84, 0.78]
+  "saturation": 0.3,
+  "gain": [0.68, 0.60, 0.52]
  },
  "dead": {
-  "min_radius": 0.026,
-  "break_chance": 0.82,
+  "min_radius": 0.011,
+  "mid_min_radius": 0.023,
+  "bark_min_radius": 0.028,
+  "break_chance": 0.45,
+  "big_break_chance": 0.52,
+  "big_break_radius": 0.028,
   "broken_top": true,
-  "bark_loss": 0.44,
-  "peel_flaps": 36,
-  "wood_colour": [0.58, 0.54, 0.45]
+  "taper_top": true,
+  "bark_loss": 0.48,
+  "peel_flaps": 42,
+  "wood_colour": [0.54, 0.55, 0.53]
  }
 }

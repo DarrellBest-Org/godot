@@ -206,8 +206,31 @@ func _presets() -> Dictionary:
 	return out
 
 
-## Three-tier LOD (near -> mid -> far) and realistic 100-tree stand CPU + memory check (zero per-frame work).
+## Three-tier LOD (near -> mid -> far), fruit shader routing, null-safe swap_point, and realistic 100-tree load check.
 func _mid_lod() -> Dictionary:
+	# Verify swap_point() does not crash when neither mid_models nor far_models is set.
+	var bare := AaaTreeStand.new()
+	bare.models = [_model("leaves_near")] as Array[PackedScene]
+	bare.region = Vector2.ZERO
+	bare.count = 1
+	root.add_child(bare)
+	var bare_point := bare.swap_point(0)
+	bare.queue_free()
+
+	# Verify fruit material routes to FRUIT_SHADER (alpha-scissor, repeat_disable), not TWIGS_SHADER or LEAF_SHADER.
+	var fruited := AaaTreeStand.new()
+	fruited.models = [_model("toyon_fruit")] as Array[PackedScene]
+	fruited.far_models = [load("res://foliage/trees/searsia_lucida_a_far.tscn")] as Array[PackedScene]
+	fruited.region = Vector2.ZERO
+	fruited.count = 1
+	root.add_child(fruited)
+	var fruit_shader_ok := false
+	for child in fruited.get_children(true):
+		if child is MeshInstance3D and child.mesh is BoxMesh:
+			var ov := (child as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+			fruit_shader_ok = ov != null and ov.shader == AaaTreeStand.FRUIT_SHADER
+	fruited.queue_free()
+
 	var stand := AaaTreeStand.new()
 	stand.models = [_model("leaves_near")] as Array[PackedScene]
 	stand.mid_models = [_model("leaves_mid")] as Array[PackedScene]
@@ -220,13 +243,36 @@ func _mid_lod() -> Dictionary:
 	var mid_d := stand.mid_distance(0)
 	var far_d := stand.swap_distance(0)
 	var center := stand.swap_point(0)
+	# Inspect complementary dissolve parameters on near vs mid so both never draw at 100% opacity together.
+	var near_dissolve_w := -1.0
+	var near_dissolve_in := -1.0
+	var mid_dissolve_w := -1.0
+	var mid_dissolve_in := -1.0
+	for child in stand.get_children(true):
+		if child is MeshInstance3D and (child as MeshInstance3D).mesh is BoxMesh:
+			var part := child as MeshInstance3D
+			var mat_name := part.mesh.surface_get_material(0).resource_name
+			var d_out: Vector4 = part.get_instance_shader_parameter(&"dissolve")
+			var d_in: float = part.get_instance_shader_parameter(&"dissolve_in")
+			if mat_name == "leaves_near":
+				near_dissolve_w = d_out.w
+				near_dissolve_in = d_in
+			elif mat_name == "leaves_mid":
+				mid_dissolve_w = d_out.w
+				mid_dissolve_in = d_in
 	var out := {
 		"mid_distance": mid_d,
 		"far_distance": far_d,
+		"bare_swap_point_ok": bare_point.is_finite(),
+		"fruit_shader_ok": fruit_shader_ok,
+		"near_dissolve_w": near_dissolve_w,
+		"near_dissolve_in": near_dissolve_in,
+		"mid_dissolve_w": mid_dissolve_w,
+		"mid_dissolve_in": mid_dissolve_in,
 		"processing": stand.is_processing() or stand.is_physics_processing(),
 		"anywhere": _mid_count(stand),
 	}
-	# Viewers strictly inside mid_distance: mid mesh is not instantiated.
+	# Viewers strictly inside mid_distance * (1 - FAR_MARGIN): mid mesh is not instantiated.
 	stand.viewers = AABB(center - Vector3.ONE * 0.5, Vector3(mid_d * 0.4, 1.0, 1.0))
 	await process_frame
 	await process_frame
@@ -245,16 +291,15 @@ func _mid_lod() -> Dictionary:
 	stand.queue_free()
 	await process_frame
 
-	# Realistic load: 100 trees with 3-tier LOD, measuring build time, memory delta, and 60 idle frames.
+	# Realistic load: 100 real scanned/grown trees with 3-tier LOD, measuring build time, memory, and 60 idle frames.
+	var tree_scene: PackedScene = load("res://foliage/trees/searsia_lucida_a.glb")
+	var far_scene: PackedScene = load("res://foliage/trees/searsia_lucida_a_far.tscn")
 	var mem_before := OS.get_static_memory_usage()
 	var t0 := Time.get_ticks_usec()
 	var grove := AaaTreeStand.new()
-	grove.models = [_model("leaves_near"), _model("bark_near")] as Array[PackedScene]
-	grove.mid_models = [_model("leaves_mid"), _model("bark_mid")] as Array[PackedScene]
-	grove.far_models = [
-		load("res://foliage/trees/searsia_lucida_a_far.tscn"),
-		load("res://foliage/trees/searsia_lucida_a_far.tscn"),
-	] as Array[PackedScene]
+	grove.models = [tree_scene] as Array[PackedScene]
+	grove.mid_models = [tree_scene] as Array[PackedScene]
+	grove.far_models = [far_scene] as Array[PackedScene]
 	grove.region = Vector2(120.0, 120.0)
 	grove.count = 100
 	grove.spacing = 4.0

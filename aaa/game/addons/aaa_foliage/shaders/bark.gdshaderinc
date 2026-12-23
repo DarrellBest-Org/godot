@@ -16,15 +16,18 @@ uniform float crown_shade : hint_range(0.0, 1.0) = 0.0;
 
 varying float v_sky;
 varying flat float dissolved;
+varying flat float dissolved_in;
 
 void vertex() {
-	dissolved = dissolve_share(dissolve, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, false);
+	vec3 viewer = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
+	dissolved = dissolve_share(dissolve, viewer, false);
+	dissolved_in = dissolve_in_share(dissolve, dissolve_in, viewer);
 	v_sky = 1.0 - clamp(UV2.x, 0.0, 1.0) * crown_shade;
 	UV = UV * uv1_scale.xy + uv1_offset.xy;
 }
 
 void fragment() {
-	if (lod_dissolved(dissolved, FRAGCOORD.xy, false)) {
+	if (lod_dissolved(dissolved, FRAGCOORD.xy, false) || lod_dissolved(dissolved_in, FRAGCOORD.xy, true)) {
 		discard;
 	}
 	vec4 colour = texture(albedo_texture, UV) * albedo;
@@ -34,6 +37,10 @@ void fragment() {
 	ROUGHNESS = roughness;
 	SPECULAR = specular;
 	AO = v_sky;
+#ifdef BARK_CUTOUT
+	ALPHA = colour.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
+#endif
 #ifdef BARK_ALPHA
 	ALPHA = colour.a;
 #endif

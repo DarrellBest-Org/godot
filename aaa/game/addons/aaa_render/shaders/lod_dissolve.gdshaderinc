@@ -8,8 +8,11 @@
 // their whole shadow through the handover and the ground would show the two on top of each other. The caller keeps both
 // drawn over the whole range (AaaTreeStand does).
 
-// xyz: the point the distance is measured to, in world space; w: the swap distance, 0 = never.
+// xyz: the point the distance is measured to, in world space; w: the swap-out distance, 0 = never.
 instance uniform vec4 dissolve = vec4(0.0);
+// Optional swap-in distance from a nearer LOD (0 = already visible from distance 0). Uses the exact complementary
+// noise test to the nearer LOD's swap-out, so near and mid never draw at 100% opacity together or cast double shadows.
+instance uniform float dissolve_in = 0.0;
 // The dissolve runs over this share of the distance, either side of it.
 uniform float dissolve_margin = 0.1;
 
@@ -19,6 +22,11 @@ float dissolve_share(vec4 swap, vec3 viewer, bool far) {
 		return far ? 1.0 : 0.0;  // never handed over: whichever version asks is all there
 	}
 	return (distance(viewer, swap.xyz) / swap.w - 1.0) / (2.0 * dissolve_margin) + 0.5;
+}
+
+// Share of fade-in from a nearer version at `dissolve_in` (returns 1.0 when `dissolve_in <= 0.0`, i.e. always in).
+float dissolve_in_share(vec4 swap, float near_swap, vec3 viewer) {
+	return near_swap > 0.0 ? dissolve_share(vec4(swap.xyz, near_swap), viewer, true) : 1.0;
 }
 
 // Whether this pixel shows the other version.

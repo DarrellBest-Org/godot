@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw
+from scipy import ndimage
 
 from aaa_platform.errors import AaaError
 from aaa_platform.foliage import _bleed, _blur
@@ -36,12 +37,12 @@ def compose(recipe: dict[str, Any], folder: Path, seed: int = 0) -> tuple[Image.
     look, rules = recipe["leaves"], recipe["sprigs"]
     columns, rows = rules["grid"]
     size = int(look.get("size", 2048))
-    cell = size // columns
+    cell = max(16, size // columns)
     leaves = [_cut(entry, look, folder) for entry in look.get("photos", [])] + [
         _shape_leaf(entry, look, index) for index, entry in enumerate(look.get("shapes", []))
     ]
-    colour = np.zeros((cell * rows, size, 4), np.float32)
-    normal = np.zeros((cell * rows, size, 3), np.float32)
+    colour = np.zeros((cell * rows, cell * columns, 4), np.float32)
+    normal = np.zeros((cell * rows, cell * columns, 3), np.float32)
     for index in range(columns * rows):
         rng = np.random.default_rng([seed, index])
         picture, facing = _sprig(leaves, recipe, cell, rng)
@@ -64,7 +65,7 @@ def _shape_leaf(entry: dict[str, Any], look: dict[str, Any], index: int = 0) -> 
     lobes = max(5, int(entry.get("lobes", 9)))
     pairs = (lobes - 1) // 2
     sinus = float(np.clip(entry.get("sinus", 0.72), 0.2, 0.9))
-    width = float(entry.get("width", 0.62))
+    width = max(0.1, float(entry.get("width", 0.62)))
     skew = float(entry.get("asymmetry", 0.03))
     yy, xx = np.mgrid[0:side, 0:side].astype(np.float32)
     v = (side - 1 - yy) / LEAF  # 0 at stalk, 1 at tip
@@ -105,7 +106,8 @@ def _shape_leaf(entry: dict[str, Any], look: dict[str, Any], index: int = 0) -> 
     vein_tint = np.array([1.08, 1.12, 0.92], np.float32)
     colour = np.clip(wanted * tone * (1.0 + (vein_tint - 1.0) * veins[..., None]), 0.0, 1.0)
     inside = mask > 0.6
-    colour = np.clip(colour * wanted / np.maximum(colour[inside].mean(axis=0), 0.01), 0.0, 1.0)
+    if inside.any():
+        colour = np.clip(colour * wanted / np.maximum(colour[inside].mean(axis=0), 0.01), 0.0, 1.0)
     colour = _bleed(colour.astype(np.float32), (mask * 255).astype(np.uint8))
     height = np.clip(0.5 + 0.24 * veins + 0.08 * mottle, 0.0, 1.0) * mask + 0.5 * (1.0 - mask)
     return Leaf(colour, mask, height.astype(np.float32))
@@ -177,35 +179,68 @@ def _sprig(
     normal = np.zeros((cell, cell, 3), np.float32)
     normal[..., 2] = 1.0
 
-    # The twig: a bent line from the bottom centre, with side twigs, and a leaf stalk where every leaf sits.
+    # The twig: either a forked oak tuft (rosettes of leaves on short stubby shoots) or a single/branched stem.
     bend = rng.uniform(-0.14, 0.14)
-    twigs = [(np.array([0.5, 0.0]), np.pi / 2 - bend, look.get("twig_length", 0.78))]
-    for number in range(int(look.get("side_twigs", 2))):
-        share = 0.12 + look.get("side_reach", 0.56) * (number + rng.uniform(0.1, 0.9)) / max(
-            int(look.get("side_twigs", 2)), 1
-        )
-        turn = (1 if (number + rng.integers(0, 2)) % 2 else -1) * np.radians(rng.uniform(32, 58))
-        twigs.append(
-            (
-                _along(twigs[0], share, bend),
-                np.pi / 2 - bend + turn,
-                rng.uniform(*look.get("side_length", [0.28, 0.42])),
-            )
-        )
     seats = []
     lines = []
-    for number, twig in enumerate(twigs):
-        curve = bend if number == 0 else rng.uniform(-0.3, 0.3)
-        shares = np.linspace(0, 1, 12)
-        lines.append((np.stack([_along(twig, s, curve) for s in shares]), 1.0 if number == 0 else 0.65))
-        count = max(2, round(twig[2] * reach / look["spacing"]))
-        for k in range(count):
-            share = (0.22 if number == 0 else 0.2) + (0.8 * (k + 0.5) / count)
-            hand = 1 if k % 2 else -1
-            heading = twig[1] + 2 * curve * share
-            angle = heading + hand * np.radians(rng.uniform(*look.get("angle", [35, 75])))
-            seats.append((_along(twig, share, curve), angle, share))
-        seats.append((_along(twig, 1.0, curve), twig[1] + 2 * curve + rng.normal(0, 0.15), 1.0))
+    if look.get("layout") == "tuft":
+        twigs = [(np.array([0.5, 0.0]), np.pi / 2 - bend, look.get("twig_length", 0.56))]
+        n_shoots = int(look.get("side_twigs", 5))
+        for number in range(n_shoots):
+            share = 0.22 + 0.58 * (number + rng.uniform(0.1, 0.9)) / max(n_shoots, 1)
+            turn = (1 if number % 2 else -1) * np.radians(rng.uniform(28, 68))
+            twigs.append(
+                (
+                    _along(twigs[0], share, bend),
+                    np.pi / 2 - bend + turn,
+                    rng.uniform(*look.get("side_length", [0.18, 0.34])),
+                )
+            )
+        for number, twig in enumerate(twigs):
+            curve = bend if number == 0 else rng.uniform(-0.35, 0.35)
+            shares = np.linspace(0, 1, 8)
+            lines.append((np.stack([_along(twig, s, curve) for s in shares]), 1.0 if number == 0 else 0.7))
+            # Small well-spaced oak leaf rosettes (3-5 leaves each) with air between tufts so 5-10 cm leaves read crisp.
+            clusters = [0.54, 1.0] if number > 0 else [0.35, 0.68, 1.0]
+            per_tuft = int(look.get("tuft_leaves", 4))
+            for c_share in clusters:
+                hub = _along(twig, c_share, curve)
+                heading = twig[1] + 2 * curve * c_share
+                base_a = rng.uniform(0.0, 2 * np.pi)
+                for k in range(per_tuft):
+                    angle = (
+                        heading + np.radians(rng.uniform(-110, 110))
+                        if c_share < 1.0
+                        else base_a + k * 2 * np.pi / per_tuft + rng.uniform(-0.35, 0.35)
+                    )
+                    jitter = rng.normal(0.0, 0.045, 2)
+                    seats.append((hub + jitter, float(angle), c_share))
+    else:
+        twigs = [(np.array([0.5, 0.0]), np.pi / 2 - bend, look.get("twig_length", 0.78))]
+        for number in range(int(look.get("side_twigs", 2))):
+            share = 0.12 + look.get("side_reach", 0.56) * (number + rng.uniform(0.1, 0.9)) / max(
+                int(look.get("side_twigs", 2)), 1
+            )
+            turn = (1 if (number + rng.integers(0, 2)) % 2 else -1) * np.radians(rng.uniform(32, 58))
+            twigs.append(
+                (
+                    _along(twigs[0], share, bend),
+                    np.pi / 2 - bend + turn,
+                    rng.uniform(*look.get("side_length", [0.28, 0.42])),
+                )
+            )
+        for number, twig in enumerate(twigs):
+            curve = bend if number == 0 else rng.uniform(-0.3, 0.3)
+            shares = np.linspace(0, 1, 12)
+            lines.append((np.stack([_along(twig, s, curve) for s in shares]), 1.0 if number == 0 else 0.65))
+            count = max(2, round(twig[2] * reach / look["spacing"]))
+            for k in range(count):
+                share = (0.22 if number == 0 else 0.2) + (0.8 * (k + 0.5) / count)
+                hand = 1 if k % 2 else -1
+                heading = twig[1] + 2 * curve * share
+                angle = heading + hand * np.radians(rng.uniform(*look.get("angle", [35, 75])))
+                seats.append((_along(twig, share, curve), angle, share))
+            seats.append((_along(twig, 1.0, curve), twig[1] + 2 * curve + rng.normal(0, 0.15), 1.0))
     canvas = Image.new("L", (cell * 2, cell * 2))
     draw = ImageDraw.Draw(canvas)
     wide = look.get("twig_width", 0.0028) * pixels
@@ -286,9 +321,9 @@ def compose_fruit(recipe: dict[str, Any], seed: int = 0) -> tuple[Image.Image, I
     rules = recipe["fruit"]
     columns, rows = rules.get("grid", [2, 2])
     size = int(rules.get("size", 512))
-    cell = size // columns
-    colour = np.zeros((cell * rows, size, 4), np.float32)
-    normal = np.zeros((cell * rows, size, 3), np.float32)
+    cell = max(16, size // columns)
+    colour = np.zeros((cell * rows, cell * columns, 4), np.float32)
+    normal = np.zeros((cell * rows, cell * columns, 3), np.float32)
     for index in range(columns * rows):
         rng = np.random.default_rng([seed, 700 + index])
         picture, facing = _fruit_cell(rules, cell, rng)
@@ -363,11 +398,11 @@ def _fruit_cell(rules: dict[str, Any], cell: int, rng: np.random.Generator) -> t
         nz = np.sqrt(np.maximum(1.0 - np.minimum(r2, 1.0), 0.02))
         tint = base_rgb * rng.uniform(0.84, 1.14) * (1.0 + rng.normal(0.0, 0.03, 3)).astype(np.float32)
         # Subtle self-shading + powdery glaucous waxy bloom on grazing edges (elderberry) + tiny dark calyx spot.
-        shade = 0.72 + 0.28 * nz
+        shade = 0.78 + 0.22 * nz
         wax = bloom * ((1.0 - nz) ** 1.4)
         berry_rgb = np.clip(
             tint * shade[..., None] * (1.0 - wax[..., None])
-            + np.array([0.52, 0.62, 0.76], np.float32) * wax[..., None],
+            + np.array([0.56, 0.66, 0.80], np.float32) * wax[..., None],
             0.0,
             1.0,
         )
@@ -389,41 +424,61 @@ def _fruit_cell(rules: dict[str, Any], cell: int, rng: np.random.Generator) -> t
     return np.dstack([picture, cover]), normal
 
 
+def _periodic_noise(shape: tuple[int, int], grid: tuple[int, int], rng: np.random.Generator) -> np.ndarray:
+    """C2-periodic tileable 2D noise on ``shape`` sampled from a wrapped coarse ``grid`` (zero wrap seams)."""
+    coarse = rng.normal(0.0, 1.0, grid).astype(np.float32)
+    yy = np.linspace(0.0, grid[0], shape[0], endpoint=False, dtype=np.float32)[:, None]
+    xx = np.linspace(0.0, grid[1], shape[1], endpoint=False, dtype=np.float32)[None, :]
+    coords = np.broadcast_arrays(yy, xx)
+    return np.asarray(ndimage.map_coordinates(coarse, coords, order=3, mode="grid-wrap"), np.float32)
+
+
 def bare_wood_textures(rules: dict[str, Any], size: int = 512, seed: int = 0) -> tuple[Image.Image, Image.Image]:
-    """Weathered silver-tan checked sapwood/heartwood exposed where a dead tree's bark has peeled away."""
+    """Seamless periodic weathered silver-tan checked sapwood/heartwood exposed under peeled bark."""
+    size = max(2, int(size))
     rng = np.random.default_rng(seed + 909)
     base = np.asarray(rules.get("wood_colour", [0.56, 0.52, 0.46]), np.float32)
-    # Vertical wood fibers and longitudinal drying checks (seamless across u and v).
-    cols = rng.normal(0.0, 1.0, (16, size // 2)).astype(np.float32)
-    grain = (
-        np.asarray(
-            Image.fromarray(((np.clip(cols * 0.25 + 0.5, 0, 1)) * 255).astype(np.uint8)).resize(
-                (size, size), Image.Resampling.BICUBIC
-            ),
-            np.float32,
-        )
-        / 255.0
-        - 0.5
-    )
-    fine = (
-        np.asarray(
-            Image.fromarray((rng.random((64, size)) * 255).astype(np.uint8)).resize(
-                (size, size), Image.Resampling.BILINEAR
-            ),
-            np.float32,
-        )
-        / 255.0
-        - 0.5
-    )
-    # Deep narrow drying checks along the grain.
-    checks = np.clip((grain + 0.35 * fine - 0.24) * 5.0, 0.0, 1.0)
-    height = np.clip(0.55 + 0.32 * grain + 0.14 * fine - 0.45 * checks, 0.0, 1.0)
-    tone = (0.86 + 0.36 * grain + 0.12 * fine - 0.42 * checks)[..., None]
+    # Periodic vertical wood fibers and longitudinal drying checks (seamless across both u and v).
+    grain = _periodic_noise((size, size), (max(4, size // 32), max(8, size // 4)), rng) * 0.28
+    fine = _periodic_noise((size, size), (max(8, size // 12), max(16, size // 2)), rng) * 0.14
+    checks = np.clip((grain + 0.45 * fine - 0.22) * 4.5, 0.0, 1.0)
+    height = np.clip(0.55 + 0.36 * grain + 0.16 * fine - 0.48 * checks, 0.0, 1.0).astype(np.float32)
+    tone = (0.88 + 0.40 * grain + 0.14 * fine - 0.44 * checks)[..., None]
     albedo = np.clip(base * tone, 0.0, 1.0)
-    sy, sx = np.gradient(height * 4.5)
+    # Periodic central differences for seamless normal map wrap in both U and V.
+    sx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * 2.25
+    sy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * 2.25
     normal = np.dstack([-sx, sy, np.ones_like(sx)])
     normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-4)
     return (
         Image.fromarray((albedo * 255 + 0.5).astype(np.uint8), "RGB"),
         Image.fromarray(((normal * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8), "RGB"),
+    )
+
+
+def peeled_bark_texture(albedo: Image.Image, rules: dict[str, Any], seed: int = 0) -> tuple[Image.Image, float]:
+    """Adds a periodic ragged vertical bark-plate alpha mask to ``albedo`` so dead trees peel organically with
+    zero stair-stepping, and returns ``(rgba_image, bare_share)``."""
+    size = max(64, int(rules.get("bark_mask_size", min(albedo.width, 1024))))
+    rgb = np.asarray(albedo.convert("RGB").resize((size, size), Image.Resampling.LANCZOS), np.float32) / 255.0
+    loss = float(np.clip(rules.get("bark_loss", 0.45), 0.0, 1.0))
+    if loss <= 0.0:
+        alpha = np.full((size, size), 255, np.uint8)
+        return Image.fromarray(np.dstack([(rgb * 255 + 0.5).astype(np.uint8), alpha]), "RGBA"), 0.0
+    if loss >= 1.0:
+        alpha = np.zeros((size, size), np.uint8)
+        return Image.fromarray(np.dstack([(rgb * 255 + 0.5).astype(np.uint8), alpha]), "RGBA"), 1.0
+    rng = np.random.default_rng(seed + 1303)
+    # Three octaves stretched vertically (long strips + jagged fibrous bark edges), 100% periodic in U and V.
+    broad = _periodic_noise((size, size), (3, 7), rng)
+    plates = _periodic_noise((size, size), (10, 22), rng) * 0.45
+    fibers = _periodic_noise((size, size), (28, 72), rng) * 0.22
+    field = broad + plates + fibers
+    cutoff = float(np.quantile(field, loss))
+    mask = np.clip((field - cutoff) * 14.0 + 0.5, 0.0, 1.0)
+    alpha = (mask * 255.0 + 0.5).astype(np.uint8)
+    rgb = _bleed(rgb, alpha)
+    return (
+        Image.fromarray(np.dstack([(np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8), alpha]), "RGBA"),
+        round(1.0 - float((alpha > 127).mean()), 3),
     )
