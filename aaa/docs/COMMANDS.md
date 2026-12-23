@@ -1942,14 +1942,18 @@ Limits:
 Places in the world that advertise how AI agents can use them (`sit`, `hide`, `search`, `repair`, or any game-defined
 tags), with exclusive slot claims, enter/exit poses, deterministic spatial queries and an on-demand 3D debug view (G15).
 
-- `AaaSmartObject` (`smart_object.gd`, a `Node3D`): carries object-wide `tags`, `enabled`, and one or more local-space
-  slots (`add_slot(pose, slot_tags, enter_pose, exit_pose, metadata)`), each with `world_pose`, `world_enter_pose` and
+- `AaaSmartObject` (`smart_object.gd`, a `Node3D`): carries object-wide `tags`, `enabled`, an optional shared
+  `AaaSmartObject.Kind` template (`kind`, one record shared by many objects), or bespoke local-space slots
+  (`add_slot(pose, slot_tags, enter_pose, exit_pose, metadata)`), each with `world_pose`, `world_enter_pose` and
   `world_exit_pose`. Defines no `_process` or `_physics_process`; transform notifications stay off until registered in an
   index and turn back off on unregister, so unused objects cost nothing.
-- `AaaSmartObjectIndex` (`smart_object_index.gd`, a `RefCounted`): flat packed-array XZ spatial hash (`cell_size` 12 m by
-  default) with O(1) doubly-linked bucket updates for moving objects (lazy flush on query), 64-bit tag bitmasks,
-  generational 32-bit slot handles, and deterministic ordering (ascending 3D distance squared, ties broken by
-  registration order). `query_into()` and `query_nearest()` run with zero per-frame allocation.
+- `AaaSmartObjectIndex` (`smart_object_index.gd`, a `RefCounted`): supports both `AaaSmartObject` nodes (`register()`)
+  and node-less packed places (`define_kind()` + `register_place()` / `move_place()` / `unregister_place()`), storing
+  per-place and per-slot state in flat packed arrays on an XZ spatial hash (`cell_size` 12 m by default) with O(1)
+  doubly-linked bucket updates, same-frame move detection (synchronous `NOTIFICATION_LOCAL_TRANSFORM_CHANGED` plus a
+  deduplicated watched-parent table for moving ancestors), 64-bit tag bitmasks, generational 32-bit slot handles, and
+  deterministic ordering (ascending 3D distance squared, ties broken by registration order). `query_into()` and
+  `query_nearest()` run with zero hot-path allocation.
 - Exclusive claims and lifecycle: `claim(handle, agent, timeout_sec)` reserves a `STATE_FREE` slot (`STATE_CLAIMED`),
   `begin_use(handle, agent, use_timeout_sec)` marks it `STATE_USED`, `renew_claim()` extends travel timeout, and
   `release()` / `release_all_for_agent()` free it. Agents are tracked by `Object.get_instance_id()` (no strong

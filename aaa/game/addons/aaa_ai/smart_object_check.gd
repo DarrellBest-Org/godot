@@ -328,8 +328,10 @@ func _check_moving_objects() -> Dictionary:
 	var new2 := idx.query(Vector3(-42.0, 1.0, 33.0), 2.0, SmartObject.TAG_SEARCH)
 
 	# Parent translated to (-60, 0, 40) and rotated +90 deg around Y -> local (2, 0, 1) becomes (-59, 0, 38).
+	var train := Node3D.new()
+	holder.add_child(train)
 	var veh := Node3D.new()
-	holder.add_child(veh)
+	train.add_child(veh)
 	var seat := SmartObject.new()
 	seat.tags = PackedStringArray([SmartObject.TAG_SIT])
 	seat.position = Vector3(2.0, 0.0, 1.0)
@@ -340,10 +342,25 @@ func _check_moving_objects() -> Dictionary:
 	var veh_old := idx.query(Vector3(2.0, 0.0, 1.0), 2.0, SmartObject.TAG_SIT)
 	var veh_new := idx.query(Vector3(-59.0, 0.0, 38.0), 1.0, SmartObject.TAG_SIT)
 	var veh_err := idx.slot_world_pose(sh).origin.distance_to(Vector3(-59.0, 0.0, 38.0))
+	# Grandparent move in the same frame: train shifts by (+10, 0, -5) -> (-49, 0, 33).
+	train.position = Vector3(10.0, 0.0, -5.0)
+	var gp_old := idx.query(Vector3(-59.0, 0.0, 38.0), 1.0, SmartObject.TAG_SIT)
+	var gp_new := idx.query(Vector3(-49.0, 0.0, 33.0), 1.0, SmartObject.TAG_SIT)
 	veh.remove_child(seat)
-	var veh_exit_old := idx.query(Vector3(-59.0, 0.0, 38.0), 1.0, SmartObject.TAG_SIT)
+	var veh_exit_old := idx.query(Vector3(-49.0, 0.0, 33.0), 1.0, SmartObject.TAG_SIT)
 	var veh_exit_local := idx.query(Vector3(2.0, 0.0, 1.0), 1.0, SmartObject.TAG_SIT)
 	seat.free()
+
+	# Packed-place move in the same frame.
+	var pk := SmartObject.Kind.new()
+	pk.tags = PackedStringArray([SmartObject.TAG_HIDE])
+	var pk_id := idx.define_kind(pk)
+	var ph := idx.register_place(pk_id, Transform3D(Basis.IDENTITY, Vector3(10.0, 0.0, 10.0)))[0]
+	var pid := idx.place_id_of(ph)
+	idx.move_place(pid, Transform3D(Basis.IDENTITY, Vector3(-30.0, 0.0, -30.0)))
+	var place_old := idx.query(Vector3(10.0, 0.0, 10.0), 2.0, SmartObject.TAG_HIDE)
+	var place_new := idx.query(Vector3(-30.0, 0.0, -30.0), 2.0, SmartObject.TAG_HIDE)
+	idx.unregister_place(pid)
 
 	var loose := SmartObject.new()
 	loose.tags = PackedStringArray([SmartObject.TAG_REPAIR])
@@ -366,8 +383,10 @@ func _check_moving_objects() -> Dictionary:
 		"new_found_move1": new1.size() == 1 and new1[0] == ch, "mid_empty_move2": mid2.is_empty(),
 		"new_found_move2": new2.size() == 1 and new2[0] == ch, "veh_old_empty": veh_old.is_empty(),
 		"veh_new_found": veh_new.size() == 1 and veh_new[0] == sh, "veh_pose_err_m": veh_err,
+		"gp_old_empty": gp_old.is_empty(), "gp_new_found": gp_new.size() == 1 and gp_new[0] == sh,
 		"veh_exit_old_empty": veh_exit_old.is_empty(),
 		"veh_exit_local_found": veh_exit_local.size() == 1 and veh_exit_local[0] == sh,
+		"place_old_empty": place_old.is_empty(), "place_new_found": place_new.size() == 1 and place_new[0] == ph,
 		"loose_old_empty": loose_old.is_empty(), "loose_new_found": loose_new.size() == 1 and loose_new[0] == lh,
 		"after_obj_free_valid": after_valid, "after_obj_free_hits": after_hits, "active_after_obj_free": after_act,
 	}
@@ -556,24 +575,30 @@ func _check_scale_5000() -> Dictionary:
 	const QUERY_COUNT := 200
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 202605000
-	var objs: Array[SmartObject] = []
+	var positions := PackedVector3Array()
+	positions.resize(OBJ_COUNT)
 	var ground: Array[Dictionary] = []
-	objs.resize(OBJ_COUNT)
 	ground.resize(OBJ_COUNT)
 	for i in OBJ_COUNT:
-		var o := SmartObject.new()
 		var pos := Vector3(rng.randf_range(-200.0, 200.0), 0.0, rng.randf_range(-200.0, 200.0))
-		var tag := TAGS[i % TAGS.size()]
-		o.tags = PackedStringArray([tag])
-		o.position = pos
-		objs[i] = o
-		ground[i] = {"pos": pos, "tag": tag, "id": i, "handle": -1}
+		positions[i] = pos
+		ground[i] = {"pos": pos, "tag": TAGS[i % TAGS.size()], "id": i, "handle": -1}
 
+	# 1. Shared Kind records + packed places (5,000 places total memory from zero: kinds + places + spatial hash).
 	var mem0 := OS.get_static_memory_usage()
 	var t_load0 := Time.get_ticks_usec()
 	var idx := SmartObjectIndex.new(12.0, 10.0)
+	var kind_ids := PackedInt32Array()
+	var shared_kinds: Array[SmartObject.Kind] = []
+	for tag in TAGS:
+		var k := SmartObject.Kind.new()
+		k.tags = PackedStringArray([tag])
+		k.add_slot(Transform3D.IDENTITY, PackedStringArray(),
+				Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 1.0)), Transform3D(Basis.IDENTITY, Vector3(0.4, 0.0, 1.0)))
+		shared_kinds.append(k)
+		kind_ids.append(idx.define_kind(k))
 	for i in OBJ_COUNT:
-		ground[i]["handle"] = idx.register(objs[i])[0]
+		ground[i]["handle"] = idx.register_place(kind_ids[i % TAGS.size()], Transform3D(Basis.IDENTITY, positions[i]))[0]
 	var load_ms := (Time.get_ticks_usec() - t_load0) / 1000.0
 	var memory_bytes := maxi(OS.get_static_memory_usage() - mem0, 0)
 
@@ -618,13 +643,29 @@ func _check_scale_5000() -> Dictionary:
 		var near_exp := exp[0] if not exp.is_empty() else SmartObjectIndex.INVALID_HANDLE
 		if idx.query_nearest(q_pos[i], 12.0, q_tag[i]) != near_exp:
 			brute_err += 1
+
+	# 2. Also measure indexing 5,000 AaaSmartObject Node3Ds sharing the same 4 Kind records.
+	var objs: Array[SmartObject] = []
+	objs.resize(OBJ_COUNT)
+	for i in OBJ_COUNT:
+		var o := SmartObject.new()
+		o.kind = shared_kinds[i % TAGS.size()]
+		o.position = positions[i]
+		objs[i] = o
+	var node_mem0 := OS.get_static_memory_usage()
+	var node_idx := SmartObjectIndex.new(12.0, 10.0)
+	for i in OBJ_COUNT:
+		node_idx.register(objs[i])
+	var node_index_memory_bytes := maxi(OS.get_static_memory_usage() - node_mem0, 0)
+	var node_count_ok: bool = node_idx.object_count() == OBJ_COUNT and node_idx.slot_count() == OBJ_COUNT
 	for o in objs:
 		o.free()
 	return {
 		"objects": OBJ_COUNT, "queries": QUERY_COUNT,
 		"cpu_ms": snappedf(cpu_ms, 0.001), "cpu_into_ms": snappedf(cpu_into_ms, 0.001),
 		"cpu_nearest_ms": snappedf(cpu_nearest_ms, 0.001), "load_ms": snappedf(load_ms, 0.01),
-		"memory_bytes": memory_bytes, "alloc_into_bytes": alloc_into, "alloc_nearest_bytes": alloc_near,
+		"memory_bytes": memory_bytes, "node_index_memory_bytes": node_index_memory_bytes,
+		"node_count_ok": node_count_ok, "alloc_into_bytes": alloc_into, "alloc_nearest_bytes": alloc_near,
 		"total_hits": total_hits, "into_hits": into_hits, "near_hits": near_hits, "brute_mismatches": brute_err,
 	}
 

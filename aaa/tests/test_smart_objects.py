@@ -157,7 +157,9 @@ def test_deterministic_query_order_and_moving_objects(smart_object_report: dict[
     assert mv["found_at_start"] and mv["old_empty_move1"] and mv["new_found_move1"]
     assert mv["mid_empty_move2"] and mv["new_found_move2"]
     assert mv["veh_old_empty"] and mv["veh_new_found"] and mv["veh_pose_err_m"] < 1e-4
+    assert mv["gp_old_empty"] and mv["gp_new_found"]
     assert mv["veh_exit_old_empty"] and mv["veh_exit_local_found"]
+    assert mv["place_old_empty"] and mv["place_new_found"]
     assert mv["loose_old_empty"] and mv["loose_new_found"]
     assert not mv["after_obj_free_valid"] and mv["after_obj_free_hits"] == 0 and mv["active_after_obj_free"] == 0
 
@@ -193,11 +195,13 @@ def test_5000_objects_200_queries_cost_limit_and_debug_mesh(smart_object_report:
     assert smart_object_report["cpu_into_ms"] <= QUERY_200_TEST_ALLOWANCE_MS, sc
     assert smart_object_report["cpu_nearest_ms"] <= QUERY_200_TEST_ALLOWANCE_MS, sc
     assert smart_object_report["memory_bytes"] < INDEX_5000_MEMORY_LIMIT_BYTES, sc
+    assert sc["node_index_memory_bytes"] < INDEX_5000_MEMORY_LIMIT_BYTES and sc["node_count_ok"], sc
     assert sc["alloc_nearest_bytes"] == 0 and sc["alloc_into_bytes"] <= 1024, sc
     print(
         f"smart_objects 5,000 objs / 200 queries: query={sc['cpu_ms']:.3f} ms, "
         f"query_into={sc['cpu_into_ms']:.3f} ms, query_nearest={sc['cpu_nearest_ms']:.3f} ms, "
-        f"load={sc['load_ms']:.2f} ms, mem={sc['memory_bytes'] / (1024 * 1024):.2f} MiB"
+        f"load={sc['load_ms']:.2f} ms, places_mem={sc['memory_bytes'] / (1024 * 1024):.2f} MiB, "
+        f"node_idx_mem={sc['node_index_memory_bytes'] / (1024 * 1024):.2f} MiB"
     )
 
     dbg = smart_object_report["debug_view"]

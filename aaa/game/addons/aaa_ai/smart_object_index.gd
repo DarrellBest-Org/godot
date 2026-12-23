@@ -1,12 +1,17 @@
 class_name AaaSmartObjectIndex
 extends RefCounted
-## Flat XZ spatial-hash index, exclusive slot claim manager and debug view for `AaaSmartObject` nodes (G15).
+## Flat XZ spatial-hash index, exclusive slot claim manager and debug view for smart objects (G15).
 ##
-## Slots live in packed arrays addressed by generational 32-bit handles (`(gen << 20) | slot_idx`), hashed on XZ with
-## O(1) doubly-linked bucket updates and lazy dirty-transform flushing on query. Queries are deterministic: ascending
-## squared 3D distance, ties broken by registration order (`stable_id`). No autoload, no `_process`, and zero
-## per-frame allocation via `query_into()` or `query_nearest()`. Agents are tracked by `Object.get_instance_id()`
-## (no strong ref), so freed `Node` or `RefCounted` agents release automatically; timeouts run on `advance(delta_sec)`.
+## Supports both `AaaSmartObject` (`Node3D`) instances and node-less packed places (`define_kind()` +
+## `register_place()`), sharing one `AaaSmartObject.Kind` record per kind and storing per-place/per-slot state in
+## flat packed arrays addressed by generational 32-bit handles (`(gen << 20) | slot_idx`). Queries are deterministic
+## (ascending squared 3D distance, ties broken by registration order), reject non-finite inputs, fall back to a
+## bounded O(N) scan on huge radii, and allocate zero heap memory on the hot path of `query_into()`/`query_nearest()`.
+##
+## Moving `AaaSmartObject` nodes update in the same frame via synchronous `NOTIFICATION_LOCAL_TRANSFORM_CHANGED` and a
+## deduplicated watched-parent table for moving ancestors, with lazy flushing on query and zero idle `_process` cost.
+## Agents are tracked by `Object.get_instance_id()` (no strong ref), and all state mutations complete before emitting
+## `slot_released` so re-entrant listeners are safe.
 
 signal slot_claimed(slot_handle: int, object: Node3D, slot_index: int, agent: Object)
 signal slot_used(slot_handle: int, object: Node3D, slot_index: int, agent: Object)
@@ -55,15 +60,40 @@ var _self_id: int = 0
 var _now_sec: float = 0.0
 var _next_stable_id: int = 1
 
-var _objects: Array[SmartObject] = []
+# Shared Kind records (one record per object kind) and pre-interned per-slot tag bitmasks.
+var _kinds: Array[SmartObject.Kind] = []
+var _kind_masks: Array[PackedInt64Array] = []
+var _kind_overflow: Dictionary = {}  # (kind_id << 16 | local_idx) -> PackedStringArray
+
+# Per-object / per-place flat storage (intrusive slot linked list via _obj_first_slot / _slot_obj_next).
+var _obj_count: int = 0
+var _alive_obj_count: int = 0
+var _free_obj_ids := PackedInt32Array()
 var _obj_alive := PackedByteArray()
 var _obj_dirty := PackedByteArray()
-var _obj_slots: Array[PackedInt32Array] = []
-var _free_obj_ids := PackedInt32Array()
-var _alive_obj_count: int = 0
+var _obj_is_place := PackedByteArray()
+var _obj_place_enabled := PackedByteArray()
+var _obj_kind := PackedInt32Array()
+var _obj_first_slot := PackedInt32Array()
+var _obj_watch_idx := PackedInt32Array()
+var _obj_watch_prev := PackedInt32Array()
+var _obj_watch_next := PackedInt32Array()
+var _objects: Array[SmartObject] = []  # lazily grown only for Node3D smart objects
+var _place_pos := PackedVector3Array()  # lazily grown only for node-less packed places
+var _place_bx := PackedVector3Array()
+var _place_by := PackedVector3Array()
+var _place_bz := PackedVector3Array()
 var _dirty_objects := PackedInt32Array()
 var _dirty_count: int = 0
 
+# Deduplicated watched parent Node3Ds for same-frame ancestor move detection (zero allocs per query).
+var _watch_pids := PackedInt64Array()
+var _watch_xforms: Array[Transform3D] = []
+var _watch_first_oid := PackedInt32Array()
+var _watch_by_pid: Dictionary[int, int] = {}
+var _watch_count: int = 0
+
+# Flat per-slot arrays addressed by generational 32-bit handles.
 var _slot_count: int = 0
 var _alive_slot_count: int = 0
 var _free_slot_ids := PackedInt32Array()
@@ -73,6 +103,7 @@ var _slot_handle := PackedInt32Array()
 var _slot_stable_id := PackedInt32Array()
 var _slot_obj := PackedInt32Array()
 var _slot_local := PackedInt32Array()
+var _slot_obj_next := PackedInt32Array()
 var _slot_x := PackedFloat32Array()
 var _slot_y := PackedFloat32Array()
 var _slot_z := PackedFloat32Array()
@@ -135,51 +166,136 @@ func _notification(what: int) -> void:
 
 static func _detach_all_objects(objs: Array[SmartObject], alive: PackedByteArray, index_id: int) -> void:
 	for oid in objs.size():
-		if alive[oid] == 1 and objs[oid] != null and is_instance_valid(objs[oid]):
+		if oid < alive.size() and alive[oid] == 1 and objs[oid] != null and is_instance_valid(objs[oid]):
 			objs[oid]._detach_index(index_id)
 
 
-## Registers `obj` and all of its slots (adding one default identity slot if empty). Idempotent per index.
+# --- Shared kinds, packed places and Node3D smart object registration ---------------------------------------
+
+
+## Registers a shared `AaaSmartObject.Kind` record once and returns its integer `kind_id` for `register_place()`.
+func define_kind(kind: SmartObject.Kind) -> int:
+	if kind == null:
+		push_error("AaaSmartObjectIndex: cannot define null Kind.")
+		return -1
+	var kind_id := _kinds.size()
+	_kinds.append(kind)
+	var count := kind.slot_count()
+	var masks := PackedInt64Array()
+	masks.resize(count)
+	for local_idx in count:
+		var res := _intern_tags(kind.effective_tags(local_idx))
+		masks[local_idx] = int(res["mask"])
+		var ov: PackedStringArray = res["overflow"]
+		if not ov.is_empty():
+			_kind_overflow[(kind_id << 16) | local_idx] = ov
+	_kind_masks.append(masks)
+	return kind_id
+
+
+## Registers a lightweight place backed by packed arrays and shared `kind_id` (zero `Node3D` overhead).
+func register_place(kind_id: int, world_xform: Transform3D, is_enabled: bool = true) -> PackedInt32Array:
+	if kind_id < 0 or kind_id >= _kinds.size():
+		push_error("AaaSmartObjectIndex: invalid kind_id %d." % kind_id)
+		return PackedInt32Array()
+	var kind := _kinds[kind_id]
+	var oid := _alloc_obj_id()
+	_obj_is_place[oid] = 1
+	_obj_place_enabled[oid] = 1 if is_enabled else 0
+	_obj_kind[oid] = kind_id
+	if _place_pos.size() <= oid:
+		var next_cap := maxi(_place_pos.size() * 2, oid + 1)
+		_place_pos.resize(next_cap)
+		_place_bx.resize(next_cap)
+		_place_by.resize(next_cap)
+		_place_bz.resize(next_cap)
+	_place_pos[oid] = world_xform.origin
+	_place_bx[oid] = world_xform.basis.x
+	_place_by[oid] = world_xform.basis.y
+	_place_bz[oid] = world_xform.basis.z
+	var count := kind.slot_count()
+	var masks := _kind_masks[kind_id]
+	var handles := PackedInt32Array()
+	handles.resize(count)
+	var prev_s := -1
+	for local_idx in count:
+		var ov_v: Variant = _kind_overflow.get((kind_id << 16) | local_idx)
+		var pos := (world_xform * kind.slot_pose(local_idx)).origin
+		var s := _alloc_slot_raw(oid, local_idx, pos, is_enabled, masks[local_idx], ov_v)
+		if prev_s == -1:
+			_obj_first_slot[oid] = s
+		else:
+			_slot_obj_next[prev_s] = s
+		prev_s = s
+		handles[local_idx] = _slot_handle[s]
+	_maybe_grow_buckets()
+	return handles
+
+
+## Returns the `place_id` for a slot handle created by `register_place()`, or `-1` otherwise.
+func place_id_of(slot_handle: int) -> int:
+	var s := _decode_handle(slot_handle)
+	if s == -1:
+		return -1
+	var oid := _slot_obj[s]
+	return oid if oid >= 0 and _obj_is_place[oid] == 1 else -1
+
+
+## Moves a packed place registered via `register_place()` to `world_xform` and updates its hash cells immediately.
+func move_place(place_id: int, world_xform: Transform3D) -> bool:
+	if place_id < 0 or place_id >= _obj_count or _obj_alive[place_id] == 0 or _obj_is_place[place_id] == 0:
+		return false
+	_place_pos[place_id] = world_xform.origin
+	_place_bx[place_id] = world_xform.basis.x
+	_place_by[place_id] = world_xform.basis.y
+	_place_bz[place_id] = world_xform.basis.z
+	var kind := _kinds[_obj_kind[place_id]]
+	var s := _obj_first_slot[place_id]
+	while s != -1:
+		_update_slot_position(s, (world_xform * kind.slot_pose(_slot_local[s])).origin)
+		s = _slot_obj_next[s]
+	return true
+
+
+func unregister_place(place_id: int) -> bool:
+	if place_id < 0 or place_id >= _obj_count or _obj_alive[place_id] == 0 or _obj_is_place[place_id] == 0:
+		return false
+	return _unregister_obj_id(place_id, false)
+
+
+## Registers an `AaaSmartObject` (`Node3D`) and all of its slots (implicit identity slot if none added). Idempotent.
 func register(obj: SmartObject) -> PackedInt32Array:
 	if obj == null or not is_instance_valid(obj):
 		push_error("AaaSmartObjectIndex: cannot register null or freed object.")
 		return PackedInt32Array()
 	var my_id := _self_id
-	if obj._index_id == my_id and obj._index_obj_id >= 0 and obj._index_obj_id < _objects.size() and _obj_alive[obj._index_obj_id] == 1:
+	if obj._index_id == my_id and obj._index_obj_id >= 0 and obj._index_obj_id < _obj_count and _obj_alive[obj._index_obj_id] == 1:
 		return handles_for(obj)
 	if obj._index_id != 0 and obj._index_id != my_id and is_instance_id_valid(obj._index_id):
 		push_error("AaaSmartObjectIndex: object '%s' is already registered in another index." % obj.name)
 		return PackedInt32Array()
-	if obj.slot_count() == 0:
-		obj.add_slot()
-	var oid: int
-	if not _free_obj_ids.is_empty():
-		var last := _free_obj_ids.size() - 1
-		oid = _free_obj_ids[last]
-		_free_obj_ids.resize(last)
-		_objects[oid] = obj
-		_obj_alive[oid] = 1
-		_obj_dirty[oid] = 0
-		_obj_slots[oid] = PackedInt32Array()
-	else:
-		oid = _objects.size()
-		_objects.append(obj)
-		_obj_alive.append(1)
-		_obj_dirty.append(0)
-		_obj_slots.append(PackedInt32Array())
-	_alive_obj_count += 1
+	var oid := _alloc_obj_id()
+	_obj_is_place[oid] = 0
+	_obj_kind[oid] = -1
+	if _objects.size() <= oid:
+		_objects.resize(maxi(_objects.size() * 2, oid + 1))
+	_objects[oid] = obj
 	obj._attach_index(my_id, oid)
+	if obj.is_inside_tree():
+		_watch_attach(oid, obj)
 	var xf := obj.world_transform()
-	var count := obj.slot_count()
+	var count := obj.effective_slot_count()
 	var handles := PackedInt32Array()
-	var sids := PackedInt32Array()
 	handles.resize(count)
-	sids.resize(count)
+	var prev_s := -1
 	for local_idx in count:
-		var s := _alloc_slot(oid, local_idx, obj, xf)
-		sids[local_idx] = s
+		var s := _alloc_slot_for_node(oid, local_idx, obj, xf)
+		if prev_s == -1:
+			_obj_first_slot[oid] = s
+		else:
+			_slot_obj_next[prev_s] = s
+		prev_s = s
 		handles[local_idx] = _slot_handle[s]
-	_obj_slots[oid] = sids
 	_maybe_grow_buckets()
 	return handles
 
@@ -194,13 +310,13 @@ func handles_for(obj: SmartObject) -> PackedInt32Array:
 	if obj == null or not is_instance_valid(obj) or obj._index_id != _self_id:
 		return PackedInt32Array()
 	var oid := obj._index_obj_id
-	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0:
+	if oid < 0 or oid >= _obj_count or _obj_alive[oid] == 0:
 		return PackedInt32Array()
-	var sids := _obj_slots[oid]
 	var out := PackedInt32Array()
-	out.resize(sids.size())
-	for i in sids.size():
-		out[i] = _slot_handle[sids[i]]
+	var s := _obj_first_slot[oid]
+	while s != -1:
+		out.append(_slot_handle[s])
+		s = _slot_obj_next[s]
 	return out
 
 
@@ -216,8 +332,10 @@ func active_claim_count() -> int:
 	return _active_claim_count
 
 
-## Flushes dirty moved objects into their current spatial hash cells (called automatically by queries).
+## Flushes watched ancestor moves and dirty moved objects into their current spatial hash cells.
 func sync_transforms() -> int:
+	if _watch_count > 0:
+		_check_watched_parents()
 	if _dirty_count == 0:
 		return 0
 	var flushed := 0
@@ -226,28 +344,29 @@ func sync_transforms() -> int:
 	var pending: Variant = null
 	for k in count:
 		var oid := _dirty_objects[k]
-		if oid < 0 or oid >= _objects.size():
+		if oid < 0 or oid >= _obj_count:
 			continue
 		_obj_dirty[oid] = 0
-		if _obj_alive[oid] == 0:
+		if _obj_alive[oid] == 0 or _obj_is_place[oid] == 1:
 			continue
-		var obj := _objects[oid]
+		var obj: SmartObject = _objects[oid] if oid < _objects.size() else null
 		if obj == null or not is_instance_valid(obj):
 			if pending == null:
 				pending = []
 			_unregister_obj_id_no_emit(oid, true, pending as Array)
 			continue
 		var xf := obj.world_transform()
-		var sids := _obj_slots[oid]
-		for i in sids.size():
-			var s := sids[i]
-			var slot := obj.get_slot(_slot_local[s])
-			if slot != null:
-				_update_slot_position(s, (xf * slot.pose).origin)
+		var s := _obj_first_slot[oid]
+		while s != -1:
+			_update_slot_position(s, (xf * obj.slot_pose(_slot_local[s])).origin)
+			s = _slot_obj_next[s]
 		flushed += 1
 	if pending != null and not (pending as Array).is_empty():
 		_emit_pending_releases(pending as Array)
 	return flushed
+
+
+# --- Deterministic spatial queries --------------------------------------------------------------------------
 
 
 ## Free slot handles within `radius` m of `origin` matching `required_tag` (empty = any), deterministic order.
@@ -281,6 +400,9 @@ func query_nearest(origin: Vector3, radius: float, required_tag: String = "") ->
 	return _q_handles[0] if found > 0 else INVALID_HANDLE
 
 
+# --- Exclusive claims, usage, release and deterministic timeouts --------------------------------------------
+
+
 ## Exclusively reserves `slot_handle` for `agent` (`timeout_sec < 0` uses default; `0` disables timeout).
 func claim(slot_handle: int, agent: Object, timeout_sec: float = -1.0) -> bool:
 	var s := _decode_handle(slot_handle)
@@ -295,7 +417,7 @@ func claim(slot_handle: int, agent: Object, timeout_sec: float = -1.0) -> bool:
 	_slot_claimer_id[s] = agent.get_instance_id()
 	_slot_deadline[s] = (_now_sec + eff) if eff > 0.0 else 0.0
 	_add_active_claim(s)
-	slot_claimed.emit(slot_handle, _objects[_slot_obj[s]], _slot_local[s], agent)
+	slot_claimed.emit(slot_handle, _node_for_oid(_slot_obj[s]), _slot_local[s], agent)
 	return true
 
 
@@ -323,7 +445,7 @@ func begin_use(slot_handle: int, agent: Object, use_timeout_sec: float = 0.0) ->
 		return false
 	_slot_state[s] = STATE_USED
 	_slot_deadline[s] = (_now_sec + use_timeout_sec) if use_timeout_sec > 0.0 else 0.0
-	slot_used.emit(slot_handle, _objects[_slot_obj[s]], _slot_local[s], agent)
+	slot_used.emit(slot_handle, _node_for_oid(_slot_obj[s]), _slot_local[s], agent)
 	return true
 
 
@@ -397,6 +519,9 @@ func prune() -> int:
 	return released
 
 
+# --- Introspection and debug view ---------------------------------------------------------------------------
+
+
 func is_valid_handle(slot_handle: int) -> bool:
 	return _decode_handle(slot_handle) != -1
 
@@ -412,7 +537,7 @@ func slot_state(slot_handle: int) -> int:
 
 func slot_object(slot_handle: int) -> SmartObject:
 	var s := _decode_handle(slot_handle)
-	return _objects[_slot_obj[s]] if s != -1 else null
+	return _node_for_oid(_slot_obj[s]) if s != -1 else null
 
 
 func slot_local_index(slot_handle: int) -> int:
@@ -434,32 +559,35 @@ func slot_world_pose(slot_handle: int) -> Transform3D:
 	var s := _decode_handle(slot_handle)
 	if s == -1:
 		return Transform3D.IDENTITY
-	var obj := _objects[_slot_obj[s]]
-	return obj.world_pose(_slot_local[s]) if obj != null and is_instance_valid(obj) else Transform3D.IDENTITY
+	var oid := _slot_obj[s]
+	return _obj_world_xform(oid) * _slot_local_pose(oid, _slot_local[s])
 
 
 func slot_world_enter_pose(slot_handle: int) -> Transform3D:
 	var s := _decode_handle(slot_handle)
 	if s == -1:
 		return Transform3D.IDENTITY
-	var obj := _objects[_slot_obj[s]]
-	return obj.world_enter_pose(_slot_local[s]) if obj != null and is_instance_valid(obj) else Transform3D.IDENTITY
+	var oid := _slot_obj[s]
+	return _obj_world_xform(oid) * _slot_local_enter_pose(oid, _slot_local[s])
 
 
 func slot_world_exit_pose(slot_handle: int) -> Transform3D:
 	var s := _decode_handle(slot_handle)
 	if s == -1:
 		return Transform3D.IDENTITY
-	var obj := _objects[_slot_obj[s]]
-	return obj.world_exit_pose(_slot_local[s]) if obj != null and is_instance_valid(obj) else Transform3D.IDENTITY
+	var oid := _slot_obj[s]
+	return _obj_world_xform(oid) * _slot_local_exit_pose(oid, _slot_local[s])
 
 
 func slot_tags(slot_handle: int) -> PackedStringArray:
 	var s := _decode_handle(slot_handle)
 	if s == -1:
 		return PackedStringArray()
-	var obj := _objects[_slot_obj[s]]
-	return obj.effective_tags(_slot_local[s]) if obj != null and is_instance_valid(obj) else PackedStringArray()
+	var oid := _slot_obj[s]
+	if _obj_is_place[oid] == 1:
+		return _kinds[_obj_kind[oid]].effective_tags(_slot_local[s])
+	var obj := _node_for_oid(oid)
+	return obj.effective_tags(_slot_local[s]) if obj != null else PackedStringArray()
 
 
 func stats() -> Dictionary:
@@ -500,14 +628,14 @@ func update_debug_mesh(target: MeshInstance3D) -> Dictionary:
 	for s in _slot_count:
 		if _slot_alive[s] == 0:
 			continue
-		var obj := _objects[_slot_obj[s]]
-		if obj == null or not is_instance_valid(obj):
+		var oid := _slot_obj[s]
+		if oid < 0 or _obj_alive[oid] == 0:
 			continue
-		var xf := obj.world_transform()
-		var slot := obj.get_slot(_slot_local[s])
-		var pose := xf * slot.pose
-		var enter_p := xf * slot.enter_pose
-		var exit_p := xf * slot.exit_pose
+		var local_idx := _slot_local[s]
+		var xf := _obj_world_xform(oid)
+		var pose := xf * _slot_local_pose(oid, local_idx)
+		var enter_p := xf * _slot_local_enter_pose(oid, local_idx)
+		var exit_p := xf * _slot_local_exit_pose(oid, local_idx)
 		var col := COLOR_FREE
 		var beacon_h := 0.38
 		match _slot_state[s]:
@@ -565,6 +693,9 @@ func update_debug_mesh(target: MeshInstance3D) -> Dictionary:
 	return counts
 
 
+# --- Core query loop and internals --------------------------------------------------------------------------
+
+
 func _query_core(
 	origin: Vector3, radius: float, single_tag: String, multi_tags: PackedStringArray, max_results: int
 ) -> int:
@@ -574,7 +705,7 @@ func _query_core(
 	var passes := 0
 	while passes < 8:
 		passes += 1
-		if _dirty_count > 0:
+		if _watch_count > 0 or _dirty_count > 0:
 			sync_transforms()
 		if _alive_slot_count == 0:
 			return 0
@@ -724,7 +855,6 @@ func _query_core(
 						s = nxt[s]
 		if _stale_count == 0:
 			return found
-		# Release stale slots first without CoW aliasing, emit signals, then re-scan so listeners can safely claim/query.
 		states = PackedByteArray()
 		claimers = PackedInt64Array()
 		deadlines = PackedFloat64Array()
@@ -754,7 +884,48 @@ func _record_stale(s: int, reason: StringName) -> void:
 	_stale_count += 1
 
 
-func _alloc_slot(oid: int, local_idx: int, obj: SmartObject, xf: Transform3D) -> int:
+func _alloc_obj_id() -> int:
+	var oid: int
+	if not _free_obj_ids.is_empty():
+		var last := _free_obj_ids.size() - 1
+		oid = _free_obj_ids[last]
+		_free_obj_ids.resize(last)
+		_obj_alive[oid] = 1
+		_obj_dirty[oid] = 0
+		_obj_is_place[oid] = 0
+		_obj_place_enabled[oid] = 1
+		_obj_kind[oid] = -1
+		_obj_first_slot[oid] = -1
+		_obj_watch_idx[oid] = -1
+		_obj_watch_prev[oid] = -1
+		_obj_watch_next[oid] = -1
+	else:
+		oid = _obj_count
+		_obj_count += 1
+		_obj_alive.append(1)
+		_obj_dirty.append(0)
+		_obj_is_place.append(0)
+		_obj_place_enabled.append(1)
+		_obj_kind.append(-1)
+		_obj_first_slot.append(-1)
+		_obj_watch_idx.append(-1)
+		_obj_watch_prev.append(-1)
+		_obj_watch_next.append(-1)
+	_alive_obj_count += 1
+	return oid
+
+
+func _alloc_slot_for_node(oid: int, local_idx: int, obj: SmartObject, xf: Transform3D) -> int:
+	var res := _intern_tags(obj.effective_tags(local_idx))
+	var ov: PackedStringArray = res["overflow"]
+	var pos := (xf * obj.slot_pose(local_idx)).origin
+	return _alloc_slot_raw(oid, local_idx, pos, obj.is_slot_enabled(local_idx), int(res["mask"]),
+			ov if not ov.is_empty() else null)
+
+
+func _alloc_slot_raw(
+	oid: int, local_idx: int, pos: Vector3, is_enabled: bool, tag_mask: int, ov_v: Variant
+) -> int:
 	var s: int
 	if not _free_slot_ids.is_empty():
 		var last := _free_slot_ids.size() - 1
@@ -769,6 +940,7 @@ func _alloc_slot(oid: int, local_idx: int, obj: SmartObject, xf: Transform3D) ->
 		_slot_stable_id.append(0)
 		_slot_obj.append(-1)
 		_slot_local.append(-1)
+		_slot_obj_next.append(-1)
 		_slot_x.append(0.0)
 		_slot_y.append(0.0)
 		_slot_z.append(0.0)
@@ -787,12 +959,16 @@ func _alloc_slot(oid: int, local_idx: int, obj: SmartObject, xf: Transform3D) ->
 	_next_stable_id += 1
 	_slot_obj[s] = oid
 	_slot_local[s] = local_idx
+	_slot_obj_next[s] = -1
 	_slot_claimer_id[s] = 0
 	_slot_deadline[s] = 0.0
 	_slot_active_pos[s] = -1
-	_slot_state[s] = STATE_FREE if obj.is_slot_enabled(local_idx) else STATE_DISABLED
-	_apply_slot_tags(s, obj.effective_tags(local_idx))
-	var pos := (xf * obj.get_slot(local_idx).pose).origin
+	_slot_state[s] = STATE_FREE if is_enabled else STATE_DISABLED
+	_slot_tag_mask[s] = tag_mask
+	if ov_v is PackedStringArray:
+		_slot_overflow_tags[s] = ov_v
+	else:
+		_slot_overflow_tags.erase(s)
 	if pos.is_finite():
 		_slot_x[s] = pos.x
 		_slot_y[s] = pos.y
@@ -818,6 +994,7 @@ func _free_slot_no_emit(s: int, obj: SmartObject, pending: Array) -> void:
 	_slot_handle[s] = INVALID_HANDLE
 	_slot_obj[s] = -1
 	_slot_local[s] = -1
+	_slot_obj_next[s] = -1
 	_free_slot_ids.append(s)
 	_alive_slot_count -= 1
 
@@ -831,20 +1008,27 @@ func _unregister_obj_id(oid: int, from_predelete: bool) -> bool:
 
 
 func _unregister_obj_id_no_emit(oid: int, from_predelete: bool, pending: Array) -> bool:
-	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0:
+	if oid < 0 or oid >= _obj_count or _obj_alive[oid] == 0:
 		return false
-	var obj := _objects[oid]
-	var sids := _obj_slots[oid]
-	_objects[oid] = null
+	var obj := _node_for_oid(oid)
+	var first_s := _obj_first_slot[oid]
+	_watch_detach(oid)
+	if oid < _objects.size():
+		_objects[oid] = null
 	_obj_alive[oid] = 0
 	_obj_dirty[oid] = 0
-	_obj_slots[oid] = PackedInt32Array()
+	_obj_is_place[oid] = 0
+	_obj_kind[oid] = -1
+	_obj_first_slot[oid] = -1
 	_free_obj_ids.append(oid)
 	_alive_obj_count -= 1
-	if not from_predelete and obj != null and is_instance_valid(obj):
+	if not from_predelete and obj != null:
 		obj._detach_index(_self_id)
-	for s in sids:
+	var s := first_s
+	while s != -1:
+		var next_s := _slot_obj_next[s]
 		_free_slot_no_emit(s, obj, pending)
+		s = next_s
 	return true
 
 
@@ -881,11 +1065,14 @@ func _release_slot_no_emit(s: int, reason: StringName, pending: Array, obj_overr
 		return false
 	var handle := _slot_handle[s]
 	var oid := _slot_obj[s]
-	var obj: SmartObject = obj_override
-	if obj == null and oid >= 0 and oid < _objects.size():
-		obj = _objects[oid]
+	var obj: SmartObject = obj_override if obj_override != null else _node_for_oid(oid)
 	var local_idx := _slot_local[s]
-	var keep := reason != &"disabled" and reason != &"unregistered" and obj != null and is_instance_valid(obj) and obj.is_slot_enabled(local_idx)
+	var keep := false
+	if reason != &"disabled" and reason != &"unregistered" and oid >= 0 and oid < _obj_count and _obj_alive[oid] == 1:
+		if _obj_is_place[oid] == 1:
+			keep = _obj_place_enabled[oid] == 1
+		elif obj != null:
+			keep = obj.is_slot_enabled(local_idx)
 	_slot_state[s] = STATE_FREE if keep else STATE_DISABLED
 	_slot_claimer_id[s] = 0
 	_slot_deadline[s] = 0.0
@@ -922,7 +1109,7 @@ func _remove_active_claim(s: int) -> void:
 	_slot_active_pos[s] = -1
 
 
-func _apply_slot_tags(s: int, tags: PackedStringArray) -> void:
+func _intern_tags(tags: PackedStringArray) -> Dictionary:
 	var mask: int = 0
 	var overflow := PackedStringArray()
 	for tag in tags:
@@ -942,11 +1129,17 @@ func _apply_slot_tags(s: int, tags: PackedStringArray) -> void:
 			mask |= (1 << bit)
 		else:
 			overflow.append(tag)
-	_slot_tag_mask[s] = mask
-	if overflow.is_empty():
+	return {"mask": mask, "overflow": overflow}
+
+
+func _apply_slot_tags(s: int, tags: PackedStringArray) -> void:
+	var res := _intern_tags(tags)
+	_slot_tag_mask[s] = int(res["mask"])
+	var ov: PackedStringArray = res["overflow"]
+	if ov.is_empty():
 		_slot_overflow_tags.erase(s)
 	else:
-		_slot_overflow_tags[s] = overflow
+		_slot_overflow_tags[s] = ov
 
 
 func _slot_has_all_overflow_tags(s: int, required: PackedStringArray) -> bool:
@@ -958,6 +1151,41 @@ func _slot_has_all_overflow_tags(s: int, required: PackedStringArray) -> bool:
 		if not arr.has(tag):
 			return false
 	return true
+
+
+func _node_for_oid(oid: int) -> SmartObject:
+	if oid < 0 or oid >= _objects.size():
+		return null
+	var obj := _objects[oid]
+	return obj if obj != null and is_instance_valid(obj) else null
+
+
+func _obj_world_xform(oid: int) -> Transform3D:
+	if _obj_is_place[oid] == 1:
+		return Transform3D(Basis(_place_bx[oid], _place_by[oid], _place_bz[oid]), _place_pos[oid])
+	var obj := _node_for_oid(oid)
+	return obj.world_transform() if obj != null else Transform3D.IDENTITY
+
+
+func _slot_local_pose(oid: int, local_idx: int) -> Transform3D:
+	if _obj_is_place[oid] == 1:
+		return _kinds[_obj_kind[oid]].slot_pose(local_idx)
+	var obj := _node_for_oid(oid)
+	return obj.slot_pose(local_idx) if obj != null else Transform3D.IDENTITY
+
+
+func _slot_local_enter_pose(oid: int, local_idx: int) -> Transform3D:
+	if _obj_is_place[oid] == 1:
+		return _kinds[_obj_kind[oid]].slot_enter_pose(local_idx)
+	var obj := _node_for_oid(oid)
+	return obj.slot_enter_pose(local_idx) if obj != null else Transform3D.IDENTITY
+
+
+func _slot_local_exit_pose(oid: int, local_idx: int) -> Transform3D:
+	if _obj_is_place[oid] == 1:
+		return _kinds[_obj_kind[oid]].slot_exit_pose(local_idx)
+	var obj := _node_for_oid(oid)
+	return obj.slot_exit_pose(local_idx) if obj != null else Transform3D.IDENTITY
 
 
 func _update_slot_position(s: int, pos: Vector3) -> void:
@@ -1031,8 +1259,106 @@ func _rehash_all_buckets() -> void:
 			_slot_bucket[s] = -1
 
 
+# --- Deduplicated parent watch for same-frame ancestor moves ------------------------------------------------
+
+
+func _watch_attach(oid: int, obj: SmartObject) -> void:
+	_watch_detach(oid)
+	var parent := obj.get_parent() as Node3D
+	if parent == null or not parent.is_inside_tree():
+		return
+	var pid := parent.get_instance_id()
+	var w_idx: int
+	if _watch_by_pid.has(pid):
+		w_idx = _watch_by_pid[pid]
+	else:
+		w_idx = _watch_count
+		_watch_count += 1
+		if _watch_pids.size() < _watch_count:
+			_watch_pids.resize(_watch_count)
+			_watch_xforms.resize(_watch_count)
+			_watch_first_oid.resize(_watch_count)
+		_watch_pids[w_idx] = pid
+		_watch_xforms[w_idx] = parent.global_transform
+		_watch_first_oid[w_idx] = -1
+		_watch_by_pid[pid] = w_idx
+	var old_head := _watch_first_oid[w_idx]
+	_obj_watch_idx[oid] = w_idx
+	_obj_watch_prev[oid] = -1
+	_obj_watch_next[oid] = old_head
+	if old_head != -1:
+		_obj_watch_prev[old_head] = oid
+	_watch_first_oid[w_idx] = oid
+
+
+func _watch_detach(oid: int) -> void:
+	var w_idx := _obj_watch_idx[oid]
+	if w_idx == -1:
+		return
+	var p := _obj_watch_prev[oid]
+	var n := _obj_watch_next[oid]
+	if p != -1:
+		_obj_watch_next[p] = n
+	else:
+		_watch_first_oid[w_idx] = n
+	if n != -1:
+		_obj_watch_prev[n] = p
+	_obj_watch_idx[oid] = -1
+	_obj_watch_prev[oid] = -1
+	_obj_watch_next[oid] = -1
+	if _watch_first_oid[w_idx] == -1:
+		_remove_watch_entry(w_idx)
+
+
+func _remove_watch_entry(w_idx: int) -> void:
+	var pid := _watch_pids[w_idx]
+	_watch_by_pid.erase(pid)
+	var cur := _watch_first_oid[w_idx]
+	while cur != -1:
+		var nxt := _obj_watch_next[cur]
+		_obj_watch_idx[cur] = -1
+		_obj_watch_prev[cur] = -1
+		_obj_watch_next[cur] = -1
+		cur = nxt
+	_watch_count -= 1
+	if w_idx != _watch_count:
+		var moved_pid := _watch_pids[_watch_count]
+		_watch_pids[w_idx] = moved_pid
+		_watch_xforms[w_idx] = _watch_xforms[_watch_count]
+		_watch_first_oid[w_idx] = _watch_first_oid[_watch_count]
+		_watch_by_pid[moved_pid] = w_idx
+		var child := _watch_first_oid[w_idx]
+		while child != -1:
+			_obj_watch_idx[child] = w_idx
+			child = _obj_watch_next[child]
+	_watch_first_oid[_watch_count] = -1
+
+
+func _check_watched_parents() -> void:
+	var i := _watch_count - 1
+	while i >= 0:
+		var pid := _watch_pids[i]
+		if not is_instance_id_valid(pid):
+			_remove_watch_entry(i)
+			i -= 1
+			continue
+		var p := instance_from_id(pid) as Node3D
+		if p != null and p.is_inside_tree():
+			var xf := p.global_transform
+			if xf != _watch_xforms[i]:
+				_watch_xforms[i] = xf
+				var oid := _watch_first_oid[i]
+				while oid != -1:
+					_mark_object_dirty(oid)
+					oid = _obj_watch_next[oid]
+		i -= 1
+
+
+# --- Callbacks from AaaSmartObject --------------------------------------------------------------------------
+
+
 func _mark_object_dirty(oid: int) -> void:
-	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0 or _obj_dirty[oid] == 1:
+	if oid < 0 or oid >= _obj_count or _obj_alive[oid] == 0 or _obj_dirty[oid] == 1:
 		return
 	_obj_dirty[oid] = 1
 	if _dirty_count >= _dirty_objects.size():
@@ -1041,41 +1367,84 @@ func _mark_object_dirty(oid: int) -> void:
 	_dirty_count += 1
 
 
+func _on_object_enter_tree(oid: int) -> void:
+	if oid < 0 or oid >= _obj_count or _obj_alive[oid] == 0:
+		return
+	var obj := _node_for_oid(oid)
+	if obj != null:
+		_watch_attach(oid, obj)
+	_mark_object_dirty(oid)
+
+
+func _on_object_exit_tree(oid: int) -> void:
+	if oid < 0 or oid >= _obj_count or _obj_alive[oid] == 0:
+		return
+	_watch_detach(oid)
+	_mark_object_dirty(oid)
+
+
 func _on_object_predelete(oid: int) -> void:
 	_unregister_obj_id(oid, true)
 
 
 func _on_object_tags_changed(oid: int) -> void:
-	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0 or not is_instance_valid(_objects[oid]):
+	if oid < 0 or oid >= _obj_count or _obj_alive[oid] == 0:
 		return
-	for s in _obj_slots[oid]:
-		_apply_slot_tags(s, _objects[oid].effective_tags(_slot_local[s]))
+	var obj := _node_for_oid(oid)
+	if obj == null:
+		return
+	var s := _obj_first_slot[oid]
+	while s != -1:
+		_apply_slot_tags(s, obj.effective_tags(_slot_local[s]))
+		s = _slot_obj_next[s]
 
 
 func _on_object_enabled_changed(oid: int) -> void:
-	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0 or not is_instance_valid(_objects[oid]):
+	if oid < 0 or oid >= _obj_count or _obj_alive[oid] == 0:
 		return
-	var obj := _objects[oid]
-	var pending: Array = []
-	for s in _obj_slots[oid]:
+	var obj := _node_for_oid(oid)
+	if obj == null:
+		return
+	var pending: Variant = null
+	var s := _obj_first_slot[oid]
+	while s != -1:
 		if not obj.is_slot_enabled(_slot_local[s]):
 			if _slot_state[s] == STATE_CLAIMED or _slot_state[s] == STATE_USED:
-				_release_slot_no_emit(s, &"disabled", pending, obj)
+				if pending == null:
+					pending = []
+				_release_slot_no_emit(s, &"disabled", pending as Array, obj)
 			_slot_state[s] = STATE_DISABLED
 		elif _slot_state[s] == STATE_DISABLED:
 			_slot_state[s] = STATE_FREE
-	if not pending.is_empty():
-		_emit_pending_releases(pending)
+		s = _slot_obj_next[s]
+	if pending != null:
+		_emit_pending_releases(pending as Array)
 
 
 func _on_object_slot_added(oid: int, local_idx: int) -> void:
-	if oid < 0 or oid >= _objects.size() or _obj_alive[oid] == 0 or not is_instance_valid(_objects[oid]):
+	if oid < 0 or oid >= _obj_count or _obj_alive[oid] == 0:
 		return
-	var s := _alloc_slot(oid, local_idx, _objects[oid], _objects[oid].world_transform())
-	var sids := _obj_slots[oid]
-	sids.append(s)
-	_obj_slots[oid] = sids
+	var obj := _node_for_oid(oid)
+	if obj == null:
+		return
+	var cur := _obj_first_slot[oid]
+	var tail := -1
+	while cur != -1:
+		if _slot_local[cur] == local_idx:
+			_apply_slot_tags(cur, obj.effective_tags(local_idx))
+			_update_slot_position(cur, (obj.world_transform() * obj.slot_pose(local_idx)).origin)
+			return
+		tail = cur
+		cur = _slot_obj_next[cur]
+	var s := _alloc_slot_for_node(oid, local_idx, obj, obj.world_transform())
+	if tail == -1:
+		_obj_first_slot[oid] = s
+	else:
+		_slot_obj_next[tail] = s
 	_maybe_grow_buckets()
+
+
+# --- Debug mesh geometry emitters ---------------------------------------------------------------------------
 
 
 static func _emit_tri(buf: _DebugBuf, a: Vector3, b: Vector3, c: Vector3, col: Color) -> void:
