@@ -96,18 +96,27 @@ func _run() -> void:
 	var start_pos := maxf(0.0, mid_aa - 0.04)
 	player.play(start_pos)
 	var play_ok := lip.play("", false)
-	# AudioStreamPlayer3D defers AudioServer.start_playback_stream() to its next physics tick.
+	# SceneTree emits `physics_frame` before running NOTIFICATION_INTERNAL_PHYSICS_PROCESS, where
+	# AudioStreamPlayer3D calls AudioServer.start_playback_stream(); await `process_frame` afterwards so the
+	# stream is live in AudioServer before testing pause.
 	await physics_frame
+	await process_frame
 	lip._process(1.0 / 60.0)
 	head._process(0.0)
 	var pre_pause_time := lip.get_last_time()
 	var pre_pause_jaw := float(_strengths(head).get("jawOpen", 0.0))
 
 	player.stream_paused = true
+	var paused_stream_paused := player.stream_paused
+	var paused_min_time := pre_pause_time
+	var paused_max_time := pre_pause_time
 	for _i in 5:
 		OS.delay_msec(16)
 		lip._process(1.0 / 60.0)
 		head._process(0.0)
+		var pt := lip.get_last_time()
+		paused_min_time = minf(paused_min_time, pt)
+		paused_max_time = maxf(paused_max_time, pt)
 	var paused_active := lip.is_active()
 	var paused_processing := lip.is_processing()
 	var paused_has_speech := head.has_speech()
@@ -115,10 +124,16 @@ func _run() -> void:
 	var paused_jaw := float(_strengths(head).get("jawOpen", 0.0))
 
 	player.stream_paused = false
+	var prev_resume_t := paused_time
+	var resume_reversals := 0
 	for _i in 8:
 		OS.delay_msec(15)
 		lip._process(0.015)
 		head._process(0.0)
+		var rt := lip.get_last_time()
+		if rt < prev_resume_t - 1e-6:
+			resume_reversals += 1
+		prev_resume_t = rt
 	var resumed_active := lip.is_active()
 	var resumed_processing := lip.is_processing()
 	var resumed_time := lip.get_last_time()
@@ -127,23 +142,44 @@ func _run() -> void:
 	player.stop()
 	lip._process(1.0 / 60.0)
 	head._process(0.0)
+	var after_cut_processing := lip.is_processing()
+	var after_cut_active := lip.is_active()
+	var after_cut_has_speech := head.has_speech()
+	var after_cut_strengths := _strengths(head)
+
+	# Verify monotonic audio clock clamps mix/latency jitter without running backwards, while allowing backward seeks.
+	var mono_t1 := lip.sync_audio_clock(0.390, 0.024, 0.015, 1.0)
+	var mono_t2_mix_reset := lip.sync_audio_clock(0.390, 0.002, 0.015, 1.0)
+	var mono_t3_latency_bump := lip.sync_audio_clock(0.395, 0.005, 0.025, 1.0)
+	var mono_t4_seek_back := lip.sync_audio_clock(0.100, 0.005, 0.015, 1.0)
+	lip.stop()
+	head._process(0.0)
+
 	report["pause_and_cut"] = {
 		"play_ok": play_ok,
 		"pre_pause_time": snappedf(pre_pause_time, 0.001),
 		"pre_pause_jaw": snappedf(pre_pause_jaw, 0.001),
+		"paused_stream_paused": paused_stream_paused,
 		"paused_active": paused_active,
 		"paused_processing": paused_processing,
 		"paused_has_speech": paused_has_speech,
 		"paused_time": snappedf(paused_time, 0.001),
+		"paused_min_time": snappedf(paused_min_time, 0.001),
+		"paused_max_time": snappedf(paused_max_time, 0.001),
 		"paused_jaw": snappedf(paused_jaw, 0.001),
 		"resumed_active": resumed_active,
 		"resumed_processing": resumed_processing,
+		"resume_reversals": resume_reversals,
 		"resumed_time": snappedf(resumed_time, 0.001),
 		"resumed_clock_pos": snappedf(resumed_clock_pos, 0.001),
-		"after_cut_processing": lip.is_processing(),
-		"after_cut_active": lip.is_active(),
-		"after_cut_has_speech": head.has_speech(),
-		"after_cut_strengths": _strengths(head),
+		"mono_t1": snappedf(mono_t1, 0.001),
+		"mono_t2_mix_reset": snappedf(mono_t2_mix_reset, 0.001),
+		"mono_t3_latency_bump": snappedf(mono_t3_latency_bump, 0.001),
+		"mono_t4_seek_back": snappedf(mono_t4_seek_back, 0.001),
+		"after_cut_processing": after_cut_processing,
+		"after_cut_active": after_cut_active,
+		"after_cut_has_speech": after_cut_has_speech,
+		"after_cut_strengths": after_cut_strengths,
 	}
 
 	# 3. Tree re-entry reconnects `audio_player.finished`.
@@ -194,6 +230,8 @@ func _run() -> void:
 	var max_clock_err_ms := 0.0
 	var late_pp := 0.0
 	var late_aa := 0.0
+	var prev_drift_t := -1.0
+	var drift_reversals := 0
 	lip.play("", false)
 	for f in 3600:
 		var biased_delta := 0.0185 + 0.004 * float((f * 37) % 100 - 50) / 100.0
@@ -202,6 +240,9 @@ func _run() -> void:
 		lip._process(biased_delta)
 		var after := maxf(0.0, clock.pos + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency())
 		var got := lip.get_last_time()
+		if prev_drift_t >= 0.0 and got < prev_drift_t - 1e-6:
+			drift_reversals += 1
+		prev_drift_t = got
 		var lo := minf(before, after)
 		var hi := maxf(before, after)
 		var err := 0.0 if (got >= lo and got <= hi) else minf(absf(got - lo), absf(got - hi))
@@ -220,6 +261,7 @@ func _run() -> void:
 	report["drift_60s"] = {
 		"loaded": long_loaded,
 		"max_clock_err_ms": snappedf(max_clock_err_ms, 0.001),
+		"monotonic_reversals": drift_reversals,
 		"late_pp_close": snappedf(late_pp, 0.001),
 		"late_aa_jaw": snappedf(late_aa, 0.001),
 	}

@@ -58,6 +58,8 @@ const DEFAULT_MAX_JAW_SPEED := 8.0
 ## Safety caps for loaded `.visemes.json` payloads (5 hours @ 60 fps, 64 MB file).
 const MAX_FRAMES := 1_080_000
 const MAX_JSON_BYTES := 64 * 1024 * 1024
+## Drop in raw `get_playback_position()` (seconds) treated as an intentional seek/loop rather than mix-clock jitter.
+const SEEK_BACK_THRESHOLD := 0.05
 const _VISEME_COUNT := 12
 
 ## Target face: an AaaHead, a MeshInstance3D with ARKit blend shapes, or any node implementing `set_expression`.
@@ -110,6 +112,8 @@ var _duration := 0.0
 var _frame_count := 0
 var _curves := PackedFloat32Array()  # flat: viseme * _frame_count + frame
 var _last_time := 0.0
+var _last_playback_pos := -1.0
+var _has_clock_sample := false
 
 # Pre-allocated per-frame work buffers (zero allocations in `_process`).
 var _viseme_weights := PackedFloat32Array()
@@ -274,6 +278,8 @@ func play(path: String = "", start_audio: bool = true) -> bool:
 	_mode = Mode.BAKED
 	_active = true
 	_last_time = 0.0
+	_last_playback_pos = -1.0
+	_has_clock_sample = false
 	if _target_kind == 1 and is_instance_valid(target) and (target as AaaHead).expressions() != _shape_names:
 		_bind_target()
 	if start_audio and is_instance_valid(audio_player) and audio_player.has_method(&"play"):
@@ -327,6 +333,8 @@ static func ensure_spectrum_analyzer(bus_name: StringName = &"Master") -> int:
 ## Stops lip sync immediately, clears the mouth back to resting/user expressions, and disables `_process`.
 func stop() -> void:
 	_active = false
+	_has_clock_sample = false
+	_last_playback_pos = -1.0
 	_viseme_weights.fill(0.0)
 	_shape_weights.fill(0.0)
 	_live_jaw = 0.0
@@ -371,7 +379,35 @@ func rebuild_mapping() -> void:
 
 
 ## Samples baked curves at an exact timestamp `time_sec` (seconds) and pushes weights to `target` (zero allocations).
+## Direct calls reset monotonic clock tracking so scrubbing or manual tests can sample any timestamp freely.
 func sample_at(time_sec: float) -> void:
+	_has_clock_sample = false
+	_last_playback_pos = -1.0
+	_sample_time(time_sec)
+
+
+## Latency-compensated audio-clock evaluation: `t = playback_pos + (time_since_mix - output_latency) * pitch_scale`.
+## Never integrates frame `delta` (zero cumulative drift), and clamps small backward jitter from mix-boundary resets
+## or output-latency shifts while still allowing intentional backward seeks/loops (`playback_pos` drop > 50 ms).
+func sync_audio_clock(
+	playback_pos: float,
+	time_since_mix: float,
+	output_latency: float,
+	pitch_scale: float = 1.0,
+) -> float:
+	var raw_t := maxf(0.0, playback_pos + (time_since_mix - output_latency) * pitch_scale)
+	var t := raw_t
+	if _has_clock_sample:
+		var sought_back := playback_pos < _last_playback_pos - SEEK_BACK_THRESHOLD
+		if not sought_back and raw_t < _last_time:
+			t = _last_time
+	_sample_time(t)
+	_last_playback_pos = playback_pos
+	_has_clock_sample = true
+	return t
+
+
+func _sample_time(time_sec: float) -> void:
 	_last_time = time_sec
 	if _frame_count <= 0 or time_sec < 0.0 or time_sec > _duration + (1.0 / _fps):
 		_viseme_weights.fill(0.0)
@@ -387,19 +423,6 @@ func sample_at(time_sec: float) -> void:
 		var base := v * _frame_count
 		_viseme_weights[v] = lerpf(_curves[base + f0], _curves[base + f1], frac)
 	_project_and_apply()
-
-
-## Latency-compensated audio-clock evaluation: `t = playback_pos + (time_since_mix - output_latency) * pitch_scale`.
-## Never integrates frame `delta`, so cumulative clock drift is zero over any duration.
-func sync_audio_clock(
-	playback_pos: float,
-	time_since_mix: float,
-	output_latency: float,
-	pitch_scale: float = 1.0,
-) -> float:
-	var t := maxf(0.0, playback_pos + (time_since_mix - output_latency) * pitch_scale)
-	sample_at(t)
-	return t
 
 
 ## Lesser fallback driver from 4 normalized band magnitudes (low 100-450, mid_low 450-1200, mid_high 1200-3000,

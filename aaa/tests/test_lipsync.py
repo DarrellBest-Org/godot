@@ -408,15 +408,24 @@ def test_godot_lipsync_runtime_drift_fallback_and_budget(settings: Settings, tmp
     assert pp_peak.get("mouthClose", 0.0) >= 0.95 and pp_peak.get("jawOpen", 0.0) <= 0.05
     assert oo_peak.get("mouthPucker", 0.0) > 0.50
 
-    # 3. Pause & resume on AudioStreamPlayer3D (mouth holds still while paused, resumes in time), then clean stop.
+    # 3. Pause & resume on AudioStreamPlayer3D (mouth holds still while paused, resumes in time),
+    # monotonic clock clamp (never runs backwards on mix/latency jitter, allows backward seek), then clean stop.
     pc = report["pause_and_cut"]
     assert pc["play_ok"] is True and pc["pre_pause_jaw"] > 0.50, pc
+    assert pc["paused_stream_paused"] is True, pc
     assert pc["paused_active"] is True and pc["paused_processing"] is True and pc["paused_has_speech"] is True, pc
     assert pc["paused_time"] == pytest.approx(pc["pre_pause_time"], abs=1e-3), pc
+    assert pc["paused_min_time"] == pytest.approx(pc["pre_pause_time"], abs=1e-3), pc
+    assert pc["paused_max_time"] == pytest.approx(pc["pre_pause_time"], abs=1e-3), pc
     assert pc["paused_jaw"] == pytest.approx(pc["pre_pause_jaw"], abs=1e-3), pc
     assert pc["resumed_active"] is True and pc["resumed_processing"] is True, pc
+    assert pc["resume_reversals"] == 0, pc
     assert pc["resumed_time"] > pc["paused_time"] + 0.04, pc
     assert abs(pc["resumed_time"] - pc["resumed_clock_pos"]) < 0.05, pc
+    assert pc["mono_t1"] == pytest.approx(0.399, abs=1e-3), pc
+    assert pc["mono_t2_mix_reset"] == pytest.approx(0.399, abs=1e-3), pc
+    assert pc["mono_t3_latency_bump"] == pytest.approx(0.399, abs=1e-3), pc
+    assert pc["mono_t4_seek_back"] == pytest.approx(0.090, abs=1e-3), pc
     assert pc["after_cut_processing"] is False and pc["after_cut_active"] is False
     assert pc["after_cut_has_speech"] is False
     assert pc["after_cut_strengths"].get("jawOpen", 0.0) == 0.0
@@ -432,6 +441,7 @@ def test_godot_lipsync_runtime_drift_fallback_and_budget(settings: Settings, tmp
     # 6. 60-second clock sync via `_process(biased_delta)`: drift strictly < 1 frame (16.67 ms) and late markers hit.
     drift = report["drift_60s"]
     assert drift["loaded"] is True
+    assert drift["monotonic_reversals"] == 0, drift
     assert drift["max_clock_err_ms"] < 16.67, drift
     assert drift["late_pp_close"] >= 0.95 and drift["late_aa_jaw"] > 0.55, drift
 
