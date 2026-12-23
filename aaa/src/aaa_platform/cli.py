@@ -1,5 +1,6 @@
 """``aaa``: the platform's command line. Every command prints one JSON object on stdout and exits 0 on
-success, 1 when the operation ran and failed (a failed test, a failed bake), 2 for bad usage or a missing tool.
+success, 1 when the operation ran and failed (a failed test, a failed bake), 2 for bad usage or a missing tool, 3 when
+a performance gate cannot tell (too few or too noisy runs, no baseline).
 
 Examples::
 
@@ -18,6 +19,8 @@ Examples::
     aaa survey spots.json         # game renders vs real photos, gaps ranked across all spots
     aaa baseline check            # new shots-only run vs the approved frames
     aaa baseline approve RUN_ID --note "looked at all six"
+    aaa perf-gate --scene res://slices/pool/pool.tscn --perf 10    # new runs vs the budget and the baseline
+    aaa perf-gate RUN RUN RUN RUN RUN --against OLD OLD OLD OLD OLD
     aaa session requests.json
     aaa compare before.png after.png --mode pixel --threshold 0.95
 """
@@ -67,6 +70,12 @@ USAGE_CODES = {
     "missing_extra",
     "no_display",
     "bad_json",
+    "bad_budget",
+    "unknown_pass",
+    "perf_mismatch",
+    "no_perf",
+    "no_budget",
+    "too_few_runs",
 }
 
 
@@ -458,6 +467,25 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("--note", default="", help="what was checked")
     baseline_commands.add_parser("list", help="the approved baselines")
 
+    gate = commands.add_parser(
+        "perf-gate",
+        help="hold --perf runs to the scene's budget and approved baseline: exit 0 pass, 1 fail, 3 cannot tell",
+    )
+    gate.add_argument("runs", nargs="*", metavar="RUN", help="finished --perf runs of one setup (default: make them)")
+    gate.add_argument("--budget", help="budget file, TOML or JSON (default: <project>/perf/budgets/<scene>.toml)")
+    gate.add_argument("--against", nargs="+", metavar="RUN", help="compare with these runs, not the approved baseline")
+    gate.add_argument("--no-baseline", action="store_true", help="judge the budget alone")
+    gate.add_argument("--approve", action="store_true", help="make the runs the baseline, judging nothing")
+    gate.add_argument("--note", default="", help="with --approve: what was checked")
+    gate.add_argument("--repeats", type=int, help="runs to make (default 7, with --approve 10)")
+    gate.add_argument("--perf", type=float, default=10.0, metavar="SECONDS", help="how long each records (default 10)")
+    gate.add_argument("--route", nargs="?", const="", default=None, help="record along a route (default: the first)")
+    gate.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    gate.add_argument("--quality", default="medium")
+    gate.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    gate.add_argument("--headless", action="store_true", help="no rendering: the main thread's work and load time only")
+    gate.add_argument("--out", help="folder for the report and chart (default: artifacts/perf_gate/<last run>)")
+
     diff = commands.add_parser("compare", help="compare a render with a reference image")
     diff.add_argument("reference")
     diff.add_argument("candidate")
@@ -608,6 +636,28 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.baseline_command == "approve":
             return platform.baseline_approve(args.run, args.view, args.note)
         return platform.baseline_list()
+    if args.command == "perf-gate":
+        setup = {
+            "seconds": args.perf,
+            "route": args.route,
+            "quality": args.quality,
+            "resolution": args.resolution,
+            "scene": args.scene,
+            "headless": args.headless,
+            **({} if args.repeats is None else {"repeats": args.repeats}),
+        }
+        if args.approve:
+            return platform.perf_approve(args.runs, args.note, **setup)
+        report = platform.perf_gate(
+            args.runs,
+            budget=args.budget,
+            against=args.against,
+            use_baseline=not args.no_baseline,
+            out=args.out,
+            **setup,
+        )
+        print("\n".join(report["report"]), file=sys.stderr)  # for a person; stdout stays one JSON object
+        return report
     if args.command == "fit-camera":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.fit_camera(
@@ -645,6 +695,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
         # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
         parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
+    if args.command == "perf-gate" and args.approve and (args.budget or args.against or args.no_baseline or args.out):
+        parser.error("--approve judges nothing: it goes without --budget, --against, --no-baseline and --out")
     if threading.current_thread() is threading.main_thread():
         # `timeout 100 aaa ...` or a job runner's stop ends only this process: end what it started too (below).
         signal.signal(signal.SIGTERM, _terminated)
@@ -660,6 +712,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         process.stop_running()
         platform.runs.stop_all()
     print(json.dumps(result, indent=2))
+    if result.get("status") == "cannot_tell":
+        return 3
     passed = (
         result.get("ok", True)
         and result.get("status", "pass") == "pass"
