@@ -2,8 +2,9 @@ extends SceneTree
 ## 60 Hz 3D physics benchmark (G13) for the AAA platform (`aaa physics-bench`).
 ##
 ## Runs headless for CPU timing or rendered (with optional Movie Maker recording) for the speed-colored MultiMesh
-## debug view. Free when unused: not an autoload, no idle `_process`, and zero per-frame allocations inside the
-## measured step loop.
+## debug view. Free when unused: not an autoload, no idle `_process`, and zero per-step GDScript allocations in
+## `StepProbe` and `_step_characters` (`_step_ray_casts` reuses one `PhysicsRayQueryParameters3D`, while Godot's
+## `PhysicsDirectSpaceState3D.intersect_ray()` allocates a return Dictionary per hit).
 ##
 ## Usage:
 ##   godot --headless --path game --script res://addons/aaa_harness/physics_bench.gd [-- <request.json>]
@@ -23,6 +24,9 @@ const RAY_OBSTACLE_COUNT := 400
 const DEBUG_MAX_RAYS := 256
 const ARENA_HALF := 20.0
 const CHAR_ARENA_HALF := 25.0
+const PILLAR_HALF := 0.8
+const CHAR_RADIUS := 0.35
+const PILLAR_CLEARANCE := 1.45  # PILLAR_HALF (0.8) + CHAR_RADIUS (0.35) + 0.30 m margin
 
 const DEFAULT_RUNS: Array[Dictionary] = [
 	{"scene": "falling_boxes", "count": 5000},
@@ -61,9 +65,11 @@ const RAGDOLL_JOINT_SPECS: Array = [
 ]
 
 
-## Pre-allocated probe bracketing every physics step with zero per-frame heap allocations.
-## Priority -1_000_000 in both `_physics_process` and `_process` reads `Performance.TIME_PHYSICS_PROCESS`
-## and `PhysicsServer3D` active counts cleanly before any rendered debug view updates.
+## Pre-allocated microsecond probe bracketing `_physics_process` callbacks + `PhysicsServer3D::step()` per 60 Hz step
+## with zero per-step heap allocations. Runs at priority -1_000_000 in both `_physics_process` and `_process` (before
+## any rendered debug view). Avoids Godot's `Performance.TIME_PHYSICS_PROCESS` monitor, which holds a stale 1-second
+## maximum across previous frames/scenes. Note: `PhysicsServer3D::sync()` and `flush_queries()` run immediately before
+## `_physics_process` in `main/main.cpp` and are not included in this bracket.
 class StepProbe:
 	extends Node
 
@@ -73,21 +79,10 @@ class StepProbe:
 	var target_steps: int = 0
 	var measured: int = 0
 	var step_ms := PackedFloat64Array()
-	var probe_ms := PackedFloat64Array()
-	var active_samples := PackedInt32Array()
-	var pair_samples := PackedInt32Array()
-	var island_samples := PackedInt32Array()
 	var last_step_ms: float = 0.0
 
 	var _step_start_usec: int = 0
 	var _steps_this_frame: int = 0
-	var _pending_monitor: bool = false
-	var _pending_same_ms: float = 0.0
-	var _pending_probe_ms: float = 0.0
-	var _pending_div: float = 1.0
-	var _pending_active: int = 0
-	var _pending_pairs: int = 0
-	var _pending_islands: int = 0
 
 	func _init() -> void:
 		process_physics_priority = -1000000
@@ -97,27 +92,20 @@ class StepProbe:
 		warmup_remaining = maxi(steps, 0)
 		active_phase = 1 if warmup_remaining > 0 else 0
 		_steps_this_frame = 0
-		_pending_monitor = false
 
 	func begin_measure(steps: int) -> void:
 		target_steps = maxi(steps, 1)
 		measured = 0
 		step_ms.resize(target_steps)
-		probe_ms.resize(target_steps)
-		active_samples.resize(target_steps)
-		pair_samples.resize(target_steps)
-		island_samples.resize(target_steps)
 		_steps_this_frame = 0
-		_pending_monitor = false
 		active_phase = 2
 
 	func stop() -> void:
 		active_phase = 0
 		_steps_this_frame = 0
-		_pending_monitor = false
 
 	func is_done() -> bool:
-		return measured >= target_steps and not _pending_monitor
+		return measured >= target_steps
 
 	func _physics_process(delta: float) -> void:
 		if active_phase == 0:
@@ -129,41 +117,24 @@ class StepProbe:
 			step_callback.call(delta)
 
 	func _process(_delta: float) -> void:
-		if active_phase == 0:
+		if active_phase == 0 or _steps_this_frame <= 0:
 			return
-		var now_usec: int = Time.get_ticks_usec()
-		var monitor_ms: float = Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
-		if _pending_monitor:
-			var final_ms: float = monitor_ms / _pending_div if monitor_ms > 0.0 else (
-					_pending_same_ms / _pending_div if _pending_same_ms > 0.0 else _pending_probe_ms)
-			if measured < target_steps:
-				step_ms[measured] = final_ms
-				probe_ms[measured] = _pending_probe_ms
-				active_samples[measured] = _pending_active
-				pair_samples[measured] = _pending_pairs
-				island_samples[measured] = _pending_islands
-				last_step_ms = final_ms
+		var steps_ran: int = _steps_this_frame
+		var per_step_ms: float = (Time.get_ticks_usec() - _step_start_usec) / 1000.0 / float(steps_ran)
+		_steps_this_frame = 0
+		if active_phase == 1:
+			warmup_remaining = maxi(warmup_remaining - steps_ran, 0)
+			if warmup_remaining == 0:
+				active_phase = 0
+		elif active_phase == 2:
+			last_step_ms = per_step_ms
+			for _s in steps_ran:
+				if measured >= target_steps:
+					break
+				step_ms[measured] = per_step_ms
 				measured += 1
-			_pending_monitor = false
-		if _steps_this_frame > 0:
-			var div: float = float(_steps_this_frame)
-			var p_ms: float = (now_usec - _step_start_usec) / 1000.0 / div
-			var active_now: int = PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_ACTIVE_OBJECTS)
-			var pairs_now: int = PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_COLLISION_PAIRS)
-			var islands_now: int = PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_ISLAND_COUNT)
-			_steps_this_frame = 0
-			if active_phase == 1:
-				warmup_remaining = maxi(warmup_remaining - 1, 0)
-				if warmup_remaining == 0:
-					active_phase = 0
-			elif active_phase == 2 and measured < target_steps:
-				_pending_monitor = true
-				_pending_same_ms = monitor_ms
-				_pending_probe_ms = p_ms
-				_pending_div = div
-				_pending_active = active_now
-				_pending_pairs = pairs_now
-				_pending_islands = islands_now
+			if measured >= target_steps:
+				active_phase = 0
 
 
 ## Rendered debug view: one MultiMesh draw call colored by linear speed plus a HUD label. Never built headless.
@@ -179,6 +150,7 @@ class DebugView:
 	var probe: StepProbe
 
 	func _process(_delta: float) -> void:
+		var active_now: int = 0
 		if multimesh != null:
 			var n: int = mini(bodies.size(), multimesh.instance_count)
 			var has_scales: bool = body_scales.size() == bodies.size()
@@ -188,14 +160,21 @@ class DebugView:
 				if has_scales:
 					xf.basis = xf.basis.scaled(body_scales[i])
 				multimesh.set_instance_transform(i, xf)
-				var speed: float = (body as RigidBody3D).linear_velocity.length() if body is RigidBody3D else (
-						(body as CharacterBody3D).velocity.length() if body is CharacterBody3D else 0.0)
+				var speed: float = 0.0
+				if body is RigidBody3D:
+					var rb := body as RigidBody3D
+					speed = rb.linear_velocity.length()
+					if not rb.sleeping:
+						active_now += 1
+				elif body is CharacterBody3D:
+					speed = (body as CharacterBody3D).velocity.length()
+					if speed > 0.01:
+						active_now += 1
 				var t: float = clampf(speed / 10.0, 0.0, 1.0)
 				var col: Color = Color(0.18, 0.42, 0.85).lerp(Color(0.20, 0.82, 0.55), t * 2.0) if t < 0.5 else (
 						Color(0.20, 0.82, 0.55).lerp(Color(0.96, 0.42, 0.14), (t - 0.5) * 2.0))
 				multimesh.set_instance_color(i, col)
 		if hud_label != null and probe != null:
-			var active_now: int = PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_ACTIVE_OBJECTS)
 			hud_label.text = "G13 Physics Bench | %s | active: %d | step: %.2f ms | %s" % [
 					scene_label, active_now, probe.last_step_ms, physics_label]
 
@@ -203,6 +182,8 @@ class DebugView:
 var _rendered: bool = DisplayServer.get_name() != "headless"
 var _probe: StepProbe
 var _arena: Node3D
+var _rigid_bodies: Array[RigidBody3D] = []
+var _rigid_start_positions := PackedVector3Array()
 var _characters: Array[CharacterBody3D] = []
 var _char_headings := PackedVector3Array()
 var _char_start_positions := PackedVector3Array()
@@ -257,13 +238,15 @@ func _run() -> void:
 	if not bool(limit_check["measured"]):
 		for res in results:
 			headline_cpu_ms = maxf(headline_cpu_ms, float(res["cpu_ms"]))
+	var worker_threads: int = int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if worker_threads <= 0:
+		worker_threads = OS.get_processor_count()
 
 	var report := {
 		"engine": String(Engine.get_version_info()["string"]),
 		"physics_engine": String(ProjectSettings.get_setting("physics/3d/physics_engine", "DEFAULT")),
 		"physics_hz": PHYSICS_HZ, "processor": OS.get_processor_name(), "thread_count": OS.get_processor_count(),
-		"worker_threads": int(ProjectSettings.get_setting("threading/worker_pool/max_threads", OS.get_processor_count())),
-		"os": "%s %s" % [OS.get_name(), OS.get_version()],
+		"worker_threads": worker_threads, "os": "%s %s" % [OS.get_name(), OS.get_version()],
 		"renderer": RenderingServer.get_video_adapter_name() if _rendered else "headless",
 		"seed": seed_val, "warmup_steps": warmup_steps, "steps": measure_steps,
 		"limit_ms": limit_ms, "limit_bodies": limit_bodies,
@@ -335,11 +318,8 @@ func _run_scene(scene_name: String, count: int, seed_val: int, warmup_steps: int
 	_probe.begin_warmup(warmup_steps)
 	while _probe.warmup_remaining > 0:
 		await process_frame
-	if scene_name == "characters":
-		_char_start_positions.resize(_characters.size())
-		for i in _characters.size():
-			_char_start_positions[i] = _characters[i].global_position
 
+	var awake_before: int = _snapshot_post_warmup(scene_name)
 	_probe.begin_measure(measure_steps)
 	while not _probe.is_done():
 		await process_frame
@@ -347,35 +327,30 @@ func _run_scene(scene_name: String, count: int, seed_val: int, warmup_steps: int
 
 	var mem_delta: int = maxi(maxi(mem_after_setup, OS.get_static_memory_usage()) - mem_before, 0)
 	var step_stats := _float_stats(_probe.step_ms)
-	var active_stats := _int_stats(_probe.active_samples)
-	var moved_characters: int = 0
-	var on_floor_characters: int = 0
-	if scene_name == "characters":
-		for i in _characters.size():
-			if _characters[i].global_position.distance_to(_char_start_positions[i]) > 0.1:
-				moved_characters += 1
-			if _characters[i].is_on_floor():
-				on_floor_characters += 1
-
-	var engine_active: int = int(active_stats["median"])
-	var active_bodies: int = moved_characters if scene_name == "characters" else engine_active
 	var median_ms: float = float(step_stats["median"])
+	var post := _inspect_post_measure(scene_name, awake_before)
+
+	# Jolt Physics stubs get_process_info() to return 0; report null when unsupported rather than a misleading 0.
+	var server_active: int = PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_ACTIVE_OBJECTS)
+	var has_server_info: bool = server_active > 0
 	var result := {
 		"scene": scene_name, "count": count, "unit": String(meta["unit"]),
-		"requested_bodies": int(meta["requested_bodies"]), "active_bodies": active_bodies,
-		"active_bodies_min": moved_characters if scene_name == "characters" else int(active_stats["min"]),
-		"active_bodies_max": moved_characters if scene_name == "characters" else int(active_stats["max"]),
-		"engine_active_objects": engine_active,
-		"collision_pairs_median": int(_int_stats(_probe.pair_samples)["median"]),
-		"islands_median": int(_int_stats(_probe.island_samples)["median"]),
+		"requested_bodies": int(meta["requested_bodies"]), "active_bodies": int(post["active_bodies"]),
+		"active_bodies_min": int(post["active_min"]), "active_bodies_max": int(post["active_max"]),
+		"moved_bodies": int(post["moved_bodies"]),
+		"engine_active_objects": server_active if has_server_info else null,
+		"collision_pairs_median": PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_COLLISION_PAIRS) if has_server_info else null,
+		"islands_median": PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_ISLAND_COUNT) if has_server_info else null,
 		"joints": int(meta.get("joints", 0)),
 		"rays_per_step": count if scene_name == "ray_casts" else 0,
 		"ray_hits_per_step": _last_ray_hits if scene_name == "ray_casts" else 0,
 		"static_colliders": int(meta.get("static_colliders", 0)),
-		"characters_on_floor": on_floor_characters if scene_name == "characters" else 0,
-		"setup_ms": _round3(setup_ms), "step_ms": step_stats, "probe_ms": _float_stats(_probe.probe_ms),
-		"cpu_ms": _round3(median_ms), "memory_bytes": mem_delta, "steps_measured": _probe.measured,
-		"setup_digest": String(meta["digest"]), "within_limit": median_ms <= limit_ms,
+		"characters_on_floor": int(post["on_floor"]),
+		"characters_pillar_overlaps": int(meta.get("pillar_overlaps", 0)),
+		"setup_ms": _round3(setup_ms), "step_ms": step_stats, "cpu_ms": _round3(median_ms),
+		"memory_bytes": mem_delta, "steps_measured": _probe.measured,
+		"setup_digest": String(meta["digest"]), "final_digest": String(post["final_digest"]),
+		"final_centroid": post["final_centroid"], "within_limit": median_ms <= limit_ms,
 	}
 	_teardown_arena()
 	await physics_frame
@@ -383,8 +358,77 @@ func _run_scene(scene_name: String, count: int, seed_val: int, warmup_steps: int
 	return result
 
 
+## Queries PhysicsServer3D.BODY_STATE_SLEEPING (which calls !jolt_body->IsActive() in Jolt and !is_active() in
+## GodotPhysics3D) and snapshots starting positions outside the timed window.
+func _snapshot_post_warmup(scene_name: String) -> int:
+	if scene_name == "characters":
+		_char_start_positions.resize(_characters.size())
+		for i in _characters.size():
+			_char_start_positions[i] = _characters[i].global_position
+		return _characters.size()
+	if not _rigid_bodies.is_empty():
+		_rigid_start_positions.resize(_rigid_bodies.size())
+		var awake: int = 0
+		for i in _rigid_bodies.size():
+			var rid: RID = _rigid_bodies[i].get_rid()
+			var xf: Transform3D = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			_rigid_start_positions[i] = xf.origin
+			if not bool(PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING)):
+				awake += 1
+		return awake
+	return 0
+
+
+func _inspect_post_measure(scene_name: String, awake_before: int) -> Dictionary:
+	var h: int = 2166136261
+	var centroid := Vector3.ZERO
+	if scene_name == "characters":
+		var moved: int = 0
+		var on_floor: int = 0
+		for i in _characters.size():
+			var pos: Vector3 = _characters[i].global_position
+			centroid += pos
+			h = _fnv_vec3(h, pos)
+			if pos.distance_to(_char_start_positions[i]) > 0.1:
+				moved += 1
+			if _characters[i].is_on_floor():
+				on_floor += 1
+		if not _characters.is_empty():
+			centroid /= float(_characters.size())
+		return {
+			"active_bodies": moved, "active_min": moved, "active_max": moved, "moved_bodies": moved,
+			"on_floor": on_floor, "final_digest": "%08x" % h,
+			"final_centroid": [_round3(centroid.x), _round3(centroid.y), _round3(centroid.z)],
+		}
+	if not _rigid_bodies.is_empty():
+		var awake: int = 0
+		var moved: int = 0
+		for i in _rigid_bodies.size():
+			var rid: RID = _rigid_bodies[i].get_rid()
+			var xf: Transform3D = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			var vel: Vector3 = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+			if not bool(PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING)):
+				awake += 1
+			if xf.origin.distance_to(_rigid_start_positions[i]) > 1e-4 or vel.length_squared() > 1e-4:
+				moved += 1
+			centroid += xf.origin
+			h = _fnv_vec3(h, xf.origin)
+		centroid /= float(_rigid_bodies.size())
+		return {
+			"active_bodies": awake, "active_min": mini(awake_before, awake), "active_max": maxi(awake_before, awake),
+			"moved_bodies": moved, "on_floor": 0, "final_digest": "%08x" % h,
+			"final_centroid": [_round3(centroid.x), _round3(centroid.y), _round3(centroid.z)],
+		}
+	return {
+		"active_bodies": 0, "active_min": 0, "active_max": 0, "moved_bodies": 0, "on_floor": 0,
+		"final_digest": "%08x" % (_last_ray_hits & 0xFFFFFFFF), "final_centroid": [0.0, 0.0, 0.0],
+	}
+
+
 func _reset_scene_refs() -> void:
 	_probe.step_callback = Callable()
+	_rigid_bodies.clear()
+	_rigid_start_positions.clear()
 	_characters.clear()
 	_char_headings.clear()
 	_char_start_positions.clear()
@@ -440,6 +484,7 @@ func _build_falling_boxes(count: int, rng: RandomNumberGenerator) -> Dictionary:
 	var layer_size: int = cols * cols
 	var bodies: Array[Node3D] = []
 	bodies.resize(count)
+	_rigid_bodies.resize(count)
 	var h: int = 2166136261
 
 	for i in count:
@@ -461,6 +506,7 @@ func _build_falling_boxes(count: int, rng: RandomNumberGenerator) -> Dictionary:
 		body.add_child(col)
 		_arena.add_child(body)
 		bodies[i] = body
+		_rigid_bodies[i] = body
 		h = _fnv_vec3(h, pos)
 
 	if _rendered:
@@ -481,6 +527,7 @@ func _build_stacked_wall(count: int, rng: RandomNumberGenerator) -> Dictionary:
 	var per_wall: int = cols * 20
 	var bricks: Array[Node3D] = []
 	bricks.resize(brick_count)
+	_rigid_bodies.resize(count)
 	var h: int = 2166136261
 
 	for i in brick_count:
@@ -505,6 +552,7 @@ func _build_stacked_wall(count: int, rng: RandomNumberGenerator) -> Dictionary:
 		brick.add_child(col)
 		_arena.add_child(brick)
 		bricks[i] = brick
+		_rigid_bodies[i] = brick
 		h = _fnv_vec3(h, pos)
 
 	if has_ball:
@@ -531,6 +579,7 @@ func _build_stacked_wall(count: int, rng: RandomNumberGenerator) -> Dictionary:
 			bmesh.mesh = sm
 			ball.add_child(bmesh)
 		_arena.add_child(ball)
+		_rigid_bodies[brick_count] = ball
 		h = _fnv_vec3(h, ball_pos)
 
 	if _rendered:
@@ -571,6 +620,7 @@ func _build_ragdolls(count: int, rng: RandomNumberGenerator) -> Dictionary:
 	var offset: float = 0.5 * float(cols - 1) * 2.2
 	var all_bodies: Array[Node3D] = []
 	all_bodies.resize(count * RAGDOLL_BODIES)
+	_rigid_bodies.resize(count * RAGDOLL_BODIES)
 	var scales := PackedVector3Array()
 	scales.resize(count * RAGDOLL_BODIES)
 	var h: int = 2166136261
@@ -605,6 +655,7 @@ func _build_ragdolls(count: int, rng: RandomNumberGenerator) -> Dictionary:
 			segs[s_idx] = seg
 			var flat: int = r_idx * RAGDOLL_BODIES + s_idx
 			all_bodies[flat] = seg
+			_rigid_bodies[flat] = seg
 			scales[flat] = entry[0]
 
 		for j_spec: Variant in RAGDOLL_JOINT_SPECS:
@@ -630,7 +681,7 @@ func _build_characters(count: int, rng: RandomNumberGenerator) -> Dictionary:
 	var half: float = maxf(CHAR_ARENA_HALF, float(cols) * 0.65)
 	var static_count: int = _add_floor_and_walls(half, 4.0, true)
 	var pillar_shape := BoxShape3D.new()
-	pillar_shape.size = Vector3(1.6, 3.0, 1.6)
+	pillar_shape.size = Vector3(PILLAR_HALF * 2.0, 3.0, PILLAR_HALF * 2.0)
 	var pillar_positions: Array[Vector3] = []
 	for gx in range(-2, 3):
 		for gz in range(-2, 3):
@@ -642,7 +693,7 @@ func _build_characters(count: int, rng: RandomNumberGenerator) -> Dictionary:
 			static_count += 1
 
 	var cap_shape := CapsuleShape3D.new()
-	cap_shape.radius = 0.35
+	cap_shape.radius = CHAR_RADIUS
 	cap_shape.height = 1.8
 	var pitch: float = (half * 1.8) / float(cols)
 	var offset: float = 0.5 * float(cols - 1) * pitch
@@ -651,14 +702,22 @@ func _build_characters(count: int, rng: RandomNumberGenerator) -> Dictionary:
 	var bodies: Array[Node3D] = []
 	bodies.resize(count)
 	var h: int = 2166136261
+	var pillar_overlaps: int = 0
+	var min_clear: float = PILLAR_HALF + CHAR_RADIUS
 
 	for i in count:
 		var x: float = float(i % cols) * pitch - offset + rng.randf_range(-0.2, 0.2)
 		var z: float = float(i / cols) * pitch - offset + rng.randf_range(-0.2, 0.2)
+		# Push spawns outside any nearby pillar (pillars sit on an 8 m grid, so +/-1.45 m stays >=6.5 m from neighbors).
 		for ppos in pillar_positions:
-			if absf(x - ppos.x) < 1.35 and absf(z - ppos.z) < 1.35:
-				x += 1.6 if x <= ppos.x else -1.6
-		var pos := Vector3(clampf(x, -half + 1.0, half - 1.0), 0.91, clampf(z, -half + 1.0, half - 1.0))
+			if absf(x - ppos.x) < PILLAR_CLEARANCE and absf(z - ppos.z) < PILLAR_CLEARANCE:
+				x = ppos.x - PILLAR_CLEARANCE if x <= ppos.x else ppos.x + PILLAR_CLEARANCE
+		x = clampf(x, -half + 1.0, half - 1.0)
+		z = clampf(z, -half + 1.0, half - 1.0)
+		for ppos in pillar_positions:
+			if absf(x - ppos.x) < min_clear and absf(z - ppos.z) < min_clear:
+				pillar_overlaps += 1
+		var pos := Vector3(x, 0.91, z)
 		var angle: float = rng.randf_range(0.0, TAU)
 		var ch := CharacterBody3D.new()
 		ch.position = pos
@@ -678,7 +737,10 @@ func _build_characters(count: int, rng: RandomNumberGenerator) -> Dictionary:
 		cap_mesh.height = cap_shape.height
 		_attach_debug_view("characters (%d)" % count, Vector3(0.0, 26.0, 36.0), Vector3(0.0, 1.0, 0.0), cap_mesh, bodies, PackedVector3Array())
 		_add_static_boxes_visual(pillar_shape.size, pillar_positions, Color(0.42, 0.45, 0.50))
-	return {"unit": "characters", "requested_bodies": count, "static_colliders": static_count, "digest": "%08x" % h}
+	return {
+		"unit": "characters", "requested_bodies": count, "static_colliders": static_count,
+		"pillar_overlaps": pillar_overlaps, "digest": "%08x" % h,
+	}
 
 
 func _step_characters(delta: float) -> void:
@@ -878,14 +940,6 @@ static func _float_stats(values: PackedFloat64Array) -> Dictionary:
 		"p95": _round3(_percentile(sorted, 0.95)), "p99": _round3(_percentile(sorted, 0.99)),
 		"min": _round3(sorted[0]), "max": _round3(sorted[sorted.size() - 1]),
 	}
-
-
-static func _int_stats(values: PackedInt32Array) -> Dictionary:
-	if values.is_empty():
-		return {"min": 0, "median": 0, "max": 0}
-	var sorted := values.duplicate()
-	sorted.sort()
-	return {"min": sorted[0], "median": sorted[sorted.size() / 2], "max": sorted[sorted.size() - 1]}
 
 
 static func _percentile(sorted: PackedFloat64Array, q: float) -> float:

@@ -104,7 +104,11 @@ def _count_ok(row: dict[str, Any]) -> bool:
     if scene == "ray_casts":
         return int(row.get("rays_per_step", 0)) == count and int(row.get("ray_hits_per_step", 0)) > 0
     want = expected_bodies(scene, count)
-    return int(row.get("requested_bodies", -1)) == want and int(row.get("active_bodies", -1)) == want
+    if int(row.get("requested_bodies", -1)) != want or int(row.get("active_bodies", -1)) != want:
+        return False
+    if scene == "characters" and int(row.get("characters_pillar_overlaps", 0)) != 0:
+        return False
+    return not ("moved_bodies" in row and int(row["moved_bodies"]) <= 0)
 
 
 def evaluate_limit(
@@ -213,6 +217,11 @@ def summarise(
     else:
         cpu_ms = max(float(row["step_ms"]["median"]) for row in enriched)
 
+    thread_count = int(raw.get("thread_count", 0))
+    worker_threads = int(raw.get("worker_threads", -1))
+    if worker_threads <= 0:
+        worker_threads = thread_count
+
     return {
         "ok": True,
         "passed": passed,
@@ -220,8 +229,8 @@ def summarise(
         "physics_engine": str(raw.get("physics_engine", "")),
         "physics_hz": physics_hz,
         "processor": str(raw.get("processor", "")),
-        "thread_count": int(raw.get("thread_count", 0)),
-        "worker_threads": int(raw.get("worker_threads", 0)),
+        "thread_count": thread_count,
+        "worker_threads": worker_threads,
         "os": str(raw.get("os", "")),
         "renderer": str(raw.get("renderer", "")),
         "seed": int(raw.get("seed", DEFAULT_SEED)),

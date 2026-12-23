@@ -1948,13 +1948,17 @@ when invoked as a `SceneTree` script and costs nothing when unused.
   `stacked_wall` (500 active bricks in running bond struck by a heavy sphere), `ragdolls` (50 articulated 10-body,
   9-`ConeTwistJoint3D` ragdolls = 500 active bodies tumbling over steps), `characters` (200 moving `CharacterBody3D`
   capsules calling `move_and_slide()` through a pillar arena) and `ray_casts` (2,000 `intersect_ray()` queries per step
-  against 400 static box colliders, reusing one `PhysicsRayQueryParameters3D` with zero per-step allocations).
-- **Measurements:** brackets each 60 Hz step with a pre-allocated `StepProbe` reading Godot's
-  `Performance.TIME_PHYSICS_PROCESS` (falling back to a microsecond bracket), `PhysicsServer3D.INFO_ACTIVE_OBJECTS`,
-  `INFO_COLLISION_PAIRS`, `INFO_ISLAND_COUNT`, static memory delta (`memory_bytes`), setup time (`load_ms`) and orphan
-  count after teardown (`orphans_after`). Reports `engine`, `physics_engine`, `physics_hz`, `processor`, `thread_count`
-  and `worker_threads`, a Markdown table (`SUMMARY.md`) and `limit_check` against the G13 bar (5,000 active bodies at
-  4 ms or less per 60 Hz step, reporting the truth, pass or fail).
+  against 400 static box colliders, reusing one `PhysicsRayQueryParameters3D`; Godot's `intersect_ray()` allocates a
+  return Dictionary per hit).
+- **Measurements:** brackets `_physics_process` callbacks + `PhysicsServer3D::step()` per 60 Hz step with a
+  pre-allocated microsecond `StepProbe` (zero per-step GDScript allocations; avoids Godot's stale 1-second
+  `Performance.TIME_PHYSICS_PROCESS` maximum; `PhysicsServer3D::sync()` / `flush_queries()` precede `_physics_process`
+  and are outside the bracket). Queries `PhysicsServer3D.BODY_STATE_SLEEPING` and `BODY_STATE_TRANSFORM` outside the
+  timed loop so active/moving counts work on both Jolt Physics (where `get_process_info()` returns 0, reported as
+  `null` for pairs/islands) and GodotPhysics3D. Reports `engine`, `physics_engine`, `physics_hz`, `processor`,
+  `thread_count`, `worker_threads`, static memory delta (`memory_bytes`), setup time (`load_ms`), `orphans_after`, a
+  Markdown table (`SUMMARY.md`) and `limit_check` against the G13 bar (5,000 active bodies at 4 ms or less per 60 Hz
+  step, reporting the truth, pass or fail).
 - **Debug view:** headless by default (no meshes or visual updates). With `--rendered` or `--record FPS`, draws all
   bodies in one speed-colored `MultiMeshInstance3D` per scene (updated after physics timing) with a HUD overlay and
   writes `clip.mp4` + `sheet.png` via Movie Maker.

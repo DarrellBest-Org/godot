@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
 ROOT = Path(__file__).resolve().parents[1]
+BENCH_SCRIPT = ROOT / "game" / "addons" / "aaa_harness" / "physics_bench.gd"
 
 
 def _fake_row(
@@ -23,10 +25,13 @@ def _fake_row(
     median_ms: float,
     *,
     active_bodies: int | None = None,
+    moved_bodies: int | None = None,
+    pillar_overlaps: int = 0,
     ray_hits: int = 1200,
 ) -> dict[str, Any]:
     want = physics_bench.expected_bodies(scene, count)
     active = want if active_bodies is None else active_bodies
+    moved = active if moved_bodies is None else moved_bodies
     units = {
         "falling_boxes": "bodies",
         "stacked_wall": "bodies",
@@ -40,10 +45,14 @@ def _fake_row(
         "unit": units[scene],
         "requested_bodies": want,
         "active_bodies": active,
-        "engine_active_objects": active if scene != "characters" else 0,
+        "moved_bodies": moved,
+        "engine_active_objects": None,
+        "collision_pairs_median": None,
+        "islands_median": None,
         "joints": count * physics_bench.RAGDOLL_JOINTS if scene == "ragdolls" else 0,
         "rays_per_step": count if scene == "ray_casts" else 0,
         "ray_hits_per_step": ray_hits if scene == "ray_casts" else 0,
+        "characters_pillar_overlaps": pillar_overlaps,
         "setup_ms": 42.5,
         "step_ms": {
             "mean": median_ms,
@@ -53,29 +62,23 @@ def _fake_row(
             "min": round(median_ms * 0.85, 3),
             "max": round(median_ms * 1.4, 3),
         },
-        "probe_ms": {
-            "mean": median_ms,
-            "median": median_ms,
-            "p95": median_ms,
-            "p99": median_ms,
-            "min": median_ms,
-            "max": median_ms,
-        },
         "cpu_ms": median_ms,
         "memory_bytes": 16 * 1024 * 1024,
         "steps_measured": 60,
         "setup_digest": "deadbeef",
+        "final_digest": "cafebabe",
+        "final_centroid": [0.0, 1.0, 0.0],
     }
 
 
-def _fake_raw(results: list[dict[str, Any]]) -> dict[str, Any]:
+def _fake_raw(results: list[dict[str, Any]], *, worker_threads: int = 32) -> dict[str, Any]:
     return {
         "engine": "4.7.2.stable.mono",
         "physics_engine": "Jolt Physics",
         "physics_hz": 60,
         "processor": "Test CPU 16-Core",
         "thread_count": 16,
-        "worker_threads": 32,
+        "worker_threads": worker_threads,
         "os": "Linux 6.8",
         "renderer": "headless",
         "seed": 42,
@@ -96,6 +99,26 @@ def test_physics_bench_is_not_an_autoload() -> None:
     """Zero cost when unused: physics_bench.gd must never be registered as an autoload in project.godot."""
     project_cfg = (ROOT / "game" / "project.godot").read_text(encoding="utf-8")
     assert "physics_bench.gd" not in project_cfg
+
+
+def test_gdscript_guards_against_jolt_timing_and_pillar_regressions() -> None:
+    """Regression checks for engine-verified faults: no stale 1 s TIME_PHYSICS_PROCESS monitor, Jolt-safe
+    BODY_STATE_SLEEPING active counting, multi-step accounting, positive worker_threads fallback, and outward
+    pillar clearance."""
+    src = BENCH_SCRIPT.read_text(encoding="utf-8")
+    code = "\n".join(line for line in src.splitlines() if not line.lstrip().startswith("#"))
+    assert "TIME_PHYSICS_PROCESS" not in code
+    assert "BODY_STATE_SLEEPING" in code
+    assert "warmup_remaining - steps_ran" in code
+    assert "if worker_threads <= 0:" in code
+    assert "x = ppos.x - PILLAR_CLEARANCE if x <= ppos.x else ppos.x + PILLAR_CLEARANCE" in code
+    assert "x += 1.6 if x <= ppos.x else -1.6" not in code
+    # Verify the pillar clearance formula pushes spawns strictly outside the [ppos - 1.15, ppos + 1.15] zone.
+    for px in (-16.0, -8.0, 0.0, 8.0, 16.0):
+        for offset in (-1.2, -0.5, 0.0, 0.5, 1.2):
+            x = px + offset
+            pushed = px - 1.45 if x <= px else px + 1.45
+            assert abs(pushed - px) > 0.8 + 0.35
 
 
 @pytest.mark.parametrize(
@@ -147,7 +170,7 @@ def test_default_runs_and_expected_body_counts(tmp_path: Path) -> None:
     assert req["seed"] == 7 and req["recording"] is False
 
 
-def test_summarise_reports_pass_fail_and_count_defects_honestly() -> None:
+def test_summarise_reports_pass_fail_worker_fallback_and_count_defects_honestly() -> None:
     passing_raw = _fake_raw(
         [
             _fake_row("falling_boxes", 5000, 3.25),
@@ -155,10 +178,14 @@ def test_summarise_reports_pass_fail_and_count_defects_honestly() -> None:
             _fake_row("ragdolls", 50, 1.85),
             _fake_row("characters", 200, 0.90),
             _fake_row("ray_casts", 2000, 0.45),
-        ]
+        ],
+        worker_threads=-1,
     )
     ok_rep = physics_bench.summarise(passing_raw)
     assert ok_rep["passed"] is True
+    assert ok_rep["worker_threads"] == 16  # Godot default -1 normalized to thread_count
+    assert ok_rep["results"][0]["engine_active_objects"] is None
+    assert ok_rep["results"][0]["collision_pairs_median"] is None
     assert ok_rep["limit_check"] == {
         "measured": True,
         "scene": "falling_boxes",
@@ -186,11 +213,19 @@ def test_summarise_reports_pass_fail_and_count_defects_honestly() -> None:
     assert slow_rep["limit_check"]["measured_ms"] == 5.42
     assert "**FAIL**" in physics_bench.summary_markdown(slow_rep)
 
-    # Wrong active body count (e.g. sleeping bodies): must fail even if fast!
+    # Wrong active body count (e.g. sleeping bodies or stubbed 0): must fail even if fast!
     sleeping_rep = physics_bench.summarise(_fake_raw([_fake_row("falling_boxes", 5000, 1.2, active_bodies=4800)]))
     assert sleeping_rep["passed"] is False
     assert sleeping_rep["results"][0]["count_ok"] is False
     assert "FAIL (count)" in sleeping_rep["table"]
+
+    # Frozen rigid bodies (moved_bodies == 0): must fail count_ok.
+    frozen_rep = physics_bench.summarise(_fake_raw([_fake_row("falling_boxes", 5000, 0.5, moved_bodies=0)]))
+    assert frozen_rep["passed"] is False and frozen_rep["results"][0]["count_ok"] is False
+
+    # Character spawned inside a pillar: must fail count_ok.
+    trapped_rep = physics_bench.summarise(_fake_raw([_fake_row("characters", 200, 0.5, pillar_overlaps=1)]))
+    assert trapped_rep["passed"] is False and trapped_rep["results"][0]["count_ok"] is False
 
     # Zero ray hits: must fail count_ok.
     miss_rep = physics_bench.summarise(_fake_raw([_fake_row("ray_casts", 2000, 0.2, ray_hits=0)]))
@@ -264,16 +299,18 @@ def test_direct_headless_build_emits_build_physics_bench_line(settings: Settings
     line = next(entry for entry in lines if entry.startswith("BUILD PHYSICS_BENCH "))
     data = json.loads(line[len("BUILD PHYSICS_BENCH ") :])
     assert data["physics_hz"] == 60
-    assert data["engine"] and data["processor"] and data["thread_count"] >= 1
+    assert data["engine"] and data["processor"] and data["thread_count"] >= 1 and data["worker_threads"] >= 1
     assert data["orphans_after"] == 0
-    assert data["results"][0]["active_bodies"] == 100
-    assert data["results"][0]["engine_active_objects"] == 100
+    row = data["results"][0]
+    assert row["active_bodies"] == 100 and row["moved_bodies"] > 0
+    assert row["final_digest"] != row["setup_digest"]
+    if data["physics_engine"] == "Jolt Physics":
+        assert row["collision_pairs_median"] is None and row["islands_median"] is None
 
 
 @pytest.mark.godot
 def test_all_five_scenes_active_counts_metadata_and_determinism(settings: Settings, tmp_path: Path) -> None:
     platform = Platform(settings)
-    # Run all 5 scenes with explicit counts so every scene's active count, metadata, cost and teardown are verified.
     targets = [
         ("falling_boxes", 200),
         ("stacked_wall", 100),
@@ -293,7 +330,7 @@ def test_all_five_scenes_active_counts_metadata_and_determinism(settings: Settin
         )
         assert rep["ok"] and rep["passed"], (scene, rep)
         assert rep["engine"] and rep["physics_engine"] and rep["physics_hz"] == 60
-        assert rep["processor"] and rep["thread_count"] >= 1
+        assert rep["processor"] and rep["thread_count"] >= 1 and rep["worker_threads"] >= 1
         assert rep["cpu_ms"] > 0.0 and rep["load_ms"] > 0.0 and rep["memory_bytes"] > 0
         assert rep["orphans_after"] == 0
         assert Path(rep["summary"]).is_file()
@@ -304,82 +341,90 @@ def test_all_five_scenes_active_counts_metadata_and_determinism(settings: Settin
         want = physics_bench.expected_bodies(scene, count)
         assert row["active_bodies"] == want, (scene, row)
         if scene in ("falling_boxes", "stacked_wall", "ragdolls"):
-            assert row["engine_active_objects"] == want, (scene, row)
+            assert row["moved_bodies"] > 0, (scene, row)
+            assert row["final_digest"] != row["setup_digest"]
         if scene == "ragdolls":
             assert row["joints"] == count * physics_bench.RAGDOLL_JOINTS
         if scene == "characters":
-            assert row["characters_on_floor"] > 0
+            assert row["characters_on_floor"] > 0 and row["characters_pillar_overlaps"] == 0
         if scene == "ray_casts":
             assert row["rays_per_step"] == count and row["ray_hits_per_step"] > 0
 
-    # Cost budget test (2x single 2020 desktop core headroom so a slow test machine does not flake).
-    assert rows["falling_boxes"]["step_ms"]["median"] < 8.0
-    assert rows["falling_boxes"]["memory_bytes"] < 128 * 1024 * 1024
+    # Scaled cost sanity for 200 boxes (25x below the 5,000-body 4 ms bar; tight enough to catch regressions).
+    assert rows["falling_boxes"]["step_ms"]["median"] < 2.0
+    assert rows["falling_boxes"]["memory_bytes"] < 64 * 1024 * 1024
 
-    # Determinism: same seed produces identical setup digest and ray hit count; different seed changes digest.
+    # Determinism: same seed gives identical setup and post-simulation state; different seed changes both.
     same = platform.physics_bench(
-        scenes=["falling_boxes", "ray_casts"],
-        counts=[100],
+        scenes=["falling_boxes", "characters", "ray_casts"],
+        counts=[80],
         seed=99,
         warmup_steps=5,
-        steps=15,
+        steps=20,
         out=str(tmp_path / "det_a"),
     )
     again = platform.physics_bench(
-        scenes=["falling_boxes", "ray_casts"],
-        counts=[100],
+        scenes=["falling_boxes", "characters", "ray_casts"],
+        counts=[80],
         seed=99,
         warmup_steps=5,
-        steps=15,
+        steps=20,
         out=str(tmp_path / "det_b"),
     )
     other = platform.physics_bench(
-        scenes=["falling_boxes", "ray_casts"],
-        counts=[100],
+        scenes=["falling_boxes", "characters", "ray_casts"],
+        counts=[80],
         seed=100,
         warmup_steps=5,
-        steps=15,
+        steps=20,
         out=str(tmp_path / "det_c"),
     )
-    assert same["results"][0]["setup_digest"] == again["results"][0]["setup_digest"]
-    assert same["results"][0]["setup_digest"] != other["results"][0]["setup_digest"]
-    assert same["results"][1]["setup_digest"] == again["results"][1]["setup_digest"]
-    assert same["results"][1]["ray_hits_per_step"] == again["results"][1]["ray_hits_per_step"]
+    for idx in range(3):
+        assert same["results"][idx]["setup_digest"] == again["results"][idx]["setup_digest"]
+        assert same["results"][idx]["setup_digest"] != other["results"][idx]["setup_digest"]
+    # Characters run sequentially against static pillars: post-simulation transforms are bit-exact deterministic.
+    assert same["results"][1]["final_digest"] == again["results"][1]["final_digest"]
+    assert same["results"][1]["final_digest"] != other["results"][1]["final_digest"]
+    # Falling boxes post-simulation centroid must agree closely across fresh-process runs with the same seed.
+    assert math.dist(same["results"][0]["final_centroid"], again["results"][0]["final_centroid"]) < 0.01
+    assert same["results"][2]["ray_hits_per_step"] == again["results"][2]["ray_hits_per_step"]
 
 
 @pytest.mark.godot
 def test_seeded_extra_load_shows_as_slower(settings: Settings, tmp_path: Path) -> None:
-    """A seeded extra load (25x more boxes, 20x more rays) must measure as slower."""
+    """Runs heavy load BEFORE light load in one Godot process so any stale 1-second monitor bleed would fail, and
+    verifies 25x more boxes and 20x more rays measure strictly slower."""
     platform = Platform(settings)
     boxes = platform.physics_bench(
         scenes=["falling_boxes"],
-        counts=[100, 2500],
+        counts=[2500, 100],
         seed=7,
         warmup_steps=10,
-        steps=40,
+        steps=45,
         out=str(tmp_path / "boxes_load"),
     )
-    light_b, heavy_b = boxes["results"]
-    assert light_b["active_bodies"] == 100 and heavy_b["active_bodies"] == 2500
-    assert heavy_b["step_ms"]["median"] > light_b["step_ms"]["median"], (light_b["step_ms"], heavy_b["step_ms"])
+    heavy_b, light_b = boxes["results"]
+    assert heavy_b["active_bodies"] == 2500 and light_b["active_bodies"] == 100
+    assert heavy_b["step_ms"]["median"] > light_b["step_ms"]["median"], (heavy_b["step_ms"], light_b["step_ms"])
+    assert light_b["step_ms"]["median"] < heavy_b["step_ms"]["max"], "light run must not inherit heavy run's 1 s max"
 
     rays = platform.physics_bench(
         scenes=["ray_casts"],
-        counts=[200, 4000],
+        counts=[4000, 200],
         seed=7,
         warmup_steps=5,
-        steps=40,
+        steps=45,
         out=str(tmp_path / "rays_load"),
     )
-    light_r, heavy_r = rays["results"]
-    assert light_r["rays_per_step"] == 200 and heavy_r["rays_per_step"] == 4000
-    assert heavy_r["step_ms"]["median"] > light_r["step_ms"]["median"], (light_r["step_ms"], heavy_r["step_ms"])
+    heavy_r, light_r = rays["results"]
+    assert heavy_r["rays_per_step"] == 4000 and light_r["rays_per_step"] == 200
+    assert heavy_r["step_ms"]["median"] > light_r["step_ms"]["median"], (heavy_r["step_ms"], light_r["step_ms"])
 
 
 @pytest.mark.godot
 def test_5000_active_bodies_and_headline_counts(settings: Settings, tmp_path: Path) -> None:
-    """Runs the headline 5,000-body scene, 50 ragdolls and 200 characters; verifies exact active counts and honest
-    limit_check reporting against the 4 ms / 60 Hz bar."""
+    """Runs the headline 5,000-body scene, 50 ragdolls and 200 characters; verifies exact active counts, memory
+    bounds and honest limit_check reporting against the 4 ms / 60 Hz bar."""
     report = Platform(settings).physics_bench(
         scenes=["falling_boxes", "stacked_wall", "ragdolls", "characters", "ray_casts"],
         seed=42,
@@ -389,12 +434,10 @@ def test_5000_active_bodies_and_headline_counts(settings: Settings, tmp_path: Pa
         out=str(tmp_path / "headline"),
     )
     by_scene = {row["scene"]: row for row in report["results"]}
-    assert by_scene["falling_boxes"]["active_bodies"] == 5000
-    assert by_scene["falling_boxes"]["engine_active_objects"] == 5000
-    assert by_scene["stacked_wall"]["active_bodies"] == 500
-    assert by_scene["ragdolls"]["active_bodies"] == 500
-    assert by_scene["ragdolls"]["joints"] == 450
-    assert by_scene["characters"]["active_bodies"] == 200
+    assert by_scene["falling_boxes"]["active_bodies"] == 5000 and by_scene["falling_boxes"]["moved_bodies"] > 0
+    assert by_scene["stacked_wall"]["active_bodies"] == 500 and by_scene["stacked_wall"]["moved_bodies"] > 0
+    assert by_scene["ragdolls"]["active_bodies"] == 500 and by_scene["ragdolls"]["joints"] == 450
+    assert by_scene["characters"]["active_bodies"] == 200 and by_scene["characters"]["characters_pillar_overlaps"] == 0
     assert by_scene["ray_casts"]["rays_per_step"] == 2000 and by_scene["ray_casts"]["ray_hits_per_step"] > 0
 
     lc = report["limit_check"]
@@ -402,6 +445,7 @@ def test_5000_active_bodies_and_headline_counts(settings: Settings, tmp_path: Pa
     assert lc["target_bodies"] == 5000 and lc["active_bodies"] == 5000 and lc["hz"] == 60
     assert lc["measured_ms"] == by_scene["falling_boxes"]["step_ms"]["median"]
     assert lc["passed"] is (lc["measured_ms"] <= 4.0)
+    assert by_scene["falling_boxes"]["memory_bytes"] < 256 * 1024 * 1024
     assert report["orphans_after"] == 0
     print("\n" + report["table"])
 
@@ -413,13 +457,15 @@ def test_debug_view_recording_produces_sheet_and_clip(settings: Settings, tmp_pa
         scenes=["falling_boxes"],
         counts=[200],
         seed=42,
-        warmup_steps=5,
-        steps=20,
+        warmup_steps=4,
+        steps=24,
         record_fps=15,
         out=str(tmp_path / "clip"),
     )
+    assert report["results"][0]["steps_measured"] == 24
     rec = report["recording"]
-    assert rec["frames"] >= 5
+    # At 15 fps (4 physics steps/frame), 4 warmup + 24 measured steps = ~7-12 rendered frames (not 4x inflated).
+    assert 5 <= rec["frames"] <= 20, rec
     assert rec["sheet"] is not None and Path(rec["sheet"]).is_file()
     if rec["clip"] is not None:
         assert Path(rec["clip"]).stat().st_size > 1000
