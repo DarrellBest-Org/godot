@@ -147,6 +147,7 @@ def test_1km_fence_off_thread_budget_and_draw_calls(spline_report: dict[str, Any
     assert f["total_length"] >= 1000.0
     assert f["spans"] == 10 and f["draw_calls_1mat"] == 10, f
     assert f["spans_2mat"] == 10 and f["draw_calls_2mat"] == 20, f
+    assert f["passes"] == 5 and len(f["pass_worker_ms"]) == 5, f
     assert f["max_span_gap_m"] < 0.001, f
     assert spline_report["cpu_ms"] < FENCE_1KM_TEST_CAP_MS, f
     assert spline_report["memory_bytes"] < 64 * 1024 * 1024, spline_report["memory_bytes"]

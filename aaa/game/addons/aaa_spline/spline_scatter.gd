@@ -422,6 +422,13 @@ func get_span_multimeshes(span_index: int) -> Array[MultiMeshInstance3D]:
 	return _spans[span_index].nodes.duplicate()
 
 
+## Returns the exact `Transform3D` list uploaded for `span_index` (readable even under `--headless` dummy renderer).
+func get_span_transforms(span_index: int) -> Array[Transform3D]:
+	if span_index < 0 or span_index >= _spans.size():
+		return []
+	return _spans[span_index].transforms.duplicate()
+
+
 func get_draw_call_count() -> int:
 	var total := 0
 	for sp in _spans:
