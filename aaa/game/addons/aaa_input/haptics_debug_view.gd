@@ -1,7 +1,8 @@
 class_name AaaHapticsDebugView
 extends Control
 ## Live oscilloscope and motor bar overlay for `AaaHapticsPlayer`. Costs nothing when hidden or detached
-## (`set_process(false)`); ring buffers allocate once in `_ready` with zero per-frame heap allocation.
+## (`set_process(false)`). Ring buffers allocate once in `_ready`, and once the waveform settles flat on an idle
+## player, `_process` skips `queue_redraw()` so idle frames do zero drawing and zero string allocation.
 
 const HapticsPlayer := preload("res://addons/aaa_input/haptics_player.gd")
 
@@ -15,15 +16,27 @@ const COL_DIM := Color(0.65, 0.70, 0.78, 1.0)
 @export var player: HapticsPlayer = null:
 	set(value):
 		player = value
+		_last_voices = -1
 		_sync_processing()
 @export_range(0, 7) var device := 0
-@export_range(32, 600) var history_samples := 180
+@export_range(32, 600) var history_samples := 180:
+	set(value):
+		history_samples = clampi(value, 32, 600)
+		if is_node_ready():
+			_allocate_buffers()
+
+## Number of redraws queued since ready (useful for verifying idle quiescence in tests).
+var redraw_count := 0
 
 var _weak_ring := PackedFloat32Array()
 var _strong_ring := PackedFloat32Array()
 var _weak_pts := PackedVector2Array()
 var _strong_pts := PackedVector2Array()
 var _head := 0
+var _dirty_frames := 0
+var _last_voices := -1
+var _last_strength := -1.0
+var _last_paused := false
 
 
 func _init() -> void:
@@ -54,10 +67,12 @@ func _allocate_buffers() -> void:
 	_weak_ring.fill(0.0)
 	_strong_ring.fill(0.0)
 	_head = 0
+	_dirty_frames = 0
+	_last_voices = -1
 
 
 func _sync_processing() -> void:
-	set_process(player != null and is_visible_in_tree())
+	set_process(player != null and is_instance_valid(player) and is_visible_in_tree())
 
 
 func _process(_delta: float) -> void:
@@ -67,9 +82,24 @@ func _process(_delta: float) -> void:
 	if _weak_ring.is_empty():
 		_allocate_buffers()
 	var state := player.get_motor_state(device)
+	var voices := player.active_voice_count()
+	var master := player.strength
+	var p_paused := player.is_haptics_paused()
+	var active := state.x > 0.0 or state.y > 0.0 or voices > 0
+	var status_changed := voices != _last_voices or absf(master - _last_strength) > 0.0005 or p_paused != _last_paused
+	if active:
+		_dirty_frames = _weak_ring.size()
+	elif not status_changed and _dirty_frames <= 0:
+		return
 	_weak_ring[_head] = state.x
 	_strong_ring[_head] = state.y
 	_head = (_head + 1) % _weak_ring.size()
+	if not active and _dirty_frames > 0:
+		_dirty_frames -= 1
+	_last_voices = voices
+	_last_strength = master
+	_last_paused = p_paused
+	redraw_count += 1
 	queue_redraw()
 
 

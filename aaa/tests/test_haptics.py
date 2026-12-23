@@ -186,6 +186,8 @@ def test_idle_zero_cost_and_debug_view_idle(haptics_report: dict[str, Any]) -> N
     assert idle["idle_events"] == 0
     assert not idle["debug_idle_no_player"]
     assert not idle["debug_idle_hidden"]
+    assert idle["debug_idle_redraws"] == 1, "visible debug view draws once on idle player then stops redrawing"
+    assert idle["debug_extra_after_settle"] == 0, "debug view stops redrawing after ring settles to zero"
     assert idle["processing_while_playing"]
     assert not idle["processing_after_finish"]
     assert not idle["running_after_finish"]
@@ -216,6 +218,15 @@ def test_mixing_layers_and_priority_without_passing_full_strength(haptics_report
     # Cross-voice priority ducking (0.5): low-priority weak 0.8 ducks to 0.4 alongside prio-5 strong 0.6.
     assert m["ducked_mix"] == pytest.approx([0.4, 0.6], abs=1e-4)
 
+    # Lowering max_voices trims excess lowest-priority voices immediately (keeps prio 5 and 6).
+    assert m["trimmed_count"] == 2
+    assert m["trimmed_mix"] == pytest.approx([0.5, 0.6], abs=1e-4)
+
+    # Expired and out-of-range high-priority voices must not duck audible lower-priority voices.
+    assert m["duck_while_hi_active"] == pytest.approx([0.9, 0.0], abs=1e-4)
+    assert m["duck_after_hi_expired"] == pytest.approx([0.8, 0.0], abs=1e-4)
+    assert m["duck_with_oor_hi"] == pytest.approx([0.8, 0.0], abs=1e-4)
+
 
 @pytest.mark.godot
 def test_distance_falloff_and_strength_setting(haptics_report: dict[str, Any]) -> None:
@@ -225,6 +236,9 @@ def test_distance_falloff_and_strength_setting(haptics_report: dict[str, Any]) -
         assert f["distances"][str(dist)] == pytest.approx([expected, expected], abs=1e-4)
     assert f["moving_near"] == pytest.approx([1.0, 1.0], abs=1e-4)
     assert f["moving_mid"] == pytest.approx([0.25, 0.25], abs=1e-4)
+    assert f["detached_src"] == pytest.approx([0.25, 0.25], abs=1e-4)
+    assert f["off_tree_src"] == pytest.approx([0.25, 0.25], abs=1e-4)
+    assert f["off_tree_listener"] == pytest.approx([0.25, 0.25], abs=1e-4)
 
     s = haptics_report["strength_setting"]
     assert s["id_at_zero"] == -1
@@ -233,6 +247,8 @@ def test_distance_falloff_and_strength_setting(haptics_report: dict[str, Any]) -
     assert s["half_motor"] == pytest.approx([0.4, 0.3], abs=1e-4)
     assert s["stopped_mid"]
     assert s["extra_events_while_muted"] == 0
+    assert s["resurrected_voices"] == 0, "raising strength after mute must not replay stale one-shots"
+    assert s["after_unmute_motor"] == [0.0, 0.0]
 
 
 @pytest.mark.godot
@@ -243,6 +259,8 @@ def test_pause_unplug_and_quit_all_stop_motors(haptics_report: dict[str, Any]) -
     assert lc["stops_on_pause"] >= 1
     assert lc["extra_events_while_paused"] == 0
     assert lc["after_unpause"] == pytest.approx([0.7, 0.5], abs=1e-4)
+    assert not lc["paused_after_reenter"]
+    assert lc["after_reenter"] == pytest.approx([0.6, 0.4], abs=1e-4)
 
     assert lc["dev0_after_unplug"] == [0.0, 0.0]
     assert lc["dev1_after_unplug"] == pytest.approx([0.4, 0.6], abs=1e-4)
@@ -250,6 +268,7 @@ def test_pause_unplug_and_quit_all_stop_motors(haptics_report: dict[str, Any]) -
 
     assert lc["after_wm_close"] == [0.0, 0.0] and lc["wm_close_stopped"]
     assert lc["after_exit_tree"] == [0.0, 0.0] and lc["exit_tree_stopped"]
+    assert lc["freed_backend_calls_before"] == 1
 
 
 @pytest.mark.godot
@@ -286,6 +305,9 @@ def test_adaptive_triggers_reported_unsupported(haptics_report: dict[str, Any]) 
     assert at["rumble_still_played"] == pytest.approx([0.5, 0.4], abs=1e-4)
     assert at["last_trigger_status"]["code"] == "unsupported"
     assert at["signals_count"] == 2
+    assert at["rejected_voice_id"] == -1
+    assert at["signals_on_reject"] == 0
+    assert at["status_after_reject"] == {"code": "sentinel"}
 
 
 @pytest.mark.godot

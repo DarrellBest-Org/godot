@@ -153,7 +153,7 @@ func _push_layer(wc: Curve, sc: Curve, start_s: float, dur_s: float, ws: float, 
 func sample(time_s: float) -> Vector2:
 	if not _compiled:
 		bake()
-	if _layer_count == 0 or time_s < 0.0:
+	if _layer_count == 0 or not is_finite(time_s) or time_s < 0.0:
 		return Vector2.ZERO
 	if _layer_count == 1:
 		var start_0 := _layer_start[0]

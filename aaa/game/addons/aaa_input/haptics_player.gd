@@ -26,19 +26,25 @@ signal adaptive_trigger_unsupported(device: int, side: int, mode: int, reason: S
 	set(value):
 		strength = clampf(value, 0.0, 1.0)
 		if strength <= 0.0:
-			_silence_all_devices()
-			set_process(false)
+			stop_all()
 		elif _active_count > 0 and not _paused:
 			set_process(true)
 @export_range(0, 7) var default_device := 0
 @export_range(1, 32) var max_voices := 16:
 	set(value):
 		max_voices = clampi(value, 1, MAX_VOICES_CAP)
+		_trim_excess_voices()
 ## Attenuation `[0, 1]` applied to voices with priority strictly below the highest active priority on one device.
 @export_range(0.0, 1.0, 0.01) var priority_ducking := 0.0:
 	set(value):
 		priority_ducking = clampf(value, 0.0, 1.0)
-@export var stop_on_pause := true
+@export var stop_on_pause := true:
+	set(value):
+		stop_on_pause = value
+		if not stop_on_pause and _paused:
+			_paused = false
+			if _active_count > 0 and strength > 0.0:
+				set_process(true)
 ## Optional 3D listener node for distance falloff (falls back to active `Camera3D`, then `listener_position`).
 @export var listener: Node3D = null
 @export var listener_position := Vector3.ZERO
@@ -66,6 +72,8 @@ var _v_pos := PackedVector3Array()
 var _v_max_dist := PackedFloat32Array()
 var _v_falloff := PackedFloat32Array()
 var _v_source_node: Array[Node3D] = []
+var _v_frame_weak := PackedFloat32Array()
+var _v_frame_strong := PackedFloat32Array()
 
 var _dev_running := PackedByteArray()
 var _dev_weak := PackedFloat32Array()
@@ -90,6 +98,8 @@ func _init() -> void:
 	_v_max_dist.resize(MAX_VOICES_CAP)
 	_v_falloff.resize(MAX_VOICES_CAP)
 	_v_source_node.resize(MAX_VOICES_CAP)
+	_v_frame_weak.resize(MAX_VOICES_CAP)
+	_v_frame_strong.resize(MAX_VOICES_CAP)
 	_dev_running.resize(MAX_DEVICES)
 	_dev_weak.resize(MAX_DEVICES)
 	_dev_strong.resize(MAX_DEVICES)
@@ -111,10 +121,12 @@ func _enter_tree() -> void:
 		Input.joy_connection_changed.connect(on_joy_connection_changed)
 		_connected_joy_signal = true
 	var tree := get_tree()
-	if tree != null and tree.paused and stop_on_pause:
-		_paused = true
+	_paused = tree != null and tree.paused and stop_on_pause
+	if _paused:
 		_silence_all_devices()
 		set_process(false)
+	elif _active_count > 0 and strength > 0.0:
+		set_process(true)
 
 
 func _notification(what: int) -> void:
@@ -134,6 +146,7 @@ func _notification(what: int) -> void:
 			if _connected_joy_signal and Input.joy_connection_changed.is_connected(on_joy_connection_changed):
 				Input.joy_connection_changed.disconnect(on_joy_connection_changed)
 			_connected_joy_signal = false
+			_paused = false
 			stop_all()
 		NOTIFICATION_PREDELETE:
 			_silence_all_devices()
@@ -177,7 +190,7 @@ func play_at(
 	pattern: HapticPattern, world_position: Vector3, max_distance_m: float = 20.0, falloff_power: float = 2.0,
 	gain: float = 1.0, device: int = -1, source_node: Node3D = null, priority_override: int = UNSET_PRIORITY,
 ) -> int:
-	if max_distance_m <= 0.0:
+	if not is_finite(max_distance_m) or max_distance_m <= 0.0:
 		return -1
 	return _start_voice(pattern, gain, device, priority_override, true, world_position, max_distance_m, falloff_power, source_node)
 
@@ -186,22 +199,22 @@ func _start_voice(
 	pattern: HapticPattern, gain: float, device: int, priority_override: int, is_spatial: bool,
 	world_pos: Vector3, max_dist_m: float, falloff_pow: float, source_node: Node3D,
 ) -> int:
-	if pattern == null or gain <= 0.0 or strength <= 0.0:
+	if pattern == null or not is_finite(gain) or gain <= 0.0 or strength <= 0.0:
 		return -1
 	var dev := default_device if device < 0 else device
 	if dev < 0 or dev >= MAX_DEVICES:
 		return -1
 	var dur := pattern.total_duration()
-	if dur <= 0.0:
+	if not is_finite(dur) or dur <= 0.0:
+		return -1
+	var prio := pattern.priority if priority_override == UNSET_PRIORITY else priority_override
+	var slot := _allocate_slot(prio)
+	if slot < 0:
 		return -1
 	if pattern.left_trigger_mode != HapticPattern.TriggerMode.OFF:
 		set_trigger_effect(dev, HapticPattern.TriggerSide.LEFT, pattern.left_trigger_mode, pattern.left_trigger_params)
 	if pattern.right_trigger_mode != HapticPattern.TriggerMode.OFF:
 		set_trigger_effect(dev, HapticPattern.TriggerSide.RIGHT, pattern.right_trigger_mode, pattern.right_trigger_params)
-	var prio := pattern.priority if priority_override == UNSET_PRIORITY else priority_override
-	var slot := _allocate_slot(prio)
-	if slot < 0:
-		return -1
 	var voice_id := _next_voice_id
 	_next_voice_id += 1
 	_v_id[slot] = voice_id
@@ -285,10 +298,36 @@ func _process(delta: float) -> void:
 	step(delta)
 
 
+func _trim_excess_voices() -> void:
+	while _active_count > max_voices:
+		var victim := 0
+		var lowest_prio := _v_priority[0]
+		var oldest_time := _v_time[0]
+		for i in range(1, _active_count):
+			var p := _v_priority[i]
+			if p < lowest_prio or (p == lowest_prio and _v_time[i] > oldest_time):
+				lowest_prio = p
+				oldest_time = _v_time[i]
+				victim = i
+		var dev := _v_device[victim]
+		_remove_slot(victim)
+		if not _device_has_voices(dev):
+			_send_stop(dev)
+	if _active_count == 0:
+		_silence_all_devices()
+		set_process(false)
+
+
 ## Advances all active voices by `delta` seconds and updates motors. Zero heap allocation per call.
 func step(delta: float) -> void:
-	if _paused or strength <= 0.0:
+	if _paused or strength <= 0.0 or not is_finite(delta):
 		return
+	var p_idx := 0
+	while p_idx < _active_count:
+		if _v_loop[p_idx] == 0 and _v_time[p_idx] >= _v_duration[p_idx] - TIME_EPS:
+			_remove_slot(p_idx)
+		else:
+			p_idx += 1
 	if _active_count == 0:
 		_silence_all_devices()
 		set_process(false)
@@ -301,26 +340,15 @@ func step(delta: float) -> void:
 		_dev_touched[d] = 0
 		_dev_max_prio[d] = UNSET_PRIORITY
 	var use_duck := priority_ducking > 0.0 and _active_count > 1
-	if use_duck:
-		for i in _active_count:
-			var d := _v_device[i]
-			if _v_priority[i] > _dev_max_prio[d]:
-				_dev_max_prio[d] = _v_priority[i]
-	var duck_mult := 1.0 - priority_ducking
 	var listener_pos := Vector3.ZERO
 	var have_listener := false
-	var i := 0
-	while i < _active_count:
+	for i in _active_count:
 		var t := _v_time[i]
 		var dur := _v_duration[i]
-		var looping := _v_loop[i] != 0
-		if not looping and t >= dur - TIME_EPS:
-			_remove_slot(i)
-			continue
 		var sample_t: float
 		var frame_weight := 1.0
 		var next_t := t + dt
-		if looping:
+		if _v_loop[i] != 0:
 			sample_t = fposmod(t + 0.5 * dt, dur)
 			next_t = fposmod(next_t, dur)
 		else:
@@ -334,26 +362,51 @@ func step(delta: float) -> void:
 				listener_pos = _resolve_listener_position()
 				have_listener = true
 			var src_node := _v_source_node[i]
-			var src_pos := src_node.global_position if src_node != null and is_instance_valid(src_node) else _v_pos[i]
+			var src_pos: Vector3
+			if src_node != null and is_instance_valid(src_node) and src_node.is_inside_tree():
+				src_pos = src_node.global_position
+				_v_pos[i] = src_pos
+			else:
+				src_pos = _v_pos[i]
 			gain *= distance_attenuation(listener_pos.distance_to(src_pos), _v_max_dist[i], _v_falloff[i])
-		var d := _v_device[i]
-		if use_duck and _v_priority[i] < _dev_max_prio[d]:
-			gain *= duck_mult
+		_v_time[i] = next_t
+		var w := 0.0
+		var s := 0.0
 		if gain > 0.0:
 			var motor := _v_pattern[i].sample(sample_t)
-			_dev_inv_weak[d] *= 1.0 - clampf(motor.x * gain, 0.0, 1.0)
-			_dev_inv_strong[d] *= 1.0 - clampf(motor.y * gain, 0.0, 1.0)
+			w = clampf(motor.x * gain, 0.0, 1.0)
+			s = clampf(motor.y * gain, 0.0, 1.0)
+		var d := _v_device[i]
+		if use_duck:
+			_v_frame_weak[i] = w
+			_v_frame_strong[i] = s
+			if (w > MOTOR_EPS or s > MOTOR_EPS) and _v_priority[i] > _dev_max_prio[d]:
+				_dev_max_prio[d] = _v_priority[i]
+		elif w > 0.0 or s > 0.0:
+			_dev_inv_weak[d] *= 1.0 - w
+			_dev_inv_strong[d] *= 1.0 - s
 			_dev_touched[d] = 1
-		_v_time[i] = next_t
-		i += 1
+	if use_duck:
+		var duck_mult := 1.0 - priority_ducking
+		for i in _active_count:
+			var w := _v_frame_weak[i]
+			var s := _v_frame_strong[i]
+			if w <= 0.0 and s <= 0.0:
+				continue
+			var d := _v_device[i]
+			if _v_priority[i] < _dev_max_prio[d]:
+				w *= duck_mult
+				s *= duck_mult
+			if w > 0.0 or s > 0.0:
+				_dev_inv_weak[d] *= 1.0 - w
+				_dev_inv_strong[d] *= 1.0 - s
+				_dev_touched[d] = 1
 	var master := strength
 	for d in dev_limit:
 		if _dev_touched[d] != 0:
 			_apply_motor(d, clampf((1.0 - _dev_inv_weak[d]) * master, 0.0, 1.0), clampf((1.0 - _dev_inv_strong[d]) * master, 0.0, 1.0))
 		elif _dev_running[d] != 0:
 			_send_stop(d)
-	if _active_count == 0:
-		set_process(false)
 
 
 func _remove_slot(index: int) -> void:
@@ -385,13 +438,13 @@ func _device_has_voices(device: int) -> bool:
 
 
 func _resolve_listener_position() -> Vector3:
-	if listener != null and is_instance_valid(listener):
+	if listener != null and is_instance_valid(listener) and listener.is_inside_tree():
 		return listener.global_position
 	if is_inside_tree():
 		var vp := get_viewport()
 		if vp != null:
 			var cam := vp.get_camera_3d()
-			if cam != null:
+			if cam != null and cam.is_inside_tree():
 				return cam.global_position
 	return listener_position
 
@@ -407,7 +460,8 @@ func _apply_motor(device: int, weak: float, strong: float) -> void:
 	_dev_weak[device] = weak
 	_dev_strong[device] = strong
 	if device_backend != null:
-		device_backend.call(&"start_joy_vibration", device, weak, strong, 0.0)
+		if is_instance_valid(device_backend):
+			device_backend.call(&"start_joy_vibration", device, weak, strong, 0.0)
 	else:
 		Input.start_joy_vibration(device, weak, strong, 0.0)
 
@@ -419,7 +473,8 @@ func _send_stop(device: int) -> void:
 	_dev_weak[device] = 0.0
 	_dev_strong[device] = 0.0
 	if device_backend != null:
-		device_backend.call(&"stop_joy_vibration", device)
+		if is_instance_valid(device_backend):
+			device_backend.call(&"stop_joy_vibration", device)
 	else:
 		Input.stop_joy_vibration(device)
 
