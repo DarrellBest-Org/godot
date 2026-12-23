@@ -27,6 +27,7 @@ review), 2 usage error or missing tool.
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
+| `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
@@ -116,6 +117,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
+| `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -406,8 +408,10 @@ those sets. From code: `field.piece_sets = [load(...)]`,
 before `prepare_offline_data()` where that is used. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
 block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
 `paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
-`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
-(`pieces/fines_*.jpg`) that small pieces lie on; the threaded path has no body, as before. Each piece holds three levels
+`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The paint on concrete has flaked and faded
+(`finish_wear` of the set's material, 0 for none). The heap's body becomes dust and grit (`pieces/fines_*.jpg`) in the
+colour of the pieces that fills the hollows between them, and every piece is let down until it lies on it or on another
+piece (`heap_fill.gd`; not on a `soil` bank). The threaded path has no such body, as before. Each piece holds three levels
 of detail that the engine picks by distance per cell, so `triangles` in the state (all of them near) is far above what a
 frame draws. All shapes of a set about as long are one draw a cell: the mesh only counts corners and
 `rubble_piece.gdshader` looks them up in a texture, so another material on those multimeshes shows nothing. A 40 x 60 m field
@@ -1742,3 +1746,120 @@ bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` 
   and scenes before mutating `world_root`.
 - Headless check: `godot --headless --path game --script res://addons/aaa_save/save_check.gd -- <work_dir> <main|fuzz>`
   (`tests/test_save.py`).
+
+## World streaming (`addons/aaa_world`)
+
+Worlds bigger than memory: scene tiles on a square grid, loaded round moving points and let go behind them.
+
+- `AaaWorldStreamer` (`world_streamer.gd`, a `Node3D`): put it under the world's root at the identity, give it a `source`
+  and `add_focus(node)` (none: the current camera). A tile loads while a focus is within `load_radius` of its nearest edge
+  and goes once every focus has been past `unload_radius` for `unload_delay` seconds. Files are read by `ResourceLoader`
+  threads, scenes instantiated on a worker thread, and their nodes added a few at a time within `budget_ms` a frame
+  (everything the node does counts, unloading too; it is sure of a quarter). A tile is hidden until it is whole. Near
+  tiles come first, and of equally near ones those ahead (`look_ahead` seconds). `pool_size` keeps unloaded tiles for
+  reuse. Signals: `tile_loaded`, `tile_unloading` (save its state now), `tile_unloaded`, `tile_failed`.
+  `stats()` has loaded, loading, attaching, unloading, queue, pooled, failed, `last_instantiate_ms`,
+  `worst_instantiate_ms`, `last_frame_ms`, `worst_frame_ms` and `over_budget_steps`; `clear_distance()` is the distance
+  to the nearest tile still missing, which must stay beyond the camera's far plane.
+- Only the children of plain, scriptless `Node3D` and `Node` nodes are added one by one. A mesh, a body, a skeleton or a node
+  with a script goes in whole with all below it, so its `_ready` finds its children; a tile whose root has a script is
+  therefore one step. Metadata `aaa_whole` on a node asks for the same.
+- `AaaWorldSource` (`world_source.gd`): `from_manifest("tiles.json")`, JSON `{"cell_size": 128, "tiles": {"3,-7":
+  "tile_3_-7.scn"}}`, and/or `procedural`, a `func(cell: Vector2i) -> Node` that runs on a worker thread.
+- `AaaFloatingOrigin` (`floating_origin.gd`): a node beside the world's others. When `focus` is `threshold` metres out it
+  moves every top-level node back in one physics tick, whole metres, and emits `shifted(shift, offset)`; `to_world` and
+  `to_scene` convert (world positions are 64-bit). Characters and moving platforms are put in place at once in the
+  physics server, and the streamer places its tiles from their cells. Plain `Node3D` folders at the identity are looked
+  into; the groups `aaa_origin_folder` and `aaa_origin_fixed` force either way. The streamer moves at once only the tiles
+  within `shift_near` (192 m) of a focus or in the frustum of any camera that draws this world, and the others within
+  `budget_ms` in the frames after (7 of them at 60 fps with 80 tiles left). A tile left for later is, where it still is and
+  where it belongs, outside every frustum, and its old place is beyond all loaded tiles; this is checked each frame and
+  again right before drawing. For that the shift must be long: keep `threshold` at least twice `unload_radius` and three
+  `cell_size` (1,920 m for 768 and 128; the default is 2,048), or more tiles move at once, in the worst case all, as before.
+  `tile_at` puts a late tile in place before it returns it; `shift_near = INF` turns all this off. The game corrects any position it keeps
+  itself, and shaders and particles that use world positions, on `shifted`.
+- `AaaWorldGrid` (`world_grid.gd`): the grid arithmetic alone.
+
+`aaa world-stream` flies triangular laps through a manifest or a synthetic city (`slices/world/build_city.gd`: 1,600 tiles of
+265 nodes, 240 mesh boxes, 200 MultiMesh boxes and 8 bodies, 128 m each; written once into the artifacts, about 88 MB, never
+committed). Frames are paced at 60 a second and the wait is not counted. An origin shift of
+`--origin-threshold` metres is made every `--shift-every` seconds, back and forth, far more often than a game would need;
+`shift_frames` has their number, median, p99 and worst ms, and how many tiles moved at once and later. A frame is measured
+from one wait to the next, and the wait comes after the last `_process`: a shift, its upkeep and that frame's streaming are
+in one frame. `passed`: `budget` (no frame over the budget and 4 ms
+on instantiation, and at most 1 in 1,000 with the streamer as a whole over it), `pop_in` (no tile appeared or was missing
+nearer than `--view`), `thrash` (none loaded and gone within `--thrash-seconds`), `shift` (no frame with a shift takes 16 ms more
+than the median frame), `unload` (after leaving, the object count is
+within 2 % of before and no node is orphaned) and `tiles` (none failed). `--naive` is the control: tiles instantiated on
+the main thread and added without a budget. Headless, it measures the main thread only; `--rendered` draws too.
+
+Measured headless on a 4-core cloud machine, 2026-12-22, view 512 m, load 640 m, unload 768 m, two 3 km laps at 60 m/s (naive:
+with `--shift-near inf`):
+
+| | budget 2 ms | naive |
+|---|---|---|
+| Instantiation a frame, p99 / worst | 1.9 / 2.5 ms | 4.0 / 5.6 ms |
+| Streamer a frame, p99 / worst | 2.0 / 2.9 ms | 4.7 / 8.4 ms |
+| Frames with the streamer over 6 ms | 0 of 5,914 | 14 of 5,910 |
+| Whole frame, worst without an origin shift | 4.9 ms | 9.1 ms |
+| Whole frame with one, median / worst of 38 | 8.0 / 11.0 ms | 19.1 / 25.2 ms |
+| Frames over 16.7 ms (all with a shift) | 0 | 35 |
+| Tiles settled / peak | 101 / 126 | 101 / 126 |
+| Nearest a tile appeared | 628 m | 634 m |
+| Thrash | 0 | 0 |
+| Static memory empty / settled / peak / after leaving | 60 / 180 / 212 / 84 MB | 60 / 180 / 211 / 85 MB |
+| Objects before / peak / after leaving | 1,546 / 68,530 / 1,548 | 1,546 / 68,454 / 1,548 |
+
+The 25 MB left after leaving are unexplained; they do not build up (201.0 MB after lap 1, 201.4 after lap 2, recorder included).
+
+What a shift costs (ms, same machine). `before` is the add-on that moved every tile in the shift's frame, on the same flights:
+
+| | shifts | median | p99 | worst | worst frame without a shift |
+|---|---|---|---|---|---|
+| 60 m/s, before | 38 | 22.3 | 29.5 | 31.6 | 5.1 |
+| 60 m/s, three runs | 38 each | 8.0 to 8.4 | 10.1 to 10.7 | 10.4 to 11.0 | 4.9 to 5.5 |
+| 120 m/s, before | 18 | 22.8 | 26.2 | 26.3 | 5.6 |
+| 120 m/s, three runs | 18 or 19 | 8.4 to 8.5 | 10.1 to 10.8 | 10.1 to 10.9 | 5.9 to 11.5 |
+
+Where that time goes, 120 tiles moved at once and nothing else going on (`slices/world/shift_profile.gd`, medians of 20; run to
+run the first row was 12.7 to 20.8 ms, so compare rows, not digits). `write` is setting the tiles' positions, `notify` Godot
+telling each moved node that wants to know, `render` the rendering server's culling tree, `physics` the longer next step:
+
+| Tiles | Nodes | Mesh instances | write | notify | render | physics | total |
+|---|---|---|---|---|---|---|---|
+| as they are | 31,680 | 29,160 | 2.3 | 9.9 | 2.2 | 0.2 | 14.6 |
+| all under one parent, moved once | 31,680 | 29,160 | 2.1 | 9.6 | 2.2 | 0.2 | 14.1 |
+| without bodies | 29,760 | 29,160 | 2.1 | 8.5 | 2.1 | 0.0 | 12.7 |
+| bodies only | 2,520 | 0 | 0.2 | 0.6 | 0.0 | 0.2 | 1.0 |
+| empty `Node3D`s in place of the meshes | 29,760 | 0 | 0.9 | 0.0 | 0.0 | 0.0 | 1.0 |
+| hidden | 31,680 | 29,160 | 1.1 | 2.4 | 0.0 | 0.1 | 3.7 |
+| a quarter of the tiles | 7,920 | 7,290 | 0.3 | 1.2 | 0.2 | 0.0 | 1.8 |
+| boxes merged into 4 MultiMeshes a tile | 3,360 | 840 | 0.1 | 0.6 | 0.0 | 0.1 | 0.8 |
+
+So visiting nodes is cheap; each **visible mesh instance** that has to tell the rendering server is what costs. **Guideline:** for
+a cheap shift build tiles of few `VisualInstance3D` nodes: merge repeated meshes into a `MultiMeshInstance3D` a tile and static
+ones into one mesh (at the price of culling and LOD by the tile, not by the object). Folders, one common parent and bodies
+hardly matter. Tried and dropped: sending each tile's transforms by hand (`force_update_transform`; within the noise, or slower),
+touching the tiles' memory in the frames before (under 5 %), `--render-thread separate` (52 ms, not 21) and worker threads (Godot 4.7
+refuses changes to nodes in the tree from other threads, and hands their notifications back to the main thread).
+
+Precision (`world_check.gd`, corner of a box within 35 m of the camera, 40 km out on x and 24 km on z): 0.02 mm with the
+origin moved, 11.7 mm without; 10 s of walking in steps of 23 mm comes out 0.09 mm wrong with it and 62.5 mm without.
+
+Limits:
+
+- An origin shift is still the longest frame: about 0.2 ms for each tile (265 nodes) in view or near, 42 of 120 here. It grows
+  with the view distance, the field of view, a second camera and a steep pitch (a frustum is looked at 512 m up and down).
+- For up to about ten frames after a shift, tiles that no camera sees and no focus is near are out of place, with their bodies: a ray
+  shot 500 m backwards misses them. What leaves its tile (a car driven away) must be reparented, as for unloading. Not
+  seen to: `ReflectionProbe`s that update always, and shadows of casters farther than `shift_near` (raise it for a low sun).
+- 2 ms is not enough at 300 m/s with these tiles: tiles appeared at 18 to 108 m, with origin shifts or without, before and after
+  this change, and shift frames took 13 to 16 ms (39 to 49 before). At that speed the 128 m between the radii take 0.4 s to
+  cross: raise the budget, lower `--thrash-seconds` or widen the gap.
+- The budget is per frame, so few frames a second stream less: at 10 frames a second (llvmpipe) tiles came as near as 397 m
+  at 60 m/s.
+- `max_loads` is 1: in Godot 4.7.2 without a renderer, `ResourceLoader` threads that load scenes at the same time now and then
+  mix up RIDs ("Attempting to initialize the wrong RID", then "Parameter "material" is null"). Not seen with Vulkan. With one load at a time it still happened once in about 40
+  flights here (a tile was being freed while another loaded), and `aaa world-stream` then fails with that error: run it again.
+- A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
+  tiles beyond the load radius.

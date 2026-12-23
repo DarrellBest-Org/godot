@@ -292,6 +292,14 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Lead: each feedback pixel reports one texture, chosen by a slot number that favours a material's first texture. The others
   get few samples on small objects. No blur was seen from it; choosing among the material's own textures would be fair.
 
+## Owed, from the T8 loading and import fixes (PRs 194 and 211)
+
+- Owed on a real GPU: loading ray traced meshes on threads (PR 194). Before the fix, 24 meshes gave 74 errors and a crash on
+  the software renderer. The reviewer's software run never finished a frame, so nobody else has seen it fail or work. Also
+  time the upload, which now happens in the frame after the load.
+- Owed on Thor: importing VRAM compressed textures from an empty cache (PR 211). Before the fix about half the runs hung on the
+  author's 4 cores, and none of 8 on the reviewer's. Run it several times on 32 threads.
+
 ## Owed, from the G8 debris review (PR 73)
 
 - Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
@@ -327,7 +335,9 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 
 - Owed on Thor: GPU time of the pool on each preset, plants shown and hidden; what the dissolve's overdraw costs.
 - Owed on Thor (the cloud cannot push Git LFS): move `foliage/trees/tree_small_02.glb` back to LFS, with its line in `aaa/.gitattributes`.
-- Owed on Thor: GPU time of `slices/grove` (the oak is 152,000 triangles before its distance version), and a walk through the swap with TAA on: `cut_spread` relies on it or on MSAA to settle.
+- Owed on Thor: GPU time of `slices/grove` (the oak is 152,000 triangles before its distance version): the leaf shader's hashed cut and the stand-ins' flecked shade add to it. The oak's swap with TAA on is checked in software only.
+- Small: a stand-in throws a more solid shadow on the ground than the full tree (seen past the oak's swap).
+- Small: a stand-in's shaded side keeps its few sun flecks inside another object's shadow (`impostor.gdshaderinc`, `light()`).
 - Next species for `aaa grow-tree`: Fremont cottonwood, California bay laurel, toyon; then a second seed of each kind.
 - Small: the grown trees' bark is the nearest Poly Haven scan, not the species' own.
 - Small: the ground cover and vines rebuild their MultiMeshes when a preset changes, a hitch in a settings screen (not timed).

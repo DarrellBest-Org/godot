@@ -44,6 +44,7 @@ from aaa_platform.service import (
     Platform,
     check_stability_args,
 )
+from aaa_platform.world import Flight
 
 USAGE_CODES = {
     "godot_not_found",
@@ -287,6 +288,29 @@ def build_parser() -> argparse.ArgumentParser:
     lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
     lod_pop.add_argument("--out", help="folder for the frames (default: artifacts/lod_pop/<model>)")
 
+    world = commands.add_parser(
+        "world-stream", help="hitches, pop-in, thrash and memory of a camera flown through a streamed world (G6)"
+    )
+    world.add_argument("--manifest", help="tile manifest to fly through (default: a synthetic city, made once)")
+    world.add_argument("--cells", type=int, default=40, help="the synthetic city's cells a side")
+    world.add_argument("--cell-size", type=float, default=128.0, help="the synthetic city's cell, metres")
+    world.add_argument("--speed", type=float, default=60.0, help="metres a second")
+    world.add_argument("--distance", type=float, default=3000.0, help="metres a lap (a triangle round the middle)")
+    world.add_argument("--laps", type=int, default=2)
+    world.add_argument("--view", type=float, default=512.0, help="view distance: no tile may appear nearer than this")
+    world.add_argument("--load-radius", type=float, help="metres (default: the view distance and one cell)")
+    world.add_argument("--unload-radius", type=float, help="metres (default: the load radius and one cell)")
+    world.add_argument("--budget-ms", type=float, default=2.0, help="the streamer's main-thread time a frame")
+    world.add_argument("--thrash-seconds", type=float, default=2.0, help="loaded and gone within this is thrash")
+    world.add_argument("--origin-threshold", type=float, default=2048.0, help="floating origin, metres (0: none)")
+    world.add_argument(
+        "--shift-every", type=float, default=2.5, help="an origin shift on purpose every so many seconds (0: none)"
+    )
+    world.add_argument("--shift-near", type=float, help="tiles this near move at once (inf: all; default 192)")
+    world.add_argument("--naive", action="store_true", help="the control: whole tiles on the main thread, no budget")
+    world.add_argument("--rendered", action="store_true", help="draw it too (default: headless)")
+    world.add_argument("--out", help="folder for the report, frames and plot (default: artifacts/world_stream)")
+
     sky_day = commands.add_parser("sky-day", help="POP of the sky over a day, sunrise to moonrise (R9)")
     sky_day.add_argument("--date", default=SKY_DAY, help="YYYY-MM-DD, in Los Angeles")
     sky_day.add_argument("--day-seconds", type=float, default=3600.0, help="how long the game's day lasts")
@@ -480,6 +504,27 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
+        "world-stream": lambda: platform.world_stream(
+            Flight(
+                speed=args.speed,
+                distance=args.distance,
+                laps=args.laps,
+                view=args.view,
+                load_radius=args.load_radius,
+                unload_radius=args.unload_radius,
+                budget_ms=args.budget_ms,
+                thrash_seconds=args.thrash_seconds,
+                origin_threshold=args.origin_threshold,
+                shift_every=args.shift_every,
+                shift_near=args.shift_near,
+                naive=args.naive,
+            ),
+            args.manifest,
+            cells=args.cells,
+            cell_size=args.cell_size,
+            rendered=args.rendered,
+            out=args.out,
+        ),
         "sky-day": lambda: platform.sky_day(
             args.date, args.day_seconds, args.frames, args.cover, args.out, tuple(args.look)
         ),
