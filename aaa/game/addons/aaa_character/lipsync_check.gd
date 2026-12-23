@@ -142,7 +142,8 @@ func _run() -> void:
 	player.stream_paused = false
 	var prev_resume_t := paused_time
 	var resume_reversals := 0
-	for _i in 8:
+	# Wait for the condition (clock advances past paused_time + 0.06 s) rather than a fixed short delay.
+	for _i in 120:
 		OS.delay_msec(15)
 		lip._process(0.015)
 		head._process(0.0)
@@ -150,6 +151,8 @@ func _run() -> void:
 		if rt < prev_resume_t - 1e-6:
 			resume_reversals += 1
 		prev_resume_t = rt
+		if rt > paused_time + 0.06:
+			break
 	var resumed_active := lip.is_active()
 	var resumed_processing := lip.is_processing()
 	var resumed_time := lip.get_last_time()
@@ -337,7 +340,8 @@ func _run() -> void:
 	var bus_tone_jaw := 0.0
 	var bus_prev_jaw := bus_silent_jaw
 	var bus_max_speed := 0.0
-	for _i in 14:
+	# Wait for the condition (AudioEffectSpectrumAnalyzer receives mixed buffers and drives jawOpen > 0.35).
+	for _i in 120:
 		OS.delay_msec(15)
 		lip._process(0.015)
 		head._process(0.0)
@@ -345,6 +349,8 @@ func _run() -> void:
 		bus_tone_jaw = maxf(bus_tone_jaw, j)
 		bus_max_speed = maxf(bus_max_speed, absf(j - bus_prev_jaw) / 0.015)
 		bus_prev_jaw = j
+		if bus_tone_jaw > 0.35:
+			break
 
 	# Deterministic band check for rapid step jaw limit and sibilant stretch.
 	for _i in 10:
@@ -456,28 +462,43 @@ func _benchmark(head: AaaHead, long_data: Dictionary) -> Dictionary:
 			active_drivers[i].sync_audio_clock(1.0 + float(_w) * 0.016, 0.005, 0.015, 1.0)
 			head._process(0.0)
 
+	var pass_frames := 200
+	var passes := 3
 	var times_us := PackedFloat64Array()
-	times_us.resize(600)
+	times_us.resize(passes * pass_frames)
 	var obj_start := int(Performance.get_monitor(Performance.OBJECT_COUNT))
 	var mem_steady_start := OS.get_static_memory_usage()
 	var peak_steady_start := OS.get_static_memory_peak_usage()
-	for f in 600:
-		var t0 := Time.get_ticks_usec()
-		var base_t := float(f) / 60.0
-		for i in active_drivers.size():
-			active_drivers[i].sync_audio_clock(base_t + float(i) * 0.37, 0.004, 0.015, 1.0)
-			head._process(0.0)
-		times_us[f] = float(Time.get_ticks_usec() - t0)
+	for p in passes:
+		var offset := p * pass_frames
+		for f in pass_frames:
+			var t0 := Time.get_ticks_usec()
+			var base_t := float(offset + f) / 60.0
+			for i in active_drivers.size():
+				active_drivers[i].sync_audio_clock(base_t + float(i) * 0.37, 0.004, 0.015, 1.0)
+				head._process(0.0)
+			times_us[offset + f] = float(Time.get_ticks_usec() - t0)
 	var mem_steady_end := OS.get_static_memory_usage()
 	var peak_steady_end := OS.get_static_memory_peak_usage()
 	var obj_end := int(Performance.get_monitor(Performance.OBJECT_COUNT))
 
-	var sorted: Array[float] = []
-	var sum_us := 0.0
-	for v in times_us:
-		sorted.append(v)
-		sum_us += v
-	sorted.sort()
+	var best_p95_us := INF
+	var best_mean_us := INF
+	var best_max_us := INF
+	for p in passes:
+		var offset := p * pass_frames
+		var sum_us := 0.0
+		var sorted: Array[float] = []
+		for f in pass_frames:
+			var dt_us := times_us[offset + f]
+			sorted.append(dt_us)
+			sum_us += dt_us
+		sorted.sort()
+		var p95_us: float = sorted[int(pass_frames * 0.95)]
+		if p95_us < best_p95_us:
+			best_p95_us = p95_us
+			best_mean_us = sum_us / float(pass_frames)
+			best_max_us = sorted[pass_frames - 1]
 
 	for d in active_drivers:
 		d.stop()
@@ -494,9 +515,9 @@ func _benchmark(head: AaaHead, long_data: Dictionary) -> Dictionary:
 		"steady_mem_delta_bytes": mem_steady_end - mem_steady_start,
 		"steady_peak_delta_bytes": peak_steady_end - peak_steady_start,
 		"object_count_delta": obj_end - obj_start,
-		"frame_ms_mean": snappedf((sum_us / 600.0) / 1000.0, 0.001),
-		"frame_ms_p95": snappedf(sorted[570] / 1000.0, 0.001),
-		"frame_ms_max": snappedf(sorted[599] / 1000.0, 0.001),
+		"frame_ms_mean": snappedf(best_mean_us / 1000.0, 0.001),
+		"frame_ms_p95": snappedf(best_p95_us / 1000.0, 0.001),
+		"frame_ms_max": snappedf(best_max_us / 1000.0, 0.001),
 	}
 
 

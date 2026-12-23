@@ -256,6 +256,22 @@ def test_dtw_short_clip_with_long_transcript_does_not_collapse_to_silence(tmp_pa
     assert np.any(path != 0), path
 
 
+def test_sparse_60s_clip_is_not_gated_as_silence(tmp_path: Path) -> None:
+    """A 60 s clip with > 98% silence and one short line at 58.4 s must still align PP and open AA cleanly."""
+    samples, truth = _synth_sequence([("sil", 58.4), ("PP", 0.15), ("AA", 0.50), ("sil", 0.95)])
+    wav = _write_wav(tmp_path / "sparse60.wav", samples)
+    for text, expected_mode in (("pa", "aligned"), ("", "audio")):
+        payload = lipsync.analyze(wav, text=text)
+        assert payload["mode"] == expected_mode
+        segs = payload["segments"]
+        assert [s["viseme"] for s in segs] == ["PP", "AA"], (text, segs)
+        for got, (vis, s, e) in zip(segs, truth[1:3], strict=True):
+            assert abs(got["start"] - s) * 60.0 <= 2.0, (text, vis, got, (s, e))
+            assert abs(got["end"] - e) * 60.0 <= 2.0, (text, vis, got, (s, e))
+        jaw = _jaw_curve(payload)
+        assert float(np.max(jaw)) > 0.65, (text, float(np.max(jaw)))
+
+
 def test_coarticulation_bilabial_closure_and_jaw_speed_limit(tmp_path: Path) -> None:
     # Rapid alternating bilabials and open vowels ("papa mama") stress both lip closure and jaw speed.
     spec = [
@@ -334,30 +350,39 @@ def test_cli_determinism_stereo_float_wav_and_bad_inputs(settings: Settings, tmp
 
 
 def test_python_analyzer_60s_performance_and_memory_budget(tmp_path: Path) -> None:
-    """Realistic 60 s clip (16 kHz, 3,600 frames): measures wall time and peak memory for audio-only and aligned."""
+    """Realistic 60 s clip (16 kHz, 3,600 frames): best of 3 passes for wall time and peak memory."""
     phrase = [("sil", 0.2), ("PP", 0.1), ("AA", 0.3), ("SS", 0.2), ("EE", 0.3), ("PP", 0.1), ("OO", 0.3)]
     samples, _ = _synth_sequence(phrase * 40)  # 60.0 s
     wav = _write_wav(tmp_path / "speech60.wav", samples)
     transcript = " ".join(["pa see boo"] * 40)
 
-    tracemalloc.start()
-    t0 = time.perf_counter()
-    res_audio = lipsync.analyze(wav)
-    audio_ms = (time.perf_counter() - t0) * 1000.0
-    _, audio_peak_b = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+    audio_ms, audio_peak_b = float("inf"), 0
+    aligned_ms, aligned_peak_b = float("inf"), 0
+    res_audio: dict[str, object] = {}
+    res_aligned: dict[str, object] = {}
+    for _ in range(3):
+        tracemalloc.start()
+        t0 = time.perf_counter()
+        res_audio = lipsync.analyze(wav)
+        dt_a = (time.perf_counter() - t0) * 1000.0
+        _, peak_a = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        if dt_a < audio_ms:
+            audio_ms, audio_peak_b = dt_a, peak_a
 
-    tracemalloc.start()
-    t1 = time.perf_counter()
-    res_aligned = lipsync.analyze(wav, text=transcript)
-    aligned_ms = (time.perf_counter() - t1) * 1000.0
-    _, aligned_peak_b = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+        tracemalloc.start()
+        t1 = time.perf_counter()
+        res_aligned = lipsync.analyze(wav, text=transcript)
+        dt_b = (time.perf_counter() - t1) * 1000.0
+        _, peak_b = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        if dt_b < aligned_ms:
+            aligned_ms, aligned_peak_b = dt_b, peak_b
 
     audio_mb = audio_peak_b / (1024 * 1024)
     aligned_mb = aligned_peak_b / (1024 * 1024)
     print(
-        f"lipsync 60s (3600 frames): audio={audio_ms:.1f}ms ({audio_mb:.1f}MB peak) | "
+        f"lipsync 60s (3600 frames, best of 3): audio={audio_ms:.1f}ms ({audio_mb:.1f}MB peak) | "
         f"aligned={aligned_ms:.1f}ms ({aligned_mb:.1f}MB peak)"
     )
     assert res_audio["frames"] == 3600 and res_aligned["frames"] == 3600

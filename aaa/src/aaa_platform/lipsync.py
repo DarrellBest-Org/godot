@@ -425,7 +425,13 @@ def extract_features(samples: np.ndarray, sample_rate: int, fps: int = DEFAULT_F
     if n_frames > 1:
         flux[1:] = np.mean(np.maximum(0.0, log_mel[1:] - log_mel[:-1]), axis=1)
 
-    peak_db = float(np.percentile(db, 98)) if n_frames > 4 else float(np.max(db))
+    # Compute speech peak from audible frames (> -50 dBFS), not across the whole file, so sparse clips
+    # (e.g. one short line inside a 60 s cutscene track with > 98% silence) are never gated out as silence.
+    audible = db[db > -50.0]
+    if audible.size > 0:
+        peak_db = float(np.percentile(audible, 98)) if audible.size > 4 else float(np.max(audible))
+    else:
+        peak_db = float(np.max(db))
     noise_db = min(float(np.percentile(db, 10)), peak_db - 18.0)
     vad_thresh = max(-50.0, noise_db + 10.0, peak_db - 34.0)
     active = (db > vad_thresh) & (peak_db > -50.0)
