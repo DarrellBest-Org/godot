@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,8 @@ def test_hand_computed_quantisation_bits_and_error_bounds() -> None:
     update_bits = 2 + 16 + 4 + 46 + 32
     assert update_bits == 100
     assert payload_bits // update_bits == 24
+    # 36-field schema (4 bits each): 104b hdr + 26b spawn hdr + 144b fields = 274 bits -> 35 B minimum.
+    assert math.ceil((104 + 26 + 36 * 4) / 8) == 35
 
 
 def _expected_priority_counts(ticks: int = 60) -> tuple[int, int, int]:
@@ -96,13 +99,14 @@ def test_hand_computed_priority_accumulator_prevents_starvation() -> None:
 
 
 def test_addon_is_free_when_unused_and_game_agnostic() -> None:
-    """Verify zero autoload, no per-frame polling hooks, and no game-specific names in `addons/aaa_net/`."""
+    """Verify zero autoload, no per-frame polling hooks, no detached Packed casts, and no game-specific names."""
     assert "aaa_net" not in PROJECT.read_text(encoding="utf-8")
     runtime_files = [ADDON / "bit_stream.gd", ADDON / "net_sim.gd", ADDON / "replicator.gd"]
     for path in runtime_files:
         src = path.read_text(encoding="utf-8")
         assert "extends RefCounted" in src, path.name
         assert "func _process(" not in src and "func _physics_process(" not in src, path.name
+        assert "as Packed" not in src, f"detached PackedArray cast in {path.name}"
         assert "city-of-no-angels" not in src.lower() and "cona" not in src.lower(), path.name
 
 
@@ -139,12 +143,11 @@ def test_quantisation_bit_packing_and_priority_order(net_report: dict[str, Any])
     p = net_report["priority"]
     assert p["ticks"] == 60
     assert p["near"] + p["mid"] + p["far"] == 60
-    # Matches the independent hand-computed accumulator schedule for weights 1.0, 0.5, 0.125.
     assert (p["near"], p["mid"], p["far"]) == _expected_priority_counts(60), p
 
 
 @pytest.mark.godot
-def test_interpolation_adaptive_jitter_lifecycle_and_peer(net_report: dict[str, Any]) -> None:
+def test_interpolation_jitter_lifecycle_protocol_edges_and_peer(net_report: dict[str, Any]) -> None:
     ji = net_report["jitter_interp"]
     assert ji["backwards_steps"] == 0, ji
     assert ji["max_interp_err_m"] < 0.025, ji
@@ -155,11 +158,39 @@ def test_interpolation_adaptive_jitter_lifecycle_and_peer(net_report: dict[str, 
     assert lc["outside_absent"] and lc["entered_ok"] and lc["hysteresis_held"]
     assert lc["left_ok"] and lc["reentered_ok"]
     assert lc["callback_ok"] and lc["late_joined_all"] and lc["destroy_exact"]
-    assert lc["malformed_caught"]
     assert lc["sim_dropped"] > 0 and lc["sim_reordered"] > 0 and lc["sim_duplicated"] > 0, lc
 
+    lr = net_report["leave_reenter_ack"]
+    assert lr["present"] and lr["pos_ok"] and lr["hp_ok"], lr
+
+    sw = net_report["seq_wrap_and_id"]
+    assert sw["updated_after_wrap"] and sw["destroyed_after_wrap"], sw
+    assert sw["tombstones_bounded"] and sw["live_intact"], sw
+
+    mc = net_report["malformed_clamp"]
+    assert mc["rejected_atomically"] and mc["accepted_valid"] and mc["pos_clamped"] and mc["hp_clamped"], mc
+
+    sl = net_report["schema_limits"]
+    assert sl["wide_field35_ok"] and sl["min_budget_bytes"] == 35, sl
+
     mp = net_report["multiplayer_peer"]
-    assert mp["matched"] == mp["total"] == 20 and mp["mode_ok"] and mp["chan_ok"], mp
+    assert mp["matched"] == mp["total"] == 20 and mp["mode_ok"], mp
+    assert mp["rogue_ignored"] and mp["other_channel_preserved"] and mp["rebind_disconnected"], mp
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("bad_empty", "field count 0 outside 1..56"),
+        ("bad_fields", "field count 57 outside 1..56"),
+        ("bad_oversized", "exceeding packet payload budget"),
+    ],
+)
+def test_invalid_schemas_and_oversized_budget_are_refused(settings: Settings, mode: str, expected: str) -> None:
+    with pytest.raises(AaaError) as refused:
+        Platform(settings).build("res://addons/aaa_net/net_check.gd", [mode])
+    assert expected in json.dumps(refused.value.to_dict()).lower()
 
 
 @pytest.mark.godot
@@ -169,6 +200,14 @@ def test_scale_8_clients_1000_objects_bandwidth_convergence_and_cost(net_report:
     assert sc["exact_auth"] == sc["total_pairs"] == 8000, sc
     assert sc["exact_interp"] == sc["total_pairs"] == 8000, sc
     assert sc["max_pos_err_m"] < 1e-4 and sc["max_rot_err_rad"] < 1e-3, sc
+    assert sc["idle_total_bits"] == 0, "delta compression must send 0 bits once all 1,000 objects are clean"
+
+    # Active-motion tracking accuracy during the 80 moving ticks (not only after static drain).
+    am = sc["active_motion"]
+    assert am["min_movers_updated"] == 200, am
+    assert am["near_samples"] > 0 and am["far_samples"] > 0, am
+    assert am["near_mean_err_m"] < 1.5, am
+    assert am["near_mean_err_m"] < am["far_mean_err_m"], am
 
     sim = sc["sim"]
     assert sim["dropped"] > 0 and sim["duplicated"] > 0 and sim["reordered"] > 0, sim
@@ -198,6 +237,7 @@ def test_scale_8_clients_1000_objects_bandwidth_convergence_and_cost(net_report:
     print(
         f"aaa_net 8c x 1000obj (200 moving, 10% loss, 100+/-25ms): "
         f"bw mean={bw['mean_kbps_per_client']:.2f} peak={bw['peak_client_kbps']:.2f} kbit/s/client | "
+        f"live_err near={am['near_mean_err_m']:.3f}m far={am['far_mean_err_m']:.3f}m | "
         f"cpu mean={cpu['mean']:.2f} p95={cpu['p95']:.2f} max={cpu['max']:.2f} ms/tick | "
         f"mem footprint={mem['footprint']:.2f} MB steady_delta={mem['steady_delta']:.3f} MB"
     )

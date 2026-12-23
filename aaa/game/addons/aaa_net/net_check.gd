@@ -21,17 +21,52 @@ func _initialize() -> void:
 
 func _run() -> void:
 	await process_frame
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty():
+		_run_refusal_mode(args[0])
+		await process_frame
+		quit(0)
+		return
 	var report := {
 		"quantisation": _check_quantisation(),
 		"priority": _check_priority_order(),
 		"jitter_interp": _check_jitter_and_interpolation(),
 		"lifecycle": _check_lifecycle(),
+		"leave_reenter_ack": _check_leave_reenter_delayed_ack(),
+		"seq_wrap_and_id": _check_seq_wrap_and_id_reuse(),
+		"malformed_clamp": _check_malformed_and_clamping(),
+		"schema_limits": _check_schema_limits(),
 		"multiplayer_peer": _check_multiplayer_peer(),
 		"scale": _check_scale_acceptance(),
 	}
 	print("BUILD NET " + JSON.stringify(report))
 	await process_frame
 	quit(0)
+
+
+func _run_refusal_mode(mode: String) -> void:
+	var srv := Replicator.new(true)
+	if mode == "bad_empty":
+		var r := srv.register_type(&"empty", [])
+		print("BUILD NETREFUSE %d" % r)
+	elif mode == "bad_fields":
+		var too_many: Array[Dictionary] = []
+		for i in range(57):
+			too_many.append(BitStream.field_bool(StringName("b%d" % i)))
+		var r := srv.register_type(&"big", too_many)
+		print("BUILD NETREFUSE %d" % r)
+	elif mode == "bad_oversized":
+		var wide_fields: Array[Dictionary] = []
+		for i in range(36):
+			wide_fields.append(BitStream.field_int(StringName("f%d" % i), 0, 15))
+		var sim := NetSim.new(310)
+		var tid := srv.register_type(&"wide", wide_fields)
+		srv.bytes_per_tick_budget = 20  # smaller than 35 B OP_SPAWN
+		srv.bind_sim(sim, 1)
+		srv.add_client(2, Vector3.ZERO)
+		srv.spawn_object(tid, Vector3.ZERO)
+		srv.tick_server_once()
+		print("BUILD NETREFUSE %d" % srv.oversized_entries)
 
 
 func _std_fields() -> Array[Dictionary]:
@@ -69,13 +104,12 @@ func _check_quantisation() -> Dictionary:
 	for i in range(500):
 		var p: Vector3
 		if i < 20:
-			# Exact cell midpoints hit the analytical worst-case error (step/2 per axis).
 			var k := float(i * 137 + 5)
 			p = BMIN + Vector3((k + 0.5) * STEP_M, (float(i * 17) + 0.5) * STEP_M, (k + 0.5) * STEP_M)
 		else:
 			p = Vector3(rng.randf_range(BMIN.x, BMAX.x), rng.randf_range(BMIN.y, BMAX.y), rng.randf_range(BMIN.z, BMAX.z))
 		var q := BitStream.quantize_pos3(p, BMIN, BMAX, STEP_M)
-		var d := BitStream.dequantize_pos3(q, BMIN, STEP_M)
+		var d := BitStream.dequantize_pos3(q, BMIN, STEP_M, BMAX)
 		var diff := (d - p).abs()
 		max_axis_err = maxf(max_axis_err, maxf(diff.x, maxf(diff.y, diff.z)))
 		max_3d_err = maxf(max_3d_err, d.distance_to(p))
@@ -116,7 +150,7 @@ func _check_quantisation() -> Dictionary:
 		and BitStream.bits_for_range(0) == 0
 	)
 	for v in range(-10, 51):
-		if BitStream.dequantize_int(BitStream.quantize_int(v, -10, 50), -10) != v:
+		if BitStream.dequantize_int(BitStream.quantize_int(v, -10, 50), -10, 50) != v:
 			int_ok = false
 
 	return {
@@ -285,22 +319,22 @@ func _check_lifecycle() -> Dictionary:
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
 	var outside_absent := not cli.has_object(oid)
 
-	srv.set_field(oid, 0, Vector3(45.0, 0.0, 0.0))  # enter (< 50 m)
+	srv.set_field(oid, 0, Vector3(45.0, 0.0, 0.0))
 	for _t in range(5):
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
 	var entered_ok := cli.has_object(oid) and ev["entered"] == 1
 
-	srv.set_field(oid, 0, Vector3(55.0, 0.0, 0.0))  # hysteresis band (50..60 m): must stay
+	srv.set_field(oid, 0, Vector3(55.0, 0.0, 0.0))  # hysteresis band (50..60 m)
 	for _t in range(5):
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
 	var hysteresis_held := cli.has_object(oid) and ev["left"] == 0
 
-	srv.set_field(oid, 0, Vector3(65.0, 0.0, 0.0))  # leave (> 60 m)
+	srv.set_field(oid, 0, Vector3(65.0, 0.0, 0.0))
 	for _t in range(5):
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
 	var left_ok := not cli.has_object(oid) and ev["left"] == 1
 
-	srv.set_field(oid, 0, Vector3(30.0, 2.0, 0.0))  # re-enter
+	srv.set_field(oid, 0, Vector3(30.0, 2.0, 0.0))
 	for _t in range(5):
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
 	var reentered_ok := (
@@ -351,14 +385,12 @@ func _check_lifecycle() -> Dictionary:
 		ids.append(nid)
 	for _t in range(50):
 		srv_lj.tick_server_once(); sim_lj.step(0.05); early.step_client(0.05)
-	# Client 3 joins late!
 	late.bind_sim(sim_lj, 3)
 	srv_lj.add_client(3, Vector3.ZERO)
 	for _t in range(80):
 		srv_lj.tick_server_once(); sim_lj.step(0.05); early.step_client(0.05); late.step_client(0.05)
 	var late_joined_all := late.client_object_count() == 60
 
-	# Destroy 25 objects under 30% loss and verify destruction is never lost on either client.
 	var dcount := {"early": 0, "late": 0}
 	early.object_destroyed.connect(func(_id: int, _t: int) -> void: dcount["early"] = int(dcount["early"]) + 1)
 	late.object_destroyed.connect(func(_id: int, _t: int) -> void: dcount["late"] = int(dcount["late"]) + 1)
@@ -373,16 +405,6 @@ func _check_lifecycle() -> Dictionary:
 		and late.client_object_count() == 35
 	)
 
-	# 4. Malformed / truncated packet handling.
-	sim_lj.loss_rate = 0.0
-	sim_lj.latency_ms = 0.0
-	sim_lj.jitter_ms = 0.0
-	var before_mal := late.malformed_packets
-	sim_lj.send(1, 3, PackedByteArray([1, 2, 3, 4]))  # truncated header
-	sim_lj.step(0.05)
-	late.step_client(0.05)
-	var malformed_caught := late.malformed_packets == before_mal + 1
-
 	return {
 		"outside_absent": outside_absent,
 		"entered_ok": entered_ok,
@@ -392,11 +414,240 @@ func _check_lifecycle() -> Dictionary:
 		"callback_ok": cb_ok,
 		"late_joined_all": late_joined_all,
 		"destroy_exact": destroy_exact,
-		"malformed_caught": malformed_caught,
 		"sim_dropped": sim_lj.dropped_count,
 		"sim_reordered": sim_lj.reordered_count,
 		"sim_duplicated": sim_lj.duplicated_count,
 	}
+
+
+func _check_leave_reenter_delayed_ack() -> Dictionary:
+	# Reproduces Finding 2: enter (seq 0) -> leave (seq 1) -> re-enter BEFORE ACKs for seq 0 & 1
+	# arrive in one ACK bundle. Old code marked the re-entered spawn as ACKed from stale seq 0 and
+	# left the object permanently invisible on the client.
+	var sim := NetSim.new(306)
+	sim.latency_ms = 120.0
+	var srv := Replicator.new(true)
+	var cli := Replicator.new(false)
+	var fields := _std_fields()
+	srv.register_type(&"item", fields)
+	cli.register_type(&"item", fields)
+	srv.bind_sim(sim, 1)
+	cli.bind_sim(sim, 2)
+	srv.relevance_radius_m = 50.0
+	srv.leave_radius_m = 55.0
+	srv.add_client(2, Vector3.ZERO)
+
+	# Tick 1: enters relevance -> sends OP_SPAWN (seq 0).
+	var oid := srv.spawn_object(0, Vector3(10.0, 0.0, 0.0))
+	srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05)
+	# Tick 2: leaves relevance -> sends OP_DESPAWN (seq 1) while seq 0 is still in flight.
+	srv.set_field(oid, 0, Vector3(80.0, 0.0, 0.0))
+	srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05)
+	# Tick 3: re-enters relevance before client ACKs reach server, AND the initial re-spawn (seq 2)
+	# is dropped in transit. When the bundled ACK(1, bits=0b1) for seq 0 and seq 1 arrives, the old
+	# code mistakenly marked the new spawn cycle as ACKed from stale seq 0 and never resent OP_SPAWN,
+	# leaving the object permanently invisible on the client.
+	srv.set_field(oid, 0, Vector3(12.0, 3.0, 0.0))
+	srv.set_field(oid, 2, 77)
+	sim.loss_rate = 1.0
+	srv.tick_server_once()  # seq 2 OP_SPAWN dropped
+	sim.loss_rate = 0.0
+	sim.step(0.05); cli.step_client(0.05)
+	for _t in range(25):
+		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05)
+	var present := cli.has_object(oid)
+	var pos_ok := present and (cli.get_field_authoritative(oid, 0) as Vector3).distance_to(Vector3(12.0, 3.0, 0.0)) < 0.02
+	var hp_ok := present and int(cli.get_field_authoritative(oid, 2)) == 77
+	return {"present": present, "pos_ok": pos_ok, "hp_ok": hp_ok}
+
+
+func _check_seq_wrap_and_id_reuse() -> Dictionary:
+	# Reproduces Finding 3:
+	# 1. Static object spawned at seq 0 must still update and destroy cleanly after > 32,768 packets.
+	var sim := NetSim.new(307)
+	var srv := Replicator.new(true)
+	var cli := Replicator.new(false)
+	var fields: Array[Dictionary] = [
+		BitStream.field_pos3(&"pos", BMIN, BMAX, STEP_M, false),
+		BitStream.field_int(&"health", 0, 100),
+	]
+	srv.register_type(&"unit", fields)
+	cli.register_type(&"unit", fields)
+	srv.bind_sim(sim, 1)
+	cli.bind_sim(sim, 2)
+	srv.relevance_radius_m = 0.0
+	srv.add_client(2, Vector3.ZERO)
+
+	var id_static := srv.spawn_object(0, Vector3(5.0, 0.0, 0.0))
+	srv.set_field(id_static, 1, 10)
+	var id_beat := srv.spawn_object(0, Vector3(1.0, 0.0, 0.0))
+	for _i in range(3):
+		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
+
+	# Advance past the 16-bit half-window (32,768) with genuine wire packets.
+	for t in range(33000):
+		srv.set_field(id_beat, 1, (t % 100) + 1)
+		srv.tick_server_once()
+		sim.step(0.05)
+		cli.step_client(0.05)
+		sim.step(0.05)
+
+	# Now update the static object that has been untouched for 33,000 packets.
+	srv.set_field(id_static, 0, Vector3(42.0, 4.0, -8.0))
+	srv.set_field(id_static, 1, 88)
+	for _i in range(5):
+		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
+	var updated_after_wrap := (
+		cli.has_object(id_static)
+		and (cli.get_field_authoritative(id_static, 0) as Vector3).distance_to(Vector3(42.0, 4.0, -8.0)) < 0.02
+		and int(cli.get_field_authoritative(id_static, 1)) == 88
+	)
+
+	# Destroy the static object after the wrap; must emit object_destroyed and disappear.
+	var d_flag := {"destroyed": false}
+	cli.object_destroyed.connect(func(nid: int, _t: int) -> void:
+		if nid == id_static:
+			d_flag["destroyed"] = true
+	)
+	srv.destroy_object(id_static)
+	for _i in range(5):
+		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
+	var destroyed_after_wrap := bool(d_flag["destroyed"]) and not cli.has_object(id_static)
+
+	# 2. Client tombstone pruning: spawn & destroy 200 transient objects over 200 ticks.
+	for _i in range(200):
+		var tmp := srv.spawn_object(0, Vector3.ZERO)
+		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
+		srv.destroy_object(tmp)
+		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
+	var tombstones_bounded := cli.client_tombstone_count() < 160
+
+	# 3. net_id wraparound must never overwrite an existing live object's net_id.
+	var srv_id := Replicator.new(true)
+	srv_id.register_type(&"unit", fields)
+	var live_id := srv_id.spawn_object(0, Vector3(11.0, 2.0, 3.0))
+	srv_id.set_field(live_id, 1, 99)
+	for _i in range(65535):
+		var tr := srv_id.spawn_object(0, Vector3.ZERO)
+		srv_id.destroy_object(tr)
+	var wrapped_id := srv_id.spawn_object(0, Vector3(99.0, 0.0, 0.0))
+	var live_intact := (
+		wrapped_id != live_id
+		and wrapped_id > 0
+		and int(srv_id.get_server_field_quantised(live_id, 1)) == 99
+		and (srv_id.get_server_field_quantised(live_id, 0) as Vector3).distance_to(Vector3(11.0, 2.0, 3.0)) < 0.02
+	)
+
+	return {
+		"updated_after_wrap": updated_after_wrap,
+		"destroyed_after_wrap": destroyed_after_wrap,
+		"tombstones_bounded": tombstones_bounded,
+		"tombstone_count": cli.client_tombstone_count(),
+		"live_intact": live_intact,
+	}
+
+
+func _check_malformed_and_clamping() -> Dictionary:
+	# Reproduces Finding 4:
+	# 1. Mid-body truncated packet must be rejected atomically (no partial spawn, no ACK of seq 0).
+	var sim := NetSim.new(308)
+	var cli := Replicator.new(false)
+	var fields := _std_fields()
+	cli.register_type(&"item", fields)
+	cli.bind_sim(sim, 2)
+	sim.add_peer(1)
+
+	var ws := BitStream.new(128)
+	ws.reset_write(128)
+	ws.write_bits(Replicator.PKT_SNAPSHOT, 8)
+	ws.write_bits(0, 16)  # seq 0
+	ws.write_bits(0, 16)
+	ws.write_bits(0, 32)
+	ws.write_bits(1, 32)
+	# Entry 1: valid OP_SPAWN for net_id 10
+	ws.write_bits(Replicator.OP_SPAWN, 2)
+	ws.write_bits(10, 16)
+	ws.write_bits(0, 8)
+	ws.write_bits(25000, 16); ws.write_bits(2000, 14); ws.write_bits(25000, 16)
+	ws.write_bits(BitStream.quantize_quat(Quaternion.IDENTITY, QUAT_BITS), 32)
+	ws.write_bits(50, 7)
+	ws.write_bits(1, 1)
+	# Entry 2: truncated OP_SPAWN for net_id 11 (cuts off after only 12 bits of pos3)
+	ws.write_bits(Replicator.OP_SPAWN, 2)
+	ws.write_bits(11, 16)
+	ws.write_bits(0, 8)
+	ws.write_bits(123, 12)
+	sim.send(1, 2, ws.to_bytes())
+	sim.step(0.05)
+	cli.step_client(0.05)
+	sim.step(0.05)
+	var rejected_atomically := (
+		cli.malformed_packets == 1
+		and not cli.has_object(10)
+		and not cli.has_object(11)
+		and sim.get_available_packet_count(1) == 0  # seq 0 was NOT ACKed
+	)
+
+	# 2. Sending a valid packet with the SAME seq 0 and out-of-range raw quantised bits:
+	#    pos3=(65535, 16383, 65535) > max_q=(50000, 10000, 50000), health=127 > 100.
+	#    Must be accepted (proving seq 0 was never recorded) AND clamped strictly to schema bounds.
+	ws.reset_write(128)
+	ws.write_bits(Replicator.PKT_SNAPSHOT, 8)
+	ws.write_bits(0, 16)
+	ws.write_bits(0, 16)
+	ws.write_bits(0, 32)
+	ws.write_bits(2, 32)
+	ws.write_bits(Replicator.OP_SPAWN, 2)
+	ws.write_bits(10, 16)
+	ws.write_bits(0, 8)
+	ws.write_bits(65535, 16); ws.write_bits(16383, 14); ws.write_bits(65535, 16)
+	ws.write_bits(BitStream.quantize_quat(Quaternion.IDENTITY, QUAT_BITS), 32)
+	ws.write_bits(127, 7)
+	ws.write_bits(1, 1)
+	sim.send(1, 2, ws.to_bytes())
+	sim.step(0.05)
+	cli.step_client(0.05)
+	var accepted_valid := cli.has_object(10)
+	var pos_clamped := false
+	var hp_clamped := false
+	if accepted_valid:
+		var p: Vector3 = cli.get_field_authoritative(10, 0)
+		pos_clamped = (
+			p.x <= BMAX.x + 1e-5 and p.y <= BMAX.y + 1e-5 and p.z <= BMAX.z + 1e-5
+			and is_equal_approx(p.x, BMAX.x) and is_equal_approx(p.y, BMAX.y) and is_equal_approx(p.z, BMAX.z)
+		)
+		hp_clamped = int(cli.get_field_authoritative(10, 2)) == 100
+	return {
+		"rejected_atomically": rejected_atomically,
+		"accepted_valid": accepted_valid,
+		"pos_clamped": pos_clamped,
+		"hp_clamped": hp_clamped,
+	}
+
+
+func _check_schema_limits() -> Dictionary:
+	# Reproduces Finding 6:
+	# 1. Schema with 36 fields (> 31, <= 56) must replicate field index 35 without 32-bit mask overflow.
+	var sim := NetSim.new(309)
+	var srv := Replicator.new(true)
+	var cli := Replicator.new(false)
+	var wide_fields: Array[Dictionary] = []
+	for i in range(36):
+		wide_fields.append(BitStream.field_int(StringName("f%d" % i), 0, 15))
+	var tid := srv.register_type(&"wide", wide_fields)
+	cli.register_type(&"wide", wide_fields)
+	srv.bind_sim(sim, 1)
+	cli.bind_sim(sim, 2)
+	srv.add_client(2, Vector3.ZERO)
+	var nid := srv.spawn_object(tid, Vector3.ZERO)
+	for _t in range(4):
+		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
+	srv.set_field(nid, 35, 13)
+	for _t in range(4):
+		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
+	var wide_field35_ok := cli.has_object(nid) and int(cli.get_field_authoritative(nid, 35)) == 13
+	var min_b := srv.min_budget_bytes_for_type(tid)  # (104 + 26 + 36*4) / 8 = 274/8 = 35 B
+	return {"wide_field35_ok": wide_field35_ok, "min_budget_bytes": min_b}
 
 
 func _check_multiplayer_peer() -> Dictionary:
@@ -407,6 +658,7 @@ func _check_multiplayer_peer() -> Dictionary:
 	sim.duplicate_rate = 0.05
 	var srv_peer := sim.create_peer(1)
 	var cli_peer := sim.create_peer(2)
+	var rogue_peer := sim.create_peer(99)
 	var srv := Replicator.new(true)
 	var cli := Replicator.new(false)
 	var fields := _std_fields()
@@ -430,6 +682,33 @@ func _check_multiplayer_peer() -> Dictionary:
 		srv.tick_server_once()
 		sim.step(0.05)
 		cli.step_client(0.05)
+
+	# Finding 5 checks:
+	# a) Client ignores packets from a non-server peer on the replication channel.
+	sim.loss_rate = 0.0
+	sim.latency_ms = 0.0
+	sim.jitter_ms = 0.0
+	rogue_peer.transfer_channel = 2
+	rogue_peer.set_target_peer(2)
+	rogue_peer.put_packet(PackedByteArray([1, 2, 3, 4]))
+	sim.step(0.05)
+	cli.step_client(0.05)
+	var rogue_ignored := cli.ignored_sender_packets == 1 and cli.malformed_packets == 0
+
+	# b) Packets on another channel (channel 0 chat/RPC) are NOT consumed by replicator on channel 2.
+	var chat_payload := PackedByteArray([0xCA, 0xFE, 0xBA, 0xBE])
+	srv_peer.transfer_channel = 0
+	srv_peer.set_target_peer(2)
+	srv_peer.put_packet(chat_payload)
+	sim.step(0.05)
+	cli.step_client(0.05)
+	var other_channel_preserved := (
+		cli_peer.get_available_packet_count() == 1
+		and cli_peer.get_packet_channel() == 0
+		and cli_peer.get_packet() == chat_payload
+		and cli.malformed_packets == 0
+	)
+
 	var matched := 0
 	for nid: int in ids:
 		if cli.has_object(nid):
@@ -440,9 +719,23 @@ func _check_multiplayer_peer() -> Dictionary:
 			if sp.distance_to(cp) < 1e-4 and sh == ch:
 				matched += 1
 	var mode_ok := srv_peer.transfer_mode == MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
-	var chan_ok := srv_peer.transfer_channel == 2
-	srv_peer.peer_disconnected.emit(2)
-	return {"matched": matched, "total": ids.size(), "mode_ok": mode_ok, "chan_ok": chan_ok}
+
+	# c) Rebinding disconnects previous peer's signals.
+	var srv_peer_2 := sim.create_peer(100)
+	srv.bind_multiplayer_peer(srv_peer_2, 2)
+	var count_before := srv.client_count()
+	srv_peer.peer_connected.emit(77)  # old peer — must NOT add client 77
+	var rebind_disconnected := srv.client_count() == count_before
+	srv_peer_2.peer_disconnected.emit(2)
+
+	return {
+		"matched": matched,
+		"total": ids.size(),
+		"mode_ok": mode_ok,
+		"rogue_ignored": rogue_ignored,
+		"other_channel_preserved": other_channel_preserved,
+		"rebind_disconnected": rebind_disconnected,
+	}
 
 
 func _check_scale_acceptance() -> Dictionary:
@@ -466,6 +759,7 @@ func _check_scale_acceptance() -> Dictionary:
 	srv.bind_sim(sim, 1)
 
 	var clients: Array[Replicator] = []
+	var client_views: Array[Vector3] = []
 	for c_idx in range(8):
 		var pid := c_idx + 2
 		var cli := Replicator.new(false)
@@ -474,8 +768,10 @@ func _check_scale_acceptance() -> Dictionary:
 		cli.register_type(&"prop", fields)
 		cli.bind_sim(sim, pid)
 		var ang := TAU * float(c_idx) / 8.0
-		srv.add_client(pid, Vector3(cos(ang) * 45.0, 0.0, sin(ang) * 45.0))
+		var vpos := Vector3(cos(ang) * 45.0, 0.0, sin(ang) * 45.0)
+		srv.add_client(pid, vpos)
 		clients.append(cli)
+		client_views.append(vpos)
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 9001
@@ -507,7 +803,26 @@ func _check_scale_acceptance() -> Dictionary:
 	var mem_after_setup := OS.get_static_memory_usage()
 
 	# Steady-state active load: 80 ticks (4.0 s) with 200 objects moving every tick.
+	# Also measure LIVE interpolated tracking error during active motion (near < 40 m vs far > 100 m)
+	# and verify every mover receives live updates (no starvation).
+	var motion_start_srv_t := 101.0 * 0.05  # server_tick 101 corresponds to active tick t = 0
 	var tick_ms: Array[float] = []
+	var near_err_sum := 0.0
+	var near_err_n := 0
+	var far_err_sum := 0.0
+	var far_err_n := 0
+	var mover_seen_updates: Array[PackedByteArray] = []
+	var mover_init_pos: Array[PackedVector3Array] = []
+	for c_idx in range(8):
+		var seen := PackedByteArray()
+		seen.resize(200)
+		mover_seen_updates.append(seen)
+		var ipos := PackedVector3Array()
+		ipos.resize(200)
+		for i in range(200):
+			ipos[i] = clients[c_idx].get_field_authoritative(mover_ids[i], 0) as Vector3
+		mover_init_pos.append(ipos)
+
 	for t in range(80):
 		var time_s := float(t) * 0.05
 		for i in range(200):
@@ -528,11 +843,48 @@ func _check_scale_acceptance() -> Dictionary:
 		srv.tick_server_once()
 		tick_ms.append(float(Time.get_ticks_usec() - t0) * 0.001)
 		sim.step(0.05)
-		for cli: Replicator in clients:
+		for c_idx in range(8):
+			var cli := clients[c_idx]
 			cli.step_client(0.05)
+			var seen := mover_seen_updates[c_idx]
+			var ipos := mover_init_pos[c_idx]
+			for i in range(200):
+				var nid := mover_ids[i]
+				if seen[i] == 0:
+					var ap: Vector3 = cli.get_field_authoritative(nid, 0)
+					if ap.distance_to(ipos[i]) > 0.05:
+						seen[i] = 1
+			if t >= 25 and (t % 5) == 0:
+				var mt := clampf(cli.render_time_sec - motion_start_srv_t, 0.0, 79.0 * 0.05)
+				var vpos := client_views[c_idx]
+				for i in range(200):
+					var ph := mover_phase[i] + mt * 1.4
+					var bp := mover_base[i]
+					var truth := Vector3(
+						clampf(bp.x + cos(ph) * 8.0, -240.0, 240.0),
+						bp.y,
+						clampf(bp.z + sin(ph) * 8.0, -240.0, 240.0),
+					)
+					var got: Vector3 = cli.get_field_interpolated(mover_ids[i], 0)
+					var err := got.distance_to(truth)
+					var dist := truth.distance_to(vpos)
+					if dist < 40.0:
+						near_err_sum += err
+						near_err_n += 1
+					elif dist > 100.0:
+						far_err_sum += err
+						far_err_n += 1
 
 	var mem_after_steady := OS.get_static_memory_usage()
 	var bw := srv.get_bandwidth_report()
+
+	var min_movers_updated := 200
+	for c_idx in range(8):
+		var seen := mover_seen_updates[c_idx]
+		var cnt := 0
+		for i in range(200):
+			cnt += seen[i]
+		min_movers_updated = mini(min_movers_updated, cnt)
 
 	# Movement stops: drain under 10% loss + 100 ms +/- 25 ms jitter + 5% duplicates.
 	for _t in range(120):
@@ -540,6 +892,15 @@ func _check_scale_acceptance() -> Dictionary:
 		sim.step(0.05)
 		for cli: Replicator in clients:
 			cli.step_client(0.05)
+
+	# Idle phase after drain: delta compression must emit 0 bits when all 1,000 objects are clean.
+	srv.reset_bandwidth_stats()
+	for _t in range(20):
+		srv.tick_server_once()
+		sim.step(0.05)
+		for cli: Replicator in clients:
+			cli.step_client(0.05)
+	var idle_bw := srv.get_bandwidth_report()
 
 	# Verify exact convergence across all 8 clients x 1,000 objects (authoritative & interpolated).
 	var total_pairs := 8 * all_ids.size()
@@ -594,6 +955,14 @@ func _check_scale_acceptance() -> Dictionary:
 		"exact_interp": exact_interp,
 		"max_pos_err_m": max_pos_err,
 		"max_rot_err_rad": max_rot_err,
+		"active_motion": {
+			"min_movers_updated": min_movers_updated,
+			"near_mean_err_m": near_err_sum / float(maxi(1, near_err_n)),
+			"far_mean_err_m": far_err_sum / float(maxi(1, far_err_n)),
+			"near_samples": near_err_n,
+			"far_samples": far_err_n,
+		},
+		"idle_total_bits": idle_bw["total_bits"],
 		"server_tick_ms": {"mean": mean_ms, "p95": p95_ms, "max": max_ms},
 		"memory_mb": {
 			"footprint": float(mem_after_setup - mem_before) / (1024.0 * 1024.0),

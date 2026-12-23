@@ -3,10 +3,10 @@ extends RefCounted
 ## Deterministic in-memory unreliable packet transport for tests, plus a `MultiplayerPeer` adapter.
 ##
 ## Models one-way latency (ms), uniform +/- jitter (ms), packet loss (0..1), packet duplication
-## (0..1), and natural out-of-order delivery from jitter under a fixed RNG seed. Calling
-## `create_peer(peer_id)` returns a `MultiplayerPeerExtension` backed by this simulator so
-## `AaaReplicator.bind_multiplayer_peer()` is tested against Godot's real `MultiplayerPeer` API
-## without opening OS sockets.
+## (0..1), per-packet channel tags, and natural out-of-order delivery from jitter under a fixed RNG
+## seed. Calling `create_peer(peer_id)` returns a `MultiplayerPeerExtension` backed by this
+## simulator so `AaaReplicator.bind_multiplayer_peer()` is tested against Godot's real
+## `MultiplayerPeer` API without opening OS sockets.
 
 var latency_ms := 0.0
 var jitter_ms := 0.0
@@ -22,12 +22,13 @@ var reordered_count := 0
 
 var _rng := RandomNumberGenerator.new()
 var _next_order := 1
-var _peers: Dictionary = {}  # peer_id -> {"senders": PackedInt32Array, "packets": Array[PackedByteArray], "head": int}
+var _peers: Dictionary = {}  # peer_id -> _PeerBox
 var _last_order: Dictionary = {}  # Vector2i(from, to) -> last delivered send_order
 var _flight_time := PackedFloat64Array()
 var _flight_order := PackedInt32Array()
 var _flight_from := PackedInt32Array()
 var _flight_to := PackedInt32Array()
+var _flight_channel := PackedInt32Array()
 var _flight_data: Array[PackedByteArray] = []
 var _flight_count := 0
 var _due := PackedInt32Array()
@@ -43,7 +44,7 @@ func set_seed(seed_value: int) -> void:
 
 func add_peer(peer_id: int) -> void:
 	if not _peers.has(peer_id):
-		_peers[peer_id] = {"senders": PackedInt32Array(), "packets": [] as Array[PackedByteArray], "head": 0}
+		_peers[peer_id] = _PeerBox.new()
 
 
 func remove_peer(peer_id: int) -> void:
@@ -58,7 +59,7 @@ func peer_ids() -> PackedInt32Array:
 	return out
 
 
-func send(from_id: int, to_id: int, packet: PackedByteArray) -> void:
+func send(from_id: int, to_id: int, packet: PackedByteArray, channel: int = 0) -> void:
 	if not _peers.has(to_id):
 		return
 	sent_count += 1
@@ -67,13 +68,13 @@ func send(from_id: int, to_id: int, packet: PackedByteArray) -> void:
 		return
 	var order := _next_order
 	_next_order += 1
-	_enqueue(from_id, to_id, order, packet)
+	_enqueue(from_id, to_id, channel, order, packet)
 	if duplicate_rate > 0.0 and _rng.randf() < duplicate_rate:
 		duplicated_count += 1
-		_enqueue(from_id, to_id, order, packet)
+		_enqueue(from_id, to_id, channel, order, packet)
 
 
-func _enqueue(from_id: int, to_id: int, order: int, packet: PackedByteArray) -> void:
+func _enqueue(from_id: int, to_id: int, channel: int, order: int, packet: PackedByteArray) -> void:
 	var j := _rng.randf_range(-jitter_ms, jitter_ms) if jitter_ms > 0.0 else 0.0
 	var deliver_at := time_sec + maxf(0.0, (latency_ms + j) * 0.001)
 	var idx := _flight_count
@@ -83,11 +84,13 @@ func _enqueue(from_id: int, to_id: int, order: int, packet: PackedByteArray) -> 
 		_flight_order.resize(new_cap)
 		_flight_from.resize(new_cap)
 		_flight_to.resize(new_cap)
+		_flight_channel.resize(new_cap)
 		_flight_data.resize(new_cap)
 	_flight_time[idx] = deliver_at
 	_flight_order[idx] = order
 	_flight_from[idx] = from_id
 	_flight_to[idx] = to_id
+	_flight_channel[idx] = channel
 	_flight_data[idx] = packet
 	_flight_count += 1
 
@@ -128,9 +131,10 @@ func step(dt_sec: float) -> void:
 				reordered_count += 1
 			elif order > prev_ord:
 				_last_order[link] = order
-			var box: Dictionary = _peers[to_id]
-			(box["senders"] as PackedInt32Array).append(from_id)
-			(box["packets"] as Array[PackedByteArray]).append(_flight_data[idx])
+			var box: _PeerBox = _peers[to_id]
+			box.senders.append(from_id)
+			box.channels.append(_flight_channel[idx])
+			box.packets.append(_flight_data[idx])
 			delivered_count += 1
 	# Compact remaining in-flight packets in one linear pass (preserving pre-allocated capacity).
 	var write := 0
@@ -141,6 +145,7 @@ func step(dt_sec: float) -> void:
 				_flight_order[write] = _flight_order[i]
 				_flight_from[write] = _flight_from[i]
 				_flight_to[write] = _flight_to[i]
+				_flight_channel[write] = _flight_channel[i]
 				_flight_data[write] = _flight_data[i]
 			write += 1
 	_flight_count = write
@@ -149,27 +154,29 @@ func step(dt_sec: float) -> void:
 func get_available_packet_count(peer_id: int) -> int:
 	if not _peers.has(peer_id):
 		return 0
-	var box: Dictionary = _peers[peer_id]
-	return (box["packets"] as Array[PackedByteArray]).size() - int(box["head"])
+	var box: _PeerBox = _peers[peer_id]
+	return box.packets.size() - box.head
 
 
 func peek_packet_sender(peer_id: int) -> int:
-	var box: Dictionary = _peers[peer_id]
-	return (box["senders"] as PackedInt32Array)[int(box["head"])]
+	var box: _PeerBox = _peers[peer_id]
+	return box.senders[box.head]
+
+
+func peek_packet_channel(peer_id: int) -> int:
+	var box: _PeerBox = _peers[peer_id]
+	return box.channels[box.head]
 
 
 func pop_packet(peer_id: int) -> PackedByteArray:
-	var box: Dictionary = _peers[peer_id]
-	var head := int(box["head"])
-	var pkts: Array[PackedByteArray] = box["packets"]
-	var data := pkts[head]
-	head += 1
-	if head >= pkts.size():
-		(box["senders"] as PackedInt32Array).clear()
-		pkts.clear()
-		box["head"] = 0
-	else:
-		box["head"] = head
+	var box: _PeerBox = _peers[peer_id]
+	var data := box.packets[box.head]
+	box.head += 1
+	if box.head >= box.packets.size():
+		box.senders.clear()
+		box.channels.clear()
+		box.packets.clear()
+		box.head = 0
 	return data
 
 
@@ -179,8 +186,14 @@ func create_peer(peer_id: int) -> MultiplayerPeer:
 	return _SimMultiplayerPeer.new(self, peer_id)
 
 
-class _SimMultiplayerPeer extends MultiplayerPeerExtension:
+class _PeerBox extends RefCounted:
+	var senders := PackedInt32Array()
+	var channels := PackedInt32Array()
+	var packets: Array[PackedByteArray] = []
+	var head := 0
 
+
+class _SimMultiplayerPeer extends MultiplayerPeerExtension:
 	var _sim: AaaNetSim
 	var _peer_id := 1
 	var _target_peer := 0
@@ -206,15 +219,17 @@ class _SimMultiplayerPeer extends MultiplayerPeerExtension:
 		if _status != MultiplayerPeer.CONNECTION_CONNECTED:
 			return ERR_UNCONFIGURED
 		if _target_peer > 0:
-			_sim.send(_peer_id, _target_peer, p_buffer)
+			_sim.send(_peer_id, _target_peer, p_buffer, _channel)
 		else:
 			for pid: int in _sim.peer_ids():
 				if pid != _peer_id and (_target_peer == 0 or pid != -_target_peer):
-					_sim.send(_peer_id, pid, p_buffer)
+					_sim.send(_peer_id, pid, p_buffer, _channel)
 		return OK
 
 	func _get_packet_channel() -> int:
-		return _channel
+		if _sim.get_available_packet_count(_peer_id) <= 0:
+			return _channel
+		return _sim.peek_packet_channel(_peer_id)
 
 	func _get_packet_mode() -> MultiplayerPeer.TransferMode:
 		return _mode

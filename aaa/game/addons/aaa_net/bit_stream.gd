@@ -143,8 +143,10 @@ static func quantize_int(value: int, min_val: int, max_val: int) -> int:
 	return clampi(value, min_val, max_val) - min_val
 
 
-static func dequantize_int(q: int, min_val: int) -> int:
-	return min_val + q
+static func dequantize_int(q: int, min_val: int, max_val: int = 9223372036854775807) -> int:
+	if max_val < min_val:
+		return min_val
+	return clampi(min_val + maxi(0, q), min_val, max_val)
 
 
 ## Bit counts `(bx, by, bz)` for a 3D grid covering `[bounds_min, bounds_max]` at `step_m` metres.
@@ -168,11 +170,13 @@ static func quantize_pos3(pos: Vector3, bounds_min: Vector3, bounds_max: Vector3
 	)
 
 
-static func dequantize_pos3(q: Vector3i, bounds_min: Vector3, step_m: float) -> Vector3:
+static func dequantize_pos3(
+	q: Vector3i, bounds_min: Vector3, step_m: float, bounds_max: Vector3 = Vector3(INF, INF, INF)
+) -> Vector3:
 	return Vector3(
-		bounds_min.x + float(q.x) * step_m,
-		bounds_min.y + float(q.y) * step_m,
-		bounds_min.z + float(q.z) * step_m,
+		clampf(bounds_min.x + float(maxi(0, q.x)) * step_m, bounds_min.x, bounds_max.x),
+		clampf(bounds_min.y + float(maxi(0, q.y)) * step_m, bounds_min.y, bounds_max.y),
+		clampf(bounds_min.z + float(maxi(0, q.z)) * step_m, bounds_min.z, bounds_max.z),
 	)
 
 
