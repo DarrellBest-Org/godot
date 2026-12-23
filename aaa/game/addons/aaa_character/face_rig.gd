@@ -16,6 +16,11 @@ const MOST := 16
 var expressions := 0
 var _parameters := {}
 var _materials: Array[ShaderMaterial] = []
+var _packed := PackedVector2Array()
+
+
+func _init() -> void:
+	_packed.resize(MOST)
 
 
 ## The rig in a file, or null (with an error) if it is missing or not one.
@@ -63,18 +68,33 @@ func drive(material: ShaderMaterial) -> void:
 
 
 ## Shows the face with these strengths, one for each expression in the file's order.
+## Zero heap allocations per call: selects up to MOST strongest active shapes in place.
 func pose(strengths: PackedFloat32Array) -> void:
-	var used := []
-	for i in mini(strengths.size(), expressions):
-		if absf(strengths[i]) > 0.001:
-			used.append(Vector2(i, strengths[i]))
-	if used.size() > MOST:
-		used.sort_custom(func(a: Vector2, b: Vector2) -> bool: return absf(a.y) > absf(b.y))
-	var packed := PackedVector2Array(used.slice(0, MOST))
-	packed.resize(MOST)
+	var count := 0
+	var limit := mini(strengths.size(), expressions)
+	for i in limit:
+		var s := strengths[i]
+		var mag := absf(s)
+		if mag <= 0.001:
+			continue
+		if count < MOST:
+			_packed[count] = Vector2(i, s)
+			count += 1
+		else:
+			var min_idx := 0
+			var min_mag := absf(_packed[0].y)
+			for j in range(1, MOST):
+				var m := absf(_packed[j].y)
+				if m < min_mag:
+					min_mag = m
+					min_idx = j
+			if mag > min_mag:
+				_packed[min_idx] = Vector2(i, s)
+	for j in range(count, MOST):
+		_packed[j] = Vector2.ZERO
 	for material in _materials:
-		material.set_shader_parameter("rig_used", mini(used.size(), MOST))
-		material.set_shader_parameter("rig_strength", packed)
+		material.set_shader_parameter("rig_used", count)
+		material.set_shader_parameter("rig_strength", _packed)
 
 
 ## Moves the end of the neck against the head, in the head's own space; the skin between them bends.
