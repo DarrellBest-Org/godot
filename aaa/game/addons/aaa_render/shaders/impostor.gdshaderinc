@@ -227,6 +227,9 @@ void fragment() {
 #ifdef IMPOSTOR_LIT
 	vec3 averaged = normal * 2.0 - 1.0;
 	mean_normal = NORMAL * min(length(averaged), 1.0);
+	// The sky is seen in all of a pixel's leaves at once: as wide as they face apart (Toksvig). light() has the glints.
+	float kept = max(length(mean_normal), 0.2);
+	ROUGHNESS = min(pow(pow(roughness, 4.0) + (1.0 - kept) / kept, 0.25), 1.0);
 	hit_local = hit;
 #endif
 }
@@ -290,7 +293,7 @@ void light() {
 	// Specular as the engine's (GGX, Schlick) for one face; for spread normals, the glints of whichever leaves happen to
 	// face halfway: F / 4pi for facets of every direction seen in proportion to their projected area.
 	vec3 half_way = normalize(VIEW + LIGHT);
-	float a = ROUGHNESS * ROUGHNESS;
+	float a = roughness * roughness;
 	float n_dot_h = clamp(dot(NORMAL, half_way), 0.0, 1.0);
 	float n_dot_v = max(dot(NORMAL, VIEW), 1e-4);
 	float l_dot_h = clamp(dot(LIGHT, half_way), 1e-4, 1.0);
