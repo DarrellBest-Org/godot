@@ -99,12 +99,12 @@ func get_selected_face() -> int:
 	return _selected_face
 
 
-## Sets the highlighted face index and refreshes the debug wireframe if active.
+## Sets the highlighted face index and refreshes the debug wireframe (hiding it when deselected and `debug_view` is off).
 func set_selected_face(face_idx: int) -> void:
 	if _selected_face == face_idx:
 		return
 	_selected_face = face_idx
-	if is_inside_tree() and (debug_view or _selected_face >= 0):
+	if is_inside_tree():
 		_sync_debug_overlay()
 
 
@@ -113,6 +113,7 @@ func apply_bytes(data: PackedByteArray) -> bool:
 	var target := get_blockout_mesh()
 	if data.is_empty():
 		target.clear()
+		_selected_face = -1
 		_syncing_bytes = true
 		mesh_bytes = PackedByteArray()
 		_syncing_bytes = false
@@ -122,6 +123,7 @@ func apply_bytes(data: PackedByteArray) -> bool:
 		return true
 	if not target.deserialize_bytes(data):
 		return false
+	_selected_face = -1
 	_syncing_bytes = true
 	mesh_bytes = target.serialize_bytes()
 	_syncing_bytes = false
@@ -210,11 +212,18 @@ static func bake_scene_blockouts(scene_root: Node, texel_size: float = 0.1,
 		var picked := scene_root.get_node_or_null(NodePath(target_node_path))
 		if picked == null or not (picked is AaaBlockout):
 			return {"ok": false, "error": "no AaaBlockout node at %s" % target_node_path}
+		if not _is_owned_by_scene(picked, scene_root):
+			return {"ok": false, "error": "AaaBlockout '%s' belongs to an instanced sub-scene; bake that scene instead" % target_node_path}
 		sources.append(picked as AaaBlockout)
 	else:
-		_collect_blockouts(scene_root, sources)
+		_collect_blockouts(scene_root, scene_root, sources)
 	if sources.is_empty():
 		return {"ok": false, "error": "scene contains no AaaBlockout nodes"}
+
+	# Validate root ownership before allocating any baked nodes so errors never leak orphans.
+	for node in sources:
+		if node == scene_root:
+			return {"ok": false, "error": "AaaBlockout cannot be the scene root when baking in place"}
 
 	var merged := BlockoutMesh.new()
 	var merged_any := false
@@ -234,15 +243,14 @@ static func bake_scene_blockouts(scene_root: Node, texel_size: float = 0.1,
 	var uv2_check := BlockoutMesh.validate_uv2(baked.mesh as ArrayMesh)
 	var digest := merged.sha256()
 
-	# Snapshot and remove source nodes cleanly before adding the baked mesh so names never collide.
+	# Reparent non-blockout children to keep lights/markers/props intact, then remove & free source blockouts.
 	var source_count := sources.size()
 	for node in sources:
 		if not is_instance_valid(node):
 			continue
-		if node == scene_root:
-			return {"ok": false, "error": "AaaBlockout cannot be the scene root when baking in place"}
 		var parent := node.get_parent()
 		if parent != null:
+			_reparent_non_blockout_children(node, parent)
 			parent.remove_child(node)
 		node.free()
 
@@ -279,22 +287,50 @@ static func should_skip_export_path(path: String) -> bool:
 	return path.begins_with(ADDON_PREFIX)
 
 
-## Strips any unbaked `AaaBlockout` nodes from `scene` during export so no editor blockout node ever ships.
+## Strips any unbaked `AaaBlockout` descendant nodes from `scene` during export, preserving non-blockout children.
 static func strip_blockouts_from_scene(scene: Node) -> int:
 	if scene == null or not is_instance_valid(scene):
 		return 0
 	var found: Array[Node] = []
 	_collect_blockout_nodes_untyped(scene, found)
 	var removed := 0
-	for node in found:
+	# Process deepest nodes first so children promoted out of nested blockouts land cleanly under non-blockout parents.
+	for i in range(found.size() - 1, -1, -1):
+		var node := found[i]
 		if not is_instance_valid(node) or node == scene:
 			continue
 		var parent := node.get_parent()
 		if parent != null:
+			_reparent_non_blockout_children(node, parent)
 			parent.remove_child(node)
 		node.free()
 		removed += 1
 	return removed
+
+
+## `EditorExportPlugin._customize_scene` helper: returns `null` if `scene` contains no blockouts (avoiding needless
+## scene repacking on export), strips child blockouts and returns `scene` when modified, or replaces a root
+## `AaaBlockout` with a plain `Node3D` keeping its non-blockout children.
+static func customize_scene_for_export(scene: Node) -> Node:
+	if scene == null or not is_instance_valid(scene):
+		return null
+	if scene is AaaBlockout or scene.is_in_group(&"aaa_blockout"):
+		var replacement := Node3D.new()
+		replacement.name = scene.name
+		if scene is Node3D:
+			replacement.transform = (scene as Node3D).transform
+		var children := scene.get_children()
+		for child in children:
+			if child is AaaBlockout or child.is_in_group(&"aaa_blockout"):
+				continue
+			scene.remove_child(child)
+			replacement.add_child(child)
+			_set_owner_recursive(child, replacement)
+		strip_blockouts_from_scene(replacement)
+		scene.free()
+		return replacement
+	var removed := strip_blockouts_from_scene(scene)
+	return scene if removed > 0 else null
 
 
 # --- internal helpers -------------------------------------------------------------------------------------------
@@ -344,21 +380,47 @@ func _get_wire_material() -> StandardMaterial3D:
 	return _wire_material
 
 
-static func _collect_blockouts(node: Node, out: Array[AaaBlockout]) -> void:
-	if node is AaaBlockout:
+static func _is_owned_by_scene(node: Node, scene_root: Node) -> bool:
+	if node == scene_root or node.owner == null or node.owner == scene_root:
+		return true
+	return scene_root.is_editable_instance(node.owner)
+
+
+static func _collect_blockouts(node: Node, scene_root: Node, out: Array[AaaBlockout]) -> void:
+	if node is AaaBlockout and _is_owned_by_scene(node, scene_root):
 		out.append(node as AaaBlockout)
 	var children := node.get_children()
 	for child in children:
-		_collect_blockouts(child, out)
+		_collect_blockouts(child, scene_root, out)
 
 
 static func _collect_blockout_nodes_untyped(node: Node, out: Array[Node]) -> void:
 	if node is AaaBlockout or node.is_in_group(&"aaa_blockout"):
 		out.append(node)
-		return
 	var children := node.get_children()
 	for child in children:
 		_collect_blockout_nodes_untyped(child, out)
+
+
+static func _reparent_non_blockout_children(source: Node, new_parent: Node) -> void:
+	var src_3d := source as Node3D
+	var children := source.get_children()
+	for child in children:
+		if child is AaaBlockout or child.is_in_group(&"aaa_blockout"):
+			continue
+		var saved_owner := child.owner
+		var child_3d := child as Node3D
+		var combined := src_3d.transform * child_3d.transform if (src_3d != null and child_3d != null) else Transform3D.IDENTITY
+		source.remove_child(child)
+		new_parent.add_child(child)
+		if src_3d != null and child_3d != null:
+			child_3d.transform = combined
+		if saved_owner != null and saved_owner != source:
+			child.owner = saved_owner
+		elif new_parent.owner != null:
+			child.owner = new_parent.owner
+		else:
+			child.owner = new_parent
 
 
 static func _relative_transform(ancestor: Node, target: Node3D) -> Transform3D:

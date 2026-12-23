@@ -187,6 +187,13 @@ def left_out(project: Path, log: str, excluded: str = "") -> list[dict[str, str]
     return [{"file": file, "named_in": found[file]} for file in sorted(found)]
 
 
+def leaked_editor_files(log: str) -> list[str]:
+    """Editor-only files (such as `addons/aaa_blockout/*`) that were unexpectedly packed into an export."""
+    stored = {name.strip().removesuffix(".import").removesuffix(".remap") for name in STORED.findall(log)}
+    patterns = [f.strip().removeprefix("res://") for f in EDITOR_ONLY_EXCLUDES.split(",") if f.strip()]
+    return sorted(file for file in stored if any(fnmatchcase(file, pat) for pat in patterns))
+
+
 def host_can_run(target: Target) -> bool:
     return sys.platform.startswith(target.host) and (
         target.name != "linux" or host_platform.machine() in ("x86_64", "AMD64")
@@ -311,8 +318,9 @@ class Exporter:
             )
         files = sorted(p.name for p in out_dir.iterdir())
         lost = left_out(project, result.output, excluded)
+        leaked = leaked_editor_files(result.output)
         report: dict[str, Any] = {
-            "ok": not lost,
+            "ok": not lost and not leaked,
             "run_id": run_id,
             "target": target,
             "mode": mode,
@@ -327,13 +335,15 @@ class Exporter:
         }
         if lost:
             report["left_out"] = lost
+        if leaked:
+            report["editor_only_leaked"] = leaked
         if smoke_seconds is None:
             report["smoke"] = {"status": "skipped"}
         elif not host_can_run(spec):
             report["smoke"] = {"status": "blocked", "reason": f"a {target} build does not run on this machine"}
         else:
             report["smoke"] = self._smoke(binary, mode, out_dir.parent / f"smoke-{target}", smoke_seconds)
-            report["ok"] = not lost and report["smoke"]["status"] == "pass"
+            report["ok"] = not lost and not leaked and report["smoke"]["status"] == "pass"
         return report
 
     def _smoke(self, binary: Path, mode: str, artifacts: Path, seconds: float) -> dict[str, Any]:

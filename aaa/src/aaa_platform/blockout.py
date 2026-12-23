@@ -48,7 +48,20 @@ def bake(
     args = [src, dst, f"{safe_texel:.6f}"]
     if node:
         args.append(node)
-    result = godot.run_tool("blockout_bake", args)
+    try:
+        result = godot.run_tool("blockout_bake", args)
+    except AaaError as error:
+        if error.code == "script_failed":
+            tail = str(error.details.get("tail", ""))
+            line = next((entry for entry in tail.splitlines() if entry.startswith("BUILD BLOCKOUT_BAKE ")), None)
+            if line is not None:
+                payload_err: dict[str, Any] = json.loads(line[len("BUILD BLOCKOUT_BAKE ") :])
+                raise AaaError(
+                    "blockout_bake_failed",
+                    str(payload_err.get("error", error.message)),
+                    log=str(error.details.get("log", "")),
+                ) from None
+        raise
     line = next((entry for entry in result["lines"] if entry.startswith("BUILD BLOCKOUT_BAKE ")), None)
     if line is None:
         raise AaaError(

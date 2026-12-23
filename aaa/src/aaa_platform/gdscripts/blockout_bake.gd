@@ -74,5 +74,5 @@ func _run() -> void:
 
 func _fail(message: String) -> void:
 	print("BUILD BLOCKOUT_BAKE " + JSON.stringify({"ok": false, "error": message}))
-	push_error("blockout_bake: " + message)
-	quit(1)
+	# Exit 0 (matching dependency_check.gd) so Godot.run_tool() returns the structured JSON error to blockout.py.
+	quit(0)

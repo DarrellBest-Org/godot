@@ -22,6 +22,7 @@ const AREA_EPS := 1e-6
 const MIN_DIM := 0.02
 const MIN_VOL := 1e-5
 const POS_QUANT := 10000.0
+const MAX_COORD := 100000.0
 const EDGE_HASH_CELL := 0.01
 const MAX_CELLS := 16384
 const MAX_VERTS_PER_CELL := 4096
@@ -197,7 +198,7 @@ func deserialize_bytes(data: PackedByteArray) -> bool:
 		verts.resize(v_count)
 		for vi in v_count:
 			var p := Vector3(peer.get_float(), peer.get_float(), peer.get_float())
-			if not p.is_finite():
+			if not p.is_finite() or absf(p.x) > MAX_COORD or absf(p.y) > MAX_COORD or absf(p.z) > MAX_COORD:
 				return false
 			verts[vi] = p
 		var f_count := peer.get_u32()
@@ -211,19 +212,27 @@ func deserialize_bytes(data: PackedByteArray) -> bool:
 			var n := Vector3(peer.get_float(), peer.get_float(), peer.get_float())
 			var d := peer.get_float()
 			var fv_count := peer.get_u32()
-			if not n.is_finite() or n.length_squared() < 0.25 or not is_finite(d):
+			var lsq := n.length_squared()
+			if not n.is_finite() or not is_finite(lsq) or lsq < 0.25 or lsq > 4.0:
+				return false
+			if not is_finite(d) or absf(d) > MAX_COORD * 2.0:
 				return false
 			if fv_count < 3 or fv_count > v_count or peer.get_available_bytes() < fv_count * 4:
 				return false
 			var fv := PackedInt32Array()
 			fv.resize(fv_count)
+			var seen_idx := {}
 			for k in fv_count:
 				var idx := peer.get_u32()
-				if idx < 0 or idx >= v_count:
+				if idx < 0 or idx >= v_count or seen_idx.has(idx):
 					return false
+				seen_idx[idx] = true
 				fv[k] = idx
 			faces.append({"verts": fv, "normal": n.normalized(), "d": d, "tag": tag})
-		loaded.append({"verts": verts, "faces": faces, "aabb": _compute_aabb(verts)})
+		var cell := {"verts": verts, "faces": faces, "aabb": _compute_aabb(verts)}
+		if _cell_volume(cell) <= MIN_VOL:
+			return false
+		loaded.append(cell)
 	if peer.get_available_bytes() != 0:
 		return false
 	_cells = loaded
@@ -250,7 +259,7 @@ func add_box(min_pt: Vector3, max_pt: Vector3, tag: int = TAG_SOLID) -> bool:
 	var lo := Vector3(minf(min_pt.x, max_pt.x), minf(min_pt.y, max_pt.y), minf(min_pt.z, max_pt.z))
 	var hi := Vector3(maxf(min_pt.x, max_pt.x), maxf(min_pt.y, max_pt.y), maxf(min_pt.z, max_pt.z))
 	var sz := hi - lo
-	if sz.x < MIN_DIM or sz.y < MIN_DIM or sz.z < MIN_DIM:
+	if sz.x < MIN_DIM or sz.y < MIN_DIM or sz.z < MIN_DIM or sz.x * sz.y * sz.z <= MIN_VOL:
 		return false
 	var cell := _make_box_cell(lo, hi, tag)
 	_insert_cell_disjoint(cell)
@@ -317,8 +326,42 @@ func add_room(origin: Vector3, size: Vector3, wall_thickness: float = 0.25, floo
 	return true
 
 
+## Returns `Vector2i(cell_idx, local_face_idx)` for an exposed face index, or `Vector2i(-1, -1)` if out of range.
+func get_face_cell_ref(exposed_face_idx: int) -> Vector2i:
+	_ensure_exposed()
+	if exposed_face_idx < 0 or exposed_face_idx >= _exposed.size():
+		return Vector2i(-1, -1)
+	var f: Dictionary = _exposed[exposed_face_idx]
+	return Vector2i(int(f["cell"]), int(f["local_face"]))
+
+
+## Finds the exposed face matching `(cell_idx, local_face)` (or closest matching `normal` near `near_point`), or -1.
+func find_exposed_face_for_cell(cell_idx: int, local_face: int, normal: Vector3,
+		near_point: Vector3 = Vector3(INF, INF, INF)) -> int:
+	_ensure_exposed()
+	for fi in _exposed.size():
+		var f: Dictionary = _exposed[fi]
+		if int(f["cell"]) == cell_idx and int(f["local_face"]) == local_face:
+			if (f["normal"] as Vector3).dot(normal) > 0.99:
+				return fi
+	if not near_point.is_finite():
+		return -1
+	var best_idx := -1
+	var best_d2 := INF
+	for fi in _exposed.size():
+		var f: Dictionary = _exposed[fi]
+		if (f["normal"] as Vector3).dot(normal) > 0.99:
+			var d2 := (f["centroid"] as Vector3).distance_squared_to(near_point)
+			if d2 < best_d2:
+				best_d2 = d2
+				best_idx = fi
+	return best_idx
+
+
 ## Pushes (`distance > 0`) or pulls (`distance < 0`) the exposed face `exposed_face_idx` along its outward normal
 ## (metres). Keeps every cell closed and outward-facing; refuses moves that would invert or collapse a cell.
+## When the exposed face is partially occluded by neighboring cells (such as an interior room wall or floor),
+## extrudes or carves only the exposed polygon prism so perpendicular corners and wall supports stay attached.
 func push_pull_face(exposed_face_idx: int, distance: float) -> bool:
 	if not is_finite(distance) or absf(distance) < 1e-5:
 		return false
@@ -340,6 +383,45 @@ func push_pull_face(exposed_face_idx: int, distance: float) -> bool:
 	var new_d := old_d + distance
 	var verts: PackedVector3Array = cell["verts"]
 	var fv: PackedInt32Array = face["verts"]
+	var exposed_verts: PackedVector3Array = target["verts"]
+	var exposed_area := _poly_area_3d(exposed_verts)
+	var cell_face_area := _face_area_3d(verts, fv)
+	if exposed_area < cell_face_area - AREA_EPS * 10.0:
+		var base_poly := _simplify_collinear_3d(exposed_verts)
+		if base_poly.size() < 3:
+			return false
+		if distance > 0.0:
+			var prism := _make_prism_cell(base_poly, normal, distance, int(face["tag"]))
+			if prism.is_empty() or _cell_volume(prism) <= MIN_VOL:
+				return false
+			_insert_cell_disjoint(prism)
+			return true
+		var min_proj := INF
+		for vi in verts.size():
+			min_proj = minf(min_proj, normal.dot(verts[vi]))
+		if new_d <= min_proj + MIN_DIM:
+			return false
+		var recessed := PackedVector3Array()
+		recessed.resize(base_poly.size())
+		var shift_in := normal * distance
+		for k in base_poly.size():
+			recessed[k] = base_poly[k] + shift_in
+		var carve_prism := _make_prism_cell(recessed, normal, -distance, int(face["tag"]))
+		if carve_prism.is_empty() or _cell_volume(carve_prism) <= MIN_VOL:
+			return false
+		var sub := _subtract_planes_from_cell(cell, _cell_planes(carve_prism), int(face["tag"]))
+		if not sub["changed"] or (sub["pieces"] as Array).is_empty():
+			return false
+		var next_cells: Array[Dictionary] = []
+		for idx in _cells.size():
+			if idx == ci:
+				for piece: Dictionary in sub["pieces"]:
+					next_cells.append(piece)
+			else:
+				next_cells.append(_cells[idx])
+		_cells = next_cells
+		_dirty = true
+		return true
 	var all_perp := _neighbors_perpendicular(faces, fi, normal)
 	if distance > 0.0:
 		var updated: Dictionary = {}
@@ -480,7 +562,7 @@ func add_stairs(origin: Vector3, width: float = 1.4, height: float = 3.0, run: f
 		return false
 	var tread := run / float(step_count)
 	var riser := height / float(step_count)
-	if tread < MIN_DIM or riser < MIN_DIM:
+	if tread < MIN_DIM or riser < MIN_DIM or width * tread * riser <= MIN_VOL:
 		return false
 	var half_w := width * 0.5
 	for si in step_count:
@@ -502,7 +584,7 @@ func add_ramp(origin: Vector3, width: float = 1.6, height: float = 1.5, run: flo
 		return false
 	if not (is_finite(width) and is_finite(height) and is_finite(run)):
 		return false
-	if width < MIN_DIM or height < MIN_DIM or run < MIN_DIM:
+	if width < MIN_DIM or height < MIN_DIM or run < MIN_DIM or 0.5 * width * height * run <= MIN_VOL:
 		return false
 	var basis := _horizontal_basis(direction)
 	if absf(basis.determinant()) < 0.5:
@@ -549,8 +631,9 @@ func merge_from(other: AaaBlockoutMesh, xform: Transform3D = Transform3D.IDENTIT
 		return false
 	var flip := det < 0.0
 	var normal_basis := xform.basis.inverse().transposed()
-	for ci in other._cells.size():
-		var src: Dictionary = other._cells[ci]
+	var src_cells: Array[Dictionary] = other._cells.duplicate()
+	for ci in src_cells.size():
+		var src: Dictionary = src_cells[ci]
 		var sverts: PackedVector3Array = src["verts"]
 		var nverts := PackedVector3Array()
 		nverts.resize(sverts.size())
@@ -824,10 +907,12 @@ static func validate_uv2(mesh: ArrayMesh) -> Dictionary:
 		if ta <= 1e-12:
 			zero_area += 1
 		uv2_area_sum += ta
-	# Verify no two UV2 triangles overlap strictly in the interior (using AABB prefilter + SAT).
+	# Verify no two UV2 triangles overlap strictly in the interior (O(T log T) X sweep-and-prune + zero-alloc SAT).
 	var overlaps := 0
 	var tri_aabb: Array[Rect2] = []
 	tri_aabb.resize(tri_count)
+	var order: Array[int] = []
+	order.resize(tri_count)
 	for ti in tri_count:
 		var a := uv2s[indices[ti * 3]]
 		var b := uv2s[indices[ti * 3 + 1]]
@@ -835,15 +920,22 @@ static func validate_uv2(mesh: ArrayMesh) -> Dictionary:
 		var lo := Vector2(minf(a.x, minf(b.x, c.x)), minf(a.y, minf(b.y, c.y)))
 		var hi := Vector2(maxf(a.x, maxf(b.x, c.x)), maxf(a.y, maxf(b.y, c.y)))
 		tri_aabb[ti] = Rect2(lo, hi - lo)
-	for i in tri_count:
+		order[ti] = ti
+	order.sort_custom(func(ia: int, ib: int) -> bool:
+		var xa := tri_aabb[ia].position.x
+		var xb := tri_aabb[ib].position.x
+		return xa < xb if xa != xb else ia < ib)
+	for oi in tri_count:
+		var i := order[oi]
 		var ra := tri_aabb[i]
 		var a0 := uv2s[indices[i * 3]]
 		var a1 := uv2s[indices[i * 3 + 1]]
 		var a2 := uv2s[indices[i * 3 + 2]]
-		for j in range(i + 1, tri_count):
+		for oj in range(oi + 1, tri_count):
+			var j := order[oj]
 			var rb := tri_aabb[j]
-			if ra.end.x <= rb.position.x + 1e-7 or rb.end.x <= ra.position.x + 1e-7:
-				continue
+			if rb.position.x >= ra.end.x - 1e-7:
+				break
 			if ra.end.y <= rb.position.y + 1e-7 or rb.end.y <= ra.position.y + 1e-7:
 				continue
 			if _tris_2d_overlap(a0, a1, a2, uv2s[indices[j * 3]], uv2s[indices[j * 3 + 1]], uv2s[indices[j * 3 + 2]]):
@@ -882,23 +974,22 @@ func _ensure_exposed() -> void:
 			var d := float(f["d"])
 			var canon := _canonical_plane(n, d)
 			var key: Vector4i = canon["key"]
+			var cn: Vector3 = canon["n"]
 			var cd := float(canon["d"])
-			if not buckets.has(key):
-				for delta in [-1, 1]:
-					var alt := Vector4i(key.x, key.y, key.z, key.w + delta)
-					if buckets.has(alt) and absf(float((buckets[alt] as Dictionary)["d"]) - cd) <= SNAP_EPS:
-						key = alt
-						break
-			if not buckets.has(key):
-				buckets[key] = {"n": canon["n"], "d": cd, "pos": [], "neg": []}
-			var bucket: Dictionary = buckets[key]
+			var matched_key := _find_plane_bucket(buckets, key, n, d)
+			var bucket: Dictionary
+			if buckets.has(matched_key):
+				bucket = buckets[matched_key]
+			else:
+				bucket = {"n": cn, "d": cd, "pos": [], "neg": []}
+				buckets[key] = bucket
 			var fv: PackedInt32Array = f["verts"]
 			var poly3 := PackedVector3Array()
 			poly3.resize(fv.size())
 			for k in fv.size():
 				poly3[k] = verts[fv[k]]
 			var entry := {"verts": poly3, "normal": n, "d": d, "tag": int(f["tag"]), "cell": ci, "local_face": fi}
-			if canon["sign"] > 0:
+			if (bucket["n"] as Vector3).dot(n) >= 0.0:
 				(bucket["pos"] as Array).append(entry)
 			else:
 				(bucket["neg"] as Array).append(entry)
@@ -1041,7 +1132,8 @@ func _stitch_t_junctions(raw: Array[Dictionary]) -> Array[Dictionary]:
 				continue
 			var candidates := _edge_vertex_candidates(a, b, ab, by_yz, by_xz, by_xy, x_order)
 			var inserts: Array[Array] = []
-			for cidx in candidates:
+			for cidx_raw in candidates:
+				var cidx := int(cidx_raw)
 				var p := uverts[cidx]
 				if p.distance_squared_to(a) <= SNAP_EPS * SNAP_EPS or p.distance_squared_to(b) <= SNAP_EPS * SNAP_EPS:
 					continue
@@ -1072,24 +1164,22 @@ static func _hash_axis_pair(table: Dictionary, c0: float, c1: float, idx: int) -
 		for ib in range(b0, b1 + 1):
 			var k := Vector2i(ia, ib)
 			if not table.has(k):
-				table[k] = PackedInt32Array([idx])
+				table[k] = [idx]
 			else:
-				var arr: PackedInt32Array = table[k]
-				arr.append(idx)
-				table[k] = arr
+				(table[k] as Array).append(idx)
 
 
 static func _edge_vertex_candidates(a: Vector3, b: Vector3, ab: Vector3, by_yz: Dictionary, by_xz: Dictionary,
-		by_xy: Dictionary, x_order: Array[Array]) -> PackedInt32Array:
+		by_xy: Dictionary, x_order: Array[Array]) -> Array:
 	if absf(ab.y) <= SNAP_EPS and absf(ab.z) <= SNAP_EPS:
 		var k := Vector2i(floori(a.y / EDGE_HASH_CELL), floori(a.z / EDGE_HASH_CELL))
-		return by_yz.get(k, PackedInt32Array()) as PackedInt32Array
+		return by_yz.get(k, []) as Array
 	if absf(ab.x) <= SNAP_EPS and absf(ab.z) <= SNAP_EPS:
 		var k := Vector2i(floori(a.x / EDGE_HASH_CELL), floori(a.z / EDGE_HASH_CELL))
-		return by_xz.get(k, PackedInt32Array()) as PackedInt32Array
+		return by_xz.get(k, []) as Array
 	if absf(ab.x) <= SNAP_EPS and absf(ab.y) <= SNAP_EPS:
 		var k := Vector2i(floori(a.x / EDGE_HASH_CELL), floori(a.y / EDGE_HASH_CELL))
-		return by_xy.get(k, PackedInt32Array()) as PackedInt32Array
+		return by_xy.get(k, []) as Array
 	# General diagonal edge (e.g. ramp slope): X-interval binary search.
 	var lo_x := minf(a.x, b.x) - SNAP_EPS
 	var hi_x := maxf(a.x, b.x) + SNAP_EPS
@@ -1102,7 +1192,7 @@ static func _edge_vertex_candidates(a: Vector3, b: Vector3, ab: Vector3, by_yz: 
 			lo_i = mid + 1
 		else:
 			hi_i = mid
-	var out := PackedInt32Array()
+	var out: Array = []
 	for idx in range(lo_i, x_order.size()):
 		if float(x_order[idx][0]) > hi_x:
 			break
@@ -1790,18 +1880,110 @@ static func _point_in_convex_face(point: Vector3, fv: PackedVector3Array, normal
 	return true
 
 
+static func _poly_area_3d(poly: PackedVector3Array) -> float:
+	if poly.size() < 3:
+		return 0.0
+	var p0 := poly[0]
+	var cross := Vector3.ZERO
+	for k in range(1, poly.size() - 1):
+		cross += (poly[k + 1] - p0).cross(poly[k] - p0)
+	return cross.length() * 0.5
+
+
+static func _simplify_collinear_3d(poly: PackedVector3Array) -> PackedVector3Array:
+	var n := poly.size()
+	if n < 3:
+		return PackedVector3Array()
+	var out := PackedVector3Array()
+	for i in n:
+		var prev := poly[(i + n - 1) % n]
+		var curr := poly[i]
+		var next := poly[(i + 1) % n]
+		var e0 := curr - prev
+		var e1 := next - curr
+		if e0.length_squared() <= 1e-10 or e1.length_squared() <= 1e-10:
+			continue
+		if e0.normalized().cross(e1.normalized()).length_squared() > 1e-8:
+			out.append(curr)
+	return out
+
+
+## Builds a closed convex prism extruded from CW polygon `base_cw` along `+normal * height` (`height > 0`).
+static func _make_prism_cell(base_cw: PackedVector3Array, normal: Vector3, height: float, tag: int) -> Dictionary:
+	var n_pts := base_cw.size()
+	if n_pts < 3 or height < MIN_DIM:
+		return {}
+	var unit_n := normal.normalized()
+	var verts := PackedVector3Array()
+	verts.resize(n_pts * 2)
+	var shift := unit_n * height
+	for i in n_pts:
+		verts[i] = base_cw[i]
+		verts[n_pts + i] = base_cw[i] + shift
+	var faces: Array[Dictionary] = []
+	var bottom_loop := PackedInt32Array()
+	bottom_loop.resize(n_pts)
+	var top_loop := PackedInt32Array()
+	top_loop.resize(n_pts)
+	for i in n_pts:
+		bottom_loop[i] = n_pts - 1 - i
+		top_loop[i] = n_pts + i
+	faces.append(_make_face_checked(verts, bottom_loop, -unit_n, tag))
+	faces.append(_make_face_checked(verts, top_loop, unit_n, tag))
+	for i in n_pts:
+		var j := (i + 1) % n_pts
+		var edge := verts[j] - verts[i]
+		var side_n := unit_n.cross(edge)
+		if side_n.length_squared() <= 1e-12:
+			return {}
+		faces.append(_make_face_checked(verts, PackedInt32Array([i, j, n_pts + j, n_pts + i]), side_n.normalized(), tag))
+	return {"verts": verts, "faces": faces, "aabb": _compute_aabb(verts)}
+
+
 static func _canonical_plane(n: Vector3, d: float) -> Dictionary:
+	var sn := Vector3(
+		0.0 if absf(n.x) < 1e-5 else n.x,
+		0.0 if absf(n.y) < 1e-5 else n.y,
+		0.0 if absf(n.z) < 1e-5 else n.z,
+	).normalized()
 	var flip := false
-	if absf(n.x) > 1e-4:
-		flip = n.x < 0.0
-	elif absf(n.y) > 1e-4:
-		flip = n.y < 0.0
+	if absf(sn.x) > 0.25:
+		flip = sn.x < 0.0
+	elif absf(sn.y) > 0.25:
+		flip = sn.y < 0.0
 	else:
-		flip = n.z < 0.0
-	var cn := -n if flip else n
+		flip = sn.z < 0.0
+	var cn := -sn if flip else sn
 	var cd := -d if flip else d
 	var key := Vector4i(roundi(cn.x * 1000.0), roundi(cn.y * 1000.0), roundi(cn.z * 1000.0), roundi(cd * 1000.0))
 	return {"n": cn, "d": cd, "sign": -1 if flip else 1, "key": key}
+
+
+static func _find_plane_bucket(buckets: Dictionary, key: Vector4i, n: Vector3, d: float) -> Vector4i:
+	if buckets.has(key):
+		var b: Dictionary = buckets[key]
+		if _plane_matches_bucket(b, n, d):
+			return key
+	for delta_w in [-1, 0, 1]:
+		var alt := Vector4i(key.x, key.y, key.z, key.w + delta_w)
+		if buckets.has(alt) and _plane_matches_bucket(buckets[alt] as Dictionary, n, d):
+			return alt
+	# Rotated/off-axis fallback: check existing buckets directly (only runs once per newly seen off-axis plane).
+	for existing_key: Vector4i in buckets:
+		if _plane_matches_bucket(buckets[existing_key] as Dictionary, n, d):
+			return existing_key
+	return key
+
+
+static func _plane_matches_bucket(bucket: Dictionary, n: Vector3, d: float) -> bool:
+	var bn: Vector3 = bucket["n"]
+	var bd := float(bucket["d"])
+	var dot := bn.dot(n)
+	if dot > 0.9999 and absf(bd - d) <= SNAP_EPS:
+		return true
+	if dot < -0.9999 and absf(bd + d) <= SNAP_EPS:
+		return true
+	return false
 
 
 static func _plane_frame(n: Vector3) -> Dictionary:
@@ -1832,20 +2014,35 @@ static func _tag_color(tag: int) -> Color:
 
 
 static func _tris_2d_overlap(a0: Vector2, a1: Vector2, a2: Vector2, b0: Vector2, b1: Vector2, b2: Vector2) -> bool:
-	var ta: Array[Vector2] = [a0, a1, a2]
-	var tb: Array[Vector2] = [b0, b1, b2]
-	var pair: Array = [ta, tb]
-	for t_raw in pair:
-		var tri: Array[Vector2] = t_raw
-		for i in 3:
-			var edge := tri[(i + 1) % 3] - tri[i]
-			var axis := Vector2(-edge.y, edge.x)
-			if axis.length_squared() <= 1e-16:
-				continue
-			var min_a := minf(axis.dot(a0), minf(axis.dot(a1), axis.dot(a2)))
-			var max_a := maxf(axis.dot(a0), maxf(axis.dot(a1), axis.dot(a2)))
-			var min_b := minf(axis.dot(b0), minf(axis.dot(b1), axis.dot(b2)))
-			var max_b := maxf(axis.dot(b0), maxf(axis.dot(b1), axis.dot(b2)))
-			if max_a <= min_b + 1e-7 or max_b <= min_a + 1e-7:
-				return false
+	if _tri_separated_on_edge(a0, a1, a0, a1, a2, b0, b1, b2):
+		return false
+	if _tri_separated_on_edge(a1, a2, a0, a1, a2, b0, b1, b2):
+		return false
+	if _tri_separated_on_edge(a2, a0, a0, a1, a2, b0, b1, b2):
+		return false
+	if _tri_separated_on_edge(b0, b1, a0, a1, a2, b0, b1, b2):
+		return false
+	if _tri_separated_on_edge(b1, b2, a0, a1, a2, b0, b1, b2):
+		return false
+	if _tri_separated_on_edge(b2, b0, a0, a1, a2, b0, b1, b2):
+		return false
 	return true
+
+
+static func _tri_separated_on_edge(e0: Vector2, e1: Vector2, a0: Vector2, a1: Vector2, a2: Vector2,
+		b0: Vector2, b1: Vector2, b2: Vector2) -> bool:
+	var ax := -(e1.y - e0.y)
+	var ay := e1.x - e0.x
+	if ax * ax + ay * ay <= 1e-16:
+		return false
+	var pa0 := ax * a0.x + ay * a0.y
+	var pa1 := ax * a1.x + ay * a1.y
+	var pa2 := ax * a2.x + ay * a2.y
+	var pb0 := ax * b0.x + ay * b0.y
+	var pb1 := ax * b1.x + ay * b1.y
+	var pb2 := ax * b2.x + ay * b2.y
+	var min_a := minf(pa0, minf(pa1, pa2))
+	var max_a := maxf(pa0, maxf(pa1, pa2))
+	var min_b := minf(pb0, minf(pb1, pb2))
+	var max_b := maxf(pb0, maxf(pb1, pb2))
+	return max_a <= min_b + 1e-7 or max_b <= min_a + 1e-7
