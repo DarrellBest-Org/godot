@@ -26,7 +26,7 @@ branches' coordinates were moved into the first set in the file (2026-12-22), th
 
 `aaa grow-tree ../sources/trees/NAME.json` (seed 0), leaves from photographs of the species, bark from Poly Haven; authors
 and links are in `sources/trees/SOURCES.md`. Stand-ins as above, 256 px, with
-`--shade-density 4.5` for all but the alder and the oak.
+`--shade-density 4.5` for the cottonwood, toyon, redbud and elderberry.
 
 | Model | Species | Height, spread | Triangles | Licence |
 |---|---|---|---|---|
