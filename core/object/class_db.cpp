@@ -2228,17 +2228,20 @@ Variant ClassDB::_class_get_cached_default_property_value(const StringName &p_cl
 }
 
 Variant ClassDB::class_get_default_property_value(const StringName &p_class, const StringName &p_property, bool *r_valid) {
+	HashMap<StringName, Variant> new_values;
 	{
 		Locker::Lock lock(Locker::STATE_READ);
 		if (default_values_cached.has(p_class)) {
 			return _class_get_cached_default_property_value(p_class, p_property, r_valid);
 		}
+		// Defaults from `ADD_PROPERTY_DEFAULT` stay, and their getters must not be called: some fail on a plain instance.
+		if (const HashMap<StringName, Variant> *registered = default_values.getptr(p_class)) {
+			new_values = *registered;
+		}
 	}
 	// Do NOT hold the ClassDB lock while instantiating the class or calling get_property_list()/get():
 	// that is arbitrary code which can block on other threads (e.g. RenderingServer calls that sync
 	// with the main thread's command queue), while those threads may be waiting on this lock.
-	HashMap<StringName, Variant> new_values;
-
 	Object *c = nullptr;
 	bool cleanup_c = false;
 
