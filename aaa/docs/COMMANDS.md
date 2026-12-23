@@ -45,6 +45,7 @@ review), 2 usage error or missing tool.
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa explore [res://SCENE.tscn] [--minutes M] [--seed N] [--cell M] [--fall-depth M] [--stop-when-explored] [--headless] [--quality Q] [--resolution WxH] [--out DIR] [--timeout S]` | Runs the exploratory QA bot (`addons/aaa_harness/explorer.gd`) for up to `--minutes` of game time using real inputs, visiting unexplored areas and reporting falls out of the world, stuck spots, floor holes and script/engine errors, each with a reproducible `--spot`, plus an annotated `coverage_map.png`. With `--headless` passes `--fixed-fps 60` so 60 Hz physics runs at full CPU speed. Exit 1 if any fault is found. See "Exploratory QA bot" |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
@@ -102,6 +103,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `import_ies` | service, CLI and MCP (`tests/test_ies.py`) | see "IES profiles" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
+| `explore` | unit + check (`tests/test_explore.py`) | exploratory QA bot (`addons/aaa_harness/explorer.gd`), coverage map PNG and `--spot` fault reports |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `survey` | service yes (tests), MCP wrapper no | |
 | `compare_images` | yes | |
@@ -145,6 +147,7 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `look` | `yaw_degrees`, `pitch_degrees` | state |
 | `place` | `position` [x,y,z], `yaw_degrees` | state |
 | `route` | `name` | route result |
+| `explore` | `minutes`, `seed`, `cell_size`, `fall_depth`, `stop_when_explored` | exploratory QA result: faults with `--spot`, coverage, `cpu_ms`, `memory_bytes` |
 | `perf` | `seconds`, `samples` | frame time summary |
 | `pause`, `resume` | | paused |
 | `reset` | | reloads the scene, state |
@@ -1936,3 +1939,37 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Exploratory QA bot (`addons/aaa_harness/explorer.gd`, `aaa explore`)
+
+An automated frontier-exploration bot (T12) that drives any game's `aaa_player` exclusively through real Godot inputs
+(`move_forward`, `move_back`, `move_left`, `move_right`, `sprint`, `jump` and `InputEventMouseMotion`), visits
+unexplored areas, and reports four classes of faults, each with a reproducible `--spot` and CLI `reproduce` command:
+
+- **`fall_out_of_world`**: the player drops more than `fall_depth` (default 6.0 m) below the lowest confirmed safe floor
+  while falling. The `--spot` points at the drop entry rim; the cell is marked as a hazard and the bot recovers to its
+  last safe spot to keep exploring.
+- **`hole`**: either a sheer floor pit drop (`>= 1.8` m below the floor, confirmed on two waist-guarded downward rays) or
+  a narrow void seam/crack in the floor collider (confirmed 8 cm apart with solid floor across or on both sides, so
+  zero-width modular tile seams never trigger false reports).
+- **`stuck`**: when forward progress stalls for 1.1 s, the bot runs a five-phase real-input escape sequence (back,
+  left+back+jump, right+back+jump, turn +90 deg + forward + jump, turn +180 deg + forward + jump, 3.25 s total). Normal
+  walls and corners escape cleanly and only mark the blocked cell edge; only places where the player remains trapped
+  within 0.85 m are reported as `stuck`.
+- **`error`**: any engine or script error captured by `ErrorLog` during exploration, reported with the player's `--spot`
+  and the error message.
+
+**Efficiency and determinism:**
+- Not an autoload: `explorer.gd` is instantiated only on demand and keeps `_process` and `_physics_process` disabled
+  (with zero grid buffers allocated) until `begin()` is called.
+- Zero per-frame heap allocation: flat pre-allocated `PackedByteArray` / `PackedInt32Array` / `PackedFloat32Array` grid
+  (default 128 x 128 cells at 1.5 m = 192 m x 192 m, ~0.45 MB), generation-stamped BFS frontier planner, one reused
+  `PhysicsRayQueryParameters3D`, and a 4-slot `InputEventMouseMotion` ring.
+- Budget: 0.5 ms per physics tick for bot logic on a 2020 desktop core (test allows 2x = 1.0 ms); 20 seeded faults in
+  10 minutes of game time.
+- Same seed gives the same exploration path and fault list on fixed-step physics.
+- Proof / debug view: `coverage_map.png` (annotated top-down map with visited cells, hazards, bot trail, spawn diamond,
+  and color-coded fault pins `F`, `H`, `S`, `E`) plus `explore.json`.
+
+Headless check (20 seeded faults, identical clean copy, spot reproduction, determinism, idle cost and CPU/memory budget):
+`godot --headless --path game --script res://addons/aaa_harness/explorer_check.gd -- <work_dir>` (`tests/test_explore.py`).
