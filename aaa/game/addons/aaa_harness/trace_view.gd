@@ -136,9 +136,12 @@ func draw_count() -> int:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not (event is InputEventMouseButton):
+	if not visible or not (event is InputEventMouseButton):
 		return
-	var mb := event as InputEventMouseButton
+	_handle_mouse_button(event as InputEventMouseButton)
+
+
+func _handle_mouse_button(mb: InputEventMouseButton) -> void:
 	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if not _bars_rect.has_point(mb.position):

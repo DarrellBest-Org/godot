@@ -755,6 +755,9 @@ def test_godot_edge_cases_two_instances_clocks_and_debug_view(trace_report: tupl
     two = report["two_instances"]
     assert two["names_a"] == ["only_in_a"]
     assert two["names_b"] == ["after_a_stopped", "only_in_b", "still_running_in_b"]
+    ef = two["enabled_flags"]
+    assert not ef["before"] and ef["after_a"] and ef["a_paused_b_running"] and ef["a_stopped_b_running"]
+    assert not ef["both_stopped"] and ef["abandoned_running"] and not ef["after_drop"]
 
     clocks = report["clocks"]
     assert clocks["frame_count"] == 3
@@ -775,6 +778,9 @@ def test_godot_cpu_and_memory_limits(trace_report: tuple[Path, dict[str, Any]]) 
     # 2x allowance on CPU limits for slower test runners (targets: 0.1 us idle, 1.0 us recording).
     assert lim["idle_us_per_scope_median"] <= 0.2, lim
     assert lim["idle_alloc_bytes"] == 0, lim
+    # Unguarded direct `tr.begin`/`tr.end` calls must add <= 0.1 us above two empty GDScript calls on this binary.
+    assert lim["idle_unguarded_us_per_scope_median"] <= lim["noop_call_pair_us_median"] + 0.1, lim
+    assert lim["idle_unguarded_alloc_bytes"] == 0, lim
     assert lim["recording_us_per_scope_median"] <= 2.0, lim
     assert lim["recording_alloc_bytes"] == 0, lim
 
@@ -784,7 +790,8 @@ def test_godot_cpu_and_memory_limits(trace_report: tuple[Path, dict[str, Any]]) 
     assert long_run["memory_bytes"] < 200_000_000, long_run
     assert long_run["static_mem_delta_bytes"] < 200_000_000, long_run
     print(
-        f"trace limits: idle={lim['idle_us_per_scope_median']:.3f} us/scope, "
+        f"trace limits: idle={lim['idle_us_per_scope_median']:.3f} us/scope "
+        f"(unguarded={lim['idle_unguarded_us_per_scope_median']:.3f} vs noop={lim['noop_call_pair_us_median']:.3f}), "
         f"recording={lim['recording_us_per_scope_median']:.3f} us/scope, "
         f"60s@500/frame={long_run['memory_bytes'] / (1024 * 1024):.1f} MiB "
         f"(static delta {long_run['static_mem_delta_bytes'] / (1024 * 1024):.1f} MiB, {long_run['cpu_ms']:.0f} ms)"

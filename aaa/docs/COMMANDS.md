@@ -1949,7 +1949,9 @@ Limits:
 - `begin(name)` / `end(name = "")`: nested CPU timing scopes per thread. The main thread records lock-free into
   pre-allocated chunked `PackedInt64Array` / `PackedInt32Array` buffers (12 bytes per half-event, 24 bytes per scope);
   worker threads record into separate per-thread tracks behind a mutex so threads never mix. Passing `name` to `end()`
-  detects and names any unclosed inner scopes; omitting it closes the innermost open scope.
+  detects and names any unclosed inner scopes; omitting it closes the innermost open scope. `AaaTrace.enabled` is a
+  public static bool checked first by every entry method and usable at hot call sites (`if AaaTrace.enabled:`) to skip
+  GDScript call overhead and string construction when no tracer is recording.
 - `counter(name, value)`: records finite numeric samples per thread (empty names and NaN/Inf are rejected and counted).
 - `mark_frame()`: marks frame boundaries on the main thread for any clock (30, 60, 144 fps or variable). Paused intervals
   between `pause()` and `resume()` are excluded from frame durations.

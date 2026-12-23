@@ -405,15 +405,18 @@ func _check_edge_cases(work_dir: String) -> Dictionary:
 
 
 func _check_two_instances() -> Dictionary:
+	var enabled_before := Trace.enabled
 	var a := Trace.new()
 	var b := Trace.new()
 	a.start()
+	var enabled_after_a := Trace.enabled
 	b.start()
 	a.mark_frame()
 	b.mark_frame()
 	a.begin("only_in_a")
 	b.begin("only_in_b")
 	a.pause()
+	var enabled_a_paused_b_running := Trace.enabled
 	a.begin("paused_in_a")
 	a.end("paused_in_a")
 	b.begin("still_running_in_b")
@@ -422,9 +425,17 @@ func _check_two_instances() -> Dictionary:
 	a.end("only_in_a")
 	b.end("only_in_b")
 	a.stop()
+	var enabled_a_stopped_b_running := Trace.enabled
 	b.begin("after_a_stopped")
 	b.end("after_a_stopped")
 	b.stop()
+	var enabled_both_stopped := Trace.enabled
+	# Verify an abandoned instance dropped while recording clears static `enabled` via NOTIFICATION_PREDELETE.
+	var abandoned := Trace.new()
+	abandoned.start()
+	var enabled_abandoned_running := Trace.enabled
+	abandoned = null
+	var enabled_after_drop := Trace.enabled
 	var sa := a.summarize()
 	var sb := b.summarize()
 	var names_a: Array[String] = []
@@ -437,7 +448,19 @@ func _check_two_instances() -> Dictionary:
 	names_b.sort()
 	a.clear()
 	b.clear()
-	return {"names_a": names_a, "names_b": names_b}
+	return {
+		"names_a": names_a,
+		"names_b": names_b,
+		"enabled_flags": {
+			"before": enabled_before,
+			"after_a": enabled_after_a,
+			"a_paused_b_running": enabled_a_paused_b_running,
+			"a_stopped_b_running": enabled_a_stopped_b_running,
+			"both_stopped": enabled_both_stopped,
+			"abandoned_running": enabled_abandoned_running,
+			"after_drop": enabled_after_drop,
+		},
+	}
 
 
 func _check_clocks() -> Dictionary:
@@ -530,9 +553,13 @@ func _check_debug_view() -> Dictionary:
 	}
 
 
+static func _noop_scope(_name: String) -> void:
+	pass
+
+
 func _check_limits() -> Dictionary:
-	# 1. Idle cost: 5 batches x 20,000 scopes = 100,000 scopes when not recording.
-	# Pre-size batch array BEFORE sampling static memory so harness storage does not pollute idle_alloc_bytes.
+	# 1a. Idle guarded scope: one static bool read (`if Trace.enabled:`) before begin/end (5 x 20,000 = 100,000).
+	# Pre-size batch arrays BEFORE sampling static memory so harness storage does not pollute alloc deltas.
 	var tr := Trace.new()
 	var idle_batches := PackedFloat64Array()
 	idle_batches.resize(5)
@@ -541,13 +568,41 @@ func _check_limits() -> Dictionary:
 	for b in 5:
 		var t0 := Time.get_ticks_usec()
 		for _i in 20000:
-			tr.begin("bench_scope")
-			tr.end("bench_scope")
+			if Trace.enabled:
+				tr.begin("bench_scope")
+			if Trace.enabled:
+				tr.end("bench_scope")
 		var dt := Time.get_ticks_usec() - t0
 		idle_total_us += dt
 		idle_batches[b] = float(dt) / 20000.0
 	var idle_mem_delta := maxi(0, OS.get_static_memory_usage() - idle_mem_before)
 	idle_batches.sort()
+
+	# 1b. Idle unguarded direct call (`tr.begin` + `tr.end`) vs empty GDScript call-pair floor on this binary.
+	var unguarded_batches := PackedFloat64Array()
+	unguarded_batches.resize(5)
+	var unguarded_mem_before := OS.get_static_memory_usage()
+	var unguarded_total_us := 0
+	for b in 5:
+		var t0 := Time.get_ticks_usec()
+		for _i in 20000:
+			tr.begin("bench_scope")
+			tr.end("bench_scope")
+		var dt := Time.get_ticks_usec() - t0
+		unguarded_total_us += dt
+		unguarded_batches[b] = float(dt) / 20000.0
+	var unguarded_mem_delta := maxi(0, OS.get_static_memory_usage() - unguarded_mem_before)
+	unguarded_batches.sort()
+
+	var noop_batches := PackedFloat64Array()
+	noop_batches.resize(5)
+	for b in 5:
+		var t0 := Time.get_ticks_usec()
+		for _i in 20000:
+			_noop_scope("bench_scope")
+			_noop_scope("bench_scope")
+		noop_batches[b] = float(Time.get_ticks_usec() - t0) / 20000.0
+	noop_batches.sort()
 
 	# 2. Recording cost: 5 batches x 20,000 scopes = 100,000 scopes, pre-allocated chunk (zero per-frame alloc).
 	tr.start(220000)
@@ -594,6 +649,11 @@ func _check_limits() -> Dictionary:
 		"idle_us_per_scope_max": idle_batches[4],
 		"idle_cpu_ms": idle_total_us / 1000.0,
 		"idle_alloc_bytes": idle_mem_delta,
+		"idle_unguarded_us_per_scope_median": unguarded_batches[2],
+		"idle_unguarded_us_per_scope_max": unguarded_batches[4],
+		"idle_unguarded_cpu_ms": unguarded_total_us / 1000.0,
+		"idle_unguarded_alloc_bytes": unguarded_mem_delta,
+		"noop_call_pair_us_median": noop_batches[2],
 		"recording_us_per_scope_median": rec_batches[2],
 		"recording_us_per_scope_max": rec_batches[4],
 		"recording_cpu_ms": rec_total_us / 1000.0,

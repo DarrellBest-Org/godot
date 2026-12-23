@@ -63,6 +63,13 @@ class _ThreadTrack extends RefCounted:
 	var ctr_cap := 0
 
 
+## True whenever at least one `AaaTrace` instance is currently recording. Checked first by `begin`/`end`/
+## `counter`/`mark_frame` and exposed for hot-loop callers (`if AaaTrace.enabled:`) to skip GDScript call
+## overhead and string work completely when idle.
+static var enabled := false
+static var _enabled_count := 0
+static var _enabled_mutex := Mutex.new()
+
 var _recording := false
 var _paused := false
 var _active := false
@@ -107,6 +114,11 @@ var _worker_invalid_values := 0
 var _listeners: Array[Callable] = []
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _recording:
+		_set_recording_state(false)
+
+
 ## Begins a new recording session, clearing any prior data and pre-allocating the first main-thread chunk so
 ## steady frames allocate nothing. `initial_capacity` is clamped to a safe range within `max_memory_bytes`.
 func start(initial_capacity: int = DEFAULT_CHUNK_EVENTS, max_memory_bytes: int = DEFAULT_MAX_MEMORY_BYTES) -> void:
@@ -131,7 +143,7 @@ func start(initial_capacity: int = DEFAULT_CHUNK_EVENTS, max_memory_bytes: int =
 	_stop_usec = _start_usec
 	_active = true
 	_paused = false
-	_recording = true
+	_set_recording_state(true)
 	_worker_mutex.unlock()
 	_notify_listeners("started")
 
@@ -143,7 +155,7 @@ func pause() -> void:
 	if not _recording:
 		_worker_mutex.unlock()
 		return
-	_recording = false
+	_set_recording_state(false)
 	_paused = true
 	var now := Time.get_ticks_usec()
 	_stop_usec = now
@@ -161,7 +173,7 @@ func resume() -> void:
 	var now := Time.get_ticks_usec()
 	_append_main_control(now, CONTROL_RESUME)
 	_paused = false
-	_recording = true
+	_set_recording_state(true)
 	_worker_mutex.unlock()
 	_notify_listeners("resumed")
 
@@ -174,7 +186,7 @@ func stop() -> void:
 		return
 	if not _paused:
 		_stop_usec = Time.get_ticks_usec()
-	_recording = false
+	_set_recording_state(false)
 	_paused = false
 	_active = false
 	_worker_mutex.unlock()
@@ -227,17 +239,45 @@ func set_thread_name(thread_name: String, thread_id: int = -1) -> void:
 
 
 ## Opens a named timing scope on the calling thread. Must be paired with `end(scope_name)` on the same thread.
+## Checks the static `enabled` flag first with a minimal stack frame; hot loops may also guard with
+## `if AaaTrace.enabled:` to skip the GDScript call and any string construction when idle.
 func begin(scope_name: String) -> void:
-	if not _recording:
+	if not enabled or not _recording:
 		return
-	var key := scope_name if scope_name.length() <= MAX_NAME_CHARS else scope_name.substr(0, MAX_NAME_CHARS)
+	_begin_active(scope_name)
+
+
+## Closes a timing scope on the calling thread. Passing `scope_name` enables unclosed-scope diagnosis;
+## omitting it closes the innermost open scope on the calling thread.
+func end(scope_name: String = "") -> void:
+	if not enabled or not _recording:
+		return
+	_end_active(scope_name)
+
+
+## Records a numeric counter sample on the calling thread. Non-finite values (NaN, +/-Inf) and empty names
+## are rejected cleanly and counted in `invalid_values()`.
+func counter(counter_name: String, value: float) -> void:
+	if not enabled or not _recording:
+		return
+	_counter_active(counter_name, value)
+
+
+## Marks the start of a new frame on the main thread (works identically at 30, 60, 144 fps or variable rates).
+func mark_frame() -> void:
+	if not enabled or not _recording:
+		return
+	_mark_frame_active()
+
+
+func _begin_active(scope_name: String) -> void:
 	var tid := OS.get_thread_caller_id()
 	if tid == _main_tid:
-		var name_id: int = _main_names.get(key, 0)
+		var name_id: int = _main_names.get(scope_name, 0)
 		if name_id == 0:
-			if key.is_empty():
+			if scope_name.is_empty():
 				return
-			name_id = _intern_main_name(key)
+			name_id = _intern_main_name(scope_name)
 			if name_id == 0:
 				return
 		var idx := _cur_idx
@@ -249,24 +289,17 @@ func begin(scope_name: String) -> void:
 		_cur_meta[idx] = name_id << 2
 		_cur_idx = idx + 1
 	else:
-		_record_worker(tid, key, KIND_BEGIN)
+		_record_worker(tid, scope_name, KIND_BEGIN)
 
 
-## Closes a timing scope on the calling thread. Passing `scope_name` enables unclosed-scope diagnosis;
-## omitting it closes the innermost open scope on the calling thread.
-func end(scope_name: String = "") -> void:
-	if not _recording:
-		return
-	var key := scope_name if scope_name.length() <= MAX_NAME_CHARS else scope_name.substr(0, MAX_NAME_CHARS)
+func _end_active(scope_name: String) -> void:
 	var tid := OS.get_thread_caller_id()
 	if tid == _main_tid:
-		var name_id := 0
-		if not key.is_empty():
-			name_id = _main_names.get(key, 0)
+		var name_id: int = _main_names.get(scope_name, 0)
+		if name_id == 0 and not scope_name.is_empty():
+			name_id = _intern_main_name(scope_name)
 			if name_id == 0:
-				name_id = _intern_main_name(key)
-				if name_id == 0:
-					return
+				return
 		var idx := _cur_idx
 		if idx >= _cur_cap:
 			if not _advance_main_chunk():
@@ -276,17 +309,12 @@ func end(scope_name: String = "") -> void:
 		_cur_meta[idx] = (name_id << 2) | KIND_END
 		_cur_idx = idx + 1
 	else:
-		_record_worker(tid, key, KIND_END)
+		_record_worker(tid, scope_name, KIND_END)
 
 
-## Records a numeric counter sample on the calling thread. Non-finite values (NaN, +/-Inf) and empty names
-## are rejected cleanly and counted in `invalid_values()`.
-func counter(counter_name: String, value: float) -> void:
-	if not _recording:
-		return
+func _counter_active(counter_name: String, value: float) -> void:
 	if counter_name.is_empty():
 		return
-	var key := counter_name if counter_name.length() <= MAX_NAME_CHARS else counter_name.substr(0, MAX_NAME_CHARS)
 	var tid := OS.get_thread_caller_id()
 	if not is_finite(value):
 		if tid == _main_tid:
@@ -298,9 +326,9 @@ func counter(counter_name: String, value: float) -> void:
 			_worker_mutex.unlock()
 		return
 	if tid == _main_tid:
-		var name_id: int = _main_names.get(key, 0)
+		var name_id: int = _main_names.get(counter_name, 0)
 		if name_id == 0:
-			name_id = _intern_main_name(key)
+			name_id = _intern_main_name(counter_name)
 			if name_id == 0:
 				return
 		var idx := _main_ctr_idx
@@ -313,13 +341,10 @@ func counter(counter_name: String, value: float) -> void:
 		_main_ctr_val[idx] = 0.0 if value == 0.0 else value
 		_main_ctr_idx = idx + 1
 	else:
-		_record_worker_counter(tid, key, 0.0 if value == 0.0 else value)
+		_record_worker_counter(tid, counter_name, 0.0 if value == 0.0 else value)
 
 
-## Marks the start of a new frame on the main thread (works identically at 30, 60, 144 fps or variable rates).
-func mark_frame() -> void:
-	if not _recording:
-		return
+func _mark_frame_active() -> void:
 	var tid := OS.get_thread_caller_id()
 	if tid == _main_tid:
 		var idx := _cur_idx
@@ -821,9 +846,21 @@ func frame_spans(frame_index: int, target_fps: float = 60.0) -> Dictionary:
 
 # --- internal helpers -----------------------------------------------------------------------------------------
 
+func _set_recording_state(on: bool) -> void:
+	if _recording == on:
+		return
+	_recording = on
+	_enabled_mutex.lock()
+	_enabled_count += 1 if on else -1
+	if _enabled_count < 0:
+		_enabled_count = 0
+	enabled = _enabled_count > 0
+	_enabled_mutex.unlock()
+
+
 func _reset_storage() -> void:
 	_worker_mutex.lock()
-	_recording = false
+	_set_recording_state(false)
 	_paused = false
 	_active = false
 	_main_tid = 0
@@ -868,7 +905,11 @@ func _notify_listeners(event_kind: String) -> void:
 		_listeners.erase(cb)
 
 
-func _intern_main_name(key: String) -> int:
+func _intern_main_name(scope_name: String) -> int:
+	var key := scope_name if scope_name.length() <= MAX_NAME_CHARS else scope_name.substr(0, MAX_NAME_CHARS)
+	var existing: int = _main_names.get(key, 0)
+	if existing != 0:
+		return existing
 	if _main_id_to_name.size() >= MAX_NAMES:
 		_main_dropped_events += 1
 		return 0
@@ -878,7 +919,11 @@ func _intern_main_name(key: String) -> int:
 	return new_id
 
 
-func _intern_worker_name_locked(key: String) -> int:
+func _intern_worker_name_locked(scope_name: String) -> int:
+	var key := scope_name if scope_name.length() <= MAX_NAME_CHARS else scope_name.substr(0, MAX_NAME_CHARS)
+	var existing: int = _worker_names.get(key, 0)
+	if existing != 0:
+		return existing
 	if _worker_id_to_name.size() >= MAX_NAMES:
 		_worker_dropped_events += 1
 		return 0
