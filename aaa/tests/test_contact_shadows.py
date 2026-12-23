@@ -31,6 +31,16 @@ def _grown(mask: np.ndarray, pixels: int) -> np.ndarray:
     return np.asarray(windows.any(axis=(2, 3)))
 
 
+def _work_per_pixel(counts: dict[str, int], size: list[int]) -> dict[str, float]:
+    pixels = size[0] * size[1]
+    reads = sum(count for name, count in counts.items() if name.endswith("_reads"))
+    return {
+        "rays": round(counts["marched"] / pixels, 4),
+        "steps": round(counts["steps"] / pixels, 3),
+        "reads": round(reads / pixels, 3),
+    }
+
+
 @pytest.mark.godot
 @pytest.mark.render
 def test_contact_shadows(settings: Settings, tmp_path: Path) -> None:
@@ -49,6 +59,41 @@ def test_contact_shadows(settings: Settings, tmp_path: Path) -> None:
     # Nothing to cast a shadow: an empty floor, seen at a low angle, never shades itself, with or without MSAA.
     assert np.array_equal(frames["bare_on"], frames["bare_off"])
     assert np.array_equal(frames["bare_msaa_on"], frames["bare_msaa_off"])
+
+    # What the effect leaves out (`cull`) changes nothing: the frame is that of a march from every pixel,
+    # but for a level of rounding.
+    for case, every in (
+        ("on", "every_pixel"),
+        ("near_on", "near_every_pixel"),
+        ("msaa_on", "msaa_every_pixel"),
+        ("omni_on", "omni_every_pixel"),
+        ("wide_blur", "wide_blur_every_pixel"),
+    ):
+        assert np.abs(frames[case] - frames[every]).max() <= 1, case
+    # A viewport that grows gets buffers that fit it.
+    assert np.array_equal(frames["grown"], frames["on"])
+
+    # And saves nearly all of the work: rays sent, points along them, and reads of textures and tiles for each pixel.
+    work = {name: _work_per_pixel(counts, size=report["size"]) for name, counts in report["work"].items()}
+    print(json.dumps({"work_per_pixel": work}))
+    for case, every in (("on", "every_pixel"), ("near_on", "near_every_pixel")):
+        assert work[case]["rays"] < 0.15 * work[every]["rays"], case
+        assert work[case]["steps"] < 0.15 * work[every]["steps"], case
+        assert work[case]["reads"] < 0.2 * work[every]["reads"], case
+    assert work["on"]["reads"] < 4.5
+    assert work["msaa_on"]["reads"] < 5.5
+    # An empty floor costs a look at each tile and nothing else.
+    assert work["bare_on"]["rays"] == 0.0 and work["bare_on"]["reads"] < 1.0
+    # The cheaper settings are cheaper in what they are meant to be.
+    assert work["medium"]["steps"] < 0.7 * work["on"]["steps"]
+    assert work["half"]["rays"] < 0.3 * work["on"]["rays"]
+    assert work["half"]["reads"] < 0.75 * work["on"]["reads"]
+    assert work["low_quality"]["steps"] < 0.2 * work["on"]["steps"]
+
+    # The presets set three properties and are read back; any other value reads CUSTOM; a scene saves only the three.
+    quality = report["quality"]
+    assert quality["presets"] == {"1": [1, 12, 0.5, 1], "2": [2, 16, 1, 1], "3": [3, 24, 1, 1]}
+    assert quality["default"] == 3 and quality["custom"] == 0 and quality["stored"] == 0
 
     light = {name: _linear(frame) for name, frame in frames.items()}
     for case in ("", "near_", "msaa_", "low_", "omni_", "spot_"):
@@ -78,6 +123,21 @@ def test_contact_shadows(settings: Settings, tmp_path: Path) -> None:
     assert errors["low_slats"][1] < 0.7 * errors["low_slats"][0]
     # The other patches must not get worse by more than the 8-bit steps of a few edge pixels.
     assert all(after <= before + 0.002 for before, after in errors.values()), errors
+
+    # What the cheaper settings lose. Half resolution misses more than 5% (it is not the default for that): held here to
+    # what it is, and to being better than no effect under the lips.
+    def slats(case: str) -> float:
+        patch = patches["far"]["slats"]
+        return float(np.abs(light[case][patch] - light["reference"][patch]).mean())
+
+    cheaper = {case: round(slats(case), 4) for case in ("off", "on", "medium", "half", "low_quality")}
+    print(json.dumps({"slats_error": cheaper}))
+    assert cheaper["medium"] < 1.25 * cheaper["on"]
+    assert cheaper["half"] < 1.65 * cheaper["on"] and cheaper["half"] < 0.75 * cheaper["off"]
+    assert cheaper["low_quality"] < 0.85 * cheaper["off"]
+    for case in ("medium", "half", "low_quality"):
+        assert (frames[case] <= frames["off"]).all(), case
+        assert np.array_equal(frames[case][patches["far"]["open"]], frames["off"][patches["far"]["open"]]), case
 
     taken = light["off"] - light["on"] > 0.02
     shaded = light["shade"] + 0.02 >= light["reference"]

@@ -6,7 +6,9 @@ extends SceneTree
 ##     godot --path game --script res://slices/contact/assets_check.gd -- <out png> '<case json>'
 ##
 ## Case keys: engine (bool), length (0 to 2), thickness, blur, effect (AaaContactShadows properties), tight (bool),
-## reference (bool: a 16384 shadow map, next to no bias). Prints GPU_MS, the mean GPU time of frames 3 to 5 (real on a
+## reference (bool: a 16384 shadow map, next to no bias), msaa (0 to 3, a Viewport.MSAA; else the project's, which is
+## 2x: llvmpipe leaves the depth empty then and the effect does nothing), count (print WORK: the effect's work, see
+## AaaContactShadows.count_work; slow, so not when timing). Prints GPU_MS, the mean GPU time of frames 3 to 5 (real on a
 ## GPU, meaningless on llvmpipe). Needs a renderer. Do not leave an override.cfg with the contact_shadow setting in the
 ## project: the case sets the project setting itself, and an override would turn the engine's on in every case.
 
@@ -38,6 +40,10 @@ func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var case: Dictionary = JSON.parse_string(args[1]) if args.size() > 1 else {}
 	root.size = SIZE
+	if case.has("msaa"):
+		root.msaa_3d = int(case["msaa"]) as Viewport.MSAA
+	if case.has("effect") and root.msaa_3d == Viewport.MSAA_2X and "llvmpipe" in RenderingServer.get_video_adapter_name():
+		push_warning("assets_check: llvmpipe leaves the depth empty under 2x MSAA, so the effect does nothing; use msaa 0 or 2")
 	ProjectSettings.set_setting("rendering/lights_and_shadows/contact_shadow/enabled", case.get("engine", false))
 	if case.get("engine", false):
 		ProjectSettings.set_setting("rendering/lights_and_shadows/contact_shadow/shadow_length", int(case.get("length", 2)))
@@ -106,8 +112,10 @@ func _run() -> void:
 	world.add_child(camera)
 	camera.look_at_from_position(Vector3(0.3, 1.5, 5.6), Vector3(0.0, 0.5, -0.8))
 	camera.current = true
+	var contact: AaaContactShadows = null
 	if case.has("effect"):
-		var contact := AaaContactShadows.new()
+		contact = AaaContactShadows.new()
+		contact.count_work = case.get("count", false)
 		contact.follow(sun)
 		contact.fill_from(environment)
 		for property: String in case["effect"]:
@@ -124,6 +132,8 @@ func _run() -> void:
 			gpu += RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid())
 			counted += 1
 	print("GPU_MS %.3f" % (gpu / counted))
+	if contact != null and contact.count_work:
+		print("WORK " + JSON.stringify(contact.work))
 	root.get_texture().get_image().save_png(args[0])
 	quit(0)
 

@@ -2,15 +2,18 @@
 
 single = "";
 msaa = "#define MSAA";
+single_count = "#define COUNT_WORK";
+msaa_count = "#define MSAA\n#define COUNT_WORK";
 
 #[compute]
 #version 450
 #VERSION_DEFINES
-// Contact shadows, pass 1: from each pixel a short ray towards the light through the depth buffer.
+// Contact shadows, pass 4, over the listed tiles: from each pixel a short ray towards the light through the depth buffer.
 // Out: r = how much of the light is blocked (0 to 1), g = distance from the camera (0: no surface), b = how bright the
 // pixel is as a share of a white surface in full light there (the surface's own colour, if the light reaches it).
 
 #include "contact_shadows.glslinc"
+#include "contact_shadows_listed.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -18,6 +21,9 @@ layout(set = 0, binding = 1) uniform SCENE_SAMPLER scene_depth;
 layout(set = 0, binding = 2) uniform SCENE_SAMPLER scene_normal;
 layout(rgba16f, set = 0, binding = 3) uniform restrict writeonly image2D result;
 layout(set = 0, binding = 4) uniform sampler2D scene_color;
+layout(set = 0, binding = 5, std430) restrict readonly buffer Marks {
+	uint marks[]; // from contact_shadows_mark.glsl
+};
 
 // Interleaved gradient noise (Jimenez 2014): neighbours differ evenly, so the small blur after this averages it out.
 float noise(vec2 pixel) {
@@ -50,34 +56,41 @@ vec3 plane_normal(ivec2 pixel, vec3 here, vec3 shading) {
 }
 
 void main() {
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-	if (pixel.x >= int(frame.size.x) || pixel.y >= int(frame.size.y)) {
+	ivec2 cell;
+	int tile;
+	if (!listed_cell(cell, tile)) {
 		return;
 	}
+	ivec2 pixel = cell * frame.stride;
 	float depth = texelFetch(scene_depth, pixel, 0).r;
+	COUNT(WORK_TRACED, 1);
+	COUNT(WORK_TRACE_READS, 1);
 	if (depth <= 0.0) {
-		imageStore(result, pixel, vec4(0.0));
+		imageStore(result, cell, vec4(0.0));
 		return;
 	}
 	vec3 here = view_position(vec2(pixel), depth);
 	vec4 nothing = vec4(0.0, -here.z, 0.0, 0.0);
 	vec3 shading = normalize(texelFetch(scene_normal, pixel, 0).xyz * 2.0 - 1.0);
+	COUNT(WORK_TRACE_READS, 1);
 	vec4 to_light = towards_light(here);
 	float direct = max(dot(shading, to_light.xyz), 0.0) * falloff(to_light);
 	if (direct <= 0.0) {
-		imageStore(result, pixel, nothing);
+		imageStore(result, cell, nothing);
 		return;
 	}
+	COUNT(WORK_TRACE_READS, 1);
 	float full = luminance(frame.energy.rgb * direct + frame.fill.rgb);
 	float share_of_full = luminance(texelFetch(scene_color, pixel, 0).rgb) / max(full, 1e-6);
 	nothing.b = clamp(share_of_full, 0.0, 1.0); // not above white: a highlight or a glowing thing says nothing of it
+	uint mark = marks[tile];
+	if (mark == 0u) {
+		imageStore(result, cell, nothing);
+		return;
+	}
 	vec3 normal = plane_normal(pixel, here, shading);
-
-	// A pixel's width on the surface sets how small a step the depth buffer can show.
-	vec3 beside = view_position(vec2(pixel) + vec2(1.0, 0.0), depth);
-	float footprint = distance(beside, here);
-	float grazing = max(abs(dot(normal, normalize(here))), 0.1);
-	float bias = max(frame.bias, frame.bias_pixels * footprint / grazing);
+	float bias = least_height(vec2(pixel), depth, here, normal);
+	COUNT(WORK_TRACE_READS, 4);
 
 	// One point of the light's disc per pixel: the edge softens with the distance to what blocks it.
 	float dither = fract(noise(vec2(pixel)) + frame.phase);
@@ -92,43 +105,67 @@ void main() {
 
 	float reach = min(frame.reach, to_light.w * 0.95);
 	vec3 start = here + normal * bias * 0.5;
-	// Too short on screen to say anything the shadow map does not.
-	vec4 clip_start = frame.projection * vec4(start, 1.0);
-	vec4 clip_end = frame.projection * vec4(start + direction * reach, 1.0);
-	if (clip_end.w > 1e-4) {
-		vec2 span = (clip_end.xy / clip_end.w - clip_start.xy / clip_start.w) * 0.5 * frame.size;
+	vec3 from = on_screen(start);
+	vec3 to = on_screen(start + direction * reach);
+	// The share of the ray to look at, from shares of its length on screen.
+	float begin = 0.0;
+	float end = 1.0;
+	int steps = int(frame.steps);
+	if (to.z > 1e-4) {
+		vec2 span = to.xy / to.z - from.xy / from.z;
+		// Too short on screen to say anything the shadow map does not.
 		if (dot(span, span) < 1.0) {
-			imageStore(result, pixel, nothing);
+			imageStore(result, cell, nothing);
 			return;
 		}
+		if (frame.cull != 0) {
+			vec2 part = vec2(uvec2(mark >> 8, mark >> 16) & 255u) / 255.0;
+			part = part * from.z / (to.z - part * (to.z - from.z));
+			begin = part.x;
+			end = part.y;
+		}
 	}
+	COUNT(WORK_MARCHED, 1);
 
 	float blocked = 0.0;
-	int steps = int(frame.steps);
+	float seen = 0.0;
+	ivec2 seen_at = pixel;
+	uint taken = 0u;
+	uint reads = 0u;
 	for (int i = 0; i < steps; i++) {
 		// Closer together near the surface, where the contact is.
 		float share = (float(i) + dither) / float(steps);
 		share *= mix(share, 1.0, 0.35);
-		vec3 at = start + direction * share * reach;
-		vec4 clip = frame.projection * vec4(at, 1.0);
-		if (clip.w <= 1e-4) {
+		if (share < begin) {
+			continue;
+		}
+		if (share > end) {
 			break;
 		}
-		vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
-		if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+		taken++;
+		vec3 clip = mix(from, to, share);
+		if (clip.z <= 1e-4) {
 			break;
 		}
-		ivec2 there = ivec2(uv * frame.size);
+		vec2 place = clip.xy / clip.z;
+		if (any(lessThan(place, vec2(0.0))) || any(greaterThanEqual(place, frame.size))) {
+			break;
+		}
+		ivec2 there = ivec2(place);
 		if (there == pixel) {
 			continue;
 		}
-		float seen = texelFetch(scene_depth, there, 0).r;
+		if (there != seen_at) {
+			seen = texelFetch(scene_depth, there, 0).r;
+			seen_at = there;
+			reads++;
+		}
 		if (seen <= 0.0) {
 			continue;
 		}
 		vec3 surface = view_position(vec2(there), seen);
 		// The ray is behind what the camera sees there, but not so far that it passes behind it.
-		float behind = surface.z - at.z;
+		float behind = surface.z - (start.z + direction.z * share * reach);
 		if (behind <= 0.0 || behind >= frame.thickness) {
 			continue;
 		}
@@ -139,9 +176,11 @@ void main() {
 		float near = 1.0 - share * share;
 		float solid = 1.0 - smoothstep(frame.thickness * 0.75, frame.thickness, behind);
 		blocked = max(blocked, near * solid);
-		if (blocked > 0.98) {
-			break;
+		if (blocked >= near) {
+			break; // no point further on can block more
 		}
 	}
-	imageStore(result, pixel, vec4(blocked, nothing.gba));
+	COUNT(WORK_STEPS, taken);
+	COUNT(WORK_TRACE_READS, reads);
+	imageStore(result, cell, vec4(blocked, nothing.gba));
 }

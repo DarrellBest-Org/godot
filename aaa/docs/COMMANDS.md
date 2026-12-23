@@ -1329,7 +1329,9 @@ twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/por
 | engine, length 2, blur 0 / 4 | 0.0535 / 0.0528 | |
 | engine, thickness 0.003 and blur 0 | 0.0442 | 0.00303 |
 
-On the synthetic scene of thin slats, stones, a box and feet the add-on halves the slat error (0.088 to 0.040) and the engine's feature does not, while the engine's darkens feet, the box edge and the stones past the reference. So the add-on's gain is real but narrow, and the engine's, untuned, is a loss against a bias-free shadow map in both scenes (a reference is not a preference; look at [the sheet](images/contact-shadows-assets.png)). Run one case per process (`assets_check.gd -- out.png '{"engine":true,"length":2}'`, scored by `assets_compare.py`): toggling the project setting between cases in one process gave order-dependent frames. GPU cost of either is owed on Thor.
+On the synthetic scene of thin slats, stones, a box and feet the add-on halves the slat error (0.088 to 0.040) and the engine's feature does not, while the engine's darkens feet, the box edge and the stones past the reference. So the add-on's gain is real but narrow, and the engine's, untuned, is a loss against a bias-free shadow map in both scenes (a reference is not a preference; look at [the sheet](images/contact-shadows-assets.png)). Run one case per process (`assets_check.gd -- out.png '{"engine":true,"length":2}'`, scored by `assets_compare.py`): toggling the project setting between cases in one process gave order-dependent frames. The add-on rows are at no MSAA (`"msaa":0` in the case): at the project's 2x, llvmpipe leaves the depth empty and the add-on does nothing.
+
+**Cost.** The first version took about 4.4 ms at the far view of the synthetic scene and 2.7 ms at the near one on Thor's integrated GPU (960x540). It now does about a tenth of the texture reads there for the same picture (table under "Work" below), but the GPU cost of this version is unmeasured: only work was counted, on a software renderer. Thor owes the timing: `assets_check.gd` prints `GPU_MS`, and `contact_check.gd` gives `gpu_ms` for each case (commands below).
 
 `AaaContactShadows` (`addons/aaa_render/contact_shadows.gd`) is a CompositorEffect that shades the gap a shadow map leaves
 where a thing meets the ground: a short ray from every pixel towards one light through the depth buffer. Put it first on
@@ -1340,10 +1342,26 @@ surface, in `light_energy` units. `strength` 0 is off: the frame is untouched bi
 for normals. `length` (metres), `thickness` (how far behind a visible surface a ray still counts as inside it), `bias`
 and `bias_pixels`, `steps`, `blur` (pixels), `show_shadow` (the mask instead of the frame). Forward+ only.
 
-Passes: trace (jittered ray; a hit must stand above the pixel's own plane, worked out from the depth buffer, so a flat
-floor never shades itself at any slope) -> blur across and down, stopped at depth edges -> apply. Under MSAA the first
-sample's depth is read at its known place, since the resolved depth is some other sample's and left blotches beside
-props.
+What sets the cost: `quality` (LOW, MEDIUM, HIGH; HIGH is the default and what all numbers here are for) sets `steps`,
+`resolution_scale` and `blur` together and reads CUSTOM when they are something else. `resolution_scale` is 1 (a ray from
+every pixel) or 0.5 (from every second one each way, filled in along each surface by the full-resolution depth). `cull`
+(on) leaves out the work that cannot change the picture; turn it off only to check that. `count_work` (from code, for
+tests) counts the work of each frame into `work`; it waits for the GPU, so never time with it on.
+
+Passes, the first three over tiles of 8 x 8 pixels, the others only over the tiles they list (indirect dispatch):
+
+1. tiles: the plane that fits the tile's depth, and the worst pixel's distance from it (depth is linear on screen on any
+   flat surface).
+2. mark: a flat tile needs rays only if some tile they pass over stands above its plane; the part of the rays over such
+   tiles is kept. A tile that is not flat always needs them.
+3. list: the marked tiles and those round them, which the blur and the apply read.
+4. trace: the jittered ray. A hit must stand above the pixel's own plane, worked out from the depth buffer, so a flat floor
+   never shades itself at any slope. It stops at the first hit that no later one can beat.
+5. blur, across and down, stopped at depth edges: only for a `blur` over 1 pixel (2 at half resolution).
+6. apply, which does a smaller blur itself.
+
+Under MSAA the first sample's depth is read at its known place, since the resolved depth is some other sample's and left
+blotches beside props.
 
 **What a post effect cannot know.** Godot hands an effect the finished frame, not each light's part. The light's share is
 worked out as `energy * N.L` against the fill, in which the surface's colour cancels, and how much of it the shadow map
@@ -1354,6 +1372,38 @@ has already taken is read off the brightest like surface within 4 pixels. So:
 - a glowing surface (a backlit pane) counts as lit by the light and is darkened too, as are the pool's door panes;
 - transparent surfaces, fog and highlights in front of a shaded pixel are darkened with it;
 - only what is on screen casts a shadow, and a wide thing whose near side is hidden casts none (the shadow map has it).
+
+**Work** (2026-12-23, 960x540, no MSAA, llvmpipe; counted in the shaders, so the same on any GPU). Reads are texture and tile
+reads for each pixel of the frame, rays the share of pixels that send one. Errors are against the 16384 shadow map; the
+difference is against the first version's picture, in 8-bit levels.
+
+| Setting | Far view: reads | rays | steps | slats | stones | feet | box | difference max / mean | Assets: reads | rays | shadow pixels | difference max / mean |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| first version | 42.2 | 0.964 | 22.8 | 0.0416 | 0.0134 | 0.0104 | 0.0013 | | 26.3 | 0.533 | 0.0438 | |
+| `cull` off | 36.2 | 0.964 | 22.7 | 0.0416 | 0.0134 | 0.0104 | 0.0013 | 3 / 0.0002 | 21.2 | 0.533 | 0.0438 | 30 / 0.0008 |
+| **HIGH (default)** | **4.0** | **0.068** | **1.29** | 0.0416 | 0.0134 | 0.0104 | 0.0013 | 3 / 0.0002 | **7.3** | **0.161** | 0.0438 | 30 / 0.0008 |
+| MEDIUM (16 steps) | 3.7 | 0.068 | 0.86 | 0.0480 | 0.0133 | 0.0104 | 0.0013 | 94 / 0.018 | 6.9 | 0.161 | 0.0438 | 49 / 0.010 |
+| `resolution_scale` 0.5 | 2.7 | 0.017 | 0.32 | 0.0636 | 0.0185 | 0.0113 | 0.0013 | 97 / 0.060 | 4.6 | 0.040 | 0.0440 | 103 / 0.043 |
+| LOW (0.5, 12 steps) | 2.6 | 0.017 | 0.16 | 0.0701 | 0.0181 | 0.0111 | 0.0013 | 97 / 0.066 | 4.4 | 0.040 | 0.0439 | 103 / 0.041 |
+
+- The near view goes from 34.5 to 5.5 reads, an empty floor from 43.0 to 0.7, 4x MSAA from 42.8 to 4.8. `length` 1 m close
+  up saves least (34.7 to 11.1): more tiles have something in reach. A frame full of foliage saves less than these.
+- `cull` changes nothing: the pictures with it on and off are the same but for a level of rounding. What differs from the
+  first version is the blur done in one pass, on a few edge pixels (30 of the assets frame by more than 2 levels).
+- Half resolution is not the default: it misses 2 cm lips three pixels wide (slats 53% worse, stones 38% worse).
+- `AaaQuality` leaves the effect alone: MEDIUM saves only 8% of the reads, and LOW gives up half of the gain under the
+  lips. On a low preset, `strength` 0 or `AaaShadowTuning` alone is the better saving; it also spares the renderer the
+  normals, which this effect asks for whatever its settings.
+- Tried and dropped: no more steps than a ray has pixels (assets reads 7.2, 292 pixels changed by more than 2 levels), and
+  with that skipping pixels no brighter than 0.7 of what `fill` makes of a white one (5.1, 987 pixels).
+- `blur` 0 is closer to the sharp reference under the slats (0.0262) and reads less (2.7), but shows the jitter as dots, and
+  is worse on the assets (0.0439).
+
+On a GPU, time it with `contact_check.gd -- OUT cases.json` and
+`[{"name":"off","frames":120},{"name":"every","frames":120,"effect":{"cull":false}},{"name":"on","frames":120,"effect":{}}]`
+(add `"times":1.0` for the near view; `gpu_ms` in the last line), and on the assets with `assets_check.gd -- on.png
+'{"effect":{}}'` against `'{}'`. With `"effect":{"light_energy":0}` the effect does nothing but still asks for normals: that
+minus `off` is the part of the cost no setting here can lower.
 
 Per-light contact shadows without these limits are in the engine: this fork's master has
 `rendering/lights_and_shadows/contact_shadow/enabled`, which 4.7.2 and `aaa/4.7` do not. Use one or the other.
@@ -1375,7 +1425,7 @@ error against a 16384 shadow map fitted to the view:
 Close up (3.9 m, first cascade) the shadow map already does stones and feet (0.0084 and 0.0051, unchanged by the effect
 within 0.0002); slats go from 0.0544 to 0.0224. What did not help: a `thickness` of 0.2 or more (false shadow on lit
 floor behind props, feet 0.0103 to 0.0173), `light_angular_distance` 0 (slats 0.1333), blended splits (0.1102), a normal
-bias of 0.6 without the extra depth bias (acne on open floor). GPU cost is not measured. Picture:
+bias of 0.6 without the extra depth bias (acne on open floor). Picture:
 `docs/images/contact-shadows.jpg`. Reproduce: `pytest -s tests/test_contact_shadows.py`; to try settings, pass
 `contact_check.gd` a JSON list of cases. `slices/contact/pool_contact.tscn` is the pool with a switch for the effect
 (`set` `ContactSwitch` `strength`); at 640x360 LOW the effect changes about 1 % of the pixels of views 2 and 3 and

@@ -1,4 +1,5 @@
-// AaaContactShadows: what its passes share (the frame's constants and the way back from depth to view space).
+// AaaContactShadows: what its passes share (the frame's constants, the tiles, and the way back from depth to view
+// space).
 
 #define LIGHT_DIRECTIONAL 0
 #define LIGHT_OMNI 1
@@ -23,8 +24,41 @@ layout(set = 0, binding = 0, std140) uniform Frame {
 	float spot_attenuation;
 	float debug;
 	vec2 sample_at; // where in a pixel its depth was taken: the centre, or MSAA's first sample
-	vec2 pad;
+	int stride; // pixels between traced pixels: 1, or 2 at half resolution
+	int ring; // tiles round a marched one whose pixels its blur and its search for the brightest surface reach
+	ivec2 tiles; // the frame in tiles
+	int cull; // 0: march every pixel of every tile
+	int pad0;
+	int pad1;
+	int pad2;
 } frame;
+
+// The frame is worked on in tiles of 8 x 8 pixels, and only those that can hold a contact shadow are (see _tiles and
+// _mark).
+#define TILE 8
+
+int tile_index(ivec2 tile) {
+	return tile.y * frame.tiles.x + tile.x;
+}
+
+// Counts of the work done, for tests and tools (AaaContactShadows.count_work); otherwise nothing.
+#ifdef COUNT_WORK
+layout(set = 0, binding = 9, std430) restrict buffer Work {
+	uint work[16];
+};
+#define COUNT(slot, much) atomicAdd(work[slot], uint(much))
+#else
+#define COUNT(slot, much)
+#endif
+#define WORK_TRACED 0 // pixels the trace pass ran on
+#define WORK_MARCHED 1 // of them, those that sent a ray
+#define WORK_STEPS 2 // points taken along the rays
+#define WORK_TILE_READS 3
+#define WORK_TRACE_READS 4
+#define WORK_BLUR_READS 5
+#define WORK_APPLY_READS 6
+#define WORK_DARKENED 7 // pixels changed
+#define WORK_TILES 8 // tiles listed
 
 // Under MSAA the resolved depth is some sample's, at an unknown place in the pixel, which on a steep face is
 // centimetres off. The first sample is read instead, and its place is known.
@@ -42,6 +76,20 @@ float luminance(vec3 color) {
 vec3 view_position(vec2 pixel, float depth) {
 	vec4 view = frame.unprojection * vec4((pixel + frame.sample_at) / frame.size * 2.0 - 1.0, depth, 1.0);
 	return view.xyz / view.w;
+}
+
+// Where a point in view space is in the frame, in pixels, before the division by z (the pixel of `z > 0` is xy / z).
+vec3 on_screen(vec3 position) {
+	vec4 clip = frame.projection * vec4(position, 1.0);
+	return vec3((clip.xy * 0.5 + 0.5 * clip.w) * frame.size, clip.w);
+}
+
+// How high above a surface's plane a thing must stand to block its light: `bias`, or what the depth buffer can show.
+float least_height(vec2 pixel, float depth, vec3 here, vec3 normal) {
+	// A pixel's width on the surface sets how small a step the depth buffer can show.
+	float footprint = distance(view_position(pixel + vec2(1.0, 0.0), depth), here);
+	float grazing = max(abs(dot(normal, normalize(here))), 0.1);
+	return max(frame.bias, frame.bias_pixels * footprint / grazing);
 }
 
 // The direction towards the light, and in w how far it is (metres).
