@@ -23,20 +23,26 @@ func _run() -> void:
 	await process_frame
 	var merge_unit := _check_merge_unit()
 	var arena := await _check_arena_lifecycle()
+	var held := await _check_held_chunks()
+	var cluttered := await _check_cluttered_world()
+	var edge_cases := await _check_lifecycle_and_safety_edges()
 	var mid_bake := await _check_free_mid_bake()
 	var determinism := await _check_determinism()
 	var report := {
 		"cpu_ms": maxf(
 			maxf(float(arena["break_main_ms"]), float(arena["block_main_ms"])),
-			float(arena["merge50_main_ms"]),
+			maxf(float(arena["merge50_main_ms"]), float(cluttered["main_ms"])),
 		),
 		"tile_ms": maxf(
 			maxf(float(arena["break_tile_ms"]), float(arena["block_tile_ms"])),
-			float(arena["merge50_tile_ms"]),
+			maxf(float(arena["merge50_tile_ms"]), float(cluttered["tile_ms"])),
 		),
 		"memory_bytes": int(arena["memory_bytes"]),
 		"merge_unit": merge_unit,
 		"arena": arena,
+		"held_chunks": held,
+		"cluttered": cluttered,
+		"edge_cases": edge_cases,
 		"free_mid_bake": mid_bake,
 		"determinism": determinism,
 	}
@@ -46,18 +52,14 @@ func _run() -> void:
 
 
 func _check_merge_unit() -> Dictionary:
-	# 50 overlapping boxes in one cluster must merge into 1 exact union AABB.
 	var one_cluster: Array[AABB] = []
 	for i in 50:
-		var x := -5.0 + float(i) * 0.15
-		var z := -2.0 + float(i % 7) * 0.25
-		one_cluster.append(AABB(Vector3(x, 0.0, z), Vector3(0.8, 1.5, 0.8)))
+		one_cluster.append(AABB(Vector3(-5.0 + float(i) * 0.15, 0.0, -2.0 + float(i % 7) * 0.25), Vector3(0.8, 1.5, 0.8)))
 	var merged_one := NavTiles.merge_dirty_boxes(one_cluster, 0.0)
 	var expected_one := one_cluster[0]
 	for b in one_cluster:
 		expected_one = expected_one.merge(b)
 
-	# 50 boxes split into two well-separated clusters (30 + 20) must merge into exact 2 union AABBs.
 	var two_clusters: Array[AABB] = []
 	var exp_a := AABB(Vector3(-18.0, 0.0, -18.0), Vector3(0.9, 1.0, 0.9))
 	var exp_b := AABB(Vector3(14.0, 0.0, 14.0), Vector3(0.9, 1.0, 0.9))
@@ -70,7 +72,7 @@ func _check_merge_unit() -> Dictionary:
 		two_clusters.append(b)
 		exp_b = exp_b.merge(b)
 	var merged_two := NavTiles.merge_dirty_boxes(two_clusters, 0.0)
-	var two_bounds_ok := merged_two.size() == 2 and (
+	var two_ok := merged_two.size() == 2 and (
 		(merged_two[0].is_equal_approx(exp_a) and merged_two[1].is_equal_approx(exp_b))
 		or (merged_two[0].is_equal_approx(exp_b) and merged_two[1].is_equal_approx(exp_a))
 	)
@@ -78,31 +80,19 @@ func _check_merge_unit() -> Dictionary:
 		"one_cluster_count": merged_one.size(),
 		"one_cluster_exact": merged_one.size() == 1 and merged_one[0].is_equal_approx(expected_one),
 		"two_clusters_count": merged_two.size(),
-		"two_clusters_exact": two_bounds_ok,
+		"two_clusters_exact": two_ok,
 	}
 
 
 func _check_arena_lifecycle() -> Dictionary:
-	var world := _make_arena(true)
+	var world := _make_arena(true, 5.0, 0.0)
 	root.add_child(world)
 	await process_frame
 
 	var mem_before := OS.get_static_memory_usage()
-	var tiles: NavTiles = NavTiles.new()
-	tiles.name = "NavTiles"
-	tiles.tile_size = TILE_SIZE
-	tiles.grid_origin = Vector3(-ARENA_HALF, 0.0, -ARENA_HALF)
-	tiles.vertical_min = -4.0
-	tiles.vertical_max = 12.0
-	world.add_child(tiles)
+	var tiles := _make_tiles(world)
 	var cells := tiles.setup_grid(AABB(Vector3(-ARENA_HALF, -1.0, -ARENA_HALF), Vector3(48.0, 6.0, 48.0)))
-
-	var idle_initial := (
-		not tiles.is_processing()
-		and not tiles.is_physics_processing()
-		and tiles.is_idle()
-		and tiles.debug_node_count() == 0
-	)
+	var idle_initial := not tiles.is_processing() and not tiles.is_physics_processing() and tiles.is_idle() and tiles.debug_node_count() == 0
 	var watched_count := tiles.watched_fracture_count()
 
 	var world_map := world.get_world_3d().navigation_map
@@ -110,7 +100,6 @@ func _check_arena_lifecycle() -> Dictionary:
 	await _wait_nav_sync(world_map, NavigationServer3D.map_get_iteration_id(world_map))
 
 	var agent_host := Node3D.new()
-	agent_host.name = "AgentHost"
 	agent_host.position = AGENT_START
 	var agent := NavigationAgent3D.new()
 	agent.target_desired_distance = TARGET_TOLERANCE
@@ -131,7 +120,7 @@ func _check_arena_lifecycle() -> Dictionary:
 		if nm == null or nm.get_polygon_count() == 0:
 			all_tiles_baked = false
 
-	# 1. Break the AaaFractureBody wall in the centre tile (1, 1); AaaNavTiles listens to `broken`.
+	# 1. Break wall in centre tile (1, 1); AaaNavTiles listens to `broken`.
 	tiles.reset_perf_stats()
 	var iter_before_break := NavigationServer3D.map_get_iteration_id(world_map)
 	var wall := world.get_node(^"BreakableWall")
@@ -149,11 +138,10 @@ func _check_arena_lifecycle() -> Dictionary:
 	var changed_after_break := _changed_cells(tiles, ids_initial)
 	var untouched_after_break := _untouched_same_mesh_count(tiles, ids_initial, counts_initial)
 
-	# 2. Drop a steep rubble blocker into the hole and mark_dirty(aabb); path must disappear again.
+	# 2. Block the hole again and mark_dirty(aabb); path disappears while untouched tiles keep their meshes.
 	tiles.reset_perf_stats()
 	var iter_before_block := NavigationServer3D.map_get_iteration_id(world_map)
-	var blocker := _make_static_box("HoleBlocker", Vector3(2.0, 2.2, 5.6), Vector3(0.0, 1.1, 0.0))
-	world.add_child(blocker)
+	world.add_child(_make_static_box("HoleBlocker", Vector3(2.0, 2.2, 5.6), Vector3(0.0, 1.1, 0.0)))
 	tiles.mark_dirty(AABB(Vector3(-1.0, 0.0, -2.8), Vector3(2.0, 2.2, 5.6)))
 	var block_wait_frames := await _wait_tiles_idle(tiles)
 	var block_stats := tiles.stats()
@@ -171,81 +159,231 @@ func _check_arena_lifecycle() -> Dictionary:
 	var ids_before_50 := _snapshot_mesh_ids(tiles)
 	var counts_before_50 := _snapshot_rebuild_counts(tiles)
 	for i in 30:
-		var b := AABB(Vector3(-18.0 + float(i) * 0.12, 0.0, -18.0 + float(i % 5) * 0.2), Vector3(0.8, 1.0, 0.8))
-		tiles.mark_dirty(b)
+		tiles.mark_dirty(AABB(Vector3(-18.0 + float(i) * 0.12, 0.0, -18.0 + float(i % 5) * 0.2), Vector3(0.8, 1.0, 0.8)))
 	for i in 20:
-		var b := AABB(Vector3(14.0 + float(i) * 0.12, 0.0, 14.0 + float(i % 4) * 0.2), Vector3(0.8, 1.0, 0.8))
-		tiles.mark_dirty(b)
+		tiles.mark_dirty(AABB(Vector3(14.0 + float(i) * 0.12, 0.0, 14.0 + float(i % 4) * 0.2), Vector3(0.8, 1.0, 0.8)))
 	var merge50_wait_frames := await _wait_tiles_idle(tiles)
 	var merge50_stats := tiles.stats()
 	var idle_after_50 := not tiles.is_processing() and tiles.is_idle()
 	var changed_after_50 := _changed_cells(tiles, ids_before_50)
 	var untouched_after_50 := _untouched_same_mesh_count(tiles, ids_before_50, counts_before_50)
 
-	# 4. Debug overlay and top-down orthographic camera check.
+	# 4. Debug overlay + orthographic top-view camera.
 	tiles.debug_enabled = true
 	tiles.set_debug_path(path_after_break, true)
 	var debug_nodes_on := tiles.debug_node_count()
 	var top_cam := tiles.make_top_view_camera()
-	var top_cam_ok := (
-		top_cam.projection == Camera3D.PROJECTION_ORTHOGONAL
-		and is_equal_approx(top_cam.rotation_degrees.x, -90.0)
-		and top_cam.size >= 48.0
-	)
+	var top_cam_ok := top_cam.projection == Camera3D.PROJECTION_ORTHOGONAL and is_equal_approx(top_cam.rotation_degrees.x, -90.0) and top_cam.size >= 48.0
 	top_cam.free()
 	tiles.debug_enabled = false
 	await process_frame
 	var debug_nodes_off := tiles.debug_node_count()
 
 	var mem_bytes := maxi(OS.get_static_memory_usage() - mem_before, 0)
-
-	FractureBody.clear_live_bodies()
-	FractureBody.clear_settled_bodies()
-	root.remove_child(world)
-	world.queue_free()
-	await process_frame
-	await process_frame
-
+	await _cleanup_world(world)
 	return {
-		"tile_count": cells.size(),
-		"watched_fracture_count": watched_count,
-		"all_tiles_baked": all_tiles_baked,
-		"idle_initial": idle_initial,
-		"reachable_before": reachable_before,
-		"final_x_before": final_before.x,
-		"wall_spawned": wall_spawned,
-		"break_wait_frames": break_wait_frames,
-		"break_tile_ms": float(break_stats["max_bake_ms"]),
-		"break_main_ms": float(break_stats["max_frame_ms"]),
-		"idle_after_break": idle_after_break,
-		"reachable_after_break": reachable_after_break,
-		"final_x_after_break": final_after_break.x,
-		"path_points_after_break": path_after_break.size(),
+		"tile_count": cells.size(), "watched_fracture_count": watched_count, "all_tiles_baked": all_tiles_baked,
+		"idle_initial": idle_initial, "reachable_before": reachable_before, "final_x_before": final_before.x,
+		"wall_spawned": wall_spawned, "break_wait_frames": break_wait_frames,
+		"break_tile_ms": float(break_stats["max_bake_ms"]), "break_main_ms": float(break_stats["max_frame_ms"]),
+		"idle_after_break": idle_after_break, "reachable_after_break": reachable_after_break,
+		"final_x_after_break": final_after_break.x, "path_points_after_break": path_after_break.size(),
 		"map_path_end_x_after_break": map_path_after_break[map_path_after_break.size() - 1].x if not map_path_after_break.is_empty() else -999.0,
-		"crossing_z": crossing_z,
-		"changed_after_break": changed_after_break,
-		"untouched_after_break": untouched_after_break,
-		"block_wait_frames": block_wait_frames,
-		"block_tile_ms": float(block_stats["max_bake_ms"]),
-		"block_main_ms": float(block_stats["max_frame_ms"]),
-		"idle_after_block": idle_after_block,
-		"reachable_after_block": reachable_after_block,
-		"final_x_after_block": final_after_block.x,
-		"changed_after_block": changed_after_block,
-		"untouched_after_block": untouched_after_block,
-		"center_rebuilds_after_block": center_rebuilds_after_block,
-		"merge50_wait_frames": merge50_wait_frames,
+		"crossing_z": crossing_z, "changed_after_break": changed_after_break, "untouched_after_break": untouched_after_break,
+		"block_wait_frames": block_wait_frames, "block_tile_ms": float(block_stats["max_bake_ms"]),
+		"block_main_ms": float(block_stats["max_frame_ms"]), "idle_after_block": idle_after_block,
+		"reachable_after_block": reachable_after_block, "final_x_after_block": final_after_block.x,
+		"changed_after_block": changed_after_block, "untouched_after_block": untouched_after_block,
+		"center_rebuilds_after_block": center_rebuilds_after_block, "merge50_wait_frames": merge50_wait_frames,
 		"merge50_raw_boxes": int(merge50_stats["last_flush_raw_boxes"]),
 		"merge50_merged_boxes": int(merge50_stats["last_flush_merged_boxes"]),
-		"merge50_tile_ms": float(merge50_stats["max_bake_ms"]),
-		"merge50_main_ms": float(merge50_stats["max_frame_ms"]),
-		"merge50_changed_cells": changed_after_50,
-		"merge50_untouched": untouched_after_50,
-		"idle_after_50": idle_after_50,
-		"debug_nodes_on": debug_nodes_on,
-		"debug_nodes_off": debug_nodes_off,
-		"top_cam_ok": top_cam_ok,
-		"memory_bytes": mem_bytes,
+		"merge50_tile_ms": float(merge50_stats["max_bake_ms"]), "merge50_main_ms": float(merge50_stats["max_frame_ms"]),
+		"merge50_changed_cells": changed_after_50, "merge50_untouched": untouched_after_50,
+		"idle_after_50": idle_after_50, "debug_nodes_on": debug_nodes_on, "debug_nodes_off": debug_nodes_off,
+		"top_cam_ok": top_cam_ok, "memory_bytes": mem_bytes,
+	}
+
+
+## Tests partial fracture (`hold_radius > 0`): hole opens while frozen held RigidBody3D flanks still block pathing.
+func _check_held_chunks() -> Dictionary:
+	var world := _make_arena(true, 12.0, 2.5)
+	root.add_child(world)
+	await process_frame
+	var tiles := _make_tiles(world)
+	tiles.setup_grid(AABB(Vector3(-ARENA_HALF, -1.0, -ARENA_HALF), Vector3(48.0, 6.0, 48.0)))
+	var world_map := world.get_world_3d().navigation_map
+	tiles.bake_all(false)
+	await _wait_nav_sync(world_map, NavigationServer3D.map_get_iteration_id(world_map))
+
+	var iter_before := NavigationServer3D.map_get_iteration_id(world_map)
+	var wall := world.get_node(^"BreakableWall")
+	wall.call(&"break_at", Vector3(0.0, 1.5, 0.0), 120.0)
+	var held_count := int(wall.call(&"held_count"))
+	await _wait_tiles_idle(tiles)
+	await _wait_nav_sync(world_map, iter_before)
+
+	var hole_path := NavigationServer3D.map_get_path(world_map, AGENT_START, AGENT_GOAL, true)
+	var flank_path := NavigationServer3D.map_get_path(world_map, Vector3(-4.0, 0.0, 4.5), Vector3(4.0, 0.0, 4.5), true)
+	var hole_end_x := hole_path[hole_path.size() - 1].x if not hole_path.is_empty() else -999.0
+	var flank_end_x := flank_path[flank_path.size() - 1].x if not flank_path.is_empty() else -999.0
+	var hole_crossing_z := _path_crossing_z(hole_path, 0.0)
+	var flank_crossing_z := _path_crossing_z(flank_path, 0.0)
+	await _cleanup_world(world)
+	return {
+		"held_count": held_count,
+		"hole_end_x": hole_end_x,
+		"hole_crossing_z": hole_crossing_z,
+		"flank_end_x": flank_end_x,
+		"flank_crossing_z": flank_crossing_z,
+	}
+
+
+## Tests O(colliders in tile) spatial query: 400 static bodies in outer tiles must not be parsed when centre tile rebuilds.
+func _check_cluttered_world() -> Dictionary:
+	var world := _make_arena(false, 5.0, 0.0)
+	var clutter_count := 0
+	for ix in 20:
+		for iz in 20:
+			var px := -22.5 + float(ix) * 2.35
+			var pz := -22.5 + float(iz) * 2.35
+			if absf(px) <= 10.5 and absf(pz) <= 10.5:
+				# Shift clutter out of centre tile (1, 1) and its 1 m border so all 400 stay outside it.
+				px = -21.0 + float(ix % 4) * 2.2 if px < 0.0 else 13.0 + float(ix % 4) * 2.2
+			world.add_child(_make_static_box("Crate_%d" % clutter_count, Vector3(0.6, 1.2, 0.6), Vector3(px, 0.6, pz)))
+			clutter_count += 1
+	root.add_child(world)
+	await process_frame
+	var tiles := _make_tiles(world)
+	tiles.setup_grid(AABB(Vector3(-ARENA_HALF, -1.0, -ARENA_HALF), Vector3(48.0, 6.0, 48.0)))
+	tiles.bake_all(false)
+	await physics_frame
+
+	tiles.reset_perf_stats()
+	tiles.mark_dirty(AABB(Vector3(-1.0, 0.0, -1.0), Vector3(2.0, 2.0, 2.0)))
+	await _wait_tiles_idle(tiles)
+	var st := tiles.stats()
+	await _cleanup_world(world)
+	return {
+		"world_static_bodies": clutter_count + 3,
+		"parsed_bodies": int(st["last_parsed_bodies"]),
+		"tile_ms": float(st["max_bake_ms"]),
+		"main_ms": float(st["max_frame_ms"]),
+	}
+
+
+## Regression checks for review Faults 1, 2, 4, 5, 6, and `ensure_tile` fracture auto-watch.
+func _check_lifecycle_and_safety_edges() -> Dictionary:
+	var world := _make_arena(true, 5.0, 0.0)
+	root.add_child(world)
+	await process_frame
+
+	# Fault 5: non-finite and oversized bounds rejected without hanging or allocating.
+	var tiles := _make_tiles(world)
+	var nan_cells := tiles.setup_grid(AABB(Vector3(NAN, 0.0, 0.0), Vector3(16.0, 4.0, 16.0)))
+	var inf_cells := tiles.setup_grid(AABB(Vector3(-INF, 0.0, 0.0), Vector3(16.0, 4.0, 16.0)))
+	var huge_cells := tiles.setup_grid(AABB(Vector3(-1e7, 0.0, -1e7), Vector3(2e7, 10.0, 2e7)))
+
+	# Fault 6a + Fault 1 (`ensure_tile` auto-watch): setup_grid with debug_enabled=true builds once; no busy-spin.
+	tiles.debug_enabled = true
+	tiles.setup_grid(AABB(Vector3(-ARENA_HALF, -1.0, -ARENA_HALF), Vector3(48.0, 6.0, 48.0)))
+	var debug_with_preenabled := tiles.debug_node_count()
+	tiles.debug_enabled = false
+	tiles.max_concurrent_bakes = 1
+	tiles.bake_all(true)
+	await process_frame
+	var busy_spin_in_flight := tiles.in_flight_count()
+	var busy_spin_queued := int(tiles.stats()["queued_tiles"])
+	var busy_spin_processing := tiles.is_processing()
+
+	# Fault 1: exit + re-enter tree mid-bake must clear in_flight_gen (no tile wedge on mid-bake tile (0,0))
+	# and re-attach fracture watchers on `_enter_tree()`.
+	world.remove_child(tiles)
+	world.add_child(tiles)
+	for _f in 6:
+		await process_frame
+	var watched_after_reenter := tiles.watched_fracture_count()
+	var before_tile0 := tiles.tile_rebuild_count(Vector2i(0, 0))
+	tiles.mark_dirty(AABB(Vector3(-16.0, 0.0, -16.0), Vector3(1.0, 1.0, 1.0)))
+	var wall := world.get_node(^"BreakableWall")
+	wall.call(&"break_at", Vector3(0.0, 1.5, 0.0), 120.0)
+	await _wait_tiles_idle(tiles)
+	var tile0_unwedged := tiles.tile_rebuild_count(Vector2i(0, 0)) == before_tile0 + 1
+	var center_rebuilt_after_reenter := tiles.tile_rebuild_count(Vector2i(1, 1)) >= 1 and not tiles.is_processing()
+
+	# Fault 2: bake_all(false) while async bakes are in flight must not be overwritten by stale async results.
+	tiles.max_concurrent_bakes = 4
+	tiles.frame_budget_ms = 16.0
+	tiles.bake_all(true)
+	await process_frame
+	var had_in_flight_before_sync := tiles.in_flight_count() > 0 or int(tiles.stats()["queued_tiles"]) > 0
+	tiles.bake_all(false)
+	tiles.frame_budget_ms = 0.35
+	var ids_after_sync := _snapshot_mesh_ids(tiles)
+	var counts_after_sync := _snapshot_rebuild_counts(tiles)
+	for _f in 12:
+		await process_frame
+	var stale_overwrites := _changed_cells(tiles, ids_after_sync).size()
+	var sync_counts_kept := _untouched_same_mesh_count(tiles, ids_after_sync, counts_after_sync)
+	var sync_idle_ok := tiles.is_idle() and not tiles.is_processing()
+
+	# Fault 5 (mark_dirty): NAN/INF ignored; huge finite AABB clamps to existing 9 tiles cleanly.
+	tiles.mark_dirty(AABB(Vector3(NAN, 0.0, 0.0), Vector3(1.0, 1.0, 1.0)))
+	tiles.mark_dirty(AABB(Vector3(INF, 0.0, 0.0), Vector3(1.0, 1.0, 1.0)))
+	var invalid_dirty_ignored := tiles.is_idle()
+	var t_huge := Time.get_ticks_usec()
+	tiles.mark_dirty(AABB(Vector3(-1e6, 0.0, -1e6), Vector3(2e6, 10.0, 2e6)))
+	await process_frame
+	var huge_flush_ms := (Time.get_ticks_usec() - t_huge) / 1000.0
+	var huge_tile_count := tiles.tile_cells().size()
+	await _wait_tiles_idle(tiles)
+
+	# Fault 4: freeing an in-flight tile's NavigationRegion3D must still drain remaining queue and emit queue_drained.
+	var drained := [0]
+	tiles.queue_drained.connect(func() -> void: drained[0] += 1)
+	tiles.max_concurrent_bakes = 1
+	var c0 := Vector2i(0, 0)
+	var c1 := Vector2i(1, 1)
+	var c2 := Vector2i(2, 2)
+	var before_c1 := tiles.tile_rebuild_count(c1)
+	var before_c2 := tiles.tile_rebuild_count(c2)
+	tiles.mark_dirty(AABB(Vector3(-16.0, 0.0, -16.0), Vector3(1.0, 1.0, 1.0)))
+	tiles.mark_dirty(AABB(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 1.0, 1.0)))
+	tiles.mark_dirty(AABB(Vector3(16.0, 0.0, 16.0), Vector3(1.0, 1.0, 1.0)))
+	await process_frame
+	var reg0 := tiles.tile_region(c0)
+	if reg0 != null:
+		tiles.remove_child(reg0)
+		reg0.free()
+	await _wait_tiles_idle(tiles)
+	var region_freed_ok := (
+		drained[0] == 1
+		and tiles.tile_region(c0) == null
+		and tiles.tile_rebuild_count(c1) == before_c1 + 1
+		and tiles.tile_rebuild_count(c2) == before_c2 + 1
+		and tiles.is_idle()
+		and not tiles.is_processing()
+	)
+
+	await _cleanup_world(world)
+	return {
+		"nan_rejected": nan_cells.is_empty(),
+		"inf_rejected": inf_cells.is_empty(),
+		"huge_rejected": huge_cells.is_empty(),
+		"debug_with_preenabled": debug_with_preenabled,
+		"busy_spin_in_flight": busy_spin_in_flight,
+		"busy_spin_queued": busy_spin_queued,
+		"busy_spin_processing": busy_spin_processing,
+		"watched_after_reenter": watched_after_reenter,
+		"tile0_unwedged": tile0_unwedged,
+		"center_rebuilt_after_reenter": center_rebuilt_after_reenter,
+		"had_in_flight_before_sync": had_in_flight_before_sync,
+		"stale_overwrites": stale_overwrites,
+		"sync_counts_kept": sync_counts_kept,
+		"sync_idle_ok": sync_idle_ok,
+		"invalid_dirty_ignored": invalid_dirty_ignored,
+		"huge_flush_ms": huge_flush_ms,
+		"huge_tile_count": huge_tile_count,
+		"region_freed_ok": region_freed_ok,
 	}
 
 
@@ -253,19 +391,16 @@ func _check_free_mid_bake() -> Dictionary:
 	await process_frame
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	var mem_before := OS.get_static_memory_usage()
-	var world := _make_arena(false)
+	var world := _make_arena(false, 5.0, 0.0)
 	root.add_child(world)
 	await process_frame
 
 	var rounds := 6
 	var seen_in_flight := 0
 	for r in rounds:
-		var tiles: NavTiles = NavTiles.new()
-		tiles.tile_size = TILE_SIZE
-		tiles.grid_origin = Vector3(-ARENA_HALF, 0.0, -ARENA_HALF)
+		var tiles := _make_tiles(world)
 		tiles.max_concurrent_bakes = 4
 		tiles.frame_budget_ms = 16.0
-		world.add_child(tiles)
 		tiles.setup_grid(AABB(Vector3(-ARENA_HALF, -1.0, -ARENA_HALF), Vector3(48.0, 6.0, 48.0)))
 		tiles.bake_all(true)
 		await process_frame
@@ -279,17 +414,14 @@ func _check_free_mid_bake() -> Dictionary:
 		for _f in 8:
 			await process_frame
 
-	root.remove_child(world)
-	world.queue_free()
-	for _f in 4:
+	await _cleanup_world(world)
+	for _f in 2:
 		await process_frame
-	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
-	var mem_delta := maxi(OS.get_static_memory_usage() - mem_before, 0)
 	return {
 		"rounds": rounds,
 		"seen_in_flight": seen_in_flight,
-		"orphans_delta": orphans_after - orphans_before,
-		"mem_delta_bytes": mem_delta,
+		"orphans_delta": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) - orphans_before,
+		"mem_delta_bytes": maxi(OS.get_static_memory_usage() - mem_before, 0),
 	}
 
 
@@ -300,20 +432,14 @@ func _check_determinism() -> Dictionary:
 
 
 func _bake_single_tile_hash() -> String:
-	var world := _make_arena(false)
+	var world := _make_arena(false, 5.0, 0.0)
 	root.add_child(world)
 	await process_frame
-	var tiles: NavTiles = NavTiles.new()
-	tiles.tile_size = TILE_SIZE
-	tiles.grid_origin = Vector3(-ARENA_HALF, 0.0, -ARENA_HALF)
-	world.add_child(tiles)
+	var tiles := _make_tiles(world)
 	tiles.ensure_tile(Vector2i(1, 1))
 	tiles.bake_all(false)
-	var nm := tiles.tile_mesh(Vector2i(1, 1))
-	var digest := _hash_navmesh(nm)
-	root.remove_child(world)
-	world.queue_free()
-	await process_frame
+	var digest := _hash_navmesh(tiles.tile_mesh(Vector2i(1, 1)))
+	await _cleanup_world(world)
 	return digest
 
 
@@ -336,21 +462,34 @@ static func _hash_navmesh(nm: NavigationMesh) -> String:
 	return ctx.finish().hex_encode()
 
 
-func _make_arena(with_breakable_wall: bool) -> Node3D:
+func _make_tiles(world: Node3D) -> NavTiles:
+	var tiles: NavTiles = NavTiles.new()
+	tiles.name = "NavTiles"
+	tiles.tile_size = TILE_SIZE
+	tiles.grid_origin = Vector3(-ARENA_HALF, 0.0, -ARENA_HALF)
+	tiles.vertical_min = -4.0
+	tiles.vertical_max = 12.0
+	world.add_child(tiles)
+	return tiles
+
+
+func _make_arena(with_breakable_wall: bool, wall_width: float, hold_radius_m: float) -> Node3D:
 	var world := Node3D.new()
 	world.name = "NavArena"
 	world.add_child(_make_static_box("Floor", Vector3(48.0, 1.0, 48.0), Vector3(0.0, -0.5, 0.0)))
-	world.add_child(_make_static_box("NorthFlank", Vector3(0.5, 3.0, 21.5), Vector3(0.0, 1.5, -13.25)))
-	world.add_child(_make_static_box("SouthFlank", Vector3(0.5, 3.0, 21.5), Vector3(0.0, 1.5, 13.25)))
+	var half_w := wall_width * 0.5
+	var flank_len := ARENA_HALF - half_w
+	world.add_child(_make_static_box("NorthFlank", Vector3(0.5, 3.0, flank_len), Vector3(0.0, 1.5, -(half_w + flank_len * 0.5))))
+	world.add_child(_make_static_box("SouthFlank", Vector3(0.5, 3.0, flank_len), Vector3(0.0, 1.5, half_w + flank_len * 0.5)))
 	if with_breakable_wall:
 		var wall: Node3D = FractureBody.new()
 		wall.name = "BreakableWall"
 		wall.position = Vector3(0.0, 1.5, 0.0)
-		wall.set(&"size", Vector3(0.5, 3.0, 5.0))
-		wall.set(&"chunk_count", 16)
+		wall.set(&"size", Vector3(0.5, 3.0, wall_width))
+		wall.set(&"chunk_count", 36 if hold_radius_m > 0.0 else 16)
 		wall.set(&"rng_seed", 42)
 		wall.set(&"cut_relief", 0.0)
-		wall.set(&"hold_radius", 0.0)
+		wall.set(&"hold_radius", hold_radius_m)
 		wall.set(&"prepare_in_thread", false)
 		wall.set(&"prepare_on_ready", true)
 		wall.set(&"enable_dust", false)
@@ -371,6 +510,16 @@ static func _make_static_box(node_name: String, sz: Vector3, pos: Vector3) -> St
 	return body
 
 
+func _cleanup_world(world: Node3D) -> void:
+	FractureBody.clear_live_bodies()
+	FractureBody.clear_settled_bodies()
+	if world.get_parent() == root:
+		root.remove_child(world)
+	world.queue_free()
+	await process_frame
+	await process_frame
+
+
 func _wait_tiles_idle(tiles: NavTiles, max_frames: int = 300) -> int:
 	var frames := 0
 	while not tiles.is_idle() and frames < max_frames:
@@ -380,7 +529,6 @@ func _wait_tiles_idle(tiles: NavTiles, max_frames: int = 300) -> int:
 
 
 func _wait_nav_sync(world_map: RID, prev_iter: int, max_frames: int = 60) -> void:
-	# Wait at least 2 physics ticks so queued NavigationServer3D region updates and async map iterations flush.
 	await physics_frame
 	await physics_frame
 	var waited := 2

@@ -1948,14 +1948,17 @@ Rebuilds only the navmesh tiles touched by destruction or landed debris, off the
 - Automatically connects to `AaaFractureBody.broken` under the source root (`auto_watch_fractures = true`, plus
   `watch_fracture_body` / `watch_subtree`). Any node can mark a changed volume with `mark_dirty(world_aabb)`.
 - Dirty boxes from the same frame are merged via fixed-point AABB union (`merge_dirty_boxes`), mapped to touched tiles
-  (including the Recast agent-radius erosion margin), and deduplicated into a queue. Source colliders are parsed once per
-  batch (`PARSED_GEOMETRY_STATIC_COLLIDERS` plus optional frozen `RigidBody3D` fracture chunks) and each touched tile bakes
-  into a fresh staging `NavigationMesh` via `NavigationServer3D.bake_from_source_geometry_data_async`, swapping atomically
-  on completion while untouched tiles keep their existing `NavigationMesh`.
-- Zero cost when unused or idle: no autoload, `set_process(false)` whenever the dirty queue is empty (including while worker
-  threads finish), and no debug nodes allocated until `debug_enabled = true`. With `debug_enabled = true`, draws the tile
-  grid, per-tile navmesh polygons (rebuilt tiles highlighted), and the active path ribbon (`set_debug_path`);
-  `make_top_view_camera()` builds an orthographic top-down camera framing the grid for before/after captures.
+  (including the Recast agent-radius erosion margin), and deduplicated into a queue. For each dirty tile, source colliders
+  (`StaticBody3D` and optional frozen `RigidBody3D` fracture chunks) are queried spatially via
+  `PhysicsDirectSpaceState3D.intersect_shape` over only that tile's expanded baking AABB (O(colliders in tile), independent
+  of total world size) and baked into a fresh staging `NavigationMesh` via
+  `NavigationServer3D.bake_from_source_geometry_data_async`, swapping atomically on completion while untouched tiles keep
+  their existing `NavigationMesh`.
+- Zero cost when unused or idle: no autoload, `set_process(false)` whenever idle or waiting for worker slots, cached
+  physics query objects (no per-frame allocation), and no debug nodes allocated until `debug_enabled = true`. With
+  `debug_enabled = true`, draws the tile grid, per-tile navmesh polygons (rebuilt tiles highlighted), and the active path
+  ribbon (`set_debug_path`); `make_top_view_camera()` builds an orthographic top-down camera framing the grid for
+  before/after captures.
 - Budgets: 16 m tile ready within 50 ms, main thread 0.5 ms or less in any frame (test allows 2x headroom).
 - Headless check: `godot --headless --path game --script res://addons/aaa_nav/nav_check.gd` (`tests/test_nav.py`, emits
   `BUILD NAV {json}`).

@@ -8,13 +8,14 @@ extends Node3D
 ## call `mark_dirty(world_aabb)` when walls break or debris heaps land.
 ##
 ## Dirty boxes submitted within one frame are merged via fixed-point AABB union before mapping to touched tiles
-## and deduplicating into a queue. Source colliders (`PARSED_GEOMETRY_STATIC_COLLIDERS` plus optional frozen
-## `RigidBody3D` fracture chunks) are parsed once per batch on the main thread; each touched tile bakes into a
-## fresh staging `NavigationMesh` via `NavigationServer3D.bake_from_source_geometry_data_async` and swaps in
-## atomically on completion while untouched tiles keep their existing `NavigationMesh`.
+## and deduplicating into a queue. For each dirty tile, source colliders (`StaticBody3D` and optional frozen
+## `RigidBody3D` chunks) are queried spatially via `PhysicsDirectSpaceState3D.intersect_shape` over only that
+## tile's expanded baking AABB (O(colliders in tile), independent of total world size), baked off-thread into a
+## staging `NavigationMesh` via `NavigationServer3D.bake_from_source_geometry_data_async`, and swapped atomically
+## on completion while untouched tiles keep their existing `NavigationMesh`.
 ##
-## Zero cost when unused or idle: no autoload, `set_process(false)` whenever the dirty queue is empty (even while
-## worker threads finish), and no debug overlay nodes allocated until `debug_enabled = true`.
+## Zero cost when unused or idle: no autoload, `set_process(false)` whenever idle or waiting for worker slots,
+## cached query resources (no per-frame allocation), and no debug nodes allocated until `debug_enabled = true`.
 
 ## Emitted on the main thread when a tile finishes rebuilding and swaps its new `NavigationMesh` into place.
 signal tile_rebuilt(cell: Vector2i, bake_ms: float)
@@ -22,6 +23,8 @@ signal tile_rebuilt(cell: Vector2i, bake_ms: float)
 signal queue_drained()
 
 const _FractureBody := preload("res://addons/aaa_destruction/fracture_body.gd")
+const MAX_GRID_TILES := 4096
+const MAX_QUERY_RESULTS := 512
 const DEBUG_FILL_Y := 0.04
 const DEBUG_EDGE_Y := 0.055
 const DEBUG_PATH_Y := 0.14
@@ -66,20 +69,29 @@ class _TileEntry extends RefCounted:
 
 
 var _tiles: Dictionary[Vector2i, _TileEntry] = {}
+var _has_grid_bounds := false
+var _grid_min_cell := Vector2i.ZERO
+var _grid_max_cell := Vector2i.ZERO
 var _pending_dirty_boxes: Array[AABB] = []
 var _dirty_tile_queue: Array[Vector2i] = []
 var _dirty_tile_set: Dictionary[Vector2i, bool] = {}
 var _watched_fractures: Array[Node] = []
 var _watched_root: Node
 var _batch_source_data: NavigationMeshSourceGeometryData3D
+var _query_box: BoxShape3D
+var _query_params: PhysicsShapeQueryParameters3D
 var _in_flight_count := 0
 var _epoch := 0
 var _disposed := false
+var _suppress_debug_grid := false
+## Last rejection reason set when `setup_grid()` or `_flush_dirty_boxes()` rejects invalid bounds.
+var last_error := ""
 
 var _total_dirty_boxes_received := 0
 var _total_merged_boxes := 0
 var _last_flush_raw_boxes := 0
 var _last_flush_merged_boxes := 0
+var _last_parsed_bodies := 0
 var _total_tile_rebuilds := 0
 var _last_bake_ms := 0.0
 var _max_bake_ms := 0.0
@@ -98,10 +110,22 @@ var _debug_path_reachable := true
 
 
 func _ready() -> void:
-	set_process(false)
 	set_physics_process(false)
+	_update_process_state()
 	if debug_enabled:
 		_sync_debug_enabled()
+
+
+func _enter_tree() -> void:
+	if auto_watch_fractures:
+		var root := resolve_source_root()
+		if root != null:
+			watch_subtree(root)
+	for entry: _TileEntry in _tiles.values():
+		_align_region_to_source_root(entry.region)
+	if debug_enabled:
+		_sync_debug_enabled()
+	_update_process_state()
 
 
 func _exit_tree() -> void:
@@ -126,6 +150,9 @@ func _process(_delta: float) -> void:
 		_dirty_tile_set.erase(cell)
 		var entry: _TileEntry = _tiles.get(cell)
 		if entry == null or not is_instance_valid(entry.region):
+			if entry != null:
+				_tiles.erase(cell)
+				_has_grid_bounds = not _tiles.is_empty()
 			continue
 		if entry.in_flight_gen > 0 or entry.dirty_gen <= entry.baked_gen:
 			continue
@@ -134,22 +161,34 @@ func _process(_delta: float) -> void:
 		if (Time.get_ticks_usec() - t0) / 1000.0 >= frame_budget_ms:
 			break
 	_record_main_thread_usec(Time.get_ticks_usec() - t0)
-	if _pending_dirty_boxes.is_empty() and _dirty_tile_queue.is_empty():
-		set_process(false)
+	_update_process_state()
 
 
 ## Initializes the square tile grid covering `world_bounds` in XZ, creating one `NavigationRegion3D` per tile.
 func setup_grid(world_bounds: AABB) -> Array[Vector2i]:
-	clear_grid()
+	if not _is_valid_aabb(world_bounds):
+		last_error = "AaaNavTiles.setup_grid: non-finite world_bounds."
+		push_warning(last_error)
+		return []
 	var bounds := world_bounds.abs()
 	var min_c := world_to_cell(bounds.position)
 	var max_c := world_to_cell(Vector3(maxf(bounds.position.x, bounds.end.x - 1e-4), bounds.end.y, maxf(bounds.position.z, bounds.end.z - 1e-4)))
+	var span_x := max_c.x - min_c.x + 1
+	var span_z := max_c.y - min_c.y + 1
+	if span_x <= 0 or span_z <= 0 or span_x > MAX_GRID_TILES or span_z > MAX_GRID_TILES or span_x * span_z > MAX_GRID_TILES:
+		last_error = "AaaNavTiles.setup_grid: requested tile span %dx%d exceeds MAX_GRID_TILES (%d)." % [span_x, span_z, MAX_GRID_TILES]
+		push_warning(last_error)
+		return []
+	last_error = ""
+	clear_grid()
 	var created: Array[Vector2i] = []
+	_suppress_debug_grid = true
 	for iz in range(min_c.y, max_c.y + 1):
 		for ix in range(min_c.x, max_c.x + 1):
 			var cell := Vector2i(ix, iz)
 			ensure_tile(cell)
 			created.append(cell)
+	_suppress_debug_grid = false
 	if auto_watch_fractures:
 		var root := resolve_source_root()
 		if root != null:
@@ -168,6 +207,7 @@ func clear_grid() -> void:
 				remove_child(entry.region)
 			entry.region.queue_free()
 	_tiles.clear()
+	_has_grid_bounds = false
 	_clear_debug_tiles()
 
 
@@ -186,7 +226,8 @@ func ensure_tile(cell: Vector2i) -> NavigationRegion3D:
 	entry.cell = cell
 	entry.region = region
 	_tiles[cell] = entry
-	if debug_enabled:
+	_record_cell_in_bounds(cell)
+	if debug_enabled and not _suppress_debug_grid:
 		_rebuild_debug_grid()
 	return region
 
@@ -197,15 +238,18 @@ func bake_all(on_thread: bool = true) -> void:
 		return
 	if on_thread:
 		for cell: Vector2i in tile_cells():
-			_tiles[cell].dirty_gen += 1
-			_enqueue_tile(cell)
+			var entry: _TileEntry = _tiles[cell]
+			entry.dirty_gen += 1
+			if entry.in_flight_gen == 0:
+				_enqueue_tile(cell)
 		_batch_source_data = null
-		set_process(true)
+		_update_process_state()
 		return
+	_cancel_pending_bakes()
 	var root := resolve_source_root()
 	if root == null or not root.is_inside_tree():
 		return
-	var src := _capture_source_geometry(root)
+	var src := _capture_full_source_geometry(root, _make_base_navmesh())
 	for cell: Vector2i in tile_cells():
 		var entry: _TileEntry = _tiles[cell]
 		if not is_instance_valid(entry.region):
@@ -229,6 +273,8 @@ func bake_all(on_thread: bool = true) -> void:
 
 ## Marks `world_aabb` (metres) dirty; calls in the same frame merge before rebuilding touched tiles off-thread.
 func mark_dirty(world_aabb: AABB) -> void:
+	if not _is_valid_aabb(world_aabb):
+		return
 	var t0 := Time.get_ticks_usec()
 	var m := _dirty_margin()
 	var ch := _cell_height()
@@ -238,7 +284,7 @@ func mark_dirty(world_aabb: AABB) -> void:
 		Vector3(box.size.x + 2.0 * m, box.size.y + 2.0 * ch, box.size.z + 2.0 * m),
 	))
 	_total_dirty_boxes_received += 1
-	set_process(true)
+	_update_process_state()
 	_record_main_thread_usec(Time.get_ticks_usec() - t0)
 
 
@@ -278,11 +324,13 @@ func unwatch_fracture_body(body: Node) -> void:
 	_watched_fractures.erase(body)
 
 
-## Fixed-point AABB merger: repeatedly merges boxes intersecting within `gap` metres until pairwise disjoint.
+## Fixed-point AABB merger: repeatedly merges finite boxes intersecting within `gap` metres until pairwise disjoint.
 static func merge_dirty_boxes(boxes: Array[AABB], gap: float = 0.0) -> Array[AABB]:
 	var result: Array[AABB] = []
 	var eps := maxf(gap, 1e-4)
 	for raw: AABB in boxes:
+		if not _is_valid_aabb(raw):
+			continue
 		var merged := raw.abs()
 		var changed := true
 		while changed:
@@ -299,12 +347,12 @@ static func merge_dirty_boxes(boxes: Array[AABB], gap: float = 0.0) -> Array[AAB
 
 
 func world_to_cell(world_pos: Vector3) -> Vector2i:
-	var step := maxf(tile_size, 0.5)
+	var step := _safe_tile_size()
 	return Vector2i(floori((world_pos.x - grid_origin.x) / step), floori((world_pos.z - grid_origin.z) / step))
 
 
 func tile_aabb(cell: Vector2i) -> AABB:
-	var step := maxf(tile_size, 0.5)
+	var step := _safe_tile_size()
 	return AABB(
 		Vector3(grid_origin.x + float(cell.x) * step, vertical_min, grid_origin.z + float(cell.y) * step),
 		Vector3(step, maxf(vertical_max - vertical_min, 1.0), step),
@@ -350,6 +398,7 @@ func watched_fracture_count() -> int:
 func reset_perf_stats() -> void:
 	_last_flush_raw_boxes = 0
 	_last_flush_merged_boxes = 0
+	_last_parsed_bodies = 0
 	_last_bake_ms = 0.0
 	_max_bake_ms = 0.0
 	_accum_frame_id = -1
@@ -364,7 +413,8 @@ func stats() -> Dictionary:
 		"queued_tiles": _dirty_tile_queue.size(), "in_flight": _in_flight_count,
 		"total_dirty_boxes": _total_dirty_boxes_received, "total_merged_boxes": _total_merged_boxes,
 		"last_flush_raw_boxes": _last_flush_raw_boxes, "last_flush_merged_boxes": _last_flush_merged_boxes,
-		"total_tile_rebuilds": _total_tile_rebuilds, "last_bake_ms": _last_bake_ms, "max_bake_ms": _max_bake_ms,
+		"last_parsed_bodies": _last_parsed_bodies, "total_tile_rebuilds": _total_tile_rebuilds,
+		"last_bake_ms": _last_bake_ms, "max_bake_ms": _max_bake_ms,
 		"last_frame_ms": _last_frame_ms, "max_frame_ms": _max_frame_ms, "processing": is_processing(),
 	}
 
@@ -403,15 +453,37 @@ func make_top_view_camera(margin: float = 4.0, height: float = 36.0) -> Camera3D
 	return cam
 
 
-func _reset_runtime_state() -> void:
+func _cancel_pending_bakes() -> void:
 	_epoch += 1
-	_disconnect_watched()
 	_pending_dirty_boxes.clear()
 	_dirty_tile_queue.clear()
 	_dirty_tile_set.clear()
 	_batch_source_data = null
 	_in_flight_count = 0
+	for entry: _TileEntry in _tiles.values():
+		entry.in_flight_gen = 0
 	set_process(false)
+
+
+func _reset_runtime_state() -> void:
+	_cancel_pending_bakes()
+	_disconnect_watched()
+
+
+func _update_process_state() -> void:
+	var can_flush := not _pending_dirty_boxes.is_empty()
+	var can_launch := not _dirty_tile_queue.is_empty() and _in_flight_count < max_concurrent_bakes
+	set_process(can_flush or can_launch)
+
+
+func _record_cell_in_bounds(cell: Vector2i) -> void:
+	if not _has_grid_bounds:
+		_grid_min_cell = cell
+		_grid_max_cell = cell
+		_has_grid_bounds = true
+	else:
+		_grid_min_cell = Vector2i(mini(_grid_min_cell.x, cell.x), mini(_grid_min_cell.y, cell.y))
+		_grid_max_cell = Vector2i(maxi(_grid_max_cell.x, cell.x), maxi(_grid_max_cell.y, cell.y))
 
 
 func _flush_dirty_boxes() -> void:
@@ -427,11 +499,25 @@ func _flush_dirty_boxes() -> void:
 	for box: AABB in merged:
 		var min_c := world_to_cell(box.position)
 		var max_c := world_to_cell(Vector3(maxf(box.position.x, box.end.x - 1e-4), box.end.y, maxf(box.position.z, box.end.z - 1e-4)))
+		if not auto_create_tiles:
+			if not _has_grid_bounds:
+				continue
+			min_c = Vector2i(maxi(min_c.x, _grid_min_cell.x), maxi(min_c.y, _grid_min_cell.y))
+			max_c = Vector2i(mini(max_c.x, _grid_max_cell.x), mini(max_c.y, _grid_max_cell.y))
+			if min_c.x > max_c.x or min_c.y > max_c.y:
+				continue
+		else:
+			var sx := max_c.x - min_c.x + 1
+			var sz := max_c.y - min_c.y + 1
+			if sx > MAX_GRID_TILES or sz > MAX_GRID_TILES or sx * sz > MAX_GRID_TILES:
+				last_error = "AaaNavTiles: dirty box tile span %dx%d exceeds MAX_GRID_TILES." % [sx, sz]
+				push_warning(last_error)
+				continue
 		for iz in range(min_c.y, max_c.y + 1):
 			for ix in range(min_c.x, max_c.x + 1):
 				var cell := Vector2i(ix, iz)
 				if not _tiles.has(cell):
-					if not auto_create_tiles:
+					if not auto_create_tiles or _tiles.size() >= MAX_GRID_TILES:
 						continue
 					ensure_tile(cell)
 				if not seen.has(cell):
@@ -456,16 +542,15 @@ func _start_tile_bake_async(entry: _TileEntry) -> bool:
 	var root := resolve_source_root()
 	if root == null or not root.is_inside_tree():
 		return false
-	if _batch_source_data == null:
-		_batch_source_data = _capture_source_geometry(root)
 	_align_region_to_source_root(entry.region)
 	var pending_mesh := _make_tile_navmesh(entry.cell, root)
+	var src := _capture_tile_source_geometry(entry.cell, root, pending_mesh)
 	entry.in_flight_gen = entry.dirty_gen
 	_in_flight_count += 1
 	var cb := Callable(self, &"_on_tile_baked").bind(
 		entry.cell, _epoch, entry.in_flight_gen, pending_mesh, Time.get_ticks_usec()
 	)
-	NavigationServer3D.bake_from_source_geometry_data_async(pending_mesh, _batch_source_data, cb)
+	NavigationServer3D.bake_from_source_geometry_data_async(pending_mesh, src, cb)
 	return true
 
 
@@ -475,72 +560,182 @@ func _on_tile_baked(cell: Vector2i, epoch: int, baked_gen: int, pending_mesh: Na
 		return
 	_in_flight_count = maxi(_in_flight_count - 1, 0)
 	var entry: _TileEntry = _tiles.get(cell)
-	if entry == null or not is_instance_valid(entry.region):
-		return
+	var swapped := false
 	var bake_ms := (Time.get_ticks_usec() - start_usec) / 1000.0
-	entry.in_flight_gen = 0
-	entry.baked_gen = baked_gen
-	entry.rebuild_count += 1
-	entry.last_bake_ms = bake_ms
-	if entry.rebuild_count > 1:
-		entry.rebuilt_after_initial = true
-	entry.region.navigation_mesh = pending_mesh
-	_total_tile_rebuilds += 1
-	_last_bake_ms = bake_ms
-	_max_bake_ms = maxf(_max_bake_ms, bake_ms)
-	if debug_enabled:
-		_rebuild_debug_tile(cell)
-	if entry.dirty_gen > entry.baked_gen:
-		_enqueue_tile(cell)
-	if not _dirty_tile_queue.is_empty() or not _pending_dirty_boxes.is_empty():
-		set_process(true)
+	if entry != null and is_instance_valid(entry.region):
+		entry.in_flight_gen = 0
+		entry.baked_gen = baked_gen
+		entry.rebuild_count += 1
+		entry.last_bake_ms = bake_ms
+		if entry.rebuild_count > 1:
+			entry.rebuilt_after_initial = true
+		entry.region.navigation_mesh = pending_mesh
+		_total_tile_rebuilds += 1
+		_last_bake_ms = bake_ms
+		_max_bake_ms = maxf(_max_bake_ms, bake_ms)
+		if debug_enabled:
+			_rebuild_debug_tile(cell)
+		if entry.dirty_gen > entry.baked_gen:
+			_enqueue_tile(cell)
+		swapped = true
+	elif entry != null:
+		entry.in_flight_gen = 0
+		_tiles.erase(cell)
+		_has_grid_bounds = not _tiles.is_empty()
+	_update_process_state()
 	_record_main_thread_usec(Time.get_ticks_usec() - t0)
-	tile_rebuilt.emit(cell, bake_ms)
+	if swapped:
+		tile_rebuilt.emit(cell, bake_ms)
 	if is_idle():
 		_batch_source_data = null
 		set_process(false)
 		queue_drained.emit()
 
 
-func _capture_source_geometry(root: Node) -> NavigationMeshSourceGeometryData3D:
+## Captures source collision geometry overlapping only `cell`'s expanded baking AABB via physics broadphase
+## (O(colliders touching the tile)). Falls back to full-tree parse only for non-collider modes or query overflow.
+func _capture_tile_source_geometry(cell: Vector2i, root: Node, tile_nm: NavigationMesh) -> NavigationMeshSourceGeometryData3D:
+	var use_spatial := (
+		tile_nm.geometry_parsed_geometry_type == NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+		and tile_nm.geometry_source_geometry_mode == NavigationMesh.SOURCE_GEOMETRY_ROOT_NODE_CHILDREN
+	)
+	var world_3d := get_world_3d()
+	var space := world_3d.direct_space_state if use_spatial and world_3d != null else null
+	if space != null:
+		if _query_box == null:
+			_query_box = BoxShape3D.new()
+			_query_params = PhysicsShapeQueryParameters3D.new()
+			_query_params.collide_with_bodies = true
+			_query_params.collide_with_areas = false
+		var b := tile_aabb(cell)
+		var m := tile_nm.border_size
+		var q_box := AABB(Vector3(b.position.x - m, b.position.y, b.position.z - m), Vector3(b.size.x + 2.0 * m, b.size.y, b.size.z + 2.0 * m))
+		_query_box.size = q_box.size
+		_query_params.shape = _query_box
+		_query_params.transform = Transform3D(Basis.IDENTITY, q_box.get_center())
+		_query_params.collision_mask = tile_nm.geometry_collision_mask
+		var hits := space.intersect_shape(_query_params, MAX_QUERY_RESULTS)
+		if hits.size() < MAX_QUERY_RESULTS:
+			var src := NavigationMeshSourceGeometryData3D.new()
+			var root_inv := (root as Node3D).global_transform.affine_inverse() if root is Node3D and (root as Node3D).is_inside_tree() else Transform3D.IDENTITY
+			var seen: Dictionary[int, bool] = {}
+			var parsed := 0
+			for hit: Dictionary in hits:
+				var obj: Object = hit.get("collider")
+				if not (obj is CollisionObject3D):
+					continue
+				var body := obj as CollisionObject3D
+				if not is_instance_valid(body) or not body.is_inside_tree():
+					continue
+				var is_static := body is StaticBody3D
+				var is_frozen_rigid := include_frozen_rigid_bodies and body is RigidBody3D and (body as RigidBody3D).freeze
+				if not (is_static or is_frozen_rigid):
+					continue
+				if root != body and not root.is_ancestor_of(body):
+					continue
+				var bid := body.get_instance_id()
+				if seen.has(bid):
+					continue
+				seen[bid] = true
+				_append_collision_object(src, body, root_inv)
+				parsed += 1
+			_last_parsed_bodies = parsed
+			return src
+	if _batch_source_data == null:
+		_batch_source_data = _capture_full_source_geometry(root, tile_nm)
+	return _batch_source_data
+
+
+func _capture_full_source_geometry(root: Node, parse_cfg: NavigationMesh) -> NavigationMeshSourceGeometryData3D:
 	var src := NavigationMeshSourceGeometryData3D.new()
-	NavigationServer3D.parse_source_geometry_data(_make_base_navmesh(), src, root)
+	NavigationServer3D.parse_source_geometry_data(parse_cfg, src, root)
 	if include_frozen_rigid_bodies:
-		_append_frozen_fracture_chunks(src)
+		_prune_watched_fractures()
+		for node: Node in _watched_fractures:
+			if not node.is_inside_tree() or not bool(node.get(&"is_broken")) or not node.has_method(&"live_chunks"):
+				continue
+			var chunks: Variant = node.call(&"live_chunks")
+			if not (chunks is Array):
+				continue
+			for body_v: Variant in (chunks as Array):
+				if body_v is RigidBody3D and is_instance_valid(body_v) and (body_v as RigidBody3D).is_inside_tree() and (body_v as RigidBody3D).freeze:
+					_append_collision_object(src, body_v as RigidBody3D, Transform3D.IDENTITY)
 	return src
 
 
-func _append_frozen_fracture_chunks(src: NavigationMeshSourceGeometryData3D) -> void:
-	_prune_watched_fractures()
-	for node: Node in _watched_fractures:
-		if not node.is_inside_tree() or not bool(node.get(&"is_broken")) or not node.has_method(&"live_chunks"):
+static func _append_collision_object(src: NavigationMeshSourceGeometryData3D, body: CollisionObject3D, root_inv: Transform3D) -> void:
+	var body_xf := body.global_transform
+	for owner_id: int in body.get_shape_owners():
+		if body.is_shape_owner_disabled(owner_id):
 			continue
-		var chunks: Variant = node.call(&"live_chunks")
-		if not (chunks is Array):
-			continue
-		for body_v: Variant in (chunks as Array):
-			if not (body_v is RigidBody3D):
-				continue
-			var body := body_v as RigidBody3D
-			if is_instance_valid(body) and body.is_inside_tree() and body.freeze:
-				var local_box := _chunk_local_aabb(body)
-				if local_box.has_volume():
-					src.add_faces(_aabb_box_faces(local_box), body.global_transform)
+		var shape_xf := root_inv * (body_xf * body.shape_owner_get_transform(owner_id))
+		for s_idx in body.shape_owner_get_shape_count(owner_id):
+			var shape := body.shape_owner_get_shape(owner_id, s_idx)
+			if shape != null:
+				_append_shape_geometry(src, shape, shape_xf)
 
 
-static func _chunk_local_aabb(body: RigidBody3D) -> AABB:
-	var hull_v: Variant = body.get_meta(&"aaa_hull", PackedVector3Array())
-	if hull_v is PackedVector3Array and not (hull_v as PackedVector3Array).is_empty():
-		var hull := hull_v as PackedVector3Array
-		var box := AABB(hull[0], Vector3.ZERO)
-		for i in range(1, hull.size()):
-			box = box.expand(hull[i])
-		return box
-	for child in body.get_children():
-		if child is CollisionShape3D and not (child as CollisionShape3D).disabled and (child as CollisionShape3D).shape is BoxShape3D:
-			var sz := ((child as CollisionShape3D).shape as BoxShape3D).size
-			return AABB(-sz * 0.5, sz)
-	return AABB()
+static func _append_shape_geometry(src: NavigationMeshSourceGeometryData3D, shape: Shape3D, shape_xf: Transform3D) -> void:
+	if shape is BoxShape3D:
+		var sz := (shape as BoxShape3D).size
+		src.add_faces(_aabb_box_faces(AABB(-sz * 0.5, sz)), shape_xf)
+	elif shape is ConcavePolygonShape3D:
+		var faces := (shape as ConcavePolygonShape3D).get_faces()
+		if not faces.is_empty():
+			src.add_faces(faces, shape_xf)
+	elif shape is ConvexPolygonShape3D:
+		var pts := (shape as ConvexPolygonShape3D).points
+		if pts.size() >= 3:
+			var box := AABB(pts[0], Vector3.ZERO)
+			for i in range(1, pts.size()):
+				box = box.expand(pts[i])
+			if box.has_volume():
+				src.add_faces(_aabb_box_faces(box), shape_xf)
+	elif shape is SphereShape3D:
+		var sm := SphereMesh.new()
+		sm.radius = (shape as SphereShape3D).radius
+		sm.height = sm.radius * 2.0
+		sm.radial_segments = 12
+		sm.rings = 6
+		src.add_mesh_array(sm.get_mesh_arrays(), shape_xf)
+	elif shape is CapsuleShape3D:
+		var cm := CapsuleMesh.new()
+		cm.radius = (shape as CapsuleShape3D).radius
+		cm.height = (shape as CapsuleShape3D).height
+		cm.radial_segments = 12
+		cm.rings = 4
+		src.add_mesh_array(cm.get_mesh_arrays(), shape_xf)
+	elif shape is CylinderShape3D:
+		var cy := CylinderMesh.new()
+		cy.top_radius = (shape as CylinderShape3D).radius
+		cy.bottom_radius = cy.top_radius
+		cy.height = (shape as CylinderShape3D).height
+		cy.radial_segments = 12
+		src.add_mesh_array(cy.get_mesh_arrays(), shape_xf)
+	elif shape is HeightMapShape3D:
+		var hm := shape as HeightMapShape3D
+		var w := hm.map_width
+		var d := hm.map_depth
+		if w >= 2 and d >= 2:
+			var data := hm.map_data
+			var start := Vector3(float(w - 1), 0.0, float(d - 1)) * -0.5
+			var faces := PackedVector3Array()
+			faces.resize((d - 1) * (w - 1) * 6)
+			var vi := 0
+			for dz in range(d - 1):
+				for wx in range(w - 1):
+					var p00 := start + Vector3(float(wx), data[w * dz + wx], float(dz))
+					var p10 := start + Vector3(float(wx + 1), data[w * dz + wx + 1], float(dz))
+					var p01 := start + Vector3(float(wx), data[w * (dz + 1) + wx], float(dz + 1))
+					var p11 := start + Vector3(float(wx + 1), data[w * (dz + 1) + wx + 1], float(dz + 1))
+					faces[vi] = p00
+					faces[vi + 1] = p10
+					faces[vi + 2] = p01
+					faces[vi + 3] = p10
+					faces[vi + 4] = p11
+					faces[vi + 5] = p01
+					vi += 6
+			src.add_faces(faces, shape_xf)
 
 
 static func _aabb_box_faces(box: AABB) -> PackedVector3Array:
@@ -566,7 +761,6 @@ func _make_base_navmesh() -> NavigationMesh:
 		var dup := template_navmesh.duplicate(false) as NavigationMesh
 		dup.clear()
 		return dup
-	# Voxel-aligned defaults (exact multiples of cell_size/cell_height -> zero Recast precision warnings).
 	var nm := NavigationMesh.new()
 	nm.sample_partition_type = NavigationMesh.SAMPLE_PARTITION_MONOTONE
 	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
@@ -613,6 +807,10 @@ func _align_region_to_source_root(region: NavigationRegion3D) -> void:
 	region.global_transform = (root as Node3D).global_transform if root is Node3D and (root as Node3D).is_inside_tree() else Transform3D.IDENTITY
 
 
+func _safe_tile_size() -> float:
+	return maxf(tile_size, 0.5) if is_finite(tile_size) else 16.0
+
+
 func _cell_size() -> float:
 	return maxf(template_navmesh.cell_size, 0.01) if template_navmesh != null else 0.25
 
@@ -625,6 +823,10 @@ func _dirty_margin() -> float:
 	var cs := _cell_size()
 	var rad := maxf(template_navmesh.agent_radius, 0.0) if template_navmesh != null else 0.5
 	return float(int(ceil(rad / cs)) + 1) * cs
+
+
+static func _is_valid_aabb(box: AABB) -> bool:
+	return box.position.is_finite() and box.size.is_finite()
 
 
 func _scan_fractures_recursive(node: Node) -> int:
@@ -697,7 +899,8 @@ func _record_main_thread_usec(elapsed_usec: int) -> void:
 func _grid_world_bounds() -> AABB:
 	var cells := tile_cells()
 	if cells.is_empty():
-		return AABB(grid_origin, Vector3(tile_size, 1.0, tile_size))
+		var step := _safe_tile_size()
+		return AABB(grid_origin, Vector3(step, 1.0, step))
 	var out := tile_aabb(cells[0])
 	for i in range(1, cells.size()):
 		out = out.merge(tile_aabb(cells[i]))
