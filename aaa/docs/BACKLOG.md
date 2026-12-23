@@ -285,15 +285,15 @@ Engine C++ and GLSL on `aaa/4.7`. The gather is `servers/rendering/renderer_rd/s
 the pool. Pictures with ray tracing off must stay identical when only ray tracing changes, and the other way round.
 
 1. **Time everything on a real GPU.** None of the ray traced passes, the screen space gather or `rebuild_geometry()` has a GPU time. Done
-   when each pass has a time at 1440p in its feature's spec. Needs the graphics card on Thor, which waits for a reboot.
+   when each pass has a time at 1440p in its feature's spec. Needs a real graphics card.
 2. **Contacts without ray tracing are too bright.** A lost screen space ray falls back to the coarse probes (`MODE_TRACE`). Try a short
    ray in the probes' triangle BVH there instead. Done when `sun_gather` gets closer to the reference, at the worst 5% too.
 3. **Light history for moving objects.** `MODE_TEMPORAL` finds the last frame's light by position only, so moving things start over every
    frame. Reproject them with motion vectors. Done when a moving box has no more grain than a still one and leaves no trail.
 4. **Compare normals in the light history.** `fetch_history` checks depth only, so light smears across sharp edges for a few frames.
    Done when a moving camera leaves no smear at the table edge and a still picture is no worse.
-5. **Many lights.** Every ray hit traces a shadow ray to each light of its volume (`light_count` loop). Pick a few by estimated
-   brightness instead. Done when a room with 64 lamps needs a fixed number of shadow rays and its average stays the same.
+5. **Many lights: taken**, see R16 on the [board](../../BOARD.md) (`feature/project-thread-vgrkr6`). Every ray hit traces a shadow ray to
+   each light of its volume (the `light_count` loop); the aim is a fixed number of shadow rays at the same average.
 6. **Cheaper `rebuild_geometry()`.** It renders every shader material again (PR 262): about 6 ms in a small room and 2 s in the pool on
    a software driver. Keep the colours of meshes and materials that have not changed. Done when rebuilding after moving one wall
    renders nothing, and changing a material still shows. Extend `tests/scene/test_probe_gi_volume.cpp`.
