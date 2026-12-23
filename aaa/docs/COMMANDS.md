@@ -1964,4 +1964,5 @@ when idle (`_process` is enabled only while a `WorkerThreadPool` build is in fli
   "Snap to Ground" buttons to the 3D viewport toolbar.
 - Budget and headless check: target 1 km of fence in 50 ms off the main thread (one 2020 desktop core), one draw call per
   material and 100 m span, < 1 mm join gap, < 1 cm collision error. Run headless:
-  `godot --headless --path game --script res://addons/aaa_spline/spline_check.gd` (`tests/test_spline.py`).
+  `godot --headless --path game --script res://addons/aaa_spline/spline_check.gd` (`tests/test_spline.py`), or pass
+  `-- --render <out.png>` under a renderer to capture the road, kerb, fence and sagging cable proof view over a hill.

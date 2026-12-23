@@ -93,15 +93,29 @@ def test_rmf_double_reflection_and_closure_math() -> None:
         return norm((rn[0] - t1[0] * proj, rn[1] - t1[1] * proj, rn[2] - t1[2] * proj))
 
     n = 128
-    # Vertical loop in X-Y plane + twisted 3D non-planar loop (nonzero holonomy).
+    # Vertical loop in X-Y plane + chiral trefoil knot (verified nonzero RMF holonomy).
     for twisted in (False, True):
         pts = []
         tans = []
         for i in range(n + 1):
             a = 2.0 * math.pi * i / n
             if twisted:
-                pts.append((20.0 * math.cos(a), 6.0 * math.sin(2.0 * a), 20.0 * math.sin(a)))
-                tans.append(norm((-20.0 * math.sin(a), 12.0 * math.cos(2.0 * a), 20.0 * math.cos(a))))
+                pts.append(
+                    (
+                        9.0 * (math.sin(a) + 2.0 * math.sin(2.0 * a)),
+                        -9.0 * math.sin(3.0 * a),
+                        9.0 * (math.cos(a) - 2.0 * math.cos(2.0 * a)),
+                    )
+                )
+                tans.append(
+                    norm(
+                        (
+                            9.0 * (math.cos(a) + 4.0 * math.cos(2.0 * a)),
+                            -27.0 * math.cos(3.0 * a),
+                            9.0 * (-math.sin(a) + 4.0 * math.sin(2.0 * a)),
+                        )
+                    )
+                )
             else:
                 pts.append((15.0 * math.sin(a), 15.0 * (1.0 - math.cos(a)), 0.0))
                 tans.append(norm((math.cos(a), math.sin(a), 0.0)))
@@ -112,6 +126,8 @@ def test_rmf_double_reflection_and_closure_math() -> None:
             r.append(rn)
             u.append(norm(cross(rn, tans[i])))
         closure = math.atan2(dot(cross(r[-1], r[0]), tans[0]), max(-1.0, min(1.0, dot(r[-1], r[0]))))
+        if twisted:
+            assert abs(closure) > 0.25, f"chiral loop must have substantial nonzero RMF holonomy, got {closure}"
         u_closed = []
         for i in range(n + 1):
             ang = closure * (i / n)
@@ -127,6 +143,7 @@ def test_rmf_double_reflection_and_closure_math() -> None:
 def test_1km_fence_off_thread_budget_and_draw_calls(spline_report: dict[str, Any]) -> None:
     f = spline_report["fence_1km"]
     assert f["dispatched"] and f["ran_off_main_thread"], f
+    assert f["worker_thread_id"] != 0 and f["worker_thread_id"] != f["main_thread_id"], f
     assert f["total_length"] >= 1000.0
     assert f["spans"] == 10 and f["draw_calls_1mat"] == 10, f
     assert f["spans_2mat"] == 10 and f["draw_calls_2mat"] == 20, f
@@ -143,6 +160,9 @@ def test_joins_below_1mm_and_caps_share_draw_calls(spline_report: dict[str, Any]
     assert j["max_span_gap_m"] < 0.001, j
     assert j["with_caps_verts"] > j["base_verts"]
     assert j["with_caps_draws"] == j["base_draws"] == j["spans"], j
+    assert j["start_cap_max_dist_m"] < 0.25 and j["end_cap_max_dist_m"] < 0.25, j
+    assert j["pos_z_verts"] > 0 and j["pos_x_verts"] > 0, j
+    assert j["unstretched_gap_m"] < 0.001 and j["unstretched_verts"] > 0, j
 
 
 @pytest.mark.godot
@@ -165,6 +185,7 @@ def test_closed_loops_never_flip_including_vertical_and_3d(spline_report: dict[s
 
     tw = loops["twisted_3d_loop"]
     assert tw["closed"]
+    assert abs(tw["raw_closure_twist_rad"]) > 0.25, tw
     assert tw["min_up_dot"] > 0.90 and tw["seam_up_dot"] > 0.999 and tw["seam_right_dot"] > 0.999, tw
     assert tw["min_basis_det"] > 0.999 and tw["seam_gap_m"] < 0.001, tw
 
@@ -188,6 +209,9 @@ def test_collision_matches_mesh_within_1cm(spline_report: dict[str, Any]) -> Non
     assert c["col_to_mesh_max_m"] < 0.01, c
     assert c["ray_hits"] == c["ray_total"] == 20, c
     assert c["ray_max_err_m"] < 0.01, c
+    assert c["proxy_col_tris"] > 0 and c["proxy_col_tris"] < c["proxy_visual_tris"], c
+    assert c["proxy_mesh_to_col_max_m"] < 0.01 and c["proxy_col_to_mesh_max_m"] < 0.01, c
+    assert c["proxy_ray_hits"] == c["ray_total"] == 20 and c["proxy_ray_max_err_m"] < 0.01, c
 
 
 @pytest.mark.godot
@@ -198,8 +222,35 @@ def test_partial_rebuild_rebuilds_only_changed_span(spline_report: dict[str, Any
     assert p["unchanged_ids_kept"] is True
     assert p["span2_max_z"] > 3.0, p
     assert p["post_edit_span_gap_m"] < 0.001, p
+    assert p["c0_rebuilt_spans"] == [1, 2, 3] and p["c0_ends_kept"] is True and p["c0_post_edit_gap_m"] < 0.001, p
     assert p["scatter_rebuilt_spans"] == [2], p
     assert p["scatter_unchanged_kept"] is True
+
+
+@pytest.mark.godot
+def test_plugin_routing_and_review_regressions(spline_report: dict[str, Any]) -> None:
+    pl = spline_report["plugin"]
+    assert pl["triggered_bound"] == 0 and pl["auto_commits_delta"] == 1 and pl["manual_commits_delta"] == 0, pl
+    assert pl["triggered_force"] == 2 and pl["manual_force_delta"] == 1, pl
+    assert pl["triggered_swap"] == 1 and pl["swapped_len"] == pytest.approx(160.0, abs=0.5), pl
+    assert pl["supersede_ms"] < 10.0 and pl["retired_after_wait"] == 0 and pl["idle_after_wait"] is True, pl
+
+    r = spline_report["regressions"]
+    assert r["f3_balanced_a"] > 20 and r["f3_balanced_b"] > 20, r
+    assert r["f3_weights_rebuilt_spans"] == 3 and r["f3_skewed_a"] > 90, r
+    assert r["f3_async_inst_match"] is True, r
+    assert r["f4_95m_count"] == 11 and r["f4_has_90"] is True and r["f4_short_x"] == pytest.approx(1.5, abs=1e-3), r
+    assert r["f5_spans_before"] == 10 and r["f5_spans_after"] == 3, r
+    assert r["f5_trail_spans"] == 2 and r["f5_end_cap_present"] is True and r["f5_end_posts"] == 1, r
+    assert r["f6_fwd0_dot_x"] > 0.999, r
+    assert r["f7_cable_samples"] >= 161 and r["f7_cable_sag_mid"] == pytest.approx(0.8, abs=0.05), r
+    assert r["f8_mutated_width"] == pytest.approx(3.0, abs=0.05) and r["f8_reparent_len"] == pytest.approx(
+        200.0, abs=0.5
+    ), r
+    assert r["f9_subspan_prng_distinct"] is True, r
+    assert r["f10_null_callable_snapped"] == 2 and r["f10_null_callable_missed"] == 1, r
+    assert 20 <= r["f10_conform_points"] <= 250, r
+    assert r["f10_point_refused"] and r["f10_nan_mesh_refused"] and r["f10_bad_idx_refused"], r
 
 
 @pytest.mark.godot

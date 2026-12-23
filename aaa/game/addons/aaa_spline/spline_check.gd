@@ -9,6 +9,7 @@ extends SceneTree
 const SplineMesh := preload("res://addons/aaa_spline/spline_mesh.gd")
 const SplineScatter := preload("res://addons/aaa_spline/spline_scatter.gd")
 const GroundFollow := preload("res://addons/aaa_spline/ground_follow.gd")
+const SplinePlugin := preload("res://addons/aaa_spline/plugin.gd")
 const KAPPA := 0.5522847498307936  # 4/3 * (sqrt(2) - 1) for exact cubic Bezier circle quadrants
 
 
@@ -18,6 +19,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	await process_frame
+	var render_path := _parse_render_arg()
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 
 	var fence_1km := await _check_1km_fence()
@@ -28,8 +30,10 @@ func _run() -> void:
 	var partial := _check_partial_rebuild()
 	var scatter := _check_scatter()
 	var ground := await _check_ground_follow()
+	var plugin_res := await _check_plugin_and_async_supersede()
+	var regressions := await _check_regressions()
 	var edges := await _check_edge_cases()
-	var proof := await _check_proof_scene()
+	var proof := await _check_proof_scene(render_path)
 
 	await process_frame
 	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
@@ -48,12 +52,22 @@ func _run() -> void:
 		"partial_rebuild": partial,
 		"scatter": scatter,
 		"ground_follow": ground,
+		"plugin": plugin_res,
+		"regressions": regressions,
 		"edge_cases": edges,
 		"proof_scene": proof,
 	}
 	print("BUILD SPLINE " + JSON.stringify(report))
 	await process_frame
 	quit(0)
+
+
+static func _parse_render_arg() -> String:
+	var args := OS.get_cmdline_user_args()
+	for i in args.size() - 1:
+		if args[i] == "--render":
+			return args[i + 1]
+	return ""
 
 
 ## 1 km fence off-thread performance and draw-call budget check (limit: 50 ms on 1 core, 1 draw call / mat / 100 m).
@@ -91,7 +105,6 @@ func _check_1km_fence() -> Dictionary:
 
 	var wall_start := Time.get_ticks_usec()
 	var dispatched := sm.rebuild_async(true)
-	var was_async := sm.is_building()
 	while sm.is_building():
 		sm.poll_async()
 		if sm.is_building():
@@ -99,6 +112,9 @@ func _check_1km_fence() -> Dictionary:
 	var wall_ms := (Time.get_ticks_usec() - wall_start) / 1000.0
 	var mem_after := OS.get_static_memory_usage()
 	var stats := sm.get_stats()
+	var worker_tid := int(stats["worker_thread_id"])
+	var main_tid := int(stats["main_thread_id"])
+	var ran_off_main := worker_tid != 0 and worker_tid != main_tid
 	var draw_1mat := sm.get_draw_call_count()
 	var spans_1mat := sm.get_span_count()
 	var gap_1km := _measure_span_boundary_gap(sm, 16)
@@ -114,7 +130,9 @@ func _check_1km_fence() -> Dictionary:
 	sm.free()
 	return {
 		"dispatched": dispatched,
-		"ran_off_main_thread": was_async,
+		"ran_off_main_thread": ran_off_main,
+		"worker_thread_id": worker_tid,
+		"main_thread_id": main_tid,
 		"worker_ms": float(stats["worker_ms"]),
 		"commit_ms": float(stats["commit_ms"]),
 		"total_ms": float(stats["worker_ms"]) + float(stats["commit_ms"]),
@@ -132,15 +150,17 @@ func _check_1km_fence() -> Dictionary:
 	}
 
 
-## Verifies < 1 mm join gap between adjacent pieces and across span boundaries, plus start/end caps and joins.
+## Verifies < 1 mm join gap between adjacent pieces and across span boundaries, plus cap/join world placement,
+## alternate ForwardAxis orientations (POS_Z, POS_X) and stretch_to_fit = false.
 func _check_joins_and_caps() -> Dictionary:
+	var origin_off := Vector3(10.0, 5.0, 2.0)
 	var curve := Curve3D.new()
 	for i in 6:
 		var x := float(i) * 50.0
 		var z := sin(float(i) * 0.9) * 14.0
 		var y := sin(float(i) * 0.7) * 3.5
 		var tan_v := Vector3(50.0, cos(float(i) * 0.7) * 2.4, cos(float(i) * 0.9) * 12.0) * 0.33
-		curve.add_point(Vector3(x, y, z), -tan_v, tan_v)
+		curve.add_point(origin_off + Vector3(x, y, z), -tan_v, tan_v)
 
 	var mat := StandardMaterial3D.new()
 	var piece := _make_profile_piece(4.0, 2.0, 0.5, mat)
@@ -159,6 +179,21 @@ func _check_joins_and_caps() -> Dictionary:
 	var base_verts := int(sm.get_stats()["vertices"])
 	var base_draws := sm.get_draw_call_count()
 
+	# Place caps/joins with a distinct marker material so we can verify their exact world positions.
+	var cap_mat := StandardMaterial3D.new()
+	var cap_marked := _make_box_piece(Vector3(0.2, 0.2, 0.1), cap_mat)
+	sm.start_cap_mesh = cap_marked
+	sm.end_cap_mesh = cap_marked
+	sm.rebuild(true)
+	var start_pt := curve.get_point_position(0)
+	var end_pt := curve.get_point_position(curve.point_count - 1)
+	var start_cap_verts: PackedVector3Array = sm.get_span_mesh_instance(0).mesh.surface_get_arrays(1)[Mesh.ARRAY_VERTEX]
+	var last_si := sm.get_span_count() - 1
+	var end_cap_verts: PackedVector3Array = sm.get_span_mesh_instance(last_si).mesh.surface_get_arrays(1)[Mesh.ARRAY_VERTEX]
+	var start_cap_err := _max_dist_to_point(start_cap_verts, start_pt)
+	var end_cap_err := _max_dist_to_point(end_cap_verts, end_pt)
+
+	# Now verify caps + joins sharing the primary material merge into 1 draw call per span.
 	sm.start_cap_mesh = cap
 	sm.end_cap_mesh = cap
 	sm.join_mesh = join
@@ -166,6 +201,30 @@ func _check_joins_and_caps() -> Dictionary:
 	var with_caps_verts := int(sm.get_stats()["vertices"])
 	var with_caps_draws := sm.get_draw_call_count()
 	var span_count := sm.get_span_count()
+
+	# Verify POS_Z, POS_X forward axes and stretch_to_fit = false.
+	sm.start_cap_mesh = null
+	sm.end_cap_mesh = null
+	sm.join_mesh = null
+	var box_pos_z := _make_box_piece(Vector3(1.0, 0.5, 4.0), mat)
+	sm.forward_axis = SplineMesh.ForwardAxis.POS_Z
+	sm.source_mesh = box_pos_z
+	sm.rebuild(true)
+	var pos_z_verts := int(sm.get_stats()["vertices"])
+
+	var box_pos_x := _make_box_piece(Vector3(4.0, 0.5, 1.0), mat)
+	sm.forward_axis = SplineMesh.ForwardAxis.POS_X
+	sm.source_mesh = box_pos_x
+	sm.rebuild(true)
+	var pos_x_verts := int(sm.get_stats()["vertices"])
+
+	sm.forward_axis = SplineMesh.ForwardAxis.NEG_Z
+	sm.source_mesh = piece
+	sm.curve = _smooth_straight_curve(50.0, 3)  # 50 m / 4 m = 12 full + 2 m tail
+	sm.stretch_to_fit = false
+	sm.rebuild(true)
+	var unstretched_gap := _measure_piece_join_gap(sm, piece)
+	var unstretched_verts := int(sm.get_stats()["vertices"])
 	sm.free()
 
 	return {
@@ -176,6 +235,12 @@ func _check_joins_and_caps() -> Dictionary:
 		"with_caps_verts": with_caps_verts,
 		"base_draws": base_draws,
 		"with_caps_draws": with_caps_draws,
+		"start_cap_max_dist_m": start_cap_err,
+		"end_cap_max_dist_m": end_cap_err,
+		"pos_z_verts": pos_z_verts,
+		"pos_x_verts": pos_x_verts,
+		"unstretched_gap_m": unstretched_gap,
+		"unstretched_verts": unstretched_verts,
 	}
 
 
@@ -241,10 +306,12 @@ func _eval_loop_case(curve: Curve3D, piece: Mesh, expected_radius: float,
 						radial_err_m = err
 	var closed_flag := bool(sm.get_stats()["closed"])
 	var total_len := float(sm.get_stats()["total_length"])
+	var raw_twist := f.raw_closure_twist_rad
 	sm.free()
 	return {
 		"closed": closed_flag,
 		"total_length": total_len,
+		"raw_closure_twist_rad": raw_twist,
 		"min_up_dot": min_up_dot,
 		"seam_up_dot": seam_up_dot,
 		"seam_right_dot": seam_right_dot,
@@ -421,6 +488,76 @@ func _check_collision() -> Dictionary:
 	var span_count := sm.get_span_count()
 	root.remove_child(sm)
 	sm.free()
+
+	# Also verify explicit proxy `collision_mesh` (simpler box proxy within 5 mm of beveled visual mesh).
+	var visual_road := _make_road_piece(4.0, 6.0, 0.2, mat, StandardMaterial3D.new())
+	var proxy_box := _make_profile_piece(4.0, 6.0, 0.2, null)
+	var sm_proxy := SplineMesh.new()
+	sm_proxy.auto_rebuild = false
+	sm_proxy.curve = curve
+	sm_proxy.source_mesh = visual_road
+	sm_proxy.collision_mesh = proxy_box
+	sm_proxy.span_length = 60.0
+	sm_proxy.frame_mode = SplineMesh.FrameMode.WORLD_UP
+	sm_proxy.generate_collision = true
+	sm_proxy.collision_layer = 8
+	sm_proxy.collision_mask = 8
+	root.add_child(sm_proxy)
+	sm_proxy.rebuild(true)
+	await physics_frame
+	await physics_frame
+
+	var proxy_mesh_to_col := 0.0
+	var proxy_col_to_mesh := 0.0
+	var proxy_col_verts := 0
+	var proxy_vis_tris := int(sm_proxy.get_stats()["triangles"])
+	for si in sm_proxy.get_span_count():
+		var mi := sm_proxy.get_span_mesh_instance(si)
+		var body := sm_proxy.get_span_collision_body(si)
+		var cshape := body.get_node(^"Shape") as CollisionShape3D
+		var cfaces := (cshape.shape as ConcavePolygonShape3D).get_faces()
+		proxy_col_verts += cfaces.size()
+		var arr := mi.mesh.surface_get_arrays(0)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var idxs: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var mfaces := PackedVector3Array()
+		mfaces.resize(idxs.size())
+		for k in idxs.size():
+			mfaces[k] = verts[idxs[k]]
+		var stride := maxi(1, verts.size() / 30)
+		var vi := 0
+		while vi < verts.size():
+			var d := _point_to_mesh_distance(verts[vi], cfaces)
+			if d > proxy_mesh_to_col:
+				proxy_mesh_to_col = d
+			vi += stride
+		var cstride := maxi(1, cfaces.size() / 30)
+		var ci := 0
+		while ci < cfaces.size():
+			var d := _point_to_mesh_distance(cfaces[ci], mfaces)
+			if d > proxy_col_to_mesh:
+				proxy_col_to_mesh = d
+			ci += cstride
+
+	var proxy_hits := 0
+	var proxy_ray_err := 0.0
+	var pframes := sm_proxy.get_last_frames()
+	for k in rays:
+		var s_t := pframes.total_length * (float(k) + 0.5) / float(rays)
+		var sample := SplineMesh._sample_frame_at_s(pframes, s_t, 0)
+		var cp: Vector3 = sample[1]
+		var cu: Vector3 = sample[3]
+		var expected_top := cp + cu * 0.1
+		var q := PhysicsRayQueryParameters3D.create(expected_top + Vector3.UP * 20.0, expected_top - Vector3.UP * 20.0, 8)
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			proxy_hits += 1
+			var err := absf((hit["position"] as Vector3).y - expected_top.y)
+			if err > proxy_ray_err:
+				proxy_ray_err = err
+	root.remove_child(sm_proxy)
+	sm_proxy.free()
+
 	return {
 		"spans": span_count,
 		"col_face_verts": total_col_faces,
@@ -429,13 +566,19 @@ func _check_collision() -> Dictionary:
 		"ray_total": rays,
 		"ray_hits": hits,
 		"ray_max_err_m": ray_max_err,
+		"proxy_visual_tris": proxy_vis_tris,
+		"proxy_col_tris": proxy_col_verts / 3,
+		"proxy_mesh_to_col_max_m": proxy_mesh_to_col,
+		"proxy_col_to_mesh_max_m": proxy_col_to_mesh,
+		"proxy_ray_hits": proxy_hits,
+		"proxy_ray_max_err_m": proxy_ray_err,
 	}
 
 
-## Verifies that editing one interior control point rebuilds ONLY the affected span(s) while untouched spans
-## keep identical MeshInstance3D and ArrayMesh instance IDs and seamless < 1 mm boundaries.
+## Verifies that editing one interior control point rebuilds ONLY the affected span on a C1 smooth spline,
+## and rebuilds only the mitered neighborhood [1, 2, 3] (leaving 0 and 4 untouched) on a sharp C0 polyline.
 func _check_partial_rebuild() -> Dictionary:
-	var curve := _straight_curve(500.0, 11)  # 10 segments of 50 m -> 5 spans of 100 m
+	var curve := _smooth_straight_curve(500.0, 11)  # 10 C1 segments of 50 m -> 5 spans of 100 m
 	var mat := StandardMaterial3D.new()
 	var piece := _make_profile_piece(4.0, 1.5, 0.4, mat)
 	var sm := SplineMesh.new()
@@ -481,8 +624,29 @@ func _check_partial_rebuild() -> Dictionary:
 	var post_edit_gap := _measure_span_boundary_gap(sm, 8)
 	sm.free()
 
-	# Same incremental span check for AaaSplineScatter.
-	var sc_curve := _straight_curve(500.0, 11)
+	# Also verify C0 sharp zero-handle polyline: boundary miters update [1, 2, 3], leaving 0 and 4 untouched with < 1 mm gap.
+	var c0_curve := _straight_curve(500.0, 11)
+	var c0_sm := SplineMesh.new()
+	c0_sm.auto_rebuild = false
+	c0_sm.curve = c0_curve
+	c0_sm.source_mesh = piece
+	c0_sm.span_length = 100.0
+	c0_sm.frame_mode = SplineMesh.FrameMode.WORLD_UP
+	c0_sm.rebuild(true)
+	var c0_id0 := c0_sm.get_span_mesh_instance(0).mesh.get_instance_id()
+	var c0_id4 := c0_sm.get_span_mesh_instance(4).mesh.get_instance_id()
+	c0_curve.set_point_position(5, Vector3(250.0, 0.0, 3.0))
+	var c0_rebuilt := c0_sm.rebuild(false)
+	var c0_rebuilt_list: Array[int] = []
+	for idx in c0_rebuilt:
+		c0_rebuilt_list.append(idx)
+	var c0_ends_kept := c0_sm.get_span_mesh_instance(0).mesh.get_instance_id() == c0_id0 \
+			and c0_sm.get_span_mesh_instance(4).mesh.get_instance_id() == c0_id4
+	var c0_gap := _measure_span_boundary_gap(c0_sm, 8)
+	c0_sm.free()
+
+	# Same incremental span check for AaaSplineScatter on the C1 smooth curve.
+	var sc_curve := _smooth_straight_curve(500.0, 11)
 	var post := BoxMesh.new()
 	post.size = Vector3(0.2, 2.0, 0.2)
 	var sc := SplineScatter.new()
@@ -514,6 +678,9 @@ func _check_partial_rebuild() -> Dictionary:
 		"unchanged_ids_kept": unchanged_kept,
 		"span2_max_z": max_z,
 		"post_edit_span_gap_m": post_edit_gap,
+		"c0_rebuilt_spans": c0_rebuilt_list,
+		"c0_ends_kept": c0_ends_kept,
+		"c0_post_edit_gap_m": c0_gap,
 		"scatter_rebuilt_spans": sc_rebuilt_list,
 		"scatter_unchanged_kept": sc_unchanged_kept,
 	}
@@ -647,6 +814,315 @@ func _check_ground_follow() -> Dictionary:
 		"conform_points": c3.point_count,
 		"conform_snapped": int(res_conf["snapped"]),
 		"conform_max_err_m": conf_max_err,
+	}
+
+
+## Verifies plugin.gd routing (auto_rebuild=false respected, zero double-rebuild on bound nodes, curve swap pickup)
+## and non-blocking async superseding under rapid drag edits.
+func _check_plugin_and_async_supersede() -> Dictionary:
+	var mat := StandardMaterial3D.new()
+	var piece := _make_profile_piece(2.0, 1.0, 0.4, mat)
+	var scene := Node3D.new()
+	var path := Path3D.new()
+	var c1 := _smooth_straight_curve(100.0, 3)
+	path.curve = c1
+	scene.add_child(path)
+
+	var sm_auto := SplineMesh.new()
+	sm_auto.auto_rebuild = true
+	sm_auto.use_threads = false
+	sm_auto.source_mesh = piece
+	path.add_child(sm_auto)
+
+	var sm_manual := SplineMesh.new()
+	sm_manual.auto_rebuild = false
+	sm_manual.use_threads = false
+	sm_manual.source_mesh = piece
+	path.add_child(sm_manual)
+	root.add_child(scene)
+	sm_manual.rebuild(true)
+	await process_frame
+
+	var auto_commits_before := sm_auto.get_build_commit_count()
+	var manual_commits_before := sm_manual.get_build_commit_count()
+	# Simulate curve edit + plugin notification: bound sm_auto builds once (not twice), manual is skipped.
+	c1.set_point_position(1, Vector3(50.0, 0.0, 2.0))
+	var triggered_bound := SplinePlugin.notify_curve_edited(scene, c1, false)
+	await process_frame
+	var auto_commits_delta := sm_auto.get_build_commit_count() - auto_commits_before
+	var manual_commits_delta := sm_manual.get_build_commit_count() - manual_commits_before
+
+	# force_all = true rebuilds both (including manual).
+	var triggered_force := SplinePlugin.notify_curve_edited(scene, c1, true)
+	var manual_force_delta := sm_manual.get_build_commit_count() - manual_commits_before
+
+	# Swapping Path3D.curve to a brand-new Curve3D: notify_curve_edited picks up unbound sm_auto.
+	var c2 := _smooth_straight_curve(160.0, 5)
+	path.curve = c2
+	var triggered_swap := SplinePlugin.notify_curve_edited(scene, c2, false)
+	var swapped_len := float(sm_auto.get_stats()["total_length"])
+
+	# Rapid consecutive rebuild_async() calls supersede without blocking the main thread.
+	var big_curve := _smooth_straight_curve(1000.0, 11)
+	var sm_async := SplineMesh.new()
+	sm_async.auto_rebuild = false
+	sm_async.curve = big_curve
+	sm_async.source_mesh = _make_fence_piece(2.0, mat, null)
+	root.add_child(sm_async)
+	sm_async.rebuild_async(true)
+	var t0 := Time.get_ticks_usec()
+	big_curve.set_point_position(5, Vector3(500.0, 0.0, 4.0))
+	sm_async.rebuild_async(true)
+	var supersede_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	sm_async.wait_for_build()
+	var retired_after := sm_async.get_retired_task_count()
+	var proc_after := sm_async.is_processing()
+
+	root.remove_child(sm_async)
+	sm_async.free()
+	root.remove_child(scene)
+	scene.free()
+	return {
+		"triggered_bound": triggered_bound,
+		"auto_commits_delta": auto_commits_delta,
+		"manual_commits_delta": manual_commits_delta,
+		"triggered_force": triggered_force,
+		"manual_force_delta": manual_force_delta,
+		"triggered_swap": triggered_swap,
+		"swapped_len": swapped_len,
+		"supersede_ms": supersede_ms,
+		"retired_after_wait": retired_after,
+		"idle_after_wait": not proc_after,
+	}
+
+
+## Regression checks for Findings 3, 4, 5, 6, 7, 8, 9 and 10 (each fails on commit 9e9c105fd6).
+func _check_regressions() -> Dictionary:
+	var mat := StandardMaterial3D.new()
+	var piece := _make_profile_piece(2.0, 1.0, 0.4, mat)
+
+	# Finding 3: scatter weights hash on incremental rebuild, null-slot weight alignment, and async meshes mutation.
+	var m_a := BoxMesh.new()
+	m_a.size = Vector3(0.2, 1.0, 0.2)
+	var m_b := BoxMesh.new()
+	m_b.size = Vector3(0.4, 2.0, 0.4)
+	var sc := SplineScatter.new()
+	sc.auto_rebuild = false
+	sc.curve = _smooth_straight_curve(300.0, 4)
+	sc.meshes = [m_a, null, m_b] as Array[Mesh]
+	sc.weights = PackedFloat32Array([1.0, 999.0, 1.0])
+	sc.spacing = 3.0
+	sc.scatter_seed = 11
+	sc.rebuild(true)
+	var count_a_bal := _count_scatter_mesh(sc, m_a)
+	var count_b_bal := _count_scatter_mesh(sc, m_b)
+	sc.weights = PackedFloat32Array([1000.0, 0.0, 0.001])
+	var weights_rebuilt := sc.rebuild(false).size()
+	var count_a_skew := _count_scatter_mesh(sc, m_a)
+	# Async meshes mutation race: mutate sc.meshes after dispatch, before commit.
+	sc.meshes = [m_a, m_b] as Array[Mesh]
+	sc.weights = PackedFloat32Array([1.0, 1.0])
+	sc.rebuild_async(true)
+	sc.meshes.pop_back()
+	sc.wait_for_build()
+	var reported_inst := sc.get_instance_count()
+	var actual_mm_inst := 0
+	for si in sc.get_span_count():
+		for mmi in sc.get_span_multimeshes(si):
+			actual_mm_inst += mmi.multimesh.instance_count
+	sc.free()
+
+	# Finding 4: fit_to_span = false station count (95 m @ 10 m -> 11 stations incl. 90 & 95) and 3 m midpoint.
+	var sc4 := SplineScatter.new()
+	sc4.auto_rebuild = false
+	sc4.curve = _straight_curve(95.0, 2)
+	sc4.meshes = [m_a] as Array[Mesh]
+	sc4.spacing = 10.0
+	sc4.fit_to_span = false
+	sc4.include_endpoints = true
+	sc4.rebuild(true)
+	var f4_count := sc4.get_instance_count()
+	var f4_has_90 := false
+	for xf in sc4.get_instance_transforms():
+		if absf(xf.origin.x - 90.0) < 1e-3:
+			f4_has_90 = true
+	sc4.curve = _straight_curve(3.0, 2)
+	sc4.include_endpoints = false
+	sc4.rebuild(true)
+	var f4_short_x := sc4.get_instance_transforms()[0].origin.x if sc4.get_instance_count() == 1 else -1.0
+	sc4.free()
+
+	# Finding 5: span_length increase on incremental rebuild + trailing 0-length segment preserves end_cap_mesh.
+	var sm5 := SplineMesh.new()
+	sm5.auto_rebuild = false
+	sm5.curve = _smooth_straight_curve(500.0, 11)
+	sm5.source_mesh = piece
+	sm5.span_length = 50.0
+	sm5.rebuild(true)
+	var f5_before := sm5.get_span_count()
+	sm5.span_length = 200.0
+	sm5.rebuild(false)
+	var f5_after := sm5.get_span_count()
+
+	var trail_c := Curve3D.new()
+	trail_c.add_point(Vector3(0.0, 0.0, 0.0))
+	trail_c.add_point(Vector3(150.0, 0.0, 0.0))
+	trail_c.add_point(Vector3(150.0, 0.0, 0.0))
+	var cap_mat := StandardMaterial3D.new()
+	sm5.span_length = 100.0
+	sm5.curve = trail_c
+	sm5.end_cap_mesh = _make_box_piece(Vector3(0.2, 0.2, 0.1), cap_mat)
+	sm5.rebuild(true)
+	var f5_trail_spans := sm5.get_span_count()
+	var f5_end_cap_present := f5_trail_spans == 2 \
+			and sm5.get_span_mesh_instance(1).mesh.get_surface_count() == 2
+	sm5.free()
+
+	var sc5 := SplineScatter.new()
+	sc5.auto_rebuild = false
+	sc5.curve = trail_c
+	sc5.meshes = [m_a] as Array[Mesh]
+	sc5.spacing = 25.0
+	sc5.span_length = 100.0
+	sc5.rebuild(true)
+	var f5_end_posts := 0
+	for xf in sc5.get_instance_transforms():
+		if absf(xf.origin.x - 150.0) < 1e-2:
+			f5_end_posts += 1
+	sc5.free()
+
+	# Finding 6: leading coincident start point inherits curve forward (+X), not hardcoded (0, 0, -1).
+	var lead_c := Curve3D.new()
+	lead_c.add_point(Vector3.ZERO)
+	lead_c.add_point(Vector3.ZERO)
+	lead_c.add_point(Vector3(100.0, 0.0, 0.0))
+	var lead_frames := SplineMesh.evaluate_curve_rmf(SplineMesh.snapshot_curve(lead_c), 0.5, SplineMesh.FrameMode.RMF)
+	var f6_fwd0_dot_x := lead_frames.fwd[0].dot(Vector3.RIGHT)
+
+	# Finding 7: 400 m 2-point sagging cable honors resolution (>= 8 samples per 20 m arch) and mid-arch sag.
+	var cable_c := _straight_curve(400.0, 2)
+	var cab_frames := SplineMesh.evaluate_curve_rmf(
+			SplineMesh.snapshot_curve(cable_c), 0.5, SplineMesh.FrameMode.WORLD_UP, 0.8, 20.0)
+	var f7_samples := cab_frames.pos.size()
+	var f7_arch_len := cab_frames.total_length / 20.0
+	var f7_sag_mid: float = -(SplineMesh._sample_frame_at_s(cab_frames, f7_arch_len * 0.5, 0)[1] as Vector3).y
+
+	# Finding 8: rebuild(true) re-extracts mutated BoxMesh; reparenting Path3D_A -> Path3D_B rebuilds automatically.
+	var mut_box := BoxMesh.new()
+	mut_box.size = Vector3(1.0, 0.5, 2.0)
+	var sm8 := SplineMesh.new()
+	sm8.auto_rebuild = false
+	sm8.curve = _straight_curve(20.0, 2)
+	sm8.source_mesh = mut_box
+	sm8.rebuild(true)
+	mut_box.size = Vector3(3.0, 0.5, 2.0)
+	sm8.rebuild(true)
+	var f8_width := _mesh_z_span(sm8.get_span_mesh_instance(0).mesh)
+	sm8.free()
+
+	var pa := Path3D.new()
+	pa.curve = _straight_curve(100.0, 3)
+	var pb := Path3D.new()
+	pb.curve = _straight_curve(200.0, 5)
+	var rep := SplineMesh.new()
+	rep.auto_rebuild = true
+	rep.use_threads = false
+	rep.source_mesh = piece
+	pa.add_child(rep)
+	root.add_child(pa)
+	root.add_child(pb)
+	await process_frame
+	pa.remove_child(rep)
+	pb.add_child(rep)
+	await process_frame
+	await process_frame
+	var f8_reparent_len := float(rep.get_stats()["total_length"])
+	root.remove_child(pa)
+	root.remove_child(pb)
+	pa.free()
+	pb.free()
+
+	# Finding 9: subdivided 300 m 2-point segment produces distinct PRNG sequences per 100 m span.
+	var sc9 := SplineScatter.new()
+	sc9.auto_rebuild = false
+	sc9.curve = _straight_curve(300.0, 2)
+	sc9.meshes = [m_a] as Array[Mesh]
+	sc9.spacing = 10.0
+	sc9.span_length = 100.0
+	sc9.yaw_jitter_degrees = 45.0
+	sc9.scale_min = 0.7
+	sc9.scale_max = 1.3
+	sc9.scatter_seed = 9
+	sc9.rebuild(true)
+	var xf0 := sc9.get_span_multimeshes(0)[0].multimesh.get_instance_transform(1).basis
+	var xf1 := sc9.get_span_multimeshes(1)[0].multimesh.get_instance_transform(1).basis
+	var xf2 := sc9.get_span_multimeshes(2)[0].multimesh.get_instance_transform(1).basis
+	var f9_distinct := not xf0.is_equal_approx(xf1) and not xf1.is_equal_approx(xf2)
+	sc9.free()
+
+	# Finding 10: GroundFollow null callable misses + conform OOM clamp; SplineMesh PointMesh / NaN / bad indices.
+	var gf10 := GroundFollow.new()
+	var c10 := Curve3D.new()
+	c10.add_point(Vector3(0.0, 5.0, 0.0))
+	c10.add_point(Vector3(10.0, 5.0, 0.0))
+	c10.add_point(Vector3(20.0, 5.0, 0.0))
+	var r10_null := gf10.snap_to_callable(c10, _null_miss_callable)
+	var c10_conf := _straight_curve(10.0, 2)
+	gf10.conform_to_callable(c10_conf, _hill_callable, 1e-6)
+	var f10_conf_pts := c10_conf.point_count
+	gf10.free()
+
+	var sm10 := SplineMesh.new()
+	sm10.auto_rebuild = false
+	sm10.curve = _straight_curve(20.0, 2)
+	sm10.source_mesh = PointMesh.new()
+	sm10.rebuild(true)
+	var f10_point_refused := sm10.get_span_count() == 0
+	var nan_mesh := ArrayMesh.new()
+	var nan_arr := []
+	nan_arr.resize(Mesh.ARRAY_MAX)
+	nan_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(NAN, 0.0, 0.0), Vector3(1.0, 0.0, 0.0), Vector3(0.0, 1.0, -1.0)])
+	nan_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, nan_arr)
+	sm10.source_mesh = nan_mesh
+	sm10.rebuild(true)
+	var f10_nan_mesh_refused := sm10.get_span_count() == 0
+	var bad_idx_mesh := ArrayMesh.new()
+	var bi_arr := []
+	bi_arr.resize(Mesh.ARRAY_MAX)
+	bi_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3(1.0, 0.0, 0.0), Vector3(0.0, 1.0, -1.0), Vector3(1.0, 1.0, -1.0)])
+	bi_arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 3])  # 4 indices (not % 3 == 0)
+	bad_idx_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bi_arr)
+	sm10.source_mesh = bad_idx_mesh
+	sm10.rebuild(true)
+	var f10_bad_idx_refused := sm10.get_span_count() == 0
+	sm10.free()
+
+	return {
+		"f3_balanced_a": count_a_bal,
+		"f3_balanced_b": count_b_bal,
+		"f3_weights_rebuilt_spans": weights_rebuilt,
+		"f3_skewed_a": count_a_skew,
+		"f3_async_inst_match": reported_inst == actual_mm_inst and reported_inst > 0,
+		"f4_95m_count": f4_count,
+		"f4_has_90": f4_has_90,
+		"f4_short_x": f4_short_x,
+		"f5_spans_before": f5_before,
+		"f5_spans_after": f5_after,
+		"f5_trail_spans": f5_trail_spans,
+		"f5_end_cap_present": f5_end_cap_present,
+		"f5_end_posts": f5_end_posts,
+		"f6_fwd0_dot_x": f6_fwd0_dot_x,
+		"f7_cable_samples": f7_samples,
+		"f7_cable_sag_mid": f7_sag_mid,
+		"f8_mutated_width": f8_width,
+		"f8_reparent_len": f8_reparent_len,
+		"f9_subspan_prng_distinct": f9_distinct,
+		"f10_null_callable_snapped": int(r10_null["snapped"]),
+		"f10_null_callable_missed": int(r10_null["missed"]),
+		"f10_conform_points": f10_conf_pts,
+		"f10_point_refused": f10_point_refused,
+		"f10_nan_mesh_refused": f10_nan_mesh_refused,
+		"f10_bad_idx_refused": f10_bad_idx_refused,
 	}
 
 
@@ -811,7 +1287,8 @@ func _check_edge_cases() -> Dictionary:
 
 
 ## Builds the complete proof scene: road with kerbs, fence, posts, lamps and sagging overhead cable over a hill.
-func _check_proof_scene() -> Dictionary:
+## When `render_path` is non-empty (run with a renderer via `-- --render <png>`), captures a screenshot.
+func _check_proof_scene(render_path: String = "") -> Dictionary:
 	var scene := Node3D.new()
 	var hill_body := _make_hill_body(-10.0, 170.0, -30.0, 30.0, 2.0)
 	scene.add_child(hill_body)
@@ -927,6 +1404,27 @@ func _check_proof_scene() -> Dictionary:
 	var road_mid: Vector3 = SplineMesh._sample_frame_at_s(rf, road_arch_len * 0.5, 0)[1]
 	var measured_sag := road_mid.y - p_mid.y
 
+	var rendered_ok := false
+	if not render_path.is_empty():
+		var env := WorldEnvironment.new()
+		env.environment = Environment.new()
+		env.environment.background_mode = Environment.BG_COLOR
+		env.environment.background_color = Color(0.55, 0.72, 0.90)
+		scene.add_child(env)
+		var sun := DirectionalLight3D.new()
+		sun.rotation_degrees = Vector3(-42.0, 35.0, 0.0)
+		scene.add_child(sun)
+		var cam := Camera3D.new()
+		cam.position = Vector3(12.0, 9.5, 16.0)
+		scene.add_child(cam)
+		cam.look_at(Vector3(62.0, 4.2, 0.0), Vector3.UP)
+		cam.current = true
+		await process_frame
+		await process_frame
+		var img := root.get_texture().get_image()
+		if img != null and not img.is_empty():
+			rendered_ok = img.save_png(render_path) == OK
+
 	var out := {
 		"snapped_points": int(snap_res["snapped"]),
 		"road_spans": road.get_span_count(),
@@ -941,6 +1439,7 @@ func _check_proof_scene() -> Dictionary:
 		"cable_sag_m": measured_sag,
 		"cable_chord_drop_m": (p_a.y + p_b.y) * 0.5 - p_mid.y,
 		"hill_peak_y": _max_y_of_curve(road_curve),
+		"rendered_ok": rendered_ok,
 	}
 	root.remove_child(scene)
 	scene.free()
@@ -952,6 +1451,16 @@ static func _straight_curve(length_m: float, point_count: int) -> Curve3D:
 	for i in point_count:
 		var x := length_m * float(i) / float(point_count - 1)
 		c.add_point(Vector3(x, 0.0, 0.0))
+	return c
+
+
+static func _smooth_straight_curve(length_m: float, point_count: int) -> Curve3D:
+	var c := Curve3D.new()
+	var seg_len := length_m / float(point_count - 1)
+	var h := Vector3(seg_len / 3.0, 0.0, 0.0)
+	for i in point_count:
+		var x := length_m * float(i) / float(point_count - 1)
+		c.add_point(Vector3(x, 0.0, 0.0), -h, h)
 	return c
 
 
@@ -980,17 +1489,62 @@ static func _circle_curve_xy(radius: float) -> Curve3D:
 	return c
 
 
+## Chiral right-handed trefoil knot with large nonzero RMF holonomy (exercises closed-loop twist closure).
 static func _twisted_3d_loop(radius: float) -> Curve3D:
 	var c := Curve3D.new()
-	var n := 8
-	var k := radius * 2.0 * PI / float(n) / 3.0
+	var n := 24
+	var da := TAU / float(n)
+	var scale := radius * 0.45
 	for i in n:
-		var a := float(i) * TAU / float(n)
-		var p := Vector3(cos(a) * radius, sin(2.0 * a) * 6.0, sin(a) * radius)
-		var t := Vector3(-sin(a) * radius, 2.0 * cos(2.0 * a) * 6.0, cos(a) * radius).normalized() * k
-		c.add_point(p, -t, t)
+		var a := float(i) * da
+		var p := Vector3(
+				(sin(a) + 2.0 * sin(2.0 * a)) * scale,
+				-sin(3.0 * a) * scale,
+				(cos(a) - 2.0 * cos(2.0 * a)) * scale)
+		var deriv := Vector3(
+				(cos(a) + 4.0 * cos(2.0 * a)) * scale,
+				-3.0 * cos(3.0 * a) * scale,
+				(-sin(a) + 4.0 * sin(2.0 * a)) * scale)
+		var h := deriv * (da / 3.0)
+		c.add_point(p, -h, h)
 	c.set("closed", true)
 	return c
+
+
+static func _null_miss_callable(x: float, _z: float) -> Variant:
+	if x > 15.0:
+		return null
+	if x > 5.0:
+		return {"height": 2.0, "normal": null}
+	return 1.0
+
+
+static func _count_scatter_mesh(sc: SplineScatter, target: Mesh) -> int:
+	var total := 0
+	for si in sc.get_span_count():
+		for mmi in sc.get_span_multimeshes(si):
+			if mmi.multimesh.mesh == target:
+				total += mmi.multimesh.instance_count
+	return total
+
+
+static func _max_dist_to_point(verts: PackedVector3Array, pt: Vector3) -> float:
+	var best := 0.0
+	for v in verts:
+		var d := v.distance_to(pt)
+		if d > best:
+			best = d
+	return best
+
+
+static func _mesh_z_span(mesh: Mesh) -> float:
+	var verts: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var lo := INF
+	var hi := -INF
+	for v in verts:
+		lo = minf(lo, v.z)
+		hi = maxf(hi, v.z)
+	return hi - lo
 
 
 static func _hill_y(x: float, z: float) -> float:
