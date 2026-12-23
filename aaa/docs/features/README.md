@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 39 of 100** (rendering and lighting 36, post 42, geometry 38, tools 41).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 39 of 100** (rendering and lighting 36, post 42, geometry 39, tools 41).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -165,7 +165,7 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 38)
+### Geometry, worlds, content and gameplay systems (average 39)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
