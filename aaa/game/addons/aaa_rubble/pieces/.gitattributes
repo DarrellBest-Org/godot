@@ -19,3 +19,9 @@ litter.glb filter=lfs diff=lfs merge=lfs -text
 litter_albedo.jpg filter=lfs diff=lfs merge=lfs -text
 litter_normal.jpg filter=lfs diff=lfs merge=lfs -text
 litter_orm.jpg filter=lfs diff=lfs merge=lfs -text
+
+# Shingle rubble set (SOURCES_shingle.md).
+shingle.glb filter=lfs diff=lfs merge=lfs -text
+shingle_albedo.jpg filter=lfs diff=lfs merge=lfs -text
+shingle_normal.jpg filter=lfs diff=lfs merge=lfs -text
+shingle_orm.jpg filter=lfs diff=lfs merge=lfs -text
