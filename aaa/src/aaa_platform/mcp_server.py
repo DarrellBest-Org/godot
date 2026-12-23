@@ -22,7 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import process
+from aaa_platform import physics_bench, process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
 from aaa_platform.world import Flight
@@ -403,6 +403,43 @@ async def measure_world_stream(
         naive=naive,
     )
     return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
+
+
+@server.tool()
+async def measure_physics_bench(
+    scenes: list[str] | None = None,
+    counts: list[int] | None = None,
+    seed: int = physics_bench.DEFAULT_SEED,
+    warmup_steps: int = physics_bench.DEFAULT_WARMUP_STEPS,
+    steps: int = physics_bench.DEFAULT_STEPS,
+    limit_ms: float = physics_bench.DEFAULT_LIMIT_MS,
+    limit_bodies: int = physics_bench.DEFAULT_LIMIT_BODIES,
+    rendered: bool = False,
+    record_fps: int | None = None,
+    keep_frames: bool = False,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Benchmarks 60 Hz 3D physics (G13, addons/aaa_harness/physics_bench.gd) across falling_boxes, stacked_wall,
+    ragdolls, characters and ray_casts. Reports median/p95/max step_ms, active body counts, memory_bytes, setup
+    load_ms, engine, physics_engine, processor, thread_count, a Markdown table and limit_check against the
+    5,000-body 4 ms/step bar (reporting the truth, pass or fail). Headless unless rendered or record_fps is set;
+    record_fps captures clip.mp4 and sheet.png of the speed-colored MultiMesh debug view."""
+    return await _call(
+        lambda: platform().physics_bench(
+            scenes=scenes,
+            counts=counts,
+            seed=seed,
+            warmup_steps=warmup_steps,
+            steps=steps,
+            limit_ms=limit_ms,
+            limit_bodies=limit_bodies,
+            rendered=rendered,
+            record_fps=record_fps,
+            keep_frames=keep_frames,
+            out=out,
+        ),
+        _project_lock,
+    )
 
 
 @server.tool()

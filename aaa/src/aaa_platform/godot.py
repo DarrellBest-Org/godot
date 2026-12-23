@@ -377,7 +377,13 @@ class Godot:
         return True
 
     def run_script(
-        self, script: str, args: list[str] | None = None, timeout: float = 300, *, rendered: bool = False
+        self,
+        script: str,
+        args: list[str] | None = None,
+        timeout: float = 300,
+        *,
+        rendered: bool = False,
+        godot_args: list[str] | None = None,
     ) -> dict[str, Any]:
         """Runs a project SceneTree script (res:// path), e.g. a scene build script: headless, or with a renderer
         (``rendered``, a window kept hidden with ``AAA_OFFSCREEN=1``) for checks that draw."""
@@ -390,6 +396,7 @@ class Godot:
             *(["--audio-driver", "Dummy"] if rendered else ["--headless"]),
             "--path",
             str(self.settings.require_project()),
+            *(godot_args or []),
             "--script",
             script,
         ]

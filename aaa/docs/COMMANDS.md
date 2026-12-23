@@ -28,6 +28,7 @@ review), 2 usage error or missing tool.
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX] [--shade-density D]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
+| `aaa physics-bench [--scene S ...] [--count N ...] [--seed N] [--warmup-steps N] [--steps N] [--limit-ms MS] [--limit-bodies N] [--rendered] [--record FPS [--keep-frames]] [--out DIR]` | 60 Hz 3D physics benchmark (G13) across `falling_boxes`, `stacked_wall`, `ragdolls`, `characters` and `ray_casts`: median/p95/max `step_ms`, active body counts, memory, engine, processor, thread count, Markdown table and honest pass/fail against the 5,000-body 4 ms/step bar; `--record` captures `clip.mp4` and `sheet.png` of the debug view. See "Physics benchmark" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
@@ -118,6 +119,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
+| `measure_physics_bench` | service, CLI and MCP (`tests/test_physics_bench.py`) | CLI `aaa physics-bench` too; see "Physics benchmark" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -1936,3 +1938,25 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Physics benchmark (`addons/aaa_harness/physics_bench.gd`)
+
+60 Hz 3D physics benchmark for G13 (`aaa physics-bench`, MCP `measure_physics_bench`). Not an autoload: it runs only
+when invoked as a `SceneTree` script and costs nothing when unused.
+
+- **Scenes (defaults):** `falling_boxes` (5,000 active `RigidBody3D` cubes dropping into a walled arena),
+  `stacked_wall` (500 active bricks in running bond struck by a heavy sphere), `ragdolls` (50 articulated 10-body,
+  9-`ConeTwistJoint3D` ragdolls = 500 active bodies tumbling over steps), `characters` (200 moving `CharacterBody3D`
+  capsules calling `move_and_slide()` through a pillar arena) and `ray_casts` (2,000 `intersect_ray()` queries per step
+  against 400 static box colliders, reusing one `PhysicsRayQueryParameters3D` with zero per-step allocations).
+- **Measurements:** brackets each 60 Hz step with a pre-allocated `StepProbe` reading Godot's
+  `Performance.TIME_PHYSICS_PROCESS` (falling back to a microsecond bracket), `PhysicsServer3D.INFO_ACTIVE_OBJECTS`,
+  `INFO_COLLISION_PAIRS`, `INFO_ISLAND_COUNT`, static memory delta (`memory_bytes`), setup time (`load_ms`) and orphan
+  count after teardown (`orphans_after`). Reports `engine`, `physics_engine`, `physics_hz`, `processor`, `thread_count`
+  and `worker_threads`, a Markdown table (`SUMMARY.md`) and `limit_check` against the G13 bar (5,000 active bodies at
+  4 ms or less per 60 Hz step, reporting the truth, pass or fail).
+- **Debug view:** headless by default (no meshes or visual updates). With `--rendered` or `--record FPS`, draws all
+  bodies in one speed-colored `MultiMeshInstance3D` per scene (updated after physics timing) with a HUD overlay and
+  writes `clip.mp4` + `sheet.png` via Movie Maker.
+- **Checks:** `tests/test_physics_bench.py` (pure-Python validation, table/limit logic, CLI/MCP wiring, plus
+  `pytest.mark.godot` headless benchmark checks and `pytest.mark.render` debug view check).
