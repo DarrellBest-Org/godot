@@ -266,7 +266,7 @@ func _finalize_active(blocking: bool) -> bool:
 	_active_job = null
 	if not _save_queue.is_empty():
 		_save_queue[0]._prev_job = null
-	if done_job.is_ok():
+	if done_job.is_ok() and not cloud_upload_ready.get_connections().is_empty():
 		var res := done_job.result
 		cloud_upload_ready.emit(done_job.path, res["sha256"], res["bytes"], (res["header"] as Dictionary).duplicate(true))
 	done_job._emit_finished()
@@ -281,8 +281,7 @@ func _prepare_payload(
 	var ver := format_version if version < 0 else version
 	if ver < 1:
 		return _err("invalid_version", "format_version must be >= 1")
-	var gv_bytes := game_version.to_utf8_buffer()
-	if gv_bytes.size() > MAX_GAME_VERSION_BYTES:
+	if game_version.length() > MAX_GAME_VERSION_BYTES or (game_version.length() > 64 and game_version.to_utf8_buffer().size() > MAX_GAME_VERSION_BYTES):
 		return _err("invalid_header", "game_version exceeds %d bytes" % MAX_GAME_VERSION_BYTES)
 	if _godot_codec(compression_codec) < 0:
 		return _err("invalid_codec", "unsupported compression codec %d" % compression_codec)
@@ -299,23 +298,29 @@ func _prepare_payload(
 	var hdr_res := _validate_header(effective_header, true)
 	if not hdr_res["ok"]:
 		return hdr_res
-	var header_bytes := JSON.stringify(hdr_res["header"], "", true).to_utf8_buffer()
-	if header_bytes.size() > max_header_bytes:
-		return _err("limit_exceeded", "JSON header exceeds %d bytes" % max_header_bytes)
-	var sec_count := 0
-	for key: Variant in sections:
-		if typeof(key) != TYPE_STRING or String(key).is_empty() or String(key).to_utf8_buffer().size() > MAX_SECTION_NAME_BYTES:
-			return _err("invalid_section", "section names must be 1..%d UTF-8 bytes" % MAX_SECTION_NAME_BYTES)
-		sec_count += 1
-	if sec_count + (1 if thumbnail != null else 0) > MAX_SECTIONS:
+	var validated_hdr: Dictionary = hdr_res["header"]
+	if max_header_bytes < 512 or String(validated_hdr["label"]).length() > (max_header_bytes >> 3):
+		var header_bytes := JSON.stringify(validated_hdr, "", true).to_utf8_buffer()
+		if header_bytes.size() > max_header_bytes:
+			return _err("limit_exceeded", "JSON header exceeds %d bytes" % max_header_bytes)
+	var total_sections := sections.size() + (1 if thumbnail != null else 0)
+	if total_sections > MAX_SECTIONS:
 		return _err("limit_exceeded", "section count exceeds %d" % MAX_SECTIONS)
-	var sections_copy: Dictionary
-	if deep_copy:
-		sections_copy = sections.duplicate(true)
-	elif thumbnail != null:
-		sections_copy = sections.duplicate(false)
-	else:
-		sections_copy = sections
+	var sections_copy: Dictionary = {} if deep_copy else (sections.duplicate(false) if thumbnail != null else sections)
+	for key: Variant in sections:
+		if typeof(key) != TYPE_STRING:
+			return _err("invalid_section", "section names must be 1..%d UTF-8 bytes" % MAX_SECTION_NAME_BYTES)
+		var skey := String(key)
+		if skey.is_empty() or skey.length() > MAX_SECTION_NAME_BYTES or (skey.length() > 64 and skey.to_utf8_buffer().size() > MAX_SECTION_NAME_BYTES):
+			return _err("invalid_section", "section names must be 1..%d UTF-8 bytes" % MAX_SECTION_NAME_BYTES)
+		if deep_copy:
+			var val: Variant = sections[key]
+			if val is Dictionary:
+				sections_copy[key] = (val as Dictionary).duplicate(true)
+			elif val is Array:
+				sections_copy[key] = (val as Array).duplicate(true)
+			else:
+				sections_copy[key] = val
 	return {"ok": true, "payload": {
 		"path": path,
 		"ver": ver,
@@ -325,7 +330,7 @@ func _prepare_payload(
 		"max_header_bytes": max_header_bytes,
 		"max_section_bytes": max_section_bytes,
 		"sections": sections_copy,
-		"header": hdr_res["header"],
+		"header": validated_hdr,
 		"thumbnail_snap": thumb_snap,
 	}}
 

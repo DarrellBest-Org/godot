@@ -338,8 +338,8 @@ func _check_detached_owner(work_dir: String) -> Dictionary:
 
 	var job := SaveFile.new().save_file_async(p_single, secs, hdr, -1, thumb)
 	var single_running := job.is_running()
-	var single_finished := false
-	job.finished.connect(func(r: Dictionary) -> void: single_finished = bool(r.get("ok", false)))
+	var single_finished := [false]
+	job.finished.connect(func(r: Dictionary) -> void: single_finished[0] = bool(r.get("ok", false)))
 	while not job.is_done():
 		await process_frame
 		job.poll()
@@ -355,7 +355,7 @@ func _check_detached_owner(work_dir: String) -> Dictionary:
 	return {
 		"single_running": single_running,
 		"single_ok": job.is_ok(),
-		"single_finished": single_finished,
+		"single_finished": single_finished[0],
 		"single_bytes_match": SaveFile.file_sha256(p_single) == SaveFile.file_sha256(p_ref),
 		"chain_queued": chain_queued,
 		"chain_ok": bool(chain_res.get("ok", false)) and job2.is_ok(),
@@ -501,14 +501,20 @@ func _check_perf_20mb(work_dir: String) -> Dictionary:
 	mem_during_peak = maxi(mem_during_peak, OS.get_static_memory_usage())
 
 	var poll_max_ms := 0.0
+	var in_flight_poll_max_ms := 0.0
+	var completion_ms := 0.0
 	var in_flight_frames := 0
 	while not job.is_done():
 		await process_frame
 		var tp0 := Time.get_ticks_usec()
-		sf.poll_async()
+		var done_now := sf.poll_async()
 		var dt := (Time.get_ticks_usec() - tp0) / 1000.0
 		async_frames.append(dt)
 		poll_max_ms = maxf(poll_max_ms, dt)
+		if done_now > 0:
+			completion_ms = dt
+		else:
+			in_flight_poll_max_ms = maxf(in_flight_poll_max_ms, dt)
 		mem_during_peak = maxi(mem_during_peak, OS.get_static_memory_usage())
 		in_flight_frames += 1
 
@@ -516,7 +522,9 @@ func _check_perf_20mb(work_dir: String) -> Dictionary:
 		await process_frame
 		var t0 := Time.get_ticks_usec()
 		sf.poll_async()
-		async_frames.append((Time.get_ticks_usec() - t0) / 1000.0)
+		var dt := (Time.get_ticks_usec() - t0) / 1000.0
+		async_frames.append(dt)
+		idle_max_ms = maxf(idle_max_ms, dt)
 
 	var mem_after := OS.get_static_memory_usage()
 	var peak_delta := maxi(maxi(0, OS.get_static_memory_peak_usage() - peak_before), maxi(0, mem_during_peak - mem_before))
@@ -568,6 +576,13 @@ func _check_perf_20mb(work_dir: String) -> Dictionary:
 
 	var sync_max := _max_f64(sync_frames)
 	var async_max := _max_f64(async_frames)
+	var max_phase := "idle"
+	if submit_ms >= async_max - 1e-6:
+		max_phase = "submit"
+	elif completion_ms >= async_max - 1e-6:
+		max_phase = "complete"
+	elif in_flight_poll_max_ms >= async_max - 1e-6:
+		max_phase = "in_flight_poll"
 	var loaded_matches: bool = (
 		loaded["ok"]
 		and (loaded["sections"]["terrain_0"] as PackedByteArray) == (world["terrain_0"] as PackedByteArray)
@@ -582,10 +597,13 @@ func _check_perf_20mb(work_dir: String) -> Dictionary:
 		"bytes_identical": SaveFile.file_sha256(p_sync) == SaveFile.file_sha256(p_async),
 		"sync_max_frame_ms": snappedf(sync_max, 0.001),
 		"async_max_frame_ms": snappedf(async_max, 0.001),
+		"max_frame_phase": max_phase,
 		"idle_max_ms": snappedf(idle_max_ms, 0.001),
 		"snapshot_ms": snappedf(job.snapshot_ms, 0.001),
 		"submit_ms": snappedf(submit_ms, 0.001),
 		"poll_max_ms": snappedf(poll_max_ms, 0.001),
+		"in_flight_poll_max_ms": snappedf(in_flight_poll_max_ms, 0.001),
+		"completion_ms": snappedf(completion_ms, 0.001),
 		"worker_ms": snappedf(job.worker_ms, 0.001),
 		"encode_ms": snappedf(job.encode_ms, 0.001),
 		"io_ms": snappedf(job.io_ms, 0.001),

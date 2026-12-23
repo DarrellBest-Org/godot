@@ -179,6 +179,7 @@ func _start_worker() -> void:
 	if state != State.QUEUED or _worker == null:
 		return
 	state = State.RUNNING
+	_ensure_shutdown_guard()
 	_task_id = WorkerThreadPool.add_task(_Worker.execute.bind(_worker), false, "AaaSaveJob")
 	_job_id = _register_active_task(_task_id, _worker)
 
@@ -200,8 +201,11 @@ func _collect_worker(blocking: bool) -> bool:
 			"timings_ms": timings_ms(),
 		}
 		return true
-	if not blocking and not WorkerThreadPool.is_task_completed(_task_id):
-		return false
+	if not blocking:
+		if _worker != null and not _worker.is_finished():
+			return false
+		if not WorkerThreadPool.is_task_completed(_task_id):
+			return false
 	var entry := _active_tasks[_job_id] as _ActiveTask
 	_active_tasks.erase(_job_id)
 	_job_id = 0
@@ -252,7 +256,6 @@ static func _register_active_task(task_id: int, worker: _Worker) -> int:
 	var job_id := _next_job_id
 	_next_job_id += 1
 	_active_tasks[job_id] = _ActiveTask.new(task_id, worker)
-	_ensure_shutdown_guard()
 	return job_id
 
 
@@ -456,6 +459,8 @@ class _ShutdownGuard extends Node:
 		on_shutdown = cb
 		set_process(false)
 		set_physics_process(false)
+		set_process_input(false)
+		set_process_unhandled_input(false)
 
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_PREDELETE:
@@ -472,6 +477,7 @@ class _Worker extends RefCounted:
 	var result: Dictionary = {}
 	var _cancel_mutex := Mutex.new()
 	var _cancelled := false
+	var _finished := false
 
 	func _init(fn: Callable, data: Dictionary) -> void:
 		worker_fn = fn
@@ -488,6 +494,12 @@ class _Worker extends RefCounted:
 		_cancel_mutex.unlock()
 		return c
 
+	func is_finished() -> bool:
+		_cancel_mutex.lock()
+		var f := _finished
+		_cancel_mutex.unlock()
+		return f
+
 	func clear_payload() -> void:
 		payload.clear()
 
@@ -497,6 +509,10 @@ class _Worker extends RefCounted:
 		else:
 			result = worker_fn.call(payload, is_cancelled)
 		payload.clear()
+		worker_fn = Callable()
+		_cancel_mutex.lock()
+		_finished = true
+		_cancel_mutex.unlock()
 
 	static func execute(w: _Worker) -> void:
 		if w == null:

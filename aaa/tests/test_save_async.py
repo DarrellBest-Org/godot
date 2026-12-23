@@ -206,8 +206,9 @@ def test_20mb_world_main_thread_budget_and_load_limit(async_save_report: tuple[P
     assert p["idle_after_perf"], p
     print(
         f"20 MiB save: sync_max={p['sync_max_frame_ms']:.3f} ms vs async_max={p['async_max_frame_ms']:.3f} ms "
-        f"(snapshot={p['snapshot_ms']:.3f} ms, poll_max={p['poll_max_ms']:.3f} ms, worker={p['worker_ms']:.1f} ms, "
-        f"in_flight_frames={p['in_flight_frames']}), load={p['load_ms']:.1f} ms, "
+        f"(phase={p['max_frame_phase']}, submit={p['submit_ms']:.3f} ms, snapshot={p['snapshot_ms']:.3f} ms, "
+        f"in_flight_poll_max={p['in_flight_poll_max_ms']:.3f} ms, completion={p['completion_ms']:.3f} ms, "
+        f"worker={p['worker_ms']:.1f} ms, in_flight_frames={p['in_flight_frames']}), load={p['load_ms']:.1f} ms, "
         f"read_thumb={p['read_thumb_ms']:.2f} ms, peak_mem={p['memory_bytes'] / (1024 * 1024):.1f} MiB"
     )
 
