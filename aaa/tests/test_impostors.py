@@ -364,11 +364,12 @@ def test_the_leaf_mask_marks_the_leaves_and_not_the_wood(settings: Settings) -> 
     folder.mkdir(parents=True)
     try:
         (folder / "plant.tscn").write_text(TWO_CARDS, encoding="utf-8")
-        report = Platform(settings).impostor(f"{FOLDER}/plant.tscn", f"{FOLDER}/plant_far", frames=4, frame_size=64)
+        report = Platform(settings).impostor(f"{FOLDER}/plant.tscn", f"{FOLDER}/plant_far", 4, 64, shade_density=4.5)
         mask = np.asarray(Image.open(folder / "plant_far_leaf.png").convert("L")).astype(float) / 255
         scene = (folder / "plant_far.tscn").read_text(encoding="utf-8")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     assert report["leaves"] and "leaf_atlas" in scene
+    assert "shader_parameter/self_shadow_density = 4.5\n" in scene
     front = mask[:32, 96:]  # half size; column 3, row 0 of 4 x 4: from +Z, wood on the left, leaves on the right
     assert front[16, 10] < 0.05 and front[16, 21] > 0.95, (front[16, 10], front[16, 21])

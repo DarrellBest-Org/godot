@@ -202,6 +202,19 @@ def test_a_far_sprig_draws_as_many_pixels_as_its_leaves_cover(settings: Settings
     assert drawn["0_40"] > 2 * drawn["leaves"], "the card is far enough for one cut to fill it"
 
 
+@pytest.mark.render
+def test_a_tree_halfway_to_its_impostor_casts_one_shadow_not_two(settings: Settings) -> None:
+    """Both versions are in the shadow map through the handover, and each must cast only its share of the pixels."""
+    tree = "res://foliage/trees/searsia_lucida_a"
+    arguments = ["shadow", f"{tree}.glb", f"{tree}_far.tscn"]
+    lines = Platform(settings).build("res://addons/aaa_foliage/tree_stand_check.gd", arguments, rendered=True)["lines"]
+    marker = "BUILD STANDSHADOW "
+    lost = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
+    assert min(lost["mesh"], lost["impostor"]) > 0.01
+    assert lost["handover"] <= max(lost["mesh"], lost["impostor"]) * 1.03
+    assert lost["handover"] >= min(lost["mesh"], lost["impostor"]) * 0.97
+
+
 def test_the_pool_trees_stand_outside_the_hall_and_cast_no_shadow() -> None:
     """The hall's sun patches and lightmap were made without trees: every stand keeps clear of the walls (z = -6 and 6)
     and casts nothing."""

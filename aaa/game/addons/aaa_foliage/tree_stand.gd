@@ -111,8 +111,9 @@ const FAR_CUT := 0.55
 ## a crown keeps its gaps and its leaf grain past the swap (measured in docs/features/G2-impostors-and-far-detail.md).
 const FAR_CUT_SPREAD := 1.0
 const FAR_FOCUS := 4.0
-## How light dies inside a far crown, per radius of it, all of it in flecks as the sun comes through leaves: within 6 %
-## of the full oak's light, 4 % of the alder's and 10 % of the sycamore's.
+## How light dies inside a far crown, per radius of it, all of it in flecks as the sun comes through leaves, for an
+## impostor that does not bring its own (`aaa impostor --shade-density`): within 6 % of the full oak's light, 4 % of the
+## alder's and 10 % of the sycamore's.
 const FAR_SHADE_DENSITY := 7.0
 const FAR_SHADE_FLECKS := 1.0
 
@@ -310,7 +311,8 @@ func _add_far(entry: Array) -> MeshInstance3D:
 		material.set_shader_parameter(&"specular", LEAF_SPECULAR)
 		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
 		material.set_shader_parameter(&"self_shadow", 1.0 if cast_shadows else 0.0)
-		material.set_shader_parameter(&"self_shadow_density", FAR_SHADE_DENSITY)
+		if not source.get_shader_parameter(&"self_shadow_density"):
+			material.set_shader_parameter(&"self_shadow_density", FAR_SHADE_DENSITY)
 		material.set_shader_parameter(&"self_shadow_flecks", FAR_SHADE_FLECKS)
 		_materials[key] = material
 	far.material_override = _materials[key]
