@@ -506,6 +506,21 @@ async def validate_assets(folders: list[str] | None = None, max_texture: int = 4
     return await _call(lambda: platform().validate(folders, max_texture), _project_lock)
 
 
+@server.tool()
+async def ui_audit(
+    scene: str,
+    out: str | None = None,
+    expansion: float = 0.4,
+    rendered: bool = False,
+) -> dict[str, Any]:
+    """Audits a UI scene (res:// path) for gamepad navigation and localization/accessibility faults (G22, G23):
+    walks focus with D-pad events to find unreachable controls and focus traps, checks popup close focus
+    restoration, checks AccessKit screen-reader names, swaps in accented expanded pseudo-localized text to detect
+    clipped labels, and writes ui_audit.json plus a focus_map.png proof image with faults marked. ok is false
+    when any fault is found."""
+    return await _call(lambda: platform().ui_audit(scene, out, expansion, rendered), _project_lock)
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 

@@ -37,6 +37,7 @@ from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
+from aaa_platform import ui_audit as ui_auditor
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -168,6 +169,22 @@ class Platform:
     def validate(self, under: list[str] | None = None, max_texture: int = DEFAULT_MAX_TEXTURE) -> dict[str, Any]:
         """Broken references, files that fail to load, textures over budget, stale imports."""
         return self.validator.validate(under, max_texture)
+
+    def ui_audit(
+        self,
+        scene: str,
+        out: str | None = None,
+        expansion: float = ui_auditor.DEFAULT_EXPANSION,
+        rendered: bool = False,
+    ) -> dict[str, Any]:
+        """Walks gamepad focus across a UI scene, checks popup focus restoration, swaps in pseudo-localized text to
+        catch clipped labels, checks screen-reader names, and draws a focus map with faults marked (G22, G23)."""
+        folder = (
+            self._path(out, write=True)
+            if out
+            else self.settings.artifacts / "ui_audit" / Path(scene.removeprefix("res://")).stem
+        )
+        return ui_auditor.audit_scene(self.godot, scene, folder, expansion=expansion, rendered=rendered)
 
     def import_assets(self) -> dict[str, Any]:
         # Fetch first, as every other Godot command does (Godot.ensure_imported): a fresh clone has the downloads'

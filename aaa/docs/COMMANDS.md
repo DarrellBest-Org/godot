@@ -44,6 +44,7 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
+| `aaa ui-audit res://SCENE.tscn [--expansion F] [--rendered] [--out DIR]` | Walks gamepad focus with D-pad events (unreachable controls, focus traps), tests popup close focus restoration, checks AccessKit screen-reader names, swaps in accented expanded pseudo-localized text for clipped labels, and draws `focus_map.png`; exit 1 on any fault. See "UI audit" |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
@@ -87,6 +88,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
+| `ui_audit` | service, CLI and MCP (`tests/test_ui_audit.py`) | see "UI audit" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
@@ -2038,3 +2040,30 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## UI audit (`addons/aaa_harness/ui_audit.gd`)
+
+`aaa ui-audit res://SCENE.tscn [--expansion 0.4] [--rendered] [--out DIR]` (MCP `ui_audit`) checks a UI scene for
+gamepad navigation, localization and accessibility faults (G22, G23). `AaaUiAudit` is a `RefCounted` helper (not an
+autoload; zero cost when unused), and its live debug overlay (`AaaUiAudit.create_overlay(report)`, `FocusOverlay`)
+disables `_process` and `_physics_process` so it adds 0 ms/frame and zero per-frame allocations when idle.
+
+Faults reported in `faults` (exit 1 when any fault is found, 0 on a clean menu):
+
+| Kind | What it catches |
+|---|---|
+| `unreachable_control` | A visible enabled interactive `Control` that cannot be reached via D-pad (`ui_up`/`ui_down`/`ui_left`/`ui_right`) from the initial focus (`focus_mode != FOCUS_ALL`, disabled recursive focus, or broken focus neighbors) |
+| `missing_initial_focus` | Opening the menu left no focus owner and pressing D-pad Down focused nothing (the audit then falls back to the first focusable control to inspect the rest of the focus graph) |
+| `focus_trap` | Reachable controls forming a terminal strongly-connected component (Tarjan SCC) strictly smaller than the reachable set (1-node dead end / self-loop or multi-node cycle with no exit back to the rest of the menu) |
+| `popup_focus_lost` | Activating a reachable button opened a `Window`/`Popup` (including internal `OptionButton`/`MenuButton`/`ColorPickerButton` popups) or Control modal overlay, and closing it (`ui_cancel` or its Close/OK button) left the viewport with no valid visible focus owner; newly revealed popup controls are also audited while open |
+| `clipped_label` | After deterministic pseudo-localization (Latin-1 accents, brackets `[...]`, `+40%` default expansion, preserving `%s`/`{0}` placeholders and BBCode tags), a `Label` (matching `autowrap_mode` break flags and `line_spacing`), `Button`, `LinkButton`, or `RichTextLabel` (horizontal overflow even when `scroll_active` is true) overflows its content box, an ancestor with `clip_contents`, or the viewport |
+| `missing_screen_reader_name` | A focusable or interactive `Control` whose effective AccessKit screen-reader name is empty (no `accessibility_name`, no `accessibility_labeled_by_nodes` target with text, and no class fallback such as `Button.text`/`tooltip_text` or `LineEdit.placeholder_text`) |
+
+`Range` values (`HSlider`/`VSlider`) and `TabBar` tabs mutated during D-pad traversal are restored afterwards, and
+buttons whose name or text contains `quit` or `exit` (or metadata `aaa_audit_skip`) are skipped when probing popups.
+
+Writes `ui_audit.json` and `focus_map.png` (control boxes, `START` marker, color-coded directed focus arrows, and
+fault badges; with `--rendered`, overlaid directly over the rendered menu and alongside `focus_map_rendered.png` from
+`FocusOverlay`). Budget: 60 s for a 50-control screen. Self-check headless:
+`godot --headless --path game --script res://addons/aaa_harness/ui_audit_check.gd -- self <out_dir>`
+(`tests/test_ui_audit.py`).
