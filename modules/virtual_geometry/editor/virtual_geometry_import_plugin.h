@@ -37,8 +37,9 @@ class MeshInstance3D;
 class VirtualMesh;
 
 // Import option for 3D scenes: draws their detailed static meshes with
-// VirtualMultiMeshInstance3D. A mesh with several surfaces becomes one node per
-// surface; the first keeps the name and the children of the original.
+// VirtualMultiMeshInstance3D, and with another option their skinned ones with
+// VirtualMeshInstance3D, which follows the skeleton. A mesh with several surfaces
+// becomes one node per surface; the first keeps the name and the children of the original.
 class VirtualGeometryImportPlugin : public EditorScenePostImportPlugin {
 	GDCLASS(VirtualGeometryImportPlugin, EditorScenePostImportPlugin);
 
@@ -56,6 +57,7 @@ class VirtualGeometryImportPlugin : public EditorScenePostImportPlugin {
 
 	HashSet<ObjectID> animated; // Nodes with an animated mesh or material.
 	bool preserve_area = false;
+	bool convert_skinned = false;
 
 	bool _is_enabled(const HashMap<StringName, Variant> &p_options) const;
 	void _clear();

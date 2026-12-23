@@ -228,14 +228,15 @@ void skin_multimesh_vertex(uint multimesh_offset, inout vec3 vertex
 		inout vec3 normal, inout vec3 tangent, inout vec3 binormal
 #endif
 ) {
-	// The custom data comes last in an item: where its bones are, and the size of what each vertex has.
+	// The custom data comes last in an item: where its bones are, the size of what each vertex has, and where that is.
 	uint stride = multimesh_stride();
 	vec4 item = transforms.data[stride * (INSTANCE_INDEX + multimesh_offset) + stride - 1];
 	uint bones_offset = uint(item.x);
 	uint vertex_size = uint(item.y);
+	uint vertex_offset = uint(item.z) + uint(VERTEX_INDEX) * vertex_size;
 	mat3x4 m = mat3x4(0.0); // Rows of the transform.
 	for (uint i = 0; i < vertex_size; i++) {
-		uvec4 skin = multimesh_skin.data[uint(VERTEX_INDEX) * vertex_size + i];
+		uvec4 skin = multimesh_skin.data[vertex_offset + i];
 		uvec4 bones = uvec4(skin.x & 0xFFFF, skin.x >> 16, skin.y & 0xFFFF, skin.y >> 16) * 3 + bones_offset;
 		vec4 weights = vec4(unpackUnorm2x16(skin.z), unpackUnorm2x16(skin.w));
 		for (uint j = 0; j < 4; j++) {

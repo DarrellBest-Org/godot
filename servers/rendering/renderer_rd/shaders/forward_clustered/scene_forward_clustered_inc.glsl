@@ -532,7 +532,7 @@ layout(set = 2, binding = 0, std430) restrict readonly buffer Transforms {
 transforms;
 
 layout(set = 2, binding = 1, std430) restrict readonly buffer MultimeshSkin {
-	uvec4 data[]; // Bones and weights of each vertex, then the bones of each item.
+	uvec4 data[]; // Bones of each item, and bones and weights of each vertex.
 }
 multimesh_skin;
 

@@ -799,8 +799,8 @@ public:
 	// shadows keep drawing everything. With p_late, the early set may leave out
 	// visible geometry that cull_late() then adds. Render thread only.
 	void multimesh_set_indirect_view(RID p_multimesh, RID p_render_target, bool p_late);
-	// Each item gets a pose of its own: p_buffer holds the bones and weights of the vertices, then bones.
-	// The custom data of an item says where its bones start, in vec4, and how many vec4 each vertex has.
+	// Each item gets a pose of its own: p_buffer holds bones, and the bones and weights of the vertices.
+	// The custom data of an item says where its bones start, in vec4, how many vec4 each vertex has, and where those start.
 	// Only the Forward+ vertex shader does this. The owner keeps the buffer as long as the multimesh.
 	void multimesh_set_skin_buffer(RID p_multimesh, RID p_buffer);
 	void set_indirect_view_culler(IndirectViewCuller *p_culler) { indirect_view_culler = p_culler; }
