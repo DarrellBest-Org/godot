@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import tempfile
 import time
 from collections import deque
 from collections.abc import Callable
@@ -22,9 +23,10 @@ from aaa_platform.errors import AaaError
 
 _STR_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 _END_STR_RE = re.compile(r'^(?:\\.|[^"\\])*"')
-_SIMPLE_ATTR_RE = re.compile(r'(\w+)=("(?:\\.|[^"\\])*"|[^\s"]+)')
+_SIMPLE_ATTR_RE = re.compile(r'(\w+)=("(?:\\.|[^"\\])*"|[^\s"=]+)')
+_SIMPLE_HEADER_RE = re.compile(r'^(?:\s*\w+=(?:"(?:\\.|[^"\\])*"|[^\s"=]+))*\s*$')
 _TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|\b(ExtResource|SubResource)\(\s*(?:"((?:\\.|[^"\\])*)"|(\d+))\s*\)')
-_NODEPATH_RE = re.compile(r'^NodePath\("((?:\\.|[^"\\])*)"\)$')
+_NODEPATH_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|\bNodePath\(\s*"((?:\\.|[^"\\])*)"\s*\)')
 _FLOAT_EPS = 1e-5
 _BUCKET_PAIR_CAP = 64
 
@@ -58,6 +60,7 @@ class SceneNode:
     instance: str | None = None
     unique_id: int | None = None
     groups: list[str] = field(default_factory=list)
+    node_paths: list[str] = field(default_factory=list)
     header_attrs: dict[str, str] = field(default_factory=dict)
     properties: dict[str, str] = field(default_factory=dict)
 
@@ -66,6 +69,11 @@ class SceneNode:
         if self.parent is None:
             return "."
         return self.name if self.parent == "." else f"{self.parent}/{self.name}"
+
+    @property
+    def is_override(self) -> bool:
+        """True for editable-instance / inherited child overrides (no type and no instance)."""
+        return self.parent is not None and self.type is None and self.instance is None
 
 
 @dataclass
@@ -77,8 +85,8 @@ class Connection:
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
-    def key(self) -> tuple[str, str, str, str]:
-        return (self.signal, self.from_path, self.to_path, self.method)
+    def key(self) -> tuple[str, str, str, str, str]:
+        return (self.signal, self.from_path, self.to_path, self.method, self.extra.get("binds", ""))
 
 
 @dataclass
@@ -126,12 +134,11 @@ def _bracket_delta(text: str) -> int:
 
 
 def _parse_header_attrs(text: str, source: str, lineno: int) -> dict[str, str]:
-    """Parses ``key=value`` attributes inside a ``[tag ...]`` section header."""
-    if "(" not in text and "[" not in text and "{" not in text:
-        attrs = dict(_SIMPLE_ATTR_RE.findall(text))
-        if attrs or not text.strip():
-            return attrs
-    attrs, i, n = {}, 0, len(text)
+    """Parses ``key=value`` attributes inside a ``[tag ...]`` section header strictly."""
+    if "(" not in text and "[" not in text and "{" not in text and _SIMPLE_HEADER_RE.match(text):
+        return dict(_SIMPLE_ATTR_RE.findall(text))
+    attrs: dict[str, str] = {}
+    i, n = 0, len(text)
     while i < n:
         while i < n and text[i].isspace():
             i += 1
@@ -143,7 +150,7 @@ def _parse_header_attrs(text: str, source: str, lineno: int) -> dict[str, str]:
         key = text[ks:i]
         while i < n and text[i].isspace():
             i += 1
-        if i >= n or text[i] != "=":
+        if not key or i >= n or text[i] != "=":
             raise AaaError("bad_scene", f"{source}:{lineno}: malformed section header attribute near {key!r}.")
         i += 1
         while i < n and text[i].isspace():
@@ -163,9 +170,13 @@ def _parse_header_attrs(text: str, source: str, lineno: int) -> dict[str, str]:
                 depth += 1
             elif ch in ")]}":
                 depth -= 1
+                if depth < 0:
+                    raise AaaError("bad_scene", f"{source}:{lineno}: unbalanced delimiter in header attribute {key!r}.")
             elif ch.isspace() and depth == 0:
                 break
             i += 1
+        if in_str or depth != 0 or i == vs:
+            raise AaaError("bad_scene", f"{source}:{lineno}: malformed value for header attribute {key!r}.")
         attrs[key] = text[vs:i]
     return attrs
 
@@ -249,6 +260,7 @@ def parse_scene(text: str, *, source: str = "<scene>") -> Scene:
                     except ValueError:
                         raise AaaError("bad_scene", f"{source}:{idx}: invalid unique_id.") from None
                 groups = [_unescape(m.group(0)) for m in _STR_RE.finditer(attrs.pop("groups", ""))]
+                node_paths = [_unescape(m.group(0)) for m in _STR_RE.finditer(attrs.pop("node_paths", ""))]
                 node = SceneNode(
                     name=_unescape(name_raw),
                     parent=_unescape(attrs.pop("parent")) if "parent" in attrs else None,
@@ -256,6 +268,7 @@ def parse_scene(text: str, *, source: str = "<scene>") -> Scene:
                     instance=attrs.pop("instance", None),
                     unique_id=uid_int,
                     groups=groups,
+                    node_paths=node_paths,
                     header_attrs=attrs,
                 )
                 scene.nodes.append(node)
@@ -346,6 +359,8 @@ def serialize_scene(scene: Scene) -> str:
             p.append(("unique_id", str(n.unique_id)))
         if n.groups:
             p.append(("groups", "[" + ", ".join(_quote(g) for g in n.groups) + "]"))
+        if n.node_paths:
+            p.append(("node_paths", "PackedStringArray(" + ", ".join(_quote(np) for np in n.node_paths) + ")"))
         if n.instance is not None:
             p.append(("instance", n.instance))
         lines = [_header("node", p, n.header_attrs)]
@@ -373,7 +388,7 @@ def serialize_scene(scene: Scene) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
-# --- Resource reference helpers & spatial parsing ----------------------------------------------------------
+# --- Resource reference helpers, NodePath math & spatial parsing -------------------------------------------
 
 
 def _rewrite_refs(
@@ -467,6 +482,41 @@ def _sub_digests(scene: Scene, ext_by_id: dict[str, ExtResource]) -> dict[str, s
     return digests
 
 
+def _resolve_node_path(owner_path: str, rel: str) -> tuple[str | None, str]:
+    """Resolves a relative ``NodePath`` string from ``owner_path`` to ``(scene_node_path, :subprop)``."""
+    colon = rel.find(":")
+    node_part, subprop = (rel, "") if colon == -1 else (rel[:colon], rel[colon:])
+    if not node_part or node_part.startswith("/") or node_part.startswith("%"):
+        return None, subprop
+    segs = [] if owner_path == "." else owner_path.split("/")
+    for part in node_part.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not segs:
+                return None, subprop
+            segs.pop()
+        else:
+            segs.append(part)
+    return ("." if not segs else "/".join(segs)), subprop
+
+
+def _relative_node_path(from_path: str, to_path: str) -> str:
+    fp = [] if from_path == "." else from_path.split("/")
+    tp = [] if to_path == "." else to_path.split("/")
+    k = 0
+    while k < len(fp) and k < len(tp) and fp[k] == tp[k]:
+        k += 1
+    rel = "/".join([".."] * (len(fp) - k) + tp[k:])
+    return rel or "."
+
+
+def _join_path(base: str, sub: str) -> str:
+    if not sub:
+        return base
+    return sub if base == "." else f"{base}/{sub}"
+
+
 def _parse_floats_call(raw: str, prefix: str, count: int) -> tuple[float, ...] | None:
     s = raw.strip()
     if not (s.startswith(prefix + "(") and s.endswith(")")):
@@ -526,6 +576,7 @@ class _SceneIndex:
     node_paths: list[str]
     path_to_idx: dict[str, int]
     parent_idx: list[int | None]
+    parent_subpath: list[str]
     children: list[list[int]]
     depths: list[int]
     uid_to_idx: dict[int, int]
@@ -536,6 +587,23 @@ class _SceneIndex:
 
 def _node_label(node: SceneNode) -> str:
     return node.name if node.parent is None else node.path
+
+
+def _find_anchor(path: str, path_to_idx: dict[str, int]) -> tuple[int | None, str]:
+    """Resolves ``path`` to ``(anchor_node_idx, relative_subpath)`` inside instanced/inherited sub-scenes."""
+    if path in path_to_idx:
+        return path_to_idx[path], ""
+    if "/" in path:
+        cur = path
+        tail: list[str] = []
+        while "/" in cur:
+            cur, seg = cur.rsplit("/", 1)
+            tail.append(seg)
+            if cur in path_to_idx:
+                return path_to_idx[cur], "/".join(reversed(tail))
+    if "." in path_to_idx:
+        return path_to_idx["."], path
+    return None, path
 
 
 def _index_scene(scene: Scene) -> _SceneIndex:
@@ -550,9 +618,11 @@ def _index_scene(scene: Scene) -> _SceneIndex:
     node_paths: list[str] = []
     path_to_idx: dict[str, int] = {}
     parent_idx: list[int | None] = [None] * n
+    parent_subpath: list[str] = [""] * n
     children: list[list[int]] = [[] for _ in range(n)]
     depths: list[int] = [0] * n
     uid_to_idx: dict[int, int] = {}
+    dup_uids: set[int] = set()
     canon_instances: list[str | None] = [None] * n
     canon_props: list[dict[str, str]] = []
     sub_users: dict[str, list[str]] = {}
@@ -561,8 +631,12 @@ def _index_scene(scene: Scene) -> _SceneIndex:
         p = node.path
         node_paths.append(p)
         path_to_idx[p] = i
-        if node.unique_id is not None:
-            uid_to_idx[node.unique_id] = i
+        # Override nodes share internal sub-scene unique_ids across instances; only index unique non-override IDs.
+        if node.unique_id is not None and not node.is_override:
+            if node.unique_id in uid_to_idx:
+                dup_uids.add(node.unique_id)
+            else:
+                uid_to_idx[node.unique_id] = i
         if node.instance is not None:
             canon_instances[i] = canon_val(node.instance)
         cprops: dict[str, str] = {}
@@ -574,7 +648,9 @@ def _index_scene(scene: Scene) -> _SceneIndex:
                     sub_users.setdefault(sid, []).append(f"{lbl}.{k}")
         canon_props.append(cprops)
 
-    # Propagate usage labels 1 hop down nested sub-resources (e.g. World.compositor -> CompositorEffect).
+    for uid in dup_uids:
+        uid_to_idx.pop(uid, None)
+
     for sr in scene.sub_resources:
         parent_labels = sub_users.get(sr.id)
         if not parent_labels:
@@ -587,8 +663,9 @@ def _index_scene(scene: Scene) -> _SceneIndex:
 
     for i, node in enumerate(scene.nodes):
         if node.parent is not None:
-            pidx = path_to_idx.get(node.parent)
+            pidx, subp = _find_anchor(node.parent, path_to_idx)
             parent_idx[i] = pidx
+            parent_subpath[i] = subp
             if pidx is not None:
                 children[pidx].append(i)
                 depths[i] = depths[pidx] + 1
@@ -601,6 +678,7 @@ def _index_scene(scene: Scene) -> _SceneIndex:
         node_paths,
         path_to_idx,
         parent_idx,
+        parent_subpath,
         children,
         depths,
         uid_to_idx,
@@ -621,7 +699,11 @@ class _SceneMatch:
 
 
 def _nodes_compatible(ia: _SceneIndex, a: int, ib: _SceneIndex, b: int) -> bool:
-    return ia.scene.nodes[a].type == ib.scene.nodes[b].type and ia.canon_instances[a] == ib.canon_instances[b]
+    return (
+        ia.scene.nodes[a].type == ib.scene.nodes[b].type
+        and ia.canon_instances[a] == ib.canon_instances[b]
+        and ia.parent_subpath[a] == ib.parent_subpath[b]
+    )
 
 
 def _pair_bucket(
@@ -635,7 +717,7 @@ def _pair_bucket(
 
     def sig(ix: _SceneIndex, i: int) -> tuple[Any, ...] | None:
         props = ix.canon_props[i]
-        ch = tuple(sorted(ix.scene.nodes[c].name for c in ix.children[i]))
+        ch = tuple(sorted((ix.parent_subpath[c], ix.scene.nodes[c].name) for c in ix.children[i]))
         gr = tuple(sorted(ix.scene.nodes[i].groups))
         if not props and not ch and not gr and ix.canon_instances[i] is None:
             return None
@@ -667,10 +749,12 @@ def _pair_bucket(
 
     scored: list[tuple[float, int, int, int]] = []
     for a in rem_a:
-        pa, ca, ga = ia.canon_props[a], {ia.scene.nodes[c].name for c in ia.children[a]}, set(ia.scene.nodes[a].groups)
+        pa = ia.canon_props[a]
+        ca = {(ia.parent_subpath[c], ia.scene.nodes[c].name) for c in ia.children[a]}
+        ga = set(ia.scene.nodes[a].groups)
         for b in rem_b:
             pb = ib.canon_props[b]
-            cb = {ib.scene.nodes[c].name for c in ib.children[b]}
+            cb = {(ib.parent_subpath[c], ib.scene.nodes[c].name) for c in ib.children[b]}
             gb = set(ib.scene.nodes[b].groups)
             shared = sum(1 for k, v in pa.items() if pb.get(k) == v) + len(ca & cb) + len(ga & gb)
             total = len(pa) + len(pb) + len(ca) + len(cb) + len(ga) + len(gb)
@@ -701,13 +785,11 @@ def _match_sub_resources(
     def more() -> bool:
         return len(a_to_b) < len(ia.scene.sub_resources) and len(b_to_a) < len(ib.scene.sub_resources)
 
-    # Phase 1: same ID + identical digest.
     for s in ia.scene.sub_resources:
         sb = ib.sub_by_id.get(s.id)
         if sb is not None and ia.sub_digests[s.id] == ib.sub_digests[sb.id]:
             pair(s.id, sb.id)
 
-    # Phase 2: identical digest at the same matched node+property usage site.
     if more():
         by_b_site: dict[tuple[int, str, str], deque[str]] = {}
         for nb_idx, node in enumerate(ib.scene.nodes):
@@ -728,7 +810,6 @@ def _match_sub_resources(
                         if q:
                             pair(sid, q.popleft())
 
-    # Phase 3: identical digest anywhere (renumbered and reordered).
     if more():
         by_dig_b: dict[str, deque[str]] = {}
         for s in ib.scene.sub_resources:
@@ -743,7 +824,6 @@ def _match_sub_resources(
             if q:
                 pair(s.id, q.popleft())
 
-    # Phase 4: modified sub-resources paired via matched usage sites, propagating into nested sub-resources.
     if more():
         prop_q: deque[tuple[dict[str, str], dict[str, str]]] = deque(
             (ia.scene.nodes[a].properties, ib.scene.nodes[b].properties) for a, b in node_a_to_b.items()
@@ -783,7 +863,6 @@ def _match_sub_resources(
                             pair(sa_id, sb_id)
                             prop_q.append((ia.sub_by_id[sa_id].properties, ib.sub_by_id[sb_id].properties))
 
-    # Phase 5: remaining unmatched sub-resources with same ID and type.
     if more():
         for s in ia.scene.sub_resources:
             sb = ib.sub_by_id.get(s.id)
@@ -810,59 +889,62 @@ def _match_scenes(
     def propagate() -> None:
         while queue:
             pa, pb = queue.popleft()
-            b_by_name = {ib.scene.nodes[c].name: c for c in ib.children[pb] if c not in b_to_a}
+            b_by_child = {(ib.parent_subpath[c], ib.scene.nodes[c].name): c for c in ib.children[pb] if c not in b_to_a}
             for ca in ia.children[pa]:
-                cb = b_by_name.get(ia.scene.nodes[ca].name)
+                cb = b_by_child.get((ia.parent_subpath[ca], ia.scene.nodes[ca].name))
                 if ca in a_to_b or cb is None or cb in b_to_a:
                     continue
-                uid_a = ia.scene.nodes[ca].unique_id
-                if uid_a is not None and uid_a in ib.uid_to_idx:
+                na_node = ia.scene.nodes[ca]
+                uid_a = na_node.unique_id if not na_node.is_override else None
+                if uid_a is not None and uid_a in ia.uid_to_idx and uid_a in ib.uid_to_idx:
                     ut = ib.uid_to_idx[uid_a]
                     if ut != cb and _nodes_compatible(ia, ca, ib, ut):
                         continue
                 bind(ca, cb)
 
-    # Phase 1 & 2: root + exact-name child propagation.
     if "." in ia.path_to_idx and "." in ib.path_to_idx:
         bind(ia.path_to_idx["."], ib.path_to_idx["."])
         propagate()
 
-    # Phase 3: unique_id match among remaining unmatched nodes.
     for uid, a in ia.uid_to_idx.items():
         b = ib.uid_to_idx.get(uid)
         if a not in a_to_b and b is not None and b not in b_to_a and _nodes_compatible(ia, a, ib, b):
             bind(a, b)
     propagate()
 
-    # Phase 4 (renames under matched parents) and Phase 5 (reparents by name across parents), top-down.
     for mode in ("rename", "reparent"):
         rem_depths = sorted({ia.depths[i] for i in range(len(scene_a.nodes)) if i not in a_to_b})
         for depth in rem_depths:
             ba: dict[tuple[Any, ...], list[int]] = {}
             for a in range(len(scene_a.nodes)):
-                if a in a_to_b or ia.depths[a] != depth:
+                if a in a_to_b or ia.depths[a] != depth or scene_a.nodes[a].is_override:
                     continue
                 if mode == "rename":
                     pa = ia.parent_idx[a]
                     if pa is None or pa not in a_to_b:
                         continue
-                    key: tuple[Any, ...] = (a_to_b[pa], scene_a.nodes[a].type, ia.canon_instances[a])
+                    key: tuple[Any, ...] = (
+                        a_to_b[pa],
+                        ia.parent_subpath[a],
+                        scene_a.nodes[a].type,
+                        ia.canon_instances[a],
+                    )
                 else:
-                    key = (scene_a.nodes[a].name, scene_a.nodes[a].type, ia.canon_instances[a])
+                    key = (scene_a.nodes[a].name, ia.parent_subpath[a], scene_a.nodes[a].type, ia.canon_instances[a])
                 ba.setdefault(key, []).append(a)
             if not ba:
                 continue
             bb: dict[tuple[Any, ...], list[int]] = {}
             for b in range(len(scene_b.nodes)):
-                if b in b_to_a:
+                if b in b_to_a or scene_b.nodes[b].is_override:
                     continue
                 if mode == "rename":
                     pb = ib.parent_idx[b]
                     if pb is None:
                         continue
-                    key = (pb, scene_b.nodes[b].type, ib.canon_instances[b])
+                    key = (pb, ib.parent_subpath[b], scene_b.nodes[b].type, ib.canon_instances[b])
                 else:
-                    key = (scene_b.nodes[b].name, scene_b.nodes[b].type, ib.canon_instances[b])
+                    key = (scene_b.nodes[b].name, ib.parent_subpath[b], scene_b.nodes[b].type, ib.canon_instances[b])
                 if key in ba:
                     bb.setdefault(key, []).append(b)
             for key, ca_list in ba.items():
@@ -964,12 +1046,15 @@ def diff_scenes(text_a: str, text_b: str, *, name_a: str = "A", name_b: str = "B
     )
     changes: list[dict[str, Any]] = []
 
-    # 1. Matched nodes.
     for a, b in match.node_a_to_b.items():
         na, nb = scene_a.nodes[a], scene_b.nodes[b]
         la, lb = _node_label(na), _node_label(nb)
         pa, pb = ia.parent_idx[a], ib.parent_idx[b]
-        reparented = (pa is None) != (pb is None) or (pa is not None and match.node_a_to_b.get(pa) != pb)
+        reparented = (
+            (pa is None) != (pb is None)
+            or (pa is not None and match.node_a_to_b.get(pa) != pb)
+            or ia.parent_subpath[a] != ib.parent_subpath[b]
+        )
         if reparented:
             extra = f" (renamed {na.name} to {nb.name})" if na.name != nb.name else ""
             changes.append(
@@ -1053,8 +1138,30 @@ def diff_scenes(text_a: str, text_b: str, *, name_a: str = "A", name_b: str = "B
                     "summary": f"Changed {lb}.{prop}: {bs} -> {as_}",
                 }
             )
+        # Sibling child order check for common non-override children under this matched parent.
+        seq_a = [
+            match.node_a_to_b[c]
+            for c in ia.children[a]
+            if not scene_a.nodes[c].is_override
+            and c in match.node_a_to_b
+            and ib.parent_idx[match.node_a_to_b[c]] == b
+            and ib.parent_subpath[match.node_a_to_b[c]] == ""
+        ]
+        seq_a_set = set(seq_a)
+        seq_b = [c for c in ib.children[b] if c in seq_a_set]
+        if len(seq_a) >= 2 and seq_a != seq_b:
+            names_a = [scene_b.nodes[c].name for c in seq_a]
+            names_b = [scene_b.nodes[c].name for c in seq_b]
+            changes.append(
+                {
+                    "kind": "children_reordered",
+                    "path": lb,
+                    "before": names_a,
+                    "after": names_b,
+                    "summary": f"Reordered children of {lb}: {', '.join(names_a)} -> {', '.join(names_b)}",
+                }
+            )
 
-    # 2. Added / removed nodes.
     for b, nb in enumerate(scene_b.nodes):
         if b not in match.node_b_to_a:
             lbl = _node_label(nb)
@@ -1078,7 +1185,6 @@ def diff_scenes(text_a: str, text_b: str, *, name_a: str = "A", name_b: str = "B
                 }
             )
 
-    # 3. Changed sub-resources (each reported once) + standalone unreferenced add/remove.
     for sa_id, sb_id in match.sub_a_to_b.items():
         if ia.sub_digests[sa_id] == ib.sub_digests[sb_id]:
             continue
@@ -1125,12 +1231,16 @@ def diff_scenes(text_a: str, text_b: str, *, name_a: str = "A", name_b: str = "B
                 }
             )
 
-    # 4. Connections and editables (with remapped paths for renamed/reparented nodes).
     def remap_a(p: str) -> str:
-        idx_n = ia.path_to_idx.get(p)
-        return ib.node_paths[match.node_a_to_b[idx_n]] if idx_n is not None and idx_n in match.node_a_to_b else p
+        anc, subp = _find_anchor(p, ia.path_to_idx)
+        if anc is not None and anc in match.node_a_to_b:
+            return _join_path(ib.node_paths[match.node_a_to_b[anc]], subp)
+        return p
 
-    conns_a = {(c.signal, remap_a(c.from_path), remap_a(c.to_path), c.method): c for c in scene_a.connections}
+    conns_a = {
+        (c.signal, remap_a(c.from_path), remap_a(c.to_path), c.method, c.extra.get("binds", "")): c
+        for c in scene_a.connections
+    }
     conns_b = {c.key: c for c in scene_b.connections}
     for key, c in conns_b.items():
         edge = f"{c.from_path}.{c.signal} -> {c.to_path}.{c.method}"
@@ -1221,14 +1331,6 @@ def _three_way(base: Any, ours: Any, theirs: Any) -> tuple[bool, Any]:
     return False, ours
 
 
-def _sync_node_paths(node: SceneNode) -> None:
-    np_props = [k for k, v in node.properties.items() if _NODEPATH_RE.match(v.strip())]
-    if not np_props:
-        node.header_attrs.pop("node_paths", None)
-    elif np_props and ("node_paths" in node.header_attrs or np_props):
-        node.header_attrs["node_paths"] = "PackedStringArray(" + ", ".join(_quote(p) for p in np_props) + ")"
-
-
 def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, Any]:
     """Three-way semantic merge of ``base``, ``ours`` and ``theirs`` Godot ``.tscn`` texts."""
     started = time.perf_counter()
@@ -1283,6 +1385,46 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
     canon_o, log_o = make_side_rewriters(io, slid_o)
     canon_t, log_t = make_side_rewriters(it, slid_t)
 
+    # Node logical IDs needed early so NodePath values can compare by logical target node.
+    nlid_b = {i: f"nb:{i}" for i in range(len(base.nodes))}
+    nlid_o = {o: f"nb:{b}" for b, o in m_ours.node_a_to_b.items()}
+    nlid_t = {t: f"nb:{b}" for b, t in m_theirs.node_a_to_b.items()}
+    for i in range(len(ours.nodes)):
+        nlid_o.setdefault(i, f"no:{i}")
+    for i in range(len(theirs.nodes)):
+        nlid_t.setdefault(i, f"nt:{i}")
+
+    def _find_instanced_anchor(path: str, idx: _SceneIndex) -> tuple[int | None, str]:
+        if path in idx.path_to_idx:
+            return idx.path_to_idx[path], ""
+        cur = path
+        tail: list[str] = []
+        while "/" in cur:
+            cur, seg = cur.rsplit("/", 1)
+            tail.append(seg)
+            if cur in idx.path_to_idx and idx.scene.nodes[idx.path_to_idx[cur]].instance is not None:
+                return idx.path_to_idx[cur], "/".join(reversed(tail))
+        if "." in idx.path_to_idx and idx.scene.nodes[idx.path_to_idx["."]].instance is not None:
+            return idx.path_to_idx["."], path
+        return None, path
+
+    def _canon_nodepaths(val: str, owner_path: str, idx: _SceneIndex, nlid: dict[int, str]) -> str:
+        if "NodePath(" not in val:
+            return val
+
+        def _sub(m: re.Match[str]) -> str:
+            if m.group(1) is None:
+                return m.group(0)
+            target, subp = _resolve_node_path(owner_path, _unescape(m.group(1)))
+            if target is None:
+                return m.group(0)
+            anc, rem = _find_instanced_anchor(target, idx)
+            if anc is None:
+                return m.group(0)
+            return f"NP({nlid[anc]}|{rem}{subp})"
+
+        return _NODEPATH_TOKEN_RE.sub(_sub, val)
+
     def merge_prop(
         owner: str,
         prop: str,
@@ -1292,31 +1434,49 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
         *,
         kind: str = "property_conflict",
         extra: dict[str, Any] | None = None,
-    ) -> str | None:
+        owner_paths: tuple[str, str, str] | None = None,
+    ) -> tuple[str | None, str]:
+        """Returns ``(merged_logical_value, source_side)`` (``'base'``, ``'ours'`` or ``'theirs'``)."""
         cb = canon_b(vb) if vb is not None else None
         co = canon_o(vo) if vo is not None else None
         ct = canon_t(vt) if vt is not None else None
+        if owner_paths is not None and (
+            (cb is not None and "NodePath(" in cb)
+            or (co is not None and "NodePath(" in co)
+            or (ct is not None and "NodePath(" in ct)
+        ):
+            if vo == vb and vt == vb:
+                return (log_o(vo) if vo is not None else None), "base"
+            pb_path, po_path, pt_path = owner_paths
+            if cb is not None and "NodePath(" in cb:
+                cb = _canon_nodepaths(cb, pb_path, ib, nlid_b)
+            if co is not None and "NodePath(" in co:
+                co = _canon_nodepaths(co, po_path, io, nlid_o)
+            if ct is not None and "NodePath(" in ct:
+                ct = _canon_nodepaths(ct, pt_path, it, nlid_t)
         ok, _ = _three_way(cb, co, ct)
         if ok:
             if co == cb and ct != cb:
-                return log_t(vt) if vt is not None else None
-            return log_o(vo) if vo is not None else None
+                return (log_t(vt) if vt is not None else None), "theirs"
+            return (log_o(vo) if vo is not None else None), ("base" if co == cb and ct == cb and vo == vb else "ours")
         db, do, dt = _display_value(vb, ib), _display_value(vo, io), _display_value(vt, it)
-        entry: dict[str, Any] = {
-            "kind": kind,
-            "path": owner,
-            "property": prop,
-            "base": db,
-            "ours": do,
-            "theirs": dt,
-            "summary": f"Conflict on {owner} property {prop}: base={db}, ours={do}, theirs={dt}",
-            **(extra or {}),
-        }
-        conflicts.append(entry)
-        return log_o(vo) if vo is not None else None
+        conflicts.append(
+            {
+                "kind": kind,
+                "path": owner,
+                "property": prop,
+                "base": db,
+                "ours": do,
+                "theirs": dt,
+                "summary": f"Conflict on {owner} property {prop}: base={db}, ours={do}, theirs={dt}",
+                **(extra or {}),
+            }
+        )
+        return (log_o(vo) if vo is not None else None), "ours"
 
-    # 2. Merge sub-resources.
+    # 2. Merge sub-resources (three-way merge type, extra, properties; keep deleted_subs for revival if referenced).
     merged_subs: dict[str, tuple[str, SubResource]] = {}
+    deleted_subs: dict[str, tuple[str, SubResource]] = {}
     for i, sb_sr in enumerate(base.sub_resources):
         lid = f"sb:{i}"
         o_sr = io.sub_by_id.get(m_ours.sub_a_to_b.get(sb_sr.id, ""))
@@ -1324,7 +1484,7 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
         if o_sr is None and t_sr is None:
             continue
         if o_sr is None or t_sr is None:
-            kept, kidx = (o_sr, io) if o_sr is not None else (t_sr, it)
+            kept, kidx, klog = (o_sr, io, log_o) if o_sr is not None else (t_sr, it, log_t)
             assert kept is not None
             if kidx.sub_digests[kept.id] != ib.sub_digests[sb_sr.id]:
                 where = ", ".join(ib.sub_users.get(sb_sr.id, [])[:2]) or sb_sr.id
@@ -1339,23 +1499,50 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                         ),
                     }
                 )
+            else:
+                deleted_subs[lid] = (
+                    kept.id,
+                    SubResource(lid, kept.type, {k: klog(v) for k, v in kept.properties.items()}, dict(kept.extra)),
+                )
             continue
         where_labels = io.sub_users.get(o_sr.id) or ib.sub_users.get(sb_sr.id) or []
         where = ", ".join(where_labels[:2]) or sb_sr.id
+        ok_st, sr_type = _three_way(sb_sr.type, o_sr.type, t_sr.type)
+        if not ok_st:
+            conflicts.append(
+                {
+                    "kind": "resource_conflict",
+                    "path": where,
+                    "resource_type": sb_sr.type,
+                    "summary": f"Conflict on resource ({where}) type: ours={o_sr.type}, theirs={t_sr.type}",
+                }
+            )
+        sr_extra: dict[str, str] = {}
+        for ak in dict.fromkeys((*sb_sr.extra, *o_sr.extra, *t_sr.extra)):
+            av, _ = merge_prop(
+                f"resource {sr_type} ({where})",
+                ak,
+                sb_sr.extra.get(ak),
+                o_sr.extra.get(ak),
+                t_sr.extra.get(ak),
+                kind="resource_property_conflict",
+            )
+            if av is not None:
+                sr_extra[ak] = av
         props: dict[str, str] = {}
         for p in dict.fromkeys((*sb_sr.properties, *o_sr.properties, *t_sr.properties)):
-            val = merge_prop(
-                f"resource {sb_sr.type} ({where})",
+            val, _ = merge_prop(
+                f"resource {sr_type} ({where})",
                 p,
                 sb_sr.properties.get(p),
                 o_sr.properties.get(p),
                 t_sr.properties.get(p),
                 kind="resource_property_conflict",
-                extra={"resource_type": sb_sr.type, "used_by": where_labels},
+                extra={"resource_type": sr_type, "used_by": where_labels},
             )
             if val is not None:
                 props[p] = val
-        merged_subs[lid] = (o_sr.id, SubResource(lid, o_sr.type, props, dict(o_sr.extra)))
+        merged_subs[lid] = (o_sr.id, SubResource(lid, sr_type, props, sr_extra))
 
     for sr in ours.sub_resources:
         lid = slid_o[sr.id]
@@ -1372,25 +1559,26 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                 SubResource(lid, sr.type, {k: log_t(v) for k, v in sr.properties.items()}, dict(sr.extra)),
             )
 
-    # 3. Merge nodes.
-    nlid_b = {i: f"nb:{i}" for i in range(len(base.nodes))}
-    nlid_o = {o: f"nb:{b}" for b, o in m_ours.node_a_to_b.items()}
-    nlid_t = {t: f"nb:{b}" for b, t in m_theirs.node_a_to_b.items()}
-    for i in range(len(ours.nodes)):
-        nlid_o.setdefault(i, f"no:{i}")
-    for i in range(len(theirs.nodes)):
-        nlid_t.setdefault(i, f"nt:{i}")
-
+    # 3. Merge nodes (preserving anchored subpaths, node_paths, property origin sides, and child order).
     def node_changed(
         b_idx: int, sidx: _SceneIndex, s_idx: int, smatch: _SceneMatch, c_side: Callable[[str], str]
     ) -> bool:
         nb, ns = base.nodes[b_idx], sidx.scene.nodes[s_idx]
-        if nb.name != ns.name or nb.type != ns.type or sorted(nb.groups) != sorted(ns.groups):
+        if (
+            nb.name != ns.name
+            or nb.type != ns.type
+            or sorted(nb.groups) != sorted(ns.groups)
+            or sorted(nb.node_paths) != sorted(ns.node_paths)
+        ):
             return True
         if ib.canon_instances[b_idx] != sidx.canon_instances[s_idx]:
             return True
         pb, ps = ib.parent_idx[b_idx], sidx.parent_idx[s_idx]
-        if (pb is None) != (ps is None) or (pb is not None and smatch.node_a_to_b.get(pb) != ps):
+        if (
+            (pb is None) != (ps is None)
+            or (pb is not None and smatch.node_a_to_b.get(pb) != ps)
+            or ib.parent_subpath[b_idx] != sidx.parent_subpath[s_idx]
+        ):
             return True
         return any(
             (canon_b(nb.properties[k]) if k in nb.properties else None)
@@ -1400,6 +1588,8 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
 
     merged_nodes: dict[str, SceneNode] = {}
     merged_parent: dict[str, str | None] = {}
+    merged_subpath: dict[str, str] = {}
+    prop_origin: dict[tuple[str, str], tuple[str, str]] = {}  # (lid, prop) -> (side, orig_owner_path)
     node_order: list[str] = []
     deleted_base: set[str] = set()
 
@@ -1441,10 +1631,10 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                 }
             )
         pb_i, po_i, pt_i = ib.parent_idx[b_idx], io.parent_idx[o_idx], it.parent_idx[t_idx]
-        pb_l = nlid_b[pb_i] if pb_i is not None else None
-        po_l = nlid_o[po_i] if po_i is not None else None
-        pt_l = nlid_t[pt_i] if pt_i is not None else None
-        ok_p, p_lid = _three_way(pb_l, po_l, pt_l)
+        pb_key = (nlid_b[pb_i] if pb_i is not None else None, ib.parent_subpath[b_idx])
+        po_key = (nlid_o[po_i] if po_i is not None else None, io.parent_subpath[o_idx])
+        pt_key = (nlid_t[pt_i] if pt_i is not None else None, it.parent_subpath[t_idx])
+        ok_p, (p_lid, p_sub) = _three_way(pb_key, po_key, pt_key)
         if not ok_p:
             conflicts.append(
                 {
@@ -1469,25 +1659,34 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                     "summary": f"Conflict on node {lbl} type: ours={no.type}, theirs={nt.type}",
                 }
             )
-        instance = merge_prop(f"node {lbl}", "instance", nb.instance, no.instance, nt.instance)
+        instance, _ = merge_prop(f"node {lbl}", "instance", nb.instance, no.instance, nt.instance)
         groups = _merge_set_list(nb.groups, no.groups, nt.groups)
-        hattrs = {
-            a: v
-            for a in dict.fromkeys((*nb.header_attrs, *no.header_attrs, *nt.header_attrs))
-            if a != "node_paths"
-            and (
-                v := merge_prop(
-                    f"node {lbl}", a, nb.header_attrs.get(a), no.header_attrs.get(a), nt.header_attrs.get(a)
-                )
+        hattrs: dict[str, str] = {}
+        for a in dict.fromkeys((*nb.header_attrs, *no.header_attrs, *nt.header_attrs)):
+            av, _ = merge_prop(f"node {lbl}", a, nb.header_attrs.get(a), no.header_attrs.get(a), nt.header_attrs.get(a))
+            if av is not None:
+                hattrs[a] = av
+        owner_paths = (ib.node_paths[b_idx], io.node_paths[o_idx], it.node_paths[t_idx])
+        props = {}
+        for p in dict.fromkeys((*nb.properties, *no.properties, *nt.properties)):
+            val, side = merge_prop(
+                f"node {lbl}",
+                p,
+                nb.properties.get(p),
+                no.properties.get(p),
+                nt.properties.get(p),
+                owner_paths=owner_paths,
             )
-            is not None
-        }
-        props = {
-            p: v
-            for p in dict.fromkeys((*nb.properties, *no.properties, *nt.properties))
-            if (v := merge_prop(f"node {lbl}", p, nb.properties.get(p), no.properties.get(p), nt.properties.get(p)))
-            is not None
-        }
+            if val is not None:
+                props[p] = val
+                if "NodePath(" in val:
+                    orig_p = (
+                        ib.node_paths[b_idx]
+                        if side == "base"
+                        else (io.node_paths[o_idx] if side == "ours" else it.node_paths[t_idx])
+                    )
+                    prop_origin[(lid, p)] = (side, orig_p)
+        merged_np = [np for np in _merge_set_list(nb.node_paths, no.node_paths, nt.node_paths) if np in props]
         merged_nodes[lid] = SceneNode(
             name=name,
             parent=None,
@@ -1495,17 +1694,19 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
             instance=instance,
             unique_id=no.unique_id if no.unique_id is not None else nt.unique_id,
             groups=groups,
+            node_paths=merged_np,
             header_attrs=hattrs,
             properties=props,
         )
         merged_parent[lid] = p_lid
+        merged_subpath[lid] = p_sub
         node_order.append(lid)
 
-    for side, sidx, slid_n, log_fn, pref, who in (
-        (ours, io, nlid_o, log_o, "no:", "ours"),
-        (theirs, it, nlid_t, log_t, "nt:", "theirs"),
+    for side_name, side_scene, sidx, slid_n, log_fn, pref in (
+        ("ours", ours, io, nlid_o, log_o, "no:"),
+        ("theirs", theirs, it, nlid_t, log_t, "nt:"),
     ):
-        for i, node in enumerate(side.nodes):
+        for i, node in enumerate(side_scene.nodes):
             lid = slid_n[i]
             if not lid.startswith(pref):
                 continue
@@ -1516,10 +1717,14 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                     {
                         "kind": "delete_modify_conflict",
                         "path": _node_label(node),
-                        "summary": f"Conflict on node {_node_label(node)}: added by {who} under deleted parent",
+                        "summary": f"Conflict on node {_node_label(node)}: added by {side_name} under deleted parent",
                     }
                 )
                 continue
+            props_new = {k: log_fn(v) for k, v in node.properties.items()}
+            for k, v in props_new.items():
+                if "NodePath(" in v:
+                    prop_origin[(lid, k)] = (side_name, sidx.node_paths[i])
             merged_nodes[lid] = SceneNode(
                 name=node.name,
                 parent=None,
@@ -1527,31 +1732,40 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                 instance=log_fn(node.instance) if node.instance is not None else None,
                 unique_id=node.unique_id,
                 groups=list(node.groups),
-                header_attrs={k: v for k, v in node.header_attrs.items() if k != "node_paths"},
-                properties={k: log_fn(v) for k, v in node.properties.items()},
+                node_paths=[np for np in node.node_paths if np in props_new],
+                header_attrs=dict(node.header_attrs),
+                properties=props_new,
             )
             merged_parent[lid] = p_lid
+            merged_subpath[lid] = sidx.parent_subpath[i]
             node_order.append(lid)
 
-    # Validate tree structure (cycles, missing parents, sibling name collisions).
+    # Validate tree structure, deduplicate identical add-add containers (re-aliasing children), detect cycles.
+    alias: dict[str, str] = {}
+
+    def resolve_alias(lid: str | None) -> str | None:
+        while lid is not None and lid in alias:
+            lid = alias[lid]
+        return lid
+
     children_map: dict[str | None, list[str]] = {}
-    sibling_seen: dict[tuple[str | None, str], str] = {}
+    sibling_seen: dict[tuple[str | None, str, str], str] = {}
     for lid in node_order:
-        p_lid = merged_parent[lid]
+        p_lid = resolve_alias(merged_parent[lid])
+        merged_parent[lid] = p_lid
         if p_lid is not None and p_lid not in merged_nodes:
-            if p_lid not in deleted_base:
-                conflicts.append(
-                    {
-                        "kind": "reparent_conflict",
-                        "path": merged_nodes[lid].name,
-                        "summary": f"Conflict on node {merged_nodes[lid].name}: target parent was removed",
-                    }
-                )
+            conflicts.append(
+                {
+                    "kind": "reparent_conflict",
+                    "path": merged_nodes[lid].name,
+                    "summary": f"Conflict on node {merged_nodes[lid].name}: target parent was removed",
+                }
+            )
             continue
         walk, seen_w = p_lid, {lid}
         while walk is not None and walk not in seen_w:
             seen_w.add(walk)
-            walk = merged_parent.get(walk)
+            walk = resolve_alias(merged_parent.get(walk))
         if walk is not None:
             conflicts.append(
                 {
@@ -1561,16 +1775,18 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                 }
             )
             continue
-        skey = (p_lid, merged_nodes[lid].name)
+        skey = (p_lid, merged_subpath[lid], merged_nodes[lid].name)
         if skey in sibling_seen:
             other = sibling_seen[skey]
             na_m, nb_m = merged_nodes[other], merged_nodes[lid]
             if (
                 other.startswith("no:")
                 and lid.startswith("nt:")
-                and (na_m.type, na_m.instance, sorted(na_m.groups), na_m.properties)
-                == (nb_m.type, nb_m.instance, sorted(nb_m.groups), nb_m.properties)
+                and (na_m.type, na_m.instance, sorted(na_m.groups), sorted(na_m.node_paths), na_m.properties)
+                == (nb_m.type, nb_m.instance, sorted(nb_m.groups), sorted(nb_m.node_paths), nb_m.properties)
             ):
+                alias[lid] = other
+                merged_nodes.pop(lid, None)
                 continue
             ckind = (
                 "add_add_conflict" if other.startswith("no:") and lid.startswith("nt:") else "path_collision_conflict"
@@ -1586,6 +1802,82 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
         sibling_seen[skey] = lid
         children_map.setdefault(p_lid, []).append(lid)
 
+    # Apply add-add container aliases to nlid_t so connections, editables and NodePaths map cleanly.
+    if alias:
+        for k_i, v_lid in list(nlid_t.items()):
+            resolved = resolve_alias(v_lid)
+            if resolved is not None:
+                nlid_t[k_i] = resolved
+
+    # Three-way merge sibling child order per parent (O(N) via pre-inverted lid->idx maps).
+    lid_to_idx_b = {lid_n: idx_n for idx_n, lid_n in nlid_b.items()}
+    lid_to_idx_o = {lid_n: idx_n for idx_n, lid_n in nlid_o.items()}
+    lid_to_idx_t = {lid_n: idx_n for idx_n, lid_n in nlid_t.items()}
+
+    def _side_child_pos(
+        sidx: _SceneIndex, nlid: dict[int, str], lid_to_idx: dict[str, int], p_lid: str
+    ) -> dict[str, int]:
+        idx_n = lid_to_idx.get(p_lid)
+        if idx_n is None:
+            return {}
+        pos: dict[str, int] = {}
+        for rank, c_idx in enumerate(sidx.children[idx_n]):
+            c_lid = resolve_alias(nlid[c_idx])
+            if c_lid is not None and c_lid not in pos:
+                pos[c_lid] = rank
+        return pos
+
+    for p_lid, kids in list(children_map.items()):
+        if p_lid is None or not p_lid.startswith("nb:") or len(kids) < 2:
+            continue
+        b_pos = _side_child_pos(ib, nlid_b, lid_to_idx_b, p_lid)
+        o_pos = _side_child_pos(io, nlid_o, lid_to_idx_o, p_lid)
+        t_pos = _side_child_pos(it, nlid_t, lid_to_idx_t, p_lid)
+        common = [c for c in kids if c in b_pos and c in o_pos and c in t_pos]
+        if len(common) < 2:
+            continue
+        b_seq = sorted(common, key=lambda c: b_pos[c])
+        o_seq = sorted(common, key=lambda c: o_pos[c])
+        t_seq = sorted(common, key=lambda c: t_pos[c])
+        ok_ord, chosen_seq = _three_way(b_seq, o_seq, t_seq)
+        if not ok_ord:
+            p_name = merged_nodes[p_lid].name
+            conflicts.append(
+                {
+                    "kind": "child_order_conflict",
+                    "path": p_name,
+                    "base": [merged_nodes[c].name for c in b_seq],
+                    "ours": [merged_nodes[c].name for c in o_seq],
+                    "theirs": [merged_nodes[c].name for c in t_seq],
+                    "summary": f"Conflict reordering children of {p_name}",
+                }
+            )
+            continue
+        if chosen_seq != b_seq:
+            use_pos = t_pos if (o_seq == b_seq and t_seq != b_seq) else o_pos
+            fallback = len(use_pos)
+            kid_rank = {c: i for i, c in enumerate(kids)}
+            children_map[p_lid] = sorted(kids, key=lambda c: (use_pos.get(c, fallback), kid_rank[c]))
+
+    # Three-way merge [gd_scene ...] header_extra.
+    merged_header_extra: dict[str, str] = {}
+    for hk in dict.fromkeys((*base.header_extra, *ours.header_extra, *theirs.header_extra)):
+        ok_h, hv = _three_way(base.header_extra.get(hk), ours.header_extra.get(hk), theirs.header_extra.get(hk))
+        if not ok_h:
+            conflicts.append(
+                {
+                    "kind": "header_conflict",
+                    "path": "gd_scene",
+                    "property": hk,
+                    "base": base.header_extra.get(hk, "(unset)"),
+                    "ours": ours.header_extra.get(hk, "(unset)"),
+                    "theirs": theirs.header_extra.get(hk, "(unset)"),
+                    "summary": f"Conflict on gd_scene header attribute {hk}",
+                }
+            )
+        elif hv is not None:
+            merged_header_extra[hk] = hv
+
     def _fail() -> dict[str, Any]:
         return {
             "ok": False,
@@ -1598,24 +1890,30 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
     if conflicts:
         return _fail()
 
-    # 4. Pre-order node walk, final paths, unique_id deduplication.
+    # 4. Pre-order node walk, anchored parent reconstruction, deduplicating unique_id ONLY on colliding added nodes.
     ordered_nodes: list[SceneNode] = []
+    ordered_lids: list[str] = []
     lid_to_path: dict[str, str] = {}
-    used_uids: set[int] = set()
+    used_non_override_uids: set[int] = {
+        n.unique_id
+        for lid, n in merged_nodes.items()
+        if lid.startswith("nb:") and not n.is_override and n.unique_id is not None
+    }
     next_uid = 100_000_001
 
     def walk_tree(lid: str, parent_path: str | None) -> None:
         nonlocal next_uid
         node = merged_nodes[lid]
-        node.parent = parent_path
-        if node.unique_id is not None:
-            if node.unique_id in used_uids:
-                while next_uid in used_uids:
+        subp = merged_subpath[lid]
+        node.parent = None if parent_path is None else _join_path(parent_path, subp)
+        if not lid.startswith("nb:") and not node.is_override and node.unique_id is not None:
+            if node.unique_id in used_non_override_uids:
+                while next_uid in used_non_override_uids:
                     next_uid += 1
                 node.unique_id = next_uid
-            used_uids.add(node.unique_id)
-        _sync_node_paths(node)
+            used_non_override_uids.add(node.unique_id)
         ordered_nodes.append(node)
+        ordered_lids.append(lid)
         lid_to_path[lid] = node.path
         for child_lid in children_map.get(lid, []):
             walk_tree(child_lid, node.path)
@@ -1623,7 +1921,108 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
     for root_lid in children_map.get(None, []):
         walk_tree(root_lid, None)
 
-    # 5. Allocate non-colliding SubResource and ExtResource IDs and rewrite all references.
+    # Remap NodePath("...") tokens inside node properties to reflect renamed/reparented targets or owners.
+    def _remap_target_path(target_path: str, sidx: _SceneIndex, nlid: dict[int, str]) -> tuple[bool, str]:
+        if target_path in sidx.path_to_idx:
+            t_lid = resolve_alias(nlid[sidx.path_to_idx[target_path]])
+            if t_lid is not None and t_lid in lid_to_path:
+                return True, lid_to_path[t_lid]
+            return False, target_path
+        anc, subp = _find_instanced_anchor(target_path, sidx)
+        if anc is not None:
+            a_lid = resolve_alias(nlid[anc])
+            if a_lid is not None and a_lid in lid_to_path:
+                return True, _join_path(lid_to_path[a_lid], subp)
+            return False, target_path
+        return True, target_path
+
+    side_lookup = {"base": (ib, nlid_b), "ours": (io, nlid_o), "theirs": (it, nlid_t)}
+    for lid, node in zip(ordered_lids, ordered_nodes, strict=True):
+        cur_owner = node.path
+        for prop, val in list(node.properties.items()):
+            if "NodePath(" not in val:
+                continue
+            side_name, orig_owner = prop_origin.get((lid, prop), ("ours", cur_owner))
+            sidx, nlid = side_lookup[side_name]
+
+            def _rewrite_np(
+                m: re.Match[str],
+                _orig: str = orig_owner,
+                _cur: str = cur_owner,
+                _sidx: _SceneIndex = sidx,
+                _nlid: dict[int, str] = nlid,
+                _prop: str = prop,
+                _node: SceneNode = node,
+            ) -> str:
+                if m.group(1) is None:
+                    return m.group(0)
+                raw_np = _unescape(m.group(1))
+                resolved, subprop = _resolve_node_path(_orig, raw_np)
+                if resolved is None:
+                    return m.group(0)
+                exists, new_target = _remap_target_path(resolved, _sidx, _nlid)
+                if not exists:
+                    conflicts.append(
+                        {
+                            "kind": "node_path_conflict",
+                            "path": _node_label(_node),
+                            "property": _prop,
+                            "summary": (
+                                f"Conflict on {_node_label(_node)}.{_prop}: NodePath target {resolved!r} was deleted"
+                            ),
+                        }
+                    )
+                    return m.group(0)
+                if new_target == resolved and _cur == _orig:
+                    return m.group(0)
+                return f"NodePath({_quote(_relative_node_path(_cur, new_target) + subprop)})"
+
+            node.properties[prop] = _NODEPATH_TOKEN_RE.sub(_rewrite_np, val)
+
+    if conflicts:
+        return _fail()
+
+    # 5. Revive any one-side-deleted base sub-resource still referenced by surviving nodes/sub-resources.
+    sub_queue: deque[str] = deque()
+    seen_srefs: set[str] = set()
+    for node in ordered_nodes:
+        for v in node.properties.values():
+            if "SubResource(" in v:
+                for sid in _find_refs(v)[1]:
+                    if sid not in seen_srefs:
+                        seen_srefs.add(sid)
+                        sub_queue.append(sid)
+    for _, sr in merged_subs.values():
+        for v in sr.properties.values():
+            if "SubResource(" in v:
+                for sid in _find_refs(v)[1]:
+                    if sid not in seen_srefs:
+                        seen_srefs.add(sid)
+                        sub_queue.append(sid)
+    while sub_queue:
+        sid = sub_queue.popleft()
+        if sid in merged_subs:
+            continue
+        if sid in deleted_subs:
+            merged_subs[sid] = deleted_subs[sid]
+            for v in deleted_subs[sid][1].properties.values():
+                if "SubResource(" in v:
+                    for child_sid in _find_refs(v)[1]:
+                        if child_sid not in seen_srefs:
+                            seen_srefs.add(child_sid)
+                            sub_queue.append(child_sid)
+        elif sid.startswith(("sb:", "so:", "st:")):
+            conflicts.append(
+                {
+                    "kind": "resource_conflict",
+                    "path": sid,
+                    "summary": f"Conflict: surviving scene references missing sub-resource {sid}",
+                }
+            )
+    if conflicts:
+        return _fail()
+
+    # Allocate non-colliding SubResource and ExtResource IDs and rewrite all references.
     final_sub_id: dict[str, str] = {}
     used_sids: set[str] = set()
     for lid, (pref, _) in merged_subs.items():
@@ -1651,14 +2050,14 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
     final_ext_id: dict[tuple[str, str], str] = {}
     used_eids: set[str] = set()
     final_exts: list[ExtResource] = []
-    for idx_e, k in enumerate(ext_keys, start=1):
-        meta = ext_meta.get(k)
+    for idx_e, ek in enumerate(ext_keys, start=1):
+        meta = ext_meta.get(ek)
         cid, suf = (meta.id if meta is not None else str(idx_e)), 2
         while cid in used_eids:
             cid, suf = f"{idx_e}_{suf}", suf + 1
         used_eids.add(cid)
-        final_ext_id[k] = cid
-        final_exts.append(ExtResource(cid, k[0], k[1], meta.uid if meta else None, dict(meta.extra) if meta else {}))
+        final_ext_id[ek] = cid
+        final_exts.append(ExtResource(cid, ek[0], ek[1], meta.uid if meta else None, dict(meta.extra) if meta else {}))
 
     finalize = _cached_rewriter(
         ext_fn=lambda rk: (
@@ -1679,55 +2078,112 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
             node.instance = finalize(node.instance)
         node.properties = {k: finalize(v) for k, v in node.properties.items()}
 
-    # 6. Merge connections and editables with remapped paths.
-    def remap(p: str, sidx: _SceneIndex, nlid: dict[int, str]) -> str:
-        ni = sidx.path_to_idx.get(p)
-        return lid_to_path.get(nlid[ni], p) if ni is not None else p
-
-    def norm_conns(sc: Scene, sidx: _SceneIndex, nlid: dict[int, str]) -> dict[tuple[str, str, str, str], Connection]:
-        out: dict[tuple[str, str, str, str], Connection] = {}
+    # 6. Merge connections (with binds in key, delete-vs-modify, and dangling endpoint checks) and editables.
+    def norm_conns(
+        sc: Scene, sidx: _SceneIndex, nlid: dict[int, str]
+    ) -> dict[tuple[str, str, str, str, str], tuple[Connection, bool]]:
+        out: dict[tuple[str, str, str, str, str], tuple[Connection, bool]] = {}
         for c in sc.connections:
-            nc = Connection(
-                c.signal, remap(c.from_path, sidx, nlid), remap(c.to_path, sidx, nlid), c.method, dict(c.extra)
-            )
-            out[nc.key] = nc
+            ok_f, fp = _remap_target_path(c.from_path, sidx, nlid)
+            ok_t, tp = _remap_target_path(c.to_path, sidx, nlid)
+            nc = Connection(c.signal, fp, tp, c.method, dict(c.extra))
+            out[nc.key] = (nc, ok_f and ok_t)
         return out
 
     cb_c, co_c, ct_c = norm_conns(base, ib, nlid_b), norm_conns(ours, io, nlid_o), norm_conns(theirs, it, nlid_t)
     merged_conns: list[Connection] = []
-    for ck in dict.fromkeys((*co_c, *ct_c)):
-        if ck in co_c and ck in ct_c:
-            ok_c, chosen_extra = _three_way(
-                cb_c[ck].extra if ck in cb_c else co_c[ck].extra, co_c[ck].extra, ct_c[ck].extra
-            )
+    for ck in dict.fromkeys((*cb_c, *co_c, *ct_c)):
+        in_b, in_o, in_t = ck in cb_c, ck in co_c, ck in ct_c
+        edge = f"{ck[1]}.{ck[0]} -> {ck[2]}.{ck[3]}"
+        if in_o and in_t:
+            base_ex = cb_c[ck][0].extra if in_b else co_c[ck][0].extra
+            ok_c, chosen_ex = _three_way(base_ex, co_c[ck][0].extra, ct_c[ck][0].extra)
             if not ok_c:
+                conflicts.append(
+                    {"kind": "connection_conflict", "path": edge, "summary": f"Conflict on connection {edge}"}
+                )
+            elif not (co_c[ck][1] and ct_c[ck][1]):
                 conflicts.append(
                     {
                         "kind": "connection_conflict",
-                        "path": f"{ck[1]}.{ck[0]} -> {ck[2]}.{ck[3]}",
-                        "summary": f"Conflict on connection {ck[1]}.{ck[0]} -> {ck[2]}.{ck[3]}",
+                        "path": edge,
+                        "summary": f"Conflict: connection {edge} references deleted node",
                     }
                 )
             else:
-                merged_conns.append(Connection(ck[0], ck[1], ck[2], ck[3], dict(chosen_extra)))
-        elif ck in co_c and ck not in cb_c:
-            merged_conns.append(co_c[ck])
-        elif ck in ct_c and ck not in cb_c:
-            merged_conns.append(ct_c[ck])
+                merged_conns.append(Connection(ck[0], ck[1], ck[2], ck[3], dict(chosen_ex)))
+        elif in_o and in_b:
+            if co_c[ck][0].extra != cb_c[ck][0].extra:
+                conflicts.append(
+                    {
+                        "kind": "connection_conflict",
+                        "path": edge,
+                        "summary": f"Conflict on connection {edge}: deleted by theirs, modified by ours",
+                    }
+                )
+        elif in_t and in_b:
+            if ct_c[ck][0].extra != cb_c[ck][0].extra:
+                conflicts.append(
+                    {
+                        "kind": "connection_conflict",
+                        "path": edge,
+                        "summary": f"Conflict on connection {edge}: deleted by ours, modified by theirs",
+                    }
+                )
+        elif in_o:
+            if not co_c[ck][1]:
+                conflicts.append(
+                    {
+                        "kind": "connection_conflict",
+                        "path": edge,
+                        "summary": f"Conflict: connection {edge} references deleted node",
+                    }
+                )
+            else:
+                merged_conns.append(co_c[ck][0])
+        elif in_t:
+            if not ct_c[ck][1]:
+                conflicts.append(
+                    {
+                        "kind": "connection_conflict",
+                        "path": edge,
+                        "summary": f"Conflict: connection {edge} references deleted node",
+                    }
+                )
+            else:
+                merged_conns.append(ct_c[ck][0])
+
+    def norm_edits(sc: Scene, sidx: _SceneIndex, nlid: dict[int, str]) -> tuple[list[str], dict[str, bool]]:
+        paths: list[str] = []
+        alive: dict[str, bool] = {}
+        for ep in sc.editables:
+            ok_e, new_p = _remap_target_path(ep, sidx, nlid)
+            paths.append(new_p)
+            alive[new_p] = ok_e
+        return paths, alive
+
+    eb_p, _ = norm_edits(base, ib, nlid_b)
+    eo_p, eo_alive = norm_edits(ours, io, nlid_o)
+    et_p, et_alive = norm_edits(theirs, it, nlid_t)
+    merged_edits = _merge_set_list(eb_p, eo_p, et_p)
+    for ep in merged_edits:
+        if not eo_alive.get(ep, True) or not et_alive.get(ep, True):
+            conflicts.append(
+                {
+                    "kind": "editable_conflict",
+                    "path": ep,
+                    "summary": f"Conflict: editable path {ep!r} targets a deleted node",
+                }
+            )
     if conflicts:
         return _fail()
 
-    merged_edits = _merge_set_list(
-        [remap(p, ib, nlid_b) for p in base.editables],
-        [remap(p, io, nlid_o) for p in ours.editables],
-        [remap(p, it, nlid_t) for p in theirs.editables],
-    )
     merged_text = serialize_scene(
         Scene(
             format=max(base.format, ours.format, theirs.format),
             uid=ours.uid or theirs.uid or base.uid,
             load_steps=1 if (base.load_steps is not None or ours.load_steps is not None) else None,
-            header_extra=dict(ours.header_extra or base.header_extra),
+            header_extra=merged_header_extra,
             ext_resources=final_exts,
             sub_resources=final_subs,
             nodes=ordered_nodes,
@@ -1749,7 +2205,7 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
 
 
 def merge_files(base_path: Path, ours_path: Path, theirs_path: Path, *, out: Path | None = None) -> dict[str, Any]:
-    """Three-way merges three ``.tscn`` files on disk; writes ``out`` only when there are zero conflicts."""
+    """Three-way merges three ``.tscn`` files on disk; writes ``out`` atomically only when conflict-free."""
     for path in (base_path, ours_path, theirs_path):
         if not path.is_file():
             raise AaaError("no_scene", f"No scene file at {path}.")
@@ -1760,6 +2216,17 @@ def merge_files(base_path: Path, ours_path: Path, theirs_path: Path, *, out: Pat
     )
     if out is not None and result["ok"]:
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(result["merged"], encoding="utf-8")
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=out.parent, prefix=f".{out.name}.", suffix=".tmp", delete=False
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(result["merged"])
+            tmp_path.replace(out)
+        except BaseException:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink()
+            raise
         result["out"] = str(out)
     return result

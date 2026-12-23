@@ -1951,12 +1951,12 @@ Reads and writes Godot 4 text scenes (`.tscn`, format 3 and 4) directly in Pytho
   words (`summary` and structured `changes`). Spatial moves on `transform` (`Transform3D` / `Transform2D`) or `position`
   report coordinates and distance. Renaming or re-parenting a parent node does not spam its descendants.
 - **`aaa scene merge BASE OURS THEIRS [--out FILE]`** (MCP `scene_merge`): aligns `BASE -> OURS` and `BASE -> THEIRS`
-  semantically and performs a three-way merge of nodes, properties, groups, sub-resources, connections and editables.
-  Concurrent edits to different nodes or different properties on the same node or resource merge cleanly with non-colliding
-  `ExtResource` / `SubResource` IDs, deduplicated node `unique_id`s, pre-order node layout and topologically sorted
-  sub-resources so every merged scene opens in Godot. Conflicting edits to the same property or structural target return
-  `ok: false` (CLI exit 1) with named `conflicts` (`kind`, `path`, `property`, `base`, `ours`, `theirs`, `summary`) and
-  leave `--out` untouched.
+  semantically and performs a three-way merge of nodes, properties, groups, `node_paths`, sibling child order, editable
+  instance overrides, sub-resources, connections (including multi-bind) and editables. Concurrent edits to different nodes
+  or different properties merge cleanly with non-colliding `ExtResource` / `SubResource` IDs, remapped `NodePath`s, preserved
+  override `unique_id`s, pre-order node layout and topologically sorted sub-resources so every merged scene opens in Godot
+  (`--out` is written atomically). Conflicting edits return `ok: false` (CLI exit 1) with named `conflicts` and leave
+  `--out` untouched.
 - **Cost (10,000-node scene, single core):** diff ~360 ms / ~37 MB peak; three-way merge ~660 ms / ~56 MB peak (budget: 2 s).
   Zero runtime cost in Godot (offline Python tool, no autoload).
 - **Limits:** binary scenes (`.scn`) are not supported; without `unique_id`s, a node that is simultaneously renamed and has

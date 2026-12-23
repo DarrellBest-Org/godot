@@ -100,6 +100,18 @@ func _initialize() -> void:
 \t\tvar head_connected: bool = (
 \t\t\thead != null and head.is_connected(&"tree_entered", Callable(root, &"_on_head_entered"))
 \t\t)
+\t\tvar remote_node: Node = root.get_node_or_null(NodePath("Remote"))
+\t\tvar remote_path_str: String = ""
+\t\tif remote_node is RemoteTransform3D:
+\t\t\tremote_path_str = String((remote_node as RemoteTransform3D).remote_path)
+\t\tvar holder_node: Node = root.get_node_or_null(NodePath("Holder"))
+\t\tvar holder_targets: Array[String] = []
+\t\tif holder_node != null:
+\t\t\tvar raw_targets: Variant = holder_node.get("targets")
+\t\t\tif raw_targets is Array:
+\t\t\t\tfor item in raw_targets:
+\t\t\t\t\tif item is Node:
+\t\t\t\t\t\tholder_targets.append(String((item as Node).name))
 \t\tresults.append({
 \t\t\t"scene": scene_path,
 \t\t\t"root_name": String(root.name),
@@ -107,6 +119,8 @@ func _initialize() -> void:
 \t\t\t"paths": paths,
 \t\t\t"camera_fov": cam_fov,
 \t\t\t"head_connected": head_connected,
+\t\t\t"remote_path": remote_path_str,
+\t\t\t"holder_targets": holder_targets,
 \t\t})
 \t\troot.free()
 \tprint("BUILD SCENE_DIFF %s" % JSON.stringify({"ok": true, "scenes": results}))
@@ -251,10 +265,38 @@ def _merge_scenarios() -> dict[str, tuple[str, str, str]]:
         + '\n[node name="Sensor" type="Node3D" parent="Head" unique_id=77]\n'
     )
 
+    # 4. NodePath + node_paths + identical add-add container with distinct children.
+    np_base = """[gd_scene format=3]
+
+[ext_resource type="Script" path="res://holder.gd" id="1_h"]
+
+[node name="Root" type="Node3D" unique_id=1]
+
+[node name="Target" type="Node3D" parent="." unique_id=2]
+
+[node name="Remote" type="RemoteTransform3D" parent="." unique_id=3]
+remote_path = NodePath("../Target")
+
+[node name="Holder" type="Node3D" parent="." unique_id=4 node_paths=PackedStringArray("targets")]
+script = ExtResource("1_h")
+targets = [NodePath("../Target")]
+"""
+    np_ours = (
+        np_base.replace('[node name="Target"', '[node name="NewTarget"')
+        + '\n[node name="Props" type="Node3D" parent="." unique_id=50]\n'
+        + '\n[node name="Chair" type="Node3D" parent="Props" unique_id=51]\n'
+    )
+    np_theirs = (
+        np_base
+        + '\n[node name="Props" type="Node3D" parent="." unique_id=50]\n'
+        + '\n[node name="Table" type="Node3D" parent="Props" unique_id=52]\n'
+    )
+
     return {
         "parallel_edits": (BASE_SCENE, ours_1, theirs_1),
         "colliding_ids": (BASE_SCENE, ours_2, theirs_2),
         "structural_rename": (BASE_SCENE, ours_3, theirs_3),
+        "node_paths_and_containers": (np_base, np_ours, np_theirs),
     }
 
 
@@ -391,7 +433,7 @@ def test_clean_three_way_merges_and_determinism() -> None:
         assert first["ok"] is True and first["conflicts"] == [], (name, first)
         assert first["merged"] == second["merged"], f"{name} merge must be deterministic"
         parsed = scene_diff.parse_scene(first["merged"], source=name)
-        assert len(parsed.nodes) >= 8
+        assert len(parsed.nodes) >= 4
 
     # Verify parallel_edits kept BOTH sides' changes and zero extra changes.
     m1 = scene_diff.merge_scenes(*scenarios["parallel_edits"])
@@ -485,12 +527,33 @@ def test_conflicting_edits_produce_named_conflicts() -> None:
 
 
 def test_real_scenes_round_trip_and_beat_raw_git_diff() -> None:
-    # Real pool.tscn (5,281 lines, format=4, multiline _surfaces PackedByteArray, 130 editables).
+    # Real pool.tscn (5,281 lines, format=4, multiline _surfaces PackedByteArray, 130 editables, shared override UIDs).
     pool_text = (GAME_DIR / "slices/pool/pool.tscn").read_text(encoding="utf-8")
     pool_parsed = scene_diff.parse_scene(pool_text, source="pool.tscn")
     assert pool_parsed.format == 4 and len(pool_parsed.nodes) > 400 and len(pool_parsed.editables) > 50
-    # Re-serialized scene has zero semantic diff against the original.
     assert scene_diff.diff_scenes(pool_text, scene_diff.serialize_scene(pool_parsed))["change_count"] == 0
+
+    # Fault 1: no-op and parallel merge on real pool.tscn must succeed with 0 conflicts, preserving nested
+    # override parent paths, shared internal unique_ids, and parent_id_path attributes intact.
+    pool_noop = scene_diff.merge_scenes(pool_text, pool_text, pool_text)
+    assert pool_noop["ok"] is True and pool_noop["conflict_count"] == 0, pool_noop.get("summary")
+    assert scene_diff.diff_scenes(pool_text, pool_noop["merged"])["change_count"] == 0
+    pool_merged_parsed = scene_diff.parse_scene(pool_noop["merged"], source="pool_merged.tscn")
+    col_overrides = [n for n in pool_merged_parsed.nodes if n.name == "CollisionShape3D" and n.is_override]
+    assert len(col_overrides) >= 20
+    assert all(n.parent is not None and "/" in n.parent for n in col_overrides)
+    wall_cols = [n for n in col_overrides if n.parent and "wall_solid_2x4_" in n.parent]
+    assert len(wall_cols) >= 5 and all(n.unique_id == 102201997 for n in wall_cols)
+    assert all("parent_id_path" in n.header_attrs for n in wall_cols)
+
+    # Parallel edits on two distinct nodes in real pool.tscn merge cleanly.
+    pool_ours = pool_text.replace("wetness = 0.5", "wetness = 0.7", 1)
+    pool_theirs = pool_text.replace("fog_density = ", "fog_density = ", 1).replace(
+        "volumetric_fog_length = 40.0", "volumetric_fog_length = 50.0", 1
+    )
+    pool_par = scene_diff.merge_scenes(pool_text, pool_ours, pool_theirs)
+    assert pool_par["ok"] is True and pool_par["conflict_count"] == 0, pool_par.get("summary")
+    assert "wetness = 0.7" in pool_par["merged"] and "volumetric_fog_length = 50.0" in pool_par["merged"]
 
     # Real grove.tscn with every ext_resource/sub_resource ID and node unique_id regenerated (as Godot does on
     # rebuild), plus one real edit: move CoastLiveOak 2 m and add a camera view.
@@ -559,6 +622,203 @@ def test_ten_thousand_node_scene_within_time_and_memory_budget() -> None:
     print("PERF SCENE_DIFF " + json.dumps(metrics))
 
 
+# --- 3b. Regression tests for review faults 1-8 ------------------------------------------------------------
+
+
+def test_editable_override_ancestor_rename_and_node_paths_remapping() -> None:
+    # Fault 1 (single-instance editable override): renaming instanced ancestor updates override's parent prefix.
+    inst_base = """[gd_scene format=4]
+
+[ext_resource type="PackedScene" path="res://wall.glb" id="1_w"]
+
+[node name="Root" type="Node3D" unique_id=1]
+
+[node name="WallA" parent="." unique_id=10 instance=ExtResource("1_w")]
+
+[node name="CollisionShape3D" parent="WallA/WallA_col0" parent_id_path=PackedInt32Array(10, 99) index="0" unique_id=200]
+disabled = false
+"""
+    inst_ours = inst_base.replace('[node name="WallA"', '[node name="WallNorth"').replace(
+        'parent="WallA/WallA_col0"', 'parent="WallNorth/WallA_col0"'
+    )
+    inst_theirs = inst_base.replace("disabled = false", "disabled = true")
+    inst_m = scene_diff.merge_scenes(inst_base, inst_ours, inst_theirs)
+    assert inst_m["ok"] is True, inst_m
+    inst_p = scene_diff.parse_scene(inst_m["merged"])
+    col = next(n for n in inst_p.nodes if n.name == "CollisionShape3D")
+    assert col.parent == "WallNorth/WallA_col0" and col.unique_id == 200 and col.properties["disabled"] == "true"
+
+    # Fault 2: plain NodePath stays out of node_paths; Array[Node] stays in node_paths; both remap on rename.
+    np_base, np_ours, np_theirs = _merge_scenarios()["node_paths_and_containers"]
+    np_m = scene_diff.merge_scenes(np_base, np_ours, np_theirs)
+    assert np_m["ok"] is True, np_m
+    np_p = scene_diff.parse_scene(np_m["merged"])
+    by_path = {n.path: n for n in np_p.nodes}
+    assert by_path["Remote"].node_paths == []
+    assert by_path["Remote"].properties["remote_path"] == 'NodePath("../NewTarget")'
+    assert by_path["Holder"].node_paths == ["targets"]
+    assert by_path["Holder"].properties["targets"] == '[NodePath("../NewTarget")]'
+    # Fault 4: identical add-add container keeps BOTH ours' and theirs' children.
+    assert "Props/Chair" in by_path and "Props/Table" in by_path
+    assert sum(1 for n in np_p.nodes if n.name == "Props") == 1
+
+    # Fault 2 conflict: deleting a NodePath target on ours while theirs adds a node pointing to it conflicts.
+    del_target = (
+        np_base.replace('[node name="Target" type="Node3D" parent="." unique_id=2]\n\n', "")
+        .replace('remote_path = NodePath("../Target")\n', "")
+        .replace('targets = [NodePath("../Target")]\n', "")
+    )
+    add_ref = (
+        np_base
+        + '\n[node name="Watcher" type="RemoteTransform3D" parent="." unique_id=9]\n'
+        + 'remote_path = NodePath("../Target")\n'
+    )
+    np_conf = scene_diff.merge_scenes(np_base, del_target, add_ref)
+    assert np_conf["ok"] is False and any(c["kind"] == "node_path_conflict" for c in np_conf["conflicts"])
+
+
+def test_reparent_under_deleted_parent_shared_subresource_connections_order_and_header() -> None:
+    # Fault 3: reparenting a surviving node under a parent deleted by the other side MUST conflict.
+    ours_del_head = (
+        BASE_SCENE.replace(
+            '[node name="Head" type="Node3D" parent="." unique_id=14]\n'
+            "transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)\n\n",
+            "",
+        )
+        .replace(
+            '[node name="Camera" type="Camera3D" parent="Head" unique_id=15 groups=["aaa_view"]]\n'
+            "fov = 72.0\nnear = 0.05\n\n",
+            "",
+        )
+        .replace(
+            '[node name="Flashlight" type="SpotLight3D" parent="Head" unique_id=16]\n'
+            "light_energy = 6.0\nspot_range = 18.0\n\n",
+            "",
+        )
+        .replace('[connection signal="tree_entered" from="Head" to="." method="_on_head_entered"]\n', "")
+    )
+    theirs_reparent_lamp = BASE_SCENE.replace(
+        '[node name="Lamp" type="OmniLight3D" parent="." unique_id=13]',
+        '[node name="Lamp" type="OmniLight3D" parent="Head" unique_id=13]',
+    )
+    res_f3 = scene_diff.merge_scenes(BASE_SCENE, ours_del_head, theirs_reparent_lamp)
+    assert res_f3["ok"] is False and any(c["kind"] == "reparent_conflict" for c in res_f3["conflicts"]), res_f3
+
+    # Fault 5: one side deletes Panel + unused mat_paint; other side adds Door referencing mat_paint -> revived!
+    ours_drop_mat = BASE_SCENE.replace(
+        '[sub_resource type="StandardMaterial3D" id="mat_paint"]\nroughness = 0.5\nmetallic = 0.0\n\n', ""
+    ).replace(
+        '[node name="Panel" type="MeshInstance3D" parent="." unique_id=18]\n'
+        'material_override = SubResource("mat_paint")\n\n',
+        "",
+    )
+    theirs_use_mat = (
+        BASE_SCENE
+        + '\n[node name="Door" type="MeshInstance3D" parent="." unique_id=88]\n'
+        + 'material_override = SubResource("mat_paint")\n'
+    )
+    res_f5 = scene_diff.merge_scenes(BASE_SCENE, ours_drop_mat, theirs_use_mat)
+    assert res_f5["ok"] is True and 'SubResource("sb:' not in res_f5["merged"], res_f5
+    p5 = scene_diff.parse_scene(res_f5["merged"])
+    door = next(n for n in p5.nodes if n.name == "Door")
+    mat_id_m = re.search(r'SubResource\("([^"]+)"\)', door.properties["material_override"])
+    assert mat_id_m and any(s.id == mat_id_m.group(1) and s.type == "StandardMaterial3D" for s in p5.sub_resources)
+
+    # Fault 5b: sub-resource extra header attr changed by theirs is preserved.
+    theirs_sr_extra = BASE_SCENE.replace(
+        '[sub_resource type="StandardMaterial3D" id="mat_paint"]',
+        '[sub_resource type="StandardMaterial3D" id="mat_paint" resource_local_to_scene=true]',
+    )
+    res_f5b = scene_diff.merge_scenes(BASE_SCENE, BASE_SCENE, theirs_sr_extra)
+    assert res_f5b["ok"] is True and "resource_local_to_scene=true" in res_f5b["merged"]
+
+    # Fault 6: multi-bind connections preserved; delete-vs-modify and dangling connection/editable conflict.
+    mb_base = (
+        BASE_SCENE
+        + '[connection signal="pressed" from="Rig" to="." method="_on_btn" binds=[0]]\n'
+        + '[connection signal="pressed" from="Rig" to="." method="_on_btn" binds=[1]]\n'
+    )
+    mb_m = scene_diff.merge_scenes(mb_base, mb_base, mb_base)
+    assert mb_m["ok"] is True and len(scene_diff.parse_scene(mb_m["merged"]).connections) == 3
+
+    conn_del = BASE_SCENE.replace(
+        '[connection signal="tree_entered" from="Head" to="." method="_on_head_entered"]\n', ""
+    )
+    conn_mod = BASE_SCENE.replace('method="_on_head_entered"]', 'method="_on_head_entered" flags=3]')
+    res_c_dm = scene_diff.merge_scenes(BASE_SCENE, conn_del, conn_mod)
+    assert res_c_dm["ok"] is False and res_c_dm["conflicts"][0]["kind"] == "connection_conflict"
+
+    del_lamp = BASE_SCENE.replace(
+        '[node name="Lamp" type="OmniLight3D" parent="." unique_id=13]\nlight_energy = 2.0\nomni_range = 8.0\n\n', ""
+    )
+    add_lamp_conn = BASE_SCENE + '[connection signal="tree_entered" from="Lamp" to="." method="_on_head_entered"]\n'
+    res_c_dang = scene_diff.merge_scenes(BASE_SCENE, del_lamp, add_lamp_conn)
+    assert res_c_dang["ok"] is False and res_c_dang["conflicts"][0]["kind"] == "connection_conflict"
+
+    add_lamp_edit = BASE_SCENE + '[editable path="Lamp"]\n'
+    res_e_dang = scene_diff.merge_scenes(BASE_SCENE, del_lamp, add_lamp_edit)
+    assert res_e_dang["ok"] is False and res_e_dang["conflicts"][0]["kind"] == "editable_conflict"
+
+    # Fault 7: sibling child reordering preserved/conflicted on merge; gd_scene header_extra merged.
+    ui_base = """[gd_scene format=3]
+
+[node name="Box" type="VBoxContainer" unique_id=1]
+
+[node name="First" type="Label" parent="." unique_id=2]
+text = "1"
+
+[node name="Second" type="Label" parent="." unique_id=3]
+text = "2"
+
+[node name="Third" type="Label" parent="." unique_id=4]
+text = "3"
+"""
+    ui_ours = """[gd_scene format=3]
+
+[node name="Box" type="VBoxContainer" unique_id=1]
+
+[node name="Third" type="Label" parent="." unique_id=4]
+text = "3"
+
+[node name="First" type="Label" parent="." unique_id=2]
+text = "1"
+
+[node name="Second" type="Label" parent="." unique_id=3]
+text = "2"
+"""
+    ui_theirs = ui_base.replace("[gd_scene format=3]", '[gd_scene format=3 custom_meta="ok"]').replace(
+        'text = "1"', 'text = "one"'
+    )
+    assert any(c["kind"] == "children_reordered" for c in scene_diff.diff_scenes(ui_base, ui_ours)["changes"])
+    ui_m = scene_diff.merge_scenes(ui_base, ui_ours, ui_theirs)
+    assert ui_m["ok"] is True, ui_m
+    ui_p = scene_diff.parse_scene(ui_m["merged"])
+    assert [n.name for n in ui_p.nodes] == ["Box", "Third", "First", "Second"]
+    assert ui_p.nodes[2].properties["text"] == '"one"'
+    assert ui_p.header_extra.get("custom_meta") == '"ok"'
+
+    ui_theirs_ord = """[gd_scene format=3]
+
+[node name="Box" type="VBoxContainer" unique_id=1]
+
+[node name="Second" type="Label" parent="." unique_id=3]
+text = "2"
+
+[node name="Third" type="Label" parent="." unique_id=4]
+text = "3"
+
+[node name="First" type="Label" parent="." unique_id=2]
+text = "1"
+"""
+    ui_ord_conf = scene_diff.merge_scenes(ui_base, ui_ours, ui_theirs_ord)
+    assert ui_ord_conf["ok"] is False and ui_ord_conf["conflicts"][0]["kind"] == "child_order_conflict"
+
+    # Fault 8: malformed garbage token in section header must raise bad_scene.
+    with pytest.raises(AaaError) as herr:
+        scene_diff.parse_scene('[gd_scene format=3]\n\n[node name="A" GARBAGE type="Node3D"]\n')
+    assert herr.value.code == "bad_scene"
+
+
 # --- 4. CLI, service scope and error handling --------------------------------------------------------------
 
 
@@ -589,6 +849,12 @@ def test_cli_diff_merge_conflicts_and_errors(tmp_path: Path, capsys: pytest.Capt
     conflict_out = json.loads(capsys.readouterr().out)
     assert conflict_out["ok"] is False and conflict_out["conflict_count"] == 1 and not not_written.exists()
 
+    # Atomic in-place --out overwrite (out == ours) leaves no stray temp files.
+    assert cli.main(["scene", "merge", str(base_p), str(ours_p), str(theirs_p), "--out", str(ours_p)]) == 0
+    capsys.readouterr()
+    assert not list(tmp_path.glob("*.tmp"))
+    assert "Barrel" in ours_p.read_text(encoding="utf-8")
+
     # Usage errors exit 2: missing scene, malformed scene, out-of-scope path.
     assert cli.main(["scene", "diff", str(tmp_path / "missing.tscn"), str(base_p)]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "no_scene"
@@ -615,6 +881,7 @@ def test_every_merged_scene_opens_in_godot(tmp_path: Path) -> None:
     )
     # Minimal resources referenced by BASE_SCENE and the merge scenarios so Godot resolves every ExtResource.
     (project / "player.gd").write_text("extends Node3D\n\nfunc _on_head_entered() -> void:\n\tpass\n", encoding="utf-8")
+    (project / "holder.gd").write_text("extends Node3D\n\n@export var targets: Array[Node] = []\n", encoding="utf-8")
     (project / "extra_a.gd").write_text("extends MeshInstance3D\n", encoding="utf-8")
     (project / "extra_b.gd").write_text("extends MeshInstance3D\n", encoding="utf-8")
     (project / "mat_wood.tres").write_text(
@@ -647,3 +914,6 @@ def test_every_merged_scene_opens_in_godot(tmp_path: Path) -> None:
     assert "RigHead/Sensor" in by_scene["res://merged_structural_rename.tscn"]["paths"]
     assert math.isclose(by_scene["res://merged_structural_rename.tscn"]["camera_fov"], 55.0, abs_tol=1e-4)
     assert by_scene["res://merged_structural_rename.tscn"]["head_connected"] is True
+    np_scene = by_scene["res://merged_node_paths_and_containers.tscn"]
+    assert "Props/Chair" in np_scene["paths"] and "Props/Table" in np_scene["paths"]
+    assert np_scene["remote_path"] == "../NewTarget" and np_scene["holder_targets"] == ["NewTarget"]
