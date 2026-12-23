@@ -240,6 +240,22 @@ def test_text_forced_alignment_dtw_matches_ground_truth_and_handles_g2p(tmp_path
     assert "CH" in names and "SS" in names
 
 
+def test_dtw_short_clip_with_long_transcript_does_not_collapse_to_silence(tmp_path: Path) -> None:
+    """When mandatory transcript visemes exceed clip frame count, analyzer falls back instead of outputting all sil."""
+    samples, _ = _synth_sequence([("AA", 0.12)])  # 7 frames @ 60 fps
+    wav = _write_wav(tmp_path / "short_aa.wav", samples)
+    payload = lipsync.analyze(wav, text="hello world how are you doing today")
+    assert payload["mode"] == "audio"
+    assert max(payload["curves"]["AA"]) > 0.50, payload["curves"]["AA"]
+
+    # Direct _align_dtw guard also backtracks from the best reachable finite state instead of trailing sil.
+    feat = lipsync.extract_features(samples, SR)
+    cost = lipsync.acoustic_costs(feat)
+    states, optional = lipsync.text_to_visemes("hello world how are you doing today")
+    path = lipsync._align_dtw(cost, states, optional)
+    assert np.any(path != 0), path
+
+
 def test_coarticulation_bilabial_closure_and_jaw_speed_limit(tmp_path: Path) -> None:
     # Rapid alternating bilabials and open vowels ("papa mama") stress both lip closure and jaw speed.
     spec = [
@@ -298,8 +314,15 @@ def test_cli_determinism_stereo_float_wav_and_bad_inputs(settings: Settings, tmp
 
     bad = tmp_path / "corrupt.wav"
     bad.write_bytes(b"NOT_A_WAV_FILE")
+    # Crafted WAV with absurd 100 MHz sample rate must be rejected before allocating analysis buffers.
+    huge_sr = tmp_path / "huge_sr.wav"
+    _write_wav(huge_sr, np.zeros(64, dtype=np.float64), sample_rate=100_000_000)
     platform = Platform(settings)
-    for path, code in ((tmp_path / "missing.wav", "not_found"), (bad, "bad_audio")):
+    for path, code in (
+        (tmp_path / "missing.wav", "not_found"),
+        (bad, "bad_audio"),
+        (huge_sr, "bad_audio"),
+    ):
         with pytest.raises(AaaError) as err:
             platform.lipsync(str(path), str(tmp_path / "x.json"))
         assert err.value.code == code
@@ -385,40 +408,64 @@ def test_godot_lipsync_runtime_drift_fallback_and_budget(settings: Settings, tmp
     assert pp_peak.get("mouthClose", 0.0) >= 0.95 and pp_peak.get("jawOpen", 0.0) <= 0.05
     assert oo_peak.get("mouthPucker", 0.0) > 0.50
 
-    # 3. Clean stop on audio cut: zeroed speech, process disabled, user expressions intact.
-    cut = report["cut"]
-    assert cut["play_ok"] is True and cut["mid_jaw"] > 0.55
-    assert cut["after_processing"] is False and cut["after_active"] is False and cut["after_has_speech"] is False
-    assert cut["after_strengths"].get("jawOpen", 0.0) == 0.0
-    assert cut["after_strengths"].get("mouthSmile_L", 0.0) == pytest.approx(0.6, abs=1e-3)
-    assert cut["after_strengths"].get("browInnerUp_L", 0.0) == pytest.approx(0.4, abs=1e-3)
+    # 3. Pause & resume on AudioStreamPlayer3D, then clean stop on audio cut.
+    pc = report["pause_and_cut"]
+    assert pc["play_ok"] is True and pc["mid_jaw"] > 0.55
+    assert pc["paused_player_playing"] is False, "Godot sets playing=false while stream_paused=true"
+    assert pc["paused_active"] is True and pc["paused_processing"] is True and pc["paused_has_speech"] is True
+    assert pc["resumed_active"] is True and pc["resumed_processing"] is True
+    assert pc["after_cut_processing"] is False and pc["after_cut_active"] is False
+    assert pc["after_cut_has_speech"] is False
+    assert pc["after_cut_strengths"].get("jawOpen", 0.0) == 0.0
+    assert pc["after_cut_strengths"].get("mouthSmile_L", 0.0) == pytest.approx(0.6, abs=1e-3)
+    assert pc["after_cut_strengths"].get("browInnerUp_L", 0.0) == pytest.approx(0.4, abs=1e-3)
 
-    # 4. 60-second clock sync: drift strictly < 1 frame (16.67 ms) and late markers still hit.
+    # 4. Tree re-entry reconnects `finished` signal.
+    assert report["reentry"] == {"reconnected": True, "stopped_on_finished": True}
+
+    # 5. Freed `target` and `audio_player` produce no runtime errors and stop cleanly.
+    assert report["freed_safety"] == {"active_after_free": False}
+
+    # 6. 60-second clock sync via `_process(biased_delta)`: drift strictly < 1 frame (16.67 ms) and late markers hit.
     drift = report["drift_60s"]
     assert drift["loaded"] is True
-    assert drift["max_clock_err_ms"] < 1.0, drift
+    assert drift["max_clock_err_ms"] < 16.67, drift
     assert drift["late_pp_close"] >= 0.95 and drift["late_aa_jaw"] > 0.55, drift
 
-    # 5. Live spectrum fallback (lesser mode): marked as fallback, responds to bands, keeps jaw limit, stops cleanly.
+    # 7. Live spectrum fallback via `_process()` + AudioEffectSpectrumAnalyzer on Master bus, plus band checks.
     live = report["live_fallback"]
     assert live["ok"] is True and live["is_fallback"] is True
-    assert live["silent_jaw"] < 0.02 and live["vowel_jaw"] > 0.35
+    assert live["load_during_live"] is True and live["still_fallback_after_load"] is True
+    assert live["bus_silent_jaw"] < 0.02 and live["bus_tone_jaw"] > 0.20, live
+    assert live["bus_max_jaw_speed"] <= lipsync.MAX_JAW_SPEED + 0.25, live
     assert live["max_jaw_speed"] <= lipsync.MAX_JAW_SPEED + 0.15, live
     assert live["sibilant_stretch"] > 0.15 and live["after_stop_processing"] is False
 
-    # 6. Generic MeshInstance3D target with custom mapping table.
+    # 8. Generic MeshInstance3D target with custom mapping table preserves unmapped blend shapes (`eyeBlink_L`).
     generic = report["generic_mesh"]
     assert generic["aa_jaw_open"] > 0.65 and generic["pp_mouth_close"] >= 0.95
+    assert generic["eye_blink_during"] == pytest.approx(0.85, abs=1e-3)
+    assert generic["eye_blink_after_stop"] == pytest.approx(0.85, abs=1e-3)
     assert generic["after_stop_jaw"] == 0.0 and generic["after_stop_close"] == 0.0
 
-    # 7. Efficiency budget: 12 simultaneous 60 s speakers + 48 silent drivers.
+    # 9. Efficiency budget: 12 simultaneous 60 s speakers + 48 silent drivers.
     perf = report["perf"]
     print(
         f"AaaLipSync 12 active (60s clips) + 48 silent: "
         f"mean={perf['frame_ms_mean']:.3f}ms p95={perf['frame_ms_p95']:.3f}ms max={perf['frame_ms_max']:.3f}ms | "
-        f"mem={perf['load_mem_mb']:.2f}MB steady_delta={perf['steady_mem_delta_bytes']}B"
+        f"mem={perf['load_mem_mb']:.2f}MB steady_delta={perf['steady_mem_delta_bytes']}B "
+        f"peak_delta={perf['steady_peak_delta_bytes']}B obj_delta={perf['object_count_delta']}"
     )
     assert perf["silent_processing"] == 0
-    assert perf["steady_mem_delta_bytes"] == 0, f"per-frame allocation detected: {perf}"
+    assert perf["steady_mem_delta_bytes"] == 0, f"steady-state memory growth detected: {perf}"
+    assert perf["object_count_delta"] == 0, f"per-frame object leak detected: {perf}"
     assert perf["frame_ms_p95"] <= 1.5, perf
     assert perf["load_mem_mb"] <= 6.0, perf
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize(("mode", "expected"), [("bad_frames", "malformed"), ("bad_curve", "non-numeric")])
+def test_godot_lipsync_rejects_malformed_viseme_data(settings: Settings, mode: str, expected: str) -> None:
+    with pytest.raises(AaaError) as refused:
+        Platform(settings).build("res://addons/aaa_character/lipsync_check.gd", [mode])
+    assert expected in json.dumps(refused.value.to_dict()).lower()

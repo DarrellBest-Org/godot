@@ -16,11 +16,17 @@ const MOST := 16
 var expressions := 0
 var _parameters := {}
 var _materials: Array[ShaderMaterial] = []
-var _packed := PackedVector2Array()
+## Three rotating buffers so mutating the next slot never triggers Copy-on-Write against ShaderMaterial.param_cache
+## or RenderingServer's MaterialStorage::params holding the previous frame's Variant reference.
+var _packed_ring: Array[PackedVector2Array] = []
+var _ring_idx := 0
 
 
 func _init() -> void:
-	_packed.resize(MOST)
+	for _i in 3:
+		var buf := PackedVector2Array()
+		buf.resize(MOST)
+		_packed_ring.append(buf)
 
 
 ## The rig in a file, or null (with an error) if it is missing or not one.
@@ -68,8 +74,11 @@ func drive(material: ShaderMaterial) -> void:
 
 
 ## Shows the face with these strengths, one for each expression in the file's order.
-## Zero heap allocations per call: selects up to MOST strongest active shapes in place.
+## Zero heap allocations per call: rotates a 3-slot ring to avoid PackedVector2Array Copy-on-Write when passed to
+## ShaderMaterial.set_shader_parameter().
 func pose(strengths: PackedFloat32Array) -> void:
+	var packed := _packed_ring[_ring_idx]
+	_ring_idx = (_ring_idx + 1) % 3
 	var count := 0
 	var limit := mini(strengths.size(), expressions)
 	for i in limit:
@@ -78,23 +87,23 @@ func pose(strengths: PackedFloat32Array) -> void:
 		if mag <= 0.001:
 			continue
 		if count < MOST:
-			_packed[count] = Vector2(i, s)
+			packed[count] = Vector2(i, s)
 			count += 1
 		else:
 			var min_idx := 0
-			var min_mag := absf(_packed[0].y)
+			var min_mag := absf(packed[0].y)
 			for j in range(1, MOST):
-				var m := absf(_packed[j].y)
+				var m := absf(packed[j].y)
 				if m < min_mag:
 					min_mag = m
 					min_idx = j
 			if mag > min_mag:
-				_packed[min_idx] = Vector2(i, s)
+				packed[min_idx] = Vector2(i, s)
 	for j in range(count, MOST):
-		_packed[j] = Vector2.ZERO
+		packed[j] = Vector2.ZERO
 	for material in _materials:
 		material.set_shader_parameter("rig_used", count)
-		material.set_shader_parameter("rig_strength", _packed)
+		material.set_shader_parameter("rig_strength", packed)
 
 
 ## Moves the end of the neck against the head, in the head's own space; the skin between them bends.

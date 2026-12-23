@@ -55,25 +55,39 @@ const DEFAULT_VISEME_MAP := {
 
 ## Biomechanical peak jaw rate (normalized jawOpen units/s), also enforced on the live fallback.
 const DEFAULT_MAX_JAW_SPEED := 8.0
+## Safety caps for loaded `.visemes.json` payloads (5 hours @ 60 fps, 64 MB file).
+const MAX_FRAMES := 1_080_000
+const MAX_JSON_BYTES := 64 * 1024 * 1024
 const _VISEME_COUNT := 12
 
 ## Target face: an AaaHead, a MeshInstance3D with ARKit blend shapes, or any node implementing `set_expression`.
 @export var target: Node:
 	set(value):
-		if target == value:
+		var old_valid := is_instance_valid(target)
+		var new_valid := is_instance_valid(value)
+		if old_valid and new_valid and target == value:
+			return
+		if not old_valid and not new_valid:
+			target = null
 			return
 		_clear_target()
-		target = value
+		target = value if new_valid else null
 		_bind_target()
 
 ## AudioStreamPlayer, AudioStreamPlayer3D or AudioStreamPlayer2D whose clock drives playback.
 @export var audio_player: Node:
 	set(value):
-		if audio_player == value:
+		var old_valid := is_instance_valid(audio_player)
+		var new_valid := is_instance_valid(value)
+		if old_valid and new_valid and audio_player == value:
+			return
+		if not old_valid and not new_valid:
+			audio_player = null
 			return
 		_disconnect_player()
-		audio_player = value
-		_connect_player()
+		audio_player = value if new_valid else null
+		if is_inside_tree():
+			_connect_player()
 
 ## Overall strength of lip sync blended onto the face (0 silent, 1 full).
 @export_range(0.0, 1.0, 0.01) var blend_weight := 1.0
@@ -105,6 +119,8 @@ var _shape_string_names: Array[StringName] = []
 var _map_viseme := PackedInt32Array()
 var _map_shape := PackedInt32Array()
 var _map_weight := PackedFloat32Array()
+## Deduplicated shape indices referenced by `viseme_map` so non-speech blend shapes are never overwritten.
+var _driven_shapes := PackedInt32Array()
 var _mesh_blend_idx := PackedInt32Array()
 var _target_kind := 0  # 0 none, 1 AaaHead, 2 MeshInstance3D, 3 generic set_expression
 var _idx_jaw_open := -1
@@ -125,10 +141,13 @@ func _init() -> void:
 	_bind_target()
 
 
-func _ready() -> void:
-	set_process(false)
+func _enter_tree() -> void:
 	_connect_player()
 	_bind_target()
+
+
+func _ready() -> void:
+	set_process(false)
 
 
 func _exit_tree() -> void:
@@ -176,43 +195,75 @@ func load_file(path: String) -> bool:
 	if path == "" or not FileAccess.file_exists(path):
 		push_error("AaaLipSync: cannot open %s" % path)
 		return false
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		push_error("AaaLipSync: cannot open %s" % path)
+		return false
+	if file.get_length() > MAX_JSON_BYTES:
+		push_error("AaaLipSync: %s exceeds %d-byte limit" % [path, MAX_JSON_BYTES])
+		return false
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	if parsed is not Dictionary:
 		push_error("AaaLipSync: %s is not valid JSON" % path)
 		return false
 	return load_data(parsed)
 
 
-## Loads an already-parsed `.visemes.json` dictionary into compact flat packed arrays.
+## Validates and loads an already-parsed `.visemes.json` dictionary into compact flat packed arrays.
+## Atomic: invalid payloads return false without mutating existing curves, `max_jaw_speed`, or live mode.
 func load_data(data: Dictionary) -> bool:
-	var frames := int(data.get("frames", 0))
-	var fps := float(data.get("fps", 60.0))
+	var raw_frames: Variant = data.get("frames", 0)
+	var raw_fps: Variant = data.get("fps", 60.0)
 	var curves: Variant = data.get("curves", null)
-	if frames <= 0 or fps <= 0.0 or curves is not Dictionary:
-		push_error("AaaLipSync: malformed viseme data")
+	if (raw_frames is not int and raw_frames is not float) or (raw_fps is not int and raw_fps is not float):
+		push_error("AaaLipSync: malformed viseme header")
 		return false
-	_frame_count = frames
-	_fps = fps
-	_duration = float(data.get("duration", frames / fps))
-	if data.has("max_jaw_speed"):
-		max_jaw_speed = float(data["max_jaw_speed"])
-	_curves.resize(_VISEME_COUNT * frames)
-	_curves.fill(0.0)
+	var frames := int(raw_frames)
+	var fps := float(raw_fps)
+	if frames <= 0 or frames > MAX_FRAMES or not is_finite(fps) or fps < 1.0 or fps > 240.0 or curves is not Dictionary:
+		push_error("AaaLipSync: malformed viseme data (frames=%d, fps=%s)" % [frames, str(fps)])
+		return false
+	var duration := frames / fps
+	if data.has("duration"):
+		var raw_dur: Variant = data["duration"]
+		if (raw_dur is not int and raw_dur is not float) or not is_finite(float(raw_dur)) or float(raw_dur) < 0.0:
+			push_error("AaaLipSync: malformed duration")
+			return false
+		duration = float(raw_dur)
+	var next_curves := PackedFloat32Array()
+	next_curves.resize(_VISEME_COUNT * frames)
+	next_curves.fill(0.0)
 	for v in range(1, _VISEME_COUNT):
 		var col: Variant = (curves as Dictionary).get(VISEMES[v], null)
-		if col is not Array:
+		if col == null:
 			continue
+		if col is not Array:
+			push_error("AaaLipSync: curve %s is not an Array" % VISEMES[v])
+			return false
 		var arr := col as Array
 		var base := v * frames
 		var count := mini(arr.size(), frames)
 		for f in count:
-			_curves[base + f] = float(arr[f])
-	_mode = Mode.BAKED
+			var item: Variant = arr[f]
+			if item is not float and item is not int:
+				push_error("AaaLipSync: non-numeric entry in curve %s at frame %d" % [VISEMES[v], f])
+				return false
+			var val := float(item)
+			if not is_finite(val):
+				push_error("AaaLipSync: non-finite entry in curve %s at frame %d" % [VISEMES[v], f])
+				return false
+			next_curves[base + f] = clampf(val, 0.0, 1.0)
+	_frame_count = frames
+	_fps = fps
+	_duration = duration
+	_curves = next_curves
+	if not _active:
+		_mode = Mode.BAKED
 	return true
 
 
 ## Starts synchronized baked playback. Loads `path` (or `curves_path`) if given; if no audio player is playing yet
-## and `start_audio` is true, starts it too.
+## and `start_audio` is true (and the player is not paused), starts it too.
 func play(path: String = "", start_audio: bool = true) -> bool:
 	var use_path := path if path != "" else curves_path
 	if use_path != "" and not load_file(use_path):
@@ -223,10 +274,11 @@ func play(path: String = "", start_audio: bool = true) -> bool:
 	_mode = Mode.BAKED
 	_active = true
 	_last_time = 0.0
-	if _target_kind == 1 and (target as AaaHead).expressions() != _shape_names:
+	if _target_kind == 1 and is_instance_valid(target) and (target as AaaHead).expressions() != _shape_names:
 		_bind_target()
-	if start_audio and audio_player != null and audio_player.has_method(&"play") and not _player_is_playing():
-		audio_player.call(&"play")
+	if start_audio and is_instance_valid(audio_player) and audio_player.has_method(&"play"):
+		if not _player_is_playing() and not _player_is_paused():
+			audio_player.call(&"play")
 	set_process(true)
 	return true
 
@@ -237,21 +289,22 @@ func play_live(bus_name: StringName = &"", effect_index: int = -1, start_audio: 
 	var bus := bus_name if bus_name != &"" else live_bus
 	var idx := effect_index if effect_index >= 0 else live_effect_index
 	_analyzer = _find_analyzer(bus, idx)
-	if _analyzer == null:
+	if not is_instance_valid(_analyzer):
 		push_error("AaaLipSync: no AudioEffectSpectrumAnalyzer found on bus '%s'" % bus)
 		return false
 	live_bus = bus
 	_mode = Mode.LIVE_FALLBACK
 	_active = true
-	if _target_kind == 1 and (target as AaaHead).expressions() != _shape_names:
+	if _target_kind == 1 and is_instance_valid(target) and (target as AaaHead).expressions() != _shape_names:
 		_bind_target()
 	_live_jaw = 0.0
 	_live_aa = 0.0
 	_live_ee = 0.0
 	_live_oo = 0.0
 	_live_ss = 0.0
-	if start_audio and audio_player != null and audio_player.has_method(&"play") and not _player_is_playing():
-		audio_player.call(&"play")
+	if start_audio and is_instance_valid(audio_player) and audio_player.has_method(&"play"):
+		if not _player_is_playing() and not _player_is_paused():
+			audio_player.call(&"play")
 	set_process(true)
 	return true
 
@@ -291,6 +344,8 @@ func rebuild_mapping() -> void:
 	var vis_arr: Array[int] = []
 	var shp_arr: Array[int] = []
 	var w_arr: Array[float] = []
+	var driven_seen := {}
+	var driven_arr: Array[int] = []
 	var name_to_idx := {}
 	for i in _shape_names.size():
 		name_to_idx[_shape_names[i]] = i
@@ -304,9 +359,13 @@ func rebuild_mapping() -> void:
 				vis_arr.append(v)
 				shp_arr.append(s_idx)
 				w_arr.append(float(entry[shape_name]))
+				if not driven_seen.has(s_idx):
+					driven_seen[s_idx] = true
+					driven_arr.append(s_idx)
 	_map_viseme = PackedInt32Array(vis_arr)
 	_map_shape = PackedInt32Array(shp_arr)
 	_map_weight = PackedFloat32Array(w_arr)
+	_driven_shapes = PackedInt32Array(driven_arr)
 	_idx_jaw_open = name_to_idx.get("jawOpen", -1)
 	_idx_mouth_close = name_to_idx.get("mouthClose", -1)
 
@@ -385,19 +444,24 @@ func _process(delta: float) -> void:
 	if not _active:
 		set_process(false)
 		return
-	if audio_player == null or not _player_is_playing():
+	if not is_instance_valid(audio_player):
 		stop()
 		return
+	# In Godot, pausing an AudioStreamPlayer sets `playing` to false while `stream_paused` is true.
+	# Check pause BEFORE `playing` so pausing holds lip sync and resumes cleanly on unpause.
 	if _player_is_paused():
+		return
+	if not _player_is_playing():
+		stop()
 		return
 	if _mode == Mode.BAKED:
 		var pos := float(audio_player.call(&"get_playback_position"))
-		var pitch := float(audio_player.get(&"pitch_scale"))
+		var pitch := maxf(0.0, float(audio_player.get(&"pitch_scale")))
 		var t := sync_audio_clock(pos, AudioServer.get_time_since_last_mix(), AudioServer.get_output_latency(), pitch)
 		if t > _duration + (1.0 / _fps):
 			stop()
 	else:
-		if _analyzer == null:
+		if not is_instance_valid(_analyzer):
 			stop()
 			return
 		var low := _band_level(100.0, 450.0)
@@ -434,41 +498,55 @@ func _project_and_apply() -> void:
 
 
 func _apply_to_target() -> void:
-	if target == null:
+	if not is_instance_valid(target):
+		_target_kind = 0
 		return
 	if _target_kind == 1:
 		(target as AaaHead).apply_speech(_shape_weights)
 	elif _target_kind == 2:
 		var mesh := target as MeshInstance3D
-		for i in _mesh_blend_idx.size():
-			var b := _mesh_blend_idx[i]
+		for i in _driven_shapes.size():
+			var s := _driven_shapes[i]
+			var b := _mesh_blend_idx[s]
 			if b >= 0:
-				mesh.set_blend_shape_value(b, _shape_weights[i])
+				mesh.set_blend_shape_value(b, _shape_weights[s])
 	elif _target_kind == 3:
-		for i in _shape_string_names.size():
-			target.call(&"set_expression", _shape_string_names[i], _shape_weights[i])
+		for i in _driven_shapes.size():
+			var s := _driven_shapes[i]
+			target.call(&"set_expression", _shape_string_names[s], _shape_weights[s])
 
 
 func _clear_target() -> void:
-	if target == null:
+	if not is_instance_valid(target):
+		_target_kind = 0
 		return
 	if _target_kind == 1:
 		(target as AaaHead).clear_speech()
 	elif _target_kind == 2:
 		var mesh := target as MeshInstance3D
-		for i in _mesh_blend_idx.size():
-			var b := _mesh_blend_idx[i]
+		for i in _driven_shapes.size():
+			var s := _driven_shapes[i]
+			var b := _mesh_blend_idx[s]
 			if b >= 0:
 				mesh.set_blend_shape_value(b, 0.0)
 	elif _target_kind == 3:
-		for i in _shape_string_names.size():
-			target.call(&"set_expression", _shape_string_names[i], 0.0)
+		for i in _driven_shapes.size():
+			var s := _driven_shapes[i]
+			target.call(&"set_expression", _shape_string_names[s], 0.0)
 
 
 func _bind_target() -> void:
 	_target_kind = 0
 	_shape_names = ARKIT_SHAPES
 	_mesh_blend_idx.clear()
+	if not is_instance_valid(target):
+		_shape_weights.resize(_shape_names.size())
+		_shape_weights.fill(0.0)
+		_shape_string_names.clear()
+		for name_str in _shape_names:
+			_shape_string_names.append(StringName(name_str))
+		rebuild_mapping()
+		return
 	if target is AaaHead:
 		_target_kind = 1
 		var head_names := (target as AaaHead).expressions()
@@ -480,7 +558,7 @@ func _bind_target() -> void:
 		_mesh_blend_idx.resize(_shape_names.size())
 		for i in _shape_names.size():
 			_mesh_blend_idx[i] = mesh.find_blend_shape_by_name(StringName(_shape_names[i]))
-	elif target != null and target.has_method(&"set_expression"):
+	elif target.has_method(&"set_expression"):
 		_target_kind = 3
 	_shape_weights.resize(_shape_names.size())
 	_shape_weights.fill(0.0)
@@ -491,13 +569,13 @@ func _bind_target() -> void:
 
 
 func _connect_player() -> void:
-	if audio_player != null and audio_player.has_signal(&"finished"):
+	if is_instance_valid(audio_player) and audio_player.has_signal(&"finished"):
 		if not audio_player.is_connected(&"finished", _on_player_finished):
 			audio_player.connect(&"finished", _on_player_finished)
 
 
 func _disconnect_player() -> void:
-	if audio_player != null and audio_player.has_signal(&"finished"):
+	if is_instance_valid(audio_player) and audio_player.has_signal(&"finished"):
 		if audio_player.is_connected(&"finished", _on_player_finished):
 			audio_player.disconnect(&"finished", _on_player_finished)
 
@@ -507,11 +585,11 @@ func _on_player_finished() -> void:
 
 
 func _player_is_playing() -> bool:
-	return audio_player != null and bool(audio_player.get(&"playing"))
+	return is_instance_valid(audio_player) and bool(audio_player.get(&"playing"))
 
 
 func _player_is_paused() -> bool:
-	return audio_player != null and bool(audio_player.get(&"stream_paused"))
+	return is_instance_valid(audio_player) and bool(audio_player.get(&"stream_paused"))
 
 
 static func _find_analyzer(bus_name: StringName, effect_index: int) -> AudioEffectSpectrumAnalyzerInstance:

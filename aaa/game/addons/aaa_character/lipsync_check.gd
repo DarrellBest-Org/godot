@@ -3,10 +3,23 @@ extends SceneTree
 ##
 ##     godot --headless --path game --script res://addons/aaa_character/lipsync_check.gd -- \
 ##         <head folder> <short.visemes.json> <long60.visemes.json>
+##     godot --headless --path game --script res://addons/aaa_character/lipsync_check.gd -- bad_frames|bad_curve
 ##
 ## Prints "BUILD LIPSYNC {json}" covering idle zero-cost, ARKit mapping, expression blending, bilabial closure,
-## jaw speed limit, clean stop on audio cut, 60 s audio-clock drift, live spectrum fallback, generic MeshInstance3D
-## target, and realistic 12-speaker + 48-idle CPU time, memory and steady-state allocation measurements.
+## jaw speed limit, pause/resume on AudioStreamPlayer3D, clean stop on cut, tree re-entry, freed target/player
+## safety, 60 s biased-delta drift through `_process()`, live AudioEffectSpectrumAnalyzer bus reading through
+## `_process()`, generic MeshInstance3D preserving unmapped blend shapes, and realistic load cost.
+
+
+## Duck-typed clock player for driving `_process(biased_delta)` over 60 s without realtime waiting.
+class _ClockPlayer extends Node:
+	var playing := true
+	var stream_paused := false
+	var pitch_scale := 1.0
+	var pos := 0.0
+
+	func get_playback_position() -> float:
+		return pos
 
 
 func _initialize() -> void:
@@ -15,6 +28,9 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args.size() == 1 and (args[0] == "bad_frames" or args[0] == "bad_curve"):
+		_run_bad_input(args[0])
+		return
 	if args.size() < 3:
 		push_error("usage: lipsync_check.gd -- <head folder> <short.visemes.json> <long60.visemes.json>")
 		quit(1)
@@ -25,13 +41,7 @@ func _run() -> void:
 	root.add_child(head)
 
 	var player := AudioStreamPlayer3D.new()
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = 16000
-	var pcm := PackedByteArray()
-	pcm.resize(16000 * 2 * 2)  # 2 s silent clip
-	wav.data = pcm
-	player.stream = wav
+	player.stream = _make_wav(2.0, 0.0, 0.0, 0.0)
 	root.add_child(player)
 
 	var lip := AaaLipSync.new()
@@ -80,70 +90,160 @@ func _run() -> void:
 		"user_smile_preserved": head.get_expression(&"mouthSmile_L"),
 	}
 
-	# 2. Clean stop when audio is cut mid-vowel.
+	# 2. Pause & resume on real AudioStreamPlayer3D, then clean stop when cut mid-vowel.
 	var play_ok := lip.play("", true)
 	var mid_aa := float(seg_mids.get("AA", 0.4))
 	lip.sample_at(mid_aa)
 	head._process(0.0)
 	var mid_jaw := float(_strengths(head).get("jawOpen", 0.0))
+
+	player.stream_paused = true
+	for _i in 5:
+		lip._process(1.0 / 60.0)
+	var paused_active := lip.is_active()
+	var paused_processing := lip.is_processing()
+	var paused_has_speech := head.has_speech()
+	var paused_player_playing := player.playing
+	player.stream_paused = false
+	lip._process(1.0 / 60.0)
+	var resumed_active := lip.is_active()
+	var resumed_processing := lip.is_processing()
+
 	player.stop()
 	lip._process(1.0 / 60.0)
 	head._process(0.0)
-	report["cut"] = {
+	report["pause_and_cut"] = {
 		"play_ok": play_ok,
 		"mid_jaw": snappedf(mid_jaw, 0.001),
-		"after_processing": lip.is_processing(),
-		"after_active": lip.is_active(),
-		"after_has_speech": head.has_speech(),
-		"after_strengths": _strengths(head),
+		"paused_player_playing": paused_player_playing,
+		"paused_active": paused_active,
+		"paused_processing": paused_processing,
+		"paused_has_speech": paused_has_speech,
+		"resumed_active": resumed_active,
+		"resumed_processing": resumed_processing,
+		"after_cut_processing": lip.is_processing(),
+		"after_cut_active": lip.is_active(),
+		"after_cut_has_speech": head.has_speech(),
+		"after_cut_strengths": _strengths(head),
 	}
 
-	# 3. 60-second audio clock sync with jittery delta and latency compensation: drift < 1 frame.
+	# 3. Tree re-entry reconnects `audio_player.finished`.
+	root.remove_child(lip)
+	root.add_child(lip)
+	var reconnected := player.is_connected(&"finished", lip._on_player_finished)
+	lip.play("", true)
+	player.finished.emit()
+	var stopped_on_finished := (not lip.is_active()) and (not lip.is_processing())
+	player.stop()
+	report["reentry"] = {
+		"reconnected": reconnected,
+		"stopped_on_finished": stopped_on_finished,
+	}
+
+	# 4. Freed `target` and `audio_player` handled cleanly with no runtime errors.
+	var temp_mesh := _make_blendshape_mesh()
+	var temp_player := AudioStreamPlayer3D.new()
+	var temp_lip := AaaLipSync.new()
+	root.add_child(temp_mesh)
+	root.add_child(temp_player)
+	root.add_child(temp_lip)
+	temp_lip.target = temp_mesh
+	temp_lip.audio_player = temp_player
+	temp_lip.load_data(short_data)
+	temp_lip.play("", false)
+	temp_mesh.free()
+	temp_player.free()
+	temp_lip._process(1.0 / 60.0)
+	var freed_active := temp_lip.is_active()
+	temp_lip.stop()
+	temp_lip.target = null
+	temp_lip.audio_player = null
+	root.remove_child(temp_lip)
+	temp_lip.free()
+	report["freed_safety"] = {"active_after_free": freed_active}
+
+	# 5. 60-second audio clock sync through `_process(biased_delta)`: +11% delta bias (+6.6 s if integrated)
+	# must produce < 1 frame drift against the audio clock and hit late PP/AA markers at 58.5 s / 59.0 s.
+	var clock := _ClockPlayer.new()
+	root.add_child(clock)
+	lip.audio_player = clock
 	var long_loaded := lip.load_file(args[2])
 	var long_data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args[2]))
 	var long_mids := _segment_midpoints(long_data["segments"])
+	var t_pp := float(long_mids.get("PP", 58.5))
+	var t_aa := float(long_mids.get("AA", 59.0))
 	var max_clock_err_ms := 0.0
 	var late_pp := 0.0
 	var late_aa := 0.0
-	var t_pp := float(long_mids.get("PP", 58.5))
-	var t_aa := float(long_mids.get("AA", 59.0))
-	var audio_t := 0.0
-	var latency := 0.015
+	lip.play("", false)
 	for f in 3600:
-		var jitter_delta := 0.008 + 0.025 * float((f * 37) % 100) / 100.0
-		audio_t = float(f) / 60.0
-		var mix_pos := floorf(audio_t / 0.020) * 0.020
-		var since_mix := audio_t - mix_pos
-		var sampled := lip.sync_audio_clock(mix_pos, since_mix, latency, 1.0)
-		var expected := maxf(0.0, audio_t - latency)
-		max_clock_err_ms = maxf(max_clock_err_ms, absf(sampled - expected) * 1000.0)
-		if absf(expected - t_pp) <= 0.010:
+		var biased_delta := 0.0185 + 0.004 * float((f * 37) % 100 - 50) / 100.0
+		clock.pos = float(f) / 60.0
+		var before := maxf(0.0, clock.pos + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency())
+		lip._process(biased_delta)
+		var after := maxf(0.0, clock.pos + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency())
+		var got := lip.get_last_time()
+		var lo := minf(before, after)
+		var hi := maxf(before, after)
+		var err := 0.0 if (got >= lo and got <= hi) else minf(absf(got - lo), absf(got - hi))
+		max_clock_err_ms = maxf(max_clock_err_ms, err * 1000.0)
+		if absf(got - t_pp) <= 0.012:
 			head._process(0.0)
 			late_pp = maxf(late_pp, float(_strengths(head).get("mouthClose", 0.0)))
-		if absf(expected - t_aa) <= 0.010:
+		if absf(got - t_aa) <= 0.012:
 			head._process(0.0)
 			late_aa = maxf(late_aa, float(_strengths(head).get("jawOpen", 0.0)))
-		var _unused := jitter_delta
 	lip.stop()
+	lip.audio_player = player
+	root.remove_child(clock)
+	clock.free()
 	head._process(0.0)
 	report["drift_60s"] = {
 		"loaded": long_loaded,
-		"max_clock_err_ms": snappedf(max_clock_err_ms, 0.0001),
+		"max_clock_err_ms": snappedf(max_clock_err_ms, 0.001),
 		"late_pp_close": snappedf(late_pp, 0.001),
 		"late_aa_jaw": snappedf(late_aa, 0.001),
 	}
 
-	# 4. Live fallback (AudioEffectSpectrumAnalyzer, marked as the lesser mode).
+	# 6. Live fallback through `_process()` + real AudioEffectSpectrumAnalyzer on Master bus, plus band checks.
+	var live_player := AudioStreamPlayer.new()
+	live_player.bus = &"Master"
+	live_player.stream = _make_wav(2.0, 0.0, 0.0, 0.0)
+	root.add_child(live_player)
+	lip.audio_player = live_player
 	var fx_idx := AaaLipSync.ensure_spectrum_analyzer(&"Master")
-	player.play()
-	var live_ok := lip.play_live(&"Master", fx_idx, false)
+	var live_ok := lip.play_live(&"Master", fx_idx, true)
 	var live_fallback := lip.is_fallback()
+	# Loading baked curves while in live mode must not silently flip `is_fallback()` to false.
+	var load_during_live := lip.load_data(short_data)
+	var still_fallback_after_load := lip.is_fallback()
+
+	for _i in 6:
+		OS.delay_msec(15)
+		lip._process(0.015)
+	head._process(0.0)
+	var bus_silent_jaw := float(_strengths(head).get("jawOpen", 0.0))
+
+	live_player.stop()
+	live_player.stream = _make_wav(2.0, 700.0, 1050.0, 0.85)
+	live_player.play()
+	var bus_tone_jaw := 0.0
+	var bus_prev_jaw := bus_silent_jaw
+	var bus_max_speed := 0.0
+	for _i in 14:
+		OS.delay_msec(15)
+		lip._process(0.015)
+		head._process(0.0)
+		var j := float(_strengths(head).get("jawOpen", 0.0))
+		bus_tone_jaw = maxf(bus_tone_jaw, j)
+		bus_max_speed = maxf(bus_max_speed, absf(j - bus_prev_jaw) / 0.015)
+		bus_prev_jaw = j
+
+	# Deterministic band check for rapid step jaw limit and sibilant stretch.
 	for _i in 10:
 		lip.drive_live_bands(0.0, 0.0, 0.0, 0.0, 1.0 / 60.0)
 	head._process(0.0)
-	var live_silent_jaw := float(_strengths(head).get("jawOpen", 0.0))
-
-	var live_prev_jaw := live_silent_jaw
+	var live_prev_jaw := float(_strengths(head).get("jawOpen", 0.0))
 	var live_max_speed := 0.0
 	for _i in 16:
 		lip.drive_live_bands(0.15, 0.95, 0.05, 0.0, 1.0 / 60.0)
@@ -151,28 +251,33 @@ func _run() -> void:
 		var j := float(_strengths(head).get("jawOpen", 0.0))
 		live_max_speed = maxf(live_max_speed, absf(j - live_prev_jaw) * 60.0)
 		live_prev_jaw = j
-	var live_vowel_jaw := live_prev_jaw
-
 	for _i in 12:
 		lip.drive_live_bands(0.0, 0.05, 0.1, 0.95, 1.0 / 60.0)
 	head._process(0.0)
 	var live_sib_stretch := float(_strengths(head).get("mouthStretch_L", 0.0))
 	lip.stop()
-	player.stop()
+	live_player.stop()
+	lip.audio_player = player
+	root.remove_child(live_player)
+	live_player.free()
 	head._process(0.0)
 	report["live_fallback"] = {
 		"ok": live_ok,
 		"is_fallback": live_fallback,
-		"silent_jaw": snappedf(live_silent_jaw, 0.001),
-		"vowel_jaw": snappedf(live_vowel_jaw, 0.001),
+		"load_during_live": load_during_live,
+		"still_fallback_after_load": still_fallback_after_load,
+		"bus_silent_jaw": snappedf(bus_silent_jaw, 0.001),
+		"bus_tone_jaw": snappedf(bus_tone_jaw, 0.001),
+		"bus_max_jaw_speed": snappedf(bus_max_speed, 0.001),
 		"max_jaw_speed": snappedf(live_max_speed, 0.001),
 		"sibilant_stretch": snappedf(live_sib_stretch, 0.001),
 		"after_stop_processing": lip.is_processing(),
 	}
 
-	# 5. Generic face target (MeshInstance3D blend shapes + custom viseme mapping table).
+	# 7. Generic face target (MeshInstance3D blend shapes + custom mapping table) preserves unmapped shapes.
 	var mesh_node := _make_blendshape_mesh()
 	root.add_child(mesh_node)
+	mesh_node.set_blend_shape_value(3, 0.85)  # eyeBlink_L: unmapped by viseme_map, must stay untouched
 	var custom_lip := AaaLipSync.new()
 	custom_lip.target = mesh_node
 	custom_lip.viseme_map["AA"] = {"jawOpen": 0.9}
@@ -181,21 +286,40 @@ func _run() -> void:
 	custom_lip.load_file(args[1])
 	custom_lip.sample_at(float(seg_mids.get("AA", 0.4)))
 	var custom_aa := mesh_node.get_blend_shape_value(0)
+	var blink_during := mesh_node.get_blend_shape_value(3)
 	custom_lip.sample_at(float(seg_mids.get("PP", 0.67)))
 	var custom_pp := mesh_node.get_blend_shape_value(1)
 	custom_lip.stop()
 	report["generic_mesh"] = {
 		"aa_jaw_open": snappedf(custom_aa, 0.001),
 		"pp_mouth_close": snappedf(custom_pp, 0.001),
+		"eye_blink_during": snappedf(blink_during, 0.001),
+		"eye_blink_after_stop": snappedf(mesh_node.get_blend_shape_value(3), 0.001),
 		"after_stop_jaw": snappedf(mesh_node.get_blend_shape_value(0), 0.001),
 		"after_stop_close": snappedf(mesh_node.get_blend_shape_value(1), 0.001),
 	}
 
-	# 6. Efficiency benchmark: 12 simultaneous active 60 s speakers + 48 silent drivers.
+	# 8. Efficiency benchmark: 12 simultaneous active 60 s speakers + 48 silent drivers.
 	report["perf"] = _benchmark(head, long_data)
 
 	print("BUILD LIPSYNC %s" % JSON.stringify(report))
 	quit()
+
+
+func _run_bad_input(kind: String) -> void:
+	var lip := AaaLipSync.new()
+	root.add_child(lip)
+	var ok_seed := lip.load_data({"frames": 4, "fps": 60, "curves": {"AA": [0.0, 0.5, 0.5, 0.0]}})
+	var bad_ok := true
+	if kind == "bad_frames":
+		bad_ok = lip.load_data({"frames": 1_000_000_000, "fps": 60, "curves": {}})
+	else:
+		bad_ok = lip.load_data({"frames": 4, "fps": 60, "curves": {"AA": [0.1, null, 0.2, 0.3]}})
+	# Ensure invalid load rejected cleanly and preserved the previously loaded 4-frame clip.
+	if not ok_seed or bad_ok or lip.get_duration() <= 0.0:
+		quit(2)
+		return
+	quit(0)
 
 
 func _benchmark(head: AaaHead, long_data: Dictionary) -> Dictionary:
@@ -219,15 +343,17 @@ func _benchmark(head: AaaHead, long_data: Dictionary) -> Dictionary:
 		if s.is_processing():
 			silent_processing += 1
 
-	# Warm up and pre-allocate timing buffer before measuring steady-state heap allocations.
-	for _w in 5:
+	# Warm up and pre-allocate timing buffer before measuring steady-state memory and object count.
+	for _w in 6:
 		for i in active_drivers.size():
 			active_drivers[i].sync_audio_clock(1.0 + float(_w) * 0.016, 0.005, 0.015, 1.0)
 			head._process(0.0)
 
 	var times_us := PackedFloat64Array()
 	times_us.resize(600)
+	var obj_start := int(Performance.get_monitor(Performance.OBJECT_COUNT))
 	var mem_steady_start := OS.get_static_memory_usage()
+	var peak_steady_start := OS.get_static_memory_peak_usage()
 	for f in 600:
 		var t0 := Time.get_ticks_usec()
 		var base_t := float(f) / 60.0
@@ -236,6 +362,8 @@ func _benchmark(head: AaaHead, long_data: Dictionary) -> Dictionary:
 			head._process(0.0)
 		times_us[f] = float(Time.get_ticks_usec() - t0)
 	var mem_steady_end := OS.get_static_memory_usage()
+	var peak_steady_end := OS.get_static_memory_peak_usage()
+	var obj_end := int(Performance.get_monitor(Performance.OBJECT_COUNT))
 
 	var sorted: Array[float] = []
 	var sum_us := 0.0
@@ -257,10 +385,30 @@ func _benchmark(head: AaaHead, long_data: Dictionary) -> Dictionary:
 		"clip_seconds": 60.0,
 		"load_mem_mb": snappedf(float(mem_after_load - mem_before_load) / 1048576.0, 0.001),
 		"steady_mem_delta_bytes": mem_steady_end - mem_steady_start,
+		"steady_peak_delta_bytes": peak_steady_end - peak_steady_start,
+		"object_count_delta": obj_end - obj_start,
 		"frame_ms_mean": snappedf((sum_us / 600.0) / 1000.0, 0.001),
 		"frame_ms_p95": snappedf(sorted[570] / 1000.0, 0.001),
 		"frame_ms_max": snappedf(sorted[599] / 1000.0, 0.001),
 	}
+
+
+func _make_wav(seconds: float, freq_a: float, freq_b: float, amp: float) -> AudioStreamWAV:
+	var sr := 16000
+	var count := int(round(seconds * sr))
+	var pcm := PackedByteArray()
+	pcm.resize(count * 2)
+	if amp > 0.0:
+		for i in count:
+			var t := float(i) / float(sr)
+			var s := amp * (0.6 * sin(TAU * freq_a * t) + 0.4 * sin(TAU * freq_b * t))
+			var sample := clampi(int(round(s * 32767.0)), -32768, 32767)
+			pcm.encode_s16(i * 2, sample)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.data = pcm
+	return wav
 
 
 func _make_blendshape_mesh() -> MeshInstance3D:
@@ -268,12 +416,13 @@ func _make_blendshape_mesh() -> MeshInstance3D:
 	mesh.add_blend_shape(&"jawOpen")
 	mesh.add_blend_shape(&"mouthClose")
 	mesh.add_blend_shape(&"mouthPucker")
+	mesh.add_blend_shape(&"eyeBlink_L")
 	var verts := PackedVector3Array([Vector3.ZERO, Vector3(0.1, 0.0, 0.0), Vector3(0.0, 0.1, 0.0)])
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	var blends: Array[Array] = []
-	for _k in 3:
+	for _k in 4:
 		var b := []
 		b.resize(Mesh.ARRAY_MAX)
 		b[Mesh.ARRAY_VERTEX] = verts

@@ -30,6 +30,11 @@ VERSION = 1
 DEFAULT_FPS = 60
 ## Biomechanical peak jaw rate (normalized jawOpen units/s): ~125 ms for a full 0..1 stroke.
 MAX_JAW_SPEED = 8.0
+## Input safety bounds for WAV decoding (prevents OOM on crafted headers or huge files).
+MAX_WAV_BYTES = 256 * 1024 * 1024
+MIN_SAMPLE_RATE = 4_000
+MAX_SAMPLE_RATE = 384_000
+MAX_CHANNELS = 16
 
 ## 12 viseme classes matching AaaLipSync's ARKit mapping table.
 VISEMES: tuple[str, ...] = (
@@ -137,6 +142,9 @@ def read_wav(path: Path) -> tuple[int, np.ndarray]:
     """Reads a PCM (8/16/24/32-bit) or IEEE float32 WAV file into mono float64 samples in [-1, 1]."""
     if not path.is_file():
         raise AaaError("not_found", f"{path} does not exist.")
+    file_size = path.stat().st_size
+    if file_size > MAX_WAV_BYTES:
+        raise AaaError("bad_audio", f"{path.name} is {file_size} bytes, exceeding the {MAX_WAV_BYTES}-byte limit.")
     raw = path.read_bytes()
     if len(raw) < 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
         raise AaaError("bad_audio", f"{path.name} is not a RIFF/WAVE file.")
@@ -159,8 +167,11 @@ def read_wav(path: Path) -> tuple[int, np.ndarray]:
         elif chunk_id == b"data":
             pcm = payload
 
-    if pcm is None or channels < 1 or sample_rate < 4000:
-        raise AaaError("bad_audio", f"{path.name} is missing a valid audio format or data chunk.")
+    if pcm is None or not (1 <= channels <= MAX_CHANNELS) or not (MIN_SAMPLE_RATE <= sample_rate <= MAX_SAMPLE_RATE):
+        raise AaaError(
+            "bad_audio",
+            f"{path.name} has invalid WAV metadata (channels={channels}, sample_rate={sample_rate}).",
+        )
 
     frame_bytes = channels * (bits // 8)
     if frame_bytes < 1 or len(pcm) < frame_bytes:
@@ -633,6 +644,9 @@ def _align_dtw(cost: np.ndarray, states: list[int], optional: list[bool]) -> np.
     end_state = m - 1
     if m > 1 and optional[-1] and prev[m - 2] < prev[m - 1]:
         end_state = m - 2
+    if prev[end_state] >= inf * 0.5:
+        # Unreachable terminal state (e.g. transcript longer than clip): backtrack from best reachable state.
+        end_state = int(np.argmin(prev))
 
     state_path = np.empty(n_frames, dtype=np.int32)
     state_path[-1] = end_state
@@ -761,7 +775,8 @@ def analyze(
     cleaned_text = text.strip()
     if cleaned_text:
         states, optional = text_to_visemes(cleaned_text)
-        if len(states) > 1:
+        mandatory = sum(1 for opt in optional if not opt)
+        if len(states) > 1 and mandatory <= cost.shape[0]:
             path = _align_dtw(cost, states, optional)
             mode = "aligned"
         else:
