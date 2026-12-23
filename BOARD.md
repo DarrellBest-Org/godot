@@ -48,10 +48,19 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G19 | Networking add-on | Antigravity swarm (Angel, on Thor) | claimed | `aaa/netcode` | | 2026-12-23 09:15 | |
 | G11 | Hair and the resting face | Antigravity swarm (Angel, on Thor) | claimed | `aaa/hair` | | 2026-12-23 09:15 | |
 | G9 | Valley oak, toyon, elderberry and dead trees | Antigravity swarm (Angel, on Thor) | claimed | `aaa/trees` | | 2026-12-23 09:15 | |
-| G15 | State trees: hierarchical states with utility scores, tasks and conditions, live debug view; 100 agents inside 1 ms | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 |  |
-| G14 | Support graph: pieces cut off from the ground fall, per wall and across joined walls | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 |  |
-| T5 | Budget gate: `aaa perf-gate` holds a run to per-scene limits (frame, pass, memory, load) and fails on a seeded 10% slowdown | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 |  |
+| G15 | State trees: hierarchical states with utility scores, tasks and conditions, live debug view; 100 agents inside 1 ms | Claude (Angel's thread) | in progress | `claude/state-trees` | | 2026-12-23 09:20 |  |
+| G14 | Support graph: pieces cut off from the ground fall, per wall and across joined walls | Claude (Angel's thread) | in progress | `claude/support-graph` | | 2026-12-23 09:20 |  |
+| T5 | Budget gate: `aaa perf-gate` holds a run to per-scene limits (frame, pass, memory, load) and fails on a seeded 10% slowdown | Claude (Angel's thread) | in progress | `claude/perf-gate` | | 2026-12-23 09:20 |  |
 | G10 | Motion matching in C++: pose database, search, inertialization; foot slide measured | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 | engine C++, base `aaa/4.7` |
+| G15 | The navmesh follows destruction (piece 1) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/nav-tiles` | | 2026-12-23 09:20 | |
+| G15 | Smart objects (piece 2) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/smart-objects` | | 2026-12-23 09:20 | |
+| G13 | Physics benchmark (piece 3) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/physics-bench` | | 2026-12-23 09:20 | |
+| G21 | Saving off the main thread (piece 4) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/save-async` | | 2026-12-23 09:20 | |
+| G22 | Subtitles and captions (piece 5) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/subtitles` | | 2026-12-23 09:20 | |
+| G23, G22 | Menus work with a pad and in every language (piece 6) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/ui-audit` | | 2026-12-23 09:20 | |
+| T12 | A bot that explores (piece 7) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/explorer` | | 2026-12-23 09:20 | |
+| T15 | Scene diffs and merges people can read (piece 8) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/scene-diff` | | 2026-12-23 09:20 | |
+| G24 | Rumble patterns (piece 10) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/haptics` | | 2026-12-23 09:20 | |
 
 ## Free to claim (highest impact first)
 
