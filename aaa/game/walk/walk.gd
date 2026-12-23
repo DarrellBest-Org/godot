@@ -111,6 +111,8 @@ func _load() -> void:
 	for node in _level.find_children("*", "Node3D", true, false):
 		if node is AaaPlanarReflection:
 			_mirrors[node] = node.get_parent()
+	# Leaves and louvres are thinner than a pixel from across the hall: only an average over frames keeps them still.
+	get_viewport().use_taa = true
 	Quality.apply(QUALITIES[_quality], get_viewport(), _world_environment().environment)
 	await _draw_every_view()
 	_started = true

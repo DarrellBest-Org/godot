@@ -405,6 +405,11 @@ func _hang_lamps(parent: Node3D) -> void:
 		_add(parent, cord)
 
 
+## Scanned clean, but years without a cleaner have dulled them: new plastic in the low sun reads as a lamp.
+const GRIMY: PackedStringArray = ["plastic_monobloc_chair_01", "WetFloorSign_01"]
+const GRIME := Color(0.5, 0.47, 0.4)
+
+
 func _dress() -> void:
 	var dressing := _group("Dressing")
 	_hang_lamps(dressing)
@@ -425,6 +430,9 @@ func _dress() -> void:
 		# Props take light from the bake's probes and the sun; they move, so they are not in the lightmap.
 		for mesh in instance.find_children("*", "GeometryInstance3D", true, false):
 			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		if model in GRIMY:
+			for mesh: MeshInstance3D in instance.find_children("*", "MeshInstance3D", true, false):
+				(mesh.mesh.surface_get_material(0) as BaseMaterial3D).albedo_color = GRIME
 
 
 ## Broken timbers and slabs of tiled screed lying on a heap (addons/aaa_rubble/large_debris.gd). `bounds` keeps them

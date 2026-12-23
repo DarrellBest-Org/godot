@@ -14,7 +14,10 @@ extends EditorScenePostImport
 ## Slots listed in the project setting `aaa/assets/probe_lit_slots` (carved stone, glazing bars, railings) move to a
 ## child "<name>_detail" node in the same way: it casts shadows but is lit by the bake's probes. Fine detail holds most
 ## of an ornate piece's triangles, and a lightmap bake slows with every one of them without showing it.
+##
+## A piece that is split also gets its cracks marked, so they are not lit like open surfaces (see crack_shade.gd).
 
+const CrackShade := preload("res://addons/aaa_assets/crack_shade.gd")
 const MATERIAL_DIR_SETTING := "aaa/assets/material_dir"
 const PROBE_LIT_SETTING := "aaa/assets/probe_lit_slots"
 const NO_GI_SLOTS: PackedStringArray = ["glass"]
@@ -86,8 +89,10 @@ static func _split_off(instance: MeshInstance3D, part: String, mesh: Mesh, root:
 static func _subset(mesh: Mesh, surfaces: Array[int]) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	out.resource_name = mesh.resource_name
+	var solid := mesh.generate_triangle_mesh()
 	for surface in surfaces:
-		out.add_surface_from_arrays(mesh.surface_get_primitive_type(surface), mesh.surface_get_arrays(surface))
+		out.add_surface_from_arrays(
+			mesh.surface_get_primitive_type(surface), CrackShade.marked(mesh.surface_get_arrays(surface), solid))
 		var index := out.get_surface_count() - 1
 		out.surface_set_material(index, mesh.surface_get_material(surface))
 		if mesh is ArrayMesh:
