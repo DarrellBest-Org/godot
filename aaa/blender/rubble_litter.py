@@ -112,7 +112,12 @@ def paint_atlas(out: Path, cache: Path, seed: int) -> None:
     worn = 1 + 0.07 * cloud(shape, 40) + 0.05 * cloud(shape, 9) + 0.05 * cloud(shape, 2)
     dirt = np.clip(0.12 * cloud(shape, 45) + 0.12 * cloud(shape, 12) + 0.08 * cloud(shape, 3), 0, 0.5)[..., None]
     value = (weave / weave.mean() * worn * CLOTH_VALUE)[..., None]
-    put("cloth", value * (1 - dirt) + np.array((0.16, 0.12, 0.08)) * dirt, np.asarray(layers["nor_gl"]) / 255, orm[:1, :1])
+    put(
+        "cloth",
+        value * (1 - dirt) + np.array((0.16, 0.12, 0.08)) * dirt,
+        np.asarray(layers["nor_gl"]) / 255,
+        orm[:1, :1],
+    )
 
     for name in ("print", "letter"):
         _, _, width, height = REGIONS[name]
@@ -122,7 +127,9 @@ def paint_atlas(out: Path, cache: Path, seed: int) -> None:
         relief = np.zeros((height, width))
         for _ in range(9):
             angle, at = rng.uniform(0, math.pi), rng.uniform(-0.35, 0.35) * width
-            relief += np.abs((cols - width / 2) * math.cos(angle) + (rows - height / 2) * math.sin(angle) - at) * rng.normal(0, 0.09)
+            relief += np.abs(
+                (cols - width / 2) * math.cos(angle) + (rows - height / 2) * math.sin(angle) - at
+            ) * rng.normal(0, 0.09)
         relief += 1.1 * cloud((height, width), 7)
         down, right = np.gradient(gaussian_filter(relief, 0.8))
         bumps = np.dstack([-right, down, np.ones_like(relief)])
@@ -132,7 +139,11 @@ def paint_atlas(out: Path, cache: Path, seed: int) -> None:
         page = sheet * (1 - 0.85 * ink[..., None])
         put(name, page * (1 - stain) + np.array((0.27, 0.2, 0.12)) * stain, bumps * 0.5 + 0.5, orm[:1, :1])
 
-    for name, pixels, quality in (("albedo", encoded(np.clip(albedo, 0.03, 0.8)), 93), ("normal", normal, 93), ("orm", orm, 88)):
+    for name, pixels, quality in (
+        ("albedo", encoded(np.clip(albedo, 0.03, 0.8)), 93),
+        ("normal", normal, 93),
+        ("orm", orm, 88),
+    ):
         image = Image.fromarray((np.clip(pixels, 0, 1) * 255 + 0.5).astype(np.uint8))
         image.save(out / f"{SLOT}_{name}.jpg", quality=quality, subsampling=0, optimize=True)
 
@@ -226,7 +237,13 @@ def boxed(points: Array, triangles: Array, region: str, at: Sequence[float], per
 
 def chip(size: float, corners: int, region: str, rng: np.random.Generator) -> Shape:
     ways = rng.normal(size=(corners, 3))
-    points = ways / np.linalg.norm(ways, axis=1, keepdims=True) * (0.5, 0.4, 0.24) * size * rng.uniform(0.8, 1.1, (corners, 1))
+    points = (
+        ways
+        / np.linalg.norm(ways, axis=1, keepdims=True)
+        * (0.5, 0.4, 0.24)
+        * size
+        * rng.uniform(0.8, 1.1, (corners, 1))
+    )
     points = turned(points, *rng.uniform(-0.2, 0.2, 3))
     points[:, 2] -= points[:, 2].min()
     faces = hull(points)
@@ -262,11 +279,18 @@ def sliver(length: float, width: float, thick: float, region: str, rings: int, r
         full = min(1.0, 0.75 + 2.2 * t) * min(1.0, 2.2 * (1 - t) + 0.12)
         jag = rng.uniform(-0.05, 0.05, sides) * length if i in (0, rings - 1) else np.zeros(sides)
         across = np.cos(angles) * width * 0.6 * full * rng.uniform(0.85, 1.1, sides) + bow * math.sin(math.pi * t)
-        points.append(np.column_stack([np.full(sides, (t - 0.5) * length) + jag, across, np.sin(angles) * thick * 0.6 * full]))
+        points.append(
+            np.column_stack([np.full(sides, (t - 0.5) * length) + jag, across, np.sin(angles) * thick * 0.6 * full])
+        )
     faces = []
     for i in range(rings - 1):
         for k in range(sides):
-            a, b, c, d = i * sides + k, i * sides + (k + 1) % sides, (i + 1) * sides + k, (i + 1) * sides + (k + 1) % sides
+            a, b, c, d = (
+                i * sides + k,
+                i * sides + (k + 1) % sides,
+                (i + 1) * sides + k,
+                (i + 1) * sides + (k + 1) % sides,
+            )
             faces += [(a, b, c), (b, d, c)]
     last = (rings - 1) * sides
     for k in range(1, sides - 1):
@@ -279,7 +303,9 @@ def sliver(length: float, width: float, thick: float, region: str, rings: int, r
     start = rng.uniform(0, 1012 - length * 1500 * 1.2)
     row = rng.uniform(0.25, 0.75) * height
     pixels = corners[triangles]
-    flat = np.stack([(pixels[..., 0] + 0.55 * length) * 1500 + start, row + (pixels[..., 1] + pixels[..., 2]) * 1100], axis=-1)
+    flat = np.stack(
+        [(pixels[..., 0] + 0.55 * length) * 1500 + start, row + (pixels[..., 1] + pixels[..., 2]) * 1100], axis=-1
+    )
     return Shape(corners, triangles, np.clip(flat, 1, (1011, height - 1)) + (x, y))
 
 
@@ -292,13 +318,24 @@ def splinters(rng: np.random.Generator) -> list[Shape]:
     """Six slivers that fell together."""
     lengths = np.sort(rng.uniform(0.05, 0.2, 6))[::-1]
     lengths[0] = 0.21
-    places, turns, seeds = rng.normal(size=(6, 2)) * (0.035, 0.05), rng.normal(0.0, 0.55, 6), rng.integers(1 << 30, size=6)
+    places, turns, seeds = (
+        rng.normal(size=(6, 2)) * (0.035, 0.05),
+        rng.normal(0.0, 0.55, 6),
+        rng.integers(1 << 30, size=6),
+    )
     versions = []
     for count, rings in ((6, 4), (4, 3), (3, 2)):
         parts = []
         for i in range(count):
             own = np.random.default_rng(seeds[i])
-            part = sliver(lengths[i], own.uniform(0.004, 0.011), own.uniform(0.003, 0.007), ("rough", "fresh", "lath")[i % 3], rings, own)
+            part = sliver(
+                lengths[i],
+                own.uniform(0.004, 0.011),
+                own.uniform(0.003, 0.007),
+                ("rough", "fresh", "lath")[i % 3],
+                rings,
+                own,
+            )
             part.points = turned(part.points, turns[i], 0, 0) + (*places[i], 0.003 * (i % 3))
             parts.append(part)
         versions.append(Shape.joined(parts))
@@ -313,8 +350,16 @@ def lath(rng: np.random.Generator) -> list[Shape]:
         parts = []
         for i in range(count):
             own = np.random.default_rng(seeds[i])
-            part = sliver(0.265, 0.034, 0.008, "lath", rings, own) if i == 0 else sliver(0.11, 0.009, 0.004, "fresh", 3, own)
-            part.points = turned(part.points, 0.0 if i == 0 else 0.5 * (-1) ** i, 0, 0) + (0.03 * i, 0.03 * (-1) ** i * (i > 0), 0)
+            part = (
+                sliver(0.265, 0.034, 0.008, "lath", rings, own)
+                if i == 0
+                else sliver(0.11, 0.009, 0.004, "fresh", 3, own)
+            )
+            part.points = turned(part.points, 0.0 if i == 0 else 0.5 * (-1) ** i, 0, 0) + (
+                0.03 * i,
+                0.03 * (-1) ** i * (i > 0),
+                0,
+            )
             parts.append(part)
         versions.append(Shape.joined(parts))
     return versions
@@ -366,7 +411,10 @@ def two_sided(points: Array, triangles: Array, pixels: Array, thick: float) -> S
 
 def scraps(rng: np.random.Generator) -> list[Shape]:
     """Three torn corners of paper."""
-    sheets = [paper(w, w * rng.uniform(0.6, 0.9), 0.12, "print" if i else "letter", rng) for i, w in enumerate((0.12, 0.09, 0.065))]
+    sheets = [
+        paper(w, w * rng.uniform(0.6, 0.9), 0.12, "print" if i else "letter", rng)
+        for i, w in enumerate((0.12, 0.09, 0.065))
+    ]
     places = ((-0.06, -0.03), (0.06, 0.05), (0.05, -0.07))
     turns = rng.uniform(0, math.tau, 3)
     versions = []
@@ -375,7 +423,9 @@ def scraps(rng: np.random.Generator) -> list[Shape]:
         for i in range(count):
             part = sheets[i][level]
             points = turned(part.points, turns[i], 0, 0)
-            parts.append(Shape(points - (0, 0, points[:, 2].min()) + (*places[i], 0), part.triangles, part.pixels, smooth=True))
+            parts.append(
+                Shape(points - (0, 0, points[:, 2].min()) + (*places[i], 0), part.triangles, part.pixels, smooth=True)
+            )
         versions.append(Shape.joined(parts))
     return versions
 
@@ -383,7 +433,9 @@ def scraps(rng: np.random.Generator) -> list[Shape]:
 # --- rags (Blender) -------------------------------------------------------------------------------------------
 
 
-def rag(width: float, depth: float, gather: float, counts: tuple[int, int, int], rng: np.random.Generator) -> list[Shape]:
+def rag(
+    width: float, depth: float, gather: float, counts: tuple[int, int, int], rng: np.random.Generator
+) -> list[Shape]:
     """Cloth of ``width`` by ``depth`` that fell in a gathered heap: pushed together to ``gather`` of its size, then dropped."""
     import bpy
 
@@ -394,7 +446,9 @@ def rag(width: float, depth: float, gather: float, counts: tuple[int, int, int],
     u, v = np.meshgrid(np.linspace(0, 1, nx + 1), np.linspace(0, 1, ny + 1))
     waves = [(rng.uniform(-22, 22, 2) * (1, 0.45), rng.uniform(0, math.tau)) for _ in range(4)]
     height = np.asarray(sum(np.sin(u * k[0] + v * k[1] + at) for k, at in waves)) * 0.02 + 0.13
-    points = np.column_stack([(u.ravel() - 0.5) * width * gather, (v.ravel() - 0.5) * depth * (gather + 1) / 2, height.ravel()])
+    points = np.column_stack(
+        [(u.ravel() - 0.5) * width * gather, (v.ravel() - 0.5) * depth * (gather + 1) / 2, height.ravel()]
+    )
     index = np.arange((nx + 1) * (ny + 1)).reshape(ny + 1, nx + 1)
     # A torn outline: bites out of the edges, by whole squares.
     reach = np.minimum.reduce([u[:-1, :-1], 1 - u[1:, 1:], v[:-1, :-1], 1 - v[1:, 1:]])
@@ -409,7 +463,10 @@ def rag(width: float, depth: float, gather: float, counts: tuple[int, int, int],
     scene.collection.objects.link(cloth)
     x, y, w, h = REGIONS["cloth"]
     span = max(width, depth)
-    pixels = np.column_stack([u.ravel() * width / span * (w - 2), v.ravel() * depth / span * (h - 2)])[used] + (x + 1, y + 1)
+    pixels = np.column_stack([u.ravel() * width / span * (w - 2), v.ravel() * depth / span * (h - 2)])[used] + (
+        x + 1,
+        y + 1,
+    )
     mesh.uv_layers.new(name="UVMap").data.foreach_set("uv", (pixels[faces.ravel()] / ATLAS).ravel().astype(np.float32))
     modifier = cloth.modifiers.new("cloth", "CLOTH")
     settings = modifier.settings

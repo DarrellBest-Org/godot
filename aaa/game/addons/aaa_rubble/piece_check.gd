@@ -156,6 +156,11 @@ func _check_litter(report: Dictionary, sets: Array[Resource]) -> void:
 		if cell == null or cell.name == &"Contacts" or cell.visibility_range_begin > 0.0:
 			continue
 		var ours: bool = cell.material_override == sets[-1].fill()
+		if ours:
+			litter["draws"] += 1
+			litter["draws_with_shadow"] += int(cell.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		if cell.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue  # the same pieces again
 		var buffer := cell.multimesh.buffer
 		for i in range(0, buffer.size(), 20):
 			if not ours:
@@ -166,9 +171,6 @@ func _check_litter(report: Dictionary, sets: Array[Resource]) -> void:
 			litter["large"] += int(sets[-1].pieces()[int(buffer[i + 16])]["clump"])
 			litter["steepest"] = maxf(litter["steepest"], rad_to_deg(acos(clampf(
 					Vector3(buffer[i + 1], buffer[i + 5], buffer[i + 9]).normalized().y, -1.0, 1.0))))
-		if ours:
-			litter["draws"] += 1
-			litter["draws_with_shadow"] += int(cell.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	litter["over"] = litter_top - top
 	litter["counted"] = strewn["litter"]
 	heap.litter_density = 0.0
