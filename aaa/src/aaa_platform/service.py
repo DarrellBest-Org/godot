@@ -35,6 +35,7 @@ from aaa_platform import (
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
+from aaa_platform import patch as patch_tools
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
 from aaa_platform.baselines import BaselineStore
@@ -1167,6 +1168,93 @@ class Platform:
         }
         (out / "stability.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
+
+    # --- delta patches and signed add-on packs (T18) -------------------------------------------------------
+
+    def patch_keygen(self, private_out: str, public_out: str, *, bits: int = 2048) -> dict[str, Any]:
+        """Generates an RSA signing keypair and writes private and public PEM files."""
+        priv_path = self._path(private_out, write=True)
+        pub_path = self._path(public_out, write=True)
+        priv_pem, pub_pem = patch_tools.generate_keypair(bits=bits)
+        priv_path.parent.mkdir(parents=True, exist_ok=True)
+        pub_path.parent.mkdir(parents=True, exist_ok=True)
+        priv_path.write_text(priv_pem, encoding="utf-8")
+        pub_path.write_text(pub_pem, encoding="utf-8")
+        key_id = patch_tools.public_key_id(patch_tools.load_public_key(pub_pem))
+        return {"ok": True, "private_key": str(priv_path), "public_key": str(pub_path), "bits": bits, "key_id": key_id}
+
+    def patch_make(
+        self,
+        old_dir: str,
+        new_dir: str,
+        out_patch: str,
+        *,
+        key_path: str,
+        from_version: str = "1.0.0",
+        to_version: str = "1.0.1",
+    ) -> dict[str, Any]:
+        """Builds a signed, checksummed binary delta patch from ``old_dir`` to ``new_dir``."""
+        old_p = self._path(old_dir)
+        new_p = self._path(new_dir)
+        out_p = self._path(out_patch, write=True)
+        key_p = self._path(key_path)
+        if not key_p.is_file():
+            raise AaaError("bad_key", f"Private key file not found: {key_p}")
+        return patch_tools.make_patch(
+            old_p,
+            new_p,
+            out_p,
+            private_key_pem=key_p.read_text(encoding="utf-8"),
+            from_version=from_version,
+            to_version=to_version,
+        )
+
+    def patch_check(self, patch_path: str, *, key_path: str, build_dir: str | None = None) -> dict[str, Any]:
+        """Verifies a patch's RSA signature, payload checksums and optional compatibility with ``build_dir``."""
+        patch_p = self._path(patch_path)
+        key_p = self._path(key_path)
+        if not key_p.is_file():
+            raise AaaError("bad_key", f"Public key file not found: {key_p}")
+        build_p = self._path(build_dir) if build_dir is not None else None
+        return patch_tools.check_patch(patch_p, public_key_pem=key_p.read_text(encoding="utf-8"), build_dir=build_p)
+
+    def patch_apply(self, patch_path: str, build_dir: str, *, key_path: str, dry_run: bool = False) -> dict[str, Any]:
+        """Verifies and crash-safely applies a signed patch to ``build_dir``."""
+        patch_p = self._path(patch_path)
+        build_p = self._path(build_dir, write=not dry_run)
+        key_p = self._path(key_path)
+        if not key_p.is_file():
+            raise AaaError("bad_key", f"Public key file not found: {key_p}")
+        return patch_tools.apply_patch(
+            patch_p, build_p, public_key_pem=key_p.read_text(encoding="utf-8"), dry_run=dry_run
+        )
+
+    def patch_pack(
+        self,
+        source_dir: str,
+        out_pck: str,
+        *,
+        pack_id: str,
+        version: str,
+        key_path: str,
+        game_version: str = "1.0.0",
+        allowed_folder: str | None = None,
+    ) -> dict[str, Any]:
+        """Builds a folder-scoped Godot ``.pck`` archive and signed ``.aaapack.json`` manifest."""
+        src_p = self._path(source_dir)
+        out_p = self._path(out_pck, write=True)
+        key_p = self._path(key_path)
+        if not key_p.is_file():
+            raise AaaError("bad_key", f"Private key file not found: {key_p}")
+        return patch_tools.make_pack(
+            src_p,
+            out_p,
+            pack_id=pack_id,
+            version=version,
+            private_key_pem=key_p.read_text(encoding="utf-8"),
+            game_version=game_version,
+            allowed_folder=allowed_folder,
+        )
 
     # --- helpers --------------------------------------------------------------------------------------------
 
