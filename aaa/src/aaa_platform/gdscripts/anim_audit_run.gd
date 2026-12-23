@@ -156,10 +156,19 @@ func _load_auditor_script(fallback_path: String) -> GDScript:
 	if fallback_path != "" and FileAccess.file_exists(fallback_path):
 		var src := FileAccess.get_file_as_string(fallback_path)
 		if not src.is_empty():
+			# Strip top-level `class_name` so dynamic reload never conflicts with or depends on ScriptServer's
+			# global class cache in external projects.
+			var lines := src.split("\n")
+			var filtered := PackedStringArray()
+			for line in lines:
+				if not line.begins_with("class_name "):
+					filtered.append(line)
 			var gd := GDScript.new()
-			gd.source_code = src
-			if gd.reload() == OK:
+			gd.source_code = "\n".join(filtered)
+			var err := gd.reload()
+			if err == OK:
 				return gd
+			push_error("anim_audit_run: reload failed (%d) for %s" % [err, fallback_path])
 	return null
 
 

@@ -62,8 +62,8 @@ func _run_audit_request(request_path: String) -> int:
 		return 1
 	var target: String = raw_target as String
 	var out_path: String = raw_out as String
-	var auditor := AnimAudit.from_dict(raw_cfg as Dictionary)
-	var cfg_err := auditor.validate_config()
+	var auditor := AnimAudit.new()
+	var cfg_err := auditor.apply_dict(raw_cfg as Dictionary)
 	if cfg_err != "":
 		push_error("anim_audit_check: %s" % cfg_err)
 		return 1
@@ -322,9 +322,27 @@ func _check_edges(
 	]
 	var all_bad_dicts_refused := true
 	for bd: Dictionary in bad_dicts:
-		var ba := AnimAudit.from_dict(bd)
-		if ba.audit_animation(skel, clean_anim, "bd")["ok"]:
+		var ba: RefCounted = AnimAudit.from_dict(bd)
+		var bres: Dictionary = ba.call(&"audit_animation", skel, clean_anim, "bd") as Dictionary
+		if bool(bres.get("ok", false)):
 			all_bad_dicts_refused = false
+
+	# Dynamic reload without global `class_name` (as anim_audit_run.gd does in external AAA_PROJECT projects).
+	var dynamic_reload_ok := false
+	var raw_src := FileAccess.get_file_as_string("res://addons/aaa_motion/anim_audit.gd")
+	if not raw_src.is_empty():
+		var src_lines := raw_src.split("\n")
+		var kept := PackedStringArray()
+		for ln in src_lines:
+			if not ln.begins_with("class_name "):
+				kept.append(ln)
+		var dyn := GDScript.new()
+		dyn.source_code = "\n".join(kept)
+		if dyn.reload() == OK:
+			var inst: Object = dyn.new() as Object
+			if inst != null:
+				var dres: Dictionary = inst.call(&"audit_animation", skel, clean_anim, "dyn") as Dictionary
+				dynamic_reload_ok = bool(dres.get("ok", false)) and bool(dres.get("passed", false))
 
 	# Huge clip length (Finding 10): must refuse before allocating multi-GB buffers.
 	var huge_anim := Animation.new()
@@ -397,6 +415,7 @@ func _check_edges(
 		"nan_cfg_refused": not r_nan_cfg["ok"],
 		"inf_cfg_refused": not r_inf_cfg["ok"],
 		"bad_dicts_refused": all_bad_dicts_refused,
+		"dynamic_reload_ok": dynamic_reload_ok,
 		"huge_duration_refused": not r_huge["ok"],
 		"nan_keys_bones": nf_bones,
 		"unnorm_rot_passed": r_unnorm["ok"] and r_unnorm["passed"],

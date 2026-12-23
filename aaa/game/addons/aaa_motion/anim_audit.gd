@@ -62,10 +62,12 @@ var _config_error: String = ""
 
 
 ## Builds a configured auditor from a JSON/Dictionary map (missing keys keep defaults; bad types record an error).
-static func from_dict(cfg: Dictionary) -> AaaAnimAudit:
-	var auditor := AaaAnimAudit.new()
-	auditor.apply_dict(cfg)
-	return auditor
+## Uses bare `new()` (not the global `class_name`) so the script also compiles via dynamic `GDScript.reload()` in
+## external projects that do not register `AaaAnimAudit` in `global_script_class_cache.cfg`.
+static func from_dict(cfg: Dictionary) -> RefCounted:
+	var auditor: Variant = new()
+	auditor.call(&"apply_dict", cfg)
+	return auditor as RefCounted
 
 
 ## Applies a Dictionary of config overrides safely without throwing on malformed JSON types; returns "" or an error.
