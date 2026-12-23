@@ -237,13 +237,19 @@ func _run_self_check(work_dir: String) -> Dictionary:
 	loose_pen_a.include_traces = true
 	var loose_pen_rep := loose_pen_a.audit_animation(skel, pen_anim, "walk_pen_loose")
 	var dbg_pen_ok := AnimAudit.build_debug_mesh(loose_pen_rep)
+	var dbg_mat := dbg_pen_hit.surface_get_material(0) if dbg_pen_hit.get_surface_count() > 0 else null
 	var dbg_info := {
 		"good_surfaces": dbg_good.get_surface_count(),
 		"good_verts": (dbg_good.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() if dbg_good.get_surface_count() > 0 else 0,
 		"bad_surfaces": dbg_bad.get_surface_count(),
 		"bad_verts": (dbg_bad.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() if dbg_bad.get_surface_count() > 0 else 0,
-		"pen_fault_magenta": _count_color(dbg_pen_hit, Color(0.90, 0.15, 0.85)),
-		"pen_nonfault_magenta": _count_color(dbg_pen_ok, Color(0.90, 0.15, 0.85)),
+		"mat_unshaded": dbg_mat is StandardMaterial3D and (dbg_mat as StandardMaterial3D).shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED,
+		"mat_vertex_color": dbg_mat is StandardMaterial3D and (dbg_mat as StandardMaterial3D).vertex_color_use_as_albedo,
+		"good_green_plant": _count_color(dbg_good, AnimAudit.DEBUG_COLOR_PLANT),
+		"good_red_slide": _count_color(dbg_good, AnimAudit.DEBUG_COLOR_SLIDE),
+		"bad_red_slide": _count_color(dbg_bad, AnimAudit.DEBUG_COLOR_SLIDE),
+		"pen_fault_magenta": _count_color(dbg_pen_hit, AnimAudit.DEBUG_COLOR_PENETRATION),
+		"pen_nonfault_magenta": _count_color(dbg_pen_ok, AnimAudit.DEBUG_COLOR_PENETRATION),
 	}
 
 	# Scene & multi-skeleton audit + optional saved scene for CLI/tool end-to-end test.
@@ -745,13 +751,17 @@ func _build_walk(duration: float, cycles: int, opts: Dictionary) -> Animation:
 	return anim
 
 
+## Counts vertices matching `target_col` within 8-bit UNORM quantization tolerance (1.5 / 255):
+## Godot's RenderingServer packs Mesh.ARRAY_COLOR as uint8_t(CLAMP(c * 255.0, 0, 255)), which shifts
+## non-multiple-of-1/255 floats by up to 1/255 (~0.0039), far above Color.is_equal_approx's 1e-5 epsilon.
 static func _count_color(mesh: ArrayMesh, target_col: Color) -> int:
 	if mesh.get_surface_count() <= 0:
 		return 0
 	var colors: PackedColorArray = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	const TOL := 1.5 / 255.0
 	var hits := 0
 	for c in colors:
-		if c.is_equal_approx(target_col):
+		if absf(c.r - target_col.r) <= TOL and absf(c.g - target_col.g) <= TOL and absf(c.b - target_col.b) <= TOL:
 			hits += 1
 	return hits
 

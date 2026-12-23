@@ -417,10 +417,12 @@ def test_godot_fps_invariance_edges_regressions_debug_mesh_and_budget(
     assert reg["seam_slide_faults"][0]["kind"] == "foot_slide"
     assert math.isclose(reg["seam_slide_faults"][0]["value"], 0.022, abs_tol=0.003), reg["seam_slide_faults"]
 
-    # Debug mesh respects reported ground_penetration faults (no hardcoded 0.005 m).
+    # Debug mesh material and fault colours (green plant, red slide, magenta penetration, unshaded vertex color).
     dbg = rep["debug_mesh"]
     assert dbg["good_surfaces"] == 1 and dbg["good_verts"] >= 100
     assert dbg["bad_surfaces"] == 1 and dbg["bad_verts"] >= 100
+    assert dbg["mat_unshaded"] and dbg["mat_vertex_color"], dbg
+    assert dbg["good_green_plant"] > 0 and dbg["good_red_slide"] == 0 and dbg["bad_red_slide"] > 0, dbg
     assert dbg["pen_fault_magenta"] > 0 and dbg["pen_nonfault_magenta"] == 0, dbg
 
     # Multi-skeleton scene & absolute root_node out of tree.

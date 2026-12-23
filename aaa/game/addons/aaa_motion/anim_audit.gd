@@ -12,6 +12,12 @@ const MAX_DURATION_S := 3600.0
 const MAX_SAMPLES := 200000
 const MAX_ENTRIES := 10000000
 
+const DEBUG_COLOR_SWING := Color(0.15, 0.72, 0.92)
+const DEBUG_COLOR_PLANT := Color(0.18, 0.82, 0.34)
+const DEBUG_COLOR_SLIDE := Color(0.92, 0.18, 0.16)
+const DEBUG_COLOR_PENETRATION := Color(0.90, 0.15, 0.85)
+const DEBUG_COLOR_POP := Color(0.98, 0.86, 0.14)
+
 ## Sample rate in Hz used to evaluate each clip.
 var sample_fps: float = 60.0
 ## Ground plane height in metres (skeleton/character root space).
@@ -555,11 +561,12 @@ static func build_debug_mesh(clip_report: Dictionary, _g_y: float = 0.0) -> Arra
 			var pa := Vector3(float(a_arr[0]), float(a_arr[1]), float(a_arr[2]))
 			var pb := Vector3(float(b_arr[0]), float(b_arr[1]), float(b_arr[2]))
 			var t := float(times[i])
-			var col := Color(0.15, 0.72, 0.92)  # airborne swing
-			if _in_any_span(pen_spans, bone_name, t):
-				col = Color(0.90, 0.15, 0.85)  # reported ground penetration
+			var t_prev := float(times[i - 1])
+			var col := DEBUG_COLOR_SWING
+			if _in_any_span(pen_spans, bone_name, t) or (i == 1 and _in_any_span(pen_spans, bone_name, t_prev)):
+				col = DEBUG_COLOR_PENETRATION
 			elif i < planted.size() and bool(planted[i]):
-				col = Color(0.92, 0.18, 0.16) if _in_any_span(slide_spans, bone_name, t) else Color(0.18, 0.82, 0.34)
+				col = DEBUG_COLOR_SLIDE if _in_any_span(slide_spans, bone_name, t) else DEBUG_COLOR_PLANT
 			verts.append(pa)
 			verts.append(pb)
 			colors.append(col)
@@ -568,8 +575,8 @@ static func build_debug_mesh(clip_report: Dictionary, _g_y: float = 0.0) -> Arra
 		for axis: Vector3 in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
 			verts.append(pp - axis * 0.05)
 			verts.append(pp + axis * 0.05)
-			colors.append(Color(0.98, 0.86, 0.14))
-			colors.append(Color(0.98, 0.86, 0.14))
+			colors.append(DEBUG_COLOR_POP)
+			colors.append(DEBUG_COLOR_POP)
 	if verts.is_empty():
 		return mesh
 	var arrays := []
