@@ -236,7 +236,12 @@ def test_explorer_20_seeded_faults_clean_repro_determinism_and_budget(tmp_path: 
     # 2. 20 seeded faults: >= 90% (>= 18 of 20) found within 10 minutes (600 s) of game time, 0 spurious reports.
     seeded = report["seeded"]
     assert seeded["seeded_total"] == 20
-    assert seeded["matched_count"] >= 18, f"only {seeded['matched_count']}/20 found; missed={seeded['missed_ids']}"
+    assert seeded["matched_count"] >= 18, (
+        f"only {seeded['matched_count']}/20 found; missed={seeded['missed_ids']} "
+        f"stop={seeded['stop_reason']} game_s={seeded['game_seconds']} "
+        f"visited={seeded['visited_count']} unmatched={seeded['unmatched_reports']} "
+        f"by_kind={seeded['faults_by_kind']}"
+    )
     assert seeded["unmatched_reports"] == 0, seeded
     assert seeded["game_seconds"] <= 600.0, seeded
     by_kind = seeded["faults_by_kind"]
@@ -284,6 +289,9 @@ def test_explorer_20_seeded_faults_clean_repro_determinism_and_budget(tmp_path: 
     assert oog["left_area"] >= 4 and oog["neg_x"] > 0 and oog["pos_x"] > 0 and oog["neg_z"] > 0 and oog["pos_z"] > 0, (
         oog
     )
+    pt = reg["pit_turnaround"]
+    assert pt["pit_found"] is True and pt["far_error_found"] is True and pt["hazard_count"] == 1, pt
+    assert pt["stop_reason"] == "explored", pt
 
     # 8. Proof: coverage map PNG written by Godot and annotated PNG rendered by Python both exist with marked faults.
     assert seeded["coverage_map_saved"] is True and Path(seeded["coverage_map_path"]).is_file()

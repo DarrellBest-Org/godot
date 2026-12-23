@@ -23,7 +23,7 @@ const WALL_THICK := 0.24
 const WALL_HEIGHT := 3.0
 const FLOOR_THICK := 0.5
 const PIT_DEPTH := 2.6
-const STUCK_DEPTH := 1.25
+const STUCK_DEPTH := 1.30
 
 const PLAYER_SCRIPT_SRC := """extends CharacterBody3D
 var walk_speed := 2.4
@@ -113,6 +113,7 @@ func _run() -> void:
 		"exhausted_patrol": await _check_exhausted_patrol(),
 		"corner_graze": await _check_corner_graze(),
 		"out_of_grid": await _check_out_of_grid_four_sides(),
+		"pit_turnaround": await _check_pit_turnaround(),
 		"os_engine_errors": _os_log.error_count(),
 	}
 
@@ -170,12 +171,12 @@ func _seeded_specs() -> Array[Dictionary]:
 		{"id": "H3", "kind": "hole", "sub": "pit", "x": 0.0, "z": 9.0, "w": 1.8, "d": 1.8},
 		{"id": "H4", "kind": "hole", "sub": "seam", "x": -9.0, "z": 0.0, "w": 0.36, "d": 1.6},
 		{"id": "H5", "kind": "hole", "sub": "seam", "x": 9.0, "z": 0.0, "w": 0.36, "d": 1.6},
-		# 5 stuck pockets (1.05 m x 1.05 m, 1.25 m deep drop-in traps: deeper than 0.90 m jump apex)
-		{"id": "S1", "kind": "stuck", "x": -10.5, "z": -6.0, "w": 1.05, "d": 1.05},
-		{"id": "S2", "kind": "stuck", "x": 10.5, "z": -6.0, "w": 1.05, "d": 1.05},
-		{"id": "S3", "kind": "stuck", "x": -10.5, "z": 6.0, "w": 1.05, "d": 1.05},
-		{"id": "S4", "kind": "stuck", "x": 10.5, "z": 6.0, "w": 1.05, "d": 1.05},
-		{"id": "S5", "kind": "stuck", "x": -6.0, "z": -1.5, "w": 1.05, "d": 1.05},
+		# 5 stuck pockets (1.15 m x 1.15 m, 1.30 m deep drop-in traps: deeper than 0.90 m jump apex, max diag 0.78 m < 0.85 m)
+		{"id": "S1", "kind": "stuck", "x": -10.5, "z": -6.0, "w": 1.15, "d": 1.15},
+		{"id": "S2", "kind": "stuck", "x": 10.5, "z": -6.0, "w": 1.15, "d": 1.15},
+		{"id": "S3", "kind": "stuck", "x": -10.5, "z": 6.0, "w": 1.15, "d": 1.15},
+		{"id": "S4", "kind": "stuck", "x": 10.5, "z": 6.0, "w": 1.15, "d": 1.15},
+		{"id": "S5", "kind": "stuck", "x": -6.0, "z": -1.5, "w": 1.15, "d": 1.15},
 		# 5 script/engine error trigger zones
 		{"id": "E1", "kind": "error", "x": -6.0, "z": -10.5, "w": 1.6, "d": 1.6},
 		{"id": "E2", "kind": "error", "x": 6.0, "z": -10.5, "w": 1.6, "d": 1.6},
@@ -925,6 +926,63 @@ func _check_out_of_grid_four_sides() -> Dictionary:
 		"pos_x": int(side_counts.get("pos_x", 0)),
 		"neg_z": int(side_counts.get("neg_z", 0)),
 		"pos_z": int(side_counts.get("pos_z", 0)),
+	}
+
+
+## Regression #9: spotting a sunken floor pit must mark ONLY the pit cell as CELL_HAZARD and let the bot turn
+## away and explore past it to reach faults on the far side of the room (not paint safe neighbours as hazards).
+func _check_pit_turnaround() -> Dictionary:
+	var err_log := ErrorLog.new()
+	var level := Node3D.new()
+	var body := StaticBody3D.new()
+	level.add_child(body)
+	# 9 m x 4.5 m corridor: x in [-2.25, +6.75], z in [-2.25, +2.25]. Pit dead ahead at (1.5, 0.0),
+	# error trigger on the far side at (4.5, 0.0).
+	var rects: Array[Rect2] = [Rect2(-2.25, -2.25, 9.0, 4.5)]
+	rects = _subtract_rect(rects, Rect2(1.5 - 0.9, -0.9, 1.8, 1.8))
+	for r in rects:
+		_add_box(body, Vector3(r.position.x + r.size.x * 0.5, -FLOOR_THICK * 0.5, r.position.y + r.size.y * 0.5),
+				Vector3(r.size.x, FLOOR_THICK, r.size.y))
+	_add_recessed_box(body, 1.5, 0.0, 1.8, 1.8, PIT_DEPTH)
+	var wy := WALL_HEIGHT * 0.5
+	_add_box(body, Vector3(2.25, wy, -(2.25 + WALL_THICK * 0.5)), Vector3(9.5, WALL_HEIGHT, WALL_THICK))
+	_add_box(body, Vector3(2.25, wy, 2.25 + WALL_THICK * 0.5), Vector3(9.5, WALL_HEIGHT, WALL_THICK))
+	_add_box(body, Vector3(-(2.25 + WALL_THICK * 0.5), wy, 0.0), Vector3(WALL_THICK, WALL_HEIGHT, 5.0))
+	_add_box(body, Vector3(6.75 + WALL_THICK * 0.5, wy, 0.0), Vector3(WALL_THICK, WALL_HEIGHT, 5.0))
+	_add_error_trigger(level, "FAR", 4.5, 0.0, 1.6, 1.6, err_log)
+	var player := _make_test_player(Vector3(0.0, 0.05, 0.0))
+	level.add_child(player)
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+
+	var bot := Explorer.new()
+	bot.explore_seed = 3
+	bot.max_seconds = 60.0
+	bot.cell_size = 1.5
+	bot.fall_depth = 6.0
+	bot.stop_when_explored = true
+	level.add_child(bot)
+	bot.begin(null, player, err_log)
+	var res: Dictionary = await bot.finished
+	level.queue_free()
+	await process_frame
+	await process_frame
+
+	var pit_found := false
+	var far_found := false
+	for f: Dictionary in res.get("faults", []):
+		if String(f["kind"]) == "hole":
+			pit_found = true
+		elif String(f["kind"]) == "error":
+			far_found = true
+	var cov: Dictionary = res.get("coverage", {})
+	return {
+		"pit_found": pit_found,
+		"far_error_found": far_found,
+		"hazard_count": int(cov.get("hazard_count", 0)),
+		"visited_count": int(cov.get("visited_count", 0)),
+		"stop_reason": String(res.get("stop_reason", "")),
 	}
 
 

@@ -334,10 +334,10 @@ func _step(delta: float) -> void:
 
 	# 1. Fall out of the world detection.
 	if not on_floor and pos.y < _min_safe_floor_y - fall_depth and vel_y < -3.0:
-		var fault_at := Vector3(pos.x, _min_safe_floor_y, pos.z)
+		var fault_at := Vector3(_air_entry_pos.x, _min_safe_floor_y, _air_entry_pos.z)
 		_record_fault("fall_out_of_world", _air_entry_pos, _air_entry_yaw, fault_at,
 				"fell %.1f m below safe floor (y=%.2f)" % [_min_safe_floor_y - pos.y, pos.y])
-		_mark_hazard_at(pos.x, pos.z)
+		_mark_unvisited_hazard(_air_entry_pos.x, _air_entry_pos.z)
 		_mark_current_target_hazard()
 		_recover_from(fault_at)
 		return
@@ -348,7 +348,7 @@ func _step(delta: float) -> void:
 		var fault_at := Vector3(pos.x, _air_entry_pos.y, pos.z)
 		_record_fault("hole", _air_entry_pos, _air_entry_yaw, fault_at,
 				"dropped %.2f m into floor pit" % drop)
-		_mark_hazard_at(pos.x, pos.z)
+		_mark_unvisited_hazard(pos.x, pos.z)
 		_mark_current_target_hazard()
 		_recover_from(fault_at)
 		return
@@ -412,10 +412,9 @@ func _step(delta: float) -> void:
 			if dc2 <= visit_r * visit_r:
 				_visit_cell(cur_cell, cx, cz, pos, space)
 
-		# 3. Forward floor-hole probe (every 2nd tick = 30 Hz, 0.16 m spacing at sprint speed).
-		if (_tick_count & 1) == 0 and elev_diff <= 0.75:
-			if _probe_hole_ahead(pos, space):
-				return
+		# 3. Forward floor-hole probe on solid floor (every tick so narrow seams are never stepped over).
+		if elev_diff <= 0.75:
+			_probe_hole_ahead(pos, space)
 
 	# 4. Path following & frontier selection.
 	if _path_pos >= _path_len:
@@ -432,13 +431,13 @@ func _step(delta: float) -> void:
 				_release_movement()
 				return
 
-	# Advance along planned grid waypoints.
+	# Advance along planned grid waypoints (tight arrive radius avoids cutting corners into adjacent pits/voids).
 	while _path_pos < _path_len:
 		var widx := _path[_path_pos]
 		var wx := _cell_world_x(widx % grid_size)
 		var wz := _cell_world_z(_cell_z(widx))
 		var dist := Vector2(wx - pos.x, wz - pos.z).length()
-		var arrive_r := cell_size * (0.24 if _path_pos == _path_len - 1 else 0.44)
+		var arrive_r := cell_size * (0.24 if _path_pos == _path_len - 1 else 0.28)
 		if dist <= arrive_r:
 			_path_pos += 1
 			if _path_pos < _path_len:
@@ -447,8 +446,13 @@ func _step(delta: float) -> void:
 			break
 
 	if _path_pos >= _path_len:
-		_release_movement()
-		return
+		# On confirmed safe visited cells, replan immediately without braking to zero between cells.
+		# On unvisited cells (e.g. stepping over a stuck pocket), release movement so the player settles in.
+		if _cells[cur_cell] == CELL_VISITED and _plan_next_frontier(pos, space):
+			pass
+		else:
+			_release_movement()
+			return
 
 	var target_idx := _path[_path_pos]
 	var target_world := Vector3(_cell_world_x(target_idx % grid_size), pos.y, _cell_world_z(_cell_z(target_idx)))
@@ -474,19 +478,20 @@ func _step(delta: float) -> void:
 
 
 ## Probes the floor directly ahead for sunken pits (`>= hole_drop_min` m) or narrow void seams/cracks.
-## Returns true if the bot altered its path to avoid a newly-marked pit hazard.
-func _probe_hole_ahead(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool:
+## Marks only verified pit cells as `CELL_HAZARD` and aborts the current path only if its next waypoint enters
+## that pit, so turning away from a known pit never paints safe neighbours as hazards.
+func _probe_hole_ahead(pos: Vector3, space: PhysicsDirectSpaceState3D) -> void:
 	var basis := _player.global_basis
 	var fwd := Vector3(-basis.z.x, 0.0, -basis.z.z)
 	if fwd.length_squared() < 1e-6:
-		return false
+		return
 	fwd = fwd.normalized()
 	var right := Vector3(-fwd.z, 0.0, fwd.x)
 
 	# Never probe through a solid wall or railing at waist height.
 	var waist_from := Vector3(pos.x, pos.y + 0.9, pos.z)
 	if _ray_hits(space, waist_from, waist_from + fwd * 0.65):
-		return false
+		return
 
 	var p1 := pos + fwd * 0.45
 	var r1 := _ray_down(space, p1, pos.y + 0.65, pos.y - fall_depth - 2.0)
@@ -503,24 +508,25 @@ func _probe_hole_ahead(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool:
 				_record_fault("hole", pos, yaw, pit_spot,
 						"sunken floor pit %.2f m deep" % drop)
 				var cur_cell := _world_to_cell(pos.x, pos.z)
-				var ahead := pos + fwd * 0.95
-				var ahead_cell := _world_to_cell(ahead.x, ahead.z)
-				if ahead_cell >= 0 and ahead_cell < _cell_count and ahead_cell != cur_cell:
-					_cells[ahead_cell] = CELL_HAZARD
-				if _path_pos < _path_len:
-					var pcell := _path[_path_pos]
-					if pcell >= 0 and pcell < _cell_count and pcell != cur_cell:
-						_cells[pcell] = CELL_HAZARD
-				_path_len = 0
-				_path_pos = 0
-				_release_movement()
-				return true
-		return false
+				var pit_cell := -1
+				var ahead := pos + fwd * 0.90
+				var r_ahead := _ray_down(space, ahead, pos.y + 0.65, pos.y - fall_depth - 2.0)
+				if not r_ahead.is_empty() and (pos.y - (r_ahead["position"] as Vector3).y) >= hole_drop_min:
+					pit_cell = _world_to_cell(ahead.x, ahead.z)
+				else:
+					pit_cell = _world_to_cell(p2.x, p2.z)
+				if pit_cell >= 0 and pit_cell < _cell_count and pit_cell != cur_cell and _cells[pit_cell] != CELL_VISITED:
+					_cells[pit_cell] = CELL_HAZARD
+				if _path_pos < _path_len and _path[_path_pos] == pit_cell:
+					_path_len = 0
+					_path_pos = 0
+					_release_movement()
+		return
 
 	# First ray missed completely (void): confirm at +8 cm to rule out zero-width tile seams.
 	var p2 := pos + fwd * 0.53
 	if not _ray_down(space, p2, pos.y + 0.65, pos.y - fall_depth - 2.0).is_empty():
-		return false
+		return
 
 	# Narrow void crack/seam vs wide open drop (or diagonal corner graze of a wide void):
 	# require solid floor across the full width of the far rim (centre + both sides), OR both sides of the gap.
@@ -537,7 +543,6 @@ func _probe_hole_ahead(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool:
 	if far_solid or sides_solid:
 		_record_fault("hole", pos, yaw, Vector3(p1.x, pos.y, p1.z),
 				"floor void gap / missing collider seam")
-	return false
 
 
 func _floor_near(space: PhysicsDirectSpaceState3D, at: Vector3, ref_y: float) -> bool:
@@ -629,7 +634,8 @@ func _visit_cell(cidx: int, cx: int, cz: int, pos: Vector3, space: PhysicsDirect
 	_cells[cidx] = CELL_VISITED
 	_visited_count += 1
 	var ray_y := pos.y + 1.15
-	var from := Vector3(pos.x, ray_y, pos.z)
+	var cell_x := _cell_world_x(cx)
+	var cell_z := _cell_world_z(cz)
 	for d in 4:
 		var nx := cx + _DIR_DX[d]
 		var nz := cz + _DIR_DZ[d]
@@ -637,8 +643,18 @@ func _visit_cell(cidx: int, cx: int, cz: int, pos: Vector3, space: PhysicsDirect
 			_blocked_edges[cidx] = _blocked_edges[cidx] | (1 << d)
 			continue
 		var nidx := nz * grid_size + nx
-		var to := Vector3(_cell_world_x(nx), ray_y, _cell_world_z(nz))
-		if _ray_hits(space, from, to):
+		var to_x := _cell_world_x(nx)
+		var to_z := _cell_world_z(nz)
+		# Check centre and +/- 0.28 m capsule-shoulder rays from cell centre to neighbour centre so
+		# doorways/jambs narrower than the player capsule are blocked immediately rather than snagged.
+		var perp_x := float(-_DIR_DZ[d]) * 0.28
+		var perp_z := float(_DIR_DX[d]) * 0.28
+		var blocked := (
+			_ray_hits(space, Vector3(cell_x, ray_y, cell_z), Vector3(to_x, ray_y, to_z))
+			or _ray_hits(space, Vector3(cell_x + perp_x, ray_y, cell_z + perp_z), Vector3(to_x + perp_x, ray_y, to_z + perp_z))
+			or _ray_hits(space, Vector3(cell_x - perp_x, ray_y, cell_z - perp_z), Vector3(to_x - perp_x, ray_y, to_z - perp_z))
+		)
+		if blocked:
 			_blocked_edges[cidx] = _blocked_edges[cidx] | (1 << d)
 			_blocked_edges[nidx] = _blocked_edges[nidx] | (1 << _DIR_OPP[d])
 		elif _cells[nidx] == CELL_UNKNOWN:
@@ -766,14 +782,20 @@ func _record_edge_fail() -> void:
 
 func _mark_hazard_at(wx: float, wz: float) -> void:
 	var cidx := _world_to_cell(wx, wz)
-	if cidx >= 0:
+	if cidx >= 0 and cidx < _cell_count:
+		_cells[cidx] = CELL_HAZARD
+
+
+func _mark_unvisited_hazard(wx: float, wz: float) -> void:
+	var cidx := _world_to_cell(wx, wz)
+	if cidx >= 0 and cidx < _cell_count and _cells[cidx] != CELL_VISITED:
 		_cells[cidx] = CELL_HAZARD
 
 
 func _mark_current_target_hazard() -> void:
 	if _path_pos < _path_len:
 		var tidx := _path[_path_pos]
-		if tidx >= 0 and tidx < _cell_count:
+		if tidx >= 0 and tidx < _cell_count and _cells[tidx] != CELL_VISITED:
 			_cells[tidx] = CELL_HAZARD
 
 
