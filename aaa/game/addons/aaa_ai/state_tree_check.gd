@@ -385,6 +385,13 @@ func _check_choice() -> Dictionary:
 		run.blackboard.set_value(&"hunger", 0.95)
 		out["margin" if margin > 0.0 else "no_margin"] = [little, _tick(run, 2).get_file(), run.changes, _last_reason(run)]
 		_done(run)
+	# A scored state whose children were taken out stays active and keeps its task.
+	var alone := State.group("alone", [], State.Choice.BEST_SCORE)
+	alone.switch_margin = 0.0
+	alone.tasks = [Probe.make("alone")]
+	var childless := _start(_tree([alone]))
+	out["childless"] = {"path": _tick(childless, 5), "changes": childless.changes, "told": (childless.agent as Agent).told}
+	_done(childless)
 	return out
 
 
@@ -564,6 +571,7 @@ func _check_bad_trees() -> Dictionary:
 		"unreachable": _tree([State.make("a"), State.group("lost", [State.make("inner")])]),
 		"never_chosen": _tree([not_scored]),
 		"never_taken": _tree([State.make("a", [], [Way.on_finished("b")]), State.make("b", [], [Way.when(on, "top")])], [], flags),
+		"nothing_to_choose": _tree([State.group("alone", [], State.Choice.BEST_SCORE)]),
 		"unknown_key": _tree([State.make("a", [], [], [Compare.is_true(&"onn")]), State.make("b")], [], flags),
 	}
 	var out := {}

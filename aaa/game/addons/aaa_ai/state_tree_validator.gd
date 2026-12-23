@@ -30,6 +30,8 @@ static func _check_settings(plan: AaaStateTreePlan) -> void:
 			for other in plan.states[state.parent].children:
 				if other < state.number and plan.states[other].source.name == source.name:
 					plan.report("bad_name", state.path, "two states here have this name")
+		if source.choice != Choice.IN_ORDER and state.children.is_empty():
+			plan.report("nothing_to_choose", state.path, "chooses among its children, but has none", false)
 		for i in range(state.first_task[state.depth], state.path_tasks.size()):
 			for problem in state.path_tasks[i].problems():
 				plan.report("bad_setting", state.path, "task %d %s" % [i - state.first_task[state.depth] + 1, problem])

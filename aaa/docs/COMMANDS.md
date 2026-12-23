@@ -1823,7 +1823,7 @@ run.history()                                   # last 16 changes: time, from, t
   for fixed frame times.
 - **`tree.validate()`** returns each problem with its state's path. Fatal, and refused by `add`: missing or ambiguous target, a
   loop of instant transitions within one tick, a state inside itself, bad names or settings. Only told: unreachable states,
-  transitions never taken, unknown blackboard keys. A loop made by custom conditions is not foreseen; it is cut off
+  transitions never taken, unknown blackboard keys, a choice by score without children. A loop made by custom conditions is not foreseen; it is cut off
   after 8 changes a tick with a warning. Call `rebuild()` after changing a tree in code.
 - **Debug view**: add an `AaaStateTreeLabel` (a `Label3D`) under the agent and set its `run`.
 
@@ -1838,6 +1838,8 @@ Cost at 60 frames a second, 10 ticks a second an agent, the guard's 15 states an
 |---|---|---|---|
 | 100 | 0.12 ms | 0.17 to 0.19 ms | 0.2 to 1.0 ms |
 | 1,000 | 1.4 to 1.5 ms | 2.2 to 2.4 ms | 5.5 to 5.7 ms |
+
+Another shared machine (2.1 GHz) took about twice that: 0.29 ms (p99 0.50) for 100 agents, 3.2 ms (4.8) for 1,000.
 
 The limit is 1 ms for 100 agents, mean and p99; the test allows twice that.
 

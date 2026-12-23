@@ -113,7 +113,8 @@ func _add_state(source: AaaStateTreeState, parent: int, around: Array[AaaStateTr
 		state.path_task_depths.append(state.depth)
 	state.first_task.append(state.path_tasks.size())
 	task_slots = maxi(task_slots, state.path_tasks.size())
-	if source.choice == AaaStateTreeState.Choice.BEST_SCORE and source.switch_margin >= 0.0:
+	var can_choose := source.children.any(func(child: AaaStateTreeState) -> bool: return child != null)
+	if can_choose and source.choice == AaaStateTreeState.Choice.BEST_SCORE and source.switch_margin >= 0.0:
 		state.reconsider.append(state.number)
 
 	for i in source.transitions.size():

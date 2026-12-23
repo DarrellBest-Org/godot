@@ -107,6 +107,7 @@ def _assert_choice(got: dict[str, Any]) -> None:
     assert abs(shares["eat"] - 500) < 100 and abs(shares["hide"] - 1250) < 100 and abs(shares["idle"] - 250) < 100
     assert got["no_margin"][:3] == ["hide", "hide", 1]
     assert got["margin"] == ["hide", "eat", 2, "another scores higher"]
+    assert got["childless"] == {"path": "top/alone", "changes": 1, "told": ["+alone"]}
 
 
 def _assert_freed(got: dict[str, Any]) -> None:
@@ -158,6 +159,7 @@ def _assert_bad_trees(got: dict[str, Any]) -> None:
         "unreachable": ("unreachable", "top/lost"),
         "never_chosen": ("unreachable", "top/pick/never"),
         "never_taken": ("never_taken", "top/a"),
+        "nothing_to_choose": ("nothing_to_choose", "top/alone"),
         "unknown_key": ("unknown_key", "top/a"),
     }
     assert set(got) == {*fine, *fatal, *warned}
