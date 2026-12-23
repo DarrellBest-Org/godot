@@ -148,6 +148,41 @@ TEST_CASE("[SceneTree][ProbeGIVolume] Geometry collection") {
 		CHECK_MESSAGE(volume->get_triangle_count() == 24, "Two static boxes inside; far away, dynamic, see-through and hidden ones are left out.");
 	}
 
+	SUBCASE("Shader materials are traced, blended ones let light through") {
+		// The dummy renderer cannot run shaders: the triangles must survive with their fallback colour.
+		Ref<Shader> opaque_shader;
+		opaque_shader.instantiate();
+		opaque_shader->set_code("shader_type spatial; void fragment() { ALBEDO = COLOR.rgb; }");
+		Ref<ShaderMaterial> opaque;
+		opaque.instantiate();
+		opaque->set_shader(opaque_shader);
+		Ref<Shader> blended_shader;
+		blended_shader.instantiate();
+		blended_shader->set_code("shader_type spatial; void fragment() { ALPHA = 0.3; }");
+		Ref<ShaderMaterial> blended;
+		blended.instantiate();
+		blended->set_shader(blended_shader);
+
+		MeshInstance3D *wall = memnew(MeshInstance3D);
+		wall->set_mesh(box);
+		wall->set_material_override(opaque);
+		scene->add_child(wall);
+		MeshInstance3D *twin = memnew(MeshInstance3D);
+		twin->set_mesh(box);
+		twin->set_material_override(opaque);
+		twin->set_position(Vector3(2, 0, 0));
+		scene->add_child(twin);
+		MeshInstance3D *water = memnew(MeshInstance3D);
+		water->set_mesh(box);
+		water->set_material_override(blended);
+		scene->add_child(water);
+
+		volume->rebuild_geometry();
+		CHECK(volume->get_triangle_count() == 24);
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_triangle_count() == 24, "Rebuilding gives the same geometry.");
+	}
+
 	SUBCASE("Meshes near the box are traced too") {
 		MeshInstance3D *roof = memnew(MeshInstance3D);
 		roof->set_mesh(box);

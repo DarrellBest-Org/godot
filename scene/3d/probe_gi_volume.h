@@ -30,12 +30,35 @@
 
 #pragma once
 
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
 #include "core/variant/typed_array.h"
 #include "scene/3d/node_3d.h"
 #include "servers/rendering/rendering_server_types.h"
 
 class Light3D;
 class MultiMeshInstance3D;
+
+// What a shader material really outputs on one mesh surface: one colour per run of `stride` triangles.
+struct ProbeGIShadedSurface {
+	struct Key {
+		ObjectID mesh;
+		ObjectID material;
+		int surface = 0;
+
+		bool operator==(const Key &p_other) const { return mesh == p_other.mesh && material == p_other.material && surface == p_other.surface; }
+		uint32_t hash() const {
+			uint32_t h = hash_murmur3_one_64(uint64_t(mesh));
+			h = hash_murmur3_one_64(uint64_t(material), h);
+			return hash_fmix32(hash_murmur3_one_32(uint32_t(surface), h));
+		}
+	};
+	typedef HashMap<Key, ProbeGIShadedSurface> Cache;
+
+	LocalVector<Color> albedo; // Alpha 0 where the material drew nothing. Empty if it could not be rendered.
+	LocalVector<Color> emission;
+	int stride = 1;
+};
 
 // A box of irradiance probes relit every frame on the GPU (Forward+ only). The probes trace rays against the static
 // meshes inside the box, so bounce light follows the sun, lights switching on and off, and walls that are rebuilt
@@ -59,6 +82,8 @@ class ProbeGIVolume : public Node3D {
 	// Automatic rebuilds (the volume moved or resized) run at most this often, in seconds; rebuild_geometry() is immediate.
 	static constexpr double REBUILD_INTERVAL = 0.5;
 	double rebuild_cooldown = 0.0;
+	// Kept between automatic rebuilds, because it reads back from the GPU; rebuild_geometry() renders it again.
+	ProbeGIShadedSurface::Cache shaded_surfaces;
 	float geometry_margin = 10.0f; // A roof or wall outside the box still keeps the sky out.
 
 	// Set by set_custom_geometry(): traced instead of the meshes under scene_root. In the volume's local space.
@@ -81,6 +106,7 @@ class ProbeGIVolume : public Node3D {
 	void _collect_lights(Node *p_node);
 	void _update_lights();
 	void _queue_rebuild();
+	void _collect_geometry();
 
 protected:
 	void _notification(int p_what);

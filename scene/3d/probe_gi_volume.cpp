@@ -30,6 +30,7 @@
 
 #include "probe_gi_volume.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/templates/hash_map.h"
@@ -42,6 +43,7 @@
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 #include "scene/resources/multimesh.h"
+#include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
 
 namespace {
@@ -57,7 +59,8 @@ Vector2 vec3_to_oct(Vector3 p_n) {
 }
 
 // Surface reflectance for probe rays: a material's base colour (texture sampled at the triangle's centre) and its
-// emission. Shader materials without an "albedo" parameter get a neutral grey.
+// emission. Shader materials are rendered instead (render_shaded_surfaces); where that is not possible, they get their
+// "albedo" parameter, or a neutral grey.
 struct SurfaceLook {
 	Color albedo = Color(0.6, 0.6, 0.6);
 	Color emission = Color(0, 0, 0);
@@ -65,6 +68,7 @@ struct SurfaceLook {
 	Vector2 uv_scale = Vector2(1, 1);
 	Vector2 uv_offset;
 	bool two_sided = false;
+	bool shaded = false; // A custom shader: only running it tells the colour.
 	bool see_through = false; // Glass, water: light passes, so probe rays must not stop on it.
 
 	SurfaceLook() = default;
@@ -103,6 +107,7 @@ struct SurfaceLook {
 			// Blended shaders write ALPHA without a scissor or hash threshold (the same test the scene shader uses).
 			Ref<Shader> shader = shader_material->get_shader();
 			if (shader.is_valid()) {
+				shaded = true;
 				const String code = shader->get_code();
 				see_through = code.contains("ALPHA") && !code.contains("ALPHA_SCISSOR_THRESHOLD") && !code.contains("ALPHA_HASH_SCALE") && !code.contains("depth_prepass_alpha");
 			}
@@ -122,22 +127,178 @@ struct SurfaceLook {
 			const int y = CLAMP(int(uv.y * 32.0), 0, 31);
 			c *= albedo_image->get_pixel(x, y).srgb_to_linear();
 		}
-		// Real materials reflect at most ~90%; brighter values would make the bounce run away.
-		c.r = MIN(c.r, 0.9f);
-		c.g = MIN(c.g, 0.9f);
-		c.b = MIN(c.b, 0.9f);
-		c.a = 1.0;
-		return c;
+		return clamp_albedo(c);
+	}
+
+	// Real materials reflect at most ~90%; brighter values would make the bounce run away.
+	static Color clamp_albedo(const Color &p_color) {
+		return Color(MIN(p_color.r, 0.9f), MIN(p_color.g, 0.9f), MIN(p_color.b, 0.9f));
 	}
 };
 
 // Mesh data as the sink reads it: fetched once per mesh surface, however many instances share it.
 struct SurfaceData {
+	Array arrays;
+	uint64_t format = 0;
 	PackedVector3Array verts;
 	PackedInt32Array indices;
 	PackedVector2Array uvs;
 	bool triangles = false;
 };
+
+// A mesh surface whose shader material has to be rendered to know its colour.
+struct ShadeRequest {
+	ProbeGIShadedSurface::Key key;
+	Ref<Material> material;
+	const SurfaceData *surface = nullptr; // Owned by GeometrySink::surfaces.
+};
+
+// Vertex `p_indices[i]` of every element, for an array with any number of values per vertex.
+template <typename T>
+Variant expand_vertices(const Variant &p_array, int p_vertex_count, const LocalVector<int> &p_indices) {
+	const Vector<T> source = p_array;
+	const int width = source.size() / p_vertex_count;
+	Vector<T> expanded;
+	expanded.resize(p_indices.size() * width);
+	T *w = expanded.ptrw();
+	const T *r = source.ptr();
+	for (uint32_t i = 0; i < p_indices.size(); i++) {
+		for (int k = 0; k < width; k++) {
+			w[i * width + k] = r[p_indices[i] * width + k];
+		}
+	}
+	return expanded;
+}
+
+// Runs the materials of the requested surfaces and reads back what they output. Every sampled triangle gets a cell of a
+// few pixels in one shared image, laid out through UV2, and keeps its other vertex data (UV, colors, custom arrays).
+// Because the whole triangle is squeezed into its cell, textures are read from the mipmap that averages over it.
+void render_shaded_surfaces(const LocalVector<ShadeRequest> &p_requests, ProbeGIShadedSurface::Cache &r_cache) {
+	constexpr int CELL = 4; // Pixels.
+	constexpr int MAX_SAMPLES = 4096; // Per surface. Denser meshes share one sample between neighbouring triangles.
+	constexpr int MAX_CELLS = 512 * 512; // Per image, 2048 pixels wide.
+
+	uint32_t begin = 0;
+	while (begin < p_requests.size()) {
+		// As many surfaces as fit one mesh and one image.
+		LocalVector<int> strides;
+		LocalVector<int> samples;
+		int cell_count = 0;
+		uint32_t end = begin;
+		while (end < p_requests.size() && end - begin < uint32_t(RSE::MAX_MESH_SURFACES)) {
+			const SurfaceData &surface = *p_requests[end].surface;
+			const int tri_count = (surface.indices.is_empty() ? surface.verts.size() : surface.indices.size()) / 3;
+			const int stride = MAX(1, Math::division_round_up(tri_count, MAX_SAMPLES));
+			const int sample_count = Math::division_round_up(tri_count, stride);
+			if (end > begin && cell_count + sample_count > MAX_CELLS) {
+				break;
+			}
+			strides.push_back(stride);
+			samples.push_back(sample_count);
+			cell_count += sample_count;
+			end++;
+		}
+
+		const int columns = MAX(1, int(Math::ceil(Math::sqrt(double(cell_count)))));
+		const Vector2 cell_uv = Vector2(1.0, 1.0) / columns;
+		Ref<ArrayMesh> mesh;
+		mesh.instantiate();
+		TypedArray<RID> materials;
+		int cell = 0;
+		for (uint32_t r = begin; r < end; r++) {
+			const SurfaceData &surface = *p_requests[r].surface;
+			LocalVector<int> indices;
+			PackedVector2Array uv2;
+			for (int i = 0; i < samples[r - begin]; i++, cell++) {
+				const int first = i * strides[r - begin] * 3;
+				const Vector2 corner = Vector2(cell % columns, cell / columns) * cell_uv;
+				for (int k = 0; k < 3; k++) {
+					indices.push_back(surface.indices.is_empty() ? first + k : surface.indices[first + k]);
+					uv2.push_back(corner + Vector2(k == 1 ? cell_uv.x : 0.0, k == 2 ? cell_uv.y : 0.0));
+				}
+			}
+			Array arrays;
+			arrays.resize(Mesh::ARRAY_MAX);
+			const int vertex_count = surface.verts.size();
+			for (int a = 0; a < Mesh::ARRAY_MAX; a++) {
+				if (a == Mesh::ARRAY_INDEX || a == Mesh::ARRAY_BONES || a == Mesh::ARRAY_WEIGHTS || a == Mesh::ARRAY_TEX_UV2) {
+					continue;
+				}
+				const Variant &source = surface.arrays[a];
+				switch (source.get_type()) {
+					case Variant::PACKED_VECTOR3_ARRAY: {
+						arrays[a] = expand_vertices<Vector3>(source, vertex_count, indices);
+					} break;
+					case Variant::PACKED_VECTOR2_ARRAY: {
+						arrays[a] = expand_vertices<Vector2>(source, vertex_count, indices);
+					} break;
+					case Variant::PACKED_COLOR_ARRAY: {
+						arrays[a] = expand_vertices<Color>(source, vertex_count, indices);
+					} break;
+					case Variant::PACKED_FLOAT32_ARRAY: {
+						arrays[a] = expand_vertices<float>(source, vertex_count, indices);
+					} break;
+					case Variant::PACKED_BYTE_ARRAY: {
+						arrays[a] = expand_vertices<uint8_t>(source, vertex_count, indices);
+					} break;
+					default: {
+					} break;
+				}
+			}
+			arrays[Mesh::ARRAY_TEX_UV2] = uv2;
+			uint64_t custom_formats = 0;
+			for (int c = 0; c < RSE::ARRAY_CUSTOM_COUNT; c++) {
+				custom_formats |= surface.format & (uint64_t(Mesh::ARRAY_FORMAT_CUSTOM_MASK) << (Mesh::ARRAY_FORMAT_CUSTOM_BASE + c * Mesh::ARRAY_FORMAT_CUSTOM_BITS));
+			}
+			mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), BitField<Mesh::ArrayFormat>(custom_formats));
+			materials.push_back(p_requests[r].material->get_rid());
+		}
+
+		// Empty on renderers that can't do this (the dummy one).
+		const TypedArray<Image> images = RS::get_singleton()->bake_render_uv2(mesh->get_rid(), materials, Size2i(columns, columns) * CELL);
+		Ref<Image> albedo_image;
+		Ref<Image> emission_image;
+		if (images.size() > RSE::BAKE_CHANNEL_EMISSION) {
+			albedo_image = images[RSE::BAKE_CHANNEL_ALBEDO_ALPHA];
+			emission_image = images[RSE::BAKE_CHANNEL_EMISSION];
+		}
+
+		cell = 0;
+		for (uint32_t r = begin; r < end; r++) {
+			ProbeGIShadedSurface shaded;
+			shaded.stride = strides[r - begin];
+			if (albedo_image.is_valid() && emission_image.is_valid()) {
+				for (int i = 0; i < samples[r - begin]; i++, cell++) {
+					const Vector2i origin = Vector2i(cell % columns, cell / columns) * CELL;
+					Color albedo(0, 0, 0, 0);
+					Color emission(0, 0, 0);
+					int covered = 0;
+					// Only the pixels whose centre is well inside the triangle.
+					for (int y = 0; y < CELL - 1; y++) {
+						for (int x = 0; x + y < CELL - 1; x++) {
+							const Color c = albedo_image->get_pixel(origin.x + x, origin.y + y);
+							if (c.a > 0.0f) {
+								albedo += c;
+								emission += emission_image->get_pixel(origin.x + x, origin.y + y);
+								covered++;
+							}
+						}
+					}
+					if (covered > 0) {
+						albedo /= covered;
+						albedo.a = 1.0;
+						emission /= covered;
+						emission.a = 1.0;
+					}
+					shaded.albedo.push_back(albedo);
+					shaded.emission.push_back(emission);
+				}
+			}
+			r_cache.insert(p_requests[r].key, shaded);
+		}
+		begin = end;
+	}
+}
 
 struct GeometrySink {
 	AABB bounds;
@@ -149,6 +310,15 @@ struct GeometrySink {
 	// Ref<> in the caller (mesh, instance, override) keeps every key alive for the whole rebuild.
 	HashMap<const Material *, SurfaceLook> looks;
 	HashMap<const Mesh *, LocalVector<SurfaceData>> surfaces;
+
+	// Triangles waiting for the colour their shader material gives them, by the surface they came from.
+	struct ShadedTriangle {
+		int triangle = 0; // In the output arrays.
+		int source = 0; // In the mesh surface.
+	};
+	bool render_shaders = true;
+	HashMap<ProbeGIShadedSurface::Key, LocalVector<ShadedTriangle>> shaded_triangles;
+	LocalVector<ShadeRequest> requests;
 
 	const SurfaceLook &look_for(const Ref<Material> &p_material) {
 		const Material *key = p_material.ptr();
@@ -171,6 +341,8 @@ struct GeometrySink {
 				continue;
 			}
 			const Array arrays = p_mesh->surface_get_arrays(s);
+			list[s].arrays = arrays;
+			list[s].format = p_mesh->surface_get_format(s);
 			list[s].verts = arrays[Mesh::ARRAY_VERTEX];
 			list[s].indices = arrays[Mesh::ARRAY_INDEX];
 			list[s].uvs = arrays[Mesh::ARRAY_TEX_UV];
@@ -194,6 +366,13 @@ struct GeometrySink {
 			if (look.see_through) {
 				continue;
 			}
+			LocalVector<ShadedTriangle> *waiting = nullptr;
+			ProbeGIShadedSurface::Key key;
+			if (look.shaded && render_shaders) {
+				key.mesh = p_mesh->get_instance_id();
+				key.material = material->get_instance_id();
+				key.surface = int(s);
+			}
 			const int tri_count = indices.is_empty() ? verts.size() / 3 : indices.size() / 3;
 			for (int t = 0; t < tri_count; t++) {
 				int idx[3];
@@ -216,9 +395,49 @@ struct GeometrySink {
 				if (uvs.size() == verts.size()) {
 					uv = (uvs[idx[0]] + uvs[idx[1]] + uvs[idx[2]]) / 3.0;
 				}
+				if (look.shaded && render_shaders) {
+					if (!waiting) {
+						HashMap<ProbeGIShadedSurface::Key, LocalVector<ShadedTriangle>>::Iterator e = shaded_triangles.find(key);
+						if (!e) {
+							e = shaded_triangles.insert(key, LocalVector<ShadedTriangle>());
+							requests.push_back({ key, material, &surface });
+						}
+						waiting = &e->value;
+					}
+					waiting->push_back({ int(albedo.size()), t });
+				}
 				albedo.push_back(look.albedo_at(uv));
 				emission.push_back(look.emission);
 				flags.push_back(look.two_sided ? 1 : 0);
+			}
+		}
+	}
+
+	// Replaces the guessed colour of shader materials with the real one. `r_cache` ends up with the surfaces in use.
+	void shade(ProbeGIShadedSurface::Cache &r_cache) {
+		ProbeGIShadedSurface::Cache used;
+		LocalVector<ShadeRequest> missing;
+		for (const ShadeRequest &request : requests) {
+			ProbeGIShadedSurface::Cache::Iterator e = r_cache.find(request.key);
+			if (e) {
+				used.insert(request.key, e->value);
+			} else {
+				missing.push_back(request);
+			}
+		}
+		render_shaded_surfaces(missing, used);
+		r_cache = used;
+
+		Color *albedo_ptr = albedo.ptrw();
+		Color *emission_ptr = emission.ptrw();
+		for (const KeyValue<ProbeGIShadedSurface::Key, LocalVector<ShadedTriangle>> &E : shaded_triangles) {
+			const ProbeGIShadedSurface &shaded = r_cache[E.key];
+			for (const ShadedTriangle &triangle : E.value) {
+				const uint32_t sample = triangle.source / shaded.stride;
+				if (sample < shaded.albedo.size() && shaded.albedo[sample].a > 0.0f) {
+					albedo_ptr[triangle.triangle] = SurfaceLook::clamp_albedo(shaded.albedo[sample]);
+					emission_ptr[triangle.triangle] = shaded.emission[sample];
+				}
 			}
 		}
 	}
@@ -268,6 +487,11 @@ AABB ProbeGIVolume::get_aabb() const {
 }
 
 void ProbeGIVolume::rebuild_geometry() {
+	shaded_surfaces.clear(); // Meshes and materials may have changed.
+	_collect_geometry();
+}
+
+void ProbeGIVolume::_collect_geometry() {
 	geometry_dirty = false;
 	if (!is_inside_tree()) {
 		return;
@@ -287,9 +511,13 @@ void ProbeGIVolume::rebuild_geometry() {
 	Node *root = has_node(scene_root) ? get_node(scene_root) : nullptr;
 	GeometrySink sink;
 	sink.bounds = get_global_transform().xform(get_aabb()).grow(0.01 + geometry_margin);
+	// With hardware ray tracing the renderer reads the colours itself, and this geometry is only a stand-in.
+	const RenderingDevice *rd = RD::get_singleton();
+	sink.render_shaders = !(rd && rd->has_feature(RD::SUPPORTS_RAY_QUERY) && GLOBAL_GET("rendering/ray_tracing/enabled"));
 	if (root) {
 		collect_geometry(root, sink);
 	}
+	sink.shade(shaded_surfaces);
 	triangle_count = sink.albedo.size();
 	RS::get_singleton()->probe_gi_volume_set_geometry(volume, sink.triangles, sink.albedo, sink.emission, sink.flags);
 	refresh_lights();
@@ -503,7 +731,7 @@ void ProbeGIVolume::_notification(int p_what) {
 				rebuild_delay_frames--;
 			} else if (geometry_dirty && rebuild_cooldown <= 0.0) {
 				// A moving volume would otherwise collect and upload its geometry every frame.
-				rebuild_geometry();
+				_collect_geometry();
 				rebuild_cooldown = REBUILD_INTERVAL;
 			}
 			if (lights_follow) {
