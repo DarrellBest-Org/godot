@@ -368,6 +368,25 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
     validate.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
 
+    audit = commands.add_parser(
+        "audit",
+        help="find what wastes disk space, VRAM and frame time (extends validate, Godot-free with incremental cache)",
+    )
+    audit.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
+    audit.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
+    audit.add_argument(
+        "--max-materials", type=int, default=8, metavar="N", help="maximum material slots per model or mesh node"
+    )
+    audit.add_argument(
+        "--max-texels-per-meter",
+        type=float,
+        default=2048.0,
+        metavar="PX",
+        help="3D texel density ceiling used to flag textures larger than they can show",
+    )
+    audit.add_argument("--no-cache", action="store_true", help="ignore and skip updating the incremental audit cache")
+    audit.add_argument("--strict", action="store_true", help="exit 1 when any actionable finding is reported")
+
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
@@ -549,6 +568,14 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
+        "audit": lambda: platform.audit(
+            args.folders or None,
+            max_texture=args.max_texture,
+            max_materials=args.max_materials,
+            max_texels_per_meter=args.max_texels_per_meter,
+            use_cache=not args.no_cache,
+            strict=args.strict,
+        ),
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,

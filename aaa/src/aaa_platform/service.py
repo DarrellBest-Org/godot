@@ -37,6 +37,7 @@ from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
+from aaa_platform.audit import DEFAULT_MAX_MATERIALS, DEFAULT_MAX_TEXELS_PER_METER, AssetAuditor
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -117,6 +118,7 @@ class Platform:
         self.baselines = BaselineStore(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
         self.validator = AssetValidator(self.settings, self.godot)
+        self.auditor = AssetAuditor(self.settings)
 
     # --- environment ----------------------------------------------------------------------------------------
 
@@ -168,6 +170,27 @@ class Platform:
     def validate(self, under: list[str] | None = None, max_texture: int = DEFAULT_MAX_TEXTURE) -> dict[str, Any]:
         """Broken references, files that fail to load, textures over budget, stale imports."""
         return self.validator.validate(under, max_texture)
+
+    def audit(
+        self,
+        under: list[str] | None = None,
+        *,
+        max_texture: int = DEFAULT_MAX_TEXTURE,
+        max_materials: int = DEFAULT_MAX_MATERIALS,
+        max_texels_per_meter: float = DEFAULT_MAX_TEXELS_PER_METER,
+        use_cache: bool = True,
+        strict: bool = False,
+    ) -> dict[str, Any]:
+        """Space- and time-waste audit extending validate: unused/unsure assets, duplicates, oversized or
+        uncompressed/unmipmapped textures, meshes without LODs, too many materials, and empty _process scripts."""
+        return self.auditor.audit(
+            under,
+            max_texture=max_texture,
+            max_materials=max_materials,
+            max_texels_per_meter=max_texels_per_meter,
+            use_cache=use_cache,
+            strict=strict,
+        )
 
     def import_assets(self) -> dict[str, Any]:
         # Fetch first, as every other Godot command does (Godot.ensure_imported): a fresh clone has the downloads'

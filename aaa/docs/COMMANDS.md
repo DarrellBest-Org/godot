@@ -44,6 +44,7 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
+| `aaa audit [res://FOLDER ...] [--max-texture PX] [--max-materials N] [--max-texels-per-meter PX] [--no-cache] [--strict]` | Space- and time-waste audit (extends `aaa validate`, Godot-free with incremental cache): unused assets (computed paths listed as `unsure`, never `unused`), duplicate files, textures larger than they can show, missing mipmaps or VRAM compression, meshes without LODs, too many materials, scripts with empty `_process`/`_physics_process`. Each finding carries `size_bytes`, `savings_bytes`, `vram_savings_bytes` and `fix`; `--strict` exits 1 on any finding |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
@@ -87,6 +88,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
+| `audit_assets` | service, CLI and MCP (`tests/test_audit.py`) | see "Asset audit" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
@@ -309,6 +311,30 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 
 Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
 which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
+
+## Asset audit
+
+`aaa audit` (MCP `audit_assets`, `src/aaa_platform/audit.py`) extends `aaa validate` to find what wastes disk space,
+VRAM and frame time without launching Godot. It keeps an incremental per-file cache (keyed on `mtime_ns` and file
+size under `artifacts/audit_cache/`, disabled with `--no-cache`) so a 10,000-file project runs cold in under 20 s
+and warm in under 3 s.
+
+| Kind | Meaning | Size / savings |
+|---|---|---|
+| `unused` | An asset that no scene, resource, script, config or used `.gltf`/`.lmbake` references directly or transitively | Disk size and estimated VRAM saved by deleting it |
+| `unsure` | Unreferenced asset matched by a computed path in a script (`%`, `+`, `.format`, `.path_join`, `DirAccess`, `Path.Combine`) — listed under `unsure`, never as `unused`, and excluded from guaranteed savings | File size reported under `unsure_bytes` |
+| `duplicate` | Byte-identical file (or matching Git LFS SHA-256 OID) keeping one canonical copy (preferring a used copy) | Disk bytes saved by removing extra copies |
+| `oversized_texture` | Texture larger than it can show: exceeds import `process/size_limit`, `--max-texture` (default 4096), or every bounded UI (`TextureRect`/`Sprite2D`) / 3D (`Decal`/`Sprite3D`/primitive `MeshInstance3D` at `--max-texels-per-meter`, default 2048 px/m) display size | Estimated disk and VRAM bytes saved by downscaling |
+| `missing_mipmaps` | 2D texture (`importer="texture"`, >= 32 px) with `mipmaps/generate=false` | File size; fix enables mipmaps |
+| `uncompressed_texture` | 2D texture (`importer="texture"`, >= 32 px) with `compress/mode` neither 2 (VRAM Compressed) nor 4 (Basis Universal) | File size and estimated VRAM bytes saved by switching to `compress/mode=2` |
+| `no_lods` | Imported 3D mesh (`.glb`/`.gltf`/`.obj`) with LOD generation disabled (skipping `.glb` models with their own `_mid`/`_far` meshes) | Model file size; fix enables LODs |
+| `too_many_materials` | Model (`.glb`/`.gltf`/`.obj`) or scene mesh node exceeding `--max-materials` (default 8) | File size; fix merges materials |
+| `empty_process` | GDScript `_process` / `_physics_process` or C# `_Process` / `_PhysicsProcess` body that does nothing (`pass`, bare `return`, comments/docstrings only) | Script file size; fix removes the callback |
+
+Every finding includes `size_bytes`, `savings_bytes`, `vram_savings_bytes`, `detail` and `fix`. Top-level
+`disk_savings_bytes` and `vram_savings_bytes` deduplicate per file path so no file is double-counted, and
+`elapsed_ms`, `cpu_ms` and `memory_bytes` report the audit's own cost. Pass `--strict` to exit 1 when any
+actionable finding exists.
 
 ## Climbers (`addons/aaa_foliage/vine.gd`)
 

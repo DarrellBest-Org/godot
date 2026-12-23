@@ -506,6 +506,32 @@ async def validate_assets(folders: list[str] | None = None, max_texture: int = 4
     return await _call(lambda: platform().validate(folders, max_texture), _project_lock)
 
 
+@server.tool()
+async def audit_assets(
+    folders: list[str] | None = None,
+    max_texture: int = 4096,
+    max_materials: int = 8,
+    max_texels_per_meter: float = 2048.0,
+    use_cache: bool = True,
+    strict: bool = False,
+) -> dict[str, Any]:
+    """Audits the project (or the given res:// folders) for wasted disk space, VRAM and frame time without
+    starting Godot (cached by mtime+size): unused assets (with computed-path matches listed separately as
+    unsure, never unused), duplicate files, textures larger than they can show, missing mipmaps or VRAM
+    compression, meshes without LODs, too many materials per model/node, and scripts with empty _process or
+    _physics_process callbacks. Each finding carries its size in bytes, savings and fix."""
+    return await _call(
+        lambda: platform().audit(
+            folders,
+            max_texture=max_texture,
+            max_materials=max_materials,
+            max_texels_per_meter=max_texels_per_meter,
+            use_cache=use_cache,
+            strict=strict,
+        )
+    )
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 
