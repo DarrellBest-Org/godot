@@ -59,6 +59,8 @@ EXPECTED = {
     "baseline_check",
     "baseline_approve",
     "baseline_list",
+    "perf_gate",
+    "perf_approve",
     "run_capture_at",
     "run_events",
     "run_report",

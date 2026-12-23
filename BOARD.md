@@ -37,9 +37,26 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G18 | Camera rigs, step 5: handheld shake on a camera path (seeded, per shot: amplitude and speed), measured in the run's record; the pool trailer's fifth shot is handheld | Claude (walkingcorpses) | in review | `claude/camera-rigs` | #164 | 2026-12-22 14:05 | stacked on #160; cold review fixed, fresh-clone QA in the PR; the amount of shake is Darrell's call |
 | G18 | Camera rigs, step 5b: a camera that follows a target: a camera path's `aim_at` (a node, with an offset) keeps the camera aimed at it while it moves along the path, also when the target moves; the aim measured in the run's record | Claude (walkingcorpses) | in review | `claude/camera-follow` | #224 | 2026-12-22 21:56 | stacked on #164; cold review fixed, fresh-clone QA in the PR; no pool shot uses it yet |
 | T2 | Measured default thresholds for the FLIP and LPIPS verdicts of `aaa baseline check --metric`: the pool's run-to-run noise and a one-stop lighting change measured per view, defaults set between them, so `--metric flip` and `--metric lpips` work without `--threshold` | Claude (walkingcorpses) | in review | `claude/metric-thresholds` | #213 | 2026-12-22 20:02 | RTX 3080 numbers; Thor baselines (step 1) not touched; cold review fixed, fresh-clone QA in the PR |
-| R3 | Ray traced lighting, open items from the reviews of #227: the bright edge the screen space gather leaves behind large objects, SSAO and SSIL counted twice with a gather, the pool without ray tracing beside a reference | Claude (Angel's thread) | in progress | `feature/project-thread-da1fd0` | | 2026-12-22 22:32 | engine C++, base `aaa/4.7`; GPU times owed on Thor |
-| R3, R4 | `ProbeGIVolume` without ray tracing: read the real colour of custom shader materials instead of assuming 60% grey (follows PR 251) | Claude (Angel's thread) | in progress | `feature/project-thread-da1fd0` | | 2026-12-23 02:10 | engine C++, base `aaa/4.7` |
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
+| G15 | Perception add-on: sight, hearing, memory, debug view | Antigravity swarm (Angel, on Thor) | claimed | `aaa/perception` | | 2026-12-23 04:43 | |
+| G17 | Sound through rooms and doorways, reverb from the room | Antigravity swarm (Angel, on Thor) | claimed | `aaa/acoustics` | | 2026-12-23 04:43 | |
+| R14 | Terrain add-on | Antigravity swarm (Angel, on Thor) | claimed | `aaa/terrain` | | 2026-12-23 09:15 | |
+| T11 | Crash reports and telemetry | Antigravity swarm (Angel, on Thor) | claimed | `aaa/telemetry` | | 2026-12-23 09:15 | |
+| T13 | Memory and load budgets | Antigravity swarm (Angel, on Thor) | claimed | `aaa/budgets` | | 2026-12-23 09:15 | |
+| G25 | Lip sync from recorded speech | Antigravity swarm (Angel, on Thor) | claimed | `aaa/lipsync` | | 2026-12-23 09:15 | |
+| G19 | Networking add-on | Antigravity swarm (Angel, on Thor) | claimed | `aaa/netcode` | | 2026-12-23 09:15 | |
+| G11 | Hair and the resting face | Antigravity swarm (Angel, on Thor) | claimed | `aaa/hair` | | 2026-12-23 09:15 | |
+| G9 | Valley oak, toyon, elderberry and dead trees | Antigravity swarm (Angel, on Thor) | claimed | `aaa/trees` | | 2026-12-23 09:15 | |
+| G10 | Motion matching in C++: pose database, search, inertialization; foot slide measured | Claude (Angel's thread) | in review | `claude/motion-matching`, `claude/motion-matching-tests` | #278, #279 | 2026-12-23 09:20 | engine C++, base `aaa/4.7` |
+| G15 | The navmesh follows destruction (piece 1) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/nav-tiles` | | 2026-12-23 09:20 | |
+| G15 | Smart objects (piece 2) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/smart-objects` | | 2026-12-23 09:20 | |
+| G13 | Physics benchmark (piece 3) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/physics-bench` | | 2026-12-23 09:20 | |
+| G21 | Saving off the main thread (piece 4) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/save-async` | | 2026-12-23 09:20 | |
+| G22 | Subtitles and captions (piece 5) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/subtitles` | | 2026-12-23 09:20 | |
+| G23, G22 | Menus work with a pad and in every language (piece 6) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/ui-audit` | | 2026-12-23 09:20 | |
+| T12 | A bot that explores (piece 7) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/explorer` | | 2026-12-23 09:20 | |
+| T15 | Scene diffs and merges people can read (piece 8) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/scene-diff` | | 2026-12-23 09:20 | |
+| G24 | Rumble patterns (piece 10) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/haptics` | | 2026-12-23 09:20 | |
 
 ## Free to claim (highest impact first)
 
@@ -50,8 +67,5 @@ From the catalog's build order. Claim one by adding a row above.
 - T8: first engine patches (script-bound lightmap bake, froxel fog resolution)
 - R7: hardware ray-traced reflections
 - G6: large-world streaming layer
-- R14, R13: terrain and water
-- G14: destruction
+- R13: water
 - G18, G16: cinematics sequencer, VFX graph
-| G15 | Perception add-on: sight, hearing, memory, debug view | Antigravity swarm (Angel, on Thor) | claimed | `aaa/perception` | | 2026-12-23 04:43 | |
-| G17 | Sound through rooms and doorways, reverb from the room | Antigravity swarm (Angel, on Thor) | claimed | `aaa/acoustics` | | 2026-12-23 04:43 | |

@@ -16,4 +16,6 @@ func _ready() -> void:
 	var volume: Node3D = ClassDB.instantiate(VOLUME)
 	volume.set("size", size)
 	volume.set("probe_counts", probe_counts)
+	# It reads the meshes under its own parent unless told otherwise, and that is this node, which has none.
+	volume.set("scene_root", NodePath("../.."))
 	add_child(volume)
