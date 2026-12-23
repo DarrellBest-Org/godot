@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://addons/aaa_render/shaders/impostor_lit.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="res://foliage/trees/blue_elderberry_far_albedo.png" id="2_albedo"]
+[ext_resource type="Texture2D" path="res://foliage/trees/blue_elderberry_far_normal.png" id="3_normal"]
+[ext_resource type="Texture2D" path="res://foliage/trees/blue_elderberry_far_leaf.png" id="4_leaf"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_impostor"]
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/albedo_atlas = ExtResource("2_albedo")
+shader_parameter/normal_atlas = ExtResource("3_normal")
+shader_parameter/leaf_atlas = ExtResource("4_leaf")
+shader_parameter/frames = 8
+shader_parameter/center = Vector3(-0.366381, 3.33513, -0.0373583)
+shader_parameter/radius = 7.03687
+shader_parameter/roughness = 0.623
+shader_parameter/self_shadow_density = 4.5
+
+[sub_resource type="QuadMesh" id="QuadMesh_impostor"]
+material = SubResource("ShaderMaterial_impostor")
+size = Vector2(2, 2)
+
+[node name="blue_elderberry_far" type="MeshInstance3D"]
+custom_aabb = AABB(-4.48725, -0.35, -4.39119, 8.24174, 7.37026, 8.70765)
+mesh = SubResource("QuadMesh_impostor")
