@@ -59,6 +59,7 @@ var scene_flag := ""
 var coverage_map_path := ""
 
 var _active := false
+var _finished_emitted := false
 var _harness: Node
 var _player: Node3D
 var _error_log: RefCounted
@@ -128,6 +129,11 @@ var _last_from_cell := -1
 var _last_to_dir := -1
 var _visited_count := 0
 var _frontier_resets := 0
+var _left_area_count := 0
+var _left_neg_x := 0
+var _left_pos_x := 0
+var _left_neg_z := 0
+var _left_pos_z := 0
 
 var _faults: Array[Dictionary] = []
 
@@ -161,6 +167,7 @@ func begin(harness: Node, player: Node3D, error_log: RefCounted = null) -> void:
 	_player = player
 	_error_log = error_log
 	_rng.seed = explore_seed
+	_finished_emitted = false
 	if _player == null or not is_instance_valid(_player):
 		_finish("player_freed")
 		return
@@ -248,6 +255,11 @@ func _reset_state() -> void:
 	_last_to_dir = -1
 	_visited_count = 0
 	_frontier_resets = 0
+	_left_area_count = 0
+	_left_neg_x = 0
+	_left_pos_x = 0
+	_left_neg_z = 0
+	_left_pos_z = 0
 	_faults.clear()
 	_step_samples = 0
 	_step_total_us = 0
@@ -263,8 +275,12 @@ func _physics_process(delta: float) -> void:
 		return
 	var t0 := Time.get_ticks_usec()
 	_step(delta)
+	if not is_instance_valid(self) or not _active:
+		return
 	var dt_us := Time.get_ticks_usec() - t0
-	_step_us[_step_samples % TIMING_CAP] = dt_us
+	var timing_cap := _step_us.size()
+	if timing_cap > 0:
+		_step_us[_step_samples % timing_cap] = dt_us
 	_step_samples += 1
 	_step_total_us += dt_us
 	if dt_us > _step_max_us:
@@ -351,6 +367,23 @@ func _step(delta: float) -> void:
 		_step_escape(delta, pos)
 		return
 
+	# Guard against positions outside the visit grid (e.g., player pushed off the map): count as "left the area"
+	# and steer back toward the grid origin without indexing past any PackedArray.
+	var cur_cell := _world_to_cell(pos.x, pos.z)
+	if cur_cell < 0:
+		_record_left_area(pos.x, pos.z)
+		_path_len = 0
+		_path_pos = 0
+		var home := Vector3(_origin_x, pos.y, _origin_z)
+		var back_err := _turn_towards(home)
+		if absf(back_err) < 45.0:
+			_press(&"move_forward")
+			_release(&"sprint")
+		else:
+			_release(&"move_forward")
+			_release(&"sprint")
+		return
+
 	# Update continuous floor elevation (ramps, stairs, upper floors) without accepting sudden trap drops.
 	if on_floor:
 		var step_diff := absf(pos.y - _last_floor_y)
@@ -369,16 +402,15 @@ func _step(delta: float) -> void:
 
 		var elev_diff := absf(pos.y - _last_floor_y)
 		# Mark current cell visited once near its centre and discover unobstructed neighbours.
-		var cidx := _world_to_cell(pos.x, pos.z)
-		if cidx >= 0 and elev_diff <= 0.55:
-			var cx := cidx % grid_size
-			var cz := _cell_z(cidx)
+		if elev_diff <= 0.55:
+			var cx := cur_cell % grid_size
+			var cz := _cell_z(cur_cell)
 			var wx := _cell_world_x(cx)
 			var wz := _cell_world_z(cz)
 			var dc2 := (pos.x - wx) * (pos.x - wx) + (pos.z - wz) * (pos.z - wz)
 			var visit_r := cell_size * 0.34
 			if dc2 <= visit_r * visit_r:
-				_visit_cell(cidx, cx, cz, pos, space)
+				_visit_cell(cur_cell, cx, cz, pos, space)
 
 		# 3. Forward floor-hole probe (every 2nd tick = 30 Hz, 0.16 m spacing at sprint speed).
 		if (_tick_count & 1) == 0 and elev_diff <= 0.75:
@@ -473,10 +505,12 @@ func _probe_hole_ahead(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool:
 				var cur_cell := _world_to_cell(pos.x, pos.z)
 				var ahead := pos + fwd * 0.95
 				var ahead_cell := _world_to_cell(ahead.x, ahead.z)
-				if ahead_cell >= 0 and ahead_cell != cur_cell:
+				if ahead_cell >= 0 and ahead_cell < _cell_count and ahead_cell != cur_cell:
 					_cells[ahead_cell] = CELL_HAZARD
-				if _path_pos < _path_len and _path[_path_pos] != cur_cell:
-					_cells[_path[_path_pos]] = CELL_HAZARD
+				if _path_pos < _path_len:
+					var pcell := _path[_path_pos]
+					if pcell >= 0 and pcell < _cell_count and pcell != cur_cell:
+						_cells[pcell] = CELL_HAZARD
 				_path_len = 0
 				_path_pos = 0
 				_release_movement()
@@ -587,6 +621,8 @@ func _release(action: StringName) -> void:
 
 
 func _visit_cell(cidx: int, cx: int, cz: int, pos: Vector3, space: PhysicsDirectSpaceState3D) -> void:
+	if cidx < 0 or cidx >= _cell_count or cx < 0 or cx >= grid_size or cz < 0 or cz >= grid_size:
+		return
 	_cell_visits[cidx] += 1
 	if _cells[cidx] == CELL_VISITED or _cells[cidx] == CELL_HAZARD:
 		return
@@ -715,7 +751,7 @@ func _update_current_edge(pos: Vector3) -> void:
 
 
 func _record_edge_fail() -> void:
-	if _last_from_cell < 0 or _last_to_dir < 0:
+	if _last_from_cell < 0 or _last_from_cell >= _cell_count or _last_to_dir < 0 or _last_to_dir >= 4:
 		return
 	var slot := _last_from_cell * 4 + _last_to_dir
 	_edge_fails[slot] = mini(_edge_fails[slot] + 1, 255)
@@ -742,11 +778,11 @@ func _mark_current_target_hazard() -> void:
 
 
 func _maybe_push_safe(pos: Vector3) -> void:
+	var cidx := _world_to_cell(pos.x, pos.z)
+	if cidx < 0 or _cells[cidx] == CELL_HAZARD:
+		return
 	var cur := _safe_pos[_safe_head]
 	if Vector2(pos.x - cur.x, pos.z - cur.z).length() < 1.5:
-		return
-	var cidx := _world_to_cell(pos.x, pos.z)
-	if cidx >= 0 and _cells[cidx] == CELL_HAZARD:
 		return
 	_safe_head = (_safe_head + 1) % SAFE_RING_SIZE
 	_safe_pos[_safe_head] = pos
@@ -901,11 +937,39 @@ func _player_velocity() -> Vector3:
 
 
 func _world_to_cell(wx: float, wz: float) -> int:
-	var cx := int(floor((wx - _origin_x) / cell_size + 0.5)) + _half_grid
-	var cz := int(floor((wz - _origin_z) / cell_size + 0.5)) + _half_grid
+	if not is_finite(wx) or not is_finite(wz) or cell_size <= 0.0 or grid_size <= 0 or _cell_count <= 0:
+		return -1
+	var fx := floor((wx - _origin_x) / cell_size + 0.5)
+	var fz := floor((wz - _origin_z) / cell_size + 0.5)
+	var min_g := -float(_half_grid)
+	var max_g := float(grid_size - _half_grid)
+	if fx < min_g or fx >= max_g:
+		return -1
+	if fz < min_g or fz >= max_g:
+		return -1
+	var cx := int(fx) + _half_grid
+	var cz := int(fz) + _half_grid
 	if cx < 0 or cx >= grid_size or cz < 0 or cz >= grid_size:
 		return -1
 	return cz * grid_size + cx
+
+
+func _record_left_area(wx: float, wz: float) -> void:
+	_left_area_count += 1
+	if not is_finite(wx) or not is_finite(wz) or cell_size <= 0.0:
+		return
+	var fx := floor((wx - _origin_x) / cell_size + 0.5)
+	var fz := floor((wz - _origin_z) / cell_size + 0.5)
+	var min_g := -float(_half_grid)
+	var max_g := float(grid_size - _half_grid)
+	if fx < min_g:
+		_left_neg_x += 1
+	elif fx >= max_g:
+		_left_pos_x += 1
+	if fz < min_g:
+		_left_neg_z += 1
+	elif fz >= max_g:
+		_left_pos_z += 1
 
 
 @warning_ignore("integer_division")
@@ -973,6 +1037,7 @@ func coverage_data() -> Dictionary:
 		"bounds": [min_cx - _half_grid, max_cx - _half_grid, min_cz - _half_grid, max_cz - _half_grid],
 		"visited_count": visited.size(),
 		"hazard_count": hazards.size(),
+		"left_area": _left_area_count,
 		"covered_area_m2": snappedf(float(visited.size()) * cell_size * cell_size, 0.1),
 		"visited_cells": visited,
 		"hazard_cells": hazards,
@@ -1049,8 +1114,8 @@ static func _fill_rect(img: Image, x0: int, y0: int, w: int, h: int, color: Colo
 
 
 func _cpu_stats() -> Dictionary:
-	var n := mini(_step_samples, TIMING_CAP)
-	if n == 0:
+	var n := mini(_step_samples, _step_us.size())
+	if n <= 0:
 		return {"mean": 0.0, "median": 0.0, "p95": 0.0, "max": 0.0, "ticks": 0}
 	var sample := _step_us.slice(0, n)
 	sample.sort()
@@ -1067,6 +1132,9 @@ func _cpu_stats() -> Dictionary:
 
 
 func _finish(stop_reason: String) -> void:
+	if _finished_emitted:
+		return
+	_finished_emitted = true
 	_active = false
 	set_physics_process(false)
 	set_process(false)
@@ -1092,6 +1160,13 @@ func _finish(stop_reason: String) -> void:
 		"fault_count": _faults.size(),
 		"faults_by_kind": by_kind,
 		"faults": _faults.duplicate(true),
+		"left_area": _left_area_count,
+		"left_area_sides": {
+			"neg_x": _left_neg_x,
+			"pos_x": _left_pos_x,
+			"neg_z": _left_neg_z,
+			"pos_z": _left_pos_z,
+		},
 		"coverage": coverage_data(),
 		"coverage_map": map_written,
 		"cpu_ms": float(cpu["p95"]),
@@ -1100,4 +1175,5 @@ func _finish(stop_reason: String) -> void:
 		"reason": "" if _faults.is_empty() else "%d fault(s) found during exploration" % _faults.size(),
 	}
 	finished.emit(report)
-	queue_free()
+	if is_instance_valid(self) and not is_queued_for_deletion():
+		queue_free()

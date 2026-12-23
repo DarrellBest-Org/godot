@@ -112,6 +112,7 @@ func _run() -> void:
 		"player_freed": await _check_player_freed(),
 		"exhausted_patrol": await _check_exhausted_patrol(),
 		"corner_graze": await _check_corner_graze(),
+		"out_of_grid": await _check_out_of_grid_four_sides(),
 		"os_engine_errors": _os_log.error_count(),
 	}
 
@@ -240,7 +241,8 @@ func _run_seeded_and_repro(work_dir: String) -> Dictionary:
 
 	var repro := await _verify_reproduction(player, err_log, reported)
 
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 	var cov: Dictionary = result.get("coverage", {})
 	return {
@@ -286,7 +288,8 @@ func _run_clean() -> Dictionary:
 	level.add_child(bot)
 	bot.begin(null, player, err_log)
 	var result: Dictionary = await bot.finished
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 	var cov: Dictionary = result.get("coverage", {})
 	return {
@@ -323,7 +326,8 @@ func _check_determinism() -> Dictionary:
 		bot.begin(null, player, err_log)
 		var res: Dictionary = await bot.finished
 		runs.append(res)
-		level.free()
+		level.queue_free()
+		await process_frame
 		await process_frame
 	var fa := JSON.stringify(runs[0].get("faults", []))
 	var fb := JSON.stringify(runs[1].get("faults", []))
@@ -558,7 +562,8 @@ func _check_missing_actions() -> Dictionary:
 	level.add_child(bot)
 	bot.begin(null, player, _os_log)
 	var result: Dictionary = await bot.finished
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 	_ensure_input_actions()
 	var cov: Dictionary = result.get("coverage", {})
@@ -627,7 +632,8 @@ func _check_ramp_elevation() -> Dictionary:
 	level.add_child(bot)
 	bot.begin(null, player, err_log)
 	var result: Dictionary = await bot.finished
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 
 	var cov: Dictionary = result.get("coverage", {})
@@ -695,7 +701,8 @@ func _check_deep_pit_landing() -> Dictionary:
 	if is_instance_valid(bot) and (done["report"] as Dictionary).is_empty():
 		bot._finish("done")
 	var faults: Array = (done["report"] as Dictionary).get("faults", [])
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 	return {"hole_found": hole_found, "fault_count": faults.size()}
 
@@ -728,7 +735,8 @@ func _check_error_overflow() -> Dictionary:
 		await physics_frame
 	bot._finish("done")
 	var faults: Array = (done["report"] as Dictionary).get("faults", [])
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 	var stale_seen := false
 	var overflow_seen := false
@@ -765,9 +773,8 @@ func _check_player_freed() -> Dictionary:
 		if done["emitted"]:
 			break
 		await physics_frame
-	if is_instance_valid(bot):
-		bot.free()
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 	return done
 
@@ -792,7 +799,8 @@ func _check_exhausted_patrol() -> Dictionary:
 	var far_idx := (bot._half_grid + 20) * bot.grid_size + (bot._half_grid + 20)
 	bot._cells[far_idx] = Explorer.CELL_VISITED
 	var result: Dictionary = await bot.finished
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 
 	# Also verify a 1-cell isolated box (no other reachable cells at all) throttles replans cleanly.
@@ -810,7 +818,8 @@ func _check_exhausted_patrol() -> Dictionary:
 	iso_level.add_child(iso_bot)
 	iso_bot.begin(null, iso_player, ErrorLog.new())
 	var iso_res: Dictionary = await iso_bot.finished
-	iso_level.free()
+	iso_level.queue_free()
+	await process_frame
 	await process_frame
 	return {
 		"stop_reason": String(result.get("stop_reason", "")),
@@ -851,10 +860,72 @@ func _check_corner_graze() -> Dictionary:
 	for f: Dictionary in bot._faults:
 		if String(f["kind"]) == "hole":
 			hole_reported = true
-	bot.free()
-	level.free()
+	level.queue_free()
+	await process_frame
 	await process_frame
 	return {"false_hole_reported": hole_reported}
+
+
+## Regression #8: walking/pushed off the visit grid on all four sides (-X, +X, -Z, +Z) must never index past any
+## PackedArray, must not wrap x into the next row, and must count those positions as "left_area" in the report.
+func _check_out_of_grid_four_sides() -> Dictionary:
+	var err_before := _os_log.error_count()
+	var built := _make_walled_box_level(8.0, 8.0, Vector3(0.0, 0.05, 0.0))
+	var level: Node3D = built["root"]
+	var player: CharacterBody3D = built["player"]
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+
+	var bot := Explorer.new()
+	bot.explore_seed = 5
+	bot.max_seconds = 30.0
+	bot.cell_size = 1.5
+	bot.grid_size = 4  # valid x, z in [-3.75, +2.25) around origin (0, 0)
+	bot.stop_when_explored = false
+	level.add_child(bot)
+	var done := {"report": {}}
+	bot.finished.connect(func(r: Dictionary) -> void: done["report"] = r)
+	bot.begin(null, player, _os_log)
+	await physics_frame
+
+	# Direct bounds checks: x outside must not wrap into the next row; NaN/INF must return -1.
+	var row_wrap_blocked := (
+		bot._world_to_cell(3.0, 0.0) == -1
+		and bot._world_to_cell(-4.5, 0.0) == -1
+		and bot._world_to_cell(0.0, 3.0) == -1
+		and bot._world_to_cell(0.0, -4.5) == -1
+		and bot._world_to_cell(NAN, 0.0) == -1
+		and bot._world_to_cell(0.0, INF) == -1
+	)
+
+	# Drive the player past each of the four grid boundaries (-X, +X, -Z, +Z) and let the bot tick there.
+	var sides: Array[Vector3] = [
+		Vector3(-5.0, 0.0, 0.0),
+		Vector3(3.75, 0.0, 0.0),
+		Vector3(0.0, 0.0, -5.0),
+		Vector3(0.0, 0.0, 3.75),
+	]
+	for spot_pos in sides:
+		player.call(&"place", spot_pos, 0.0)
+		for _t in 10:
+			await physics_frame
+
+	bot._finish("done")
+	var rep: Dictionary = done["report"]
+	level.queue_free()
+	await process_frame
+	await process_frame
+	var side_counts: Dictionary = rep.get("left_area_sides", {})
+	return {
+		"os_errors_during": _os_log.error_count() - err_before,
+		"row_wrap_blocked": row_wrap_blocked,
+		"left_area": int(rep.get("left_area", 0)),
+		"neg_x": int(side_counts.get("neg_x", 0)),
+		"pos_x": int(side_counts.get("pos_x", 0)),
+		"neg_z": int(side_counts.get("neg_z", 0)),
+		"pos_z": int(side_counts.get("pos_z", 0)),
+	}
 
 
 func _build_level(seeded: bool, specs: Array[Dictionary], err_log: ErrorLog) -> Dictionary:

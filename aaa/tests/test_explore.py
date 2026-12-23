@@ -279,6 +279,11 @@ def test_explorer_20_seeded_faults_clean_repro_determinism_and_budget(tmp_path: 
     assert reg["exhausted_patrol"]["cpu_ms"] <= 2.0 * explore.BOT_CPU_LIMIT_MS, reg["exhausted_patrol"]
     assert reg["exhausted_patrol"]["isolated_cpu_ms"] <= 2.0 * explore.BOT_CPU_LIMIT_MS, reg["exhausted_patrol"]
     assert reg["corner_graze"]["false_hole_reported"] is False, reg["corner_graze"]
+    oog = reg["out_of_grid"]
+    assert oog["os_errors_during"] == 0 and oog["row_wrap_blocked"] is True, oog
+    assert oog["left_area"] >= 4 and oog["neg_x"] > 0 and oog["pos_x"] > 0 and oog["neg_z"] > 0 and oog["pos_z"] > 0, (
+        oog
+    )
 
     # 8. Proof: coverage map PNG written by Godot and annotated PNG rendered by Python both exist with marked faults.
     assert seeded["coverage_map_saved"] is True and Path(seeded["coverage_map_path"]).is_file()

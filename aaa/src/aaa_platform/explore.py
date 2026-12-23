@@ -238,9 +238,12 @@ def summarize(
         "fault_count": len(faults),
         "faults_by_kind": dict(explore_data.get("faults_by_kind") or {}),
         "faults": faults,
+        "left_area": int(explore_data.get("left_area", 0)),
+        "left_area_sides": dict(explore_data.get("left_area_sides") or {}),
         "coverage": {
             "visited_count": int(cov.get("visited_count", 0)),
             "hazard_count": int(cov.get("hazard_count", 0)),
+            "left_area": int(cov.get("left_area", explore_data.get("left_area", 0))),
             "covered_area_m2": float(cov.get("covered_area_m2", 0.0)),
             "cell_size": float(cov.get("cell_size", 1.5)),
             "bounds": list(cov.get("bounds") or [0, 0, 0, 0]),
