@@ -16,6 +16,10 @@ from iNaturalist's open data set (`photos` and `observers` tables, 2026-12-22).
 | `photos/toyon_leaf_a.jpg`, `photos/toyon_leaf_b.jpg` (cropped) | *Heteromeles arbutifolia* | Heather (heatherliz), iNaturalist [observation](https://www.inaturalist.org/observations/02ff39e5-151c-4763-94ff-5be3c17167fc), [photo 140677889](https://www.inaturalist.org/photos/140677889) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `photos/western_redbud_leaf_a.jpg` (cropped) | *Cercis occidentalis* | Adam Kranz, iNaturalist [observation](https://www.inaturalist.org/observations/278e3ceb-889f-4517-b63f-a31f7121ef81), [photo 37853888](https://www.inaturalist.org/photos/37853888) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `photos/blue_elderberry_leaflet_a.jpg`, `photos/blue_elderberry_leaflet_b.jpg` (cropped) | *Sambucus cerulea* | Daniel Das, iNaturalist [observation](https://www.inaturalist.org/observations/83f77acb-f6e2-45c0-8555-7b2a683190e5), [photo 116924817](https://www.inaturalist.org/photos/116924817) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `photos/hollyleaf_cherry_leaf_a.jpg` (cropped) | *Prunus ilicifolia* | Christopher (c_dizzy), iNaturalist [observation](https://www.inaturalist.org/observations/b4ff9c87-7482-408f-a941-8b2db80d4ab9), [photo 170593784](https://www.inaturalist.org/photos/170593784) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `photos/hollyleaf_cherry_leaf_b.jpg` (cropped) | *Prunus ilicifolia* | Theo Summer, iNaturalist [observation](https://www.inaturalist.org/observations/011321eb-1aa3-430e-ac8d-5d796a3405ff), [photo 207492466](https://www.inaturalist.org/photos/207492466) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `photos/black_walnut_leaflet_a.jpg`, `photos/black_walnut_leaflet_b.jpg` (cropped) | *Juglans californica* | rlaortiz, iNaturalist [observation](https://www.inaturalist.org/observations/5f5dcada-232b-4916-b08b-10c6ca0cb5cd), [photo 454331345](https://www.inaturalist.org/photos/454331345) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `photos/black_walnut_leaflet_c.jpg` (cropped) | *Juglans californica* | Kyle Nessen, iNaturalist [observation](https://www.inaturalist.org/observations/ed252b2b-08c0-48d0-a22e-e931663c325a), [photo 51224804](https://www.inaturalist.org/photos/51224804) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 
 **A game that ships the white alder must credit Zack Abbey.** The other trees need no credit. Text to use:
 
@@ -27,5 +31,5 @@ Bark is from Poly Haven (CC0 1.0), the nearest scan to each species, nudged in c
 itself: [Bark Brown 02](https://polyhaven.com/a/bark_brown_02) (Rob Tuytel) for the oak,
 [Japanese Sycamore](https://polyhaven.com/a/japanese_sycamore) (Charlotte Baglioni) for the sycamore,
 [Chinese Hackberry Bark](https://polyhaven.com/a/chinese_hackberry_bark) (Charlotte Baglioni) for the
-alder, the toyon and the redbud, [Bark Willow 02](https://polyhaven.com/a/bark_willow_02) (Charlotte Baglioni) for the
-cottonwood and the elderberry.
+alder, the toyon, the redbud and the hollyleaf cherry, [Bark Willow 02](https://polyhaven.com/a/bark_willow_02) (Charlotte Baglioni) for the
+cottonwood, the elderberry and the walnut.
