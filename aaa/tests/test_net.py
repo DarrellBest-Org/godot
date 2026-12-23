@@ -73,6 +73,13 @@ def test_hand_computed_quantisation_bits_and_error_bounds() -> None:
     # 36-field schema (4 bits each): 104b hdr + 26b spawn hdr + 144b fields = 274 bits -> 35 B minimum.
     assert math.ceil((104 + 26 + 36 * 4) / 8) == 35
 
+    # Reordering condition for uniform +/- jitter_ms at 20 Hz (tick_dt = 50 ms):
+    # arrival intervals overlap iff 2 * jitter_ms > 50 ms; at jitter_ms = 35 ms, P(reorder) = 0.5*(20/70)^2.
+    jitter_ms, tick_ms = 35.0, 50.0
+    assert 2.0 * jitter_ms > tick_ms
+    p_reorder = 0.5 * ((2.0 * jitter_ms - tick_ms) / (2.0 * jitter_ms)) ** 2
+    assert p_reorder == pytest.approx(200.0 / 4900.0, rel=1e-6)
+
 
 def _expected_priority_counts(ticks: int = 60) -> tuple[int, int, int]:
     """Exact priority-accumulator schedule for distances 0 m, 25 m, 175 m (weights 1.0, 0.5, 0.125)."""
@@ -131,8 +138,10 @@ def test_quantisation_bit_packing_and_priority_order(net_report: dict[str, Any])
     q = net_report["quantisation"]
     assert q["bit_pack_ok"] is True and q["overflow_caught"] is True
     assert q["pos3_bits"] == [16, 14, 16] and q["pos3_total_bits"] == 46
-    assert q["pos3_max_axis_err_m"] <= 0.005 + 1e-6
-    assert q["pos3_max_3d_err_m"] <= q["pos3_bound_m"] + 1e-6
+    # Godot Vector3 stores IEEE-754 float32; at |x| <= 250 m, 1 ULP = 2^(floor(log2(250)) - 23) = 2^-16 m.
+    f32_ulp_250m = math.ldexp(1.0, math.floor(math.log2(250.0)) - 23)
+    assert q["pos3_max_axis_err_m"] <= 0.005 + f32_ulp_250m
+    assert q["pos3_max_3d_err_m"] <= q["pos3_bound_m"] + math.sqrt(3.0) * f32_ulp_250m
     assert q["pos3_bound_m"] == pytest.approx(math.sqrt(3.0) * 0.5 * 0.01, rel=1e-6)
     assert q["quat_bits"] == 32 and q["double_cover_ok"] is True
     expected_quat_bound = 2.0 * math.sqrt(6.0) / 1023.0
@@ -226,8 +235,8 @@ def test_scale_8_clients_1000_objects_bandwidth_convergence_and_cost(net_report:
     assert ov["packet_header"] + type_sum + ov["byte_padding"] == bw["total_bits"]
     assert bw["by_type"]["mover"]["bits"] > bw["by_type"]["prop"]["bits"]
     assert bw["by_field"]["mover.pos"]["bits"] > bw["by_field"]["mover.rot"]["bits"] > 0
-    assert len(bw["series"]["tick"]) == 80 and len(bw["series"]["total_kbps_per_client"]) == 80
-    assert len(bw["series"]["by_type_kbps"]["mover"]) == 80
+    assert len(bw["series"]["tick"]) == 120 and len(bw["series"]["total_kbps_per_client"]) == 120
+    assert len(bw["series"]["by_type_kbps"]["mover"]) == 120
 
     # Efficiency budget: fast server ticks and bounded memory with no steady-state allocation growth.
     cpu = sc["server_tick_ms"]

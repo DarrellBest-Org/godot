@@ -109,6 +109,7 @@ var _rstream := BitStream.new(1500)
 # Server SoA object table.
 var _slot_cap := 0
 var _slot_count := 0
+var _dead_slot_count := 0
 var _next_net_id := 1
 var _id_to_slot: Dictionary = {}
 var _tombstone_ids: Dictionary = {}  # net_id -> true while any client still needs OP_DESTROY
@@ -124,7 +125,6 @@ var _obj_values := PackedInt64Array()
 # Reusable candidate scratch buffers for server tick selection (zero allocation).
 var _cand_slots := PackedInt32Array()
 var _cand_op := PackedByteArray()
-var _cand_mask := PackedInt64Array()
 var _cand_prio := PackedFloat32Array()
 
 # Server clients and clock.
@@ -404,6 +404,7 @@ func destroy_object(net_id: int) -> void:
 	if s < 0 or _obj_alive[s] == 0:
 		return
 	_obj_alive[s] = 0
+	_dead_slot_count += 1
 	_id_to_slot.erase(net_id)
 	for i in range(_client_ids.size()):
 		var c: _ClientState = _clients[_client_ids[i]]
@@ -552,7 +553,6 @@ func _build_and_send_client_packet(c: _ClientState) -> void:
 			if st == CSTATE_DESTROY_PENDING and _should_send_unacked(c, s):
 				_cand_slots[cand_count] = s
 				_cand_op[cand_count] = OP_DESTROY
-				_cand_mask[cand_count] = 0
 				_cand_prio[cand_count] = DESTROY_PRIORITY
 				cand_count += 1
 			continue
@@ -579,7 +579,6 @@ func _build_and_send_client_packet(c: _ClientState) -> void:
 			if st == CSTATE_LEAVE_PENDING and _should_send_unacked(c, s):
 				_cand_slots[cand_count] = s
 				_cand_op[cand_count] = OP_DESPAWN
-				_cand_mask[cand_count] = 0
 				_cand_prio[cand_count] = DESPAWN_PRIORITY
 				cand_count += 1
 			continue
@@ -600,22 +599,14 @@ func _build_and_send_client_packet(c: _ClientState) -> void:
 
 		var weight := obj_base[s] / (1.0 + sqrt(d2) * inv_half_d)
 		var op := OP_UPDATE
-		var mask := 0
 		if c_spawn[s] == 0:
 			op = OP_SPAWN
 			weight *= spawn_priority_mult
-			mask = (1 << int(_schemas[obj_types[s]]["field_count"])) - 1
-		else:
-			mask = _compute_dirty_mask(c, s, obj_types[s])
-			if mask == 0:
-				c_acked_ver[s] = v
-				continue
 
 		var p := c_prio[s] + weight
 		c_prio[s] = p
 		_cand_slots[cand_count] = s
 		_cand_op[cand_count] = op
-		_cand_mask[cand_count] = mask
 		_cand_prio[cand_count] = p
 		cand_count += 1
 
@@ -655,20 +646,25 @@ func _build_and_send_client_packet(c: _ClientState) -> void:
 			var to := _cand_op[picked]
 			_cand_op[picked] = _cand_op[best]
 			_cand_op[best] = to
-			var tm := _cand_mask[picked]
-			_cand_mask[picked] = _cand_mask[best]
-			_cand_mask[best] = tm
 			var tp := _cand_prio[picked]
 			_cand_prio[picked] = _cand_prio[best]
 			_cand_prio[best] = tp
 
 		var s := _cand_slots[picked]
 		var op := _cand_op[picked]
-		var mask := _cand_mask[picked]
 		picked += 1
 
 		var tid := obj_types[s]
 		var schema: Dictionary = _schemas[tid]
+		var mask := 0
+		if op == OP_SPAWN:
+			mask = (1 << int(schema["field_count"])) - 1
+		elif op == OP_UPDATE:
+			mask = _compute_dirty_mask(c, s, tid)
+			if mask == 0:
+				c_acked_ver[s] = obj_ver[s]
+				c_prio[s] = 0.0
+				continue
 		var need_bits := _entry_bit_cost(schema, op, mask)
 		if need_bits > max_payload_bits:
 			oversized_entries += 1
@@ -1420,9 +1416,11 @@ func _poll_client_packets() -> void:
 
 
 func _alloc_slot() -> int:
-	for s in range(_slot_count):
-		if _obj_alive[s] == 0 and _obj_pending_destroys[s] == 0:
-			return s
+	if _dead_slot_count > 0:
+		for s in range(_slot_count):
+			if _obj_alive[s] == 0 and _obj_pending_destroys[s] == 0:
+				_dead_slot_count -= 1
+				return s
 	if _slot_count >= _slot_cap:
 		_ensure_slot_capacity(maxi(32, _slot_cap * 2))
 	var idx := _slot_count
@@ -1445,7 +1443,6 @@ func _ensure_slot_capacity(new_cap: int) -> void:
 	_obj_values.resize(new_cap * _stride)
 	_cand_slots.resize(new_cap)
 	_cand_op.resize(new_cap)
-	_cand_mask.resize(new_cap)
 	_cand_prio.resize(new_cap)
 	for i in range(_client_ids.size()):
 		(_clients[_client_ids[i]] as _ClientState).grow(old_cap, new_cap, _stride, _max_fields)
