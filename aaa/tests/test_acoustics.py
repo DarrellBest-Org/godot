@@ -178,11 +178,35 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
     assert losses[3] == pytest.approx(_hand_broadband_tl(26.0), abs=0.15)
     assert sweep[0]["cutoff_hz"] > 19000.0 and sweep[3]["cutoff_hz"] < 1200.0
 
-    # 6. Cross-fade between two openings of equal length without a jump at the midpoint.
+    # 6. Cross-fade between two symmetric openings (jambs at z=+2.5 and z=-2.5): check hand-computed weights & dirs.
     samples = report["crossfade"]["samples"]
     mid = next(s for s in samples if abs(s["z"]) < 1e-6)
+    z05 = next(s for s in samples if abs(s["z"] - 0.5) < 1e-6)
+
+    def _hand_door_eff(z_listener: float, z_jamb: float) -> tuple[float, float]:
+        d1, d2 = math.hypot(4.0, z_jamb), math.hypot(4.0, z_listener - z_jamb)
+        cos_t = (16.0 + z_jamb * (z_listener - z_jamb)) / (d1 * d2)
+        loss = 12.0 * math.sqrt(max(0.0, (1.0 - cos_t) * 0.5))
+        return d1 + d2, (d1 + d2) * 10.0 ** (loss / 20.0)
+
+    # At z=+2.0 (near North jamb z=+2.5): eff_S - eff_N >> band, so w2=0 and direction points straight at North jamb.
+    len_n20, eff_n20 = _hand_door_eff(2.0, 2.5)
+    _, eff_s20 = _hand_door_eff(2.0, -2.5)
+    assert eff_s20 - eff_n20 > max(2.0, 0.25 * eff_n20)
+    assert samples[0]["secondary_weight"] == pytest.approx(0.0, abs=1e-4)
+    assert samples[0]["distance_m"] == pytest.approx(len_n20, abs=0.02)
+    assert _angle_deg(samples[0]["dir"], [-4.0, 0.0, 0.5]) < 0.5
+    # At z=+0.5 (inside cross-fade band): verify exact smoothstep secondary weight against hand path lengths & bends.
+    _, eff_n05 = _hand_door_eff(0.5, 2.5)
+    _, eff_s05 = _hand_door_eff(0.5, -2.5)
+    t05 = min(max((eff_s05 - eff_n05) / max(2.0, 0.25 * eff_n05), 0.0), 1.0)
+    expected_w2_05 = 0.5 * (1.0 - t05 * t05 * (3.0 - 2.0 * t05))
+    assert z05["secondary_weight"] == pytest.approx(expected_w2_05, abs=0.01)
+    # At z=0.0 (equal length): exact 50/50 split centered between the two openings; at z=-2.0: 100% South jamb.
     assert mid["secondary_weight"] == pytest.approx(0.5, abs=1e-4)
-    assert samples[0]["dir"][2] > 0.25 and samples[-1]["dir"][2] < -0.25
+    assert _angle_deg(mid["dir"], [-1.0, 0.0, 0.0]) < 0.5
+    assert samples[-1]["secondary_weight"] == pytest.approx(0.0, abs=1e-4)
+    assert _angle_deg(samples[-1]["dir"], [-4.0, 0.0, -0.5]) < 0.5
     step_angles = [_angle_deg(a["dir"], b["dir"]) for a, b in itertools.pairwise(samples)]
     assert max(step_angles) < 16.0, step_angles
 
