@@ -35,6 +35,8 @@
 
 #include "scene/3d/visual_instance_3d.h"
 
+class Skeleton3D;
+class Skin;
 class Viewport;
 
 // Draws many copies of one VirtualMesh, each with its own cut of the cluster
@@ -42,6 +44,9 @@ class Viewport;
 // vertex buffer, one index pool and one multi-draw for all of them. The camera
 // skips clusters outside its view or behind others; shadows, probes and other
 // cameras draw the whole cut.
+// Copies of a skinned mesh each have their own pose. The culler bounds what the
+// bones do to each cluster, and the vertex shader moves only the vertices that are
+// drawn (Forward+ only; elsewhere they stay in the bind pose).
 // Needs RD::SUPPORTS_MULTI_DRAW_INDIRECT_FIRST_INSTANCE (Vulkan or Metal);
 // elsewhere every instance is drawn at the root (coarsest) cut.
 class VirtualMultiMeshInstance3D : public GeometryInstance3D {
@@ -67,6 +72,18 @@ private:
 	VirtualGeometryCuller::PushConstant push;
 	PackedByteArray frame_data;
 
+	bool posed = false; // The GPU gets the poses.
+	LocalVector<VirtualMesh::Pose> poses; // One per instance if the mesh is skinned.
+	LocalVector<AABB> pose_bounds; // Of each pose, in mesh space.
+	LocalVector<AABB> bone_bounds; // Of the vertices each bone moves, in the bind pose.
+	uint32_t vertex_skin_stride = 0; // In vec4.
+	uint32_t vertex_skin_size = 0; // Of all vertices, in vec4.
+	uint32_t pose_stride = 0; // In vec4.
+	uint32_t pose_set = 0; // The one of two that holds the last poses.
+	bool pose_sets_empty = false; // Neither has been written yet.
+	bool poses_changed = false;
+	bool transforms_changed = false;
+
 	void _virtual_mesh_changed();
 	void _rebuild();
 	void _build(const VirtualGeometryCuller::Cut *p_previous);
@@ -74,6 +91,9 @@ private:
 	uint32_t _pick_max_slot_count(const Ref<VirtualGeometryPages> &p_pages) const;
 	void _create_paged_surface(const VirtualGeometryPages &p_pages, uint32_t p_slot_count, const PackedInt32Array &p_indices);
 	void _upload_transforms();
+	void _reset_poses();
+	bool _set_pose(int p_instance, VirtualMesh::Pose &p_pose);
+	void _upload_poses();
 	void _frame_pre_draw();
 	void _queue_cut(const Viewport *p_viewport);
 
@@ -86,6 +106,10 @@ public:
 	Ref<VirtualMesh> get_virtual_mesh() const;
 	void set_instance_transforms(const TypedArray<Transform3D> &p_transforms);
 	TypedArray<Transform3D> get_instance_transforms() const;
+	// 12 floats for each bone of the skin, the rows of its transform from the bind pose.
+	void set_instance_pose(int p_instance, const PackedFloat32Array &p_bones);
+	// The pose p_skeleton has now. Without a skin, one is made from its rest pose.
+	void set_instance_pose_from_skeleton(int p_instance, const Skeleton3D *p_skeleton, const Ref<Skin> &p_skin = Ref<Skin>());
 	void set_lod_error_pixels(float p_pixels);
 	float get_lod_error_pixels() const;
 	void set_frustum_culling(bool p_enabled);

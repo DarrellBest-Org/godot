@@ -167,6 +167,7 @@ public:
 	bool is_empty() const;
 	// Bones deform it, and how is known well enough to pick a cut for a pose.
 	bool is_skinned() const { return bone_count > 0; }
+	int get_bone_count() const { return bone_count; } // That a pose needs at least.
 	// Fills in the rest of r_pose from its bones. False if there are too few of them.
 	bool measure_pose(Pose &r_pose) const;
 

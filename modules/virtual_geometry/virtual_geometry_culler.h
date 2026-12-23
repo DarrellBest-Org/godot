@@ -119,7 +119,8 @@ struct Tables {
 constexpr uint32_t CLUSTER_STRIDE = 4;
 
 // From the tables of a VirtualMesh. p_pages is null without streaming, else p_ranges are its ranges.
-Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const VirtualGeometryPages *p_pages);
+// With p_skinned, clusters without an error keep their spheres, as a pose can give them one.
+Tables build_tables(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedFloat32Array &p_cull, const VirtualGeometryPages *p_pages, bool p_skinned = false);
 
 struct CutSettings {
 	RID mesh;
@@ -136,6 +137,9 @@ struct CutSettings {
 	uint32_t min_slot_count = 0;
 	uint32_t max_slot_count = 0;
 	uint64_t mesh_size = 0; // Bytes of vertices and cluster indices that are always loaded, without streaming.
+	// Zero if the mesh isn't skinned, or drawn in its bind pose.
+	uint32_t bone_count = 0;
+	uint32_t pose_stride = 0; // Of an instance, in vec4.
 };
 
 // Video memory of all cuts, in bytes. Any thread may read it.
@@ -146,6 +150,18 @@ struct MemoryUsage {
 	SafeNumeric<uint64_t> other; // Meshes that aren't streamed, depth pyramids and small buffers.
 };
 const MemoryUsage &get_memory_usage();
+
+// Bones that move the clusters, for a cut with poses. The first two are the ones
+// of VirtualMesh with the same added for the parents of each chunk.
+struct SkinTables {
+	PackedInt32Array clusters;
+	PackedFloat32Array bends;
+	uint32_t first_chunk = 0; // In clusters.
+};
+SkinTables build_skin_tables(const PackedInt32Array &p_skin, const PackedFloat32Array &p_bend);
+
+// Bones and weights the way the vertex shader reads them.
+PackedByteArray build_vertex_skin(const PackedInt32Array &p_bones, const PackedFloat32Array &p_weights);
 
 struct Cut;
 
@@ -160,8 +176,13 @@ constexpr uint32_t READ_LIMIT = 4 * UPLOAD_LIMIT;
 // The cut is passed as an integer to fit in a Callable's bound arguments.
 // p_previous is the cut this one replaces, or 0. Its mesh has to be there still.
 void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_groups, const PackedInt32Array &p_clusters, const PackedFloat32Array &p_spheres, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
+// After cut_init(), for a cut with bones.
+void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const PackedInt32Array &p_cluster_skin, const PackedFloat32Array &p_cluster_bend, uint32_t p_first_chunk);
+// The poses of all instances, in the layout of the shader. The buffer keeps two sets,
+// as motion vectors need the ones of the frame before; p_set is the one to replace.
+void cut_set_poses(uint64_t p_cut, const PackedFloat32Array &p_poses, uint32_t p_set);
 // p_frame_data is a PushConstant, the frustum planes, the thresholds and the
-// instances, all relative to p_eye. p_viewport is the only one culled for.
+// instances, all relative to p_eye. With bones, a vec4 for each instance follows. p_viewport is the only one culled for.
 void cut_update(uint64_t p_cut, const PackedByteArray &p_frame_data, const Vector3 &p_eye, RID p_viewport);
 void cut_free(uint64_t p_cut);
 // Waits for the files still being read for cuts that are freed.

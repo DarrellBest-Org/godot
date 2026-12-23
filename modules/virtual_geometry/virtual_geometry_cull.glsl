@@ -28,6 +28,9 @@
 // With streaming, clusters come in pages and only some pages are loaded. select
 // also notes how much each page is wanted, for the CPU to load later.
 //
+// With SKINNED, every instance has a pose. The place and the error of a cluster are
+// bounds for what its bones do to it, the same ones as in VirtualMesh.
+//
 // After the depth prepass drew the early clusters:
 // late:          tests the others against the depth just drawn, so nothing that
 //                came into view is missing for a frame.
@@ -143,6 +146,42 @@ instances;
 vec3 to_view_origin(Instance instance, vec3 point) {
 	vec4 p = vec4(point, 1.0);
 	return vec3(dot(instance.row_x, p), dot(instance.row_y, p), dot(instance.row_z, p));
+}
+#endif
+
+#ifdef SKINNED
+layout(set = 0, binding = 20, std430) restrict readonly buffer Poses {
+	uint first; // Pose in skin.data; the others follow.
+	uint stride;
+	uint bone_count;
+	uint chunk_skin; // First chunk in cluster_skin.data.
+	vec4 cameras[]; // For each instance the camera in its space, and how uneven its scale is.
+}
+poses;
+
+layout(set = 0, binding = 21, std430) restrict readonly buffer Skin {
+	// A pose is the rows of the bones' transforms, how much each bone stretches, and
+	// how far each pair of bones pulls the surface apart.
+	vec4 data[];
+}
+skin;
+
+layout(set = 0, binding = 22, std430) restrict readonly buffer ClusterSkin {
+	uint data[]; // As in VirtualMesh, and the same for the parents of each chunk.
+}
+cluster_skin;
+
+vec4 get_bone_row(uint pose, uint bone, uint row) {
+	return skin.data[pose + bone * 3 + row];
+}
+
+float get_stretch(uint pose, uint bone) {
+	return skin.data[pose + poses.bone_count * 3 + (bone >> 2)][bone & 3];
+}
+
+vec3 move_by_bone(uint pose, uint bone, vec3 point) {
+	vec4 p = vec4(point, 1.0);
+	return vec3(dot(get_bone_row(pose, bone, 0), p), dot(get_bone_row(pose, bone, 1), p), dot(get_bone_row(pose, bone, 2), p));
 }
 #endif
 
@@ -315,6 +354,70 @@ float error_at(vec3 relative, float radius, float error, float scale) {
 	return error / max(length(relative) - radius * scale, 1e-6);
 }
 
+#if defined(SKINNED) && !defined(MODE_LATE)
+layout(set = 0, binding = 23, std430) restrict readonly buffer ClusterBend {
+	float data[]; // As cluster_skin.
+}
+cluster_bend;
+
+// VirtualMesh::_posed_error_acceptable() explains it. An error that is in two
+// clusters has to come out the same, so the compiler may not reorder this.
+float posed_error(vec3 center, float radius, float error, uint skin_at, uint bend_at, uint inst) {
+	if (error >= NO_PARENT) {
+		return error;
+	}
+	uint pose = poses.first + inst * poses.stride;
+	uint list = cluster_skin.data[skin_at];
+	uint bone_count = cluster_skin.data[skin_at + 1];
+	uint pair_count = cluster_skin.data[skin_at + 2];
+	precise float stretch = 0.0;
+	precise vec3 from = vec3(1e30);
+	precise vec3 to = vec3(-1e30);
+	// Of the rows. Each component of these vectors is for one column.
+	vec3 least[3] = vec3[3](vec3(1e30), vec3(1e30), vec3(1e30));
+	vec3 most[3] = vec3[3](vec3(-1e30), vec3(-1e30), vec3(-1e30));
+	for (uint i = 0; i < bone_count; i++) {
+		uint bone = cluster_skin.data[list + i];
+		precise vec3 moved = move_by_bone(pose, bone, center);
+		float bone_stretch = get_stretch(pose, bone);
+		precise float extent = bone_stretch * radius;
+		from = min(from, moved - extent);
+		to = max(to, moved + extent);
+		stretch = max(stretch, bone_stretch);
+		for (uint row = 0; row < 3; row++) {
+			vec3 basis = get_bone_row(pose, bone, row).xyz;
+			least[row] = min(least[row], basis);
+			most[row] = max(most[row], basis);
+		}
+	}
+	float spread = 0.0;
+	uint spreads = pose + poses.bone_count * 3 + (poses.bone_count + 3) / 4;
+	for (uint i = 0; i < pair_count; i++) {
+		uint pair = cluster_skin.data[list + bone_count + i];
+		spread = max(spread, skin.data[spreads + (pair >> 2)][pair & 3]);
+	}
+	precise vec3 x = most[0] - least[0];
+	precise vec3 y = most[1] - least[1];
+	precise vec3 z = most[2] - least[2];
+	precise vec3 turn = sqrt(x * x + y * y + z * z);
+	precise vec3 bend = vec3(cluster_bend.data[bend_at], cluster_bend.data[bend_at + 1], cluster_bend.data[bend_at + 2]);
+	precise float posed = error * sqrt(stretch * stretch + spread * spread) + dot(bend, turn);
+	posed *= params.pixels_per_unit;
+	if (params.orthogonal != 0) {
+		return posed * instances.data[inst].scale.x;
+	}
+	vec4 camera = poses.cameras[inst];
+	precise float distance_to_it;
+	if (bone_count == 1) {
+		distance_to_it = distance(camera.xyz, (from + to) * 0.5) - stretch * radius;
+	} else {
+		distance_to_it = distance(camera.xyz, clamp(camera.xyz, from, to));
+	}
+	precise float result = posed * camera.w / max(distance_to_it, 1e-6);
+	return result;
+}
+#endif
+
 #ifdef USE_LOD
 // Error in pixels of what replaces a group. The spheres nest and the errors grow
 // towards the root, so this does too.
@@ -323,6 +426,16 @@ float error_in_pixels(Group group, Instance instance) {
 		return group.error;
 	}
 	return error_at(to_view_origin(instance, vec3(group.x, group.y, group.z)), group.radius, group.error, instance.scale.x);
+}
+
+void get_errors(uint cluster, uint inst, Group finer, Group group, out float self_error, out float parent_error) {
+#ifdef SKINNED
+	self_error = posed_error(vec3(finer.x, finer.y, finer.z), finer.radius, finer.error, cluster * 6, cluster * 6, inst);
+	parent_error = posed_error(vec3(group.x, group.y, group.z), group.radius, group.error, cluster * 6 + 3, cluster * 6 + 3, inst);
+#else
+	self_error = error_in_pixels(finer, instances.data[inst]);
+	parent_error = error_in_pixels(group, instances.data[inst]);
+#endif
 }
 
 // A page that is not loaded can't be drawn. Its clusters count as if what
@@ -396,8 +509,33 @@ uint test_depth(vec3 relative, float radius) {
 	return high.z < farthest ? HIDDEN : SEEN; // Reversed Z: the nearest point has the largest depth.
 }
 
-void cluster_sphere(uint cluster, Instance instance, out vec3 relative, out float radius) {
+void cluster_sphere(uint cluster, uint inst, out vec3 relative, out float radius) {
+	Instance instance = instances.data[inst];
 	vec4 sphere = cluster_spheres.data[cluster];
+#ifdef SKINNED
+	// Every vertex ends up between where its bones move it, so a sphere around the
+	// spheres they make of this one holds it.
+	uint pose = poses.first + inst * poses.stride;
+	uint list = cluster_skin.data[cluster * 6];
+	uint bone_count = cluster_skin.data[cluster * 6 + 1];
+	vec3 from = vec3(1e30);
+	vec3 to = vec3(-1e30);
+	for (uint i = 0; i < bone_count; i++) {
+		uint bone = cluster_skin.data[list + i];
+		vec3 moved = move_by_bone(pose, bone, sphere.xyz);
+		float extent = get_stretch(pose, bone) * sphere.w;
+		from = min(from, moved - extent);
+		to = max(to, moved + extent);
+	}
+	vec3 center = (from + to) * 0.5;
+	float posed_radius = 0.0;
+	for (uint i = 0; i < bone_count; i++) {
+		uint bone = cluster_skin.data[list + i];
+		posed_radius = max(posed_radius, distance(center, move_by_bone(pose, bone, sphere.xyz)) + get_stretch(pose, bone) * sphere.w);
+	}
+	// The weights are rounded to 16 bits, so they don't quite add up to one.
+	sphere = vec4(center, posed_radius + (length(center) + posed_radius) * 2e-4);
+#endif
 	relative = to_view_origin(instance, sphere.xyz);
 	radius = sphere.w * instance.scale.x;
 }
@@ -415,8 +553,13 @@ void main() {
 	Chunk c = chunks.data[chunk];
 	if (c.error.x < NO_PARENT) {
 		// If even the parents are fine enough everywhere, so is something coarser.
+#ifdef SKINNED
+		float error = posed_error(c.sphere.xyz, c.sphere.w, c.error.x, poses.chunk_skin + chunk * 3, params.cluster_count * 6 + chunk * 3, inst);
+#else
 		Instance instance = instances.data[inst];
-		if (error_at(to_view_origin(instance, c.sphere.xyz), c.sphere.w, c.error.x, instance.scale.x) <= threshold(0)) {
+		float error = error_at(to_view_origin(instance, c.sphere.xyz), c.sphere.w, c.error.x, instance.scale.x);
+#endif
+		if (error <= threshold(0)) {
 			return;
 		}
 	}
@@ -473,12 +616,12 @@ void main() {
 	if (!next_cluster(inst, cluster)) {
 		return;
 	}
-	Instance instance = instances.data[inst];
 	Cluster c = clusters.data[cluster];
 	Group finer = groups.data[c.finer];
 	Group group = groups.data[c.group];
-	float self_error = error_in_pixels(finer, instance);
-	float parent_error = error_in_pixels(group, instance);
+	float self_error;
+	float parent_error;
+	get_errors(cluster, inst, finer, group, self_error, parent_error);
 	hide_missing(group.page, finer.page, self_error, parent_error);
 	uint from = first_accepting(self_error);
 	uint to = first_accepting(parent_error);
@@ -535,19 +678,19 @@ void main() {
 	if (!next_cluster(inst, cluster)) {
 		return;
 	}
-	Instance instance = instances.data[inst];
 	Cluster c = clusters.data[cluster];
 	Group finer = groups.data[c.finer];
 	Group group = groups.data[c.group];
-	float self_error = error_in_pixels(finer, instance);
-	float parent_error = error_in_pixels(group, instance);
+	float self_error;
+	float parent_error;
+	get_errors(cluster, inst, finer, group, self_error, parent_error);
 	if (parent_error <= budget.wanted_threshold) {
 		return; // At least as fine as the threshold of this frame.
 	}
 
 	vec3 relative;
 	float radius;
-	cluster_sphere(cluster, instance, relative, radius);
+	cluster_sphere(cluster, inst, relative, radius);
 	bool seen = true;
 	if ((params.flags & FLAG_FRUSTUM) != 0) {
 		for (int i = 0; i < 6; i++) {
@@ -671,7 +814,7 @@ void main() {
 	uint inst = entry.x;
 	vec3 relative;
 	float radius;
-	cluster_sphere(entry.y, instances.data[inst], relative, radius);
+	cluster_sphere(entry.y, inst, relative, radius);
 	uint triangles = clusters.data[entry.y].index_count / 3;
 	// Reorders the rejected part: seen ones from its start, the rest from its end.
 	if (test_depth(relative, radius) == SEEN) {

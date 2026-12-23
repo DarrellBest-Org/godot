@@ -85,6 +85,23 @@ static Array append_moved_vertices(const Array &p_arrays, uint32_t p_vertex_coun
 	return arrays;
 }
 
+// The bounds of a pose only hold for weights that add up to one.
+static void normalize_weights(PackedFloat32Array &r_weights, uint32_t p_influences) {
+	for (int i = 0; i < r_weights.size(); i += p_influences) {
+		float sum = 0.0f;
+		for (uint32_t k = 0; k < p_influences; k++) {
+			sum += r_weights[i + k];
+		}
+		if (Math::abs(sum - 1.0f) < 1e-4f) {
+			continue;
+		}
+		float *w = r_weights.ptrw() + i;
+		for (uint32_t k = 0; k < p_influences; k++) {
+			w[k] = sum > 1e-6f ? w[k] / sum : (k == 0 ? 1.0f : 0.0f);
+		}
+	}
+}
+
 Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3Array &p_seam_positions, bool p_preserve_area) {
 	ERR_FAIL_COND_V(p_arrays.size() != Mesh::ARRAY_MAX, ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_arrays[Mesh::ARRAY_VERTEX].get_type() != Variant::PACKED_VECTOR3_ARRAY, ERR_INVALID_PARAMETER, "VirtualMesh needs a PackedVector3Array of vertices.");
@@ -125,10 +142,11 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 	if (has_bones) {
 		bones = p_arrays[Mesh::ARRAY_BONES];
 		weights = p_arrays[Mesh::ARRAY_WEIGHTS];
-		skinning.bones = bones.ptr();
-		skinning.weights = weights.ptr();
 		skinning.influences = bones.size() / vertices.size();
 		ERR_FAIL_COND_V_MSG((skinning.influences != 4 && skinning.influences != 8) || bones.size() != vertices.size() * int(skinning.influences) || weights.size() != bones.size(), ERR_INVALID_PARAMETER, "VirtualMesh needs 4 or 8 bones and weights per vertex.");
+		normalize_weights(weights, skinning.influences);
+		skinning.bones = bones.ptr();
+		skinning.weights = weights.ptr();
 	}
 
 	LocalVector<uint8_t> locked;
@@ -156,6 +174,9 @@ Error VirtualMesh::create_from_arrays(const Array &p_arrays, const PackedVector3
 			WARN_PRINT("VirtualMesh leaves out custom vertex data, such as a third UV set.");
 			arrays[custom] = Variant(); // Its format is not in the arrays, so it couldn't be drawn.
 		}
+	}
+	if (has_bones) {
+		arrays[Mesh::ARRAY_WEIGHTS] = weights;
 	}
 	restored = false;
 

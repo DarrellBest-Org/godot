@@ -35,8 +35,11 @@
 #include "core/config/engine.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/skeleton_3d.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/3d/skin.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 #include "servers/rendering/rendering_server.h"
@@ -71,6 +74,7 @@ void VirtualMultiMeshInstance3D::_free() {
 		mesh = RID();
 	}
 	gpu = false;
+	posed = false;
 	geometry_memory = 0;
 	page_count = 0;
 	page_size = 0;
@@ -209,10 +213,23 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		root = virtual_mesh->get_cut_indices(Vector3(), 0.0f, 1.0f);
 	}
 	Array arrays;
+	PackedByteArray vertex_skin;
 	if (pages.is_null()) {
 		arrays = virtual_mesh->get_arrays().duplicate();
 		if (arrays.size() == Mesh::ARRAY_MAX && arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL) {
-			WARN_PRINT("VirtualMultiMeshInstance3D draws skinned meshes in their bind pose. VirtualMeshInstance3D can follow a skeleton.");
+			const PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+			const PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+			vertex_skin_stride = bones.size() / vertex_count / 4;
+			vertex_skin_size = vertex_count * vertex_skin_stride;
+			const uint32_t bone_count = virtual_mesh->get_bone_count();
+			const uint32_t pair_count = virtual_mesh->get_bone_pairs().size() / VirtualMesh::PAIR_STRIDE;
+			pose_stride = bone_count * 3 + Math::division_round_up(bone_count, 4u) + Math::division_round_up(pair_count, 4u);
+			posed = gpu && virtual_mesh->is_skinned() && OS::get_singleton()->get_current_rendering_method() == "forward_plus" && (vertex_skin_size + uint64_t(pose_stride) * instance_count * 2) * 4 * sizeof(float) <= VG_MAX_STORAGE;
+			if (posed) {
+				vertex_skin = VirtualGeometryCuller::build_vertex_skin(bones, weights);
+			} else {
+				WARN_PRINT("VirtualMultiMeshInstance3D draws this skinned mesh in its bind pose: poses need the Forward+ renderer, clusters with bones, and at most 128 MiB for them and the weights.");
+			}
 			arrays[Mesh::ARRAY_BONES] = Variant();
 			arrays[Mesh::ARRAY_WEIGHTS] = Variant();
 		}
@@ -245,11 +262,16 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 	}
 
 	multimesh = rs->multimesh_create();
-	rs->multimesh_allocate_data(multimesh, instance_count, RSE::MULTIMESH_TRANSFORM_3D, false, false, gpu);
+	rs->multimesh_allocate_data(multimesh, instance_count, RSE::MULTIMESH_TRANSFORM_3D, false, posed, gpu);
 	rs->multimesh_set_mesh(multimesh, mesh);
 	if (gpu) {
 		rs->multimesh_set_indirect_draw_count(multimesh, instance_count);
 	}
+	_reset_poses();
+	poses_changed = posed;
+	transforms_changed = posed;
+	pose_set = 0;
+	pose_sets_empty = true;
 	_upload_transforms();
 	set_base(multimesh);
 
@@ -269,6 +291,10 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		settings.min_slot_count = slot_count;
 		settings.max_slot_count = max_slot_count;
 		settings.mesh_size = geometry_memory; // The tables are added to it below.
+		if (posed) {
+			settings.bone_count = virtual_mesh->get_bone_count();
+			settings.pose_stride = pose_stride;
+		}
 		gpu_cut = VirtualGeometryCuller::cut_create(settings);
 
 		push = VirtualGeometryCuller::PushConstant();
@@ -279,9 +305,14 @@ void VirtualMultiMeshInstance3D::_build(const VirtualGeometryCuller::Cut *p_prev
 		push.page_vertices = pages.is_valid() ? pages->page_vertices : 0;
 		push.page_indices = pages.is_valid() ? pages->page_indices : 0;
 
-		const VirtualGeometryCuller::Tables tables = VirtualGeometryCuller::build_tables(virtual_mesh->get_cluster_lod(), pages.is_valid() ? pages->cluster_ranges : virtual_mesh->get_cluster_ranges(), virtual_mesh->get_cluster_cull(), pages.ptr());
+		const VirtualGeometryCuller::Tables tables = VirtualGeometryCuller::build_tables(virtual_mesh->get_cluster_lod(), pages.is_valid() ? pages->cluster_ranges : virtual_mesh->get_cluster_ranges(), virtual_mesh->get_cluster_cull(), pages.ptr(), posed);
 		geometry_memory += tables.get_size();
 		rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init).bind(uint64_t(gpu_cut), uint64_t(p_previous), tables.groups, tables.clusters, tables.spheres, tables.chunks, pages.is_valid() ? PackedInt32Array() : virtual_mesh->get_cluster_indices()));
+		if (posed) {
+			const VirtualGeometryCuller::SkinTables skin = VirtualGeometryCuller::build_skin_tables(virtual_mesh->get_cluster_skin(), virtual_mesh->get_cluster_bend());
+			geometry_memory += vertex_skin.size() + 2 * uint64_t(pose_stride) * instance_count * 4 * sizeof(float) + (skin.clusters.size() + skin.bends.size()) * sizeof(float);
+			rs->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_init_skin).bind(uint64_t(gpu_cut), vertex_skin, skin.clusters, skin.bends, skin.first_chunk));
+		}
 	}
 	update_gizmos();
 }
@@ -290,23 +321,176 @@ void VirtualMultiMeshInstance3D::_upload_transforms() {
 	if (multimesh.is_null()) {
 		return;
 	}
+	const int stride = posed ? 16 : 12;
 	Vector<float> buffer;
-	buffer.resize(instance_transforms.size() * 12);
+	buffer.resize_initialized(instance_transforms.size() * stride);
 	float *w = buffer.ptrw();
 	for (int i = 0; i < instance_transforms.size(); i++) {
 		const Transform3D &t = instance_transforms[i];
-		float *o = w + i * 12;
+		float *o = w + i * stride;
 		for (int r = 0; r < 3; r++) {
 			o[r * 4 + 0] = t.basis.rows[r].x;
 			o[r * 4 + 1] = t.basis.rows[r].y;
 			o[r * 4 + 2] = t.basis.rows[r].z;
 			o[r * 4 + 3] = t.origin[r];
 		}
+		if (posed) { // For the vertex shader.
+			o[12] = vertex_skin_size + (pose_set * instance_transforms.size() + i) * pose_stride;
+			o[13] = vertex_skin_stride;
+		}
+	}
+	if (posed) {
+		RS::get_singleton()->multimesh_set_custom_aabb(multimesh, get_aabb());
 	}
 	RS::get_singleton()->multimesh_set_buffer(multimesh, buffer);
 }
 
+// Gives instances without a pose the bind pose.
+void VirtualMultiMeshInstance3D::_reset_poses() {
+	if (!virtual_mesh->is_skinned() || !virtual_mesh->is_in_memory()) {
+		poses.clear();
+		pose_bounds.clear();
+		bone_bounds.clear();
+		return;
+	}
+	const uint32_t bone_count = virtual_mesh->get_bone_count();
+	if (bone_bounds.is_empty()) { // Else the mesh is the same as before.
+		const Array arrays = virtual_mesh->get_arrays();
+		const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+		const PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+		const PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+		const int influences = bones.size() / vertices.size();
+		LocalVector<bool> used;
+		used.resize_initialized(bone_count);
+		bone_bounds.resize(bone_count);
+		for (int i = 0; i < bones.size(); i++) {
+			const uint32_t bone = bones[i];
+			if (weights[i] <= 0.0f || bone >= bone_count) {
+				continue;
+			}
+			const Vector3 &vertex = vertices[i / influences];
+			if (used[bone]) {
+				bone_bounds[bone].expand_to(vertex);
+			} else {
+				bone_bounds[bone] = AABB(vertex, Vector3());
+				used[bone] = true;
+			}
+		}
+		for (uint32_t i = 0; i < bone_count; i++) {
+			if (!used[i]) {
+				bone_bounds[i].size = Vector3(-1, -1, -1); // Moves nothing.
+			}
+		}
+		poses.clear();
+		pose_bounds.clear();
+	}
+	const uint32_t before = poses.size();
+	poses.resize(instance_transforms.size());
+	pose_bounds.resize(instance_transforms.size());
+	for (uint32_t i = before; i < poses.size(); i++) {
+		VirtualMesh::Pose bind;
+		bind.bones.resize(bone_count);
+		for (Transform3D &bone : bind.bones) {
+			bone = Transform3D();
+		}
+		_set_pose(i, bind);
+	}
+}
+
+bool VirtualMultiMeshInstance3D::_set_pose(int p_instance, VirtualMesh::Pose &p_pose) {
+	if (!virtual_mesh->measure_pose(p_pose)) {
+		return false;
+	}
+	// The vertices are in between the places their bones move them to.
+	AABB bounds;
+	bool any = false;
+	for (uint32_t i = 0; i < bone_bounds.size(); i++) {
+		if (bone_bounds[i].size.x >= 0) {
+			const AABB moved = p_pose.bones[i].xform(bone_bounds[i]);
+			bounds = any ? bounds.merge(moved) : moved;
+			any = true;
+		}
+	}
+	// The weights are rounded to 16 bits, so they don't quite add up to one.
+	pose_bounds[p_instance] = bounds.grow((bounds.get_center().length() + bounds.size.length()) * 2e-4);
+	poses[p_instance] = p_pose;
+	poses_changed = posed;
+	return true;
+}
+
+void VirtualMultiMeshInstance3D::set_instance_pose(int p_instance, const PackedFloat32Array &p_bones) {
+	ERR_FAIL_COND_MSG(poses.is_empty(), "Only instances of a VirtualMesh with bones, which is not in a file of pages, can have a pose.");
+	ERR_FAIL_INDEX(p_instance, int(poses.size()));
+	ERR_FAIL_COND(p_bones.size() % 12 != 0);
+	VirtualMesh::Pose pose;
+	pose.bones.resize(p_bones.size() / 12);
+	const float *r = p_bones.ptr();
+	for (Transform3D &bone : pose.bones) {
+		for (int row = 0; row < 3; row++, r += 4) {
+			bone.basis.rows[row] = Vector3(r[0], r[1], r[2]);
+			bone.origin[row] = r[3];
+		}
+	}
+	ERR_FAIL_COND_MSG(!_set_pose(p_instance, pose), vformat("A pose needs finite transforms for %d bones.", virtual_mesh->get_bone_count()));
+}
+
+void VirtualMultiMeshInstance3D::set_instance_pose_from_skeleton(int p_instance, const Skeleton3D *p_skeleton, const Ref<Skin> &p_skin) {
+	ERR_FAIL_NULL(p_skeleton);
+	ERR_FAIL_COND_MSG(poses.is_empty(), "Only instances of a VirtualMesh with bones, which is not in a file of pages, can have a pose.");
+	ERR_FAIL_INDEX(p_instance, int(poses.size()));
+	const int bone_count = p_skeleton->get_bone_count();
+	ERR_FAIL_COND(bone_count == 0);
+	const Ref<Skin> skin = p_skin.is_valid() ? p_skin : const_cast<Skeleton3D *>(p_skeleton)->create_skin_from_rest_transforms();
+	// The same transforms that a MeshInstance3D gets.
+	VirtualMesh::Pose pose;
+	pose.bones.resize(skin->get_bind_count());
+	for (uint32_t i = 0; i < pose.bones.size(); i++) {
+		const StringName name = skin->get_bind_name(i);
+		const int bone = name != StringName() ? p_skeleton->find_bone(name) : skin->get_bind_bone(i);
+		pose.bones[i] = p_skeleton->get_bone_global_pose(bone >= 0 && bone < bone_count ? bone : 0) * skin->get_bind_pose(i);
+	}
+	ERR_FAIL_COND_MSG(!_set_pose(p_instance, pose), vformat("The skin needs %d bones with finite transforms.", virtual_mesh->get_bone_count()));
+}
+
+// Once per frame at most, so the renderer still has the frame before for motion vectors.
+void VirtualMultiMeshInstance3D::_upload_poses() {
+	if (poses_changed) {
+		pose_set = 1 - pose_set;
+		const uint32_t bone_count = virtual_mesh->get_bone_count();
+		PackedFloat32Array data;
+		data.resize_initialized(poses.size() * pose_stride * 4);
+		float *w = data.ptrw();
+		for (uint32_t i = 0; i < poses.size(); i++) {
+			const VirtualMesh::Pose &pose = poses[i];
+			float *o = w + i * pose_stride * 4;
+			for (uint32_t b = 0; b < bone_count; b++) {
+				for (int r = 0; r < 3; r++) {
+					*o++ = pose.bones[b].basis.rows[r].x;
+					*o++ = pose.bones[b].basis.rows[r].y;
+					*o++ = pose.bones[b].basis.rows[r].z;
+					*o++ = pose.bones[b].origin[r];
+				}
+			}
+			memcpy(o, pose.stretch.ptr(), bone_count * sizeof(float));
+			memcpy(o + Math::division_round_up(bone_count, 4u) * 4, pose.spread.ptr(), pose.spread.size() * sizeof(float));
+		}
+		if (pose_sets_empty) { // Motion vectors read the other one too.
+			RS::get_singleton()->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_set_poses).bind(uint64_t(gpu_cut), data, 1 - pose_set));
+			pose_sets_empty = false;
+		}
+		RS::get_singleton()->call_on_render_thread(callable_mp_static(&VirtualGeometryCuller::cut_set_poses).bind(uint64_t(gpu_cut), data, pose_set));
+	}
+	if (poses_changed || transforms_changed) {
+		_upload_transforms(); // Also says where the poses are.
+	}
+	poses_changed = false;
+	transforms_changed = false;
+}
+
 void VirtualMultiMeshInstance3D::_virtual_mesh_changed() {
+	bone_bounds.clear();
+	poses.clear();
+	pose_bounds.clear();
 	_rebuild();
 }
 
@@ -323,6 +507,9 @@ void VirtualMultiMeshInstance3D::_frame_pre_draw() {
 		viewport = EditorInterface::get_singleton()->get_editor_viewport_3d(0);
 	}
 #endif
+	if (posed) {
+		_upload_poses();
+	}
 	_queue_cut(viewport);
 }
 
@@ -330,7 +517,7 @@ void VirtualMultiMeshInstance3D::_queue_cut(const Viewport *p_viewport) {
 	const uint32_t instance_count = instance_transforms.size();
 	const Camera3D *camera = p_viewport->get_camera_3d();
 
-	frame_data.resize(VirtualGeometryCuller::HEADER_SIZE + instance_count * VirtualGeometryCuller::INSTANCE_STRIDE * sizeof(float));
+	frame_data.resize(VirtualGeometryCuller::HEADER_SIZE + instance_count * (VirtualGeometryCuller::INSTANCE_STRIDE + (posed ? 4 : 0)) * sizeof(float));
 	uint8_t *data = frame_data.ptrw();
 
 	push.pixels_per_unit = 0.0f; // Without a camera, the root cut.
@@ -394,6 +581,20 @@ void VirtualMultiMeshInstance3D::_queue_cut(const Viewport *p_viewport) {
 		o[13] = 0.0f;
 		o[14] = 0.0f;
 		o[15] = 0.0f;
+		if (posed) {
+			// The errors are measured in mesh space, where the poses are.
+			float *seen_from = inst + instance_count * VirtualGeometryCuller::INSTANCE_STRIDE + i * 4;
+			const real_t determinant = world.basis.determinant();
+			const Transform3D to_mesh = determinant != 0 && Math::is_finite(determinant) ? world.affine_inverse() : Transform3D();
+			if (determinant == 0 || !to_mesh.is_finite() || !Math::is_finite(determinant)) {
+				memset(seen_from, 0, 4 * sizeof(float)); // Flat or a point: no error shows, so the root cut.
+				continue;
+			}
+			seen_from[0] = to_mesh.origin.x;
+			seen_from[1] = to_mesh.origin.y;
+			seen_from[2] = to_mesh.origin.z;
+			seen_from[3] = MAX(1.0f, o[12] * VirtualGeometryCuller::get_largest_stretch(to_mesh.basis));
+		}
 	}
 	// Culled for this viewport only; the others and the shadows draw the whole cut.
 	const RID culled_viewport = push.flags != 0 ? p_viewport->get_viewport_rid() : RID();
@@ -422,7 +623,7 @@ void VirtualMultiMeshInstance3D::set_virtual_mesh(const Ref<VirtualMesh> &p_mesh
 	if (virtual_mesh.is_valid()) {
 		virtual_mesh->connect_changed(callable_mp(this, &VirtualMultiMeshInstance3D::_virtual_mesh_changed));
 	}
-	_rebuild();
+	_virtual_mesh_changed();
 }
 
 Ref<VirtualMesh> VirtualMultiMeshInstance3D::get_virtual_mesh() const {
@@ -435,7 +636,9 @@ void VirtualMultiMeshInstance3D::set_instance_transforms(const TypedArray<Transf
 	for (int i = 0; i < p_transforms.size(); i++) {
 		instance_transforms.write[i] = p_transforms[i];
 	}
-	if (old_count == instance_transforms.size() && multimesh.is_valid()) {
+	if (posed && old_count == instance_transforms.size()) {
+		transforms_changed = true; // Together with the poses.
+	} else if (old_count == instance_transforms.size() && multimesh.is_valid()) {
 		_upload_transforms();
 	} else {
 		_rebuild();
@@ -576,9 +779,10 @@ AABB VirtualMultiMeshInstance3D::get_aabb() const {
 		return AABB();
 	}
 	const AABB local = virtual_mesh->get_aabb();
-	AABB out = instance_transforms[0].xform(local);
-	for (int i = 1; i < instance_transforms.size(); i++) {
-		out.merge_with(instance_transforms[i].xform(local));
+	AABB out;
+	for (int i = 0; i < instance_transforms.size(); i++) {
+		const AABB bounds = instance_transforms[i].xform(posed ? pose_bounds[i] : local);
+		out = i == 0 ? bounds : out.merge(bounds);
 	}
 	return out;
 }
@@ -588,6 +792,8 @@ void VirtualMultiMeshInstance3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_virtual_mesh"), &VirtualMultiMeshInstance3D::get_virtual_mesh);
 	ClassDB::bind_method(D_METHOD("set_instance_transforms", "transforms"), &VirtualMultiMeshInstance3D::set_instance_transforms);
 	ClassDB::bind_method(D_METHOD("get_instance_transforms"), &VirtualMultiMeshInstance3D::get_instance_transforms);
+	ClassDB::bind_method(D_METHOD("set_instance_pose", "instance", "bones"), &VirtualMultiMeshInstance3D::set_instance_pose);
+	ClassDB::bind_method(D_METHOD("set_instance_pose_from_skeleton", "instance", "skeleton", "skin"), &VirtualMultiMeshInstance3D::set_instance_pose_from_skeleton, DEFVAL(Ref<Skin>()));
 	ClassDB::bind_method(D_METHOD("set_lod_error_pixels", "pixels"), &VirtualMultiMeshInstance3D::set_lod_error_pixels);
 	ClassDB::bind_method(D_METHOD("get_lod_error_pixels"), &VirtualMultiMeshInstance3D::get_lod_error_pixels);
 	ClassDB::bind_method(D_METHOD("set_frustum_culling", "enabled"), &VirtualMultiMeshInstance3D::set_frustum_culling);

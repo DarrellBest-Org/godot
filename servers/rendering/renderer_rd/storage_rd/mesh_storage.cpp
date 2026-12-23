@@ -2552,6 +2552,18 @@ void MeshStorage::multimesh_set_indirect_view(RID p_multimesh, RID p_render_targ
 	}
 }
 
+void MeshStorage::multimesh_set_skin_buffer(RID p_multimesh, RID p_buffer) {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL(multimesh);
+	ERR_FAIL_COND_MSG(!multimesh->uses_custom_data, "The multimesh must be allocated with custom data.");
+	multimesh->skin_buffer = p_buffer;
+	if (multimesh->uniform_set_3d.is_valid() && RD::get_singleton()->uniform_set_is_valid(multimesh->uniform_set_3d)) {
+		RD::get_singleton()->free_rid(multimesh->uniform_set_3d);
+	}
+	multimesh->uniform_set_3d = RID();
+	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MULTIMESH);
+}
+
 RID MeshStorage::_multimesh_get_buffer_rd_rid(RID p_multimesh) const {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, RID());
