@@ -1,8 +1,8 @@
 # P5 Depth of field
 
-**Rating: 50 / 100.** Goal: 100. Focus blur.
+**Rating: 62 / 100.** Goal: 100. Focus blur.
 
-**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Nothing in the fork.
+**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Built `AaaDepthOfField` (thin-lens units, separate near and far layers, blades and cat-eye, autofocus): mean error vs a 256-render accumulation is about 40% to 85% lower than stock on five cases, no halo at depth edges, lamp light kept, off is bit-identical. No GPU numbers, 2x MSAA unchecked, not on in the pool, no G18 focus key yet.
 
 ## What 100 looks like
 
@@ -32,8 +32,15 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Bokeh DOF and physical camera attributes.
-- **Ours:** Nothing in the fork.
-- **Gap to 100:** Scatter quality and accumulation.
+- **Ours:** `AaaDepthOfField` (`addons/aaa_render/depth_of_field.gd`), a compositor effect: thin-lens blur from f-stop, focal
+  length, focus distance and sensor size, separate near and far layers, round, bladed and cat's eye apertures,
+  autofocus, ring counts in the quality presets. `aaa dof` measures it against an accumulation of 256 points on the lens
+  (the mean of sharp pictures, in the test scene `slices/dof`) and next to Godot's own: mean FLIP 0.02 to 0.09 where
+  Godot's has 0.03 to 0.12, no halo beside an object in focus. Numbers in [COMMANDS.md](../COMMANDS.md). Not on in the pool.
+- **Gap to 100:** PASS-MS is not measured (no GPU here). The edge test is against the accumulation, not Cycles. Rims of
+  small discs are soft; true sprites for the brightest lights would sharpen them. Under MSAA up to a fifth of a small
+  lamp's light is lost at its rim. Accumulation runs only in the test scene, not for recordings. Transparent surfaces
+  blur as what is behind them. MSAA 2x, FSR 2 and stereo are untested (2x cannot be read on llvmpipe). Camera paths have no focus key.
 
 ## How it gets built
 
@@ -42,4 +49,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Accumulation DOF for `playtest --record`
+1. Measure the passes on Thor or the RTX 3080
+2. A focus key per camera-path key (G18) that sets `focus_distance`
+3. Accumulation DOF for `playtest --record` (dof_check.gd's sheared cameras are the method)
+4. Scatter the brightest lights as sprites
