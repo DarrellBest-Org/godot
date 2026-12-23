@@ -67,6 +67,8 @@ USAGE_CODES = {
     "missing_extra",
     "no_display",
     "bad_json",
+    "no_scene",
+    "bad_scene",
 }
 
 
@@ -130,6 +132,14 @@ def build_parser() -> argparse.ArgumentParser:
     tree = scene.add_parser("tree", help="print a scene's node tree")
     tree.add_argument("scene")
     tree.add_argument("--depth", type=int, default=3)
+    sdiff = scene.add_parser("diff", help="human-readable semantic diff of two .tscn files (no Godot needed)")
+    sdiff.add_argument("a", help="before .tscn (res:// or file path)")
+    sdiff.add_argument("b", help="after .tscn (res:// or file path)")
+    smerge = scene.add_parser("merge", help="three-way semantic merge of .tscn files (no Godot needed)")
+    smerge.add_argument("base", help="common ancestor .tscn")
+    smerge.add_argument("ours", help="our .tscn")
+    smerge.add_argument("theirs", help="their .tscn")
+    smerge.add_argument("--out", help="write the merged .tscn here when there are no conflicts")
 
     bake = commands.add_parser("bake", help="bake a scene's LightmapGI in the editor (needs a GPU or xvfb)")
     bake.add_argument("scene")
@@ -584,6 +594,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "scene":
         if args.scene_command == "tree":
             return platform.edit_scene(args.scene, [{"op": "tree", "depth": args.depth}], save=False)
+        if args.scene_command == "diff":
+            return platform.scene_diff(args.a, args.b)
+        if args.scene_command == "merge":
+            return platform.scene_merge(args.base, args.ours, args.theirs, out=args.out)
         return platform.edit_scene(
             args.scene,
             _json_file(args.ops),

@@ -36,6 +36,7 @@ from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
+from aaa_platform import scene_diff as scene_diff_mod
 from aaa_platform import survey as reality
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
@@ -190,6 +191,18 @@ class Platform:
         save_as: str | None = None,
     ) -> dict[str, Any]:
         return self.godot.edit_scene(scene, ops, save, create=create, root_type=root_type, save_as=save_as)
+
+    def scene_diff(self, a: str, b: str) -> dict[str, Any]:
+        """Human-readable semantic diff of two Godot text scenes (.tscn), without launching Godot."""
+        return scene_diff_mod.diff_files(self._path(a), self._path(b))
+
+    def scene_merge(self, base: str, ours: str, theirs: str, out: str | None = None) -> dict[str, Any]:
+        """Three-way semantic merge of Godot text scenes (.tscn); writes ``out`` only when there are no conflicts."""
+        out_path = self._path(out, write=True) if out is not None else None
+        result = scene_diff_mod.merge_files(self._path(base), self._path(ours), self._path(theirs), out=out_path)
+        if out_path is not None and result.get("ok"):
+            result.pop("merged", None)
+        return result
 
     def bake(self, scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
         return self.godot.bake(scene, quality=quality, texel_scale=texel_scale)

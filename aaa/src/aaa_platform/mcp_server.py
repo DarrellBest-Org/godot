@@ -140,6 +140,20 @@ async def scene_edit(
 
 
 @server.tool()
+async def scene_diff(a: str, b: str) -> dict[str, Any]:
+    """Human-readable semantic diff of two Godot text scenes (.tscn), without launching Godot. Ignores reordered or
+    renumbered ExtResource/SubResource IDs, load_steps and regenerated node unique_ids."""
+    return await _call(lambda: platform().scene_diff(a, b))
+
+
+@server.tool()
+async def scene_merge(base: str, ours: str, theirs: str, out: str | None = None) -> dict[str, Any]:
+    """Three-way semantic merge of Godot text scenes (.tscn) without launching Godot. Edits to different nodes or
+    properties merge cleanly into a valid scene; edits to the same property return named conflicts."""
+    return await _call(lambda: platform().scene_merge(base, ours, theirs, out=out), _project_lock if out else None)
+
+
+@server.tool()
 async def bake(scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
     """Bakes a scene's LightmapGI in the editor. quality low|medium|high|ultra and texel_scale override the
     node for this bake only. Slow without a GPU (use low and texel_scale 0.25 for a preview)."""
