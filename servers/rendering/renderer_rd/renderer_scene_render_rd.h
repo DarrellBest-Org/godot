@@ -43,6 +43,7 @@
 #include "servers/rendering/renderer_rd/effects/vrs.h"
 #include "servers/rendering/renderer_rd/environment/final_gather.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
+#include "servers/rendering/renderer_rd/environment/many_lights.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -134,6 +135,7 @@ protected:
 	RendererRD::ProbeVolumeUniforms probe_volume_uniforms;
 	RendererRD::RayTracingScene ray_tracing_scene;
 	RendererRD::FinalGather final_gather;
+	RendererRD::ManyLights many_lights;
 
 	// Draws meshes into the surface cache through the material pass.
 	class RayTracingCardCapturer : public RendererRD::RayTracingSurfaceCache::Capturer {
