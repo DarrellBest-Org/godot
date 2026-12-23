@@ -17,6 +17,8 @@ cover older sheets.
 | `rubble-litter.jpg`, top left | Collapsed concrete building, Haiti, January 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/usgs-rapid-response-haiti-1), cropped and resized | Public domain (USGS) |
 | `rubble-litter.jpg`, second row left | Collapsed buildings, Concepcion, Chile, 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/collapsed-building-12), cropped so that nobody is in it | Public domain (USGS) |
 | `rubble-litter.jpg`, bottom left | A frame of Afterlight, for comparison | OpenAI, [Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra), cropped and resized | OpenAI's, shown for comparison only |
+| `rubble-shingle.jpg`, top left | Collapsed buildings, Concepcion, Chile, 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/collapsed-building-12), cropped so that nobody is in it | Public domain (USGS) |
+| `rubble-shingle.jpg`, bottom left | A frame of Afterlight, for comparison | OpenAI, [Building Afterlight with Astra](https://developers.openai.com/blog/building-afterlight-with-astra), cropped and resized | OpenAI's, shown for comparison only |
 | `scanned-timber.jpg`, top row | Collapsed buildings, Concepcion, Chile, 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/collapsed-building-12), cropped and resized | Public domain (USGS) |
 | `scanned-rooftile.jpg`, top row | Collapsed adobe house, Cauquenes, Chile, 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/standing-outside-destroyed-home), cropped so that nobody is in it | Public domain (USGS) |
 
@@ -26,3 +28,6 @@ iNaturalist rows: photographer and licence were read from iNaturalist's open dat
 | `la-street-trees-vs-photos.jpg`, top 3 | Western redbud | Patrick Sowers, iNaturalist [photo 52564378](https://www.inaturalist.org/photos/52564378), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `la-street-trees-vs-photos.jpg`, top 4 | Blue elderberry | Tom Erler, iNaturalist [photo 82190027](https://www.inaturalist.org/photos/82190027), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `la-street-trees-vs-photos.jpg`, bottom; `la-small-trees.jpg`; `tree-shadow-handover.jpg` | Our renders, no photographs | This repository | As the repository |
+| `cherry-walnut-vs-photos.jpg`, top left | Hollyleaf cherry | Jesse Rorabaugh, iNaturalist [photo 5565212](https://www.inaturalist.org/photos/5565212), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `cherry-walnut-vs-photos.jpg`, bottom left | Southern California black walnut | Machiko Yasuda, iNaturalist [photo 218120573](https://www.inaturalist.org/photos/218120573), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `cherry-walnut-vs-photos.jpg`, right; `leaf-shine-before-after.jpg` | Our renders, no photographs | This repository | As the repository |

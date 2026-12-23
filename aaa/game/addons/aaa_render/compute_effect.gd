@@ -117,24 +117,10 @@ func _sampled(binding: int, sampler: RID, texture: RID) -> RDUniform:
 
 ## Runs a pass over `extent` invocations (shaders use 8 x 8 groups).
 func _dispatch(pass_name: StringName, uniforms: Array, push: PackedByteArray, extent: Vector2i) -> void:
-	var list := _begin_pass(pass_name, uniforms, push)
-	_rd.compute_list_dispatch(list, ceili(extent.x / float(GROUP)), ceili(extent.y / float(GROUP)), 1)
-	_rd.compute_list_end()
-
-
-## Runs a pass over as many groups as three integers at `offset` in `groups` say (a storage buffer made with
-## STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT, which the pass itself must not bind).
-func _dispatch_indirect(pass_name: StringName, uniforms: Array, push: PackedByteArray, groups: RID, offset: int) -> void:
-	var list := _begin_pass(pass_name, uniforms, push)
-	_rd.compute_list_dispatch_indirect(list, groups, offset)
-	_rd.compute_list_end()
-
-
-func _begin_pass(pass_name: StringName, uniforms: Array, push: PackedByteArray) -> int:
 	var uniform_set := UniformSetCacheRD.get_cache(_compiled[pass_name], 0, uniforms)
 	var list := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(list, _pipelines[pass_name])
 	_rd.compute_list_bind_uniform_set(list, uniform_set, 0)
-	if not push.is_empty():
-		_rd.compute_list_set_push_constant(list, push, push.size())
-	return list
+	_rd.compute_list_set_push_constant(list, push, push.size())
+	_rd.compute_list_dispatch(list, ceili(extent.x / float(GROUP)), ceili(extent.y / float(GROUP)), 1)
+	_rd.compute_list_end()

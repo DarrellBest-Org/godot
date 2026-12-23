@@ -348,16 +348,16 @@ and seed give the same bytes; another seed is another tree. Then:
     aaa import
     aaa impostor res://foliage/trees/white_alder.glb --out res://foliage/trees/white_alder_far --frames 8 --frame-size 256
 
-`--shade-density` sets how fast light dies inside the far crown. A tree stand uses 7 without it, right for the dense oak
-and alder; the cottonwood and the three small trees need 4.5 (at 7 they come out 6 to 17 % darker than their mesh).
+`--shade-density` sets how fast light dies inside the far crown. A tree stand uses 4.5 without it, which
+suits every tree here (within 15 % of the mesh's light with the sun in front, at the side and behind; the oak 18 % over in front).
 
 In the new `.glb.import` set `meshes/light_baking=0`, `import_script/path=""` and `gltf/embedded_image_handling=2`, as the
 other trees have: no lightmap coordinates for leaves, and no second copy of the textures. Knobs that matter most for a
 crown's look: `crown.clumped` and `clump_radius` (billows and gaps), `sprigs.length`, `spacing` and `most` with `leaves.spacing` and `side_twigs` (grain and cost: a sprig whose leaves touch blurs into one big leaf from 20 m, so leave gaps a few leaves wide),
 `sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m.
 
-Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the seven kinds in dry grass with 34 more behind,
-eight views. Another `--seed` is another tree of the same species: grow two or three of a kind that fills a street.
+Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the nine kinds in dry grass with 34 more behind,
+nine views. Another `--seed` is another tree of the same species: grow two or three of a kind that fills a street.
 
 ## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
 
@@ -406,9 +406,10 @@ irregular slump instead of a dome.
 kind: `res://addons/aaa_rubble/pieces/brick.tres` (whole, half and chipped bricks, mortared lumps of 3 to 12),
 `stucco.tres` (cement stucco up to 0.9 m with its wire, and plaster on wood lath), `concrete.tres` (chips, chunks, slabs
 up to 1.9 m, two with bent bars, and whole and broken block), `timber.tres` (splinters, broken studs, joists up to 2.4 m,
-boards, plywood and a piece of framing) and `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
-stack). Timber and roof tile have no cut shape: give them the fifth and sixth entries of `kind_shares`, which count only with
-those sets. From code: `field.piece_sets = [load(...)]`,
+boards, plywood and a piece of framing), `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
+stack) and `shingle.tres` (composition shingles: scraps, strips, torn mats, and pieces of the deck up to 2.4 m on snapped
+rafters, for the heap of a wood house). Timber, roof tile and shingles have no cut shape: give them the fifth, sixth and
+eighth entries of `kind_shares` (the seventh is the litter's and stays 0), which count only with those sets. From code: `field.piece_sets = [load(...)]`,
 before `prepare_offline_data()` where that is used. `litter.tres` is not rubble but what lies on it: handfuls of splinters,
 crumbs and paper scraps, single sheets and rags. With it in `piece_sets` a heap gets `litter_density` handfuls a square meter
 (20), laid on the highest thing under them, never over a gap, and thinning out on the floor round the heap; `cloth_colors`
@@ -416,7 +417,7 @@ colours the rags, and the `litter` count in the state is apart from the fragment
 `aaa_litter` does it. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
 block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
 `paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
-`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The paint on concrete has flaked and faded
+`brick_color` and `roof_tile_color` the clay, `shingle_color` the granules; broken cement, mortar, wood and wire keep the scan's colour. The paint on concrete has flaked and faded
 (`finish_wear` of the set's material, 0 for none). The heap's body becomes dust and grit (`pieces/fines_*.jpg`) in the
 colour of the pieces that fills the hollows between them, and every piece is let down until it lies on it or on another
 piece (`heap_fill.gd`; not on a `soil` bank). The threaded path has no such body, as before. Each piece holds three levels
@@ -426,7 +427,7 @@ frame draws. All shapes of a set about as long are one draw a cell: the mesh onl
 of three sets takes 119 multimeshes. Large pieces, and medium ones within about 12 m, cast shadows from their far version.
 A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material of
 that shader. The sets are made by `blender/rubble_brick.py`, `rubble_stucco.py`, `rubble_concrete.py`,
-`rubble_timber.py`, `rubble_rooftile.py` and `rubble_litter.py`; sources are in
+`rubble_timber.py`, `rubble_rooftile.py`, `rubble_litter.py` and `rubble_shingle.py`; sources are in
 `pieces/SOURCES_*.md`. Godot 4.7.2 counts the triangles of a multimesh with levels of detail for one instance only, so
 do not measure heaps by its primitive counter.
 `piece_check.gd` checks them headless.
@@ -1320,123 +1321,45 @@ the sky with its material's `energy_multiplier`, not `background_energy_multipli
 twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/portrait-vs-cycles.jpg`,
 `docs/images/portrait-expressions.jpg`, `docs/images/portrait-wrinkles.jpg`.
 
-## Contact shadows (`AaaContactShadows`)
+## Shadow tuning (`AaaShadowTuning`) and contact shadows
 
-**Which to use (measured 2026-12-23, software renderer).** Start with `AaaShadowTuning.tighten(sun)`: it is the larger win on real assets. Use `AaaContactShadows` only where thin lips and edges a few centimetres wide matter (stair nosings, tile edges, 2 cm slats). Do not run it together with the engine's contact shadows (`rendering/lights_and_shadows/contact_shadow/enabled`, fork master only): both darken the same contact pixels, and the sum over-darkens. On the real-asset scene (`slices/contact/assets_check.gd`: railing, picket fence, ladder, metal rack, crate, chairs, ferns, shrub, trash cans; 960x540, mean linear-luminance error against a 16384 shadow map, over the 26,779 pixels the shadows change):
+**Which to use (measured 2026-12-23, software renderer).** Tune the sun's shadow map first: `AaaShadowTuning.tighten(sun)`
+(`addons/aaa_render/shadow_tuning.gd`) sets a directional light's bias, normal bias and blur (0.06, 0.6, 0.6). Nothing
+calls it by itself. On real assets (`slices/contact/assets_check.gd`: a railing, a fence, a ladder, a rack, a crate,
+chairs and plants from `assets/polyhaven`, the pool sun's shadow settings, 4096 atlas, 960x540, no MSAA) it halves the
+error on the pixels shadows change, as mean linear luminance error against a 16384 shadow map fitted to the view
+(26,821 pixels; a reviewer reproduced these to the fourth digit):
 
 | Setup | Shadow pixels | Whole frame |
 |---|---|---|
 | no effect | 0.0435 | 0.00239 |
 | `AaaShadowTuning` only | **0.0197** | **0.00118** |
-| `AaaContactShadows` | 0.0438 | 0.00243 |
-| tuning plus `AaaContactShadows` | 0.0206 | 0.00125 |
 | engine contact shadows, length 0 / 1 / 2 | 0.0496 / 0.0532 / 0.0544 | 0.0036 to 0.0042 |
 | engine, length 2, thickness 0.003 | 0.0449 | 0.00264 |
 | engine, length 2, thickness 0.03 | 0.0636 | 0.00759 |
 | engine, length 2, blur 0 / 4 | 0.0535 / 0.0528 | |
-| engine, thickness 0.003 and blur 0 | 0.0442 | 0.00303 |
 
-On the synthetic scene of thin slats, stones, a box and feet the add-on halves the slat error (0.088 to 0.040) and the engine's feature does not, while the engine's darkens feet, the box edge and the stones past the reference. So the add-on's gain is real but narrow, and the engine's, untuned, is a loss against a bias-free shadow map in both scenes (a reference is not a preference; look at [the sheet](images/contact-shadows-assets.png)). Run one case per process (`assets_check.gd -- out.png '{"engine":true,"length":2}'`, scored by `assets_compare.py`): toggling the project setting between cases in one process gave order-dependent frames. The add-on rows are at no MSAA (`"msaa":0` in the case): at the project's 2x, llvmpipe leaves the depth empty and the add-on does nothing.
+The engine's own contact shadows (this fork's master only: `rendering/lights_and_shadows/contact_shadow/enabled`, which
+4.7.2 and `aaa/4.7` do not have) move the frame further from the reference than having none. On Thor's integrated AMD
+GPU (RADV, 960x540, one process per case, 3 rounds, median, 2026-12-23) they cost 3.05 ms off, 6.19 ms at length 2
+(+3.1) and 4.28 ms at length 0 (+1.2); they change 1.9% to 2.7% of the pixels and score 0.0471 (length 0) and 0.0611
+(length 2) on the shadow pixels against 0.0386 with nothing. Do not switch them on to ground props; tune the shadow map.
 
-**Cost.** Thor's integrated AMD GPU (RADV, 960x540, one process per case, 3 rounds, median, 2026-12-23, commit 8a44751d5b). Real assets (`assets_check.gd`): none 3.05 ms, this add-on 4.04 ms (+1.0), the engine's pass 6.19 ms at length 2 (+3.1) and 4.28 ms at length 0 (+1.2). Synthetic scene (`contact_check.gd`): none 3.07 ms, idle 3.15 (+0.08, the normals alone), culling on 3.83 (+0.8, range 0.2 to 0.8), culling off 7.23 (+4.2). The first version took +4.4 ms at the far view. Picture: on those real assets the add-on changes 0.07% of pixels and the shadow-pixel error stays 0.0387 against 0.0386 with nothing; the engine's pass changes 1.9% to 2.7% of pixels and raises it to 0.0471 (length 0) and 0.0611 (length 2). So on assets like these neither is a gain; the gain is `AaaShadowTuning`, and the add-on only for thin lips like the slats.
+A screen-space add-on (`AaaContactShadows`, a CompositorEffect marching a ray per pixel through the depth buffer) was
+built for this and left out: on these assets it changed 0.07% of the pixels and the error stayed 0.0438; its only gain was
+on a synthetic stair of 2 cm slats (0.088 to 0.040), at +0.8 to 1.0 ms on the iGPU. It can come back when a real scene
+needs it (commit 8a44751d5b of the PR that carried it, fork #203). Picture of the cases:
+`docs/images/contact-shadows-assets.png`.
 
-`AaaContactShadows` (`addons/aaa_render/contact_shadows.gd`) is a CompositorEffect that shades the gap a shadow map leaves
-where a thing meets the ground: a short ray from every pixel towards one light through the depth buffer. Put it first on
-the Compositor (before AaaAutoExposure), one effect per light. `follow(light)` takes a directional, omni or spot light's
-place, colour, energy, size and range (call it again when the light changes); `fill_from(environment)` takes the other
-light from a plain ambient colour, else set `fill_color` and `fill_energy` by hand: the bounce and sky light on a
-surface, in `light_energy` units. `strength` 0 is off: the frame is untouched bit for bit and the renderer is not asked
-for normals. `length` (metres), `thickness` (how far behind a visible surface a ray still counts as inside it), `bias`
-and `bias_pixels`, `steps`, `blur` (pixels), `show_shadow` (the mask instead of the frame). Forward+ only.
+Reproduce: one case per process, because toggling the engine's project setting in one process gave order-dependent frames:
 
-What sets the cost: `quality` (LOW, MEDIUM, HIGH; HIGH is the default and what all numbers here are for) sets `steps`,
-`resolution_scale` and `blur` together and reads CUSTOM when they are something else. `resolution_scale` is 1 (a ray from
-every pixel) or 0.5 (from every second one each way, filled in along each surface by the full-resolution depth). `cull`
-(on) leaves out the work that cannot change the picture; turn it off only to check that. `count_work` (from code, for
-tests) counts the work of each frame into `work`; it waits for the GPU, so never time with it on.
+    godot --path game --script res://slices/contact/assets_check.gd -- out.png '{"msaa":0,"tight":true}'
 
-Passes, the first three over tiles of 8 x 8 pixels, the others only over the tiles they list (indirect dispatch):
+Case keys are in the script's header (`engine`, `length`, `thickness`, `blur`, `tight`, `reference`, `msaa`); it prints
+`GPU_MS`. `slices/contact/assets_compare.py DIR off reference tight` scores the frames. `pytest tests/test_contact_shadows.py`
+renders `off`, `tight` and `reference` and checks tuning closes at least 30% of the error.
 
-1. tiles: the plane that fits the tile's depth, and the worst pixel's distance from it (depth is linear on screen on any
-   flat surface).
-2. mark: a flat tile needs rays only if some tile they pass over stands above its plane; the part of the rays over such
-   tiles is kept. A tile that is not flat always needs them.
-3. list: the marked tiles and those round them, which the blur and the apply read.
-4. trace: the jittered ray. A hit must stand above the pixel's own plane, worked out from the depth buffer, so a flat floor
-   never shades itself at any slope. It stops at the first hit that no later one can beat.
-5. blur, across and down, stopped at depth edges: only for a `blur` over 1 pixel (2 at half resolution).
-6. apply, which does a smaller blur itself.
-
-Under MSAA the first sample's depth is read at its known place, since the resolved depth is some other sample's and left
-blotches beside props.
-
-**What a post effect cannot know.** Godot hands an effect the finished frame, not each light's part. The light's share is
-worked out as `energy * N.L` against the fill, in which the surface's colour cancels, and how much of it the shadow map
-has already taken is read off the brightest like surface within 4 pixels. So:
-
-- a wrong fill makes the shadow too dark (fill too low) or too weak (too high);
-- a dark detail beside a bright one (grout beside tile) reads as part shaded and is shaded less;
-- a glowing surface (a backlit pane) counts as lit by the light and is darkened too, as are the pool's door panes;
-- transparent surfaces, fog and highlights in front of a shaded pixel are darkened with it;
-- only what is on screen casts a shadow, and a wide thing whose near side is hidden casts none (the shadow map has it).
-
-**Work** (2026-12-23, 960x540, no MSAA, llvmpipe; counted in the shaders, so the same on any GPU). Reads are texture and tile
-reads for each pixel of the frame, rays the share of pixels that send one. Errors are against the 16384 shadow map; the
-difference is against the first version's picture, in 8-bit levels.
-
-| Setting | Far view: reads | rays | steps | slats | stones | feet | box | difference max / mean | Assets: reads | rays | shadow pixels | difference max / mean |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| first version | 42.2 | 0.964 | 22.8 | 0.0416 | 0.0134 | 0.0104 | 0.0013 | | 26.3 | 0.533 | 0.0438 | |
-| `cull` off | 36.2 | 0.964 | 22.7 | 0.0416 | 0.0134 | 0.0104 | 0.0013 | 3 / 0.0002 | 21.2 | 0.533 | 0.0438 | 30 / 0.0008 |
-| **HIGH (default)** | **4.0** | **0.068** | **1.29** | 0.0416 | 0.0134 | 0.0104 | 0.0013 | 3 / 0.0002 | **7.3** | **0.161** | 0.0438 | 30 / 0.0008 |
-| MEDIUM (16 steps) | 3.7 | 0.068 | 0.86 | 0.0480 | 0.0133 | 0.0104 | 0.0013 | 94 / 0.018 | 6.9 | 0.161 | 0.0438 | 49 / 0.010 |
-| `resolution_scale` 0.5 | 2.7 | 0.017 | 0.32 | 0.0636 | 0.0185 | 0.0113 | 0.0013 | 97 / 0.060 | 4.6 | 0.040 | 0.0440 | 103 / 0.043 |
-| LOW (0.5, 12 steps) | 2.6 | 0.017 | 0.16 | 0.0701 | 0.0181 | 0.0111 | 0.0013 | 97 / 0.066 | 4.4 | 0.040 | 0.0439 | 103 / 0.041 |
-
-- The near view goes from 34.5 to 5.5 reads, an empty floor from 43.0 to 0.7, 4x MSAA from 42.8 to 4.8. `length` 1 m close
-  up saves least (34.7 to 11.1): more tiles have something in reach. A frame full of foliage saves less than these.
-- `cull` changes nothing: the pictures with it on and off are the same but for a level of rounding. What differs from the
-  first version is the blur done in one pass, on a few edge pixels (30 of the assets frame by more than 2 levels).
-- Half resolution is not the default: it misses 2 cm lips three pixels wide (slats 53% worse, stones 38% worse).
-- `AaaQuality` leaves the effect alone: MEDIUM saves only 8% of the reads, and LOW gives up half of the gain under the
-  lips. On a low preset, `strength` 0 or `AaaShadowTuning` alone is the better saving; it also spares the renderer the
-  normals, which this effect asks for whatever its settings.
-- Tried and dropped: no more steps than a ray has pixels (assets reads 7.2, 292 pixels changed by more than 2 levels), and
-  with that skipping pixels no brighter than 0.7 of what `fill` makes of a white one (5.1, 987 pixels).
-- `blur` 0 is closer to the sharp reference under the slats (0.0262) and reads less (2.7), but shows the jitter as dots, and
-  is worse on the assets (0.0439).
-
-On a GPU, time it with `contact_check.gd -- OUT cases.json` and
-`[{"name":"off","frames":120},{"name":"every","frames":120,"effect":{"cull":false}},{"name":"on","frames":120,"effect":{}}]`
-(add `"times":1.0` for the near view; `gpu_ms` in the last line), and on the assets with `assets_check.gd -- on.png
-'{"effect":{}}'` against `'{}'`. With `"effect":{"light_energy":0}` the effect does nothing but still asks for normals: that
-minus `off` is the part of the cost no setting here can lower.
-
-Per-light contact shadows without these limits are in the engine: this fork's master has
-`rendering/lights_and_shadows/contact_shadow/enabled`, which 4.7.2 and `aaa/4.7` do not. Use one or the other.
-
-`AaaShadowTuning.tighten(sun)` (`shadow_tuning.gd`) sets a directional light's bias, normal bias and blur (0.06, 0.6,
-0.6). Nothing calls it by itself.
-
-Measured on the test scene (`slices/contact`: box, stair of 2 cm slats, stones, capsule on feet; the pool sun's shadow
-settings, 4096 atlas, props 11.8 m off in the third cascade, 960x540, llvmpipe, 2026-12-22) as mean linear luminance
-error against a 16384 shadow map fitted to the view:
-
-| Patch | Authored | + contact | Tuned | Tuned + contact |
-|---|---|---|---|---|
-| slats | 0.0914 | 0.0416 | 0.0444 | 0.0338 |
-| stones | 0.0168 | 0.0134 | 0.0098 | 0.0100 |
-| feet | 0.0103 | 0.0104 | 0.0062 | 0.0064 |
-| box edge | 0.0013 | 0.0013 | 0.0008 | 0.0008 |
-
-Close up (3.9 m, first cascade) the shadow map already does stones and feet (0.0084 and 0.0051, unchanged by the effect
-within 0.0002); slats go from 0.0544 to 0.0224. What did not help: a `thickness` of 0.2 or more (false shadow on lit
-floor behind props, feet 0.0103 to 0.0173), `light_angular_distance` 0 (slats 0.1333), blended splits (0.1102), a normal
-bias of 0.6 without the extra depth bias (acne on open floor). Picture:
-`docs/images/contact-shadows.jpg`. Reproduce: `pytest -s tests/test_contact_shadows.py`; to try settings, pass
-`contact_check.gd` a JSON list of cases. `slices/contact/pool_contact.tscn` is the pool with a switch for the effect
-(`set` `ContactSwitch` `strength`); at 640x360 LOW the effect changes about 1 % of the pixels of views 2 and 3 and
-almost none of view 6, which has little sun.
+llvmpipe leaves the depth buffer empty at 2x MSAA, so a screen-space effect does nothing there: use `"msaa":0`.
 
 ## Motion blur (`AaaMotionBlur`)
 
@@ -1990,5 +1913,11 @@ Limits:
 - `max_loads` is 1: in Godot 4.7.2 without a renderer, `ResourceLoader` threads that load scenes at the same time now and then
   mix up RIDs ("Attempting to initialize the wrong RID", then "Parameter "material" is null"). Not seen with Vulkan. With one load at a time it still happened once in about 40
   flights here (a tile was being freed while another loaded), and `aaa world-stream` then fails with that error: run it again.
+  Fixed on `aaa/4.7` by PR 193 (threads can create resources at the same time) for the several-loads case: with 144 city-like
+  tiles of 264 nodes each (`slices/world/build_city.gd`, `ResourceLoader.load_threaded_request` only, no add-on, headless), the
+  4.7.2-based build used until now failed 3 of 8 runs with 4 loads at once, and a build of `aaa/4.7` at 02ceca30ea gave 0 errors
+  in 8 runs with 4 loads and 0 in 8 runs with 8 loads. Simple box tiles did not reproduce the error on either build. The
+  one-load "material is null" above is neither reproduced nor claimed fixed. Use that build before raising `max_loads`; the
+  default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
