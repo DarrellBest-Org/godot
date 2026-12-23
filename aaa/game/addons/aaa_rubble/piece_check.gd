@@ -5,7 +5,7 @@ extends SceneTree
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
 const HeapFill := preload("res://addons/aaa_rubble/heap_fill.gd")
-const SETS: Array[String] = ["brick", "stucco", "concrete", "timber", "rooftile"]
+const SETS: Array[String] = ["brick", "stucco", "concrete", "timber", "rooftile", "litter"]
 
 
 func _initialize() -> void:
@@ -17,6 +17,7 @@ func _initialize() -> void:
 	_check_heap(report, sets)
 	_check_bank(report, sets)
 	_check_fill(report, sets)
+	_check_litter(report, sets)
 	print("BUILD PIECES %s" % JSON.stringify(report))
 	quit(0)
 
@@ -139,6 +140,43 @@ func _check_bank(report: Dictionary, sets: Array[Resource]) -> void:
 			into_wall = maxf(into_wall, -0.7 - (buffer[i + 11] - reach.z))
 	report["bank_into_wall"] = into_wall
 	bank.free()
+
+
+## A heap with its litter and without: whether the rest of it is the same, how many handfuls and draws the litter takes, how
+## many of those cast a shadow, and how far the highest handful is over the highest piece.
+func _check_litter(report: Dictionary, sets: Array[Resource]) -> void:
+	var heap := _heap(sets)
+	heap.far_range = 30.0
+	var strewn: Dictionary = heap.generate()
+	var litter := {"handfuls": 0, "draws": 0, "draws_with_shadow": 0, "large": 0, "over": 0.0, "steepest": 0.0}
+	var top := 0.0
+	var litter_top := 0.0
+	for child in heap.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null or cell.name == &"Contacts" or cell.visibility_range_begin > 0.0:
+			continue
+		var ours: bool = cell.material_override == sets[-1].fill()
+		var buffer := cell.multimesh.buffer
+		for i in range(0, buffer.size(), 20):
+			if not ours:
+				top = maxf(top, buffer[i + 7])
+				continue
+			litter_top = maxf(litter_top, buffer[i + 7])
+			litter["handfuls"] += 1
+			litter["large"] += int(sets[-1].pieces()[int(buffer[i + 16])]["clump"])
+			litter["steepest"] = maxf(litter["steepest"], rad_to_deg(acos(clampf(
+					Vector3(buffer[i + 1], buffer[i + 5], buffer[i + 9]).normalized().y, -1.0, 1.0))))
+		if ours:
+			litter["draws"] += 1
+			litter["draws_with_shadow"] += int(cell.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	litter["over"] = litter_top - top
+	litter["counted"] = strewn["litter"]
+	heap.litter_density = 0.0
+	var bare: Dictionary = heap.generate()
+	litter["rest_unchanged"] = bare["litter"] == 0 and bare["drawn"] == strewn["drawn"] and bare["kinds"] == strewn["kinds"] \
+			and bare["contacts"] == strewn["contacts"]
+	report["litter"] = litter
+	heap.free()
 
 
 ## Pieces come down until they lie on something: three slabs of 0.4 x 0.1 x 0.4 m, one on the floor, one a meter over it and
