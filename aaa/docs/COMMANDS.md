@@ -349,12 +349,18 @@ and seed give the same bytes; another seed is another tree. Then:
     aaa impostor res://foliage/trees/white_alder.glb --out res://foliage/trees/white_alder_far --frames 8 --frame-size 256
 
 `--shade-density` sets how fast light dies inside the far crown. A tree stand uses 4.5 without it, which
-suits every tree here (within 15 % of the mesh's light with the sun in front, at the side and behind; the oak 18 % over in front).
+suits every tree here (within 12 % of the mesh's light with the sun in front or behind, but for the alder, 16 %, and the toyon, 25 %, over from behind).
 
 In the new `.glb.import` set `meshes/light_baking=0`, `import_script/path=""` and `gltf/embedded_image_handling=2`, as the
 other trees have: no lightmap coordinates for leaves, and no second copy of the textures. Knobs that matter most for a
 crown's look: `crown.clumped` and `clump_radius` (billows and gaps), `sprigs.length`, `spacing` and `most` with `leaves.spacing` and `side_twigs` (grain and cost: a sprig whose leaves touch blurs into one big leaf from 20 m, so leave gaps a few leaves wide),
-`sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m.
+`sprigs.bends` (1: four triangles a sprig, right for sprigs under a metre; 2: eight, and the card droops in a curve; the
+saving pays for more sprigs), `sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m:
+in those of these species 1 to 14 % of the inside of the crown is open sky, mostly 5 to 12.
+
+Every vertex carries how much of the sky the crown hides from it in the x of its second UVs (Beer's law through the sprigs
+before it). `AaaTreeStand` darkens the sky's light and its mirror image by it (`crown_shade`, 1 by default), and `aaa
+impostor` bakes it into the stand-in's leaf atlas (green), so the inside of a crown is dark near and far.
 
 Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the nine kinds in dry grass with 34 more behind,
 nine views. Another `--seed` is another tree of the same species: grow two or three of a kind that fills a street.

@@ -14,8 +14,7 @@ shader_parameter/leaf_atlas = ExtResource("4_leaf")
 shader_parameter/frames = 8
 shader_parameter/center = Vector3(-0.101885, 7.49001, 0.405905)
 shader_parameter/radius = 14.1841
-shader_parameter/roughness = 0.62
-shader_parameter/self_shadow_density = 4.5
+shader_parameter/roughness = 0.621
 
 [sub_resource type="QuadMesh" id="QuadMesh_impostor"]
 material = SubResource("ShaderMaterial_impostor")
