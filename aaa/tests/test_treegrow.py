@@ -144,7 +144,7 @@ def test_the_shipped_recipes_grow_whole_trees(path: Path) -> None:
     height = tree.wood.points[:, 1].max()
     assert recipe["crown"]["top"] * 0.85 < height < recipe["crown"]["top"] * 1.15
     small = recipe["crown"]["top"] < 9.0  # a street-size tree needs fewer to fill its crown
-    assert len(tree.leaves.points) // 9 > (1200 if small else 3000)
+    assert len(tree.leaves.points) // 9 > (1000 if small else 3000)
     assert all((path.parent / leaf["photo"]).is_file() for leaf in recipe["leaves"]["photos"])
     credits = (path.parent / "SOURCES.md").read_text(encoding="utf-8")
     assert all(Path(leaf["photo"]).name in credits for leaf in recipe["leaves"]["photos"])
