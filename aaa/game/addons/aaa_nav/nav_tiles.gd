@@ -80,6 +80,7 @@ var _watched_root: Node
 var _batch_source_data: NavigationMeshSourceGeometryData3D
 var _query_box: BoxShape3D
 var _query_params: PhysicsShapeQueryParameters3D
+var _hull_cache: Dictionary[int, Array] = {}
 var _in_flight_count := 0
 var _epoch := 0
 var _disposed := false
@@ -459,6 +460,7 @@ func _cancel_pending_bakes() -> void:
 	_dirty_tile_queue.clear()
 	_dirty_tile_set.clear()
 	_batch_source_data = null
+	_hull_cache.clear()
 	_in_flight_count = 0
 	for entry: _TileEntry in _tiles.values():
 		entry.in_flight_gen = 0
@@ -600,7 +602,7 @@ func _capture_tile_source_geometry(cell: Vector2i, root: Node, tile_nm: Navigati
 		and tile_nm.geometry_source_geometry_mode == NavigationMesh.SOURCE_GEOMETRY_ROOT_NODE_CHILDREN
 	)
 	var world_3d := get_world_3d()
-	var space := world_3d.direct_space_state if use_spatial and world_3d != null else null
+	var space: PhysicsDirectSpaceState3D = world_3d.direct_space_state if use_spatial and world_3d != null else null
 	if space != null:
 		if _query_box == null:
 			_query_box = BoxShape3D.new()
@@ -663,7 +665,7 @@ func _capture_full_source_geometry(root: Node, parse_cfg: NavigationMesh) -> Nav
 	return src
 
 
-static func _append_collision_object(src: NavigationMeshSourceGeometryData3D, body: CollisionObject3D, root_inv: Transform3D) -> void:
+func _append_collision_object(src: NavigationMeshSourceGeometryData3D, body: CollisionObject3D, root_inv: Transform3D) -> void:
 	var body_xf := body.global_transform
 	for owner_id: int in body.get_shape_owners():
 		if body.is_shape_owner_disabled(owner_id):
@@ -675,7 +677,7 @@ static func _append_collision_object(src: NavigationMeshSourceGeometryData3D, bo
 				_append_shape_geometry(src, shape, shape_xf)
 
 
-static func _append_shape_geometry(src: NavigationMeshSourceGeometryData3D, shape: Shape3D, shape_xf: Transform3D) -> void:
+func _append_shape_geometry(src: NavigationMeshSourceGeometryData3D, shape: Shape3D, shape_xf: Transform3D) -> void:
 	if shape is BoxShape3D:
 		var sz := (shape as BoxShape3D).size
 		src.add_faces(_aabb_box_faces(AABB(-sz * 0.5, sz)), shape_xf)
@@ -684,13 +686,9 @@ static func _append_shape_geometry(src: NavigationMeshSourceGeometryData3D, shap
 		if not faces.is_empty():
 			src.add_faces(faces, shape_xf)
 	elif shape is ConvexPolygonShape3D:
-		var pts := (shape as ConvexPolygonShape3D).points
-		if pts.size() >= 3:
-			var box := AABB(pts[0], Vector3.ZERO)
-			for i in range(1, pts.size()):
-				box = box.expand(pts[i])
-			if box.has_volume():
-				src.add_faces(_aabb_box_faces(box), shape_xf)
+		var faces := _cached_convex_hull_faces(shape as ConvexPolygonShape3D)
+		if not faces.is_empty():
+			src.add_faces(faces, shape_xf)
 	elif shape is SphereShape3D:
 		var sm := SphereMesh.new()
 		sm.radius = (shape as SphereShape3D).radius
@@ -736,6 +734,156 @@ static func _append_shape_geometry(src: NavigationMeshSourceGeometryData3D, shap
 					faces[vi + 5] = p01
 					vi += 6
 			src.add_faces(faces, shape_xf)
+
+
+func _cached_convex_hull_faces(shape: ConvexPolygonShape3D) -> PackedVector3Array:
+	var pts := shape.points
+	var n := pts.size()
+	if n < 4:
+		return PackedVector3Array()
+	var sid := shape.get_instance_id()
+	var cached: Variant = _hull_cache.get(sid)
+	if cached is Array:
+		var arr := cached as Array
+		if int(arr[0]) == n and (arr[1] as Vector3) == pts[0] and (arr[2] as Vector3) == pts[n - 1]:
+			return arr[3] as PackedVector3Array
+	var faces := convex_hull_faces(pts)
+	if _hull_cache.size() >= 512:
+		_hull_cache.clear()
+	_hull_cache[sid] = [n, pts[0], pts[n - 1], faces]
+	return faces
+
+
+## Exact 3D incremental convex hull triangulation from `pts` (Godot CW outward faces for `add_faces`).
+## Returns an empty array if `pts` is degenerate (< 4 non-coplanar vertices).
+static func convex_hull_faces(pts: PackedVector3Array) -> PackedVector3Array:
+	var n_pts := pts.size()
+	if n_pts < 4:
+		return PackedVector3Array()
+	var bounds := AABB(pts[0], Vector3.ZERO)
+	for i in range(1, n_pts):
+		bounds = bounds.expand(pts[i])
+	var scale := maxf(bounds.get_longest_axis_size(), 1e-4)
+	var eps := scale * 1e-5
+
+	var i0 := 0
+	for i in range(1, n_pts):
+		if pts[i].x < pts[i0].x:
+			i0 = i
+	var i1 := -1
+	var best_d2 := eps * eps
+	for i in n_pts:
+		var d2 := pts[i].distance_squared_to(pts[i0])
+		if d2 > best_d2:
+			best_d2 = d2
+			i1 = i
+	if i1 == -1:
+		return PackedVector3Array()
+	var e01 := pts[i1] - pts[i0]
+	var i2 := -1
+	var best_area2 := (eps * scale) * (eps * scale)
+	for i in n_pts:
+		if i == i0 or i == i1:
+			continue
+		var a2 := (pts[i] - pts[i0]).cross(e01).length_squared()
+		if a2 > best_area2:
+			best_area2 = a2
+			i2 = i
+	if i2 == -1:
+		return PackedVector3Array()
+	var base_n := (pts[i2] - pts[i0]).cross(e01).normalized()
+	var i3 := -1
+	var best_h := eps
+	for i in n_pts:
+		if i == i0 or i == i1 or i == i2:
+			continue
+		var h := absf(base_n.dot(pts[i] - pts[i0]))
+		if h > best_h:
+			best_h = h
+			i3 = i
+	if i3 == -1:
+		return PackedVector3Array()
+
+	var center := (pts[i0] + pts[i1] + pts[i2] + pts[i3]) * 0.25
+	var fa: Array[int] = []
+	var fb: Array[int] = []
+	var fc: Array[int] = []
+	var fn: Array[Vector3] = []
+	var fd: Array[float] = []
+	var alive: Array[bool] = []
+	_add_hull_face(pts, center, i0, i1, i2, fa, fb, fc, fn, fd, alive)
+	_add_hull_face(pts, center, i0, i3, i1, fa, fb, fc, fn, fd, alive)
+	_add_hull_face(pts, center, i1, i3, i2, fa, fb, fc, fn, fd, alive)
+	_add_hull_face(pts, center, i2, i3, i0, fa, fb, fc, fn, fd, alive)
+
+	for idx in n_pts:
+		if idx == i0 or idx == i1 or idx == i2 or idx == i3:
+			continue
+		var p := pts[idx]
+		var visible: Array[int] = []
+		for f in alive.size():
+			if alive[f] and fn[f].dot(p) - fd[f] > eps:
+				visible.append(f)
+		if visible.is_empty():
+			continue
+		var horizon: Dictionary[int, int] = {}
+		for f: int in visible:
+			alive[f] = false
+			var a := fa[f]
+			var b := fb[f]
+			var c := fc[f]
+			for edge_i in 3:
+				var u := a if edge_i == 0 else (b if edge_i == 1 else c)
+				var v := b if edge_i == 0 else (c if edge_i == 1 else a)
+				var rev := v * n_pts + u
+				if horizon.has(rev):
+					horizon.erase(rev)
+				else:
+					horizon[u * n_pts + v] = 1
+		for key: int in horizon.keys():
+			@warning_ignore("integer_division")
+			var u := key / n_pts
+			var v := key % n_pts
+			_add_hull_face(pts, center, u, v, idx, fa, fb, fc, fn, fd, alive)
+
+	var out := PackedVector3Array()
+	for f in alive.size():
+		if alive[f]:
+			out.append(pts[fa[f]])
+			out.append(pts[fb[f]])
+			out.append(pts[fc[f]])
+	return out
+
+
+static func _add_hull_face(
+	pts: PackedVector3Array,
+	center: Vector3,
+	a: int,
+	b: int,
+	c: int,
+	fa: Array[int],
+	fb: Array[int],
+	fc: Array[int],
+	fn: Array[Vector3],
+	fd: Array[float],
+	alive: Array[bool],
+) -> void:
+	var n := (pts[c] - pts[a]).cross(pts[b] - pts[a])
+	var nlen := n.length()
+	if nlen <= 1e-9:
+		return
+	n /= nlen
+	if n.dot(pts[a] - center) < 0.0:
+		var tmp := b
+		b = c
+		c = tmp
+		n = -n
+	fa.append(a)
+	fb.append(b)
+	fc.append(c)
+	fn.append(n)
+	fd.append(n.dot(pts[a]))
+	alive.append(true)
 
 
 static func _aabb_box_faces(box: AABB) -> PackedVector3Array:

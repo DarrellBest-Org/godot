@@ -22,6 +22,7 @@ func _initialize() -> void:
 func _run() -> void:
 	await process_frame
 	var merge_unit := _check_merge_unit()
+	var hull_unit := _check_convex_hull_unit()
 	var arena := await _check_arena_lifecycle()
 	var held := await _check_held_chunks()
 	var cluttered := await _check_cluttered_world()
@@ -39,6 +40,7 @@ func _run() -> void:
 		),
 		"memory_bytes": int(arena["memory_bytes"]),
 		"merge_unit": merge_unit,
+		"hull_unit": hull_unit,
 		"arena": arena,
 		"held_chunks": held,
 		"cluttered": cluttered,
@@ -82,6 +84,44 @@ func _check_merge_unit() -> Dictionary:
 		"two_clusters_count": merged_two.size(),
 		"two_clusters_exact": two_ok,
 	}
+
+
+func _check_convex_hull_unit() -> Dictionary:
+	# Unit cube [0,1]^3 -> 12 triangles, signed volume = 1.0 (Godot CW outward normals).
+	var cube_pts := PackedVector3Array([
+		Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0),
+		Vector3(0, 0, 1), Vector3(1, 0, 1), Vector3(0, 1, 1), Vector3(1, 1, 1),
+	])
+	var cube_faces := NavTiles.convex_hull_faces(cube_pts)
+	# Slanted diagonal wedge (half of unit cube: y >= z) -> 8 triangles, volume = 0.5 (not AABB volume 1.0).
+	var wedge_pts := PackedVector3Array([
+		Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0),
+		Vector3(0, 1, 1), Vector3(1, 1, 1),
+	])
+	var wedge_faces := NavTiles.convex_hull_faces(wedge_pts)
+	@warning_ignore("integer_division")
+	var cube_tris := cube_faces.size() / 3
+	@warning_ignore("integer_division")
+	var wedge_tris := wedge_faces.size() / 3
+	return {
+		"cube_tris": cube_tris,
+		"cube_volume": _signed_mesh_volume_cw(cube_faces),
+		"wedge_tris": wedge_tris,
+		"wedge_volume": _signed_mesh_volume_cw(wedge_faces),
+	}
+
+
+static func _signed_mesh_volume_cw(faces: PackedVector3Array) -> float:
+	var vol6 := 0.0
+	var i := 0
+	while i + 2 < faces.size():
+		var a := faces[i]
+		var b := faces[i + 1]
+		var c := faces[i + 2]
+		# Godot CW outward normal is (c - a) x (b - a), so signed volume = sum(a . (c x b)) / 6.
+		vol6 += a.dot(c.cross(b))
+		i += 3
+	return vol6 / 6.0
 
 
 func _check_arena_lifecycle() -> Dictionary:
@@ -338,7 +378,7 @@ func _check_lifecycle_and_safety_edges() -> Dictionary:
 	await _wait_tiles_idle(tiles)
 
 	# Fault 4: freeing an in-flight tile's NavigationRegion3D must still drain remaining queue and emit queue_drained.
-	var drained := [0]
+	var drained: Array[int] = [0]
 	tiles.queue_drained.connect(func() -> void: drained[0] += 1)
 	tiles.max_concurrent_bakes = 1
 	var c0 := Vector2i(0, 0)
@@ -355,7 +395,7 @@ func _check_lifecycle_and_safety_edges() -> Dictionary:
 		tiles.remove_child(reg0)
 		reg0.free()
 	await _wait_tiles_idle(tiles)
-	var region_freed_ok := (
+	var region_freed_ok: bool = (
 		drained[0] == 1
 		and tiles.tile_region(c0) == null
 		and tiles.tile_rebuild_count(c1) == before_c1 + 1

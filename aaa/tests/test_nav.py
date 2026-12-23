@@ -77,10 +77,13 @@ def test_nav_tiles_destruction_blocking_merge_and_safety(settings: Settings) -> 
     assert "SCRIPT ERROR" not in joined, joined
     assert "null instance" not in joined.lower(), joined
 
-    # 1. Pure GDScript AABB merge check.
+    # 1. Pure GDScript AABB merge and 3D convex hull triangulation checks.
     mu = report["merge_unit"]
     assert mu["one_cluster_count"] == 1 and mu["one_cluster_exact"] is True, mu
     assert mu["two_clusters_count"] == 2 and mu["two_clusters_exact"] is True, mu
+    hu = report["hull_unit"]
+    assert hu["cube_tris"] == 12 and hu["cube_volume"] == pytest.approx(1.0, abs=1e-4), hu
+    assert hu["wedge_tris"] == 8 and hu["wedge_volume"] == pytest.approx(0.5, abs=1e-4), hu
 
     # 2. Arena setup, idle zero-cost, and wall-break -> path opens -> untouched tiles keep exact NavigationMesh.
     arena = report["arena"]
