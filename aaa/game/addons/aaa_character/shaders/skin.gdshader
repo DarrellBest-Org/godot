@@ -46,9 +46,11 @@ const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 const float LIFE_SIZE_DEPTH = 0.00825;
 
 varying float folded;
+varying float shine;  // less towards a body that another shader draws (neck.py)
 
 void vertex() {
 	folded = rig_mesh(UV2.x, UV2.y, CUSTOM0.x, VERTEX, NORMAL);
+	shine = 1.0 - clamp(CUSTOM0.y, 0.0, 1.0);
 }
 
 void fragment() {
@@ -59,7 +61,7 @@ void fragment() {
 	vec3 surface = use_surface_texture ? texture(surface_texture, UV).rgb : vec3(0.5, 0.0, 1.0);
 	ALBEDO = colour;
 	ROUGHNESS = clamp(roughness * surface.r * 2.0 * (1.0 - oil * surface.g), 0.05, 1.0);
-	SPECULAR = specular * surface.b;
+	SPECULAR = specular * surface.b * shine;
 	AO = surface.b;
 	// Shadow maps are pushed off the surface and leave a nostril in the sun: deep hollows shut lamps out themselves.
 	AO_LIGHT_AFFECT = 0.85 * smoothstep(0.3, 0.05, surface.b);

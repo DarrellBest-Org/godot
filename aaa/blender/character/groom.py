@@ -311,7 +311,7 @@ def _brow_growth(p: np.ndarray, lines: list[np.ndarray], who: Person) -> np.ndar
         if not len(close):
             continue
         along, across, _ = _along_brow(p[close], line)
-        half = (0.33 + 0.24 * who.brows) * np.interp(
+        half = (0.27 + 0.24 * who.brows) * np.interp(
             along, [-0.1, 0.0, 0.3, 0.6, 1.0, 1.08], [0.9, 1, 1, 0.8, 0.35, 0.2]
         )
         edge = np.abs(across) + 0.10 * noise(p[close], 3.0) + 0.07 * noise(p[close], 9.0)
