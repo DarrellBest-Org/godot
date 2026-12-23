@@ -56,11 +56,9 @@ public:
 	// Per cluster: tight sphere (center, radius), normal cone (axis, cutoff).
 	static constexpr int CULL_STRIDE = 8;
 	// Per cluster, for its own and its parent's LOD sphere: where its bones and then its
-	// bone pairs start in cluster_skin, and how many there are of each.
+	// bone pairs start in cluster_skin, and how many there are of each. After the pairs comes
+	// how the error grows with the difference between the bones of each, as float bits.
 	static constexpr int SKIN_STRIDE = 6;
-	// Per cluster: how its own and its parent's error grow, along each axis, with the
-	// difference between bones.
-	static constexpr int BEND_STRIDE = 6;
 	// Per bone pair: both bones, sphere around where they meet (center, radius), reach.
 	static constexpr int PAIR_STRIDE = 7;
 
@@ -76,6 +74,7 @@ public:
 		LocalVector<Transform3D> bones; // From the bind pose, in mesh space.
 		LocalVector<float> stretch; // Per bone: the most it lengthens anything.
 		LocalVector<float> spread; // Per bone pair: how far it pulls the surface apart, over its reach.
+		LocalVector<float> turn; // Per bone pair: how much the transforms of the two differ.
 	};
 
 private:
@@ -85,7 +84,6 @@ private:
 	PackedFloat32Array cluster_lod;
 	PackedFloat32Array cluster_cull;
 	PackedInt32Array cluster_skin;
-	PackedFloat32Array cluster_bend;
 	PackedFloat32Array bone_pairs;
 	int bone_count = 0; // 0 if this isn't skinned, or its arrays don't fit together.
 	int level_count = 0;
@@ -110,7 +108,7 @@ private:
 	bool _saves_pages_only() const;
 	int _count_bones() const;
 	_FORCE_INLINE_ static bool _error_acceptable(const float *p_sphere, const CameraState &p_camera);
-	bool _posed_error_acceptable(const float *p_sphere, const int32_t *p_skin, const float *p_bend, const CameraState &p_camera, const Pose &p_pose) const;
+	bool _posed_error_acceptable(const float *p_sphere, const int32_t *p_skin, const CameraState &p_camera, const Pose &p_pose) const;
 
 protected:
 	static void _bind_methods();
@@ -137,8 +135,6 @@ public:
 	PackedFloat32Array get_cluster_cull() const;
 	void set_cluster_skin(const PackedInt32Array &p_skin);
 	PackedInt32Array get_cluster_skin() const;
-	void set_cluster_bend(const PackedFloat32Array &p_bend);
-	PackedFloat32Array get_cluster_bend() const;
 	void set_bone_pairs(const PackedFloat32Array &p_pairs);
 	PackedFloat32Array get_bone_pairs() const;
 	void set_level_count(int p_count);

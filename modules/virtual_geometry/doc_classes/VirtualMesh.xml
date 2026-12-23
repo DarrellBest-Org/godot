@@ -89,10 +89,7 @@
 			The vertex arrays, in [enum Mesh.ArrayType] order, without the index array.
 		</member>
 		<member name="bone_pairs" type="PackedFloat32Array" setter="set_bone_pairs" getter="get_bone_pairs" default="PackedFloat32Array()">
-			Per pair of bones that share a triangle, 7 floats: both bones, the center and radius of a sphere around all triangles they share, and the length that a change of their weights was counted as. Empty if the mesh is not skinned.
-		</member>
-		<member name="cluster_bend" type="PackedFloat32Array" setter="set_cluster_bend" getter="get_cluster_bend" default="PackedFloat32Array()">
-			Per cluster, 6 floats: how much its error grows along each axis with the difference between the transforms of two bones, then the same for its parent group. This is how far flat triangles are from the curve of a bent joint. Empty if the mesh is not skinned.
+			Per pair of bones that share a triangle, 7 floats: both bones, the center and radius of a sphere around all triangles they share, and the length that a change of their weights was counted as. All but the bones are 0 for a pair that only shares simplified triangles. Empty if the mesh is not skinned.
 		</member>
 		<member name="cluster_cull" type="PackedFloat32Array" setter="set_cluster_cull" getter="get_cluster_cull" default="PackedFloat32Array()">
 			Per cluster, 8 floats: the center and radius of a sphere around its own triangles, then the axis and cutoff of their normal cone. For culling.
@@ -107,7 +104,7 @@
 			Per cluster, 3 integers: its first index in [member cluster_indices], its index count and its level ([code]0[/code] is the source triangles).
 		</member>
 		<member name="cluster_skin" type="PackedInt32Array" setter="set_cluster_skin" getter="get_cluster_skin" default="PackedInt32Array()">
-			Per cluster, 6 integers: where in this array the bones that move it start, how many there are, and how many indices into [member bone_pairs] follow them, then the same for its parent group. The lists come after the last cluster. Empty if the mesh is not skinned.
+			Per cluster, 6 integers: where in this array the bones that move it start, how many there are, and how many indices into [member bone_pairs] follow them, then the same for its parent group. After those indices comes, as the bits of a float for each of them, how much the error grows with the difference between the transforms of the two bones: how far flat triangles are from the curve of a bent joint. The lists come after the last cluster. Empty if the mesh is not skinned.
 		</member>
 		<member name="level_count" type="int" setter="set_level_count" getter="get_level_count" default="0">
 			The number of levels in the hierarchy.

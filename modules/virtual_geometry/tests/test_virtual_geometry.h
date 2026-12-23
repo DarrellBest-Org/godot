@@ -1104,7 +1104,7 @@ TEST_CASE("[VirtualGeometry] Skinned meshes have no cracks and small errors in a
 	vm.instantiate();
 	REQUIRE(vm->create_from_arrays(arrays) == OK);
 	REQUIRE(vm->is_skinned());
-	CHECK(vm->get_bone_pairs().size() == (BONES - 1) * VirtualMesh::PAIR_STRIDE);
+	CHECK(vm->get_bone_pairs().size() >= (BONES - 1) * VirtualMesh::PAIR_STRIDE); // Large triangles can add some.
 
 	// No cracks and the right area in the bind pose: nothing is missing or drawn twice.
 	auto check_whole = [&](const PackedInt32Array &p_cut) {
@@ -1206,6 +1206,87 @@ TEST_CASE("[VirtualGeometry] Skinned meshes have no cracks and small errors in a
 	CHECK_FALSE(vm->measure_pose(large));
 }
 
+TEST_CASE("[VirtualGeometry] Pairs of bones bound how far triangles cut the corners of a pose") {
+	constexpr int BONES = 6;
+	RandomPCG random(11);
+	Array arrays = make_skinned_grid_arrays(64, BONES);
+	SUBCASE("Two bones per vertex") {
+	}
+	SUBCASE("Four bones per vertex, one of them twice in places") {
+		const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+		PackedInt32Array bones;
+		PackedFloat32Array weights;
+		for (int i = 0; i < vertices.size(); i++) {
+			const float x = vertices[i].x * 0.1f;
+			const float z = vertices[i].z * 0.1f;
+			bones.append_array({ 0, i % 7 == 0 ? 0 : 1 + int(z * 1.99f), 3, 5 });
+			weights.append_array({ (1.0f - x) * z, (1.0f - x) * (1.0f - z), x * z, x * (1.0f - z) });
+		}
+		arrays[Mesh::ARRAY_BONES] = bones;
+		arrays[Mesh::ARRAY_WEIGHTS] = weights;
+	}
+	Ref<VirtualMesh> vm;
+	vm.instantiate();
+	REQUIRE(vm->create_from_arrays(arrays) == OK);
+	REQUIRE(vm->is_skinned());
+	const Array stored = vm->get_arrays();
+	const PackedVector3Array vertices = stored[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array bones = stored[Mesh::ARRAY_BONES];
+	const PackedFloat32Array weights = stored[Mesh::ARRAY_WEIGHTS];
+	const PackedInt32Array ranges = vm->get_cluster_ranges();
+	const PackedInt32Array indices = vm->get_cluster_indices();
+	const PackedInt32Array skin = vm->get_cluster_skin();
+	int too_small = 0;
+	int shrinking = 0;
+	double bound_sum = 0.0;
+	double exact_sum = 0.0;
+	for (int i = 0; i < 8; i++) {
+		VirtualMesh::Pose pose;
+		for (int b = 0; b < BONES; b++) {
+			const Vector3 axis = Vector3(random.randfn(0.0, 1.0), random.randfn(0.0, 1.0), random.randfn(0.0, 1.0)).normalized();
+			pose.bones.push_back(Transform3D(Basis(axis, random.randf() * 2.0f), Vector3()));
+		}
+		REQUIRE(vm->measure_pose(pose));
+		auto get_bend = [&](const int32_t *p_list) {
+			const int32_t *pairs = skin.ptr() + p_list[0] + p_list[1];
+			float bend = 0.0f;
+			for (int k = 0; k < p_list[2]; k++) {
+				bend = MAX(bend, pose.turn[pairs[k]] * VirtualGeometryBuilder::bits_to_float(pairs[p_list[2] + k]));
+			}
+			return bend;
+		};
+		for (int c = 0; c < vm->get_cluster_count(); c++) {
+			const int32_t *lists = skin.ptr() + c * VirtualMesh::SKIN_STRIDE;
+			const float bound = get_bend(lists);
+			shrinking += get_bend(lists + 3) < bound && lists[4] > 0 && vm->get_cluster_lod()[c * VirtualMesh::LOD_STRIDE + 9] < FLT_MAX ? 1 : 0;
+			const int32_t *range = ranges.ptr() + c * VirtualMesh::RANGE_STRIDE;
+			if (range[2] == 0) {
+				CHECK(bound == 0.0f); // The source has no error.
+				continue;
+			}
+			float exact = 0.0f;
+			for (int t = range[0]; t < range[0] + range[1]; t++) {
+				const int a = indices[t];
+				const int b = indices[t % 3 == 2 ? t - 2 : t + 1];
+				const Vector3 edge = vertices[a] - vertices[b];
+				Vector3 difference;
+				for (int k = 0; k < 4; k++) {
+					difference += pose.bones[bones[a * 4 + k]].basis.xform(edge) * weights[a * 4 + k];
+					difference -= pose.bones[bones[b * 4 + k]].basis.xform(edge) * weights[b * 4 + k];
+				}
+				exact = MAX(exact, float(difference.length()) * 0.25f);
+			}
+			too_small += bound < exact * 0.999f ? 1 : 0;
+			bound_sum += bound;
+			exact_sum += exact;
+		}
+	}
+	CHECK(too_small == 0);
+	CHECK(shrinking == 0);
+	CHECK(exact_sum > 0.0);
+	CHECK(bound_sum < exact_sum * 2.5); // But not much larger than it has to be.
+}
+
 TEST_CASE("[VirtualGeometry] Skinned meshes keep their bones in a file") {
 	Ref<VirtualMesh> vm;
 	vm.instantiate();
@@ -1217,7 +1298,6 @@ TEST_CASE("[VirtualGeometry] Skinned meshes keep their bones in a file") {
 	REQUIRE(loaded.is_valid());
 	CHECK(loaded->is_skinned());
 	CHECK(loaded->get_cluster_skin() == vm->get_cluster_skin());
-	CHECK(loaded->get_cluster_bend() == vm->get_cluster_bend());
 	CHECK(loaded->get_bone_pairs() == vm->get_bone_pairs());
 	CHECK(loaded->get_arrays()[Mesh::ARRAY_WEIGHTS] == arrays[Mesh::ARRAY_WEIGHTS]);
 
@@ -1239,7 +1319,6 @@ TEST_CASE("[VirtualGeometry] Skinned meshes keep their bones in a file") {
 	eight.instantiate();
 	REQUIRE(eight->create_from_arrays(wide) == OK);
 	CHECK(eight->get_cluster_skin() == vm->get_cluster_skin());
-	CHECK(eight->get_cluster_bend() == vm->get_cluster_bend());
 
 	// Lists that point outside are not followed.
 	PackedInt32Array skin = vm->get_cluster_skin();
@@ -1396,33 +1475,28 @@ TEST_CASE("[VirtualGeometry] Chunks of a skinned mesh list every bone of their c
 	vm.instantiate();
 	REQUIRE(vm->create_from_arrays(make_skinned_grid_arrays(128, 6)) == OK);
 	const PackedInt32Array skin = vm->get_cluster_skin();
-	const PackedFloat32Array bend = vm->get_cluster_bend();
-	const VirtualGeometryCuller::SkinTables tables = VirtualGeometryCuller::build_skin_tables(skin, bend);
+	const VirtualGeometryCuller::SkinTables tables = VirtualGeometryCuller::build_skin_tables(skin, vm->get_cluster_count());
 	const int cluster_count = vm->get_cluster_count();
 	const int chunk_count = (cluster_count + 63) / 64;
 	REQUIRE(chunk_count > 1);
-	REQUIRE(tables.bends.size() == bend.size() + chunk_count * 3);
 	REQUIRE(tables.first_chunk == uint32_t(skin.size()));
 	CHECK(memcmp(tables.clusters.ptr(), skin.ptr(), skin.size() * sizeof(int32_t)) == 0);
-	CHECK(memcmp(tables.bends.ptr(), bend.ptr(), bend.size() * sizeof(float)) == 0);
 	int missing = 0;
 	int partial = 0;
 	for (int c = 0; c < cluster_count; c++) {
 		const int32_t *chunk = tables.clusters.ptr() + tables.first_chunk + c / 64 * 3;
 		const int32_t *parent = skin.ptr() + c * VirtualMesh::SKIN_STRIDE + 3;
-		REQUIRE(chunk[0] + chunk[1] + chunk[2] <= tables.clusters.size());
+		REQUIRE(chunk[0] + chunk[1] + chunk[2] * 2 <= tables.clusters.size());
 		partial += chunk[1] < 6 ? 1 : 0;
 		for (int k = 0; k < parent[1] + parent[2]; k++) {
 			const bool is_bone = k < parent[1];
 			const int32_t *list = tables.clusters.ptr() + chunk[0] + (is_bone ? 0 : chunk[1]);
 			bool found = false;
 			for (int i = 0; i < chunk[is_bone ? 1 : 2]; i++) {
-				found = found || list[i] == skin[parent[0] + k];
+				// Pairs also need the largest bend.
+				found = found || (list[i] == skin[parent[0] + k] && (is_bone || VirtualGeometryBuilder::bits_to_float(list[chunk[2] + i]) >= VirtualGeometryBuilder::bits_to_float(skin[parent[0] + parent[2] + k])));
 			}
 			missing += found ? 0 : 1;
-		}
-		for (int axis = 0; axis < 3; axis++) {
-			missing += tables.bends[bend.size() + c / 64 * 3 + axis] < bend[c * VirtualMesh::BEND_STRIDE + 3 + axis] ? 1 : 0;
 		}
 	}
 	CHECK(missing == 0);

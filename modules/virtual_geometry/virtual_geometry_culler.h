@@ -151,14 +151,13 @@ struct MemoryUsage {
 };
 const MemoryUsage &get_memory_usage();
 
-// Bones that move the clusters, for a cut with poses. The first two are the ones
-// of VirtualMesh with the same added for the parents of each chunk.
+// Bones that move the clusters, for a cut with poses: the lists of VirtualMesh, with
+// the same added for the parents of each chunk.
 struct SkinTables {
 	PackedInt32Array clusters;
-	PackedFloat32Array bends;
 	uint32_t first_chunk = 0; // In clusters.
 };
-SkinTables build_skin_tables(const PackedInt32Array &p_skin, const PackedFloat32Array &p_bend);
+SkinTables build_skin_tables(const PackedInt32Array &p_skin, uint32_t p_cluster_count);
 
 // Bones and weights the way the vertex shader reads them.
 PackedByteArray build_vertex_skin(const PackedInt32Array &p_bones, const PackedFloat32Array &p_weights);
@@ -177,7 +176,7 @@ constexpr uint32_t READ_LIMIT = 4 * UPLOAD_LIMIT;
 // p_previous is the cut this one replaces, or 0. Its mesh has to be there still.
 void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_groups, const PackedInt32Array &p_clusters, const PackedFloat32Array &p_spheres, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
 // After cut_init(), for a cut with bones.
-void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const PackedInt32Array &p_cluster_skin, const PackedFloat32Array &p_cluster_bend, uint32_t p_first_chunk);
+void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const PackedInt32Array &p_cluster_skin, uint32_t p_first_chunk);
 // The poses of all instances, in the layout of the shader. The buffer keeps two sets,
 // as motion vectors need the ones of the frame before; p_set is the one to replace.
 void cut_set_poses(uint64_t p_cut, const PackedFloat32Array &p_poses, uint32_t p_set);

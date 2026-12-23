@@ -31,6 +31,7 @@
 #include "virtual_geometry_culler.h"
 
 #include "virtual_geometry_budget.h"
+#include "virtual_geometry_builder.h"
 #include "virtual_geometry_residency.h"
 #include "virtual_mesh.h"
 
@@ -144,7 +145,6 @@ struct Cut {
 	RID skin; // Of the vertices, then two sets of poses. The multimesh uses it too.
 	RID poses;
 	RID cluster_skin;
-	RID cluster_bend;
 	RID pool; // Owned by the mesh.
 	RID commands; // Owned by the multimesh.
 	RID pyramid; // Owned by the culler.
@@ -627,7 +627,6 @@ bool Culler::_bind(Cut *p_cut, RID p_pyramid) {
 		uniforms.push_back(make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 20, p_cut->poses));
 		uniforms.push_back(make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 21, p_cut->skin));
 		uniforms.push_back(make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, p_cut->cluster_skin));
-		uniforms.push_back(make_uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 23, p_cut->cluster_bend));
 	}
 	// Each pass declares only what it uses, so the extra uniforms are ignored.
 	for (int i = 0; i < PASS_MAX; i++) {
@@ -1436,7 +1435,7 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_grou
 #endif
 }
 
-void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const PackedInt32Array &p_cluster_skin, const PackedFloat32Array &p_cluster_bend, uint32_t p_first_chunk) {
+void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const PackedInt32Array &p_cluster_skin, uint32_t p_first_chunk) {
 #ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
 	Cut *cut = reinterpret_cast<Cut *>(p_cut);
 	if (!cut->ready) {
@@ -1445,17 +1444,16 @@ void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const P
 	RenderingDevice *rd = RD::get_singleton();
 	const CutSettings &settings = cut->settings;
 	cut->cluster_skin = storage_from(p_cluster_skin);
-	cut->cluster_bend = storage_from(p_cluster_bend);
 	cut->poses = rd->storage_buffer_create(sizeof(cut->pose_header) + settings.instance_count * 4 * sizeof(float));
 	cut->vertex_skin_size = p_vertex_skin.size();
 	cut->skin = rd->storage_buffer_create(cut->vertex_skin_size + 2 * settings.instance_count * settings.pose_stride * 4 * sizeof(float));
-	if (cut->skin.is_null() || cut->poses.is_null() || cut->cluster_skin.is_null() || cut->cluster_bend.is_null()) {
+	if (cut->skin.is_null() || cut->poses.is_null() || cut->cluster_skin.is_null()) {
 		free_if_valid(cut->skin);
 		cut->skin = RID();
 		cut->stats.settled.set(); // Nothing more to wait for.
 		ERR_FAIL_MSG("Not enough video memory for the poses of a VirtualMultiMeshInstance3D: it is not drawn.");
 	}
-	cut->table_size += uint64_t(p_cluster_skin.size() + p_cluster_bend.size()) * sizeof(uint32_t);
+	cut->table_size += uint64_t(p_cluster_skin.size()) * sizeof(uint32_t);
 	cut->other_size += cut->vertex_skin_size + uint64_t(settings.instance_count) * (2 * settings.pose_stride + 1) * 4 * sizeof(float);
 	rd->buffer_update(cut->skin, 0, cut->vertex_skin_size, p_vertex_skin.ptr());
 	cut->pose_header[1] = settings.pose_stride;
@@ -1503,7 +1501,7 @@ void cut_free(uint64_t p_cut) {
 				RD::get_singleton()->free_rid(set);
 			}
 		}
-		for (RID *buffer : { &cut->groups, &cut->clusters, &cut->spheres, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->page_slots, &cut->page_requests, &cut->skin, &cut->poses, &cut->cluster_skin, &cut->cluster_bend }) {
+		for (RID *buffer : { &cut->groups, &cut->clusters, &cut->spheres, &cut->chunks, &cut->indices, &cut->instances, &cut->counts, &cut->visible, &cut->visible_args, &cut->work, &cut->work_args, &cut->view, &cut->occlusion, &cut->budget, &cut->page_slots, &cut->page_requests, &cut->skin, &cut->poses, &cut->cluster_skin }) {
 			free_if_valid(*buffer);
 		}
 		if (cut->read != nullptr) {
@@ -1629,44 +1627,40 @@ PackedFloat32Array build_chunks(const PackedFloat32Array &p_lod) {
 	return chunks;
 }
 
-SkinTables build_skin_tables(const PackedInt32Array &p_skin, const PackedFloat32Array &p_bend) {
-	const uint32_t cluster_count = p_bend.size() / VirtualMesh::BEND_STRIDE;
-	const uint32_t chunk_count = Math::division_round_up(cluster_count, CHUNK_SIZE);
+SkinTables build_skin_tables(const PackedInt32Array &p_skin, uint32_t p_cluster_count) {
+	const uint32_t chunk_count = Math::division_round_up(p_cluster_count, CHUNK_SIZE);
 	SkinTables tables;
 	tables.first_chunk = p_skin.size();
 	tables.clusters = p_skin;
 	tables.clusters.resize_initialized(p_skin.size() + chunk_count * 3);
-	tables.bends = p_bend;
 	const int32_t *skin = p_skin.ptr();
-	const float *bend = p_bend.ptr();
 	for (uint32_t i = 0; i < chunk_count; i++) {
-		LocalVector<int32_t> lists[2]; // Bones, then pairs of bones.
-		HashSet<int32_t> known[2];
-		Vector3 most;
-		for (uint32_t c = i * CHUNK_SIZE; c < MIN((i + 1) * CHUNK_SIZE, cluster_count); c++) {
+		HashSet<int32_t> bones;
+		HashMap<int32_t, float> pairs; // The largest bend of each.
+		for (uint32_t c = i * CHUNK_SIZE; c < MIN((i + 1) * CHUNK_SIZE, p_cluster_count); c++) {
 			const int32_t *parent = skin + c * VirtualMesh::SKIN_STRIDE + 3;
-			for (int32_t k = 0; k < parent[1] + parent[2]; k++) {
-				const int list = k < parent[1] ? 0 : 1;
-				const int32_t value = skin[parent[0] + k];
-				if (!known[list].has(value)) {
-					known[list].insert(value);
-					lists[list].push_back(value);
-				}
+			const int32_t *list = skin + parent[0];
+			for (int32_t k = 0; k < parent[1]; k++) {
+				bones.insert(list[k]);
 			}
-			const float *b = bend + c * VirtualMesh::BEND_STRIDE + 3;
-			most = most.max(Vector3(b[0], b[1], b[2]));
+			list += parent[1];
+			for (int32_t k = 0; k < parent[2]; k++) {
+				float &largest = pairs[list[k]];
+				largest = MAX(largest, VirtualGeometryBuilder::bits_to_float(list[parent[2] + k]));
+			}
 		}
 		const uint32_t at = tables.first_chunk + i * 3;
 		tables.clusters.set(at, tables.clusters.size());
-		tables.clusters.set(at + 1, lists[0].size());
-		tables.clusters.set(at + 2, lists[1].size());
-		for (const LocalVector<int32_t> &list : lists) {
-			for (int32_t value : list) {
-				tables.clusters.push_back(value);
-			}
+		tables.clusters.set(at + 1, bones.size());
+		tables.clusters.set(at + 2, pairs.size());
+		for (int32_t bone : bones) {
+			tables.clusters.push_back(bone);
 		}
-		for (int axis = 0; axis < 3; axis++) {
-			tables.bends.push_back(float(most[axis]) * 1.0001f); // As in build_chunks().
+		for (const KeyValue<int32_t, float> &E : pairs) {
+			tables.clusters.push_back(E.key);
+		}
+		for (const KeyValue<int32_t, float> &E : pairs) {
+			tables.clusters.push_back(VirtualGeometryBuilder::float_to_bits(E.value * 1.0001f)); // As in build_chunks().
 		}
 	}
 	return tables;
