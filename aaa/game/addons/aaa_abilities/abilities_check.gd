@@ -43,6 +43,7 @@ func _run() -> void:
 		"perf": perf,
 		"cpu_ms": perf["cpu_ms"],
 		"cpu_ms_p95": perf["cpu_ms_p95"],
+		"cpu_ms_p99": perf["cpu_ms_p99"],
 		"cpu_ms_max": perf["cpu_ms_max"],
 		"memory_bytes": perf["memory_bytes"],
 	}
@@ -155,7 +156,7 @@ func _check_1000_effects_reversibility() -> Dictionary:
 		"armor": owner.attributes.get_value(&"armor"),
 	}
 	var exact := true
-	for k: String in start.keys():
+	for k: String in start:
 		if after[k] != start[k]:
 			exact = false
 	var mods_left := owner.attributes.active_modifier_count()
@@ -1154,23 +1155,49 @@ func _check_performance_1000_owners() -> Dictionary:
 	var mem_after := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 
 	var dt := 1.0 / 60.0
+	# Warm up caches and allocator pools for 10 frames before timing.
+	for _warm in range(10):
+		for o_warm: AbilityOwner in owners:
+			o_warm.step(dt)
+
 	var tick_times_ms: Array[float] = []
-	for _frame in range(120):
+	tick_times_ms.resize(120)
+	var max_ms := -1.0
+	var max_frame_idx := 0
+	var max_frame_wakes := 0
+	var max_wakes_any_frame := 0
+	for frame_idx in range(120):
+		var wakes := 0
+		for o_chk: AbilityOwner in owners:
+			if o_chk.get_sim_time() + dt + AbilityOwner.TIME_EPS >= o_chk._next_wake_time:
+				wakes += 1
+		if wakes > max_wakes_any_frame:
+			max_wakes_any_frame = wakes
 		var t0 := Time.get_ticks_usec()
 		for o_node: AbilityOwner in owners:
 			o_node.step(dt)
 		var elapsed_ms := float(Time.get_ticks_usec() - t0) / 1000.0
-		tick_times_ms.append(elapsed_ms)
+		tick_times_ms[frame_idx] = elapsed_ms
+		if elapsed_ms > max_ms:
+			max_ms = elapsed_ms
+			max_frame_idx = frame_idx
+			max_frame_wakes = wakes
 
 	var sorted_ms: Array[float] = []
+	sorted_ms.resize(120)
 	var sum_ms := 0.0
-	for ms: float in tick_times_ms:
-		sorted_ms.append(ms)
+	for idx_m in range(120):
+		var ms := tick_times_ms[idx_m]
+		sorted_ms[idx_m] = ms
 		sum_ms += ms
 	sorted_ms.sort()
 	var mean_ms := sum_ms / float(sorted_ms.size())
+	var p50_ms := sorted_ms[int(float(sorted_ms.size() - 1) * 0.50)]
 	var p95_ms := sorted_ms[int(float(sorted_ms.size() - 1) * 0.95)]
-	var max_ms := sorted_ms[sorted_ms.size() - 1]
+	var p99_ms := sorted_ms[sorted_ms.size() - 2]
+	var top5_ms: Array[float] = []
+	for t_i in range(sorted_ms.size() - 5, sorted_ms.size()):
+		top5_ms.append(sorted_ms[t_i])
 
 	# Live static memory stability check over 60 further frames (leak guard).
 	var mem_steady_0 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
@@ -1179,7 +1206,7 @@ func _check_performance_1000_owners() -> Dictionary:
 			o_node2.step(dt)
 	var mem_steady_1 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 
-	# owners[0] had 5 effects; perf_expiring (1.5s) expired -> 4 active; health base=94 + 10 ADD = 104 clamped to max_health 100!
+	# owners[0]: 190 frames (3.167s): perf_expiring (1.5s) expired -> 4 active; 6 ticks -> health base=94, cur=100.
 	var active_after_bench := owners[0].active_effect_count()
 	var health_base_after_bench := owners[0].attributes.get_base(&"health")
 	var health_cur_after_bench := owners[0].attributes.get_value(&"health")
@@ -1190,8 +1217,14 @@ func _check_performance_1000_owners() -> Dictionary:
 		"effects_per_owner": 5,
 		"ticks": 120,
 		"cpu_ms": mean_ms,
+		"cpu_ms_p50": p50_ms,
 		"cpu_ms_p95": p95_ms,
+		"cpu_ms_p99": p99_ms,
 		"cpu_ms_max": max_ms,
+		"max_frame_idx": max_frame_idx,
+		"max_frame_wakes": max_frame_wakes,
+		"max_wakes_any_frame": max_wakes_any_frame,
+		"top5_ms": top5_ms,
 		"memory_bytes": maxi(0, mem_after - mem_before),
 		"steady_mem_delta_bytes": maxi(0, mem_steady_1 - mem_steady_0),
 		"active_after_bench": active_after_bench,

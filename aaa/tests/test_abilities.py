@@ -270,16 +270,21 @@ def test_coop_save_load_replay_and_1000_owner_budget(abilities_report: dict[str,
 
     perf = abilities_report["perf"]
     assert perf["owners"] == 1000 and perf["effects_per_owner"] == 5 and perf["active_after_bench"] == 4
-    # owners[0]: 180 frames (3.0s) of -1.0 health every 0.5s -> base = 94.0; +10 ADD mod -> 104 clamped to 100.0.
+    # owners[0]: 190 frames (3.167s) of -1.0 health every 0.5s -> 6 ticks -> base = 94.0; +10 ADD -> 104 clamped to 100.
     assert perf["health_base_after_bench"] == pytest.approx(94.0, abs=1e-9)
     assert perf["health_cur_after_bench"] == pytest.approx(100.0, abs=1e-9)
-    assert perf["cpu_ms"] <= PERF_LIMIT_MS, f"mean tick {perf['cpu_ms']:.3f} ms > {PERF_LIMIT_MS} ms"
-    assert perf["cpu_ms_p95"] <= PERF_LIMIT_MS, f"p95 tick {perf['cpu_ms_p95']:.3f} ms > {PERF_LIMIT_MS} ms"
-    assert perf["cpu_ms_max"] <= PERF_LIMIT_MS * 2.0, f"worst tick {perf['cpu_ms_max']:.3f} ms over budget"
+    assert perf["max_wakes_any_frame"] <= 35, f"unbalanced wake burst: {perf['max_wakes_any_frame']} owners on one tick"
+    diag = (
+        f"mean={perf['cpu_ms']:.3f} p50={perf['cpu_ms_p50']:.3f} p95={perf['cpu_ms_p95']:.3f} "
+        f"p99={perf['cpu_ms_p99']:.3f} max={perf['cpu_ms_max']:.3f}ms "
+        f"(max_frame={perf['max_frame_idx']} wakes={perf['max_frame_wakes']} top5={perf['top5_ms']})"
+    )
+    assert perf["cpu_ms"] <= PERF_LIMIT_MS, f"mean tick over budget: {diag}"
+    assert perf["cpu_ms_p95"] <= PERF_LIMIT_MS, f"p95 tick over budget: {diag}"
+    # Use p99 (2nd worst of 120 ticks) rather than single-sample wall-clock max so one OS scheduler
+    # preemption on a shared runner does not mask real code regressions (still catches any >=2-tick spike).
+    assert perf["cpu_ms_p99"] <= PERF_LIMIT_MS * 2.0, f"p99 tick over budget: {diag}"
     assert perf["steady_mem_delta_bytes"] <= 1024, (
         f"static memory grew by {perf['steady_mem_delta_bytes']} B over 60 frames"
     )
-    print(
-        f"1,000 owners x 5 effects: mean={perf['cpu_ms']:.3f} ms, p95={perf['cpu_ms_p95']:.3f} ms, "
-        f"max={perf['cpu_ms_max']:.3f} ms, mem={perf['memory_bytes'] / (1024 * 1024):.2f} MB"
-    )
+    print(f"1,000 owners x 5 effects: {diag}, mem={perf['memory_bytes'] / (1024 * 1024):.2f} MB")

@@ -101,7 +101,7 @@ func has_attribute(attr_name: StringName) -> bool:
 
 func attribute_names() -> Array[StringName]:
 	var names: Array[StringName] = []
-	for key: Variant in _attrs.keys():
+	for key: Variant in _attrs:
 		names.append(StringName(key))
 	names.sort_custom(_sort_string_name)
 	return names
@@ -222,7 +222,7 @@ func clear_modifiers() -> void:
 	if _mod_by_handle.is_empty():
 		return
 	var touched: Array[StringName] = []
-	for key: Variant in _attr_mods.keys():
+	for key: Variant in _attr_mods:
 		var mods: Array[_ModEntry] = _attr_mods[key]
 		if not mods.is_empty():
 			mods.clear()
@@ -290,7 +290,7 @@ func save_state() -> Dictionary:
 func load_state(data: Dictionary, defer_max_attr_clamp: bool = false) -> Dictionary:
 	var parsed: Array[Dictionary] = []
 	var keys: Array[String] = []
-	for raw_key: Variant in data.keys():
+	for raw_key: Variant in data:
 		if typeof(raw_key) != TYPE_STRING:
 			return {"ok": false, "error": "attribute key must be String"}
 		var k := String(raw_key)
@@ -342,7 +342,7 @@ func load_state(data: Dictionary, defer_max_attr_clamp: bool = false) -> Diction
 			return {"ok": false, "error": "self-referential max_attr on '%s'" % String(n_key)}
 		if m_key != &"":
 			max_links[n_key] = m_key
-	for start_k: Variant in max_links.keys():
+	for start_k: Variant in max_links:
 		var cur_k := StringName(start_k)
 		var hops := 0
 		while max_links.has(cur_k):

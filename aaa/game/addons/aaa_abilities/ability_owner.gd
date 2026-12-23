@@ -75,6 +75,7 @@ class _ActiveEffect extends RefCounted:
 	var tick_origin: float = 0.0
 	var ticks_done: int = 0
 	var next_tick_at: float = INF
+	var slot: int = -1
 	var mod_handles: Array[int] = []
 	var granted_tags: Array[StringName] = []
 
@@ -260,7 +261,7 @@ func has_any_tag(tags: Array[StringName]) -> bool:
 
 func get_tags() -> Array[StringName]:
 	var out: Array[StringName] = []
-	for raw_key: Variant in _tag_counts.keys():
+	for raw_key: Variant in _tag_counts:
 		if int(_tag_counts[raw_key]) > 0:
 			out.append(StringName(raw_key))
 	out.sort_custom(_sort_string_name)
@@ -331,6 +332,7 @@ func apply_effect(effect: Effect, source: Variant = null, source_id: StringName 
 	inst.tick_origin = _sim_time
 	inst.ticks_done = 0
 	inst.next_tick_at = _sim_time + effect.period if effect.period > 0.0 else INF
+	inst.slot = _effects.size()
 	_effects.append(inst)
 	_effect_by_handle[inst.handle] = inst
 	_attach_effect_modifiers(inst)
@@ -341,7 +343,10 @@ func apply_effect(effect: Effect, source: Variant = null, source_id: StringName 
 		_inc_tag(g_tag)
 		if not is_instance_valid(self):
 			return inst.handle
-	_recompute_next_wake()
+	var inst_wake := minf(inst.expire_at, inst.next_tick_at)
+	if inst_wake < _next_wake_time:
+		_next_wake_time = inst_wake
+		_sync_processing()
 	_record("apply_effect", {"effect_id": String(effect.effect_id), "source_id": String(resolved_source_id)})
 	if effect.period > 0.0 and effect.execute_periodic_on_apply and not effect.periodic_modifiers.is_empty():
 		_apply_instant_modifiers(effect.periodic_modifiers, inst.stacks)
@@ -451,7 +456,7 @@ func can_activate_ability(ability_id: StringName, target: Variant = null) -> Dic
 	for entry: Dictionary in ab.costs:
 		var attr_name := StringName(entry["attribute"])
 		cost_totals[attr_name] = float(cost_totals.get(attr_name, 0.0)) + float(entry["amount"])
-	for raw_attr: Variant in cost_totals.keys():
+	for raw_attr: Variant in cost_totals:
 		var a_name := StringName(raw_attr)
 		var total_amt := float(cost_totals[raw_attr])
 		if not attributes.has_attribute(a_name):
@@ -573,7 +578,7 @@ func cancel_abilities_with_tags(tags: Array[StringName]) -> int:
 	if tags.is_empty() or _active_abilities.is_empty():
 		return 0
 	var to_cancel: Array[StringName] = []
-	for raw_id: Variant in _active_abilities.keys():
+	for raw_id: Variant in _active_abilities:
 		var ab_id := StringName(raw_id)
 		var act: _ActiveAbility = _active_abilities[ab_id]
 		var matched := false
@@ -607,7 +612,7 @@ func stop_all_abilities() -> void:
 		return
 	_record("stop_all_abilities", {})
 	var ids: Array[StringName] = []
-	for raw_id: Variant in _active_abilities.keys():
+	for raw_id: Variant in _active_abilities:
 		ids.append(StringName(raw_id))
 	for ab_id: StringName in ids:
 		if not is_instance_valid(self):
@@ -631,7 +636,7 @@ func get_cooldown_remaining(ability_id: StringName) -> float:
 
 func get_abilities_summary() -> Array[Dictionary]:
 	var ids: Array[StringName] = []
-	for raw_id: Variant in _abilities.keys():
+	for raw_id: Variant in _abilities:
 		ids.append(StringName(raw_id))
 	ids.sort_custom(_sort_string_name)
 	var out: Array[Dictionary] = []
@@ -665,14 +670,14 @@ func clear_all() -> void:
 	if not is_instance_valid(self):
 		return
 	var cd_ids: Array[StringName] = []
-	for raw_id: Variant in _cooldowns.keys():
+	for raw_id: Variant in _cooldowns:
 		cd_ids.append(StringName(raw_id))
 	for cd_id: StringName in cd_ids:
 		if not is_instance_valid(self):
 			return
 		_end_cooldown(cd_id)
 	var loose_keys: Array[StringName] = []
-	for raw_tag: Variant in _loose_tags.keys():
+	for raw_tag: Variant in _loose_tags:
 		loose_keys.append(StringName(raw_tag))
 	for lt: StringName in loose_keys:
 		if not is_instance_valid(self):
@@ -714,33 +719,33 @@ func step(delta: float) -> void:
 				and inst.next_tick_at <= inst.expire_at + TIME_EPS
 				and inst.next_tick_at <= target_time + TIME_EPS
 			):
-				if _is_earlier_event(inst.next_tick_at, 0, inst.handle, &"", best_t, best_kind, best_handle, best_id):
+				if best_kind == -1 or _is_earlier_event(inst.next_tick_at, 0, inst.handle, &"", best_t, best_kind, best_handle, best_id):
 					best_t = inst.next_tick_at
 					best_kind = 0
 					best_handle = inst.handle
 					best_id = &""
 			if inst.expire_at <= target_time + TIME_EPS:
-				if _is_earlier_event(inst.expire_at, 1, inst.handle, &"", best_t, best_kind, best_handle, best_id):
+				if best_kind == -1 or _is_earlier_event(inst.expire_at, 1, inst.handle, &"", best_t, best_kind, best_handle, best_id):
 					best_t = inst.expire_at
 					best_kind = 1
 					best_handle = inst.handle
 					best_id = &""
 		if not _active_abilities.is_empty():
-			for raw_ab: Variant in _active_abilities.keys():
+			for raw_ab: Variant in _active_abilities:
 				var ab_end := (_active_abilities[raw_ab] as _ActiveAbility).end_at
 				if ab_end <= target_time + TIME_EPS:
 					var ab_id := StringName(raw_ab)
-					if _is_earlier_event(ab_end, 2, 0, ab_id, best_t, best_kind, best_handle, best_id):
+					if best_kind == -1 or _is_earlier_event(ab_end, 2, 0, ab_id, best_t, best_kind, best_handle, best_id):
 						best_t = ab_end
 						best_kind = 2
 						best_handle = 0
 						best_id = ab_id
 		if not _cooldowns.is_empty():
-			for raw_cd: Variant in _cooldowns.keys():
+			for raw_cd: Variant in _cooldowns:
 				var cd_end := (_cooldowns[raw_cd] as _CooldownEntry).end_at
 				if cd_end <= target_time + TIME_EPS:
 					var cd_id := StringName(raw_cd)
-					if _is_earlier_event(cd_end, 3, 0, cd_id, best_t, best_kind, best_handle, best_id):
+					if best_kind == -1 or _is_earlier_event(cd_end, 3, 0, cd_id, best_t, best_kind, best_handle, best_id):
 						best_t = cd_end
 						best_kind = 3
 						best_handle = 0
@@ -774,7 +779,7 @@ func step(delta: float) -> void:
 							return
 						effect_stacked.emit(e_inst.handle, e_inst.effect_id, old_s, e_inst.stacks)
 					else:
-						_remove_effect_internal(best_handle, true)
+						_remove_effect_internal(best_handle, true, true)
 			2:
 				if _active_abilities.has(best_id):
 					_end_active_ability(best_id, false)
@@ -806,23 +811,24 @@ func save_state() -> Dictionary:
 			"tick_origin": inst.tick_origin,
 			"ticks_done": inst.ticks_done,
 		})
+	eff_rows.sort_custom(_sort_effect_row_by_handle)
 	var cd_map := {}
 	var cd_keys: Array[StringName] = []
-	for raw_cd: Variant in _cooldowns.keys():
+	for raw_cd: Variant in _cooldowns:
 		cd_keys.append(StringName(raw_cd))
 	cd_keys.sort_custom(_sort_string_name)
 	for cd_id: StringName in cd_keys:
 		cd_map[String(cd_id)] = (_cooldowns[cd_id] as _CooldownEntry).end_at
 	var act_rows: Array[Dictionary] = []
 	var act_keys: Array[StringName] = []
-	for raw_act: Variant in _active_abilities.keys():
+	for raw_act: Variant in _active_abilities:
 		act_keys.append(StringName(raw_act))
 	act_keys.sort_custom(_sort_string_name)
 	for ab_id: StringName in act_keys:
 		act_rows.append({"ability_id": String(ab_id), "end_at": (_active_abilities[ab_id] as _ActiveAbility).end_at})
 	var loose_map := {}
 	var loose_keys: Array[StringName] = []
-	for raw_lt: Variant in _loose_tags.keys():
+	for raw_lt: Variant in _loose_tags:
 		loose_keys.append(StringName(raw_lt))
 	loose_keys.sort_custom(_sort_string_name)
 	for lt: StringName in loose_keys:
@@ -862,7 +868,7 @@ func load_state(data: Dictionary) -> Dictionary:
 	var raw_loose: Variant = data.get("loose_tags", {})
 	if typeof(raw_loose) != TYPE_DICTIONARY:
 		return {"ok": false, "error": "loose_tags must be Dictionary"}
-	for lt_k: Variant in (raw_loose as Dictionary).keys():
+	for lt_k: Variant in (raw_loose as Dictionary):
 		if typeof(lt_k) != TYPE_STRING or String(lt_k).is_empty():
 			return {"ok": false, "error": "loose_tags keys must be non-empty String"}
 		var lt_v: Variant = (raw_loose as Dictionary)[lt_k]
@@ -916,7 +922,7 @@ func load_state(data: Dictionary) -> Dictionary:
 	var raw_cds: Variant = data.get("cooldowns", {})
 	if typeof(raw_cds) != TYPE_DICTIONARY:
 		return {"ok": false, "error": "cooldowns must be Dictionary"}
-	for cd_k: Variant in (raw_cds as Dictionary).keys():
+	for cd_k: Variant in (raw_cds as Dictionary):
 		if typeof(cd_k) != TYPE_STRING or String(cd_k).is_empty():
 			return {"ok": false, "error": "cooldown key must be non-empty String"}
 		var cd_v: Variant = (raw_cds as Dictionary)[cd_k]
@@ -957,7 +963,7 @@ func load_state(data: Dictionary) -> Dictionary:
 	_sim_time = float(raw_time)
 	_next_handle = int(raw_nh)
 	_next_seq = int(raw_ns)
-	for lt_k2: Variant in (raw_loose as Dictionary).keys():
+	for lt_k2: Variant in (raw_loose as Dictionary):
 		var lt_name := StringName(String(lt_k2))
 		var lt_cnt := int((raw_loose as Dictionary)[lt_k2])
 		if lt_cnt > 0:
@@ -980,6 +986,7 @@ func load_state(data: Dictionary) -> Dictionary:
 		inst.tick_origin = float(row2.get("tick_origin", inst.applied_at))
 		inst.ticks_done = int(row2.get("ticks_done", 0))
 		inst.next_tick_at = inst.tick_origin + float(inst.ticks_done + 1) * inst.period if inst.period > 0.0 else INF
+		inst.slot = _effects.size()
 		_effects.append(inst)
 		_effect_by_handle[inst.handle] = inst
 		if inst.handle >= _next_handle:
@@ -991,7 +998,7 @@ func load_state(data: Dictionary) -> Dictionary:
 	attributes.end_batch()
 	# Finalize dependent `max_attribute` clamps AFTER active effect modifiers are attached.
 	attributes.finalize_clamps(true)
-	for cd_k2: Variant in (raw_cds as Dictionary).keys():
+	for cd_k2: Variant in (raw_cds as Dictionary):
 		var cd_name := StringName(String(cd_k2))
 		var cd_entry := _CooldownEntry.new()
 		cd_entry.ability_id = cd_name
@@ -1040,7 +1047,7 @@ static func replay_events(owners: Dictionary, events: Array, end_time: float = -
 	if not is_finite(end_time):
 		return {"ok": false, "error": "end_time must be finite"}
 	var owner_keys: Array[String] = []
-	for raw_k: Variant in owners.keys():
+	for raw_k: Variant in owners:
 		if typeof(raw_k) != TYPE_STRING:
 			return {"ok": false, "error": "owners keys must be String"}
 		var k := String(raw_k)
@@ -1206,7 +1213,7 @@ func _record(kind: String, fields: Dictionary) -> void:
 		return
 	var ev := {"seq": _next_seq, "time": _sim_time, "owner_id": String(owner_id), "kind": kind}
 	_next_seq += 1
-	for k: Variant in fields.keys():
+	for k: Variant in fields:
 		ev[k] = fields[k]
 	if _use_external_sink:
 		_event_sink.append(ev)
@@ -1256,9 +1263,11 @@ func _stack_into(inst: _ActiveEffect, effect: Effect, resolved_source_id: String
 
 
 func _attach_effect_modifiers(inst: _ActiveEffect) -> void:
-	if inst.effect.modifiers.is_empty():
+	var count := inst.effect.modifiers.size()
+	if count == 0:
 		return
-	attributes.begin_batch()
+	if count > 1:
+		attributes.begin_batch()
 	for entry: Dictionary in inst.effect.modifiers:
 		var attr_name := StringName(entry["attribute"])
 		var op := int(entry["op"])
@@ -1266,16 +1275,19 @@ func _attach_effect_modifiers(inst: _ActiveEffect) -> void:
 		var prio := int(entry.get("priority", 0))
 		var mh := attributes.add_modifier(attr_name, op, val, prio, inst.handle)
 		inst.mod_handles.append(mh)
-	attributes.end_batch()
+	if count > 1:
+		attributes.end_batch()
 
 
 func _update_effect_modifiers(inst: _ActiveEffect) -> void:
-	if inst.mod_handles.is_empty():
+	var count := inst.mod_handles.size()
+	if count == 0:
 		return
-	attributes.begin_batch()
+	if count > 1:
+		attributes.begin_batch()
 	var idx := 0
 	for entry: Dictionary in inst.effect.modifiers:
-		if idx >= inst.mod_handles.size():
+		if idx >= count:
 			break
 		var mh := inst.mod_handles[idx]
 		if mh != AttributeSet.INVALID_HANDLE:
@@ -1283,13 +1295,16 @@ func _update_effect_modifiers(inst: _ActiveEffect) -> void:
 			var val := Effect.scaled_value(op, float(entry["value"]), inst.stacks)
 			attributes.update_modifier_value(mh, val)
 		idx += 1
-	attributes.end_batch()
+	if count > 1:
+		attributes.end_batch()
 
 
 func _apply_instant_modifiers(mods: Array[Dictionary], stacks: int) -> void:
-	if mods.is_empty():
+	var count := mods.size()
+	if count == 0:
 		return
-	attributes.begin_batch()
+	if count > 1:
+		attributes.begin_batch()
 	for entry: Dictionary in mods:
 		var attr_name := StringName(entry["attribute"])
 		if not attributes.has_attribute(attr_name):
@@ -1306,21 +1321,34 @@ func _apply_instant_modifiers(mods: Array[Dictionary], stacks: int) -> void:
 				attributes.set_base(attr_name, cur_base * scaled)
 			AttributeSet.ModifierOp.OVERRIDE:
 				attributes.set_base(attr_name, scaled)
-	attributes.end_batch()
+	if count > 1:
+		attributes.end_batch()
 
 
-func _remove_effect_internal(handle: int, expired: bool) -> bool:
+func _remove_effect_internal(handle: int, expired: bool, defer_sync: bool = false) -> bool:
 	if not _effect_by_handle.has(handle):
 		return false
 	var inst: _ActiveEffect = _effect_by_handle[handle]
 	_effect_by_handle.erase(handle)
-	_effects.erase(inst)
-	if not inst.mod_handles.is_empty():
-		attributes.begin_batch()
+	var last_idx := _effects.size() - 1
+	if inst.slot >= 0 and inst.slot <= last_idx and _effects[inst.slot] == inst:
+		if inst.slot != last_idx:
+			var moved := _effects[last_idx]
+			_effects[inst.slot] = moved
+			moved.slot = inst.slot
+		_effects.pop_back()
+	else:
+		_effects.erase(inst)
+	inst.slot = -1
+	var mh_count := inst.mod_handles.size()
+	if mh_count > 0:
+		if mh_count > 1:
+			attributes.begin_batch()
 		for mh: int in inst.mod_handles:
 			if mh != AttributeSet.INVALID_HANDLE:
 				attributes.remove_modifier(mh)
-		attributes.end_batch()
+		if mh_count > 1:
+			attributes.end_batch()
 		inst.mod_handles.clear()
 		if not is_instance_valid(self):
 			return true
@@ -1328,9 +1356,10 @@ func _remove_effect_internal(handle: int, expired: bool) -> bool:
 		_dec_tag(g_tag)
 		if not is_instance_valid(self):
 			return true
-	_recompute_next_wake()
+	if not defer_sync:
+		_recompute_next_wake()
 	effect_removed.emit(handle, inst.effect_id, expired)
-	if is_instance_valid(self):
+	if not defer_sync and is_instance_valid(self):
 		state_changed.emit()
 	return true
 
@@ -1390,14 +1419,16 @@ func _recompute_next_wake() -> void:
 			wake = inst.expire_at
 		if inst.next_tick_at < wake:
 			wake = inst.next_tick_at
-	for raw_cd: Variant in _cooldowns.values():
-		var cd_end := (raw_cd as _CooldownEntry).end_at
-		if cd_end < wake:
-			wake = cd_end
-	for raw_act: Variant in _active_abilities.values():
-		var act_end := (raw_act as _ActiveAbility).end_at
-		if act_end < wake:
-			wake = act_end
+	if not _cooldowns.is_empty():
+		for cd_k: Variant in _cooldowns:
+			var cd_end := (_cooldowns[cd_k] as _CooldownEntry).end_at
+			if cd_end < wake:
+				wake = cd_end
+	if not _active_abilities.is_empty():
+		for ab_k: Variant in _active_abilities:
+			var act_end := (_active_abilities[ab_k] as _ActiveAbility).end_at
+			if act_end < wake:
+				wake = act_end
 	_next_wake_time = wake
 	_sync_processing()
 
@@ -1442,3 +1473,7 @@ static func _is_whole_num(v: Variant) -> bool:
 
 static func _sort_string_name(a: StringName, b: StringName) -> bool:
 	return String(a) < String(b)
+
+
+static func _sort_effect_row_by_handle(a: Dictionary, b: Dictionary) -> bool:
+	return int(a["handle"]) < int(b["handle"])
