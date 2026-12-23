@@ -25,6 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from aaa_platform import process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
+from aaa_platform.world import Flight
 
 T = TypeVar("T")
 
@@ -363,6 +364,37 @@ async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = 
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
     the SSIM a switch loses against the same frames at full detail. Needs a renderer."""
     return await _call(lambda: platform().lod_pop(model, threshold, out), _project_lock)
+
+
+@server.tool()
+async def measure_world_stream(
+    manifest: str | None = None,
+    speed: float = 60.0,
+    distance: float = 3000.0,
+    laps: int = 2,
+    view: float = 512.0,
+    load_radius: float | None = None,
+    unload_radius: float | None = None,
+    budget_ms: float = 2.0,
+    naive: bool = False,
+    rendered: bool = False,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """A camera flown through a streamed world (addons/aaa_world) at speed m/s, laps of distance metres: worst and p99
+    frame time, the streamer's share against budget_ms, tiles, memory, pop_in_m (how near a tile appeared; must be
+    beyond view) and thrash. manifest is a tile manifest; without one a synthetic city is made. naive is the control
+    without a budget. passed gives each gate. Headless unless rendered."""
+    flight = Flight(
+        speed=speed,
+        distance=distance,
+        laps=laps,
+        view=view,
+        load_radius=load_radius,
+        unload_radius=unload_radius,
+        budget_ms=budget_ms,
+        naive=naive,
+    )
+    return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
 
 
 @server.tool()

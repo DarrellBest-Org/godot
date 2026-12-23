@@ -1,0 +1,693 @@
+class_name AaaWorldStreamer
+extends Node3D
+## Keeps the scene tiles round one or more moving points loaded. Tiles sit on a square grid in x and z; files load on
+## Godot's loader threads, scenes are instantiated on a worker thread, and their nodes enter the tree a few at a time so
+## that a frame never spends more than `budget_ms` here.
+##
+##   var streamer := AaaWorldStreamer.new()
+##   streamer.source = AaaWorldSource.from_manifest("res://world/tiles.json")
+##   streamer.cell_size = 128.0
+##   streamer.add_focus(player)      # none: the viewport's current camera
+##   add_child(streamer)             # as a child of the world's root, at the identity
+##
+## A tile is wanted while any focus is within `load_radius` of its nearest edge, and let go once all have been farther
+## than `unload_radius` for `unload_delay` seconds. The gap between the radii is what stops a tile at the edge from
+## coming and going, so leave at least the distance a player dithers over.
+##
+## How a tile is split: the children of plain, scriptless Node3D and Node nodes are added one by one, from the first to
+## the last; anything else (a mesh, a body with its shapes, a skeleton, a node with a script) goes in whole with all below
+## it, as its `_ready` and its siblings expect. A tile whose root has a script, or a node with the metadata `aaa_whole`,
+## is therefore one step, however long it takes; `stats().over_budget_steps` counts those that took too long. A tile stays
+## hidden until all of it is in.
+##
+## With an AaaFloatingOrigin beside it, tiles are placed from their cell in 64 bits after each shift, so they gather no
+## error.
+
+signal tile_loaded(cell: Vector2i, root: Node)  ## All in the tree and visible. `root` is null for an empty cell.
+signal tile_unloading(cell: Vector2i, root: Node)  ## Still whole: the moment to save its state.
+signal tile_unloaded(cell: Vector2i)
+signal tile_failed(cell: Vector2i, reason: String)
+
+enum State { LOADING, BUILDING, ATTACHING, LOADED, DETACHING }
+
+## Unloading is sure of this much of the budget, or a camera that never stops would let old tiles pile up.
+const UNLOAD_SHARE := 0.25
+## A step's time is guessed from its nodes; this much is added for a guess that is too low.
+const GUESS_MARGIN := 1.5
+
+@export_range(1.0, 4096.0, 0.1, "or_greater", "suffix:m") var cell_size := 128.0
+@export_range(0.0, 65536.0, 1.0, "or_greater", "suffix:m") var load_radius := 512.0
+@export_range(0.0, 65536.0, 1.0, "or_greater", "suffix:m") var unload_radius := 640.0
+@export_range(0.0, 60.0, 0.1, "or_greater", "suffix:s") var unload_delay := 1.0
+## Main-thread time a frame for everything this node does. 0: no limit.
+@export_range(0.0, 16.0, 0.1, "or_greater", "suffix:ms") var budget_ms := 2.0
+## Tiles on their way from disk to the tree at once: more is faster and holds more memory.
+@export_range(1, 64) var max_in_flight := 6
+## Files read at once. More than 1 is not safe without a renderer (`--headless`, a server) on Godot 4.7.2: two loader
+## threads creating meshes or materials at the same time now and then mix up RIDs ("Attempting to initialize the wrong
+## RID"). It was not seen with Vulkan.
+@export_range(1, 16) var max_loads := 1
+## Seconds ahead of the focus that count when choosing what to load first.
+@export_range(0.0, 30.0, 0.1, "suffix:s") var look_ahead := 2.0
+## Unloaded tiles kept out of the tree for reuse, by scene path (a procedural tile only for its own cell). They come
+## back as they left: `_ready` does not run again and changes made in play are still there.
+@export_range(0, 1024) var pool_size := 0
+@export var instantiate_on_worker := true
+## Metres a focus moves before the set of wanted tiles is worked out again: tiles may come this much late.
+@export_range(0.0, 100.0, 0.1, "suffix:m") var update_distance := 4.0
+## Where in its cell a tile's scene has its origin: (0, 0) the corner with the least x and z, (0.5, 0.5) the middle.
+@export var anchor := Vector2.ZERO
+
+var source: AaaWorldSource:
+	set(value):
+		source = value
+		_dirty = true
+
+var _foci: Array[Node3D] = []
+var _points: Array[PackedFloat64Array] = []  # per focus: world x, z, velocity x, z
+var _planned_at: Array[PackedFloat64Array] = []
+var _offset := PackedFloat64Array([0.0, 0.0, 0.0])
+var _dirty := true
+var _now := 0.0
+var _tiles: Dictionary[Vector2i, Tile] = {}
+var _queue: Array[Vector2i] = []  # the most urgent last
+var _loads := {}  # path -> the cells waiting for it (none: no longer wanted, but a load cannot be called off)
+var _jobs: Array[Job] = []
+var _attaching: Array[Tile] = []
+var _detaching: Array[Tile] = []
+var _leaving: Dictionary[Vector2i, float] = {}  # cell -> when it goes
+var _failed: Dictionary[Vector2i, String] = {}
+var _pool: Array[Tile] = []  # the oldest first
+var _node_ms := 0.02  # what a node costs to add, to remove and to show, learned as it goes
+var _free_ms := 0.02
+var _show_ms := 0.002
+var _frame_began := 0
+var _steps_this_frame := 0
+var _attach_usec := 0
+var _loaded := 0
+var _stats := {
+	"last_instantiate_ms": 0.0, "worst_instantiate_ms": 0.0, "last_frame_ms": 0.0, "worst_frame_ms": 0.0,
+	"over_budget_steps": 0, "loads": 0, "unloads": 0, "pool_hits": 0,
+}
+
+
+class Part:
+	extends RefCounted
+	var node: Node
+	var parent: Node
+	var count := 1
+	var owned: Array[Node] = []  # those of its nodes that the tile's root owns
+
+
+class Tile:
+	extends RefCounted
+	var cell: Vector2i
+	var state := State.LOADING
+	var key := ""
+	var root: Node
+	var parts: Array[Part] = []
+	var attached := 0  # parts in the tree; they go in first to last and come out last to first
+	var in_tree := false
+	var announced := false  # tile_loaded was sent, so tile_unloaded is owed
+	var visible := true  # as the scene was authored
+	var node_count := 1
+	var bodies: Array[Node] = []
+	var priority := 0.0
+
+	## Takes the tile apart, off the tree and on the worker thread, into what goes in one step at a time.
+	func split() -> void:
+		var spatial := root as Node3D
+		if spatial != null:
+			visible = spatial.visible
+		for body in root.find_children("*", "PhysicsBody3D", true, false) + [root]:
+			var rigid := body as RigidBody3D
+			if (
+				body is CharacterBody3D or body is AnimatableBody3D
+				or (rigid != null and rigid.freeze_mode == RigidBody3D.FREEZE_MODE_KINEMATIC)
+			):
+				bodies.append(body)
+		_split_below(root)
+		for part in parts:
+			node_count += part.count
+
+	func _split_below(parent: Node) -> void:
+		if (
+			parent.get_script() != null or parent.has_meta(&"aaa_whole")
+			or parent.get_class() not in ["Node3D", "Node"]
+		):
+			return
+		var children := parent.get_children()
+		for index in range(children.size() - 1, -1, -1):  # from the last, which is quick
+			parent.remove_child(children[index])
+		for child in children:
+			var part := Part.new()
+			part.node = child
+			part.parent = parent
+			parts.append(part)
+			_split_below(child)
+			var below := child.find_children("*", "", true, false)
+			part.count = 1 + below.size()
+			below.append(child)
+			for node in below:
+				if node.owner == root:
+					node.owner = null  # Godot complains about an owner that is not above it yet
+					part.owned.append(node)
+
+
+class Job:
+	extends RefCounted
+	var tile: Tile
+	var scene: PackedScene
+	var maker: Callable
+	var task := -1
+	var error := ""
+
+	func run() -> void:
+		if scene != null:
+			tile.root = scene.instantiate()
+			if tile.root == null:
+				error = "the scene could not be instantiated"
+		else:
+			tile.root = maker.call(tile.cell)
+		scene = null
+		if tile.root != null:
+			tile.split()
+
+
+# --- for the game -----------------------------------------------------------------------------------------------
+
+
+func add_focus(node: Node3D) -> void:
+	if node not in _foci:
+		_foci.append(node)
+		_dirty = true
+
+
+func remove_focus(node: Node3D) -> void:
+	_foci.erase(node)
+	_dirty = true
+
+
+func stats() -> Dictionary:
+	var report := _stats.duplicate()
+	report.merge({
+		"loaded": _loaded, "loading": _loads.size() + _jobs.size(), "attaching": _attaching.size(),
+		"unloading": _detaching.size(), "queue": _queue.size(), "pooled": _pool.size(), "failed": _failed.size(),
+	})
+	return report
+
+
+func reset_worst() -> void:
+	_stats["worst_instantiate_ms"] = 0.0
+	_stats["worst_frame_ms"] = 0.0
+	_stats["over_budget_steps"] = 0
+
+
+## Nothing left to load or unload for where the foci are now.
+func is_settled() -> bool:
+	return (
+		not _dirty and _queue.is_empty() and _loads.is_empty() and _jobs.is_empty() and _attaching.is_empty()
+		and _detaching.is_empty() and _leaving.is_empty()
+	)
+
+
+func loaded_cells() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	for cell in _tiles:
+		if _tiles[cell].state == State.LOADED:
+			cells.append(cell)
+	return cells
+
+
+## The root of a loaded tile, or null.
+func tile_at(cell: Vector2i) -> Node:
+	var tile: Tile = _tiles.get(cell)
+	return tile.root if tile != null and tile.state == State.LOADED else null
+
+
+func failures() -> Dictionary[Vector2i, String]:
+	return _failed.duplicate()
+
+
+## Failed cells are not asked for again until this is called.
+func retry_failed() -> void:
+	_failed.clear()
+	_dirty = true
+
+
+## Metres from the nearest focus to the nearest wanted tile that is not visible yet (INF: none). The view is whole as
+## long as this is beyond the camera's far plane.
+func clear_distance() -> float:
+	var nearest := INF
+	for cell in _queue:
+		nearest = minf(nearest, _distance(cell))
+	for path: String in _loads:
+		for cell: Vector2i in _loads[path]:
+			nearest = minf(nearest, _distance(cell))
+	for job in _jobs:
+		if _tiles.get(job.tile.cell) == job.tile:
+			nearest = minf(nearest, _distance(job.tile.cell))
+	for tile in _attaching:
+		nearest = minf(nearest, _distance(tile.cell))
+	return nearest
+
+
+## A cell's origin in the scene as it is now shifted.
+func cell_position(cell: Vector2i) -> Vector3:
+	return Vector3(
+		(cell.x + anchor.x) * cell_size - _offset[0], -_offset[1], (cell.y + anchor.y) * cell_size - _offset[2]
+	)
+
+
+## AaaFloatingOrigin calls this at each shift.
+func aaa_origin_shifted(offset: PackedFloat64Array) -> void:
+	_offset = offset
+	for cell in _tiles:
+		_place(_tiles[cell])
+	for tile in _detaching:
+		_place(tile)
+
+
+# --- the frame ----------------------------------------------------------------------------------------------------
+
+
+func _process(delta: float) -> void:
+	if source == null:
+		return
+	_frame_began = Time.get_ticks_usec()
+	_steps_this_frame = 0
+	_attach_usec = 0
+	_now += delta
+	_read_foci(delta)
+	if _dirty or _has_moved():
+		_plan()
+	for cell: Vector2i in _leaving.keys():
+		if _now >= _leaving[cell]:
+			_leaving.erase(cell)
+			_drop(_tiles[cell])
+	_collect_loads()
+	_collect_jobs()
+	_start_loads()
+	_detach_some(budget_ms * UNLOAD_SHARE)
+	_attach_some()
+	_detach_some(budget_ms)
+	var spent := (Time.get_ticks_usec() - _frame_began) / 1000.0
+	_stats["last_frame_ms"] = spent
+	_stats["worst_frame_ms"] = maxf(_stats["worst_frame_ms"], spent)
+	_stats["last_instantiate_ms"] = _attach_usec / 1000.0
+	_stats["worst_instantiate_ms"] = maxf(_stats["worst_instantiate_ms"], _attach_usec / 1000.0)
+
+
+func _read_foci(delta: float) -> void:
+	var nodes: Array[Node3D] = []
+	for index in range(_foci.size() - 1, -1, -1):
+		if not is_instance_valid(_foci[index]):
+			_foci.remove_at(index)
+			_dirty = true
+		elif _foci[index].is_inside_tree():
+			nodes.append(_foci[index])
+	if _foci.is_empty():
+		var camera := get_viewport().get_camera_3d()
+		if camera != null:
+			nodes.append(camera)
+	if nodes.is_empty():
+		return  # between two cameras, say: keep what is loaded
+	if nodes.size() != _points.size():
+		_points.clear()
+		_dirty = true
+	for index in nodes.size():
+		var at := nodes[index].global_position
+		var x := at.x + _offset[0]
+		var z := at.z + _offset[2]
+		if index == _points.size():
+			_points.append(PackedFloat64Array([x, z, 0.0, 0.0]))
+			continue
+		var point := _points[index]
+		var step := Vector2(x - point[0], z - point[1])
+		if step.length() > maxf(cell_size, load_radius * 0.5):  # a teleport says nothing about where it goes next
+			point[2] = 0.0
+			point[3] = 0.0
+		elif delta > 0.0:
+			var blend := minf(delta * 5.0, 1.0)
+			point[2] = lerpf(point[2], step.x / delta, blend)
+			point[3] = lerpf(point[3], step.y / delta, blend)
+		point[0] = x
+		point[1] = z
+		_points[index] = point
+
+
+func _has_moved() -> bool:
+	if _planned_at.size() != _points.size():
+		return true
+	for index in _points.size():
+		var dx := _points[index][0] - _planned_at[index][0]
+		var dz := _points[index][1] - _planned_at[index][1]
+		if dx * dx + dz * dz > 0.0 and dx * dx + dz * dz >= update_distance * update_distance:
+			return true
+	return false
+
+
+func _plan() -> void:
+	if _points.is_empty():
+		return
+	_dirty = false
+	_planned_at.clear()
+	for point in _points:
+		_planned_at.append(point.duplicate())
+	var urgency := {}
+	for point in _points:
+		for cell in AaaWorldGrid.cells_within(point[0], point[1], cell_size, load_radius):
+			if _tiles.has(cell) or _failed.has(cell) or not source.has(cell):
+				continue
+			urgency[cell] = minf(urgency.get(cell, INF), _priority(cell, point))
+	for tile in _detaching:
+		urgency.erase(tile.cell)  # asked for again when it has gone
+	_queue.assign(urgency.keys())
+	_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return urgency[a] > urgency[b])
+	for cell: Vector2i in _tiles.keys():
+		var tile := _tiles[cell]
+		if _distance(cell) <= maxf(unload_radius, load_radius):
+			_leaving.erase(cell)
+		elif tile.state != State.LOADED:
+			_drop(tile)  # after a teleport, make room at once
+		elif not _leaving.has(cell):
+			_leaving[cell] = _now + unload_delay
+		if tile.state == State.ATTACHING:
+			tile.priority = INF
+			for point in _points:
+				tile.priority = minf(tile.priority, _priority(cell, point))
+
+
+func _priority(cell: Vector2i, point: PackedFloat64Array) -> float:
+	return AaaWorldGrid.priority(cell, point[0], point[1], point[2], point[3], look_ahead, cell_size)
+
+
+func _distance(cell: Vector2i) -> float:
+	var nearest := INF
+	for point in _points:
+		nearest = minf(nearest, AaaWorldGrid.distance_to(cell, point[0], point[1], cell_size))
+	return nearest
+
+
+# --- from disk to a split tile --------------------------------------------------------------------------------
+
+
+func _start_loads() -> void:
+	while (
+		not _queue.is_empty() and _loads.size() < max_loads
+		and _loads.size() + _jobs.size() + _attaching.size() < max_in_flight
+	):
+		if _steps_this_frame > 0 and _over_budget(0.0):
+			return
+		_steps_this_frame += 1
+		var tile := Tile.new()
+		tile.cell = _queue.pop_back()
+		var path := source.path(tile.cell)
+		tile.key = path if path != "" else "cell:%s" % tile.cell
+		_tiles[tile.cell] = tile
+		var kept := _pool.find_custom(func(other: Tile) -> bool: return other.key == tile.key)
+		if kept >= 0:
+			var cell := tile.cell
+			tile = _pool.pop_at(kept)
+			tile.cell = cell
+			_tiles[cell] = tile
+			_stats["pool_hits"] += 1
+			_ready_to_attach(tile)
+		elif path == "":
+			_build(tile, null)
+		elif _loads.has(path):
+			_loads[path].append(tile.cell)
+		else:
+			var error := ResourceLoader.load_threaded_request(path, "PackedScene")
+			if error != OK:
+				_fail(tile, "%s: %s" % [path, error_string(error)])
+			else:
+				_loads[path] = [tile.cell]
+
+
+func _collect_loads() -> void:
+	for path: String in _loads.keys():
+		var status := ResourceLoader.load_threaded_get_status(path)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		var scene := ResourceLoader.load_threaded_get(path) as PackedScene
+		var cells: Array = _loads[path]
+		_loads.erase(path)
+		for cell: Vector2i in cells:
+			if scene == null:
+				_fail(_tiles[cell], "%s did not load as a scene" % path)
+			else:
+				_build(_tiles[cell], scene)
+
+
+func _build(tile: Tile, scene: PackedScene) -> void:
+	tile.state = State.BUILDING
+	var job := Job.new()
+	job.tile = tile
+	job.scene = scene
+	job.maker = source.procedural
+	if instantiate_on_worker:
+		job.task = WorkerThreadPool.add_task(job.run, false, "AaaWorldStreamer tile")
+	else:
+		var began := Time.get_ticks_usec()
+		job.run()
+		_attach_usec += Time.get_ticks_usec() - began
+	_jobs.append(job)
+
+
+func _collect_jobs() -> void:
+	for index in range(_jobs.size() - 1, -1, -1):
+		var job := _jobs[index]
+		if job.task >= 0:
+			if not WorkerThreadPool.is_task_completed(job.task):
+				continue
+			WorkerThreadPool.wait_for_task_completion(job.task)
+		_jobs.remove_at(index)
+		if _tiles.get(job.tile.cell) != job.tile:  # let go meanwhile
+			if job.tile.root != null:
+				job.tile.state = State.DETACHING
+				_detaching.append(job.tile)
+		elif job.error != "":
+			_fail(job.tile, job.error)
+		elif job.tile.root == null:
+			_finish(job.tile)
+		else:
+			_ready_to_attach(job.tile)
+
+
+func _ready_to_attach(tile: Tile) -> void:
+	tile.state = State.ATTACHING
+	tile.priority = INF
+	for point in _points:
+		tile.priority = minf(tile.priority, _priority(tile.cell, point))
+	_attaching.append(tile)
+
+
+func _fail(tile: Tile, reason: String) -> void:
+	_tiles.erase(tile.cell)
+	_failed[tile.cell] = reason
+	push_warning("AaaWorldStreamer: cell %s: %s" % [tile.cell, reason])
+	tile_failed.emit(tile.cell, reason)
+
+
+# --- into the tree and out of it ------------------------------------------------------------------------------
+
+
+func _over_budget(next_ms: float) -> bool:
+	return budget_ms > 0.0 and (Time.get_ticks_usec() - _frame_began) / 1000.0 + next_ms > budget_ms
+
+
+## Before a step: whether it may still go into this frame. The first of a frame always may, or a step longer than the
+## budget would never happen.
+func _may_step(guess_ms: float, limit_ms: float) -> bool:
+	if _steps_this_frame > 0 and budget_ms > 0.0:
+		var spent := (Time.get_ticks_usec() - _frame_began) / 1000.0
+		if spent + guess_ms * GUESS_MARGIN > limit_ms:
+			return false
+	_steps_this_frame += 1
+	return true
+
+
+## Mixes a step's cost into the guess for the next. One that took far longer than guessed (the thread lost its core)
+## counts for four times the guess at most.
+func _learned(guess: float, usec: int, nodes: int) -> float:
+	var took := usec / 1000.0
+	if budget_ms > 0.0 and took > budget_ms:
+		_stats["over_budget_steps"] += 1
+	return maxf(lerpf(guess, minf(took / nodes, guess * 4.0), 0.1), 0.0001)
+
+
+func _attach_some() -> void:
+	var began := Time.get_ticks_usec()
+	while not _attaching.is_empty():
+		var tile := _attaching[0]
+		for other in _attaching:
+			if other.in_tree and not tile.in_tree or other.in_tree == tile.in_tree and other.priority < tile.priority:
+				tile = other
+		if not _attach(tile):
+			break
+	_attach_usec += Time.get_ticks_usec() - began
+
+
+## False: out of budget.
+func _attach(tile: Tile) -> bool:
+	var spatial := tile.root as Node3D
+	if not tile.in_tree:
+		if not _may_step(_node_ms, budget_ms):
+			return false
+		if spatial != null:
+			spatial.visible = false
+		tile.in_tree = true
+		_place(tile)
+		var began := Time.get_ticks_usec()
+		add_child(tile.root)
+		_node_ms = _learned(_node_ms, Time.get_ticks_usec() - began, 1 if tile.parts else tile.node_count)
+	while tile.attached < tile.parts.size():
+		var part := tile.parts[tile.attached]
+		if not _may_step(_node_ms * part.count, budget_ms):
+			return false
+		var began := Time.get_ticks_usec()
+		if is_instance_valid(part.node) and is_instance_valid(part.parent):
+			part.parent.add_child(part.node)
+			for node in part.owned:
+				if is_instance_valid(node) and node.owner == null:
+					node.owner = tile.root
+		tile.attached += 1
+		_node_ms = _learned(_node_ms, Time.get_ticks_usec() - began, part.count)
+	if spatial != null and tile.visible:
+		if not _may_step(_show_ms * tile.node_count, budget_ms):
+			return false
+		var began := Time.get_ticks_usec()
+		spatial.visible = true
+		_show_ms = _learned(_show_ms, Time.get_ticks_usec() - began, tile.node_count)
+	_attaching.erase(tile)
+	_finish(tile)
+	return true
+
+
+func _finish(tile: Tile) -> void:
+	tile.state = State.LOADED
+	tile.announced = true
+	_loaded += 1
+	_stats["loads"] += 1
+	tile_loaded.emit(tile.cell, tile.root)
+
+
+func _place(tile: Tile) -> void:
+	var spatial := tile.root as Node3D
+	if spatial == null or not tile.in_tree:
+		return
+	if not spatial.is_inside_tree():
+		spatial.position = cell_position(tile.cell)
+	else:
+		tile.bodies.assign(tile.bodies.filter(func(node: Variant) -> bool: return is_instance_valid(node)))
+		var platforms := AaaFloatingOrigin.release_platforms(tile.bodies)
+		spatial.position = cell_position(tile.cell)
+		AaaFloatingOrigin.teleport_kinematic(tile.bodies, platforms)
+		if spatial.is_physics_interpolated_and_enabled():
+			spatial.reset_physics_interpolation()
+
+
+## Lets a tile go, whatever state it is in.
+func _drop(tile: Tile) -> void:
+	_tiles.erase(tile.cell)
+	_leaving.erase(tile.cell)
+	_attaching.erase(tile)
+	match tile.state:
+		State.LOADING:
+			for path: String in _loads:
+				_loads[path].erase(tile.cell)
+			return
+		State.BUILDING:
+			return  # _collect_jobs finds it unwanted
+		State.LOADED:
+			_loaded -= 1
+			tile_unloading.emit(tile.cell, tile.root if is_instance_valid(tile.root) else null)
+	if tile.root == null:
+		_gone(tile)
+		return
+	tile.state = State.DETACHING
+	_detaching.append(tile)
+
+
+func _detach_some(limit_ms: float) -> void:
+	while not _detaching.is_empty():
+		if not _detach(_detaching[0], limit_ms):
+			return
+		var tile: Tile = _detaching.pop_front()
+		_gone(tile)
+
+
+func _gone(tile: Tile) -> void:
+	_dirty = true  # it may have been wanted again meanwhile
+	if tile.announced:
+		tile.announced = false
+		_stats["unloads"] += 1
+		tile_unloaded.emit(tile.cell)
+
+
+## False: out of budget.
+func _detach(tile: Tile, limit_ms: float) -> bool:
+	var pooling := pool_size > 0 and tile.in_tree and _is_whole(tile)
+	while not pooling and not tile.parts.is_empty() or pooling and tile.attached > 0:
+		var index := tile.attached - 1 if pooling else tile.parts.size() - 1
+		var part := tile.parts[index]
+		if not _may_step(_free_ms * part.count, limit_ms):
+			return false
+		var began := Time.get_ticks_usec()
+		if pooling:
+			part.parent.remove_child(part.node)
+			tile.attached = index
+		else:
+			tile.parts.pop_back()
+			# One that the game has freed is gone, and one it has moved elsewhere is no longer the tile's.
+			if is_instance_valid(part.node) and (
+				index >= tile.attached or is_instance_valid(part.parent) and part.node.get_parent() == part.parent
+			):
+				part.node.free()
+			tile.attached = mini(tile.attached, index)
+		_free_ms = _learned(_free_ms, Time.get_ticks_usec() - began, part.count)
+	if not _may_step(_free_ms, limit_ms):
+		return false
+	if pooling:
+		remove_child(tile.root)
+		tile.in_tree = false
+		_pool.append(tile)
+		if _pool.size() > pool_size:
+			_detaching.append(_pool.pop_front())
+	elif is_instance_valid(tile.root):
+		tile.root.free()
+	return true
+
+
+## Whether a tile is still as it was added, so that it can be pooled.
+func _is_whole(tile: Tile) -> bool:
+	if not is_instance_valid(tile.root) or tile.root.get_parent() != self:
+		return false
+	for index in tile.attached:
+		var part := tile.parts[index]
+		if not is_instance_valid(part.node) or part.node.get_parent() != part.parent:
+			return false
+	return true
+
+
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_PREDELETE:
+		return
+	# Tiles in the tree go with this node; what is still outside it would leak.
+	for path: String in _loads:
+		ResourceLoader.load_threaded_get(path)
+	var outside: Array[Tile] = []
+	for job in _jobs:
+		if job.task >= 0:
+			WorkerThreadPool.wait_for_task_completion(job.task)
+		outside.append(job.tile)
+	outside.append_array(_attaching)
+	outside.append_array(_detaching)
+	outside.append_array(_pool)
+	for tile in outside:
+		for index in range(tile.parts.size() - 1, tile.attached - 1, -1):
+			if is_instance_valid(tile.parts[index].node):
+				tile.parts[index].node.free()
+		if not tile.in_tree and is_instance_valid(tile.root):
+			tile.root.free()

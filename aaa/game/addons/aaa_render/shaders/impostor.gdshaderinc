@@ -46,11 +46,17 @@ uniform float self_shadow : hint_range(0.0, 1.0) = 1.0;
 // How far (in radii) the depth must stand in front of a point to shade it: past the leaf's own card and the blur of
 // four blended frames. At 0.1 a leafy canopy loses as much light as its mesh does to a real shadow map.
 uniform float self_shadow_bias : hint_range(0.0, 0.3) = 0.1;
+// For crowns: how fast light dies behind the first leaves, per radius of model it passes (0: a solid, dark just past the
+// bias). Light gets into a crown through its gaps, so what reaches a depth falls off by this rate, in flecks.
+uniform float self_shadow_density : hint_range(0.0, 20.0) = 0.0;
+// How much that light comes as flecks, whole or not at all from texel to texel, and not as an even dimming.
+uniform float self_shadow_flecks : hint_range(0.0, 1.0) = 0.0;
 // How much of the spread of the averaged normals counts in the light (0: lit as one flat face).
 uniform float normal_spread : hint_range(0.0, 1.0) = 1.0;
 
 varying vec3 mean_normal;  // view space; shorter than 1 where the normals it averages differ
 varying vec3 hit_local;
+varying float fleck;  // 0..1, fixed to the texel
 varying flat mat3 view_to_model;
 #endif
 
@@ -194,6 +200,9 @@ void fragment() {
 	float lod = 0.5 * log2(max(max(dot(dFdx(texels), dFdx(texels)), dot(dFdy(texels), dFdy(texels))), 1e-8));
 	ALPHA = albedo.a * dot(settled, weights) * (1.0 + max(lod, 0.0) * mip_coverage);
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
+#ifdef IMPOSTOR_LIT
+	fleck = 0.5;
+#endif
 	if (cut_spread > 0.0) {
 		vec2 nearest = weights.x >= max(weights.y, max(weights.z, weights.w)) ? uv00
 			: (weights.y >= max(weights.z, weights.w) ? uv10 : (weights.z >= weights.w ? uv01 : uv11));
@@ -201,6 +210,9 @@ void fragment() {
 		vec2 cell = floor(nearest * across * exp2(-floor(max(lod, 0.0))));
 		float hash = fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
 		ALPHA_SCISSOR_THRESHOLD = clamp(alpha_scissor + (hash - 0.5) * cut_spread, 0.02, 0.98);
+#ifdef IMPOSTOR_LIT
+		fleck = fract(52.9829189 * fract(dot(cell + vec2(17.0, 43.0), vec2(0.00583715, 0.06711056))));
+#endif
 	}
 	vec3 world_normal = normalize(normal * 2.0 - 1.0);
 	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(world_normal, 0.0)).xyz);
@@ -221,12 +233,14 @@ void fragment() {
 // frames shot from around the light's direction are its shadow maps, blended by the same weights as the picture.
 // The engine's shadow map answers the same question, so light() takes the smaller of the two, not their product; but
 // that map ends at the light's shadow distance, and most impostors stand past it.
-float self_visibility(vec3 point, vec3 to_light) {
+// `hidden` is how surely the model itself stands in the way, however much light its gaps let through.
+float self_visibility(vec3 point, vec3 to_light, out float hidden) {
 	vec2 grid = hemi_octa_encode(to_light) * float(frames - 1);
 	ivec2 base = clamp(ivec2(floor(grid)), ivec2(0), ivec2(frames - 2));
 	vec2 blend = clamp(grid - vec2(base), 0.0, 1.0);
 	vec3 offset = (point - center) / radius;
 	float lit = 0.0;
+	hidden = 0.0;
 	for (int i = 0; i < 4; i++) {
 		ivec2 corner = ivec2(i & 1, i >> 1);
 		vec3 d = hemi_octa_decode(vec2(base + corner) / float(frames - 1));
@@ -237,7 +251,9 @@ float self_visibility(vec3 point, vec3 to_light) {
 		float height = textureLod(normal_atlas, (vec2(base + corner) + uv) / float(frames), 0.0).a * 2.0 - 1.0;
 		vec2 weight = mix(1.0 - blend, blend, vec2(corner));
 		float behind = height - dot(offset, d);  // radii of model between the point and the light
-		lit += weight.x * weight.y * (1.0 - smoothstep(0.5 * self_shadow_bias, 1.5 * self_shadow_bias, behind));
+		float blocked = smoothstep(0.5 * self_shadow_bias, 1.5 * self_shadow_bias, behind);
+		lit += weight.x * weight.y * (self_shadow_density > 0.0 ? exp(-self_shadow_density * max(behind, 0.0)) : 1.0 - blocked);
+		hidden += weight.x * weight.y * smoothstep(0.0, 0.5 * self_shadow_bias, behind);
 	}
 	return lit;
 }
@@ -253,7 +269,17 @@ void light() {
 	float reaching = ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL && self_shadow > 0.0) {
 		vec3 to_light = normalize(view_to_model * LIGHT);
-		reaching = min(reaching, mix(1.0, self_visibility(hit_local, to_light), self_shadow));
+		float hidden;
+		float own = self_visibility(hit_local, to_light, hidden);
+		if (self_shadow_density > 0.0) {
+			// The engine's map has this model's card in it as a solid: where the model is in its own way, its word goes.
+			// (So the shaded side keeps its few flecks inside another object's shadow, too.)
+			own = mix(own, step(fleck, own), self_shadow_flecks);
+			reaching = mix(min(reaching, own), own, hidden);
+		} else {
+			reaching = min(reaching, own);
+		}
+		reaching = mix(ATTENUATION, reaching, self_shadow);
 	}
 	vec3 light = LIGHT_COLOR * reaching;
 	DIFFUSE_LIGHT += light / PI * n_dot_l;

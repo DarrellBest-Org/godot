@@ -173,6 +173,12 @@ const SURFACE_SEGMENTS := 32
 var stats: Dictionary = {}
 var _shape_noise: FastNoiseLite
 var _pieces: Array[Dictionary] = []  # of `piece_sets`; their shape numbers follow the kit's KINDS * VARIANTS
+var _pending_body: StaticBody3D  # the collision `apply_prepared_step` is still building, not in the tree yet
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_drop_pending_body()
 
 
 func _ready() -> void:
@@ -242,6 +248,7 @@ func prepare_offline_data() -> Dictionary:
 @warning_ignore("integer_division")
 func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 	if not state.has("stage"):
+		_drop_pending_body()
 		for child in get_children():
 			if child.has_meta(&"aaa_rubble"):
 				remove_child(child)
@@ -316,11 +323,10 @@ func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 		shape.name = "Surface"
 		shape.shape = surf_shape
 		body.add_child(shape)
-		state["col_body"] = body
+		_pending_body = body
 		state["stage"] = 4
 		return false
 	if stage == 4:
-		var body: StaticBody3D = state["col_body"]
 		var hulls: Array = data["loose_hulls"]
 		var hcur := int(state["hull_cursor"])
 		var hend := mini(hcur + 6, hulls.size())
@@ -328,21 +334,28 @@ func apply_prepared_step(data: Dictionary, state: Dictionary) -> bool:
 			var hull := ConvexPolygonShape3D.new()
 			hull.points = hulls[i] as PackedVector3Array
 			var piece := CollisionShape3D.new()
-			piece.name = "Piece%d" % body.get_child_count()
+			piece.name = "Piece%d" % _pending_body.get_child_count()
 			piece.shape = hull
-			body.add_child(piece)
+			_pending_body.add_child(piece)
 		state["hull_cursor"] = hend
 		if hend >= hulls.size():
 			state["stage"] = 5
 		return false
 	if stage == 5:
-		var body: StaticBody3D = state["col_body"]
 		var faces: PackedVector3Array = data["collision_faces"]
 		var hulls: Array = data["loose_hulls"]
-		add_child(body)
+		add_child(_pending_body)
+		_pending_body = null
 		_finish_prepared_stats(data, int(state["triangles"]), faces.size() / 3, hulls.size())
 		return true
 	return true
+
+
+## Frees the collision of a pile that was not finished: nothing else holds it.
+func _drop_pending_body() -> void:
+	if _pending_body != null:
+		_pending_body.free()
+		_pending_body = null
 
 
 @warning_ignore("integer_division")
