@@ -41,6 +41,19 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R3, R4 | `ProbeGIVolume` without ray tracing: read the real colour of custom shader materials instead of assuming 60% grey (follows PR 251) | Claude (Angel's thread) | in progress | `feature/project-thread-da1fd0` | | 2026-12-23 02:10 | engine C++, base `aaa/4.7` |
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
 | R16 | Many lights: stochastic light sampling with reservoirs and shadow rays, so many shadowed lamps light one scene at a steady cost; test scene, reference compare and docs | Claude (Angel's thread) | claimed | `feature/project-thread-vgrkr6` | | 2026-12-23 09:00 | engine C++, base `aaa/4.7`; GPU times owed on Thor |
+| G15 | Perception add-on: sight, hearing, memory, debug view | Antigravity swarm (Angel, on Thor) | claimed | `aaa/perception` | | 2026-12-23 04:43 | |
+| G17 | Sound through rooms and doorways, reverb from the room | Antigravity swarm (Angel, on Thor) | claimed | `aaa/acoustics` | | 2026-12-23 04:43 | |
+| R14 | Terrain add-on | Antigravity swarm (Angel, on Thor) | claimed | `aaa/terrain` | | 2026-12-23 09:15 | |
+| T11 | Crash reports and telemetry | Antigravity swarm (Angel, on Thor) | claimed | `aaa/telemetry` | | 2026-12-23 09:15 | |
+| T13 | Memory and load budgets | Antigravity swarm (Angel, on Thor) | claimed | `aaa/budgets` | | 2026-12-23 09:15 | |
+| G25 | Lip sync from recorded speech | Antigravity swarm (Angel, on Thor) | claimed | `aaa/lipsync` | | 2026-12-23 09:15 | |
+| G19 | Networking add-on | Antigravity swarm (Angel, on Thor) | claimed | `aaa/netcode` | | 2026-12-23 09:15 | |
+| G11 | Hair and the resting face | Antigravity swarm (Angel, on Thor) | claimed | `aaa/hair` | | 2026-12-23 09:15 | |
+| G9 | Valley oak, toyon, elderberry and dead trees | Antigravity swarm (Angel, on Thor) | claimed | `aaa/trees` | | 2026-12-23 09:15 | |
+| G15 | State trees: hierarchical states with utility scores, tasks and conditions, live debug view; 100 agents inside 1 ms | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 |  |
+| G14 | Support graph: pieces cut off from the ground fall, per wall and across joined walls | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 |  |
+| T5 | Budget gate: `aaa perf-gate` holds a run to per-scene limits (frame, pass, memory, load) and fails on a seeded 10% slowdown | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 |  |
+| G10 | Motion matching in C++: pose database, search, inertialization; foot slide measured | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 | engine C++, base `aaa/4.7` |
 
 ## Free to claim (highest impact first)
 
@@ -51,8 +64,5 @@ From the catalog's build order. Claim one by adding a row above.
 - T8: first engine patches (script-bound lightmap bake, froxel fog resolution)
 - R7: hardware ray-traced reflections
 - G6: large-world streaming layer
-- R14, R13: terrain and water
-- G14: destruction
+- R13: water
 - G18, G16: cinematics sequencer, VFX graph
-| G15 | Perception add-on: sight, hearing, memory, debug view | Antigravity swarm (Angel, on Thor) | claimed | `aaa/perception` | | 2026-12-23 04:43 | |
-| G17 | Sound through rooms and doorways, reverb from the room | Antigravity swarm (Angel, on Thor) | claimed | `aaa/acoustics` | | 2026-12-23 04:43 | |
