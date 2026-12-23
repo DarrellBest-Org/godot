@@ -700,17 +700,34 @@ static func _check_text_clipping(root: Node, ctrl: Control, vp_rect: Rect2) -> D
 			if lbl.label_settings != null
 			else (float(lbl.get_theme_constant(&"line_spacing")) if lbl.has_theme_constant(&"line_spacing") else 3.0)
 		)
+		var para_spacing := (
+			lbl.label_settings.paragraph_spacing
+			if lbl.label_settings != null
+			else (float(lbl.get_theme_constant(&"paragraph_spacing")) if lbl.has_theme_constant(&"paragraph_spacing") else 0.0)
+		)
 		var pad := _stylebox_min_size(lbl, &"normal")
 		avail = Vector2(maxf(0.0, lbl.size.x - pad.x), maxf(0.0, lbl.size.y - pad.y))
 		var disp := text.to_upper() if lbl.uppercase else text
 		var wrap_w := -1.0 if lbl.autowrap_mode == TextServer.AUTOWRAP_OFF else maxf(avail.x, 1.0)
 		var brk := _autowrap_break_flags(lbl.autowrap_mode)
 		measured = font.get_multiline_string_size(disp, lbl.horizontal_alignment, wrap_w, font_size, -1, brk)
-		measured.y += maxf(0.0, float(lbl.get_line_count() - 1)) * line_spacing
-		var line_clip := lbl.autowrap_mode != TextServer.AUTOWRAP_OFF and lbl.get_visible_line_count() < lbl.get_line_count()
+		# Match Label::_update_visible() (scene/gui/label.cpp): sum per-line height (clamped up to int(font_h))
+		# plus inter-line spacing and inter-paragraph spacing.
+		var line_count := lbl.get_line_count()
+		var exact_h := 0.0
+		for li in range(line_count):
+			exact_h += float(lbl.get_line_height(li))
+		if line_count > 1:
+			exact_h += float(line_count - 1) * line_spacing
+		var para_count := disp.count(lbl.paragraph_separator) + 1 if not lbl.paragraph_separator.is_empty() else 1
+		if para_count > 1 and para_spacing > 0.0:
+			exact_h += float(para_count - 1) * para_spacing
+		measured.y = maxf(measured.y, exact_h)
+		var line_clip := lbl.get_visible_line_count() < line_count
 		if line_clip or measured.x > avail.x + OVERFLOW_EPSILON_PX or measured.y > avail.y + OVERFLOW_EPSILON_PX:
 			clipped = true
-			reason = "label text (%.0fx%.0f px) overflows box (%.0fx%.0f px)" % [measured.x, measured.y, avail.x, avail.y]
+			reason = "label text (%.0fx%.0f px, %d/%d lines) overflows box (%.0fx%.0f px)" % [
+				measured.x, measured.y, lbl.get_visible_line_count(), line_count, avail.x, avail.y]
 	elif ctrl is Button:
 		var btn := ctrl as Button
 		if btn.text.strip_edges().is_empty():

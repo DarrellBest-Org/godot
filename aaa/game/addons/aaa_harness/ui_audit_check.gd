@@ -385,12 +385,15 @@ func _build_clipped_menu() -> Control:
 	tight_link.custom_minimum_size = Vector2(68.0, 26.0)
 	vbox.add_child(tight_link)
 
-	# Fault 5: 2-line Label whose height fits 2*line_height without line_spacing but clips once line_spacing is added.
+	# Fault 5: 2-line Label with autowrap + clip_text (so Label::get_minimum_size() lets height stay fixed instead
+	# of expanding to fit) sized to 2 * int(font_h): fits 2 lines without line_spacing, clips line 2 once default
+	# line_spacing (3 px) is applied.
 	var ml := _add_lbl(panel, "TightMultiLineLabel", "Line One\nLine Two", Vector2.ZERO)
+	ml.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ml.clip_text = true
 	ml.position = Vector2(560.0, 290.0)
-	var line_h := ThemeDB.fallback_font.get_height(ThemeDB.fallback_font_size)
-	ml.size = Vector2(320.0, floor(line_h * 2.0))
+	var line_h := float(int(ThemeDB.fallback_font.get_height(ThemeDB.fallback_font_size)))
+	ml.size = Vector2(320.0, line_h * 2.0)
 	return panel
 
 
