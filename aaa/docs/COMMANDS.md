@@ -1320,9 +1320,9 @@ twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/por
 | Setup | Shadow pixels | Whole frame |
 |---|---|---|
 | no effect | 0.0435 | 0.00239 |
-| `AaaShadowTuning` only | **0.0165** | **0.00096** |
+| `AaaShadowTuning` only | **0.0197** | **0.00118** |
 | `AaaContactShadows` | 0.0438 | 0.00243 |
-| tuning plus `AaaContactShadows` | 0.0173 | 0.00104 |
+| tuning plus `AaaContactShadows` | 0.0206 | 0.00125 |
 | engine contact shadows, length 0 / 1 / 2 | 0.0496 / 0.0532 / 0.0544 | 0.0036 to 0.0042 |
 | engine, length 2, thickness 0.003 | 0.0449 | 0.00264 |
 | engine, length 2, thickness 0.03 | 0.0636 | 0.00759 |
