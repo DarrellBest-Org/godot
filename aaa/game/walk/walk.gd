@@ -13,7 +13,6 @@ const CAPTION_SECONDS := 6.0
 ## The size the screens are laid out for; they are scaled to the window. The window's own stretch would do it too, but it
 ## also halves what the mirrors take for the picture's resolution.
 const LAYOUT_HEIGHT := 720.0
-const RAY_TRACING := "rendering/ray_tracing/enabled"
 const HELP := "Mouse  look around        W A S D  walk        Shift  run        Space  jump\n" \
 	+ "E  use the lamp switch        F  flashlight        Tab  our features on or off        Esc  pause"
 
@@ -31,7 +30,6 @@ var _caption_left := 0.0
 @onready var _status: Label = $Ui/Menu/Rows/Status
 @onready var _start: Button = $Ui/Menu/Rows/Start
 @onready var _quality_button: Button = $Ui/Menu/Rows/Quality
-@onready var _rays: Button = $Ui/Menu/Rows/RayTracing
 @onready var _quit: Button = $Ui/Menu/Rows/Quit
 @onready var _caption: Label = $Ui/Caption
 
@@ -46,12 +44,10 @@ func _ready() -> void:
 	_caption.visible = false
 	_start.pressed.connect(_resume)
 	_quality_button.pressed.connect(_next_quality)
-	_rays.pressed.connect(_switch_ray_tracing)
 	_quit.pressed.connect(get_tree().quit)
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--quality=") and argument.get_slice("=", 1) in QUALITIES:
 			_quality = QUALITIES.find(argument.get_slice("=", 1))
-	_rays.text = "Ray tracing (experimental): %s" % ("on" if _ray_tracing_on() else "off")
 	_show_quality()
 	_set_busy(true)
 	_load.call_deferred()
@@ -157,7 +153,7 @@ func _world_environment() -> WorldEnvironment:
 
 
 func _set_busy(busy: bool) -> void:
-	for button: Button in [_start, _quality_button, _rays]:
+	for button: Button in [_start, _quality_button]:
 		button.disabled = busy
 
 
@@ -203,20 +199,3 @@ func _exit_tree() -> void:
 	if not _features:
 		for mirror in _mirrors:
 			mirror.free()
-
-
-func _ray_tracing_on() -> bool:
-	return ProjectSettings.get_setting(RAY_TRACING, false)
-
-
-## The engine reads this setting once, at the start: write it beside the game and start again.
-func _switch_ray_tracing() -> void:
-	var path := OS.get_executable_path().get_base_dir().path_join("override.cfg")
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		_status.text = "Could not write %s" % path
-		return
-	file.store_string("[rendering]\n\nray_tracing/enabled=%s\n" % str(not _ray_tracing_on()))
-	file.close()
-	OS.set_restart_on_exit(true)
-	get_tree().quit()
