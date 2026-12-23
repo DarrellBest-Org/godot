@@ -47,7 +47,9 @@ def characters(folder: pathlib.Path) -> tuple[int, int]:
         holes = int((empty & shrink(body, 2)).sum())
         off = np.abs(virtual - full).max(axis=2)[body]
         pictures, worst = pictures + 1, max(worst, holes)
-        print(f"{path.stem}: hole pixels {holes}, mean difference on the character {off.mean() if off.size else 0:.2f} of 255")
+        print(
+            f"{path.stem}: hole pixels {holes}, mean difference on the character {off.mean() if off.size else 0:.2f} of 255"
+        )
     return pictures, worst
 
 
