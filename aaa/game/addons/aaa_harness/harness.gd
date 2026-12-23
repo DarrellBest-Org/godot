@@ -28,6 +28,7 @@ const ControlServer := preload("res://addons/aaa_harness/control_server.gd")
 # autoload that fails to compile on a fresh clone leaves the game running with no harness.
 const Quality := preload("res://addons/aaa_render/quality_presets.gd")
 const Values := preload("res://addons/aaa_core/values.gd")
+const MemoryInspector := preload("res://addons/aaa_core/memory_inspector.gd")
 
 const VERSION := "0.1.0"
 const SETTLE_FRAMES := 12
@@ -217,7 +218,7 @@ func _step_route_and_perf() -> Array[Dictionary]:
 	else:
 		await recorder.record(get_tree(), get_viewport(), maxf(float(_args["perf"]), 0.1))
 	if recorder != null:
-		var summary := recorder.summary(true)
+		var summary := recorder.summary(true, get_tree().root)
 		summary["step"] = "perf"
 		summary["ok"] = summary["frames"] > 0
 		summary["reason"] = "" if summary["ok"] else "no frame was recorded"
@@ -225,6 +226,7 @@ func _step_route_and_perf() -> Array[Dictionary]:
 		summary["load_ms"] = _load_ms
 		write_json("perf.json", {"run": describe_run(), "perf": summary})
 		summary.erase("samples")
+		summary.erase("soak")
 		var frame: Dictionary = summary["frame_ms"]
 		print("PERF frames=%d median_ms=%.2f p95_ms=%.2f max_ms=%.2f gpu_median_ms=%.2f load_ms=%d" % [
 			summary["frames"], frame.get("median", 0.0), frame.get("p95", 0.0), frame.get("max", 0.0),

@@ -17,6 +17,7 @@ import numpy as np
 
 from aaa_platform import (
     assets,
+    budgets,
     decals,
     depth_of_field,
     foliage,
@@ -220,8 +221,16 @@ class Platform:
         spot: str | None = None,
         record_fps: int | None = None,
         keep_frames: bool = False,
+        budget: str | None = None,
+        budget_tier: str | None = None,
     ) -> dict[str, Any]:
-        return self.godot.playtest(
+        if budget is not None and perf_seconds is None:
+            raise AaaError("bad_request", "budget requires perf_seconds (--perf).")
+        explicit_budget: Path | None = None
+        if budget is not None and budget != "auto":
+            explicit_budget = self._path(budget)
+            budgets.load_budget_file(explicit_budget)
+        report = self.godot.playtest(
             shots=shots,
             route=route,
             perf_seconds=perf_seconds,
@@ -235,6 +244,100 @@ class Platform:
             spot=spot,
             record_fps=record_fps,
             keep_frames=keep_frames,
+        )
+        if budget is not None:
+            perf_file = Path(report["artifacts"]) / "perf.json"
+            perf_data = budgets.load_json_file(perf_file) if perf_file.is_file() else report
+            scene_path = str((report.get("run") or {}).get("scene") or scene or "")
+            budget_path = (
+                explicit_budget
+                if explicit_budget is not None
+                else self.settings.readable(budgets.budget_path_for_scene(self.settings.require_project(), scene_path))
+            )
+            check = budgets.check_budget(perf_data, budget_path, tier=budget_tier, preset=quality)
+            report["budget"] = check
+            if not check["passed"]:
+                report["status"] = "fail"
+        return report
+
+    # --- memory and performance budgets ---------------------------------------------------------------------
+
+    def budget_check(
+        self,
+        perf: str,
+        budget: str | None = None,
+        *,
+        tier: str | None = None,
+        preset: str | None = None,
+    ) -> dict[str, Any]:
+        """Checks a perf report against a ``*.budget.toml`` file (default: beside the report's scene)."""
+        report = budgets.load_json_file(self._path(perf))
+        if budget is not None:
+            budget_path = self._path(budget)
+        else:
+            run, _ = budgets.unpack_perf(report)
+            budget_path = self.settings.readable(
+                budgets.budget_path_for_scene(self.settings.require_project(), str(run.get("scene") or ""))
+            )
+        return budgets.check_budget(report, budget_path, tier=tier, preset=preset)
+
+    def budget_init(
+        self,
+        perf: str,
+        out: str | None = None,
+        *,
+        margin_pct: float = budgets.DEFAULT_MARGIN_PCT,
+        tier: str | None = None,
+        preset: str | None = None,
+    ) -> dict[str, Any]:
+        """Writes or updates a ``*.budget.toml`` from a perf report plus ``margin_pct``."""
+        report = budgets.load_json_file(self._path(perf))
+        if out is not None:
+            target = self._path(out, write=True)
+        else:
+            run, _ = budgets.unpack_perf(report)
+            target = self.settings.writable(
+                budgets.budget_path_for_scene(self.settings.require_project(), str(run.get("scene") or ""))
+            )
+        return budgets.init_budget(report, target, margin_pct=margin_pct, tier=tier, preset=preset)
+
+    def budget_soak(
+        self,
+        run: str,
+        *,
+        warmup_seconds: float | None = None,
+        warmup_fraction: float = budgets.DEFAULT_WARMUP_FRACTION,
+        max_growth_pct: float = budgets.DEFAULT_MAX_GROWTH_PCT,
+        confidence: float = budgets.DEFAULT_CONFIDENCE,
+    ) -> dict[str, Any]:
+        """Theil-Sen leak analysis over RAM, VRAM, nodes and resources after warm-up."""
+        data = budgets.load_json_file(self._path(run))
+        return budgets.analyze_soak(
+            data,
+            warmup_seconds=warmup_seconds,
+            warmup_fraction=warmup_fraction,
+            max_growth_pct=max_growth_pct,
+            confidence=confidence,
+        )
+
+    def budget_diff(
+        self,
+        run_a: str,
+        run_b: str,
+        *,
+        noise_pct: float = budgets.DEFAULT_NOISE_PCT,
+        confidence: float = budgets.DEFAULT_CONFIDENCE,
+        fail_on_growth: bool = False,
+    ) -> dict[str, Any]:
+        """Noise-aware comparison of what grew or shrank between two perf runs."""
+        data_a = budgets.load_json_file(self._path(run_a))
+        data_b = budgets.load_json_file(self._path(run_b))
+        return budgets.diff_runs(
+            data_a,
+            data_b,
+            noise_pct=noise_pct,
+            confidence=confidence,
+            fail_on_growth=fail_on_growth,
         )
 
     def session(

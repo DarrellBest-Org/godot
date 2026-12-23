@@ -33,7 +33,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__, process
+from aaa_platform import __version__, budgets, process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
     DOF_CASES,
@@ -67,6 +67,13 @@ USAGE_CODES = {
     "missing_extra",
     "no_display",
     "bad_json",
+    "bad_budget",
+    "no_budget",
+    "unknown_tier",
+    "unknown_preset",
+    "bad_perf",
+    "bad_soak",
+    "not_found",
 }
 
 
@@ -388,6 +395,80 @@ def build_parser() -> argparse.ArgumentParser:
     )
     play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
     play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
+    play.add_argument(
+        "--budget",
+        nargs="?",
+        const="auto",
+        default=None,
+        metavar="FILE",
+        help="check --perf against a *.budget.toml file (default: beside the scene)",
+    )
+    play.add_argument("--budget-tier", help="hardware tier in the budget file (default: match GPU)")
+
+    budget = commands.add_parser("budget", help="memory, load and frame-time budgets, soak leaks and diffs (T13)")
+    budget_commands = budget.add_subparsers(dest="budget_command", required=True)
+    b_check = budget_commands.add_parser("check", help="check a perf.json against a *.budget.toml gate")
+    b_check.add_argument("perf", help="perf.json (or playtest result.json)")
+    b_check.add_argument("--budget", help="*.budget.toml path (default: beside the scene)")
+    b_check.add_argument("--tier", help="hardware tier name (default: match GPU)")
+    b_check.add_argument("--preset", help="quality preset (default: the run's quality)")
+    b_check.add_argument("--table", action="store_true", help="print the readable table instead of JSON")
+
+    b_init = budget_commands.add_parser("init", help="write or update a *.budget.toml from a run plus a margin")
+    b_init.add_argument("perf", help="perf.json (or playtest result.json)")
+    b_init.add_argument("--out", help="destination *.budget.toml (default: beside the scene)")
+    b_init.add_argument(
+        "--margin",
+        type=float,
+        default=budgets.DEFAULT_MARGIN_PCT,
+        metavar="PCT",
+        help="headroom added above the run's numbers in percent (default: 10)",
+    )
+    b_init.add_argument("--tier", help="hardware tier name (default: from GPU)")
+    b_init.add_argument("--preset", help="quality preset (default: the run's quality)")
+
+    b_soak = budget_commands.add_parser("soak", help="Theil-Sen leak check on RAM, VRAM, nodes and resources over time")
+    b_soak.add_argument("run", help="perf.json or soak run JSON")
+    b_soak.add_argument("--warmup-seconds", type=float, metavar="S", help="skip this many initial seconds")
+    b_soak.add_argument(
+        "--warmup-fraction",
+        type=float,
+        default=budgets.DEFAULT_WARMUP_FRACTION,
+        help="initial fraction skipped when --warmup-seconds is omitted (default: 0.15)",
+    )
+    b_soak.add_argument(
+        "--max-growth-pct",
+        type=float,
+        default=budgets.DEFAULT_MAX_GROWTH_PCT,
+        metavar="PCT",
+        help="maximum allowed growth in percent per hour (default: 1.0)",
+    )
+    b_soak.add_argument(
+        "--confidence",
+        type=float,
+        default=budgets.DEFAULT_CONFIDENCE,
+        help="Sen confidence interval level (default: 0.95)",
+    )
+    b_soak.add_argument("--table", action="store_true", help="print the readable table instead of JSON")
+
+    b_diff = budget_commands.add_parser("diff", help="what grew between two perf runs, accounting for run noise")
+    b_diff.add_argument("run_a", help="baseline perf.json")
+    b_diff.add_argument("run_b", help="candidate perf.json")
+    b_diff.add_argument(
+        "--noise-pct",
+        type=float,
+        default=budgets.DEFAULT_NOISE_PCT,
+        metavar="PCT",
+        help="minimum relative timing noise floor in percent (default: 1.0)",
+    )
+    b_diff.add_argument(
+        "--confidence",
+        type=float,
+        default=budgets.DEFAULT_CONFIDENCE,
+        help="confidence level for sampled noise bands (default: 0.95)",
+    )
+    b_diff.add_argument("--fail-on-growth", action="store_true", help="exit 1 if any metric grew above noise")
+    b_diff.add_argument("--table", action="store_true", help="print the readable table instead of JSON")
 
     session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
     session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
@@ -562,6 +643,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             spot=args.spot,
             record_fps=args.record,
             keep_frames=args.keep_frames,
+            budget=args.budget,
+            budget_tier=args.budget_tier,
             overrides=[f"--aaa-set={v}" for v in args.set]
             + [f"--aaa-set-shader={v}" for v in args.set_shader]
             + (["--aaa-exposure-hud"] if args.exposure_hud else []),
@@ -577,6 +660,26 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.reference, args.candidate, args.out, args.mode, args.mask, args.align, args.threshold
         ),
     }
+    if args.command == "budget":
+        if args.budget_command == "check":
+            return platform.budget_check(args.perf, args.budget, tier=args.tier, preset=args.preset)
+        if args.budget_command == "init":
+            return platform.budget_init(args.perf, args.out, margin_pct=args.margin, tier=args.tier, preset=args.preset)
+        if args.budget_command == "soak":
+            return platform.budget_soak(
+                args.run,
+                warmup_seconds=args.warmup_seconds,
+                warmup_fraction=args.warmup_fraction,
+                max_growth_pct=args.max_growth_pct,
+                confidence=args.confidence,
+            )
+        return platform.budget_diff(
+            args.run_a,
+            args.run_b,
+            noise_pct=args.noise_pct,
+            confidence=args.confidence,
+            fail_on_growth=args.fail_on_growth,
+        )
     if args.command == "kit":
         if args.kit_command == "export":
             return platform.export_kit(args.script, args.out, args.seed, args.blend)
@@ -659,7 +762,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         process.stop_running()
         platform.runs.stop_all()
-    print(json.dumps(result, indent=2))
+    if getattr(args, "table", False) and isinstance(result.get("table"), str):
+        print(result["table"])
+    else:
+        print(json.dumps(result, indent=2))
     passed = (
         result.get("ok", True)
         and result.get("status", "pass") == "pass"

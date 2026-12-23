@@ -523,12 +523,15 @@ async def playtest(
     scene: str | None = None,
     spot: str | None = None,
     record_fps: int | None = None,
+    budget: str | None = None,
+    budget_tier: str | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
     skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
     spot: "x,y,z,yaw[,pitch]" starts the player there (the spot a bug report carries).
     record_fps (e.g. 15): records the run at that fixed rate; result.recording has clip.mp4 (with audio) and
     sheet.png, eight timed frames in one image to open with view_image. Not with headless or perf_seconds.
+    budget: path to a *.budget.toml file or "auto" (beside the scene) to enforce the perf gate.
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
     with view_image)."""
     return await _call(
@@ -544,8 +547,68 @@ async def playtest(
             scene=scene,
             spot=spot,
             record_fps=record_fps,
+            budget=budget,
+            budget_tier=budget_tier,
         ),
         _project_lock,
+    )
+
+
+@server.tool()
+async def budget_check(
+    perf: str, budget: str | None = None, tier: str | None = None, preset: str | None = None
+) -> dict[str, Any]:
+    """Checks a perf.json (or playtest result.json) against a *.budget.toml file (default: beside the scene).
+    Returns pass/fail, every metric's actual vs budget, violations, the largest five memory holders and a table."""
+    return await _call(lambda: platform().budget_check(perf, budget, tier=tier, preset=preset))
+
+
+@server.tool()
+async def budget_init(
+    perf: str,
+    out: str | None = None,
+    margin_pct: float = 10.0,
+    tier: str | None = None,
+    preset: str | None = None,
+) -> dict[str, Any]:
+    """Writes or updates a *.budget.toml file from a perf run plus margin_pct headroom (default 10%)."""
+    return await _call(lambda: platform().budget_init(perf, out, margin_pct=margin_pct, tier=tier, preset=preset))
+
+
+@server.tool()
+async def budget_soak(
+    run: str,
+    warmup_seconds: float | None = None,
+    warmup_fraction: float = 0.15,
+    max_growth_pct: float = 1.0,
+    confidence: float = 0.95,
+) -> dict[str, Any]:
+    """Finds leaks over time using Theil-Sen slope and Sen's confidence interval on RAM, VRAM, nodes and resources
+    after warm-up: fails on real growth >= max_growth_pct %/hour without failing on zero-mean noise."""
+    return await _call(
+        lambda: platform().budget_soak(
+            run,
+            warmup_seconds=warmup_seconds,
+            warmup_fraction=warmup_fraction,
+            max_growth_pct=max_growth_pct,
+            confidence=confidence,
+        )
+    )
+
+
+@server.tool()
+async def budget_diff(
+    run_a: str,
+    run_b: str,
+    noise_pct: float = 1.0,
+    confidence: float = 0.95,
+    fail_on_growth: bool = False,
+) -> dict[str, Any]:
+    """Compares two perf runs, separating statistically significant growth/shrinkage from within-run noise."""
+    return await _call(
+        lambda: platform().budget_diff(
+            run_a, run_b, noise_pct=noise_pct, confidence=confidence, fail_on_growth=fail_on_growth
+        )
     )
 
 

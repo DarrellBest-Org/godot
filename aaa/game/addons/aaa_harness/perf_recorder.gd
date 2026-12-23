@@ -4,12 +4,21 @@ extends RefCounted
 ## With Godot's timestamps on (the game started with --gpu-profile, as `--perf` runs are), also the GPU time of
 ## every render pass (PASS-MS), per viewport: "viewport 0/Render Opaque Pass" and so on.
 
+const MemoryInspector := preload("res://addons/aaa_core/memory_inspector.gd")
+
 ## A recording lasts at least this many frames, however slow: two or three are lost to the frames in flight.
 const MIN_FRAMES := 5
+## How often soak memory/node/resource counters are sampled during a perf run (0.5 s = zero per-frame heap cost).
+const SOAK_INTERVAL_USEC := 500000
 
 var frame_ms: PackedFloat32Array = []
 var cpu_ms: PackedFloat32Array = []
 var gpu_ms: PackedFloat32Array = []
+var soak_t_s: PackedFloat64Array = []
+var soak_ram_bytes: PackedInt64Array = []
+var soak_vram_bytes: PackedInt64Array = []
+var soak_nodes: PackedInt64Array = []
+var soak_resources: PackedInt64Array = []
 
 ## Per pass ("viewport N/pass name"): its GPU milliseconds, one entry per frame it ran in.
 var pass_ms: Dictionary[String, PackedFloat32Array] = {}
@@ -21,6 +30,8 @@ var read_ms: PackedFloat32Array = []
 var _viewport: RID
 var _timestamps_frame := -1
 var _last_usec := 0
+var _soak_start_usec := 0
+var _last_soak_usec := 0
 
 
 func start(viewport: Viewport) -> void:
@@ -29,11 +40,19 @@ func start(viewport: Viewport) -> void:
 	frame_ms.clear()
 	cpu_ms.clear()
 	gpu_ms.clear()
+	soak_t_s.clear()
+	soak_ram_bytes.clear()
+	soak_vram_bytes.clear()
+	soak_nodes.clear()
+	soak_resources.clear()
 	pass_ms.clear()
 	viewport_ms.clear()
 	read_ms.clear()
 	_timestamps_frame = -1
 	_last_usec = 0
+	_soak_start_usec = Time.get_ticks_usec()
+	_last_soak_usec = 0
+	_sample_soak(_soak_start_usec)
 
 
 ## Records for ``seconds`` of real time, and past that until MIN_FRAMES frames are in. Not a SceneTree timer: it
@@ -47,7 +66,7 @@ func record(tree: SceneTree, viewport: Viewport, seconds: float) -> void:
 		sample()
 
 
-## Call once per rendered frame.
+## Call once per rendered frame. No heap objects are allocated per frame.
 func sample() -> void:
 	var now := Time.get_ticks_usec()
 	if _last_usec != 0:
@@ -56,7 +75,18 @@ func sample() -> void:
 				+ RenderingServer.get_frame_setup_time_cpu())
 		gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(_viewport))
 		_sample_passes()
+	if now - _last_soak_usec >= SOAK_INTERVAL_USEC:
+		_sample_soak(now)
 	_last_usec = now
+
+
+func _sample_soak(now_usec: int) -> void:
+	_last_soak_usec = now_usec
+	soak_t_s.append((now_usec - _soak_start_usec) / 1e6)
+	soak_ram_bytes.append(OS.get_static_memory_usage())
+	soak_vram_bytes.append(int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)))
+	soak_nodes.append(int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)))
+	soak_resources.append(int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)))
 
 
 ## Reads the last captured frame's timestamps (once per captured frame; they lag the frame being sampled by the
@@ -99,7 +129,23 @@ func _sample_passes() -> void:
 	read_ms.append((Time.get_ticks_usec() - began) / 1000.0)
 
 
-func summary(include_samples: bool) -> Dictionary:
+func summary(include_samples: bool, root: Node = null) -> Dictionary:
+	var now := Time.get_ticks_usec()
+	if _soak_start_usec > 0 and now > _last_soak_usec:
+		_sample_soak(now)
+	var video_bytes := int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED))
+	var texture_bytes := int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED))
+	var buffer_bytes := int(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED))
+	var memory := {
+		"static_bytes": OS.get_static_memory_usage(),
+		"static_peak_bytes": OS.get_static_memory_peak_usage(),
+		"video_bytes": video_bytes,
+		"texture_bytes": texture_bytes,
+		"buffer_bytes": buffer_bytes,
+		"render_target_bytes": maxi(0, video_bytes - texture_bytes - buffer_bytes),
+	}
+	if root != null:
+		memory["holders"] = MemoryInspector.inspect(root, 5)
 	var result := {
 		"frames": frame_ms.size(),
 		"frame_ms": _stats(frame_ms),
@@ -109,22 +155,26 @@ func summary(include_samples: bool) -> Dictionary:
 		"viewports_gpu_ms": _viewport_stats(),
 		"main_viewport": _main_viewport(),
 		"timestamp_read_ms": _stats(read_ms),
-		"memory": {
-			"static_bytes": OS.get_static_memory_usage(),
-			"static_peak_bytes": OS.get_static_memory_peak_usage(),
-			"video_bytes": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)),
-			"texture_bytes": int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)),
-		},
+		"memory": memory,
 		"scene": {
 			"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 			"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 			"objects": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
 			"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+			"orphan_nodes": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+			"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
 		},
 	}
 	if include_samples:
 		result["samples"] = {"frame_ms": Array(frame_ms), "render_cpu_ms": Array(cpu_ms),
 				"render_gpu_ms": Array(gpu_ms)}
+		result["soak"] = {
+			"t_s": Array(soak_t_s),
+			"ram_bytes": Array(soak_ram_bytes),
+			"vram_bytes": Array(soak_vram_bytes),
+			"nodes": Array(soak_nodes),
+			"resources": Array(soak_resources),
+		}
 	return result
 
 

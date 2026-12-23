@@ -9,7 +9,7 @@ const MAX_LINE := 65536
 const OPS: PackedStringArray = [
 	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
 	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit", "spot", "report", "capture_at", "seams",
-	"events", "device", "bindings", "lighting", "exposure", "frames",
+	"events", "device", "bindings", "lighting", "exposure", "frames", "memory",
 ]
 
 var _harness: Node
@@ -141,7 +141,9 @@ func _dispatch(r: Dictionary) -> Dictionary:
 		"perf":
 			var recorder := _harness.PerfRecorder.new() as RefCounted
 			await recorder.call(&"record", tree, _harness.get_viewport(), clampf(float(r.get("seconds", 3.0)), 0.2, 120.0))
-			return recorder.call(&"summary", bool(r.get("samples", false)))
+			return recorder.call(&"summary", bool(r.get("samples", false)), tree.root)
+		"memory":
+			return _harness.MemoryInspector.inspect(tree.root, clampi(int(r.get("limit", 5)), 1, 100))
 		"pause", "resume":
 			tree.paused = r["op"] == "pause"
 			return {"paused": tree.paused}
