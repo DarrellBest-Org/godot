@@ -41,6 +41,27 @@ def perception_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any
     return dict(json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :]))
 
 
+def test_perception_addon_is_game_agnostic_and_debug_off_by_default() -> None:
+    """Fast static contract checks that run without Godot."""
+    addon_dir = GAME / "addons" / "aaa_perception"
+    example_dir = GAME / "examples" / "perception"
+    files = sorted([*addon_dir.glob("*.gd"), *example_dir.glob("*.gd"), *example_dir.glob("*.tscn")])
+    assert {p.name for p in addon_dir.glob("*.gd")} >= {
+        "perception_stimulus.gd",
+        "perception_target.gd",
+        "perceiver.gd",
+        "perception_manager.gd",
+        "perception_debug.gd",
+        "perception_check.gd",
+    }
+    assert (example_dir / "perception_example.tscn").is_file()
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        assert "res://slices/" not in text, path
+    perceiver_src = (addon_dir / "perceiver.gd").read_text(encoding="utf-8")
+    assert "@export var debug_draw := false" in perceiver_src
+
+
 @pytest.mark.godot
 def test_cone_edges_near_radius_distances_and_illumination(perception_report: dict[str, Any]) -> None:
     dt, base, r_max, periph = 0.025, 0.5, 20.0, 0.25
@@ -97,7 +118,7 @@ def test_hearing_round_corner_nav_path_vs_straight_wall(perception_report: dict[
     assert h["straight_2walls_70db"]["events"][0]["db"] == pytest.approx(db_2walls, abs=0.05)
     assert h["straight_2walls_65db"]["heard"] is False  # 65 - 12.04 - 36 = 16.96 < 20 dB
 
-    assert h["nav_corner_70db"]["heard"] is True
+    assert h["nav_corner_70db"]["heard"] is True and h["nav_corner_70db"]["nav_pts"] >= 2
     assert h["nav_corner_70db"]["events"][0]["db"] == pytest.approx(db_nav, abs=0.05)
     assert h["nav_corner_70db"]["events"][0]["db"] > h["straight_1wall_70db"]["events"][0]["db"] + 9.0
 
@@ -105,6 +126,11 @@ def test_hearing_round_corner_nav_path_vs_straight_wall(perception_report: dict[
     assert h["nav_corner_46db"]["heard"] is True
     assert h["nav_corner_46db"]["events"][0]["db"] == pytest.approx(46.0 - 20.0 * math.log10(d_nav), abs=0.05)
     assert h["straight_1wall_46db"]["heard"] is False
+
+    # Long 101 m nav detour vs 2 m straight through 1 wall at 55 dB: straight-through-wall (30.98 dB) must win.
+    db_short_wall = 55.0 - 20.0 * math.log10(2.0) - 18.0
+    assert h["long_nav_detour_55db"]["heard"] is True and h["long_nav_detour_55db"]["nav_pts"] >= 2
+    assert h["long_nav_detour_55db"]["events"][0]["db"] == pytest.approx(db_short_wall, abs=0.05)
 
 
 @pytest.mark.godot
@@ -121,14 +147,14 @@ def test_memory_fading_budget_100_determinism_debug_and_example(perception_repor
             assert row["last_time"] == pytest.approx(mem["seen_time"], abs=1e-4)
 
     b = perception_report["budget_100"]
-    assert b["perceivers"] == 100 and b["budget"] == 50
+    assert b["perceivers"] == 100 and b["targets"] == 2 and b["budget"] == 50
     assert b["min_rays"] == 50 and b["max_rays"] == 50 and b["peak_rays"] == 50
-    # 100 perceivers x 5 rays / 50 budget = 10-frame sweep -> oldest look is 9 frames (0.15 s) old.
-    assert b["late_frames"] == 9 and b["oldest_age_s"] == pytest.approx(9.0 / 60.0, abs=1e-4)
+    # 100 perceivers x 2 targets x 5 rays / 50 budget = 20-frame sweep -> oldest look is 19 frames old.
+    assert b["late_frames"] == 19 and b["oldest_age_s"] == pytest.approx(19.0 / 60.0, abs=1e-4)
     assert b["obj_delta"] == 0, "steady-state perception step must allocate zero Objects per frame"
-    assert b["target_noticed_by_p0"] is True and b["cpu_ms_mean"] < 2.0, b
+    assert b["both_noticed_by_p0"] is True and b["cpu_ms_mean"] < 2.0, b
     print(
-        f"100 perceivers (budget 50 rays/frame): mean={b['cpu_ms_mean']:.3f} ms "
+        f"100 perceivers x 2 targets (budget 50 rays/frame): mean={b['cpu_ms_mean']:.3f} ms "
         f"p95={b['cpu_ms_p95']:.3f} ms max={b['cpu_ms_max']:.3f} ms obj_delta={b['obj_delta']}"
     )
 
@@ -144,3 +170,29 @@ def test_memory_fading_budget_100_determinism_debug_and_example(perception_repor
     assert ex["lit_corridor"] == pytest.approx(1.0) and ex["lit_dark_corner"] == pytest.approx(0.2)
     assert len(ex["corner_guard_heard"]) == 1 and ex["corner_guard_heard"][0]["tag"] == "step"
     assert ex["corner_guard_remembers"] is True
+
+
+@pytest.mark.godot
+def test_edge_case_regressions(perception_report: dict[str, Any]) -> None:
+    reg = perception_report["regressions"]
+
+    # 1. Freed noise source mid-delivery delivers cleanly with source=null and clears pooled slot.
+    fs = reg["freed_source"]
+    assert fs["heard"] == [["P0", "bang", True], ["P1", "bang", False], ["P2", "bang", False]], fs
+    assert fs["slot_cleared"] is True
+
+    # 2. Unregistering before _sight_cursor does not skip next perceiver; re-entrant callbacks do not crash.
+    cr = reg["cursor_and_reentrancy"]
+    assert cr["p1_aw"] > 0.0 and cr["p2_aw"] == 0.0, cr
+    assert cr["fired"] == ["heard", "noticed", "lost"] and cr["all_freed"] is True, cr
+
+    # 3. Re-enabling a disabled perceiver after 10 s does not spike look_dt; lower-clock manager still decays memory.
+    rr = reg["reenable_and_rebase"]
+    assert rr["aw_after_1"] == pytest.approx(0.05, abs=1e-3) and rr["noticed_after_1"] is False
+    assert rr["age_after_1"] == pytest.approx(0.0, abs=1e-4)
+    assert rr["rebased_cert_2s"] == pytest.approx(0.50, abs=1e-3)
+
+    # 4. Ray exhaustion mid-hearing never undercounts walls; mid-sight never drops targets or emits false `lost`.
+    be = reg["budget_exhaustion"]
+    assert be["p1_heard_through_2walls"] is False and be["hear_peak_rays"] <= 4
+    assert be["all_3_noticed"] is True and be["false_lost"] == 0 and be["sight_peak_rays"] <= 10

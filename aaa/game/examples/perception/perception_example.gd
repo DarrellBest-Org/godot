@@ -20,7 +20,9 @@ func _ready() -> void:
 	_intruder = get_node_or_null(^"Intruder") as Node3D
 	var mgr := get_node_or_null(^"PerceptionManager")
 	if mgr != null and is_inside_tree():
-		mgr.set(&"navigation_map", get_world_3d().navigation_map)
+		var nav_map := get_world_3d().navigation_map
+		NavigationServer3D.map_set_active(nav_map, true)
+		mgr.set(&"navigation_map", nav_map)
 	_update_intruder_light()
 
 
@@ -34,7 +36,7 @@ func is_in_dark_corner(world_pos: Vector3) -> bool:
 
 
 func _update_intruder_light() -> void:
-	if _intruder == null:
+	if not is_instance_valid(_intruder):
 		return
 	var dark := is_in_dark_corner(_intruder.global_position)
 	_intruder.set(&"illumination", dark_corner_illumination if dark else lit_illumination)

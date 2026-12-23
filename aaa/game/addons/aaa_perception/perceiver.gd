@@ -8,9 +8,9 @@ extends Node3D
 ##
 ## where `angle_factor` is 1 inside `near_radius_m` or dead ahead, falling linearly to `peripheral_factor` at
 ## `fov_degrees / 2`. Hearing responds to budgeted noise events attenuated by `20 * log10(max(path_m, 1)) + walls *
-## wall_loss_db` along `navigation_map` (or straight line when unmapped). Memory keeps last known position, time and
-## linearly fading certainty per target in fixed-capacity packed arrays (zero per-frame allocations). Debug drawing
-## is off by default and creates no nodes or work while off.
+## wall_loss_db`, taking the louder of the `navigation_map` path (when valid and connected) and the straight line
+## through walls. Memory keeps last known position, time and linearly fading certainty per target in fixed-capacity
+## packed arrays (zero per-frame allocations). Debug drawing is off by default and creates no nodes or work while off.
 
 const DebugView := preload("res://addons/aaa_perception/perception_debug.gd")
 const GROUP := &"aaa_perceiver"
@@ -20,6 +20,7 @@ const _F_NOTICED := 2
 const _F_VISIBLE := 4
 const _F_SEEN_TICK := 8
 const _F_HEARING := 16
+const _F_PENDING_LOST := 32
 
 signal noticed(target: Node3D, position: Vector3)
 signal lost(target: Node3D, last_position: Vector3)
@@ -66,6 +67,7 @@ var navigation_map := RID()
 
 var _last_look_time := 0.0
 var _last_look_tick := 0
+var _sweep_start_time := 0.0
 var _exclude_rids: Array[RID] = []
 var _manager: Node = null
 var _debug: DebugView = null
@@ -149,7 +151,7 @@ func state_name() -> String:
 	var suspicious := _heard_certainty > 0.0
 	for i in _mem_flags.size():
 		var f := _mem_flags[i]
-		if (f & _F_ACTIVE) == 0:
+		if (f & _F_ACTIVE) == 0 or not is_instance_valid(_mem_targets[i]):
 			continue
 		if (f & _F_NOTICED) != 0:
 			return "ALERT"
@@ -188,6 +190,17 @@ func _ensure_memory() -> void:
 	_mem_ready = true
 
 
+## Keeps memory timestamps at or below `sim_time` when moving to a manager with a smaller clock.
+func _rebase_memory_times(sim_time: float) -> void:
+	if not _mem_ready:
+		return
+	if _heard_time > sim_time:
+		_heard_time = sim_time
+	for i in _mem_flags.size():
+		if (_mem_flags[i] & _F_ACTIVE) != 0 and _mem_time[i] > sim_time:
+			_mem_time[i] = sim_time
+
+
 func _begin_sight_look() -> void:
 	_ensure_memory()
 	for i in _mem_flags.size():
@@ -196,7 +209,8 @@ func _begin_sight_look() -> void:
 		_debug.clear_rays()
 
 
-func _record_sight(target: Node3D, center: Vector3, rate: float, look_dt: float, sim_time: float) -> void:
+## Integrates sight awareness; returns true when `target` newly crosses into noticed state.
+func _record_sight(target: Node3D, center: Vector3, rate: float, look_dt: float, sim_time: float) -> bool:
 	var i := _acquire_slot(target)
 	var f := (_mem_flags[i] | _F_ACTIVE | _F_VISIBLE | _F_SEEN_TICK) & (~_F_HEARING)
 	_mem_unseen[i] = 0.0
@@ -214,9 +228,7 @@ func _record_sight(target: Node3D, center: Vector3, rate: float, look_dt: float,
 	else:
 		_mem_certainty[i] = maxf(_mem_certainty[i], aw)
 	_mem_flags[i] = f
-	if newly:
-		noticed.emit(target, center)
-		_record_harness_event("perception_noticed", target, center, 0.0, &"sight")
+	return newly
 
 
 func _finish_sight_look() -> void:
@@ -225,10 +237,10 @@ func _finish_sight_look() -> void:
 			_mem_flags[i] &= ~_F_VISIBLE
 
 
-func _on_heard(pos: Vector3, db: float, noise_tag: StringName, source: Node3D, sim_time: float) -> void:
+func _on_heard(pos: Vector3, db: float, source: Node3D, sim_time: float) -> void:
 	_ensure_memory()
 	var cert := clampf((db - hearing_threshold_db) / maxf(hearing_certainty_span_db, 1.0), 0.2, 1.0)
-	if source != null:
+	if is_instance_valid(source):
 		var i := _acquire_slot(source)
 		var f := _mem_flags[i] | _F_ACTIVE
 		_mem_flags[i] = f | _F_HEARING if (f & _F_VISIBLE) == 0 else f
@@ -239,12 +251,12 @@ func _on_heard(pos: Vector3, db: float, noise_tag: StringName, source: Node3D, s
 		_heard_pos = pos
 		_heard_time = sim_time
 		_heard_certainty = maxf(_heard_certainty, cert)
-	heard.emit(pos, db, noise_tag, source)
-	_record_harness_event("perception_heard", source, pos, db, noise_tag)
 
 
-func _tick_memory(dt: float, sim_time: float) -> void:
+## Fades memory certainty and awareness; returns true if any slot transitioned to pending `lost`.
+func _tick_memory(dt: float, sim_time: float) -> bool:
 	_ensure_memory()
+	var any_lost := false
 	var inv_dur := 1.0 / maxf(memory_duration_seconds, 0.01)
 	if _heard_certainty > 0.0 and _heard_time < sim_time:
 		_heard_certainty = maxf(0.0, _heard_certainty - dt * inv_dur)
@@ -255,7 +267,7 @@ func _tick_memory(dt: float, sim_time: float) -> void:
 		if (f & _F_ACTIVE) == 0:
 			continue
 		var tgt := _mem_targets[i]
-		if tgt == null or not is_instance_valid(tgt):
+		if not is_instance_valid(tgt):
 			_clear_slot(i)
 			continue
 		if (f & _F_VISIBLE) != 0:
@@ -263,17 +275,17 @@ func _tick_memory(dt: float, sim_time: float) -> void:
 		if (f & _F_NOTICED) != 0:
 			_mem_unseen[i] += dt
 			if _mem_unseen[i] >= lose_sight_seconds:
-				f &= ~_F_NOTICED
+				f = (f & (~_F_NOTICED)) | _F_PENDING_LOST
 				_mem_flags[i] = f
-				lost.emit(tgt, _mem_pos[i])
-				_record_harness_event("perception_lost", tgt, _mem_pos[i], 0.0, &"sight")
+				any_lost = true
 		if _mem_time[i] < sim_time:
 			var cert := maxf(0.0, _mem_certainty[i] - dt * inv_dur)
 			var aw := maxf(0.0, _mem_awareness[i] - awareness_decay_per_second * dt)
 			_mem_certainty[i] = 0.0 if cert <= 1e-5 else cert
 			_mem_awareness[i] = 0.0 if aw <= 1e-5 else aw
-		if _mem_certainty[i] <= 0.0 and _mem_awareness[i] <= 0.0 and (f & _F_NOTICED) == 0:
+		if _mem_certainty[i] <= 0.0 and _mem_awareness[i] <= 0.0 and (f & (_F_NOTICED | _F_PENDING_LOST)) == 0:
 			_clear_slot(i)
+	return any_lost
 
 
 func _refresh_debug() -> void:
@@ -299,10 +311,10 @@ func _sync_debug_node() -> void:
 
 
 func _find_slot(target: Node3D) -> int:
-	if target == null or not _mem_ready:
+	if not is_instance_valid(target) or not _mem_ready:
 		return -1
 	for i in _mem_flags.size():
-		if (_mem_flags[i] & _F_ACTIVE) != 0 and _mem_targets[i] == target:
+		if (_mem_flags[i] & _F_ACTIVE) != 0 and is_instance_valid(_mem_targets[i]) and _mem_targets[i] == target:
 			return i
 	return -1
 
@@ -314,7 +326,7 @@ func _acquire_slot(target: Node3D) -> int:
 	var evict := 0
 	var lowest := INF
 	for i in _mem_flags.size():
-		if (_mem_flags[i] & _F_ACTIVE) == 0:
+		if (_mem_flags[i] & _F_ACTIVE) == 0 or not is_instance_valid(_mem_targets[i]):
 			evict = i
 			break
 		var score := _mem_certainty[i] + (2.0 if (_mem_flags[i] & _F_NOTICED) != 0 else 0.0)
@@ -350,8 +362,8 @@ func _bind_manager() -> void:
 func _record_harness_event(cat: String, target: Node3D, pos: Vector3, db: float, tag: StringName) -> void:
 	var harness := get_node_or_null(^"/root/Harness")
 	if harness != null:
+		var t_name := String(target.name) if is_instance_valid(target) else ""
 		harness.call(&"record_event", cat, {
-			"perceiver": String(name), "target": String(target.name) if target != null else "",
-			"tag": String(tag), "db": snappedf(db, 0.01),
+			"perceiver": String(name), "target": t_name, "tag": String(tag), "db": snappedf(db, 0.01),
 			"position": [snappedf(pos.x, 0.01), snappedf(pos.y, 0.01), snappedf(pos.z, 0.01)],
 		})

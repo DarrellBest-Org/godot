@@ -73,7 +73,13 @@ func bounding_radius_m() -> float:
 
 
 func owns_collider(col: Object) -> bool:
-	return col != null and (col == self or col == _owner_body or (col is Node and is_ancestor_of(col as Node)))
+	if not is_instance_valid(col):
+		return false
+	if col == self:
+		return true
+	if is_instance_valid(_owner_body) and col == _owner_body:
+		return true
+	return col is Node and is_ancestor_of(col as Node)
 
 
 ## Submits a budgeted noise event (dB at 1 m) at `at` (defaults to this target's world position).

@@ -1,7 +1,9 @@
 extends SceneTree
 ## Headless verification for `aaa_perception` (G15 step 1): cone edges, near radius, set distances, illumination,
-## partial pillar cover, hearing round a corner (nav path vs wall-crossing straight line), memory fading, 100-perceiver
-## ray budget + lateness + CPU timing + zero allocations, determinism, debug-draw lifecycle, and example scene.
+## partial pillar cover, hearing round a corner (nav path vs wall-crossing straight line & long detour), memory
+## fading, 100-perceiver multi-target ray budget + lateness + CPU timing + zero allocations, determinism,
+## debug-draw lifecycle, example scene, and edge-case regressions (freed noise sources, cursor/re-entrancy safety,
+## disabled->enabled recovery, lower-clock manager rebase, and mid-check ray-budget exhaustion).
 
 const Manager := preload("res://addons/aaa_perception/perception_manager.gd")
 const Perceiver := preload("res://addons/aaa_perception/perceiver.gd")
@@ -28,6 +30,7 @@ func _run() -> void:
 		"budget_100": await _check_budget_100(),
 		"determinism": [await _run_determinism(), await _run_determinism()],
 		"debug_and_example": await _check_debug_and_example(),
+		"regressions": await _check_regressions(),
 	}
 	await process_frame
 	print("BUILD PERCEPTION " + JSON.stringify(report))
@@ -155,13 +158,33 @@ func _sync_nav(nav_map: RID, before_iter: int) -> void:
 		NavigationServer3D.call(&"map_force_update", nav_map)
 
 
-func _hear_case(db: float, use_nav: bool, two_walls: bool) -> Dictionary:
+func _add_u_nav(a: Node3D, tip_z: float) -> void:
+	var nav := NavigationMesh.new()
+	nav.set_vertices(PackedVector3Array([
+		Vector3(-3.0, 0.0, -5.0), Vector3(-0.5, 0.0, -5.0), Vector3(-0.5, 0.0, tip_z), Vector3(-3.0, 0.0, tip_z),
+		Vector3(-3.0, 0.0, tip_z + 1.0), Vector3(-0.5, 0.0, tip_z + 1.0), Vector3(0.5, 0.0, tip_z + 1.0),
+		Vector3(0.5, 0.0, tip_z), Vector3(3.0, 0.0, tip_z), Vector3(3.0, 0.0, tip_z + 1.0),
+		Vector3(0.5, 0.0, -5.0), Vector3(3.0, 0.0, -5.0),
+	]))
+	nav.add_polygon(PackedInt32Array([0, 1, 2, 3]))
+	nav.add_polygon(PackedInt32Array([3, 2, 5, 4]))
+	nav.add_polygon(PackedInt32Array([2, 7, 6, 5]))
+	nav.add_polygon(PackedInt32Array([7, 8, 9, 6]))
+	nav.add_polygon(PackedInt32Array([10, 11, 8, 7]))
+	var reg := NavigationRegion3D.new()
+	reg.navigation_mesh = nav
+	a.add_child(reg)
+
+
+func _hear_case(db: float, use_nav: bool, two_walls: bool, src_x := -2.0, ear_x := 2.0, tip_z := 4.5) -> Dictionary:
 	var am := _arena()
 	var a: Node3D = am[0]
 	var m: Manager = am[1]
-	_box(a, "Wall1", Vector3(0.0, 1.5, -1.0), Vector3(0.4, 3.0, 10.0))
+	var wall_len := (tip_z - 0.5) + 6.0
+	var wall_cz := (-6.0 + (tip_z - 0.5)) * 0.5
+	_box(a, "Wall1", Vector3(0.0, 1.5, wall_cz), Vector3(0.4, 3.0, wall_len))
 	if two_walls:
-		_box(a, "Wall2", Vector3(1.0, 1.5, -1.0), Vector3(0.4, 3.0, 10.0))
+		_box(a, "Wall2", Vector3(1.0, 1.5, wall_cz), Vector3(0.4, 3.0, wall_len))
 	var nav_map := RID()
 	var before_iter := 0
 	if use_nav:
@@ -169,21 +192,8 @@ func _hear_case(db: float, use_nav: bool, two_walls: bool) -> Dictionary:
 		NavigationServer3D.map_set_active(nav_map, true)
 		NavigationServer3D.map_set_use_async_iterations(nav_map, false)
 		before_iter = NavigationServer3D.map_get_iteration_id(nav_map)
-		var nav := NavigationMesh.new()
-		nav.set_vertices(PackedVector3Array([
-			Vector3(-3.0, 0.0, -5.0), Vector3(-0.5, 0.0, -5.0), Vector3(-0.5, 0.0, 4.5), Vector3(-3.0, 0.0, 4.5),
-			Vector3(-3.0, 0.0, 5.5), Vector3(-0.5, 0.0, 5.5), Vector3(0.5, 0.0, 5.5), Vector3(0.5, 0.0, 4.5),
-			Vector3(3.0, 0.0, 4.5), Vector3(3.0, 0.0, 5.5), Vector3(0.5, 0.0, -5.0), Vector3(3.0, 0.0, -5.0),
-		]))
-		nav.add_polygon(PackedInt32Array([0, 1, 2, 3]))
-		nav.add_polygon(PackedInt32Array([3, 2, 5, 4]))
-		nav.add_polygon(PackedInt32Array([2, 7, 6, 5]))
-		nav.add_polygon(PackedInt32Array([7, 8, 9, 6]))
-		nav.add_polygon(PackedInt32Array([10, 11, 8, 7]))
-		var reg := NavigationRegion3D.new()
-		reg.navigation_mesh = nav
-		a.add_child(reg)
-	var p := _perceiver(a, "Listener", Vector3(2.0, 1.0, 0.0))
+		_add_u_nav(a, tip_z)
+	var p := _perceiver(a, "Listener", Vector3(ear_x, 1.0, 0.0))
 	p.wall_loss_db = 18.0
 	p.hearing_threshold_db = 20.0
 	p.navigation_map = nav_map
@@ -195,14 +205,11 @@ func _hear_case(db: float, use_nav: bool, two_walls: bool) -> Dictionary:
 	var events: Array = []
 	p.heard.connect(func(at: Vector3, lvl: float, tag: StringName, _s: Node3D) -> void:
 		events.append({"pos": [at.x, at.y, at.z], "db": lvl, "tag": String(tag)}))
-	m.emit_noise(Vector3(-2.0, 1.0, 0.0), db, &"step")
+	m.emit_noise(Vector3(src_x, 1.0, 0.0), db, &"step")
 	m.step(0.05)
-	var nav_path := NavigationServer3D.map_get_path(nav_map, Vector3(-2.0, 1.0, 0.0), Vector3(2.0, 1.0, 0.0), true) if use_nav else PackedVector3Array()
-	var out := {
-		"heard": not events.is_empty(), "events": events, "nav_pts": nav_path.size(),
-		"nav_iter": NavigationServer3D.map_get_iteration_id(nav_map) if use_nav else 0,
-		"nav_regions": NavigationServer3D.map_get_regions(nav_map).size() if use_nav else 0,
-	}
+	var nav_pts := NavigationServer3D.map_get_path(
+			nav_map, Vector3(src_x, 1.0, 0.0), Vector3(ear_x, 1.0, 0.0), true).size() if use_nav else 0
+	var out := {"heard": not events.is_empty(), "events": events, "nav_pts": nav_pts}
 	await _drop(a)
 	return out
 
@@ -215,6 +222,7 @@ func _check_hearing() -> Dictionary:
 		"nav_corner_70db": await _hear_case(70.0, true, false),
 		"nav_corner_46db": await _hear_case(46.0, true, false),
 		"straight_1wall_46db": await _hear_case(46.0, false, false),
+		"long_nav_detour_55db": await _hear_case(55.0, true, false, -1.0, 1.0, 50.0),
 	}
 
 
@@ -255,14 +263,15 @@ func _check_budget_100() -> Dictionary:
 	var am := _arena(50)
 	var a: Node3D = am[0]
 	var m: Manager = am[1]
-	var t := _target(a, "Target", Vector3(0.0, 0.0, -10.0), PackedVector3Array())
+	var t0 := _target(a, "Target0", Vector3(-1.0, 0.0, -10.0), PackedVector3Array())
+	var t1 := _target(a, "Target1", Vector3(1.0, 0.0, -10.0), PackedVector3Array())
 	for i in 100:
 		var p := _perceiver(a, "P%03d" % i, Vector3((i % 10 - 4.5) * 0.6, 1.0, floorf(float(i) / 10.0) * 0.4))
 		p.sight_range_m = 25.0
 	await physics_frame
 	await physics_frame
 	var dt := 1.0 / 60.0
-	for _i in 20:
+	for _i in 40:  # 2 full 20-frame sweeps warmup (100 perceivers x 10 rays / 50 budget)
 		m.step(dt)
 	m.reset_stats()
 	var obj_before := int(Performance.get_monitor(Performance.OBJECT_COUNT))
@@ -283,11 +292,14 @@ func _check_budget_100() -> Dictionary:
 	var sum := 0.0
 	for v in times:
 		sum += v
+	var p0 := a.get_node(^"P000") as Perceiver
 	var out := {
-		"perceivers": 100, "budget": 50, "min_rays": min_r, "max_rays": max_r, "peak_rays": m.peak_rays_used,
-		"late_frames": late, "oldest_age_s": age, "obj_delta": obj_after - obj_before,
+		"perceivers": 100, "targets": 2, "budget": 50, "min_rays": min_r, "max_rays": max_r,
+		"peak_rays": m.peak_rays_used, "late_frames": late, "oldest_age_s": age,
+		"obj_delta": obj_after - obj_before,
 		"cpu_ms_mean": sum / float(times.size()), "cpu_ms_p95": times[int(times.size() * 0.95)],
-		"cpu_ms_max": times[times.size() - 1], "target_noticed_by_p0": (a.get_node(^"P000") as Perceiver).is_noticed(t),
+		"cpu_ms_max": times[times.size() - 1],
+		"both_noticed_by_p0": p0.is_noticed(t0) and p0.is_noticed(t1),
 	}
 	await _drop(a)
 	return out
@@ -373,4 +385,203 @@ func _check_debug_and_example() -> Dictionary:
 	return {
 		"default_off": def_off, "children_off": ch_off, "children_on": ch_on,
 		"mesh_surfaces": surf, "label_text": lbl, "children_after_off": ch_after, "example": ex,
+	}
+
+
+func _check_regressions() -> Dictionary:
+	return {
+		"freed_source": await _reg_freed_noise_source(),
+		"cursor_and_reentrancy": await _reg_cursor_and_reentrancy(),
+		"reenable_and_rebase": await _reg_reenable_and_rebase(),
+		"budget_exhaustion": await _reg_budget_exhaustion(),
+	}
+
+
+func _reg_freed_noise_source() -> Dictionary:
+	var am := _arena(2)
+	var a: Node3D = am[0]
+	var m: Manager = am[1]
+	_box(a, "Wall", Vector3(0.0, 1.5, -1.0), Vector3(0.4, 3.0, 10.0))
+	var p0 := _perceiver(a, "P0", Vector3(2.0, 1.0, 0.0))
+	var p1 := _perceiver(a, "P1", Vector3(2.2, 1.0, 0.0))
+	var p2 := _perceiver(a, "P2", Vector3(2.4, 1.0, 0.0))
+	for p in [p0, p1, p2]:
+		p.max_wall_checks = 2
+		p.wall_loss_db = 18.0
+		p.hearing_threshold_db = 20.0
+	var src := _target(a, "Src", Vector3(-2.0, 1.0, 0.0), _pt1)
+	await physics_frame
+	await physics_frame
+	var heard_by: Array = []
+	for p in [p0, p1, p2]:
+		var pn := String(p.name)
+		p.heard.connect(func(_at: Vector3, _db: float, tag: StringName, s: Node3D) -> void:
+			heard_by.append([pn, String(tag), s != null]))
+	src.emit_noise(70.0, &"bang")
+	m.step(0.05)  # delivers to P0 (2 rays), defers P1 and P2
+	src.free()  # source freed while noise is still queued for P1 and P2
+	m.step(0.05)
+	m.step(0.05)
+	var slot_cleared := m._noise_pool[0].source == null
+	await _drop(a)
+	return {"heard": heard_by, "slot_cleared": slot_cleared}
+
+
+func _reg_cursor_and_reentrancy() -> Dictionary:
+	# 1. Removing a perceiver before _sight_cursor must not skip the perceiver at _sight_cursor.
+	var am := _arena(5)
+	var a: Node3D = am[0]
+	var m: Manager = am[1]
+	var p0 := _perceiver(a, "P0", Vector3(-1.0, 1.0, 0.0))
+	var p1 := _perceiver(a, "P1", Vector3(0.0, 1.0, 0.0))
+	var p2 := _perceiver(a, "P2", Vector3(1.0, 1.0, 0.0))
+	var t := _target(a, "T", Vector3(0.0, 0.0, -10.0), PackedVector3Array())
+	await physics_frame
+	await physics_frame
+	m.step(0.05)  # looks at P0, cursor -> 1 (P1)
+	p0.free()
+	m.step(0.05)  # must look at P1, not skip to P2
+	var p1_aw := p1.awareness_of(t)
+	var p2_aw := p2.awareness_of(t)
+	await _drop(a)
+
+	# 2. Signal callbacks removing perceivers and targets mid-step must not crash.
+	var am2 := _arena(64)
+	var a2: Node3D = am2[0]
+	var m2: Manager = am2[1]
+	var pa := _perceiver(a2, "PA", Vector3(0.0, 1.0, 0.0))
+	var pb := _perceiver(a2, "PB", Vector3(1.0, 1.0, 0.0))
+	var pc := _perceiver(a2, "PC", Vector3(2.0, 1.0, 0.0))
+	pa.base_notice_seconds = 0.02
+	var t1 := _target(a2, "T1", Vector3(0.0, 1.0, -10.0), _pt1)
+	var t2 := _target(a2, "T2", Vector3(0.5, 1.0, -10.0), _pt1)
+	await physics_frame
+	await physics_frame
+	var fired: Array = []
+	pa.heard.connect(func(_at: Vector3, _db: float, _tag: StringName, _s: Node3D) -> void:
+		fired.append("heard")
+		if is_instance_valid(pc):
+			pc.free())
+	pa.noticed.connect(func(_tg: Node3D, _at: Vector3) -> void:
+		fired.append("noticed")
+		if is_instance_valid(t2):
+			t2.free())
+	pa.lost.connect(func(_tg: Node3D, _at: Vector3) -> void:
+		fired.append("lost")
+		if is_instance_valid(pb):
+			pb.free())
+	m2.emit_noise(Vector3(0.0, 1.0, -4.0), 70.0, &"ping")
+	m2.step(0.05)
+	t1.position = Vector3(0.0, 1.0, 10.0)
+	m2.step(0.05)
+	var out := {
+		"p1_aw": p1_aw, "p2_aw": p2_aw, "fired": fired,
+		"all_freed": not is_instance_valid(t2) and not is_instance_valid(pb) and not is_instance_valid(pc),
+	}
+	await _drop(a2)
+	return out
+
+
+func _reg_reenable_and_rebase() -> Dictionary:
+	# 1. Disabled perceiver re-enabled after 10 s must not spike look_dt or lateness.
+	var am := _arena()
+	var a: Node3D = am[0]
+	var m: Manager = am[1]
+	var p := _perceiver(a, "P", Vector3(0.0, 1.0, 0.0))
+	var t := _target(a, "T", Vector3(0.0, 1.0, -10.0), _pt1)
+	await physics_frame
+	await physics_frame
+	p.enabled = false
+	for _i in 200:
+		m.step(0.05)  # 10 s disabled
+	p.enabled = true
+	m.step(0.05)
+	var aw_after_1 := p.awareness_of(t)
+	var noticed_after_1 := p.is_noticed(t)
+	var age_after_1 := m.oldest_look_age_seconds
+	await _drop(a)
+
+	# 2. Moving a perceiver from a high-sim_time manager (101 s) to a fresh manager (0 s) must still decay memory.
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var tm := _target(holder, "TM", Vector3(0.0, 1.0, -10.0), _pt1)
+	var am_a := _arena()
+	var a_a: Node3D = am_a[0]
+	var m_a: Manager = am_a[1]
+	var pm := _perceiver(a_a, "Mover", Vector3(0.0, 1.0, 0.0))
+	pm.memory_duration_seconds = 4.0
+	await physics_frame
+	await physics_frame
+	for _i in 10:
+		m_a.step(10.0)
+	m_a.step(1.0)  # sim_time = 101 s, Mover notices TM (certainty = 1.0)
+	a_a.remove_child(pm)
+	await _drop(a_a)
+	tm.position = Vector3(0.0, 1.0, 10.0)  # out of sight
+	var am_b := _arena()
+	var a_b: Node3D = am_b[0]
+	var m_b: Manager = am_b[1]
+	a_b.add_child(pm)
+	await physics_frame
+	for _i in 40:  # 2.0 s on Manager B (sim_time 0 -> 2 s)
+		m_b.step(0.05)
+	var cert_after_2s := pm.memory_certainty(tm)
+	await _drop(a_b)
+	await _drop(holder)
+	return {
+		"aw_after_1": aw_after_1, "noticed_after_1": noticed_after_1,
+		"age_after_1": age_after_1, "rebased_cert_2s": cert_after_2s,
+	}
+
+
+func _reg_budget_exhaustion() -> Dictionary:
+	# 1. Hearing wall count under tight ray budget (4 rays/frame) with a collider-owning source and 2 walls:
+	# P0 behind 1 wall uses 2 rays, leaving 2 rays < 4 needed by P1 (source + 2 walls + miss). Must defer, never undercount.
+	var am := _arena(4)
+	var a: Node3D = am[0]
+	var m: Manager = am[1]
+	_box(a, "W1", Vector3(0.0, 1.5, -1.0), Vector3(0.4, 3.0, 10.0))
+	_box(a, "W2", Vector3(1.0, 1.5, -1.0), Vector3(0.4, 3.0, 10.0))
+	var src_body := _box(a, "SrcBody", Vector3(-1.8, 1.0, 0.0), Vector3(0.3, 1.5, 0.3))
+	var src_tgt := _target(src_body, "SrcTgt", Vector3.ZERO, _pt1)
+	var p0 := _perceiver(a, "P0", Vector3(0.5, 1.0, -2.5))  # behind W1: 2 rays
+	var p1 := _perceiver(a, "P1", Vector3(2.0, 1.0, 0.0))  # behind W1 + W2 + SrcBody: 4 rays
+	for p in [p0, p1]:
+		p.max_wall_checks = 2
+		p.wall_loss_db = 18.0
+		p.hearing_threshold_db = 20.0
+	await physics_frame
+	await physics_frame
+	var p1_heard: Array = []
+	p1.heard.connect(func(_at: Vector3, db: float, _tag: StringName, _s: Node3D) -> void:
+		p1_heard.append(db))
+	src_tgt.emit_noise(65.0, &"step", Vector3(-2.5, 1.0, 0.0))  # 65 - 20*log10(4.5) - 36 = 15.94 < 20 dB
+	for _i in 4:
+		m.step(0.05)
+	var hear_peak := m.peak_rays_used
+	await _drop(a)
+
+	# 2. Sight split across 3 targets (15 rays > budget 10) must notice all 3 with zero false `lost` signals.
+	var am2 := _arena(10)
+	var a2: Node3D = am2[0]
+	var m2: Manager = am2[1]
+	var ps := _perceiver(a2, "PS", Vector3(0.0, 1.0, 0.0))
+	var ts := [
+		_target(a2, "T0", Vector3(-1.5, 0.0, -10.0), PackedVector3Array()),
+		_target(a2, "T1", Vector3(0.0, 0.0, -10.0), PackedVector3Array()),
+		_target(a2, "T2", Vector3(1.5, 0.0, -10.0), PackedVector3Array()),
+	]
+	await physics_frame
+	await physics_frame
+	var lost_count: Array[int] = [0]
+	ps.lost.connect(func(_tg: Node3D, _at: Vector3) -> void:
+		lost_count[0] += 1)
+	for _i in 60:
+		m2.step(0.05)
+	var all_noticed := ps.is_noticed(ts[0]) and ps.is_noticed(ts[1]) and ps.is_noticed(ts[2])
+	var sight_peak := m2.peak_rays_used
+	await _drop(a2)
+	return {
+		"p1_heard_through_2walls": not p1_heard.is_empty(), "hear_peak_rays": hear_peak,
+		"all_3_noticed": all_noticed, "false_lost": lost_count[0], "sight_peak_rays": sight_peak,
 	}
