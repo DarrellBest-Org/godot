@@ -124,12 +124,14 @@ static func pacejka(x: float, b: float, c: float, e: float) -> float:
 	return sin(c * atan(bx - e * (bx - atan(bx))))
 
 
-## Returns sanitized positive forward gear ratios, falling back to `DEFAULT_GEARS` when empty or invalid.
+## Returns sanitized positive forward gear ratios (at most 16 gears in [0.1, 20.0]), falling back to `DEFAULT_GEARS`.
 func safe_gear_ratios() -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	for r: float in gear_ratios:
-		if is_finite(r) and r > 0.05:
+		if is_finite(r) and r >= 0.1 and r <= 20.0:
 			out.append(r)
+			if out.size() >= 16:
+				break
 	if out.is_empty():
 		for r: float in DEFAULT_GEARS:
 			out.append(r)
@@ -138,7 +140,7 @@ func safe_gear_ratios() -> PackedFloat32Array:
 
 ## Per-corner spring stiffness in N/m derived from `mass_kg` and `spring_frequency_hz`.
 func spring_stiffness_npm() -> float:
-	var m := maxf(finite_float(mass_kg, 1500.0), 50.0)
+	var m := clampf(finite_float(mass_kg, 1500.0), 50.0, 50000.0)
 	var freq := clampf(finite_float(spring_frequency_hz, 1.8), 0.5, 5.0)
 	var omega := TAU * freq
 	return (m * 0.25) * omega * omega
@@ -146,7 +148,7 @@ func spring_stiffness_npm() -> float:
 
 ## Per-corner suspension damping coefficient in N*s/m derived from `spring_stiffness_npm()` and `damping_ratio`.
 func damper_rate_nspm() -> float:
-	var m := maxf(finite_float(mass_kg, 1500.0), 50.0)
+	var m := clampf(finite_float(mass_kg, 1500.0), 50.0, 50000.0)
 	var k := spring_stiffness_npm()
 	var zeta := clampf(finite_float(damping_ratio, 0.45), 0.05, 1.5)
 	return 2.0 * zeta * sqrt(k * m * 0.25)
@@ -154,12 +156,12 @@ func damper_rate_nspm() -> float:
 
 ## Height of the body origin above flat ground at static equilibrium, in metres.
 func static_ride_height_m(gravity_mps2: float = DEFAULT_GRAVITY_MPS2) -> float:
-	var g := maxf(finite_float(gravity_mps2, DEFAULT_GRAVITY_MPS2), 0.1)
-	var m := maxf(finite_float(mass_kg, 1500.0), 50.0)
-	var rest := maxf(finite_float(suspension_rest_length_m, 0.36), 0.08)
+	var g := clampf(finite_float(gravity_mps2, DEFAULT_GRAVITY_MPS2), 0.1, 100.0)
+	var m := clampf(finite_float(mass_kg, 1500.0), 50.0, 50000.0)
+	var rest := clampf(finite_float(suspension_rest_length_m, 0.36), 0.08, 1.5)
 	var travel := clampf(finite_float(suspension_travel_m, 0.24), 0.04, rest)
-	var radius := maxf(finite_float(wheel_radius_m, 0.34), 0.08)
-	var attach_y := finite_float(attach_height_m, 0.14)
+	var radius := clampf(finite_float(wheel_radius_m, 0.34), 0.08, 1.5)
+	var attach_y := clampf(finite_float(attach_height_m, 0.14), -0.5, 1.5)
 	var sag := clampf((m * 0.25 * g) / spring_stiffness_npm(), 0.0, travel * 0.85)
 	return maxf(0.1, (rest - sag) + radius - attach_y)
 
@@ -167,9 +169,9 @@ func static_ride_height_m(gravity_mps2: float = DEFAULT_GRAVITY_MPS2) -> float:
 ## Smooth engine crankshaft torque curve in N*m at `rpm`.
 func engine_torque_nm(rpm: float) -> float:
 	var r := finite_float(rpm, 900.0)
-	var peak := maxf(finite_float(engine_peak_torque_nm, 340.0), 10.0)
-	var idle := maxf(finite_float(idle_rpm, 900.0), 300.0)
-	var red := maxf(finite_float(redline_rpm, 6800.0), idle + 1000.0)
+	var peak := clampf(finite_float(engine_peak_torque_nm, 340.0), 10.0, 5000.0)
+	var idle := clampf(finite_float(idle_rpm, 900.0), 300.0, 3000.0)
+	var red := clampf(finite_float(redline_rpm, 6800.0), idle + 1000.0, 18000.0)
 	var pk_rpm := clampf(finite_float(peak_torque_rpm, 4200.0), idle + 200.0, red - 200.0)
 	if r <= idle:
 		return peak * 0.72
@@ -185,7 +187,7 @@ func engine_torque_nm(rpm: float) -> float:
 
 ## Analytical turning circle diameter (chassis centreline) in metres from Ackermann wheelbase geometry.
 func predicted_turning_circle_m() -> float:
-	var l := maxf(finite_float(wheelbase_m, 2.70), 0.5)
+	var l := clampf(finite_float(wheelbase_m, 2.70), 0.5, 12.0)
 	var steer_rad := deg_to_rad(clampf(finite_float(max_steer_deg, 32.0), 1.0, 75.0))
 	var r_rear := l / tan(steer_rad)
 	var half_l := l * 0.5
@@ -195,23 +197,23 @@ func predicted_turning_circle_m() -> float:
 ## Analytical braking distance in metres from `from_speed_kmh` to rest, including ABS/brake-cap, rolling resistance,
 ## and quadratic aerodynamic drag.
 func predicted_braking_distance_m(from_speed_kmh: float = 100.0, gravity_mps2: float = DEFAULT_GRAVITY_MPS2) -> float:
-	var v0 := maxf(finite_float(from_speed_kmh, 100.0), 0.0) / 3.6
+	var v0 := clampf(finite_float(from_speed_kmh, 100.0), 0.0, 1000.0) / 3.6
 	if v0 <= 1e-4:
 		return 0.0
-	var g := maxf(finite_float(gravity_mps2, DEFAULT_GRAVITY_MPS2), 0.1)
-	var m := maxf(finite_float(mass_kg, 1500.0), 50.0)
-	var l := maxf(finite_float(wheelbase_m, 2.70), 0.5)
-	var h := clampf(finite_float(center_of_mass_height_m, 0.45), 0.1, l)
+	var g := clampf(finite_float(gravity_mps2, DEFAULT_GRAVITY_MPS2), 0.1, 100.0)
+	var m := clampf(finite_float(mass_kg, 1500.0), 50.0, 50000.0)
+	var l := clampf(finite_float(wheelbase_m, 2.70), 0.5, 12.0)
+	var h := clampf(finite_float(center_of_mass_height_m, 0.45), 0.1, minf(3.0, l))
 	var z_com := clampf(finite_float(center_of_mass_z_offset_m, 0.0), -l * 0.4, l * 0.4)
-	var mu := maxf(finite_float(tyre_peak_mu, 1.05), 0.05)
-	var mu_eff := mu if abs_enabled else mu * absf(pacejka(-1.0, finite_float(tyre_long_b, 12.0),
-			finite_float(tyre_long_c, 1.65), finite_float(tyre_long_e, 0.0)))
-	var max_bf := maxf(finite_float(max_brake_force_n, 22000.0), 100.0)
+	var mu := clampf(finite_float(tyre_peak_mu, 1.05), 0.05, 3.0)
+	var mu_eff := mu if abs_enabled else mu * absf(pacejka(-1.0, clampf(finite_float(tyre_long_b, 12.0), 1.0, 30.0),
+			clampf(finite_float(tyre_long_c, 1.65), 0.5, 2.5), clampf(finite_float(tyre_long_e, 0.0), -2.0, 1.0)))
+	var max_bf := clampf(finite_float(max_brake_force_n, 22000.0), 500.0, 200000.0)
 	var bias := clampf(finite_float(brake_bias, 0.65), 0.1, 0.9)
-	var crr := maxf(finite_float(rolling_resistance, 0.015), 0.0)
-	var k_aero := 0.5 * AIR_DENSITY_KG_M3 * maxf(finite_float(drag_coefficient, 0.30), 0.0) * maxf(
-			finite_float(frontal_area_m2, 2.20), 0.0) / m
-	# Solve quasi-static deceleration with forward weight transfer (5 fixed-point iterations converge to 1e-7).
+	var crr := clampf(finite_float(rolling_resistance, 0.015), 0.0, 0.2)
+	var k_aero := 0.5 * AIR_DENSITY_KG_M3 * clampf(finite_float(drag_coefficient, 0.30), 0.0, 2.0) * clampf(
+			finite_float(frontal_area_m2, 2.20), 0.1, 15.0) / m
+	# Solve quasi-static deceleration with forward weight transfer (6 fixed-point iterations converge to 1e-7).
 	var a_b := mu_eff * g
 	for _iter in 6:
 		var transfer := m * a_b * h / l
@@ -229,24 +231,24 @@ func predicted_braking_distance_m(from_speed_kmh: float = 100.0, gravity_mps2: f
 
 ## Analytical 0 to 100 km/h time in seconds by integrating the longitudinal powertrain, traction, and drag ODE.
 func predicted_zero_to_100_s(gravity_mps2: float = DEFAULT_GRAVITY_MPS2) -> float:
-	var g := maxf(finite_float(gravity_mps2, DEFAULT_GRAVITY_MPS2), 0.1)
-	var m := maxf(finite_float(mass_kg, 1500.0), 50.0)
-	var l := maxf(finite_float(wheelbase_m, 2.70), 0.5)
-	var h := clampf(finite_float(center_of_mass_height_m, 0.45), 0.1, l)
+	var g := clampf(finite_float(gravity_mps2, DEFAULT_GRAVITY_MPS2), 0.1, 100.0)
+	var m := clampf(finite_float(mass_kg, 1500.0), 50.0, 50000.0)
+	var l := clampf(finite_float(wheelbase_m, 2.70), 0.5, 12.0)
+	var h := clampf(finite_float(center_of_mass_height_m, 0.45), 0.1, minf(3.0, l))
 	var z_com := clampf(finite_float(center_of_mass_z_offset_m, 0.0), -l * 0.4, l * 0.4)
-	var radius := maxf(finite_float(wheel_radius_m, 0.34), 0.08)
-	var mu := maxf(finite_float(tyre_peak_mu, 1.05), 0.05)
+	var radius := clampf(finite_float(wheel_radius_m, 0.34), 0.08, 1.5)
+	var mu := clampf(finite_float(tyre_peak_mu, 1.05), 0.05, 3.0)
 	var gears := safe_gear_ratios()
-	var fd := maxf(finite_float(final_drive, 3.70), 0.5)
+	var fd := clampf(finite_float(final_drive, 3.70), 0.5, 10.0)
 	var eff := clampf(finite_float(drivetrain_efficiency, 0.90), 0.2, 1.0)
 	var bias := clampf(finite_float(drive_bias, 0.50), 0.0, 1.0)
-	var idle := maxf(finite_float(idle_rpm, 900.0), 300.0)
-	var red := maxf(finite_float(redline_rpm, 6800.0), idle + 1000.0)
+	var idle := clampf(finite_float(idle_rpm, 900.0), 300.0, 3000.0)
+	var red := clampf(finite_float(redline_rpm, 6800.0), idle + 1000.0, 18000.0)
 	var up_rpm := clampf(finite_float(shift_up_rpm, 6400.0), idle + 500.0, red)
 	var shift_s := clampf(finite_float(shift_time_s, 0.18), 0.0, 1.0)
-	var crr := maxf(finite_float(rolling_resistance, 0.015), 0.0)
-	var aero_c := 0.5 * AIR_DENSITY_KG_M3 * maxf(finite_float(drag_coefficient, 0.30), 0.0) * maxf(
-			finite_float(frontal_area_m2, 2.20), 0.0)
+	var crr := clampf(finite_float(rolling_resistance, 0.015), 0.0, 0.2)
+	var aero_c := 0.5 * AIR_DENSITY_KG_M3 * clampf(finite_float(drag_coefficient, 0.30), 0.0, 2.0) * clampf(
+			finite_float(frontal_area_m2, 2.20), 0.1, 15.0)
 	var target_v := 100.0 / 3.6
 	var dt := 1.0 / 120.0
 	var v := 0.0

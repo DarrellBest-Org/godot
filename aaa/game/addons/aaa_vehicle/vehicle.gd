@@ -26,7 +26,12 @@ const RR := 3
 		_set_setup(value)
 
 ## Physics collision mask used by the four suspension raycasts.
-@export_flags_3d_physics var wheel_collision_mask: int = 1
+@export_flags_3d_physics var wheel_collision_mask: int = 1:
+	get:
+		return _wheel_collision_mask
+	set(value):
+		_wheel_collision_mask = value
+		_sync_wheel_rays()
 ## Optional visual wheel nodes in order [FL, FR, RL, RR]. Updated only while awake.
 @export var wheel_nodes: Array[Node3D] = []
 
@@ -102,6 +107,7 @@ var step_count: int = 0
 var last_step_usec: int = 0
 
 var _setup: AaaVehicleSetup
+var _wheel_collision_mask: int = 1
 var _debug_draw: bool = false
 var _throttle: float = 0.0
 var _brake: float = 0.0
@@ -176,8 +182,7 @@ var _wheel_right_world := PackedVector3Array([Vector3.RIGHT, Vector3.RIGHT, Vect
 var _stick_active: Array[bool] = [false, false, false, false]
 var _stick_point := PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO])
 
-var _ray_query: PhysicsRayQueryParameters3D
-var _exclude_rids: Array[RID] = []
+var _wheel_rays: Array[RayCast3D] = []
 var _auto_collider: CollisionShape3D
 var _debug_mesh: ImmediateMesh
 var _debug_inst: MeshInstance3D
@@ -196,10 +201,6 @@ func _init() -> void:
 	linear_damp = 0.0
 	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	angular_damp = 0.0
-	_ray_query = PhysicsRayQueryParameters3D.new()
-	_ray_query.collide_with_areas = false
-	_ray_query.collide_with_bodies = true
-	_ray_query.hit_from_inside = false
 
 
 func _ready() -> void:
@@ -210,8 +211,8 @@ func _ready() -> void:
 	if not sleeping_state_changed.is_connected(_on_sleeping_state_changed):
 		sleeping_state_changed.connect(_on_sleeping_state_changed)
 	_ensure_collider()
+	_ensure_wheel_rays()
 	apply_setup()
-	_refresh_ray_exclude()
 	if _debug_draw:
 		_ensure_debug_mesh()
 
@@ -220,7 +221,6 @@ func _enter_tree() -> void:
 	if _setup != null and not _setup.changed.is_connected(apply_setup):
 		_setup.changed.connect(apply_setup)
 	_clear_transient_contacts()
-	_refresh_ray_exclude()
 	if _debug_draw:
 		_ensure_debug_mesh()
 
@@ -243,57 +243,57 @@ func set_controls(throttle_in: float, brake_in: float, steer_in: float,
 	throttle = throttle_in
 
 
-## Re-caches all derived parameters from `setup` and updates mass, centre of mass, and auto-collider dimensions.
+## Re-caches all derived parameters from `setup` and updates mass, centre of mass, rays, and auto-collider dimensions.
 func apply_setup() -> void:
 	var s := _setup if _setup != null else AaaVehicleSetup.new()
-	_mass_kg = maxf(AaaVehicleSetup.finite_float(s.mass_kg, 1500.0), 50.0)
-	_wheelbase_m = maxf(AaaVehicleSetup.finite_float(s.wheelbase_m, 2.70), 0.5)
-	_half_track_m = maxf(AaaVehicleSetup.finite_float(s.track_width_m, 1.56), 0.4) * 0.5
-	_wheel_radius_m = maxf(AaaVehicleSetup.finite_float(s.wheel_radius_m, 0.34), 0.08)
+	_mass_kg = clampf(AaaVehicleSetup.finite_float(s.mass_kg, 1500.0), 50.0, 50000.0)
+	_wheelbase_m = clampf(AaaVehicleSetup.finite_float(s.wheelbase_m, 2.70), 0.5, 12.0)
+	_half_track_m = clampf(AaaVehicleSetup.finite_float(s.track_width_m, 1.56), 0.4, 4.0) * 0.5
+	_wheel_radius_m = clampf(AaaVehicleSetup.finite_float(s.wheel_radius_m, 0.34), 0.08, 1.5)
 	_inv_wheel_radius = 1.0 / _wheel_radius_m
 	_max_steer_rad = deg_to_rad(clampf(AaaVehicleSetup.finite_float(s.max_steer_deg, 32.0), 1.0, 75.0))
 	_ackermann = clampf(AaaVehicleSetup.finite_float(s.ackermann_factor, 1.0), 0.0, 1.0)
-	_steer_rate = maxf(AaaVehicleSetup.finite_float(s.steer_rate_rad_s, 6.0), 0.5)
-	_rest_len = maxf(AaaVehicleSetup.finite_float(s.suspension_rest_length_m, 0.36), 0.08)
+	_steer_rate = clampf(AaaVehicleSetup.finite_float(s.steer_rate_rad_s, 6.0), 0.5, 40.0)
+	_rest_len = clampf(AaaVehicleSetup.finite_float(s.suspension_rest_length_m, 0.36), 0.08, 1.5)
 	_travel_m = clampf(AaaVehicleSetup.finite_float(s.suspension_travel_m, 0.24), 0.04, _rest_len)
 	_min_strut_len = _rest_len - _travel_m
 	_spring_k = s.spring_stiffness_npm()
 	_damper_c = s.damper_rate_nspm()
-	_arb_k = maxf(AaaVehicleSetup.finite_float(s.anti_roll_stiffness_npm, 18000.0), 0.0)
+	_arb_k = clampf(AaaVehicleSetup.finite_float(s.anti_roll_stiffness_npm, 18000.0), 0.0, 200000.0)
 	_roll_height_ratio = clampf(AaaVehicleSetup.finite_float(s.roll_force_height_ratio, 0.55), 0.0, 1.0)
-	_mu_peak = maxf(AaaVehicleSetup.finite_float(s.tyre_peak_mu, 1.05), 0.05)
-	_long_b = maxf(AaaVehicleSetup.finite_float(s.tyre_long_b, 12.0), 0.5)
+	_mu_peak = clampf(AaaVehicleSetup.finite_float(s.tyre_peak_mu, 1.05), 0.05, 3.0)
+	_long_b = clampf(AaaVehicleSetup.finite_float(s.tyre_long_b, 12.0), 1.0, 30.0)
 	_long_c = clampf(AaaVehicleSetup.finite_float(s.tyre_long_c, 1.65), 0.5, 2.5)
 	_long_e = clampf(AaaVehicleSetup.finite_float(s.tyre_long_e, 0.0), -2.0, 1.0)
-	_lat_b = maxf(AaaVehicleSetup.finite_float(s.tyre_lat_b, 12.0), 0.5)
+	_lat_b = clampf(AaaVehicleSetup.finite_float(s.tyre_lat_b, 12.0), 1.0, 30.0)
 	_lat_c = clampf(AaaVehicleSetup.finite_float(s.tyre_lat_c, 1.45), 0.5, 2.5)
 	_lat_e = clampf(AaaVehicleSetup.finite_float(s.tyre_lat_e, 0.0), -2.0, 1.0)
-	_idle_rpm = maxf(AaaVehicleSetup.finite_float(s.idle_rpm, 900.0), 300.0)
-	_peak_torque_nm = maxf(AaaVehicleSetup.finite_float(s.engine_peak_torque_nm, 340.0), 10.0)
-	_redline_rpm = maxf(AaaVehicleSetup.finite_float(s.redline_rpm, 6800.0), _idle_rpm + 1000.0)
+	_idle_rpm = clampf(AaaVehicleSetup.finite_float(s.idle_rpm, 900.0), 300.0, 3000.0)
+	_peak_torque_nm = clampf(AaaVehicleSetup.finite_float(s.engine_peak_torque_nm, 340.0), 10.0, 5000.0)
+	_redline_rpm = clampf(AaaVehicleSetup.finite_float(s.redline_rpm, 6800.0), _idle_rpm + 1000.0, 18000.0)
 	_peak_torque_rpm = clampf(AaaVehicleSetup.finite_float(s.peak_torque_rpm, 4200.0), _idle_rpm + 200.0, _redline_rpm - 200.0)
 	_shift_up_rpm = clampf(AaaVehicleSetup.finite_float(s.shift_up_rpm, 6400.0), _idle_rpm + 500.0, _redline_rpm)
 	_shift_down_rpm = clampf(AaaVehicleSetup.finite_float(s.shift_down_rpm, 2600.0), _idle_rpm, _shift_up_rpm - 400.0)
 	_shift_time_s = clampf(AaaVehicleSetup.finite_float(s.shift_time_s, 0.18), 0.0, 1.0)
 	_gears = s.safe_gear_ratios()
-	_reverse_ratio = maxf(AaaVehicleSetup.finite_float(s.reverse_ratio, 3.20), 0.5)
-	_final_drive = maxf(AaaVehicleSetup.finite_float(s.final_drive, 3.70), 0.5)
+	_reverse_ratio = clampf(AaaVehicleSetup.finite_float(s.reverse_ratio, 3.20), 0.5, 10.0)
+	_final_drive = clampf(AaaVehicleSetup.finite_float(s.final_drive, 3.70), 0.5, 10.0)
 	_eff = clampf(AaaVehicleSetup.finite_float(s.drivetrain_efficiency, 0.90), 0.2, 1.0)
 	_drive_bias = clampf(AaaVehicleSetup.finite_float(s.drive_bias, 0.50), 0.0, 1.0)
-	_engine_brake_nm = maxf(AaaVehicleSetup.finite_float(s.engine_brake_torque_nm, 25.0), 0.0)
-	_max_brake_n = maxf(AaaVehicleSetup.finite_float(s.max_brake_force_n, 22000.0), 100.0)
+	_engine_brake_nm = clampf(AaaVehicleSetup.finite_float(s.engine_brake_torque_nm, 25.0), 0.0, 300.0)
+	_max_brake_n = clampf(AaaVehicleSetup.finite_float(s.max_brake_force_n, 22000.0), 500.0, 200000.0)
 	_brake_bias = clampf(AaaVehicleSetup.finite_float(s.brake_bias, 0.65), 0.1, 0.9)
 	_abs_enabled = s.abs_enabled
-	_aero_const = 0.5 * AaaVehicleSetup.AIR_DENSITY_KG_M3 * maxf(
-			AaaVehicleSetup.finite_float(s.drag_coefficient, 0.30), 0.0) * maxf(
-			AaaVehicleSetup.finite_float(s.frontal_area_m2, 2.20), 0.0)
-	_crr = maxf(AaaVehicleSetup.finite_float(s.rolling_resistance, 0.015), 0.0)
+	_aero_const = 0.5 * AaaVehicleSetup.AIR_DENSITY_KG_M3 * clampf(
+			AaaVehicleSetup.finite_float(s.drag_coefficient, 0.30), 0.0, 2.0) * clampf(
+			AaaVehicleSetup.finite_float(s.frontal_area_m2, 2.20), 0.1, 15.0)
+	_crr = clampf(AaaVehicleSetup.finite_float(s.rolling_resistance, 0.015), 0.0, 0.2)
 	_hill_hold_enabled = s.hill_hold_enabled
-	_sleep_lin = maxf(AaaVehicleSetup.finite_float(s.sleep_linear_speed_mps, 0.06), 0.005)
-	_sleep_ang = maxf(AaaVehicleSetup.finite_float(s.sleep_angular_speed_rps, 0.06), 0.005)
-	_sleep_delay = maxf(AaaVehicleSetup.finite_float(s.sleep_delay_s, 0.45), 0.05)
+	_sleep_lin = clampf(AaaVehicleSetup.finite_float(s.sleep_linear_speed_mps, 0.06), 0.005, 0.5)
+	_sleep_ang = clampf(AaaVehicleSetup.finite_float(s.sleep_angular_speed_rps, 0.06), 0.005, 0.5)
+	_sleep_delay = clampf(AaaVehicleSetup.finite_float(s.sleep_delay_s, 0.45), 0.05, 5.0)
 
-	var attach_y := AaaVehicleSetup.finite_float(s.attach_height_m, 0.14)
+	var attach_y := clampf(AaaVehicleSetup.finite_float(s.attach_height_m, 0.14), -0.5, 1.5)
 	var half_l := _wheelbase_m * 0.5
 	_attach_local[FL] = Vector3(-_half_track_m, attach_y, -half_l)
 	_attach_local[FR] = Vector3(_half_track_m, attach_y, -half_l)
@@ -302,7 +302,7 @@ func apply_setup() -> void:
 
 	var gravity_mag := float(ProjectSettings.get_setting("physics/3d/default_gravity", AaaVehicleSetup.DEFAULT_GRAVITY_MPS2))
 	_static_ride_h = s.static_ride_height_m(gravity_mag)
-	var com_h := clampf(AaaVehicleSetup.finite_float(s.center_of_mass_height_m, 0.45), 0.1, _wheelbase_m)
+	var com_h := clampf(AaaVehicleSetup.finite_float(s.center_of_mass_height_m, 0.45), 0.1, minf(3.0, _wheelbase_m))
 	var com_z := clampf(AaaVehicleSetup.finite_float(s.center_of_mass_z_offset_m, 0.0), -half_l * 0.8, half_l * 0.8)
 	mass = _mass_kg
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
@@ -310,6 +310,7 @@ func apply_setup() -> void:
 	current_gear = clampi(current_gear, 1, _gears.size()) if current_gear > 0 else -1
 	engine_rpm = maxf(engine_rpm, _idle_rpm)
 	_update_auto_collider()
+	_sync_wheel_rays()
 
 
 ## Returns the static ride height of the body origin above flat ground, in metres.
@@ -320,7 +321,7 @@ func get_static_ride_height_m() -> float:
 ## Wakes a sleeping vehicle and resets its sleep timer.
 func wake() -> void:
 	_sleep_timer = 0.0
-	if sleeping:
+	if sleeping or _asleep_cached:
 		sleeping = false
 	if _asleep_cached:
 		_asleep_cached = false
@@ -350,9 +351,10 @@ func reset_state() -> void:
 
 ## Returns a snapshot dictionary of vehicle and per-wheel state for telemetry, plots, and tests.
 func get_telemetry() -> Dictionary:
-	var up := global_basis.y
-	var roll_deg := rad_to_deg(atan2(-global_basis.x.y, maxf(absf(up.y), 1e-4)))
-	var pitch_deg := rad_to_deg(atan2(global_basis.z.y, maxf(absf(up.y), 1e-4)))
+	var b := global_basis if is_inside_tree() else basis
+	var up := b.y
+	var roll_deg := rad_to_deg(atan2(-b.x.y, maxf(absf(up.y), 1e-4)))
+	var pitch_deg := rad_to_deg(atan2(b.z.y, maxf(absf(up.y), 1e-4)))
 	var wheels: Array[Dictionary] = []
 	for w in WHEEL_COUNT:
 		wheels.append({
@@ -395,9 +397,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		_sleep_timer = 0.0
 		sleep_changed.emit(false)
 
-	var space := state.get_space_state()
-	if space == null:
-		return
+	if _wheel_rays.size() != WHEEL_COUNT:
+		_ensure_wheel_rays()
+		_sync_wheel_rays()
 	if _setup == null:
 		_setup = AaaVehicleSetup.new()
 		apply_setup()
@@ -440,9 +442,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_wheel_steer[RL] = 0.0
 	_wheel_steer[RR] = 0.0
 
-	# 2. Raycast suspension (4 rays, reusing `_ray_query`).
-	_ray_query.collision_mask = wheel_collision_mask
-	var max_ray := _rest_len + _wheel_radius_m
+	# 2. Raycast suspension via 4 disabled child RayCast3D nodes (stack RayResult, zero Dictionary allocations).
 	var m_corner := _mass_kg * 0.25
 	var k_eff := minf(_spring_k, 0.45 * m_corner / (dt * dt))
 	var c_eff := minf(_damper_c, 0.35 * m_corner / dt)
@@ -451,10 +451,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	for w in WHEEL_COUNT:
 		var attach_w := origin + basis * _attach_local[w]
 		_attach_world[w] = attach_w
-		_ray_query.from = attach_w
-		_ray_query.to = attach_w + down * max_ray
-		var hit := space.intersect_ray(_ray_query)
-		if hit.is_empty():
+		var rc := _wheel_rays[w]
+		if not is_instance_valid(rc):
+			_wheel_grounded[w] = false
+			_wheel_normal_n[w] = 0.0
+			_stick_active[w] = false
+			continue
+		rc.force_raycast_update()
+		if not rc.is_colliding():
 			_wheel_grounded[w] = false
 			_wheel_comp[w] = 0.0
 			_prev_comp[w] = 0.0
@@ -465,8 +469,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			_wheel_lat_n[w] = 0.0
 			_stick_active[w] = false
 			continue
-		var h_pos: Vector3 = hit["position"]
-		var h_nrm: Vector3 = hit["normal"]
+		var h_pos := rc.get_collision_point()
+		var h_nrm := rc.get_collision_normal()
 		if not h_pos.is_finite() or not h_nrm.is_finite() or h_nrm.length_squared() < 1e-6:
 			_wheel_grounded[w] = false
 			_wheel_normal_n[w] = 0.0
@@ -548,13 +552,13 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if _sleep_timer >= _sleep_delay:
 			state.linear_velocity = Vector3.ZERO
 			state.angular_velocity = Vector3.ZERO
+			# Post-_integrate_forces _sync_body_state syncs `sleeping = true` and emits `sleeping_state_changed`,
+			# which fires `sleep_changed(true)` with `sleeping == true` so a re-entrant `wake()` wakes Jolt cleanly.
 			state.sleeping = true
-			_asleep_cached = true
 			_debug_dirty = false
 			set_process(false)
 			step_count += 1
 			last_step_usec = Time.get_ticks_usec() - t0
-			sleep_changed.emit(true)
 			return
 	else:
 		_sleep_timer = 0.0
@@ -566,6 +570,11 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 	for w in WHEEL_COUNT:
 		if not _wheel_grounded[w] or _wheel_normal_n[w] <= 0.0:
+			_wheel_long_n[w] = 0.0
+			_wheel_lat_n[w] = 0.0
+			_wheel_slip_ratio[w] = 0.0
+			_wheel_slip_angle[w] = 0.0
+			_stick_active[w] = false
 			continue
 		var f_n := _wheel_normal_n[w]
 		var h_pos := _hit_pos[w]
@@ -594,6 +603,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var m_w := minf(_mass_kg * (f_n / maxf(total_normal, 1.0)), f_n / g_denom)
 		var f_cap := _mu_peak * f_n
 		var is_front := w < 2
+		var com_at_wheel := h_pos + up * (com_world - h_pos).dot(up)
+		var lat_pos := com_at_wheel.lerp(h_pos, _roll_height_ratio)
 
 		# Static contact stick (hill-hold / handbrake / stopped service brake): zero creep on slopes.
 		if want_hold and (v_tangent.length() < 0.35 or _stick_active[w]):
@@ -614,46 +625,60 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			_wheel_lat_n[w] = f_hold.dot(w_right)
 			_wheel_slip_ratio[w] = 0.0
 			_wheel_slip_angle[w] = 0.0
-			var force_pos := h_pos.lerp(attach_w, 1.0 - _roll_height_ratio)
 			if f_hold.is_finite():
-				state.apply_force(f_hold, force_pos - origin)
+				state.apply_force(f_hold, lat_pos - origin)
 			continue
 		_stick_active[w] = false
 
 		# Longitudinal tyre force (drive, brakes, rolling resistance, Pacejka slip).
-		var f_drive_w := drive_force_total * (front_drive_share if is_front else rear_drive_share)
+		var rear_handbraked := _handbrake and not is_front
+		var f_drive_w := 0.0 if rear_handbraked else drive_force_total * (front_drive_share if is_front else rear_drive_share)
 		var f_brake_req := _brake * (front_brake_cap if is_front else rear_brake_cap)
-		if _handbrake and not is_front:
+		if rear_handbraked:
 			f_brake_req = maxf(f_brake_req, f_cap * 1.25)
 		var f_long := f_drive_w
 		var slip_k := 0.0
+		var need_drive_slip := false
 		if f_brake_req > 0.0:
 			var stop_cap := m_w * absf(v_long) / dt
 			var b_eff := f_brake_req
+			var locked := false
 			if b_eff > f_cap:
-				if _abs_enabled and not (_handbrake and not is_front):
+				if _abs_enabled and not rear_handbraked:
 					b_eff = f_cap
-					slip_k = -0.11 * signf(v_long)
 				else:
 					b_eff = f_cap * absf(AaaVehicleSetup.pacejka(-1.0, _long_b, _long_c, _long_e))
+					locked = true
+			var abs_drive := absf(f_drive_w)
+			if abs_drive > 0.0:
+				if abs_drive <= b_eff:
+					var b_rem := b_eff - abs_drive
+					f_long = -signf(v_long) * minf(b_rem, stop_cap)
+				else:
+					f_long = signf(f_drive_w) * (abs_drive - b_eff)
+					need_drive_slip = true
+			else:
+				f_long = -signf(v_long) * minf(b_eff, stop_cap)
+			if not need_drive_slip:
+				if locked and absf(v_long) > 0.01:
 					slip_k = -1.0 * signf(v_long)
-			else:
-				var u_b := clampf(b_eff / maxf(f_cap, 1.0), 0.0, 0.999)
-				slip_k = -(tan(asin(u_b) / _long_c) / _long_b) * signf(v_long)
-			f_long -= signf(v_long) * minf(b_eff, stop_cap)
+				elif absf(f_long) > 1e-4:
+					slip_k = signf(f_long) * _invert_pacejka_long(absf(f_long) / maxf(f_cap, 1.0))
 		elif absf(f_drive_w) > 0.0:
-			var abs_d := absf(f_drive_w)
-			if abs_d <= f_cap:
-				var u_d := clampf(abs_d / maxf(f_cap, 1.0), 0.0, 0.999)
-				slip_k = signf(f_drive_w) * (tan(asin(u_d) / _long_c) / _long_b)
-			else:
-				var excess := (abs_d - f_cap) / maxf(f_cap, 1.0)
-				slip_k = signf(f_drive_w) * (0.12 + excess * 0.6)
-				f_long = signf(f_drive_w) * f_cap * absf(AaaVehicleSetup.pacejka(slip_k, _long_b, _long_c, _long_e))
+			need_drive_slip = true
 		elif absf(v_long) > 0.05 and _engine_brake_nm > 0.0:
 			var eb := (_engine_brake_nm * gear_ratio * _final_drive * _inv_wheel_radius) * (
 					front_drive_share if is_front else rear_drive_share)
 			f_long -= signf(v_long) * minf(eb, m_w * absf(v_long) / dt)
+
+		if need_drive_slip:
+			var abs_d := absf(f_long)
+			if abs_d <= f_cap:
+				slip_k = signf(f_long) * _invert_pacejka_long(abs_d / maxf(f_cap, 1.0))
+			else:
+				var excess := (abs_d - f_cap) / maxf(f_cap, 1.0)
+				slip_k = signf(f_long) * clampf(0.12 + excess * 0.6, 0.12, 2.0)
+				f_long = signf(f_long) * f_cap * absf(AaaVehicleSetup.pacejka(slip_k, _long_b, _long_c, _long_e))
 
 		# Lateral tyre force (Pacejka slip angle with unconditional per-tick impulse cap for 30-144 Hz stability).
 		var alpha := -atan2(v_lat, maxf(absf(v_long), 0.5))
@@ -682,7 +707,6 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 		var long_vec := w_fwd * f_long_total
 		var lat_vec := w_right * f_lat
-		var lat_pos := h_pos.lerp(attach_w, 1.0 - _roll_height_ratio)
 		if long_vec.is_finite():
 			state.apply_force(long_vec, h_pos - origin)
 		if lat_vec.is_finite():
@@ -728,6 +752,8 @@ func _process(_delta: float) -> void:
 
 
 func _redraw_debug() -> void:
+	if not is_inside_tree():
+		return
 	_debug_mesh.clear_surfaces()
 	_debug_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	var f_scale := 1.0 / maxf(_mass_kg * 3.0, 1000.0)
@@ -768,6 +794,13 @@ func _set_setup(value: AaaVehicleSetup) -> void:
 	if _setup != null and is_inside_tree() and not _setup.changed.is_connected(apply_setup):
 		_setup.changed.connect(apply_setup)
 	apply_setup()
+
+
+func _invert_pacejka_long(u: float) -> float:
+	var max_u := sin(minf(_long_c * (PI * 0.45), PI * 0.499))
+	var u_clamped := clampf(u, 0.0, maxf(max_u, 1e-4))
+	var angle := minf(asin(u_clamped) / _long_c, PI * 0.45)
+	return clampf(tan(angle) / _long_b, 0.0, 2.0)
 
 
 func _eval_engine_torque(rpm: float) -> float:
@@ -843,12 +876,40 @@ func _update_auto_collider() -> void:
 	_auto_collider.position = Vector3(0.0, 0.25, 0.0)
 
 
-func _refresh_ray_exclude() -> void:
-	_exclude_rids.clear()
-	var r := get_rid()
-	if r.is_valid():
-		_exclude_rids.append(r)
-	_ray_query.exclude = _exclude_rids
+func _ensure_wheel_rays() -> void:
+	if _wheel_rays.size() == WHEEL_COUNT:
+		var all_ok := true
+		for rc in _wheel_rays:
+			if not is_instance_valid(rc):
+				all_ok = false
+				break
+		if all_ok:
+			return
+	for rc in _wheel_rays:
+		if is_instance_valid(rc):
+			rc.queue_free()
+	_wheel_rays.clear()
+	for w in WHEEL_COUNT:
+		var rc := RayCast3D.new()
+		rc.name = "_AaaWheelRay%d" % w
+		rc.enabled = false
+		rc.exclude_parent = true
+		rc.collide_with_areas = false
+		rc.collide_with_bodies = true
+		rc.hit_from_inside = false
+		add_child(rc)
+		_wheel_rays.append(rc)
+
+
+func _sync_wheel_rays() -> void:
+	var max_ray := _rest_len + _wheel_radius_m
+	for w in _wheel_rays.size():
+		var rc := _wheel_rays[w]
+		if not is_instance_valid(rc):
+			continue
+		rc.position = _attach_local[w]
+		rc.target_position = Vector3(0.0, -max_ray, 0.0)
+		rc.collision_mask = _wheel_collision_mask
 
 
 func _clear_transient_contacts() -> void:

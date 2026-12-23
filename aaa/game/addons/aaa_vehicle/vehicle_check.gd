@@ -134,21 +134,54 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 	car_edge.wheel_nodes = [wheel_vis]
 	var car_bad := Vehicle.new()
 	var bad_setup := VehicleSetup.new()
-	bad_setup.mass_kg = NAN
+	bad_setup.mass_kg = 1e38
+	bad_setup.attach_height_m = -1e30
+	bad_setup.anti_roll_stiffness_npm = 1e38
+	bad_setup.engine_peak_torque_nm = 1e38
 	bad_setup.max_steer_deg = INF
-	bad_setup.gear_ratios = PackedFloat32Array()
+	var bad_gears := PackedFloat32Array()
+	for _bg in 30:
+		bad_gears.append(1e38)
+	bad_gears[1] = -5.0
+	bad_gears[2] = NAN
+	bad_setup.gear_ratios = bad_gears
 	bad_setup.tyre_peak_mu = -INF
 	car_bad.setup = bad_setup
-	car_bad.position = Vector3(260.0, 1.0, 0.0)
+	car_bad.position = Vector3(540.0, 1.0, 0.0)
 	arena.add_child(car_bad)
 	car_bad.set_controls(NAN, INF, -INF)
+	var bad_controls_sanitized := car_bad.throttle == 0.0 and car_bad.brake == 0.0 and car_bad.steer == 0.0
+	var bad_gears_count := bad_setup.safe_gear_ratios().size()
 
-	var reenter_wakes := [0]
-	var car_reenter := _spawn_car(arena, setup, Vector3(280.0, h0 + 0.02, 0.0))
+	var reenter_events: Array[bool] = []
+	var reenter_start_pos := Vector3(280.0, h0 + 0.02, 0.0)
+	var car_reenter := _spawn_car(arena, setup, reenter_start_pos)
 	car_reenter.sleep_changed.connect(func(asleep: bool) -> void:
-		if asleep and reenter_wakes[0] == 0:
-			reenter_wakes[0] += 1
-			car_reenter.wake())
+		reenter_events.append(asleep)
+		if asleep and reenter_events.size() == 1:
+			car_reenter.wake()
+			car_reenter.set_controls(0.5, 0.0, 0.0))
+
+	# Lane 6: simultaneous throttle + brake/handbrake, low tyre_long_c (< 1.0), and roll_force_height_ratio = 0.0.
+	var car_brake_th := _spawn_car(arena, setup, Vector3(320.0, h0 + 0.02, 0.0))
+	car_brake_th.can_sleep = false
+	car_brake_th.set_controls(0.0, 1.0, 0.0)
+
+	var low_c_setup := setup.duplicate() as VehicleSetup
+	low_c_setup.tyre_long_c = 0.75
+	low_c_setup.engine_peak_torque_nm = 520.0
+	var car_low_c := _spawn_car(arena, low_c_setup, Vector3(360.0, h0 + 0.02, 0.0))
+	car_low_c.can_sleep = false
+	car_low_c.set_controls(0.0, 1.0, 0.0)
+
+	var roll0_setup := setup.duplicate() as VehicleSetup
+	roll0_setup.roll_force_height_ratio = 0.0
+	roll0_setup.suspension_rest_length_m = 0.60
+	roll0_setup.suspension_travel_m = 0.40
+	var h0_roll0 := roll0_setup.static_ride_height_m(gravity_mag)
+	var car_roll0 := _spawn_car(arena, roll0_setup, Vector3(460.0, h0_roll0 + 0.02, 0.0))
+	car_roll0.can_sleep = false
+	car_roll0.set_controls(0.0, 1.0, 0.0)
 
 	# Phase A: settle 0.6 s (36 ticks).
 	var sleep_time := -1.0
@@ -183,8 +216,30 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 	var flat_phase_t := 0.0
 	var flat_min_up_y := 1.0
 	var flat_max_roll := 0.0
+	var flat_left_max_roll := -999.0
 	var flat_max_lat_g := 0.0
 	var flat_finite := true
+	var unloaded_stale_count := 0
+
+	var bad_start_pos := car_bad.global_position
+	car_bad.set_controls(0.7, 0.0, 0.3)
+
+	var brake_th_start := car_brake_th.global_position
+	car_brake_th.set_controls(1.0, 1.0, 0.0)
+	var brake_th_max_speed := 0.0
+	var brake_th_moved := 0.0
+	var handbrake_rear_max_long := -INF
+	var handbrake_sampled := false
+
+	car_low_c.set_controls(1.0, 0.0, 0.0)
+	var low_c_slip_ok := true
+	var low_c_max_abs_slip := 0.0
+
+	car_roll0.set_controls(1.0, 0.0, 0.0)
+	var roll0_turning := false
+	var roll0_turn_t := 0.0
+	var roll0_max_abs_deg := 0.0
+	var roll0_min_deg := 999.0
 
 	var slope_anchor := Vector3.ZERO
 	var slope_started := false
@@ -207,8 +262,8 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 	var edge_reentered := false
 	var edge_reenter_pos := Vector3(245.0, h0 + 0.02, 12.0)
 
-	# Main 60 Hz loop (up to 720 ticks = 12.0 s).
-	for tick in 720:
+	# Main 60 Hz loop (up to 840 ticks = 14.0 s).
+	for tick in 840:
 		await physics_frame
 		var sim_t := float(tick + 1) * dt
 
@@ -243,12 +298,12 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 
 		# Lane 1: low-speed turning circle.
 		if not turn_done:
-			var turn_th := clampf((2.6 - car_turn.speed_mps) * 0.45, 0.0, 0.35)
+			var turn_th := clampf((3.2 - car_turn.speed_mps) * 0.6, 0.0, 0.45)
 			car_turn.set_controls(turn_th, 0.0, 1.0)
 			var cur_yaw := atan2(-car_turn.global_basis.z.x, -car_turn.global_basis.z.z)
 			var dyaw := wrapf(cur_yaw - turn_prev_yaw, -PI, PI)
 			turn_prev_yaw = cur_yaw
-			if car_turn.speed_mps >= 2.2 and absf(car_turn.current_steer_rad) >= max_steer_rad - 0.01:
+			if car_turn.speed_mps >= 2.5 and absf(car_turn.current_steer_rad) >= max_steer_rad - 0.01:
 				turn_yaw_accum += absf(dyaw)
 				if not turn_recording and turn_yaw_accum >= deg_to_rad(30.0):
 					turn_recording = true
@@ -266,16 +321,24 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 				flat_finite = false
 			var up_y := car_flat.global_basis.y.y
 			flat_min_up_y = minf(flat_min_up_y, up_y)
-			var r_deg := absf(rad_to_deg(atan2(-car_flat.global_basis.x.y, maxf(absf(up_y), 1e-4))))
-			flat_max_roll = maxf(flat_max_roll, r_deg)
+			var signed_roll := rad_to_deg(atan2(-car_flat.global_basis.x.y, maxf(absf(up_y), 1e-4)))
+			flat_max_roll = maxf(flat_max_roll, absf(signed_roll))
 			var lat_g := absf(car_flat.speed_mps * car_flat.angular_velocity.y) / gravity_mag
 			flat_max_lat_g = maxf(flat_max_lat_g, lat_g)
+			var ft_tel := car_flat.get_telemetry()
+			for w_info: Dictionary in ft_tel["wheels"]:
+				if float(w_info["normal_force_n"]) <= 0.0:
+					if float(w_info["long_force_n"]) != 0.0 or float(w_info["lat_force_n"]) != 0.0 \
+							or float(w_info["slip_ratio"]) != 0.0 or float(w_info["slip_angle_deg"]) != 0.0:
+						unloaded_stale_count += 1
 			if flat_phase == 0 and car_flat.speed_mps >= 24.0:
 				flat_phase = 1
 				flat_phase_t = 0.0
 				car_flat.set_controls(0.45, 0.0, 1.0)
 			elif flat_phase == 1:
 				flat_phase_t += dt
+				if flat_phase_t > 0.25:
+					flat_left_max_roll = maxf(flat_left_max_roll, signed_roll)
 				if flat_phase_t >= 1.8:
 					flat_phase = 2
 					flat_phase_t = 0.0
@@ -323,6 +386,51 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 			arena.add_child(car_edge)
 			car_edge.set_controls(0.6, 0.0, 0.0)
 
+		# Lane 6: throttle+brake hold (0..60), accel (60..140), handbrake+throttle (140..170).
+		if tick < 60:
+			brake_th_max_speed = maxf(brake_th_max_speed, absf(car_brake_th.speed_mps))
+			brake_th_moved = maxf(brake_th_moved, car_brake_th.global_position.distance_to(brake_th_start))
+		elif tick == 60:
+			car_brake_th.set_controls(1.0, 0.0, 0.0, false)
+		elif tick == 140:
+			car_brake_th.set_controls(1.0, 0.0, 0.0, true)
+		elif tick > 142 and tick < 170 and car_brake_th.speed_mps > 2.0:
+			var bt_tel := car_brake_th.get_telemetry()
+			handbrake_sampled = true
+			for rw in [2, 3]:
+				handbrake_rear_max_long = maxf(handbrake_rear_max_long, float(bt_tel["wheels"][rw]["long_force_n"]))
+		elif tick == 170:
+			car_brake_th.set_controls(0.0, 1.0, 0.0, true)
+
+		# Lane 6B: low tyre_long_c = 0.75 slip stability under full throttle then full brake.
+		if tick < 150:
+			if tick == 90:
+				car_low_c.set_controls(0.0, 1.0, 0.0)
+			var lc_tel := car_low_c.get_telemetry()
+			for w_info: Dictionary in lc_tel["wheels"]:
+				var sr := float(w_info["slip_ratio"])
+				if not is_finite(sr) or absf(sr) > 2.001:
+					low_c_slip_ok = false
+				low_c_max_abs_slip = maxf(low_c_max_abs_slip, absf(sr))
+				if tick < 90 and sr < -1e-4:
+					low_c_slip_ok = false
+				elif tick > 92 and car_low_c.speed_mps > 1.0 and sr > 1e-4:
+					low_c_slip_ok = false
+		elif tick == 150:
+			car_low_c.set_controls(0.0, 1.0, 0.0, true)
+
+		# Lane 6C: roll_force_height_ratio = 0.0 should produce near-zero roll (never inward motorcycle roll).
+		if not roll0_turning and car_roll0.speed_mps >= 16.0:
+			roll0_turning = true
+			car_roll0.set_controls(0.45, 0.0, 0.8)
+		elif roll0_turning and roll0_turn_t < 1.5:
+			roll0_turn_t += dt
+			var r0 := rad_to_deg(atan2(-car_roll0.global_basis.x.y, maxf(absf(car_roll0.global_basis.y.y), 1e-4)))
+			roll0_max_abs_deg = maxf(roll0_max_abs_deg, absf(r0))
+			roll0_min_deg = minf(roll0_min_deg, r0)
+			if roll0_turn_t >= 1.5:
+				car_roll0.set_controls(0.0, 1.0, 0.0, true)
+
 	var turn_fit := _fit_circle_diameter(turn_points)
 	var slope_free_disp := car_slope_free.global_position.distance_to(slope_free_start)
 	var out := {
@@ -343,13 +451,16 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 			"predicted_diameter_m": setup.predicted_turning_circle_m(),
 			"sample_count": turn_points.size(),
 			"yaw_sweep_deg": rad_to_deg(turn_yaw_accum),
+			"completed": turn_done,
 		},
 		"flat_turn": {
 			"min_up_y": flat_min_up_y,
 			"max_roll_deg": flat_max_roll,
+			"left_turn_outward_roll_deg": flat_left_max_roll,
 			"max_lat_g": flat_max_lat_g,
 			"flipped": flat_min_up_y <= 0.5,
 			"finite": flat_finite,
+			"unloaded_stale_count": unloaded_stale_count,
 		},
 		"slope_10deg": {
 			"max_drift_m": slope_max_drift,
@@ -377,7 +488,21 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 			"reentered_moved_from_new_spot_m": car_edge.global_position.distance_to(edge_reenter_pos),
 			"reentered_stayed_near_new_lane": absf(car_edge.global_position.x - edge_reenter_pos.x) < 10.0,
 			"bad_setup_finite": car_bad.global_position.is_finite() and car_bad.linear_velocity.is_finite(),
-			"reenter_signal_wakes": reenter_wakes[0],
+			"bad_controls_sanitized": bad_controls_sanitized,
+			"bad_gears_count": bad_gears_count,
+			"bad_moved_m": car_bad.global_position.distance_to(bad_start_pos),
+			"reenter_signal_events": reenter_events,
+			"reenter_awake": not car_reenter.sleeping,
+			"reenter_moved_m": car_reenter.global_position.distance_to(reenter_start_pos),
+			"brake_throttle_max_speed_mps": brake_th_max_speed,
+			"brake_throttle_moved_m": brake_th_moved,
+			"handbrake_sampled": handbrake_sampled,
+			"handbrake_rear_max_long_n": handbrake_rear_max_long,
+			"low_c_slip_ok": low_c_slip_ok,
+			"low_c_max_abs_slip": low_c_max_abs_slip,
+			"roll0_turned": roll0_turning,
+			"roll0_max_abs_deg": roll0_max_abs_deg,
+			"roll0_min_deg": roll0_min_deg,
 		},
 	}
 	arena.queue_free()
@@ -518,6 +643,7 @@ func _check_performance(setup: VehicleSetup) -> Dictionary:
 	var active_steps_after := 0
 	for c in fleet:
 		active_steps_after += c.step_count
+	var mem_after_drive := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 	arena.queue_free()
 	await process_frame
 
@@ -536,6 +662,7 @@ func _check_performance(setup: VehicleSetup) -> Dictionary:
 		"batch40_per_vehicle_median_ms": float(batch_stats["median"]) / 40.0,
 		"batch40_active_steps": active_steps_after - active_steps_before,
 		"batch40_memory_bytes": maxi(0, mem_after - mem_before),
+		"batch40_drive_memory_delta_bytes": mem_after_drive - mem_after,
 	}
 
 

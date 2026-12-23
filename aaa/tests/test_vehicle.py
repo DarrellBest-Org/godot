@@ -165,8 +165,10 @@ def test_gdscript_static_hygiene_and_defaults() -> None:
         assert "hypot(" not in src, f"{name} calls non-existent GDScript hypot()"
         assert "intersect_ray_into(" not in src, f"{name} uses post-4.7 intersect_ray_into()"
 
-    # Zero-cost idle contract: no _physics_process in vehicle.gd, _process off in _init, no autoload added.
+    # Zero-cost idle contract & allocation-free rays: no _physics_process, no intersect_ray Dict allocs, no autoload.
     assert "func _physics_process(" not in vehicle_src
+    assert "intersect_ray(" not in vehicle_src
+    assert "force_raycast_update(" in vehicle_src
     assert "set_process(false)" in vehicle_src
     assert "set_physics_process(false)" in vehicle_src
     proj_cfg = (ROOT / "game" / "project.godot").read_text(encoding="utf-8")
@@ -230,7 +232,7 @@ def test_accel_braking_and_turning_circle_within_5_percent(vehicle_report: dict[
 
     # Turning circle within 5% of setup's figure and independent Ackermann reference.
     tc = vehicle_report["turning_circle"]
-    assert tc["sample_count"] >= 30 and tc["yaw_sweep_deg"] >= 300.0, tc
+    assert tc["completed"] and tc["sample_count"] >= 30 and tc["yaw_sweep_deg"] >= 340.0, tc
     assert tc["diameter_m"] == pytest.approx(tc["predicted_diameter_m"], rel=0.05), tc
     assert tc["diameter_m"] == pytest.approx(ref_circle, rel=0.05), tc
 
@@ -240,7 +242,9 @@ def test_flat_turn_does_not_flip(vehicle_report: dict[str, Any]) -> None:
     ft = vehicle_report["flat_turn"]
     assert ft["finite"] and not ft["flipped"], ft
     assert ft["min_up_y"] > 0.85 and ft["max_roll_deg"] < 25.0, ft
+    assert ft["left_turn_outward_roll_deg"] > 0.3, f"expected outward roll on left turn: {ft}"
     assert ft["max_lat_g"] >= 0.70, f"turn was not hard enough to test rollover resistance: {ft}"
+    assert ft["unloaded_stale_count"] == 0, f"unloaded wheels kept stale forces/slip: {ft}"
 
 
 @pytest.mark.godot
@@ -262,7 +266,14 @@ def test_two_instances_lifecycle_nan_determinism_and_clocks(vehicle_report: dict
     edge = vehicle_report["edge_cases"]
     assert edge["reentered_finite"] and edge["reentered_moved_from_new_spot_m"] > 1.0, edge
     assert edge["reentered_stayed_near_new_lane"] and edge["bad_setup_finite"], edge
-    assert edge["reenter_signal_wakes"] == 1, edge
+    assert edge["bad_controls_sanitized"] and 1 <= edge["bad_gears_count"] <= 16 and edge["bad_moved_m"] > 1.0, edge
+    assert edge["reenter_signal_events"] == [True, False] and edge["reenter_awake"] and edge["reenter_moved_m"] > 2.0, (
+        edge
+    )
+    assert edge["brake_throttle_max_speed_mps"] < 0.05 and edge["brake_throttle_moved_m"] < 0.05, edge
+    assert edge["handbrake_sampled"] and edge["handbrake_rear_max_long_n"] <= 0.0, edge
+    assert edge["low_c_slip_ok"] and 0.05 < edge["low_c_max_abs_slip"] <= 2.0, edge
+    assert edge["roll0_turned"] and edge["roll0_max_abs_deg"] < 0.5 and edge["roll0_min_deg"] > -0.25, edge
 
     det = vehicle_report["determinism"]
     assert det["pos_diff_m"] < 1e-4 and det["speed_diff_mps"] < 1e-4 and det["rpm_diff"] < 1e-2, det
@@ -285,4 +296,5 @@ def test_performance_budget_and_memory(vehicle_report: dict[str, Any]) -> None:
     assert perf["batch40_median_ms"] <= 4.0, perf
     assert perf["batch40_per_vehicle_median_ms"] <= 0.10, perf
     assert vehicle_report["memory_bytes"] < 16 * 1024 * 1024, vehicle_report["memory_bytes"]
+    assert perf["batch40_drive_memory_delta_bytes"] <= 64 * 1024, perf
     assert vehicle_report["orphans_delta"] == 0, vehicle_report["orphans_delta"]
