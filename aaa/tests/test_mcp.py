@@ -20,6 +20,8 @@ EXPECTED = {
     "build_scene",
     "scene_tree",
     "scene_edit",
+    "scene_diff",
+    "scene_merge",
     "bake",
     "export",
     "export_templates",

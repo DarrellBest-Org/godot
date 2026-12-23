@@ -19,6 +19,8 @@ review), 2 usage error or missing tool.
 | `aaa build res://SCRIPT.gd [-- ARGS]` | Runs a headless SceneTree script (scene builders) |
 | `aaa scene tree res://SCENE.tscn [--depth N]` | Prints a scene's node tree |
 | `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
+| `aaa scene diff A B` | Human-readable semantic diff of two `.tscn` files (no Godot run needed). Ignores reordered/renumbered resource IDs, `load_steps` and regenerated node `unique_id`s. See "Scene diff and merge" |
+| `aaa scene merge BASE OURS THEIRS [--out FILE]` | Three-way semantic merge of `.tscn` files (no Godot run needed). Clean merges write `--out` (or return `merged`); conflicting edits to the same property or node return named conflicts (exit 1) and never write `--out`. See "Scene diff and merge" |
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor. On Godot 4.7 (stock and our `aaa/4.7`), whose lightmapper reads the sky 180 degrees off, it corrects the scene's sky for the bake (`BAKE SKY` line); a LightmapGI custom sky is only warned about (`BAKE WARNING`) |
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
@@ -83,6 +85,8 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `build_scene` | CLI `aaa build` | same service call |
 | `scene_tree` | CLI `aaa scene tree` | |
 | `scene_edit` | yes | save_as into a new folder, reopen and read back |
+| `scene_diff` | service, CLI and MCP (`tests/test_scene_diff.py`, `tests/test_mcp.py`) | see "Scene diff and merge" |
+| `scene_merge` | service, CLI and MCP (`tests/test_scene_diff.py`, `tests/test_mcp.py`) | see "Scene diff and merge" |
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
@@ -1936,3 +1940,24 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Scene diff and merge (`aaa scene diff`, `aaa scene merge`, `scene_diff.py`)
+
+Reads and writes Godot 4 text scenes (`.tscn`, format 3 and 4) directly in Python without starting Godot.
+
+- **`aaa scene diff A B`** (MCP `scene_diff`): parses both scenes, normalizes `ExtResource` references to `(type, path)` and
+  `SubResource` references to bottom-up structural digests, ignores declaration order, `load_steps` and regenerated node
+  `unique_id`s, and reports each moved, renamed, added, removed or re-parented node and each changed resource once in plain
+  words (`summary` and structured `changes`). Spatial moves on `transform` (`Transform3D` / `Transform2D`) or `position`
+  report coordinates and distance. Renaming or re-parenting a parent node does not spam its descendants.
+- **`aaa scene merge BASE OURS THEIRS [--out FILE]`** (MCP `scene_merge`): aligns `BASE -> OURS` and `BASE -> THEIRS`
+  semantically and performs a three-way merge of nodes, properties, groups, sub-resources, connections and editables.
+  Concurrent edits to different nodes or different properties on the same node or resource merge cleanly with non-colliding
+  `ExtResource` / `SubResource` IDs, deduplicated node `unique_id`s, pre-order node layout and topologically sorted
+  sub-resources so every merged scene opens in Godot. Conflicting edits to the same property or structural target return
+  `ok: false` (CLI exit 1) with named `conflicts` (`kind`, `path`, `property`, `base`, `ours`, `theirs`, `summary`) and
+  leave `--out` untouched.
+- **Cost (10,000-node scene, single core):** diff ~360 ms / ~37 MB peak; three-way merge ~660 ms / ~56 MB peak (budget: 2 s).
+  Zero runtime cost in Godot (offline Python tool, no autoload).
+- **Limits:** binary scenes (`.scn`) are not supported; without `unique_id`s, a node that is simultaneously renamed and has
+  every one of its properties replaced cannot be distinguished from a remove plus add.
