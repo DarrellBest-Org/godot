@@ -322,24 +322,24 @@ func _check_lifecycle() -> Dictionary:
 	srv.set_field(oid, 0, Vector3(45.0, 0.0, 0.0))
 	for _t in range(5):
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
-	var entered_ok := cli.has_object(oid) and ev["entered"] == 1
+	var entered_ok: bool = cli.has_object(oid) and int(ev["entered"]) == 1
 
 	srv.set_field(oid, 0, Vector3(55.0, 0.0, 0.0))  # hysteresis band (50..60 m)
 	for _t in range(5):
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
-	var hysteresis_held := cli.has_object(oid) and ev["left"] == 0
+	var hysteresis_held: bool = cli.has_object(oid) and int(ev["left"]) == 0
 
 	srv.set_field(oid, 0, Vector3(65.0, 0.0, 0.0))
 	for _t in range(5):
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
-	var left_ok := not cli.has_object(oid) and ev["left"] == 1
+	var left_ok: bool = not cli.has_object(oid) and int(ev["left"]) == 1
 
 	srv.set_field(oid, 0, Vector3(30.0, 2.0, 0.0))
 	for _t in range(5):
 		srv.tick_server_once(); sim.step(0.05); cli.step_client(0.05); sim.step(0.05)
-	var reentered_ok := (
+	var reentered_ok: bool = (
 		cli.has_object(oid)
-		and ev["entered"] == 2
+		and int(ev["entered"]) == 2
 		and (cli.get_field_authoritative(oid, 0) as Vector3).distance_to(Vector3(30.0, 2.0, 0.0)) < 0.02
 	)
 
