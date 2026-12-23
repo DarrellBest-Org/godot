@@ -17,7 +17,9 @@ per metric (its median, its p95); the measured value is the median of those.
   **Fail**: the interval is all above zero and the change is at least ``tolerance_percent`` (what two sessions on one
   machine differ by without a cause). Its lower end is held to 5 % divided by the number of comparisons, so a gate of
   many lines raises no more false alarms than a gate of one.
-  **Pass**: the interval's upper end is below ``detect_percent``: a slowdown that big is ruled out, 95 % sure.
+  **Pass**: the interval's upper end is below ``detect_percent`` (a slowdown that big is ruled out, 95 % sure) and the
+  interval is no wider than that. A few slow runs in an uneven baseline pull the upper end down and the lower end down
+  much further: such runs would not have shown the slowdown, so their silence proves nothing.
   **Cannot tell**: neither. The runs are too few or too noisy; it is never reported as a pass.
 
 Every comparison also states the smallest slowdown it would catch with these runs (``catches_percent``).
@@ -100,7 +102,8 @@ class Metric:
 def _stat(key: str, stat: str) -> Callable[[dict[str, Any]], float | None]:
     def read(perf: dict[str, Any]) -> float | None:
         value = (perf.get(key) or {}).get(stat)
-        frames = perf["physics_frames"] if key == "physics_ms" else perf["frames"]
+        counted = {"physics_ms": "physics_frames", "gpu_total_ms": "gpu_frames"}.get(key, "frames")
+        frames = perf.get(counted, perf["frames"])
         return None if value is None or frames < MIN_FRAMES[stat] else float(value)
 
     return read
@@ -622,6 +625,42 @@ def _unrecorded(name: str, records: list[Record]) -> tuple[str, str]:
     return "the runs did not record it", CANNOT_TELL
 
 
+def _least_change(was: float, percent: float, floor: float) -> float:
+    return max(was * percent / 100.0, floor)
+
+
+def _catches(found: Shift) -> float | None:
+    """The smallest slowdown the runs behind ``found`` would show, or None if they are too few for any."""
+    return None if found.low is None or found.high is None else found.high - found.low
+
+
+def _spread(new: list[float], old: list[float]) -> float:
+    """How far apart the runs leave the change: the interval's width with both ends at ALPHA. The lower end that a
+    fail needs is surer, for the many lines of a gate, which has no bearing on how even the runs are."""
+    catches = _catches(shift(new, old))
+    return math.inf if catches is None else catches
+
+
+def uneven_metrics(records: list[Record]) -> list[str]:
+    """What a baseline of ``records`` is too uneven to judge: even set against runs just like its own, it could not
+    show a slowdown of ``DETECT_PERCENT``."""
+    metrics = [
+        (metric, [record.values[key] for record in records])
+        for key in BASELINE_METRICS
+        if not _why_not((metric := METRICS[key]).group, records[0], None)
+        and all(key in record.values for record in records)
+    ]
+    found = []
+    for metric, values in metrics:
+        was = statistics.median(values)
+        catches = _spread(values, values)
+        if catches > _least_change(was, DETECT_PERCENT, 2.0 * metric.floor):
+            low, high = _show(min(values)), _show(max(values))
+            catch = f"would catch {catches / was * 100:.0f} %" if was else "catches nothing"
+            found.append(f"{metric.label}: {low} to {high} {metric.unit}".rstrip() + f", {catch}")
+    return found
+
+
 def _baseline_lines(records: list[Record], baseline: list[Record], budget: Budget | None) -> list[dict[str, Any]]:
     tolerance = budget.tolerance_percent if budget else TOLERANCE_PERCENT
     detect = budget.detect_percent if budget else DETECT_PERCENT
@@ -653,8 +692,8 @@ def _baseline_lines(records: list[Record], baseline: list[Record], budget: Budge
     # Only the lines with something to compare share the 5 % of false alarms.
     for line, floor, after, before in judged:
         was = statistics.median(before)
-        least = max(was * tolerance / 100.0, floor)
-        most = max(was * detect / 100.0, 2.0 * floor)
+        least = _least_change(was, tolerance, floor)
+        most = _least_change(was, detect, 2.0 * floor)
         found = shift(after, before, ALPHA / len(judged), ALPHA)
         line["limit"] = was + least
         # The interval is of the change: put around the baseline's own value so it reads in the metric's unit.
@@ -664,16 +703,21 @@ def _baseline_lines(records: list[Record], baseline: list[Record], budget: Budge
         ]
         line |= dict(zip(("change_percent", "change_low_percent", "change_high_percent"), percent, strict=True))
         line["baseline"] = was
-        line["catches_percent"] = None
-        if found.low is not None and found.high is not None and was:
-            line["catches_percent"] = max(found.high - found.low, least) / was * 100.0
+        catches = _catches(found)
+        line["catches_percent"] = max(catches, least) / was * 100.0 if catches is not None and was else None
         if min(len(after), len(before)) < MIN_RUNS:
             line["status"], line["note"] = CANNOT_TELL, _few(min(len(after), len(before)))
         elif found.low is not None and found.low > 0 and found.change >= least:
             line["status"] = FAIL
             line["note"] = "slower than the baseline" if line["unit"] == "ms" else "more than the baseline"
-        elif found.high is not None and found.high < most:
+        elif found.high is not None and found.high < most and _spread(after, before) <= most:
             line["status"] = PASS
+            if found.change > least:  # over the limit shown, which alone would read as a fail
+                line |= {
+                    "note": "over the tolerance, but not surely slower",
+                    "headroom": None,
+                    "headroom_percent": None,
+                }
         else:
             line["status"] = CANNOT_TELL
             line["note"] = "too noisy" if found.low is not None else "too few runs"
@@ -795,7 +839,17 @@ class PerfGate:
         }
         replaced = path.is_file()
         path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
-        return {"ok": True, "baseline": str(path), "runs": len(records), "replaced": replaced}
+        warnings = [
+            f"uneven baseline, {found}: the gate will mostly say it cannot tell. Approve runs from a quiet machine."
+            for found in uneven_metrics(records)
+        ]
+        return {
+            "ok": True,
+            "baseline": str(path),
+            "runs": len(records),
+            "replaced": replaced,
+            "warnings": warnings,
+        }
 
     def load_baseline(self, record: Record) -> tuple[list[Record] | None, dict[str, Any]]:
         path = self.baseline_path(record)

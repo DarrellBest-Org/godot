@@ -125,7 +125,7 @@ def quiet() -> dict[str, dict[str, int]]:
 
 def test_a_ten_percent_slowdown_is_caught_and_an_unchanged_game_passes(quiet: dict[str, dict[str, int]]) -> None:
     print("quiet machine, 200 trials each:", quiet)
-    assert quiet["same"]["fail"] <= 4 and quiet["same"]["pass"] >= 180, quiet
+    assert quiet["same"]["fail"] <= 4 and quiet["same"]["pass"] >= 160, quiet
     assert quiet["slower"]["pass"] <= 2 and quiet["slower"]["fail"] >= 190, quiet
 
 
@@ -137,6 +137,36 @@ def test_on_a_noisy_machine_it_cannot_tell_rather_than_passes() -> None:
     print(f"busy machine (runs {spread:.1%} apart), 200 trials each: same {same}, 10 % slower {slower}")
     assert same["fail"] <= 10, same
     assert slower["pass"] <= 10, slower  # the promise: 5 %, whatever the noise
+
+
+def test_an_uneven_baseline_lets_no_slowdown_pass_and_approve_warns(game: Path, tmp_path: Path) -> None:
+    """Half the baseline's runs came from a slow stretch of the machine, the runs at hand from a quiet one."""
+    rng = np.random.default_rng(6)
+    found = {"pass": 0, "fail": 0, "cannot_tell": 0}
+    for _ in range(300):
+        scale = np.where(rng.random(10) < 0.5, 1.0, rng.uniform(1.2, 1.55, 10)) * rng.normal(1.0, 0.01, 10)
+        old = [perf([10.0] * 300, [9.0], [6.1 * float(luck)]) for luck in scale]
+        new = [perf([10.0] * 300, [9.0], [6.8 * float(luck)]) for luck in rng.normal(1.0, 0.01, 7)]
+        verdict = perf_gate.judge(records(new, "new"), None, records(old, "old"))
+        found[next(line["status"] for line in verdict["lines"] if line["name"] == "process_median_ms")] += 1
+    print("uneven baseline, 11 % slower, 300 trials:", found)
+    assert found["pass"] <= 6, found
+
+    def approve(prefix: str, process: Any) -> list[str]:
+        made = [write(tmp_path, f"{prefix}{i}", perf([10.0] * 300, [9.0], [ms])) for i, ms in enumerate(process)]
+        return list(Platform().perf_approve(made)["warnings"])
+
+    assert approve("quiet", np.linspace(6.1, 6.2, 10)) == []
+    warned = approve("uneven", np.linspace(6.1, 9.5, 10))
+    assert len(warned) == 2 and "main thread, scripts and nodes median: 6.10 to 9.50 ms" in warned[0], warned
+
+
+def test_a_pass_over_the_tolerance_says_so() -> None:
+    old = records([perf([10.0] * 300, [9.0], [ms]) for ms in np.linspace(5.8, 6.2, 10)], "old")
+    new = records([perf([10.0] * 300, [9.0], [ms]) for ms in np.linspace(6.0, 6.4, 7)], "new")
+    line = next(row for row in perf_gate.judge(new, None, old)["lines"] if row["name"] == "process_median_ms")
+    assert line["status"] == "pass" and line["measured"] > line["limit"], line
+    assert line["headroom"] is None and "not surely slower" in line["note"], line
 
 
 def test_ten_runs_are_judged_in_two_seconds(tmp_path: Path) -> None:
@@ -256,6 +286,13 @@ def test_a_percentile_needs_the_frames_for_it(tmp_path: Path) -> None:
     short = records([perf([10.0] * 50, [5.0], [1.0])] * 5, "r")
     verdict = perf_gate.judge(short, budget, None)
     assert verdict["status"] == "cannot_tell" and "200 frames" in verdict["lines"][0]["note"]
+
+
+def test_a_gpu_percentile_counts_the_frames_whose_timestamps_were_read(tmp_path: Path) -> None:
+    budget = perf_gate.Budget(tmp_path / "b.toml", limits={"gpu_p95_ms": 100.0})
+    for read, expected in ((20, "cannot_tell"), (60, "pass")):
+        some = {**perf([10.0] * 600, [5.0], [1.0]), "gpu_frames": read}
+        assert perf_gate.judge(records([some] * 5, "r"), budget, None)["status"] == expected
 
 
 def test_hitches_are_counted_in_every_run(tmp_path: Path) -> None:

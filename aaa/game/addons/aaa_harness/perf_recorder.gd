@@ -225,6 +225,7 @@ func summary(include_samples: bool) -> Dictionary:
 		"render_cpu_ms": _stats(cpu_ms),
 		"render_gpu_ms": _stats(gpu_ms),
 		"gpu_total_ms": _stats(gpu_total_ms),
+		"gpu_frames": gpu_total_ms.size(),  # fewer than frames: not every frame's timestamps are read
 		"process_ms": _stats(process_ms),
 		"physics_ms": _stats(physics_ms),
 		"physics_frames": physics_ms.size(),

@@ -282,19 +282,24 @@ What each number is:
 **Verdicts.** The run is the unit: each run gives one number per metric, and the measured value is their median. For a
 limit, `pass` and `fail` need the whole 95 % interval of that median on one side of it; for a baseline, `fail` needs a
 slowdown that is surely above zero (5 % false alarms over all lines together) and at least the tolerance, `pass` needs
-a slowdown of `detect_percent` ruled out at 95 %. Everything else is `cannot_tell`, exit 3: fewer than 5 runs, runs too
+a slowdown of `detect_percent` ruled out at 95 % by runs even enough to have shown it. Everything else is `cannot_tell`, exit 3: fewer than 5 runs, runs too
 noisy, a limit inside the interval, no approved baseline (use `--no-baseline` to judge the budget alone). The report
 gives for each comparison the smallest slowdown it would catch. A small change fails nothing by itself, so slow creep
 under the tolerance shows only against an old baseline: re-approve for a reason, not by habit.
 
 On recorded noise (`tests/test_perf_gate.py`, 200 simulated gates each, 7 runs against 10): with runs 1 % apart an
-unchanged game passed 194 times, 5 could not be told and 1 was a false alarm; a GPU 10 % slower failed all 200. With the 9 % spread of
-a container that was compiling, an unchanged game gave 3 false alarms and a slower one slipped through twice; most
-gates there say `cannot_tell`. Measure on a machine that does nothing else.
+unchanged game passed 171 times, 28 could not be told and 1 was a false alarm; a GPU 10 % slower failed all 200. When
+half the baseline came from a slow stretch of the machine, a main thread 11 % slower passed 1 time in 300. With the
+9 % spread of a container that was compiling, an unchanged game gave 3 false alarms and no slower one passed; most gates
+there say `cannot_tell`. Measure on a machine that does nothing else.
 
 **Refused** (`perf_mismatch`, exit 2): runs that differ in scene, renderer, GPU, CPU, preset, resolution, engine build,
 route, spot, overrides, frame cap or revision among themselves; a baseline or `[for]` of another setup. A changed driver
-or system version is only noted.
+or system version is only noted. So the approved baseline cannot judge a change to the engine itself: another build is
+another setup. Compare the frame times of two engine builds by hand until there is a switch for it.
+
+**`--approve` warns** (`warnings`) of each metric whose own runs lie too far apart to show a 10 % slowdown. Approve
+again on a quiet machine then: gates against such a baseline mostly say `cannot_tell`.
 
 **Software renderer** (llvmpipe): GPU, frame time and hitch limits are `not checked`, whatever was measured, and so are
 GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread and the load time are checked. If
