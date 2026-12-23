@@ -306,6 +306,8 @@ namespace GodotTools.Export
                             $"Publish succeeded but project assembly not found at '{assemblyPath}' or '{nativeAotPath}'.");
                     }
 
+                    UseEngineGodotSharp(publishOutputDir, buildConfig);
+
                     // For ios simulator builds, skip packaging the build outputs.
                     if (!config.BundleOutputs)
                         continue;
@@ -455,6 +457,31 @@ namespace GodotTools.Export
 
                 AddAppleEmbeddedPlatformEmbeddedFramework(xcFrameworkPath);
             }
+        }
+
+        /// <summary>
+        /// The project's GodotSharp comes from NuGet, which only knows the classes of the official engine. An engine with classes of its own
+        /// has them in the GodotSharp beside the editor: the exported game gets that one, as a game run from the editor does. Without it,
+        /// every object of such a class fails with "Wrapper class not found for type".
+        /// </summary>
+        private static void UseEngineGodotSharp(string publishOutputDir, string buildConfig)
+        {
+            string published = Path.Combine(publishOutputDir, "GodotSharp.dll");
+            string own = Path.Combine(GodotSharpDirs.DataEditorToolsDir, "..", "Api", buildConfig == "ExportDebug" ? "Debug" : "Release", "GodotSharp.dll");
+
+            // Ahead of time compiled: there is no assembly to replace.
+            if (!File.Exists(published) || !File.Exists(own))
+                return;
+
+            var publishedVersion = System.Reflection.AssemblyName.GetAssemblyName(published).Version;
+            var ownVersion = System.Reflection.AssemblyName.GetAssemblyName(own).Version;
+            if (publishedVersion != ownVersion)
+            {
+                GD.PushWarning($"The project uses GodotSharp {publishedVersion}, the engine has {ownVersion}: classes only this engine has will not work in the exported game.");
+                return;
+            }
+
+            File.Copy(own, published);
         }
 
         private static void RecursePublishContents(string path, Func<string, bool> filterDir,
