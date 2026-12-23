@@ -163,6 +163,12 @@ def build_parser() -> argparse.ArgumentParser:
     impostor.add_argument("--out", help="res:// prefix (default res://impostors/<model name>)")
     impostor.add_argument("--frames", type=int, default=12, help="views per side of the hemisphere grid")
     impostor.add_argument("--frame-size", type=int, default=256, help="pixels per view")
+    impostor.add_argument(
+        "--shade-density",
+        type=float,
+        default=0.0,
+        help="trees: how fast light dies behind the crown's first leaves (4-7)",
+    )
 
     reduce = commands.add_parser("foliage-reduce", help="light .glb from a heavy scanned plant (leaf cards, less wood)")
     reduce.add_argument("source", help=".gltf or .glb of the scanned plant")
@@ -475,7 +481,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
         "grow-tree": lambda: platform.grow_tree(args.recipe, args.out, args.seed),
-        "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
+        "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size, args.shade_density),
         "foliage-reduce": lambda: platform.foliage_reduce(
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
         ),

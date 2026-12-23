@@ -49,10 +49,17 @@ detect_3d/compress_to=0
 
 
 def bake(
-    godot: Godot, model: str, out: str, frames: int = DEFAULT_FRAMES, frame_size: int = DEFAULT_FRAME_SIZE
+    godot: Godot,
+    model: str,
+    out: str,
+    frames: int = DEFAULT_FRAMES,
+    frame_size: int = DEFAULT_FRAME_SIZE,
+    shade_density: float = 0.0,
 ) -> dict[str, Any]:
     """Bakes ``model`` (a res:// scene or mesh) to ``out`` (a res:// prefix): ``<out>_albedo.png``,
-    ``<out>_normal.png`` and ``<out>.tscn``. Returns the bounding sphere, file paths and coverage per frame."""
+    ``<out>_normal.png`` and ``<out>.tscn``. ``shade_density``: for a crown, how fast light dies behind its first
+    leaves (the shader's ``self_shadow_density``); 0 leaves it unset. Returns the bounding sphere, file paths and
+    coverage per frame."""
     settings = godot.settings
     settings.inside_project(model)
     if not out.startswith("res://"):
@@ -60,6 +67,8 @@ def bake(
     target = settings.inside_project(out)
     if not 2 <= frames <= 32 or not 8 <= frame_size <= 2048:
         raise AaaError("bad_argument", "frames must be 2-32 and frame_size 8-2048 pixels.")
+    if not 0.0 <= shade_density <= 20.0:
+        raise AaaError("bad_argument", "shade_density must be 0-20.")
     result = godot.run_tool("impostor_bake", [model, out, str(frames), str(frame_size)], BAKE_SECONDS, rendered=True)
     line = next((line for line in result["lines"] if line.startswith("BUILD IMPOSTOR ")), None)
     if line is None or result["errors"]:
@@ -93,7 +102,7 @@ def bake(
     for path, mode in images:  # 2: VRAM compressed, 0: lossless
         path.with_name(path.name + ".import").write_text(IMPORT.format(mode=mode), encoding="utf-8")
     scene_path = target.with_name(target.name + ".tscn")
-    scene_path.write_text(scene(out, report), encoding="utf-8")
+    scene_path.write_text(scene(out, report, shade_density), encoding="utf-8")
     per_frame: np.ndarray = (alpha > 127).reshape(frames, frame_size, frames, frame_size).mean(axis=(1, 3))
     report.update(
         scene=out + ".tscn",
@@ -130,12 +139,13 @@ def bleed(rgb: np.ndarray, covered: np.ndarray) -> np.ndarray:
     return out
 
 
-def scene(out: str, report: dict[str, Any]) -> str:
+def scene(out: str, report: dict[str, Any], shade_density: float = 0.0) -> str:
     """The impostor scene: a size-2 quad (the shader places and turns it) with the model's own bounds for culling."""
     name = Path(out[len("res://") :]).name
     x, y, z = report["center"]
     leaf_file = f'[ext_resource type="Texture2D" path="{out}_leaf.png" id="4_leaf"]\n' if report["leaves"] else ""
     leaf_use = 'shader_parameter/leaf_atlas = ExtResource("4_leaf")\n' if report["leaves"] else ""
+    shade = f"shader_parameter/self_shadow_density = {shade_density:.3g}\n" if shade_density else ""
     box = ", ".join(f"{value:.6g}" for value in report["aabb"])
     return f"""[gd_scene format=3]
 
@@ -152,7 +162,7 @@ shader_parameter/normal_atlas = ExtResource("3_normal")
 shader_parameter/center = Vector3({x:.6g}, {y:.6g}, {z:.6g})
 shader_parameter/radius = {report["radius"]:.6g}
 shader_parameter/roughness = {report["roughness"]:.3g}
-
+{shade}
 [sub_resource type="QuadMesh" id="QuadMesh_impostor"]
 material = SubResource("ShaderMaterial_impostor")
 size = Vector2(2, 2)
