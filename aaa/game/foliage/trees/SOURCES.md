@@ -26,7 +26,7 @@ branches' coordinates were moved into the first set in the file (2026-12-22), th
 
 `aaa grow-tree ../sources/trees/NAME.json` (seed 0), leaves from photographs of the species, bark from Poly Haven; authors
 and links are in `sources/trees/SOURCES.md`. Stand-ins as above, 256 px, with
-`--shade-density 4.5` for the cottonwood, toyon, redbud and elderberry.
+the default shade density (4.5; four carry it themselves).
 
 | Model | Species | Height, spread | Triangles | Licence |
 |---|---|---|---|---|
@@ -37,3 +37,5 @@ and links are in `sources/trees/SOURCES.md`. Stand-ins as above, 256 px, with
 | `toyon.glb` | *Heteromeles arbutifolia* | 5.9 m, 5.7 m | 19,098 | CC0 1.0 |
 | `western_redbud.glb` | *Cercis occidentalis* | 5.1 m, 6.1 m | 16,112 | CC0 1.0 |
 | `blue_elderberry.glb` | *Sambucus cerulea* | 7.0 m, 8.5 m | 20,666 | CC0 1.0 |
+| `hollyleaf_cherry.glb` | *Prunus ilicifolia* | 6.9 m, 5.8 m | 24,588 | CC0 1.0 |
+| `california_black_walnut.glb` | *Juglans californica* | 8.9 m, 11.3 m | 28,244 | CC0 1.0 |

@@ -55,5 +55,5 @@ From the catalog's build order. Claim one by adding a row above.
 - R14, R13: terrain and water
 - G14: destruction
 - G18, G16: cinematics sequencer, VFX graph
-| G9 | Leaves that shine like the photographs (waxed upper faces, near and far); hollyleaf cherry and Southern California black walnut for `aaa grow-tree`; toyon berries and elderberry flowers if they fit | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-23 02:20 | follow-ups from #256; `aaa_foliage`, `treegrow.py`, `sprigs.py`, `foliage/trees` |
 | G9 | Grown trees' crowns: how deep a leaf sits darkens the sky it sees and mirrors (near and far), and crowns as dense as photographs of the species | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-23 03:50 | follows #261; `aaa_foliage`, `aaa_render` impostors, `treegrow.py`, `sources/trees`, `foliage/trees` |
+| G11, R12 | Photoreal people, step 13: face shape from chosen bone structure, front hairline height, nape, even skin in shade | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-23 04:30 | after #258; `aaa_character` and `blender/character` only |

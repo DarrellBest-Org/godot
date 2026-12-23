@@ -159,6 +159,8 @@ def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Sett
     assert stats["a"]["shadows"] == 0
     # An impostor is built only where some camera position is past the swap distance, whatever preset is applied.
     assert stats["impostors"] == {"anywhere": 1, "near": 0, "across": 1, "near_low": 1, "near_high_again": 0}
+    assert stats["gloss"]["near"] == stats["gloss"]["far"], "leaves keep their shine past the swap"
+    assert stats["gloss"]["near"][1] == 0.5, "a waxed leaf"
     assert stats["white"] == [True, False], "all-white vertex colours are dropped, others kept"
 
     thinning = stats["thinning"]

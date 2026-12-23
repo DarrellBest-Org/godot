@@ -28,3 +28,6 @@ iNaturalist rows: photographer and licence were read from iNaturalist's open dat
 | `la-street-trees-vs-photos.jpg`, top 3 | Western redbud | Patrick Sowers, iNaturalist [photo 52564378](https://www.inaturalist.org/photos/52564378), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `la-street-trees-vs-photos.jpg`, top 4 | Blue elderberry | Tom Erler, iNaturalist [photo 82190027](https://www.inaturalist.org/photos/82190027), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `la-street-trees-vs-photos.jpg`, bottom; `la-small-trees.jpg`; `tree-shadow-handover.jpg` | Our renders, no photographs | This repository | As the repository |
+| `cherry-walnut-vs-photos.jpg`, top left | Hollyleaf cherry | Jesse Rorabaugh, iNaturalist [photo 5565212](https://www.inaturalist.org/photos/5565212), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `cherry-walnut-vs-photos.jpg`, bottom left | Southern California black walnut | Machiko Yasuda, iNaturalist [photo 218120573](https://www.inaturalist.org/photos/218120573), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `cherry-walnut-vs-photos.jpg`, right; `leaf-shine-before-after.jpg` | Our renders, no photographs | This repository | As the repository |

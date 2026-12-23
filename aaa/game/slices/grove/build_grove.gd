@@ -1,6 +1,6 @@
 extends SceneTree
 ## Writes grove.tscn: the grown trees (`aaa grow-tree`) in open dry grass under a clear sky, one of each kind up front,
-## the small street-size ones to the left, and a mixed stand behind them that hands over to its distance versions, with views for the harness.
+## the small street-size ones to either side, and a mixed stand behind them that hands over to its distance versions, with views for the harness.
 ##
 ##     aaa build res://slices/grove/build_grove.gd
 
@@ -8,13 +8,14 @@ const HERE := "res://slices/grove"
 const TREES := "res://foliage/trees/"
 const KINDS := [
 	"white_alder", "coast_live_oak", "western_sycamore", "fremont_cottonwood", "toyon", "western_redbud",
-	"blue_elderberry",
+	"blue_elderberry", "hollyleaf_cherry", "california_black_walnut",
 ]
 const PLACES := {
 	"white_alder": Vector3(0.0, 0.0, 0.0), "coast_live_oak": Vector3(-16.0, 0.0, 1.0),
 	"western_sycamore": Vector3(14.0, 0.0, -2.0), "fremont_cottonwood": Vector3(38.0, 0.0, -2.0),
 	"toyon": Vector3(-52.0, 0.0, 6.0), "western_redbud": Vector3(-43.0, 0.0, 6.0),
 	"blue_elderberry": Vector3(-33.5, 0.0, 6.0),
+	"hollyleaf_cherry": Vector3(50.0, 0.0, 6.0), "california_black_walnut": Vector3(60.0, 0.0, 5.0),
 }
 ## Name, field of view, camera position, what it looks at.
 const VIEWS := [
@@ -26,6 +27,7 @@ const VIEWS := [
 	["view_6_bark", 45.0, Vector3(11.6, 1.65, 2.4), Vector3(13.8, 2.3, -2.0)],
 	["view_7_cottonwood", 50.0, Vector3(34.0, 1.7, 22.0), Vector3(38.0, 7.0, -2.0)],
 	["view_8_small_trees", 50.0, Vector3(-43.0, 1.7, 25.0), Vector3(-43.0, 3.2, 6.0)],
+	["view_9_cherry_and_walnut", 50.0, Vector3(54.5, 1.7, 23.0), Vector3(55.5, 3.8, 6.0)],
 ]
 
 var _root := Node3D.new()
