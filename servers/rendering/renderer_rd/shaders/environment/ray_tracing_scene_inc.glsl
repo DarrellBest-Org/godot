@@ -33,6 +33,7 @@ rt_attributes;
 #define RT_INSTANCE_FLAG_TWO_SIDED 1u
 #define RT_INSTANCE_FLAG_ALPHA_MASK 2u // Bits 16-31 of the flags are the layer in rt_alpha_masks.
 #define RT_INSTANCE_FLAG_NO_PROBE_RAYS 4u
+#define RT_INSTANCE_FLAG_NO_SHADOW_MAP 16u
 
 // Rays of a shader that defines this pass through instances with any of these flags.
 #ifndef RT_IGNORE_INSTANCE_FLAGS
@@ -383,6 +384,13 @@ float rt_shadow_ray(vec3 p_origin, vec3 p_dir, float p_max_t, uint p_ray_flags) 
 // True if nothing that casts shadows lies between p_origin and p_origin + p_dir * p_max_t.
 bool rt_visible(vec3 p_origin, vec3 p_dir, float p_max_t) {
 	return rt_shadow_ray(p_origin, p_dir, p_max_t, gl_RayFlagsTerminateOnFirstHitEXT) < 0.0;
+}
+
+// The same for a ray that goes from a surface to a light. As in shadow maps, only faces that the light sees block it, so a
+// light inside of a lamp's mesh shines through it. Materials that are drawn from both sides also cast shadows from both.
+// The faces to skip are those whose front meets the ray. They count as back faces here: for rays, counterclockwise is front.
+bool rt_visible_from_light(vec3 p_origin, vec3 p_dir, float p_max_t) {
+	return rt_shadow_ray(p_origin, p_dir, p_max_t, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT) < 0.0;
 }
 
 // The environment's light from a world space direction, as the scene shader mixes it for ambient light. p_lod is the

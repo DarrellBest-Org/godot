@@ -3564,6 +3564,10 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				continue;
 			}
 
+			if (p_reflection_probe.is_null() && scene_render->light_shadow_map_is_replaced(ins->base, p_render_buffers, p_environment)) {
+				continue;
+			}
+
 			float coverage = 0.f;
 
 			{ //compute coverage

@@ -203,6 +203,9 @@ layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 #define SCREEN_SPACE_EFFECTS_FLAGS_RT_SUN_SHADOW_LIGHT_MASK 0x7
 // The ambient light in the GI buffers was gathered per pixel, and holds what SSAO and SSIL approximate.
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_FINAL_GATHER (1 << 8)
+// The many lights buffers hold the light of every light with a sampled_id, or of every omni, spot and area light.
+#define SCREEN_SPACE_EFFECTS_FLAGS_USE_MANY_LIGHTS (1 << 9)
+#define SCREEN_SPACE_EFFECTS_FLAGS_MANY_LIGHTS_HAS_ALL (1 << 10)
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer OmniLights {
 	LightData data[];
@@ -500,6 +503,11 @@ layout(set = 1, binding = 36) uniform texture2D ssr_mip_level_buffer;
 #endif // USE_MULTIVIEW
 
 layout(set = 1, binding = 37) uniform texture2D rt_sun_shadow_buffer; // Never used with multiview.
+
+// Written by ray_tracing_many_lights.glsl. Never used with multiview.
+layout(set = 1, binding = 39) uniform texture2D many_lights_diffuse_buffer; // Without albedo, a: how much of the light is not in shadow.
+layout(set = 1, binding = 40) uniform texture2D many_lights_specular_buffer; // Without Fresnel, a: weight of f90 against f0.
+layout(set = 1, binding = 41) uniform texture2D many_lights_lambert_buffer; // As the diffuse buffer's rgb, for materials with the Lambert model.
 
 #endif
 

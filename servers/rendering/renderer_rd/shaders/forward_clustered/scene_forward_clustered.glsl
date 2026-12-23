@@ -2784,7 +2784,38 @@ void fragment_shader(in SceneData scene_data) {
 	}
 
 #ifndef USE_VERTEX_LIGHTING
-	{ //omni lights
+	// Lights that the many lights pass took over have no shadow map. Their light on this pixel is in its buffers, computed
+	// with the Burley and Lambert light models. Materials with another one add the lights here, and only take the shadows from there.
+#if !defined(SHADOWS_DISABLED) && !defined(USE_SHADOW_TO_OPACITY)
+#define USE_MANY_LIGHTS
+#if !defined(LIGHT_CODE_USED) && !defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_TRANSMITTANCE_USED) && !defined(LIGHT_RIM_USED) && !defined(LIGHT_CLEARCOAT_USED) && !defined(LIGHT_ANISOTROPY_USED) && !defined(DIFFUSE_LAMBERT_WRAP) && !defined(DIFFUSE_TOON) && !defined(SPECULAR_TOON)
+#define USE_MANY_LIGHTS_SHADING
+#endif
+#endif
+
+	bool use_light_clusters = true;
+#ifdef USE_MANY_LIGHTS
+	const bool use_many_lights = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_MANY_LIGHTS);
+	vec4 many_lights_diffuse = vec4(0.0, 0.0, 0.0, 1.0);
+	if (use_many_lights) {
+		many_lights_diffuse = texelFetch(sampler2D(many_lights_diffuse_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0);
+#ifdef USE_MANY_LIGHTS_SHADING
+		use_light_clusters = !bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_MANY_LIGHTS_HAS_ALL);
+#ifdef DIFFUSE_BURLEY
+		diffuse_light += many_lights_diffuse.rgb;
+#else
+		diffuse_light += texelFetch(sampler2D(many_lights_lambert_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0).rgb;
+#endif
+#ifndef SPECULAR_DISABLED
+		vec4 many_lights_specular = texelFetch(sampler2D(many_lights_specular_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0);
+		float many_lights_f90 = clamp(dot(f0, vec3(50.0 * 0.33)), metallic, 1.0);
+		direct_specular_light += many_lights_specular.rgb * (f0 + (many_lights_f90 - f0) * many_lights_specular.a) * energy_compensation;
+#endif
+#endif
+	}
+#endif
+
+	if (use_light_clusters) { //omni lights
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -2821,6 +2852,18 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#ifdef USE_MANY_LIGHTS
+				const bool is_sampled = use_many_lights && omni_lights.data[light_index].sampled_id != 0;
+#ifdef USE_MANY_LIGHTS_SHADING
+				if (is_sampled) {
+					continue;
+				}
+#else
+				const vec3 previous_diffuse_light = diffuse_light;
+				const vec3 previous_specular_light = direct_specular_light;
+#endif
+#endif
+
 				light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
@@ -2841,11 +2884,17 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light);
+#if defined(USE_MANY_LIGHTS) && !defined(USE_MANY_LIGHTS_SHADING)
+				if (is_sampled && omni_lights.data[light_index].shadow_opacity <= 0.001) {
+					diffuse_light = mix(previous_diffuse_light, diffuse_light, many_lights_diffuse.a);
+					direct_specular_light = mix(previous_specular_light, direct_specular_light, many_lights_diffuse.a);
+				}
+#endif
 			}
 		}
 	}
 
-	{ //spot lights
+	if (use_light_clusters) { //spot lights
 
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
@@ -2882,6 +2931,18 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#ifdef USE_MANY_LIGHTS
+				const bool is_sampled = use_many_lights && spot_lights.data[light_index].sampled_id != 0;
+#ifdef USE_MANY_LIGHTS_SHADING
+				if (is_sampled) {
+					continue;
+				}
+#else
+				const vec3 previous_diffuse_light = diffuse_light;
+				const vec3 previous_specular_light = direct_specular_light;
+#endif
+#endif
+
 				light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
@@ -2902,11 +2963,17 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light);
+#if defined(USE_MANY_LIGHTS) && !defined(USE_MANY_LIGHTS_SHADING)
+				if (is_sampled && spot_lights.data[light_index].shadow_opacity <= 0.001) {
+					diffuse_light = mix(previous_diffuse_light, diffuse_light, many_lights_diffuse.a);
+					direct_specular_light = mix(previous_specular_light, direct_specular_light, many_lights_diffuse.a);
+				}
+#endif
 			}
 		}
 	}
 
-	if (sc_cluster_has_area_light()) { // area lights
+	if (use_light_clusters && sc_cluster_has_area_light()) { // area lights
 
 		uint cluster_area_offset = cluster_offset + implementation_data.cluster_type_size * 2;
 
@@ -2943,6 +3010,18 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#ifdef USE_MANY_LIGHTS
+				const bool is_sampled = use_many_lights && area_lights.data[light_index].sampled_id != 0;
+#ifdef USE_MANY_LIGHTS_SHADING
+				if (is_sampled) {
+					continue;
+				}
+#else
+				const vec3 previous_diffuse_light = diffuse_light;
+				const vec3 previous_specular_light = direct_specular_light;
+#endif
+#endif
+
 				light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
@@ -2963,6 +3042,12 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light);
+#if defined(USE_MANY_LIGHTS) && !defined(USE_MANY_LIGHTS_SHADING)
+				if (is_sampled && area_lights.data[light_index].shadow_opacity <= 0.001) {
+					diffuse_light = mix(previous_diffuse_light, diffuse_light, many_lights_diffuse.a);
+					direct_specular_light = mix(previous_specular_light, direct_specular_light, many_lights_diffuse.a);
+				}
+#endif
 			}
 		}
 	}

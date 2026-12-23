@@ -1992,6 +1992,9 @@ void RendererSceneRenderRD::init() {
 	ray_tracing_card_capturer.renderer = this;
 	probe_volume_uniforms.init(is_using_radiance_octmap_array());
 	ray_tracing_scene.init(&ray_tracing_card_capturer, &probe_volume_uniforms, get_roughness_layers(), is_using_radiance_octmap_array());
+	if (ray_tracing_scene.is_enabled()) {
+		many_lights.init(ray_tracing_scene.get_shader_defines());
+	}
 	if (ray_tracing_scene.is_enabled() && is_dynamic_gi_supported()) {
 		gi.probe_gi.init_ray_tracing(ray_tracing_scene.get_shader_defines());
 	}
@@ -2123,6 +2126,7 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	}
 
 	final_gather.free();
+	many_lights.free();
 	ray_tracing_scene.free();
 	probe_volume_uniforms.free();
 

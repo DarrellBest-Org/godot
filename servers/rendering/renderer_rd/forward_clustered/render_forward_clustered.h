@@ -48,6 +48,7 @@
 
 #define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
 #define RB_SCOPE_RT_SUN_SHADOWS SNAME("rt_sun_shadows")
+#define RB_SCOPE_RT_MANY_LIGHTS SNAME("rt_many_lights")
 #define RB_SCOPE_RT_GATHER SNAME("rt_gather")
 
 #define RB_TEX_SPECULAR SNAME("specular")
@@ -138,6 +139,16 @@ public:
 			RID last_light;
 			float last_sun_tan_radius = 0.0;
 		} sun_shadow_data;
+
+		struct ManyLightsData : ScreenPassHistory {
+			uint64_t last_drawn = 0; // Render frame number.
+			RID last_scenario;
+			RID diffuse;
+			RID lambert;
+			RID specular;
+			bool active = false; // Whether the three textures hold this frame's light.
+			bool all_lights = false; // They hold every light but the directional ones.
+		} many_lights_data;
 
 		enum DepthFrameBufferType {
 			DEPTH_FB,
@@ -821,6 +832,9 @@ private:
 	FinalGatherMode _get_final_gather_mode(const RenderDataRD *p_render_data) const;
 	void _process_final_gather(const RenderDataRD *p_render_data, RID p_normal_roughness, FinalGatherMode p_mode);
 	void _process_ray_traced_sun_shadows(const RenderDataRD *p_render_data, RID p_normal_roughness);
+	bool _can_sample_lights(const Ref<RenderSceneBuffersRD> &p_render_buffers) const;
+	void _process_many_lights(const RenderDataRD *p_render_data, RID p_normal_roughness);
+	void _ensure_ltc_textures();
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, RendererRD::SSEffects::SSRTraceHook *p_trace_hook);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer);
@@ -873,6 +887,10 @@ public:
 	virtual AABB sdfgi_get_pending_region_bounds(const Ref<RenderSceneBuffers> &p_render_buffers, int p_region) const override;
 	virtual uint32_t sdfgi_get_pending_region_cascade(const Ref<RenderSceneBuffers> &p_render_buffers, int p_region) const override;
 	RID sdfgi_get_ubo() const { return gi.sdfgi_ubo; }
+
+	/* MANY LIGHTS */
+
+	virtual bool light_shadow_map_is_replaced(RID p_light, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) const override;
 
 	/* GEOMETRY INSTANCE */
 
