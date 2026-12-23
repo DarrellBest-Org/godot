@@ -91,6 +91,8 @@ extends Node3D
 ## Fired clay of the bricks and the grey of the concrete, each varied per piece.
 @export var brick_color := Color(0.56, 0.29, 0.19)
 @export var roof_tile_color := Color(0.54, 0.34, 0.25)
+## The granules of composition shingles.
+@export var shingle_color := Color(0.33, 0.325, 0.33)
 @export var concrete_color := Color(0.6, 0.59, 0.56)
 ## Material of the fragments. Empty: the add-on's own (rubble_kit.gdshader), which reads each piece's kind, its
 ## finished and broken faces and how deep it lies in the heap.
@@ -139,7 +141,7 @@ const FINES_STEPS := 96  # they are seen close, so a wide heap gets a finer grid
 ## never shows through.
 const FAR_FADE := 0.1
 const CLASSES: Array[String] = ["large", "medium", "small"]
-enum Kind { CONCRETE, PLASTER, TILE, BRICK, TIMBER, ROOF_TILE, LITTER }
+enum Kind { CONCRETE, PLASTER, TILE, BRICK, TIMBER, ROOF_TILE, LITTER, SHINGLE }
 const KINDS := 4  # the first ones have cut shapes, the rest come only from `piece_sets`, litter by `litter_density`
 ## Detail of the scanned lumps per class (CLASSES), as a share of `scan_triangles`.
 const SCAN_DETAIL: Array[float] = [1.0, 0.3, 0.12]
@@ -382,6 +384,7 @@ func _finish_prepared_stats(data: Dictionary, triangles: int, col_tris: int, col
 			"concrete": kind_counts[Kind.CONCRETE], "plaster": kind_counts[Kind.PLASTER],
 			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK], "timber": kind_counts[Kind.TIMBER],
 			"roof_tile": kind_counts[Kind.ROOF_TILE],
+			"shingle": kind_counts[Kind.SHINGLE],
 		},
 		"collision_triangles": col_tris,
 		"collision_hulls": col_hulls,
@@ -678,6 +681,7 @@ func generate() -> Dictionary:
 			"concrete": kind_counts[Kind.CONCRETE], "plaster": kind_counts[Kind.PLASTER],
 			"tile": kind_counts[Kind.TILE], "brick": kind_counts[Kind.BRICK], "timber": kind_counts[Kind.TIMBER],
 			"roof_tile": kind_counts[Kind.ROOF_TILE],
+			"shingle": kind_counts[Kind.SHINGLE],
 		},
 		"collision_triangles": collision["surface_triangles"],
 		"collision_hulls": collision["hulls"],
@@ -1276,6 +1280,8 @@ func _finish(stock: int, rng: RandomNumberGenerator) -> Color:
 			return brick_color * rng.randf_range(0.8, 1.15)
 		Kind.ROOF_TILE:
 			return roof_tile_color * rng.randf_range(0.8, 1.12)
+		Kind.SHINGLE:
+			return shingle_color * rng.randf_range(0.85, 1.1)
 	return concrete_color * rng.randf_range(0.85, 1.08)
 
 
