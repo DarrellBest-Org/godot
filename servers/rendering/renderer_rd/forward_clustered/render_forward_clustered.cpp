@@ -119,9 +119,11 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_RT_SUN_SHADOWS);
 		render_buffers->clear_context(RB_SCOPE_RT_GATHER);
+		render_buffers->clear_context(RB_SCOPE_RT_MANY_LIGHTS);
 	}
 	sun_shadow_data = SunShadowData();
 	gather_data = GatherData();
+	many_lights_data = ManyLightsData();
 
 	if (cluster_builder) {
 		memdelete(cluster_builder);
@@ -818,6 +820,9 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		}
 		if (rb_data->gather_data.active) {
 			scene_state.ubo.ss_effects_flags |= 1 << 8;
+		}
+		if (rb_data->many_lights_data.active) {
+			scene_state.ubo.ss_effects_flags |= (1 << 9) | (rb_data->many_lights_data.all_lights ? 1 << 10 : 0);
 		}
 	}
 
@@ -1740,6 +1745,125 @@ void RenderForwardClustered::_process_ray_traced_sun_shadows(const RenderDataRD 
 	ray_tracing_scene.trace_sun_shadows(params);
 }
 
+bool RenderForwardClustered::_can_sample_lights(const Ref<RenderSceneBuffersRD> &p_render_buffers) const {
+	// Also asked while culling, so it only looks at what does not change until the frame is drawn. The same limits as in
+	// _can_trace_from_screen() apply.
+	return ray_tracing_scene.is_enabled() && GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/many_lights/enabled") && GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/enable") && p_render_buffers.is_valid() && p_render_buffers->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED) && p_render_buffers->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && p_render_buffers->get_view_count() == 1;
+}
+
+bool RenderForwardClustered::light_shadow_map_is_replaced(RID p_light, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) const {
+	if (!_can_sample_lights(p_render_buffers)) {
+		return false;
+	}
+	const bool fog = is_environment(p_environment) && environment_get_volumetric_fog_enabled(p_environment);
+	return !RendererRD::LightStorage::get_singleton()->sampled_light_needs_shadow_map(p_light, fog);
+}
+
+void RenderForwardClustered::_process_many_lights(const RenderDataRD *p_render_data, RID p_normal_roughness) {
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+	RenderBufferDataForwardClustered::ManyLightsData &data = rb_data->many_lights_data;
+
+	if (light_storage->get_sampled_light_count() == 0 || !ray_tracing_scene.has_current_tlas() || !_can_trace_from_screen(p_render_data)) {
+		return;
+	}
+
+	RENDER_TIMESTAMP("Many Lights");
+	_ensure_ltc_textures();
+
+	const uint32_t current = data.frame & 1;
+	RendererRD::ManyLights::Params params;
+	const StringName history_diffuse_names[2] = { SNAME("history_diffuse_0"), SNAME("history_diffuse_1") };
+	const StringName history_specular_names[2] = { SNAME("history_specular_0"), SNAME("history_specular_1") };
+	const StringName guide_names[2] = { SNAME("guide_0"), SNAME("guide_1") };
+	const StringName seen_names[2] = { SNAME("seen_0"), SNAME("seen_1") };
+	const StringName hits_names[2] = { SNAME("hits_0"), SNAME("hits_1") };
+
+	params.samples = CLAMP(GLOBAL_GET_CACHED(int, "rendering/ray_tracing/many_lights/samples_per_pixel"), 1, 64);
+	params.denoise = GLOBAL_GET_CACHED(bool, "rendering/ray_tracing/many_lights/denoise");
+	// The history goes stale while the pass is off, and is of no use in another world.
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	const RID scenario = gi.probe_gi.get_current_scenario();
+	params.history_valid = rb->has_texture(RB_SCOPE_RT_MANY_LIGHTS, history_diffuse_names[current ^ 1]) && frame - data.last_drawn <= 8 && data.last_scenario == scenario;
+	data.last_drawn = frame;
+	data.last_scenario = scenario;
+	_begin_screen_pass(p_render_data, p_normal_roughness, data, params);
+
+	const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+	const auto create = [&](const StringName &p_name) {
+		return rb->create_texture(RB_SCOPE_RT_MANY_LIGHTS, p_name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
+	};
+	params.diffuse = create(SNAME("diffuse"));
+	params.specular = create(SNAME("specular"));
+	params.ratio_diffuse[0] = create(SNAME("ratio_diffuse_0"));
+	params.ratio_specular[0] = create(SNAME("ratio_specular_0"));
+	if (params.denoise) {
+		params.ratio_diffuse[1] = create(SNAME("ratio_diffuse_1"));
+		params.ratio_specular[1] = create(SNAME("ratio_specular_1"));
+		params.history_diffuse = create(history_diffuse_names[current]);
+		params.prev_history_diffuse = create(history_diffuse_names[current ^ 1]);
+		params.history_specular = create(history_specular_names[current]);
+		params.prev_history_specular = create(history_specular_names[current ^ 1]);
+		params.guide = create(guide_names[current]);
+		params.prev_guide = create(guide_names[current ^ 1]);
+	}
+
+	const Size2i tiles = RendererRD::ManyLights::get_tile_count(params.size);
+	const auto create_tiles = [&](const StringName &p_name, RD::DataFormat p_format, uint32_t p_usage, int p_texels) {
+		return rb->create_texture(RB_SCOPE_RT_MANY_LIGHTS, p_name, p_format, usage | p_usage, RD::TEXTURE_SAMPLES_1, Size2i(tiles.x * p_texels, tiles.y));
+	};
+	params.seen = create_tiles(seen_names[current], RD::DATA_FORMAT_R32G32B32A32_UINT, 0, 1);
+	params.prev_seen = create_tiles(seen_names[current ^ 1], RD::DATA_FORMAT_R32G32B32A32_UINT, 0, 1);
+	const uint32_t hits_usage = RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+	params.hits = create_tiles(hits_names[current], RD::DATA_FORMAT_R32_UINT, hits_usage, 4);
+	params.prev_hits = create_tiles(hits_names[current ^ 1], RD::DATA_FORMAT_R32_UINT, hits_usage, 4);
+
+	params.z_far = p_render_data->scene_data->z_far;
+	params.cluster_buffer = p_render_data->cluster_buffer;
+	params.cluster_size = p_render_data->cluster_size;
+	params.max_cluster_elements = p_render_data->cluster_max_elements;
+	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+	params.ltc_lut1 = texture_storage->texture_get_rd_texture(ltc.lut1_texture);
+	params.ltc_lut2 = texture_storage->texture_get_rd_texture(ltc.lut2_texture);
+
+	many_lights.process(params, ray_tracing_scene);
+	data.diffuse = params.diffuse;
+	data.specular = params.specular;
+	data.all_lights = light_storage->are_all_lights_sampled();
+	data.active = true;
+}
+
+// Lookup-table for Area Lights - Linearly transformed cosines (LTC)
+void RenderForwardClustered::_ensure_ltc_textures() {
+	if (ltc.lut1_texture.is_null() || ltc.lut2_texture.is_null()) {
+		Ref<Image> lut1_image;
+		int dimensions = LTC_LUT_DIMENSIONS;
+		int lut1_bytes = 4 * dimensions * dimensions;
+		size_t lut1_size = lut1_bytes * 4; // float
+
+		Vector<uint8_t> lut1_data;
+		lut1_data.resize(lut1_size);
+
+		memcpy(lut1_data.ptrw(), LTC_LUT1, lut1_size);
+		lut1_image = Image::create_from_data(dimensions, dimensions, false, Image::FORMAT_RGBAF, lut1_data);
+
+		ltc.lut1_texture = RS::get_singleton()->texture_2d_create(lut1_image);
+
+		int lut2_bytes = 4 * dimensions * dimensions;
+		size_t lut2_size = lut2_bytes * 4;
+
+		Ref<Image> lut2_image;
+		Vector<uint8_t> lut2_data;
+		lut2_data.resize(lut2_size);
+
+		memcpy(lut2_data.ptrw(), LTC_LUT2, lut2_size);
+		lut2_image = Image::create_from_data(dimensions, dimensions, false, Image::FORMAT_RGBAF, lut2_data);
+
+		ltc.lut2_texture = RS::get_singleton()->texture_2d_create(lut2_image);
+	}
+}
+
 void RenderForwardClustered::_copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
@@ -1907,7 +2031,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	uint32_t directional_light_count = 0;
 	uint32_t positional_light_count = 0;
-	light_storage->update_light_buffers(p_render_data, *p_render_data->lights, p_render_data->scene_data->cam_transform, p_render_data->shadow_atlas, using_shadows, directional_light_count, positional_light_count, p_render_data->directional_light_soft_shadows);
+	const bool sample_lights = p_render_data->reflection_probe.is_null() && _can_sample_lights(rb);
+	const bool volumetric_fog = is_environment(p_render_data->environment) && environment_get_volumetric_fog_enabled(p_render_data->environment);
+	light_storage->update_light_buffers(p_render_data, *p_render_data->lights, p_render_data->scene_data->cam_transform, p_render_data->shadow_atlas, using_shadows, directional_light_count, positional_light_count, p_render_data->directional_light_soft_shadows, sample_lights, volumetric_fog);
 	texture_storage->update_decal_buffer(*p_render_data->decals, p_render_data->scene_data->cam_transform);
 
 	p_render_data->directional_light_count = directional_light_count;
@@ -1917,6 +2043,11 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	}
 
 	if (rb_data.is_valid()) {
+		rb_data->many_lights_data.active = false;
+		if (sample_lights && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+			_process_many_lights(p_render_data, p_normal_roughness_slices[0]);
+		}
+
 		RENDER_TIMESTAMP("Update Volumetric Fog");
 		bool directional_shadows = RendererRD::LightStorage::get_singleton()->has_directional_shadows(directional_light_count);
 		_update_volumetric_fog(rb, p_render_data->environment, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, p_render_data->scene_data->prev_cam_transform.affine_inverse(), p_render_data->shadow_atlas, directional_light_count, directional_shadows, positional_light_count, p_render_data->voxel_gi_count, *p_render_data->fog_volumes);
@@ -2246,7 +2377,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 		}
 		RID sun;
-		if (depth_pass_mode == PASS_MODE_DEPTH && _find_ray_traced_sun(p_render_data, sun) >= 0) {
+		if (depth_pass_mode == PASS_MODE_DEPTH && (_find_ray_traced_sun(p_render_data, sun) >= 0 || _can_sample_lights(rb))) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 		}
 
@@ -3656,34 +3787,7 @@ void RenderForwardClustered::_update_render_base_uniform_set() {
 			uniforms.push_back(u);
 		}
 
-		{ // Lookup-table for Area Lights - Linearly transformed cosines (LTC)
-			if (ltc.lut1_texture.is_null() || ltc.lut2_texture.is_null()) {
-				Ref<Image> lut1_image;
-				int dimensions = LTC_LUT_DIMENSIONS;
-				int lut1_bytes = 4 * dimensions * dimensions;
-				size_t lut1_size = lut1_bytes * 4; // float
-
-				Vector<uint8_t> lut1_data;
-				lut1_data.resize(lut1_size);
-
-				memcpy(lut1_data.ptrw(), LTC_LUT1, lut1_size);
-				lut1_image = Image::create_from_data(dimensions, dimensions, false, Image::FORMAT_RGBAF, lut1_data);
-
-				ltc.lut1_texture = RS::get_singleton()->texture_2d_create(lut1_image);
-
-				int lut2_bytes = 4 * dimensions * dimensions;
-				size_t lut2_size = lut2_bytes * 4;
-
-				Ref<Image> lut2_image;
-				Vector<uint8_t> lut2_data;
-				lut2_data.resize(lut2_size);
-
-				memcpy(lut2_data.ptrw(), LTC_LUT2, lut2_size);
-				lut2_image = Image::create_from_data(dimensions, dimensions, false, Image::FORMAT_RGBAF, lut2_data);
-
-				ltc.lut2_texture = RS::get_singleton()->texture_2d_create(lut2_image);
-			}
-		}
+		_ensure_ltc_textures();
 
 		{
 			RD::Uniform u;
@@ -4120,6 +4224,12 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		RID projector = p_render_data ? RendererRD::LightStorage::get_singleton()->get_directional_projector() : RID();
 		u.append_id(projector.is_valid() ? projector : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
 		uniforms.push_back(u);
+	}
+	{
+		const bool has_many_lights = rb_data.is_valid() && rb_data->many_lights_data.active;
+		const RID black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 39, has_many_lights ? rb_data->many_lights_data.diffuse : black));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 40, has_many_lights ? rb_data->many_lights_data.specular : black));
 	}
 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.default_shader_rd, RENDER_PASS_UNIFORM_SET, uniforms);

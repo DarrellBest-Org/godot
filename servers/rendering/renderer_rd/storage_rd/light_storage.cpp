@@ -508,6 +508,24 @@ uint64_t LightStorage::light_get_version(RID p_light) const {
 	return light->version;
 }
 
+bool LightStorage::light_can_be_sampled(RID p_light) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, false);
+
+	// The pass works on what is on screen and does not know which object a pixel belongs to, and the rays do not know which
+	// lights an object casts shadows for. So lights that leave out some layers, or that surfaces with a lightmap already
+	// hold, are left to the scene shader.
+	const uint32_t all_layers = (1 << 20) - 1;
+	return light->type != RSE::LIGHT_DIRECTIONAL && !light->negative && light->bake_mode != RSE::LIGHT_BAKE_STATIC && (light->cull_mask & all_layers) == all_layers && (light->shadow_caster_mask & all_layers) == all_layers;
+}
+
+bool LightStorage::sampled_light_needs_shadow_map(RID p_light, bool p_volumetric_fog) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, true);
+
+	return !light_can_be_sampled(p_light) || (p_volumetric_fog && light->param[RSE::LIGHT_PARAM_VOLUMETRIC_FOG_ENERGY] > 0.0);
+}
+
 uint32_t LightStorage::light_get_cull_mask(RID p_light) const {
 	const Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL_V(light, 0);
@@ -765,7 +783,7 @@ void LightStorage::_update_directional_projector(const Light *p_light, const Vec
 	directional_projector = texture;
 }
 
-void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows, bool p_sample_lights, bool p_keep_fog_shadow_maps) {
 	ForwardIDStorage *forward_id_storage = ForwardIDStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
@@ -777,6 +795,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	omni_light_count = 0;
 	spot_light_count = 0;
 	area_light_count = 0;
+	sampled_light_count = 0;
 
 	r_directional_light_soft_shadows = false;
 	directional_projector = RID();
@@ -1200,8 +1219,20 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			light_data.cos_spot_angle = MIN(Math::floor(Math::log2(MAX(MIN(texture_size.x, texture_size.y), 1.0f))), texture_storage->area_light_atlas_get_mipmaps()) - 1.0f; // max mipmaps
 		}
 
+		const bool sampled = p_sample_lights && light_can_be_sampled(light_instance->light);
+		light_data.sampled_id = 0;
+		light_data.traced_shadow_opacity = 0.0;
+		if (sampled) {
+			light_data.sampled_id = light_instance->self.get_local_index() + 1;
+			if (light->shadow) {
+				light_data.traced_shadow_opacity = light->param[RSE::LIGHT_PARAM_SHADOW_OPACITY] * shadow_opacity_fade;
+			}
+			sampled_light_count++;
+		}
+
 		const bool needs_shadow =
 				p_using_shadows &&
+				(!sampled || sampled_light_needs_shadow_map(light_instance->light, p_keep_fog_shadow_maps)) &&
 				owns_shadow_atlas(p_shadow_atlas) &&
 				shadow_atlas_owns_light_instance(p_shadow_atlas, light_instance->self) &&
 				light->shadow;
@@ -1293,6 +1324,22 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			}
 		} else {
 			light_data.shadow_opacity = 0.0;
+
+			if (sampled && projector.is_valid() && type != RSE::LIGHT_AREA) {
+				// Projectors use the shadow map's matrix.
+				const Transform3D modelview = (inverse_transform * light_transform).inverse();
+				if (type == RSE::LIGHT_OMNI) {
+					RendererRD::MaterialStorage::store_transform(modelview, light_data.shadow_matrix);
+				} else {
+					Projection bias;
+					bias.set_light_bias();
+					Projection correction;
+					correction.set_depth_correction(false, true, false);
+					Projection camera;
+					camera.set_perspective(spot_angle * 2.0, 1.0, MIN(0.025f, radius), radius); // As RendererSceneCull sets it up.
+					RendererRD::MaterialStorage::store_camera(bias * correction * camera * modelview, light_data.shadow_matrix);
+				}
+			}
 		}
 
 		light_instance->cull_mask = light->cull_mask;

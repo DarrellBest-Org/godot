@@ -356,6 +356,8 @@ public:
 		const Color *lightmap_capture_sh = nullptr; // Nine coefficients from the LightmapGI's probes, for dynamic objects.
 	};
 	virtual bool ray_tracing_is_enabled() const { return false; }
+	// Whether these render buffers show a positional light's shadow without its shadow map.
+	virtual bool light_shadow_map_is_replaced(RID p_light, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) const { return false; }
 	virtual void ray_tracing_update_scenario(RID p_scenario, Span<RayTracingInstance> p_instances, const Vector3 &p_camera_position) {}
 	virtual void ray_tracing_scenario_free(RID p_scenario) {}
 	virtual Dictionary ray_tracing_get_stats() const { return Dictionary(); }

@@ -74,6 +74,8 @@ public:
 	static constexpr uint32_t INSTANCE_FLAG_TWO_SIDED = 1;
 	static constexpr uint32_t INSTANCE_FLAG_ALPHA_MASK = 1 << 1;
 	static constexpr uint32_t INSTANCE_FLAG_NO_PROBE_RAYS = 1 << 2; // Glass and GI mode Disabled: probe rays pass through.
+	static constexpr uint32_t INSTANCE_FLAG_CULL_FRONT = 1 << 3;
+	static constexpr uint32_t INSTANCE_FLAG_NO_SHADOW_MAP = 1 << 4; // Blended materials: shadow maps leave them out.
 	static constexpr uint32_t INSTANCE_FLAGS_MASK_LAYER_SHIFT = 16; // Bits 16-31: layer in the alpha mask array.
 
 	// What the TLAS instances of one drawn surface share; their id (the custom index in shaders) is its index. A mesh

@@ -157,7 +157,8 @@ private:
 		float specular_amount;
 		float shadow_opacity;
 
-		float pad[2];
+		float traced_shadow_opacity;
+		uint32_t sampled_id;
 		float atlas_rect[4]; // in omni, used for atlas uv, in spot, used for projector uv
 		float shadow_matrix[16];
 		float shadow_bias;
@@ -184,6 +185,7 @@ private:
 	uint32_t omni_light_count = 0;
 	uint32_t spot_light_count = 0;
 	uint32_t area_light_count = 0;
+	uint32_t sampled_light_count = 0;
 	LightData *omni_lights = nullptr;
 	LightData *spot_lights = nullptr;
 	LightData *area_lights = nullptr;
@@ -841,6 +843,14 @@ public:
 
 	void free_light_data();
 	void set_max_lights(const uint32_t p_max_lights);
+	// Whether the many lights pass can take over a light, going by the light alone.
+	bool light_can_be_sampled(RID p_light) const;
+	// Whether a light still needs its shadow map where the many lights pass runs. Volumetric fog reads it.
+	bool sampled_light_needs_shadow_map(RID p_light, bool p_volumetric_fog) const;
+	// Every light in the current light buffers (without the directional ones) is sampled.
+	bool are_all_lights_sampled() const { return sampled_light_count > 0 && sampled_light_count == omni_light_count + spot_light_count + area_light_count; }
+	uint32_t get_sampled_light_count() const { return sampled_light_count; }
+
 	RID get_omni_light_buffer() { return omni_light_buffer; }
 	RID get_spot_light_buffer() { return spot_light_buffer; }
 	RID get_area_light_buffer() { return area_light_buffer; }
@@ -865,7 +875,7 @@ public:
 		}
 		return false;
 	}
-	void update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows);
+	void update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows, bool p_sample_lights = false, bool p_keep_fog_shadow_maps = false);
 
 	/* REFLECTION PROBE */
 
