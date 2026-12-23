@@ -205,8 +205,8 @@ def test_5000_objects_200_queries_cost_limit_and_debug_mesh(smart_object_report:
     )
 
     dbg = smart_object_report["debug_view"]
-    assert dbg["has_free"] and dbg["has_claimed"] and dbg["has_used"] and dbg["has_disabled"]
-    assert dbg["has_enter"] and dbg["has_exit"] and dbg["used_gone_after_release"]
+    assert dbg["has_free"] and dbg["has_claimed"] and dbg["has_used"] and dbg["has_disabled"], dbg
+    assert dbg["has_enter"] and dbg["has_exit"] and dbg["used_gone_after_release"], dbg
     assert dbg["updated_counts"]["free"] == 2 and dbg["updated_counts"]["claimed"] == 1
     assert dbg["updated_counts"]["used"] == 0 and dbg["updated_counts"]["disabled"] == 1
     assert dbg["updated_counts"]["triangles"] > 0

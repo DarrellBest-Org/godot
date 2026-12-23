@@ -833,7 +833,11 @@ static func _brute_force_handles(
 
 
 static func _has_color(cols: PackedColorArray, target: Color) -> bool:
+	# RenderingServer stores Mesh.ARRAY_COLOR as uint8_t(clamp(channel * 255.0, 0.0, 255.0)).
+	var tr: int = floori(clampf(target.r * 255.0, 0.0, 255.0))
+	var tg: int = floori(clampf(target.g * 255.0, 0.0, 255.0))
+	var tb: int = floori(clampf(target.b * 255.0, 0.0, 255.0))
 	for c in cols:
-		if absf(c.r - target.r) < 1e-3 and absf(c.g - target.g) < 1e-3 and absf(c.b - target.b) < 1e-3:
+		if roundi(c.r * 255.0) == tr and roundi(c.g * 255.0) == tg and roundi(c.b * 255.0) == tb:
 			return true
 	return false

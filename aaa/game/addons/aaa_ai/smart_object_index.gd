@@ -737,12 +737,14 @@ func _query_core(
 		var qz := origin.z
 		var r2 := radius * radius
 		var inv := _inv_cell_size
-		var span_x_f: float = ceilf((qx + radius) * inv) - floorf((qx - radius) * inv) + 1.0
-		var span_z_f: float = ceilf((qz + radius) * inv) - floorf((qz - radius) * inv) + 1.0
+		var min_cx_f: float = floorf((qx - radius) * inv)
+		var max_cx_f: float = floorf((qx + radius) * inv)
+		var min_cz_f: float = floorf((qz - radius) * inv)
+		var max_cz_f: float = floorf((qz + radius) * inv)
 		var use_linear: bool = (
-			span_x_f * span_z_f > float(_slot_count)
-			or (absf(qx) + radius) * inv > 2.0e9
-			or (absf(qz) + radius) * inv > 2.0e9
+			(max_cx_f - min_cx_f + 1.0) * (max_cz_f - min_cz_f + 1.0) > float(_slot_count)
+			or maxf(absf(min_cx_f), absf(max_cx_f)) > 2.0e9
+			or maxf(absf(min_cz_f), absf(max_cz_f)) > 2.0e9
 		)
 		var states := _slot_state
 		var masks := _slot_tag_mask
@@ -751,8 +753,6 @@ func _query_core(
 		var pz := _slot_z
 		var sids := _slot_stable_id
 		var handles := _slot_handle
-		var claimers := _slot_claimer_id
-		var deadlines := _slot_deadline
 		var now := _now_sec
 		var found := 0
 		_stale_count = 0
@@ -770,9 +770,9 @@ func _query_core(
 				var d2 := dx * dx + dy * dy + dz * dz
 				if d2 <= r2:
 					if st != STATE_FREE:
-						if not is_instance_id_valid(claimers[s]):
+						if not is_instance_id_valid(_slot_claimer_id[s]):
 							_record_stale(s, &"freed")
-						elif deadlines[s] > 0.0 and now >= deadlines[s]:
+						elif _slot_deadline[s] > 0.0 and now >= _slot_deadline[s]:
 							_record_stale(s, &"timeout")
 						continue
 					if has_ov and not _slot_has_all_overflow_tags(s, _q_overflow):
@@ -800,18 +800,20 @@ func _query_core(
 					_q_ids[pos] = sid
 					_q_handles[pos] = handles[s]
 		else:
-			var min_cx := floori((qx - radius) * inv)
-			var max_cx := floori((qx + radius) * inv)
-			var min_cz := floori((qz - radius) * inv)
-			var max_cz := floori((qz + radius) * inv)
+			var min_cx := int(min_cx_f)
+			var max_cx := int(max_cx_f)
+			var min_cz := int(min_cz_f)
+			var max_cz := int(max_cz_f)
 			var head := _bucket_head
 			var nxt := _slot_next
 			var keys := _slot_cell_key
 			var mask := _bucket_mask
-			for cx in range(min_cx, max_cx + 1):
+			var cx := min_cx
+			while cx <= max_cx:
 				var hx := cx * _PRIME_X
 				var cx_hi := cx << 32
-				for cz in range(min_cz, max_cz + 1):
+				var cz := min_cz
+				while cz <= max_cz:
 					var ckey := cx_hi | (cz & 0xFFFFFFFF)
 					var s := head[(hx ^ (cz * _PRIME_Z)) & mask]
 					while s != -1:
@@ -824,9 +826,9 @@ func _query_core(
 								var d2 := dx * dx + dy * dy + dz * dz
 								if d2 <= r2:
 									if st != STATE_FREE:
-										if not is_instance_id_valid(claimers[s]):
+										if not is_instance_id_valid(_slot_claimer_id[s]):
 											_record_stale(s, &"freed")
-										elif deadlines[s] > 0.0 and now >= deadlines[s]:
+										elif _slot_deadline[s] > 0.0 and now >= _slot_deadline[s]:
 											_record_stale(s, &"timeout")
 									elif not has_ov or _slot_has_all_overflow_tags(s, _q_overflow):
 										var sid := sids[s]
@@ -853,11 +855,11 @@ func _query_core(
 										_q_ids[pos] = sid
 										_q_handles[pos] = handles[s]
 						s = nxt[s]
+					cz += 1
+				cx += 1
 		if _stale_count == 0:
 			return found
 		states = PackedByteArray()
-		claimers = PackedInt64Array()
-		deadlines = PackedFloat64Array()
 		var n_stale := _stale_count
 		_stale_count = 0
 		var pending: Array = []
