@@ -14,7 +14,10 @@ var source: Node3D = null
 var time := 0.0  # simulation seconds
 var perceived_db := -INF  # dB SPL at listener after distance and wall loss
 var path_length_m := 0.0
+## Number of walls crossed along the sound travel path.
 var walls_crossed := 0
+## True when a navigation_map was supplied but not synchronized yet (iteration 0), forcing straight-line fallback.
+var nav_fallback := false
 
 
 ## Overwrites every field in place so pooled stimuli are reused without heap allocation.
@@ -29,3 +32,4 @@ func reset(
 	perceived_db = -INF
 	path_length_m = 0.0
 	walls_crossed = 0
+	nav_fallback = false

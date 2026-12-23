@@ -147,19 +147,15 @@ func _check_pillar_cover() -> Dictionary:
 	}
 
 
-func _sync_nav(nav_map: RID, before_iter: int) -> void:
+func _make_u_nav(a: Node3D, tip_z: float) -> RID:
+	var nav_map := NavigationServer3D.map_create()
+	NavigationServer3D.map_set_cell_size(nav_map, 0.25)
+	NavigationServer3D.map_set_cell_height(nav_map, 0.25)
 	NavigationServer3D.map_set_active(nav_map, true)
 	NavigationServer3D.map_set_use_async_iterations(nav_map, false)
-	for _i in 6:
-		await physics_frame
-		if NavigationServer3D.map_get_iteration_id(nav_map) > before_iter:
-			return
-	if NavigationServer3D.has_method(&"map_force_update"):
-		NavigationServer3D.call(&"map_force_update", nav_map)
-
-
-func _add_u_nav(a: Node3D, tip_z: float) -> void:
 	var nav := NavigationMesh.new()
+	nav.cell_size = 0.25
+	nav.cell_height = 0.25
 	nav.set_vertices(PackedVector3Array([
 		Vector3(-3.0, 0.0, -5.0), Vector3(-0.5, 0.0, -5.0), Vector3(-0.5, 0.0, tip_z), Vector3(-3.0, 0.0, tip_z),
 		Vector3(-3.0, 0.0, tip_z + 1.0), Vector3(-0.5, 0.0, tip_z + 1.0), Vector3(0.5, 0.0, tip_z + 1.0),
@@ -173,10 +169,16 @@ func _add_u_nav(a: Node3D, tip_z: float) -> void:
 	nav.add_polygon(PackedInt32Array([10, 11, 8, 7]))
 	var reg := NavigationRegion3D.new()
 	reg.navigation_mesh = nav
+	reg.set_navigation_map(nav_map)
+	NavigationServer3D.region_set_use_async_iterations(reg.get_rid(), false)
 	a.add_child(reg)
+	NavigationServer3D.map_force_update(nav_map)
+	return nav_map
 
 
-func _hear_case(db: float, use_nav: bool, two_walls: bool, src_x := -2.0, ear_x := 2.0, tip_z := 4.5) -> Dictionary:
+func _hear_case(
+		db: float, use_nav: bool, two_walls: bool, src_x := -2.0, ear_x := 2.0,
+		tip_z := 4.5, sync_nav := true) -> Dictionary:
 	var am := _arena()
 	var a: Node3D = am[0]
 	var m: Manager = am[1]
@@ -186,31 +188,33 @@ func _hear_case(db: float, use_nav: bool, two_walls: bool, src_x := -2.0, ear_x 
 	if two_walls:
 		_box(a, "Wall2", Vector3(1.0, 1.5, wall_cz), Vector3(0.4, 3.0, wall_len))
 	var nav_map := RID()
-	var before_iter := 0
 	if use_nav:
-		nav_map = a.get_world_3d().navigation_map
-		NavigationServer3D.map_set_active(nav_map, true)
-		NavigationServer3D.map_set_use_async_iterations(nav_map, false)
-		before_iter = NavigationServer3D.map_get_iteration_id(nav_map)
-		_add_u_nav(a, tip_z)
+		if sync_nav:
+			nav_map = _make_u_nav(a, tip_z)
+		else:
+			# Deliberately unsynced (inactive, iteration 0) map to verify straight-line fallback.
+			nav_map = NavigationServer3D.map_create()
 	var p := _perceiver(a, "Listener", Vector3(ear_x, 1.0, 0.0))
 	p.wall_loss_db = 18.0
 	p.hearing_threshold_db = 20.0
 	p.navigation_map = nav_map
-	if use_nav:
-		await _sync_nav(nav_map, before_iter)
-	else:
-		await physics_frame
-		await physics_frame
+	await physics_frame
+	await physics_frame
 	var events: Array = []
 	p.heard.connect(func(at: Vector3, lvl: float, tag: StringName, _s: Node3D) -> void:
 		events.append({"pos": [at.x, at.y, at.z], "db": lvl, "tag": String(tag)}))
 	m.emit_noise(Vector3(src_x, 1.0, 0.0), db, &"step")
 	m.step(0.05)
 	var nav_pts := NavigationServer3D.map_get_path(
-			nav_map, Vector3(src_x, 1.0, 0.0), Vector3(ear_x, 1.0, 0.0), true).size() if use_nav else 0
-	var out := {"heard": not events.is_empty(), "events": events, "nav_pts": nav_pts}
+			nav_map, Vector3(src_x, 1.0, 0.0), Vector3(ear_x, 1.0, 0.0), true).size() if (use_nav and sync_nav) else 0
+	var nav_iter := NavigationServer3D.map_get_iteration_id(nav_map) if use_nav else 0
+	var out := {
+		"heard": not events.is_empty(), "events": events, "nav_pts": nav_pts,
+		"nav_iter": nav_iter, "nav_fallbacks": m.nav_not_ready_fallbacks,
+	}
 	await _drop(a)
+	if nav_map.is_valid():
+		NavigationServer3D.free_rid(nav_map)
 	return out
 
 
@@ -223,6 +227,7 @@ func _check_hearing() -> Dictionary:
 		"nav_corner_46db": await _hear_case(46.0, true, false),
 		"straight_1wall_46db": await _hear_case(46.0, false, false),
 		"long_nav_detour_55db": await _hear_case(55.0, true, false, -1.0, 1.0, 50.0),
+		"unready_nav_70db": await _hear_case(70.0, true, false, -2.0, 2.0, 4.5, false),
 	}
 
 
@@ -357,14 +362,14 @@ func _check_debug_and_example() -> Dictionary:
 	await _drop(a)
 
 	var scene := (load("res://examples/perception/perception_example.tscn") as PackedScene).instantiate() as Node3D
-	var before_ex := NavigationServer3D.map_get_iteration_id(root.get_world_3d().navigation_map)
 	root.add_child(scene)
 	var em := scene.get_node(^"PerceptionManager") as Manager
 	em.auto_step = false
 	var g1 := scene.get_node(^"GuardCorridor") as Perceiver
 	var g2 := scene.get_node(^"GuardCorner") as Perceiver
 	var intr := scene.get_node(^"Intruder") as Target
-	await _sync_nav(root.get_world_3d().navigation_map, before_ex)
+	await physics_frame
+	await physics_frame
 	var lit_corr := intr.get_illumination()
 	intr.position = Vector3(6.0, 0.0, -8.5)
 	scene.call(&"_update_intruder_light")
@@ -379,7 +384,7 @@ func _check_debug_and_example() -> Dictionary:
 		"has_pillar": scene.get_node_or_null(^"Geometry/Pillar") != null,
 		"lit_corridor": lit_corr, "lit_dark_corner": lit_dark,
 		"corner_guard_heard": heard_ev, "corner_guard_remembers": g2.has_memory(intr),
-		"corr_debug_on": g1.debug_draw,
+		"corr_debug_on": g1.debug_draw, "nav_fallbacks": em.nav_not_ready_fallbacks,
 	}
 	await _drop(scene)
 	return {
@@ -566,7 +571,7 @@ func _reg_budget_exhaustion() -> Dictionary:
 	var a2: Node3D = am2[0]
 	var m2: Manager = am2[1]
 	var ps := _perceiver(a2, "PS", Vector3(0.0, 1.0, 0.0))
-	var ts := [
+	var ts: Array[Target] = [
 		_target(a2, "T0", Vector3(-1.5, 0.0, -10.0), PackedVector3Array()),
 		_target(a2, "T1", Vector3(0.0, 0.0, -10.0), PackedVector3Array()),
 		_target(a2, "T2", Vector3(1.5, 0.0, -10.0), PackedVector3Array()),

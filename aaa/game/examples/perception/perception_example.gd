@@ -22,6 +22,8 @@ func _ready() -> void:
 	if mgr != null and is_inside_tree():
 		var nav_map := get_world_3d().navigation_map
 		NavigationServer3D.map_set_active(nav_map, true)
+		NavigationServer3D.map_set_use_async_iterations(nav_map, false)
+		NavigationServer3D.map_force_update(nav_map)
 		mgr.set(&"navigation_map", nav_map)
 	_update_intruder_light()
 
@@ -88,6 +90,7 @@ func _build_navmesh() -> void:
 	var region := NavigationRegion3D.new()
 	region.name = "NavRegion"
 	region.navigation_mesh = nav
+	NavigationServer3D.region_set_use_async_iterations(region.get_rid(), false)
 	add_child(region)
 
 

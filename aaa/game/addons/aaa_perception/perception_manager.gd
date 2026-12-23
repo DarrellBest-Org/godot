@@ -37,10 +37,13 @@ var oldest_look_age_seconds := 0.0
 var max_look_age_seconds := 0.0
 var oldest_look_late_frames := 0
 var dropped_noises := 0
+## Count of hearing evaluations that fell back to straight-line because `navigation_map` was not yet synced (iter 0).
+var nav_not_ready_fallbacks := 0
 
 var _perceivers: Array[Perceiver] = []
 var _targets: Array[Target] = []
 var _order_dirty := false
+var _warned_nav_not_ready := false
 var _sight_cursor := 0
 var _sight_target_cursor := 0
 var _sight_look_dt := 0.0
@@ -213,6 +216,8 @@ func reset_stats() -> void:
 	peak_rays_used = 0
 	max_look_age_seconds = 0.0
 	dropped_noises = 0
+	nav_not_ready_fallbacks = 0
+	_warned_nav_not_ready = false
 
 
 func aaa_get_state() -> Dictionary:
@@ -221,6 +226,7 @@ func aaa_get_state() -> Dictionary:
 		"perception.rays": last_rays_used,
 		"perception.oldest_look_age_s": snappedf(oldest_look_age_seconds, 0.0001),
 		"perception.oldest_look_late_frames": oldest_look_late_frames,
+		"perception.nav_not_ready_fallbacks": nav_not_ready_fallbacks,
 	}
 
 
@@ -263,24 +269,32 @@ func _evaluate_hearing(space: PhysicsDirectSpaceState3D, p: Perceiver, noise: St
 	var best_db := -INF
 	var best_len := d_straight
 	var best_walls := 0
+	var nav_fallback := false
 	var nav_map := p.navigation_map if p.navigation_map.is_valid() else navigation_map
 	if nav_map.is_valid():
-		var path := NavigationServer3D.map_get_path(nav_map, noise.position, ear, true)
-		if _path_connects(path, noise.position, ear, p.nav_connect_tolerance_m):
-			var nav_len := _polyline_length(path)
-			var nav_open_db := noise.loudness_db - 20.0 * log(maxf(nav_len, 1.0)) / LN10
-			if nav_open_db >= p.hearing_threshold_db:
-				var nav_walls := _count_walls_along_path(
-						space, path, p.hearing_ray_height_m, p.hearing_mask, p.max_wall_checks, p._exclude_rids, src)
-				if nav_walls < 0:
-					if rays_at_start > 0:
-						return false
-				else:
-					var nav_db := nav_open_db - float(nav_walls) * p.wall_loss_db
-					if nav_db >= p.hearing_threshold_db:
-						best_db = nav_db
-						best_len = nav_len
-						best_walls = nav_walls
+		if NavigationServer3D.map_get_iteration_id(nav_map) == 0:
+			nav_fallback = true
+			nav_not_ready_fallbacks += 1
+			if not _warned_nav_not_ready:
+				_warned_nav_not_ready = true
+				push_warning("AaaPerceptionManager: navigation_map is not synchronized yet (iteration 0); falling back to straight-line hearing.")
+		else:
+			var path := NavigationServer3D.map_get_path(nav_map, noise.position, ear, true)
+			if _path_connects(path, noise.position, ear, p.nav_connect_tolerance_m):
+				var nav_len := _polyline_length(path)
+				var nav_open_db := noise.loudness_db - 20.0 * log(maxf(nav_len, 1.0)) / LN10
+				if nav_open_db >= p.hearing_threshold_db:
+					var nav_walls := _count_walls_along_path(
+							space, path, p.hearing_ray_height_m, p.hearing_mask, p.max_wall_checks, p._exclude_rids, src)
+					if nav_walls < 0:
+						if rays_at_start > 0:
+							return false
+					else:
+						var nav_db := nav_open_db - float(nav_walls) * p.wall_loss_db
+						if nav_db >= p.hearing_threshold_db:
+							best_db = nav_db
+							best_len = nav_len
+							best_walls = nav_walls
 
 	# Also check straight-through-wall transmission whenever it could be louder than the nav path.
 	if straight_open_db > best_db:
@@ -300,6 +314,7 @@ func _evaluate_hearing(space: PhysicsDirectSpaceState3D, p: Perceiver, noise: St
 		noise.perceived_db = best_db
 		noise.path_length_m = best_len
 		noise.walls_crossed = best_walls
+		noise.nav_fallback = nav_fallback
 		p._on_heard(noise.position, best_db, src, sim_time)
 		_queue_event(_EV_HEARD, p, src, noise.position, best_db, noise.tag)
 	return true

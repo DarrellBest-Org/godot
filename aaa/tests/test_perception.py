@@ -132,6 +132,11 @@ def test_hearing_round_corner_nav_path_vs_straight_wall(perception_report: dict[
     assert h["long_nav_detour_55db"]["heard"] is True and h["long_nav_detour_55db"]["nav_pts"] >= 2
     assert h["long_nav_detour_55db"]["events"][0]["db"] == pytest.approx(db_short_wall, abs=0.05)
 
+    # Unsynchronized (iteration 0) navigation map must fall back to straight-line hearing and report it.
+    unready = h["unready_nav_70db"]
+    assert unready["heard"] is True and unready["nav_iter"] == 0 and unready["nav_fallbacks"] == 1
+    assert unready["events"][0]["db"] == pytest.approx(db_1wall, abs=0.05)
+
 
 @pytest.mark.godot
 def test_memory_fading_budget_100_determinism_debug_and_example(perception_report: dict[str, Any]) -> None:
@@ -169,7 +174,7 @@ def test_memory_fading_budget_100_determinism_debug_and_example(perception_repor
     assert ex["has_two_perceivers"] and ex["has_pillar"] and ex["corr_debug_on"]
     assert ex["lit_corridor"] == pytest.approx(1.0) and ex["lit_dark_corner"] == pytest.approx(0.2)
     assert len(ex["corner_guard_heard"]) == 1 and ex["corner_guard_heard"][0]["tag"] == "step"
-    assert ex["corner_guard_remembers"] is True
+    assert ex["corner_guard_remembers"] is True and ex["nav_fallbacks"] == 0
 
 
 @pytest.mark.godot
