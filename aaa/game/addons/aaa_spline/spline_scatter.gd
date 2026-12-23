@@ -203,6 +203,7 @@ class _ScatterJob extends RefCounted:
 	var generation := 0
 	var cancelled := false
 	var snap: SplineMesh.CurveSnapshot
+	var meshes: Array[Mesh] = []
 	var mesh_count := 0
 	var cdf := PackedFloat32Array()
 	var spacing := 4.0
@@ -223,6 +224,7 @@ class _ScatterJob extends RefCounted:
 	var offset_jitter := 0.0
 	var force_all := false
 	var param_hash := 0
+	var prev_seg_count := 0
 	var prev_hashes := PackedInt64Array()
 	var prev_seg_starts := PackedInt32Array()
 	var prev_seg_ends := PackedInt32Array()
@@ -230,6 +232,7 @@ class _ScatterJob extends RefCounted:
 	var prev_u_ends := PackedFloat32Array()
 	var span_results: Array[_SpanScatterResult] = []
 	var worker_ms := 0.0
+	var worker_thread_id := 0
 	var error := ""
 
 	static func execute(job: _ScatterJob) -> void:
@@ -248,16 +251,22 @@ class _ScatterSpanNode extends RefCounted:
 
 
 var _bound_curve: Curve3D
+var _last_built_curve: Curve3D
 var _spans: Array[_ScatterSpanNode] = []
+var _last_span_length := -1.0
+var _last_seg_count := -1
 var _debug_mesh_inst: MeshInstance3D
 var _task_id := -1
 var _active_job: _ScatterJob
+var _retired_tasks: Array[int] = []
 var _generation := 0
+var _build_commits := 0
 var _auto_queued := false
+var _needs_rebuild := false
 var _process_calls := 0
 var _last_stats := {
 	"spans": 0, "rebuilt_spans": PackedInt32Array(), "instances": 0, "draw_calls": 0,
-	"worker_ms": 0.0, "commit_ms": 0.0, "error": "",
+	"worker_ms": 0.0, "commit_ms": 0.0, "worker_thread_id": 0, "main_thread_id": 0, "error": "",
 }
 
 
@@ -276,12 +285,20 @@ func _ready() -> void:
 
 func _enter_tree() -> void:
 	_connect_curve()
+	if not _spans.is_empty() and effective_curve() != _last_built_curve:
+		_needs_rebuild = true
+	if _needs_rebuild and auto_rebuild:
+		_needs_rebuild = false
+		_schedule_auto_rebuild()
 
 
 func _exit_tree() -> void:
+	var had_pending := _task_id != -1 or _auto_queued
 	_cancel_and_wait()
 	_disconnect_curve()
 	_auto_queued = false
+	if had_pending:
+		_needs_rebuild = true
 	set_process(false)
 
 
@@ -293,10 +310,11 @@ func _notification(what: int) -> void:
 
 func _process(_delta: float) -> void:
 	_process_calls += 1
-	if _task_id == -1:
+	_reap_retired_tasks(false)
+	if _task_id != -1:
+		poll_async()
+	elif _retired_tasks.is_empty():
 		set_process(false)
-		return
-	poll_async()
 
 
 func effective_curve() -> Curve3D:
@@ -308,10 +326,16 @@ func effective_curve() -> Curve3D:
 	return null
 
 
+## True when this node is currently listening to `c.changed`.
+func is_bound_to_curve(c: Curve3D) -> bool:
+	return c != null and _bound_curve == c and is_instance_valid(c) and c.changed.is_connected(_on_curve_changed)
+
+
 ## Synchronously builds or updates only changed scatter spans.
 func rebuild(force_all: bool = false) -> PackedInt32Array:
 	_cancel_and_wait()
 	_auto_queued = false
+	_needs_rebuild = false
 	var job := _prepare_job(force_all)
 	if job == null:
 		return PackedInt32Array()
@@ -319,10 +343,11 @@ func rebuild(force_all: bool = false) -> PackedInt32Array:
 	return _commit_job(job)
 
 
-## Launches scatter placement off the main thread via `WorkerThreadPool`.
+## Launches scatter placement off the main thread via `WorkerThreadPool` without stalling on superseded tasks.
 func rebuild_async(force_all: bool = false) -> bool:
-	_cancel_and_wait()
+	_retire_active_async()
 	_auto_queued = false
+	_needs_rebuild = false
 	var job := _prepare_job(force_all)
 	if job == null:
 		return false
@@ -337,14 +362,17 @@ func is_building() -> bool:
 
 
 func poll_async() -> bool:
+	_reap_retired_tasks(false)
 	if _task_id == -1:
-		set_process(false)
+		if _retired_tasks.is_empty():
+			set_process(false)
 		return false
 	if not WorkerThreadPool.is_task_completed(_task_id):
 		return false
 	WorkerThreadPool.wait_for_task_completion(_task_id)
 	_task_id = -1
-	set_process(false)
+	if _retired_tasks.is_empty():
+		set_process(false)
 	var job := _active_job
 	_active_job = null
 	if job == null or job.cancelled or job.generation != _generation:
@@ -354,7 +382,9 @@ func poll_async() -> bool:
 
 
 func wait_for_build() -> PackedInt32Array:
+	_reap_retired_tasks(true)
 	if _task_id == -1:
+		set_process(false)
 		return _last_stats["rebuilt_spans"] as PackedInt32Array
 	WorkerThreadPool.wait_for_task_completion(_task_id)
 	_task_id = -1
@@ -369,11 +399,16 @@ func wait_for_build() -> PackedInt32Array:
 func clear() -> void:
 	_cancel_and_wait()
 	_auto_queued = false
+	_needs_rebuild = false
 	_free_all_spans()
+	_last_built_curve = null
+	_last_span_length = -1.0
+	_last_seg_count = -1
 	_free_debug_mesh()
 	_last_stats = {
 		"spans": 0, "rebuilt_spans": PackedInt32Array(), "instances": 0, "draw_calls": 0,
-		"worker_ms": 0.0, "commit_ms": 0.0, "error": "",
+		"worker_ms": 0.0, "commit_ms": 0.0, "worker_thread_id": 0,
+		"main_thread_id": OS.get_main_thread_id(), "error": "",
 	}
 
 
@@ -414,6 +449,14 @@ func get_stats() -> Dictionary:
 
 func get_process_call_count() -> int:
 	return _process_calls
+
+
+func get_build_commit_count() -> int:
+	return _build_commits
+
+
+func get_retired_task_count() -> int:
+	return _retired_tasks.size()
 
 
 ## Deterministic SHA-256 over every scattered instance transform across all spans.
@@ -467,7 +510,10 @@ func _on_curve_changed() -> void:
 
 
 func _schedule_auto_rebuild() -> void:
-	if not auto_rebuild or not is_inside_tree():
+	if not auto_rebuild:
+		return
+	if not is_inside_tree():
+		_needs_rebuild = true
 		return
 	if _auto_queued:
 		return
@@ -480,11 +526,36 @@ func _run_auto_rebuild() -> void:
 		return
 	_auto_queued = false
 	if not is_inside_tree():
+		_needs_rebuild = true
 		return
 	if use_threads:
 		rebuild_async(false)
 	else:
 		rebuild(false)
+
+
+func _retire_active_async() -> void:
+	_generation += 1
+	if _active_job != null:
+		_active_job.cancelled = true
+	if _task_id != -1:
+		if WorkerThreadPool.is_task_completed(_task_id):
+			WorkerThreadPool.wait_for_task_completion(_task_id)
+		else:
+			_retired_tasks.append(_task_id)
+		_task_id = -1
+	_active_job = null
+	_reap_retired_tasks(false)
+
+
+func _reap_retired_tasks(blocking: bool) -> void:
+	var i := _retired_tasks.size() - 1
+	while i >= 0:
+		var tid := _retired_tasks[i]
+		if blocking or WorkerThreadPool.is_task_completed(tid):
+			WorkerThreadPool.wait_for_task_completion(tid)
+			_retired_tasks.remove_at(i)
+		i -= 1
 
 
 func _cancel_and_wait() -> void:
@@ -495,37 +566,42 @@ func _cancel_and_wait() -> void:
 		WorkerThreadPool.wait_for_task_completion(_task_id)
 		_task_id = -1
 	_active_job = null
+	_reap_retired_tasks(true)
 	set_process(false)
 
 
-func _valid_meshes() -> Array[Mesh]:
-	var out: Array[Mesh] = []
-	for m in meshes:
-		if m != null:
-			out.append(m)
-	return out
-
-
-func _build_cdf(count: int) -> PackedFloat32Array:
+## Pairs non-null meshes with their corresponding weights so `null` slots never misalign downstream weights.
+func _extract_paired_meshes_and_cdf() -> Dictionary:
+	var valid_m: Array[Mesh] = []
+	var valid_w := PackedFloat32Array()
+	for i in meshes.size():
+		var m := meshes[i]
+		if m == null:
+			continue
+		valid_m.append(m)
+		var w := weights[i] if i < weights.size() and is_finite(weights[i]) and weights[i] > 0.0 else 1.0
+		valid_w.append(w)
 	var cdf := PackedFloat32Array()
-	cdf.resize(count)
-	var total := 0.0
-	for i in count:
-		var w := weights[i] if i < weights.size() and is_finite(weights[i]) and weights[i] > 0.0 else 1.0
-		total += w
-	var run := 0.0
-	for i in count:
-		var w := weights[i] if i < weights.size() and is_finite(weights[i]) and weights[i] > 0.0 else 1.0
-		run += w / total
-		cdf[i] = run
-	cdf[count - 1] = 1.0
-	return cdf
+	var count := valid_m.size()
+	if count > 0:
+		cdf.resize(count)
+		var total := 0.0
+		for w in valid_w:
+			total += w
+		var run := 0.0
+		for i in count:
+			run += valid_w[i] / total
+			cdf[i] = run
+		cdf[count - 1] = 1.0
+	return {"meshes": valid_m, "cdf": cdf}
 
 
 func _prepare_job(force_all: bool) -> _ScatterJob:
 	_connect_curve()
 	var c := effective_curve()
-	var valid_m := _valid_meshes()
+	var paired := _extract_paired_meshes_and_cdf()
+	var valid_m: Array[Mesh] = paired["meshes"]
+	var cdf: PackedFloat32Array = paired["cdf"]
 	if c == null or valid_m.is_empty():
 		clear()
 		_last_stats["error"] = "missing_curve_or_meshes"
@@ -541,8 +617,9 @@ func _prepare_job(force_all: bool) -> _ScatterJob:
 	_generation += 1
 	job.generation = _generation
 	job.snap = snap
+	job.meshes = valid_m
 	job.mesh_count = valid_m.size()
-	job.cdf = _build_cdf(valid_m.size())
+	job.cdf = cdf
 	job.spacing = spacing
 	job.span_length = span_length
 	job.sample_step = sample_step
@@ -560,9 +637,10 @@ func _prepare_job(force_all: bool) -> _ScatterJob:
 	job.scale_max = maxf(scale_min, scale_max)
 	job.offset_jitter = minf(offset_jitter, spacing * 0.45)
 	job.force_all = force_all
-	job.param_hash = _compute_param_hash(valid_m)
-	if not force_all and not _spans.is_empty():
+	job.param_hash = _compute_param_hash(valid_m, cdf)
+	if not force_all and not _spans.is_empty() and is_equal_approx(span_length, _last_span_length):
 		var sc := _spans.size()
+		job.prev_seg_count = _last_seg_count
 		job.prev_hashes.resize(sc)
 		job.prev_seg_starts.resize(sc)
 		job.prev_seg_ends.resize(sc)
@@ -583,10 +661,11 @@ func _prepare_job(force_all: bool) -> _ScatterJob:
 	return job
 
 
-func _compute_param_hash(valid_m: Array[Mesh]) -> int:
+func _compute_param_hash(valid_m: Array[Mesh], cdf: PackedFloat32Array) -> int:
 	var h := SplineMesh.mix64(scatter_seed ^ (int(frame_mode) * GOLDEN))
 	h = SplineMesh.mix64(h ^ (int(round(spacing * 10000.0)) * FNV_PRIME))
 	h = SplineMesh.mix64(h ^ (int(round(span_length * 1000.0)) * GOLDEN))
+	h = SplineMesh.mix64(h ^ (int(round(sample_step * 10000.0)) * FNV_PRIME))
 	h = SplineMesh.mix64(h ^ (int(round(lateral_offset * 10000.0)) * FNV_PRIME))
 	h = SplineMesh.mix64(h ^ (int(round(vertical_offset * 10000.0)) * GOLDEN))
 	h = SplineMesh.mix64(h ^ (int(round(yaw_jitter_degrees * 1000.0)) * FNV_PRIME))
@@ -597,18 +676,21 @@ func _compute_param_hash(valid_m: Array[Mesh]) -> int:
 	h = SplineMesh.mix64(h ^ (flags * GOLDEN))
 	for m in valid_m:
 		h = SplineMesh.mix64(h ^ m.get_instance_id())
+	for c_val in cdf:
+		h = SplineMesh.mix64(h ^ (int(round(c_val * 1000000.0)) * FNV_PRIME))
 	return h
 
 
 func _commit_job(job: _ScatterJob) -> PackedInt32Array:
 	var commit_start := Time.get_ticks_usec()
-	var valid_m := _valid_meshes()
+	var valid_m: Array[Mesh] = job.meshes
 	if not job.error.is_empty() or job.span_results.is_empty() or valid_m.is_empty():
 		_free_all_spans()
 		_free_debug_mesh()
 		_last_stats = {
 			"spans": 0, "rebuilt_spans": PackedInt32Array(), "instances": 0, "draw_calls": 0,
 			"worker_ms": job.worker_ms, "commit_ms": (Time.get_ticks_usec() - commit_start) / 1000.0,
+			"worker_thread_id": job.worker_thread_id, "main_thread_id": OS.get_main_thread_id(),
 			"error": job.error,
 		}
 		scatter_rebuilt.emit(PackedInt32Array())
@@ -638,8 +720,8 @@ func _commit_job(job: _ScatterJob) -> PackedInt32Array:
 		sp.seg_end = res.seg_end
 		sp.u_start = res.u_start
 		sp.u_end = res.u_end
-		sp.instance_count = res.instance_count
 		sp.transforms.clear()
+		var built_inst := 0
 		for mi in mini(res.buckets.size(), valid_m.size()):
 			var xforms: Array = res.buckets[mi]
 			if xforms.is_empty():
@@ -652,15 +734,22 @@ func _commit_job(job: _ScatterJob) -> PackedInt32Array:
 				var xf: Transform3D = xforms[idx]
 				mm.set_instance_transform(idx, xf)
 				sp.transforms.append(xf)
+			built_inst += xforms.size()
 			var mmi := MultiMeshInstance3D.new()
 			mmi.name = "ScatterSpan_%d_%d" % [si, mi]
 			mmi.multimesh = mm
 			mmi.set_meta(&"aaa_spline_scatter_span", si)
 			add_child(mmi, false, Node.INTERNAL_MODE_FRONT)
 			sp.nodes.append(mmi)
+		sp.instance_count = built_inst
 		total_inst += sp.instance_count
 		total_draws += sp.nodes.size()
 
+	_last_built_curve = effective_curve()
+	_last_span_length = job.span_length
+	_last_seg_count = job.snap.seg_count
+	_needs_rebuild = false
+	_build_commits += 1
 	_refresh_debug_mesh()
 	var commit_ms := (Time.get_ticks_usec() - commit_start) / 1000.0
 	_last_stats = {
@@ -670,6 +759,8 @@ func _commit_job(job: _ScatterJob) -> PackedInt32Array:
 		"draw_calls": total_draws,
 		"worker_ms": job.worker_ms,
 		"commit_ms": commit_ms,
+		"worker_thread_id": job.worker_thread_id,
+		"main_thread_id": OS.get_main_thread_id(),
 		"error": "",
 	}
 	scatter_rebuilt.emit(rebuilt_indices)
@@ -748,6 +839,7 @@ static func _pick_cdf(cdf: PackedFloat32Array, u: float) -> int:
 
 static func _execute_job(job: _ScatterJob) -> void:
 	var started := Time.get_ticks_usec()
+	job.worker_thread_id = OS.get_thread_caller_id()
 	if job.cancelled:
 		return
 	var frames := SplineMesh.evaluate_curve_rmf(job.snap, job.sample_step, job.frame_mode)
@@ -755,7 +847,7 @@ static func _execute_job(job: _ScatterJob) -> void:
 		job.error = "zero_length_curve"
 		job.worker_ms = (Time.get_ticks_usec() - started) / 1000.0
 		return
-	var ranges := SplineMesh.partition_spans(frames, job.span_length,
+	var ranges := SplineMesh.partition_spans(frames, job.span_length, job.prev_seg_count,
 			job.prev_seg_starts, job.prev_seg_ends, job.prev_u_starts, job.prev_u_ends)
 	var span_count := ranges.size()
 	job.span_results.resize(span_count)
@@ -782,24 +874,47 @@ static func _execute_job(job: _ScatterJob) -> void:
 		for _m in job.mesh_count:
 			res.buckets.append([])
 		var span_len := sr.s_end - sr.s_start
-		var slots := maxi(1, roundi(span_len / job.spacing)) if job.fit_to_span else maxi(1, floori(span_len / job.spacing))
-		var step := span_len / float(slots) if job.fit_to_span else job.spacing
 		var stations := PackedFloat32Array()
-		if job.include_endpoints:
-			for k in slots:
-				stations.append(sr.s_start + float(k) * step)
-			if si == span_count - 1 and not frames.is_loop:
-				stations.append(sr.s_end)
+		if job.fit_to_span:
+			var slots := maxi(1, roundi(span_len / job.spacing))
+			var step := span_len / float(slots)
+			if job.include_endpoints:
+				for k in slots:
+					stations.append(sr.s_start + float(k) * step)
+				if si == span_count - 1 and not frames.is_loop:
+					stations.append(sr.s_end)
+			else:
+				for k in slots:
+					stations.append(sr.s_start + (float(k) + 0.5) * step)
 		else:
-			for k in slots:
-				stations.append(sr.s_start + (float(k) + 0.5) * step)
+			var step := job.spacing
+			if job.include_endpoints:
+				var k := 0
+				while float(k) * step < span_len - 1e-4:
+					stations.append(sr.s_start + float(k) * step)
+					k += 1
+				if stations.is_empty():
+					stations.append(sr.s_start)
+				if si == span_count - 1 and not frames.is_loop:
+					stations.append(sr.s_end)
+			else:
+				if span_len < step:
+					stations.append(sr.s_start + span_len * 0.5)
+				else:
+					var k := 0
+					while (float(k) + 0.5) * step < span_len - 1e-4:
+						stations.append(sr.s_start + (float(k) + 0.5) * step)
+						k += 1
 
 		var side_count := 2 if job.both_sides else 1
 		var hint := frames.seg_sample_start[sr.seg_start]
+		var span_key_base := SplineMesh.mix64((sr.seg_start * 100003) ^ (int(round(sr.u_start * 100000.0)) * 7919))
 		for k in stations.size():
+			if job.cancelled:
+				return
 			var base_s := stations[k]
 			for side_idx in side_count:
-				var key_a := sr.seg_start * 100003 + k
+				var key_a := span_key_base ^ k
 				var off_s := 0.0
 				if job.offset_jitter > 1e-5:
 					off_s = (_draw_u(job.scatter_seed, key_a, side_idx, 1) * 2.0 - 1.0) * job.offset_jitter

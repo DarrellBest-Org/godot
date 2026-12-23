@@ -136,21 +136,35 @@ func _sample_physics_point(world_pt: Vector3, space: PhysicsDirectSpaceState3D,
 	return {"position": hp, "normal": hn}
 
 
+static func _extract_height_value(v: Variant) -> float:
+	if v is float or v is int:
+		var y := float(v)
+		return y if is_finite(y) else NAN
+	if v is Dictionary:
+		var d: Dictionary = v
+		if d.has("height"):
+			var raw: Variant = d["height"]
+			if raw is float or raw is int:
+				var y := float(raw)
+				return y if is_finite(y) else NAN
+	return NAN
+
+
 func _sample_callable_point(world_pt: Vector3, height_fn: Callable,
 		normal_fn: Callable, step: float) -> Dictionary:
 	var v: Variant = height_fn.call(world_pt.x, world_pt.z)
 	if v is Dictionary:
 		var d: Dictionary = v
-		if d.is_empty() or not d.has("height"):
+		var y := _extract_height_value(d)
+		if is_nan(y):
 			return {}
-		var y := float(d["height"])
-		if not is_finite(y):
-			return {}
-		var n: Vector3 = (d.get("normal", Vector3.UP) as Vector3)
-		n = n.normalized() if n.is_finite() and n.length_squared() > 1e-8 else Vector3.UP
+		var raw_n: Variant = d.get("normal", Vector3.UP)
+		var n := Vector3.UP
+		if raw_n is Vector3 and (raw_n as Vector3).is_finite() and (raw_n as Vector3).length_squared() > 1e-8:
+			n = (raw_n as Vector3).normalized()
 		return {"position": Vector3(world_pt.x, y, world_pt.z), "normal": n}
-	var y := float(v)
-	if not is_finite(y):
+	var y := _extract_height_value(v)
+	if is_nan(y):
 		return {}
 	var n := Vector3.UP
 	if normal_fn.is_valid():
@@ -158,10 +172,10 @@ func _sample_callable_point(world_pt: Vector3, height_fn: Callable,
 		if nv is Vector3 and (nv as Vector3).is_finite() and (nv as Vector3).length_squared() > 1e-8:
 			n = (nv as Vector3).normalized()
 	else:
-		var hxp := float(height_fn.call(world_pt.x + step, world_pt.z))
-		var hxm := float(height_fn.call(world_pt.x - step, world_pt.z))
-		var hzp := float(height_fn.call(world_pt.x, world_pt.z + step))
-		var hzm := float(height_fn.call(world_pt.x, world_pt.z - step))
+		var hxp := _extract_height_value(height_fn.call(world_pt.x + step, world_pt.z))
+		var hxm := _extract_height_value(height_fn.call(world_pt.x - step, world_pt.z))
+		var hzp := _extract_height_value(height_fn.call(world_pt.x, world_pt.z + step))
+		var hzm := _extract_height_value(height_fn.call(world_pt.x, world_pt.z - step))
 		if is_finite(hxp) and is_finite(hxm) and is_finite(hzp) and is_finite(hzm):
 			n = Vector3(-(hxp - hxm), 2.0 * step, -(hzp - hzm)).normalized()
 	return {"position": Vector3(world_pt.x, y, world_pt.z), "normal": n}
@@ -169,6 +183,8 @@ func _sample_callable_point(world_pt: Vector3, height_fn: Callable,
 
 func _snap_points(c: Curve3D, curve_xform: Transform3D, space: PhysicsDirectSpaceState3D,
 		query: PhysicsRayQueryParameters3D, height_fn: Callable, normal_fn: Callable, step: float) -> Dictionary:
+	if not curve_xform.is_finite() or absf(curve_xform.basis.determinant()) <= 1e-12:
+		return {"ok": false, "error": "singular_transform", "total": c.point_count, "snapped": 0, "missed": c.point_count, "max_slope_deg": 0.0}
 	var n := c.point_count
 	if n == 0:
 		_last_hits.clear()
@@ -237,13 +253,16 @@ static func _project_handle_to_plane(handle: Vector3, normal: Vector3) -> Vector
 
 
 static func _subdivide_curve(c: Curve3D, max_step: float) -> void:
+	if not is_finite(max_step) or max_step <= 0.0:
+		return
+	var safe_step := maxf(max_step, 0.05)
 	var snap := SplineMesh.snapshot_curve(c)
 	if not snap.valid:
 		return
-	var frames := SplineMesh.evaluate_curve_rmf(snap, minf(max_step * 0.5, 0.5), SplineMesh.FrameMode.RMF)
-	if frames.total_length <= max_step:
+	var frames := SplineMesh.evaluate_curve_rmf(snap, minf(safe_step * 0.5, 0.5), SplineMesh.FrameMode.RMF)
+	if frames.total_length <= safe_step:
 		return
-	var count := maxi(2, ceili(frames.total_length / max_step))
+	var count := clampi(ceili(frames.total_length / safe_step), 2, 65536)
 	var step := frames.total_length / float(count)
 	var new_pts := PackedVector3Array()
 	var new_fwd := PackedVector3Array()

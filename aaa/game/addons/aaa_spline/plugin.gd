@@ -137,7 +137,7 @@ func _on_rebuild_pressed() -> void:
 	var sel := EditorInterface.get_selection()
 	if root == null or sel == null:
 		return
-	for node in sel.get_selected_nodes():
+	for node in sel.get_selected_nodes().duplicate():
 		if not is_instance_valid(node):
 			continue
 		if node is Path3D and (node as Path3D).curve != null:
@@ -152,7 +152,7 @@ func _on_snap_pressed() -> void:
 	var sel := EditorInterface.get_selection()
 	if sel == null:
 		return
-	for node in sel.get_selected_nodes():
+	for node in sel.get_selected_nodes().duplicate():
 		if not is_instance_valid(node):
 			continue
 		if node is GroundFollow:
@@ -166,8 +166,9 @@ func _on_snap_pressed() -> void:
 			gf.free()
 
 
-## Rebuilds every `AaaSplineMesh` and `AaaSplineScatter` under `scene_root` that follows `edited_curve`.
-## Returns the number of dependent spline nodes triggered (exposed as a static helper for headless verification).
+## Rebuilds dependent `AaaSplineMesh` and `AaaSplineScatter` nodes under `scene_root` for `edited_curve`.
+## When `force_all` is false, respects `auto_rebuild = false` and skips nodes already directly bound to
+## `edited_curve.changed` so a single drag never triggers a duplicate rebuild or stalls the main thread.
 static func notify_curve_edited(scene_root: Node, edited_curve: Curve3D, force_all: bool = false) -> int:
 	if scene_root == null or not is_instance_valid(scene_root) or edited_curve == null:
 		return 0
@@ -189,6 +190,8 @@ static func notify_curve_edited(scene_root: Node, edited_curve: Curve3D, force_a
 			continue
 		if t is SplineMesh:
 			var sm := t as SplineMesh
+			if not force_all and (not sm.auto_rebuild or sm.is_bound_to_curve(edited_curve)):
+				continue
 			if sm.use_threads and not force_all:
 				sm.rebuild_async(false)
 			else:
@@ -196,6 +199,8 @@ static func notify_curve_edited(scene_root: Node, edited_curve: Curve3D, force_a
 			triggered += 1
 		elif t is SplineScatter:
 			var sc := t as SplineScatter
+			if not force_all and (not sc.auto_rebuild or sc.is_bound_to_curve(edited_curve)):
+				continue
 			if sc.use_threads and not force_all:
 				sc.rebuild_async(false)
 			else:

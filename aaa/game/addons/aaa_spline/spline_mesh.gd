@@ -238,6 +238,7 @@ class CurveFrames extends RefCounted:
 	var total_length := 0.0
 	var is_loop := false
 	var seg_count := 0
+	var raw_closure_twist_rad := 0.0
 	var s := PackedFloat32Array()
 	var pos := PackedVector3Array()
 	var fwd := PackedVector3Array()
@@ -323,6 +324,7 @@ class _SplineJob extends RefCounted:
 	var force_all := false
 	var param_hash := 0
 	var prev_hashes := PackedInt64Array()
+	var prev_seg_count := 0
 	var prev_seg_starts := PackedInt32Array()
 	var prev_seg_ends := PackedInt32Array()
 	var prev_u_starts := PackedFloat32Array()
@@ -330,6 +332,7 @@ class _SplineJob extends RefCounted:
 	var frames: CurveFrames
 	var span_results: Array[_SpanResult] = []
 	var worker_ms := 0.0
+	var worker_thread_id := 0
 	var error := ""
 
 	static func execute(job: _SplineJob) -> void:
@@ -353,19 +356,26 @@ class _SpanNode extends RefCounted:
 
 
 var _bound_curve: Curve3D
+var _last_built_curve: Curve3D
 var _template: _MeshTemplate
 var _template_dirty := true
 var _spans: Array[_SpanNode] = []
 var _last_frames: CurveFrames
+var _last_span_length := -1.0
+var _last_seg_count := -1
 var _debug_mesh_inst: MeshInstance3D
 var _task_id := -1
 var _active_job: _SplineJob
+var _retired_tasks: Array[int] = []
 var _generation := 0
+var _build_commits := 0
 var _auto_queued := false
+var _needs_rebuild := false
 var _process_calls := 0
 var _last_stats := {
 	"spans": 0, "rebuilt_spans": PackedInt32Array(), "draw_calls": 0, "vertices": 0, "triangles": 0,
-	"worker_ms": 0.0, "commit_ms": 0.0, "total_length": 0.0, "closed": false, "error": "",
+	"worker_ms": 0.0, "commit_ms": 0.0, "total_length": 0.0, "closed": false,
+	"worker_thread_id": 0, "main_thread_id": 0, "error": "",
 }
 
 
@@ -384,12 +394,20 @@ func _ready() -> void:
 
 func _enter_tree() -> void:
 	_connect_curve()
+	if not _spans.is_empty() and effective_curve() != _last_built_curve:
+		_needs_rebuild = true
+	if _needs_rebuild and auto_rebuild:
+		_needs_rebuild = false
+		_schedule_auto_rebuild()
 
 
 func _exit_tree() -> void:
+	var had_pending := _task_id != -1 or _auto_queued
 	_cancel_and_wait()
 	_disconnect_curve()
 	_auto_queued = false
+	if had_pending:
+		_needs_rebuild = true
 	set_process(false)
 
 
@@ -401,10 +419,11 @@ func _notification(what: int) -> void:
 
 func _process(_delta: float) -> void:
 	_process_calls += 1
-	if _task_id == -1:
+	_reap_retired_tasks(false)
+	if _task_id != -1:
+		poll_async()
+	elif _retired_tasks.is_empty():
 		set_process(false)
-		return
-	poll_async()
 
 
 ## Returns `curve` when set, else the parent `Path3D.curve` when parented under a `Path3D`.
@@ -417,10 +436,16 @@ func effective_curve() -> Curve3D:
 	return null
 
 
+## True when this node is currently listening to `c.changed` (used by the editor plugin to avoid duplicate builds).
+func is_bound_to_curve(c: Curve3D) -> bool:
+	return c != null and _bound_curve == c and is_instance_valid(c) and c.changed.is_connected(_on_curve_changed)
+
+
 ## Synchronously builds or incrementally updates changed spans. Returns indices of rebuilt spans.
 func rebuild(force_all: bool = false) -> PackedInt32Array:
 	_cancel_and_wait()
 	_auto_queued = false
+	_needs_rebuild = false
 	var job := _prepare_job(force_all)
 	if job == null:
 		return PackedInt32Array()
@@ -428,10 +453,12 @@ func rebuild(force_all: bool = false) -> PackedInt32Array:
 	return _commit_job(job)
 
 
-## Launches span construction off the main thread on `WorkerThreadPool`. Returns true when dispatched.
+## Launches span construction off the main thread on `WorkerThreadPool` without blocking the main thread
+## if a previous worker job is still finishing. Returns true when dispatched.
 func rebuild_async(force_all: bool = false) -> bool:
-	_cancel_and_wait()
+	_retire_active_async()
 	_auto_queued = false
+	_needs_rebuild = false
 	var job := _prepare_job(force_all)
 	if job == null:
 		return false
@@ -448,14 +475,17 @@ func is_building() -> bool:
 
 ## Polls a running async build and commits it on the main thread once complete. Returns true if committed.
 func poll_async() -> bool:
+	_reap_retired_tasks(false)
 	if _task_id == -1:
-		set_process(false)
+		if _retired_tasks.is_empty():
+			set_process(false)
 		return false
 	if not WorkerThreadPool.is_task_completed(_task_id):
 		return false
 	WorkerThreadPool.wait_for_task_completion(_task_id)
 	_task_id = -1
-	set_process(false)
+	if _retired_tasks.is_empty():
+		set_process(false)
 	var job := _active_job
 	_active_job = null
 	if job == null or job.cancelled or job.generation != _generation:
@@ -464,9 +494,11 @@ func poll_async() -> bool:
 	return true
 
 
-## Blocks until any in-flight worker build finishes and commits it on the main thread.
+## Blocks until any in-flight worker build (and retired superseded tasks) finishes and commits on the main thread.
 func wait_for_build() -> PackedInt32Array:
+	_reap_retired_tasks(true)
 	if _task_id == -1:
+		set_process(false)
 		return _last_stats["rebuilt_spans"] as PackedInt32Array
 	WorkerThreadPool.wait_for_task_completion(_task_id)
 	_task_id = -1
@@ -482,12 +514,17 @@ func wait_for_build() -> PackedInt32Array:
 func clear() -> void:
 	_cancel_and_wait()
 	_auto_queued = false
+	_needs_rebuild = false
 	_free_all_spans()
 	_last_frames = null
+	_last_built_curve = null
+	_last_span_length = -1.0
+	_last_seg_count = -1
 	_free_debug_mesh()
 	_last_stats = {
 		"spans": 0, "rebuilt_spans": PackedInt32Array(), "draw_calls": 0, "vertices": 0, "triangles": 0,
-		"worker_ms": 0.0, "commit_ms": 0.0, "total_length": 0.0, "closed": false, "error": "",
+		"worker_ms": 0.0, "commit_ms": 0.0, "total_length": 0.0, "closed": false,
+		"worker_thread_id": 0, "main_thread_id": OS.get_main_thread_id(), "error": "",
 	}
 
 
@@ -536,6 +573,16 @@ func get_last_frames() -> CurveFrames:
 ## Returns count of `_process` invocations (stays 0 while idle).
 func get_process_call_count() -> int:
 	return _process_calls
+
+
+## Returns total completed build commits (useful for detecting duplicate rebuilds).
+func get_build_commit_count() -> int:
+	return _build_commits
+
+
+## Returns count of superseded worker tasks still waiting to be reaped (0 when idle).
+func get_retired_task_count() -> int:
+	return _retired_tasks.size()
 
 
 ## Deterministic SHA-256 over every span's vertices, normals, UVs, indices and collision faces.
@@ -593,7 +640,10 @@ func _on_curve_changed() -> void:
 
 
 func _schedule_auto_rebuild() -> void:
-	if not auto_rebuild or not is_inside_tree():
+	if not auto_rebuild:
+		return
+	if not is_inside_tree():
+		_needs_rebuild = true
 		return
 	if _auto_queued:
 		return
@@ -606,11 +656,36 @@ func _run_auto_rebuild() -> void:
 		return
 	_auto_queued = false
 	if not is_inside_tree():
+		_needs_rebuild = true
 		return
 	if use_threads:
 		rebuild_async(false)
 	else:
 		rebuild(false)
+
+
+func _retire_active_async() -> void:
+	_generation += 1
+	if _active_job != null:
+		_active_job.cancelled = true
+	if _task_id != -1:
+		if WorkerThreadPool.is_task_completed(_task_id):
+			WorkerThreadPool.wait_for_task_completion(_task_id)
+		else:
+			_retired_tasks.append(_task_id)
+		_task_id = -1
+	_active_job = null
+	_reap_retired_tasks(false)
+
+
+func _reap_retired_tasks(blocking: bool) -> void:
+	var i := _retired_tasks.size() - 1
+	while i >= 0:
+		var tid := _retired_tasks[i]
+		if blocking or WorkerThreadPool.is_task_completed(tid):
+			WorkerThreadPool.wait_for_task_completion(tid)
+			_retired_tasks.remove_at(i)
+		i -= 1
 
 
 func _cancel_and_wait() -> void:
@@ -621,6 +696,7 @@ func _cancel_and_wait() -> void:
 		WorkerThreadPool.wait_for_task_completion(_task_id)
 		_task_id = -1
 	_active_job = null
+	_reap_retired_tasks(true)
 	set_process(false)
 
 
@@ -645,7 +721,7 @@ func _prepare_job(force_all: bool) -> _SplineJob:
 		_last_stats["error"] = snap.error
 		rebuilt.emit(PackedInt32Array())
 		return null
-	if _template_dirty or _template == null:
+	if force_all or _template_dirty or _template == null:
 		_template = _build_template()
 		_template_dirty = false
 	if not _template.valid:
@@ -669,8 +745,9 @@ func _prepare_job(force_all: bool) -> _SplineJob:
 	job.generate_collision = generate_collision
 	job.force_all = force_all
 	job.param_hash = _compute_param_hash(_template.template_hash)
-	if not force_all and not _spans.is_empty():
+	if not force_all and not _spans.is_empty() and is_equal_approx(span_length, _last_span_length):
 		var sc := _spans.size()
+		job.prev_seg_count = _last_seg_count
 		job.prev_hashes.resize(sc)
 		job.prev_seg_starts.resize(sc)
 		job.prev_seg_ends.resize(sc)
@@ -795,6 +872,11 @@ func _commit_job(job: _SplineJob) -> PackedInt32Array:
 		total_draws += sp.surface_count
 
 	_last_frames = job.frames
+	_last_built_curve = effective_curve()
+	_last_span_length = job.span_length
+	_last_seg_count = job.frames.seg_count
+	_needs_rebuild = false
+	_build_commits += 1
 	_refresh_debug_mesh()
 	var commit_ms := (Time.get_ticks_usec() - commit_start) / 1000.0
 	_last_stats = {
@@ -807,6 +889,8 @@ func _commit_job(job: _SplineJob) -> PackedInt32Array:
 		"commit_ms": commit_ms,
 		"total_length": job.frames.total_length,
 		"closed": job.frames.is_loop,
+		"worker_thread_id": job.worker_thread_id,
+		"main_thread_id": OS.get_main_thread_id(),
 		"error": "",
 	}
 	# Emit AFTER all internal state is updated so re-entrant listeners always observe consistent state.
@@ -948,6 +1032,8 @@ func _build_template() -> _MeshTemplate:
 func _extract_surfaces(mesh: Mesh, is_body: bool, axis_min: float, axis_max: float,
 		mat_map: Dictionary, mats: Array[Material]) -> Array[_SurfaceTemplate]:
 	var out: Array[_SurfaceTemplate] = []
+	if mesh is PointMesh:
+		return out
 	var inv_len := 1.0 / (axis_max - axis_min) if is_body and (axis_max - axis_min) > 1e-6 else 1.0
 	for si in mesh.get_surface_count():
 		if mesh is ArrayMesh and (mesh as ArrayMesh).surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
@@ -957,7 +1043,7 @@ func _extract_surfaces(mesh: Mesh, is_body: bool, axis_min: float, axis_max: flo
 			continue
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var vc := verts.size()
-		if vc == 0:
+		if vc < 3:
 			continue
 		var nrms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
 		var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
@@ -966,6 +1052,20 @@ func _extract_surfaces(mesh: Mesh, is_body: bool, axis_min: float, axis_max: flo
 			idxs.resize(vc)
 			for i in vc:
 				idxs[i] = i
+		if idxs.size() < 3 or idxs.size() % 3 != 0:
+			continue
+		var bad_surface := false
+		for idx_val in idxs:
+			if idx_val < 0 or idx_val >= vc:
+				bad_surface = true
+				break
+		if not bad_surface:
+			for v_check in verts:
+				if not v_check.is_finite():
+					bad_surface = true
+					break
+		if bad_surface:
+			continue
 		var mat := mesh.surface_get_material(si)
 		var mat_key := mat.get_instance_id() if mat != null else 0
 		var slot: int
@@ -1092,6 +1192,8 @@ static func evaluate_curve_rmf(snap: CurveSnapshot, sample_step_m: float, mode: 
 	if not snap.valid:
 		return f
 	var step := maxf(sample_step_m, 0.05)
+	if absf(sag_h) > 1e-6 and sag_span > 1e-4:
+		step = minf(step, maxf(sag_span / 8.0, 0.05))
 	var n_pts := snap.points.size()
 	var seg_subdivs := PackedInt32Array()
 	seg_subdivs.resize(snap.seg_count)
@@ -1104,7 +1206,7 @@ static func evaluate_curve_rmf(snap: CurveSnapshot, sample_step_m: float, mode: 
 		var p3 := snap.points[ib]
 		var p2 := p3 + snap.ins[ib]
 		var chord := p0.distance_to(p1) + p1.distance_to(p2) + p2.distance_to(p3)
-		var sub := clampi(ceili(chord / step), 4, 64)
+		var sub := clampi(ceili(chord / step), 4, 2048)
 		seg_subdivs[seg] = sub
 		total_samples += sub
 
@@ -1190,8 +1292,8 @@ static func evaluate_curve_rmf(snap: CurveSnapshot, sample_step_m: float, mode: 
 		f.seg_s_start[seg] = s[f.seg_sample_start[seg]]
 		f.seg_s_end[seg] = s[f.seg_sample_end[seg]]
 
-	# Normalize tangents, falling back cleanly across any zero-derivative cusp.
-	var last_valid_t := Vector3.FORWARD
+	# Normalize tangents, repairing both leading and interior zero-derivative cusps cleanly.
+	var last_valid_t := Vector3.ZERO
 	for i in total_samples:
 		var t := fwd[i]
 		if t.length_squared() <= 1e-12:
@@ -1204,6 +1306,9 @@ static func evaluate_curve_rmf(snap: CurveSnapshot, sample_step_m: float, mode: 
 	for i in range(total_samples - 2, -1, -1):
 		if fwd[i].length_squared() <= 1e-12:
 			fwd[i] = fwd[i + 1]
+	if fwd[0].length_squared() <= 1e-12:
+		for i in total_samples:
+			fwd[i] = Vector3.FORWARD
 
 	var right := PackedVector3Array()
 	var up := PackedVector3Array()
@@ -1239,6 +1344,7 @@ static func evaluate_curve_rmf(snap: CurveSnapshot, sample_step_m: float, mode: 
 			var cos_a := clampf(r_end.dot(r0), -1.0, 1.0)
 			var sin_a := r_end.cross(r0).dot(t0)
 			var closure_twist := atan2(sin_a, cos_a)
+			f.raw_closure_twist_rad = closure_twist
 			if absf(closure_twist) > 1e-7:
 				var inv_run := 1.0 / run
 				for i in total_samples:
@@ -1289,16 +1395,16 @@ static func _rmf_step(p_curr: Vector3, t_curr: Vector3, r_curr: Vector3,
 
 
 ## Partitions a curve into stable ~`target_span_m` spans aligned to Bézier segment boundaries when possible,
-## keeping existing span boundaries across control-point edits so unaffected spans never shift or rebuild.
-static func partition_spans(f: CurveFrames, target_span_m: float,
+## skipping zero-length segments and keeping existing buckets across control-point edits so unaffected spans never rebuild.
+static func partition_spans(f: CurveFrames, target_span_m: float, prev_seg_count: int,
 		prev_seg_starts: PackedInt32Array, prev_seg_ends: PackedInt32Array,
 		prev_u_starts: PackedFloat32Array, prev_u_ends: PackedFloat32Array) -> Array[SpanRange]:
 	var out: Array[SpanRange] = []
 	if f.total_length <= 1e-6 or f.seg_count <= 0:
 		return out
-	# Reuse previous segment-to-span buckets when topology matches and no span grew excessively.
+	# Reuse previous segment-to-span buckets when topology matches and no span grew excessively or collapsed.
 	var prev_count := prev_seg_starts.size()
-	if prev_count > 0 and prev_seg_ends[prev_count - 1] == f.seg_count - 1:
+	if prev_count > 0 and prev_seg_count == f.seg_count:
 		var valid_prev := true
 		for i in prev_count:
 			var a := prev_seg_starts[i]
@@ -1319,6 +1425,9 @@ static func partition_spans(f: CurveFrames, target_span_m: float,
 	var seg := 0
 	while seg < f.seg_count:
 		var seg_len := f.seg_s_end[seg] - f.seg_s_start[seg]
+		if seg_len <= 1e-5:
+			seg += 1
+			continue
 		if seg_len > target_span_m * 1.25:
 			var sub := maxi(1, roundi(seg_len / target_span_m))
 			for k in sub:
@@ -1326,15 +1435,20 @@ static func partition_spans(f: CurveFrames, target_span_m: float,
 			seg += 1
 		else:
 			var start_seg := seg
+			var last_non_empty := seg
 			var accum := seg_len
 			seg += 1
 			while seg < f.seg_count:
 				var next_len := f.seg_s_end[seg] - f.seg_s_start[seg]
+				if next_len <= 1e-5:
+					seg += 1
+					continue
 				if next_len > target_span_m * 1.25 or accum + next_len > target_span_m * 1.15:
 					break
 				accum += next_len
+				last_non_empty = seg
 				seg += 1
-			out.append(_make_span_range(f, start_seg, seg - 1, 0.0, 1.0))
+			out.append(_make_span_range(f, start_seg, last_non_empty, 0.0, 1.0))
 	return out
 
 
@@ -1396,6 +1510,7 @@ static func _sample_frame_at_s(f: CurveFrames, target_s: float, hint_idx: int) -
 
 static func _execute_job(job: _SplineJob) -> void:
 	var started := Time.get_ticks_usec()
+	job.worker_thread_id = OS.get_thread_caller_id()
 	if job.cancelled:
 		return
 	var frames := evaluate_curve_rmf(job.snap, job.sample_step, job.frame_mode, job.sag_height, job.sag_span_length)
@@ -1404,7 +1519,7 @@ static func _execute_job(job: _SplineJob) -> void:
 		job.error = "zero_length_curve"
 		job.worker_ms = (Time.get_ticks_usec() - started) / 1000.0
 		return
-	var ranges := partition_spans(frames, job.span_length,
+	var ranges := partition_spans(frames, job.span_length, job.prev_seg_count,
 			job.prev_seg_starts, job.prev_seg_ends, job.prev_u_starts, job.prev_u_ends)
 	var span_count := ranges.size()
 	job.span_results.resize(span_count)
@@ -1455,7 +1570,10 @@ static func _build_span_geometry(job: _SplineJob, f: CurveFrames, sr: SpanRange,
 			tail_len = 0.0
 
 	# Build O(1) uniform arc-length grid for this span so vertex bending requires no binary search.
-	var grid_steps := clampi(ceili(span_len / maxf(job.sample_step, 0.05)), 2, 256)
+	var eff_step := maxf(job.sample_step, 0.05)
+	if absf(job.sag_height) > 1e-6 and job.sag_span_length > 1e-4:
+		eff_step = minf(eff_step, maxf(job.sag_span_length / 8.0, 0.05))
+	var grid_steps := clampi(ceili(span_len / eff_step), 2, 2048)
 	var grid_n := grid_steps + 1
 	var gp := PackedVector3Array()
 	var gr := PackedVector3Array()
@@ -1590,6 +1708,8 @@ static func _build_span_geometry(job: _SplineJob, f: CurveFrames, sr: SpanRange,
 		var tile_uv := job.tile_uv
 
 		for p in piece_count:
+			if job.cancelled:
+				return
 			var d0 := float(p) * piece_len
 			var cur_len := tail_len if (tail_len > 0.0 and p == piece_count - 1) else piece_len
 			var d1 := span_len if (p == piece_count - 1) else d0 + cur_len
