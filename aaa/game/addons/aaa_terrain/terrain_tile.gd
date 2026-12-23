@@ -104,8 +104,8 @@ func refresh_bounds() -> void:
 func sample_height_local(lx: float, lz: float) -> float:
 	var cx := clampf(lx, 0.0, float(cells))
 	var cz := clampf(lz, 0.0, float(cells))
-	var x0 := mini(int(floor(cx)), cells - 1)
-	var z0 := mini(int(floor(cz)), cells - 1)
+	var x0 := mini(floori(cx), cells - 1)
+	var z0 := mini(floori(cz), cells - 1)
 	var fx := cx - float(x0)
 	var fz := cz - float(z0)
 	var row0 := z0 * samples
@@ -123,8 +123,8 @@ func sample_height_local(lx: float, lz: float) -> float:
 func sample_normal_local(lx: float, lz: float, cell_size: float) -> Vector3:
 	var cx := clampf(lx, 0.0, float(cells))
 	var cz := clampf(lz, 0.0, float(cells))
-	var x0 := mini(int(floor(cx)), cells - 1)
-	var z0 := mini(int(floor(cz)), cells - 1)
+	var x0 := mini(floori(cx), cells - 1)
+	var z0 := mini(floori(cz), cells - 1)
 	var fx := cx - float(x0)
 	var fz := cz - float(z0)
 	var row0 := z0 * samples
@@ -142,8 +142,8 @@ func sample_normal_local(lx: float, lz: float, cell_size: float) -> Vector3:
 func sample_hole_local(lx: float, lz: float) -> float:
 	var cx := clampf(lx, 0.0, float(cells))
 	var cz := clampf(lz, 0.0, float(cells))
-	var x0 := mini(int(floor(cx)), cells - 1)
-	var z0 := mini(int(floor(cz)), cells - 1)
+	var x0 := mini(floori(cx), cells - 1)
+	var z0 := mini(floori(cz), cells - 1)
 	var fx := cx - float(x0)
 	var fz := cz - float(z0)
 	var row0 := z0 * samples

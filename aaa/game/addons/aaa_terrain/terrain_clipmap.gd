@@ -54,7 +54,7 @@ static func required_levels(extent_m: float, cell_size: float, patch_cells: int)
 ## Snapped grid origin (metres, relative to terrain origin) for a level with patch width `patch_world`.
 static func snapped_origin(cam_rel: float, patch_world: float) -> float:
 	var snap := 2.0 * patch_world
-	return floor(cam_rel / snap) * snap
+	return floorf(cam_rel / snap) * snap
 
 
 ## Builds the single shared `patch_cells x patch_cells` grid mesh with vertices at integer `(u, 0, v)` and
@@ -110,10 +110,10 @@ static func morph_vertex(
 	patch_cells: int,
 	morph_enabled: bool,
 ) -> Vector2:
-	var gx := round((wx - terrain_origin.x) / step_m)
-	var gz := round((wz - terrain_origin.y) / step_m)
-	var fx := gx - 2.0 * floor(gx * 0.5)
-	var fz := gz - 2.0 * floor(gz * 0.5)
+	var gx := roundf((wx - terrain_origin.x) / step_m)
+	var gz := roundf((wz - terrain_origin.y) / step_m)
+	var fx := gx - 2.0 * floorf(gx * 0.5)
+	var fz := gz - 2.0 * floorf(gz * 0.5)
 	var patch_world := step_m * float(patch_cells)
 	var cheb := maxf(absf(wx - cam_xz.x), absf(wz - cam_xz.y))
 	var m_start := MORPH_START_RATIO * patch_world

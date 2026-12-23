@@ -136,8 +136,8 @@ func _check_clipmap() -> Dictionary:
 					max_inner_alpha = maxf(max_inner_alpha, clampf((cheb - 6.2 * pw) / (1.6 * pw), 0.0, 1.0))
 					var m_fine := Clipmap.morph_vertex(p.x, p.y, origin, size, cam, step_m, 8, true)
 					var c_step := step_m * 2.0
-					var cx := floor(round(p.x / step_m) * 0.5) * c_step
-					var cz := floor(round(p.y / step_m) * 0.5) * c_step
+					var cx := floorf(roundf(p.x / step_m) * 0.5) * c_step
+					var cz := floorf(roundf(p.y / step_m) * 0.5) * c_step
 					var m_coarse := Clipmap.morph_vertex(cx, cz, origin, size, cam, c_step, 8, l + 1 < levels - 1)
 					max_crack = maxf(max_crack, m_fine.distance_to(m_coarse))
 			step_m *= 2.0
