@@ -1,20 +1,24 @@
 class_name AaaSoundPropagation
 extends Node3D
 ## Light-path room-and-portal acoustic propagation and occlusion driver for existing AudioStreamPlayer3D nodes.
-## Discovers rooms (`aaa_audio_zone`) and openings (`aaa_audio_portal`), finds the shortest portal ways plus the
-## direct mass-law wall path, cross-fades between two near-equal openings, and drives each player's virtual
-## position, volume and low-pass filter with exponential smoothing so nothing jumps when paths change or doors
-## shut. Solves at most `max_updates_per_frame` players per step in round-robin order using preallocated scratch
-## buffers (zero per-frame allocation). Set `external_solver` to plug in a future backend (e.g. Steam Audio).
+## Discovers rooms (`aaa_audio_zone`) and openings (`aaa_audio_portal`) lazily regardless of scene-tree order,
+## finds Pareto-optimal shortest portal ways plus the direct mass-law wall path, cross-fades between two
+## near-equal openings, and drives each player's virtual position, volume and low-pass filter (via a dedicated
+## per-source AudioEffectLowPassFilter bus so muffling works even at close range where Godot's distance-coupled
+## attenuation filter is bypassed) with exponential smoothing. Solves at most `max_updates_per_frame` players per
+## step in round-robin order using preallocated buffers (zero per-frame allocation). Set `external_solver` to
+## plug in a future backend (e.g. Steam Audio).
 
 const Acoustics := preload("res://addons/aaa_audio/acoustics.gd")
 const AudioPortal := preload("res://addons/aaa_audio/audio_portal.gd")
 
 const MAX_HOPS := 16
 const MAX_HITS := 64
-const WALL_MERGE_M := 0.35  ## Touching room walls within one wall thickness merge into one partition.
+const LABELS_PER_PORTAL := 4  ## Pareto-optimal (dist, loss) labels per portal (shift by 2).
+const WALL_MERGE_M := 0.35  ## Perpendicular wall thickness below which adjacent room faces merge into one wall.
 const MIN_DIST_M := 0.25
 const OCCLUDED_FILTER_DB := -24.0
+const LPF_BYPASS_HZ := 19500.0
 
 ## Listener node used in `_physics_process`; empty falls back to the viewport's Camera3D.
 @export var listener: Node3D
@@ -24,7 +28,9 @@ const OCCLUDED_FILTER_DB := -24.0
 @export_range(0.0, 2.0, 0.01, "suffix:s") var smoothing_seconds := 0.12
 ## Effective-length window (m) over which two near-equal openings cross-fade instead of snapping.
 @export_range(0.1, 20.0, 0.1, "suffix:m") var crossfade_distance_m := 2.0
-## Auto-register parent (if AudioStreamPlayer3D) or scene AudioStreamPlayer3D nodes on `_ready`.
+## Maximum dedicated low-pass buses created on AudioServer for distance-independent close-range muffling (0 = off).
+@export_range(0, 64) var max_filter_buses := 8
+## Auto-register parent (if AudioStreamPlayer3D) or scene AudioStreamPlayer3D nodes on first step.
 @export var auto_discover := true
 ## Draws live propagation paths and portal rectangles using one world-space ImmediateMesh.
 @export var debug_draw := false
@@ -36,32 +42,38 @@ var last_frame_updates := 0
 var total_updates := 0
 
 var _entries: Array[_Entry] = []
-var _by_player: Dictionary[AudioStreamPlayer3D, _Entry] = {}
+var _by_id: Dictionary[int, _Entry] = {}
 var _rooms: Array[_Room] = []  # index 0 = open air; 1..R = for_listener audio_zone rooms
 var _portals: Array[_Portal] = []
 var _cursor := 0
 var _graph_built := false
+var _discovered := false
+var _filter_bus_count := 0
 
-var _dijk_eff := PackedFloat32Array()
-var _dijk_dist := PackedFloat32Array()
-var _dijk_door := PackedFloat32Array()
-var _dijk_prev := PackedInt32Array()
-var _dijk_vis := PackedByteArray()
+var _lbl_dist := PackedFloat32Array()
+var _lbl_loss := PackedFloat32Array()
+var _lbl_eff := PackedFloat32Array()
+var _lbl_prev := PackedInt32Array()
+var _lbl_state := PackedByteArray()  # 0 = empty, 1 = open, 2 = settled
 var _path_pids := PackedInt32Array()
 var _path_pts := PackedVector3Array()
 var _wall_t := PackedFloat32Array()
 var _wall_room := PackedInt32Array()
+var _wall_nrm := PackedVector3Array()
 var _wall_bands := PackedFloat32Array()
 var _tmp_bands := PackedFloat32Array()
 var _c1: _Cand
 var _c2: _Cand
+var _best_p: _Cand
 var _debug_instance: MeshInstance3D = null
 var _debug_mesh: ImmediateMesh = null
+var _debug_begun := false
 
 
 class _Room extends RefCounted:
 	var node: Node3D
 	var inv := Transform3D.IDENTITY
+	var basis := Basis.IDENTITY
 	var half := Vector3.ZERO
 	var prio := -2147483648
 	var vol := INF
@@ -96,6 +108,7 @@ class _Cand extends RefCounted:
 
 class _Entry extends RefCounted:
 	var player: AudioStreamPlayer3D
+	var player_id := 0
 	var anchor: Node3D
 	var parent3d: Node3D
 	var local_pos := Vector3.ZERO
@@ -104,6 +117,10 @@ class _Entry extends RefCounted:
 	var base_vol_db := 0.0
 	var base_cut_hz := 5000.0
 	var base_filt_db := -24.0
+	var base_bus := &"Master"
+	var filter_bus := &""
+	var lpf: AudioEffectLowPassFilter = null
+	var lpf_enabled := false
 	var init := false
 	var t_dir := Vector3.FORWARD
 	var t_dist := 1.0
@@ -132,25 +149,31 @@ class _Entry extends RefCounted:
 		path2.resize(MAX_HOPS + 2)
 
 
-func _ready() -> void:
-	add_to_group(&"aaa_state")
+func _init() -> void:
 	_c1 = _Cand.new()
 	_c2 = _Cand.new()
+	_best_p = _Cand.new()
 	_path_pids.resize(MAX_HOPS)
 	_path_pts.resize(MAX_HOPS + 2)
 	_wall_t.resize(MAX_HITS)
 	_wall_room.resize(MAX_HITS)
+	_wall_nrm.resize(MAX_HITS)
 	_wall_bands.resize(Acoustics.BAND_COUNT)
 	_tmp_bands.resize(Acoustics.BAND_COUNT)
-	rebuild_graph()
-	if auto_discover:
-		_discover_players()
+
+
+func _enter_tree() -> void:
+	add_to_group(&"aaa_state")
 
 
 func _exit_tree() -> void:
 	for e in _entries:
-		if is_instance_valid(e.player):
-			_restore(e)
+		_restore(e)
+	_entries.clear()
+	_by_id.clear()
+	_cursor = 0
+	_graph_built = false
+	_discovered = false
 
 
 func _physics_process(delta: float) -> void:
@@ -174,6 +197,7 @@ func rebuild_graph() -> void:
 			var sz: Vector3 = z.get(&"size")
 			rm.node = z
 			rm.inv = z.global_transform.affine_inverse()
+			rm.basis = z.global_transform.basis.orthonormalized()
 			rm.half = sz * 0.5
 			rm.prio = int(z.get(&"priority"))
 			rm.vol = sz.x * sz.y * sz.z
@@ -202,20 +226,24 @@ func rebuild_graph() -> void:
 			_rooms[pr.ra].portals.append(pid)
 			if pr.rb != pr.ra:
 				_rooms[pr.rb].portals.append(pid)
-	var pc := _portals.size()
-	_dijk_eff.resize(pc)
-	_dijk_dist.resize(pc)
-	_dijk_door.resize(pc)
-	_dijk_prev.resize(pc)
-	_dijk_vis.resize(pc)
+	var lc := _portals.size() * LABELS_PER_PORTAL
+	_lbl_dist.resize(lc)
+	_lbl_loss.resize(lc)
+	_lbl_eff.resize(lc)
+	_lbl_prev.resize(lc)
+	_lbl_state.resize(lc)
 
 
 ## Registers an existing AudioStreamPlayer3D to be driven by this component.
 func register_player(player: AudioStreamPlayer3D, anchor: Node3D = null) -> void:
-	if player == null or _by_player.has(player):
+	if not is_instance_valid(player):
+		return
+	var pid := player.get_instance_id()
+	if _by_id.has(pid):
 		return
 	var e := _Entry.new()
 	e.player = player
+	e.player_id = pid
 	e.anchor = anchor
 	e.parent3d = player.get_parent() as Node3D
 	e.local_pos = player.position
@@ -225,35 +253,54 @@ func register_player(player: AudioStreamPlayer3D, anchor: Node3D = null) -> void
 	e.base_vol_db = player.volume_db
 	e.base_cut_hz = player.attenuation_filter_cutoff_hz
 	e.base_filt_db = player.attenuation_filter_db
+	e.base_bus = player.bus
+	_attach_filter_bus(e)
 	_entries.append(e)
-	_by_player[player] = e
+	_by_id[pid] = e
 
 
-## Stops driving `player` and restores its original position, volume and filter settings.
+## Stops driving `player` and restores its original position, volume, bus and filter settings.
 func unregister_player(player: AudioStreamPlayer3D) -> void:
-	if not _by_player.has(player):
+	if not is_instance_valid(player):
 		return
-	var e: _Entry = _by_player[player]
+	var pid := player.get_instance_id()
+	if not _by_id.has(pid):
+		return
+	var e: _Entry = _by_id[pid]
+	var idx := _entries.find(e)
 	_restore(e)
-	_by_player.erase(player)
-	_entries.erase(e)
-	_cursor = mini(_cursor, maxi(_entries.size() - 1, 0))
+	_by_id.erase(pid)
+	if idx >= 0:
+		_entries.remove_at(idx)
+		if idx < _cursor:
+			_cursor -= 1
+	if _entries.is_empty():
+		_cursor = 0
+	elif _cursor >= _entries.size():
+		_cursor %= _entries.size()
 
 
 ## Explicitly updates the true world source position of a registered player.
 func set_source_position(player: AudioStreamPlayer3D, world_pos: Vector3) -> void:
-	if not _by_player.has(player):
+	if not is_instance_valid(player):
 		return
-	var e: _Entry = _by_player[player]
+	var pid := player.get_instance_id()
+	if not _by_id.has(pid):
+		return
+	var e: _Entry = _by_id[pid]
 	e.world_pos = world_pos
 	e.local_pos = e.parent3d.to_local(world_pos) if e.parent3d != null and is_instance_valid(e.parent3d) else world_pos
 
 
-## Steps propagation: solves at most `max_updates_per_frame` players (zero allocation), smooths and applies all
-## players, and updates debug lines when `debug_draw` is true. Returns how many players were solved this step.
+## Steps propagation: lazily builds the graph, prunes freed players, syncs all source positions, solves at most
+## `max_updates_per_frame` players (zero allocation), smooths/applies all players, and draws debug paths.
 func step(delta: float, listener_pos: Vector3) -> int:
 	if not _graph_built:
 		rebuild_graph()
+	if auto_discover and not _discovered:
+		_discovered = true
+		_discover_players()
+	_prune_invalid()
 	for pr in _portals:
 		if not is_instance_valid(pr.node):
 			continue
@@ -264,20 +311,20 @@ func step(delta: float, listener_pos: Vector3) -> int:
 			pr.loss = Acoustics.broadband_loss_db(_tmp_bands)
 			pr.cut = Acoustics.bands_cutoff_hz(_tmp_bands)
 	var n := _entries.size()
+	for i in n:
+		_sync_source_pos(_entries[i])
 	var budget := mini(n, maxi(max_updates_per_frame, 1))
 	var dst_room := _find_room(listener_pos)
 	var solved := 0
 	for _i in budget:
 		var e := _entries[_cursor]
 		_cursor = (_cursor + 1) % n
-		if is_instance_valid(e.player):
-			_sync_source_pos(e)
-			_solve_entry(e, listener_pos, dst_room)
-			solved += 1
+		_solve_entry(e, listener_pos, dst_room)
+		solved += 1
 	var alpha := 1.0 if smoothing_seconds <= 0.0 else (1.0 - exp(-maxf(delta, 0.0) / smoothing_seconds))
 	for i in n:
 		var e := _entries[i]
-		if is_instance_valid(e.player) and e.init:
+		if e.init:
 			_smooth_and_apply(e, listener_pos, alpha)
 	last_frame_updates = solved
 	total_updates += solved
@@ -290,9 +337,12 @@ func step(delta: float, listener_pos: Vector3) -> int:
 
 ## Diagnostic snapshot of a player's propagation state (for tests/tools, not called in the hot loop).
 func inspect(player: AudioStreamPlayer3D) -> Dictionary:
-	if not _by_player.has(player):
+	if not is_instance_valid(player):
 		return {}
-	var e: _Entry = _by_player[player]
+	var pid := player.get_instance_id()
+	if not _by_id.has(pid):
+		return {}
+	var e: _Entry = _by_id[pid]
 	var pts: Array[Vector3] = []
 	for i in e.n1:
 		pts.append(e.path1[i])
@@ -305,12 +355,64 @@ func inspect(player: AudioStreamPlayer3D) -> Dictionary:
 		"path_length_m": e.p1_len, "portal_count": e.hops,
 		"primary_portal": e.p1, "secondary_portal": e.p2, "secondary_weight": e.w2,
 		"direct_wall_count": e.walls, "direct_loss_db": e.wall_loss,
+		"filter_bus": String(e.filter_bus), "lpf_enabled": e.lpf_enabled,
+		"lpf_cutoff_hz": e.lpf.cutoff_hz if e.lpf != null else e.player.attenuation_filter_cutoff_hz,
 		"virtual_position": e.player.global_position, "path_points": pts,
 	}
 
 
 func aaa_get_state() -> Dictionary:
 	return {"audio.propagation.sources": _entries.size(), "audio.propagation.updates": last_frame_updates}
+
+
+func _attach_filter_bus(e: _Entry) -> void:
+	if max_filter_buses <= 0 or _filter_bus_count >= max_filter_buses:
+		return
+	var send_bus := e.base_bus if AudioServer.get_bus_index(e.base_bus) >= 0 else &"Master"
+	var bname := StringName("AaaProp_%d_%d" % [get_instance_id(), e.player_id])
+	AudioServer.add_bus()
+	var idx := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(idx, bname)
+	AudioServer.set_bus_send(idx, send_bus)
+	var lpf := AudioEffectLowPassFilter.new()
+	lpf.cutoff_hz = Acoustics.MAX_CUTOFF_HZ
+	lpf.db = AudioEffectFilter.FILTER_12DB
+	AudioServer.add_bus_effect(idx, lpf)
+	AudioServer.set_bus_effect_enabled(idx, 0, false)
+	e.filter_bus = bname
+	e.lpf = lpf
+	e.lpf_enabled = false
+	e.player.bus = bname
+	_filter_bus_count += 1
+
+
+func _free_filter_bus(e: _Entry) -> void:
+	if e.filter_bus == &"":
+		return
+	var idx := AudioServer.get_bus_index(e.filter_bus)
+	if idx > 0:
+		AudioServer.remove_bus(idx)
+	e.filter_bus = &""
+	e.lpf = null
+	e.lpf_enabled = false
+	_filter_bus_count = maxi(_filter_bus_count - 1, 0)
+
+
+func _prune_invalid() -> void:
+	var i := _entries.size() - 1
+	while i >= 0:
+		var e := _entries[i]
+		if not is_instance_valid(e.player):
+			_free_filter_bus(e)
+			_by_id.erase(e.player_id)
+			_entries.remove_at(i)
+			if i < _cursor:
+				_cursor -= 1
+		i -= 1
+	if _entries.is_empty():
+		_cursor = 0
+	elif _cursor >= _entries.size():
+		_cursor %= _entries.size()
 
 
 func _discover_players() -> void:
@@ -330,13 +432,16 @@ func _scan_players(node: Node) -> void:
 
 
 func _restore(e: _Entry) -> void:
-	e.player.volume_db = e.base_vol_db
-	e.player.attenuation_filter_cutoff_hz = e.base_cut_hz
-	e.player.attenuation_filter_db = e.base_filt_db
-	if e.player.is_inside_tree():
-		e.player.global_position = e.world_pos
-	else:
-		e.player.position = e.local_pos
+	if is_instance_valid(e.player):
+		e.player.volume_db = e.base_vol_db
+		e.player.attenuation_filter_cutoff_hz = e.base_cut_hz
+		e.player.attenuation_filter_db = e.base_filt_db
+		e.player.bus = e.base_bus
+		if e.player.is_inside_tree():
+			e.player.global_position = e.world_pos
+		else:
+			e.player.position = e.local_pos
+	_free_filter_bus(e)
 
 
 func _room_index(zone: Node3D) -> int:
@@ -396,13 +501,25 @@ func _solve_entry(e: _Entry, dst: Vector3, dst_room: int) -> void:
 	var to_src := src - dst
 	var d_direct := to_src.length()
 	var dir_direct := to_src / d_direct if d_direct > 1e-5 else Vector3.FORWARD
-	if e.src_room == dst_room:
+	if e.src_room == dst_room and dst_room != 0:
 		e.p1_len = d_direct
 		e.path1[0] = src
 		e.path1[1] = dst
 		e.n1 = 2
 		_set_target(e, dir_direct, maxf(d_direct, MIN_DIST_M), 0.0, Acoustics.MAX_CUTOFF_HZ)
 		return
+	var traced_outdoors := false
+	if e.src_room == 0 and dst_room == 0:
+		e.walls = _trace_wall_bands(src, dst, 0, 0)
+		e.wall_loss = Acoustics.broadband_loss_db(_wall_bands)
+		traced_outdoors = true
+		if e.walls == 0 and e.wall_loss < 0.01:
+			e.p1_len = d_direct
+			e.path1[0] = src
+			e.path1[1] = dst
+			e.n1 = 2
+			_set_target(e, dir_direct, maxf(d_direct, MIN_DIST_M), 0.0, Acoustics.MAX_CUTOFF_HZ)
+			return
 
 	_find_top_portals(e, src, dst, dir_direct)
 	var e_portal := 0.0
@@ -438,8 +555,9 @@ func _solve_entry(e: _Entry, dst: Vector3, dst_room: int) -> void:
 	var e_direct := 0.0
 	var cut_wall := Acoustics.MAX_CUTOFF_HZ
 	if not (_c1.pid >= 0 and (_c1.length - d_direct) < 0.01):
-		e.walls = _trace_wall_bands(src, dst, e.src_room, dst_room)
-		e.wall_loss = Acoustics.broadband_loss_db(_wall_bands)
+		if not traced_outdoors:
+			e.walls = _trace_wall_bands(src, dst, e.src_room, dst_room)
+			e.wall_loss = Acoustics.broadband_loss_db(_wall_bands)
 		cut_wall = Acoustics.bands_cutoff_hz(_wall_bands)
 		var gd := pow(10.0, -e.wall_loss * 0.05) / maxf(d_direct, MIN_DIST_M)
 		e_direct = gd * gd
@@ -478,51 +596,65 @@ func _find_top_portals(e: _Entry, src: Vector3, dst: Vector3, fallback_dir: Vect
 	if _portals.is_empty():
 		return
 	_run_dijkstra(src, e.src_room, e.dst_room)
+	var min_hops := 2 if (e.src_room == 0 and e.dst_room == 0) else 1
 	var lportals := _rooms[e.dst_room].portals
 	for a in lportals.size():
 		var pid := lportals[a]
-		if _dijk_eff[pid] >= INF:
+		_best_p.pid = -1
+		_best_p.eff = INF
+		var best_slot := -1
+		var base := pid * LABELS_PER_PORTAL
+		for k in LABELS_PER_PORTAL:
+			var s := base + k
+			if _lbl_state[s] != 2:
+				continue
+			var hops := _build_portal_path(s, src, dst)
+			if hops < min_hops:
+				continue
+			var plen := 0.0
+			for j in hops + 1:
+				plen += _path_pts[j].distance_to(_path_pts[j + 1])
+			var bend_loss := 0.0
+			var bend_sum := 0.0
+			var door_loss := 0.0
+			var door_cut := Acoustics.MAX_CUTOFF_HZ
+			for j in hops:
+				var vin := _path_pts[j + 1] - _path_pts[j]
+				var vout := _path_pts[j + 2] - _path_pts[j + 1]
+				var prod := vin.length() * vout.length()
+				if prod > 1e-10:
+					var ang := acos(clampf(vin.dot(vout) / prod, -1.0, 1.0))
+					bend_loss += Acoustics.bend_loss_db(ang)
+					bend_sum += sin(ang * 0.5)
+				var pr := _portals[_path_pids[j]]
+				door_loss += pr.loss
+				door_cut = Acoustics.cascade_cutoff_hz(door_cut, pr.cut)
+			var tloss := bend_loss + door_loss
+			var tcut := Acoustics.cascade_cutoff_hz(Acoustics.bend_cutoff_hz(bend_sum), door_cut)
+			var eff := maxf(plen, 0.05) * pow(10.0, tloss * 0.05)
+			if eff < _best_p.eff:
+				var lv := _path_pts[hops] - dst
+				var pv := _path_pts[hops - 1] - dst
+				var dir := lv.normalized() if lv.length_squared() > 1e-8 \
+						else (pv.normalized() if pv.length_squared() > 1e-8 else fallback_dir)
+				_fill_cand(_best_p, pid, eff, plen, tloss, tcut, dir, hops)
+				best_slot = s
+		if best_slot < 0:
 			continue
-		var hops := _build_portal_path(pid, src, dst)
-		if hops <= 0:
-			continue
-		var plen := 0.0
-		for j in hops + 1:
-			plen += _path_pts[j].distance_to(_path_pts[j + 1])
-		var bend_loss := 0.0
-		var bend_sum := 0.0
-		var door_loss := 0.0
-		var door_cut := Acoustics.MAX_CUTOFF_HZ
-		for j in hops:
-			var vin := _path_pts[j + 1] - _path_pts[j]
-			var vout := _path_pts[j + 2] - _path_pts[j + 1]
-			var prod := vin.length() * vout.length()
-			if prod > 1e-10:
-				var ang := acos(clampf(vin.dot(vout) / prod, -1.0, 1.0))
-				bend_loss += Acoustics.bend_loss_db(ang)
-				bend_sum += sin(ang * 0.5)
-			var pr := _portals[_path_pids[j]]
-			door_loss += pr.loss
-			door_cut = Acoustics.cascade_cutoff_hz(door_cut, pr.cut)
-		var tloss := bend_loss + door_loss
-		var tcut := Acoustics.cascade_cutoff_hz(Acoustics.bend_cutoff_hz(bend_sum), door_cut)
-		var eff := maxf(plen, 0.05) * pow(10.0, tloss * 0.05)
-		var lv := _path_pts[hops] - dst
-		var pv := _path_pts[hops - 1] - dst
-		var dir := lv.normalized() if lv.length_squared() > 1e-8 \
-				else (pv.normalized() if pv.length_squared() > 1e-8 else fallback_dir)
-		if eff < _c1.eff:
+		if _best_p.eff < _c1.eff:
 			_copy_cand(_c2, _c1)
 			e.n2 = e.n1
 			for k in e.n1:
 				e.path2[k] = e.path1[k]
-			_fill_cand(_c1, pid, eff, plen, tloss, tcut, dir, hops)
-			e.n1 = hops + 2
+			_copy_cand(_c1, _best_p)
+			var h1 := _build_portal_path(best_slot, src, dst)
+			e.n1 = h1 + 2
 			for k in e.n1:
 				e.path1[k] = _path_pts[k]
-		elif eff < _c2.eff:
-			_fill_cand(_c2, pid, eff, plen, tloss, tcut, dir, hops)
-			e.n2 = hops + 2
+		elif _best_p.eff < _c2.eff:
+			_copy_cand(_c2, _best_p)
+			var h2 := _build_portal_path(best_slot, src, dst)
+			e.n2 = h2 + 2
 			for k in e.n2:
 				e.path2[k] = _path_pts[k]
 
@@ -541,58 +673,86 @@ static func _copy_cand(dst: _Cand, src: _Cand) -> void:
 	_fill_cand(dst, src.pid, src.eff, src.length, src.loss, src.cutoff, src.dir, src.hops)
 
 
+## Pareto-optimal multi-label Dijkstra ordered by (loss, dist) so a short high-loss prefix can never discard a
+## longer lower-loss open-door route that becomes louder after further hops.
 func _run_dijkstra(src: Vector3, src_room: int, dst_room: int) -> void:
-	var pc := _portals.size()
-	for p in pc:
-		_dijk_eff[p] = INF
-		_dijk_dist[p] = INF
-		_dijk_door[p] = 0.0
-		_dijk_prev[p] = -1
-		_dijk_vis[p] = 0
+	var lc := _lbl_state.size()
+	for s in lc:
+		_lbl_state[s] = 0
 	for pid in _rooms[src_room].portals:
 		var pr := _portals[pid]
-		var d0 := src.distance_to(pr.pos)
-		var eff0 := maxf(d0, 0.05) * pow(10.0, pr.loss * 0.05)
-		if eff0 < _dijk_eff[pid]:
-			_dijk_eff[pid] = eff0
-			_dijk_dist[pid] = d0
-			_dijk_door[pid] = pr.loss
-	for _iter in pc:
-		var u := -1
-		var best := INF
-		for p in pc:
-			if _dijk_vis[p] == 0 and _dijk_eff[p] < best:
-				best = _dijk_eff[p]
-				u = p
-		if u < 0:
+		_push_label(pid, src.distance_to(pr.pos), pr.loss, -1)
+	for _iter in lc:
+		var u_slot := -1
+		var best_loss := INF
+		var best_dist := INF
+		for s in lc:
+			if _lbl_state[s] != 1:
+				continue
+			var l := _lbl_loss[s]
+			var d := _lbl_dist[s]
+			if l < best_loss - 1e-4 or (absf(l - best_loss) <= 1e-4 and d < best_dist):
+				best_loss = l
+				best_dist = d
+				u_slot = s
+		if u_slot < 0:
 			break
-		_dijk_vis[u] = 1
+		_lbl_state[u_slot] = 2
+		var u := u_slot >> 2
 		var pu := _portals[u]
+		var ud := _lbl_dist[u_slot]
+		var ul := _lbl_loss[u_slot]
 		for side in 2:
 			var room := pu.ra if side == 0 else pu.rb
 			if room == src_room or room == dst_room:
 				continue
 			for v in _rooms[room].portals:
-				if v == u or _dijk_vis[v] != 0:
+				if v == u:
 					continue
 				var pv := _portals[v]
-				var nd := _dijk_dist[u] + pu.pos.distance_to(pv.pos)
-				var nl := _dijk_door[u] + pv.loss
-				var neff := maxf(nd, 0.05) * pow(10.0, nl * 0.05)
-				if neff < _dijk_eff[v]:
-					_dijk_eff[v] = neff
-					_dijk_dist[v] = nd
-					_dijk_door[v] = nl
-					_dijk_prev[v] = u
+				_push_label(v, ud + pu.pos.distance_to(pv.pos), ul + pv.loss, u_slot)
 
 
-func _build_portal_path(last_pid: int, src: Vector3, dst: Vector3) -> int:
+func _push_label(pid: int, nd: float, nl: float, prev_slot: int) -> void:
+	var neff := maxf(nd, 0.05) * pow(10.0, nl * 0.05)
+	var base := pid * LABELS_PER_PORTAL
+	var empty_slot := -1
+	var worst_open := -1
+	var worst_eff := -1.0
+	for k in LABELS_PER_PORTAL:
+		var s := base + k
+		var st := _lbl_state[s]
+		if st == 0:
+			if empty_slot < 0:
+				empty_slot = s
+			continue
+		if _lbl_loss[s] <= nl + 1e-4 and _lbl_eff[s] <= neff + 1e-4:
+			return
+		if st == 1 and nl <= _lbl_loss[s] + 1e-4 and neff <= _lbl_eff[s] + 1e-4:
+			_lbl_state[s] = 0
+			if empty_slot < 0:
+				empty_slot = s
+			continue
+		if st == 1 and _lbl_eff[s] > worst_eff:
+			worst_eff = _lbl_eff[s]
+			worst_open = s
+	var slot := empty_slot if empty_slot >= 0 else (worst_open if worst_open >= 0 and neff < worst_eff else -1)
+	if slot < 0:
+		return
+	_lbl_dist[slot] = nd
+	_lbl_loss[slot] = nl
+	_lbl_eff[slot] = neff
+	_lbl_prev[slot] = prev_slot
+	_lbl_state[slot] = 1
+
+
+func _build_portal_path(last_slot: int, src: Vector3, dst: Vector3) -> int:
 	var count := 0
-	var cur := last_pid
+	var cur := last_slot
 	while cur >= 0 and count < MAX_HOPS:
-		_path_pids[count] = cur
+		_path_pids[count] = cur >> 2
 		count += 1
-		cur = _dijk_prev[cur]
+		cur = _lbl_prev[cur]
 	if cur >= 0:
 		return 0
 	for i in (count >> 1):
@@ -616,6 +776,7 @@ func _trace_wall_bands(src: Vector3, dst: Vector3, src_room: int, dst_room: int)
 	var seg_len := src.distance_to(dst)
 	if seg_len <= 1e-5:
 		return 0
+	var ray_dir := (dst - src) / seg_len
 	var hc := 0
 	for r in range(1, _rooms.size()):
 		var rm := _rooms[r]
@@ -623,6 +784,8 @@ func _trace_wall_bands(src: Vector3, dst: Vector3, src_room: int, dst_room: int)
 		var d := (rm.inv * dst) - a
 		var tmin := 0.0
 		var tmax := 1.0
+		var enter_axis := -1
+		var exit_axis := -1
 		var hit := true
 		for axis in 3:
 			if absf(d[axis]) < 1e-7:
@@ -632,42 +795,61 @@ func _trace_wall_bands(src: Vector3, dst: Vector3, src_room: int, dst_room: int)
 			else:
 				var t0 := (-rm.half[axis] - a[axis]) / d[axis]
 				var t1 := (rm.half[axis] - a[axis]) / d[axis]
-				tmin = maxf(tmin, minf(t0, t1))
-				tmax = minf(tmax, maxf(t0, t1))
+				var lo := minf(t0, t1)
+				var hi := maxf(t0, t1)
+				if lo > tmin:
+					tmin = lo
+					enter_axis = axis
+				if hi < tmax:
+					tmax = hi
+					exit_axis = axis
 				if tmin > tmax:
 					hit = false
 					break
 		if not hit:
 			continue
-		if tmin > 1e-4 and tmin < 1.0 - 1e-4 and hc < MAX_HITS:
+		if tmin > 1e-4 and tmin < 1.0 - 1e-4 and enter_axis >= 0 and hc < MAX_HITS:
 			_wall_t[hc] = tmin
 			_wall_room[hc] = r
+			_wall_nrm[hc] = _axis_col(rm.basis, enter_axis)
 			hc += 1
-		if tmax > 1e-4 and tmax < 1.0 - 1e-4 and absf(tmax - tmin) > 1e-4 and hc < MAX_HITS:
+		if tmax > 1e-4 and tmax < 1.0 - 1e-4 and exit_axis >= 0 and absf(tmax - tmin) > 1e-4 and hc < MAX_HITS:
 			_wall_t[hc] = tmax
 			_wall_room[hc] = r
+			_wall_nrm[hc] = _axis_col(rm.basis, exit_axis)
 			hc += 1
 	for i in range(1, hc):
 		var kt := _wall_t[i]
 		var kr := _wall_room[i]
+		var kn := _wall_nrm[i]
 		var j := i - 1
 		while j >= 0 and _wall_t[j] > kt:
 			_wall_t[j + 1] = _wall_t[j]
 			_wall_room[j + 1] = _wall_room[j]
+			_wall_nrm[j + 1] = _wall_nrm[j]
 			j -= 1
 		_wall_t[j + 1] = kt
 		_wall_room[j + 1] = kr
+		_wall_nrm[j + 1] = kn
 	var walls := 0
 	var idx := 0
 	while idx < hc:
 		var ct := _wall_t[idx]
+		var last_t := ct
 		var br := _wall_room[idx]
+		var cn := _wall_nrm[idx]
 		idx += 1
-		while idx < hc and (_wall_t[idx] - ct) * seg_len <= WALL_MERGE_M:
-			if _rooms[_wall_room[idx]].mass > _rooms[br].mass:
-				br = _wall_room[idx]
-			idx += 1
-		var pid := _portal_at_point(src.lerp(dst, ct))
+		while idx < hc:
+			var ray_gap := (_wall_t[idx] - ct) * seg_len
+			var perp_gap := ray_gap * maxf(absf(ray_dir.dot(cn)), absf(ray_dir.dot(_wall_nrm[idx])))
+			if (_wall_room[idx] != br and perp_gap <= WALL_MERGE_M) or ray_gap <= 0.05:
+				last_t = _wall_t[idx]
+				if _rooms[_wall_room[idx]].mass > _rooms[br].mass:
+					br = _wall_room[idx]
+				idx += 1
+			else:
+				break
+		var pid := _portal_at_point(src.lerp(dst, 0.5 * (ct + last_t)))
 		if pid >= 0:
 			Acoustics.fill_portal_tl(_portals[pid].open, _portals[pid].door_tl, _tmp_bands)
 			for k in Acoustics.BAND_COUNT:
@@ -683,6 +865,10 @@ func _trace_wall_bands(src: Vector3, dst: Vector3, src_room: int, dst_room: int)
 				_wall_bands[k] = _rooms[fb].tl[k]
 			walls = 1
 	return walls
+
+
+static func _axis_col(b: Basis, axis: int) -> Vector3:
+	return b.x if axis == 0 else (b.y if axis == 1 else b.z)
 
 
 func _portal_at_point(pt: Vector3) -> int:
@@ -710,6 +896,14 @@ func _smooth_and_apply(e: _Entry, dst: Vector3, alpha: float) -> void:
 		1.0,
 	)
 	e.player.attenuation_filter_db = lerpf(e.base_filt_db, minf(e.base_filt_db, OCCLUDED_FILTER_DB), frac)
+	if e.lpf != null:
+		e.lpf.cutoff_hz = clampf(e.c_cut, Acoustics.MIN_CUTOFF_HZ, Acoustics.MAX_CUTOFF_HZ)
+		var want := e.c_cut < LPF_BYPASS_HZ
+		if want != e.lpf_enabled:
+			var bi := AudioServer.get_bus_index(e.filter_bus)
+			if bi > 0:
+				AudioServer.set_bus_effect_enabled(bi, 0, want)
+			e.lpf_enabled = want
 
 
 static func _blend_dir(a: Vector3, b: Vector3, w: float) -> Vector3:
@@ -743,14 +937,7 @@ func _draw_debug(dst: Vector3) -> void:
 		add_child(_debug_instance, false, Node.INTERNAL_MODE_BACK)
 	_debug_instance.visible = true
 	_debug_mesh.clear_surfaces()
-	var any := not _portals.is_empty()
-	for e in _entries:
-		if e.init:
-			any = true
-			break
-	if not any:
-		return
-	_debug_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_debug_begun = false
 	for pr in _portals:
 		var c0 := pr.xf * Vector3(-pr.half.x, -pr.half.y, 0.0)
 		var c1 := pr.xf * Vector3(pr.half.x, -pr.half.y, 0.0)
@@ -764,7 +951,7 @@ func _draw_debug(dst: Vector3) -> void:
 	for e in _entries:
 		if not e.init:
 			continue
-		if e.src_room == e.dst_room:
+		if e.src_room == e.dst_room and e.walls == 0:
 			_seg(e.world_pos, dst, Color(0.95, 0.90, 0.20))
 			continue
 		if e.walls > 0:
@@ -773,10 +960,15 @@ func _draw_debug(dst: Vector3) -> void:
 			_seg(e.path1[i], e.path1[i + 1], Color(0.20, 0.95, 0.35))
 		for i in maxi(e.n2 - 1, 0):
 			_seg(e.path2[i], e.path2[i + 1], Color(0.20, 0.85, 0.95))
-	_debug_mesh.surface_end()
+	if _debug_begun:
+		_debug_mesh.surface_end()
+		_debug_begun = false
 
 
 func _seg(a: Vector3, b: Vector3, col: Color) -> void:
+	if not _debug_begun:
+		_debug_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+		_debug_begun = true
 	_debug_mesh.surface_set_color(col)
 	_debug_mesh.surface_add_vertex(a)
 	_debug_mesh.surface_set_color(col)

@@ -30,7 +30,7 @@ const Acoustics := preload("res://addons/aaa_audio/acoustics.gd")
 @export var surface_areas: Dictionary[String, float] = {}
 
 
-func _ready() -> void:
+func _enter_tree() -> void:
 	add_to_group(&"aaa_audio_zone")
 
 

@@ -3,10 +3,11 @@ extends SceneTree
 ##
 ##     godot --headless --path game --script res://addons/aaa_audio/propagation_check.gd
 ##
-## Exercises room reverb (Sabine/Eyring + AudioDirector -> AudioEffectReverb), mass-law wall loss, 3-room
-## portal pathing, doorway direction, door closing, two-opening cross-fade, smoothing without jumps, per-frame
-## update budget, zero per-frame allocation, debug path drawing, and the external_solver hook. Prints
-## "BUILD ACOUSTICS {json}".
+## Exercises room reverb (Sabine/Eyring + AudioDirector -> AudioEffectReverb + manual-room restore), mass-law
+## wall loss, 3-room portal pathing, doorway direction, door closing, cross-fade, smoothing, tree-order
+## independence, non-budgeted movement, freed-player pruning, outdoors-through-building occlusion, Pareto
+## multi-label routing, close-range low-pass bus filtering, oblique wall gaps, debug drawing, and budget/zero
+## steady-state allocation. Prints "BUILD ACOUSTICS {json}".
 
 const Acoustics := preload("res://addons/aaa_audio/acoustics.gd")
 const AudioZone := preload("res://addons/aaa_audio/audio_zone.gd")
@@ -21,8 +22,10 @@ func _initialize() -> void:
 
 func _main() -> void:
 	await process_frame
+	var rev_report := _check_reverb()
+	var buses_before := AudioServer.bus_count
 	var report := {
-		"reverb": _check_reverb(),
+		"reverb": rev_report,
 		"mass_law": _check_mass_law(),
 		"one_wall": _check_one_wall(),
 		"three_rooms": _check_three_rooms(),
@@ -31,6 +34,9 @@ func _main() -> void:
 		"crossfade": _check_crossfade(),
 		"smoothing": _check_smoothing(),
 		"budget_alloc_debug": _check_budget_alloc_debug(),
+		"order_move_lifecycle": _check_order_move_lifecycle(),
+		"outdoors_pareto_oblique_lpf": _check_outdoors_pareto_oblique_lpf(),
+		"bus_count_delta": AudioServer.bus_count - buses_before,
 	}
 	print("BUILD ACOUSTICS " + JSON.stringify(report))
 	quit(0)
@@ -70,10 +76,10 @@ func _player(parent: Node, pos: Vector3, vol_db: float = 0.0, cut_hz: float = 20
 	return pl
 
 
-func _prop(parent: Node, smooth_s: float = 0.0, budget: int = 8) -> Node3D:
+func _prop(parent: Node, smooth_s: float = 0.0, budget: int = 8, auto_disc: bool = false) -> Node3D:
 	var pr := Node3D.new()
 	pr.set_script(SoundPropagation)
-	pr.set(&"auto_discover", false)
+	pr.set(&"auto_discover", auto_disc)
 	pr.set(&"smoothing_seconds", smooth_s)
 	pr.set(&"max_updates_per_frame", budget)
 	parent.add_child(pr)
@@ -103,10 +109,14 @@ func _check_reverb() -> Dictionary:
 	office.set(&"auto_reverb", true)
 	office.set(&"floor_material", "carpet")
 	office.set(&"ceiling_material", "ceiling tile")
+	var manual := _room(stage, "Manual", Vector3(80.0, 1.5, 0.0), Vector3(6.0, 3.0, 5.0), "plaster")
+	manual.set(&"auto_reverb", false)
+	manual.set(&"reverb_room_size", 0.4)
+	manual.set(&"reverb_damping", 0.5)
+	manual.set(&"reverb_wet", 0.2)
 	var pool_params: Dictionary = pool.call(&"reverb_params")
 	var office_params: Dictionary = office.call(&"reverb_params")
 
-	# Verify AudioDirector maps auto_reverb rooms onto Godot's AudioEffectReverb on SFX bus.
 	var cam := Camera3D.new()
 	cam.position = Vector3(0.0, 1.6, 0.0)
 	stage.add_child(cam)
@@ -124,6 +134,8 @@ func _check_reverb() -> Dictionary:
 	if rev == null:
 		rev = AudioEffectReverb.new()
 		AudioServer.add_bus_effect(sfx_idx, rev)
+	var init_ms := rev.predelay_msec
+	var init_fb := rev.predelay_feedback
 	var dir := Node.new()
 	dir.set_script(AudioDirector)
 	dir.set(&"fade_seconds", 0.05)
@@ -142,8 +154,17 @@ func _check_reverb() -> Dictionary:
 		"room_size": rev.room_size, "damping": rev.damping, "wet": rev.wet,
 		"predelay_msec": rev.predelay_msec, "predelay_feedback": rev.predelay_feedback,
 	}
+	cam.position = Vector3(80.0, 1.6, 0.0)
+	for _i in 20:
+		dir.call(&"_physics_process", 0.02)
+	var applied_manual := {
+		"room_size": rev.room_size, "damping": rev.damping, "wet": rev.wet,
+		"predelay_msec": rev.predelay_msec, "predelay_feedback": rev.predelay_feedback,
+	}
 	stage.free()
 	return {
+		"init_predelay_msec": init_ms,
+		"init_predelay_feedback": init_fb,
 		"pool_sabine": _pfa(pool_params["rt60_sabine"]),
 		"pool_eyring": _pfa(pool_params["rt60_eyring"]),
 		"pool_early_ms": pool_params["early_delay_ms"],
@@ -152,6 +173,7 @@ func _check_reverb() -> Dictionary:
 		"office_eyring": _pfa(office_params["rt60_eyring"]),
 		"office_early_ms": office_params["early_delay_ms"],
 		"office_reverb": applied_office,
+		"manual_reverb": applied_manual,
 	}
 
 
@@ -293,9 +315,9 @@ func _check_smoothing() -> Dictionary:
 	var pr := _prop(stage, 0.12)
 	pr.call(&"register_player", pl)
 	var lpos := Vector3(4.0, 1.1, 1.5)
-	pr.call(&"step", 1.0 / 60.0, lpos)  # initializes settled on North door
+	pr.call(&"step", 1.0 / 60.0, lpos)
 	var before: Dictionary = pr.call(&"inspect", pl)
-	north.set(&"open_fraction", 0.0)  # instantaneously slam North door -> forces switch to South door
+	north.set(&"open_fraction", 0.0)
 	var frames: Array = []
 	for _f in 60:
 		pr.call(&"step", 1.0 / 60.0, lpos)
@@ -348,11 +370,10 @@ func _check_budget_alloc_debug() -> Dictionary:
 	var dbg := pr.get_node_or_null(^"DebugPropagationWays") as MeshInstance3D
 	var debug_surfaces := (dbg.mesh as ImmediateMesh).get_surface_count() if dbg != null and dbg.mesh is ImmediateMesh else 0
 
-	# Verify external_solver hook leaves room for a future Steam Audio backend.
-	pr.set(&"smoothing_seconds", 0.0)
-	pr.set(&"max_updates_per_frame", 32)
 	var ext_cb := func(_s: Vector3, _l: Vector3, _p: AudioStreamPlayer3D) -> Dictionary:
 		return {"direction": Vector3.UP, "distance_m": 5.0, "loss_db": 18.0, "cutoff_hz": 1200.0}
+	pr.set(&"smoothing_seconds", 0.0)
+	pr.set(&"max_updates_per_frame", 32)
 	pr.set(&"external_solver", ext_cb)
 	pr.call(&"step", 1.0 / 60.0, Vector3(4.0, 1.1, 0.0))
 	var ext_info: Dictionary = pr.call(&"inspect", players[0])
@@ -367,4 +388,181 @@ func _check_budget_alloc_debug() -> Dictionary:
 		"debug_surfaces": debug_surfaces,
 		"ext_loss_db": ext_info["loss_db"],
 		"ext_cutoff_hz": ext_info["cutoff_hz"],
+	}
+
+
+func _check_order_move_lifecycle() -> Dictionary:
+	# Fault 1: AaaSoundPropagation added FIRST (before rooms, portal and player) with auto_discover=true.
+	var s1 := Node3D.new()
+	root.add_child(s1)
+	var pr1 := _prop(s1, 0.0, 8, true)
+	_room(s1, "A", Vector3(-4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	_room(s1, "B", Vector3(4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	_portal(s1, "Door", Vector3(0.0, 1.1, 3.0), 90.0, Vector2(1.0, 2.2))
+	var pl1 := _player(s1, Vector3(-4.0, 1.1, 0.0))
+	pr1.call(&"step", 0.016, Vector3(4.0, 1.1, 0.0))
+	var order_info: Dictionary = pr1.call(&"inspect", pl1)
+	var order_ok := not order_info.is_empty() and int(order_info["portal_count"]) == 1
+	s1.free()
+
+	# Fault 2: Direct player movement on a non-budgeted frame must not be wiped out.
+	var s2 := Node3D.new()
+	root.add_child(s2)
+	_room(s2, "A", Vector3(-4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	_room(s2, "B", Vector3(4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	var pr2 := _prop(s2, 0.0, 2)
+	var pls: Array[AudioStreamPlayer3D] = []
+	for i in 6:
+		var pl := _player(s2, Vector3(-4.0, 1.1, -2.0 + 0.5 * float(i)))
+		pls.append(pl)
+		pr2.call(&"register_player", pl)
+	for _f in 3:
+		pr2.call(&"step", 0.016, Vector3(4.0, 1.1, 0.0))  # cursor returns to 0
+	pls[5].position = Vector3(3.0, 1.1, 0.0)  # move player 5 into Room B while cursor solves [0, 1]
+	pr2.call(&"step", 0.016, Vector3(4.0, 1.1, 0.0))  # solves 0, 1 (not 5!)
+	pr2.call(&"step", 0.016, Vector3(4.0, 1.1, 0.0))  # solves 2, 3
+	pr2.call(&"step", 0.016, Vector3(4.0, 1.1, 0.0))  # solves 4, 5
+	var moved_info: Dictionary = pr2.call(&"inspect", pls[5])
+	s2.free()
+
+	# Fault 3a: Freed players pruned without leaking or starving live players.
+	var s3 := Node3D.new()
+	root.add_child(s3)
+	_room(s3, "A", Vector3(-4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	_room(s3, "B", Vector3(4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	var pr3 := _prop(s3, 0.0, 4)
+	var p3: Array[AudioStreamPlayer3D] = []
+	for i in 10:
+		var pl := _player(s3, Vector3(-4.0, 1.1, -2.0 + 0.4 * float(i)))
+		p3.append(pl)
+		pr3.call(&"register_player", pl)
+	for i in 6:
+		p3[i].free()
+	var live_solved := int(pr3.call(&"step", 0.016, Vector3(4.0, 1.1, 0.0)))
+	var live_count := int(pr3.call(&"aaa_get_state")["audio.propagation.sources"])
+	s3.free()
+
+	# Fault 3b: unregister_player() before _cursor does not skip the next player.
+	var s4 := Node3D.new()
+	root.add_child(s4)
+	_room(s4, "A", Vector3(-4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	_room(s4, "B", Vector3(4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	var pr4 := _prop(s4, 0.0, 2)
+	var p4: Array[AudioStreamPlayer3D] = []
+	for i in 4:
+		var pl := _player(s4, Vector3(-4.0, 1.1, -1.0 + 0.5 * float(i)))
+		p4.append(pl)
+		pr4.call(&"register_player", pl)
+	pr4.call(&"step", 0.016, Vector3(4.0, 1.1, 0.0))  # solves p4[0], p4[1]; cursor=2
+	pr4.call(&"unregister_player", p4[0])  # removes index 0 (< cursor); p4[2] must still be next
+	pr4.call(&"step", 0.016, Vector3(4.0, 1.1, 0.0))  # must solve p4[2] and p4[3]
+	var p2_inited := int(pr4.call(&"inspect", p4[2])["direct_wall_count"]) == 1
+	var p3_inited := int(pr4.call(&"inspect", p4[3])["direct_wall_count"]) == 1
+	s4.free()
+	return {
+		"order_first_ok": order_ok,
+		"moved_nonbudget_same_room": int(moved_info["source_room"]) == int(moved_info["listener_room"]),
+		"moved_nonbudget_loss_db": float(moved_info["loss_db"]),
+		"freed_live_solved": live_solved,
+		"freed_live_count": live_count,
+		"unreg_p2_inited": p2_inited,
+		"unreg_p3_inited": p3_inited,
+	}
+
+
+func _check_outdoors_pareto_oblique_lpf() -> Dictionary:
+	# Fault 4: Outdoors-to-outdoors occluded by building vs unobstructed outdoors.
+	var s4 := Node3D.new()
+	root.add_child(s4)
+	_room(s4, "Building", Vector3(0.0, 1.5, 0.0), Vector3(6.0, 3.0, 6.0), "concrete")
+	var plo := _player(s4, Vector3(-6.0, 1.5, 0.0))
+	var pro := _prop(s4, 0.0)
+	pro.call(&"register_player", plo)
+	pro.call(&"step", 0.016, Vector3(6.0, 1.5, 0.0))
+	var out_blocked: Dictionary = pro.call(&"inspect", plo)
+	pro.call(&"step", 0.016, Vector3(-6.0, 1.5, 5.0))
+	var out_clear: Dictionary = pro.call(&"inspect", plo)
+	s4.free()
+
+	# Fault 5: Pareto multi-label Dijkstra finds the louder open-door route over a shorter high-loss prefix.
+	# At hub U (2,1.5,0): P0 prefix has d=2 m, L~29.97 dB (eff~63.0) < P1 prefix d=64.03 m, L=0 dB (eff=64.03),
+	# so single-label Dijkstra drops P1. After a 200 m open corridor to V (202,1.5,0), P1 is ~7.3 dB louder.
+	var s5 := Node3D.new()
+	root.add_child(s5)
+	_room(s5, "R1", Vector3(-1.0, 1.5, 16.0), Vector3(4.0, 3.0, 40.0), "concrete")
+	_room(s5, "R2", Vector3(1.5, 1.5, 16.0), Vector3(1.0, 3.0, 40.0), "concrete")
+	_room(s5, "R3", Vector3(102.0, 1.5, 0.0), Vector3(200.0, 3.0, 6.0), "concrete")
+	_room(s5, "R4", Vector3(204.0, 1.5, 0.0), Vector3(4.0, 3.0, 6.0), "concrete")
+	var dp_short := _portal(s5, "P0", Vector3(1.0, 1.5, 0.0), 90.0, Vector2(0.0, 0.0), 0.001, "concrete")
+	dp_short.set(&"room_a", dp_short.get_path_to(s5.get_node(^"R1")))
+	dp_short.set(&"room_b", dp_short.get_path_to(s5.get_node(^"R2")))
+	var dp_open := _portal(s5, "P1", Vector3(1.0, 1.5, 32.0), 90.0, Vector2(0.0, 0.0), 1.0, "wood")
+	dp_open.set(&"room_a", dp_open.get_path_to(s5.get_node(^"R1")))
+	dp_open.set(&"room_b", dp_open.get_path_to(s5.get_node(^"R2")))
+	var dp_u := _portal(s5, "U", Vector3(2.0, 1.5, 0.0), 90.0, Vector2(0.0, 0.0), 1.0, "wood")
+	dp_u.set(&"room_a", dp_u.get_path_to(s5.get_node(^"R2")))
+	dp_u.set(&"room_b", dp_u.get_path_to(s5.get_node(^"R3")))
+	var dp_v := _portal(s5, "V", Vector3(202.0, 1.5, 0.0), 90.0, Vector2(0.0, 0.0), 1.0, "wood")
+	dp_v.set(&"room_a", dp_v.get_path_to(s5.get_node(^"R3")))
+	dp_v.set(&"room_b", dp_v.get_path_to(s5.get_node(^"R4")))
+	var pl5 := _player(s5, Vector3(0.0, 1.5, 0.0))
+	var pr5 := _prop(s5, 0.0)
+	pr5.call(&"register_player", pl5)
+	pr5.call(&"step", 0.016, Vector3(203.0, 1.5, 0.0))
+	var pareto: Dictionary = pr5.call(&"inspect", pl5)
+	s5.free()
+
+	# Fault 6: Close-range default player (unit_size=10, dist=2 m, loss~8.5 dB -> multiplier>=1) gets LPF bus.
+	var s6 := Node3D.new()
+	root.add_child(s6)
+	_room(s6, "A", Vector3(-2.0, 1.5, 0.0), Vector3(4.0, 3.0, 8.0), "concrete")
+	_room(s6, "B", Vector3(2.0, 1.5, 0.0), Vector3(4.0, 3.0, 8.0), "concrete")
+	_portal(s6, "Door", Vector3(0.0, 1.5, 1.5), 90.0, Vector2(0.5, 2.2))
+	var pl6 := _player(s6, Vector3(-1.0, 1.5, 0.0), 0.0, 5000.0)
+	pl6.unit_size = 10.0
+	var pr6 := _prop(s6, 0.0)
+	pr6.call(&"register_player", pl6)
+	pr6.call(&"step", 0.016, Vector3(1.0, 1.5, 0.0))
+	var lpf_info: Dictionary = pr6.call(&"inspect", pl6)
+	s6.free()
+
+	# Fault 7a: Oblique 60-deg ray across a 0.20 m wall gap counts 1 wall (same as perpendicular ray).
+	var s7 := Node3D.new()
+	root.add_child(s7)
+	_room(s7, "A", Vector3(-4.1, 1.5, 0.0), Vector3(8.0, 3.0, 20.0), "concrete")
+	_room(s7, "B", Vector3(4.1, 1.5, 0.0), Vector3(8.0, 3.0, 20.0), "concrete")
+	var pl7 := _player(s7, Vector3(-2.1, 1.5, 0.0))
+	var pr7 := _prop(s7, 0.0)
+	pr7.call(&"register_player", pl7)
+	pr7.call(&"step", 0.016, Vector3(2.1, 1.5, 0.0))
+	var perp_info: Dictionary = pr7.call(&"inspect", pl7)
+	pr7.call(&"set_source_position", pl7, Vector3(-2.1, 1.5, -3.637))
+	pr7.call(&"step", 0.016, Vector3(2.1, 1.5, 3.637))
+	var obliq_info: Dictionary = pr7.call(&"inspect", pl7)
+	# Fault 7b: debug_draw=true with external_solver and 0 portals must not emit a 0-vertex surface error.
+	pr7.set(&"debug_draw", true)
+	var ext7 := func(_s: Vector3, _l: Vector3, _p: AudioStreamPlayer3D) -> Dictionary:
+		return {"direction": Vector3.RIGHT, "distance_m": 4.0, "loss_db": 10.0, "cutoff_hz": 2000.0}
+	pr7.set(&"external_solver", ext7)
+	pr7.call(&"step", 0.016, Vector3(2.1, 1.5, 3.637))
+	var dbg7 := pr7.get_node_or_null(^"DebugPropagationWays") as MeshInstance3D
+	var dbg7_surfaces := (dbg7.mesh as ImmediateMesh).get_surface_count() if dbg7 != null and dbg7.mesh is ImmediateMesh else 0
+	s7.free()
+
+	return {
+		"out_blocked_walls": out_blocked["direct_wall_count"],
+		"out_blocked_loss_db": out_blocked["loss_db"],
+		"out_clear_walls": out_clear["direct_wall_count"],
+		"out_clear_loss_db": out_clear["loss_db"],
+		"pareto_path_len_m": pareto["path_length_m"],
+		"pareto_loss_db": pareto["loss_db"],
+		"pareto_hops": pareto["portal_count"],
+		"close_lpf_enabled": lpf_info["lpf_enabled"],
+		"close_lpf_cutoff_hz": lpf_info["lpf_cutoff_hz"],
+		"close_filter_bus": lpf_info["filter_bus"],
+		"perp_walls": perp_info["direct_wall_count"],
+		"obliq_walls": obliq_info["direct_wall_count"],
+		"perp_loss_db": perp_info["loss_db"],
+		"obliq_loss_db": obliq_info["loss_db"],
+		"ext_debug_surfaces": dbg7_surfaces,
 	}

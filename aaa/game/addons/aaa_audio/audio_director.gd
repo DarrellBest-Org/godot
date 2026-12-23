@@ -15,6 +15,8 @@ var current: Node3D = null
 var _beds: Dictionary[Node3D, AudioStreamPlayer] = {}
 var _reverb: AudioEffectReverb = null
 var _reverb_target: Dictionary = {}
+var _base_predelay_msec := 150.0
+var _base_predelay_feedback := 0.4
 var _settled := false
 
 
@@ -24,6 +26,8 @@ func _ready() -> void:
 		for effect_index in AudioServer.get_bus_effect_count(index):
 			_reverb = AudioServer.get_bus_effect(index, effect_index) as AudioEffectReverb
 			if _reverb != null:
+				_base_predelay_msec = _reverb.predelay_msec
+				_base_predelay_feedback = _reverb.predelay_feedback
 				break
 
 
@@ -48,11 +52,12 @@ func _physics_process(delta: float) -> void:
 		if current != null:
 			_reverb.room_size = move_toward(_reverb.room_size, float(_reverb_target.get("room_size", 0.5)), step)
 			_reverb.damping = move_toward(_reverb.damping, float(_reverb_target.get("damping", 0.5)), step)
-			if bool(_reverb_target.get("auto", false)):
-				var target_ms: float = _reverb_target.get("predelay_msec", _reverb.predelay_msec)
-				_reverb.predelay_msec = move_toward(_reverb.predelay_msec, target_ms, step * 500.0)
-				var target_fb: float = _reverb_target.get("predelay_feedback", _reverb.predelay_feedback)
-				_reverb.predelay_feedback = move_toward(_reverb.predelay_feedback, target_fb, step)
+		var target_ms: float = float(_reverb_target.get("predelay_msec", _base_predelay_msec)) \
+				if current != null else _base_predelay_msec
+		var target_fb: float = float(_reverb_target.get("predelay_feedback", _base_predelay_feedback)) \
+				if current != null else _base_predelay_feedback
+		_reverb.predelay_msec = move_toward(_reverb.predelay_msec, target_ms, step * 500.0)
+		_reverb.predelay_feedback = move_toward(_reverb.predelay_feedback, target_fb, step)
 
 
 func _enter(zone: Node3D) -> void:

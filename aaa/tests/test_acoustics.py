@@ -5,18 +5,21 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from scipy.io import wavfile
 
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
 
 GAME_DIR = Path(__file__).resolve().parents[1] / "game"
 ADDONS = GAME_DIR / "addons"
+ACOUSTICS_GD = ADDONS / "aaa_audio" / "acoustics.gd"
 BANDS_HZ = (125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0)
 # Independent textbook reference tables for hand verification (Harris; Everest & Pohlmann; Egan; Beranek & Ver).
 REF_ALPHA = {
@@ -57,6 +60,34 @@ def _angle_deg(a: list[float], b: list[float]) -> float:
     return math.degrees(math.acos(cos_t))
 
 
+def _tone_level_db(wav_path: Path, freq_hz: float) -> float:
+    """Narrow-band RMS power (dB) around `freq_hz` from a recorded WAV (mono or stereo)."""
+    rate, data = wavfile.read(wav_path)
+    samples = data.astype(np.float64) / 32768.0
+    if samples.ndim == 2:
+        samples = samples.mean(axis=1)
+    spec = np.abs(np.fft.rfft(samples * np.hanning(len(samples))))
+    freqs = np.fft.rfftfreq(len(samples), 1.0 / rate)
+    band = spec[np.abs(freqs - freq_hz) <= 25.0]
+    return float(20.0 * math.log10(max(float(band.max()), 1e-12)))
+
+
+def test_acoustics_material_tables_have_sources_and_valid_ranges() -> None:
+    """Checks the GDScript absorption and surface-mass tables without Godot."""
+    text = ACOUSTICS_GD.read_text(encoding="utf-8")
+    for source in ("Harris", "Everest", "Egan", "PTB", "Beranek"):
+        assert source in text, f"missing acoustic table source citation: {source}"
+    for mat, expected in REF_ALPHA.items():
+        match = re.search(rf'"{mat}"\s*:\s*\[([^\]]+)\]', text)
+        assert match is not None, f"missing absorption entry for {mat}"
+        vals = [float(v.strip()) for v in match.group(1).split(",")]
+        assert len(vals) == 6 and all(0.0 < v <= 1.0 for v in vals), (mat, vals)
+        assert vals == pytest.approx(list(expected), abs=1e-6)
+    for wall_mat in ("concrete", "brick", "tile", "wood", "plaster", "drywall", "glass"):
+        match = re.search(rf'"{wall_mat}"\s*:\s*([0-9]+(?:\.[0-9]+)?)', text)
+        assert match is not None and float(match.group(1)) > 0.0, wall_mat
+
+
 def _audio_project(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Platform:
     """Minimal self-contained Godot project with only the audio and harness addons (no LFS assets)."""
     folder.mkdir()
@@ -83,7 +114,7 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
         next(line for line in lines if line.startswith("BUILD ACOUSTICS "))[len("BUILD ACOUSTICS ") :]
     )
 
-    # 1. Sabine and Eyring RT60 of known rooms + early-reflection delay + AudioEffectReverb mapping.
+    # 1. Sabine and Eyring RT60 of known rooms + early-reflection delay + AudioEffectReverb mapping & restore.
     rev = report["reverb"]
     pool_areas = {"water": 180.0, "tile": 684.0, "concrete": 288.0}
     pool_sab, pool_eyr = _hand_sabine_eyring(24.0 * 8.0 * 12.0, pool_areas)
@@ -94,7 +125,6 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
     assert rev["office_sabine"] == pytest.approx(off_sab, rel=1e-3)
     assert rev["office_eyring"] == pytest.approx(off_eyr, rel=1e-3)
     assert all(e < s for e, s in zip(rev["office_eyring"], rev["office_sabine"], strict=True))
-    # Tiled pool hall rings for seconds; carpeted office does not.
     assert rev["pool_eyring"][3] > 3.0 and rev["office_eyring"][3] < 0.35
     assert rev["pool_early_ms"] == pytest.approx((4.0 * 2304.0 / 1152.0) / 343.2 * 1000.0, rel=1e-3)
     assert rev["office_early_ms"] == pytest.approx((4.0 * 90.0 / 126.0) / 343.2 * 1000.0, rel=1e-3)
@@ -102,6 +132,8 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
     assert rev["pool_reverb"]["damping"] < 0.25 and rev["office_reverb"]["damping"] > 0.50
     assert rev["pool_reverb"]["wet"] > rev["office_reverb"]["wet"] * 3.0
     assert rev["pool_reverb"]["predelay_msec"] > rev["office_reverb"]["predelay_msec"]
+    assert rev["manual_reverb"]["predelay_msec"] == pytest.approx(rev["init_predelay_msec"], abs=0.5)
+    assert rev["manual_reverb"]["predelay_feedback"] == pytest.approx(rev["init_predelay_feedback"], abs=0.01)
 
     # 2. Field-incidence mass law (+6.02 dB per mass or frequency doubling) and one-wall loss >= 6 dB.
     ml = report["mass_law"]
@@ -120,7 +152,7 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
     # 3. Shortest way through three rooms (two offset doorways, jambs at z=+1.5 and z=-1.5).
     three = report["three_rooms"]
     expected_len = math.hypot(3.0, 1.5) + math.hypot(6.0, 3.0) + math.hypot(3.0, 1.5)
-    expected_bend = 2.0 * 12.0 * math.sqrt((1.0 - 0.6) / 2.0)  # two equal bends, cos(theta) = 0.6
+    expected_bend = 2.0 * 12.0 * math.sqrt((1.0 - 0.6) / 2.0)
     expected_dir = [-3.0 / math.hypot(3.0, 1.5), 0.0, -1.5 / math.hypot(3.0, 1.5)]
     assert three["portal_count"] == 2
     assert three["path_length_m"] == pytest.approx(expected_len, abs=0.02)
@@ -131,7 +163,7 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
 
     # 4. Direction points toward the doorway, not the source behind the concrete wall.
     door = report["doorway_direction"]
-    to_jamb = [-4.0, 0.0, 5.5]  # from listener (4, 1.1, 0) to doorway jamb (0, 1.1, 5.5)
+    to_jamb = [-4.0, 0.0, 5.5]
     to_source = [-1.0, 0.0, 0.0]
     assert _angle_deg(door["direction"], to_jamb) < 1.0
     assert _angle_deg(door["direction"], to_source) > 50.0
@@ -165,7 +197,7 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
     assert _angle_deg(frames[-1]["dir"], frames[-1]["target_dir"]) < 0.2
     assert abs(frames[-1]["loss_db"] - frames[-1]["target_loss_db"]) < 0.1
 
-    # 8. Budget (<= N updated per frame), zero per-frame allocation, debug mesh, external_solver hook.
+    # 8. Budget (<= N updated per frame), zero steady-state allocation, debug mesh, external_solver hook.
     bad = report["budget_alloc_debug"]
     assert bad["per_frame"] == [4, 4, 4, 4, 4] and bad["all_inited"] is True
     assert bad["object_delta_200_frames"] == 0, bad
@@ -174,19 +206,25 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
     assert bad["debug_surfaces"] == 1
     assert bad["ext_loss_db"] == pytest.approx(18.0, abs=0.05)
     assert bad["ext_cutoff_hz"] == pytest.approx(1200.0, abs=1.0)
-    print(
-        f"ACOUSTICS SUMMARY: pool_eyr_1k={rev['pool_eyring'][3]:.2f}s (hand {pool_eyr[3]:.2f}s), "
-        f"office_eyr_1k={rev['office_eyring'][3]:.3f}s (hand {off_eyr[3]:.3f}s), "
-        f"pool_er={rev['pool_early_ms']:.2f}ms, office_er={rev['office_early_ms']:.2f}ms, "
-        f"drywall={report['one_wall']['drywall']['loss_db']:.2f}dB (hand {_hand_broadband_tl(10.5):.2f}dB), "
-        f"concrete={report['one_wall']['concrete']['loss_db']:.2f}dB (hand {_hand_broadband_tl(345.0):.2f}dB), "
-        f"3room_len={three['path_length_m']:.3f}m (hand {expected_len:.3f}m), "
-        f"3room_bend={three['loss_db']:.2f}dB (hand {expected_bend:.2f}dB), "
-        f"door_err={_angle_deg(door['direction'], to_jamb):.2f}deg "
-        f"(vs src {_angle_deg(door['direction'], to_source):.1f}deg), "
-        f"cost_mean={bad['mean_usec_per_frame']:.1f}us/f max={bad['max_usec_per_frame']}us/f "
-        f"obj_delta={bad['object_delta_200_frames']} mem_delta={bad['memory_delta_200_frames']}"
-    )
+
+    # 9. Tree-order independence, non-budgeted player movement, freed-player pruning, unregister cursor safety.
+    oml = report["order_move_lifecycle"]
+    assert oml["order_first_ok"] is True
+    assert oml["moved_nonbudget_same_room"] is True and oml["moved_nonbudget_loss_db"] == pytest.approx(0.0, abs=0.05)
+    assert oml["freed_live_solved"] == 4 and oml["freed_live_count"] == 4
+    assert oml["unreg_p2_inited"] is True and oml["unreg_p3_inited"] is True
+
+    # 10. Outdoors through building, Pareto multi-label routing, close-range LPF bus, oblique wall gap, bus cleanup.
+    ext = report["outdoors_pareto_oblique_lpf"]
+    assert ext["out_blocked_walls"] == 2 and ext["out_blocked_loss_db"] > 60.0
+    assert ext["out_clear_walls"] == 0 and ext["out_clear_loss_db"] == pytest.approx(0.0, abs=0.05)
+    assert ext["pareto_hops"] == 3 and ext["pareto_path_len_m"] > 260.0 and ext["pareto_loss_db"] < 23.0
+    assert ext["close_lpf_enabled"] is True and ext["close_filter_bus"].startswith("AaaProp_")
+    assert ext["close_lpf_cutoff_hz"] < 4500.0
+    assert ext["perp_walls"] == 1 and ext["obliq_walls"] == 1
+    assert ext["obliq_loss_db"] == pytest.approx(ext["perp_loss_db"], abs=0.1)
+    assert ext["ext_debug_surfaces"] == 0
+    assert report["bus_count_delta"] == 0
 
 
 AB_PROJECT = """config_version=5
@@ -214,6 +252,10 @@ func _ready() -> void:
 	cam.position = Vector3(0.0, 1.5, 2.0)
 	add_child(cam)
 	cam.current = true
+	var prop := Node3D.new()
+	prop.set_script(SoundPropagation)
+	prop.set(&"smoothing_seconds", 0.0)
+	add_child(prop)  # added BEFORE rooms and player to also exercise tree-order independence
 	if with_wall:
 		for cfg in [["A", -2.0], ["B", 2.0]]:
 			var z := Node3D.new()
@@ -239,7 +281,7 @@ func _ready() -> void:
 	pcm.resize(48000 * 2)
 	for i in 48000:
 		var t := float(i) / 48000.0
-		var s := 0.25 * sin(TAU * 400.0 * t) + 0.25 * sin(TAU * 2500.0 * t)
+		var s := 0.25 * sin(TAU * 250.0 * t) + 0.25 * sin(TAU * 4000.0 * t)
 		pcm.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 32767.0))
 	wav.data = pcm
 	var player := AudioStreamPlayer3D.new()
@@ -248,10 +290,6 @@ func _ready() -> void:
 	player.attenuation_filter_cutoff_hz = 20500.0
 	player.stream = wav
 	add_child(player)
-	var prop := Node3D.new()
-	prop.set_script(SoundPropagation)
-	prop.set(&"smoothing_seconds", 0.0)
-	add_child(prop)
 	prop.call(&"step", 0.0, cam.global_position)
 	player.play()
 """
@@ -260,14 +298,26 @@ func _ready() -> void:
 @pytest.mark.godot
 @pytest.mark.render
 def test_recorded_one_wall_ab_meets_attenuation_criterion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Records open-room (A) vs one-drywall-wall (B) with Movie Maker and measures the mixed dB drop."""
+    """Records open-room (A) vs one-drywall-wall (B) with Movie Maker and verifies broadband and HF drop."""
     platform = _audio_project(tmp_path / "acoustics_ab", monkeypatch)
 
     rep_open = platform.godot.playtest(
-        shots=False, route=None, smoke_seconds=1.2, scene="res://open.tscn", resolution=(160, 90), record_fps=10
+        shots=False,
+        route=None,
+        smoke_seconds=1.2,
+        scene="res://open.tscn",
+        resolution=(160, 90),
+        record_fps=10,
+        keep_frames=True,
     )
     rep_wall = platform.godot.playtest(
-        shots=False, route=None, smoke_seconds=1.2, scene="res://wall.tscn", resolution=(160, 90), record_fps=10
+        shots=False,
+        route=None,
+        smoke_seconds=1.2,
+        scene="res://wall.tscn",
+        resolution=(160, 90),
+        record_fps=10,
+        keep_frames=True,
     )
     assert rep_open["status"] == "pass" and rep_wall["status"] == "pass", (rep_open, rep_wall)
     loud_open = rep_open["recording"]["loudness"]
@@ -275,10 +325,10 @@ def test_recorded_one_wall_ab_meets_attenuation_criterion(tmp_path: Path, monkey
     lufs_drop = loud_open["integrated_lufs"] - loud_wall["integrated_lufs"]
     peak_drop = loud_open["peak_dbfs"] - loud_wall["peak_dbfs"]
     expected_db = _hand_broadband_tl(10.5)
-    print(
-        f"ONE-WALL A/B: open={loud_open['integrated_lufs']} LUFS ({loud_open['peak_dbfs']} dBFS), "
-        f"wall={loud_wall['integrated_lufs']} LUFS ({loud_wall['peak_dbfs']} dBFS), "
-        f"drop={lufs_drop:.2f} LU / {peak_drop:.2f} dB (hand mass-law={expected_db:.2f} dB)"
-    )
+    wav_open = Path(rep_open["recording"]["frames_folder"]) / "frame.wav"
+    wav_wall = Path(rep_wall["recording"]["frames_folder"]) / "frame.wav"
+    lf_drop = _tone_level_db(wav_open, 250.0) - _tone_level_db(wav_wall, 250.0)
+    hf_drop = _tone_level_db(wav_open, 4000.0) - _tone_level_db(wav_wall, 4000.0)
     assert lufs_drop >= 6.0 and peak_drop >= 6.0, (loud_open, loud_wall)
     assert lufs_drop >= expected_db - 2.0, (lufs_drop, expected_db)
+    assert hf_drop - lf_drop >= 10.0, f"expected HF roll-off: lf={lf_drop:.2f} dB, hf={hf_drop:.2f} dB"

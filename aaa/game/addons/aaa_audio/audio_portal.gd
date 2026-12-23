@@ -23,7 +23,7 @@ const AudioZone := preload("res://addons/aaa_audio/audio_zone.gd")
 @export_range(0.05, 4.0, 0.05, "suffix:m") var probe_offset_m := 0.35
 
 
-func _ready() -> void:
+func _enter_tree() -> void:
 	add_to_group(&"aaa_audio_portal")
 
 
