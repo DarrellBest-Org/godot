@@ -280,6 +280,27 @@ async def import_splats(
 
 
 @server.tool()
+async def summarize_trace(
+    source: str,
+    out: str | None = None,
+    summary: str | None = None,
+    worst: int = 10,
+    top: int = 20,
+    fps: float = 60.0,
+    budget_ms: float | None = None,
+    sort_by: Literal["self", "total", "max"] = "self",
+) -> dict[str, Any]:
+    """Exports an AAAT v1 frame timeline (.aaatrace from AaaTrace) to standard Chrome Trace Event Format JSON
+    (readable by Perfetto UI and browser trace viewers) and returns a summary of the worst frames, slowest
+    functions (ranked by self_ms by default), per-thread totals, counters and any unclosed scopes."""
+    return await _call(
+        lambda: platform().trace(
+            source, out, summary=summary, worst=worst, top=top, fps=fps, budget_ms=budget_ms, sort_by=sort_by
+        )
+    )
+
+
+@server.tool()
 async def bake_impostor(
     model: str, out: str | None = None, frames: int = 12, frame_size: int = 256, shade_density: float = 0.0
 ) -> dict[str, Any]:

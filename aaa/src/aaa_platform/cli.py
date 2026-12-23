@@ -67,6 +67,8 @@ USAGE_CODES = {
     "missing_extra",
     "no_display",
     "bad_json",
+    "no_trace",
+    "bad_trace",
 }
 
 
@@ -368,6 +370,24 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
     validate.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
 
+    trace_cmd = commands.add_parser(
+        "trace",
+        help="export a frame timeline (.aaatrace) to open Chrome trace JSON and summarize the worst frames (T5)",
+    )
+    trace_cmd.add_argument("source", help=".aaatrace file (or folder containing trace.aaatrace)")
+    trace_cmd.add_argument("--out", help="Chrome trace JSON output path (default: artifacts/traces/<stem>.json)")
+    trace_cmd.add_argument("--summary", help="JSON summary output path (default: <out_stem>_summary.json)")
+    trace_cmd.add_argument("--worst", type=int, default=10, help="worst frames to include in the summary")
+    trace_cmd.add_argument("--top", type=int, default=20, help="slowest functions to include in the summary")
+    trace_cmd.add_argument("--fps", type=float, default=60.0, help="target frame rate for budget (e.g. 30, 60, 144)")
+    trace_cmd.add_argument("--budget-ms", type=float, help="explicit frame budget in ms (overrides --fps)")
+    trace_cmd.add_argument(
+        "--sort",
+        choices=("self", "total", "max"),
+        default="self",
+        help="rank top scopes by self (exclusive), total (inclusive) or max single-call ms",
+    )
+
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
@@ -549,6 +569,16 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
+        "trace": lambda: platform.trace(
+            args.source,
+            args.out,
+            summary=args.summary,
+            worst=args.worst,
+            top=args.top,
+            fps=args.fps,
+            budget_ms=args.budget_ms,
+            sort_by=args.sort,
+        ),
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,

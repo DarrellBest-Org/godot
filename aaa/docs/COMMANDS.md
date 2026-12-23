@@ -44,6 +44,7 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
+| `aaa trace SOURCE [--out FILE] [--summary FILE] [--worst N] [--top N] [--fps FPS] [--budget-ms MS] [--sort self\|total\|max]` | Exports an `AaaTrace` binary timeline (`.aaatrace`) to open Chrome Trace Event Format JSON and summarizes the worst frames, slowest functions, per-thread scopes, counters and any unclosed scopes (T5). See "Frame timeline trace" |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
@@ -96,6 +97,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
 | `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
+| `summarize_trace` | service, CLI and MCP (`tests/test_trace.py`) | CLI `aaa trace`; see "Frame timeline trace" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `grow_tree` | service (`tests/test_treegrow.py`, a small recipe grown and read back; the shipped recipes' skeletons) | CLI `aaa grow-tree`; see "Grown trees" |
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
@@ -1936,3 +1938,33 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Frame timeline trace (`addons/aaa_harness/trace.gd`, `aaa trace`)
+
+`AaaTrace` (`addons/aaa_harness/trace.gd`) records what every frame did across the main thread and worker threads:
+
+- `start(initial_capacity, max_memory_bytes)` / `pause()` / `resume()` / `stop()` / `clear()`: lifecycle controls. Not an
+  autoload and runs no `_process`; costs zero memory and zero per-frame work until started. Multiple independent instances
+  can record at once.
+- `begin(name)` / `end(name = "")`: nested CPU timing scopes per thread. The main thread records lock-free into
+  pre-allocated chunked `PackedInt64Array` / `PackedInt32Array` buffers (12 bytes per half-event, 24 bytes per scope);
+  worker threads record into separate per-thread tracks behind a mutex so threads never mix. Passing `name` to `end()`
+  detects and names any unclosed inner scopes; omitting it closes the innermost open scope.
+- `counter(name, value)`: records finite numeric samples per thread (empty names and NaN/Inf are rejected and counted).
+- `mark_frame()`: marks frame boundaries on the main thread for any clock (30, 60, 144 fps or variable). Paused intervals
+  between `pause()` and `resume()` are excluded from frame durations.
+- `set_thread_name(name, thread_id = -1)`: labels threads in the exported timeline.
+- `save_file(path)`: writes a compact little-endian `AAAT` v1 binary file without copying main-thread buffers.
+- `AaaTraceView` (`addons/aaa_harness/trace_view.gd`): an on-demand `Control` debug view (frame bar chart against the FPS
+  budget + per-thread flamegraph for the selected frame). Runs no `_process` and does no work while hidden or idle;
+  detaches cleanly on `_exit_tree()`.
+
+`aaa trace SOURCE [--out FILE] [--summary FILE] [--worst N] [--top N] [--fps FPS] [--budget-ms MS] [--sort self|total|max]`
+(MCP `summarize_trace`) reads the `.aaatrace` file, verifies scope nesting per thread, lists any unclosed scopes by name,
+writes standard Chrome Trace Event Format JSON (readable by Perfetto UI, Speedscope and browser trace viewers, with safe
+compact integer `tid`s) and outputs a JSON summary with `worst_frames`, `top_scopes` (ranked by exclusive `self_ms` by
+default so a slow leaf function inside a frame scope is line 1), per-thread totals, counters and `report_lines`.
+
+Budgets (single 2020 desktop core; tests allow 2x for slower runners): <= 1 us per scope when recording, <= 0.1 us when
+idle, and 60 s of 500 scopes a frame under 200 MB (chunk layout uses 43.2 MB at 60 fps and 103.7 MB at 144 fps; hard cap
+defaults to 180 MiB). Check headless: `godot --headless --path game --script res://addons/aaa_harness/trace_check.gd -- <dir>`.

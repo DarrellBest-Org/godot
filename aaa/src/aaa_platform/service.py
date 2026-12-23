@@ -27,6 +27,7 @@ from aaa_platform import (
     scan,
     splats,
     tilewear,
+    trace,
     treegrow,
     wear,
     wetness,
@@ -366,6 +367,41 @@ class Platform:
         )
         return splats.convert_ply(
             ply_path, destination, min_opacity=min_opacity, source=source, author=author, licence=licence
+        )
+
+    def trace(
+        self,
+        source: str,
+        out: str | None = None,
+        *,
+        summary: str | None = None,
+        worst: int = trace.DEFAULT_WORST_FRAMES,
+        top: int = trace.DEFAULT_TOP_SCOPES,
+        fps: float = trace.DEFAULT_TARGET_FPS,
+        budget_ms: float | None = None,
+        sort_by: str = "self",
+    ) -> dict[str, Any]:
+        """Exports an ``AAAT`` v1 frame timeline (from ``AaaTrace``) to Chrome Trace Event Format JSON and summarizes
+        its worst frames, slowest functions, per-thread scopes, counters and any unclosed scopes."""
+        source_path = self._path(source)
+        default_stem = source_path.name if source_path.is_dir() else source_path.stem
+        destination = (
+            self._path(out, write=True) if out else self.settings.artifacts / "traces" / f"{default_stem}.json"
+        )
+        summary_path = (
+            self._path(summary, write=True)
+            if summary
+            else self.settings.writable(destination.with_name(destination.stem + "_summary.json"))
+        )
+        return trace.export_and_summarize(
+            source_path,
+            destination,
+            summary_path=summary_path,
+            worst=worst,
+            top=top,
+            fps=fps,
+            budget_ms=budget_ms,
+            sort_by=sort_by,
         )
 
     def foliage_reduce(
