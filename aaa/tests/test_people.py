@@ -190,6 +190,30 @@ def test_lean_cheeks_are_hollow_on_both_sides() -> None:
     assert move[0, 0] > 0.2 and move[1, 0] < -0.2 and move[:, 2].max() < -0.1, "in and back"
 
 
+def test_eyes_sink_whole() -> None:
+    marks = _marks()
+    ball = np.random.default_rng(1).normal(size=(200, 3))
+    ball /= np.linalg.norm(ball, axis=1, keepdims=True)
+    centre = marks[36:42].mean(0) - [0.0, 0.0, 1.0]
+    vertices = np.concatenate([centre + 1.25 * ball, [marks[8], marks[30]]])
+    head = SimpleNamespace(vertices=vertices)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bones.ict_face, "eyeballs", lambda _: [(centre, 1.3)])
+        bones.sink_eyes(head, 0.25)
+    move = head.vertices - vertices
+    assert np.allclose(move[:200], [0.0, 0.0, -0.25]), "a ball that bends is not an eye"
+    assert np.abs(move[200:]).max() < 1e-9, "chin and nose stay"
+
+
+def test_a_mouth_has_corners_and_no_straight_line() -> None:
+    marks = _marks()
+    move = bones.set_mouth(marks, marks)
+    beside = marks[[48, 54]] + [[-0.2, -0.05, -0.1], [0.2, -0.05, -0.1]]
+    assert bones.set_mouth(beside, marks)[:, 2].max() < -0.08, "the corners lie in"
+    assert np.ptp(move[60:68, 1]) > 0.04, "the line between the lips rises and falls"
+    assert np.abs(move[:48]).max() < 0.02, "nothing else moves"
+
+
 def test_no_face_is_its_own_mirror_image() -> None:
     marks = _marks()
     points = np.array([[x, y, 6.0] for x in (2.0, 3.5, 5.0) for y in (-4.0, 0.0, 5.0)])

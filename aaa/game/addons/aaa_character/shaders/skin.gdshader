@@ -13,7 +13,7 @@ uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropi
 uniform vec4 albedo_tint : source_color = vec4(1.0);
 uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float normal_strength : hint_range(0.0, 2.0) = 1.0;
-/** Red: roughness multiplier around 0.5. Green: how oily the spot is. Blue: cavity (0 in pores and folds). */
+/** Red: roughness multiplier around 0.5. Green: how oily the spot is. Blue: cavity (0 in pores and folds), for shine and light from the sky. */
 uniform sampler2D surface_texture : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_surface_texture = false;
 uniform float roughness : hint_range(0.0, 1.0) = 0.5;
@@ -60,6 +60,9 @@ void fragment() {
 	ALBEDO = colour;
 	ROUGHNESS = clamp(roughness * surface.r * 2.0 * (1.0 - oil * surface.g), 0.05, 1.0);
 	SPECULAR = specular * surface.b;
+	AO = surface.b;
+	// Shadow maps are pushed off the surface and leave a nostril in the sun: deep hollows shut lamps out themselves.
+	AO_LIGHT_AFFECT = smoothstep(0.35, 0.1, surface.b);
 
 	vec2 bump = (texture(normal_texture, UV).xy * 2.0 - 1.0) * normal_strength;
 	bump += (texture(pore_normal, UV * pore_tiling).xy * 2.0 - 1.0) * pore_strength;

@@ -58,6 +58,8 @@ float view_depth(vec2 uv) {
 		: params.projection.w / max(depth + params.projection.z, 1e-7);
 }
 
+const float REDDEST = 2.0;  // the most red over luminance that scattered light may have
+
 // Distance (in units of d) whose share of the profile's light is u: closed form of the profile's inverse CDF
 // (Golubev, "Efficient Screen-Space Subsurface Scattering Using Burley's Normalized Diffusion", 2020).
 float profile_distance(float u) {
@@ -131,6 +133,10 @@ void main() {
 		vec3 own = around * clamp(hue, 0.25, 4.0);
 		spread = mix(around, own, smoothstep(0.02, 0.2, here / max(dot(around, LUMINANCE), 1e-6)));
 	}
+	// Red goes deepest, so all that reaches the line between two lips is red, and it would glow like an ember.
+	float grey = dot(spread, LUMINANCE);
+	float reddest = spread.r / max(grey, 1e-6);
+	spread = mix(vec3(grey), spread, min(1.0, (REDDEST - 1.0) / max(reddest - 1.0, 1e-6)));
 	// Alpha 0: done, so Godot's own subsurface pass (if on for other materials) leaves this pixel alone.
 	imageStore(result, cell, vec4(spread, 0.0));
 }

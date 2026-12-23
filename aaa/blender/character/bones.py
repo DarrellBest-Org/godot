@@ -14,13 +14,41 @@ UNEVEN = 0.13  # how far (cm) one side of a face stands off the mirror image of 
 
 def shape(head: ict_face.Head, who: Person) -> None:
     """Gives the head this person's bones and fat."""
+    sink_eyes(head, 0.28 * who.brow_ridge)
     set_brow(head, who)
     p, marks = head.vertices[: ict_face.SKIN_VERTICES], head.landmarks
     p = p + fold_lids(p, marks)
     clear = _clear_of_lids(p, marks)
     # Eyes and teeth are not moved, so the skin next to them is not either.
     move = (lean(p, marks, who.lean) + uneven(p, marks, who.seed)) * clear
-    head.vertices[: ict_face.SKIN_VERTICES] = p + move + lips(p, marks, who.lips)
+    p = p + move + lips(p, marks, who.lips)
+    head.vertices[: ict_face.SKIN_VERTICES] = p + set_mouth(p, marks)
+
+
+def sink_eyes(head: ict_face.Head, deep: float) -> None:
+    """Moves the eyes with lids and lashes back by ``deep`` cm: under a strong brow they lie in its shade."""
+    p, move = head.vertices, np.zeros(len(head.vertices))
+    for centre, radius in ict_face.eyeballs(head):
+        aside = np.linalg.norm((p - centre)[:, :2], axis=1)
+        # The whole eyeball keeps its shape; the skin around it follows less and less.
+        move = np.maximum(move, smooth(3.1, 1.75, aside) * (p[:, 2] > centre[2] - 1.5 * radius))
+    head.vertices = p - deep * move[:, None] * [0.0, 0.0, 1.0]
+
+
+def set_mouth(p: np.ndarray, m: np.ndarray) -> np.ndarray:
+    """The move that gives a mouth its corners, a line that is not straight, and the hollow under the lower lip."""
+    seam, half = m[60:68].mean(0), 0.5 * np.ptp(m[[48, 54], 0])
+    aside, up = np.abs(p[:, 0] - seam[0]) / half, p[:, 1] - seam[1]
+    front = smooth(-2.5, -1.2, p[:, 2] - seam[2])
+    move = np.zeros_like(p)
+    line = np.interp(aside, [0.0, 0.25, 0.55, 0.8, 1.0, 1.3], [-0.04, -0.01, 0.05, 0.01, -0.09, 0.0])
+    move[:, 1] = line * np.exp(-((up / 0.55) ** 2)) * front
+    for side, corner in ((-1.0, m[48]), (1.0, m[54])):
+        move += near(p, (corner + np.array([side * 0.20, -0.05, -0.1]))[None], 0.55)[:, None] * [0.0, 0.0, -0.16]
+        move += near(p, (corner + np.array([side * 0.40, 0.10, -0.2]))[None], 1.0)[:, None] * [side * 0.03, 0.0, 0.07]
+        move += near(p, (corner + np.array([side * 0.15, -0.75, -0.1]))[None], 0.7)[:, None] * [0.0, 0.0, -0.09]
+    under = m[57] + np.array([[-0.7, -0.5, 0.0], [0.0, -0.55, 0.0], [0.7, -0.5, 0.0]])
+    return move + near(p, under, 0.8)[:, None] * [0.0, 0.0, -0.13]
 
 
 def lean(p: np.ndarray, m: np.ndarray, amount: float) -> np.ndarray:
@@ -31,12 +59,12 @@ def lean(p: np.ndarray, m: np.ndarray, amount: float) -> np.ndarray:
         (1.0, m[42:48].mean(0), m[35], m[54], m[15], m[12]),
     ):
         hollow = 0.55 * corner + 0.45 * ear + [0.0, 0.3, 0.0]
-        move += near(p, hollow[None], 2.8)[:, None] * [-side * 0.50, 0.0, -0.34]
+        move += near(p, hollow[None], 3.7)[:, None] * [-side * 0.42, 0.0, -0.26]
         bone = 0.5 * eye + 0.5 * ear + [side * 0.2, -1.4, 0.4]
         move += near(p, bone[None], 1.9)[:, None] * [side * 0.16, 0.05, 0.16]
         move += near(p, (jaw + np.array([0.0, 0.4, 0.0]))[None], 2.0)[:, None] * [side * 0.18, 0.0, 0.0]
         beside = 0.5 * wing + 0.5 * corner + [side * 0.55, 0.0, -0.2]
-        move += near(p, beside[None], 0.9)[:, None] * [0.0, 0.0, -0.13]  # the start of the smile line
+        move += near(p, beside[None], 0.9)[:, None] * [0.0, 0.0, -0.18]  # the start of the smile line
     return amount * move
 
 

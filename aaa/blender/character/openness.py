@@ -14,9 +14,11 @@ from skin_maps import Atlas, smooth
 
 RAYS = 48
 REACH = 2.5  # cm; anything farther away is the head's own large shape, which the game's lights do see
+PAINTED = 0.35  # share (as a power) of the lost sky light that the skin's colour carries
+WIDE_REACH = 7.0  # but its sky does not: brow, nose and jaw stand in the way of the light from there
 
 
-def of_vertices(vertices: np.ndarray, triangles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def of_vertices(vertices: np.ndarray, triangles: np.ndarray, reach: float = REACH) -> tuple[np.ndarray, np.ndarray]:
     """Share of the light from all sides (0 to 1) that reaches each vertex, and the vertices' normals."""
     tree = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist())
     normals = ict_face.vertex_normals(vertices, triangles)
@@ -31,14 +33,24 @@ def of_vertices(vertices: np.ndarray, triangles: np.ndarray) -> tuple[np.ndarray
     for r, t in zip(radius, turn, strict=True):
         ways = right * (r * np.cos(t)) + up * (r * np.sin(t)) + normals * np.sqrt(1.0 - r * r)
         for i, (start, way) in enumerate(zip(vertices + 0.02 * normals, ways, strict=True)):
-            seen[i] += tree.ray_cast(Vector(start), Vector(way), REACH)[0] is None
+            seen[i] += tree.ray_cast(Vector(start), Vector(way), reach)[0] is None
     return seen / RAYS, normals
 
 
 def shade(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndarray) -> np.ndarray:
     """What to multiply the skin's colour and shine by, on ``atlas``: 1 but in deep hollows."""
+    return 0.12 + 0.88 * smooth(0.08, 0.55, _on(atlas, vertices, seen, normals))
+
+
+def sky(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndarray) -> np.ndarray:
+    """Share of the sky's light on ``atlas``, from what is seen within ``WIDE_REACH``: the sockets are in shade, and the
+    sides of the nose, and the skin under the lip and the jaw."""
+    return 0.25 + 0.75 * smooth(0.25, 0.95, _on(atlas, vertices, seen, normals))
+
+
+def _on(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndarray) -> np.ndarray:
     away, near = cKDTree(vertices).query(atlas.position, k=8, workers=-1)
     # Thin parts have a vertex of their other side close by: only count those that face the same way.
     alike = np.clip((normals[near] * atlas.normal[..., None, :]).sum(-1), 0.0, 1.0) ** 2
     share = alike / (away + 0.02) + 1e-6
-    return 0.12 + 0.88 * smooth(0.08, 0.55, (seen[near] * share).sum(-1) / share.sum(-1))
+    return (seen[near] * share).sum(-1) / share.sum(-1)

@@ -268,7 +268,7 @@ func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> Shad
 			"use_surface_texture": true,
 			"profile": skin_profile if skin_profile >= 0 else int(measures.get("skin_profile", 0)),
 			# The neck ends under the collar: its open rim looks as thin as an ear to a lamp behind it.
-			"transmission": 4.0 if slot == "skin_face" else 0.0,
+			"transmission": 1.2 if slot == "skin_face" else 0.0,
 		})
 		if ResourceLoader.exists(part + "_folds.png"):
 			skin.set_shader_parameter("fold_texture", load(part + "_folds.png"))

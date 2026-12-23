@@ -158,8 +158,11 @@ def test_it_runs_into_the_bodys_plain_skin(tmp_path: Path) -> None:
     position = np.array([[[0.0, JOIN + up, 5.8] for up in (0.0, 2.0, 8.0)]])
     surface, normal = np.full((1, 3, 3), 90, np.uint8), np.full((1, 3, 3), 90, np.uint8)
     matte, flat = join.sheen(surface, normal, position)
-    assert matte[0, 0].tolist() == pytest.approx([255 * value for value in neck.MATTE], abs=1)
+    assert matte[0, 0].tolist() == pytest.approx([255 * value for value in (neck.ROUGH, 0.0, 1.0)], abs=1)
     assert flat[0, 0].tolist() == pytest.approx([127.5, 127.5, 255], abs=1)
+    shiny = neck.Neck(_file(tmp_path, roughness=0.5), head)
+    shiny.fit(head, triangles)
+    assert int(shiny.sheen(surface, normal, position)[0][0, 0, 0]) in (127, 128), "as the body says"
     assert 90 < matte[0, 1, 0] < matte[0, 0, 0], "bit by bit"
     assert np.array_equal(matte[0, 2], surface[0, 2]) and np.array_equal(flat[0, 2], normal[0, 2]), "not the face"
 

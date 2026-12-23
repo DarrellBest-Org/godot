@@ -255,9 +255,9 @@ def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: fl
     p = atlas.position[::step, ::step].astype(np.float64)
     cover = np.zeros(p.shape[:2]).ravel()
     if who.hair_style != "bald":
-        cover = (0.75 if who.hair_style == "buzz" else 0.92) * hairdo.growth(p.reshape(-1, 3), skull, who)
+        cover = (0.75 if who.hair_style == "buzz" else 0.97) * hairdo.growth(p.reshape(-1, 3), skull, who)
         if who.hair_style == "long":  # it hangs over its own thin edge
-            cover = 0.95 * np.sqrt(cover / 0.92)
+            cover = 0.95 * np.sqrt(cover / 0.97)
     if who.beard > 0.0:
         beard = hairdo.beard_growth(p.reshape(-1, 3), skull, Regions(landmarks), who, lips=(0.45, 0.10))
         # A beard hides the skin the more the longer it is.

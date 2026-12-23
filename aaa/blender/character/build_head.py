@@ -483,6 +483,7 @@ def main(argv: list[str]) -> None:
     if source is None:
         bare = head.vertices[: ict_face.SKIN_VERTICES]
         seen, facing = openness.of_vertices(bare, skin_triangles(head))
+        wide, _ = openness.of_vertices(bare, skin_triangles(head), openness.WIDE_REACH)
     for slot, (name, pixels) in enumerate((("face", options.size), ("body", options.size // 2))):
         atlas = skin_maps.enlarge(skin_maps.rasterize(*corners(skin, slot), pixels // 2), 2)
         photo = None
@@ -494,8 +495,11 @@ def main(argv: list[str]) -> None:
         else:
             maps = person_skin.paint(atlas, regions, who)
             open_ = openness.shade(atlas, bare, seen, facing)
-            maps["albedo"] = np.round(maps["albedo"] * open_[..., None] ** (1.0 / 2.2)).astype(np.uint8)
-            maps["surface"][..., 2] = np.round(maps["surface"][..., 2] * open_)
+            sky = openness.sky(atlas, bare, wide, facing)
+            # Lamps and the sun do not know of it, so a little of the shade goes into the colour as well.
+            painted_in = (open_ * sky**openness.PAINTED)[..., None] ** (1.0 / 2.2)
+            maps["albedo"] = np.round(maps["albedo"] * painted_in).astype(np.uint8)
+            maps["surface"][..., 2] = np.round(maps["surface"][..., 2] * open_ * sky)
         if name == "face":
             maps["folds"] = folds.paint(atlas, regions, who.seed)
         painted.append((name, atlas, maps, photo.hair if photo else None))

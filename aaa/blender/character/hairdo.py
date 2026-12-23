@@ -109,7 +109,9 @@ def growth(p: np.ndarray, skull: Skull, who: Person) -> np.ndarray:
     noise = Noise(who.seed + 12)
     rough = 0.4 if who.hair_style in ("long", "tied") else 1.0  # combed over its own edge, it hides it
     soft = 0.55 + (0.40 + 0.55 * rough) * smooth(100.0, 60.0, round_)  # the forehead's edge thins out over a centimetre
-    ragged = inside + rough * (0.50 * noise(p, 1.3) + 0.35 * noise(p, 2.6) + 0.25 * noise(p, 6.0))
+    nape = smooth(100.0, 122.0, round_)  # clippers leave no line there
+    soft = soft + 1.3 * nape
+    ragged = inside + (rough + 0.8 * nape) * (0.50 * noise(p, 1.3) + 0.35 * noise(p, 2.6) + 0.25 * noise(p, 6.0))
     dense = smooth(-0.15 * soft, soft, ragged) ** 1.3
     # The crown thins with the temples.
     away = np.linalg.norm(p - skull.whorl, axis=-1)
@@ -260,7 +262,7 @@ CUTS = {
     "buzz": Cut(0.6, 0.45, 95.0, 4, 0.55, 0.3, lock=0.5, pull=0.1, fray=0.03),
     "crop": Cut(2.8, 1.6, 92.0, 6, 0.45, 0.9, lock=0.7, pull=0.55, fray=0.12),
     "short": Cut(5.8, 2.8, 90.0, 8, 0.65, 2.1, 0.6, 0.1, lock=1.0, pull=0.55, fray=0.18),
-    "swept": Cut(4.6, 1.5, 92.0, 8, 0.65, 2.0, 0.45, 0.0, lock=0.5, pull=0.6, fray=0.30),  # brushed up and back
+    "swept": Cut(4.6, 1.5, 125.0, 8, 0.65, 2.0, 0.45, 0.0, lock=0.5, pull=0.6, fray=0.30),  # brushed up and back
     "long": Cut(24.0, 21.0, 72.0, 18, 0.45, 1.5, 0.55, 0.9, 1.6, 0.6, 0.18, (0.40, 8.0)),
     "tied": Cut(16.0, 16.0, 56.0, 18, 0.05, 0.5, 0.35, lock=0.9, pull=0.25, fray=0.18),  # the tail's length
     "curly": Cut(7.0, 4.5, 54.0, 20, 0.65, 2.2, 0.65, 0.25, 0.9, 0.85, 0.10, (0.45, 2.7)),
@@ -440,6 +442,7 @@ def beard_growth(
     # A goatee narrows to the chin, and its edge is a trimmed one, not a cut.
     wide = corner + 0.35 - 0.55 * smooth(mouth - 1.0, chin, p[:, 1])
     chins = smooth(wide + 0.75, wide - 0.45, side + 2.4 * ragged) * (p[:, 1] < mouth + 0.8) * above * front
+    chins *= (0.45 + 0.55 * smooth(wide + 0.2, wide - 1.1, side)) * np.clip(0.95 + 0.5 * noise(p, 1.5, 5.0), 0.3, 1.0)
     grows = {"moustache": lip, "goatee": np.maximum(lip, chins)}.get(who.beard_shape, np.maximum(jaws, lip))
     # Bare beside the tuft under the lip.
     low_lip = m[57]

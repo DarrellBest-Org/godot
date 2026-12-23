@@ -32,6 +32,7 @@ const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 varying vec3 ball;  // position in iris radii
 varying vec3 iris_normal;
 varying float iris_amount;
+varying float glint;  // share of a lamp the lids let through to the wet surface
 
 void vertex() {
 	ball = VERTEX / iris_radius;
@@ -73,6 +74,7 @@ void fragment() {
 	iris_normal = to_view * normalize(vec3(-0.45 * hit, 1.0));
 	ROUGHNESS = wetness_roughness;
 	SPECULAR = 0.42;  // water on the eye, F0 of 0.028
+	glint = 1.0 - 0.95 * max(smoothstep(0.45, 0.85, up), smoothstep(0.7, 1.0, -up));
 	AO = 0.85 * mix(1.0, shade, 0.8);
 	AO_LIGHT_AFFECT = 0.0;
 	float code = 4.0 + WHITE_PROFILE + clamp(dot(ALBEDO, LUMINANCE), 0.02, 0.98);
@@ -89,7 +91,7 @@ void light() {
 	float spread = a * a / (PI * k * k);
 	float visible = 0.5 / max(mix(2.0 * facing * nv, facing + nv, a), 1e-4);
 	float fresnel = 0.028 + 0.972 * pow(1.0 - max(dot(LIGHT, h), 0.0), 5.0);
-	SPECULAR_LIGHT += min(spread * visible, 4000.0) * fresnel * facing * ATTENUATION * LIGHT_COLOR;
+	SPECULAR_LIGHT += min(spread * visible, 4000.0) * fresnel * facing * glint * ATTENUATION * LIGHT_COLOR;
 
 	float through = max(dot(normalize(iris_normal), LIGHT), 0.0);
 	float entering = smoothstep(-0.1, 0.3, dot(NORMAL, LIGHT));

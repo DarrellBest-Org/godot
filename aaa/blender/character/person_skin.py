@@ -193,7 +193,7 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     uneven = 1.0 + 0.7 * old
     melanin = who.melanin + uneven * (0.035 * wide + 0.02 * mid + 0.01 * small + 0.02 * grain + 0.03 * dust)
     melanin += 0.05 * pale * (sun - 0.3) - 0.03 * at.neck
-    melanin += 0.15 * at.lids + (0.09 + 0.03 * old) * at.under_eyes
+    melanin += 0.24 * at.lids + (0.09 + 0.03 * old) * at.under_eyes
     # Dark skin is unevenly dark: more around the eyes and mouth and at the edges of the face, less on the cheeks.
     ring = np.maximum(at.lids, 0.9 * at.under_eyes)
     deep = 4.0 * who.melanin * (1.15 - who.melanin)
@@ -207,11 +207,11 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     flush += 0.25 * at.mouth * patchy - 0.10 * at.forehead
     # Even a face that never flushes has a redder nose, ears and cheeks than forehead.
     blood = 0.10 + 0.25 * who.redness + (0.25 + who.redness) * flush
-    blood += 0.60 * at.lids + 0.55 * at.rims + 0.45 * at.under_eyes
+    blood += 0.80 * at.lids + 0.55 * at.rims + 0.45 * at.under_eyes
     # Skin is mottled from a millimetre up, where blood pools in the small vessels: photographs of cheeks have as much
     # contrast in red as in light at 1 to 3 mm.
     mottled = 0.22 * noise.octaves(p, 3.1, 2) + 0.24 * noise.octaves(p, 6.3, 2) + 0.16 * noise(p, 13.0, 7.0)
-    blood += 0.26 * other + 0.22 * mid + 0.24 * patches + (1.0 + 0.9 * who.redness) * mottled + 0.12 * grain
+    blood += 0.18 * other + 0.20 * mid + 0.17 * patches + (1.0 + 0.9 * who.redness) * mottled + 0.12 * grain
     blood += _spots_of_blood(p, at, who, noise)
 
     # The middle of the face is pink to lilac, its rim yellow.
@@ -235,6 +235,11 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     crease = deep_there * np.exp(-(((above + 0.03 * mid) / 0.035) ** 2))
     height -= 0.35 * crease
     valleys = np.maximum(valleys, 0.8 * crease)
+    for side, corner in ((-1.0, regions.marks[48]), (1.0, regions.marks[54])):
+        fold_in = polyline(
+            corner + np.array([[side * -0.10, 0.0, 0.0], [side * 0.12, -0.03, 0.0], [side * 0.25, -0.18, 0.0]]), 12
+        )
+        valleys = np.maximum(valleys, 1.3 * near(p, fold_in, 0.22))
     across = (p[..., 0] - regions.marks[48:60, 0].mean()) + 0.10 * noise.octaves(p, 3.0, 2)
     cracks = np.abs(np.sin(across * 15.0 + 2.6 * noise(p, 1.4))) ** 7 * np.clip(0.7 + 1.2 * noise(p, 1.9), 0.1, 1.3)
     cracks += 0.5 * np.abs(np.sin(across * 37.0 + 3.0 * noise(p, 2.3))) ** 4
