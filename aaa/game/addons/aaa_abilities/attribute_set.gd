@@ -30,8 +30,12 @@ var _mod_by_handle: Dictionary = {}  # int -> _ModEntry
 var _dependents: Dictionary = {}  # max_attr StringName -> Array[StringName]
 var _next_handle: int = 1
 var _batch_depth: int = 0
+var _recalc_depth: int = 0
 var _dirty_attrs: Array[StringName] = []
 var _dirty_set: Dictionary = {}  # StringName -> true
+var _scratch_adds: Array[float] = []
+var _scratch_pcts: Array[float] = []
+var _scratch_mults: Array[float] = []
 
 
 class _Attr extends RefCounted:
@@ -113,6 +117,18 @@ func get_value(attr_name: StringName, default_value: float = 0.0) -> float:
 	if not _attrs.has(attr_name):
 		return default_value
 	return (_attrs[attr_name] as _Attr).current
+
+
+func get_min(attr_name: StringName) -> float:
+	if not _attrs.has(attr_name):
+		return -INF
+	return (_attrs[attr_name] as _Attr).min_value
+
+
+func is_base_clamped(attr_name: StringName) -> bool:
+	if not _attrs.has(attr_name):
+		return false
+	return (_attrs[attr_name] as _Attr).clamp_base
 
 
 func set_base(attr_name: StringName, value: float) -> bool:
@@ -227,6 +243,12 @@ func end_batch() -> void:
 		return
 	_batch_depth -= 1
 	if _batch_depth == 0 and not _dirty_attrs.is_empty():
+		if _dirty_attrs.size() == 1:
+			var only_attr := _dirty_attrs[0]
+			_dirty_attrs.clear()
+			_dirty_set.clear()
+			_recalculate(only_attr, true)
+			return
 		var to_flush: Array[StringName] = []
 		for a: StringName in _dirty_attrs:
 			to_flush.append(a)
@@ -234,6 +256,17 @@ func end_batch() -> void:
 		_dirty_set.clear()
 		for attr_name: StringName in to_flush:
 			_recalculate(attr_name, true)
+
+
+## Recomputes attributes in topological order (parents before `max_attribute` dependents),
+## optionally clamping `base` against the resolved `max_attribute.current` bounds.
+func finalize_clamps(clamp_bases: bool = true) -> void:
+	var order := _topological_order()
+	for attr_name: StringName in order:
+		var attr: _Attr = _attrs[attr_name]
+		if clamp_bases:
+			attr.base = _clamp_base(attr, attr.base)
+		_recalculate(attr_name, false)
 
 
 ## Serializes attribute definitions and base values into a plain JSON-safe Dictionary.
@@ -252,11 +285,13 @@ func save_state() -> Dictionary:
 
 
 ## Validates and restores attribute definitions and base values atomically (clears modifiers).
-func load_state(data: Dictionary) -> Dictionary:
+## Pass `defer_max_attr_clamp = true` when the caller will attach modifiers before calling
+## `finalize_clamps(true)`, preserving bases healed above unbuffed `max_attribute` values.
+func load_state(data: Dictionary, defer_max_attr_clamp: bool = false) -> Dictionary:
 	var parsed: Array[Dictionary] = []
 	var keys: Array[String] = []
 	for raw_key: Variant in data.keys():
-		if not (raw_key is String):
+		if typeof(raw_key) != TYPE_STRING:
 			return {"ok": false, "error": "attribute key must be String"}
 		var k := String(raw_key)
 		if k.is_empty():
@@ -265,37 +300,40 @@ func load_state(data: Dictionary) -> Dictionary:
 	keys.sort()
 	for k: String in keys:
 		var raw_entry: Variant = data[k]
-		if not (raw_entry is Dictionary):
+		if typeof(raw_entry) != TYPE_DICTIONARY:
 			return {"ok": false, "error": "attribute '%s' entry must be Dictionary" % k}
 		var entry := raw_entry as Dictionary
 		var raw_base: Variant = entry.get("base", null)
-		if not (raw_base is float or raw_base is int) or not is_finite(float(raw_base)):
+		if not _is_finite_number(raw_base):
 			return {"ok": false, "error": "attribute '%s' base must be a finite number" % k}
 		var raw_min: Variant = entry.get("min", null)
 		var min_val := -INF
-		if raw_min != null:
-			if not (raw_min is float or raw_min is int) or not is_finite(float(raw_min)):
+		if typeof(raw_min) != TYPE_NIL:
+			if not _is_finite_number(raw_min):
 				return {"ok": false, "error": "attribute '%s' min must be null or finite" % k}
 			min_val = float(raw_min)
 		var raw_max: Variant = entry.get("max", null)
 		var max_val := INF
-		if raw_max != null:
-			if not (raw_max is float or raw_max is int) or not is_finite(float(raw_max)):
+		if typeof(raw_max) != TYPE_NIL:
+			if not _is_finite_number(raw_max):
 				return {"ok": false, "error": "attribute '%s' max must be null or finite" % k}
 			max_val = float(raw_max)
 		if min_val > max_val:
 			return {"ok": false, "error": "attribute '%s' min > max" % k}
-		var max_attr_str := String(entry.get("max_attr", ""))
-		var clamp_b := bool(entry.get("clamp_base", true))
+		var raw_max_attr: Variant = entry.get("max_attr", "")
+		if typeof(raw_max_attr) != TYPE_STRING:
+			return {"ok": false, "error": "attribute '%s' max_attr must be String" % k}
+		var raw_clamp_b: Variant = entry.get("clamp_base", true)
+		if typeof(raw_clamp_b) != TYPE_BOOL:
+			return {"ok": false, "error": "attribute '%s' clamp_base must be bool" % k}
 		parsed.append({
 			"name": StringName(k),
 			"base": float(raw_base),
 			"min": min_val,
 			"max": max_val,
-			"max_attr": StringName(max_attr_str),
-			"clamp_base": clamp_b,
+			"max_attr": StringName(String(raw_max_attr)),
+			"clamp_base": bool(raw_clamp_b),
 		})
-	# Validate max_attr cycles before mutating state so load_state is atomic on error.
 	var max_links: Dictionary = {}
 	for item_v: Dictionary in parsed:
 		var n_key: StringName = item_v["name"]
@@ -321,18 +359,15 @@ func load_state(data: Dictionary) -> Dictionary:
 	_next_handle = 1
 	for item: Dictionary in parsed:
 		var a_name: StringName = item["name"]
-		define(a_name, item["base"], item["min"], item["max"], &"", item["clamp_base"])
+		define(a_name, float(item["base"]), float(item["min"]), float(item["max"]), &"", bool(item["clamp_base"]))
 	for item_link: Dictionary in parsed:
 		var l_name: StringName = item_link["name"]
 		var m_attr: StringName = item_link["max_attr"]
 		if m_attr != &"":
 			(_attrs[l_name] as _Attr).max_attribute = m_attr
 			_add_dependent(m_attr, l_name)
-	for item2: Dictionary in parsed:
-		var r_name: StringName = item2["name"]
-		var r_attr: _Attr = _attrs[r_name]
-		r_attr.base = _clamp_base(r_attr, r_attr.base)
-		_recalculate(r_name, false)
+	if not defer_max_attr_clamp:
+		finalize_clamps(true)
 	return {"ok": true}
 
 
@@ -357,9 +392,19 @@ func _recalculate(attr_name: StringName, emit_signal: bool) -> void:
 	if mods.is_empty():
 		new_val = clampf(attr.base, lo, hi)
 	else:
-		var adds: Array[float] = []
-		var pcts: Array[float] = []
-		var mults: Array[float] = []
+		var use_scratch := _recalc_depth == 0
+		_recalc_depth += 1
+		var adds: Array[float] = _scratch_adds
+		var pcts: Array[float] = _scratch_pcts
+		var mults: Array[float] = _scratch_mults
+		if use_scratch:
+			adds.clear()
+			pcts.clear()
+			mults.clear()
+		else:
+			adds = []
+			pcts = []
+			mults = []
 		var has_override := false
 		var best_prio := 0
 		var best_override := 0.0
@@ -382,9 +427,12 @@ func _recalculate(attr_name: StringName, emit_signal: bool) -> void:
 		if has_override:
 			raw = best_override
 		else:
-			adds.sort()
-			pcts.sort()
-			mults.sort()
+			if adds.size() > 1:
+				adds.sort()
+			if pcts.size() > 1:
+				pcts.sort()
+			if mults.size() > 1:
+				mults.sort()
 			var sum_add := 0.0
 			for v_add: float in adds:
 				sum_add += v_add
@@ -395,6 +443,7 @@ func _recalculate(attr_name: StringName, emit_signal: bool) -> void:
 			for v_mul: float in mults:
 				prod_mult *= v_mul
 			raw = (attr.base + sum_add) * (1.0 + sum_pct) * prod_mult
+		_recalc_depth -= 1
 		if is_nan(raw):
 			raw = attr.base
 		new_val = clampf(raw, lo, hi)
@@ -404,11 +453,41 @@ func _recalculate(attr_name: StringName, emit_signal: bool) -> void:
 	if emit_signal and new_val != old_val:
 		attribute_changed.emit(attr_name, old_val, new_val)
 	if _dependents.has(attr_name):
-		var dep_snapshot: Array[StringName] = []
-		for dep: StringName in (_dependents[attr_name] as Array[StringName]):
-			dep_snapshot.append(dep)
-		for dep_name: StringName in dep_snapshot:
-			_recalculate(dep_name, emit_signal)
+		var deps: Array[StringName] = _dependents[attr_name]
+		if deps.size() == 1:
+			_recalculate(deps[0], emit_signal)
+		elif deps.size() > 1:
+			var dep_snapshot: Array[StringName] = []
+			for dep: StringName in deps:
+				dep_snapshot.append(dep)
+			for dep_name: StringName in dep_snapshot:
+				_recalculate(dep_name, emit_signal)
+
+
+func _topological_order() -> Array[StringName]:
+	var names := attribute_names()
+	var in_deg: Dictionary = {}
+	for n: StringName in names:
+		var attr: _Attr = _attrs[n]
+		in_deg[n] = 1 if (attr.max_attribute != &"" and _attrs.has(attr.max_attribute)) else 0
+	var queue: Array[StringName] = []
+	for n2: StringName in names:
+		if int(in_deg[n2]) == 0:
+			queue.append(n2)
+	var out: Array[StringName] = []
+	var head := 0
+	while head < queue.size():
+		var cur := queue[head]
+		head += 1
+		out.append(cur)
+		if _dependents.has(cur):
+			for dep: StringName in (_dependents[cur] as Array[StringName]):
+				if in_deg.has(dep):
+					var rem := int(in_deg[dep]) - 1
+					in_deg[dep] = rem
+					if rem == 0:
+						queue.append(dep)
+	return out
 
 
 func _effective_min(attr: _Attr) -> float:
@@ -454,6 +533,11 @@ func _remove_dependent(max_attr: StringName, dep_attr: StringName) -> void:
 		return
 	var arr: Array[StringName] = _dependents[max_attr]
 	arr.erase(dep_attr)
+
+
+static func _is_finite_number(v: Variant) -> bool:
+	var t := typeof(v)
+	return (t == TYPE_FLOAT or t == TYPE_INT) and is_finite(float(v))
 
 
 static func _sort_string_name(a: StringName, b: StringName) -> bool:

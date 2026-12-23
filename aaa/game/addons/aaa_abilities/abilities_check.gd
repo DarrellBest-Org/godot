@@ -2,11 +2,13 @@ extends SceneTree
 ## Headless verification harness for `addons/aaa_abilities/` (`tests/test_abilities.py`):
 ##
 ##     godot --headless --path game --script res://addons/aaa_abilities/abilities_check.gd
+##     godot --path game --script res://addons/aaa_abilities/abilities_check.gd -- --capture <png_path>
 ##
 ## Prints one JSON line `BUILD ABILITIES {json}` covering exact add/remove reversibility across
 ## 1,000 mixed effects, order independence, stacking rules, ability costs/cooldowns/tags,
-## 30 vs 144 fps clocks, freed owners mid-effect, pause/stop/tree re-entry, re-entrancy,
-## invalid inputs, idle cost, debug panel, co-op save/load/replay, and 1,000-owner performance.
+## 30/60/144 fps and multi-tick chronological parity, freed owners mid-effect, pause/stop/tree
+## re-entry, re-entrancy, malformed save/replay inputs, idle cost, debug panel, co-op save/load
+## and full event-list replay, and 1,000-owner performance.
 
 const AttributeSet := preload("res://addons/aaa_abilities/attribute_set.gd")
 const Effect := preload("res://addons/aaa_abilities/effect.gd")
@@ -21,13 +23,17 @@ func _initialize() -> void:
 
 func _run() -> void:
 	await process_frame
+	var args := OS.get_cmdline_user_args()
+	if args.size() >= 2 and args[0] == "--capture":
+		quit(await _capture_debug_panel(args[1]))
+		return
 	var perf := _check_performance_1000_owners()
 	var report := {
 		"thousand_effects": _check_1000_effects_reversibility(),
 		"order_independence": _check_order_independence(),
 		"stacking": _check_stacking_rules(),
 		"abilities": _check_abilities_cost_cooldown_tags(),
-		"clocks": _check_clocks_30_and_144_fps(),
+		"clocks": _check_clocks_and_chronology(),
 		"freed_owner": _check_freed_owner_mid_effect(),
 		"lifecycle": await _check_lifecycle_pause_reenter_two_instances(),
 		"reentrancy": _check_reentrancy(),
@@ -36,12 +42,50 @@ func _run() -> void:
 		"coop_save_replay": _check_coop_save_load_replay(),
 		"perf": perf,
 		"cpu_ms": perf["cpu_ms"],
+		"cpu_ms_p95": perf["cpu_ms_p95"],
 		"cpu_ms_max": perf["cpu_ms_max"],
 		"memory_bytes": perf["memory_bytes"],
 	}
 	print("BUILD ABILITIES " + JSON.stringify(report))
 	await process_frame
 	quit(0)
+
+
+func _capture_debug_panel(out_path: String) -> int:
+	var shared_events: Array = []
+	var hero := _make_owner(&"hero")
+	var boss := _make_owner(&"boss")
+	_register_coop_catalog(hero)
+	_register_coop_catalog(boss)
+	hero.record_events = true
+	boss.record_events = true
+	hero.set_event_sink(shared_events)
+	boss.set_event_sink(shared_events)
+	var panel := DebugPanel.new()
+	panel.position = Vector2(24.0, 24.0)
+	root.add_child(hero)
+	root.add_child(boss)
+	root.add_child(panel)
+	panel.bind(hero, shared_events)
+	hero.activate_ability(&"rally", hero)
+	hero.activate_ability(&"fireball", boss)
+	hero.step(1.5)
+	boss.step(1.5)
+	hero.activate_ability(&"fireball", boss)
+	hero.step(0.5)
+	boss.step(0.5)
+	panel.refresh()
+	await process_frame
+	await process_frame
+	var img := root.get_texture().get_image()
+	var err := img.save_png(out_path) if img != null else ERR_UNAVAILABLE
+	root.remove_child(panel)
+	root.remove_child(boss)
+	root.remove_child(hero)
+	panel.free()
+	boss.free()
+	hero.free()
+	return 0 if err == OK else 1
 
 
 func _make_owner(oid: StringName) -> AbilityOwner:
@@ -96,7 +140,6 @@ func _check_1000_effects_reversibility() -> Dictionary:
 			handles.append(h)
 	var peak_active := owner.active_effect_count()
 	var peak_speed := owner.attributes.get_value(&"speed")
-	# Remove in pseudo-random order using Fisher-Yates.
 	for j in range(handles.size() - 1, 0, -1):
 		var swap_idx := rng.randi_range(0, j)
 		var tmp := handles[j]
@@ -211,7 +254,7 @@ func _check_order_independence() -> Dictionary:
 	}
 
 
-# --- 3. Stacking rules ------------------------------------------------------------------------
+# --- 3. Stacking rules, tag gates, overflow no-side-effects, periodic on apply ----------------
 
 func _check_stacking_rules() -> Dictionary:
 	var owner := _make_owner(&"stack_owner")
@@ -249,7 +292,6 @@ func _check_stacking_rules() -> Dictionary:
 	var stacks_a := owner.get_effect_stacks(hs1)
 	var stacks_b := owner.get_effect_stacks(hs2)
 	var speed_with_both := owner.attributes.get_value(&"speed")
-	# Step 2.0s: caster_a drops from 2 stacks to 1 (REMOVE_SINGLE), caster_b drops from 1 to removed.
 	owner.step(2.0)
 	var after_single_exp := {
 		"stacks_a": owner.get_effect_stacks(hs1),
@@ -259,7 +301,11 @@ func _check_stacking_rules() -> Dictionary:
 	}
 	owner.clear_all()
 
-	# C. AGGREGATE_BY_TARGET + EXTEND_ON_STACK + REJECT overflow
+	# C. AGGREGATE_BY_TARGET + EXTEND_ON_STACK + REJECT overflow + cancel_effects_with_tags safety
+	var shield := Effect.new()
+	shield.effect_id = &"frost_shield"
+	shield.duration_policy = Effect.DurationPolicy.INFINITE
+	shield.granted_tags.assign([&"shielded"])
 	var e_tgt := Effect.new()
 	e_tgt.effect_id = &"chill"
 	e_tgt.duration_policy = Effect.DurationPolicy.TIMED
@@ -268,13 +314,19 @@ func _check_stacking_rules() -> Dictionary:
 	e_tgt.stacking_policy = Effect.StackingPolicy.AGGREGATE_BY_TARGET
 	e_tgt.stack_duration_policy = Effect.StackDurationPolicy.EXTEND_ON_STACK
 	e_tgt.stack_overflow_policy = Effect.StackOverflowPolicy.REJECT
+	e_tgt.cancel_effects_with_tags.assign([&"shielded"])
 	e_tgt.add_modifier(&"speed", AttributeSet.ModifierOp.MULTIPLY, 0.8)
-	var ht1 := owner.apply_effect(e_tgt, null, &"src_1")
+	owner.apply_effect(shield)
+	var ht1 := owner.apply_effect(e_tgt, null, &"src_1")  # cancels shield on valid apply
+	var shield_canceled_on_apply := not owner.has_tag(&"shielded")
 	owner.step(1.0)  # remaining 2.0
-	var ht2 := owner.apply_effect(e_tgt, null, &"src_2")  # stacks=2, remaining 2.0 + 3.0 = 5.0
+	var ht2 := owner.apply_effect(e_tgt, null, &"src_2")  # stacks=2, remaining 5.0
 	var rem_extended := owner.get_effect_remaining(ht1)
 	var speed_2_stacks := owner.attributes.get_value(&"speed")
-	var ht_overflow := owner.apply_effect(e_tgt, null, &"src_3")  # REJECT -> 0, remaining stays 5.0
+	# Re-apply shield; overflow REJECT must NOT cancel shield!
+	owner.apply_effect(shield)
+	var ht_overflow := owner.apply_effect(e_tgt, null, &"src_3")
+	var shield_kept_on_reject := owner.has_tag(&"shielded")
 	var rem_after_reject := owner.get_effect_remaining(ht1)
 	owner.clear_all()
 
@@ -297,6 +349,24 @@ func _check_stacking_rules() -> Dictionary:
 	var nr_rem := owner.get_effect_remaining(hnr)
 	owner.step(2.5)
 	var nr_after_exp := owner.active_effect_count()
+
+	# E. Effect tag gates (required_tags, blocked_tags) + execute_periodic_on_apply
+	var gated := Effect.new()
+	gated.effect_id = &"gated_dot"
+	gated.duration_policy = Effect.DurationPolicy.TIMED
+	gated.duration = 1.0
+	gated.period = 0.5
+	gated.execute_periodic_on_apply = true
+	gated.required_tags.assign([&"marked"])
+	gated.blocked_tags.assign([&"immune"])
+	gated.add_periodic_modifier(&"health", AttributeSet.ModifierOp.ADD, -3.0)
+	var blocked_missing_req := owner.apply_effect(gated) == AbilityOwner.INVALID_HANDLE
+	owner.add_tag(&"marked")
+	owner.add_tag(&"immune")
+	var blocked_by_immune := owner.apply_effect(gated) == AbilityOwner.INVALID_HANDLE
+	owner.remove_tag(&"immune")
+	var h_gated := owner.apply_effect(gated)
+	var hp_on_apply := owner.attributes.get_value(&"health")
 	owner.free()
 	return {
 		"none": none_res,
@@ -311,9 +381,11 @@ func _check_stacking_rules() -> Dictionary:
 		},
 		"by_target_extend_reject": {
 			"same_handle": ht1 == ht2,
+			"shield_canceled_on_apply": shield_canceled_on_apply,
 			"rem_extended": rem_extended,
 			"speed_2_stacks": speed_2_stacks,
 			"overflow_handle": ht_overflow,
+			"shield_kept_on_reject": shield_kept_on_reject,
 			"rem_after_reject": rem_after_reject,
 		},
 		"never_refresh_clear_all": {
@@ -321,10 +393,16 @@ func _check_stacking_rules() -> Dictionary:
 			"remaining": nr_rem,
 			"active_after_exp": nr_after_exp,
 		},
+		"gates_and_on_apply": {
+			"blocked_missing_req": blocked_missing_req,
+			"blocked_by_immune": blocked_by_immune,
+			"applied_ok": h_gated > 0,
+			"hp_on_apply": hp_on_apply,
+		},
 	}
 
 
-# --- 4. Abilities: cost, cooldown, blocking and canceling tags --------------------------------
+# --- 4. Abilities: cost (incl. buffed base & duplicates), cooldown, tags, re-grant, end -------
 
 func _check_abilities_cost_cooldown_tags() -> Dictionary:
 	var owner := _make_owner(&"mage")
@@ -340,6 +418,7 @@ func _check_abilities_cost_cooldown_tags() -> Dictionary:
 	channel.cooldown_tag = &"cd.beam"
 	channel.active_duration = 3.0
 	channel.ability_tags.assign([&"spell", &"channeled"])
+	channel.activation_required_tags.assign([&"focused"])
 	channel.activation_blocked_tags.assign([&"stunned"])
 	channel.block_abilities_with_tags.assign([&"movement"])
 
@@ -355,38 +434,77 @@ func _check_abilities_cost_cooldown_tags() -> Dictionary:
 	interrupt.cancel_abilities_with_tags.assign([&"channeled"])
 	interrupt.add_effect(dmg)
 
+	var double_cost := Ability.new()
+	double_cost.ability_id = &"double_mana"
+	double_cost.add_cost(&"mana", 60.0)
+	double_cost.add_cost(&"mana", 60.0)
+
 	owner.grant_ability(channel)
 	owner.grant_ability(dash)
 	owner.grant_ability(interrupt)
+	owner.grant_ability(double_cost)
 
-	# Blocked by stunned tag
+	# Duplicate cost entries must sum (120 > 100 mana -> refused).
+	var dup_cost_res := owner.activate_ability(&"double_mana")
+
+	# Required tag missing -> refused.
+	var missing_req := owner.activate_ability(&"channel_beam")
+	owner.add_tag(&"focused")
+
+	# Blocked by stunned tag.
 	owner.add_tag(&"stunned")
 	var blocked_stun := owner.activate_ability(&"channel_beam")
 	owner.remove_tag(&"stunned")
 
-	# Activate channeled beam -> deducts 30 mana (100 -> 70), starts 4s CD, blocks movement
+	# Activate channeled beam -> deducts 30 mana (100 -> 70), starts 4s CD, blocks movement.
 	var act_beam := owner.activate_ability(&"channel_beam")
 	var blocked_move := owner.activate_ability(&"dash")
 	var has_cd_tag := owner.has_tag(&"cd.beam")
 	var on_cd_retry := owner.activate_ability(&"channel_beam")
 
-	# Activate counter_stance -> cancels channeled beam, deducts 15 mana (70 -> 55), applies -20 hp
+	# Re-grant channel_beam with DIFFERENT tags while active & on CD -> must not leak old tags!
+	var channel_v2 := Ability.new()
+	channel_v2.ability_id = &"channel_beam"
+	channel_v2.add_cost(&"mana", 30.0)
+	channel_v2.cooldown = 4.0
+	channel_v2.cooldown_tag = &"cd.beam_v2"
+	channel_v2.active_duration = 1.0
+	channel_v2.ability_tags.assign([&"spell_v2"])
+	channel_v2.block_abilities_with_tags.assign([&"movement_v2"])
+	owner.grant_ability(channel_v2)
+
+	# Activate counter_stance -> cancels old channeled beam (using snapshotted tags!), 70 -> 55 mana, -20 hp.
 	var act_int := owner.activate_ability(&"counter_stance")
 	var beam_active_after_cancel := owner.is_ability_active(&"channel_beam")
-	var dash_after_cancel := owner.activate_ability(&"dash")  # now unblocked: 55 -> 45 mana
+	var dash_after_cancel := owner.activate_ability(&"dash")  # unblocked: 55 -> 45 mana
 
-	# Insufficient cost check
-	owner.set_attribute_base(&"mana", 5.0)
-	var no_mana := owner.activate_ability(&"dash")
+	# Buffed mana (base=0, +50 ADD buff -> current=50) must NOT allow free 10-mana casts!
+	var mana_buff := Effect.new()
+	mana_buff.effect_id = &"mana_mirage"
+	mana_buff.duration_policy = Effect.DurationPolicy.INFINITE
+	mana_buff.add_modifier(&"mana", AttributeSet.ModifierOp.ADD, 50.0)
+	var h_mb := owner.apply_effect(mana_buff)
+	owner.set_attribute_base(&"mana", 0.0)
+	var buffed_free_cast := owner.activate_ability(&"dash")
+	owner.remove_effect(h_mb)
 
-	# Cooldown expiry
+	# Natural timed-ability end (`ability_ended`) + cooldown expiry.
 	owner.step(4.0)
 	var cd_after := owner.get_cooldown_remaining(&"channel_beam")
 	var cd_tag_after := owner.has_tag(&"cd.beam")
+	var ended_list: Array[String] = []
+	owner.ability_ended.connect(func(aid: StringName) -> void: ended_list.append(String(aid)))
+	owner.set_attribute_base(&"mana", 50.0)
+	owner.activate_ability(&"channel_beam")  # channel_v2: active_duration = 1.0
+	owner.step(1.0)
+	var natural_end_ok := ended_list == ["channel_beam"] and not owner.is_ability_active(&"channel_beam")
+	var revoked_ok := owner.revoke_ability(&"dash") and not owner.has_ability(&"dash")
 	var final_hp := owner.attributes.get_value(&"health")
 	var final_mana := owner.attributes.get_value(&"mana")
 	owner.free()
 	return {
+		"dup_cost_code": dup_cost_res.get("code", ""),
+		"missing_req_code": missing_req.get("code", ""),
 		"blocked_stun_code": blocked_stun.get("code", ""),
 		"act_beam_ok": act_beam["ok"],
 		"blocked_move_code": blocked_move.get("code", ""),
@@ -395,17 +513,19 @@ func _check_abilities_cost_cooldown_tags() -> Dictionary:
 		"act_int_ok": act_int["ok"],
 		"beam_active_after_cancel": beam_active_after_cancel,
 		"dash_after_cancel_ok": dash_after_cancel["ok"],
-		"no_mana_code": no_mana.get("code", ""),
+		"buffed_free_cast_code": buffed_free_cast.get("code", ""),
 		"cd_after": cd_after,
 		"cd_tag_after": cd_tag_after,
+		"natural_end_ok": natural_end_ok,
+		"revoked_ok": revoked_ok,
 		"final_hp": final_hp,
 		"final_mana": final_mana,
 	}
 
 
-# --- 5. Clocks: 30 fps vs 144 fps parity ------------------------------------------------------
+# --- 5. Clocks: 30 / 60 / 144 fps, single big-step chronology, REMOVE_SINGLE periodic ---------
 
-func _run_clock_sim(fps: int) -> Dictionary:
+func _run_clock_sim(steps: int, total_sec: float) -> Dictionary:
 	var owner := _make_owner(&"clock_owner")
 	var dot := Effect.new()
 	dot.effect_id = &"poison_clock"
@@ -431,12 +551,11 @@ func _run_clock_sim(fps: int) -> Dictionary:
 	)
 	owner.apply_effect(dot)
 	owner.apply_effect(hot)
-	var dt := 1.0 / float(fps)
-	var total_frames := fps * 3
-	for _f in range(total_frames):
+	var dt := total_sec / float(steps)
+	for _f in range(steps):
 		owner.step(dt)
 	var out := {
-		"fps": fps,
+		"steps": steps,
 		"poison_ticks": tick_counts["poison"],
 		"regen_ticks": tick_counts["regen"],
 		"health": owner.attributes.get_value(&"health"),
@@ -448,11 +567,43 @@ func _run_clock_sim(fps: int) -> Dictionary:
 	return out
 
 
-func _check_clocks_30_and_144_fps() -> Dictionary:
-	return {"fps_30": _run_clock_sim(30), "fps_144": _run_clock_sim(144)}
+func _check_clocks_and_chronology() -> Dictionary:
+	# REMOVE_SINGLE + periodic across a single 2.0s jump:
+	# duration=1.0, period=0.5, stacks=2, -5.0/stack -> t=0.5 (-10), t=1.0 (-10), decay 2->1,
+	# t=1.5 (-5), t=2.0 (-5), expire -> health = 70.0, 4 ticks total.
+	var o_rs := _make_owner(&"rs_per")
+	var e_rs := Effect.new()
+	e_rs.effect_id = &"decay_dot"
+	e_rs.duration_policy = Effect.DurationPolicy.TIMED
+	e_rs.duration = 1.0
+	e_rs.period = 0.5
+	e_rs.max_stacks = 2
+	e_rs.stacking_policy = Effect.StackingPolicy.AGGREGATE_BY_TARGET
+	e_rs.stack_expiration_policy = Effect.StackExpirationPolicy.REMOVE_SINGLE
+	e_rs.add_periodic_modifier(&"health", AttributeSet.ModifierOp.ADD, -5.0)
+	var rs_ticks := {"n": 0}
+	o_rs.effect_ticked.connect(func(_h: int, _eid: StringName, _c: int) -> void:
+		rs_ticks["n"] = int(rs_ticks["n"]) + 1
+	)
+	o_rs.apply_effect(e_rs)
+	o_rs.apply_effect(e_rs)
+	o_rs.step(2.0)
+	var rs_res := {
+		"ticks": rs_ticks["n"],
+		"health": o_rs.attributes.get_value(&"health"),
+		"active": o_rs.active_effect_count(),
+	}
+	o_rs.free()
+	return {
+		"fps_30": _run_clock_sim(90, 3.0),
+		"fps_144": _run_clock_sim(432, 3.0),
+		"jump_1s": _run_clock_sim(1, 1.0),
+		"fps_60_1s": _run_clock_sim(60, 1.0),
+		"remove_single_periodic": rs_res,
+	}
 
 
-# --- 6. Owner freed mid-effect ----------------------------------------------------------------
+# --- 6. Owner freed mid-effect (freed source + freed target) ----------------------------------
 
 func _check_freed_owner_mid_effect() -> Dictionary:
 	var caster := _make_owner(&"caster")
@@ -464,15 +615,15 @@ func _check_freed_owner_mid_effect() -> Dictionary:
 	burn.period = 0.5
 	burn.add_periodic_modifier(&"health", AttributeSet.ModifierOp.ADD, -5.0)
 	var h := victim.apply_effect(burn, caster)
-	victim.step(0.5)  # 1st tick while caster alive
-	# Free the source mid-effect; victim's effect must keep ticking safely and report null source.
+	victim.step(0.5)
 	caster.free()
 	var source_after_free := victim.get_effect_source_node(h) == null
-	victim.step(1.5)  # remaining 3 ticks and expire
+	# Applying a new effect with the freed caster as source must return INVALID_HANDLE (0).
+	var freed_source_handle := victim.apply_effect(burn, caster)
+	victim.step(1.5)
 	var victim_hp := victim.attributes.get_value(&"health")
 	var victim_active := victim.active_effect_count()
 
-	# Also verify activating an ability on a freed target is refused cleanly without spending mana.
 	var caster2 := _make_owner(&"caster2")
 	var strike := Ability.new()
 	strike.ability_id = &"strike"
@@ -485,18 +636,21 @@ func _check_freed_owner_mid_effect() -> Dictionary:
 	doomed.free()
 	var res_freed_target := caster2.activate_ability(&"strike", doomed)
 	var mana_untouched := caster2.attributes.get_value(&"mana") == 100.0
+	var caster2_active := caster2.active_effect_count()
 	caster2.free()
 	victim.free()
 	return {
 		"source_null_after_free": source_after_free,
+		"freed_source_handle": freed_source_handle,
 		"victim_hp": victim_hp,
 		"victim_active": victim_active,
 		"freed_target_code": res_freed_target.get("code", ""),
 		"mana_untouched": mana_untouched,
+		"caster2_active": caster2_active,
 	}
 
 
-# --- 7. Lifecycle: pause, stop, tree leave/re-enter, two instances at once --------------------
+# --- 7. Lifecycle: pause, resume, stop, tree leave/re-enter, two instances at once ------------
 
 func _check_lifecycle_pause_reenter_two_instances() -> Dictionary:
 	var o1 := _make_owner(&"life_a")
@@ -511,13 +665,11 @@ func _check_lifecycle_pause_reenter_two_instances() -> Dictionary:
 	var h1 := o1.apply_effect(buff)
 	var proc_in_tree := o1.is_processing()
 	var o2_idle := not o2.is_processing()
-	# Leave tree -> processing stops; re-enter -> processing resumes with state intact.
 	root.remove_child(o1)
 	var proc_out_tree := o1.is_processing()
 	root.add_child(o1)
 	var proc_reentered := o1.is_processing()
 	var speed_preserved := o1.attributes.get_value(&"speed") == 14.0
-	# Pause tree -> time does not advance across process frames while paused, then resumes.
 	var t_before_pause := o1.get_sim_time()
 	paused = true
 	await process_frame
@@ -527,7 +679,6 @@ func _check_lifecycle_pause_reenter_two_instances() -> Dictionary:
 	await process_frame
 	await process_frame
 	var t_after_unpause := o1.get_sim_time()
-	# Stop / clear_all -> restores base, drops processing, leaves o2 untouched.
 	o2.set_attribute_base(&"armor", 40.0)
 	o1.clear_all()
 	var after_clear := {
@@ -553,7 +704,7 @@ func _check_lifecycle_pause_reenter_two_instances() -> Dictionary:
 	}
 
 
-# --- 8. Re-entrancy: listeners mutating lists mid-signal --------------------------------------
+# --- 8. Re-entrancy & exact listener timestamp ------------------------------------------------
 
 func _check_reentrancy() -> Dictionary:
 	var owner := _make_owner(&"reent")
@@ -565,26 +716,28 @@ func _check_reentrancy() -> Dictionary:
 	e_tick.add_periodic_modifier(&"health", AttributeSet.ModifierOp.ADD, -5.0)
 
 	var e_follow := Effect.new()
-	e_follow.effect_id = &"followup_buff"
-	e_follow.duration_policy = Effect.DurationPolicy.INFINITE
+	e_follow.effect_id = &"followup_timed"
+	e_follow.duration_policy = Effect.DurationPolicy.TIMED
+	e_follow.duration = 2.0
 	e_follow.add_modifier(&"armor", AttributeSet.ModifierOp.ADD, 10.0)
 
-	var state := {"ticks": 0, "followup_applied": false, "removed_seen": 0}
+	var state := {"ticks": 0, "followup_handle": 0, "removed_seen": 0, "tick_sim_time": -1.0}
 	owner.effect_ticked.connect(func(h: int, eid: StringName, _n: int) -> void:
 		if eid == &"self_removing_dot":
 			state["ticks"] = int(state["ticks"]) + 1
+			state["tick_sim_time"] = owner.get_sim_time()
 			owner.remove_effect(h)
-			owner.apply_effect(e_follow)
-			state["followup_applied"] = true
+			state["followup_handle"] = owner.apply_effect(e_follow)
 	)
 	owner.effect_removed.connect(func(_h: int, _eid: StringName, _exp: bool) -> void:
 		state["removed_seen"] = int(state["removed_seen"]) + 1
 	)
 	owner.apply_effect(e_tick)
-	owner.step(1.5)  # should fire only once, remove itself, and apply followup_buff cleanly
+	owner.step(1.5)  # ticks at 0.5, removes itself, applies followup_timed (expires at 2.5 -> rem 1.0)
 	var out := {
 		"ticks": state["ticks"],
-		"followup_applied": state["followup_applied"],
+		"tick_sim_time": state["tick_sim_time"],
+		"followup_remaining": owner.get_effect_remaining(int(state["followup_handle"])),
 		"removed_seen": state["removed_seen"],
 		"health": owner.attributes.get_value(&"health"),
 		"armor": owner.attributes.get_value(&"armor"),
@@ -594,10 +747,20 @@ func _check_reentrancy() -> Dictionary:
 	return out
 
 
-# --- 9. Invalid inputs: NaN, INF, empty -------------------------------------------------------
+# --- 9. Invalid & hostile inputs: NaN, INF, tiny period, malformed save/replay ----------------
 
 func _check_invalid_inputs() -> Dictionary:
 	var owner := _make_owner(&"invalid")
+	var inst_eff := Effect.new()
+	inst_eff.effect_id = &"inst_only"
+	inst_eff.duration_policy = Effect.DurationPolicy.INSTANT
+	owner.register_effect(inst_eff)
+	var ab_ok := Ability.new()
+	ab_ok.ability_id = &"ab_ok"
+	owner.grant_ability(ab_ok)
+	owner.add_tag(&"keep_me")
+	var live_before := JSON.stringify(owner.save_state())
+
 	var bad_eff_empty := Effect.new()
 	var bad_eff_nan := Effect.new()
 	bad_eff_nan.effect_id = &"nan_dur"
@@ -607,10 +770,59 @@ func _check_invalid_inputs() -> Dictionary:
 	bad_eff_inf.effect_id = &"inf_per"
 	bad_eff_inf.duration_policy = Effect.DurationPolicy.INFINITE
 	bad_eff_inf.period = INF
-
+	var bad_eff_tiny_per := Effect.new()
+	bad_eff_tiny_per.effect_id = &"tiny_per"
+	bad_eff_tiny_per.duration_policy = Effect.DurationPolicy.INFINITE
+	bad_eff_tiny_per.period = 1.0e-300
 	var bad_ab := Ability.new()
 	bad_ab.ability_id = &"bad_cd"
 	bad_ab.cooldown = -1.0
+
+	var base_save := owner.save_state()
+	var bad_saves: Array[Dictionary] = [
+		{"schema": null},
+		{"schema": 99},
+	]
+	var s_oid := base_save.duplicate(true)
+	s_oid["owner_id"] = null
+	bad_saves.append(s_oid)
+	var s_lt := base_save.duplicate(true)
+	s_lt["loose_tags"] = {"a": null}
+	bad_saves.append(s_lt)
+	var s_cd := base_save.duplicate(true)
+	s_cd["cooldowns"] = {1: 2.0}
+	bad_saves.append(s_cd)
+	var s_eff_inst := base_save.duplicate(true)
+	s_eff_inst["active_effects"] = [{"handle": 1, "effect_id": "inst_only", "stacks": 1}]
+	bad_saves.append(s_eff_inst)
+	var s_eff_null := base_save.duplicate(true)
+	s_eff_null["active_effects"] = [{"handle": null, "effect_id": 123, "source_id": null, "stacks": 1}]
+	bad_saves.append(s_eff_null)
+	var s_dup_ab := base_save.duplicate(true)
+	s_dup_ab["active_abilities"] = [{"ability_id": "ab_ok", "end_at": 2.0}, {"ability_id": "ab_ok", "end_at": 3.0}]
+	bad_saves.append(s_dup_ab)
+	var s_attr_ma := base_save.duplicate(true)
+	(s_attr_ma["attributes"] as Dictionary)["health"]["max_attr"] = null
+	bad_saves.append(s_attr_ma)
+	var s_attr_cb := base_save.duplicate(true)
+	(s_attr_cb["attributes"] as Dictionary)["health"]["clamp_base"] = "true"
+	bad_saves.append(s_attr_cb)
+
+	var all_bad_saves_rejected := true
+	for bs: Dictionary in bad_saves:
+		if bool(owner.load_state(bs)["ok"]):
+			all_bad_saves_rejected = false
+	var live_untouched := JSON.stringify(owner.save_state()) == live_before
+
+	var bad_replays: Array[Array] = [
+		[{"time": NAN, "owner_id": "invalid", "kind": "add_tag"}],
+		[{"time": 0.0, "owner_id": null, "kind": 123}],
+		[{"time": 0.0, "owner_id": "invalid", "kind": "activate_ability", "ability_id": "nonexistent"}],
+	]
+	var all_bad_replays_rejected := true
+	for br: Array in bad_replays:
+		if bool(AbilityOwner.replay_events({"invalid": owner}, br)["ok"]):
+			all_bad_replays_rejected = false
 
 	var res := {
 		"empty_attr": not owner.attributes.define(&"", 1.0),
@@ -620,12 +832,13 @@ func _check_invalid_inputs() -> Dictionary:
 		"empty_effect": owner.apply_effect(bad_eff_empty) == AbilityOwner.INVALID_HANDLE,
 		"nan_duration": owner.apply_effect(bad_eff_nan) == AbilityOwner.INVALID_HANDLE,
 		"inf_period": owner.apply_effect(bad_eff_inf) == AbilityOwner.INVALID_HANDLE,
+		"tiny_period": owner.apply_effect(bad_eff_tiny_per) == AbilityOwner.INVALID_HANDLE,
 		"bad_ability": not owner.grant_ability(bad_ab),
 		"empty_tag": not owner.add_tag(&""),
-		"bad_load": not owner.load_state({"schema": 99})["ok"],
-		"bad_replay": not AbilityOwner.replay_events({"invalid": owner}, [{"time": NAN, "owner_id": "invalid", "kind": "add_tag"}])["ok"],
+		"all_bad_saves_rejected": all_bad_saves_rejected,
+		"live_untouched": live_untouched,
+		"all_bad_replays_rejected": all_bad_replays_rejected,
 	}
-	# Step with NaN, INF, negative delta must not corrupt sim_time.
 	owner.step(NAN)
 	owner.step(INF)
 	owner.step(-1.0)
@@ -634,17 +847,20 @@ func _check_invalid_inputs() -> Dictionary:
 	return res
 
 
-# --- 10. Idle cost and debug panel ------------------------------------------------------------
+# --- 10. Idle cost, empty shared_events binding, get_recent_events, debug panel ---------------
 
 func _check_idle_and_debug_panel() -> Dictionary:
 	var owner := _make_owner(&"dbg_hero")
 	owner.record_events = true
+	var shared: Array = []
+	owner.set_event_sink(shared)
 	var panel := DebugPanel.new()
 	root.add_child(owner)
 	root.add_child(panel)
 	var panel_idle_unbound := not panel.is_processing()
 	var owner_idle_init := not owner.is_processing()
-	panel.bind(owner)
+	# Bind with an initially EMPTY shared array -> must still track later events!
+	panel.bind(owner, shared)
 	var panel_idle_bound := not panel.is_processing()
 
 	var inf_buff := Effect.new()
@@ -674,7 +890,13 @@ func _check_idle_and_debug_panel() -> Dictionary:
 	var owner_idle_after_exp := not owner.is_processing()
 	var panel_idle_after_exp := not panel.is_processing()
 
-	# Free owner while bound -> panel handles freed owner gracefully.
+	# Also verify get_recent_events returns only the requested tail.
+	owner.clear_event_sink()
+	for k in range(25):
+		owner.add_tag(StringName("ev_%d" % k))
+	var recent5 := owner.get_recent_events(5)
+	var recent_tail_ok := recent5.size() == 5 and String(recent5[4].get("tag", "")) == "ev_24"
+
 	root.remove_child(owner)
 	owner.free()
 	panel.refresh()
@@ -693,11 +915,13 @@ func _check_idle_and_debug_panel() -> Dictionary:
 		"owner_idle_after_exp": owner_idle_after_exp,
 		"panel_idle_after_exp": panel_idle_after_exp,
 		"snapshot": snap,
+		"shared_events_shown": snap.contains("apply_effect"),
+		"recent_tail_ok": recent_tail_ok,
 		"freed_snapshot_ok": freed_snap.contains("(no owner)"),
 	}
 
 
-# --- 11. Co-op save, load and event-list replay -----------------------------------------------
+# --- 11. Co-op save/load (incl. buffed max_health, chains, WorldState) & full replay ----------
 
 func _register_coop_catalog(owner: AbilityOwner) -> void:
 	var burn := Effect.new()
@@ -718,6 +942,11 @@ func _register_coop_catalog(owner: AbilityOwner) -> void:
 	haste.add_modifier(&"speed", AttributeSet.ModifierOp.PERCENT_ADD, 0.25)
 	haste.granted_tags.assign([&"hasted"])
 
+	var fortify := Effect.new()
+	fortify.effect_id = &"fortify_max_hp"
+	fortify.duration_policy = Effect.DurationPolicy.INFINITE
+	fortify.add_modifier(&"max_health", AttributeSet.ModifierOp.ADD, 50.0)
+
 	var fireball := Ability.new()
 	fireball.ability_id = &"fireball"
 	fireball.add_cost(&"mana", 20.0)
@@ -731,10 +960,17 @@ func _register_coop_catalog(owner: AbilityOwner) -> void:
 	rally.cooldown = 2.0
 	rally.add_effect(haste)
 
+	var guard := Ability.new()
+	guard.ability_id = &"guard_stance"
+	guard.active_duration = 5.0
+	guard.ability_tags.assign([&"defensive"])
+
 	owner.register_effect(burn)
 	owner.register_effect(haste)
+	owner.register_effect(fortify)
 	owner.grant_ability(fireball)
 	owner.grant_ability(rally)
+	owner.grant_ability(guard)
 
 
 func _check_coop_save_load_replay() -> Dictionary:
@@ -748,44 +984,65 @@ func _check_coop_save_load_replay() -> Dictionary:
 	hero.set_event_sink(shared_events)
 	boss.set_event_sink(shared_events)
 
-	# Run scripted co-op timeline up to t = 2.5 s.
-	hero.activate_ability(&"rally", hero)  # t=0.0: hero mana 85, speed 12.5, hasted
-	hero.activate_ability(&"fireball", boss)  # t=0.0: hero mana 65, boss burn x1
+	# Timeline exercises buffed max_health, active timed ability, loose tag, cancel, revoke, etc.
+	hero.activate_ability(&"rally", hero)  # t=0.0: mana 85, speed 12.5
+	hero.activate_ability(&"fireball", boss)  # t=0.0: mana 65, boss burn x1
+	hero.activate_ability(&"guard_stance", hero)  # t=0.0: active timed ability
+	hero.add_tag(&"party_leader")
+	hero.apply_effect(hero._effect_catalog[&"fortify_max_hp"] as Effect)  # max_health -> 150
+	hero.set_attribute_base(&"health", 140.0)  # healed above unbuffed 100!
 	hero.step(1.0)
 	boss.step(1.0)  # t=1.0: boss burn tick 1 -> hp 94
+	hero.cancel_abilities_with_tags([&"defensive"])
 	hero.step(0.5)
 	boss.step(0.5)  # t=1.5: fireball off cooldown
-	hero.activate_ability(&"fireball", boss)  # t=1.5: hero mana 45, boss burn x2 (refreshed to 4.5s)
+	hero.activate_ability(&"fireball", boss)  # t=1.5: mana 45, boss burn x2
 	hero.step(1.0)
-	boss.step(1.0)  # t=2.5: boss burn tick 2 at x2 stacks (-12 hp -> 82 hp)
+	boss.step(1.0)  # t=2.5: boss burn tick 2 at x2 stacks (-12 -> 82 hp)
 
-	var live_hero_state := hero.save_state()
-	var live_boss_state := boss.save_state()
-	var live_hero_json := JSON.stringify(live_hero_state)
-	var live_boss_json := JSON.stringify(live_boss_state)
+	var live_hero_json := JSON.stringify(hero.aaa_save_state())
+	var live_boss_json := JSON.stringify(boss.aaa_save_state())
 
-	# 1. Save / load via JSON round-trip.
+	# 1. Save / load via JSON round-trip (must preserve healed health 140.0 under buffed max_health 150.0!).
 	var loaded_hero := _make_owner(&"hero")
 	var loaded_boss := _make_owner(&"boss")
 	_register_coop_catalog(loaded_hero)
 	_register_coop_catalog(loaded_boss)
 	var lh_res := loaded_hero.load_state(JSON.parse_string(live_hero_json) as Dictionary)
 	var lb_res := loaded_boss.load_state(JSON.parse_string(live_boss_json) as Dictionary)
-	var save_load_exact := (
-		lh_res["ok"] and lb_res["ok"]
+	var save_load_exact: bool = (
+		bool(lh_res["ok"])
+		and bool(lb_res["ok"])
 		and JSON.stringify(loaded_hero.save_state()) == live_hero_json
 		and JSON.stringify(loaded_boss.save_state()) == live_boss_json
+		and loaded_hero.attributes.get_base(&"health") == 140.0
+		and loaded_hero.attributes.get_value(&"health") == 140.0
 	)
 
-	# 2. Replay from the recorded co-op event list on fresh owners.
+	# 2. Chained max_attribute topological clamp check (a -> b -> c: 80 -> 100 -> 50 => all 50).
+	var chain_set := AttributeSet.new()
+	var chain_res := chain_set.load_state({
+		"a": {"base": 80.0, "min": 0.0, "max": null, "max_attr": "b", "clamp_base": true},
+		"b": {"base": 100.0, "min": 0.0, "max": null, "max_attr": "c", "clamp_base": true},
+		"c": {"base": 50.0, "min": 0.0, "max": 200.0, "max_attr": "", "clamp_base": true},
+	})
+	var chain_ok: bool = (
+		bool(chain_res["ok"])
+		and chain_set.get_base(&"a") == 50.0
+		and chain_set.get_value(&"a") == 50.0
+		and chain_set.get_base(&"b") == 50.0
+	)
+
+	# 3. Replay from recorded co-op event list on fresh owners.
 	var rep_hero := _make_owner(&"hero")
 	var rep_boss := _make_owner(&"boss")
 	_register_coop_catalog(rep_hero)
 	_register_coop_catalog(rep_boss)
 	var rep_res := AbilityOwner.replay_events({"hero": rep_hero, "boss": rep_boss}, shared_events, 2.5)
-	var replay_exact := (
-		rep_res["ok"]
+	var replay_exact: bool = (
+		bool(rep_res["ok"])
 		and rep_hero.attributes.get_value(&"mana") == hero.attributes.get_value(&"mana")
+		and rep_hero.attributes.get_value(&"health") == hero.attributes.get_value(&"health")
 		and rep_hero.attributes.get_value(&"speed") == hero.attributes.get_value(&"speed")
 		and rep_boss.attributes.get_value(&"health") == boss.attributes.get_value(&"health")
 		and rep_boss.attributes.get_value(&"armor") == boss.attributes.get_value(&"armor")
@@ -795,14 +1052,40 @@ func _check_coop_save_load_replay() -> Dictionary:
 		and absf(rep_hero.get_cooldown_remaining(&"fireball") - hero.get_cooldown_remaining(&"fireball")) < 1.0e-6
 	)
 
+	# 4. Also verify stop_all_abilities, clear_all, and revoke_ability record & replay cleanly.
+	var extra_events: Array = []
+	var solo := _make_owner(&"solo")
+	_register_coop_catalog(solo)
+	solo.record_events = true
+	solo.set_event_sink(extra_events)
+	solo.activate_ability(&"guard_stance")
+	solo.stop_all_abilities()
+	solo.add_tag(&"tmp_tag")
+	solo.clear_all()
+	solo.revoke_ability(&"guard_stance")
+	var solo_rep := _make_owner(&"solo")
+	_register_coop_catalog(solo_rep)
+	var solo_rep_res := AbilityOwner.replay_events({"solo": solo_rep}, extra_events, 0.0)
+	var extra_replay_ok: bool = (
+		bool(solo_rep_res["ok"])
+		and not solo_rep.has_ability(&"guard_stance")
+		and solo_rep.get_tags().is_empty()
+		and solo_rep.active_effect_count() == 0
+	)
+	solo.free()
+	solo_rep.free()
+
 	var boss_tag_strs: Array[String] = []
 	for bt: StringName in boss.get_tags():
 		boss_tag_strs.append(String(bt))
 	var summary := {
 		"save_load_exact": save_load_exact,
-		"replay_ok": rep_res["ok"],
+		"chain_ok": chain_ok,
+		"replay_ok": bool(rep_res["ok"]),
 		"replay_exact": replay_exact,
+		"extra_replay_ok": extra_replay_ok,
 		"hero_mana": hero.attributes.get_value(&"mana"),
+		"hero_health": hero.attributes.get_value(&"health"),
 		"hero_speed": hero.attributes.get_value(&"speed"),
 		"boss_health": boss.attributes.get_value(&"health"),
 		"boss_armor": boss.attributes.get_value(&"armor"),
@@ -818,29 +1101,54 @@ func _check_coop_save_load_replay() -> Dictionary:
 	return summary
 
 
-# --- 12. Performance: 1,000 owners x 5 effects each within 1 ms -------------------------------
+# --- 12. Performance: 1,000 owners x 5 effects (with health mod recalc + expirations) ---------
 
 func _check_performance_1000_owners() -> Dictionary:
 	var mem_before := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 	var owners: Array[AbilityOwner] = []
 	var effects: Array[Effect] = []
-	for e_idx in range(5):
-		var eff := Effect.new()
-		eff.effect_id = StringName("perf_%d" % e_idx)
-		eff.duration_policy = Effect.DurationPolicy.TIMED
-		eff.duration = 4.0 + float(e_idx) * 1.5
-		if e_idx == 4:
-			eff.period = 0.5
-			eff.add_periodic_modifier(&"health", AttributeSet.ModifierOp.ADD, -1.0)
-		else:
-			eff.add_modifier(&"speed", AttributeSet.ModifierOp.ADD, 0.5 * float(e_idx + 1))
-		effects.append(eff)
+	# 5 effects per owner: ongoing health modifier (so periodic ticks exercise full recalc),
+	# speed percent buff, armor multiplier, staggered expiring armor buff (1.5s), and repeating DoT.
+	var e0 := Effect.new()
+	e0.effect_id = &"perf_hp_mod"
+	e0.duration_policy = Effect.DurationPolicy.TIMED
+	e0.duration = 6.0
+	e0.add_modifier(&"health", AttributeSet.ModifierOp.ADD, 10.0)
+	effects.append(e0)
+
+	var e1 := Effect.new()
+	e1.effect_id = &"perf_spd"
+	e1.duration_policy = Effect.DurationPolicy.TIMED
+	e1.duration = 7.0
+	e1.add_modifier(&"speed", AttributeSet.ModifierOp.PERCENT_ADD, 0.1)
+	effects.append(e1)
+
+	var e2 := Effect.new()
+	e2.effect_id = &"perf_arm_mul"
+	e2.duration_policy = Effect.DurationPolicy.TIMED
+	e2.duration = 8.0
+	e2.add_modifier(&"armor", AttributeSet.ModifierOp.MULTIPLY, 1.05)
+	effects.append(e2)
+
+	var e3 := Effect.new()
+	e3.effect_id = &"perf_expiring"
+	e3.duration_policy = Effect.DurationPolicy.TIMED
+	e3.duration = 1.5
+	e3.add_modifier(&"armor", AttributeSet.ModifierOp.ADD, 5.0)
+	effects.append(e3)
+
+	var e4 := Effect.new()
+	e4.effect_id = &"perf_dot"
+	e4.duration_policy = Effect.DurationPolicy.TIMED
+	e4.duration = 10.0
+	e4.period = 0.5
+	e4.add_periodic_modifier(&"health", AttributeSet.ModifierOp.ADD, -1.0)
+	effects.append(e4)
 
 	for i in range(1000):
 		var o := _make_owner(StringName("p_%d" % i))
 		for eff_item: Effect in effects:
 			o.apply_effect(eff_item)
-		# Stagger phase after applying so periodic ticks distribute naturally across 60 Hz frames.
 		o.step(float(i % 30) * (1.0 / 60.0))
 		owners.append(o)
 	var mem_after := int(Performance.get_monitor(Performance.MEMORY_STATIC))
@@ -864,15 +1172,17 @@ func _check_performance_1000_owners() -> Dictionary:
 	var p95_ms := sorted_ms[int(float(sorted_ms.size() - 1) * 0.95)]
 	var max_ms := sorted_ms[sorted_ms.size() - 1]
 
-	# Measure memory delta across 60 steady frames (no per-frame allocation check).
+	# Live static memory stability check over 60 further frames (leak guard).
 	var mem_steady_0 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 	for _s in range(60):
 		for o_node2: AbilityOwner in owners:
 			o_node2.step(dt)
 	var mem_steady_1 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 
+	# owners[0] had 5 effects; perf_expiring (1.5s) expired -> 4 active; health base=94 + 10 ADD = 104 clamped to max_health 100!
 	var active_after_bench := owners[0].active_effect_count()
-	var health_after_bench := owners[0].attributes.get_value(&"health")
+	var health_base_after_bench := owners[0].attributes.get_base(&"health")
+	var health_cur_after_bench := owners[0].attributes.get_value(&"health")
 	for o_free: AbilityOwner in owners:
 		o_free.free()
 	return {
@@ -885,5 +1195,6 @@ func _check_performance_1000_owners() -> Dictionary:
 		"memory_bytes": maxi(0, mem_after - mem_before),
 		"steady_mem_delta_bytes": maxi(0, mem_steady_1 - mem_steady_0),
 		"active_after_bench": active_after_bench,
-		"health_after_bench": health_after_bench,
+		"health_base_after_bench": health_base_after_bench,
+		"health_cur_after_bench": health_cur_after_bench,
 	}

@@ -65,14 +65,14 @@ func _process(delta: float) -> void:
 
 
 ## Binds this panel to `owner_node` (or unbinds when `null`). Safe across freed owners.
-func bind(owner_node: Variant, shared_events: Array = []) -> void:
+func bind(owner_node: Variant, shared_events: Variant = null) -> void:
 	var prev := _get_owner()
 	if prev != null and prev.state_changed.is_connected(_on_owner_state_changed):
 		prev.state_changed.disconnect(_on_owner_state_changed)
 	_owner_ref = null
-	_use_event_source = not shared_events.is_empty()
-	_event_source = shared_events
-	if owner_node != null and is_instance_valid(owner_node) and owner_node is AbilityOwner:
+	_use_event_source = shared_events is Array
+	_event_source = shared_events as Array if _use_event_source else []
+	if typeof(owner_node) != TYPE_NIL and is_instance_valid(owner_node) and owner_node is AbilityOwner:
 		var resolved := owner_node as AbilityOwner
 		_owner_ref = weakref(resolved)
 		if not resolved.state_changed.is_connected(_on_owner_state_changed):
@@ -149,7 +149,7 @@ func refresh() -> void:
 			lines.append("  %s: %s" % [String(a["ability_id"]), status])
 
 	lines.append("[Events]")
-	var evs: Array = _event_source if _use_event_source else owner_node.get_event_log()
+	var evs: Array = _event_source if _use_event_source else owner_node.get_recent_events(max_event_lines)
 	if evs.is_empty():
 		lines.append("  (none)")
 	else:
@@ -182,7 +182,7 @@ func _get_owner() -> AbilityOwner:
 	if _owner_ref == null:
 		return null
 	var obj: Variant = _owner_ref.get_ref()
-	if obj == null or not is_instance_valid(obj):
+	if typeof(obj) == TYPE_NIL or not is_instance_valid(obj):
 		_owner_ref = null
 		return null
 	return obj as AbilityOwner

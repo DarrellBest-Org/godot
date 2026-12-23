@@ -9,6 +9,7 @@ extends Resource
 ##   `base` values every `period` seconds on a phase-drift-free schedule.
 
 const AttributeSet := preload("res://addons/aaa_abilities/attribute_set.gd")
+const MIN_PERIOD := 1.0e-4
 
 enum DurationPolicy {
 	INSTANT = 0,
@@ -86,8 +87,8 @@ func validate() -> String:
 		return "duration must be finite and >= 0"
 	if duration_policy == DurationPolicy.TIMED and duration <= 0.0:
 		return "timed effect requires duration > 0"
-	if not is_finite(period) or period < 0.0:
-		return "period must be finite and >= 0"
+	if not is_finite(period) or period < 0.0 or (period > 0.0 and period < MIN_PERIOD):
+		return "period must be 0 or finite and >= %s" % str(MIN_PERIOD)
 	if max_stacks < 1:
 		return "max_stacks must be >= 1"
 	var mod_err := _validate_mod_list(modifiers, "modifiers")
