@@ -46,7 +46,7 @@ const CSTATE_LEAVE_PENDING := 2
 const CSTATE_DESTROY_PENDING := 3
 
 const SENT_RING_PKTS := 64  # power of 2; covers > 3 s at 20 Hz
-const SENT_RING_ENTRIES := 4096  # power of 2; circular entry history per client
+const SENT_RING_ENTRIES := 2048  # power of 2; circular entry history per client (64 pkts * 32 entries)
 const INTERP_RING := 8  # timestamped snapshots retained per replicated client object
 const TOMBSTONE_PRUNE_WINDOW := 128  # > 4x the 32-packet client reorder/ACK window
 
@@ -152,9 +152,20 @@ var _stat_series_count := 0
 var _stat_tick_bits := 0
 var _stat_tick_type_bits := PackedInt64Array()
 
-# Client-side replicated objects, atomic-parse scratch buffers, and ack / jitter state.
-var _client_objs: Dictionary = {}  # net_id -> _ClientObj
-var _known_type: Dictionary = {}  # net_id -> type_id (for skipping reordered updates after despawn/destroy)
+# Client-side replicated objects (flat SoA packed arrays: zero Godot Objects per entity),
+# atomic-parse scratch buffers, and ack / jitter state.
+var _cobj_cap := 0
+var _cobj_count := 0
+var _cobj_free := PackedInt32Array()
+var _cobj_id_to_slot: Dictionary = {}  # net_id -> dense slot
+var _cobj_id := PackedInt32Array()
+var _cobj_type := PackedInt32Array()
+var _cobj_last_seq := PackedInt64Array()
+var _cobj_sample_count := PackedByteArray()
+var _cobj_auth_values := PackedInt64Array()  # cap * _stride
+var _cobj_sample_times := PackedFloat64Array()  # cap * INTERP_RING
+var _cobj_sample_values := PackedInt64Array()  # cap * INTERP_RING * _stride
+var _known_type: Dictionary = {}  # recently despawned/destroyed net_id -> type_id (pruned)
 var _despawned_seq: Dictionary = {}  # net_id -> latest monotonic 64-bit despawn seq
 var _destroyed_seq: Dictionary = {}  # net_id -> latest monotonic 64-bit destroy seq
 var _rx_op := PackedByteArray()
@@ -177,8 +188,9 @@ var _est_offset := 0.0
 
 func _init(as_server: bool = false) -> void:
 	is_server = as_server
-	_ensure_rx_entry_cap(64)
-	_rx_vals.resize(512)
+	if not is_server:
+		_ensure_rx_entry_cap(64)
+		_rx_vals.resize(512)
 
 
 static func seq_diff(a: int, b: int) -> int:
@@ -196,7 +208,7 @@ static func seq_newer(a: int, b: int) -> bool:
 ## Registers an object schema once. Must be called in the same order on server and clients before
 ## `reserve()`, `add_client()`, or `spawn_object()`. Returns the assigned `type_id` or `-1` if invalid.
 func register_type(type_name: StringName, fields: Array[Dictionary]) -> int:
-	if _slot_count > 0 or not _clients.is_empty():
+	if _slot_count > 0 or _cobj_count > 0 or not _clients.is_empty():
 		push_error("AaaReplicator.register_type: register all types before spawning objects or adding clients")
 		return -1
 	if _schemas.size() >= MAX_TYPES:
@@ -248,10 +260,13 @@ func min_budget_bytes_for_type(type_id: int) -> int:
 	return ceili(float(HEADER_BITS + 26 + int(_schemas[type_id]["all_field_bits"])) / 8.0)
 
 
-## Pre-allocates server storage for `max_objects` so runtime ticks perform zero allocations.
+## Pre-allocates storage for `max_objects` so runtime ticks perform zero allocations.
 func reserve(max_objects: int) -> void:
-	_ensure_slot_capacity(maxi(16, max_objects))
-	_ensure_series_capacity()
+	if is_server:
+		_ensure_slot_capacity(maxi(16, max_objects))
+		_ensure_series_capacity()
+	else:
+		_ensure_cobj_capacity(maxi(16, max_objects))
 
 
 ## Detaches any bound transport and disconnects previous `MultiplayerPeer` signals.
@@ -1033,51 +1048,58 @@ func _handle_client_packet(data: PackedByteArray) -> void:
 		if op == OP_DESTROY:
 			if not _destroyed_seq.has(net_id) or full_seq > int(_destroyed_seq[net_id]):
 				_destroyed_seq[net_id] = full_seq
-			if _client_objs.has(net_id):
-				var obj: _ClientObj = _client_objs[net_id]
-				if full_seq > obj.last_seq:
-					_client_objs.erase(net_id)
-					object_destroyed.emit(net_id, obj.type_id)
+			var cs: int = _cobj_id_to_slot.get(net_id, -1)
+			if cs >= 0 and full_seq > _cobj_last_seq[cs]:
+				var tid := _cobj_type[cs]
+				_free_cobj_slot(net_id, cs)
+				object_destroyed.emit(net_id, tid)
 		elif op == OP_DESPAWN:
 			if not _despawned_seq.has(net_id) or full_seq > int(_despawned_seq[net_id]):
 				_despawned_seq[net_id] = full_seq
-			if _client_objs.has(net_id):
-				var obj: _ClientObj = _client_objs[net_id]
-				if full_seq > obj.last_seq:
-					_client_objs.erase(net_id)
-					object_left.emit(net_id, obj.type_id)
+			var cs: int = _cobj_id_to_slot.get(net_id, -1)
+			if cs >= 0 and full_seq > _cobj_last_seq[cs]:
+				var tid := _cobj_type[cs]
+				_free_cobj_slot(net_id, cs)
+				object_left.emit(net_id, tid)
 		elif op == OP_SPAWN:
 			var type_id := _rx_type[e]
-			_known_type[net_id] = type_id
 			if _destroyed_seq.has(net_id) and full_seq <= int(_destroyed_seq[net_id]):
+				_known_type[net_id] = type_id
 				continue
 			if _despawned_seq.has(net_id) and full_seq <= int(_despawned_seq[net_id]):
+				_known_type[net_id] = type_id
 				continue
 			var total_slots := int(_schemas[type_id]["total_slots"])
 			var voff := _rx_val_off[e]
-			if _client_objs.has(net_id):
-				var existing: _ClientObj = _client_objs[net_id]
-				if full_seq > existing.last_seq:
-					existing.last_seq = full_seq
+			var cs: int = _cobj_id_to_slot.get(net_id, -1)
+			if cs >= 0:
+				if full_seq > _cobj_last_seq[cs]:
+					_cobj_last_seq[cs] = full_seq
+					var abase := cs * _stride
 					for k in range(total_slots):
-						existing.auth_values[k] = _rx_vals[voff + k]
-					existing.push_sample(t_srv, existing.auth_values)
+						_cobj_auth_values[abase + k] = _rx_vals[voff + k]
+					_push_cobj_sample(cs, t_srv)
 			else:
-				var vals := PackedInt64Array()
-				vals.resize(total_slots)
+				_known_type.erase(net_id)
+				var ns := _alloc_cobj_slot()
+				_cobj_id[ns] = net_id
+				_cobj_type[ns] = type_id
+				_cobj_last_seq[ns] = full_seq
+				_cobj_sample_count[ns] = 0
+				var abase := ns * _stride
 				for k in range(total_slots):
-					vals[k] = _rx_vals[voff + k]
-				_client_objs[net_id] = _ClientObj.new(net_id, type_id, total_slots, full_seq, t_srv, vals)
+					_cobj_auth_values[abase + k] = _rx_vals[voff + k]
+				_cobj_id_to_slot[net_id] = ns
+				_push_cobj_sample(ns, t_srv)
 				object_entered.emit(net_id, type_id)
 		else:  # OP_UPDATE
-			if not _client_objs.has(net_id):
-				continue  # Known recently-despawned/destroyed object; already validated and skipped.
-			var obj: _ClientObj = _client_objs[net_id]
-			if full_seq <= obj.last_seq:
-				continue
-			var fields: Array = _schemas[obj.type_id]["fields"]
+			var cs: int = _cobj_id_to_slot.get(net_id, -1)
+			if cs < 0 or full_seq <= _cobj_last_seq[cs]:
+				continue  # Known recently-despawned/destroyed or stale packet; already validated.
+			var fields: Array = _schemas[_cobj_type[cs]]["fields"]
 			var mask := _rx_mask[e]
 			var voff := _rx_val_off[e]
+			var abase := cs * _stride
 			for fi in range(fields.size()):
 				if (mask & (1 << fi)) == 0:
 					continue
@@ -1085,9 +1107,9 @@ func _handle_client_packet(data: PackedByteArray) -> void:
 				var foff := int(f["slot_offset"])
 				var nslots := int(f["slots"])
 				for k in range(nslots):
-					obj.auth_values[foff + k] = _rx_vals[voff + foff + k]
-			obj.last_seq = full_seq
-			obj.push_sample(t_srv, obj.auth_values)
+					_cobj_auth_values[abase + foff + k] = _rx_vals[voff + foff + k]
+			_cobj_last_seq[cs] = full_seq
+			_push_cobj_sample(cs, t_srv)
 
 	if _remote_seq - _last_prune_seq >= 64:
 		_prune_client_tombstones()
@@ -1095,14 +1117,73 @@ func _handle_client_packet(data: PackedByteArray) -> void:
 
 
 func _resolve_client_type(net_id: int, rx_count: int) -> int:
-	if _client_objs.has(net_id):
-		return (_client_objs[net_id] as _ClientObj).type_id
+	var cs: int = _cobj_id_to_slot.get(net_id, -1)
+	if cs >= 0:
+		return _cobj_type[cs]
 	if _known_type.has(net_id):
 		return int(_known_type[net_id])
 	for i in range(rx_count - 1, -1, -1):
 		if _rx_op[i] == OP_SPAWN and _rx_id[i] == net_id:
 			return _rx_type[i]
 	return -1
+
+
+func _ensure_cobj_capacity(new_cap: int) -> void:
+	if new_cap <= _cobj_cap:
+		return
+	_cobj_cap = new_cap
+	_cobj_id.resize(new_cap)
+	_cobj_type.resize(new_cap)
+	_cobj_last_seq.resize(new_cap)
+	_cobj_sample_count.resize(new_cap)
+	_cobj_auth_values.resize(new_cap * _stride)
+	_cobj_sample_times.resize(new_cap * INTERP_RING)
+	_cobj_sample_values.resize(new_cap * INTERP_RING * _stride)
+
+
+func _alloc_cobj_slot() -> int:
+	if not _cobj_free.is_empty():
+		var last := _cobj_free.size() - 1
+		var s := _cobj_free[last]
+		_cobj_free.resize(last)
+		return s
+	if _cobj_count >= _cobj_cap:
+		_ensure_cobj_capacity(maxi(32, _cobj_cap * 2))
+	var idx := _cobj_count
+	_cobj_count += 1
+	return idx
+
+
+func _free_cobj_slot(net_id: int, slot: int) -> void:
+	_known_type[net_id] = _cobj_type[slot]
+	_cobj_id_to_slot.erase(net_id)
+	_cobj_sample_count[slot] = 0
+	_cobj_last_seq[slot] = -1
+	_cobj_free.append(slot)
+
+
+func _push_cobj_sample(slot: int, t_srv: float) -> void:
+	var n := _cobj_sample_count[slot]
+	var tbase := slot * INTERP_RING
+	var sbase := slot * INTERP_RING * _stride
+	var abase := slot * _stride
+	if n > 0 and is_equal_approx(_cobj_sample_times[tbase + n - 1], t_srv):
+		var dst := sbase + (n - 1) * _stride
+		for k in range(_stride):
+			_cobj_sample_values[dst + k] = _cobj_auth_values[abase + k]
+		return
+	if n == INTERP_RING:
+		for i in range(INTERP_RING - 1):
+			_cobj_sample_times[tbase + i] = _cobj_sample_times[tbase + i + 1]
+		var shift_len := (INTERP_RING - 1) * _stride
+		for k in range(shift_len):
+			_cobj_sample_values[sbase + k] = _cobj_sample_values[sbase + k + _stride]
+		n = INTERP_RING - 1
+	_cobj_sample_times[tbase + n] = t_srv
+	var dst := sbase + n * _stride
+	for k in range(_stride):
+		_cobj_sample_values[dst + k] = _cobj_auth_values[abase + k]
+	_cobj_sample_count[slot] = n + 1
 
 
 func _read_fields_clamped(fields: Array, mask: int, dst: PackedInt64Array, base: int) -> bool:
@@ -1139,7 +1220,7 @@ func _prune_client_tombstones() -> void:
 			drop_d.append(nid)
 	for nid: int in drop_d:
 		_destroyed_seq.erase(nid)
-		if not _client_objs.has(nid) and not _despawned_seq.has(nid):
+		if not _cobj_id_to_slot.has(nid) and not _despawned_seq.has(nid):
 			_known_type.erase(nid)
 	var drop_l: Array[int] = []
 	for nid: int in _despawned_seq:
@@ -1147,7 +1228,7 @@ func _prune_client_tombstones() -> void:
 			drop_l.append(nid)
 	for nid: int in drop_l:
 		_despawned_seq.erase(nid)
-		if not _client_objs.has(nid) and not _destroyed_seq.has(nid):
+		if not _cobj_id_to_slot.has(nid) and not _destroyed_seq.has(nid):
 			_known_type.erase(nid)
 
 
@@ -1175,49 +1256,51 @@ func _update_jitter_clock(t_srv: float) -> void:
 
 
 func has_object(net_id: int) -> bool:
-	return _client_objs.has(net_id)
+	return _cobj_id_to_slot.has(net_id)
 
 
 func client_object_count() -> int:
-	return _client_objs.size()
+	return _cobj_id_to_slot.size()
 
 
 func get_object_type(net_id: int) -> int:
-	return (_client_objs[net_id] as _ClientObj).type_id if _client_objs.has(net_id) else -1
+	var cs: int = _cobj_id_to_slot.get(net_id, -1)
+	return _cobj_type[cs] if cs >= 0 else -1
 
 
 ## Latest authoritative (uninterpolated) quantised value received from the server.
 func get_field_authoritative(net_id: int, field_idx: int) -> Variant:
-	if not _client_objs.has(net_id):
+	var cs: int = _cobj_id_to_slot.get(net_id, -1)
+	if cs < 0:
 		return null
-	var obj: _ClientObj = _client_objs[net_id]
-	var f: Dictionary = (_schemas[obj.type_id]["fields"] as Array)[field_idx]
-	return _decode_field(f, obj.auth_values, int(f["slot_offset"]))
+	var f: Dictionary = (_schemas[_cobj_type[cs]]["fields"] as Array)[field_idx]
+	return _decode_field(f, _cobj_auth_values, cs * _stride + int(f["slot_offset"]))
 
 
 ## Interpolated display value at `render_time_sec` (lerp for pos3, slerp for quat, hold for int/bool).
 func get_field_interpolated(net_id: int, field_idx: int) -> Variant:
-	if not _client_objs.has(net_id):
+	var cs: int = _cobj_id_to_slot.get(net_id, -1)
+	if cs < 0:
 		return null
-	var obj: _ClientObj = _client_objs[net_id]
-	var f: Dictionary = (_schemas[obj.type_id]["fields"] as Array)[field_idx]
-	var n := obj.sample_count
+	var f: Dictionary = (_schemas[_cobj_type[cs]]["fields"] as Array)[field_idx]
+	var n := _cobj_sample_count[cs]
 	var off := int(f["slot_offset"])
 	if n <= 1 or not bool(f["interpolated"]):
-		return _decode_field(f, obj.auth_values, off)
+		return _decode_field(f, _cobj_auth_values, cs * _stride + off)
 	var rt := render_time_sec
-	var stride := obj.slot_stride
-	if rt <= obj.sample_times[0]:
-		return _decode_field(f, obj.sample_values, off)
-	if rt >= obj.sample_times[n - 1]:
-		return _decode_field(f, obj.sample_values, (n - 1) * stride + off)
+	var tbase := cs * INTERP_RING
+	var sbase := cs * INTERP_RING * _stride
+	if rt <= _cobj_sample_times[tbase]:
+		return _decode_field(f, _cobj_sample_values, sbase + off)
+	if rt >= _cobj_sample_times[tbase + n - 1]:
+		return _decode_field(f, _cobj_sample_values, sbase + (n - 1) * _stride + off)
 	for i in range(n - 1):
-		var t0 := obj.sample_times[i]
-		var t1 := obj.sample_times[i + 1]
+		var t0 := _cobj_sample_times[tbase + i]
+		var t1 := _cobj_sample_times[tbase + i + 1]
 		if rt >= t0 and rt <= t1:
 			var alpha := clampf((rt - t0) / maxf(t1 - t0, 1e-6), 0.0, 1.0)
-			var v0: Variant = _decode_field(f, obj.sample_values, i * stride + off)
-			var v1: Variant = _decode_field(f, obj.sample_values, (i + 1) * stride + off)
+			var v0: Variant = _decode_field(f, _cobj_sample_values, sbase + i * _stride + off)
+			var v1: Variant = _decode_field(f, _cobj_sample_values, sbase + (i + 1) * _stride + off)
 			match int(f["kind"]):
 				BitStream.KIND_POS3:
 					return (v0 as Vector3).lerp(v1 as Vector3, alpha)
@@ -1225,7 +1308,7 @@ func get_field_interpolated(net_id: int, field_idx: int) -> Variant:
 					return (v0 as Quaternion).slerp(v1 as Quaternion, alpha)
 				_:
 					return v1 if alpha >= 1.0 else v0
-	return _decode_field(f, obj.auth_values, off)
+	return _decode_field(f, _cobj_auth_values, cs * _stride + off)
 
 
 static func _decode_field(f: Dictionary, values: PackedInt64Array, off: int) -> Variant:
@@ -1567,44 +1650,3 @@ class _ClientState extends RefCounted:
 			obj_priority[s] = 0.0
 		for f in range(old_cap * max_fields, new_cap * max_fields):
 			obj_field_ack_seq[f] = -1
-
-
-class _ClientObj extends RefCounted:
-	var net_id := 0
-	var type_id := 0
-	var slot_stride := 1
-	var last_seq := -1  # monotonic 64-bit
-	var auth_values := PackedInt64Array()
-	var sample_times := PackedFloat64Array()
-	var sample_values := PackedInt64Array()
-	var sample_count := 0
-
-	func _init(n_id: int, t_id: int, stride: int, seq: int, t_srv: float, vals: PackedInt64Array) -> void:
-		net_id = n_id
-		type_id = t_id
-		slot_stride = stride
-		last_seq = seq
-		auth_values = vals
-		sample_times.resize(INTERP_RING)
-		sample_values.resize(INTERP_RING * stride)
-		push_sample(t_srv, vals)
-
-	func push_sample(t_srv: float, vals: PackedInt64Array) -> void:
-		if sample_count > 0 and is_equal_approx(sample_times[sample_count - 1], t_srv):
-			var base := (sample_count - 1) * slot_stride
-			for k in range(slot_stride):
-				sample_values[base + k] = vals[k]
-			return
-		if sample_count == INTERP_RING:
-			for i in range(INTERP_RING - 1):
-				sample_times[i] = sample_times[i + 1]
-			var total := (INTERP_RING - 1) * slot_stride
-			for k in range(total):
-				sample_values[k] = sample_values[k + slot_stride]
-			sample_count = INTERP_RING - 1
-		var idx := sample_count
-		sample_times[idx] = t_srv
-		var dst := idx * slot_stride
-		for k in range(slot_stride):
-			sample_values[dst + k] = vals[k]
-		sample_count += 1
