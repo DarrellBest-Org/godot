@@ -12,7 +12,9 @@ extends Node3D
 
 const LEAF_SHADER := "res://addons/aaa_foliage/shaders/leaf.gdshader"
 const CONTACT_SHADER := "res://addons/aaa_foliage/shaders/contact.gdshader"
-const STRIDE := 20
+const STRIDE := AaaCoverData.STRIDE
+## Leaves kept at a lower density grow by density ^ -this; 0.5 would keep the whole leaf area.
+const THINNED_GROWTH := 0.35
 const STEP := 0.05
 const CHUNK := 2.5
 const LEAF_VARIANTS := 4
@@ -75,9 +77,18 @@ static func source(at: Vector3, heading: Vector3, shoots: int, reach: Vector2, s
 		loose: float = 0.0) -> Dictionary:
 	return {"at": at, "heading": heading.normalized(), "shoots": shoots, "reach": reach, "spread": spread, "loose": loose}
 
+var _shown_density := -1.0
+
 
 func _ready() -> void:
+	add_to_group(AaaQuality.QUALITY_GROUP)
 	_show()
+
+
+## AaaQuality calls this when a preset is applied.
+func quality_changed() -> void:
+	if _shown_density != AaaQuality.value("foliage_density"):
+		_show()
 
 
 ## What the stored growth holds.
@@ -412,12 +423,18 @@ func _show() -> void:
 			child.free()
 	if growth == null:
 		return
+	_shown_density = AaaQuality.value("foliage_density")
+	# Fewer leaves, each larger: the plant keeps most of its cover, though not all (a leaf twice the size shows).
+	var grow := pow(_shown_density, -THINNED_GROWTH)
 	var leaves := _leaf_material()
 	var contact := ShaderMaterial.new()
 	contact.shader = load(CONTACT_SHADER)
 	var quad := QuadMesh.new()
 	var blades := {}
 	for i in growth.keys.size():
+		var buffer := growth.thinned(i, _shown_density, grow)
+		if buffer.is_empty():
+			continue
 		var part := growth.keys[i].get_slice("@", 0)
 		var multi := MultiMesh.new()
 		multi.transform_format = MultiMesh.TRANSFORM_3D
@@ -429,8 +446,8 @@ func _show() -> void:
 			if not blades.has(part):
 				blades[part] = leaf_mesh(int(part.get_slice("|", 1)))
 			multi.mesh = blades[part]
-		multi.instance_count = growth.buffers[i].size() / STRIDE
-		multi.buffer = growth.buffers[i]
+		multi.instance_count = buffer.size() / STRIDE
+		multi.buffer = buffer
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = multi
 		node.material_override = contact if part == "contact" else leaves

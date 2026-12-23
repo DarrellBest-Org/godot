@@ -3,20 +3,19 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c3yk6nlnbl444"
-path.bptc="res://.godot/imported/je_gray_02_4k.hdr-b598eb6b12928004e23e957aec37da9f.bptc.ctex"
+path="res://.godot/imported/je_gray_02_4k.hdr-b598eb6b12928004e23e957aec37da9f.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
 source_file="res://assets/polyhaven/je_gray_02/je_gray_02_4k.hdr"
-dest_files=["res://.godot/imported/je_gray_02_4k.hdr-b598eb6b12928004e23e957aec37da9f.bptc.ctex"]
+dest_files=["res://.godot/imported/je_gray_02_4k.hdr-b598eb6b12928004e23e957aec37da9f.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=3
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

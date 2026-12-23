@@ -5,7 +5,7 @@ extends SceneTree
 ##
 ## (Needs a renderer: compositor effects do not run headless.) The scene is a wall lit on its right half only, seen
 ## straight on by a perspective camera, PIXELS_PER_MM pixels to a millimetre, marked as skin the way skin.gdshader does.
-## Its light is emission, so the edge is perfectly sharp before scattering. Frames (raw RGBA 32-bit floats, linear): "edge" (profile 0 on), "texture" (the same with a checker albedo), "step" (the right half 3 cm nearer: the light
+## Its light is emission, so the edge is perfectly sharp before scattering. Frames (raw RGBA 32-bit floats, linear): "edge" (profile 0 on), "texture" (the same with a checker albedo), "hues" (a checker of two colours as bright as each other), "step" (the right half 3 cm nearer: the light
 ## must not cross the gap), "plain" (not marked as skin: the sharp edge), "far" (twice as far away through a lens twice as long).
 ## Prints "BUILD SKIN {json}" with the file names.
 
@@ -16,6 +16,7 @@ const WALL := """shader_type spatial;
 render_mode sss_mode_skin, ambient_light_disabled;
 uniform float skin = 1.0;
 uniform float checker = 0.0;
+uniform float hues = 0.0;
 varying vec3 at;
 void vertex() { at = VERTEX; }
 void fragment() {
@@ -23,7 +24,8 @@ void fragment() {
 	float albedo = mix(0.5, mix(0.25, 0.75, tile), checker);
 	ALBEDO = vec3(0.0);
 	SPECULAR = 0.0;
-	EMISSION = vec3(step(0.0, at.x) * albedo);
+	vec3 colour = mix(vec3(albedo), mix(vec3(0.4, 0.5297, 0.5), vec3(0.7, 0.4607, 0.3), tile), hues);  // both of luminance 0.5
+	EMISSION = step(0.0, at.x) * colour;
 	SSS_STRENGTH = -skin * (4.0 + albedo);
 }
 """
@@ -82,7 +84,7 @@ func _render(out_dir: String) -> int:
 	compositor.compositor_effects = [scatter]
 
 	var files := []
-	for frame: String in ["edge", "texture", "step", "plain", "far"]:
+	for frame: String in ["edge", "texture", "hues", "step", "plain", "far"]:
 		var distance := 0.2 if frame == "far" else 0.1
 		camera.position = Vector3(0.0, 0.0, distance)
 		camera.fov = rad_to_deg(2.0 * atan(SIZE.y / PIXELS_PER_MM * 0.001 * 0.5 / distance))
@@ -90,6 +92,7 @@ func _render(out_dir: String) -> int:
 		right.position.z = 0.03 if frame == "step" else 0.0
 		material.set_shader_parameter(&"skin", 0.0 if frame == "plain" else 1.0)
 		material.set_shader_parameter(&"checker", 1.0 if frame == "texture" else 0.0)
+		material.set_shader_parameter(&"hues", 1.0 if frame == "hues" else 0.0)
 		for i in 4:
 			await RenderingServer.frame_post_draw
 		var image := viewport.get_texture().get_image()

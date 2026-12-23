@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -204,6 +205,33 @@ def test_a_switched_off_import_warns_even_when_one_mesh_is_enabled(tmp_path: Pat
     issues = AssetValidator._lod_issues(settings, "res://plant.glb")
     assert [issue.kind for issue in issues] == ["no_lods"], issues
     assert "meshes/generate_lods=false" in issues[0].detail and "Stem" in issues[0].detail, issues
+
+
+@pytest.mark.parametrize(
+    ("names", "kinds"),
+    [
+        (["chip", "chip_mid", "chip_far", "slab", "slab_mid", "slab_far"], []),
+        (["chip", "chip_mid", "chip_far", "slab", "slab_mid"], ["no_lods"]),
+        (["chip"], ["no_lods"]),
+        (None, ["no_lods"]),
+    ],
+    ids=["all versions", "one missing", "none", "an LFS pointer"],
+)
+def test_a_model_that_brings_its_own_levels_is_not_reported(
+    tmp_path: Path, names: list[str] | None, kinds: list[str]
+) -> None:
+    from aaa_platform.validate import AssetValidator
+
+    model = tmp_path / "pieces.glb"
+    if names is None:
+        model.write_text("version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n", encoding="utf-8")
+    else:
+        text = json.dumps({"nodes": [{"name": name, "mesh": i} for i, name in enumerate(names)] + [{"name": "root"}]})
+        sizes = [2, 20 + len(text), len(text)]
+        model.write_bytes(b"glTF" + b"".join(size.to_bytes(4, "little") for size in sizes) + b"JSON" + text.encode())
+    settings = tmp_path / "pieces.glb.import"
+    settings.write_text('[remap]\n\nimporter="scene"\n\n[params]\n\nmeshes/generate_lods=false\n', encoding="utf-8")
+    assert [issue.kind for issue in AssetValidator._lod_issues(settings, "res://pieces.glb")] == kinds
 
 
 def test_a_texture_over_pillows_pixel_limit_is_reported_not_a_crash(tmp_path: Path) -> None:
