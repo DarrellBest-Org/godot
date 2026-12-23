@@ -80,6 +80,8 @@ need the owner's yes before they merge.
   made on any of them (`--metric`, #59); FLIP and LPIPS need a measured default threshold (part of T2).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
+- **Many lights on a real GPU** (R16): GPU-MS of `aaa/engine/many_lights` (street, 500 lights) at 1440p on Thor or the RTX 3080
+  (goal 16.6 ms), and a look at the same pictures there. Only lavapipe so far.
 - **Motion blur on a real GPU** (P6): PASS-MS of `AaaMotionBlur` at 1440p on Thor or the RTX 3080 (budget 0.5 ms), and a look
   at a fast turn in play. Owed.
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
