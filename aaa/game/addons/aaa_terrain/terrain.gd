@@ -1414,8 +1414,8 @@ func _create_collision_tile(coord: Vector2i) -> void:
 	col.name = "Shape"
 	col.scale = Vector3(cell_size, 1.0, cell_size)
 	var shape := HeightMapShape3D.new()
-	_fill_collision_shape(coord, col, shape)
 	col.shape = shape
+	_fill_collision_shape(coord, col, shape)
 	body.add_child(col)
 	_collision_root.add_child(body)
 	_collision_nodes[coord] = body
@@ -1434,6 +1434,7 @@ func _create_collision_tile_from_data(coord: Vector2i, data: PackedFloat32Array,
 	col.name = "Shape"
 	col.scale = Vector3(cell_size, 1.0, cell_size)
 	var shape := HeightMapShape3D.new()
+	col.shape = shape
 	var s := tile_cells + 1
 	PhysicsServer3D.shape_set_data(shape.get_rid(), {
 		"width": s,
@@ -1442,7 +1443,6 @@ func _create_collision_tile_from_data(coord: Vector2i, data: PackedFloat32Array,
 		"min_height": min_h,
 		"max_height": max_h,
 	})
-	col.shape = shape
 	body.add_child(col)
 	_collision_root.add_child(body)
 	_collision_nodes[coord] = body
