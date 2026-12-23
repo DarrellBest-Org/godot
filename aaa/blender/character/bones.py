@@ -41,11 +41,15 @@ def set_mouth(p: np.ndarray, m: np.ndarray) -> np.ndarray:
     aside, up = np.abs(p[:, 0] - seam[0]) / half, p[:, 1] - seam[1]
     front = smooth(-2.5, -1.2, p[:, 2] - seam[2])
     move = np.zeros_like(p)
-    line = np.interp(aside, [0.0, 0.25, 0.55, 0.8, 1.0, 1.3], [-0.04, -0.01, 0.05, 0.01, -0.09, 0.0])
+    line = np.interp(aside, [0.0, 0.25, 0.55, 0.8, 1.0, 1.3], [-0.03, 0.0, 0.04, 0.0, -0.05, 0.0])
     move[:, 1] = line * np.exp(-((up / 0.55) ** 2)) * front
+    lips_meet = m[[61, 62, 63, 65, 66, 67], 1].mean()
     for side, corner in ((-1.0, m[48]), (1.0, m[54])):
+        # At rest the corners lie a little under the middle of the mouth, both alike: else it smirks.
+        level = 0.85 * (lips_meet - 0.12 - corner[1])
+        move += near(p, corner[None], 1.0)[:, None] * [0.0, level, 0.0]
         move += near(p, (corner + np.array([side * 0.20, -0.05, -0.1]))[None], 0.55)[:, None] * [0.0, 0.0, -0.16]
-        move += near(p, (corner + np.array([side * 0.40, 0.10, -0.2]))[None], 1.0)[:, None] * [side * 0.03, 0.0, 0.07]
+        move += near(p, (corner + np.array([side * 0.40, 0.10, -0.2]))[None], 1.0)[:, None] * [side * 0.02, 0.0, 0.04]
         move += near(p, (corner + np.array([side * 0.15, -0.75, -0.1]))[None], 0.7)[:, None] * [0.0, 0.0, -0.09]
     under = m[57] + np.array([[-0.7, -0.5, 0.0], [0.0, -0.55, 0.0], [0.7, -0.5, 0.0]])
     return move + near(p, under, 0.8)[:, None] * [0.0, 0.0, -0.13]

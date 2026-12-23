@@ -62,7 +62,7 @@ void fragment() {
 	SPECULAR = specular * surface.b;
 	AO = surface.b;
 	// Shadow maps are pushed off the surface and leave a nostril in the sun: deep hollows shut lamps out themselves.
-	AO_LIGHT_AFFECT = smoothstep(0.35, 0.1, surface.b);
+	AO_LIGHT_AFFECT = 0.85 * smoothstep(0.3, 0.05, surface.b);
 
 	vec2 bump = (texture(normal_texture, UV).xy * 2.0 - 1.0) * normal_strength;
 	bump += (texture(pore_normal, UV * pore_tiling).xy * 2.0 - 1.0) * pore_strength;

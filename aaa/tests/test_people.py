@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "blender" / "character"))
 import ageing  # noqa: E402
 import bones  # noqa: E402
 import folds  # noqa: E402
+import groom  # noqa: E402
 import person_skin  # noqa: E402
 from person import Person, load  # noqa: E402
 from skin_maps import LUMINANCE, Atlas, Noise, QuickNoise, Regions, near  # noqa: E402
@@ -212,6 +213,22 @@ def test_a_mouth_has_corners_and_no_straight_line() -> None:
     assert bones.set_mouth(beside, marks)[:, 2].max() < -0.08, "the corners lie in"
     assert np.ptp(move[60:68, 1]) > 0.04, "the line between the lips rises and falls"
     assert np.abs(move[:48]).max() < 0.02, "nothing else moves"
+
+
+def test_a_mouth_that_starts_lopsided_rests_level() -> None:
+    marks = _marks()
+    marks[54, 1] += 0.3
+    corners = (marks + bones.set_mouth(marks, marks))[[48, 54], 1]
+    assert abs(corners[0] - corners[1]) < 0.1, "one corner turned up reads as a smirk"
+
+
+def test_brows_are_lower_and_straighter_than_the_marks(regions: Regions) -> None:
+    drawn = [np.asarray(line) for line in groom.brow_lines(regions, replace(WHO, brow_ridge=0.0))]
+    heavy = [np.asarray(line) for line in groom.brow_lines(regions, replace(WHO, brow_ridge=1.0))]
+    for before, after in zip(drawn, heavy, strict=True):
+        assert after[:, 1].mean() < before[:, 1].mean() - 0.05, "a heavy brow sits lower"
+        bend = [np.abs(np.diff(line[:, 1], 2)).sum() for line in (before, after)]
+        assert bend[1] < 0.8 * bend[0], "and arches less"
 
 
 def test_no_face_is_its_own_mirror_image() -> None:

@@ -239,7 +239,7 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
         fold_in = polyline(
             corner + np.array([[side * -0.10, 0.0, 0.0], [side * 0.12, -0.03, 0.0], [side * 0.25, -0.18, 0.0]]), 12
         )
-        valleys = np.maximum(valleys, 1.3 * near(p, fold_in, 0.22))
+        valleys = np.maximum(valleys, 0.7 * near(p, fold_in, 0.20))
     across = (p[..., 0] - regions.marks[48:60, 0].mean()) + 0.10 * noise.octaves(p, 3.0, 2)
     cracks = np.abs(np.sin(across * 15.0 + 2.6 * noise(p, 1.4))) ** 7 * np.clip(0.7 + 1.2 * noise(p, 1.9), 0.1, 1.3)
     cracks += 0.5 * np.abs(np.sin(across * 37.0 + 3.0 * noise(p, 2.3))) ** 4

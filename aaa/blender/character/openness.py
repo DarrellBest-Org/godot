@@ -39,7 +39,7 @@ def of_vertices(vertices: np.ndarray, triangles: np.ndarray, reach: float = REAC
 
 def shade(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndarray) -> np.ndarray:
     """What to multiply the skin's colour and shine by, on ``atlas``: 1 but in deep hollows."""
-    return 0.12 + 0.88 * smooth(0.08, 0.55, _on(atlas, vertices, seen, normals))
+    return 0.18 + 0.82 * smooth(0.05, 0.5, _on(atlas, vertices, seen, normals))
 
 
 def sky(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndarray) -> np.ndarray:

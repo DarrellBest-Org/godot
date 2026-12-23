@@ -3,15 +3,16 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://g1o3pxrdjnh0"
-path="res://.godot/imported/cobblestone_floor_08_diff_2k.jpg-7fd5d812463cf510d192f6f3a1a3e95b.ctex"
+path.s3tc="res://.godot/imported/cobblestone_floor_08_diff_2k.jpg-7fd5d812463cf510d192f6f3a1a3e95b.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/polyhaven/cobblestone_floor_08/cobblestone_floor_08_diff_2k.jpg"
-dest_files=["res://.godot/imported/cobblestone_floor_08_diff_2k.jpg-7fd5d812463cf510d192f6f3a1a3e95b.ctex"]
+dest_files=["res://.godot/imported/cobblestone_floor_08_diff_2k.jpg-7fd5d812463cf510d192f6f3a1a3e95b.s3tc.ctex"]
 
 [params]
 

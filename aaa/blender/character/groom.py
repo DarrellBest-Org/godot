@@ -206,10 +206,11 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
 
     if who.brows > 0.0:
         rng = streams["brows"]
-        lines = regions.brows()
+        lines = brow_lines(regions, who)
         root, normal = roots(430.0, lambda p: _brow_growth(p, lines, who), rng)
         points = _comb_brows(root, normal, lines, surface, who, rng)
-        dark = base * (0.75 if base.max() > 0.12 else 1.0)  # fair people's brows are darker than their hair
+        # Brows are darker than the hair, which the sun bleaches, and less red.
+        dark = 0.75 * base * [0.85, 1.0, 1.05]
         out["brows"] = Strands(points, normal, _pigment(len(root), dark, 0.6 * who.grey**2, rng))
 
     rng = streams["fuzz"]
@@ -263,7 +264,7 @@ def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: fl
         # A beard hides the skin the more the longer it is.
         cover = np.maximum(cover, float(np.interp(who.beard_length, [0.1, 0.5], [0.72, 0.95])) * beard)
     if who.brows > 0.0:
-        brows = _brow_growth(p.reshape(-1, 3), Regions(landmarks).brows(), who)
+        brows = _brow_growth(p.reshape(-1, 3), brow_lines(Regions(landmarks), who), who)
         cover = np.maximum(cover, 0.55 * brows)
     cover = Image.fromarray(cover.reshape(p.shape[:2]).astype(np.float32))
     cover = np.asarray(cover.resize(albedo.shape[1::-1], Image.Resampling.BILINEAR))[..., None]
@@ -288,6 +289,17 @@ def _surface(skins: tuple[Skin, ...]) -> hairdo.Surface:
 def _share(grey: float, sooner: np.ndarray) -> np.ndarray:
     """Share of grey hairs where grey comes ``sooner`` (0 to 1) than on the rest of the head."""
     return 1.0 - (1.0 - grey) ** (1.0 + 3.0 * sooner)
+
+
+def brow_lines(regions: Regions, who: Person) -> list[np.ndarray]:
+    """The brows' lines: over a strong ridge they lie lower and run straighter than the kit's arch."""
+    out = []
+    for line in regions.brows():
+        t = np.linspace(0.0, 1.0, len(line))[:, None]
+        straight = line[0] + (line[-1] - line[0] + [0.0, 0.25, 0.0]) * t
+        line = line + 0.45 * who.brow_ridge * (straight - line) * [0.0, 1.0, 0.0]
+        out.append(line - [0.0, 0.12 * who.brow_ridge, 0.0])
+    return out
 
 
 def _brow_growth(p: np.ndarray, lines: list[np.ndarray], who: Person) -> np.ndarray:
@@ -408,7 +420,7 @@ def _grow_scanned(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
 
     out["beard"] = gather(beard_density, beard)
 
-    lines = regions.brows()
+    lines = brow_lines(regions, who)
 
     def brow_density(skin: Skin) -> np.ndarray:
         p = skin.atlas.position
