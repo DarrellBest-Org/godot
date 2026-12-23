@@ -15,7 +15,7 @@ import pytest
 from aaa_platform import blockout, cli
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
-from aaa_platform.export import EDITOR_ONLY_EXCLUDES, TARGETS, left_out, preset_text
+from aaa_platform.export import EDITOR_ONLY_EXCLUDES, TARGETS, leaked_editor_files, left_out, preset_text
 from aaa_platform.service import Platform
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +23,7 @@ ADDON_DIR = ROOT / "game" / "addons" / "aaa_blockout"
 # Cost limit: 5 ms per push/pull on a 200-face room on a 2020 desktop core; CI allows 2x (10 ms).
 PUSH_PULL_DESKTOP_BUDGET_MS = 5.0
 PUSH_PULL_TEST_LIMIT_MS = PUSH_PULL_DESKTOP_BUDGET_MS * 2.0
+MEMORY_LIMIT_BYTES = 32 * 1024 * 1024  # 32 MiB upper bound for a 268-face room + preview
 
 
 def _run_blockout_check(settings: Settings, work_dir: Path) -> dict[str, Any]:
@@ -105,8 +106,10 @@ def test_blockout_bake_dispatches_to_godot_tool_and_parses_report(settings: Sett
     assert report["ok"] is True and report["triangles"] == 36 and report["log"] == "bake.log"
 
 
-def test_blockout_bake_refuses_path_escape_and_error_payload(settings: Settings) -> None:
-    class _FailingGodot:
+def test_blockout_bake_refuses_path_escape_and_surfaces_structured_errors(settings: Settings) -> None:
+    class _StructuredFailGodot:
+        """Matches Godot.run_tool() when blockout_bake.gd exits 0 after printing BUILD BLOCKOUT_BAKE {"ok": false}."""
+
         def __init__(self, cfg: Settings) -> None:
             self.settings = cfg
 
@@ -117,16 +120,36 @@ def test_blockout_bake_refuses_path_escape_and_error_payload(settings: Settings)
                 "log": "fail.log",
             }
 
+    class _ExitNonZeroGodot:
+        """Matches Godot.run_tool() raising script_failed if a tool exits non-zero after logging JSON."""
+
+        def __init__(self, cfg: Settings) -> None:
+            self.settings = cfg
+
+        def run_tool(self, _name: str, _args: list[str] | None = None) -> dict[str, Any]:
+            raise AaaError(
+                "script_failed",
+                "The platform's blockout_bake script failed (exit 1).",
+                tail='BUILD BLOCKOUT_BAKE {"ok": false, "error": "scene not found: res://missing.tscn"}\n',
+                log="crash.log",
+            )
+
     with pytest.raises(AaaError) as esc:
-        blockout.bake(_FailingGodot(settings), "res://../escape.tscn")  # type: ignore[arg-type]
+        blockout.bake(_StructuredFailGodot(settings), "res://../escape.tscn")  # type: ignore[arg-type]
     assert esc.value.code == "bad_path"
 
     with pytest.raises(AaaError) as fail:
-        blockout.bake(_FailingGodot(settings), "res://slices/pool/pool.tscn")  # type: ignore[arg-type]
+        blockout.bake(_StructuredFailGodot(settings), "res://slices/pool/pool.tscn")  # type: ignore[arg-type]
     assert fail.value.code == "blockout_bake_failed"
+    assert "no AaaBlockout" in fail.value.message
+
+    with pytest.raises(AaaError) as fail_nz:
+        blockout.bake(_ExitNonZeroGodot(settings), "res://slices/pool/pool.tscn")  # type: ignore[arg-type]
+    assert fail_nz.value.code == "blockout_bake_failed"
+    assert "scene not found" in fail_nz.value.message
 
 
-def test_export_preset_excludes_blockout_addon_and_left_out_respects_it(tmp_path: Path) -> None:
+def test_export_preset_excludes_blockout_addon_and_catches_leaks(tmp_path: Path) -> None:
     text = preset_text(TARGETS["linux"], tmp_path / "game.x86_64")
     assert f'exclude_filter="{EDITOR_ONLY_EXCLUDES}"' in text
     assert "addons/aaa_blockout/*" in EDITOR_ONLY_EXCLUDES
@@ -140,6 +163,11 @@ def test_export_preset_excludes_blockout_addon_and_left_out_respects_it(tmp_path
     )
     log = "Storing File: res://main.gd.remap\n"
     assert left_out(tmp_path, log, EDITOR_ONLY_EXCLUDES) == []
+    assert leaked_editor_files(log) == []
+
+    # If a custom export_presets.cfg forgot exclude_filter and packed addons/aaa_blockout/*, flag it as leaked.
+    leaked_log = log + "Storing File: res://addons/aaa_blockout/plugin.gd.remap\n"
+    assert leaked_editor_files(leaked_log) == ["addons/aaa_blockout/plugin.gd"]
 
 
 def test_addon_files_present_pure_mesh_has_no_editor_deps_and_uses_tab_indentation() -> None:
@@ -191,6 +219,9 @@ def test_every_operation_leaves_closed_outward_manifold_and_exact_geometry(
         "room",
         "push",
         "pull",
+        "interior_wall_pull",
+        "interior_floor_pull",
+        "interior_wall_push",
         "two_rooms",
         "door_touching_walls",
         "door_separated_walls",
@@ -198,6 +229,12 @@ def test_every_operation_leaves_closed_outward_manifold_and_exact_geometry(
         "stairs_isolated",
         "stairs_house",
         "ramp_isolated",
+        "ramp_slope_push",
+        "ramp_slope_pull",
+        "angled_door",
+        "rotated_touch_merge",
+        "mirrored_merge",
+        "self_merge",
         "final_house",
     ):
         m = ops[key]["manifold"]
@@ -211,16 +248,28 @@ def test_every_operation_leaves_closed_outward_manifold_and_exact_geometry(
     assert math.isclose(ops["room"]["manifold"]["signed_volume"], 31.55, abs_tol=1e-3)
     # Push North wall (+0.5 m over 6.5 x 3.0 m = +9.75 m^3) -> 41.30 m^3
     assert math.isclose(ops["push"]["manifold"]["signed_volume"], 41.30, abs_tol=1e-3)
-    # Pull North wall (-0.25 m over 6.5 x 3.0 m = -4.875 m^3) -> 36.425 m^3
+    # Tracked pull of the SAME North wall (-0.25 m over 6.5 x 3.0 m = -4.875 m^3) -> 36.425 m^3
+    assert ops["pull"]["ok"] and ops["pull"]["tracked"] >= 0
     assert math.isclose(ops["pull"]["manifold"]["signed_volume"], 36.425, abs_tol=1e-3)
+
+    # Interior wall & floor pull keep perpendicular corners and wall supports attached (no slits or perimeter gap):
+    # North interior wall pull (-0.1 m over 6 x 3 m = -1.8 m^3) -> 31.55 - 1.8 = 29.75 m^3
+    iwp = ops["interior_wall_pull"]
+    assert iwp["ok"] and iwp["corner_ray_hits"] >= 2
+    assert math.isclose(iwp["manifold"]["signed_volume"], 29.75, abs_tol=1e-3)
+    # Interior floor pull (-0.1 m over 6 x 5 m = -3.0 m^3) -> 29.75 - 3.0 = 26.75 m^3
+    ifp = ops["interior_floor_pull"]
+    assert ifp["ok"] and ifp["rim_ray_hits"] >= 2
+    assert math.isclose(ifp["manifold"]["signed_volume"], 26.75, abs_tol=1e-3)
+    # Interior wall push (+0.2 m over 6 x 3 m = +3.6 m^3) -> 31.55 + 3.6 = 35.15 m^3
+    assert ops["interior_wall_push"]["ok"]
+    assert math.isclose(ops["interior_wall_push"]["manifold"]["signed_volume"], 35.15, abs_tol=1e-3)
 
     # Door cut through TWO touching walls opens BOTH while keeping lintel and jamb solid.
     dt = ops["door_touching_walls"]
     assert dt["ok"] and dt["clear_hits"] == 0 and dt["lintel_hits"] >= 2 and dt["jamb_hits"] >= 2, dt
 
-    # Door cut through TWO SEPARATED parallel walls (0.20 m air gap) opens BOTH walls:
-    # before = 4 triangle hits (2 walls x 2 faces); after doorway = 0 hits; lintel & side = 4 hits;
-    # volume = 2*(0.25*3*4) - 2*(0.25*1*2.2) = 6.0 - 1.1 = 4.90 m^3.
+    # Door cut through TWO SEPARATED parallel walls (0.20 m air gap) opens BOTH walls.
     ds = ops["door_separated_walls"]
     assert ds["ok"] and ds["before_hits"] == 4 and ds["after_door_hits"] == 0, ds
     assert ds["after_lintel_hits"] == 4 and ds["after_side_hits"] == 4, ds
@@ -231,19 +280,31 @@ def test_every_operation_leaves_closed_outward_manifold_and_exact_geometry(
     w = ops["window"]
     assert w["ok"] and w["clear_hits"] == 0 and w["sill_hits"] >= 2 and w["header_hits"] >= 2, w
 
-    # Stairs: 10 steps (width 1.4, height 2.5, run 3.0) -> volume = 1.4 * 0.3 * 0.25 * 55 = 5.775 m^3,
-    # and every step tread sits at exact height (i + 1) * 0.25 m.
+    # Stairs: 10 steps (width 1.4, height 2.5, run 3.0) -> volume = 5.775 m^3, exact step heights.
     st = ops["stairs_isolated"]
     assert st["ok"] and math.isclose(st["manifold"]["signed_volume"], 5.775, abs_tol=1e-3)
     for idx, h in enumerate(st["step_heights"]):
         assert math.isclose(h, (idx + 1) * 0.25, abs_tol=1e-3), (idx, h)
 
-    # Ramp: wedge (width 1.6, height 1.2, run 3.6) -> volume = 0.5 * 1.6 * 1.2 * 3.6 = 3.456 m^3,
-    # and slope heights at 25%, 50%, 75% run are 0.3, 0.6, 0.9 m.
+    # Ramp: wedge (width 1.6, height 1.2, run 3.6) -> volume = 3.456 m^3, exact slope heights,
+    # and non-perpendicular push/pull on the sloped face increases then decreases volume.
     rp = ops["ramp_isolated"]
     assert rp["ok"] and math.isclose(rp["manifold"]["signed_volume"], 3.456, abs_tol=1e-3)
     for got, expected in zip(rp["heights"], (0.3, 0.6, 0.9), strict=True):
         assert math.isclose(got, expected, abs_tol=1e-3), (got, expected)
+    assert ops["ramp_slope_push"]["ok"] and ops["ramp_slope_push"]["manifold"]["signed_volume"] > 3.456 + 0.5
+    assert ops["ramp_slope_pull"]["ok"] and (
+        ops["ramp_slope_pull"]["manifold"]["signed_volume"] < ops["ramp_slope_push"]["manifold"]["signed_volume"] - 0.2
+    )
+
+    # Angled 30-deg door, 45-deg rotated touching merge (internal face cancelled: 10 exposed faces, vol 2.0),
+    # mirrored merge (vol 1.0), and self-merge (vol 2.0, 2 components).
+    assert ops["angled_door"]["ok"] and ops["angled_door"]["clear_hits"] == 0
+    assert ops["rotated_touch_merge"]["manifold"]["exposed_faces"] == 10
+    assert math.isclose(ops["rotated_touch_merge"]["manifold"]["signed_volume"], 2.0, abs_tol=1e-3)
+    assert math.isclose(ops["mirrored_merge"]["manifold"]["signed_volume"], 1.0, abs_tol=1e-3)
+    assert ops["self_merge"]["ok"] and ops["self_merge"]["manifold"]["components"] == 2
+    assert math.isclose(ops["self_merge"]["manifold"]["signed_volume"], 2.0, abs_tol=1e-3)
 
 
 @pytest.mark.godot
@@ -251,7 +312,7 @@ def test_undo_and_redo_restore_byte_identical_geometry(blockout_report: tuple[Pa
     _, report = blockout_report
     u = report["undo_redo"]
     assert u["all_applied"] and u["undo_exact"] and u["undo_mesh_exact"], u
-    assert u["redo_exact"] and u["redo_mesh_exact"] and u["deterministic"], u
+    assert u["redo_exact"] and u["redo_mesh_exact"] and u["deterministic"] and u["apply_bytes_ok"], u
     assert u["final_bytes"] > 0 and len(u["final_sha"]) == 64
 
 
@@ -263,6 +324,9 @@ def test_baked_room_is_one_mesh_with_collision_lightmap_uvs_and_level_metres(
     b = report["bake"]
     res = b["result"]
     assert res["ok"] and res["source_count"] == 2 and res["closed"] and res["manifold"] and res["outward"], res
+    assert b["lamp_preserved"] and b["sub_scene_untouched"], b
+    assert b["root_bake_refused"] and b["root_bake_orphan_delta"] == 0, b
+    assert b["uv2_overlap_caught"], "validate_uv2 must reject overlapping UV2 triangles"
     assert b["mesh_node_count"] == 1 and b["remaining_blockout_count"] == 0 and b["surface_count"] == 1, b
     assert b["gi_static"] and b["has_collision"] and b["collision_triangles"] == res["triangles"] > 0, b
     assert res["max_uv_metre_error"] < 1e-3, res
@@ -279,13 +343,14 @@ def test_push_pull_200_face_room_meets_cost_budget(blockout_report: tuple[Path, 
     perf = report["perf"]
     assert perf["face_count"] >= 200, perf
     assert perf["initial_manifold"] and perf["final_manifold"], perf
-    # Single worst tick must stay within 2x of the 5 ms desktop budget (10 ms).
+    # Single worst tick must stay within 2x of the 5 ms desktop budget (10 ms), median within 5 ms, memory < 32 MiB.
     assert report["cpu_ms"] <= PUSH_PULL_TEST_LIMIT_MS, perf
-    assert report["memory_bytes"] >= 0
+    assert perf["median_ms"] <= PUSH_PULL_DESKTOP_BUDGET_MS, perf
+    assert report["memory_bytes"] < MEMORY_LIMIT_BYTES, perf
 
 
 @pytest.mark.godot
-def test_edge_cases_idle_zero_cost_debug_view_isolation_and_export_strip(
+def test_edge_cases_idle_zero_cost_debug_view_isolation_plugin_and_export_strip(
     blockout_report: tuple[Path, dict[str, Any]],
 ) -> None:
     _, report = blockout_report
@@ -294,22 +359,26 @@ def test_edge_cases_idle_zero_cost_debug_view_isolation_and_export_strip(
         assert ok, f"invalid input {name} was not refused"
     assert edge["untouched"]
     assert edge["idle_processing_off"] and edge["idle_rebuilds"] == 0
+    assert edge["sel_shows_wire"] and edge["deselect_hides_wire"]
     assert edge["debug_wire_ok"] and edge["debug_wire_verts"] > 0
     assert edge["debug_idle_rebuilds"] == 0 and edge["debug_processing_off"] and edge["wire_hidden"]
     assert edge["two_instances_isolated"]
     assert edge["reenter_ok"] and edge["internal_previews"] == 1
-    assert edge["export_stripped_count"] == 1 and edge["export_kept_baked"]
+    assert edge["export_clean_returns_null"] and edge["export_strip_modified"]
+    assert edge["export_kept_baked"] and edge["export_promoted_child"] and edge["export_root_replaced"]
     assert edge["export_skips_addon_path"] and edge["export_keeps_game_path"]
+    assert edge["plugin_loaded"] and edge["plugin_door_cuts_thin_wall"] and edge["plugin_cardinal_ok"]
 
 
 @pytest.mark.godot
-def test_cli_blockout_bake_end_to_end_on_isolated_project(tmp_path: Path) -> None:
+def test_cli_blockout_bake_end_to_end_and_structured_error_on_isolated_project(tmp_path: Path) -> None:
     project = tmp_path / "blockout_proj"
     (project / "addons").mkdir(parents=True)
     shutil.copytree(ADDON_DIR, project / "addons" / "aaa_blockout")
     (project / "project.godot").write_text(
         'config_version=5\n\n[application]\n\nconfig/name="blockout_test"\n', encoding="utf-8"
     )
+    (project / "empty.tscn").write_text('[gd_scene format=3]\n\n[node name="Empty" type="Node3D"]\n', encoding="utf-8")
     # Build a scene containing an AaaBlockout room via headless build script, then bake it with `aaa blockout bake`.
     (project / "make_room.gd").write_text(
         "\n".join(
@@ -344,3 +413,9 @@ def test_cli_blockout_bake_end_to_end_on_isolated_project(tmp_path: Path) -> Non
     assert report["ok"] and report["closed"] and report["manifold"] and report["outward"], report
     assert report["uv2_ok"] and report["collision_triangles"] == report["triangles"] > 0, report
     assert (project / "room_baked.tscn").is_file()
+
+    # Baking a scene with no AaaBlockout nodes must surface a structured blockout_bake_failed error (not script_failed).
+    with pytest.raises(AaaError) as empty_err:
+        plat.blockout_bake("res://empty.tscn")
+    assert empty_err.value.code == "blockout_bake_failed"
+    assert "no AaaBlockout" in empty_err.value.message
