@@ -408,12 +408,15 @@ def test_godot_lipsync_runtime_drift_fallback_and_budget(settings: Settings, tmp
     assert pp_peak.get("mouthClose", 0.0) >= 0.95 and pp_peak.get("jawOpen", 0.0) <= 0.05
     assert oo_peak.get("mouthPucker", 0.0) > 0.50
 
-    # 3. Pause & resume on AudioStreamPlayer3D, then clean stop on audio cut.
+    # 3. Pause & resume on AudioStreamPlayer3D (mouth holds still while paused, resumes in time), then clean stop.
     pc = report["pause_and_cut"]
-    assert pc["play_ok"] is True and pc["mid_jaw"] > 0.55
-    assert pc["paused_player_playing"] is False, "Godot sets playing=false while stream_paused=true"
-    assert pc["paused_active"] is True and pc["paused_processing"] is True and pc["paused_has_speech"] is True
-    assert pc["resumed_active"] is True and pc["resumed_processing"] is True
+    assert pc["play_ok"] is True and pc["pre_pause_jaw"] > 0.50, pc
+    assert pc["paused_active"] is True and pc["paused_processing"] is True and pc["paused_has_speech"] is True, pc
+    assert pc["paused_time"] == pytest.approx(pc["pre_pause_time"], abs=1e-3), pc
+    assert pc["paused_jaw"] == pytest.approx(pc["pre_pause_jaw"], abs=1e-3), pc
+    assert pc["resumed_active"] is True and pc["resumed_processing"] is True, pc
+    assert pc["resumed_time"] > pc["paused_time"] + 0.04, pc
+    assert abs(pc["resumed_time"] - pc["resumed_clock_pos"]) < 0.05, pc
     assert pc["after_cut_processing"] is False and pc["after_cut_active"] is False
     assert pc["after_cut_has_speech"] is False
     assert pc["after_cut_strengths"].get("jawOpen", 0.0) == 0.0

@@ -90,37 +90,56 @@ func _run() -> void:
 		"user_smile_preserved": head.get_expression(&"mouthSmile_L"),
 	}
 
-	# 2. Pause & resume on real AudioStreamPlayer3D, then clean stop when cut mid-vowel.
-	var play_ok := lip.play("", true)
-	var mid_aa := float(seg_mids.get("AA", 0.4))
-	lip.sample_at(mid_aa)
+	# 2. Pause & resume on real AudioStreamPlayer3D (mouth holds still while paused, resumes in time afterwards),
+	# then clean stop when cut mid-vowel.
+	var mid_aa := float(seg_mids.get("AA", 0.375))
+	var start_pos := maxf(0.0, mid_aa - 0.04)
+	player.play(start_pos)
+	var play_ok := lip.play("", false)
+	# AudioStreamPlayer3D defers AudioServer.start_playback_stream() to its next physics tick.
+	await physics_frame
+	lip._process(1.0 / 60.0)
 	head._process(0.0)
-	var mid_jaw := float(_strengths(head).get("jawOpen", 0.0))
+	var pre_pause_time := lip.get_last_time()
+	var pre_pause_jaw := float(_strengths(head).get("jawOpen", 0.0))
 
 	player.stream_paused = true
 	for _i in 5:
+		OS.delay_msec(16)
 		lip._process(1.0 / 60.0)
+		head._process(0.0)
 	var paused_active := lip.is_active()
 	var paused_processing := lip.is_processing()
 	var paused_has_speech := head.has_speech()
-	var paused_player_playing := player.playing
+	var paused_time := lip.get_last_time()
+	var paused_jaw := float(_strengths(head).get("jawOpen", 0.0))
+
 	player.stream_paused = false
-	lip._process(1.0 / 60.0)
+	for _i in 8:
+		OS.delay_msec(15)
+		lip._process(0.015)
+		head._process(0.0)
 	var resumed_active := lip.is_active()
 	var resumed_processing := lip.is_processing()
+	var resumed_time := lip.get_last_time()
+	var resumed_clock_pos := player.get_playback_position()
 
 	player.stop()
 	lip._process(1.0 / 60.0)
 	head._process(0.0)
 	report["pause_and_cut"] = {
 		"play_ok": play_ok,
-		"mid_jaw": snappedf(mid_jaw, 0.001),
-		"paused_player_playing": paused_player_playing,
+		"pre_pause_time": snappedf(pre_pause_time, 0.001),
+		"pre_pause_jaw": snappedf(pre_pause_jaw, 0.001),
 		"paused_active": paused_active,
 		"paused_processing": paused_processing,
 		"paused_has_speech": paused_has_speech,
+		"paused_time": snappedf(paused_time, 0.001),
+		"paused_jaw": snappedf(paused_jaw, 0.001),
 		"resumed_active": resumed_active,
 		"resumed_processing": resumed_processing,
+		"resumed_time": snappedf(resumed_time, 0.001),
+		"resumed_clock_pos": snappedf(resumed_clock_pos, 0.001),
 		"after_cut_processing": lip.is_processing(),
 		"after_cut_active": lip.is_active(),
 		"after_cut_has_speech": head.has_speech(),
