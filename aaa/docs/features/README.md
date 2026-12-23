@@ -170,14 +170,14 @@ is part of the first feature that needs it.
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
-| G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 51 | Add-on |
+| G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 53 | Add-on |
 | G3 | [Virtual geometry](G3-virtual-geometry.md) | 56 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 62 | Engine C++ |
 | G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 40 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 72 | Add-on |
-| G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 54 | Add-on |
+| G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 55 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 37 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
