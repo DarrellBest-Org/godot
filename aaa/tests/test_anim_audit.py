@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from mcp import Client
 from PIL import Image
 
-from aaa_platform import anim_audit, cli
+from aaa_platform import anim_audit, cli, mcp_server
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
@@ -29,7 +31,7 @@ def _run_check(settings: Settings, work_dir: Path) -> dict[str, Any]:
     return dict(json.loads(line[len("BUILD ANIM_AUDIT ") :]))
 
 
-# --- independent reference math, config validation, plots and CLI (no Godot) -------------------------------------
+# --- independent reference math, config validation, plots, CLI and MCP (no Godot) --------------------------------
 
 
 @pytest.mark.parametrize("fps", [30.0, 60.0, 144.0])
@@ -82,17 +84,31 @@ def test_ground_penetration_and_pop_caught_across_fps(fps: float) -> None:
         anim_audit.AuditConfig(sample_fps=0.0),
         anim_audit.AuditConfig(sample_fps=float("nan")),
         anim_audit.AuditConfig(sample_fps=2000.0),
+        anim_audit.AuditConfig(sample_fps=True),  # type: ignore[arg-type]
         anim_audit.AuditConfig(ground_y=float("inf")),
         anim_audit.AuditConfig(max_foot_slide_m=-0.01),
         anim_audit.AuditConfig(max_penetration_m=float("nan")),
         anim_audit.AuditConfig(stride_velocity=(0.0, float("nan"), 0.0)),
+        anim_audit.AuditConfig(joint_limits=[]),  # type: ignore[arg-type]
+        anim_audit.AuditConfig(joint_limits="bad"),  # type: ignore[arg-type]
+        anim_audit.AuditConfig(joint_limits={"shin_l": {"max_angle_deg": None}}),
         anim_audit.AuditConfig(joint_limits={"shin_l": {"max_angle_deg": 250.0}}),
+        anim_audit.AuditConfig(joint_limits={"shin_l": {"min": ["bad", 0.0, 0.0], "max": [1.0, 1.0, 1.0]}}),
         anim_audit.AuditConfig(joint_limits={"shin_l": {"min": [10.0, 0.0, 0.0], "max": [5.0, 0.0, 0.0]}}),
     ],
 )
 def test_bad_configs_refused_before_godot(settings: Settings, cfg: anim_audit.AuditConfig) -> None:
     with pytest.raises(AaaError) as exc:
         Platform(settings).anim_audit("res://", cfg)
+    assert exc.value.code == "bad_request"
+
+
+def test_malformed_cli_limits_file_returns_bad_request(settings: Settings, tmp_path: Path) -> None:
+    bad_limits = tmp_path / "limits.json"
+    bad_limits.write_text("[]", encoding="utf-8")
+    args = cli.build_parser().parse_args(["anim-audit", "res://slices", "--limits", str(bad_limits)])
+    with pytest.raises(AaaError) as exc:
+        cli.dispatch(Platform(settings), args)
     assert exc.value.code == "bad_request"
 
 
@@ -107,7 +123,7 @@ def test_paths_outside_project_or_missing_refused(settings: Settings) -> None:
     assert exc.value.code == "not_found"
 
 
-def test_proof_plot_good_vs_bad_foot_height_and_speed(tmp_path: Path) -> None:
+def test_proof_plot_good_vs_bad_double_support_and_custom_penetration(tmp_path: Path) -> None:
     good = anim_audit.synthetic_walk_trace(fps=60.0)
     bad = anim_audit.synthetic_walk_trace(fps=60.0, slide_m=0.02, penetration_m=0.04)
     bad_faults = [
@@ -125,7 +141,6 @@ def test_proof_plot_good_vs_bad_foot_height_and_speed(tmp_path: Path) -> None:
     assert out.is_file() and out.stat().st_size > 8000
     arr = np.asarray(Image.open(out).convert("RGB"))
     assert arr.shape == (680, 1480, 3)
-    # Left (good) half has green plant shading and no red/magenta fault shading; right (bad) half has fault shading.
     left_half, right_half = arr[:, :740], arr[:, 740:]
     # PLANT_BAD_BG = #fdeaea -> (253, 234, 234); PEN_BG = #f9e6f6 -> (249, 230, 246).
     red_bg_left = np.all(left_half == np.array([253, 234, 234]), axis=-1).sum()
@@ -133,26 +148,53 @@ def test_proof_plot_good_vs_bad_foot_height_and_speed(tmp_path: Path) -> None:
     pen_bg_right = np.all(right_half == np.array([249, 230, 246]), axis=-1).sum()
     assert red_bg_left == 0 and red_bg_right > 1000 and pen_bg_right > 1000
 
-    single = anim_audit.plot_clip_feet({"clip": "walk_clean", "faults": [], "foot_traces": good}, tmp_path / "one.png")
-    assert single is not None and single.is_file() and single.stat().st_size > 4000
+    # Double support: foot_r is cleanly planted over the exact same [0.0, 0.5] window where foot_l slides.
+    # Fault shading must stay on top (never overpainted by foot_r's PLANT_OK_BG).
+    dbl = {
+        "foot_l": bad["foot_l"],
+        "foot_r": {
+            "times": bad["foot_l"]["times"],
+            "height_m": [0.0] * len(bad["foot_l"]["times"]),
+            "speed_mps": [0.0] * len(bad["foot_l"]["times"]),
+            "planted": [True] * len(bad["foot_l"]["times"]),
+        },
+    }
+    dbl_out = anim_audit.plot_clip_feet(
+        {"clip": "double_support", "faults": [bad_faults[0]], "foot_traces": dbl}, tmp_path / "dbl.png"
+    )
+    assert dbl_out is not None
+    dbl_arr = np.asarray(Image.open(dbl_out).convert("RGB"))
+    assert np.all(dbl_arr == np.array([253, 234, 234]), axis=-1).sum() > 1000
+
+    # Custom loose penetration tolerance (no reported ground_penetration fault): zero PEN_BG even when sole dips 4 cm.
+    no_pen_out = anim_audit.plot_clip_feet(
+        {"clip": "loose_pen", "faults": [], "foot_traces": bad}, tmp_path / "no_pen.png"
+    )
+    assert no_pen_out is not None
+    no_pen_arr = np.asarray(Image.open(no_pen_out).convert("RGB"))
+    assert np.all(no_pen_arr == np.array([249, 230, 246]), axis=-1).sum() == 0
 
 
-def test_cli_and_service_anim_audit_flow(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_and_service_anim_audit_uses_run_tool_and_preserves_load_errors(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     good = anim_audit.synthetic_walk_trace(fps=60.0)
     bad = anim_audit.synthetic_walk_trace(fps=60.0, slide_m=0.02)
     platform = Platform(settings)
 
-    def fake_run_script(script: str, args: list[str] | None = None, **_kwargs: Any) -> dict[str, Any]:
-        assert script == "res://addons/aaa_motion/anim_audit_check.gd"
-        assert args is not None and args[0] == "audit"
-        req = json.loads(Path(args[1]).read_text(encoding="utf-8"))
+    def fake_run_tool(name: str, args: list[str] | None = None, **_kwargs: Any) -> dict[str, Any]:
+        assert name == "anim_audit_run"
+        assert args is not None and len(args) == 1
+        req = json.loads(Path(args[0]).read_text(encoding="utf-8"))
         assert req["target"] == "res://slices"
+        assert Path(req["auditor_script"]).name == "anim_audit.gd"
         assert math.isclose(req["config"]["max_foot_slide_m"], 0.015)
         payload = {
-            "ok": True,
+            "ok": False,
             "passed": False,
             "target": req["target"],
-            "files_scanned": 1,
+            "files_scanned": 2,
+            "load_errors": ["res://slices/corrupt.tscn"],
             "clip_count": 2,
             "fault_count": 1,
             "clips": [
@@ -179,15 +221,54 @@ def test_cli_and_service_anim_audit_flow(settings: Settings, tmp_path: Path, mon
             "memory_bytes": 65536,
         }
         Path(req["out"]).write_text(json.dumps(payload), encoding="utf-8")
-        return {"ok": True, "lines": ["BUILD ANIM_AUDIT {}"], "log": str(tmp_path / "fake.log")}
+        return {
+            "lines": ["BUILD ANIM_AUDIT {}"],
+            "errors": ["ERROR: Failed loading resource: res://slices/corrupt.tscn"],
+            "log": str(tmp_path / "fake.log"),
+        }
 
-    monkeypatch.setattr(platform.godot, "run_script", fake_run_script)
+    monkeypatch.setattr(platform.godot, "run_tool", fake_run_tool)
     args = cli.build_parser().parse_args(
         ["anim-audit", "res://slices", "--fps", "60", "--max-slide-cm", "1.5", "--out", str(tmp_path / "out")]
     )
     report = cli.dispatch(platform, args)
-    assert report["ok"] and not report["passed"] and report["fault_count"] == 1
+    assert not report["ok"] and not report["passed"]
+    assert report["load_errors"] == ["res://slices/corrupt.tscn"]
+    assert report["engine_errors"] and report["fault_count"] == 1
     assert len(report["plots"]) == 2 and all(Path(p).is_file() for p in report["plots"])
+
+
+@pytest.mark.anyio
+async def test_mcp_audit_animation_forwards_and_validates_stride_velocity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[anim_audit.AuditConfig] = []
+
+    class Fake:
+        def anim_audit(self, target: str, cfg: anim_audit.AuditConfig, **_kwargs: Any) -> dict[str, Any]:
+            assert target == "res://hero.tscn"
+            seen.append(cfg)
+            return {"ok": True, "passed": True}
+
+    monkeypatch.setattr(mcp_server, "platform", Fake)
+    async with Client(mcp_server.server) as client:
+        ok_res = await client.call_tool(
+            "audit_animation", {"target": "res://hero.tscn", "stride_velocity": [0.0, 0.0, 1.4]}
+        )
+        assert not ok_res.is_error
+        assert seen and seen[0].stride_velocity == (0.0, 0.0, 1.4)
+
+        bad_res = await client.call_tool(
+            "audit_animation", {"target": "res://hero.tscn", "stride_velocity": [1.0, 2.0]}
+        )
+        assert bad_res.is_error
+        text = bad_res.content[0].text
+        assert json.loads(text[text.index("{") :])["error"]["code"] == "bad_request"
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
 
 
 # --- headless Godot check (runs in cloud / with Godot) ------------------------------------------------------------
@@ -242,27 +323,18 @@ def test_godot_clean_walk_and_every_seeded_fault(audit_report: tuple[Path, dict[
     assert jls_faults[0]["kind"] == "joint_limit" and jls_faults[0]["bone"] == "forearm_l"
     assert jls_faults[0]["axis"] == "x" and abs(jls_faults[0]["time"] - 0.50) < 0.06
 
-    # Pops: rotational snap on forearm_r at t ~ 0.40 s and linear snap on hips at t ~ 0.30 s.
+    # Pops isolated to the offending bone only (no descendant propagation).
     pr_faults = rep["pop_rot"]["faults"]
-    assert not rep["pop_rot"]["passed"]
-    assert any(
-        f["kind"] == "pop"
-        and f["clip"] == "walk_pop_rot"
-        and f["bone"] == "forearm_r"
-        and abs(f["time"] - 0.40) < 0.04
-        and f["rot_jump_deg"] > 20.0
-        for f in pr_faults
-    )
+    assert not rep["pop_rot"]["passed"] and len(pr_faults) == 1
+    assert pr_faults[0]["kind"] == "pop" and pr_faults[0]["clip"] == "walk_pop_rot"
+    assert pr_faults[0]["bone"] == "forearm_r" and abs(pr_faults[0]["time"] - 0.40) < 0.04
+    assert pr_faults[0]["rot_jump_deg"] > 20.0
+
     pp_faults = rep["pop_pos"]["faults"]
-    assert not rep["pop_pos"]["passed"]
-    assert any(
-        f["kind"] == "pop"
-        and f["clip"] == "walk_pop_pos"
-        and f["bone"] == "hips"
-        and abs(f["time"] - 0.30) < 0.04
-        and f["pos_jump_m"] > 0.05
-        for f in pp_faults
-    )
+    assert not rep["pop_pos"]["passed"] and len(pp_faults) == 1
+    assert pp_faults[0]["kind"] == "pop" and pp_faults[0]["clip"] == "walk_pop_pos"
+    assert pp_faults[0]["bone"] == "hips" and abs(pp_faults[0]["time"] - 0.30) < 0.04
+    assert pp_faults[0]["pos_jump_m"] > 0.05
 
     # Independently cross-check Godot's recorded foot traces in Python.
     good_py = anim_audit.analyse_foot_trace(
@@ -293,7 +365,9 @@ def test_godot_clean_walk_and_every_seeded_fault(audit_report: tuple[Path, dict[
 
 
 @pytest.mark.godot
-def test_godot_fps_invariance_edges_debug_mesh_and_budget(audit_report: tuple[Path, dict[str, Any]]) -> None:
+def test_godot_fps_invariance_edges_regressions_debug_mesh_and_budget(
+    audit_report: tuple[Path, dict[str, Any]],
+) -> None:
     work_dir, rep = audit_report
 
     # Clock invariance at 30, 60, and 144 Hz.
@@ -304,42 +378,62 @@ def test_godot_fps_invariance_edges_debug_mesh_and_budget(audit_report: tuple[Pa
         assert not fc["slide_2cm_passed"] and fc["slide_2cm_kinds"] == ["foot_slide"], (fps_key, fc)
         assert not fc["pop_passed"] and "pop" in fc["pop_kinds"], (fps_key, fc)
 
-    # Edge cases, determinism, two instances, non-mutation, zero orphans.
+    # Edge cases: non-finite position/rotation/zero-quat caught without engine ERROR, malformed dicts, huge length, etc.
     edges = rep["edges"]
-    assert all(edges.values()), edges
+    assert edges["nan_keys_bones"] == ["chest", "hips", "spine"], edges
+    for key, val in edges.items():
+        if key != "nan_keys_bones":
+            assert val, (key, edges)
     assert rep["orphans"] == 0, rep["orphans"]
 
-    # Debug mesh built on demand.
+    # Regressions: gimbal-free flex > 90 deg, cm-scale/Z-up loops, in-place stride, seam slide, multi-root.
+    reg = rep["regressions"]
+    assert reg["gimbal_deep_flex_passed"], reg
+    assert reg["cm_scale_clean_passed"] and reg["cm_scale_bad_kinds"] == ["loop_mismatch"], reg
+    assert reg["zup_root_motion_passed"], reg
+    assert reg["loop_pos_kinds"] == ["loop_mismatch"] and reg["loop_scale_kinds"] == ["loop_mismatch"], reg
+    assert reg["inplace_stride_passed"] and reg["multi_root_passed"], reg
+    assert not reg["seam_slide_passed"] and len(reg["seam_slide_faults"]) == 1, reg
+    assert reg["seam_slide_faults"][0]["kind"] == "foot_slide"
+    assert math.isclose(reg["seam_slide_faults"][0]["value"], 0.022, abs_tol=0.003), reg["seam_slide_faults"]
+
+    # Debug mesh respects reported ground_penetration faults (no hardcoded 0.005 m).
     dbg = rep["debug_mesh"]
     assert dbg["good_surfaces"] == 1 and dbg["good_verts"] >= 100
     assert dbg["bad_surfaces"] == 1 and dbg["bad_verts"] >= 100
+    assert dbg["pen_fault_magenta"] > 0 and dbg["pen_nonfault_magenta"] == 0, dbg
 
-    # Scene audit catches the bad clip on a multi-clip character scene, and audit mode works on the saved .tscn.
+    # Multi-skeleton scene & absolute root_node out of tree.
     sc = rep["scene"]
     assert sc["ok"] and not sc["passed"] and sc["clip_count"] == 2 and sc["fault_kinds"] == ["foot_slide"]
-    saved_scene = Path(sc["saved_scene"])
-    assert saved_scene.is_file()
-    out_json = work_dir / "cli_audit.json"
-    req_json = work_dir / "cli_req.json"
-    req_payload = {
-        "target": str(saved_scene),
-        "out": str(out_json),
-        "config": anim_audit.AuditConfig().to_godot_dict(),
-    }
-    req_json.write_text(json.dumps(req_payload), encoding="utf-8")
-    settings = replace(Settings.load(), root=ROOT, project=ROOT / "game", artifacts=work_dir / "artifacts")
-    Platform(settings).build("res://addons/aaa_motion/anim_audit_check.gd", ["audit", str(req_json)])
-    cli_rep = json.loads(out_json.read_text(encoding="utf-8"))
-    assert cli_rep["ok"] and not cli_rep["passed"] and cli_rep["files_scanned"] == 1 and cli_rep["fault_count"] == 1
+    assert sc["multi_ok"] and sc["multi_clip_count"] == 2 and sc["multi_skeletons"] == ["SkelA", "SkelB"], sc
+    assert sc["multi_fault_count"] == 1 and sc["multi_fault_kinds"] == ["foot_slide"], sc
 
-    # 10 s clip budget (2.0 s target on 2020 desktop core; test allows 2x = 4.0 s).
+    # End-to-end external AAA_PROJECT folder scan (without addons/aaa_motion/ in project), corrupt file -> load_errors,
+    # and symlink directory cycle guard via `Platform.anim_audit` (`run_tool("anim_audit_run")`).
+    ext_proj = work_dir / "ext_project"
+    scenes_dir = ext_proj / "scenes" / "nested"
+    scenes_dir.mkdir(parents=True, exist_ok=True)
+    (ext_proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="Ext"\n', encoding="utf-8")
+    shutil.copy2(Path(sc["saved_scene"]), scenes_dir / "audit_rig.tscn")
+    (scenes_dir / "broken.tscn").write_text("[gd_scene format=3]\nNOT VALID SCENE DATA {{{{", encoding="utf-8")
+    (scenes_dir / "loop_dir").symlink_to("..")
+    ext_settings = replace(Settings.load(), root=ROOT, project=ext_proj, artifacts=work_dir / "ext_artifacts")
+    folder_rep = Platform(ext_settings).anim_audit("res://scenes")
+    assert not folder_rep["ok"] and not folder_rep["passed"]
+    assert folder_rep["files_scanned"] == 2
+    assert folder_rep["load_errors"] == ["res://scenes/nested/broken.tscn"]
+    assert folder_rep["clip_count"] == 2 and folder_rep["fault_count"] == 1
+    assert len(folder_rep["plots"]) == 2 and all(Path(p).is_file() for p in folder_rep["plots"])
+
+    # 10 s clip budget (2.0 s target on 2020 desktop core; test allows 2x = 4.0 s) with ALL 65 bones animated.
     bench = rep["benchmark_10s"]
-    assert bench["passed_15"] and bench["passed_65"] and bench["samples"] == 601
+    assert bench["passed_15"] and bench["passed_65"] and bench["samples"] == 601 and bench["tracks_65"] == 64
     assert bench["cpu_ms_15_bones"] <= TEST_LIMIT_10S_MS, bench
     assert bench["cpu_ms_65_bones"] <= TEST_LIMIT_10S_MS, bench
-    assert bench["memory_bytes_65_bones"] < 64 * 1024 * 1024, bench
+    assert 0 < bench["memory_bytes_65_bones"] < 64 * 1024 * 1024, bench
     print(
-        f"10s walk (601 frames): 15-bone={bench['cpu_ms_15_bones']:.1f} ms "
+        f"10s walk (601 frames, 64 tracks): 15-bone={bench['cpu_ms_15_bones']:.1f} ms "
         f"({bench['memory_bytes_15_bones'] / 1048576:.2f} MB), "
         f"65-bone={bench['cpu_ms_65_bones']:.1f} ms ({bench['memory_bytes_65_bones'] / 1048576:.2f} MB)"
     )

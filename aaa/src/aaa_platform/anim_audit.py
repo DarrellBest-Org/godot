@@ -22,6 +22,15 @@ PLANT_OK_BG, PLANT_BAD_BG, PEN_BG = "#e8f7ec", "#fdeaea", "#f9e6f6"
 Series = npt.NDArray[np.float64]
 
 
+def _finite_number(val: Any, label: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise AaaError("bad_request", f"{label} must be a finite number, not {val!r}.")
+    out = float(val)
+    if not math.isfinite(out):
+        raise AaaError("bad_request", f"{label} must be a finite number, not {val!r}.")
+    return out
+
+
 @dataclass(frozen=True)
 class AuditConfig:
     """Thresholds and options for ``AaaAnimAudit`` (metres, degrees, Hz)."""
@@ -47,13 +56,15 @@ class AuditConfig:
     include_traces: bool = True
 
     def check(self) -> None:
-        if not math.isfinite(self.sample_fps) or not (0.0 < self.sample_fps <= 1000.0):
+        fps = _finite_number(self.sample_fps, "sample_fps")
+        if not (0.0 < fps <= 1000.0):
             raise AaaError("bad_request", f"sample_fps must be finite in (0, 1000] Hz, not {self.sample_fps}.")
-        for name, val in (("ground_y", self.ground_y), ("foot_sole_offset", self.foot_sole_offset)):
-            if not math.isfinite(val):
-                raise AaaError("bad_request", f"{name} must be finite metres, not {val}.")
-        if len(self.stride_velocity) != 3 or not all(math.isfinite(v) for v in self.stride_velocity):
+        _finite_number(self.ground_y, "ground_y")
+        _finite_number(self.foot_sole_offset, "foot_sole_offset")
+        if not isinstance(self.stride_velocity, (tuple, list)) or len(self.stride_velocity) != 3:
             raise AaaError("bad_request", f"stride_velocity must be 3 finite floats, not {self.stride_velocity!r}.")
+        for idx, comp in enumerate(self.stride_velocity):
+            _finite_number(comp, f"stride_velocity[{idx}]")
         non_neg = (
             ("plant_height_m", self.plant_height_m),
             ("max_foot_slide_m", self.max_foot_slide_m),
@@ -67,28 +78,31 @@ class AuditConfig:
             ("max_pop_ang_speed_dps", self.max_pop_ang_speed_dps),
         )
         for name, val in non_neg:
-            if not math.isfinite(val) or val < 0.0:
+            num = _finite_number(val, name)
+            if num < 0.0:
                 raise AaaError("bad_request", f"{name} must be finite and >= 0, not {val}.")
+        if not isinstance(self.joint_limits, dict):
+            raise AaaError(
+                "bad_request", f"joint_limits must be a JSON object, not {type(self.joint_limits).__name__}."
+            )
         for bone, entry in self.joint_limits.items():
+            if not isinstance(bone, str):
+                raise AaaError("bad_request", f"joint_limits key must be a string, not {bone!r}.")
             if not isinstance(entry, dict):
                 raise AaaError("bad_request", f"joint_limits[{bone!r}] must be an object.")
             if "max_angle_deg" in entry:
-                ang = float(entry["max_angle_deg"])
-                if not math.isfinite(ang) or not (0.0 <= ang <= 180.0):
+                ang = _finite_number(entry["max_angle_deg"], f"joint_limits[{bone!r}].max_angle_deg")
+                if not (0.0 <= ang <= 180.0):
                     raise AaaError("bad_request", f"joint_limits[{bone!r}].max_angle_deg must be in [0, 180].")
             if "min" in entry or "max" in entry:
                 if "min" not in entry or "max" not in entry:
                     raise AaaError("bad_request", f"joint_limits[{bone!r}] requires both min and max.")
                 lo, hi = entry["min"], entry["max"]
-                if (
-                    not isinstance(lo, list)
-                    or not isinstance(hi, list)
-                    or len(lo) != 3
-                    or len(hi) != 3
-                    or not all(math.isfinite(float(v)) for v in (*lo, *hi))
-                ):
+                if not isinstance(lo, list) or not isinstance(hi, list) or len(lo) != 3 or len(hi) != 3:
                     raise AaaError("bad_request", f"joint_limits[{bone!r}] min/max must be 3 finite degrees.")
-                if any(float(a) > float(b) for a, b in zip(lo, hi, strict=True)):
+                lo_f = [_finite_number(v, f"joint_limits[{bone!r}].min[{i}]") for i, v in enumerate(lo)]
+                hi_f = [_finite_number(v, f"joint_limits[{bone!r}].max[{i}]") for i, v in enumerate(hi)]
+                if any(a > b for a, b in zip(lo_f, hi_f, strict=True)):
                     raise AaaError("bad_request", f"joint_limits[{bone!r}] min must be <= max.")
 
     def to_godot_dict(self) -> dict[str, Any]:
@@ -399,20 +413,33 @@ def _draw_panel(
         x_key -= 34
 
 
-def _contact_spans(
-    traces: dict[str, dict[str, Any]], faults: list[dict[str, Any]], ground_y: float
-) -> list[tuple[float, float, str]]:
-    spans: list[tuple[float, float, str]] = []
+def _overlaps_any(t0: float, t1: float, intervals: Sequence[tuple[float, float]]) -> bool:
+    for s0, s1 in intervals:
+        if s0 <= s1:
+            if not (t1 < s0 or t0 > s1):
+                return True
+        elif t1 >= s0 or t0 <= s1:
+            return True
+    return False
+
+
+def _contact_spans(traces: dict[str, dict[str, Any]], faults: list[dict[str, Any]]) -> list[tuple[float, float, str]]:
+    prioritized: list[tuple[int, float, float, str]] = []
     slide_by_bone: dict[str, list[tuple[float, float]]] = {}
+    pen_by_bone: dict[str, list[tuple[float, float]]] = {}
     for f in faults:
-        if f.get("kind") == "foot_slide":
+        kind = f.get("kind")
+        if kind == "foot_slide":
             slide_by_bone.setdefault(str(f.get("bone", "")), []).append(
+                (float(f.get("start_time", 0.0)), float(f.get("end_time", 0.0)))
+            )
+        elif kind == "ground_penetration":
+            pen_by_bone.setdefault(str(f.get("bone", "")), []).append(
                 (float(f.get("start_time", 0.0)), float(f.get("end_time", 0.0)))
             )
     for bone, tr in traces.items():
         times = tr["times"]
         planted = tr["planted"]
-        heights = tr["height_m"]
         n = len(times)
         i = 0
         while i < n:
@@ -423,21 +450,18 @@ def _contact_spans(
             while i + 1 < n and planted[i + 1]:
                 i += 1
             t0, t1 = float(times[start]), float(times[i])
-            has_pen = any(float(h) < ground_y - 0.005 for h in heights[start : i + 1])
-            has_slide = False
-            for s0, s1 in slide_by_bone.get(bone, []):
-                if s0 <= s1:
-                    if not (t1 < s0 or t0 > s1):
-                        has_slide = True
-                        break
-                else:
-                    if t1 >= s0 or t0 <= s1:
-                        has_slide = True
-                        break
-            col = PEN_BG if has_pen else (PLANT_BAD_BG if has_slide else PLANT_OK_BG)
-            spans.append((t0, t1, col))
+            has_pen = _overlaps_any(t0, t1, pen_by_bone.get(bone, ()))
+            has_slide = _overlaps_any(t0, t1, slide_by_bone.get(bone, ()))
+            if has_pen:
+                prioritized.append((2, t0, t1, PEN_BG))
+            elif has_slide:
+                prioritized.append((1, t0, t1, PLANT_BAD_BG))
+            else:
+                prioritized.append((0, t0, t1, PLANT_OK_BG))
             i += 1
-    return spans
+    # Draw clean plants first, then sliding, then ground penetration on top so double support never hides a fault.
+    prioritized.sort(key=lambda item: item[0])
+    return [(t0, t1, col) for _prio, t0, t1, col in prioritized]
 
 
 def plot_comparison(
@@ -486,7 +510,7 @@ def plot_comparison(
             continue
         first_tr = next(iter(traces.values()))
         times = np.asarray(first_tr["times"], dtype=np.float64)
-        spans = _contact_spans(traces, faults, ground_y)
+        spans = _contact_spans(traces, faults)
         h_series = [
             (bone, palette[idx % len(palette)], np.asarray(tr["height_m"], dtype=np.float64) * 100.0)
             for idx, (bone, tr) in enumerate(sorted(traces.items()))
@@ -547,7 +571,7 @@ def plot_clip_feet(
 
     first_tr = next(iter(traces.values()))
     times = np.asarray(first_tr["times"], dtype=np.float64)
-    spans = _contact_spans(traces, faults, ground_y)
+    spans = _contact_spans(traces, faults)
     palette = (BLUE, ORANGE, GREEN, MAGENTA)
     h_series = [
         (bone, palette[idx % len(palette)], np.asarray(tr["height_m"], dtype=np.float64) * 100.0)

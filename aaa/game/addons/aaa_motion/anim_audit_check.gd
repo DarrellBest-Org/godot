@@ -4,7 +4,7 @@ extends SceneTree
 ##   Self-check (tests/test_anim_audit.py):
 ##     godot --headless --path game --script res://addons/aaa_motion/anim_audit_check.gd [-- <work_dir>]
 ##
-##   Audit a scene or folder (`aaa anim-audit <scene or folder>`):
+##   Audit a scene or folder directly:
 ##     godot --headless --path game --script res://addons/aaa_motion/anim_audit_check.gd -- audit <request.json>
 ##
 ## Prints one line: BUILD ANIM_AUDIT {json}.
@@ -15,6 +15,7 @@ const L1 := 0.46
 const L2 := 0.46
 const STRIDE_M := 1.0
 const SCENE_EXTS := ["tscn", "scn", "glb", "gltf", "fbx"]
+const MAX_DIR_DEPTH := 64
 
 
 func _initialize() -> void:
@@ -37,32 +38,40 @@ func _run() -> void:
 	quit(0)
 
 
-# --- CLI audit mode -----------------------------------------------------------------------------------------------
+# --- direct audit mode --------------------------------------------------------------------------------------------
 
 
 func _run_audit_request(request_path: String) -> int:
+	if not FileAccess.file_exists(request_path):
+		push_error("anim_audit_check: request file not found: %s" % request_path)
+		return 1
 	var raw_text := FileAccess.get_file_as_string(request_path)
 	var parsed: Variant = JSON.parse_string(raw_text)
 	if not (parsed is Dictionary):
 		push_error("anim_audit_check: invalid request JSON at %s" % request_path)
 		return 1
 	var req: Dictionary = parsed as Dictionary
-	var target := str(req.get("target", ""))
-	var out_path := str(req.get("out", ""))
-	var cfg: Dictionary = req.get("config", {}) as Dictionary
-	var auditor := AnimAudit.from_dict(cfg)
+	var raw_target: Variant = req.get("target", "")
+	var raw_out: Variant = req.get("out", "")
+	var raw_cfg: Variant = req.get("config", {})
+	if not (raw_target is String) or (raw_target as String).is_empty():
+		push_error("anim_audit_check: target must be a non-empty string")
+		return 1
+	if not (raw_out is String) or not (raw_cfg is Dictionary):
+		push_error("anim_audit_check: out must be a string and config must be a Dictionary")
+		return 1
+	var target: String = raw_target as String
+	var out_path: String = raw_out as String
+	var auditor := AnimAudit.from_dict(raw_cfg as Dictionary)
 	var cfg_err := auditor.validate_config()
 	if cfg_err != "":
 		push_error("anim_audit_check: %s" % cfg_err)
 		return 1
 
 	var files: Array[String] = []
-	if target.is_empty():
-		push_error("anim_audit_check: empty target path")
-		return 1
 	var dir := DirAccess.open(target)
 	if dir != null:
-		_collect_scenes(target, files)
+		_collect_scenes(target, files, 0)
 		files.sort()
 	elif FileAccess.file_exists(target) or ResourceLoader.exists(target):
 		files.append(target)
@@ -71,7 +80,8 @@ func _run_audit_request(request_path: String) -> int:
 		return 1
 
 	var t0_usec := Time.get_ticks_usec()
-	var mem_before := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var mem_start := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var mem_peak := mem_start
 	var all_clips: Array[Dictionary] = []
 	var all_faults: Array[Dictionary] = []
 	var load_errors: Array[String] = []
@@ -86,6 +96,7 @@ func _run_audit_request(request_path: String) -> int:
 			load_errors.append(path)
 			continue
 		var srep := auditor.audit_scene_root(inst, path)
+		mem_peak = maxi(mem_peak, int(Performance.get_monitor(Performance.MEMORY_STATIC)))
 		inst.free()
 		for c: Variant in (srep.get("clips", []) as Array):
 			all_clips.append(c as Dictionary)
@@ -93,7 +104,6 @@ func _run_audit_request(request_path: String) -> int:
 			all_faults.append(f as Dictionary)
 
 	var elapsed_ms := (Time.get_ticks_usec() - t0_usec) / 1000.0
-	var mem_after := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 	var full := {
 		"ok": load_errors.is_empty(),
 		"passed": load_errors.is_empty() and all_faults.is_empty(),
@@ -107,7 +117,7 @@ func _run_audit_request(request_path: String) -> int:
 		"faults": all_faults,
 		"summary": AnimAudit._summarize_faults(all_faults),
 		"cpu_ms": elapsed_ms,
-		"memory_bytes": maxi(0, mem_after - mem_before),
+		"memory_bytes": maxi(0, mem_peak - mem_start),
 	}
 	if out_path != "":
 		var wf := FileAccess.open(out_path, FileAccess.WRITE)
@@ -124,14 +134,17 @@ func _run_audit_request(request_path: String) -> int:
 	return 0
 
 
-func _collect_scenes(folder: String, into: Array[String]) -> void:
+func _collect_scenes(folder: String, into: Array[String], depth: int) -> void:
+	if depth > MAX_DIR_DEPTH:
+		return
 	var prefix := folder if folder.ends_with("/") else folder + "/"
 	var dir := DirAccess.open(prefix)
 	if dir == null or dir.file_exists(".gdignore"):
 		return
 	for sub in dir.get_directories():
-		if not sub.begins_with("."):
-			_collect_scenes(prefix + sub, into)
+		if sub.begins_with(".") or dir.is_link(sub):
+			continue
+		_collect_scenes(prefix + sub, into, depth + 1)
 	for fname in dir.get_files():
 		if fname.get_extension().to_lower() in SCENE_EXTS:
 			into.append(prefix + fname)
@@ -187,23 +200,32 @@ func _run_self_check(work_dir: String) -> Dictionary:
 			"pop_kinds": _kinds(rp["faults"]),
 		}
 
-	# Edge cases: empty clip, null inputs, NaN/Inf keyframes, invalid config, determinism, two instances, non-mutation.
+	# Edge cases + regression checks for every code-review finding.
 	var edges := _check_edges(skel, clean_anim, slide_1cm_anim, slide_2cm_anim)
+	var regressions := _check_regressions(skel, pen_anim)
 
-	# Debug mesh (on-demand, zero _process).
-	var dbg_good := AnimAudit.build_debug_mesh(clean_rep, 0.0)
-	var dbg_bad := AnimAudit.build_debug_mesh(slide_2cm_rep, 0.0)
+	# Debug mesh (on-demand, zero _process) + respects reported ground_penetration faults (no hardcoded 0.005 m).
+	var dbg_good := AnimAudit.build_debug_mesh(clean_rep)
+	var dbg_bad := AnimAudit.build_debug_mesh(slide_2cm_rep)
+	var dbg_pen_hit := AnimAudit.build_debug_mesh(pen_rep)
+	var loose_pen_a := AnimAudit.new()
+	loose_pen_a.max_penetration_m = 0.06
+	loose_pen_a.include_traces = true
+	var loose_pen_rep := loose_pen_a.audit_animation(skel, pen_anim, "walk_pen_loose")
+	var dbg_pen_ok := AnimAudit.build_debug_mesh(loose_pen_rep)
 	var dbg_info := {
 		"good_surfaces": dbg_good.get_surface_count(),
 		"good_verts": (dbg_good.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() if dbg_good.get_surface_count() > 0 else 0,
 		"bad_surfaces": dbg_bad.get_surface_count(),
 		"bad_verts": (dbg_bad.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() if dbg_bad.get_surface_count() > 0 else 0,
+		"pen_fault_magenta": _count_color(dbg_pen_hit, Color(0.90, 0.15, 0.85)),
+		"pen_nonfault_magenta": _count_color(dbg_pen_ok, Color(0.90, 0.15, 0.85)),
 	}
 
-	# In-memory scene audit + optional saved scene for CLI end-to-end test.
+	# Scene & multi-skeleton audit + optional saved scene for CLI/tool end-to-end test.
 	var scene_check := _check_scene(clean_anim, slide_2cm_anim, work_dir)
 
-	# 10 s clip performance and memory benchmark (15 bones and 65 bones at 60 fps).
+	# 10 s clip performance and peak working-memory benchmark (15 bones and all-65-animated bones at 60 fps).
 	var bench := _check_benchmark_10s(skel)
 
 	skel.free()
@@ -223,6 +245,7 @@ func _run_self_check(work_dir: String) -> Dictionary:
 		"pop_pos": _strip_traces(pop_pos_rep),
 		"fps_checks": fps_checks,
 		"edges": edges,
+		"regressions": regressions,
 		"debug_mesh": dbg_info,
 		"scene": scene_check,
 		"benchmark_10s": bench,
@@ -253,15 +276,58 @@ func _check_edges(
 	inf_cfg.max_foot_slide_m = INF
 	var r_inf_cfg := inf_cfg.audit_animation(skel, clean_anim, "inf_cfg")
 
-	# Non-finite keyframes in position and rotation tracks.
+	# Malformed config dictionaries (Finding 4): must return validation errors without throwing.
+	var bad_dicts := [
+		{"sample_fps": null},
+		{"stride_velocity": [1.0, 2.0]},
+		{"foot_bones": "foot_l"},
+		{"joint_limits": {"shin_l": {"max_angle_deg": null}}},
+		{"joint_limits": {"shin_l": {"min": [null, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}}},
+	]
+	var all_bad_dicts_refused := true
+	for bd: Dictionary in bad_dicts:
+		var ba := AnimAudit.from_dict(bd)
+		if ba.audit_animation(skel, clean_anim, "bd")["ok"]:
+			all_bad_dicts_refused = false
+
+	# Huge clip length (Finding 10): must refuse before allocating multi-GB buffers.
+	var huge_anim := Animation.new()
+	huge_anim.length = 1.0e8
+	var r_huge := a.audit_animation(skel, huge_anim, "huge")
+
+	# Non-finite and degenerate keyframes in position AND rotation tracks (Finding 1): zero Godot ERRORs.
 	var nan_anim := _build_walk(1.0, 1, {})
 	var t_pos := nan_anim.find_track(NodePath("Skeleton3D:hips"), Animation.TYPE_POSITION_3D)
 	if t_pos >= 0:
 		nan_anim.position_track_insert_key(t_pos, 0.5, Vector3(0.0, NAN, 0.5))
-	var t_rot := nan_anim.find_track(NodePath("Skeleton3D:chest"), Animation.TYPE_ROTATION_3D)
-	if t_rot >= 0:
-		nan_anim.rotation_track_insert_key(t_rot, 0.25, Quaternion(INF, 0.0, 0.0, 1.0))
+	var t_chest := nan_anim.find_track(NodePath("Skeleton3D:chest"), Animation.TYPE_ROTATION_3D)
+	if t_chest >= 0:
+		nan_anim.rotation_track_insert_key(t_chest, 0.25, Quaternion(INF, 0.0, 0.0, 1.0))
+	var t_spine := nan_anim.find_track(NodePath("Skeleton3D:spine"), Animation.TYPE_ROTATION_3D)
+	if t_spine >= 0:
+		nan_anim.rotation_track_insert_key(t_spine, 0.4, Quaternion(0.0, 0.0, 0.0, 0.0))
 	var r_nan_keys := a.audit_animation(skel, nan_anim, "nan_keys")
+	var nf_bones: Array[String] = []
+	for f: Variant in (r_nan_keys["faults"] as Array):
+		var fd: Dictionary = f as Dictionary
+		if str(fd.get("kind", "")) == "non_finite":
+			nf_bones.append(str(fd.get("bone", "")))
+	nf_bones.sort()
+
+	# Finite unnormalized rotation key (Finding 1): handled via safe normalized slerp without Godot ERROR.
+	var unnorm_anim := _build_walk(1.0, 1, {})
+	var t_head := unnorm_anim.add_track(Animation.TYPE_ROTATION_3D)
+	unnorm_anim.track_set_path(t_head, NodePath("Skeleton3D:head"))
+	unnorm_anim.rotation_track_insert_key(t_head, 0.0, Quaternion(0.0, 0.0, 0.0, 2.0))
+	unnorm_anim.rotation_track_insert_key(t_head, 1.0, Quaternion(0.0, 0.0, 0.0, 2.0))
+	var r_unnorm := a.audit_animation(skel, unnorm_anim, "unnorm")
+
+	# Track with keys only past anim.length (Finding 5): skipped cleanly without Godot ERROR.
+	var past_anim := _build_walk(1.0, 1, {})
+	var t_past := past_anim.add_track(Animation.TYPE_ROTATION_3D)
+	past_anim.track_set_path(t_past, NodePath("Skeleton3D:head"))
+	past_anim.rotation_track_insert_key(t_past, 2.5, Quaternion(Vector3.UP, 0.3))
+	var r_past := a.audit_animation(skel, past_anim, "past_len")
 
 	# Two independent instances at once with different slide limits.
 	var strict_a := AnimAudit.new()
@@ -294,10 +360,87 @@ func _check_edges(
 		"null_anim_refused": not r_null_anim["ok"],
 		"nan_cfg_refused": not r_nan_cfg["ok"],
 		"inf_cfg_refused": not r_inf_cfg["ok"],
-		"nan_keys_caught": not r_nan_keys["passed"] and "non_finite" in _kinds(r_nan_keys["faults"]),
+		"bad_dicts_refused": all_bad_dicts_refused,
+		"huge_duration_refused": not r_huge["ok"],
+		"nan_keys_bones": nf_bones,
+		"unnorm_rot_passed": r_unnorm["ok"] and r_unnorm["passed"],
+		"keys_past_length_passed": r_past["ok"] and r_past["passed"],
 		"two_instances_independent": (not r_strict["passed"]) and r_loose["passed"] and (not r_strict_2["passed"]),
 		"deterministic": deterministic,
 		"skeleton_untouched": untouched,
+	}
+
+
+func _check_regressions(skel: Skeleton3D, _pen_anim: Animation) -> Dictionary:
+	# Finding 3: joint bent to (-110 deg X, +1 deg Y) passes [-150, -20, -20]..[5, 20, 20] (no YXZ gimbal flip).
+	var deep_flex := _build_walk(1.0, 1, {})
+	var t_fl := deep_flex.find_track(NodePath("Skeleton3D:forearm_l"), Animation.TYPE_ROTATION_3D)
+	for k in 61:
+		var frac := float(k) / 60.0
+		var bell := _bell(frac, 0.10, 0.90)
+		var q := Quaternion(Vector3.RIGHT, deg_to_rad(-110.0 * bell)) * Quaternion(Vector3.UP, deg_to_rad(1.0 * bell))
+		deep_flex.rotation_track_insert_key(t_fl, frac, q.normalized())
+	var gimbal_a := AnimAudit.new()
+	gimbal_a.joint_limits = {"forearm_l": {"min": [-150.0, -20.0, -20.0], "max": [5.0, 20.0, 20.0]}}
+	var r_gimbal := gimbal_a.audit_animation(skel, deep_flex, "deep_flex")
+
+	# Finding 6: 0.01 cm-scale rig and Z-up -90 deg X rig loop closure + loop pos/scale faults.
+	var cm_skel := _build_humanoid(0, 100.0)
+	var cm_walk := _build_walk(1.0, 1, {"pos_scale": 100.0})
+	var cm_xf := Transform3D(Basis.from_scale(Vector3(0.01, 0.01, 0.01)), Vector3.ZERO)
+	var r_cm_clean := AnimAudit.new().audit_animation(cm_skel, cm_walk, "cm_clean", cm_xf)
+	var cm_bad := _build_walk(1.0, 1, {"pos_scale": 100.0, "loop_pos_y_m": 0.03})
+	var r_cm_bad := AnimAudit.new().audit_animation(cm_skel, cm_bad, "cm_bad", cm_xf)
+	cm_skel.free()
+
+	var zup_skel := Skeleton3D.new()
+	zup_skel.name = "Skeleton3D"
+	var zb := zup_skel.add_bone("hips")
+	zup_skel.set_bone_rest(zb, Transform3D.IDENTITY)
+	var zup_anim := Animation.new()
+	zup_anim.length = 1.0
+	zup_anim.loop_mode = Animation.LOOP_LINEAR
+	var zt := zup_anim.add_track(Animation.TYPE_POSITION_3D)
+	zup_anim.track_set_path(zt, NodePath("Skeleton3D:hips"))
+	# With skeleton_xform = Rx(-90 deg), local (0, -1, 0) maps to world (0, 0, +1) (horizontal stride).
+	zup_anim.position_track_insert_key(zt, 0.0, Vector3(0.0, 0.0, 0.9))
+	zup_anim.position_track_insert_key(zt, 1.0, Vector3(0.0, -1.0, 0.9))
+	var zup_xf := Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3.ZERO)
+	var r_zup := AnimAudit.new().audit_animation(zup_skel, zup_anim, "zup_root_motion", zup_xf)
+	zup_skel.free()
+
+	var loop_pos_anim := _build_walk(1.0, 1, {"loop_pos_y_m": 0.04})
+	var r_loop_pos := AnimAudit.new().audit_animation(skel, loop_pos_anim, "loop_pos")
+	var loop_scl_anim := _build_walk(1.0, 1, {"loop_scale_delta": 0.2})
+	var r_loop_scl := AnimAudit.new().audit_animation(skel, loop_scl_anim, "loop_scl")
+
+	# Finding 7a: in-place walk with stride_velocity and allow_root_motion_xz = false.
+	var inplace_anim := _build_walk(1.0, 1, {"in_place": true})
+	var inplace_a := AnimAudit.new()
+	inplace_a.stride_velocity = Vector3(0.0, 0.0, STRIDE_M)
+	inplace_a.allow_root_motion_xz = false
+	var r_inplace := inplace_a.audit_animation(skel, inplace_anim, "inplace_clean")
+
+	# Finding 7b: loop-seam foot slide (1.1 cm before seam + 1.1 cm after seam = 2.2 cm total; neither half > 1.5 cm).
+	var seam_slide_anim := _build_walk(1.0, 1, {"phase_shift": 0.25, "seam_slide_half_m": 0.011})
+	var r_seam_slide := AnimAudit.new().audit_animation(skel, seam_slide_anim, "seam_slide")
+
+	# Finding 7c: multi-root skeleton where bone 0 is stationary root_ik and bone 1 (hips, parent -1) has root motion.
+	var multi_root := _build_humanoid(0, 1.0, true)
+	var r_multi_root := AnimAudit.new().audit_animation(multi_root, _build_walk(1.0, 1, {}), "multi_root")
+	multi_root.free()
+
+	return {
+		"gimbal_deep_flex_passed": r_gimbal["passed"] and (r_gimbal["faults"] as Array).is_empty(),
+		"cm_scale_clean_passed": r_cm_clean["passed"],
+		"cm_scale_bad_kinds": _kinds(r_cm_bad["faults"]),
+		"zup_root_motion_passed": r_zup["passed"],
+		"loop_pos_kinds": _kinds(r_loop_pos["faults"]),
+		"loop_scale_kinds": _kinds(r_loop_scl["faults"]),
+		"inplace_stride_passed": r_inplace["passed"],
+		"seam_slide_passed": r_seam_slide["passed"],
+		"seam_slide_faults": r_seam_slide["faults"],
+		"multi_root_passed": r_multi_root["passed"],
 	}
 
 
@@ -326,6 +469,37 @@ func _check_scene(clean_anim: Animation, bad_anim: Animation, work_dir: String) 
 			saved_path = work_dir.path_join("audit_rig.tscn")
 			ResourceSaver.save(packed, saved_path)
 	holder.free()
+
+	# Finding 8: multi-skeleton scene under one AnimationPlayer + player with absolute root_node outside SceneTree.
+	var multi := Node3D.new()
+	multi.name = "Duo"
+	var skel_a := _build_humanoid(0)
+	skel_a.name = "SkelA"
+	multi.add_child(skel_a)
+	var skel_b := _build_humanoid(0)
+	skel_b.name = "SkelB"
+	multi.add_child(skel_b)
+	var m_player := AnimationPlayer.new()
+	m_player.name = "DuoPlayer"
+	var m_lib := AnimationLibrary.new()
+	var combined := _build_walk(1.0, 1, {"skel_node": "SkelA"})
+	var bad_b := _build_walk(1.0, 1, {"skel_node": "SkelB", "slide_m": 0.02})
+	for ti in bad_b.get_track_count():
+		bad_b.copy_track(ti, combined)
+	m_lib.add_animation(&"duo_walk", combined)
+	m_player.add_animation_library(&"", m_lib)
+	multi.add_child(m_player)
+	var abs_player := AnimationPlayer.new()
+	abs_player.name = "AbsPlayer"
+	abs_player.root_node = NodePath("/root/DoesNotExist")
+	multi.add_child(abs_player)
+	var mrep := auditor.audit_scene_root(multi, "memory://duo")
+	var multi_skels: Array[String] = []
+	for c: Variant in (mrep["clips"] as Array):
+		multi_skels.append(str((c as Dictionary).get("skeleton", "")))
+	multi_skels.sort()
+	multi.free()
+
 	return {
 		"ok": srep["ok"],
 		"passed": srep["passed"],
@@ -333,34 +507,37 @@ func _check_scene(clean_anim: Animation, bad_anim: Animation, work_dir: String) 
 		"fault_count": srep["fault_count"],
 		"fault_kinds": _kinds(srep["faults"]),
 		"saved_scene": saved_path,
+		"multi_ok": mrep["ok"],
+		"multi_clip_count": mrep["clip_count"],
+		"multi_skeletons": multi_skels,
+		"multi_fault_count": mrep["fault_count"],
+		"multi_fault_kinds": _kinds(mrep["faults"]),
 	}
 
 
 func _check_benchmark_10s(skel_15: Skeleton3D) -> Dictionary:
-	var walk_10s := _build_walk(10.0, 10, {})
+	var walk_10s_15 := _build_walk(10.0, 10, {})
+	var walk_10s_65 := _build_walk(10.0, 10, {"extra_bones": 50})
 	var auditor := AnimAudit.new()
 	auditor.sample_fps = 60.0
 	auditor.include_traces = false
-	# Warm up once, then measure 15-bone and 65-bone rigs.
-	auditor.audit_animation(skel_15, walk_10s, "warm")
-	var m0_15 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
-	var r15 := auditor.audit_animation(skel_15, walk_10s, "walk_10s_15")
-	var m1_15 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	# Warm up once, then measure 15-bone and all-65-animated-bone rigs with true in-flight working memory.
+	auditor.audit_animation(skel_15, walk_10s_15, "warm")
+	var r15 := auditor.audit_animation(skel_15, walk_10s_15, "walk_10s_15")
 
 	var skel_65 := _build_humanoid(50)
-	var m0_65 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
-	var r65 := auditor.audit_animation(skel_65, walk_10s, "walk_10s_65")
-	var m1_65 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var r65 := auditor.audit_animation(skel_65, walk_10s_65, "walk_10s_65")
 	skel_65.free()
 	return {
 		"duration_s": 10.0,
 		"samples": r65["samples"],
+		"tracks_65": walk_10s_65.get_track_count(),
 		"passed_15": r15["passed"],
 		"passed_65": r65["passed"],
 		"cpu_ms_15_bones": r15["cpu_ms"],
-		"memory_bytes_15_bones": maxi(0, m1_15 - m0_15),
+		"memory_bytes_15_bones": r15["working_memory_bytes"],
 		"cpu_ms_65_bones": r65["cpu_ms"],
-		"memory_bytes_65_bones": maxi(0, m1_65 - m0_65),
+		"memory_bytes_65_bones": r65["working_memory_bytes"],
 		"bone_count_65": 65,
 	}
 
@@ -368,7 +545,7 @@ func _check_benchmark_10s(skel_15: Skeleton3D) -> Dictionary:
 # --- procedural humanoid and analytical root-motion walk ----------------------------------------------------------
 
 
-func _build_humanoid(extra_bones: int) -> Skeleton3D:
+func _build_humanoid(extra_bones: int, rest_scale: float = 1.0, prepend_static_root: bool = false) -> Skeleton3D:
 	const BONES := [
 		["hips", -1, Vector3(0.0, 0.92, 0.0)],
 		["spine", 0, Vector3(0.0, 0.18, 0.0)],
@@ -388,62 +565,87 @@ func _build_humanoid(extra_bones: int) -> Skeleton3D:
 	]
 	var skel := Skeleton3D.new()
 	skel.name = "Skeleton3D"
+	var offset := 0
+	if prepend_static_root:
+		var ridx := skel.add_bone("root_ik")
+		skel.set_bone_rest(ridx, Transform3D.IDENTITY)
+		offset = 1
 	for spec: Array in BONES:
 		var idx := skel.add_bone(str(spec[0]))
 		var parent_id := int(spec[1])
 		if parent_id >= 0:
-			skel.set_bone_parent(idx, parent_id)
-		skel.set_bone_rest(idx, Transform3D(Basis.IDENTITY, spec[2] as Vector3))
+			skel.set_bone_parent(idx, parent_id + offset)
+		skel.set_bone_rest(idx, Transform3D(Basis.IDENTITY, (spec[2] as Vector3) * rest_scale))
 	for e in extra_bones:
 		var idx := skel.add_bone("extra_%02d" % e)
-		var parent_id := 6 if e % 2 == 0 else 8
+		var parent_id := (6 if e % 2 == 0 else 8) + offset
 		skel.set_bone_parent(idx, parent_id)
-		skel.set_bone_rest(idx, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.02 * float((e % 5) + 1), 0.0)))
+		skel.set_bone_rest(idx, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.02 * float((e % 5) + 1), 0.0) * rest_scale))
 	return skel
 
 
-## Generates an analytical root-motion walk cycle with exact 2-link leg IK.
-## `faults` may specify: slide_m, penetration_m, loop_deg, neck_deg, forearm_hyper_deg, pop_rot_deg, pop_pos_m.
-func _build_walk(duration: float, cycles: int, faults: Dictionary) -> Animation:
+## Generates an analytical root-motion (or in-place) walk cycle with exact 2-link leg IK.
+func _build_walk(duration: float, cycles: int, opts: Dictionary) -> Animation:
 	var anim := Animation.new()
 	anim.length = duration
 	anim.loop_mode = Animation.LOOP_LINEAR
+	var skel_node := str(opts.get("skel_node", "Skeleton3D"))
+	var pos_scale := float(opts.get("pos_scale", 1.0))
+	var in_place := bool(opts.get("in_place", false))
+	var phase_shift := float(opts.get("phase_shift", 0.0))
+	var extra_bones := int(opts.get("extra_bones", 0))
+
 	var t_hips := anim.add_track(Animation.TYPE_POSITION_3D)
-	anim.track_set_path(t_hips, NodePath("Skeleton3D:hips"))
+	anim.track_set_path(t_hips, NodePath("%s:hips" % skel_node))
 	anim.track_set_interpolation_type(t_hips, Animation.INTERPOLATION_LINEAR)
 
 	var rot_names := [
 		"spine", "chest", "neck", "upper_arm_l", "forearm_l", "upper_arm_r", "forearm_r",
 		"thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r",
 	]
+	for e in extra_bones:
+		rot_names.append("extra_%02d" % e)
 	var rtracks := {}
 	for bname: String in rot_names:
 		var tr := anim.add_track(Animation.TYPE_ROTATION_3D)
-		anim.track_set_path(tr, NodePath("Skeleton3D:%s" % bname))
+		anim.track_set_path(tr, NodePath("%s:%s" % [skel_node, bname]))
 		anim.track_set_interpolation_type(tr, Animation.INTERPOLATION_LINEAR)
 		rtracks[bname] = tr
 
-	var slide_m := float(faults.get("slide_m", 0.0))
-	var pen_m := float(faults.get("penetration_m", 0.0))
-	var loop_deg := float(faults.get("loop_deg", 0.0))
-	var neck_deg := float(faults.get("neck_deg", 0.0))
-	var forearm_hyper := float(faults.get("forearm_hyper_deg", 0.0))
-	var pop_rot_deg := float(faults.get("pop_rot_deg", 0.0))
-	var pop_pos_m := float(faults.get("pop_pos_m", 0.0))
+	var loop_scale_delta := float(opts.get("loop_scale_delta", 0.0))
+	var t_chest_scl := -1
+	if loop_scale_delta != 0.0:
+		t_chest_scl = anim.add_track(Animation.TYPE_SCALE_3D)
+		anim.track_set_path(t_chest_scl, NodePath("%s:chest" % skel_node))
+		anim.track_set_interpolation_type(t_chest_scl, Animation.INTERPOLATION_LINEAR)
+
+	var slide_m := float(opts.get("slide_m", 0.0))
+	var seam_half := float(opts.get("seam_slide_half_m", 0.0))
+	var pen_m := float(opts.get("penetration_m", 0.0))
+	var loop_deg := float(opts.get("loop_deg", 0.0))
+	var loop_pos_y := float(opts.get("loop_pos_y_m", 0.0))
+	var neck_deg := float(opts.get("neck_deg", 0.0))
+	var forearm_hyper := float(opts.get("forearm_hyper_deg", 0.0))
+	var pop_rot_deg := float(opts.get("pop_rot_deg", 0.0))
+	var pop_pos_m := float(opts.get("pop_pos_m", 0.0))
 
 	var keys := maxi(60, 60 * cycles)
 	for k in keys + 1:
 		var frac := float(k) / float(keys)
 		var t := frac * duration
-		var u := fposmod(frac * float(cycles), 1.0)
-		var z_hip := STRIDE_M * frac * float(cycles)
+		var u := fposmod(frac * float(cycles) + phase_shift, 1.0)
+		var z_hip := 0.0 if in_place else STRIDE_M * frac * float(cycles)
 		var y_hip := 0.84 + 0.025 * sin(2.0 * TAU * u - PI * 0.5)
 		var y_pop := _step_then_ease(frac, 0.30, 0.45, 0.85, pop_pos_m)
-		anim.position_track_insert_key(t_hips, t, Vector3(0.0, y_hip + y_pop, z_hip))
+		var y_loop := loop_pos_y * frac
+		anim.position_track_insert_key(t_hips, t, Vector3(0.0, y_hip + y_pop + y_loop, z_hip) * pos_scale)
 
 		var swing := cos(TAU * u)
 		anim.rotation_track_insert_key(rtracks["spine"], t, Quaternion(Vector3.UP, -0.05 * swing))
 		anim.rotation_track_insert_key(rtracks["chest"], t, Quaternion(Vector3.UP, -0.08 * swing))
+		if t_chest_scl >= 0:
+			var sc := 1.0 + loop_scale_delta * frac
+			anim.scale_track_insert_key(t_chest_scl, t, Vector3(sc, sc, sc))
 		var neck_ang := deg_to_rad(neck_deg) * _bell(frac, 0.10, 0.90)
 		anim.rotation_track_insert_key(rtracks["neck"], t, Quaternion(Vector3.RIGHT, neck_ang))
 		anim.rotation_track_insert_key(rtracks["upper_arm_l"], t, Quaternion(Vector3.RIGHT, 0.32 * swing + deg_to_rad(loop_deg) * frac))
@@ -452,6 +654,9 @@ func _build_walk(duration: float, cycles: int, faults: Dictionary) -> Animation:
 		anim.rotation_track_insert_key(rtracks["upper_arm_r"], t, Quaternion(Vector3.RIGHT, -0.32 * swing))
 		var fr_pop := deg_to_rad(_step_then_ease(frac, 0.40, 0.55, 0.95, pop_rot_deg))
 		anim.rotation_track_insert_key(rtracks["forearm_r"], t, Quaternion(Vector3.RIGHT, -0.25 - 0.14 * maxf(swing, 0.0) + fr_pop))
+		for e in extra_bones:
+			var phase_e := 0.06 * sin(TAU * u + float(e) * 0.25)
+			anim.rotation_track_insert_key(rtracks["extra_%02d" % e], t, Quaternion(Vector3.RIGHT, phase_e))
 
 		for leg_idx in 2:
 			var tag := "l" if leg_idx == 0 else "r"
@@ -465,6 +670,14 @@ func _build_walk(duration: float, cycles: int, faults: Dictionary) -> Animation:
 					dz += slide_m * _smoothstep((frac - 0.05) / 0.40)
 				elif leg_idx == 0 and slide_m != 0.0 and frac > 0.45:
 					dz += slide_m
+				if leg_idx == 0 and seam_half != 0.0:
+					# With phase_shift = 0.25, left foot is planted on lu in [0, 0.5] -> frac in [0.75, 1.0] U [0.0, 0.25].
+					if frac >= 0.80:
+						dz += seam_half * _smoothstep((frac - 0.80) / 0.20)
+					elif frac <= 0.20:
+						dz += seam_half + seam_half * _smoothstep(frac / 0.20)
+					elif frac <= 0.25:
+						dz += 2.0 * seam_half
 				if leg_idx == 1 and pen_m != 0.0:
 					y_f -= pen_m * _bell(frac, 0.65, 0.85)
 			else:
@@ -475,6 +688,8 @@ func _build_walk(duration: float, cycles: int, faults: Dictionary) -> Animation:
 				dz = -0.25 - STRIDE_M * (lu - 0.5) + z_advance
 				if leg_idx == 0 and slide_m != 0.0:
 					dz += slide_m * (1.0 - _smootherstep(move_t))
+				if leg_idx == 0 and seam_half != 0.0:
+					dz += (2.0 * seam_half) * (1.0 - _smootherstep(move_t))
 			var dy := y_hip - y_f
 			var dist := clampf(sqrt(dy * dy + dz * dz), 0.1, L1 + L2 - 0.002)
 			var phi := atan2(dz, dy)
@@ -489,15 +704,26 @@ func _build_walk(duration: float, cycles: int, faults: Dictionary) -> Animation:
 	# Insert a sub-millisecond pre-step key so pops stay discontinuous even at 144 fps.
 	if pop_rot_deg != 0.0:
 		var t_pre := 0.40 * duration - 0.0001
-		var u_pre := fposmod(0.40 * float(cycles), 1.0)
+		var u_pre := fposmod(0.40 * float(cycles) + phase_shift, 1.0)
 		var sw_pre := cos(TAU * u_pre)
 		anim.rotation_track_insert_key(rtracks["forearm_r"], t_pre, Quaternion(Vector3.RIGHT, -0.25 - 0.14 * maxf(sw_pre, 0.0)))
 	if pop_pos_m != 0.0:
 		var t_pre := 0.30 * duration - 0.0001
-		var u_pre := fposmod(0.30 * float(cycles), 1.0)
+		var u_pre := fposmod(0.30 * float(cycles) + phase_shift, 1.0)
 		var y_pre := 0.84 + 0.025 * sin(2.0 * TAU * u_pre - PI * 0.5)
-		anim.position_track_insert_key(t_hips, t_pre, Vector3(0.0, y_pre, STRIDE_M * 0.30 * float(cycles)))
+		anim.position_track_insert_key(t_hips, t_pre, Vector3(0.0, y_pre, STRIDE_M * 0.30 * float(cycles)) * pos_scale)
 	return anim
+
+
+static func _count_color(mesh: ArrayMesh, target_col: Color) -> int:
+	if mesh.get_surface_count() <= 0:
+		return 0
+	var colors: PackedColorArray = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	var hits := 0
+	for c in colors:
+		if c.is_equal_approx(target_col):
+			hits += 1
+	return hits
 
 
 static func _smoothstep(x: float) -> float:

@@ -739,16 +739,30 @@ class Platform:
         run_file = folder / "report.json"
         run_file.unlink(missing_ok=True)
         request_file = folder / "request.json"
+        auditor_script = self.settings.root / "game" / "addons" / "aaa_motion" / "anim_audit.gd"
         request_file.write_text(
-            json.dumps({"target": res_target, "out": str(run_file), "config": cfg.to_godot_dict()}),
+            json.dumps(
+                {
+                    "target": res_target,
+                    "out": str(run_file),
+                    "config": cfg.to_godot_dict(),
+                    "auditor_script": str(auditor_script),
+                }
+            ),
             encoding="utf-8",
         )
-        run = self.godot.run_script(
-            "res://addons/aaa_motion/anim_audit_check.gd", ["audit", str(request_file)], timeout=600
-        )
+        run = self.godot.run_tool("anim_audit_run", [str(request_file)], timeout=600)
         if not run_file.is_file():
-            raise AaaError("anim_audit_failed", "anim_audit_check.gd wrote no report.", tail=run["lines"][-20:])
+            raise AaaError(
+                "anim_audit_failed",
+                "anim_audit_run.gd wrote no report.",
+                errors=run["errors"][:20],
+                tail=run["lines"][-20:],
+                log=run["log"],
+            )
         report: dict[str, Any] = json.loads(run_file.read_text(encoding="utf-8"))
+        if run["errors"]:
+            report["engine_errors"] = run["errors"][:20]
         plots: list[str] = []
         if plot:
             for idx, clip in enumerate(report.get("clips", [])):

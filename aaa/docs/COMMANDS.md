@@ -1953,19 +1953,23 @@ autoload, no `_process`, no background threads).
     across a `LOOP_LINEAR` seam merge cleanly using the clip's horizontal root displacement. Set `stride_velocity` for
     in-place clips.
   - `ground_penetration`: foot sole below `ground_y - max_penetration_m` (default 0.5 cm).
-  - `loop_mismatch`: for `LOOP_LINEAR` clips, local bone position (> 1 cm, ignoring root XZ when `allow_root_motion_xz`
-    is true), rotation (> 2 deg) or scale (> 0.01) gap between `t = 0` and `t = length`.
-  - `joint_limit`: angular deviation from rest pose beyond explicit per-bone `joint_limits` (`min`/`max` Euler degrees
-    and/or `max_angle_deg`) or conservative axis-agnostic humanoid defaults (`use_default_limits`).
-  - `pop`: central third-difference discontinuity (`dp[i] - 0.5 * (dp[i-1] + dp[i+1])` above 4 cm or 15 deg, FPS-invariant
-    across 30/60/144 Hz) or instantaneous speed above 12 m/s / 900 deg/s.
-  - `non_finite`: NaN, infinity or zero-length quaternion keyframes.
-- `AaaAnimAudit.build_debug_mesh(clip_report, ground_y)`: builds an on-demand `ArrayMesh` (`PRIMITIVE_LINES`, unshaded
-  vertex colours: green planted, cyan swing, red sliding, magenta below ground, yellow pop markers) with zero per-frame
-  work.
-- `aaa anim-audit <scene or folder>` (MCP `audit_animation`): scans a `res://` scene/model (`.tscn`, `.scn`, `.glb`,
-  `.gltf`, `.fbx`) or recursively scans a `res://` folder, writes `report.json` and per-clip foot height/speed PNG plots
-  (`anim_audit.py`), and exits 1 when any fault or load error is found.
-- Budget: a 10 s clip (65 bones, 601 samples at 60 Hz) audited in 2 s or less on one 2020 desktop core.
+  - `loop_mismatch`: for `LOOP_LINEAR` clips, bone position (> 1 cm in character-space metres, ignoring root XZ when
+    `allow_root_motion_xz` is true), rotation (> 2 deg) or scale (> 0.01) gap between `t = 0` and `t = length`.
+  - `joint_limit`: angular deviation from rest pose beyond explicit per-bone `joint_limits` (gimbal-free rotation-vector
+    `min`/`max` degrees and/or `max_angle_deg`) or conservative axis-agnostic humanoid defaults (`use_default_limits`).
+  - `pop`: central third-difference discontinuity on local scaled bone positions and local bone rotations
+    (`dp[i] - 0.5 * (dp[i-1] + dp[i+1])` above 4 cm or 15 deg, FPS-invariant across 30/60/144 Hz, without propagating
+    ancestor pops to untouched child bones) or instantaneous speed above 12 m/s / 900 deg/s.
+  - `non_finite`: NaN, infinity or zero-length quaternion keyframes (detected before engine interpolation so no
+    `ERROR:` is emitted).
+- `AaaAnimAudit.build_debug_mesh(clip_report)`: builds an on-demand `ArrayMesh` (`PRIMITIVE_LINES`, unshaded
+  vertex colours: green planted, cyan swing, red sliding, magenta reported ground penetration, yellow pop markers)
+  with zero per-frame work.
+- `aaa anim-audit <scene or folder>` (MCP `audit_animation`, via packaged `aaa_platform/gdscripts/anim_audit_run.gd`
+  so it runs on any `AAA_PROJECT`): scans a `res://` scene/model (`.tscn`, `.scn`, `.glb`, `.gltf`, `.fbx`) or
+  recursively scans a `res://` folder (skipping symlinked subdirectories, collecting unloadable files in
+  `load_errors`), writes `report.json` and per-clip foot height/speed PNG plots (`anim_audit.py`), and exits 1 when
+  any fault or load error is found.
+- Budget: a 10 s clip (65 animated bones, 601 samples at 60 Hz) audited in 2 s or less on one 2020 desktop core.
 - Headless check: `godot --headless --path game --script res://addons/aaa_motion/anim_audit_check.gd`
   (`tests/test_anim_audit.py`).

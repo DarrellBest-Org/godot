@@ -419,6 +419,7 @@ async def audit_animation(
     max_loop_deg: float = 2.0,
     pop_pos_cm: float = 4.0,
     pop_deg: float = 15.0,
+    stride_velocity: list[float] | None = None,
     foot_bones: list[str] | None = None,
     joint_limits: dict[str, dict[str, Any]] | None = None,
     use_default_limits: bool = True,
@@ -429,6 +430,13 @@ async def audit_animation(
     """Audits every Skeleton3D animation clip in a res:// scene/model or folder (addons/aaa_motion/anim_audit.gd):
     reports planted foot slide, feet through the ground, loops that do not close, joints past limits, pops and
     non-finite keyframes, and writes foot height/speed PNG plots. Headless."""
+    sv: tuple[float, float, float]
+    if stride_velocity is None:
+        sv = (0.0, 0.0, 0.0)
+    elif len(stride_velocity) != 3:
+        raise ToolError(json.dumps(AaaError("bad_request", "stride_velocity must be [vx, vy, vz] in m/s.").to_dict()))
+    else:
+        sv = (stride_velocity[0], stride_velocity[1], stride_velocity[2])
     cfg = AuditConfig(
         sample_fps=sample_fps,
         ground_y=ground_y,
@@ -441,6 +449,7 @@ async def audit_animation(
         allow_root_motion_xz=allow_root_motion_xz,
         max_pop_pos_m=pop_pos_cm / 100.0,
         max_pop_rot_deg=pop_deg,
+        stride_velocity=sv,
         foot_bones=tuple(foot_bones or ()),
         joint_limits=joint_limits or {},
         use_default_limits=use_default_limits,
