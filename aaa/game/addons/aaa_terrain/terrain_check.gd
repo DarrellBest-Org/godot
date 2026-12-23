@@ -515,6 +515,7 @@ func _check_drive_40ms() -> Dictionary:
 	var best_drive_med := INF
 	var best_drive_p95 := INF
 	var best_drive_max := INF
+	var pass_max_ms: Array[float] = []
 	var idle_all_idle := true
 	var last_x := 400.0
 	var last_st: Dictionary = {}
@@ -565,6 +566,7 @@ func _check_drive_40ms() -> Dictionary:
 		best_drive_med = minf(best_drive_med, drive_ms[drive_ms.size() / 2])
 		best_drive_p95 = minf(best_drive_p95, drive_ms[int(drive_ms.size() * 0.95)])
 		best_drive_max = minf(best_drive_max, drive_ms[drive_ms.size() - 1])
+		pass_max_ms.append(drive_ms[drive_ms.size() - 1])
 
 	var st := last_st
 	var mem_after := OS.get_static_memory_usage()
@@ -583,6 +585,7 @@ func _check_drive_40ms() -> Dictionary:
 		"drive_median_ms": best_drive_med,
 		"drive_p95_ms": best_drive_p95,
 		"drive_max_ms": best_drive_max,
+		"pass_max_ms": pass_max_ms,
 		"peak_loads_in_frame": st["peak_loads_in_frame"],
 		"peak_unloads_in_frame": st["peak_unloads_in_frame"],
 		"total_loads": st["total_loads"],

@@ -77,6 +77,8 @@ const _IDLE_RESULT := {"idle": true, "loads": 0, "unloads": 0, "clipmap_updated"
 			_invalidate_config()
 ## Distance in metres around each tracked collision body where `HeightMapShape3D` tiles stay active.
 @export_range(16.0, 512.0, 8.0, "suffix:m") var collision_radius := 128.0
+## Maximum collision `HeightMapShape3D` tiles built per frame during `step()`.
+@export_range(1, 8) var collision_budget_per_frame := 1
 ## Expected vertical height bounds in metres, used for `MultiMesh.custom_aabb`.
 @export var height_range := Vector2(-200.0, 600.0):
 	set(value):
@@ -145,7 +147,9 @@ var last_error := ""
 var _collision_bodies: Array[Node3D] = []
 var _collision_root: Node3D
 var _collision_nodes: Dictionary = {}  # Vector2i -> StaticBody3D
+var _pending_col_tasks: Dictionary = {}  # Vector2i -> {"task_id": int, "box": Dictionary, "done": bool}
 var _last_body_cells := PackedInt32Array()
+var _collision_settled := true
 
 var _last_cam_xz := Vector2(NAN, NAN)
 var _stream_settled := false
@@ -155,6 +159,8 @@ var _scratch_best_coords: Array[Vector2i] = []
 var _scratch_best_scores := PackedFloat64Array()
 var _scratch_col_keep: Dictionary = {}
 var _scratch_col_drop: Array[Vector2i] = []
+var _scratch_col_missing: Array[Vector2i] = []
+var _scratch_col_dists := PackedFloat64Array()
 var _last_step_loads := 0
 var _last_step_unloads := 0
 var _last_step_clipmap := false
@@ -245,6 +251,7 @@ func add_collision_body(body: Node3D) -> void:
 	if body != null and is_instance_valid(body) and not _collision_bodies.has(body):
 		_collision_bodies.append(body)
 		_last_body_cells.clear()
+		_collision_settled = false
 
 
 ## Unregisters a collision body; unused collision tiles drop on the next `step()` (or immediately via `update_collision()`).
@@ -320,6 +327,7 @@ func reset_tiles() -> void:
 		_page_texture.update(_page_image)
 	_last_cam_xz = Vector2(NAN, NAN)
 	_stream_settled = false
+	_collision_settled = _collision_bodies.is_empty()
 	_total_loads = 0
 	_total_unloads = 0
 	_peak_loaded = 0
@@ -356,6 +364,8 @@ func flush_streaming(camera_world: Vector3, max_steps: int = 512) -> void:
 		if _stream_settled and _pending_tasks.is_empty():
 			break
 	async_tile_loads = prev_async
+	if not _collision_bodies.is_empty():
+		update_collision(-1)
 
 
 ## Returns true if tile `coord` is currently resident in the GPU texture pool.
@@ -364,14 +374,19 @@ func is_tile_loaded(coord: Vector2i) -> bool:
 
 
 ## Updates `HeightMapShape3D` collision tiles strictly within `collision_radius` of registered `collision_bodies`.
-func update_collision() -> void:
+## When `budget > 0` (used by `step()`), builds at most `budget` closest tiles per frame and generates unloaded tile
+## heights off-thread on `WorkerThreadPool`; `budget < 0` builds all missing collision tiles immediately.
+func update_collision(budget: int = -1) -> void:
 	_prune_collision_bodies()
 	if _collision_bodies.is_empty():
 		_clear_all_collision()
+		_collision_settled = true
 		return
 	var tw := tile_world_size()
 	var unload_r := collision_radius + tw * 0.5
 	_scratch_col_keep.clear()
+	_scratch_col_missing.clear()
+	_scratch_col_dists.resize(0)
 	var gx_max := grid_size.x - 1
 	var gz_max := grid_size.y - 1
 
@@ -386,11 +401,66 @@ func update_collision() -> void:
 		for tz in range(tz0, tz1 + 1):
 			for tx in range(tx0, tx1 + 1):
 				var coord := Vector2i(tx, tz)
-				if _tile_distance(coord, bx, bz) <= collision_radius:
-					_scratch_col_keep[coord] = true
-					if not _collision_nodes.has(coord):
-						_create_collision_tile(coord)
+				var d := _tile_distance(coord, bx, bz)
+				if d <= collision_radius:
+					var prev_d: float = _scratch_col_keep.get(coord, INF)
+					if d < prev_d:
+						_scratch_col_keep[coord] = d
 
+	# 1. Consume completed async collision height tasks (up to budget).
+	var built := 0
+	_scratch_done.clear()
+	for coord: Vector2i in _pending_col_tasks:
+		var entry: Dictionary = _pending_col_tasks[coord]
+		if bool(entry["done"]) or WorkerThreadPool.is_task_completed(int(entry["task_id"])):
+			_scratch_done.append(coord)
+			if budget > 0 and _scratch_done.size() >= budget:
+				break
+	for coord in _scratch_done:
+		var entry: Dictionary = _pending_col_tasks[coord]
+		if not bool(entry["done"]):
+			WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+			entry["done"] = true
+		_pending_col_tasks.erase(coord)
+		if _scratch_col_keep.has(coord) and not _collision_nodes.has(coord):
+			if _edited_tiles.has(coord):
+				_create_collision_tile(coord)
+			else:
+				var box: Dictionary = entry["box"]
+				_create_collision_tile_from_data(coord, box["heights"] as PackedFloat32Array, float(box["min_h"]), float(box["max_h"]))
+			built += 1
+
+	# 2. Gather missing collision tiles sorted closest-first.
+	for coord: Vector2i in _scratch_col_keep:
+		if not _collision_nodes.has(coord) and not _pending_col_tasks.has(coord):
+			_scratch_col_missing.append(coord)
+			_scratch_col_dists.append(float(_scratch_col_keep[coord]))
+	for i in range(1, _scratch_col_missing.size()):
+		var kc := _scratch_col_missing[i]
+		var kd := _scratch_col_dists[i]
+		var j := i - 1
+		while j >= 0 and _scratch_col_dists[j] > kd:
+			_scratch_col_missing[j + 1] = _scratch_col_missing[j]
+			_scratch_col_dists[j + 1] = _scratch_col_dists[j]
+			j -= 1
+		_scratch_col_missing[j + 1] = kc
+		_scratch_col_dists[j + 1] = kd
+
+	var more_col := false
+	for coord in _scratch_col_missing:
+		if budget > 0 and built >= budget:
+			more_col = true
+			break
+		var tile: Tile = _edited_tiles.get(coord, _loaded_tiles.get(coord))
+		if tile != null or budget < 0 or not async_tile_loads:
+			_create_collision_tile(coord)
+			built += 1
+		else:
+			more_col = true
+			if _pending_col_tasks.size() < MAX_IN_FLIGHT_TASKS:
+				_launch_col_height_task(coord)
+
+	# 3. Drop collision tiles past unload hysteresis radius.
 	_scratch_col_drop.clear()
 	for coord: Vector2i in _collision_nodes:
 		if _scratch_col_keep.has(coord):
@@ -409,6 +479,8 @@ func update_collision() -> void:
 		_collision_nodes.erase(coord)
 		_collision_root.remove_child(node)
 		node.free()
+
+	_collision_settled = _pending_col_tasks.is_empty() and not more_col
 
 
 ## Exact finest-surface bilinear height in metres at world `(x, z)`, or `NAN` outside terrain bounds or inside a hole.
@@ -778,7 +850,14 @@ func _step_internal(camera_world: Vector3, dt: float) -> bool:
 	var cam_moved := is_nan(_last_cam_xz.x) or cam_xz != _last_cam_xz
 	var bodies_moved := _check_collision_bodies_moved()
 
-	if not cam_moved and _stream_settled and _pending_tasks.is_empty() and not bodies_moved:
+	if (
+		not cam_moved
+		and _stream_settled
+		and _pending_tasks.is_empty()
+		and _collision_settled
+		and _pending_col_tasks.is_empty()
+		and not bodies_moved
+	):
 		return false
 
 	var vx := 0.0
@@ -796,8 +875,8 @@ func _step_internal(camera_world: Vector3, dt: float) -> bool:
 	var stream_res := _step_streaming(cam_xz, vx, vz)
 	_last_step_loads = stream_res.x
 	_last_step_unloads = stream_res.y
-	if bodies_moved:
-		update_collision()
+	if bodies_moved or not _collision_settled or not _pending_col_tasks.is_empty():
+		update_collision(collision_budget_per_frame)
 	return true
 
 
@@ -1105,6 +1184,49 @@ func _wait_all_pending_tasks() -> void:
 			entry["done"] = true
 		_tile_pool.append(entry["tile"] as Tile)
 	_pending_tasks.clear()
+	for coord: Vector2i in _pending_col_tasks.keys():
+		var entry: Dictionary = _pending_col_tasks[coord]
+		if not bool(entry["done"]):
+			WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+			entry["done"] = true
+	_pending_col_tasks.clear()
+
+
+func _launch_col_height_task(coord: Vector2i) -> void:
+	var t_cells := tile_cells
+	var c_size := cell_size
+	var t_origin := terrain_origin
+	var g_size := grid_size
+	var h_fn := _height_fn
+	var imp_h := _imported_heights
+	var imp_w := _imported_w
+	var imp_hh := _imported_h
+	var box := {"heights": PackedFloat32Array(), "min_h": 0.0, "max_h": 0.0}
+	var task_id := WorkerThreadPool.add_task(func() -> void:
+		var s := t_cells + 1
+		var data := PackedFloat32Array()
+		data.resize(s * s)
+		var gx0 := coord.x * t_cells
+		var gz0 := coord.y * t_cells
+		var max_gx := g_size.x * t_cells
+		var max_gz := g_size.y * t_cells
+		var lo := INF
+		var hi := -INF
+		for lz in s:
+			var row := lz * s
+			var gz := gz0 + lz
+			for lx in s:
+				var h := _eval_source(gx0 + lx, gz, max_gx, max_gz, c_size, t_origin, h_fn, imp_h, imp_w, imp_hh)
+				data[row + lx] = h
+				if h < lo:
+					lo = h
+				if h > hi:
+					hi = h
+		box["heights"] = data
+		box["min_h"] = lo
+		box["max_h"] = hi
+	)
+	_pending_col_tasks[coord] = {"task_id": task_id, "box": box, "done": false}
 
 
 func _wait_pending_tile(coord: Vector2i) -> void:
@@ -1292,12 +1414,37 @@ func _create_collision_tile(coord: Vector2i) -> void:
 	col.name = "Shape"
 	col.scale = Vector3(cell_size, 1.0, cell_size)
 	var shape := HeightMapShape3D.new()
-	shape.map_width = tile_cells + 1
-	shape.map_depth = tile_cells + 1
+	_fill_collision_shape(coord, col, shape)
 	col.shape = shape
 	body.add_child(col)
 	_collision_root.add_child(body)
-	_fill_collision_shape(coord, col, shape)
+	_collision_nodes[coord] = body
+
+
+func _create_collision_tile_from_data(coord: Vector2i, data: PackedFloat32Array, min_h: float, max_h: float) -> void:
+	var body := StaticBody3D.new()
+	body.name = "Col_%d_%d" % [coord.x, coord.y]
+	var tw := tile_world_size()
+	body.position = Vector3(
+		terrain_origin.x + (float(coord.x) + 0.5) * tw,
+		0.0,
+		terrain_origin.y + (float(coord.y) + 0.5) * tw,
+	)
+	var col := CollisionShape3D.new()
+	col.name = "Shape"
+	col.scale = Vector3(cell_size, 1.0, cell_size)
+	var shape := HeightMapShape3D.new()
+	var s := tile_cells + 1
+	PhysicsServer3D.shape_set_data(shape.get_rid(), {
+		"width": s,
+		"depth": s,
+		"heights": data,
+		"min_height": min_h,
+		"max_height": max_h,
+	})
+	col.shape = shape
+	body.add_child(col)
+	_collision_root.add_child(body)
 	_collision_nodes[coord] = body
 
 
