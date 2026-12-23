@@ -1936,3 +1936,32 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Haptics (`addons/aaa_input`)
+
+Controller rumble patterns with per-motor curves, layers, priority, 3D distance falloff, strength scaling, and automatic
+shutoff on pause, unplug, exit-tree, and quit. Not an autoload: add `AaaHapticsPlayer` only where haptics are wanted;
+`_process` stays disabled whenever no voice is playing and turns off again as soon as the last pattern stops.
+
+- `haptic_pattern.gd` (`AaaHapticPattern`, extends `Resource`): independent `weak_curve` (high-frequency) and
+  `strong_curve` (low-frequency) `Curve`s over normalized `[0, 1]` time, `duration` (seconds), `loop`, `priority`, and
+  time-offset layers (`add_layer(weak, strong, start_s, duration_s, weak_scale, strong_scale, layer_priority)`).
+  Overlapping layers combine by screen blend (`1 - prod(1 - s_i)`), with optional `layer_priority_ducking`. `bake()`
+  compiles layers into flat typed arrays and bakes curves once so `sample(time_s)` allocates nothing. Optional
+  `left_trigger_mode` / `right_trigger_mode` capture adaptive trigger intent on the asset.
+- `haptics_player.gd` (`AaaHapticsPlayer`, extends `Node`): `play(pattern, gain, device, priority_override)` and
+  `play_at(pattern, world_position, max_distance_m, falloff_power, gain, device, source_node)` mix concurrent voices per
+  device via screen blend so combined output never exceeds `1.0`, scale by global `strength` (at `0.0`, nothing is sent
+  to any device), and attenuate spatial sources by `(1 - d / max_distance_m)^falloff_power` against `listener`, the
+  active `Camera3D`, or `listener_position`. Midpoint overlap sampling keeps total motor impulse and duration consistent
+  at 30 and 144 fps. `NOTIFICATION_PAUSED` (when `stop_on_pause`), `Input.joy_connection_changed(..., false)`,
+  `NOTIFICATION_WM_CLOSE_REQUEST`, `NOTIFICATION_EXIT_TREE`, and `NOTIFICATION_PREDELETE` all halt motors immediately.
+  `supports_adaptive_triggers()` returns `false` and `set_trigger_effect()` returns `{"ok": false, "supported": false,
+  "code": "unsupported"}` until the engine exposes adaptive trigger output. All voice slots and scratch buffers are
+  preallocated in `_init()` (zero per-frame allocation; budget 0.05 ms/frame with 8 active patterns).
+- `haptics_debug_view.gd` (`AaaHapticsDebugView`, extends `Control`): live weak/strong scrolling waveform oscilloscope,
+  motor level bars, active voice count, master strength, and adaptive-trigger status; disables `_process` when hidden or
+  detached.
+- Headless check: `godot --headless --path game --script res://addons/aaa_input/haptics_check.gd` (`tests/test_haptics.py`,
+  which also plots the five recorded proof patterns to `haptics_patterns.png` with a recording fake device; needs a feel
+  check on a real pad).
