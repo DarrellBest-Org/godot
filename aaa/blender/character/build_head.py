@@ -131,9 +131,10 @@ def cut_neck(thing: bpy.types.Object, cage: np.ndarray, join: neck.Neck) -> np.n
     return cage
 
 
-def tie(thing: bpy.types.Object, cage: np.ndarray, rig: expressions.Rig) -> None:
+def tie(thing: bpy.types.Object, cage: np.ndarray, rig: expressions.Rig, join: neck.Neck | None = None) -> None:
     """Writes where each vertex lies on the rig into the second and third UV layers: triangle and first weight, second
-    weight. A vertex is tied to the polygon it comes from (``cage``), so never across the lips."""
+    weight and the shine that ``join`` takes away. A vertex is tied to the polygon it comes from (``cage``), so never
+    across the lips."""
     mesh = thing.data
     points = np.empty(len(mesh.vertices) * 3, np.float32)
     mesh.vertices.foreach_get("co", points)
@@ -144,7 +145,8 @@ def tie(thing: bpy.types.Object, cage: np.ndarray, rig: expressions.Rig) -> None
     mesh.loops.foreach_get("vertex_index", vertices)
     owner[vertices] = np.repeat(cage, counts)
     at = rig.place(points, owner)[vertices]
-    for name, values in (("Rig", at[:, :2]), ("RigMore", np.stack([at[:, 2], np.zeros(len(at))], 1))):
+    dull = np.zeros(len(points)) if join is None else join.dull(points)
+    for name, values in (("Rig", at[:, :2]), ("RigMore", np.stack([at[:, 2], dull[vertices]], 1))):
         # glTF turns v over.
         mesh.uv_layers.new(name=name, do_init=False).data.foreach_set(
             "uv", np.stack([values[:, 0], 1.0 - values[:, 1]], 1).astype(np.float32).ravel()
@@ -466,7 +468,7 @@ def main(argv: list[str]) -> None:
         cage = cage_of(thing, head, ranges)
         if part == "Skin" and join is not None:
             cage = cut_neck(thing, cage, join)
-        tie(thing, cage, rig)
+        tie(thing, cage, rig, join if part == "Skin" else None)
     skin = bpy.data.objects["Skin"]
     bpy.data.objects["Teeth"].location.y += 0.006  # behind closed lips they must not show through the seam
     eyes = ict_face.eyeballs(head)

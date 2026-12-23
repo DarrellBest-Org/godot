@@ -110,7 +110,8 @@ def growth(p: np.ndarray, skull: Skull, who: Person) -> np.ndarray:
     rough = 0.4 if who.hair_style in ("long", "tied") else 1.0  # combed over its own edge, it hides it
     soft = 0.55 + (0.40 + 0.55 * rough) * smooth(100.0, 60.0, round_)  # the forehead's edge thins out over a centimetre
     nape = smooth(100.0, 122.0, round_)  # clippers leave no line there
-    soft = soft + 1.3 * nape
+    front = smooth(85.0, 60.0, round_) * rough
+    soft = soft + 1.3 * nape + 0.8 * front
     ragged = inside + (rough + 0.8 * nape) * (0.50 * noise(p, 1.3) + 0.35 * noise(p, 2.6) + 0.25 * noise(p, 6.0))
     dense = smooth(-0.15 * soft, soft, ragged) ** 1.3
     # The crown thins with the temples.
@@ -217,6 +218,13 @@ def curl(
     start = np.cos(phase)[:, None, None] * side[:, :1] + np.sin(phase)[:, None, None] * other[:, :1]
     swing = np.cos(angle)[..., None] * side + np.sin(angle)[..., None] * other
     return points + wide[..., None] * (swing - 0.25 * start)
+
+
+def turn_about(offsets: np.ndarray, axis: np.ndarray, angle: np.ndarray) -> np.ndarray:
+    """Turns each strand's ``offsets`` (n, points, 3) by its angle (radians) about its own unit axis."""
+    axis, sin, cos = axis[:, None], np.sin(angle)[:, None, None], np.cos(angle)[:, None, None]
+    along = (offsets * axis).sum(-1, keepdims=True)
+    return offsets * cos + np.cross(axis, offsets) * sin + axis * along * (1.0 - cos)
 
 
 def fray(points: np.ndarray, amount: np.ndarray | float, waves: float, rng: np.random.Generator) -> np.ndarray:
@@ -349,9 +357,15 @@ def comb_scalp(
     )  # fmt: skip
     if who.hair_style == "tied":
         guides = _tail(guides, knot, rng)
+    # The first hairs over the forehead and the temples are short, each its own length, and lie as they like.
+    young = np.zeros(len(root)) if long else smooth(1.9, 0.1, edge) * smooth(100.0, 80.0, round_)
+    length *= 1.0 - young * rng.uniform(0.15, 0.75, len(root))
     points = spread(root, length, guides, length[chosen])
-    points, big = gather(points, cut.lock * 1.8, cut.pull * 0.6, 0.1, rng)
-    points, lock = gather(points, cut.lock * 0.45, cut.pull * rng.uniform(0.5, 1.4, len(root)).clip(0, 1), 0.15, rng)
+    points = root[:, None] + turn_about(points - root[:, None], normal, young * rng.normal(0.0, 0.75, len(root)))
+    alone = 1.0 - 0.85 * young
+    points, big = gather(points, cut.lock * 1.8, cut.pull * 0.6 * alone, 0.1, rng)
+    pull = cut.pull * rng.uniform(0.5, 1.4, len(root)).clip(0, 1) * alone
+    points, lock = gather(points, cut.lock * 0.45, pull, 0.15, rng)
     if long:  # locks part again into wisps of a few hairs
         points, _ = gather(points, 0.22, 0.45 * rng.uniform(0.0, 1.0, len(root)), 0.1, rng)
     points = resample(points, cut.points)

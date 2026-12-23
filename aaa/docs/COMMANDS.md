@@ -1287,7 +1287,8 @@ godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x8
 A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
 around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with
 `--neck body.json`. The head's neck then ends exactly on the ring, with the body's slope and colour, and goes on for 8 mm
-inside. In the game, hide the body's own head above the ring and hang the new one from the head bone:
+inside. Measure it as the game draws the body: multiply the colours by any tint of its shader, and if its skin reflects
+lights less than ours, say so with `shine` (`docs/images/portrait-other-shader.jpg`: before and after). In the game, hide the body's own head above the ring and hang the new one from the head bone:
 
 ```gdscript
 var strip := func(pose: Transform3D) -> Transform3D: return Transform3D(pose.basis.orthonormalized(), pose.origin)

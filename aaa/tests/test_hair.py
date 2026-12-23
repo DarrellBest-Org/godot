@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender" / "character"))
 
 import groom  # noqa: E402
+import hairdo  # noqa: E402
 import person  # noqa: E402
 import skin_maps  # noqa: E402
 
@@ -146,6 +147,27 @@ def test_swept_hair_leaves_the_forehead_backwards() -> None:
 
     assert front("swept")[2] < -1.0, "back over the head"
     assert front("crop")[2] > front("swept")[2] + 1.0, "where a crop falls forward"
+
+
+def test_turning_hairs_keeps_their_length() -> None:
+    offsets = np.array([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.5]]])
+    turned = hairdo.turn_about(offsets, np.array([[0.0, 0.0, 1.0]]), np.array([np.pi / 2]))
+    assert turned[0, 1] == pytest.approx([0.0, 1.0, 0.5])
+
+
+def test_the_first_hairs_over_the_forehead_are_short_and_lie_as_they_like() -> None:
+    who = replace(WHO, hair_style="swept")
+    hair = _grow(hair_style="swept")["scalp"].points
+    skull = hairdo.Skull(_Head.landmarks, 15.2)
+    round_, _ = skull.angles(hair[:, 0])
+    inside = hairdo.hairline(hair[:, 0], skull, who)
+    way = hair[:, -1] - hair[:, 0]
+    length = np.linalg.norm(way, axis=1)
+    first, behind = ((round_ < 40.0) & (inside > low) & (inside < high) for low, high in ((-1.0, 0.5), (2.5, 4.0)))
+    assert first.sum() > 30
+    assert np.median(length[first]) < 0.6 * np.median(length[behind])
+    aside = np.abs(way[:, 0]) / length
+    assert aside[first].std() > 1.2 * aside[behind].std(), "no brush: they point different ways"
 
 
 def test_beards() -> None:
