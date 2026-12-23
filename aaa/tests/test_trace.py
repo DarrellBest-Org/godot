@@ -94,8 +94,74 @@ def test_nested_scopes_add_up_to_parent_and_export_chrome_trace(tmp_path: Path) 
     for ev in scope_events:
         assert ev["ph"] == "X" and ev["pid"] == 1 and ev["tid"] == 1
         assert ev["args"]["self_us"] + ev["args"]["children_us"] == ev["dur"]
-    assert any(e["ph"] == "X" and e.get("cat") == "frame" and e["name"] == "Frame 0" for e in chrome["traceEvents"])
+    assert any(
+        e["ph"] == "X" and e.get("cat") == "frame" and e["name"] == "Frame 0" and e["tid"] == 0
+        for e in chrome["traceEvents"]
+    )
     assert sum(1 for e in chrome["traceEvents"] if e["ph"] == "C") == 2
+
+
+def test_frame_spans_on_dedicated_track_crossing_scopes_and_worker_only_trace() -> None:
+    # 1. A main-thread scope crossing a mark_frame() boundary must not share tid with Frame N slices.
+    crossing_raw = trace.parse_trace_bytes(
+        trace.pack_trace(
+            start_usec=0,
+            stop_usec=5000,
+            main_tid=10,
+            names=["cross_frame_job"],
+            threads=[
+                trace.RawThreadTrack(
+                    10,
+                    "Main",
+                    [0, 1000, 2000, 3500],
+                    [
+                        _meta(0, trace.KIND_FRAME),
+                        _meta(1, trace.KIND_BEGIN),
+                        _meta(0, trace.KIND_FRAME),
+                        _meta(1, trace.KIND_END),
+                    ],
+                    [],
+                    [],
+                    [],
+                )
+            ],
+        )
+    )
+    summary, chrome = trace.analyze(crossing_raw)
+    assert summary["frame_count"] == 2
+    frame_events = [e for e in chrome["traceEvents"] if e.get("cat") == "frame"]
+    scope_events = [e for e in chrome["traceEvents"] if e.get("cat") == "scope"]
+    assert all(e["tid"] == 0 for e in frame_events)
+    assert all(e["tid"] == 1 for e in scope_events)
+    assert any(
+        e["ph"] == "M" and e["name"] == "thread_name" and e["tid"] == 0 and e["args"]["name"] == "Frames"
+        for e in chrome["traceEvents"]
+    )
+
+    # 2. A worker-only trace (no Main track) keeps Frame 0 on tid 0, separate from worker tid 1.
+    worker_only = trace.parse_trace_bytes(
+        trace.pack_trace(
+            start_usec=0,
+            stop_usec=3000,
+            main_tid=10,
+            names=["bg_load"],
+            threads=[
+                trace.RawThreadTrack(
+                    20,
+                    "IOThread",
+                    [500, 2500],
+                    [_meta(1, trace.KIND_BEGIN), _meta(1, trace.KIND_END)],
+                    [],
+                    [],
+                    [],
+                )
+            ],
+        )
+    )
+    w_sum, w_chrome = trace.analyze(worker_only)
+    assert w_sum["frame_count"] == 1
+    assert [e["tid"] for e in w_chrome["traceEvents"] if e.get("cat") == "frame"] == [0]
+    assert [e["tid"] for e in w_chrome["traceEvents"] if e.get("cat") == "scope"] == [1]
 
 
 def test_worker_threads_stay_strictly_apart_with_js_safe_tids(tmp_path: Path) -> None:
@@ -157,26 +223,87 @@ def test_worker_threads_stay_strictly_apart_with_js_safe_tids(tmp_path: Path) ->
     meta_names = {
         e["tid"]: (e["args"]["name"], e["args"]["raw_tid"])
         for e in chrome["traceEvents"]
-        if e["ph"] == "M" and e["name"] == "thread_name"
+        if e["ph"] == "M" and e["name"] == "thread_name" and e["tid"] > 0
     }
     assert meta_names == {1: ("Main", main_tid), 2: ("AudioWorker", audio_tid), 3: ("PhysicsWorker", phys_tid)}
 
 
+def test_multithread_counter_last_is_chronological_and_float64_extremes_stay_finite(tmp_path: Path) -> None:
+    # WorkerAlpha sorts before WorkerBeta alphabetically, but WorkerAlpha records a LATER timestamp.
+    raw = trace.parse_trace_bytes(
+        trace.pack_trace(
+            start_usec=0,
+            stop_usec=6000,
+            main_tid=1,
+            names=["jobs", "huge", "cancel"],
+            threads=[
+                trace.RawThreadTrack(
+                    1,
+                    "Main",
+                    [],
+                    [],
+                    [100, 200, 300, 400],
+                    [2, 2, 3, 3],
+                    [1e308, 1e308, 1e308, -1e308],
+                ),
+                trace.RawThreadTrack(
+                    2,
+                    "WorkerAlpha",
+                    [],
+                    [],
+                    [5000],
+                    [1],
+                    [99.0],
+                ),
+                trace.RawThreadTrack(
+                    3,
+                    "WorkerBeta",
+                    [],
+                    [],
+                    [2000],
+                    [1],
+                    [10.0],
+                ),
+            ],
+        )
+    )
+    src = tmp_path / "counters.aaatrace"
+    src.write_bytes(
+        trace.pack_trace(
+            start_usec=raw.start_usec,
+            stop_usec=raw.stop_usec,
+            main_tid=raw.main_tid,
+            names=raw.names,
+            threads=raw.threads,
+        )
+    )
+    out = tmp_path / "counters.json"
+    summary_path = tmp_path / "counters_summary.json"
+    report = trace.export_and_summarize(src, out, summary_path=summary_path)
+    assert report["counters"]["jobs"]["last"] == pytest.approx(99.0)
+    assert math.isfinite(report["counters"]["huge"]["mean"])
+    assert report["counters"]["huge"]["mean"] == pytest.approx(1e308)
+    assert report["counters"]["cancel"]["mean"] == pytest.approx(0.0)
+    json.loads(summary_path.read_text(encoding="utf-8"))
+
+
 def test_unclosed_scopes_and_unmatched_ends_are_named() -> None:
-    names = ["outer", "leaked_inner", "anon_ok", "leaked_tail", "ghost_end"]
+    names = ["outer", "leaked_inner", "anon_ok", "leaked_tail", "ghost_end", "closed_leaf"]
     events = [
         (0, _meta(0, trace.KIND_FRAME)),
-        (100, _meta(1, trace.KIND_BEGIN)),  # outer
+        (100, _meta(1, trace.KIND_BEGIN)),  # outer: 1000 us total
         (200, _meta(2, trace.KIND_BEGIN)),  # leaked_inner (never ended before outer ends)
-        (400, _meta(1, trace.KIND_END)),  # closes outer, flags leaked_inner
-        (500, _meta(3, trace.KIND_BEGIN)),  # anon_ok
-        (700, _meta(0, trace.KIND_END)),  # anonymous end closes anon_ok
-        (800, _meta(4, trace.KIND_BEGIN)),  # leaked_tail (still open at end of trace)
-        (900, _meta(5, trace.KIND_END)),  # unmatched end
+        (300, _meta(6, trace.KIND_BEGIN)),  # closed_leaf: 500 us inside leaked_inner
+        (800, _meta(6, trace.KIND_END)),
+        (1100, _meta(1, trace.KIND_END)),  # closes outer, flags leaked_inner & rolls up closed_leaf (500 us)
+        (1200, _meta(3, trace.KIND_BEGIN)),  # anon_ok: 200 us
+        (1400, _meta(0, trace.KIND_END)),  # anonymous end closes anon_ok
+        (1500, _meta(4, trace.KIND_BEGIN)),  # leaked_tail (still open at end of trace)
+        (1600, _meta(5, trace.KIND_END)),  # unmatched end
     ]
     raw_bytes = trace.pack_trace(
         start_usec=0,
-        stop_usec=1000,
+        stop_usec=1700,
         main_tid=1,
         names=names,
         threads=[trace.RawThreadTrack(1, "Main", [t for t, _ in events], [m for _, m in events], [], [], [])],
@@ -185,7 +312,12 @@ def test_unclosed_scopes_and_unmatched_ends_are_named() -> None:
     assert [u["name"] for u in summary["unclosed_scopes"]] == ["leaked_inner", "leaked_tail"]
     assert all(u["thread"] == "Main" and u["frame"] == 0 for u in summary["unclosed_scopes"])
     assert [m["name"] for m in summary["unmatched_ends"]] == ["ghost_end"]
-    assert {s["name"] for s in summary["top_scopes"]} == {"outer", "anon_ok"}
+    by_name = {s["name"]: s for s in summary["top_scopes"]}
+    assert set(by_name) == {"outer", "closed_leaf", "anon_ok"}
+    # Unwinding leaked_inner must roll closed_leaf's 0.5 ms up into outer (no double-counting self_ms).
+    assert by_name["outer"]["total_ms"] == pytest.approx(1.0)
+    assert by_name["outer"]["self_ms"] == pytest.approx(0.5)
+    assert by_name["closed_leaf"]["self_ms"] == pytest.approx(0.5)
     unclosed_markers = [e for e in chrome["traceEvents"] if e.get("cat") == "unclosed" and e["ph"] == "i"]
     assert [e["args"]["name"] for e in unclosed_markers] == ["leaked_inner", "leaked_tail"]
     assert any("UNCLOSED leaked_inner" in line for line in summary["report_lines"])
@@ -260,20 +392,33 @@ def test_seeded_slow_function_is_top_line_of_report_and_worst_frame(tmp_path: Pa
 
 
 def test_clocks_30_and_144_fps_and_pause_exclusion() -> None:
-    # 4 frames with active durations [10 ms, 12 ms (+ 50 ms paused), 20 ms, 40 ms].
+    # 4 frames with active durations [10 ms, 12 ms (+ 50 ms paused), 20 ms, 40 ms], plus an enclosing scope
+    # spanning the 50 ms pause and a post-resume child scope.
     ts = [
         0,  # frame 0 start
         10_000,  # frame 1 start (frame 0 = 10 ms)
+        11_000,  # outer_pause begin
+        12_000,  # pre_child begin
+        14_000,  # pre_child end (2 ms)
         15_000,  # pause
         65_000,  # resume (50 ms paused)
+        66_000,  # post_child begin
+        69_000,  # post_child end (3 ms)
+        71_000,  # outer_pause end (wall 60 ms, active 10 ms!)
         72_000,  # frame 2 start (frame 1 wall = 62 ms, active = 12 ms)
         92_000,  # frame 3 start (frame 2 = 20 ms)
     ]
     meta = [
         _meta(0, trace.KIND_FRAME),
         _meta(0, trace.KIND_FRAME),
+        _meta(1, trace.KIND_BEGIN),
+        _meta(2, trace.KIND_BEGIN),
+        _meta(2, trace.KIND_END),
         _meta(trace.CONTROL_PAUSE, trace.KIND_CONTROL),
         _meta(trace.CONTROL_RESUME, trace.KIND_CONTROL),
+        _meta(3, trace.KIND_BEGIN),
+        _meta(3, trace.KIND_END),
+        _meta(1, trace.KIND_END),
         _meta(0, trace.KIND_FRAME),
         _meta(0, trace.KIND_FRAME),
     ]
@@ -282,16 +427,29 @@ def test_clocks_30_and_144_fps_and_pause_exclusion() -> None:
             start_usec=0,
             stop_usec=132_000,  # frame 3 = 40 ms
             main_tid=1,
-            names=[],
+            names=["outer_pause", "pre_child", "post_child"],
             threads=[trace.RawThreadTrack(1, "Main", ts, meta, [], [], [])],
         )
     )
-    at_30, _ = trace.analyze(raw, target_fps=30.0)
+    at_30, chrome_30 = trace.analyze(raw, target_fps=30.0)
     at_60, _ = trace.analyze(raw, target_fps=60.0)
     at_144, _ = trace.analyze(raw, target_fps=144.0)
 
     durs = {fr["frame"]: fr["duration_ms"] for fr in at_30["worst_frames"]}
     assert durs == {0: pytest.approx(10.0), 1: pytest.approx(12.0), 2: pytest.approx(20.0), 3: pytest.approx(40.0)}
+    by_name = {s["name"]: s for s in at_30["top_scopes"]}
+    assert by_name["outer_pause"]["total_ms"] == pytest.approx(10.0)
+    assert by_name["outer_pause"]["self_ms"] == pytest.approx(5.0)
+    # Compacted Chrome trace coordinates keep post_child strictly inside outer_pause and Frame 1.
+    spans = {e["name"]: e for e in chrome_30["traceEvents"] if e.get("cat") in ("scope", "frame")}
+    assert spans["outer_pause"]["ts"] == 11_000 and spans["outer_pause"]["dur"] == 10_000
+    assert spans["post_child"]["ts"] == 16_000 and spans["post_child"]["dur"] == 3_000
+    assert (
+        spans["post_child"]["ts"] + spans["post_child"]["dur"]
+        <= spans["outer_pause"]["ts"] + spans["outer_pause"]["dur"]
+    )
+    assert spans["Frame 1"]["ts"] == 10_000 and spans["Frame 1"]["dur"] == 12_000
+
     assert at_30["budget_ms"] == pytest.approx(1000.0 / 30.0, rel=1e-4)
     assert at_30["frames_over_budget"] == 1
     assert at_60["frames_over_budget"] == 2
@@ -299,7 +457,31 @@ def test_clocks_30_and_144_fps_and_pause_exclusion() -> None:
     assert at_144["frames_over_budget"] == 4
 
 
-def test_empty_nan_inf_and_corrupt_inputs_are_handled_safely(tmp_path: Path) -> None:
+def test_single_zero_duration_frame_is_not_dropped() -> None:
+    raw = trace.parse_trace_bytes(
+        trace.pack_trace(
+            start_usec=5000,
+            stop_usec=5000,
+            main_tid=1,
+            names=["instant"],
+            threads=[
+                trace.RawThreadTrack(
+                    1,
+                    "Main",
+                    [5000, 5000, 5000],
+                    [_meta(0, trace.KIND_FRAME), _meta(1, trace.KIND_BEGIN), _meta(1, trace.KIND_END)],
+                    [],
+                    [],
+                    [],
+                )
+            ],
+        )
+    )
+    summary, _ = trace.analyze(raw)
+    assert summary["frame_count"] == 1 and summary["scope_count"] == 1
+
+
+def test_empty_nan_inf_and_corrupt_inputs_are_handled_safely(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Empty trace (0 events, 0 frames) with NaN/Inf/-Inf counters filtered out.
     empty_bytes = trace.pack_trace(
         start_usec=500,
@@ -327,12 +509,12 @@ def test_empty_nan_inf_and_corrupt_inputs_are_handled_safely(tmp_path: Path) -> 
     assert report["counters"]["mem_mb"]["min"] == 0.0 and report["counters"]["mem_mb"]["max"] == 12.5
     json.loads(out.read_text(encoding="utf-8"))
 
-    # Hostile / corrupt binary payloads must be refused without large allocations.
+    # Hostile / corrupt binary payloads must be refused without large allocations or leaking raw magic bytes.
     valid_hdr = struct.pack("<4sIIqqqQQ", b"AAAT", 1, 0, 0, 10, 1, 0, 0)
     bad_payloads = [
         b"",
         b"AAAT" + b"\x00" * 10,
-        struct.pack("<4sIIqqqQQII", b"NOPE", 1, 0, 0, 10, 1, 0, 0, 0, 0),
+        struct.pack("<4sIIqqqQQII", b"SECR", 1, 0, 0, 10, 1, 0, 0, 0, 0),
         struct.pack("<4sIIqqqQQII", b"AAAT", 99, 0, 0, 10, 1, 0, 0, 0, 0),
         valid_hdr + struct.pack("<II", 0x7FFFFFFF, 0),  # huge name_count
         valid_hdr + struct.pack("<II", 0, 0x7FFFFFFF),  # huge thread_count
@@ -344,6 +526,13 @@ def test_empty_nan_inf_and_corrupt_inputs_are_handled_safely(tmp_path: Path) -> 
         with pytest.raises(AaaError) as err:
             trace.parse_trace_bytes(payload)
         assert err.value.code == "bad_trace"
+        assert "SECR" not in err.value.message
+
+    # Oversized file must be rejected by stat size BEFORE reading bytes into memory.
+    monkeypatch.setattr(trace, "MAX_FILE_BYTES", 32)
+    with pytest.raises(AaaError) as too_big:
+        trace.load_trace(src)
+    assert too_big.value.code == "bad_trace"
 
     with pytest.raises(AaaError) as missing:
         trace.load_trace(tmp_path / "does_not_exist.aaatrace")
@@ -395,16 +584,44 @@ def test_determinism_cli_and_memory_budget_math(tmp_path: Path, capsys: pytest.C
     capsys.readouterr()
     assert out_a.read_bytes() == out_b.read_bytes()
 
-    # Path scope check: reading /etc/hostname must be refused with exit code 2.
+    # Path scope check: reading /etc/hostname directly OR via a symlink inside an allowed directory must be refused.
     assert cli.main(["trace", "/etc/hostname"]) == 2
     err = json.loads(capsys.readouterr().out)
     assert err["error"]["code"] == "bad_path"
 
-    # Independent memory budget check: 12 bytes per half-event (24 bytes per scope) for 60 s of 500 scopes/frame.
-    bytes_60fps = 60 * 60 * 500 * 2 * 12
-    bytes_144fps = 60 * 144 * 500 * 2 * 12
-    assert bytes_60fps == 43_200_000 < 200_000_000
-    assert bytes_144fps == 103_680_000 < 200_000_000
+    symlink_dir = tmp_path / "sym_dir"
+    symlink_dir.mkdir()
+    (symlink_dir / "trace.aaatrace").symlink_to("/etc/hostname")
+    assert cli.main(["trace", str(symlink_dir)]) == 2
+    sym_err = json.loads(capsys.readouterr().out)
+    assert sym_err["error"]["code"] == "bad_path"
+
+    # Real serialized size check: pack 60 frames x 500 scopes and verify binary footprint projects < 200 MB for 60 s.
+    scope_names = ["physics", "ai", "anim", "render_prep", "audio"]
+    ts_60: list[int] = []
+    meta_60: list[int] = []
+    t_cur = 0
+    for _ in range(60):
+        ts_60.append(t_cur)
+        meta_60.append(_meta(0, trace.KIND_FRAME))
+        for s in range(500):
+            nid = (s % 5) + 1
+            ts_60.append(t_cur)
+            meta_60.append(_meta(nid, trace.KIND_BEGIN))
+            t_cur += 1
+            ts_60.append(t_cur)
+            meta_60.append(_meta(nid, trace.KIND_END))
+    one_sec_bytes = len(
+        trace.pack_trace(
+            start_usec=0,
+            stop_usec=t_cur,
+            main_tid=1,
+            names=scope_names,
+            threads=[trace.RawThreadTrack(1, "Main", ts_60, meta_60, [], [], [])],
+        )
+    )
+    assert one_sec_bytes * 60 < 200_000_000  # 60 s @ 60 fps @ 500 scopes/frame
+    assert one_sec_bytes * 144 < 200_000_000  # 60 s @ 144 fps @ 500 scopes/frame
     assert math.isfinite(stdout_a["duration_ms"])
 
 
@@ -446,6 +663,14 @@ async def test_mcp_summarize_trace_and_path_scope(tmp_path: Path) -> None:
         text = bad_res.content[0].text
         assert json.loads(text[text.index("{") :])["error"]["code"] == "bad_path"
 
+        sym_dir = tmp_path / "mcp_sym"
+        sym_dir.mkdir()
+        (sym_dir / "trace.aaatrace").symlink_to("/etc/hostname")
+        sym_res = await client.call_tool("summarize_trace", {"source": str(sym_dir)})
+        assert sym_res.is_error
+        sym_text = sym_res.content[0].text
+        assert json.loads(sym_text[sym_text.index("{") :])["error"]["code"] == "bad_path"
+
 
 # --- Headless Godot verification (addons/aaa_harness/trace_check.gd) -------------------------------------------
 
@@ -463,19 +688,30 @@ def test_godot_nesting_threads_unclosed_and_seeded_slow(trace_report: tuple[Path
 
     n = report["nesting"]
     assert n["saved_ok"] and n["nesting_valid"] and n["unclosed_count"] == 0
+    assert n["frame_0_span_count"] == 4
     assert n["outer_children_exact"] and n["mid_b_children_exact"]
     assert n["outer_sum_exact"] and n["mid_b_sum_exact"]
     assert n["outer_dur_us"] >= n["outer_children_us"] > 0
+    n_rep = trace.export_and_summarize(Path(n["path"]), work_dir / "nesting.chrome.json")
+    assert n_rep["ok"] and n_rep["nesting_valid"] and n_rep["scope_count"] == 4
 
     th = report["threads"]
     assert th["saved_ok"] and th["nesting_valid"] and th["unclosed_count"] == 0
     assert th["thread_count"] >= 2 and th["worker_tids_distinct_from_main"]
     assert th["main_overlap_children_us"] == 0  # worker scopes never leak into main thread stack
+    # Round-trip Godot's worker binary writer (remapped meta, remapped counter IDs, worker counters) through trace.py.
+    th_rep = trace.export_and_summarize(Path(th["path"]), work_dir / "threads.chrome.json")
+    assert th_rep["ok"] and th_rep["nesting_valid"] and len(th_rep["threads"]) >= 2
+    assert th_rep["counters"]["worker_items"]["count"] == 6
+    assert {s["name"] for s in th_rep["top_scopes"]} >= {"main_overlap", "alpha_work", "beta_work"}
 
     unc = report["unclosed"]
-    assert unc["saved_ok"] and unc["frame_root_closed"]
+    assert unc["saved_ok"] and unc["frame_root_closed"] and unc["rolled_up_children_exact"]
     assert unc["unclosed_names"] == ["leaked_inner_step", "leaked_tail_scope"]
     assert unc["unmatched_names"] == ["never_opened_end"]
+    unc_rep = trace.export_and_summarize(Path(unc["path"]), work_dir / "unclosed.chrome.json")
+    assert [u["name"] for u in unc_rep["unclosed_scopes"]] == ["leaked_inner_step", "leaked_tail_scope"]
+    assert [m["name"] for m in unc_rep["unmatched_ends"]] == ["never_opened_end"]
 
     # Verify the real Godot-written .aaatrace through `aaa trace` (src/aaa_platform/trace.py).
     seeded = report["seeded_slow"]
@@ -491,20 +727,30 @@ def test_godot_nesting_threads_unclosed_and_seeded_slow(trace_report: tuple[Path
     assert parsed_report["worst_frames"][0]["frame"] == seeded["seeded_slow_frame"]
     chrome = json.loads(out_chrome.read_text(encoding="utf-8"))
     assert chrome["displayTimeUnit"] == "ms" and len(chrome["traceEvents"]) > 20
+    assert all(e["tid"] == 0 for e in chrome["traceEvents"] if e.get("cat") == "frame")
 
 
 @pytest.mark.godot
 def test_godot_edge_cases_two_instances_clocks_and_debug_view(trace_report: tuple[Path, dict[str, Any]]) -> None:
-    _, report = trace_report
+    work_dir, report = trace_report
 
     e = report["edge_cases"]
     assert e["unused_mem"] == 0 and e["idle_events"] == 0 and e["cleared_mem"] == 0
     assert e["refused_while_recording"] and e["refused_empty_path"] and e["empty_save_ok"]
     assert e["invalid_values_rejected"] and e["good_counter_kept"]
-    assert e["pause_ignored_scopes"] and 0.5 <= e["paused_frame_ms"] < 5.0  # 8 ms pause excluded
+    empty_rep = trace.export_and_summarize(Path(e["empty_path"]), work_dir / "empty.chrome.json")
+    assert empty_rep["ok"] and empty_rep["invalid_values"] == 3 and empty_rep["counters"]["good_val"]["last"] == 42.5
+
+    assert e["paused_save_ok"] and e["paused_snapshot_frames"] == 1 and e["paused_snapshot_duration_ms"] > 0.0
+    paused_rep = trace.export_and_summarize(Path(e["paused_path"]), work_dir / "paused.chrome.json")
+    assert paused_rep["ok"] and paused_rep["frame_count"] == 1 and paused_rep["duration_ms"] > 0.0
+
+    assert e["pause_ignored_scopes"] and 0.5 <= e["paused_frame_ms"] < 15.0  # 30 ms pause excluded
+    assert 0.5 <= e["outer_pause_ms"] < 15.0  # enclosing scope also excludes 30 ms pause
+    assert e["post_resume_in_frame"]
     assert e["restart_clean"]
     assert e["mutating_listener_events"] == ["started"] and e["secondary_listener_hits"] >= 1
-    assert e["late_worker_events"] == 0
+    assert e["late_worker_events"] == 0 and e["late_worker_invalids"] == 0
 
     two = report["two_instances"]
     assert two["names_a"] == ["only_in_a"]
@@ -517,6 +763,8 @@ def test_godot_edge_cases_two_instances_clocks_and_debug_view(trace_report: tupl
     view = report["debug_view"]
     assert view["process_off"] and view["draws_while_hidden"] == 0 and view["draws_still_hidden"] == 0
     assert view["selected_after_show"] == 0
+    assert view["draws_after_show"] >= 1 and view["draws_after_idle"] == view["draws_after_show"]
+    assert view["selected_after_second"] == 2
     assert report["orphans"] == 0
 
 

@@ -33,6 +33,7 @@ var _listener_attached := false
 var _dirty := false
 var _summary: Dictionary = {}
 var _selected_frame := -1
+var _selected_spans_by_tid: Dictionary = {}
 var _bars_rect := Rect2()
 var _draw_count := 0
 
@@ -49,7 +50,7 @@ func _ready() -> void:
 		resized.connect(_on_resized)
 	if not visibility_changed.is_connected(_on_visibility_changed):
 		visibility_changed.connect(_on_visibility_changed)
-	if visible and _dirty:
+	if is_visible_in_tree() and _dirty:
 		refresh()
 
 
@@ -74,6 +75,7 @@ func set_trace(trace: Trace) -> void:
 	_detach_listener()
 	_trace = trace
 	_selected_frame = -1
+	_selected_spans_by_tid = {}
 	_summary = {}
 	if is_inside_tree():
 		_attach_listener()
@@ -81,22 +83,27 @@ func set_trace(trace: Trace) -> void:
 
 
 ## Rebuilds the cached timeline summary from the bound trace (when not actively recording) and schedules one redraw.
+## Only materializes spans for the currently selected frame (never all frames at once).
 func refresh() -> void:
 	_dirty = false
 	if _trace == null:
 		_summary = {}
 		_selected_frame = -1
+		_selected_spans_by_tid = {}
 		queue_redraw()
 		return
 	if _trace.is_recording():
 		return
-	_summary = _trace.summarize(target_fps, 10, 12, true)
+	_summary = _trace.summarize(target_fps, 10, 12, false)
 	var frames: Array = _summary.get("frames", [])
 	if frames.is_empty():
 		_selected_frame = -1
-	elif _selected_frame < 0 or _selected_frame >= frames.size():
-		var worst: Array = _summary.get("worst_frames", [])
-		_selected_frame = int((worst[0] as Dictionary)["frame"]) if not worst.is_empty() else 0
+		_selected_spans_by_tid = {}
+	else:
+		if _selected_frame < 0 or _selected_frame >= frames.size():
+			var worst: Array = _summary.get("worst_frames", [])
+			_selected_frame = int((worst[0] as Dictionary)["frame"]) if not worst.is_empty() else 0
+		_load_selected_spans()
 	queue_redraw()
 
 
@@ -108,7 +115,16 @@ func select_frame(frame_index: int) -> void:
 	var clamped := clampi(frame_index, 0, frames.size() - 1)
 	if clamped != _selected_frame:
 		_selected_frame = clamped
+		_load_selected_spans()
 		queue_redraw()
+
+
+func _load_selected_spans() -> void:
+	if _trace == null or _selected_frame < 0:
+		_selected_spans_by_tid = {}
+		return
+	var fs: Dictionary = _trace.frame_spans(_selected_frame, target_fps)
+	_selected_spans_by_tid = fs.get("spans_by_tid", {})
 
 
 func selected_frame() -> int:
@@ -197,10 +213,9 @@ func _draw() -> void:
 
 	if _selected_frame >= 0 and _selected_frame < frames.size():
 		var sel: Dictionary = frames[_selected_frame]
-		var f_start_us: int = int(sel.get("start_rel_us", 0))
+		var f_start_us: int = int(sel.get("start_active_us", sel.get("start_rel_us", 0)))
 		var f_dur_us := maxf(1.0, float(sel["duration_ms"]) * 1000.0)
 		var threads: Array = _summary.get("threads", [])
-		var spans: Array = _summary.get("spans", [])
 		var lane_h := flame_rect.size.y / float(maxi(threads.size(), 1))
 		var row_h := 16.0
 		for ti in threads.size():
@@ -211,10 +226,9 @@ func _draw() -> void:
 			if font != null:
 				draw_string(font, Vector2(flame_rect.position.x + 4.0, lane_y + 13.0), String(th["name"]),
 						HORIZONTAL_ALIGNMENT_LEFT, 140.0, 11, MUTED_COLOR)
-			for sp_var: Variant in spans:
+			var tid_spans: Array = _selected_spans_by_tid.get(tid, [])
+			for sp_var: Variant in tid_spans:
 				var sp: Dictionary = sp_var
-				if int(sp["tid"]) != tid or int(sp["frame"]) != _selected_frame:
-					continue
 				var rel_start := float(int(sp["start_us"]) - f_start_us)
 				var x0 := flame_rect.position.x + clampf(rel_start / f_dur_us, 0.0, 1.0) * flame_rect.size.x
 				var w := maxf(2.0, (float(sp["dur_us"]) / f_dur_us) * flame_rect.size.x)
@@ -252,11 +266,13 @@ func _detach_listener() -> void:
 
 func _on_trace_state(state: String) -> void:
 	if state == "stopped" or state == "cleared":
+		_selected_frame = -1
+		_selected_spans_by_tid = {}
 		_mark_dirty()
 
 
 func _on_resized() -> void:
-	if visible:
+	if is_visible_in_tree():
 		queue_redraw()
 
 

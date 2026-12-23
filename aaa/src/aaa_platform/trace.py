@@ -38,6 +38,7 @@ DEFAULT_TOP_SCOPES = 20
 SORT_MODES = ("self", "total", "max")
 
 # Hard decode caps so untrusted or corrupt files cannot trigger giant allocations.
+MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_NAMES = 1_048_576
 MAX_NAME_BYTES = 4096
 MAX_THREADS = 4096
@@ -122,7 +123,7 @@ def parse_trace_bytes(raw: bytes) -> RawTrace:
         raise AaaError("bad_trace", f"Trace file is truncated ({total} bytes).")
     magic, version, _flags, start_us, stop_us, main_tid, dropped, invalid = _HEADER_STRUCT.unpack_from(raw, 0)
     if magic != MAGIC:
-        raise AaaError("bad_trace", f"Not an AAAT trace file (magic {magic!r}).")
+        raise AaaError("bad_trace", "Not an AAAT trace file (invalid magic header).")
     if version != FORMAT_VERSION:
         raise AaaError("bad_trace", f"Unsupported trace format version {version} (expected {FORMAT_VERSION}).")
     pos = _HEADER_STRUCT.size
@@ -236,6 +237,12 @@ def load_trace(path: Path) -> RawTrace:
     if not target.is_file():
         raise AaaError("no_trace", f"Trace file not found: {target}.")
     try:
+        size = target.stat().st_size
+    except OSError as error:
+        raise AaaError("no_trace", f"Cannot stat trace file {target}: {error}.") from None
+    if size > MAX_FILE_BYTES:
+        raise AaaError("bad_trace", f"Trace file exceeds maximum allowed size ({size} > {MAX_FILE_BYTES} bytes).")
+    try:
         raw = target.read_bytes()
     except OSError as error:
         raise AaaError("no_trace", f"Cannot read trace file {target}: {error}.") from None
@@ -256,6 +263,10 @@ def _check_options(
     effective_budget = budget_ms if budget_ms is not None else 1000.0 / target_fps
     effective_fps = 1000.0 / effective_budget if budget_ms is not None else target_fps
     return effective_fps, effective_budget
+
+
+def _compact_us(rel_us: int, pauses: list[tuple[int, int]]) -> int:
+    return _active_duration_us(0, max(0, rel_us), pauses)
 
 
 def _active_duration_us(start_rel: int, end_rel: int, pauses: list[tuple[int, int]]) -> int:
@@ -341,16 +352,17 @@ def analyze(
     if frame_marks:
         for idx, f_start in enumerate(frame_marks):
             f_end = frame_marks[idx + 1] if idx + 1 < len(frame_marks) else max(stop_us, f_start)
-            if idx == len(frame_marks) - 1 and f_end <= f_start:
-                continue
+            start_active = _compact_us(f_start - start_us, pauses)
             active_us = _active_duration_us(f_start - start_us, f_end - start_us, pauses)
             dur_ms = active_us / 1000.0
             frames.append(
                 {
                     "frame": len(frames),
                     "start_us": f_start,
+                    "start_active_us": start_active,
                     "end_us": f_end,
-                    "start_ms": round((f_start - start_us) / 1000.0, 4),
+                    "active_us": active_us,
+                    "start_ms": round(start_active / 1000.0, 4),
                     "duration_ms": round(dur_ms, 4),
                     "over_budget_ms": round(max(0.0, dur_ms - eff_budget_ms), 4),
                 }
@@ -363,7 +375,9 @@ def analyze(
             {
                 "frame": 0,
                 "start_us": start_us,
+                "start_active_us": 0,
                 "end_us": stop_us,
+                "active_us": active_us,
                 "start_ms": 0.0,
                 "duration_ms": round(dur_ms, 4),
                 "over_budget_ms": round(max(0.0, dur_ms - eff_budget_ms), 4),
@@ -377,10 +391,13 @@ def analyze(
         pos = bisect.bisect_right(frame_starts, ts_us) - 1
         return max(0, min(pos, len(frames) - 1))
 
-    # 2. Build Chrome Trace Event metadata and frame markers.
+    # 2. Build Chrome Trace Event metadata and frame markers (dedicated tid 0 lane for Frames).
     trace_events: list[dict[str, Any]] = [
         {"name": "process_name", "ph": "M", "pid": 1, "tid": 0, "args": {"name": "Godot"}},
     ]
+    if frames:
+        trace_events.append({"name": "thread_name", "ph": "M", "pid": 1, "tid": 0, "args": {"name": "Frames"}})
+        trace_events.append({"name": "thread_sort_index", "ph": "M", "pid": 1, "tid": 0, "args": {"sort_index": -1}})
     for compact_tid, track in enumerate(ordered_threads, start=1):
         trace_events.append(
             {
@@ -408,9 +425,9 @@ def analyze(
                 "cat": "frame",
                 "ph": "X",
                 "pid": 1,
-                "tid": 1,
-                "ts": max(0, fr["start_us"] - start_us),
-                "dur": max(0, fr["end_us"] - fr["start_us"]),
+                "tid": 0,
+                "ts": fr["start_active_us"],
+                "dur": fr["active_us"],
                 "args": {"frame": fr["frame"], "active_ms": fr["duration_ms"]},
             }
         )
@@ -449,7 +466,7 @@ def analyze(
                             "name": ename,
                             "thread": track.name,
                             "tid": compact_tid,
-                            "ts_ms": round((ev_ts - start_us) / 1000.0, 4),
+                            "ts_ms": round(_compact_us(ev_ts - start_us, pauses) / 1000.0, 4),
                         }
                     )
                     continue
@@ -466,17 +483,22 @@ def analyze(
                                 "name": ename,
                                 "thread": track.name,
                                 "tid": compact_tid,
-                                "ts_ms": round((ev_ts - start_us) / 1000.0, 4),
+                                "ts_ms": round(_compact_us(ev_ts - start_us, pauses) / 1000.0, 4),
                             }
                         )
                         continue
                     while len(stack) - 1 > match_idx:
                         leaked = stack.pop()
-                        _record_unclosed(unclosed_scopes, trace_events, leaked, track.name, compact_tid, start_us)
+                        # Roll closed child time under the unwound unclosed scope up to the surviving parent.
+                        stack[-1][2] += leaked[2]
+                        _record_unclosed(
+                            unclosed_scopes, trace_events, leaked, track.name, compact_tid, start_us, pauses
+                        )
 
                 opened = stack.pop()
                 sname, s_start, child_us, f_idx, _depth, s_order = opened
-                dur_us = max(0, ev_ts - s_start)
+                open_rel = s_start - start_us
+                dur_us = _active_duration_us(open_rel, ev_ts - start_us, pauses)
                 if child_us > dur_us:
                     nesting_valid = False
                 self_us = max(0, dur_us - child_us)
@@ -517,7 +539,7 @@ def analyze(
                             "ph": "X",
                             "pid": 1,
                             "tid": compact_tid,
-                            "ts": max(0, s_start - start_us),
+                            "ts": _compact_us(open_rel, pauses),
                             "dur": dur_us,
                             "args": {"frame": f_idx, "self_us": self_us, "children_us": child_us},
                         },
@@ -526,7 +548,11 @@ def analyze(
 
         while stack:
             leftover = stack.pop()
-            _record_unclosed(unclosed_scopes, trace_events, leftover, track.name, compact_tid, start_us)
+            if stack:
+                stack[-1][2] += leftover[2]
+            else:
+                t_root_us += leftover[2]
+            _record_unclosed(unclosed_scopes, trace_events, leftover, track.name, compact_tid, start_us, pauses)
 
         # Emit scopes in open order so parents always precede nested children with identical timestamps.
         completed_for_thread.sort(key=lambda pair: pair[0])
@@ -543,19 +569,31 @@ def analyze(
                     "ph": "C",
                     "pid": 1,
                     "tid": compact_tid,
-                    "ts": max(0, cts - start_us),
+                    "ts": _compact_us(cts - start_us, pauses),
                     "args": {"value": cval},
                 }
             )
             c_entry = counter_agg.get(cname)
             if c_entry is None:
-                counter_agg[cname] = {"count": 1, "min": cval, "max": cval, "sum": cval, "last": cval}
+                counter_agg[cname] = {
+                    "count": 1,
+                    "min": cval,
+                    "max": cval,
+                    "mean": cval,
+                    "last": cval,
+                    "last_ts": cts,
+                }
             else:
-                c_entry["count"] += 1
+                new_cnt = c_entry["count"] + 1
+                old_mean = c_entry["mean"]
+                c_entry["count"] = new_cnt
                 c_entry["min"] = min(c_entry["min"], cval)
                 c_entry["max"] = max(c_entry["max"], cval)
-                c_entry["sum"] += cval
-                c_entry["last"] = cval
+                # Overflow-safe incremental mean for arbitrary finite float64 values.
+                c_entry["mean"] = old_mean + (cval / new_cnt - old_mean / new_cnt)
+                if cts >= c_entry["last_ts"]:
+                    c_entry["last"] = cval
+                    c_entry["last_ts"] = cts
 
         thread_summaries.append(
             {
@@ -618,7 +656,7 @@ def analyze(
             "count": c["count"],
             "min": round(c["min"], 6),
             "max": round(c["max"], 6),
-            "mean": round(c["sum"] / max(c["count"], 1), 6),
+            "mean": round(c["mean"], 6),
             "last": round(c["last"], 6),
         }
         for name, c in sorted(counter_agg.items())
@@ -672,9 +710,10 @@ def _record_unclosed(
     thread_name: str,
     compact_tid: int,
     start_us: int,
+    pauses: list[tuple[int, int]],
 ) -> None:
     sname, s_start, _child_us, f_idx, _depth, _order = opened
-    rel_us = max(0, s_start - start_us)
+    rel_us = _compact_us(s_start - start_us, pauses)
     unclosed_scopes.append(
         {
             "name": sname,

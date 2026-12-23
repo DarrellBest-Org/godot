@@ -33,14 +33,13 @@ class _WorkerJob extends RefCounted:
 
 class _LateWorkerJob extends RefCounted:
 	var trace: Trace
-	var delay_usec: int
+	var gate: Semaphore
 
 	func run() -> void:
-		var target := Time.get_ticks_usec() + delay_usec
-		while Time.get_ticks_usec() < target:
-			pass
+		gate.wait()
 		trace.begin("late_after_stop")
 		trace.counter("late_counter", 99.0)
+		trace.counter("late_nan", NAN)
 		trace.end("late_after_stop")
 
 
@@ -119,8 +118,10 @@ func _check_nesting(work_dir: String) -> Dictionary:
 	tr.end("mid_b")
 	tr.end("outer")
 	tr.stop()
-	var saved := tr.save_file(work_dir.path_join("nesting.aaatrace"))
+	var path := work_dir.path_join("nesting.aaatrace")
+	var saved := tr.save_file(path)
 	var summary := tr.summarize(60.0, 5, 10, true)
+	var fs := tr.frame_spans(0, 60.0)
 	var by_name: Dictionary = {}
 	for sp_var: Variant in (summary["spans"] as Array):
 		var sp: Dictionary = sp_var
@@ -131,8 +132,10 @@ func _check_nesting(work_dir: String) -> Dictionary:
 	var leaf: Dictionary = by_name.get("leaf", {})
 	return {
 		"saved_ok": saved["ok"],
+		"path": path,
 		"nesting_valid": summary["nesting_valid"],
 		"unclosed_count": (summary["unclosed_scopes"] as Array).size(),
+		"frame_0_span_count": int(fs["span_count"]),
 		"outer_dur_us": int(outer.get("dur_us", 0)),
 		"outer_children_us": int(outer.get("children_us", 0)),
 		"outer_self_us": int(outer.get("self_us", 0)),
@@ -173,7 +176,8 @@ func _check_threads(work_dir: String) -> Dictionary:
 	WorkerThreadPool.wait_for_task_completion(id_a)
 	WorkerThreadPool.wait_for_task_completion(id_b)
 	tr.stop()
-	var saved := tr.save_file(work_dir.path_join("threads.aaatrace"))
+	var path := work_dir.path_join("threads.aaatrace")
+	var saved := tr.save_file(path)
 	var summary := tr.summarize(60.0, 5, 10, true)
 	var main_span_children := -1
 	var worker_tids: Dictionary = {}
@@ -185,6 +189,7 @@ func _check_threads(work_dir: String) -> Dictionary:
 			worker_tids[int(sp["tid"])] = String(sp["thread"])
 	return {
 		"saved_ok": saved["ok"],
+		"path": path,
 		"thread_count": (summary["threads"] as Array).size(),
 		"threads": summary["threads"],
 		"main_overlap_children_us": main_span_children,
@@ -200,6 +205,9 @@ func _check_unclosed(work_dir: String) -> Dictionary:
 	tr.mark_frame()
 	tr.begin("frame_root")
 	tr.begin("leaked_inner_step")
+	tr.begin("closed_leaf_under_leaked")
+	_busy_wait_usec(500)
+	tr.end("closed_leaf_under_leaked")
 	_busy_wait_usec(200)
 	# Intentionally skip end("leaked_inner_step") and close parent.
 	tr.end("frame_root")
@@ -207,19 +215,28 @@ func _check_unclosed(work_dir: String) -> Dictionary:
 	_busy_wait_usec(200)
 	tr.end("never_opened_end")
 	tr.stop()
-	var saved := tr.save_file(work_dir.path_join("unclosed.aaatrace"))
-	var summary := tr.summarize()
+	var path := work_dir.path_join("unclosed.aaatrace")
+	var saved := tr.save_file(path)
+	var summary := tr.summarize(60.0, 5, 10, true)
 	var unclosed_names: Array[String] = []
 	for u_var: Variant in (summary["unclosed_scopes"] as Array):
 		unclosed_names.append(String((u_var as Dictionary)["name"]))
 	var unmatched_names: Array[String] = []
 	for m_var: Variant in (summary["unmatched_ends"] as Array):
 		unmatched_names.append(String((m_var as Dictionary)["name"]))
+	var spans_by_name: Dictionary = {}
+	for sp_var: Variant in (summary["spans"] as Array):
+		var sp: Dictionary = sp_var
+		spans_by_name[sp["name"]] = sp
+	var root_sp: Dictionary = spans_by_name.get("frame_root", {})
+	var leaf_sp: Dictionary = spans_by_name.get("closed_leaf_under_leaked", {})
 	return {
 		"saved_ok": saved["ok"],
+		"path": path,
 		"unclosed_names": unclosed_names,
 		"unmatched_names": unmatched_names,
-		"frame_root_closed": summary["scope_count"] == 1,
+		"frame_root_closed": int(summary["scope_count"]) == 2,
+		"rolled_up_children_exact": int(root_sp.get("children_us", -1)) == int(leaf_sp.get("dur_us", -2)),
 	}
 
 
@@ -282,30 +299,47 @@ func _check_edge_cases(work_dir: String) -> Dictionary:
 	tr.set_thread_name("")
 	tr.stop()
 	tr.stop()  # idempotent second stop
-	var empty_save := tr.save_file(work_dir.path_join("empty_scopes.aaatrace"))
+	var empty_path := work_dir.path_join("empty_scopes.aaatrace")
+	var empty_save := tr.save_file(empty_path)
 	var empty_path_res := tr.save_file("")
 	var sum_empty := tr.summarize()
 	tr.clear()
 	var cleared_mem := tr.memory_bytes()
 
-	# 2. Pause/resume gap excluded from frame duration, and clean restart.
+	# 2. Pause/resume gap excluded from frame AND enclosing scope durations; snapshot while paused preserves frame.
 	tr.start()
 	tr.mark_frame()
+	tr.begin("outer_spanning_pause")
 	tr.begin("work_before_pause")
-	_busy_wait_usec(500)
+	_busy_wait_usec(600)
 	tr.end("work_before_pause")
 	tr.pause()
+	var paused_path := work_dir.path_join("paused.aaatrace")
+	var paused_save := tr.save_file(paused_path)
+	var sum_while_paused := tr.summarize()
 	tr.begin("ignored_while_paused")
 	tr.end("ignored_while_paused")
-	_busy_wait_usec(8000)
+	_busy_wait_usec(30000)
 	tr.resume()
 	tr.begin("work_after_resume")
-	_busy_wait_usec(500)
+	_busy_wait_usec(600)
 	tr.end("work_after_resume")
+	tr.end("outer_spanning_pause")
 	tr.stop()
-	var sum_pause := tr.summarize()
+	var sum_pause := tr.summarize(60.0, 5, 10, true)
 	var worst_pause: Array = sum_pause["worst_frames"]
 	var paused_frame_ms := float((worst_pause[0] as Dictionary)["duration_ms"]) if not worst_pause.is_empty() else -1.0
+	var outer_pause_ms := -1.0
+	var post_resume_in_frame := false
+	var frame0_start_act := int(((sum_pause["frames"] as Array)[0] as Dictionary)["start_active_us"])
+	var frame0_dur_us := int(round(paused_frame_ms * 1000.0))
+	for sp_var: Variant in (sum_pause["spans"] as Array):
+		var sp: Dictionary = sp_var
+		if String(sp["name"]) == "outer_spanning_pause":
+			outer_pause_ms = float(sp["dur_us"]) / 1000.0
+		if String(sp["name"]) == "work_after_resume":
+			var rel := int(sp["start_us"]) - frame0_start_act
+			post_resume_in_frame = rel >= 0 and rel + int(sp["dur_us"]) <= frame0_dur_us + 2
 
 	# Restart must wipe prior events completely.
 	tr.start()
@@ -330,15 +364,18 @@ func _check_edge_cases(work_dir: String) -> Dictionary:
 	tr.stop()
 	tr.clear()
 
-	# 4. Worker thread arriving after stop() must not record or error.
+	# 4. Worker thread arriving strictly AFTER stop() via Semaphore must not record events or invalid_values.
 	tr.start()
+	var gate := Semaphore.new()
 	var late := _LateWorkerJob.new()
 	late.trace = tr
-	late.delay_usec = 4000
+	late.gate = gate
 	var late_id := WorkerThreadPool.add_task(late.run)
 	tr.stop()
+	gate.post()
 	WorkerThreadPool.wait_for_task_completion(late_id)
 	var late_events := tr.event_count()
+	var late_invalids := tr.invalid_values()
 	tr.clear()
 
 	return {
@@ -347,15 +384,23 @@ func _check_edge_cases(work_dir: String) -> Dictionary:
 		"refused_while_recording": not save_while_rec["ok"] and save_while_rec["code"] == "still_recording",
 		"refused_empty_path": not empty_path_res["ok"] and empty_path_res["code"] == "bad_path",
 		"empty_save_ok": empty_save["ok"],
+		"empty_path": empty_path,
 		"invalid_values_rejected": int(sum_empty["invalid_values"]) == 3,
 		"good_counter_kept": (sum_empty["counters"] as Dictionary).has("good_val") and (sum_empty["counters"] as Dictionary).size() == 1,
 		"cleared_mem": cleared_mem,
+		"paused_save_ok": paused_save["ok"],
+		"paused_path": paused_path,
+		"paused_snapshot_frames": int(sum_while_paused["frame_count"]),
+		"paused_snapshot_duration_ms": float(sum_while_paused["duration_ms"]),
 		"paused_frame_ms": paused_frame_ms,
-		"pause_ignored_scopes": int(sum_pause["scope_count"]) == 2,
+		"outer_pause_ms": outer_pause_ms,
+		"post_resume_in_frame": post_resume_in_frame,
+		"pause_ignored_scopes": int(sum_pause["scope_count"]) == 3,
 		"restart_clean": int(sum_restart["scope_count"]) == 1,
 		"mutating_listener_events": mut.events,
 		"secondary_listener_hits": int(secondary_hits["count"]),
 		"late_worker_events": late_events,
+		"late_worker_invalids": late_invalids,
 	}
 
 
@@ -417,11 +462,15 @@ func _check_clocks() -> Dictionary:
 
 
 func _check_debug_view() -> Dictionary:
+	# Locally visible view under a hidden parent Control must not refresh or draw.
+	var parent := Control.new()
+	parent.visible = false
 	var view := TraceView.new()
 	view.custom_minimum_size = Vector2(640, 320)
 	view.size = Vector2(640, 320)
-	view.visible = false
-	root.add_child(view)
+	view.visible = true
+	parent.add_child(view)
+	root.add_child(parent)
 	await process_frame
 	var process_off := not view.is_processing() and not view.is_physics_processing()
 	var draws_while_hidden := view.draw_count()
@@ -437,21 +486,36 @@ func _check_debug_view() -> Dictionary:
 	await process_frame
 	var draws_still_hidden := view.draw_count()
 
-	# Leave and re-enter tree cleanly.
-	root.remove_child(view)
+	# Leave and re-enter tree cleanly, then make visible and verify draw runs once and stays idle after.
+	parent.remove_child(view)
 	tr.start()
 	tr.mark_frame()
 	tr.begin("while_detached")
+	_busy_wait_usec(50)
 	tr.end("while_detached")
 	tr.stop()
-	root.add_child(view)
-	view.visible = true
+	parent.add_child(view)
+	parent.visible = true
 	await process_frame
 	var selected_after_show := view.selected_frame()
+	var draws_after_show := view.draw_count()
+	await process_frame
+	var draws_after_idle := view.draw_count()
 
-	# Free view, then notify trace: listener must be detached / pruned cleanly.
-	root.remove_child(view)
-	view.free()
+	# Second recording on the same AaaTrace without clear(): worst frame moves to frame 2, view must reselect it.
+	tr.start()
+	for fi in 3:
+		tr.mark_frame()
+		tr.begin("rec2_work")
+		_busy_wait_usec(2500 if fi == 2 else 150)
+		tr.end("rec2_work")
+	tr.stop()
+	await process_frame
+	var selected_after_second := view.selected_frame()
+
+	# Free parent + view, then notify trace: listener must be detached / pruned cleanly.
+	root.remove_child(parent)
+	parent.free()
 	tr.start()
 	tr.stop()
 	tr.clear()
@@ -460,23 +524,28 @@ func _check_debug_view() -> Dictionary:
 		"draws_while_hidden": draws_while_hidden,
 		"draws_still_hidden": draws_still_hidden,
 		"selected_after_show": selected_after_show,
+		"draws_after_show": draws_after_show,
+		"draws_after_idle": draws_after_idle,
+		"selected_after_second": selected_after_second,
 	}
 
 
 func _check_limits() -> Dictionary:
 	# 1. Idle cost: 5 batches x 20,000 scopes = 100,000 scopes when not recording.
+	# Pre-size batch array BEFORE sampling static memory so harness storage does not pollute idle_alloc_bytes.
 	var tr := Trace.new()
 	var idle_batches := PackedFloat64Array()
+	idle_batches.resize(5)
 	var idle_mem_before := OS.get_static_memory_usage()
 	var idle_total_us := 0
-	for _b in 5:
+	for b in 5:
 		var t0 := Time.get_ticks_usec()
 		for _i in 20000:
 			tr.begin("bench_scope")
 			tr.end("bench_scope")
 		var dt := Time.get_ticks_usec() - t0
 		idle_total_us += dt
-		idle_batches.append(float(dt) / 20000.0)
+		idle_batches[b] = float(dt) / 20000.0
 	var idle_mem_delta := maxi(0, OS.get_static_memory_usage() - idle_mem_before)
 	idle_batches.sort()
 
@@ -484,17 +553,18 @@ func _check_limits() -> Dictionary:
 	tr.start(220000)
 	tr.begin("bench_scope")  # warm string table once
 	tr.end("bench_scope")
-	var rec_mem_before := OS.get_static_memory_usage()
 	var rec_batches := PackedFloat64Array()
+	rec_batches.resize(5)
+	var rec_mem_before := OS.get_static_memory_usage()
 	var rec_total_us := 0
-	for _b in 5:
+	for b in 5:
 		var t0 := Time.get_ticks_usec()
 		for _i in 20000:
 			tr.begin("bench_scope")
 			tr.end("bench_scope")
 		var dt := Time.get_ticks_usec() - t0
 		rec_total_us += dt
-		rec_batches.append(float(dt) / 20000.0)
+		rec_batches[b] = float(dt) / 20000.0
 	var rec_mem_delta := maxi(0, OS.get_static_memory_usage() - rec_mem_before)
 	tr.stop()
 	tr.clear()

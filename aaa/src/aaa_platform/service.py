@@ -383,8 +383,9 @@ class Platform:
     ) -> dict[str, Any]:
         """Exports an ``AAAT`` v1 frame timeline (from ``AaaTrace``) to Chrome Trace Event Format JSON and summarizes
         its worst frames, slowest functions, per-thread scopes, counters and any unclosed scopes."""
-        source_path = self._path(source)
-        default_stem = source_path.name if source_path.is_dir() else source_path.stem
+        raw_source = self._path(source)
+        source_path = self.settings.readable(raw_source / "trace.aaatrace") if raw_source.is_dir() else raw_source
+        default_stem = raw_source.name if raw_source.is_dir() else source_path.stem
         destination = (
             self._path(out, write=True) if out else self.settings.artifacts / "traces" / f"{default_stem}.json"
         )

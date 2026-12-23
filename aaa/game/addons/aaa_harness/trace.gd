@@ -31,7 +31,7 @@ const COUNTER_CHUNK_SAMPLES := 4096
 const BYTES_PER_EVENT := 12
 const BYTES_PER_COUNTER := 20
 const DEFAULT_MAX_MEMORY_BYTES := 180 * 1024 * 1024  # 180 MiB cap, strictly below 200 MB
-const MAX_NAMES := 1048575
+const MAX_NAMES := 524287  # per side; main + worker merged stays <= 1,048,574 < trace.py MAX_NAMES (1,048,576)
 const MAX_NAME_CHARS := 512
 
 
@@ -136,7 +136,8 @@ func start(initial_capacity: int = DEFAULT_CHUNK_EVENTS, max_memory_bytes: int =
 	_notify_listeners("started")
 
 
-## Suspends recording while preserving captured data. Paused wall-clock gaps are excluded from frame durations.
+## Suspends recording while preserving captured data. Paused wall-clock gaps are excluded from frame and scope
+## durations. Updates `_stop_usec` so `save_file()` and `summarize()` while paused capture everything up to pause.
 func pause() -> void:
 	_worker_mutex.lock()
 	if not _recording:
@@ -145,6 +146,7 @@ func pause() -> void:
 	_recording = false
 	_paused = true
 	var now := Time.get_ticks_usec()
+	_stop_usec = now
 	_append_main_control(now, CONTROL_PAUSE)
 	_worker_mutex.unlock()
 	_notify_listeners("paused")
@@ -170,7 +172,8 @@ func stop() -> void:
 	if not _active:
 		_worker_mutex.unlock()
 		return
-	_stop_usec = Time.get_ticks_usec()
+	if not _paused:
+		_stop_usec = Time.get_ticks_usec()
 	_recording = false
 	_paused = false
 	_active = false
@@ -227,13 +230,14 @@ func set_thread_name(thread_name: String, thread_id: int = -1) -> void:
 func begin(scope_name: String) -> void:
 	if not _recording:
 		return
+	var key := scope_name if scope_name.length() <= MAX_NAME_CHARS else scope_name.substr(0, MAX_NAME_CHARS)
 	var tid := OS.get_thread_caller_id()
 	if tid == _main_tid:
-		var name_id: int = _main_names.get(scope_name, 0)
+		var name_id: int = _main_names.get(key, 0)
 		if name_id == 0:
-			if scope_name.is_empty():
+			if key.is_empty():
 				return
-			name_id = _intern_main_name(scope_name)
+			name_id = _intern_main_name(key)
 			if name_id == 0:
 				return
 		var idx := _cur_idx
@@ -245,7 +249,7 @@ func begin(scope_name: String) -> void:
 		_cur_meta[idx] = name_id << 2
 		_cur_idx = idx + 1
 	else:
-		_record_worker(tid, scope_name, KIND_BEGIN)
+		_record_worker(tid, key, KIND_BEGIN)
 
 
 ## Closes a timing scope on the calling thread. Passing `scope_name` enables unclosed-scope diagnosis;
@@ -253,11 +257,16 @@ func begin(scope_name: String) -> void:
 func end(scope_name: String = "") -> void:
 	if not _recording:
 		return
+	var key := scope_name if scope_name.length() <= MAX_NAME_CHARS else scope_name.substr(0, MAX_NAME_CHARS)
 	var tid := OS.get_thread_caller_id()
 	if tid == _main_tid:
-		var name_id: int = _main_names.get(scope_name, 0)
-		if name_id == 0 and not scope_name.is_empty():
-			name_id = _intern_main_name(scope_name)
+		var name_id := 0
+		if not key.is_empty():
+			name_id = _main_names.get(key, 0)
+			if name_id == 0:
+				name_id = _intern_main_name(key)
+				if name_id == 0:
+					return
 		var idx := _cur_idx
 		if idx >= _cur_cap:
 			if not _advance_main_chunk():
@@ -267,7 +276,7 @@ func end(scope_name: String = "") -> void:
 		_cur_meta[idx] = (name_id << 2) | KIND_END
 		_cur_idx = idx + 1
 	else:
-		_record_worker(tid, scope_name, KIND_END)
+		_record_worker(tid, key, KIND_END)
 
 
 ## Records a numeric counter sample on the calling thread. Non-finite values (NaN, +/-Inf) and empty names
@@ -277,19 +286,21 @@ func counter(counter_name: String, value: float) -> void:
 		return
 	if counter_name.is_empty():
 		return
+	var key := counter_name if counter_name.length() <= MAX_NAME_CHARS else counter_name.substr(0, MAX_NAME_CHARS)
 	var tid := OS.get_thread_caller_id()
 	if not is_finite(value):
 		if tid == _main_tid:
 			_main_invalid_values += 1
 		else:
 			_worker_mutex.lock()
-			_worker_invalid_values += 1
+			if _recording:
+				_worker_invalid_values += 1
 			_worker_mutex.unlock()
 		return
 	if tid == _main_tid:
-		var name_id: int = _main_names.get(counter_name, 0)
+		var name_id: int = _main_names.get(key, 0)
 		if name_id == 0:
-			name_id = _intern_main_name(counter_name)
+			name_id = _intern_main_name(key)
 			if name_id == 0:
 				return
 		var idx := _main_ctr_idx
@@ -302,7 +313,7 @@ func counter(counter_name: String, value: float) -> void:
 		_main_ctr_val[idx] = 0.0 if value == 0.0 else value
 		_main_ctr_idx = idx + 1
 	else:
-		_record_worker_counter(tid, counter_name, 0.0 if value == 0.0 else value)
+		_record_worker_counter(tid, key, 0.0 if value == 0.0 else value)
 
 
 ## Marks the start of a new frame on the main thread (works identically at 30, 60, 144 fps or variable rates).
@@ -462,8 +473,10 @@ func save_file(path: String) -> Dictionary:
 
 ## Reconstructs per-thread nested scopes, frames, unclosed scopes and slowest functions directly in GDScript
 ## (used by `AaaTraceView` and headless checks). Call after `stop()` or while paused.
+## Set `include_spans = true` with `spans_frame >= 0` to materialize spans only for that frame (and bucketed
+## by thread ID in `spans_by_tid`), avoiding full-trace span allocations on long recordings.
 func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int = 20,
-		include_spans: bool = false) -> Dictionary:
+		include_spans: bool = false, spans_frame: int = -1) -> Dictionary:
 	var fps := target_fps if is_finite(target_fps) and target_fps > 0.0 else 60.0
 	var budget_ms := 1000.0 / fps
 	var w_limit := maxi(worst_count, 0)
@@ -530,7 +543,7 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 			pauses.append(pause_open - start_us)
 			pauses.append(maxi(stop_us, pause_open) - start_us)
 
-	# Build frame windows [start_us, end_us, active_us].
+	# Build frame windows [start_us, end_us, active_us] keeping every explicit mark_frame().
 	var frames: Array[Dictionary] = []
 	var total_events := 0
 	for rt: Dictionary in raw_threads:
@@ -539,15 +552,15 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 		for fi in frame_marks.size():
 			var f_start := frame_marks[fi]
 			var f_end := frame_marks[fi + 1] if fi + 1 < frame_marks.size() else maxi(stop_us, f_start)
-			if fi == frame_marks.size() - 1 and f_end <= f_start:
-				continue
+			var start_active := _compact_us(f_start - start_us, pauses)
 			var active_us := _active_duration_us(f_start - start_us, f_end - start_us, pauses)
 			frames.append({
 				"frame": frames.size(),
 				"start_us": f_start,
 				"start_rel_us": f_start - start_us,
+				"start_active_us": start_active,
 				"end_us": f_end,
-				"start_ms": (f_start - start_us) / 1000.0,
+				"start_ms": start_active / 1000.0,
 				"duration_ms": active_us / 1000.0,
 				"over_budget_ms": maxf(0.0, active_us / 1000.0 - budget_ms),
 			})
@@ -557,6 +570,7 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 			"frame": 0,
 			"start_us": start_us,
 			"start_rel_us": 0,
+			"start_active_us": 0,
 			"end_us": maxi(stop_us, start_us),
 			"start_ms": 0.0,
 			"duration_ms": active_us / 1000.0,
@@ -568,6 +582,7 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 	var scope_stats: Dictionary[String, Dictionary] = {}
 	var thread_summaries: Array[Dictionary] = []
 	var all_spans: Array[Dictionary] = []
+	var spans_by_tid: Dictionary[int, Array] = {}
 	var counter_stats: Dictionary[String, Dictionary] = {}
 	var total_scopes := 0
 	var total_counters := 0
@@ -582,6 +597,7 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 		var stack: Array[Dictionary] = []
 		var t_scopes := 0
 		var t_scope_us := 0
+		var tid_spans: Array = []
 
 		for i in ts_arr.size():
 			var ev_ts := ts_arr[i]
@@ -600,7 +616,8 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 			elif kind == KIND_END:
 				var ename := names[nid - 1] if nid >= 1 and nid <= names.size() else ""
 				if stack.is_empty():
-					unmatched.append({"name": ename, "thread": t_name, "tid": compact_tid, "ts_ms": (ev_ts - start_us) / 1000.0})
+					unmatched.append({"name": ename, "thread": t_name, "tid": compact_tid,
+							"ts_ms": _compact_us(ev_ts - start_us, pauses) / 1000.0})
 					continue
 				var match_idx := stack.size() - 1
 				if not ename.is_empty() and String(stack[match_idx]["name"]) != ename:
@@ -610,19 +627,24 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 							match_idx = si
 							break
 					if match_idx < 0:
-						unmatched.append({"name": ename, "thread": t_name, "tid": compact_tid, "ts_ms": (ev_ts - start_us) / 1000.0})
+						unmatched.append({"name": ename, "thread": t_name, "tid": compact_tid,
+								"ts_ms": _compact_us(ev_ts - start_us, pauses) / 1000.0})
 						continue
 					while stack.size() - 1 > match_idx:
 						var leaked: Dictionary = stack.pop_back()
+						# Roll closed child time under the unwound unclosed scope up to the surviving parent.
+						var surv: Dictionary = stack[stack.size() - 1]
+						surv["children_us"] = int(surv["children_us"]) + int(leaked["children_us"])
 						unclosed.append({
 							"name": leaked["name"],
 							"thread": t_name,
 							"tid": compact_tid,
 							"frame": leaked["frame"],
-							"start_ms": (int(leaked["start_us"]) - start_us) / 1000.0,
+							"start_ms": _compact_us(int(leaked["start_us"]) - start_us, pauses) / 1000.0,
 						})
 				var opened: Dictionary = stack.pop_back()
-				var dur_us := maxi(0, ev_ts - int(opened["start_us"]))
+				var open_rel := int(opened["start_us"]) - start_us
+				var dur_us := _active_duration_us(open_rel, ev_ts - start_us, pauses)
 				var child_us: int = opened["children_us"]
 				if child_us > dur_us:
 					nesting_valid = false
@@ -644,28 +666,40 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 				agg["max_us"] = maxi(int(agg["max_us"]), dur_us)
 				agg["calls"] = int(agg["calls"]) + 1
 				(agg["threads"] as Dictionary)[t_name] = true
-				if include_spans:
-					all_spans.append({
+				var s_frame: int = opened["frame"]
+				if include_spans and (spans_frame < 0 or s_frame == spans_frame):
+					var span_dict := {
 						"name": s_name,
 						"tid": compact_tid,
 						"thread": t_name,
-						"frame": opened["frame"],
+						"frame": s_frame,
 						"depth": opened["depth"],
-						"start_us": int(opened["start_us"]) - start_us,
+						"start_us": _compact_us(open_rel, pauses),
 						"dur_us": dur_us,
 						"self_us": self_us,
 						"children_us": child_us,
-					})
+					}
+					all_spans.append(span_dict)
+					tid_spans.append(span_dict)
 
 		while not stack.is_empty():
 			var leftover: Dictionary = stack.pop_back()
+			var leftover_children: int = leftover["children_us"]
+			if not stack.is_empty():
+				var parent_rem: Dictionary = stack[stack.size() - 1]
+				parent_rem["children_us"] = int(parent_rem["children_us"]) + leftover_children
+			else:
+				t_scope_us += leftover_children
 			unclosed.append({
 				"name": leftover["name"],
 				"thread": t_name,
 				"tid": compact_tid,
 				"frame": leftover["frame"],
-				"start_ms": (int(leftover["start_us"]) - start_us) / 1000.0,
+				"start_ms": _compact_us(int(leftover["start_us"]) - start_us, pauses) / 1000.0,
 			})
+
+		if include_spans:
+			spans_by_tid[compact_tid] = tid_spans
 
 		thread_summaries.append({
 			"tid": compact_tid,
@@ -677,6 +711,7 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 		})
 
 		var ctr: Dictionary = rt["ctr"]
+		var ctr_ts_arr: PackedInt64Array = ctr["ts"]
 		var ctr_names: PackedInt32Array = ctr["name_ids"]
 		var ctr_vals: PackedFloat64Array = ctr["values"]
 		total_counters += ctr_names.size()
@@ -684,25 +719,32 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 			var cnid := ctr_names[ci]
 			var cname := names[cnid - 1] if cnid >= 1 and cnid <= names.size() else "(unknown)"
 			var val := ctr_vals[ci]
+			var cts := ctr_ts_arr[ci]
 			var c_agg: Dictionary = counter_stats.get(cname, {})
 			if c_agg.is_empty():
-				counter_stats[cname] = {"count": 1, "min": val, "max": val, "sum": val, "last": val}
+				counter_stats[cname] = {
+					"count": 1, "min": val, "max": val, "mean": val, "last": val, "last_ts": cts,
+				}
 			else:
-				c_agg["count"] = int(c_agg["count"]) + 1
+				var new_cnt := int(c_agg["count"]) + 1
+				var old_mean: float = c_agg["mean"]
+				c_agg["count"] = new_cnt
 				c_agg["min"] = minf(float(c_agg["min"]), val)
 				c_agg["max"] = maxf(float(c_agg["max"]), val)
-				c_agg["sum"] = float(c_agg["sum"]) + val
-				c_agg["last"] = val
+				# Overflow-safe incremental mean for arbitrary finite float64 values.
+				c_agg["mean"] = old_mean + (val / float(new_cnt) - old_mean / float(new_cnt))
+				if cts >= int(c_agg["last_ts"]):
+					c_agg["last"] = val
+					c_agg["last_ts"] = cts
 
 	var counters_out: Dictionary = {}
 	for cname: String in counter_stats:
 		var c_agg: Dictionary = counter_stats[cname]
-		var cnt: int = c_agg["count"]
 		counters_out[cname] = {
-			"count": cnt,
+			"count": int(c_agg["count"]),
 			"min": c_agg["min"],
 			"max": c_agg["max"],
-			"mean": float(c_agg["sum"]) / float(maxi(cnt, 1)),
+			"mean": c_agg["mean"],
 			"last": c_agg["last"],
 		}
 
@@ -753,6 +795,7 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 		"memory_bytes": mem,
 		"nesting_valid": nesting_valid,
 		"threads": thread_summaries,
+		"frames": frames,
 		"worst_frames": worst_frames,
 		"top_scopes": top_scopes,
 		"counters": counters_out,
@@ -760,9 +803,20 @@ func summarize(target_fps: float = 60.0, worst_count: int = 10, top_count: int =
 		"unmatched_ends": unmatched,
 	}
 	if include_spans:
-		out["frames"] = frames
 		out["spans"] = all_spans
+		out["spans_by_tid"] = spans_by_tid
 	return out
+
+
+## Returns only the spans belonging to `frame_index`, pre-bucketed by compact `tid`, so `AaaTraceView` avoids
+## allocating span dictionaries for all other frames on long recordings.
+func frame_spans(frame_index: int, target_fps: float = 60.0) -> Dictionary:
+	var res := summarize(target_fps, 0, 0, true, frame_index)
+	return {
+		"frame_index": frame_index,
+		"spans_by_tid": res.get("spans_by_tid", {}),
+		"span_count": (res.get("spans", []) as Array).size(),
+	}
 
 
 # --- internal helpers -----------------------------------------------------------------------------------------
@@ -814,37 +868,23 @@ func _notify_listeners(event_kind: String) -> void:
 		_listeners.erase(cb)
 
 
-func _intern_main_name(scope_name: String) -> int:
+func _intern_main_name(key: String) -> int:
 	if _main_id_to_name.size() >= MAX_NAMES:
 		_main_dropped_events += 1
 		return 0
-	var stored := scope_name.substr(0, MAX_NAME_CHARS) if scope_name.length() > MAX_NAME_CHARS else scope_name
-	var existing: int = _main_names.get(stored, 0)
-	if existing != 0:
-		_main_names[scope_name] = existing
-		return existing
 	var new_id := _main_id_to_name.size() + 1
-	_main_id_to_name.append(stored)
-	_main_names[stored] = new_id
-	if stored != scope_name:
-		_main_names[scope_name] = new_id
+	_main_id_to_name.append(key)
+	_main_names[key] = new_id
 	return new_id
 
 
-func _intern_worker_name_locked(scope_name: String) -> int:
+func _intern_worker_name_locked(key: String) -> int:
 	if _worker_id_to_name.size() >= MAX_NAMES:
 		_worker_dropped_events += 1
 		return 0
-	var stored := scope_name.substr(0, MAX_NAME_CHARS) if scope_name.length() > MAX_NAME_CHARS else scope_name
-	var existing: int = _worker_names.get(stored, 0)
-	if existing != 0:
-		_worker_names[scope_name] = existing
-		return existing
 	var new_id := _worker_id_to_name.size() + 1
-	_worker_id_to_name.append(stored)
-	_worker_names[stored] = new_id
-	if stored != scope_name:
-		_worker_names[scope_name] = new_id
+	_worker_id_to_name.append(key)
+	_worker_names[key] = new_id
 	return new_id
 
 
@@ -946,6 +986,9 @@ func _record_worker(tid: int, scope_name: String, kind: int) -> void:
 		name_id = _worker_names.get(scope_name, 0)
 		if name_id == 0:
 			name_id = _intern_worker_name_locked(scope_name)
+			if name_id == 0:
+				_worker_mutex.unlock()
+				return
 	var track := _get_or_create_worker_locked(tid)
 	if track.cur_idx >= track.cur_cap:
 		var need := WORKER_CHUNK_EVENTS * BYTES_PER_EVENT
@@ -1239,6 +1282,10 @@ static func _collect_counters(chunks: Array[_CounterChunk], cur_ts: PackedInt64A
 		vl_out[pos] = cur_val[i]
 		pos += 1
 	return {"ts": ts_out, "name_ids": nm_out, "values": vl_out}
+
+
+static func _compact_us(rel_us: int, pauses: PackedInt64Array) -> int:
+	return _active_duration_us(0, maxi(0, rel_us), pauses)
 
 
 static func _active_duration_us(start_rel: int, end_rel: int, pauses: PackedInt64Array) -> int:
