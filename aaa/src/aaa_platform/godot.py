@@ -763,7 +763,8 @@ def request_timeout(payload: dict[str, Any]) -> float:
         return 1800.0  # the runner gives each checkpoint up to 25 s of game time; slow machines run slower
     if op == "explore":
         minutes = payload.get("minutes", 1.0)
-        mins = float(minutes) if isinstance(minutes, int | float) else 1.0
+        mins = float(minutes) if isinstance(minutes, int | float) and math.isfinite(minutes) else 1.0
+        mins = max(0.01, min(mins, 240.0))
         return max(300.0, mins * 180.0 + 180.0)
     if op in ("perf", "input", "device"):
         return duration + 120.0

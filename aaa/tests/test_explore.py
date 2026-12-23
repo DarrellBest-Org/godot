@@ -14,6 +14,7 @@ from PIL import Image
 from aaa_platform import cli, explore
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
+from aaa_platform.godot import request_timeout
 from aaa_platform.service import Platform
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -204,6 +205,14 @@ def test_cli_explore_parser_and_exit_codes(
         assert body["cpu_ms"] <= explore.BOT_CPU_LIMIT_MS
 
 
+def test_degenerate_coverage_and_explore_request_timeout(tmp_path: Path) -> None:
+    empty_report = {"coverage": {"cell_size": 0.0}, "faults": [], "game_seconds": 0.0, "cpu_ms": 0.0}
+    out = explore.render_coverage_map(empty_report, tmp_path / "empty_map.png")
+    assert out.is_file() and out.stat().st_size > 100
+    assert request_timeout({"op": "explore", "minutes": float("nan")}) >= 300.0
+    assert request_timeout({"op": "explore", "minutes": 10.0}) >= 1800.0
+
+
 # --- Godot headless integration check -------------------------------------------------------------------------------
 
 
@@ -253,7 +262,25 @@ def test_explorer_20_seeded_faults_clean_repro_determinism_and_budget(tmp_path: 
     assert report["memory_bytes"] < 4 * 1024 * 1024, report["memory_bytes"]
     assert report["orphans"] == 0, report["orphans"]
 
-    # 7. Proof: coverage map PNG written by Godot and annotated PNG rendered by Python both exist with marked faults.
+    # 7. Targeted regression checks for game-agnostic input, ramps/elevation, deep pits, error overflow,
+    #    freed player, exhausted frontier patrol, and void corner grazing.
+    reg = report["regressions"]
+    assert reg["os_engine_errors"] == 0, reg
+    assert reg["missing_actions"]["os_errors_during"] == 0 and reg["missing_actions"]["fault_count"] == 0, reg
+    assert reg["missing_actions"]["visited_count"] >= 4, reg
+    assert reg["ramp_elevation"]["stop_reason"] == "explored", reg["ramp_elevation"]
+    assert reg["ramp_elevation"]["upper_visited"] >= 4 and reg["ramp_elevation"]["upper_hole_found"] is True, reg
+    assert reg["ramp_elevation"]["false_faults"] == 0, reg["ramp_elevation"]
+    assert reg["deep_pit_landing"]["hole_found"] is True, reg["deep_pit_landing"]
+    assert reg["error_overflow"]["fault_count"] == 1, reg["error_overflow"]
+    assert reg["error_overflow"]["stale_seen"] is False and reg["error_overflow"]["overflow_seen"] is True, reg
+    assert reg["player_freed"]["emitted"] is True and reg["player_freed"]["reason"] == "player_freed", reg
+    assert reg["exhausted_patrol"]["stop_reason"] == "time_limit", reg["exhausted_patrol"]
+    assert reg["exhausted_patrol"]["cpu_ms"] <= 2.0 * explore.BOT_CPU_LIMIT_MS, reg["exhausted_patrol"]
+    assert reg["exhausted_patrol"]["isolated_cpu_ms"] <= 2.0 * explore.BOT_CPU_LIMIT_MS, reg["exhausted_patrol"]
+    assert reg["corner_graze"]["false_hole_reported"] is False, reg["corner_graze"]
+
+    # 8. Proof: coverage map PNG written by Godot and annotated PNG rendered by Python both exist with marked faults.
     assert seeded["coverage_map_saved"] is True and Path(seeded["coverage_map_path"]).is_file()
     explore_data = json.loads(Path(seeded["explore_json_path"]).read_text(encoding="utf-8"))
     for fault in explore_data["faults"]:

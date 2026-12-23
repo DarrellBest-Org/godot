@@ -92,6 +92,7 @@ var _safe_head := 0
 var _safe_count := 0
 var _spawn_pos := Vector3.ZERO
 var _spawn_yaw := 0.0
+var _last_floor_y := 0.0
 var _min_safe_floor_y := 0.0
 var _elev_anchor := Vector3.ZERO
 
@@ -105,6 +106,10 @@ var _elapsed := 0.0
 var _tick_count := 0
 var _recover_ticks := 0
 var _seen_errors := 0
+var _seen_error_entries := 0
+var _error_overflow_reported := false
+var _last_bfs_tail := 0
+var _replan_cooldown := 0.0
 
 var _on_floor_prev := true
 var _air_time := 0.0
@@ -156,6 +161,9 @@ func begin(harness: Node, player: Node3D, error_log: RefCounted = null) -> void:
 	_player = player
 	_error_log = error_log
 	_rng.seed = explore_seed
+	if _player == null or not is_instance_valid(_player):
+		_finish("player_freed")
+		return
 	_allocate_buffers()
 	_reset_state()
 	_active = true
@@ -204,6 +212,7 @@ func _reset_state() -> void:
 	_origin_z = pos.z
 	_spawn_pos = pos
 	_spawn_yaw = _player.global_rotation_degrees.y
+	_last_floor_y = pos.y
 	_min_safe_floor_y = pos.y
 	_elev_anchor = pos
 	_safe_pos[0] = pos
@@ -220,6 +229,10 @@ func _reset_state() -> void:
 	_tick_count = 0
 	_recover_ticks = 0
 	_seen_errors = _current_error_count()
+	_seen_error_entries = _current_error_entry_count()
+	_error_overflow_reported = false
+	_last_bfs_tail = 0
+	_replan_cooldown = 0.0
 	_on_floor_prev = true
 	_air_time = 0.0
 	_air_entry_pos = pos
@@ -243,7 +256,10 @@ func _reset_state() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not _active or _player == null or not is_instance_valid(_player) or get_tree().paused:
+	if not _active or get_tree().paused:
+		return
+	if _player == null or not is_instance_valid(_player):
+		_finish("player_freed")
 		return
 	var t0 := Time.get_ticks_usec()
 	_step(delta)
@@ -261,13 +277,14 @@ func _step(delta: float) -> void:
 	_elapsed += delta
 	_tick_count += 1
 	if _jump_release_next:
-		Input.action_release(&"jump")
+		_release(&"jump")
 		_jump_release_next = false
 
 	var pos := _player.global_position
 	var on_floor := _is_player_on_floor()
 	var vel_y := _player_vel_y()
 	var space := _player.get_world_3d().direct_space_state
+	var was_on_floor := _on_floor_prev
 
 	_check_errors(pos)
 
@@ -281,7 +298,7 @@ func _step(delta: float) -> void:
 		return
 
 	# Track leaving floor so fall/pit reports carry the exact entry rim spot.
-	if _on_floor_prev and not on_floor:
+	if was_on_floor and not on_floor:
 		_air_time = 0.0
 		_air_entry_pos = pos
 		_air_entry_yaw = _player.global_rotation_degrees.y
@@ -309,11 +326,12 @@ func _step(delta: float) -> void:
 		_recover_from(fault_at)
 		return
 
-	# 2. Dropped into a sunken floor hole / pit (landed well below safe floor).
-	if on_floor and pos.y < _min_safe_floor_y - hole_drop_min and pos.y > _min_safe_floor_y - fall_depth:
-		var fault_at := Vector3(pos.x, _min_safe_floor_y, pos.z)
+	# 2. Dropped into a sunken floor hole / pit (any sheer drop >= hole_drop_min landing on a floor, even below fall_depth).
+	if on_floor and not was_on_floor and (_air_entry_pos.y - pos.y) >= hole_drop_min:
+		var drop := _air_entry_pos.y - pos.y
+		var fault_at := Vector3(pos.x, _air_entry_pos.y, pos.z)
 		_record_fault("hole", _air_entry_pos, _air_entry_yaw, fault_at,
-				"dropped %.2f m into floor pit" % [_min_safe_floor_y - pos.y])
+				"dropped %.2f m into floor pit" % drop)
 		_mark_hazard_at(pos.x, pos.z)
 		_mark_current_target_hazard()
 		_recover_from(fault_at)
@@ -333,19 +351,23 @@ func _step(delta: float) -> void:
 		_step_escape(delta, pos)
 		return
 
-	# Update safe floor elevation and safe recovery history only when walking freely.
+	# Update continuous floor elevation (ramps, stairs, upper floors) without accepting sudden trap drops.
 	if on_floor:
-		var elev_diff := absf(pos.y - _min_safe_floor_y)
-		if elev_diff <= 0.55:
+		var step_diff := absf(pos.y - _last_floor_y)
+		if (was_on_floor and step_diff <= 0.6) or step_diff <= 0.55:
+			_last_floor_y = pos.y
+			_min_safe_floor_y = minf(_min_safe_floor_y, pos.y)
 			_elev_anchor = pos
 			_maybe_push_safe(pos)
 		else:
 			var ed := Vector2(pos.x - _elev_anchor.x, pos.z - _elev_anchor.z).length()
-			if ed >= 2.0 and pos.y > _min_safe_floor_y - hole_drop_min:
+			if ed >= 2.0:
+				_last_floor_y = pos.y
 				_min_safe_floor_y = minf(_min_safe_floor_y, pos.y)
 				_elev_anchor = pos
 				_maybe_push_safe(pos)
 
+		var elev_diff := absf(pos.y - _last_floor_y)
 		# Mark current cell visited once near its centre and discover unobstructed neighbours.
 		var cidx := _world_to_cell(pos.x, pos.z)
 		if cidx >= 0 and elev_diff <= 0.55:
@@ -365,12 +387,16 @@ func _step(delta: float) -> void:
 
 	# 4. Path following & frontier selection.
 	if _path_pos >= _path_len:
+		if _replan_cooldown > 0.0:
+			_replan_cooldown -= delta
+			_release_movement()
+			return
 		if not _plan_next_frontier(pos, space):
 			if stop_when_explored:
 				_finish("explored")
 				return
-			_reset_exhausted_frontier(pos)
-			if not _plan_next_frontier(pos, space):
+			if not _reset_exhausted_frontier(pos) or not _plan_next_frontier(pos, space):
+				_replan_cooldown = 0.5
 				_release_movement()
 				return
 
@@ -396,11 +422,11 @@ func _step(delta: float) -> void:
 	var target_world := Vector3(_cell_world_x(target_idx % grid_size), pos.y, _cell_world_z(_cell_z(target_idx)))
 	var yaw_err := _turn_towards(target_world)
 	if absf(yaw_err) < 35.0:
-		Input.action_press(&"move_forward")
+		_press(&"move_forward")
 		if absf(yaw_err) < 15.0 and _path_pos < _path_len - 1:
-			Input.action_press(&"sprint")
+			_press(&"sprint")
 		else:
-			Input.action_release(&"sprint")
+			_release(&"sprint")
 		# Track progress for stuck detection.
 		var moved := Vector2(pos.x - _progress_pos.x, pos.z - _progress_pos.z).length()
 		if moved >= 0.25:
@@ -411,8 +437,8 @@ func _step(delta: float) -> void:
 			if _progress_time >= STUCK_TRIGGER_SECONDS:
 				_begin_escape(pos)
 	else:
-		Input.action_release(&"move_forward")
-		Input.action_release(&"sprint")
+		_release(&"move_forward")
+		_release(&"sprint")
 
 
 ## Probes the floor directly ahead for sunken pits (`>= hole_drop_min` m) or narrow void seams/cracks.
@@ -431,15 +457,15 @@ func _probe_hole_ahead(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool:
 		return false
 
 	var p1 := pos + fwd * 0.45
-	var r1 := _ray_down(space, p1, pos.y + 0.4, pos.y - fall_depth - 2.0)
+	var r1 := _ray_down(space, p1, pos.y + 0.65, pos.y - fall_depth - 2.0)
 	var yaw := _player.global_rotation_degrees.y
 
 	if not r1.is_empty():
 		var hit_y := (r1["position"] as Vector3).y
 		var drop := pos.y - hit_y
-		if drop >= hole_drop_min and drop < fall_depth:
+		if drop >= hole_drop_min:
 			var p2 := pos + fwd * 0.53
-			var r2 := _ray_down(space, p2, pos.y + 0.4, pos.y - fall_depth - 2.0)
+			var r2 := _ray_down(space, p2, pos.y + 0.65, pos.y - fall_depth - 2.0)
 			if not r2.is_empty() and (pos.y - (r2["position"] as Vector3).y) >= hole_drop_min:
 				var pit_spot := Vector3(p1.x, pos.y, p1.z)
 				_record_fault("hole", pos, yaw, pit_spot,
@@ -459,26 +485,30 @@ func _probe_hole_ahead(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool:
 
 	# First ray missed completely (void): confirm at +8 cm to rule out zero-width tile seams.
 	var p2 := pos + fwd * 0.53
-	if not _ray_down(space, p2, pos.y + 0.4, pos.y - fall_depth - 2.0).is_empty():
+	if not _ray_down(space, p2, pos.y + 0.65, pos.y - fall_depth - 2.0).is_empty():
 		return false
 
-	# Narrow void crack/seam vs wide open drop: check if solid floor resumes across or on both sides.
-	var far_floor := false
-	if not _ray_hits(space, waist_from, waist_from + fwd * 1.10):
-		var r_far := _ray_down(space, pos + fwd * 1.05, pos.y + 0.4, pos.y - 1.0)
-		far_floor = not r_far.is_empty() and absf((r_far["position"] as Vector3).y - pos.y) < 0.6
-	var left_floor := false
-	var right_floor := false
-	if not far_floor:
-		var r_l := _ray_down(space, p1 - right * 0.45, pos.y + 0.4, pos.y - 1.0)
-		var r_r := _ray_down(space, p1 + right * 0.45, pos.y + 0.4, pos.y - 1.0)
-		left_floor = not r_l.is_empty() and absf((r_l["position"] as Vector3).y - pos.y) < 0.6
-		right_floor = not r_r.is_empty() and absf((r_r["position"] as Vector3).y - pos.y) < 0.6
+	# Narrow void crack/seam vs wide open drop (or diagonal corner graze of a wide void):
+	# require solid floor across the full width of the far rim (centre + both sides), OR both sides of the gap.
+	var far_solid := false
+	if not _ray_hits(space, waist_from, waist_from + fwd * 1.00):
+		var p_far := pos + fwd * 0.95
+		if _floor_near(space, p_far, pos.y) and _floor_near(space, p_far - right * 0.45, pos.y) \
+				and _floor_near(space, p_far + right * 0.45, pos.y):
+			far_solid = true
+	var sides_solid := false
+	if not far_solid:
+		sides_solid = _floor_near(space, p1 - right * 0.45, pos.y) and _floor_near(space, p1 + right * 0.45, pos.y)
 
-	if far_floor or (left_floor and right_floor):
+	if far_solid or sides_solid:
 		_record_fault("hole", pos, yaw, Vector3(p1.x, pos.y, p1.z),
 				"floor void gap / missing collider seam")
 	return false
+
+
+func _floor_near(space: PhysicsDirectSpaceState3D, at: Vector3, ref_y: float) -> bool:
+	var hit := _ray_down(space, at, ref_y + 0.65, ref_y - 1.0)
+	return not hit.is_empty() and absf((hit["position"] as Vector3).y - ref_y) < 0.6
 
 
 func _begin_escape(pos: Vector3) -> void:
@@ -518,20 +548,20 @@ func _step_escape(delta: float, pos: Vector3) -> void:
 		_escape_phase = phase
 		match phase:
 			0:
-				Input.action_press(&"move_back")
+				_press(&"move_back")
 			1:
-				Input.action_press(&"move_back")
-				Input.action_press(&"move_left")
+				_press(&"move_back")
+				_press(&"move_left")
 				_tap_jump()
 			2:
-				Input.action_press(&"move_back")
-				Input.action_press(&"move_right")
+				_press(&"move_back")
+				_press(&"move_right")
 				_tap_jump()
 			3:
-				Input.action_press(&"move_forward")
+				_press(&"move_forward")
 				_tap_jump()
 			4:
-				Input.action_press(&"move_forward")
+				_press(&"move_forward")
 				_tap_jump()
 
 	if phase == 3:
@@ -541,8 +571,19 @@ func _step_escape(delta: float, pos: Vector3) -> void:
 
 
 func _tap_jump() -> void:
-	Input.action_press(&"jump")
-	_jump_release_next = true
+	if InputMap.has_action(&"jump"):
+		Input.action_press(&"jump")
+		_jump_release_next = true
+
+
+func _press(action: StringName) -> void:
+	if InputMap.has_action(action):
+		Input.action_press(action)
+
+
+func _release(action: StringName) -> void:
+	if InputMap.has_action(action):
+		Input.action_release(action)
 
 
 func _visit_cell(cidx: int, cx: int, cz: int, pos: Vector3, space: PhysicsDirectSpaceState3D) -> void:
@@ -571,9 +612,10 @@ func _visit_cell(cidx: int, cx: int, cz: int, pos: Vector3, space: PhysicsDirect
 func _plan_next_frontier(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool:
 	var start := _world_to_cell(pos.x, pos.z)
 	if start < 0:
+		_last_bfs_tail = 0
 		return false
 	if _cells[start] == CELL_UNKNOWN or _cells[start] == CELL_OPEN:
-		if absf(pos.y - _min_safe_floor_y) <= 0.55:
+		if absf(pos.y - _last_floor_y) <= 0.55:
 			_visit_cell(start, start % grid_size, _cell_z(start), pos, space)
 
 	_bfs_gen += 1
@@ -617,6 +659,7 @@ func _plan_next_frontier(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool
 			_bfs_queue[tail] = nidx
 			tail += 1
 
+	_last_bfs_tail = tail
 	if found < 0:
 		_path_len = 0
 		_path_pos = 0
@@ -639,17 +682,22 @@ func _plan_next_frontier(pos: Vector3, space: PhysicsDirectSpaceState3D) -> bool
 	return _path_len > 0
 
 
-func _reset_exhausted_frontier(pos: Vector3) -> void:
+## Picks the least-visited cell that was actually reached in the last BFS (`_bfs_queue[1 .. _last_bfs_tail - 1]`),
+## keeping patrol O(reachable) instead of scanning all 16,384 cells or picking unreachable cells.
+func _reset_exhausted_frontier(pos: Vector3) -> bool:
 	_frontier_resets += 1
 	var cur := _world_to_cell(pos.x, pos.z)
 	var best := -1
 	var best_visits := 1 << 30
-	for idx in _cell_count:
+	for i in range(1, _last_bfs_tail):
+		var idx := _bfs_queue[i]
 		if _cells[idx] == CELL_VISITED and idx != cur and _cell_visits[idx] < best_visits:
 			best_visits = _cell_visits[idx]
 			best = idx
 	if best >= 0:
 		_cells[best] = CELL_OPEN
+		return true
+	return false
 
 
 func _update_current_edge(pos: Vector3) -> void:
@@ -727,10 +775,13 @@ func _recover_from(fault_at: Vector3) -> void:
 	_air_entry_yaw = best_yaw
 	_air_entry_locked = false
 	_on_floor_prev = true
+	_last_floor_y = best_pos.y
+	_elev_anchor = best_pos
 	_path_len = 0
 	_path_pos = 0
 	_progress_pos = best_pos
 	_progress_time = 0.0
+	_replan_cooldown = 0.0
 	_state = STATE_RECOVER
 	_recover_ticks = 3
 
@@ -741,13 +792,17 @@ func _check_errors(pos: Vector3) -> void:
 		return
 	var snap: Dictionary = _error_log.call(&"snapshot")
 	var errors: Array = snap.get("errors", [])
-	var added := now - _seen_errors
-	var start := maxi(0, errors.size() - added)
 	var yaw := _player.global_rotation_degrees.y
-	for i in range(start, errors.size()):
-		var entry: Dictionary = errors[i]
-		var msg := String(entry.get("message", "engine error"))
-		_record_fault("error", pos, yaw, pos, msg)
+	if _seen_error_entries < errors.size():
+		for i in range(_seen_error_entries, errors.size()):
+			var entry: Dictionary = errors[i]
+			var msg := String(entry.get("message", "engine error"))
+			_record_fault("error", pos, yaw, pos, msg)
+		_seen_error_entries = errors.size()
+	if now > errors.size() and not _error_overflow_reported:
+		_error_overflow_reported = true
+		_record_fault("error", pos, yaw, pos,
+				"error log overflow (%d additional error(s) beyond log cap %d)" % [now - errors.size(), errors.size()])
 	_seen_errors = now
 
 
@@ -755,6 +810,13 @@ func _current_error_count() -> int:
 	if _error_log == null:
 		return 0
 	return int(_error_log.call(&"error_count"))
+
+
+func _current_error_entry_count() -> int:
+	if _error_log == null:
+		return 0
+	var snap: Dictionary = _error_log.call(&"snapshot")
+	return (snap.get("errors", []) as Array).size()
 
 
 func _record_fault(kind: String, spot_pos: Vector3, spot_yaw: float, fault_pos: Vector3, detail: String) -> void:

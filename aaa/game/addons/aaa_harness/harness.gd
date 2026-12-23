@@ -549,11 +549,12 @@ func run_explore(minutes: float, explore_seed: int = 0, cell_size: float = 1.5, 
 		stop_when_explored: bool = false) -> Dictionary:
 	if player() == null:
 		return {"ok": false, "reason": "no node in group aaa_player", "fault_count": 0, "faults": []}
+	var safe_minutes := clampf(minutes if is_finite(minutes) else 1.0, 0.01, 240.0)
 	var bot := Explorer.new()
-	bot.max_seconds = maxf(minutes, 0.01) * 60.0
+	bot.max_seconds = safe_minutes * 60.0
 	bot.explore_seed = explore_seed
-	bot.cell_size = clampf(cell_size, 0.5, 10.0)
-	bot.fall_depth = clampf(fall_depth, 1.0, 200.0)
+	bot.cell_size = clampf(cell_size if is_finite(cell_size) else 1.5, 0.5, 10.0)
+	bot.fall_depth = clampf(fall_depth if is_finite(fall_depth) else 6.0, 1.0, 200.0)
 	bot.stop_when_explored = stop_when_explored
 	bot.scene_flag = _scene_flag()
 	bot.coverage_map_path = safe_path("coverage_map_raw.png")

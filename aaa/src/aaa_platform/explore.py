@@ -118,7 +118,7 @@ def render_coverage_map(
     coverage: dict[str, Any] = explore_report.get("coverage") or {}
     raw_origin = coverage.get("origin") or [0.0, 0.0]
     world_origin = (float(raw_origin[0]), float(raw_origin[1]))
-    cell_size = float(coverage.get("cell_size", 1.5))
+    cell_size = max(float(coverage.get("cell_size", 1.5)), 0.1)
     layout = map_layout(coverage)
 
     img = Image.new("RGB", (int(layout["width"]), int(layout["height"])), BG_COLOR)

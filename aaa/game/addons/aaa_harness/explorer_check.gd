@@ -46,14 +46,14 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	var inp := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
 	var wish := (global_basis * Vector3(inp.x, 0.0, inp.y)).limit_length(1.0)
-	var speed := sprint_speed if Input.is_action_pressed(&"sprint") else walk_speed
+	var speed := sprint_speed if (InputMap.has_action(&"sprint") and Input.is_action_pressed(&"sprint")) else walk_speed
 	var horiz := Vector3(velocity.x, 0.0, velocity.z)
 	var rate := acceleration if is_on_floor() else air_control
 	horiz = horiz.move_toward(wish * speed, rate * delta)
 	velocity.x = horiz.x
 	velocity.z = horiz.z
 	if is_on_floor():
-		if Input.is_action_just_pressed(&"jump"):
+		if InputMap.has_action(&"jump") and Input.is_action_just_pressed(&"jump"):
 			velocity.y = jump_speed
 	else:
 		velocity.y -= _gravity * delta
@@ -71,6 +71,7 @@ func place(at: Vector3, yaw_degrees: float) -> void:
 """
 
 var _player_script: GDScript
+var _os_log: ErrorLog
 
 
 func _initialize() -> void:
@@ -86,6 +87,8 @@ func _run() -> void:
 		return
 	var work_dir := args[0]
 	DirAccess.make_dir_recursive_absolute(work_dir)
+	_os_log = ErrorLog.new()
+	OS.add_logger(_os_log)
 	_ensure_input_actions()
 	_player_script = GDScript.new()
 	_player_script.source_code = PLAYER_SCRIPT_SRC
@@ -101,6 +104,16 @@ func _run() -> void:
 	var seeded_out := await _run_seeded_and_repro(work_dir)
 	var clean := await _run_clean()
 	var det := await _check_determinism()
+	var regressions := {
+		"missing_actions": await _check_missing_actions(),
+		"ramp_elevation": await _check_ramp_elevation(),
+		"deep_pit_landing": await _check_deep_pit_landing(),
+		"error_overflow": await _check_error_overflow(),
+		"player_freed": await _check_player_freed(),
+		"exhausted_patrol": await _check_exhausted_patrol(),
+		"corner_graze": await _check_corner_graze(),
+		"os_engine_errors": _os_log.error_count(),
+	}
 
 	await process_frame
 	await process_frame
@@ -112,6 +125,7 @@ func _run() -> void:
 		"reproduction": seeded_out["reproduction"],
 		"clean": clean,
 		"determinism": det,
+		"regressions": regressions,
 		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
 	}
 	print("BUILD EXPLORER " + JSON.stringify(report))
@@ -429,7 +443,10 @@ func _reproduce_one(player: CharacterBody3D, err_log: ErrorLog, kind: String, sp
 
 func _probe_hole_repro(player: CharacterBody3D, space: PhysicsDirectSpaceState3D) -> bool:
 	var pos := player.global_position
-	var fwd := Vector3(-player.global_basis.z.x, 0.0, -player.global_basis.z.z).normalized()
+	var fwd := Vector3(-player.global_basis.z.x, 0.0, -player.global_basis.z.z)
+	if fwd.length_squared() < 1e-6:
+		return false
+	fwd = fwd.normalized()
 	var right := Vector3(-fwd.z, 0.0, fwd.x)
 	var excluded: Array[RID] = [player.get_rid()]
 	var q := PhysicsRayQueryParameters3D.new()
@@ -443,37 +460,401 @@ func _probe_hole_repro(player: CharacterBody3D, space: PhysicsDirectSpaceState3D
 		return false
 
 	var p1 := pos + fwd * 0.45
-	q.from = Vector3(p1.x, pos.y + 0.4, p1.z)
+	q.from = Vector3(p1.x, pos.y + 0.65, p1.z)
 	q.to = Vector3(p1.x, pos.y - 8.0, p1.z)
 	var r1 := space.intersect_ray(q)
 	if not r1.is_empty():
 		return pos.y - (r1["position"] as Vector3).y >= 1.8
 
 	var p2 := pos + fwd * 0.53
-	q.from = Vector3(p2.x, pos.y + 0.4, p2.z)
+	q.from = Vector3(p2.x, pos.y + 0.65, p2.z)
 	q.to = Vector3(p2.x, pos.y - 8.0, p2.z)
 	if not space.intersect_ray(q).is_empty():
 		return false
 
-	# Confirm floor resumes across or on both sides (narrow floor hole).
-	var p_far := pos + fwd * 1.05
-	q.from = Vector3(p_far.x, pos.y + 0.4, p_far.z)
-	q.to = Vector3(p_far.x, pos.y - 1.0, p_far.z)
-	if not space.intersect_ray(q).is_empty():
+	# Confirm floor resumes across the full far rim or on both sides (narrow floor hole, not a wide void corner).
+	var p_far := pos + fwd * 0.95
+	var far_c := _repro_floor_near(space, q, p_far, pos.y)
+	var far_l := _repro_floor_near(space, q, p_far - right * 0.45, pos.y)
+	var far_r := _repro_floor_near(space, q, p_far + right * 0.45, pos.y)
+	if far_c and far_l and far_r:
 		return true
-	q.from = Vector3(p1.x - right.x * 0.45, pos.y + 0.4, p1.z - right.z * 0.45)
-	q.to = Vector3(q.from.x, pos.y - 1.0, q.from.z)
-	var rl := not space.intersect_ray(q).is_empty()
-	q.from = Vector3(p1.x + right.x * 0.45, pos.y + 0.4, p1.z + right.z * 0.45)
-	q.to = Vector3(q.from.x, pos.y - 1.0, q.from.z)
-	var rr := not space.intersect_ray(q).is_empty()
+	var rl := _repro_floor_near(space, q, p1 - right * 0.45, pos.y)
+	var rr := _repro_floor_near(space, q, p1 + right * 0.45, pos.y)
 	return rl and rr
+
+
+static func _repro_floor_near(space: PhysicsDirectSpaceState3D, q: PhysicsRayQueryParameters3D,
+		at: Vector3, ref_y: float) -> bool:
+	q.from = Vector3(at.x, ref_y + 0.65, at.z)
+	q.to = Vector3(at.x, ref_y - 1.0, at.z)
+	var hit := space.intersect_ray(q)
+	return not hit.is_empty() and absf((hit["position"] as Vector3).y - ref_y) < 0.6
 
 
 func _release_all_inputs() -> void:
 	for action: StringName in [&"move_forward", &"move_back", &"move_left", &"move_right", &"sprint", &"jump"]:
-		if Input.is_action_pressed(action):
+		if InputMap.has_action(action) and Input.is_action_pressed(action):
 			Input.action_release(action)
+
+
+func _make_test_player(spawn: Vector3) -> CharacterBody3D:
+	var player := CharacterBody3D.new()
+	player.name = "Player"
+	player.set_script(_player_script)
+	player.collision_layer = 2
+	player.collision_mask = 1
+	player.floor_max_angle = 0.87
+	player.floor_snap_length = 0.3
+	var shape_node := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.3
+	cap.height = 1.8
+	shape_node.shape = cap
+	shape_node.position = Vector3(0.0, 0.9, 0.0)
+	player.add_child(shape_node)
+	player.position = spawn
+	return player
+
+
+func _make_walled_box_level(half_w: float, half_d: float, spawn: Vector3) -> Dictionary:
+	var level := Node3D.new()
+	var body := StaticBody3D.new()
+	level.add_child(body)
+	_add_box(body, Vector3(0.0, -FLOOR_THICK * 0.5, 0.0), Vector3(half_w * 2.0, FLOOR_THICK, half_d * 2.0))
+	var wy := WALL_HEIGHT * 0.5
+	var sx := half_w * 2.0 + WALL_THICK * 2.0
+	var sz := half_d * 2.0 + WALL_THICK * 2.0
+	_add_box(body, Vector3(0.0, wy, -(half_d + WALL_THICK * 0.5)), Vector3(sx, WALL_HEIGHT, WALL_THICK))
+	_add_box(body, Vector3(0.0, wy, half_d + WALL_THICK * 0.5), Vector3(sx, WALL_HEIGHT, WALL_THICK))
+	_add_box(body, Vector3(-(half_w + WALL_THICK * 0.5), wy, 0.0), Vector3(WALL_THICK, WALL_HEIGHT, sz))
+	_add_box(body, Vector3(half_w + WALL_THICK * 0.5, wy, 0.0), Vector3(WALL_THICK, WALL_HEIGHT, sz))
+	var player := _make_test_player(spawn)
+	level.add_child(player)
+	return {"root": level, "body": body, "player": player}
+
+
+## Regression #1: missing optional actions (`sprint`, `jump`) must never emit InputMap errors or false faults.
+func _check_missing_actions() -> Dictionary:
+	_release_all_inputs()
+	var err_before := _os_log.error_count()
+	if InputMap.has_action(&"sprint"):
+		InputMap.erase_action(&"sprint")
+	if InputMap.has_action(&"jump"):
+		InputMap.erase_action(&"jump")
+	var built := _make_walled_box_level(3.0, 3.0, Vector3(0.0, 0.05, 0.0))
+	var level: Node3D = built["root"]
+	var player: CharacterBody3D = built["player"]
+	# Add a knee-high obstacle (0.6 m tall, below 1.15 m chest ray) to force STATE_ESCAPE and jump attempt.
+	_add_box(built["body"] as StaticBody3D, Vector3(1.5, 0.3, 0.0), Vector3(0.6, 0.6, 0.6))
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+	var bot := Explorer.new()
+	bot.explore_seed = 7
+	bot.max_seconds = 8.0
+	bot.cell_size = 1.5
+	bot.stop_when_explored = false
+	level.add_child(bot)
+	bot.begin(null, player, _os_log)
+	var result: Dictionary = await bot.finished
+	level.free()
+	await process_frame
+	_ensure_input_actions()
+	var cov: Dictionary = result.get("coverage", {})
+	return {
+		"os_errors_during": _os_log.error_count() - err_before,
+		"fault_count": int(result.get("fault_count", 0)),
+		"visited_count": int(cov.get("visited_count", 0)),
+	}
+
+
+## Regression #2: walking up a smooth ramp to y=+2.0 m visits upper-floor cells and detects holes up there.
+func _check_ramp_elevation() -> Dictionary:
+	var level := Node3D.new()
+	var body := StaticBody3D.new()
+	level.add_child(body)
+	# Lower room: x in [-2.25, 1.5], z in [-2.25, 2.25], floor y=0.
+	_add_box(body, Vector3(-0.375, -FLOOR_THICK * 0.5, 0.0), Vector3(3.75, FLOOR_THICK, 4.5))
+	# Smooth ramp: x in [1.5, 7.5], y from 0.0 to 2.0 (slope 18.435 deg), z in [-2.25, 2.25].
+	var ramp_run := 6.0
+	var ramp_rise := 2.0
+	var ramp_len := sqrt(ramp_run * ramp_run + ramp_rise * ramp_rise)
+	var alpha := atan2(ramp_rise, ramp_run)
+	var ramp_t := 0.4
+	var ramp_cs := CollisionShape3D.new()
+	var ramp_box := BoxShape3D.new()
+	ramp_box.size = Vector3(ramp_len, ramp_t, 4.5)
+	ramp_cs.shape = ramp_box
+	ramp_cs.position = Vector3(4.5 - (ramp_t * 0.5) * (-sin(alpha)), 1.0 - (ramp_t * 0.5) * cos(alpha), 0.0)
+	ramp_cs.rotation = Vector3(0.0, 0.0, alpha)
+	body.add_child(ramp_cs)
+	# Upper platform: x in [7.5, 13.5], z in [-2.25, 2.25], y=2.0, with a 1.8 m x 1.8 m pit at (10.5, 0.0) depth 2.6 m.
+	var upper_rects: Array[Rect2] = [Rect2(7.5, -2.25, 6.0, 4.5)]
+	upper_rects = _subtract_rect(upper_rects, Rect2(10.5 - 0.9, -0.9, 1.8, 1.8))
+	for r in upper_rects:
+		_add_box(body, Vector3(r.position.x + r.size.x * 0.5, 2.0 - FLOOR_THICK * 0.5, r.position.y + r.size.y * 0.5),
+				Vector3(r.size.x, FLOOR_THICK, r.size.y))
+	# Pit under (10.5, 0.0): top at y=2.0, bottom at y=-0.6.
+	var pt := 0.12
+	var pwy := 2.0 - PIT_DEPTH * 0.5
+	_add_box(body, Vector3(10.5, 2.0 - PIT_DEPTH - FLOOR_THICK * 0.5, 0.0), Vector3(1.8 + pt * 2.0, FLOOR_THICK, 1.8 + pt * 2.0))
+	_add_box(body, Vector3(10.5 - 0.9 - pt * 0.5, pwy, 0.0), Vector3(pt, PIT_DEPTH, 1.8 + pt * 2.0))
+	_add_box(body, Vector3(10.5 + 0.9 + pt * 0.5, pwy, 0.0), Vector3(pt, PIT_DEPTH, 1.8 + pt * 2.0))
+	_add_box(body, Vector3(10.5, pwy, -0.9 - pt * 0.5), Vector3(1.8, PIT_DEPTH, pt))
+	_add_box(body, Vector3(10.5, pwy, 0.9 + pt * 0.5), Vector3(1.8, PIT_DEPTH, pt))
+	# Enclosing side and end walls tall enough to cover y=0..5.
+	var wall_h := 5.5
+	var wy := wall_h * 0.5
+	_add_box(body, Vector3(5.625, wy, -(2.25 + WALL_THICK * 0.5)), Vector3(16.25, wall_h, WALL_THICK))
+	_add_box(body, Vector3(5.625, wy, 2.25 + WALL_THICK * 0.5), Vector3(16.25, wall_h, WALL_THICK))
+	_add_box(body, Vector3(-(2.25 + WALL_THICK * 0.5), wy, 0.0), Vector3(WALL_THICK, wall_h, 5.0))
+	_add_box(body, Vector3(13.5 + WALL_THICK * 0.5, wy, 0.0), Vector3(WALL_THICK, wall_h, 5.0))
+
+	var player := _make_test_player(Vector3(0.0, 0.05, 0.0))
+	level.add_child(player)
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+
+	var err_log := ErrorLog.new()
+	var bot := Explorer.new()
+	bot.explore_seed = 11
+	bot.max_seconds = 120.0
+	bot.cell_size = 1.5
+	bot.fall_depth = 6.0
+	bot.stop_when_explored = true
+	level.add_child(bot)
+	bot.begin(null, player, err_log)
+	var result: Dictionary = await bot.finished
+	level.free()
+	await process_frame
+
+	var cov: Dictionary = result.get("coverage", {})
+	var upper_visited := 0
+	for cell: Array in cov.get("visited_cells", []):
+		if int(cell[0]) >= 5:  # x >= 7.5 m (upper platform at y=+2.0 m)
+			upper_visited += 1
+	var upper_hole := false
+	var false_faults := 0
+	for f: Dictionary in result.get("faults", []):
+		var fp: Array = f["fault_position"]
+		if String(f["kind"]) == "hole" and Vector2(float(fp[0]) - 10.5, float(fp[2])).length() < 2.0:
+			upper_hole = true
+		else:
+			false_faults += 1
+	return {
+		"stop_reason": String(result.get("stop_reason", "")),
+		"upper_visited": upper_visited,
+		"upper_hole_found": upper_hole,
+		"false_faults": false_faults,
+		"visited_count": int(cov.get("visited_count", 0)),
+	}
+
+
+## Regression #3: landing on a deep pit floor at y <= -fall_depth (-6.8 m) must still report "hole".
+func _check_deep_pit_landing() -> Dictionary:
+	var level := Node3D.new()
+	var body := StaticBody3D.new()
+	level.add_child(body)
+	# Upper ledge x in [-1.5, 1.5], y=0.0; deep pit floor x in [1.5, 6.0], y=-6.8 m (below fall_depth=6.0 m).
+	_add_box(body, Vector3(0.0, -FLOOR_THICK * 0.5, 0.0), Vector3(3.0, FLOOR_THICK, 3.0))
+	_add_box(body, Vector3(3.75, -6.8 - FLOOR_THICK * 0.5, 0.0), Vector3(4.5, FLOOR_THICK, 4.5))
+	var player := _make_test_player(Vector3(0.0, 0.05, 0.0))
+	# Low gravity keeps impact speed below 3.0 m/s (v = sqrt(2 * 0.4 * 6.8) = 2.33 m/s),
+	# and zero air_control keeps the drop vertical onto the -6.8 m floor so airborne fall does not pre-empt landing.
+	player.set(&"_gravity", 0.4)
+	player.set(&"air_control", 0.0)
+	level.add_child(player)
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+	var bot := Explorer.new()
+	bot.explore_seed = 1
+	bot.max_seconds = 20.0
+	bot.fall_depth = 6.0
+	level.add_child(bot)
+	var done := {"report": {}}
+	bot.finished.connect(func(r: Dictionary) -> void: done["report"] = r)
+	bot.begin(null, player, ErrorLog.new())
+	# Step off the y=0.0 ledge into the deep pit until landing at y=-6.8 m (max ~7 s game time).
+	bot.set_physics_process(true)
+	for _i in 3:
+		await physics_frame
+	# Place right over the centre of the -6.8 m pit floor while keeping the natural y=0.0 -> air transition.
+	player.call(&"place", Vector3(3.75, 0.05, 0.0), -90.0)
+	var hole_found := false
+	for _t in 450:
+		await physics_frame
+		for f: Dictionary in bot._faults:
+			if String(f["kind"]) == "hole":
+				hole_found = true
+				break
+		if hole_found:
+			break
+	if is_instance_valid(bot) and (done["report"] as Dictionary).is_empty():
+		bot._finish("done")
+	var faults: Array = (done["report"] as Dictionary).get("faults", [])
+	level.free()
+	await process_frame
+	return {"hole_found": hole_found, "fault_count": faults.size()}
+
+
+## Regression #4: after ErrorLog reaches KEEP (200), additional errors must report overflow once, not stale entry 199.
+func _check_error_overflow() -> Dictionary:
+	var err_log := ErrorLog.new()
+	var empty_bt: Array[ScriptBacktrace] = []
+	for i in ErrorLog.KEEP:
+		err_log._log_error("f", "res://a.gd", i, "ERR", "stale_err_%d" % i, false, Logger.ERROR_TYPE_SCRIPT, empty_bt)
+	var built := _make_walled_box_level(3.0, 3.0, Vector3(0.0, 0.05, 0.0))
+	var level: Node3D = built["root"]
+	var player: CharacterBody3D = built["player"]
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+	var bot := Explorer.new()
+	bot.explore_seed = 1
+	bot.max_seconds = 10.0
+	level.add_child(bot)
+	var done := {"report": {}}
+	bot.finished.connect(func(r: Dictionary) -> void: done["report"] = r)
+	bot.begin(null, player, err_log)
+	for _i in 4:
+		await physics_frame
+	for j in 3:
+		err_log._log_error("f", "res://b.gd", j, "ERR", "overflow_%d" % j, false, Logger.ERROR_TYPE_SCRIPT, empty_bt)
+		await physics_frame
+	for _i in 3:
+		await physics_frame
+	bot._finish("done")
+	var faults: Array = (done["report"] as Dictionary).get("faults", [])
+	level.free()
+	await process_frame
+	var stale_seen := false
+	var overflow_seen := false
+	for f: Dictionary in faults:
+		var msg := String(f.get("detail", ""))
+		if msg.contains("stale_err_"):
+			stale_seen = true
+		if msg.contains("overflow"):
+			overflow_seen = true
+	return {"fault_count": faults.size(), "stale_seen": stale_seen, "overflow_seen": overflow_seen}
+
+
+## Regression #5: freeing the player mid-run must emit `finished` with stop_reason="player_freed", never hang.
+func _check_player_freed() -> Dictionary:
+	var built := _make_walled_box_level(3.0, 3.0, Vector3(0.0, 0.05, 0.0))
+	var level: Node3D = built["root"]
+	var player: CharacterBody3D = built["player"]
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+	var bot := Explorer.new()
+	bot.explore_seed = 1
+	bot.max_seconds = 60.0
+	level.add_child(bot)
+	var done := {"emitted": false, "reason": ""}
+	bot.finished.connect(func(r: Dictionary) -> void:
+		done["emitted"] = true
+		done["reason"] = String(r.get("stop_reason", "")))
+	bot.begin(null, player, ErrorLog.new())
+	for _i in 6:
+		await physics_frame
+	player.free()
+	for _i in 15:
+		if done["emitted"]:
+			break
+		await physics_frame
+	if is_instance_valid(bot):
+		bot.free()
+	level.free()
+	await process_frame
+	return done
+
+
+## Regression #6: exhausted frontier with stop_when_explored=false (with an unreachable visited cell and in a
+## 1-cell isolated box) must stay under the CPU budget instead of scanning all 16,384 cells every tick.
+func _check_exhausted_patrol() -> Dictionary:
+	var built := _make_walled_box_level(1.5, 1.5, Vector3(0.0, 0.05, 0.0))
+	var level: Node3D = built["root"]
+	var player: CharacterBody3D = built["player"]
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+	var bot := Explorer.new()
+	bot.explore_seed = 1
+	bot.max_seconds = 5.0
+	bot.cell_size = 1.5
+	bot.stop_when_explored = false
+	level.add_child(bot)
+	bot.begin(null, player, ErrorLog.new())
+	# Inject an unreachable CELL_VISITED cell far outside the 3 m x 3 m room to trigger the old O(grid) spin.
+	var far_idx := (bot._half_grid + 20) * bot.grid_size + (bot._half_grid + 20)
+	bot._cells[far_idx] = Explorer.CELL_VISITED
+	var result: Dictionary = await bot.finished
+	level.free()
+	await process_frame
+
+	# Also verify a 1-cell isolated box (no other reachable cells at all) throttles replans cleanly.
+	var iso := _make_walled_box_level(0.6, 0.6, Vector3(0.0, 0.05, 0.0))
+	var iso_level: Node3D = iso["root"]
+	var iso_player: CharacterBody3D = iso["player"]
+	root.add_child(iso_level)
+	for _i in 3:
+		await physics_frame
+	var iso_bot := Explorer.new()
+	iso_bot.explore_seed = 1
+	iso_bot.max_seconds = 3.0
+	iso_bot.cell_size = 1.5
+	iso_bot.stop_when_explored = false
+	iso_level.add_child(iso_bot)
+	iso_bot.begin(null, iso_player, ErrorLog.new())
+	var iso_res: Dictionary = await iso_bot.finished
+	iso_level.free()
+	await process_frame
+	return {
+		"stop_reason": String(result.get("stop_reason", "")),
+		"cpu_ms": float(result.get("cpu_ms", 0.0)),
+		"ticks": int(result.get("ticks", 0)),
+		"isolated_cpu_ms": float(iso_res.get("cpu_ms", 0.0)),
+		"isolated_stop_reason": String(iso_res.get("stop_reason", "")),
+	}
+
+
+## Regression #7: diagonally grazing the corner of a 2.0 m x 2.0 m void cutout must not report a false "hole".
+func _check_corner_graze() -> Dictionary:
+	var level := Node3D.new()
+	var body := StaticBody3D.new()
+	level.add_child(body)
+	var rects: Array[Rect2] = [Rect2(-12.0, -12.0, 24.0, 24.0)]
+	rects = _subtract_rect(rects, Rect2(-10.0, -10.0, 2.0, 2.0))
+	for r in rects:
+		_add_box(body, Vector3(r.position.x + r.size.x * 0.5, -FLOOR_THICK * 0.5, r.position.y + r.size.y * 0.5),
+				Vector3(r.size.x, FLOOR_THICK, r.size.y))
+	var player := _make_test_player(Vector3(-7.7, 0.05, -8.5))
+	level.add_child(player)
+	root.add_child(level)
+	for _i in 3:
+		await physics_frame
+	# Face (-0.707, +0.707) -> yaw +135 deg, grazing corner (-8.0, -8.0) of the 2 m x 2 m cutout.
+	player.call(&"place", Vector3(-7.7, 0.0, -8.5), 135.0)
+	await physics_frame
+	var bot := Explorer.new()
+	bot.explore_seed = 1
+	bot.max_seconds = 5.0
+	level.add_child(bot)
+	bot.begin(null, player, ErrorLog.new())
+	bot.set_physics_process(false)
+	var space := player.get_world_3d().direct_space_state
+	bot._probe_hole_ahead(player.global_position, space)
+	var hole_reported := false
+	for f: Dictionary in bot._faults:
+		if String(f["kind"]) == "hole":
+			hole_reported = true
+	bot.free()
+	level.free()
+	await process_frame
+	return {"false_hole_reported": hole_reported}
 
 
 func _build_level(seeded: bool, specs: Array[Dictionary], err_log: ErrorLog) -> Dictionary:
