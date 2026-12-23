@@ -304,4 +304,18 @@ TEST_CASE("[WorkerThreadPool] A named pool runs no more tasks at once than the t
 	CHECK(running[1].get() == 2);
 }
 
+TEST_CASE("[WorkerThreadPool] A pool with one thread runs low priority tasks") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_named_pool("TestOneThreadPool", 1, 1.0);
+	SafeNumeric<int> running[2];
+	WorkerThreadPool::TaskID task = pool->add_native_task(static_count_running, running, false);
+
+	// Waiting for a task that never starts would hang, so give up after 5 seconds.
+	for (int i = 0; i < 5000 && !pool->is_task_completed(task); i++) {
+		OS::get_singleton()->delay_usec(1'000);
+	}
+	REQUIRE(pool->is_task_completed(task));
+	pool->wait_for_task_completion(task);
+	CHECK(running[1].get() == 1);
+}
+
 } // namespace TestWorkerThreadPool
