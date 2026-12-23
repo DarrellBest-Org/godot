@@ -74,4 +74,16 @@ def test_carved_and_metal_detail_stays_out_of_the_light_bake(settings: Settings)
 def test_the_edges_between_roof_boards_are_marked_as_cracks(settings: Settings) -> None:
     boards = _split(settings, "hall_vault_4_a")["static"]
     assert boards["materials"] == ["hall_boards"]
-    assert 200 < boards["in_cracks"] < boards["triangles"]  # the edges, not the faces you see
+    assert 200 < boards["in_cracks"] < boards["triangles"] / 2  # the edges, not the faces you see
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize("piece", ["hall_vault_4_b", "hall_dive_tower", "hall_springboard"])
+def test_the_black_of_a_crack_never_runs_into_an_open_face(settings: Settings, piece: str) -> None:
+    assert [part["part_marked"] for part in _split(settings, piece).values()] == [0, 0, 0]
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize("piece", ["hall_doorway_4", "hall_clock", "hall_double_door"])
+def test_a_piece_without_boards_has_no_marks(settings: Settings, piece: str) -> None:
+    assert [part["in_cracks"] for part in _split(settings, piece).values()] == [0, 0, 0]

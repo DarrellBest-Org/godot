@@ -12,6 +12,7 @@ config_version=5
 
 assets/material_dir="res://materials"
 assets/probe_lit_slots=PackedStringArray("hall_stone", "hall_iron")
+assets/crack_slots=PackedStringArray("hall_boards")
 
 [application]
 
