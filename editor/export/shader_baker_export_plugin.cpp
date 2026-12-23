@@ -412,6 +412,15 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID 
 		work_item.dynamic_buffers = p_shader->get_dynamic_buffers();
 		work_item.variant = i;
 
+		// Every waiting variant holds its whole source, so only a few are queued ahead of the worker threads.
+		{
+			const uint32_t max_waiting = MAX(1, WorkerThreadPool::get_singleton()->get_thread_count()) * MAX_WAITING_PER_THREAD;
+			MutexLock lock(tasks_mutex);
+			while (tasks_total - tasks_processed >= max_waiting) {
+				tasks_condition.wait(lock);
+			}
+		}
+
 		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &ShaderBakerExportPlugin::_process_work_item, work_item);
 		group_items[group].variant_tasks.push_back(task_id);
 		tasks_total++;
