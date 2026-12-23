@@ -282,7 +282,8 @@ What each number is:
 **Verdicts.** The run is the unit: each run gives one number per metric, and the measured value is their median. For a
 limit, `pass` and `fail` need the whole 95 % interval of that median on one side of it; for a baseline, `fail` needs a
 slowdown that is surely above zero (5 % false alarms over all lines together) and at least the tolerance, `pass` needs
-a slowdown of `detect_percent` ruled out at 95 % by runs even enough to have shown it. Everything else is `cannot_tell`, exit 3: fewer than 5 runs, runs too
+a slowdown of `detect_percent` ruled out at 95 % by runs even enough to have shown it. The 95 % does not hold against a mildly
+uneven baseline: with half its runs 5 to 15 % slow, about 1 in 7 slowdowns of 11.5 % still passed in simulation. Everything else is `cannot_tell`, exit 3: fewer than 5 runs, runs too
 noisy, a limit inside the interval, no approved baseline (use `--no-baseline` to judge the budget alone). The report
 gives for each comparison the smallest slowdown it would catch. A small change fails nothing by itself, so slow creep
 under the tolerance shows only against an old baseline: re-approve for a reason, not by habit.
