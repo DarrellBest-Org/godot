@@ -1873,5 +1873,11 @@ Limits:
 - `max_loads` is 1: in Godot 4.7.2 without a renderer, `ResourceLoader` threads that load scenes at the same time now and then
   mix up RIDs ("Attempting to initialize the wrong RID", then "Parameter "material" is null"). Not seen with Vulkan. With one load at a time it still happened once in about 40
   flights here (a tile was being freed while another loaded), and `aaa world-stream` then fails with that error: run it again.
+  Fixed on `aaa/4.7` by PR 193 (threads can create resources at the same time) for the several-loads case: with 144 city-like
+  tiles of 264 nodes each (`slices/world/build_city.gd`, `ResourceLoader.load_threaded_request` only, no add-on, headless), the
+  4.7.2-based build used until now failed 3 of 8 runs with 4 loads at once, and a build of `aaa/4.7` at 02ceca30ea gave 0 errors
+  in 8 runs with 4 loads and 0 in 8 runs with 8 loads. Simple box tiles did not reproduce the error on either build. The
+  one-load "material is null" above is neither reproduced nor claimed fixed. Use that build before raising `max_loads`; the
+  default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
