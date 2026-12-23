@@ -3,10 +3,11 @@ extends RefCounted
 ## Single-shape-cast camera collision resolver with immediate pull-in and exponential recovery.
 ##
 ## Sweeps one reusable `SphereShape3D` (`probe_radius` metres) from the rig's pivot to the desired camera position
-## using non-allocating `PhysicsDirectSpaceState3D.cast_motion_into`, paired with a reusable zero-radius
-## `intersect_ray_into` guard so bodies already overlapping the probe sphere at `pivot` (which `cast_motion` skips)
-## still block the camera. Pull-in is immediate; exponential recovery (`exp(-recover_speed * dt)`) applies only while
-## recovering from an actual obstruction so unobstructed cuts, blends, and zoom-outs track `desired_pos` directly.
+## using `PhysicsDirectSpaceState3D.cast_motion_into` (zero-allocation path when available, falling back to
+## `cast_motion` on Godot 4.7), paired with a reusable zero-radius ray guard (`intersect_ray_into` / `intersect_ray`)
+## so bodies overlapping the probe sphere at `pivot` (which `cast_motion` ignores) still block the camera.
+## Pull-in is immediate; exponential recovery (`exp(-recover_speed * dt)`) applies only while recovering from an
+## actual obstruction so unobstructed cuts, blends, and zoom-outs track `desired_pos` directly.
 
 ## Collision probe sphere radius in metres (should exceed camera near plane plus margin).
 var probe_radius: float = 0.22:
@@ -38,9 +39,11 @@ var last_resolved_distance: float = 0.0
 
 var _shape: SphereShape3D
 var _query: PhysicsShapeQueryParameters3D
-var _cast_result: PhysicsCastMotionResult3D
 var _ray_query: PhysicsRayQueryParameters3D
-var _ray_result: PhysicsIntersectRayResult3D
+var _cast_result: RefCounted = null
+var _ray_result: RefCounted = null
+var _use_cast_into: bool = false
+var _use_ray_into: bool = false
 var _exclude: Array[RID] = []
 var _has_distance: bool = false
 var _recovering: bool = false
@@ -58,14 +61,24 @@ func _init(p_radius: float = 0.22, p_mask: int = 1) -> void:
 	_query.collide_with_areas = collide_with_areas
 	_query.margin = 0.0
 	_query.collision_mask = collision_mask
-	_cast_result = PhysicsCastMotionResult3D.new()
 	_ray_query = PhysicsRayQueryParameters3D.new()
 	_ray_query.collide_with_bodies = true
 	_ray_query.collide_with_areas = collide_with_areas
 	_ray_query.hit_from_inside = true
 	_ray_query.hit_back_faces = true
 	_ray_query.collision_mask = collision_mask
-	_ray_result = PhysicsIntersectRayResult3D.new()
+	if (
+		ClassDB.class_exists(&"PhysicsCastMotionResult3D")
+		and ClassDB.class_has_method(&"PhysicsDirectSpaceState3D", &"cast_motion_into")
+	):
+		_cast_result = ClassDB.instantiate(&"PhysicsCastMotionResult3D") as RefCounted
+		_use_cast_into = _cast_result != null
+	if (
+		ClassDB.class_exists(&"PhysicsIntersectRayResult3D")
+		and ClassDB.class_has_method(&"PhysicsDirectSpaceState3D", &"intersect_ray_into")
+	):
+		_ray_result = ClassDB.instantiate(&"PhysicsIntersectRayResult3D") as RefCounted
+		_use_ray_into = _ray_result != null
 
 
 ## Replaces the excluded physics RIDs (typically the tracked character body).
@@ -127,6 +140,7 @@ func resolve(space: PhysicsDirectSpaceState3D, pivot: Vector3, desired_pos: Vect
 		_recovering = false
 		last_resolved_distance = 0.0
 		return pivot
+	var dir := motion / desired_dist
 	var allowed_dist := desired_dist
 	if space != null:
 		var skin := maxf(skin_width, 0.0) if is_finite(skin_width) else 0.0
@@ -134,27 +148,56 @@ func resolve(space: PhysicsDirectSpaceState3D, pivot: Vector3, desired_pos: Vect
 		_query.motion = motion
 		_query.collision_mask = collision_mask
 		_query.collide_with_areas = collide_with_areas
-		var shape_hit := space.cast_motion_into(_query, _cast_result)
+		var safe_frac := 1.0
+		if _use_cast_into:
+			if bool(space.call(&"cast_motion_into", _query, _cast_result)):
+				var raw_sf: Variant = _cast_result.get(&"safe_fraction")
+				if raw_sf is float or raw_sf is int:
+					safe_frac = float(raw_sf)
+		else:
+			var hit: PackedFloat32Array = space.cast_motion(_query)
+			if hit.size() >= 1:
+				safe_frac = hit[0]
 		last_frame_casts = 1
 		total_casts += 1
-		if shape_hit and is_finite(_cast_result.safe_fraction):
-			var safe_frac := clampf(_cast_result.safe_fraction, 0.0, 1.0)
-			if safe_frac < 1.0:
-				allowed_dist = maxf(0.0, desired_dist * safe_frac - skin)
+		if is_finite(safe_frac):
+			var clamped_sf := clampf(safe_frac, 0.0, 1.0)
+			if clamped_sf < 1.0:
+				allowed_dist = maxf(0.0, desired_dist * clamped_sf - skin)
 				last_blocked = true
-		# Zero-radius ray guard catches bodies overlapping the sphere at `pivot` (which `cast_motion` ignores).
-		_ray_query.from = pivot
-		_ray_query.to = desired_pos
-		_ray_query.collision_mask = collision_mask
-		_ray_query.collide_with_areas = collide_with_areas
-		if space.intersect_ray_into(_ray_query, _ray_result):
-			var ray_pos := _ray_result.position
-			if ray_pos.is_finite():
+		# Zero-radius ray guard over [pivot, allowed_dist] catches bodies overlapping the sphere at `pivot`.
+		if allowed_dist > 1e-5:
+			_ray_query.from = pivot
+			_ray_query.to = pivot + dir * allowed_dist
+			_ray_query.collision_mask = collision_mask
+			_ray_query.collide_with_areas = collide_with_areas
+			var ray_hit := false
+			var ray_pos := Vector3.ZERO
+			var ray_nrm := Vector3.ZERO
+			if _use_ray_into:
+				if bool(space.call(&"intersect_ray_into", _ray_query, _ray_result)):
+					ray_hit = true
+					var rp: Variant = _ray_result.get(&"position")
+					var rn: Variant = _ray_result.get(&"normal")
+					if rp is Vector3:
+						ray_pos = rp as Vector3
+					if rn is Vector3:
+						ray_nrm = rn as Vector3
+			else:
+				var rdict: Dictionary = space.intersect_ray(_ray_query)
+				if not rdict.is_empty():
+					ray_hit = true
+					var rp: Variant = rdict.get("position", Vector3.ZERO)
+					var rn: Variant = rdict.get("normal", Vector3.ZERO)
+					if rp is Vector3:
+						ray_pos = rp as Vector3
+					if rn is Vector3:
+						ray_nrm = rn as Vector3
+			if ray_hit and ray_pos.is_finite():
 				var ray_dist := pivot.distance_to(ray_pos)
-				var ray_nrm := _ray_result.normal
 				var cos_inc := 1.0
 				if ray_nrm.is_finite() and ray_nrm.length_squared() > 1e-8:
-					cos_inc = absf((motion / desired_dist).dot(ray_nrm.normalized()))
+					cos_inc = absf(dir.dot(ray_nrm.normalized()))
 				var backoff := (probe_radius + skin) / maxf(cos_inc, 0.25)
 				var ray_allowed := maxf(0.0, ray_dist - backoff)
 				if ray_allowed < allowed_dist:
@@ -179,4 +222,4 @@ func resolve(space: PhysicsDirectSpaceState3D, pivot: Vector3, desired_pos: Vect
 				_current_distance = allowed_dist
 				_recovering = false
 	last_resolved_distance = _current_distance
-	return pivot + (motion / desired_dist) * _current_distance
+	return pivot + dir * _current_distance

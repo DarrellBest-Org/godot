@@ -919,7 +919,8 @@ func _check_robustness() -> Dictionary:
 	brain.step(1.0 / 60.0)
 	var nan_safe: bool = cam.global_transform.is_finite() and is_finite(cam.fov) and wa_nan.is_finite()
 
-	# Pause/unpause with target teleport during pause must not inject a huge coast velocity on immediate switch.
+	# Pause/unpause with instant target jump during pause must zero `_out_vel` (fails if `_paused_dirty` is removed).
+	orbit.position_damping = 0.0
 	brain.add_trauma(0.9)
 	brain.step(1.0 / 60.0)
 	brain.notification(Node.NOTIFICATION_PAUSED)
@@ -927,6 +928,7 @@ func _check_robustness() -> Dictionary:
 	brain.notification(Node.NOTIFICATION_UNPAUSED)
 	brain.step(1.0 / 60.0)
 	var pos_after_unpause := cam.global_position
+	orbit.active = false
 	var pause_alt_rig := OrbitRig.new()
 	pause_alt_rig.priority = 15
 	pause_alt_rig.target = target
@@ -940,6 +942,8 @@ func _check_robustness() -> Dictionary:
 	)
 	brain.remove_child(pause_alt_rig)
 	pause_alt_rig.free()
+	orbit.active = true
+	orbit.position_damping = 14.0
 
 	container.remove_child(brain)
 	var clean_after_exit: bool = (not brain.is_blending()) and brain.shake.get_trauma() == 0.0 and brain.get_active_rig() == null

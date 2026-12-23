@@ -1957,10 +1957,11 @@ instances supported):
 - `orbit_rig.gd` (`AaaOrbitRig`, extends `Node3D`): player-controlled orbit rig (`add_look_input`, `set_angles`,
   `add_zoom`) with pitch/distance clamping and exact critically damped pivot, angle and zoom tracking.
 - `wall_avoid.gd` (`AaaCameraWallAvoid`, extends `RefCounted`): sweeps one reusable `SphereShape3D` per frame via
-  non-allocating `PhysicsDirectSpaceState3D.cast_motion_into`, paired with a reusable zero-radius `intersect_ray_into`
-  guard so bodies already overlapping the probe sphere at `pivot` still block the camera. Pull-in is immediate
-  (`skin_width` clearance); exponential recovery applies only while recovering from an obstruction, so unobstructed
-  cuts, blends and zoom-outs track `desired_pos` directly.
+  non-allocating `PhysicsDirectSpaceState3D.cast_motion_into` (falling back to `cast_motion` on Godot 4.7), paired
+  with a reusable zero-radius ray guard (`intersect_ray_into` / `intersect_ray`) so bodies overlapping the probe
+  sphere at `pivot` still block the camera. Pull-in is immediate (`skin_width` clearance); exponential recovery
+  applies only while recovering from an obstruction, so unobstructed cuts, blends and zoom-outs track `desired_pos`
+  directly.
 - `shake.gd` (`AaaCameraShake`, extends `RefCounted`): deterministic seeded trauma-based procedural shake with
   continuous time-indexed noise and quadratic distance falloff (`add_trauma_at_distance`). Setting
   `intensity_scale = 0.0` (or `brain.set_shake_intensity_scale(0.0)`) mutes shake to exact zero output with zero
