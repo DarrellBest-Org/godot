@@ -431,20 +431,25 @@ def test_godot_fps_invariance_edges_regressions_debug_mesh_and_budget(
     assert sc["multi_ok"] and sc["multi_clip_count"] == 2 and sc["multi_skeletons"] == ["SkelA", "SkelB"], sc
     assert sc["multi_fault_count"] == 1 and sc["multi_fault_kinds"] == ["foot_slide"], sc
 
-    # End-to-end external AAA_PROJECT folder scan (without addons/aaa_motion/ in project), corrupt file -> load_errors,
-    # and symlink directory cycle guard via `Platform.anim_audit` (`run_tool("anim_audit_run")`).
+    # End-to-end external AAA_PROJECT folder scan (no addons/aaa_motion/ in project), non-PackedScene file ->
+    # load_errors (no engine ERROR printed), and symlink cycle guard via `Platform.anim_audit` (`run_tool`).
+    # Import the clean external project first so Godot's --import itself does not walk the test symlink loop.
     ext_proj = work_dir / "ext_project"
     scenes_dir = ext_proj / "scenes" / "nested"
     scenes_dir.mkdir(parents=True, exist_ok=True)
     (ext_proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="Ext"\n', encoding="utf-8")
     shutil.copy2(Path(sc["saved_scene"]), scenes_dir / "audit_rig.tscn")
-    (scenes_dir / "broken.tscn").write_text("[gd_scene format=3]\nNOT VALID SCENE DATA {{{{", encoding="utf-8")
-    (scenes_dir / "loop_dir").symlink_to("..")
     ext_settings = replace(Settings.load(), root=ROOT, project=ext_proj, artifacts=work_dir / "ext_artifacts")
+    Platform(ext_settings).import_assets()
+    (scenes_dir / "not_a_scene.tscn").write_text(
+        '[gd_resource type="Resource" format=3]\n\n[resource]\n', encoding="utf-8"
+    )
+    (scenes_dir / "loop_dir").symlink_to("..")
     folder_rep = Platform(ext_settings).anim_audit("res://scenes")
     assert not folder_rep["ok"] and not folder_rep["passed"]
+    assert not folder_rep.get("engine_errors"), folder_rep.get("engine_errors")
     assert folder_rep["files_scanned"] == 2
-    assert folder_rep["load_errors"] == ["res://scenes/nested/broken.tscn"]
+    assert folder_rep["load_errors"] == ["res://scenes/nested/not_a_scene.tscn"]
     assert folder_rep["clip_count"] == 2 and folder_rep["fault_count"] == 1
     assert len(folder_rep["plots"]) == 2 and all(Path(p).is_file() for p in folder_rep["plots"])
 
