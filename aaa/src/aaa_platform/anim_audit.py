@@ -286,7 +286,8 @@ def synthetic_walk_trace(
         pos[:, 0] = 0.10 if leg_idx == 0 else -0.10
         for i, ti in enumerate(t):
             frac = float(ti / duration)
-            lu = frac if leg_idx == 0 else (frac + 0.5) % 1.0
+            u = frac % 1.0
+            lu = u if leg_idx == 0 else (u + 0.5) % 1.0
             z_hip = frac
             if lu <= 0.5:
                 dz = 0.25 - lu
@@ -294,7 +295,7 @@ def synthetic_walk_trace(
                 if leg_idx == 0 and slide_m != 0.0 and 0.05 <= frac <= 0.45:
                     c = (frac - 0.05) / 0.40
                     dz += slide_m * (c * c * (3.0 - 2.0 * c))
-                elif leg_idx == 0 and slide_m != 0.0 and frac > 0.45:
+                elif leg_idx == 0 and slide_m != 0.0 and 0.45 < frac <= 0.50:
                     dz += slide_m
                 if leg_idx == 1 and penetration_m != 0.0 and 0.65 < frac < 0.85:
                     s_pen = math.sin(math.pi * (frac - 0.65) / 0.20)

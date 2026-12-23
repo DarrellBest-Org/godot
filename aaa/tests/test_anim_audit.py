@@ -48,8 +48,19 @@ def test_foot_slide_threshold_1cm_passes_2cm_fails_across_fps(fps: float) -> Non
     res_1 = anim_audit.analyse_foot_trace(
         s1["foot_l"]["times"], s1["foot_l"]["positions"], looping=True, root_delta_xz=(0.0, 1.0)
     )
+    # Loop seam endpoints must agree (z(1.0) == z(0.0) + 1.0) so a 1 cm stance slide is not inflated at t = 1.0.
+    assert math.isclose(s1["foot_l"]["positions"][-1][2], s1["foot_l"]["positions"][0][2] + 1.0, abs_tol=1e-9)
     assert res_1["slide_faults"] == []
-    assert math.isclose(res_1["max_slide_m"], 0.01, abs_tol=0.0015)
+    assert math.isclose(res_1["max_slide_m"], 0.01, abs_tol=0.001)
+
+    # Pure linear 1 cm slide of a planted foot measures exactly 1.000 cm across 30, 60, and 144 fps.
+    steps = max(2, round(fps))
+    t_lin = np.linspace(0.0, 1.0, steps + 1, dtype=np.float64)
+    p_lin = np.column_stack([np.zeros(steps + 1), np.zeros(steps + 1), 0.01 * t_lin])
+    res_lin = anim_audit.analyse_foot_trace(t_lin, p_lin, looping=False)
+    assert res_lin["slide_faults"] == []
+    assert math.isclose(res_lin["max_slide_m"], 0.01, abs_tol=1e-9)
+    print(f"fps={fps:g}: exact_1cm={res_lin['max_slide_m'] * 100:.4f} cm, walk_1cm={res_1['max_slide_m'] * 100:.4f} cm")
 
     s2 = anim_audit.synthetic_walk_trace(fps=fps, slide_m=0.02)
     res_2 = anim_audit.analyse_foot_trace(
@@ -289,8 +300,15 @@ def test_godot_clean_walk_and_every_seeded_fault(audit_report: tuple[Path, dict[
     # Clean walk passes with zero faults.
     assert rep["clean"]["passed"] and rep["clean"]["faults"] == []
 
-    # 1 cm slide passes; 2 cm slide fails with clip, bone and time.
+    # 1 cm slide passes (exact measure = 1.00 cm); 2 cm slide fails with clip, bone and time.
+    assert rep["exact_1cm_passed"] and math.isclose(rep["exact_1cm_measured_m"], 0.01, abs_tol=1e-5)
     assert rep["slide_1cm"]["passed"] and rep["slide_1cm"]["faults"] == []
+    assert math.isclose(rep["slide_1cm_measured_m"], 0.01, abs_tol=0.001), rep["slide_1cm_measured_m"]
+    print(
+        f"Godot 60fps: exact_1cm={rep['exact_1cm_measured_m'] * 100:.4f} cm, "
+        f"walk_1cm={rep['slide_1cm_measured_m'] * 100:.4f} cm, "
+        f"walk_2cm={rep['slide_2cm_measured_m'] * 100:.4f} cm"
+    )
     s2_faults = rep["slide_2cm"]["faults"]
     assert not rep["slide_2cm"]["passed"] and len(s2_faults) == 1
     f_slide = s2_faults[0]
@@ -375,7 +393,9 @@ def test_godot_fps_invariance_edges_regressions_debug_mesh_and_budget(
         fc = rep["fps_checks"][fps_key]
         assert fc["clean_passed"], (fps_key, fc)
         assert fc["slide_1cm_passed"], (fps_key, fc)
+        assert math.isclose(fc["slide_1cm_measured_m"], 0.01, abs_tol=0.0015), (fps_key, fc)
         assert not fc["slide_2cm_passed"] and fc["slide_2cm_kinds"] == ["foot_slide"], (fps_key, fc)
+        assert math.isclose(fc["slide_2cm_measured_m"], 0.02, abs_tol=0.002), (fps_key, fc)
         assert not fc["pop_passed"] and "pop" in fc["pop_kinds"], (fps_key, fc)
 
     # Edge cases: non-finite position/rotation/zero-quat caught without engine ERROR, malformed dicts, huge length, etc.

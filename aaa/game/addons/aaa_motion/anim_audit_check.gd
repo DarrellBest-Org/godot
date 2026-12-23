@@ -182,23 +182,47 @@ func _run_self_check(work_dir: String) -> Dictionary:
 	var pop_rot_rep := auditor.audit_animation(skel, pop_rot_anim, "walk_pop_rot")
 	var pop_pos_rep := auditor.audit_animation(skel, pop_pos_anim, "walk_pop_pos")
 
-	# Clock / FPS invariance: 30, 60, and 144 fps.
+	# Clock / FPS invariance: 30, 60, and 144 fps (recording exact measured 1 cm and 2 cm slides).
 	var fps_checks := {}
 	for fps_val: float in [30.0, 60.0, 144.0]:
 		var fa := AnimAudit.new()
 		fa.sample_fps = fps_val
+		fa.include_traces = true
 		var rc := fa.audit_animation(skel, clean_anim, "walk_clean")
 		var r1 := fa.audit_animation(skel, slide_1cm_anim, "walk_slide_1cm")
 		var r2 := fa.audit_animation(skel, slide_2cm_anim, "walk_slide_2cm")
 		var rp := fa.audit_animation(skel, pop_rot_anim, "walk_pop_rot")
+		var tr1: Dictionary = r1.get("foot_traces", {}) as Dictionary
+		var tr2: Dictionary = r2.get("foot_traces", {}) as Dictionary
+		var fl1: Dictionary = tr1.get("foot_l", {}) as Dictionary
+		var fl2: Dictionary = tr2.get("foot_l", {}) as Dictionary
 		fps_checks[str(int(fps_val))] = {
 			"clean_passed": rc["passed"],
 			"slide_1cm_passed": r1["passed"],
+			"slide_1cm_measured_m": float(fl1.get("max_slide_m", -1.0)),
 			"slide_2cm_passed": r2["passed"],
+			"slide_2cm_measured_m": float(fl2.get("max_slide_m", -1.0)),
 			"slide_2cm_kinds": _kinds(r2["faults"]),
 			"pop_passed": rp["passed"],
 			"pop_kinds": _kinds(rp["faults"]),
 		}
+
+	# Pure planted-foot 1 cm slide (direct bone translation, zero IK chord error) to verify the measure independently.
+	var exact_1cm_skel := Skeleton3D.new()
+	exact_1cm_skel.name = "Skeleton3D"
+	var ef := exact_1cm_skel.add_bone("foot_l")
+	exact_1cm_skel.set_bone_rest(ef, Transform3D.IDENTITY)
+	var exact_1cm_anim := Animation.new()
+	exact_1cm_anim.length = 1.0
+	exact_1cm_anim.loop_mode = Animation.LOOP_NONE
+	var ef_tr := exact_1cm_anim.add_track(Animation.TYPE_POSITION_3D)
+	exact_1cm_anim.track_set_path(ef_tr, NodePath("Skeleton3D:foot_l"))
+	exact_1cm_anim.position_track_insert_key(ef_tr, 0.0, Vector3(0.0, 0.0, 0.0))
+	exact_1cm_anim.position_track_insert_key(ef_tr, 1.0, Vector3(0.0, 0.0, 0.01))
+	var exact_1cm_rep := auditor.audit_animation(exact_1cm_skel, exact_1cm_anim, "exact_1cm")
+	var exact_1cm_tr: Dictionary = (exact_1cm_rep.get("foot_traces", {}) as Dictionary).get("foot_l", {}) as Dictionary
+	var exact_1cm_measured_m := float(exact_1cm_tr.get("max_slide_m", -1.0))
+	exact_1cm_skel.free()
 
 	# Edge cases + regression checks for every code-review finding.
 	var edges := _check_edges(skel, clean_anim, slide_1cm_anim, slide_2cm_anim)
@@ -230,13 +254,19 @@ func _run_self_check(work_dir: String) -> Dictionary:
 
 	skel.free()
 
+	var s1_tr: Dictionary = (slide_1cm_rep.get("foot_traces", {}) as Dictionary).get("foot_l", {}) as Dictionary
+	var s2_tr: Dictionary = (slide_2cm_rep.get("foot_traces", {}) as Dictionary).get("foot_l", {}) as Dictionary
 	return {
 		"ok": true,
 		"cpu_ms": bench["cpu_ms_65_bones"],
 		"memory_bytes": bench["memory_bytes_65_bones"],
 		"clean": _strip_traces(clean_rep),
 		"slide_1cm": _strip_traces(slide_1cm_rep),
+		"slide_1cm_measured_m": float(s1_tr.get("max_slide_m", -1.0)),
+		"exact_1cm_passed": exact_1cm_rep["passed"],
+		"exact_1cm_measured_m": exact_1cm_measured_m,
 		"slide_2cm": _strip_traces(slide_2cm_rep),
+		"slide_2cm_measured_m": float(s2_tr.get("max_slide_m", -1.0)),
 		"penetration": _strip_traces(pen_rep),
 		"open_loop": _strip_traces(loop_rep),
 		"joint_limit": _strip_traces(jlim_rep),
@@ -668,7 +698,7 @@ func _build_walk(duration: float, cycles: int, opts: Dictionary) -> Animation:
 				y_f = 0.0
 				if leg_idx == 0 and slide_m != 0.0 and frac >= 0.05 and frac <= 0.45:
 					dz += slide_m * _smoothstep((frac - 0.05) / 0.40)
-				elif leg_idx == 0 and slide_m != 0.0 and frac > 0.45:
+				elif leg_idx == 0 and slide_m != 0.0 and frac > 0.45 and frac <= 0.50:
 					dz += slide_m
 				if leg_idx == 0 and seam_half != 0.0:
 					# With phase_shift = 0.25, left foot is planted on lu in [0, 0.5] -> frac in [0.75, 1.0] U [0.0, 0.25].
