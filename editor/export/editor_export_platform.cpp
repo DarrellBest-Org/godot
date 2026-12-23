@@ -1096,7 +1096,8 @@ String EditorExportPlatform::_export_customize(const String &p_path, LocalVector
 			ERR_FAIL_COND_V_MSG(err != OK, p_path, "Unable to save export scene file to: " + save_path);
 		}
 
-		node->queue_free();
+		// Freed at once: nothing flushes the delete queue during an export, so every scene and its textures would stay loaded.
+		memdelete(node);
 	} else {
 		Ref<Resource> res = ResourceLoader::load(p_path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
 		ERR_FAIL_COND_V(res.is_null(), p_path);
