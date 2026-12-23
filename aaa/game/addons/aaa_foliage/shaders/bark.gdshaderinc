@@ -12,12 +12,15 @@ uniform float specular : hint_range(0.0, 1.0) = 0.5;
 uniform vec3 uv1_scale = vec3(1.0);
 uniform vec3 uv1_offset = vec3(0.0);
 
+varying flat float dissolved;
+
 void vertex() {
+	dissolved = dissolve_share(dissolve, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, false);
 	UV = UV * uv1_scale.xy + uv1_offset.xy;
 }
 
 void fragment() {
-	if (!IN_SHADOW_PASS && lod_dissolved(dissolve, CAMERA_POSITION_WORLD, FRAGCOORD.xy, false)) {
+	if (lod_dissolved(dissolved, FRAGCOORD.xy, false)) {
 		discard;
 	}
 	vec4 colour = texture(albedo_texture, UV) * albedo;

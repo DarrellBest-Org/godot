@@ -91,7 +91,10 @@ void quad_axes(vec3 d, out vec3 right, out vec3 up) {
 	up = cross(d, right);
 }
 
+varying flat float dissolved;
+
 void vertex() {
+	dissolved = dissolve_share(dissolve, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, true);
 	// The view direction in the model's own space (rotation and position undone, scale kept out).
 	mat4 to_model = inverse(MODEL_MATRIX);
 	camera_local = (to_model * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
@@ -150,7 +153,7 @@ vec4 frame_sample(sampler2D atlas, ivec2 frame, vec2 uv) {
 }
 
 void fragment() {
-	if (!IN_SHADOW_PASS && lod_dissolved(dissolve, CAMERA_POSITION_WORLD, FRAGCOORD.xy, true)) {
+	if (lod_dissolved(dissolved, FRAGCOORD.xy, true)) {
 		discard;
 	}
 	vec3 hit00;

@@ -25,7 +25,7 @@ review), 2 usage error or missing tool.
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
-| `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
+| `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX] [--shade-density D]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
@@ -348,25 +348,29 @@ and seed give the same bytes; another seed is another tree. Then:
     aaa import
     aaa impostor res://foliage/trees/white_alder.glb --out res://foliage/trees/white_alder_far --frames 8 --frame-size 256
 
+`--shade-density` sets how fast light dies inside the far crown. A tree stand uses 7 without it, right for the dense oak
+and alder; the cottonwood and the three small trees need 4.5 (at 7 they come out 6 to 17 % darker than their mesh).
+
 In the new `.glb.import` set `meshes/light_baking=0`, `import_script/path=""` and `gltf/embedded_image_handling=2`, as the
 other trees have: no lightmap coordinates for leaves, and no second copy of the textures. Knobs that matter most for a
 crown's look: `crown.clumped` and `clump_radius` (billows and gaps), `sprigs.length`, `spacing` and `most` with `leaves.spacing` and `side_twigs` (grain and cost: a sprig whose leaves touch blurs into one big leaf from 20 m, so leave gaps a few leaves wide),
 `sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m.
 
-Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the three kinds in dry grass with 34 more behind,
-six views.
+Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the seven kinds in dry grass with 34 more behind,
+eight views. Another `--seed` is another tree of the same species: grow two or three of a kind that fills a street.
 
 ## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
 
 `AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce` or `aaa grow-tree`) over a rectangle, seeded and spaced.
 Give it `far_models` (each model's impostor, from `aaa impostor`) and every tree hands over to its stand-in at `far_radii`
 times its own bounding sphere. The handover is a per-pixel dissolve over 10 % of the distance either side
-(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike: Godot's own range fades multiply alpha, so
+(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike and in the shadow map too: Godot's own range fades multiply alpha, so
 cut-out leaves vanish half way in one frame. `viewers` (a box, world space) says where cameras can be; stand-ins nobody
 in it can see are not built. `slices/pool/pool_trees.gd` is the example. Placement check, headless:
 `godot --headless --path game --script res://addons/aaa_foliage/tree_stand_check.gd`. Film of one handover, and the same
 move with the mesh all the way (what the second film does not show is the handover's own):
 `... tree_stand_check.gd -- swap <model.glb> <model_far.tscn> <dir> <radii> <sun yaw>`.
+The ground shadow halfway through it, beside each version's own: `... tree_stand_check.gd -- shadow <model.glb> <model_far.tscn>`.
 
 ## Quality presets and plants (`addons/aaa_render/quality_presets.gd`)
 
@@ -1268,7 +1272,10 @@ python portrait_reference.py ../../game smile.png --view view_2_close --face mou
 `--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
 nobody's likeness and needs no credit. Six examples are in
 `blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
-`brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men. `--size 4096` needs more
+`brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
+`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` "swept"
+is short hair brushed back from the forehead, without a parting. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
+and after the eyes, mouths and cheeks of 2026-12-22. `--size 4096` needs more
 than 15 GB of memory, 3072 about 9 GB, 2048 about 4 GB. `--light` leaves out the subdivision: 55,000 triangles
 instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
 

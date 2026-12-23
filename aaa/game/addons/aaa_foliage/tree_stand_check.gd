@@ -17,6 +17,13 @@ extends SceneTree
 ##     godot --path game --script res://addons/aaa_foliage/tree_stand_check.gd -- cover
 ##
 ## Prints "BUILD LEAFCOVER {json}": the share the leaves cover, and the share drawn from near and far.
+##
+## Or measures the shadow one tree throws on the ground, halfway through its handover (needs a renderer):
+##
+##     godot --path game --script res://addons/aaa_foliage/tree_stand_check.gd -- shadow <model> <impostor>
+##
+## Prints "BUILD STANDSHADOW {json}": the light the ground loses under the mesh alone, the impostor alone and the two
+## halfway, as a share of the picture. Seen from straight above, with the tree itself hidden.
 
 const SWAP_FRAMES := 60
 const SWAP_SPAN := 0.2
@@ -36,6 +43,10 @@ func _run() -> void:
 		return
 	if args == PackedStringArray(["cover"]):
 		await _leaf_cover()
+		quit(0)
+		return
+	if args.size() == 3 and args[0] == "shadow":
+		await _shadow(args[1], args[2])
 		quit(0)
 		return
 	var stats := {}
@@ -238,6 +249,68 @@ func _swap(model: String, impostor: String, folder: String, radii: float, sun_ya
 		root.get_texture().get_image().save_png(pair[kind])
 	print("BUILD STANDSWAP " + JSON.stringify({"frames": frames, "distance": distances, "triangles": triangles,
 			"swap_distance": distance, "margin": distance * AaaTreeStand.FAR_MARGIN, "pair": pair}))
+
+
+func _shadow(model: String, impostor: String) -> void:
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color.BLACK
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	var world := WorldEnvironment.new()
+	world.environment = environment
+	root.add_child(world)
+	root.size = Vector2i(512, 512)
+	root.mesh_lod_threshold = 0.0  # the whole mesh, not the engine's thinned one
+	var stand := AaaTreeStand.new()
+	stand.models = [load(model)] as Array[PackedScene]
+	stand.far_models = [load(impostor)] as Array[PackedScene]
+	stand.region = Vector2.ZERO
+	stand.count = 1
+	stand.max_lean = 0.0
+	stand.wind_amplitude = 0.0
+	root.add_child(stand)
+	var radii := stand.far_radii
+	var distance := stand.swap_distance(0)
+	var middle := stand.swap_point(0)
+	var white := StandardMaterial3D.new()
+	white.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE * distance * 4.0
+	plane.material = white
+	var ground := MeshInstance3D.new()
+	ground.mesh = plane
+	root.add_child(ground)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50.0, 30.0, 0.0)
+	sun.light_energy = 0.8
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = distance * 1.5
+	root.add_child(sun)
+	var camera := Camera3D.new()
+	camera.fov = 2.0 * rad_to_deg(atan(2.0 / radii))
+	camera.far = distance * 4.0
+	root.add_child(camera)
+	camera.make_current()
+	camera.look_at_from_position(middle + Vector3.UP * distance, middle, Vector3.FORWARD)
+	var light := {}
+	for kind: String in ["open", "mesh", "impostor", "handover"]:
+		stand.visible = kind != "open"
+		stand.far_radii = {"mesh": radii * 5.0, "impostor": radii * 0.2}.get(kind, radii)
+		for node in stand.get_children(true) + stand.find_children("*", "GeometryInstance3D", true, false):
+			var part := node as GeometryInstance3D
+			if part != null and part.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		for _i in 6:
+			await RenderingServer.frame_post_draw
+		var seen := root.get_texture().get_image()
+		seen.srgb_to_linear()
+		seen.convert(Image.FORMAT_RF)
+		light[kind] = Array(seen.get_data().to_float32_array()).reduce(func(sum: float, v: float) -> float: return sum + v, 0.0)
+	var lost := {}
+	for kind: String in ["mesh", "impostor", "handover"]:
+		lost[kind] = 1.0 - light[kind] / light["open"]
+	print("BUILD STANDSHADOW ", JSON.stringify(lost))
 
 
 ## One card, a leaf in every fourth cell of its texture, seen square on from where it is 900 and 40 pixels wide.

@@ -41,9 +41,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | R3, R4 | `ProbeGIVolume` without ray tracing: read the real colour of custom shader materials instead of assuming 60% grey (follows PR 251) | Claude (Angel's thread) | in progress | `feature/project-thread-da1fd0` | | 2026-12-23 02:10 | engine C++, base `aaa/4.7` |
 | G3 | Virtual geometry (Nanite-class): score after step 6c (#255). Next: skinned meshes in page files and from import. Compute raster for micro-triangles once Thor's GPU can time it. Engine C++ on `aaa/4.7` | Claude (Angel's thread) | in review | `feature/project-thread-izm380` | #255 | 2026-12-23 01:25 | steps 1 to 7b merged (#72, #82, #107, #118, #130, #148, #171, #184, #200, #208, #231, #238, #252); GPU times owed on Thor |
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
-| G11, R12 | Photoreal people, step 8: eyes, mouths, cheeks and short hair that hold up at arm's length in daylight | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 22:48 | `aaa_character` and `blender/character` only |
-| G9, G2 | More LA-native trees for `aaa grow-tree`, Fremont cottonwood first, then by what fills a city's views; the too solid ground shadow of far trees | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-23 00:15 | follow-ups from #247 |
-| G11, R12 | Photoreal people, step 9: faces that hold up in shade, by flashlight and from the side | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-23 00:32 | after #243; `aaa_character` and `blender/character` only |
+| G8 | Roof shingles for the rubble heaps: scraps, strips, torn mats and pieces of roof deck on snapped rafters (`pieces/shingle.tres`), so a wood house can lie in its heap | Claude (Angel's thread) | in progress | `claude/shingle-pieces` | | 2026-12-23 02:45 | add-on only, no scene changes |
 
 ## Free to claim (highest impact first)
 
@@ -57,3 +55,5 @@ From the catalog's build order. Claim one by adding a row above.
 - R14, R13: terrain and water
 - G14: destruction
 - G18, G16: cinematics sequencer, VFX graph
+| G9 | Leaves that shine like the photographs (waxed upper faces, near and far); hollyleaf cherry and Southern California black walnut for `aaa grow-tree`; toyon berries and elderberry flowers if they fit | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-23 02:20 | follow-ups from #256; `aaa_foliage`, `treegrow.py`, `sprigs.py`, `foliage/trees` |
+| G11, R12 | Photoreal people, step 11: heads on a body that another shader draws (neck shine), softer front hairline, thinner brows | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-23 02:45 | after #257; `aaa_character` and `blender/character` only |

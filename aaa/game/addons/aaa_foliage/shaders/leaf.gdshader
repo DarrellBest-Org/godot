@@ -36,7 +36,10 @@ varying flat float v_dry;
 varying flat float v_open;
 varying flat vec3 v_tint;
 
+varying flat float dissolved;
+
 void vertex() {
+	dissolved = dissolve_share(dissolve, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, false);
 	v_dry = 0.0;
 	v_open = 1.0;
 	v_tint = vec3(1.0);
@@ -63,8 +66,7 @@ void vertex() {
 }
 
 void fragment() {
-	// Shadows are drawn from the light, which knows nothing of the camera's distance: both versions cast them.
-	if (!IN_SHADOW_PASS && lod_dissolved(dissolve, CAMERA_POSITION_WORLD, FRAGCOORD.xy, false)) {
+	if (lod_dissolved(dissolved, FRAGCOORD.xy, false)) {
 		discard;
 	}
 	vec4 leaf = texture(albedo_texture, UV);

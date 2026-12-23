@@ -21,3 +21,8 @@ cover older sheets.
 | `scanned-rooftile.jpg`, top row | Collapsed adobe house, Cauquenes, Chile, 2010 | Walter Mooney, [USGS](https://www.usgs.gov/media/images/standing-outside-destroyed-home), cropped so that nobody is in it | Public domain (USGS) |
 
 iNaturalist rows: photographer and licence were read from iNaturalist's open data set (`photos` and `observers` tables, 2026-12-22).
+| `la-street-trees-vs-photos.jpg`, top 1 | Fremont cottonwood | Dan Horowitz, iNaturalist [photo 4125142](https://www.inaturalist.org/photos/4125142), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `la-street-trees-vs-photos.jpg`, top 2 | Toyon | Anne Parsons, iNaturalist [photo 12193212](https://www.inaturalist.org/photos/12193212), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `la-street-trees-vs-photos.jpg`, top 3 | Western redbud | Patrick Sowers, iNaturalist [photo 52564378](https://www.inaturalist.org/photos/52564378), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `la-street-trees-vs-photos.jpg`, top 4 | Blue elderberry | Tom Erler, iNaturalist [photo 82190027](https://www.inaturalist.org/photos/82190027), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `la-street-trees-vs-photos.jpg`, bottom; `la-small-trees.jpg`; `tree-shadow-handover.jpg` | Our renders, no photographs | This repository | As the repository |
