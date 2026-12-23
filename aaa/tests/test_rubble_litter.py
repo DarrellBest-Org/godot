@@ -44,8 +44,8 @@ def test_size_and_triangles(glb: Glb, name: str) -> None:
     assert np.abs(low + high).max() < 1e-4, "centred on its bounding box"
     length = max(high - low)
     near, mid, far = (len(glb.mesh(name + version)["triangles"]) for version in VERSIONS)
-    # A batch draws the triangles of its largest shape for every instance, so what lies about in thousands stays light and
-    # under 0.3 m, the smallest size group.
+    # A batch draws the triangles of its largest shape for every instance, so what lies about in thousands stays light
+    # and under 0.3 m, the smallest size group.
     if name in RAGS:
         assert 0.4 < length < 0.8 and near < 1700 and far < 200
     else:
@@ -57,7 +57,7 @@ def test_size_and_triangles(glb: Glb, name: str) -> None:
 @pytest.mark.parametrize("name", [name + version for name in NAMES for version in VERSIONS])
 def test_closed_or_two_sided(glb: Glb, name: str) -> None:
     mesh = glb.mesh(name)
-    points, welded = np.unique(mesh["POSITION"].round(6), axis=0, return_inverse=True)
+    _, welded = np.unique(mesh["POSITION"].round(6), axis=0, return_inverse=True)
     triangles = welded.reshape(-1)[mesh["triangles"]]
     edges = Counter((int(a), int(b)) for t in triangles for a, b in zip(t, np.roll(t, -1), strict=True) if a != b)
     if not any(kind in name for kind in ("sheet", "rag", "scraps")):

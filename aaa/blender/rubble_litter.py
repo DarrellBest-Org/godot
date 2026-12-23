@@ -1,16 +1,17 @@
-"""Builds the fine litter of a collapsed house: rags, paper, splinters, lath and handfuls of mortar grit, with one atlas.
+"""Builds the fine litter of a collapsed house (rags, paper, splinters, lath, handfuls of grit) with one atlas.
 
     /root/tools/bpyenv/bin/python blender/rubble_litter.py [--out game/addons/aaa_rubble/pieces] [--cache DIR]
         [--seed 7] [--pillow PYTHON] [--skip-textures]
 
-Small things come as handfuls: one piece is a dozen crumbs or six slivers lying about each other, so a thousand crumbs cost
-a hundred instances. Rags are pieces of cloth that Blender's cloth solver dropped, gathered, onto lumpy ground; paper is a
-sheet bent along random creases. Every piece comes in three versions (``name``, ``name_mid``, ``name_far``), lies at rest and
-is closed, so that the shader needs no second side.
+Small things come as handfuls: one piece is a dozen crumbs or six slivers lying about each other, so a thousand crumbs
+cost a hundred instances. Rags are pieces of cloth that Blender's cloth solver dropped, gathered, onto lumpy ground;
+paper is a sheet bent along random creases. Every piece comes in three versions (``name``, ``name_mid``,
+``name_far``), lies at rest and is closed, so that the shader needs no second side.
 
-The atlas (1024 square) takes its wood, mortar and plaster from the textures of the sets beside it and its cloth from one
-Poly Haven scan; the print on the paper is drawn, and says nothing. Pillow and SciPy are not in Blender's Python, so
-``--pillow`` names one that has them. The output follows from ``--seed``, the scan, those textures and Blender's version.
+The atlas (1024 square) takes its wood, mortar and plaster from the textures of the sets beside it and its cloth from
+one Poly Haven scan; the print on the paper is drawn, and says nothing. Pillow and SciPy are not in Blender's Python,
+so ``--pillow`` names one that has them. The output follows from ``--seed``, the scan, those textures and Blender's
+version.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import numpy as np
 SLOT = "litter"
 ATLAS = 1024
 GUTTER = 6
+SIBLINGS = Path(__file__).resolve().parents[1] / "game/addons/aaa_rubble/pieces"
 CLOTH_SCAN = "rough_linen"
 SCAN_URL = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/{name}/{name}_{layer}_2k.jpg"
 CLOTH_VALUE = 0.42  # linear value of the cloth, neutral: the piece's own colour multiplies it
@@ -79,8 +81,8 @@ def paint_atlas(out: Path, cache: Path, seed: int) -> None:
         return np.where(value <= 0.0031308, value * 12.92, 1.055 * value ** (1 / 2.4) - 0.055)
 
     albedo = np.full((ATLAS, ATLAS, 3), 0.25)
-    normal = np.zeros((ATLAS, ATLAS, 3)) + (0.5, 0.5, 1.0)
-    orm = np.zeros((ATLAS, ATLAS, 3)) + (1.0, 0.95, 0.0)
+    normal = np.zeros((ATLAS, ATLAS, 3)) + np.array((0.5, 0.5, 1.0))
+    orm = np.zeros((ATLAS, ATLAS, 3)) + np.array((1.0, 0.95, 0.0))
 
     def put(name: str, colour: Array, bumps: Array, rough: Array) -> None:
         x, y, width, height = REGIONS[name]
@@ -93,7 +95,7 @@ def paint_atlas(out: Path, cache: Path, seed: int) -> None:
     for name, (other, left, top) in BORROWED.items():
         _, _, width, height = REGIONS[name]
         box = (left, top, left + width, top + height)
-        maps = [Image.open(out / f"{other}_{layer}.jpg").crop(box) for layer in ("albedo", "normal", "orm")]
+        maps = [Image.open(SIBLINGS / f"{other}_{layer}.jpg").crop(box) for layer in ("albedo", "normal", "orm")]
         put(name, decoded(maps[0]), np.asarray(maps[1]) / 255, np.asarray(maps[2]) / 255)
 
     # Cloth: the weave from the scan, its colour taken out; washed-out patches and dirt of its own.
@@ -232,7 +234,7 @@ def boxed(points: Array, triangles: Array, region: str, at: Sequence[float], per
     flat = flat * per_meter + np.array(at) * (width, height)
     room = np.array((width, height), float) - 2
     flat -= np.floor(flat.min(axis=1, keepdims=True) / room) * room  # the whole triangle by whole regions
-    return np.clip(flat, 1, room + 1) + (x, y)
+    return np.clip(flat, 1, room + 1) + np.array((x, y))
 
 
 def chip(size: float, corners: int, region: str, rng: np.random.Generator) -> Shape:
@@ -262,7 +264,7 @@ def grit(rng: np.random.Generator) -> list[Shape]:
         for i in range(count):
             own = np.random.default_rng(seeds[i])
             part = chip(sizes[i], corners, "plaster" if i % 3 == 0 else "mortar", own)
-            part.points = turned(part.points, turns[i], 0, 0) + (*spread[i], 0)
+            part.points = turned(part.points, turns[i], 0, 0) + np.array((*spread[i], 0))
             parts.append(part)
         versions.append(Shape.joined(parts))
     return versions
@@ -306,7 +308,7 @@ def sliver(length: float, width: float, thick: float, region: str, rings: int, r
     flat = np.stack(
         [(pixels[..., 0] + 0.55 * length) * 1500 + start, row + (pixels[..., 1] + pixels[..., 2]) * 1100], axis=-1
     )
-    return Shape(corners, triangles, np.clip(flat, 1, (1011, height - 1)) + (x, y))
+    return Shape(corners, triangles, np.clip(flat, 1, (1011, height - 1)) + np.array((x, y)))
 
 
 def signed_volume(points: Array, triangles: Array) -> float:
@@ -336,7 +338,7 @@ def splinters(rng: np.random.Generator) -> list[Shape]:
                 rings,
                 own,
             )
-            part.points = turned(part.points, turns[i], 0, 0) + (*places[i], 0.003 * (i % 3))
+            part.points = turned(part.points, turns[i], 0, 0) + np.array((*places[i], 0.003 * (i % 3)))
             parts.append(part)
         versions.append(Shape.joined(parts))
     return versions
@@ -355,10 +357,8 @@ def lath(rng: np.random.Generator) -> list[Shape]:
                 if i == 0
                 else sliver(0.11, 0.009, 0.004, "fresh", 3, own)
             )
-            part.points = turned(part.points, 0.0 if i == 0 else 0.5 * (-1) ** i, 0, 0) + (
-                0.03 * i,
-                0.03 * (-1) ** i * (i > 0),
-                0,
+            part.points = turned(part.points, 0.0 if i == 0 else 0.5 * (-1) ** i, 0, 0) + np.array(
+                (0.03 * i, 0.03 * (-1) ** i * (i > 0), 0)
             )
             parts.append(part)
         versions.append(Shape.joined(parts))
@@ -436,7 +436,7 @@ def scraps(rng: np.random.Generator) -> list[Shape]:
 def rag(
     width: float, depth: float, gather: float, counts: tuple[int, int, int], rng: np.random.Generator
 ) -> list[Shape]:
-    """Cloth of ``width`` by ``depth`` that fell in a gathered heap: pushed together to ``gather`` of its size, then dropped."""
+    """Cloth of ``width`` by ``depth`` that fell: pushed together to ``gather`` of its size, then dropped."""
     import bpy
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
